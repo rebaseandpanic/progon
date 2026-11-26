@@ -71,7 +71,8 @@ configuration` and `progon help profiles` print the same files.
 1. **Live progress** while a run executes, after at most one line about a newer
    progon on the VMs (`progon updated <old> -> <new>`, or the `progon update` hint): short lines such as
    `stage: test`, `stage fixture: ok in 4 s` (every stage, also one shorter than
-   a poll), `example.com/x/search: 18 tests, 0 failed`, and a
+   a poll), `tests: 18 done, 0 failed; suites: 1 finished, 2 running`,
+   `<suite> finished: 17 passed, 1 failed, 0 skipped` for a suite with failures, and a
    `FAIL <suite> <test>` line on the first poll after a test fails. As soon as the
    grant exists, `run <id>: on <vm>, grant <grant id>`. When nothing
    changes, `running: <stage>, <seconds>s; <what the stage is doing>` appears once
