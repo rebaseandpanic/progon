@@ -2,10 +2,45 @@
 
 progon runs a project's tests on shared test VMs with one command and returns a
 short, structured result: the verdict and counters, and the failed tests with
-their location and cause. It is built for AI agents that run tests while they
-develop: one call is one run (VM choice, quota, source transfer, result
-collection and cleanup happen inside), live status is one command, and details
-come only on request. Nothing heavy runs on the development machine.
+their location and cause.
+
+## Why
+
+progon is built for one scenario: AI agents that run tests themselves while
+they develop, including mutation tests on the diff, instead of pushing and
+waiting for a CI pipeline on a runner.
+
+Doing that without progon hurts in three ways:
+
+- **The development machine.** Test suites, databases in containers and
+  mutation runs need a lot of CPU, memory and disk. Several agents testing at
+  once on a laptop or a dev host slow it down or take it down.
+- **The agent's context.** An agent that runs tests itself reads the whole
+  output: build logs, stack traces, thousands of passing tests. That burns
+  tokens and pushes the actual work out of its context.
+- **Mutation runs are a black box.** A mutation tool often prints nothing
+  useful until it finishes, so the agent cannot tell how many mutants are done
+  and how many are left, and either waits blindly or polls logs.
+
+progon's answer:
+
+1. Set up one or more test VMs and install progon-server on them.
+2. Each project's agent writes a declarative profile, `.progon/<project>.toml`,
+   once.
+3. From then on a test run is one command. progon picks a VM, sends the
+   source, runs the tests in a container, collects the results and cleans up.
+   The agent gets a short summary instead of the logs, and live progress
+   (including done/total for mutation runs) is one more command.
+
+The context stays small, the development machine stays free, and the tests run
+where there is room for them.
+
+progon-server gives out **quotas** on the test VMs: every run holds a grant
+for the CPU, memory and disk it asked for, and a VM admits a run only when it
+has room. Many agents can test at the same time without fighting over a VM or
+overloading it; a run that does not fit goes to another VM or, with `--quota-wait`, waits for room.
+
+## Usage
 
 ```
 progon <project> <kind> [narrowing...]    # e.g. progon api unit ./internal/search/
