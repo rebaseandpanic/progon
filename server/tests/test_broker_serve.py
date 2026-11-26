@@ -1,0 +1,336 @@
+"""The broker's socket server: forwarding, hijacked streams, chunked bodies and refusals over real Unix sockets."""
+
+import json
+import logging
+import socket
+import threading
+import time
+import unittest
+from unittest import mock
+
+from progon_server.broker import serve
+from progon_server.broker.policy import Broker, Request
+from progon_server.broker.serve import BrokerServer
+from tests.broker_fakes import (
+    GID,
+    PREFIX,
+    RUNNER_IMAGE,
+    FakeDocker,
+    FakeNative,
+    make_root,
+    oci_archive,
+    own_labels,
+    remove_root,
+)
+
+
+# A handler thread that outlives its test logs after the result line: without a handler the log goes to stderr
+# and into the middle of unittest's output.
+logging.getLogger("progon.broker").addHandler(logging.NullHandler())
+logging.getLogger("progon.broker").propagate = False
+
+
+class FakeDaemon:
+    """A Unix socket that answers like the Docker daemon for raw forwarded requests and records them."""
+
+    def __init__(self, path):
+        self.path = str(path)
+        self.received = []
+        self.listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.listener.bind(self.path)
+        self.listener.listen(8)
+        threading.Thread(target=self._serve, daemon=True).start()
+
+    def _serve(self):
+        while True:
+            try:
+                conn, _ = self.listener.accept()
+            except OSError:
+                return
+            threading.Thread(target=self._handle, args=(conn,), daemon=True).start()
+
+    def _handle(self, conn):
+        with conn:
+            data = b""
+            while b"\r\n\r\n" not in data:
+                data += conn.recv(4096)
+            head, _, rest = data.partition(b"\r\n\r\n")
+            lines = head.decode().split("\r\n")
+            headers = {k.lower(): v.strip() for k, _, v in (line.partition(":") for line in lines[1:])}
+            length = int(headers.get("content-length", "0"))
+            while len(rest) < length:
+                rest += conn.recv(4096)
+            self.received.append((lines[0], headers, rest))
+            if "follow=1" in lines[0]:  # a followed log: stream until the caller goes away
+                conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\nline\n")
+                while conn.recv(4096):
+                    pass
+                return
+            if headers.get("upgrade"):
+                conn.sendall(b"HTTP/1.1 101 UPGRADED\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n")
+                while True:  # echo the hijacked stream until the client half-closes
+                    chunk = conn.recv(4096)
+                    if not chunk:
+                        return
+                    conn.sendall(chunk)
+            conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 2\r\n"
+                         b"Connection: close\r\n\r\nOK")
+
+    def close(self):
+        self.listener.close()
+
+
+def receive_all(sock):
+    data = b""
+    while True:
+        chunk = sock.recv(65536)
+        if not chunk:
+            return data
+        data += chunk
+
+
+class ServeTest(unittest.TestCase):
+    def setUp(self):
+        self.root = make_root()
+        self.addCleanup(remove_root, self.root)
+        self.daemon = FakeDaemon(self.root / "daemon.sock")
+        self.addCleanup(self.daemon.close)
+        self.docker = FakeDocker()
+        self.docker.add_network(PREFIX + "net", own_labels())
+        broker = Broker(self.root, GID, self.docker, port_listening=lambda port, proto: False, host_routes=lambda: [])
+        self.socket_path = str(self.root / "proxies" / GID / "docker.sock")
+        self.server = BrokerServer(self.socket_path, broker, str(self.root / "daemon.sock"))
+        threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+
+    def connect(self):
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        sock.settimeout(10)
+        sock.connect(self.socket_path)
+        self.addCleanup(sock.close)
+        return sock
+
+    def exchange(self, raw):
+        sock = self.connect()
+        sock.sendall(raw)
+        head, _, body = receive_all(sock).partition(b"\r\n\r\n")
+        return head.decode().split("\r\n")[0], body
+
+    def test_ping_is_relayed_to_the_daemon(self):
+        status, body = self.exchange(b"GET /v1.43/_ping HTTP/1.1\r\nHost: docker\r\n\r\n")
+        self.assertEqual((status, body), ("HTTP/1.1 200 OK", b"OK"))
+        self.assertEqual(self.daemon.received[0][0], "GET /v1.43/_ping HTTP/1.1")
+
+    def test_refusal_is_a_docker_style_json_error_with_a_code(self):
+        body = json.dumps({"Image": RUNNER_IMAGE, "HostConfig": {"Privileged": True}}).encode()
+        status, payload = self.exchange(b"POST /containers/create?name=x HTTP/1.1\r\nContent-Type: application/json"
+                                        b"\r\nContent-Length: %d\r\n\r\n%s" % (len(body), body))
+        self.assertEqual(status.split(" ")[1], "400")
+        value = json.loads(payload)
+        self.assertEqual(value["code"], "unsafe_hostconfig")
+        self.assertTrue(value["message"])
+        self.assertEqual(self.daemon.received, [])
+
+    def test_denied_endpoint_is_403(self):
+        status, payload = self.exchange(b"POST /swarm/init HTTP/1.1\r\nContent-Length: 0\r\n\r\n")
+        self.assertEqual(status.split(" ")[1], "403")
+        self.assertEqual(json.loads(payload)["code"], "unsupported_endpoint")
+
+    def test_chunked_archive_upload_reaches_the_daemon_whole(self):
+        cid = self.docker.add_container(PREFIX + "web", own_labels())
+        payload = b"x" * 3000
+        chunked = b"%x\r\n%s\r\n%x\r\n%s\r\n0\r\n\r\n" % (1000, payload[:1000], 2000, payload[1000:])
+        status, _ = self.exchange(b"PUT /v1.43/containers/web/archive?path=/tmp HTTP/1.1\r\n"
+                                  b"Content-Type: application/x-tar\r\nTransfer-Encoding: chunked\r\n\r\n" + chunked)
+        self.assertEqual(status, "HTTP/1.1 200 OK")
+        line, headers, body = self.daemon.received[0]
+        self.assertEqual(line, f"PUT /v1.43/containers/{cid}/archive?path=/tmp HTTP/1.1")
+        self.assertEqual((headers["content-length"], body), ("3000", payload))
+
+    def test_a_chunked_image_archive_is_loaded_and_answered_like_the_daemon(self):
+        native = FakeNative(self.docker)
+        self.server.broker.native = native
+        archive = oci_archive(["docker.io/library/own:1"])
+        middle = len(archive) // 2
+        chunked = b"%x\r\n%s\r\n%x\r\n%s\r\n0\r\n\r\n" % (middle, archive[:middle], len(archive) - middle,
+                                                               archive[middle:])
+        status, body = self.exchange(b"POST /v1.51/images/load?quiet=0 HTTP/1.1\r\nContent-Type: application/x-tar"
+                                     b"\r\nTransfer-Encoding: chunked\r\n\r\n" + chunked)
+        self.assertEqual(status, "HTTP/1.1 200 OK")
+        self.assertEqual([json.loads(line) for line in body.splitlines()], [{"stream": "Loaded image: own:1\n"}])
+        self.assertEqual(len(native.loads), 1)
+        self.assertEqual(self.daemon.received, [])
+        self.assertEqual([p.name for p in (self.root / "proxies" / GID / "load").iterdir() if p.name != ".lock"], [])
+
+    def test_hijacked_exec_stream_carries_both_directions(self):
+        cid = self.docker.add_container(PREFIX + "web", own_labels())
+        exec_id = self.docker.call("POST", f"/containers/{cid}/exec", {"Cmd": ["sh"]})[1]["Id"]
+        body = b'{"Detach":false,"Tty":true}'
+        sock = self.connect()
+        sock.sendall(b"POST /v1.43/exec/%s/start HTTP/1.1\r\nContent-Type: application/json\r\n"
+                     b"Connection: Upgrade\r\nUpgrade: tcp\r\nContent-Length: %d\r\n\r\n%s"
+                     % (exec_id.encode(), len(body), body))
+        head = b""
+        while b"\r\n\r\n" not in head:
+            head += sock.recv(1)
+        self.assertTrue(head.startswith(b"HTTP/1.1 101"))
+        sock.sendall(b"echo hello\n")
+        echoed = b""
+        while len(echoed) < len(b"echo hello\n"):
+            echoed += sock.recv(64)
+        self.assertEqual(echoed, b"echo hello\n")
+        sock.shutdown(socket.SHUT_WR)
+        self.assertEqual(receive_all(sock), b"")
+
+    def test_oversized_json_body_is_refused_without_reaching_the_daemon(self):
+        status, payload = self.exchange(b"POST /containers/create HTTP/1.1\r\nContent-Length: %d\r\n\r\n"
+                                        % (3 * 1024 * 1024))
+        self.assertEqual(status.split(" ")[1], "413")
+        self.assertEqual(json.loads(payload)["code"], "request_too_large")
+
+
+class PoolTest(ServeTest):
+    """Streams have their own pool, so a full stream pool never takes the capacity of short requests."""
+
+    def setUp(self):
+        for name in ("STREAM_CONNECTIONS", "REQUEST_CONNECTIONS"):
+            patcher = mock.patch.object(serve, name, 2)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        super().setUp()
+
+    def test_short_requests_succeed_while_the_stream_pool_is_full(self):
+        self.docker.add_container(PREFIX + "web", own_labels())
+        follow = b"GET /v1.43/containers/web/logs?follow=1&stdout=1 HTTP/1.1\r\nHost: docker\r\n\r\n"
+        for _ in range(2):
+            sock = self.connect()
+            sock.sendall(follow)
+            self.assertTrue(sock.recv(15).startswith(b"HTTP/1.1 200"))
+        status, payload = self.exchange(follow)
+        self.assertEqual(status.split(" ")[1], "503")
+        refusal = json.loads(payload)
+        self.assertEqual((refusal["code"], refusal["details"]), ("broker_busy", {"pool": "stream", "limit": 2}))
+        self.assertIn("stream pool", refusal["message"])
+        for _ in range(5):  # more short requests than either pool holds, one after another
+            self.assertEqual(self.exchange(b"GET /v1.43/_ping HTTP/1.1\r\nHost: docker\r\n\r\n"),
+                             ("HTTP/1.1 200 OK", b"OK"))
+            status, payload = self.exchange(b"GET /v1.43/containers/json HTTP/1.1\r\nHost: docker\r\n\r\n")
+            self.assertEqual((status, [c["Names"] for c in json.loads(payload)]), ("HTTP/1.1 200 OK", [["/web"]]))
+
+    def test_a_full_request_pool_is_named_in_the_refusal(self):
+        idle = [self.connect() for _ in range(2)]  # connected, request not sent yet: both request slots taken
+        time.sleep(0.2)
+        status, payload = self.exchange(b"GET /v1.43/_ping HTTP/1.1\r\nHost: docker\r\n\r\n")
+        self.assertEqual(status.split(" ")[1], "503")
+        refusal = json.loads(payload)
+        self.assertEqual((refusal["code"], refusal["details"]), ("broker_busy", {"pool": "request", "limit": 2}))
+        for sock in idle:
+            sock.close()
+
+    def test_a_stream_frees_its_request_slot(self):
+        self.docker.add_container(PREFIX + "web", own_labels())
+        follow = b"GET /v1.43/containers/web/logs?follow=1&stdout=1 HTTP/1.1\r\nHost: docker\r\n\r\n"
+        for _ in range(2):
+            sock = self.connect()
+            sock.sendall(follow)
+            self.assertTrue(sock.recv(15).startswith(b"HTTP/1.1 200"))
+        idle = self.connect()  # one request slot taken by a connection that has not sent its request
+        time.sleep(0.2)
+        self.assertEqual(self.exchange(b"GET /v1.43/_ping HTTP/1.1\r\nHost: docker\r\n\r\n"),
+                         ("HTTP/1.1 200 OK", b"OK"))
+        idle.close()
+
+
+class StreamClassTest(unittest.TestCase):
+    """Exec, attach, wait and followed logs are long-lived streams."""
+
+    def test_streams_are_long_lived_and_short_calls_are_not(self):
+        root = make_root()
+        self.addCleanup(remove_root, root)
+        docker = FakeDocker()
+        docker.add_network(PREFIX + "net", own_labels())
+        broker = Broker(root, GID, docker, port_listening=lambda port, proto: False, host_routes=lambda: [])
+        cid = docker.add_container(PREFIX + "web", own_labels())
+        exec_id = docker.call("POST", f"/containers/{cid}/exec", {"Cmd": ["sh"]})[1]["Id"]
+        cases = [
+            ("POST", f"/v1.43/exec/{exec_id}/start", True),
+            ("POST", "/v1.43/containers/web/attach?stream=1&stdout=1", True),
+            ("POST", "/v1.43/containers/web/wait", True),
+            ("GET", "/v1.43/containers/web/logs?follow=1&stdout=1", True),
+            ("GET", "/v1.43/containers/web/logs?stdout=1", False),
+            ("POST", "/v1.43/containers/web/resize?h=10&w=10", False),
+            ("GET", "/v1.43/_ping", False),
+        ]
+        for method, target, long_lived in cases:
+            with self.subTest(target):
+                self.assertEqual(broker.handle(Request(method, target, {}, b"")).long_lived, long_lived)
+
+
+@mock.patch.object(serve, "SHORT_IDLE_SECONDS", 0.2)
+@mock.patch.object(serve, "STREAM_CHECK_SECONDS", 0.05)
+class PumpTest(unittest.TestCase):
+    """Hijacked streams in both directions (HijackDirection)."""
+
+    def start(self, long_lived, still_open=lambda: True):
+        caller, broker_side = socket.socketpair()
+        upstream, daemon = socket.socketpair()
+        for sock in (caller, broker_side, upstream, daemon):
+            sock.settimeout(10)
+            self.addCleanup(sock.close)
+        outcome = []
+        thread = threading.Thread(target=lambda: outcome.append(serve.pump(broker_side, upstream, long_lived, still_open)))
+        thread.start()
+        self.addCleanup(thread.join, 10)
+
+        def finish():
+            thread.join(10)
+            self.assertFalse(thread.is_alive())
+            broker_side.close()
+            upstream.close()
+            return outcome[0], receive_all(caller)
+
+        return caller, daemon, finish
+
+    def test_long_lived_stream_relays_output_after_a_silence_longer_than_the_idle_limit(self):
+        _, daemon, finish = self.start(long_lived=True)
+        time.sleep(0.5)
+        daemon.sendall(b"AFTER-SILENCE")
+        daemon.close()
+        self.assertEqual(finish(), ("upstream_eof", b"AFTER-SILENCE"))
+
+    def test_short_request_ends_on_silence(self):
+        _, daemon, finish = self.start(long_lived=False)
+        reason, received = finish()
+        self.assertEqual((reason, received), ("idle_timeout", b""))
+
+    def test_closed_grant_ends_a_silent_stream_without_inventing_output(self):
+        _, daemon, finish = self.start(long_lived=True, still_open=lambda: False)
+        self.assertEqual(finish(), ("grant_closed", b""))
+
+    def test_caller_half_close_reaches_the_daemon_and_later_output_still_reaches_the_caller(self):
+        caller, daemon, finish = self.start(long_lived=True)
+        caller.shutdown(socket.SHUT_WR)
+        self.assertEqual(daemon.recv(16), b"")
+        daemon.sendall(b"xyz")
+        daemon.close()
+        self.assertEqual(finish(), ("upstream_eof", b"xyz"))
+
+    def test_caller_that_hung_up_ends_the_relay_without_an_error(self):
+        caller, broker_side = socket.socketpair()
+        upstream, daemon = socket.socketpair()
+        for sock in (broker_side, upstream, daemon):
+            sock.settimeout(10)
+            self.addCleanup(sock.close)
+        caller.close()
+        outcome = []
+        thread = threading.Thread(target=lambda: outcome.append(serve.pump(broker_side, upstream, True, lambda: True)))
+        thread.start()
+        self.assertEqual(daemon.recv(16), b"")  # the caller's EOF reached the daemon
+        daemon.sendall(b"exit status")
+        thread.join(10)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(outcome, ["client_disconnected"])
+
+if __name__ == "__main__":
+    unittest.main()

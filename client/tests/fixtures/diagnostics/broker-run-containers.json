@@ -1,0 +1,121 @@
+{
+ "containers": [
+  {
+   "container_id": "794fb60c5174",
+   "exit_code": null,
+   "image": "postgres:16-alpine",
+   "name": "progon--122206-729f-pg",
+   "oom_killed": false,
+   "recorded_at": "2026-11-16T12:22:31Z",
+   "removed": true,
+   "state": "running"
+  },
+  {
+   "container_id": "bd6da0ade03e",
+   "exit_code": 0,
+   "image": "postgres:16-alpine",
+   "name": "sample-probe-1",
+   "oom_killed": false,
+   "recorded_at": "2026-11-16T12:22:16Z",
+   "removed": true,
+   "state": "exited"
+  },
+  {
+   "container_id": "7a310ea2cbdc",
+   "exit_code": 1,
+   "image": "golang:1.27.4-trixie",
+   "name": "run",
+   "oom_killed": false,
+   "recorded_at": "2026-11-16T12:22:32Z",
+   "removed": false,
+   "state": "exited"
+  }
+ ],
+ "containers_dropped": false,
+ "events": [
+  {
+   "at": "2026-11-16T12:22:09Z",
+   "code": null,
+   "http_status": null,
+   "kind": "acquired",
+   "message": ""
+  },
+  {
+   "at": "2026-11-16T12:22:09Z",
+   "code": null,
+   "http_status": null,
+   "kind": "image_ready",
+   "message": "golang:1.27.4-trixie pulled=False"
+  },
+  {
+   "at": "2026-11-16T12:22:10Z",
+   "code": null,
+   "http_status": null,
+   "kind": "uploaded",
+   "message": "6 files, 9097 bytes"
+  },
+  {
+   "at": "2026-11-16T12:22:10Z",
+   "code": null,
+   "http_status": null,
+   "kind": "network_created",
+   "message": "pg-0d978ec49a68-net"
+  },
+  {
+   "at": "2026-11-16T12:22:11Z",
+   "code": null,
+   "http_status": null,
+   "kind": "container_created",
+   "message": "7a310ea2cbdc"
+  },
+  {
+   "at": "2026-11-16T12:22:11Z",
+   "code": null,
+   "http_status": null,
+   "kind": "started",
+   "message": "7a310ea2cbdc"
+  },
+  {
+   "at": "2026-11-16T12:22:11+00:00",
+   "code": "not_found",
+   "http_status": 404,
+   "kind": "broker_refusal",
+   "message": "POST /containers/create: No such image: postgres:16-alpine"
+  },
+  {
+   "at": "2026-11-16T12:22:15+00:00",
+   "code": "not_found",
+   "http_status": 404,
+   "kind": "broker_refusal",
+   "message": "GET /networks/sample_default: No such network"
+  },
+  {
+   "at": "2026-11-16T12:22:32Z",
+   "code": null,
+   "http_status": null,
+   "kind": "exited",
+   "message": "exit code 1"
+  },
+  {
+   "at": "2026-11-16T12:22:32Z",
+   "code": null,
+   "http_status": null,
+   "kind": "results_exported",
+   "message": ""
+  }
+ ],
+ "grant_id": "0d978ec49a684af0a93d58466b2cfa6c",
+ "ok": true,
+ "refusal_digest": {
+  "dropped": false,
+  "groups": [
+   {
+    "count": 2,
+    "error_code": "not_found",
+    "http_status": 404,
+    "last_event_time": "2026-11-16T12:22:15+00:00"
+   }
+  ]
+ },
+ "state": "exited"
+}

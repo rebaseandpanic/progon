@@ -1,0 +1,205 @@
+"""A short digest of the grant diagnostics progon-server keeps for a grant.
+
+progon reads them with the server's `diagnostics` command: during the run
+(at most every 30 seconds) and once more before it releases the grant, when
+it keeps them in the run directory as `server/diagnostics.json`. Their
+`events` are `{at, kind, code, http_status, message}`; the broker records each
+Docker request of the runner it refused as `kind: broker_refusal`, with the
+error `code`, the `http_status` and `<method> <route>: <reason>` as message.
+The server keeps a bounded number of events per grant; `refusal_digest.dropped`
+says that older ones are gone. `containers` is the last state of each container
+of the grant (`name`, `image`, `state`, `exit_code`, `oom_killed`, `removed`):
+live while it exists, else as the server recorded it when it last reconciled the
+grant, when the broker removed it or when the release did.
+
+Some refusals are routine and are counted apart as `benign`: a request whose
+own client went away (`client_disconnected`), the Docker CLI's `ping`, and
+`not_found`, which the Docker CLI meets on every `docker run` of an image the
+grant has not used yet (it then pulls) and before it creates a network or
+volume. The others are what the summary reports; `show --infra` also names the message of
+the latest one of each code, which says what was refused and why (a failed
+`docker build` through the broker, for one, is `image_build_failed` with the
+build's error).
+"""
+
+import json
+from datetime import datetime, timezone
+
+REFUSAL_KIND = "broker_refusal"
+ROUTINE_CODES = ("client_disconnected", "not_found")
+
+
+def digest(path):
+    """The digest of a diagnostics file, or None when it is missing or unreadable."""
+    try:
+        with open(path, encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        return None
+    return digest_data(data)
+
+
+def digest_data(data):
+    """{refused, by: [[code, http_status, count]], benign: [...], last, first, latest, dropped, containers: [...]},
+    or None.
+
+    `last` is the time (`at`) of the latest reported refusal, or None. `first` is the earliest reported
+    refusal itself, {code, http_status, message, at}, or None (`broker_refusal = "fail"` names it). `latest` is the
+    latest reported refusal of each row of `by`, in its order, in the same form.
+    """
+    if not isinstance(data, dict):
+        return None
+    counts = {}
+    benign = {}
+    last = None
+    first = None
+    latest = {}
+    for event in data.get("events") or []:
+        if isinstance(event, dict) and event.get("kind") == REFUSAL_KIND:
+            key = (str(event.get("code") or "unknown"), event.get("http_status"))
+            target = benign if _benign(event) else counts
+            target[key] = target.get(key, 0) + 1
+            if target is not counts:
+                continue
+            at = event.get("at") if isinstance(event.get("at"), str) else None
+            if at is not None and (last is None or _later(at, last)):
+                last = at
+            item = {"code": key[0], "http_status": key[1], "message": _text(event.get("message")), "at": at}
+            if first is None or (at is not None and first["at"] is not None and _later(first["at"], at)):
+                first = item
+            known = latest.get(key)
+            if known is None or at is None or known["at"] is None or not _later(known["at"], at):
+                latest[key] = item
+    containers = []
+    for info in data.get("containers") if isinstance(data.get("containers"), list) else []:
+        if isinstance(info, dict):
+            containers.append({"name": _text(info.get("name")), "image": _text(info.get("image")),
+                               "state": _text(info.get("state")), "exit_code": info.get("exit_code"),
+                               "oom_killed": bool(info.get("oom_killed")), "removed": bool(info.get("removed"))})
+    digest_part = data.get("refusal_digest") if isinstance(data.get("refusal_digest"), dict) else {}
+    rows = _rows(counts)
+    return {"refused": sum(counts.values()), "by": rows, "benign": _rows(benign), "last": last, "first": first,
+            "latest": [latest[(code, status)] for code, status, _ in rows],
+            "dropped": bool(digest_part.get("dropped")), "containers": containers,
+            "containers_dropped": bool(data.get("containers_dropped"))}
+
+
+def _text(value):
+    return value if isinstance(value, str) and value else None
+
+
+def _benign(event):
+    if event.get("code") in ROUTINE_CODES:
+        return True
+    # message: `<METHOD> <route>: <reason>`; the route has no API version prefix.
+    request = str(event.get("message") or "").split(":", 1)[0].split()
+    return len(request) == 2 and request[1] == "/_ping"
+
+
+def _later(stamp, other):
+    """Whether ISO time `stamp` is after `other` (the server writes `Z` and `+00:00` forms)."""
+    try:
+        return _moment(stamp) > _moment(other)
+    except (TypeError, ValueError):
+        return stamp > other
+
+
+def _moment(stamp):
+    moment = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+    return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
+
+
+def epoch(stamp):
+    """Seconds since the epoch of an ISO time stamp (UTC when it names no zone), or None."""
+    try:
+        return _moment(stamp).timestamp()
+    except (TypeError, ValueError, AttributeError):
+        return None
+
+
+def _rows(counts):
+    return sorted(([code, status, n] for (code, status), n in counts.items()), key=lambda row: (-row[2], row[0]))
+
+
+def _parts(rows):
+    return ", ".join("%s%s \u00d7%d" % (code, "" if status is None else " %s" % status, n) for code, status, n in rows)
+
+
+def refused_line(info):
+    """`broker refused 58 requests: docker_api_error 409 ×57, broker_error 503 ×1`, or None when none was refused."""
+    if not info or not info["refused"]:
+        return None
+    text = "broker refused %d request(s): %s" % (info["refused"], _parts(info["by"]))
+    if info["dropped"]:
+        text += " (older diagnostic events were dropped)"
+    if info.get("live"):
+        text += " (as of the last read during the run; the release export is missing)"
+    return text
+
+
+def latest_lines(info):
+    """The message of the latest reported refusal of each code, one line each:
+    `  image_build_failed 503, latest: POST /build: Image build failed: ...`; [] when none is known."""
+    lines = []
+    for refusal in (info or {}).get("latest") or []:
+        if refusal.get("message"):
+            status = refusal.get("http_status")
+            lines.append("  %s%s, latest: %s" % (refusal.get("code") or "unknown",
+                                                 "" if status is None else " %s" % status, refusal["message"]))
+    return lines
+
+
+def refusal_text(refusal):
+    """`broker refused unsafe_network 403: POST /containers/create: Host networking is forbidden`."""
+    status = refusal.get("http_status")
+    text = "broker refused %s%s" % (refusal.get("code") or "unknown", "" if status is None else " %s" % status)
+    return text + (": %s" % refusal["message"] if refusal.get("message") else "")
+
+
+def live_line(info):
+    """`broker refused 2 request(s) so far: docker_api_error 409 ×2; last at 23:41:06 UTC`, or None."""
+    text = refused_line(info)
+    if not text:
+        return None
+    text = text.replace(" request(s): ", " request(s) so far: ", 1)
+    clock = _clock(info.get("last"))
+    return text + ("; last at %s UTC" % clock if clock else "")
+
+
+def _clock(stamp):
+    """`HH:MM:SS` of an ISO time stamp in UTC, or None."""
+    try:
+        moment = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+    except (TypeError, ValueError, AttributeError):
+        return None
+    if moment.tzinfo is not None:
+        moment = moment.astimezone(timezone.utc)
+    return moment.strftime("%H:%M:%S")
+
+
+def benign_line(info):
+    """`routine refusals: broker_error 503 ×2, ...` (ping, client gone), or None."""
+    rows = (info or {}).get("benign") or []
+    return "routine broker refusals (ping, client gone, not found): %s" % _parts(rows) if rows else None
+
+
+def containers_lines(info):
+    """The last recorded state of each container of the grant, one line each after a heading, e.g.
+    `  pg (postgres:17): exited 137, OOM-killed, removed`; [] when none was recorded.
+
+    A removed container shows the state the server recorded last, which may predate its removal.
+    """
+    if not info or not info.get("containers"):
+        return []
+    lines = ["containers of the grant, last recorded state: %d%s" % (
+        len(info["containers"]), " (older ones were dropped)" if info.get("containers_dropped") else "")]
+    for c in info["containers"]:
+        text = str(c.get("state") or "unknown")
+        if c.get("exit_code") is not None:
+            text += " %s" % c["exit_code"]
+        if c.get("oom_killed"):
+            text += ", OOM-killed"
+        if c.get("removed"):
+            text += ", removed"
+        lines.append("  %s%s: %s" % (c.get("name") or "?", " (%s)" % c["image"] if c.get("image") else "", text))
+    return lines

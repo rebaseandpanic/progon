@@ -1,0 +1,40 @@
+
+   _____ _              _               _   _ ______ _______  
+  / ____| |            | |             | \ | |  ____|__   __| 
+ | (___ | |_ _ __ _   _| | _____ _ __  |  \| | |__     | |    
+  \___ \| __| '__| | | | |/ / _ \ '__| | . ` |  __|    | |    
+  ____) | |_| |  | |_| |   <  __/ |    | |\  | |____   | |    
+ |_____/ \__|_|   \__, |_|\_\___|_| (_)|_| \_|______|  |_|    
+                   __/ |                                      
+                  |___/                                       
+
+
+Version: 4.16.0
+
+[05:11:24 WRN] Using a concurrency of 2 which is more than recommended 1 for normal system operation. This might have an impact on performance.
+[05:11:24 INF] Stryker will use a max of 2 parallel testsessions.
+[05:11:24 INF] Analysis starting.
+[05:11:24 INF] Analyzing 1 test project(s).
+[05:11:27 INF] Found project /work/repo/Calc/Calc.csproj to mutate.
+[05:11:27 INF] Analysis complete.
+[05:11:27 INF] Building test project /work/repo/Calc.Tests/Calc.Tests.csproj (1/1)
+[05:11:28 INF] Building project Calc.Tests.csproj using dotnet build Calc.Tests.csproj -c Debug --property:Platform=AnyCPU (directory /work/repo/Calc.Tests.)
+[05:11:33 INF] Number of tests found: 2 for project /work/repo/Calc/Calc.csproj. Initial test run started.
+[05:11:36 INF] 25 mutants created
+[05:11:36 INF] Capture mutant coverage using 'CoverageBasedTest' mode.
+[05:11:37 INF] 1 files changed
+[05:11:37 INF] Changed file /work/repo/Calc/Numbers.cs
+[05:11:37 INF] 25    mutants got status Ignored.      Reason: Removed by mutate filter
+[05:11:37 INF] 25    total mutants are skipped for the above mentioned reasons
+[05:11:37 INF] 0     total mutants will be tested
+[05:11:37 WRN] It looks like all mutants with tests were ignored. Try a re-run with less ignoring!
+
+Killed:   0
+Survived: 0
+Timeout:  0
+Errors:  0
+
+Your json report has been generated at:
+file:///work/results/stryker-net/stryker/reports/mutation-report.json
+[05:11:38 INF] Time Elapsed 00:00:14.4462683
+[05:11:38 INF] Stryker was unable to calculate a mutation score

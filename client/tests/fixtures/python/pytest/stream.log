@@ -1,0 +1,23 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.16, pytest-8.3.4, pluggy-1.7.0 -- /usr/local/bin/python3
+rootdir: /work/repo
+collecting ... collected 4 items
+
+pt/test_sample.py::test_passes PASSED                                    [ 25%]
+pt/test_sample.py::test_fails FAILED                                     [ 50%]
+pt/test_sample.py::test_skipped SKIPPED (not today)                      [ 75%]
+pt/test_sample.py::TestGroup::test_in_class PASSED                       [100%]
+
+=================================== FAILURES ===================================
+__________________________________ test_fails __________________________________
+
+    def test_fails():
+        value = 2 + 2
+>       assert value == 5
+E       assert 4 == 5
+
+pt/test_sample.py:10: AssertionError
+-------------- generated xml file: /work/results/python/junit.xml --------------
+=========================== short test summary info ============================
+FAILED pt/test_sample.py::test_fails - assert 4 == 5
+==================== 1 failed, 2 passed, 1 skipped in 0.02s ====================

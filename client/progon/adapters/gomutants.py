@@ -1,0 +1,305 @@
+"""Go mutation adapter: gomutants (https://github.com/gomutants/gomutants).
+
+`gomutants -w <workers> -v --stryker-output <report>` over the targets
+(default `./...`). The version is pinned (0.x, its command line may change);
+the tool needs Go 1.26 or newer in the project. `--since REF` maps to
+`--changed-since`, on a throwaway git repository rebuilt in the runner.
+
+The incremental cache (`--cache <file>`) is kept between runs as state: gomutants
+skips mutants whose source package and covering tests are byte-identical to
+the cached run. Without kept state (`incremental = false`) it is `--cache=off`.
+
+gomutants keys report files by base name (`calc.go`); the mutant id starts
+with the module-relative path (`calc/calc.go:Clamp:...`), which is used instead.
+
+`--split` units are Go packages, as the go tool's `./...` sees them under
+`workdir`: directories with non-test `.go` files, without `testdata`,
+`vendor`, directories starting with `.` or `_`, and nested modules. Build
+constraints are not evaluated. With `--since` the units are the packages with
+changed lines, and every part keeps `--changed-since`.
+
+A target `file.go:first-last` names lines. gomutants has no filter by line, only
+`--changed-since`, which keeps a mutant whose start line git reports as added or
+changed. progon makes the selection a line selection (`selection["lines"]`, see
+progon.since): the run's git repository gets a base that differs from the snapshot
+on exactly the selected lines, and gomutants runs `--changed-since` that base over
+the packages of the targets. The other targets of such a run select all lines of
+their packages' non-test files; with `--since` the selection keeps only the changed
+lines. Each `--split` part keeps the lines of its own packages.
+"""
+
+import posixpath
+import re
+from pathlib import Path
+
+from .. import since as since_module
+from .. import targets as targets_module
+from ..errors import UsageError
+from .base import quote, resource_text
+from .go import GoAdapter
+from .mutation import MutationAdapter, initial_failure, read_report_or_none, read_stream, string_option
+
+BINARY = "/work/.progon/go/bin/gomutants"
+REPORT = "mutation.json"
+STREAM = "stream.log"
+CACHE = "gomutants-cache.json"
+
+
+class GomutantsAdapter(MutationAdapter):
+    name = "gomutants"
+    go_modules = True
+    default_install = None  # set from the pinned version, see validate_options
+    default_worker_memory_mib = 768
+    extra_options = {"version": (string_option, "v0.7.3")}
+
+    def validate_options(self, options, fail):
+        result = super().validate_options(options, fail)
+        if "install" not in options:
+            result["install"] = "GOBIN=%s go install github.com/gomutants/gomutants@%s" % (
+                str(Path(BINARY).parent), result["version"])
+        return result
+
+    def validate_selection(self, selection, fail):
+        result = super().validate_selection(selection, fail)
+        result["default"] = result["default"] or ["./..."]
+        return result
+
+    def check_targets(self, selection, profile, files, hidden):
+        targets, notes, lines = targets_module.check_go_packages(selection["targets"], profile, files,
+                                                                 lambda local: go_packages(local, lambda _: 1))
+        result = dict(selection, targets=targets)
+        if lines:
+            result.update(lines=lines["lines"], line_targets=lines["written"], line_units=lines["units"],
+                          lines_workdir=targets_module.workdir_prefix(profile))
+        return result, notes
+
+    def apply_since(self, selection, since, profile):
+        prefix = targets_module.workdir_prefix(profile)
+        changed = {name[len(prefix):]: 1 for name in since["changes"] if name.startswith(prefix)}
+        if not go_packages(changed, lambda _: 1):
+            raise UsageError("gomutants: no changed Go source lines since %s under workdir %s (test files, "
+                             "testdata, vendor and other files are not mutated)" % (since["ref"], profile.workdir))
+        if profile.options["since_paths"] and selection["targets"] == profile.selection["default"]:
+            # since_paths: only the packages of the product's own directories, not every package with a change.
+            selection["targets"] = [_pattern(d) for d in sorted(go_packages(changed, lambda _: 1))]
+        selection["since"] = {"ref": since["ref"], "base": since["base"], "needs_patch": True,
+                              "files": sorted(name for name in changed if _is_source(name))}
+        if selection.get("lines"):
+            selection = _changed_lines_only(selection, since)
+        return selection
+
+    def split_units(self, selection, profile, explicit, since, files):
+        if selection.get("lines"):
+            # Units stay packages; the ranges of one package are in one unit, weighed by their selected lines.
+            return [(target, max(1, sum(last - first + 1 for name in selection["line_units"].get(target, [])
+                                        for first, last in selection["lines"].get(name, []))))
+                    for target in selection["targets"]]
+        if explicit:
+            return super().split_units(selection, profile, explicit, since, files)
+        prefix = "" if profile.workdir == "." else profile.workdir.rstrip("/") + "/"
+        if since is None:
+            local = {name[len(prefix):]: path for name, path in files.items() if name.startswith(prefix)}
+            packages = go_packages(local, _line_count)
+        else:
+            changed = {name[len(prefix):]: ranges for name, ranges in since["changes"].items()
+                       if name.startswith(prefix)}
+            packages = go_packages(changed, lambda ranges: sum(last - first + 1 for first, last in ranges))
+        units = []
+        for target in selection["targets"]:
+            if target == "./..." or (target.startswith("./") and target.endswith("/...")):
+                root = "" if target == "./..." else target[2:-4].strip("/")
+                found = [d for d in sorted(packages) if not root or d == root or d.startswith(root + "/")]
+            elif target == "." or (target.startswith("./") and "..." not in target):
+                directory = posixpath.normpath(target)
+                directory = "" if directory == "." else directory
+                found = [directory] if directory in packages else []
+            else:
+                raise UsageError("gomutants: cannot list the packages of target %r for --split; name packages as "
+                                 "./dir or ./dir/..." % target)
+            if not found and since is None:
+                raise UsageError("gomutants: no Go package matches %s under %s" % (target, profile.workdir))
+            units += [(_pattern(d), packages[d]) for d in found if _pattern(d) not in (u[0] for u in units)]
+        if not units:
+            raise UsageError("gomutants: no changed Go source lines since %s in %s"
+                             % (since["ref"], " ".join(selection["targets"])))
+        return units
+
+    def part_selection(self, selection, targets):
+        result = super().part_selection(selection, targets)
+        if selection.get("lines"):
+            names = {name for target in targets for name in selection["line_units"].get(target, [])}
+            result.update(lines={n: r for n, r in selection["lines"].items() if n in names},
+                          line_targets=[w for w in selection["line_targets"] if w[1] in targets],
+                          line_units={t: f for t, f in selection["line_units"].items() if t in targets})
+            if result.get("since"):
+                prefix = selection["lines_workdir"]
+                result["since"] = dict(result["since"], files=sorted(n[len(prefix):] for n in result["lines"]))
+        return result
+
+    def describe_selection(self, selection):
+        if not selection.get("lines"):
+            return super().describe_selection(selection)
+        text = " ".join(given for given, _ in selection["line_targets"])
+        return text + (" --since %s" % selection["since"]["ref"] if selection.get("since") else "")
+
+    def environment(self, profile, ctx):
+        return GoAdapter().environment(_GoView(), ctx)
+
+    def state_files(self, profile):
+        return [CACHE]
+
+    def test_fragment(self, profile, selection, ctx):
+        from .mutation import workers
+        cache = ctx.state_dir + "/" + CACHE if ctx.state_dir else "off"
+        argv = [BINARY, "-w", workers(profile), "-v", "--cache=" + cache, "-o", ctx.report_dir + "/gomutants.json",
+                "--stryker-output", ctx.report_dir + "/" + REPORT]
+        lines = ['mkdir -p "%s"' % ctx.report_dir]
+        if selection.get("since") or selection.get("lines"):
+            argv += ["--changed-since", since_module.BASE_TAG]
+        argv += profile.options["args"] + selection["targets"]
+        lines.append("{ %s 2>&1; printf '%%s\\n' \"$?\" > \"%s\"; } | progon_progress > \"%s/%s\""
+                     % (quote(argv), ctx.exit_file, ctx.report_dir, STREAM))
+        return "\n".join(lines)
+
+    def progress_awk(self):
+        return resource_text("gomutants_progress.awk")
+
+    def collect(self, report_dir, options, selection):
+        def file_of(key, mutant):
+            path = str(mutant.get("id") or "").split(":", 1)[0]
+            # gomutants cuts the prefix the files of a run share from the key ("internal/auth" -> "z/authz.go"),
+            # so the key is a tail of the full path the id names, not always from a directory boundary.
+            return path if path.endswith(".go") and path.endswith(key) else key
+        mutants = read_report_or_none(Path(report_dir) / REPORT, file_of)
+        tests = initial_failures(read_stream(Path(report_dir) / STREAM))
+        if mutants is None:
+            return tests, [], None
+        result = {"tool": "gomutants", "mutants": mutants}
+        if selection.get("lines"):
+            result["notes"] = [lines_note(selection)]
+        return tests, [], result
+
+
+GO_FAIL_RE = re.compile(r"--- FAIL: (\S+)")
+GO_PACKAGE_FAIL_RE = re.compile(r"^FAIL\t(\S+)")
+GO_LOCATION_RE = re.compile(r"^\s+([^\s:]+\.go):(\d+): (.*)$")
+
+
+def initial_failures(text):
+    """gomutants runs `go test` for coverage first; when that fails it prints the go test output,
+    then `gomutants: coverage run failed`. Each `--- FAIL: <test>` with its `file.go:N: ...` lines
+    becomes a failed test of the package named by the next `FAIL<TAB><package>` line."""
+    if "gomutants: coverage run failed" not in text:
+        return []
+    tests = []
+    pending = []
+    current = None
+    for line in text.splitlines():
+        match = GO_FAIL_RE.search(line)
+        if match:
+            current = {"name": match.group(1), "message": [], "file": None, "line": None}
+            pending.append(current)
+            continue
+        location = GO_LOCATION_RE.match(line)
+        if location and current is not None:
+            if current["file"] is None:
+                current["file"], current["line"] = location.group(1), int(location.group(2))
+            current["message"].append("%s:%s: %s" % location.groups())
+            continue
+        package = GO_PACKAGE_FAIL_RE.match(line)
+        if package:
+            for test in pending:
+                tests.append(initial_failure(test["name"], package.group(1), "\n".join(test["message"]) or None,
+                                             test["file"], test["line"]))
+            pending, current = [], None
+    for test in pending:
+        tests.append(initial_failure(test["name"], "initial test run", "\n".join(test["message"]) or None,
+                                     test["file"], test["line"]))
+    return tests
+
+
+def _changed_lines_only(selection, since):
+    """The line selection cut down to the lines changed since the fork point; packages left without a line go."""
+    lines = {}
+    for name, ranges in selection["lines"].items():
+        changed = since["changes"].get(name, [])
+        kept = [[max(a, c), min(b, d)] for a, b in ranges for c, d in changed if max(a, c) <= min(b, d)]
+        if kept:
+            lines[name] = targets_module.merge_ranges(kept)
+    if not lines:
+        raise UsageError("gomutants: none of the selected lines changed since the fork point %s of %s; there is "
+                         "nothing to mutate" % (since["base"][:12], since["ref"]))
+    units = {t: [n for n in names if n in lines] for t, names in selection["line_units"].items()}
+    targets = [t for t in selection["targets"] if units.get(t)]
+    return dict(selection, lines=lines, targets=targets, line_units={t: units[t] for t in targets},
+                line_targets=[w for w in selection["line_targets"] if w[1] in targets],
+                since=dict(selection["since"], files=sorted(n[len(selection["lines_workdir"]):] for n in lines)))
+
+
+SHOWN_LINES = 6
+
+
+def lines_note(selection):
+    """One line: which lines the run was aimed at, the way the caller named them, shortened."""
+    ranged = {}
+    whole = []
+    for given, pattern in selection["line_targets"]:
+        core, span = targets_module.split_span(given)
+        if span:
+            ranged.setdefault(core, []).append(span[1:])
+        else:
+            whole.append(given)
+    parts = ["%s:%s" % (core, ",".join(spans)) for core, spans in ranged.items()] + \
+        ["%s (all lines)" % given for given in whole]
+    shown = ", ".join(parts[:SHOWN_LINES]) + (" (+%d more)" % (len(parts) - SHOWN_LINES)
+                                              if len(parts) > SHOWN_LINES else "")
+    text = "gomutants: only mutants that start on the selected lines: " + shown
+    if selection.get("since"):
+        count = sum(last - first + 1 for ranges in selection["lines"].values() for first, last in ranges)
+        text += "; of them changed since %s: %d line(s) in %d file(s)" % (selection["since"]["ref"], count,
+                                                                          len(selection["lines"]))
+    return text
+
+
+class _GoView:
+    """The Go environment without Go adapter options: gomutants runs `go test` itself."""
+    options = {"goflags": None}
+
+
+def _is_source(name):
+    """A changed file the tool can mutate: a non-test .go file outside testdata and vendor."""
+    directory, base = posixpath.split(name)
+    parts = directory.split("/") if directory else []
+    return (base.endswith(".go") and not base.endswith("_test.go") and not base.startswith((".", "_"))
+            and not any(p in ("testdata", "vendor") or p.startswith((".", "_")) for p in parts))
+
+
+def go_packages(files, weigh):
+    """{package directory: weight} for workdir-relative `files` ({path: value}); weight sums weigh(value).
+
+    A package is a directory with a non-test `.go` file; the go tool's `./...` skips
+    directories named `testdata` or `vendor` or starting with `.` or `_`, files starting
+    with `.` or `_`, and directories of other modules (with their own go.mod).
+    """
+    modules = {posixpath.dirname(name) for name in files if posixpath.basename(name) == "go.mod"} - {""}
+    packages = {}
+    for name, value in files.items():
+        directory, base = posixpath.split(name)
+        if not base.endswith(".go") or base.endswith("_test.go") or base.startswith((".", "_")):
+            continue
+        parts = directory.split("/") if directory else []
+        if any(p in ("testdata", "vendor") or p.startswith((".", "_")) for p in parts):
+            continue
+        if any("/".join(parts[:depth]) in modules for depth in range(1, len(parts) + 1)):
+            continue
+        packages[directory] = packages.get(directory, 0) + max(1, weigh(value))
+    return packages
+
+
+def _pattern(directory):
+    return "./" + directory if directory else "."
+
+
+def _line_count(path):
+    with open(path, "rb") as handle:
+        return handle.read().count(b"\n")

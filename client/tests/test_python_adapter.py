@@ -1,0 +1,193 @@
+"""Python adapter: real output of tests/samples/python-basic (Python 3.12).
+
+`unit/stream.log` is the unittest-files stream over `pkg/` with a 15 s per-file
+timeout; `pytest/junit.xml` and `pytest/stream.log` come from `pytest -v` over
+`pt/` (pytest 8.3). Line numbers are those of the sample files.
+"""
+
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+from progon import model
+from progon.adapters.python import PythonAdapter, parse_stream
+from progon.errors import UsageError
+from progon.script import _progress_function
+
+FIXTURES = Path(__file__).parent / "fixtures" / "python"
+
+
+def index(tests):
+    return {(t["suite"][0], t["name"]): t for t in tests}
+
+
+CHATTY = """PROGON-FILE tests/daemon
+test_a (tests.daemon.m.C.test_a) ... warning on stderr
+ok
+test_b (tests.daemon.m.C.test_b)
+Row 51: a docstring line ... ok
+test_c (tests.daemon.m.C.test_c)
+Another docstring ... FAIL
+test_d (tests.daemon.m.C.test_d) ... noise
+{ran}
+----------------------------------------------------------------------
+Ran 4 tests in 0.1s
+
+FAILED (failures=1)
+
+PROGON-EXIT 1
+"""
+
+
+class OutputInsideTheResultLineTest(unittest.TestCase):
+    def read(self, tail):
+        tests = parse_stream(CHATTY.format(ran=tail), by_module=True)
+        return {t["name"]: t for t in tests}
+
+    def test_a_result_on_its_own_line_and_a_docstring_do_not_lose_the_test(self):
+        tests = self.read("ok")
+        self.assertEqual(tests["C.test_a"]["status"], model.PASSED)
+        self.assertEqual(tests["C.test_b"]["status"], model.PASSED)
+        self.assertEqual(tests["C.test_b"]["suite"], ["tests.daemon.m"])
+        self.assertEqual(tests["C.test_c"]["status"], model.FAILED)
+        self.assertNotIn("(unparsed tests)", tests)
+
+    def test_tests_that_were_run_but_not_read_fail_the_run(self):
+        tests = self.read("noise")
+        lost = tests["(unparsed tests)"]
+        self.assertEqual(lost["status"], model.FAILED)
+        self.assertIn("ran 4 tests", lost["message"])
+
+    def test_failing_subtests_are_not_counted_as_lost(self):
+        text = ("PROGON-FILE t\ntest_x (m.C.test_x) ... \n  test_x (m.C.test_x) (i=1) ... FAIL\n"
+                "\n" + "-" * 70 + "\nRan 1 test in 0.0s\n\nFAILED (failures=1)\n\nPROGON-EXIT 1\n")
+        self.assertNotIn("(unparsed tests)", {t["name"] for t in parse_stream(text)})
+
+
+class UnittestFilesTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tests = index(parse_stream((FIXTURES / "unit" / "stream.log").read_text()))
+
+    def test_every_outcome(self):
+        outcomes = {key: (t["status"], t.get("rawStatus")) for key, t in self.tests.items()}
+        self.assertEqual(outcomes, {
+            ("pkg/broken_test.py", "(file)"): (model.FAILED, "file-failed"),
+            ("pkg/calc_test.py", "CalcTest.test_add"): (model.PASSED, "ok"),
+            ("pkg/calc_test.py", "CalcTest.test_add_wrong"): (model.FAILED, "FAIL"),
+            ("pkg/calc_test.py", "CalcTest.test_error"): (model.FAILED, "ERROR"),
+            ("pkg/calc_test.py", "CalcTest.test_skipped"): (model.SKIPPED, "skipped"),
+            ("pkg/calc_test.py", "CalcTest.test_subtests (value=2)"): (model.FAILED, "FAIL"),
+            ("pkg/hang_test.py", "HangTest.test_fast"): (model.PASSED, "ok"),
+            ("pkg/hang_test.py", "HangTest.test_hangs"): (model.FAILED, "timeout"),
+            ("pkg/skipall_test.py", "NeedsDatabaseTest.test_query"): (model.SKIPPED, "skipped"),
+            ("pkg/skipall_test.py", "(file)"): (model.SKIPPED, "no-tests"),
+        })
+
+    def test_failure_message_and_location(self):
+        test = self.tests[("pkg/calc_test.py", "CalcTest.test_add_wrong")]
+        self.assertEqual(test["message"], "AssertionError: 4 != 5")
+        self.assertEqual((test["filePath"], test["line"]), ("pkg/calc_test.py", 13))
+        self.assertIn("Traceback (most recent call last):", test["trace"])
+
+    def test_subtest_failure_has_its_own_message(self):
+        test = self.tests[("pkg/calc_test.py", "CalcTest.test_subtests (value=2)")]
+        self.assertEqual(test["message"], "AssertionError: 2 not less than 2")
+        self.assertEqual(test["line"], 25)
+
+    def test_file_that_cannot_import_is_a_failure_with_the_cause(self):
+        test = self.tests[("pkg/broken_test.py", "(file)")]
+        self.assertEqual(test["message"], "ModuleNotFoundError: No module named 'module_that_does_not_exist'")
+        self.assertEqual((test["filePath"], test["line"]), ("pkg/broken_test.py", 3))
+
+    def test_skip_reason_is_the_message(self):
+        self.assertEqual(self.tests[("pkg/skipall_test.py", "NeedsDatabaseTest.test_query")]["message"],
+                         "SAMPLE_DATABASE_URL is not set")
+
+    def test_file_with_only_skipped_tests_does_not_count_as_passed(self):
+        _, overall = model.totals(list(self.tests.values()))
+        self.assertEqual((overall["passed"], overall["failed"], overall["skipped"]), (2, 5, 3))
+
+    def test_cut_stream_leaves_the_running_test_incomplete(self):
+        tests = parse_stream("PROGON-FILE a_test.py\ntest_x (__main__.T.test_x) ... ok\ntest_y (__main__.T.test_y) ... \n")
+        self.assertEqual([(t["name"], t["status"]) for t in tests], [("T.test_x", model.PASSED), ("T.test_y", model.OTHER)])
+
+
+class DiscoverTest(unittest.TestCase):
+    def test_suite_is_the_module_in_discover_mode(self):
+        stream = ("PROGON-FILE tests\n"
+                  "test_a (tests.test_one.OneTest.test_a) ... ok\n"
+                  "test_b (tests.test_two.TwoTest.test_b) ... ok\n\n" + "-" * 70 + "\nRan 2 tests in 0.001s\n\nOK\n"
+                  "\nPROGON-EXIT 0\n")
+        tests = parse_stream(stream, by_module=True)
+        self.assertEqual([(t["suite"][0], t["name"]) for t in tests],
+                         [("tests.test_one", "OneTest.test_a"), ("tests.test_two", "TwoTest.test_b")])
+
+
+class PytestTest(unittest.TestCase):
+    def test_junit_report(self):
+        tests, _, _ = PythonAdapter().collect(FIXTURES / "pytest", {"mode": "pytest"}, {})
+        outcomes = {(t["suite"][0], t["name"]): t["status"] for t in tests}
+        self.assertEqual(outcomes, {
+            ("pt.test_sample", "test_passes"): model.PASSED,
+            ("pt.test_sample", "test_fails"): model.FAILED,
+            ("pt.test_sample", "test_skipped"): model.SKIPPED,
+            ("pt.test_sample.TestGroup", "test_in_class"): model.PASSED,
+        })
+        failed = [t for t in tests if t["status"] == model.FAILED][0]
+        self.assertEqual((failed["filePath"], failed["line"]), ("pt/test_sample.py", 10))
+        self.assertIn("assert 4 == 5", failed["message"])
+
+    def test_skip_reason_keeps_the_location_pytest_records(self):
+        tests, _, _ = PythonAdapter().collect(FIXTURES / "pytest", {"mode": "pytest"}, {})
+        skipped = [t for t in tests if t["status"] == model.SKIPPED][0]
+        self.assertEqual(skipped["message"], "pt/test_sample.py:13: not today")
+
+
+class NarrowingTest(unittest.TestCase):
+    class Profile:
+        options = {"mode": "unittest-files"}
+        selection = {"default": [], "allow": ["paths", "-k"]}
+
+    def test_paths(self):
+        selection = PythonAdapter().parse_narrowing(["pkg/calc_test.py"], self.Profile())
+        self.assertEqual(selection, {"paths": ["pkg/calc_test.py"], "keyword": None})
+
+    def test_keyword_needs_pytest(self):
+        with self.assertRaises(UsageError):
+            PythonAdapter().parse_narrowing(["-k", "fast"], self.Profile())
+
+
+@unittest.skipUnless(shutil.which("awk"), "awk is not installed in this environment")
+class PythonProgressTest(unittest.TestCase):
+    def run_filter(self, name):
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        script = "\n".join(["set -u", "P=%s" % directory, "W=%s" % directory]
+                           + _progress_function(PythonAdapter()) + ["progon_progress"])
+        data = (FIXTURES / name / "stream.log").read_bytes()
+        result = subprocess.run(["sh", "-c", script], input=data, capture_output=True, check=True)
+        self.assertEqual(result.stdout, data)
+        counts = {l.split("\t")[0]: tuple(l.split("\t")[1:]) for l in (directory / "counts.tsv").read_text().splitlines()}
+        return counts, (directory / "failures.tsv").read_text().splitlines()
+
+    def test_unittest_stream(self):
+        counts, failures = self.run_filter("unit")
+        self.assertEqual(counts, {
+            "pkg/broken_test.py": ("0", "0", "0", "1"),
+            "pkg/calc_test.py": ("1", "3", "1", "1"),
+            "pkg/hang_test.py": ("1", "0", "0", "1"),
+            "pkg/skipall_test.py": ("0", "0", "1", "1"),
+        })
+        self.assertEqual(len(failures), 3)
+
+    def test_pytest_stream(self):
+        counts, failures = self.run_filter("pytest")
+        self.assertEqual(counts, {"pt/test_sample.py": ("2", "1", "1", "0")})
+        self.assertEqual(failures, ["pt/test_sample.py\ttest_fails"])
+
+
+if __name__ == "__main__":
+    unittest.main()

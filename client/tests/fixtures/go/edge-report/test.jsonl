@@ -1,0 +1,154 @@
+{"ImportPath":"example.com/edge/buildfail [example.com/edge/buildfail.test]","Action":"build-output","Output":"# example.com/edge/buildfail [example.com/edge/buildfail.test]\n"}
+{"ImportPath":"example.com/edge/buildfail [example.com/edge/buildfail.test]","Action":"build-output","Output":"buildfail/b_test.go:6:14: cannot use \"not an int\" (untyped string constant) as int value in variable declaration\n"}
+{"ImportPath":"example.com/edge/buildfail [example.com/edge/buildfail.test]","Action":"build-fail"}
+{"Time":"2026-11-15T19:21:03.293459555Z","Action":"start","Package":"example.com/edge/buildfail"}
+{"Time":"2026-11-15T19:21:03.293564019Z","Action":"output","Package":"example.com/edge/buildfail","Output":"FAIL\texample.com/edge/buildfail [build failed]\n","OutputType":"frame"}
+{"Time":"2026-11-15T19:21:03.293582283Z","Action":"fail","Package":"example.com/edge/buildfail","Elapsed":0,"FailedBuild":"example.com/edge/buildfail [example.com/edge/buildfail.test]"}
+{"Time":"2026-11-15T19:21:03.369685558Z","Action":"start","Package":"example.com/edge/mainpkg"}
+{"Time":"2026-11-15T19:21:03.37083402Z","Action":"run","Package":"example.com/edge/mainpkg","Test":"TestInMain"}
+{"Time":"2026-11-15T19:21:03.370874345Z","Action":"output","Package":"example.com/edge/mainpkg","Test":"TestInMain","Output":"=== RUN   TestInMain\n","OutputType":"frame"}
+{"Time":"2026-11-15T19:21:03.370883262Z","Action":"output","Package":"example.com/edge/mainpkg","Test":"TestInMain","Output":"--- PASS: TestInMain (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-11-15T19:21:03.370886337Z","Action":"pass","Package":"example.com/edge/mainpkg","Test":"TestInMain","Elapsed":0}
+{"Time":"2026-11-15T19:21:03.370889995Z","Action":"output","Package":"example.com/edge/mainpkg","Output":"PASS\n","OutputType":"frame"}
+{"Time":"2026-11-15T19:21:03.370893962Z","Action":"output","Package":"example.com/edge/mainpkg","Output":"setup check failed: database missing\n"}
+{"Time":"2026-11-15T19:21:03.371031848Z","Action":"output","Package":"example.com/edge/mainpkg","Output":"FAIL\texample.com/edge/mainpkg\t0.001s\n","OutputType":"frame"}
+{"Time":"2026-11-15T19:21:03.371041487Z","Action":"fail","Package":"example.com/edge/mainpkg","Elapsed":0.001}
+{"Time":"2026-11-15T19:21:03.387357085Z","Action":"start","Package":"example.com/edge/okpkg"}
+{"Time":"2026-11-15T19:21:03.388419546Z","Action":"run","Package":"example.com/edge/okpkg","Test":"TestTable"}
+{"Time":"2026-11-15T19:21:03.388447077Z","Action":"output","Package":"example.com/edge/okpkg","Test":"TestTable","Output":"=== RUN   TestTable\n","OutputType":"frame"}
+{"Time":"2026-11-15T19:21:03.388454551Z","Action":"run","Package":"example.com/edge/okpkg","Test":"TestTable/one"}
+{"Time":"2026-11-15T19:21:03.388457316Z","Action":"output","Package":"example.com/edge/okpkg","Test":"TestTable/one","Output":"=== RUN   TestTable/one\n","OutputType":"frame"}
+{"Time":"2026-11-15T19:21:03.388461855Z","Action":"output","Package":"example.com/edge/okpkg","Test":"TestTable/one","Output":"--- PASS: TestTable/one (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-11-15T19:21:03.388465181Z","Action":"pass","Package":"example.com/edge/okpkg","Test":"TestTable/one","Elapsed":0}
+{"Time":"2026-11-15T19:21:03.388468808Z","Action":"run","Package":"example.com/edge/okpkg","Test":"TestTable/two"}
+{"Time":"2026-11-15T19:21:03.388472896Z","Action":"output","Package":"example.com/edge/okpkg","Test":"TestTable/two","Output":"=== RUN   TestTable/two\n","OutputType":"frame"}
+{"Time":"2026-11-15T19:21:03.388476292Z","Action":"output","Package":"example.com/edge/okpkg","Test":"TestTable/two","Output":"--- PASS: TestTable/two (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-11-15T19:21:03.388478806Z","Action":"pass","Package":"example.com/edge/okpkg","Test":"TestTable/two","Elapsed":0}
+{"Time":"2026-11-15T19:21:03.388481451Z","Action":"output","Package":"example.com/edge/okpkg","Test":"TestTable","Output":"    o_test.go:9: parent-level failure\n","OutputType":"error"}
+{"Time":"2026-11-15T19:21:03.388490709Z","Action":"output","Package":"example.com/edge/okpkg","Test":"TestTable","Output":"--- FAIL: TestTable (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-11-15T19:21:03.388493563Z","Action":"fail","Package":"example.com/edge/okpkg","Test":"TestTable","Elapsed":0}
+{"Time":"2026-11-15T19:21:03.388495828Z","Action":"output","Package":"example.com/edge/okpkg","Output":"FAIL\n","OutputType":"frame"}
+{"Time":"2026-11-15T19:21:03.388692204Z","Action":"output","Package":"example.com/edge/okpkg","Output":"FAIL\texample.com/edge/okpkg\t0.001s\n","OutputType":"frame"}
+{"Time":"2026-11-15T19:21:03.388700811Z","Action":"fail","Package":"example.com/edge/okpkg","Elapsed":0.001}
+{"Time":"2026-11-15T19:21:03.469479683Z","Action":"start","Package":"example.com/edge/panicpkg"}
+{"Time":"2026-11-15T19:21:03.470617054Z","Action":"run","Package":"example.com/edge/panicpkg","Test":"TestOK"}
+{"Time":"2026-11-15T19:21:03.47063686Z","Action":"output","Package":"example.com/edge/panicpkg","Test":"TestOK","Output":"=== RUN   TestOK\n","OutputType":"frame"}
+{"Time":"2026-11-15T19:21:03.470644335Z","Action":"output","Package":"example.com/edge/panicpkg","Test":"TestOK","Output":"--- PASS: TestOK (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-11-15T19:21:03.470647791Z","Action":"pass","Package":"example.com/edge/panicpkg","Test":"TestOK","Elapsed":0}
+{"Time":"2026-11-15T19:21:03.470650997Z","Action":"run","Package":"example.com/edge/panicpkg","Test":"TestPanic"}
+{"Time":"2026-11-15T19:21:03.47065255Z","Action":"output","Package":"example.com/edge/panicpkg","Test":"TestPanic","Output":"=== RUN   TestPanic\n","OutputType":"frame"}
+{"Time":"2026-11-15T19:21:03.470656146Z","Action":"output","Package":"example.com/edge/panicpkg","Test":"TestPanic","Output":"--- FAIL: TestPanic (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-11-15T19:21:03.472769346Z","Action":"output","Package":"example.com/edge/panicpkg","Test":"TestPanic","Output":"panic: assignment to entry in nil map [recovered, repanicked]\n"}
+{"Time":"2026-11-15T19:21:03.472778393Z","Action":"output","Package":"example.com/edge/panicpkg","Test":"TestPanic","Output":"\n"}
+{"Time":"2026-11-15T19:21:03.472781659Z","Action":"output","Package":"example.com/edge/panicpkg","Test":"TestPanic","Output":"goroutine 20 [running]:\n"}
+{"Time":"2026-11-15T19:21:03.472784945Z","Action":"output","Package":"example.com/edge/panicpkg","Test":"TestPanic","Output":"testing.tRunner.func1.2({0x6b7350, 0x6eef60})\n"}
+{"Time":"2026-11-15T19:21:03.472786989Z","Action":"output","Package":"example.com/edge/panicpkg","Test":"TestPanic","Output":"\t/usr/local/go/src/testing/testing.go:2125 +0x232\n"}
+{"Time":"2026-11-15T19:21:03.472788762Z","Action":"output","Package":"example.com/edge/panicpkg","Test":"TestPanic","Output":"testing.tRunner.func1()\n"}
+{"Time":"2026-11-15T19:21:03.472790315Z","Action":"output","Package":"example.com/edge/panicpkg","Test":"TestPanic","Output":"\t/usr/local/go/src/testing/testing.go:2128 +0x329\n"}
+{"Time":"2026-11-15T19:21:03.472793822Z","Action":"output","Package":"example.com/edge/panicpkg","Test":"TestPanic","Output":"panic({0x6b7350?, 0x6eef60?})\n"}
+{"Time":"2026-11-15T19:21:03.472796508Z","Action":"output","Package":"example.com/edge/panicpkg","Test":"TestPanic","Output":"\t/usr/local/go/src/runtime/panic.go:859 +0x125\n"}
+{"Time":"2026-11-15T19:21:03.472806135Z","Action":"output","Package":"example.com/edge/panicpkg","Test":"TestPanic","Output":"example.com/edge/panicpkg.helper(...)\n"}
+{"Time":"2026-11-15T19:21:03.472814281Z","Action":"output","Package":"example.com/edge/panicpkg","Test":"TestPanic","Output":"\t/work/repo/panicpkg/p_test.go:5\n"}
+{"Time":"2026-11-15T19:21:03.472817115Z","Action":"output","Package":"example.com/edge/panicpkg","Test":"TestPanic","Output":"example.com/edge/panicpkg.TestPanic(0x1c279fcc8488?)\n"}
+{"Time":"2026-11-15T19:21:03.472822365Z","Action":"output","Package":"example.com/edge/panicpkg","Test":"TestPanic","Output":"\t/work/repo/panicpkg/p_test.go:11 +0x29\n"}
+{"Time":"2026-11-15T19:21:03.472824649Z","Action":"output","Package":"example.com/edge/panicpkg","Test":"TestPanic","Output":"testing.tRunner(0x1c279fcc8488, 0x6d4df0)\n"}
+{"Time":"2026-11-15T19:21:03.472827855Z","Action":"output","Package":"example.com/edge/panicpkg","Test":"TestPanic","Output":"\t/usr/local/go/src/testing/testing.go:2195 +0xea\n"}
+{"Time":"2026-11-15T19:21:03.472831011Z","Action":"output","Package":"example.com/edge/panicpkg","Test":"TestPanic","Output":"created by testing.(*T).Run in goroutine 1\n"}
+{"Time":"2026-11-15T19:21:03.472836Z","Action":"output","Package":"example.com/edge/panicpkg","Test":"TestPanic","Output":"\t/usr/local/go/src/testing/testing.go:2260 +0x4d4\n"}
+{"Time":"2026-11-15T19:21:03.473019203Z","Action":"fail","Package":"example.com/edge/panicpkg","Test":"TestPanic","Elapsed":0}
+{"Time":"2026-11-15T19:21:03.473026587Z","Action":"output","Package":"example.com/edge/panicpkg","Output":"FAIL\texample.com/edge/panicpkg\t0.003s\n","OutputType":"frame"}
+{"Time":"2026-11-15T19:21:03.473030824Z","Action":"fail","Package":"example.com/edge/panicpkg","Elapsed":0.004}
+{"Time":"2026-11-15T19:21:03.476856656Z","Action":"start","Package":"example.com/edge/skippkg"}
+{"Time":"2026-11-15T19:21:03.477866228Z","Action":"run","Package":"example.com/edge/skippkg","Test":"TestQueryOne"}
+{"Time":"2026-11-15T19:21:03.477884914Z","Action":"output","Package":"example.com/edge/skippkg","Test":"TestQueryOne","Output":"=== RUN   TestQueryOne\n","OutputType":"frame"}
+{"Time":"2026-11-15T19:21:03.477889532Z","Action":"output","Package":"example.com/edge/skippkg","Test":"TestQueryOne","Output":"    db_test.go:17: preparing the query\n"}
+{"Time":"2026-11-15T19:21:03.477891706Z","Action":"output","Package":"example.com/edge/skippkg","Test":"TestQueryOne","Output":"    db_test.go:18: SAMPLE_DATABASE_URL is not set\n"}
+{"Time":"2026-11-15T19:21:03.477899461Z","Action":"output","Package":"example.com/edge/skippkg","Test":"TestQueryOne","Output":"--- SKIP: TestQueryOne (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-11-15T19:21:03.477902656Z","Action":"skip","Package":"example.com/edge/skippkg","Test":"TestQueryOne","Elapsed":0}
+{"Time":"2026-11-15T19:21:03.477908037Z","Action":"run","Package":"example.com/edge/skippkg","Test":"TestQueryTwo"}
+{"Time":"2026-11-15T19:21:03.477910191Z","Action":"output","Package":"example.com/edge/skippkg","Test":"TestQueryTwo","Output":"=== RUN   TestQueryTwo\n","OutputType":"frame"}
+{"Time":"2026-11-15T19:21:03.477928645Z","Action":"output","Package":"example.com/edge/skippkg","Test":"TestQueryTwo","Output":"    db_test.go:22: SAMPLE_DATABASE_URL is not set\n"}
+{"Time":"2026-11-15T19:21:03.477931931Z","Action":"output","Package":"example.com/edge/skippkg","Test":"TestQueryTwo","Output":"--- SKIP: TestQueryTwo (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-11-15T19:21:03.477933614Z","Action":"skip","Package":"example.com/edge/skippkg","Test":"TestQueryTwo","Elapsed":0}
+{"Time":"2026-11-15T19:21:03.4779368Z","Action":"run","Package":"example.com/edge/skippkg","Test":"TestParent"}
+{"Time":"2026-11-15T19:21:03.477938263Z","Action":"output","Package":"example.com/edge/skippkg","Test":"TestParent","Output":"=== RUN   TestParent\n","OutputType":"frame"}
+{"Time":"2026-11-15T19:21:03.477942561Z","Action":"run","Package":"example.com/edge/skippkg","Test":"TestParent/a"}
+{"Time":"2026-11-15T19:21:03.477943864Z","Action":"output","Package":"example.com/edge/skippkg","Test":"TestParent/a","Output":"=== RUN   TestParent/a\n","OutputType":"frame"}
+{"Time":"2026-11-15T19:21:03.477957219Z","Action":"output","Package":"example.com/edge/skippkg","Test":"TestParent/a","Output":"    s_test.go:6: no a\n"}
+{"Time":"2026-11-15T19:21:03.477959282Z","Action":"output","Package":"example.com/edge/skippkg","Test":"TestParent/a","Output":"--- SKIP: TestParent/a (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-11-15T19:21:03.477961717Z","Action":"skip","Package":"example.com/edge/skippkg","Test":"TestParent/a","Elapsed":0}
+{"Time":"2026-11-15T19:21:03.47796344Z","Action":"run","Package":"example.com/edge/skippkg","Test":"TestParent/b"}
+{"Time":"2026-11-15T19:21:03.477964783Z","Action":"output","Package":"example.com/edge/skippkg","Test":"TestParent/b","Output":"=== RUN   TestParent/b\n","OutputType":"frame"}
+{"Time":"2026-11-15T19:21:03.477973548Z","Action":"output","Package":"example.com/edge/skippkg","Test":"TestParent/b","Output":"    s_test.go:7: no b\n"}
+{"Time":"2026-11-15T19:21:03.477975933Z","Action":"output","Package":"example.com/edge/skippkg","Test":"TestParent/b","Output":"--- SKIP: TestParent/b (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-11-15T19:21:03.477979199Z","Action":"skip","Package":"example.com/edge/skippkg","Test":"TestParent/b","Elapsed":0}
+{"Time":"2026-11-15T19:21:03.477981854Z","Action":"output","Package":"example.com/edge/skippkg","Test":"TestParent","Output":"--- PASS: TestParent (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-11-15T19:21:03.477983487Z","Action":"pass","Package":"example.com/edge/skippkg","Test":"TestParent","Elapsed":0}
+{"Time":"2026-11-15T19:21:03.477985881Z","Action":"run","Package":"example.com/edge/skippkg","Test":"TestRuns"}
+{"Time":"2026-11-15T19:21:03.477987174Z","Action":"output","Package":"example.com/edge/skippkg","Test":"TestRuns","Output":"=== RUN   TestRuns\n","OutputType":"frame"}
+{"Time":"2026-11-15T19:21:03.477989679Z","Action":"output","Package":"example.com/edge/skippkg","Test":"TestRuns","Output":"--- PASS: TestRuns (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-11-15T19:21:03.477998686Z","Action":"pass","Package":"example.com/edge/skippkg","Test":"TestRuns","Elapsed":0}
+{"Time":"2026-11-15T19:21:03.47800094Z","Action":"output","Package":"example.com/edge/skippkg","Output":"PASS\n","OutputType":"frame"}
+{"Time":"2026-11-15T19:21:03.478191585Z","Action":"output","Package":"example.com/edge/skippkg","Output":"ok  \texample.com/edge/skippkg\t0.001s\n"}
+{"Time":"2026-11-15T19:21:03.478447391Z","Action":"pass","Package":"example.com/edge/skippkg","Elapsed":0.002}
+{"Time":"2026-11-15T19:21:03.542271725Z","Action":"start","Package":"example.com/edge/timeoutpkg"}
+{"Time":"2026-11-15T19:21:03.543321782Z","Action":"run","Package":"example.com/edge/timeoutpkg","Test":"TestFast"}
+{"Time":"2026-11-15T19:21:03.543345376Z","Action":"output","Package":"example.com/edge/timeoutpkg","Test":"TestFast","Output":"=== RUN   TestFast\n","OutputType":"frame"}
+{"Time":"2026-11-15T19:21:03.543356106Z","Action":"output","Package":"example.com/edge/timeoutpkg","Test":"TestFast","Output":"--- PASS: TestFast (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-11-15T19:21:03.543361206Z","Action":"pass","Package":"example.com/edge/timeoutpkg","Test":"TestFast","Elapsed":0}
+{"Time":"2026-11-15T19:21:03.543364322Z","Action":"run","Package":"example.com/edge/timeoutpkg","Test":"TestHang"}
+{"Time":"2026-11-15T19:21:03.543366025Z","Action":"output","Package":"example.com/edge/timeoutpkg","Test":"TestHang","Output":"=== RUN   TestHang\n","OutputType":"frame"}
+{"Time":"2026-11-15T19:21:03.543367948Z","Action":"run","Package":"example.com/edge/timeoutpkg","Test":"TestHang/inner"}
+{"Time":"2026-11-15T19:21:03.543369261Z","Action":"output","Package":"example.com/edge/timeoutpkg","Test":"TestHang/inner","Output":"=== RUN   TestHang/inner\n","OutputType":"frame"}
+{"Time":"2026-11-15T19:21:23.546281033Z","Action":"output","Package":"example.com/edge/timeoutpkg","Test":"TestHang/inner","Output":"panic: test timed out after 20s\n"}
+{"Time":"2026-11-15T19:21:23.546308504Z","Action":"output","Package":"example.com/edge/timeoutpkg","Test":"TestHang/inner","Output":"\trunning tests:\n"}
+{"Time":"2026-11-15T19:21:23.546314615Z","Action":"output","Package":"example.com/edge/timeoutpkg","Test":"TestHang/inner","Output":"\t\tTestHang (20s)\n"}
+{"Time":"2026-11-15T19:21:23.546316839Z","Action":"output","Package":"example.com/edge/timeoutpkg","Test":"TestHang/inner","Output":"\t\tTestHang/inner (20s)\n"}
+{"Time":"2026-11-15T19:21:23.546318743Z","Action":"output","Package":"example.com/edge/timeoutpkg","Test":"TestHang/inner","Output":"\n"}
+{"Time":"2026-11-15T19:21:23.546321768Z","Action":"output","Package":"example.com/edge/timeoutpkg","Test":"TestHang/inner","Output":"goroutine 23 [running]:\n"}
+{"Time":"2026-11-15T19:21:23.546325335Z","Action":"output","Package":"example.com/edge/timeoutpkg","Test":"TestHang/inner","Output":"testing.(*M).startAlarm.func1()\n"}
+{"Time":"2026-11-15T19:21:23.546327479Z","Action":"output","Package":"example.com/edge/timeoutpkg","Test":"TestHang/inner","Output":"\t/usr/local/go/src/testing/testing.go:2961 +0x34a\n"}
+{"Time":"2026-11-15T19:21:23.546329863Z","Action":"output","Package":"example.com/edge/timeoutpkg","Test":"TestHang/inner","Output":"created by time.goFunc\n"}
+{"Time":"2026-11-15T19:21:23.546331867Z","Action":"output","Package":"example.com/edge/timeoutpkg","Test":"TestHang/inner","Output":"\t/usr/local/go/src/time/sleep.go:182 +0x2d\n"}
+{"Time":"2026-11-15T19:21:23.546333711Z","Action":"output","Package":"example.com/edge/timeoutpkg","Test":"TestHang/inner","Output":"\n"}
+{"Time":"2026-11-15T19:21:23.546341466Z","Action":"output","Package":"example.com/edge/timeoutpkg","Test":"TestHang/inner","Output":"goroutine 1 [chan receive]:\n"}
+{"Time":"2026-11-15T19:21:23.5463436Z","Action":"output","Package":"example.com/edge/timeoutpkg","Test":"TestHang/inner","Output":"testing.(*T).Run(0x38c6247c8008, {0x555bcf?, 0x38c62471eaa0?}, 0x6d5fa0)\n"}
+{"Time":"2026-11-15T19:21:23.546346385Z","Action":"output","Package":"example.com/edge/timeoutpkg","Test":"TestHang/inner","Output":"\t/usr/local/go/src/testing/testing.go:2268 +0x4f2\n"}
+{"Time":"2026-11-15T19:21:23.54634895Z","Action":"output","Package":"example.com/edge/timeoutpkg","Test":"TestHang/inner","Output":"testing.runTests.func1(0x38c6247c8008)\n"}
+{"Time":"2026-11-15T19:21:23.546351023Z","Action":"output","Package":"example.com/edge/timeoutpkg","Test":"TestHang/inner","Output":"\t/usr/local/go/src/testing/testing.go:2744 +0x37\n"}
+{"Time":"2026-11-15T19:21:23.546352947Z","Action":"output","Package":"example.com/edge/timeoutpkg","Test":"TestHang/inner","Output":"testing.tRunner(0x38c6247c8008, 0x38c62471ebc8)\n"}
+{"Time":"2026-11-15T19:21:23.546355001Z","Action":"output","Package":"example.com/edge/timeoutpkg","Test":"TestHang/inner","Output":"\t/usr/local/go/src/testing/testing.go:2195 +0xea\n"}
+{"Time":"2026-11-15T19:21:23.546357506Z","Action":"output","Package":"example.com/edge/timeoutpkg","Test":"TestHang/inner","Output":"testing.runTests({0x5580b3, 0x10}, {0x55b5f8, 0x1b}, 0x38c62478e0d8, {0x6f19d0, 0x2, 0x2}, {0xc2b69f6ce0618a01, 0x4a81962ce, ...})\n"}
+{"Time":"2026-11-15T19:21:23.546360832Z","Action":"output","Package":"example.com/edge/timeoutpkg","Test":"TestHang/inner","Output":"\t/usr/local/go/src/testing/testing.go:2742 +0x510\n"}
+{"Time":"2026-11-15T19:21:23.546362696Z","Action":"output","Package":"example.com/edge/timeoutpkg","Test":"TestHang/inner","Output":"testing.(*M).Run(0x38c62478c140)\n"}
+{"Time":"2026-11-15T19:21:23.546364928Z","Action":"output","Package":"example.com/edge/timeoutpkg","Test":"TestHang/inner","Output":"\t/usr/local/go/src/testing/testing.go:2602 +0x6af\n"}
+{"Time":"2026-11-15T19:21:23.546366963Z","Action":"output","Package":"example.com/edge/timeoutpkg","Test":"TestHang/inner","Output":"main.main()\n"}
+{"Time":"2026-11-15T19:21:23.546369217Z","Action":"output","Package":"example.com/edge/timeoutpkg","Test":"TestHang/inner","Output":"\t_testmain.go:48 +0x9b\n"}
+{"Time":"2026-11-15T19:21:23.5463713Z","Action":"output","Package":"example.com/edge/timeoutpkg","Test":"TestHang/inner","Output":"\n"}
+{"Time":"2026-11-15T19:21:23.546375499Z","Action":"output","Package":"example.com/edge/timeoutpkg","Test":"TestHang/inner","Output":"goroutine 20 [chan receive]:\n"}
+{"Time":"2026-11-15T19:21:23.546378324Z","Action":"output","Package":"example.com/edge/timeoutpkg","Test":"TestHang/inner","Output":"testing.(*T).Run(0x38c6247c8488, {0x5553ae?, 0x4eda33?}, 0x6d6048)\n"}
+{"Time":"2026-11-15T19:21:23.546380358Z","Action":"output","Package":"example.com/edge/timeoutpkg","Test":"TestHang/inner","Output":"\t/usr/local/go/src/testing/testing.go:2268 +0x4f2\n"}
+{"Time":"2026-11-15T19:21:23.546382352Z","Action":"output","Package":"example.com/edge/timeoutpkg","Test":"TestHang/inner","Output":"example.com/edge/timeoutpkg.TestHang(0x38c6247c8488)\n"}
+{"Time":"2026-11-15T19:21:23.546384265Z","Action":"output","Package":"example.com/edge/timeoutpkg","Test":"TestHang/inner","Output":"\t/work/repo/timeoutpkg/t_test.go:18 +0x3c\n"}
+{"Time":"2026-11-15T19:21:23.546386168Z","Action":"output","Package":"example.com/edge/timeoutpkg","Test":"TestHang/inner","Output":"testing.tRunner(0x38c6247c8488, 0x6d5fa0)\n"}
+{"Time":"2026-11-15T19:21:23.546388103Z","Action":"output","Package":"example.com/edge/timeoutpkg","Test":"TestHang/inner","Output":"\t/usr/local/go/src/testing/testing.go:2195 +0xea\n"}
+{"Time":"2026-11-15T19:21:23.546390046Z","Action":"output","Package":"example.com/edge/timeoutpkg","Test":"TestHang/inner","Output":"created by testing.(*T).Run in goroutine 1\n"}
+{"Time":"2026-11-15T19:21:23.54639204Z","Action":"output","Package":"example.com/edge/timeoutpkg","Test":"TestHang/inner","Output":"\t/usr/local/go/src/testing/testing.go:2260 +0x4d4\n"}
+{"Time":"2026-11-15T19:21:23.546397069Z","Action":"output","Package":"example.com/edge/timeoutpkg","Test":"TestHang/inner","Output":"\n"}
+{"Time":"2026-11-15T19:21:23.546398963Z","Action":"output","Package":"example.com/edge/timeoutpkg","Test":"TestHang/inner","Output":"goroutine 21 [sleep]:\n"}
+{"Time":"2026-11-15T19:21:23.546400786Z","Action":"output","Package":"example.com/edge/timeoutpkg","Test":"TestHang/inner","Output":"time.Sleep(0x3b9aca00)\n"}
+{"Time":"2026-11-15T19:21:23.54640261Z","Action":"output","Package":"example.com/edge/timeoutpkg","Test":"TestHang/inner","Output":"\t/usr/local/go/src/runtime/time.go:368 +0x165\n"}
+{"Time":"2026-11-15T19:21:23.546404463Z","Action":"output","Package":"example.com/edge/timeoutpkg","Test":"TestHang/inner","Output":"example.com/edge/timeoutpkg.background()\n"}
+{"Time":"2026-11-15T19:21:23.546406487Z","Action":"output","Package":"example.com/edge/timeoutpkg","Test":"TestHang/inner","Output":"\t/work/repo/timeoutpkg/t_test.go:10 +0x18\n"}
+{"Time":"2026-11-15T19:21:23.546408551Z","Action":"output","Package":"example.com/edge/timeoutpkg","Test":"TestHang/inner","Output":"created by example.com/edge/timeoutpkg.TestHang in goroutine 20\n"}
+{"Time":"2026-11-15T19:21:23.546411807Z","Action":"output","Package":"example.com/edge/timeoutpkg","Test":"TestHang/inner","Output":"\t/work/repo/timeoutpkg/t_test.go:17 +0x1f\n"}
+{"Time":"2026-11-15T19:21:23.546413761Z","Action":"output","Package":"example.com/edge/timeoutpkg","Test":"TestHang/inner","Output":"\n"}
+{"Time":"2026-11-15T19:21:23.546415644Z","Action":"output","Package":"example.com/edge/timeoutpkg","Test":"TestHang/inner","Output":"goroutine 22 [select (no cases)]:\n"}
+{"Time":"2026-11-15T19:21:23.546417668Z","Action":"output","Package":"example.com/edge/timeoutpkg","Test":"TestHang/inner","Output":"example.com/edge/timeoutpkg.TestHang.func1(0x38c6247c86c8?)\n"}
+{"Time":"2026-11-15T19:21:23.546419611Z","Action":"output","Package":"example.com/edge/timeoutpkg","Test":"TestHang/inner","Output":"\t/work/repo/timeoutpkg/t_test.go:19 +0xf\n"}
+{"Time":"2026-11-15T19:21:23.546422516Z","Action":"output","Package":"example.com/edge/timeoutpkg","Test":"TestHang/inner","Output":"testing.tRunner(0x38c6247c86c8, 0x6d6048)\n"}
+{"Time":"2026-11-15T19:21:23.54642457Z","Action":"output","Package":"example.com/edge/timeoutpkg","Test":"TestHang/inner","Output":"\t/usr/local/go/src/testing/testing.go:2195 +0xea\n"}
+{"Time":"2026-11-15T19:21:23.546426523Z","Action":"output","Package":"example.com/edge/timeoutpkg","Test":"TestHang/inner","Output":"created by testing.(*T).Run in goroutine 20\n"}
+{"Time":"2026-11-15T19:21:23.546433277Z","Action":"output","Package":"example.com/edge/timeoutpkg","Test":"TestHang/inner","Output":"\t/usr/local/go/src/testing/testing.go:2260 +0x4d4\n"}
+{"Time":"2026-11-15T19:21:23.546736101Z","Action":"output","Package":"example.com/edge/timeoutpkg","Output":"FAIL\texample.com/edge/timeoutpkg\t20.004s\n","OutputType":"frame"}
+{"Time":"2026-11-15T19:21:23.54675164Z","Action":"fail","Package":"example.com/edge/timeoutpkg","Elapsed":20.004}

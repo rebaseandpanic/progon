@@ -1,0 +1,66 @@
+"""server.toml (protocol §2): required keys refuse with config_invalid, three keys have documented defaults."""
+
+import tomllib
+import unittest
+
+from progon_server import config
+from progon_server.errors import ProgonError
+from tests.support import SERVER_TOML
+
+
+def document_without(*keys):
+    document = tomllib.loads(SERVER_TOML)
+    for key in keys:
+        table, _, name = key.rpartition(".")
+        target = document[table] if table else document
+        del target[name]
+    return document
+
+
+class ConfigTest(unittest.TestCase):
+    def test_every_required_key_is_refused_when_missing(self):
+        required = ["reserve.cpu", "reserve.memory_mib", "reserve.disk_mib", "reclaim_image",
+                    "runner_uid", "runner_gid", "logs_max_bytes"]
+        for key in required:
+            with self.subTest(key=key):
+                with self.assertRaises(ProgonError) as caught:
+                    config.parse(document_without(key))
+                self.assertEqual(caught.exception.code, "config_invalid")
+                self.assertEqual(caught.exception.details["key"], key)
+
+    def test_documented_defaults_apply_when_keys_are_absent(self):
+        parsed = config.parse(document_without("activation_seconds", "lease_grace_seconds", "retention_days"))
+        self.assertEqual(parsed.activation_seconds, 900)
+        self.assertEqual(parsed.lease_grace_seconds, 600)
+        self.assertEqual(parsed.retention_days, 7)
+
+    def test_wrong_types_are_refused(self):
+        cases = {"runner_uid": "4321", "logs_max_bytes": 10, "reclaim_image": ""}
+        for key, value in cases.items():
+            with self.subTest(key=key):
+                document = tomllib.loads(SERVER_TOML)
+                document[key] = value
+                with self.assertRaises(ProgonError) as caught:
+                    config.parse(document)
+                self.assertEqual(caught.exception.code, "config_invalid")
+
+    def test_buildkit_image_is_optional_and_a_string_when_set(self):
+        self.assertIsNone(config.parse(tomllib.loads(SERVER_TOML)).buildkit_image)
+        document = tomllib.loads(SERVER_TOML)
+        document["buildkit_image"] = "moby/buildkit:v0.35.1-rootless"
+        self.assertEqual(config.parse(document).buildkit_image, "moby/buildkit:v0.35.1-rootless")
+        document["buildkit_image"] = ""
+        with self.assertRaises(ProgonError) as caught:
+            config.parse(document)
+        self.assertEqual((caught.exception.code, caught.exception.details["key"]), ("config_invalid", "buildkit_image"))
+
+    def test_missing_reserve_table_is_refused(self):
+        document = tomllib.loads(SERVER_TOML)
+        del document["reserve"]
+        with self.assertRaises(ProgonError) as caught:
+            config.parse(document)
+        self.assertEqual(caught.exception.code, "config_invalid")
+
+
+if __name__ == "__main__":
+    unittest.main()

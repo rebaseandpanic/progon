@@ -1,0 +1,277 @@
+"""The memory of unreachable VMs (docs/configuration.md "Unreachable VMs"): backoff, its reset, what counts as a
+network failure, and how `status` and `hello` skip or probe a backed-off host."""
+
+import json
+import multiprocessing
+import shutil
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+
+from progon import reach, server
+from progon.reach import BACKOFF_CAP, BACKOFF_FIRST, HostMemory
+from progon.server import Choice, Refused, Server, ServerError, acquire
+from tests.test_server import REQUEST, ROOT, FakeTransport, ok, status
+
+TIMED_OUT = (255, b"", b"ssh: connect to host h1 port 22: Connection timed out\r\n")
+NO_ROUTE = (255, b"", b"ssh: connect to host 2001:db8::1 port 22: No route to host\r\n")
+DENIED = (255, b"", b"u@h1: Permission denied (publickey).\r\n")
+HOST_KEY = (255, b"", b"Host key verification failed.\r\n")
+
+
+class Now:
+    def __init__(self, value=1000.0):
+        self.value = value
+
+    def __call__(self):
+        return self.value
+
+
+def _hammer(home, host, rounds):
+    memory = HostMemory(home)
+    for _ in range(rounds):
+        memory.failed(host, 1e12, "x")  # a call started after every record: each failure counts
+
+
+class MemoryCase(unittest.TestCase):
+    def setUp(self):
+        self.home = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.home)
+        self.now = Now()
+        self.factors = []
+
+    def memory(self, factor=1.0):
+        def rand(low, high):
+            self.factors.append((low, high))
+            return factor
+        return HostMemory(self.home, now=self.now, rand=rand)
+
+
+class BackoffTest(MemoryCase):
+    def test_the_delay_doubles_from_one_minute_up_to_the_cap(self):
+        memory = self.memory()
+        delays = []
+        for _ in range(6):
+            record = memory.failed("u@h1", self.now(), "timeout")
+            delays.append(record["next_probe"] - self.now())
+            self.now.value += 1
+        self.assertEqual(delays, [60, 120, 240, 480, 900, 900])
+        self.assertEqual((BACKOFF_FIRST, BACKOFF_CAP), (60, 900))
+
+    def test_jitter_spreads_the_delay_but_never_past_the_cap(self):
+        record = self.memory(1.2).failed("u@h1", self.now(), "timeout")
+        self.assertEqual(record["next_probe"] - self.now(), 72)
+        self.assertEqual(self.factors, [(0.8, 1.2)])
+        memory = self.memory(1.2)
+        for _ in range(5):
+            self.now.value += 1
+            record = memory.failed("u@h1", self.now(), "timeout")
+        self.assertEqual(record["next_probe"] - self.now(), 900)
+
+    def test_a_host_is_backed_off_until_its_next_probe(self):
+        memory = self.memory()
+        memory.failed("u@h1", self.now(), "timeout")
+        self.assertIsNotNone(memory.backed_off("u@h1"))
+        self.assertIsNone(memory.backed_off("u@h2"))
+        self.now.value += 60
+        self.assertIsNone(memory.backed_off("u@h1"))
+        self.assertIsNotNone(memory.state("u@h1"))  # due for a probe, not forgotten
+
+    def test_an_answer_clears_the_record_and_the_next_failure_starts_over(self):
+        memory = self.memory()
+        for _ in range(3):
+            memory.failed("u@h1", self.now(), "timeout")
+            self.now.value += 1
+        memory.answered("u@h1")
+        self.assertIsNone(memory.state("u@h1"))
+        self.now.value += 1
+        record = memory.failed("u@h1", self.now(), "timeout")
+        self.assertEqual((record["failures"], record["next_probe"] - self.now(), record["since"]), (1, 60, self.now()))
+
+    def test_since_is_the_first_failure_of_the_outage(self):
+        memory = self.memory()
+        first = self.now()
+        memory.failed("u@h1", first, "timeout")
+        self.now.value += 100
+        self.assertEqual(memory.failed("u@h1", self.now(), "timeout")["since"], first)
+
+    def test_calls_in_flight_during_one_outage_advance_the_backoff_once(self):
+        memory = self.memory()
+        started = self.now()
+        self.now.value += 10
+        memory.failed("u@h1", started, "timeout")
+        self.now.value += 1
+        record = memory.failed("u@h1", started, "timeout")
+        self.assertEqual(record["failures"], 1)
+
+    def test_a_failure_of_a_call_older_than_an_answer_does_not_count(self):
+        memory = self.memory()
+        started = self.now()
+        self.now.value += 5
+        memory.answered("u@h1")
+        self.now.value += 5
+        memory.failed("u@h1", started, "timeout")
+        self.assertIsNone(memory.state("u@h1"))
+
+    def test_concurrent_processes_do_not_lose_each_others_failures(self):
+        workers, rounds = 6, 25
+        context = multiprocessing.get_context("fork")
+        processes = [context.Process(target=_hammer, args=(str(self.home), "u@h1", rounds)) for _ in range(workers)]
+        for process in processes:
+            process.start()
+        for process in processes:
+            process.join(60)
+        self.assertEqual([p.exitcode for p in processes], [0] * workers)
+        self.assertEqual(HostMemory(self.home).state("u@h1")["failures"], workers * rounds)
+        files = sorted(p.name for p in (self.home / reach.DIRECTORY).iterdir())
+        self.assertEqual([name for name in files if name.endswith(".tmp")], [])
+        json.loads((self.home / reach.DIRECTORY / [n for n in files if n.endswith(".json")][0]).read_text())
+
+
+class CountsTest(unittest.TestCase):
+    def test_only_network_failures_count(self):
+        cases = [
+            ("ssh_failed", "ssh: connect to host h port 22: Connection timed out", "status", True),
+            ("ssh_failed", "ssh: connect to host h port 22: No route to host", "hello", True),
+            ("ssh_failed", "ssh: connect to host h port 22: Network is unreachable", "acquire", True),
+            ("ssh_failed", "ssh: connect to host h port 22: Connection refused", "status", True),
+            ("ssh_failed", "kex_exchange_identification: read: Connection reset by peer", "status", True),
+            ("ssh_failed", "u@h: Permission denied (publickey).", "status", False),
+            ("ssh_failed", "Host key verification failed.", "status", False),
+            ("ssh_failed", "no reply (exit 255)", "status", False),
+            ("call_timeout", "no reply within 60 s", "status", True),
+            ("call_timeout", "no reply within 60 s", "hello", True),
+            ("call_timeout", "no reply within 120 s", "acquire", False),
+            ("bad_reply", "exit 1: python3: not found", "status", False),
+            ("client_outdated", "m", "status", False),
+            ("draining", "m", "acquire", False),
+        ]
+        for code, message, command, expected in cases:
+            with self.subTest(code=code, message=message, command=command):
+                error = ServerError("vm1", command, code, message)
+                self.assertEqual(reach.counts(error, command), expected)
+
+
+class CallMemoryTest(MemoryCase):
+    def server(self, replies):
+        return Server(FakeTransport(replies), "h1", ROOT, "vm1", memory=self.memory())
+
+    def test_a_network_failure_of_status_backs_the_host_off(self):
+        with self.assertRaises(ServerError):
+            self.server({("h1", "status"): TIMED_OUT}).status("agent")
+        self.assertEqual(self.memory().state("h1")["failures"], 1)
+
+    def test_authentication_and_host_key_failures_are_reported_and_not_remembered(self):
+        for reply in (DENIED, HOST_KEY):
+            with self.subTest(reply=reply):
+                with self.assertRaises(ServerError) as caught:
+                    self.server({("h1", "status"): reply}).status("agent")
+                self.assertEqual(caught.exception.code, "ssh_failed")
+                self.assertIsNone(self.memory().state("h1"))
+
+    def test_a_protocol_refusal_is_an_answer_and_clears_the_record(self):
+        self.memory().failed("h1", self.now(), "timeout")
+        self.now.value += 1
+        body = json.dumps({"ok": False, "error": {"code": "client_outdated", "message": "m",
+                                                  "details": {"server_protocol": 2}}}).encode()
+        with self.assertRaises(server.ClientOutdated):
+            self.server({("h1", "status"): (4, body, b"")}).status("agent")
+        self.assertIsNone(self.memory().state("h1"))
+
+    def test_a_long_call_without_reply_is_not_remembered(self):
+        srv = self.server({("h1", "upload"): TIMED_OUT})
+        with self.assertRaises(ServerError):
+            srv.call("upload")
+        self.assertIsNone(self.memory().state("h1"))
+
+
+class BlockingTransport(FakeTransport):
+    """FakeTransport whose calls to `blocked` hosts wait until `release` is set."""
+
+    def __init__(self, replies, blocked):
+        super().__init__(replies)
+        self.blocked = blocked
+        self.release = threading.Event()
+        self.timeouts = {}
+
+    def run(self, host, argv, stdin=None, stdout=None, timeout=60, interrupt=None):
+        self.timeouts[(host, argv[2])] = timeout
+        if host in self.blocked:
+            self.release.wait(10)
+        return super().run(host, argv, stdin, stdout, timeout, interrupt)
+
+
+class ChoiceTest(MemoryCase):
+    def servers(self, transport, count=2):
+        memory = self.memory()
+        return [Server(transport, "h%d" % n, ROOT, "vm%d" % n, memory=memory) for n in range(1, count + 1)]
+
+    def test_a_backed_off_host_is_not_asked_and_the_choice_names_it(self):
+        self.memory().failed("h2", self.now(), "timeout")
+        transport = FakeTransport({("h1", "status"): status(8, 16384), ("h1", "acquire"): ok(grant_id="g", token="t")})
+        choice = Choice()
+        chosen, _ = acquire(self.servers(transport), REQUEST, choice=choice)
+        self.assertEqual(chosen.label, "vm1")
+        self.assertEqual(transport.commands("h2"), [])
+        self.assertEqual(list(choice.skipped), ["vm2"])
+        self.assertEqual(reach.skipped_text("vm2", choice.skipped["vm2"]),
+                         "vm2 skipped: unreachable since 00:16, next probe 00:17 UTC")
+
+    def test_a_skipped_host_is_a_reason_and_no_never_fits_is_concluded_without_it(self):
+        self.memory().failed("h2", self.now(), "timeout")
+        small = {"cpu": 1, "memory_mib": 8192, "disk_mib": 400000}
+        transport = FakeTransport({("h1", "status"): status(1, 8192, capacity=small)})
+        with self.assertRaises(Refused) as caught:
+            acquire(self.servers(transport), REQUEST)
+        refusal = caught.exception.refusal
+        self.assertFalse(refusal["never_fits"])
+        self.assertEqual(refusal["vm_reasons"]["vm2"]["reason"], server.UNREACHABLE)
+        self.assertEqual(refusal["vm_reasons"]["vm1"]["kind"], "exceeds_static_cap")
+
+    def test_when_every_host_is_backed_off_all_are_probed_with_the_short_limit(self):
+        for host in ("h1", "h2"):
+            self.memory().failed(host, self.now(), "timeout")
+        self.now.value += 1
+        transport = BlockingTransport({("h1", "status"): status(8, 16384), ("h2", "status"): TIMED_OUT,
+                                       ("h1", "acquire"): ok(grant_id="g", token="t")}, ())
+        chosen, _ = acquire(self.servers(transport), REQUEST)
+        self.assertEqual(chosen.label, "vm1")
+        self.assertEqual((transport.timeouts[("h1", "status")], transport.timeouts[("h2", "status")]),
+                         (server.PROBE_SECONDS, server.PROBE_SECONDS))
+        self.assertIsNone(self.memory().state("h1"))
+        self.assertEqual(self.memory().state("h2")["failures"], 2)  # a new attempt that failed again
+
+    def test_a_due_probe_does_not_hold_up_a_vm_that_fits(self):
+        self.memory().failed("h2", self.now(), "timeout")
+        self.now.value += BACKOFF_CAP
+        transport = BlockingTransport({("h1", "status"): status(8, 16384), ("h2", "status"): status(8, 65536),
+                                       ("h1", "acquire"): ok(grant_id="g", token="t")}, ("h2",))
+        try:
+            chosen, _ = acquire(self.servers(transport), REQUEST)
+            self.assertEqual(chosen.label, "vm1")
+            self.assertEqual(transport.timeouts[("h2", "status")], server.PROBE_SECONDS)
+            self.assertEqual(transport.timeouts[("h1", "status")], server.TIMEOUTS["status"])
+            self.assertIsNotNone(self.memory().state("h2"))  # its probe is still going on
+        finally:
+            transport.release.set()
+        # The probe ends in the background and its answer clears the record.
+        for _ in range(100):
+            if self.memory().state("h2") is None:
+                break
+            threading.Event().wait(0.05)
+        self.assertIsNone(self.memory().state("h2"))
+
+    def test_a_due_probe_is_waited_for_when_no_other_vm_fits(self):
+        self.memory().failed("h2", self.now(), "timeout")
+        self.now.value += BACKOFF_CAP
+        transport = BlockingTransport({("h1", "status"): status(1, 1024), ("h2", "status"): status(8, 16384),
+                                       ("h2", "acquire"): ok(grant_id="g2", token="t")}, ("h2",))
+        threading.Timer(0.2, transport.release.set).start()
+        chosen, grant = acquire(self.servers(transport), REQUEST)
+        self.assertEqual((chosen.label, grant.grant_id), ("vm2", "g2"))
+        self.assertIsNone(self.memory().state("h2"))
+
+
+if __name__ == "__main__":
+    unittest.main()

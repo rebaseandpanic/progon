@@ -1,0 +1,105 @@
+"""How long a mutation run will take, from the earlier runs of the same kind, and `--split auto`.
+
+Nothing here contacts a VM. Every mutation run records the work it was given in its plan
+(`work`: the weight of its units and the basis the weight was counted on); with the seconds the run
+took, that is a speed. The estimate for a new selection is the slowest speed of the last few
+finished runs of the same project, kind and basis, times the weight of the selection. Without such
+a run there is no estimate, and progon says so instead of inventing one.
+
+The weight is what the adapter's `split_units` gives: source lines of a package or the changed lines
+(Go, `--since`), the selected lines (Go, `file.go:first-last`), changed lines of a file, or 1 per named target.
+Weights of different bases are not comparable, so only runs of the same basis are used: `since`, `lines`,
+`explicit` or `default`.
+"""
+
+import math
+from pathlib import Path
+
+from . import model, store
+
+HISTORY = 5            # finished runs the speed is taken from: the slowest of them
+AUTO_FILL = 0.6        # `--split auto` aims each part at this share of timeout_seconds; the rest is margin
+AUTO_MAX_PARTS = 4     # the most parts `--split auto` starts
+AUTO_PARTS_WITHOUT_ESTIMATE = 2  # parts when there is nothing to estimate from
+
+
+def basis_of(explicit, since, lines=False):
+    """`lines`: the selection names lines (gomutants `file.go:first-last`); its weight is the selected lines."""
+    return "since" if since is not None else "lines" if lines else "explicit" if explicit else "default"
+
+
+def work_of(units, basis):
+    return {"weight": sum(weight for _, weight in units), "basis": basis}
+
+
+def speed(runs_dir, project, kind, basis):
+    """(seconds per unit of weight, runs used) from the last finished runs, or (None, 0)."""
+    runs_dir = Path(runs_dir)
+    if not runs_dir.is_dir():
+        return None, 0
+    rows = []
+    for path in runs_dir.iterdir():
+        plan_path, report_path = path / "plan.json", path / "report.json"
+        if not plan_path.is_file() or not report_path.is_file():
+            continue
+        try:
+            plan = store.read_json(plan_path)
+            work = plan.get("work") or {}
+            if plan.get("project") != project or plan.get("kind") != kind or work.get("basis") != basis \
+                    or not work.get("weight"):
+                continue
+            report = model.read_report(report_path)
+        except (OSError, ValueError, KeyError):
+            continue
+        seconds = report["meta"].get("seconds")
+        mutants = (report.get("mutation") or {}).get("mutants") or []
+        if not seconds or any(s["status"] == "fail" for s in report["stages"]) \
+                or not any(m["status"] in ("Killed", "Survived", "Timeout") for m in mutants):
+            continue  # a run that did not measure anything says nothing about the speed
+        rows.append((plan_path.stat().st_mtime, seconds / work["weight"]))
+    recent = sorted(rows, reverse=True)[:HISTORY]
+    return (max(rate for _, rate in recent), len(recent)) if recent else (None, 0)
+
+
+def duration(seconds):
+    minutes = max(1, int(round(seconds / 60)))
+    return "%dh %02dm" % divmod(minutes, 60) if minutes >= 60 else "%dm" % minutes
+
+
+def parts_for(units, rate, timeout_seconds):
+    """(number of parts, explanation) for `--split auto`."""
+    total = sum(weight for _, weight in units)
+    most = min(len(units), AUTO_MAX_PARTS)
+    if rate is None:
+        count = min(len(units), AUTO_PARTS_WITHOUT_ESTIMATE)
+        return count, ("no earlier finished run of this kind with the same selection to estimate from; %d part(s); "
+                       "this run records its speed for the next estimate" % count)
+    seconds = rate * total
+    need = math.ceil(seconds / (timeout_seconds * AUTO_FILL))
+    count = max(1, min(most, need))
+    text = "estimated %s in total" % duration(seconds)
+    if count > 1:
+        text += ", about %s per part" % duration(seconds / count)
+    if need > most:
+        text += "; even %d parts do not fit into timeout_seconds=%d" % (most, timeout_seconds)
+    return count, text
+
+
+def warnings(works, rate, runs, profile, labels):
+    """Lines that say which run is estimated beyond timeout_seconds. `labels`: how each run is named."""
+    if rate is None:
+        return []
+    lines = []
+    ceiling = profile.limits["max_timeout_seconds"]
+    for work, label in zip(works, labels):
+        if not work or not work.get("weight"):
+            continue
+        seconds = rate * work["weight"]
+        if seconds <= profile.timeout_seconds:
+            continue
+        advice = ("narrow the targets" if label == "the run" else "raise the number of parts (--split auto picks it)")
+        lines.append("warning: %s is estimated at %s (the slowest of the last %d run(s) of this kind), over "
+                     "timeout_seconds=%d (limit %d): it will not finish in time; %s, or raise --timeout"
+                     % (label, duration(seconds), runs, profile.timeout_seconds, ceiling, advice))
+    return lines
+

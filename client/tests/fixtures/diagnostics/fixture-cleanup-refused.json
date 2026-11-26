@@ -1,0 +1,106 @@
+{
+ "events": [
+  {
+   "at": "2026-11-16T11:52:00Z",
+   "code": null,
+   "http_status": null,
+   "kind": "acquired",
+   "message": ""
+  },
+  {
+   "at": "2026-11-16T11:52:00Z",
+   "code": null,
+   "http_status": null,
+   "kind": "image_ready",
+   "message": "golang:1.27.4-trixie pulled=False"
+  },
+  {
+   "at": "2026-11-16T11:52:01Z",
+   "code": null,
+   "http_status": null,
+   "kind": "uploaded",
+   "message": "4 files, 8609 bytes"
+  },
+  {
+   "at": "2026-11-16T11:52:01Z",
+   "code": null,
+   "http_status": null,
+   "kind": "network_created",
+   "message": "pg-461e894703a0-net"
+  },
+  {
+   "at": "2026-11-16T11:52:01Z",
+   "code": null,
+   "http_status": null,
+   "kind": "container_created",
+   "message": "24229e1e3eb8"
+  },
+  {
+   "at": "2026-11-16T11:52:02Z",
+   "code": null,
+   "http_status": null,
+   "kind": "started",
+   "message": "24229e1e3eb8"
+  },
+  {
+   "at": "2026-11-16T11:52:02+00:00",
+   "code": "not_found",
+   "http_status": 404,
+   "kind": "broker_refusal",
+   "message": "POST /containers/create: No such image: postgres:16-alpine"
+  },
+  {
+   "at": "2026-11-16T11:52:02+00:00",
+   "code": "broker_error",
+   "http_status": 503,
+   "kind": "broker_refusal",
+   "message": "POST /containers/e643183ecf970df7be3379d72f5720bcadcb4fb661d5a35ca491287226c63d2e/wait: Request not completed (BrokenPipeError); inspect state before retry"
+  },
+  {
+   "at": "2026-11-16T11:52:20+00:00",
+   "code": "runner_protected",
+   "http_status": 403,
+   "kind": "broker_refusal",
+   "message": "DELETE /containers/progon--115157-9422-pg: The run container is managed by the server"
+  },
+  {
+   "at": "2026-11-16T11:52:20Z",
+   "code": null,
+   "http_status": null,
+   "kind": "exited",
+   "message": "exit code 0"
+  },
+  {
+   "at": "2026-11-16T11:52:20Z",
+   "code": null,
+   "http_status": null,
+   "kind": "results_exported",
+   "message": ""
+  }
+ ],
+ "grant_id": "461e894703a044e49b124a2edf3590ca",
+ "refusal_digest": {
+  "dropped": false,
+  "groups": [
+   {
+    "count": 1,
+    "error_code": "broker_error",
+    "http_status": 503,
+    "last_event_time": "2026-11-16T11:52:02+00:00"
+   },
+   {
+    "count": 1,
+    "error_code": "not_found",
+    "http_status": 404,
+    "last_event_time": "2026-11-16T11:52:02+00:00"
+   },
+   {
+    "count": 1,
+    "error_code": "runner_protected",
+    "http_status": 403,
+    "last_event_time": "2026-11-16T11:52:20+00:00"
+   }
+  ]
+ },
+ "state": "exited"
+}

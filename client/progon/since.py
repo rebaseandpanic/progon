@@ -1,0 +1,256 @@
+"""`--since REF`: aim a mutation run at the lines changed since REF.
+
+The base is `git merge-base REF HEAD`, the fork point, not the end of REF:
+naming a branch would otherwise sweep in everything merged into it since.
+The change set is the working tree against that base, including untracked
+files that are not ignored, limited to what the snapshot contains. A moved file
+(git's rename detection) has both paths in the change set: the patch deletes the
+old path and adds the new one, so the base rebuilt in the runner has the file at
+its old path and git there reports a rename with only the edited lines, as it does
+in the repository; `changes` lists those lines under the new path.
+
+Two products:
+- `changes`: {path: [[first, last], ...]} line ranges of the new side, for
+  tools that take line ranges (StrykerJS `--mutate file:a-b`);
+- `patch`: a binary git patch base → working tree. Tools that need git history
+  (gomutants `--changed-since`, Stryker.NET `--since`) set `needs_patch`, and the
+  runner script rebuilds a throwaway repository around the snapshot in two stages:
+  `since` (before `preparation`) reverts the patch on the snapshot as it came, and
+  `since-repo` (after it) commits the base, tagged BASE_TAG, and the change on top,
+  with what `prepare` did to the snapshot on both sides (`stage_lines`, `repo_lines`).
+"""
+
+import re
+import subprocess
+from shlex import quote as q
+
+from .errors import ProgonError, UsageError
+from .snapshot import excluded, list_files
+
+HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
+BASE_TAG = "progon-since-base"
+
+
+def _git(repo, *args, ok=(0,)):
+    result = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, check=False)
+    if result.returncode not in ok:
+        lines = result.stderr.decode(errors="replace").strip().splitlines()
+        raise ProgonError("snapshot", "%s: git %s failed: %s" % (repo, args[0], lines[-1] if lines else result.returncode))
+    return result.stdout
+
+
+def compute(profile, ref):
+    """Return {"ref", "base", "changes", "patch"} for a single-source profile."""
+    if len(profile.sources) != 1 or profile.sources[0]["dest"] != ".":
+        raise UsageError("--since needs a profile with one [[source]] at dest \".\"")
+    source = profile.sources[0]
+    repo = source["repo"]
+    verify = subprocess.run(["git", "-C", str(repo), "rev-parse", "--verify", "-q", ref + "^{commit}"],
+                            capture_output=True, check=False)
+    if verify.returncode != 0:
+        raise UsageError("--since: %s is not a commit in %s" % (ref, repo))
+    base = _git(repo, "merge-base", ref, "HEAD").decode().strip()
+    in_snapshot = set(n for n in list_files(repo) if not excluded(n, source["exclude"]))
+    # --no-renames: a moved file's old path is part of the change too, so the base keeps the file there.
+    tracked = [n for n in _git(repo, "diff", "--relative", "--no-renames", "--name-only", "-z", base).decode(
+        errors="surrogateescape").split("\0") if n]
+    untracked = [n for n in _git(repo, "ls-files", "-z", "--others", "--exclude-standard").decode(
+        errors="surrogateescape").split("\0") if n]
+    changed = sorted(n for n in tracked if n in in_snapshot or not (repo / n).exists() and not excluded(n, source["exclude"]))
+    new_files = sorted(n for n in untracked if n in in_snapshot)
+
+    patch = b""
+    changes = {}
+    if changed:
+        patch += _git(repo, "diff", "--relative", "--no-renames", "--binary", "--full-index", base, "--", *changed)
+        # The lines git reports in the repository: a moved file counts only its edited lines.
+        unified = _git(repo, "diff", "--relative", "--find-renames", "--unified=0", "--no-color", base, "--",
+                       *changed).decode(errors="replace")
+        current = None
+        for line in unified.splitlines():
+            if line.startswith("+++ "):
+                current = line[6:] if line.startswith("+++ b/") else None
+            elif current and line.startswith("@@"):
+                match = HUNK_RE.match(line)
+                if match:
+                    first = int(match.group(1))
+                    count = int(match.group(2)) if match.group(2) is not None else 1
+                    if count > 0:
+                        changes.setdefault(current, []).append([first, first + count - 1])
+    for name in new_files:
+        patch += _git(repo, "diff", "--binary", "--full-index", "--no-index", "--", "/dev/null", name, ok=(0, 1))
+        with open(repo / name, "rb") as handle:
+            lines = handle.read().count(b"\n") or 1
+        changes[name] = [[1, lines]]
+    return {"ref": ref, "base": base, "changes": changes, "patch": patch}
+
+
+# A line selection (`selection["lines"]`, {snapshot-relative file: [[first, last], ...]}): a tool that only filters
+# by `git diff` (gomutants `--changed-since`) is aimed at those lines by a synthetic base that differs from the
+# snapshot on exactly them. The runner builds it with the same two stages; LINES_FILE holds the lines the tool
+# must be told, and the stage `since-repo` checks that the diff says exactly that.
+LINES_FILE = "since-lines.tsv"
+LINES_DRIVER = "progon-lines"
+# Each line is prefixed with its number before git compares the files, so every line is unique and a line is matched
+# only with the line of the same number: an unchanged line equal to a selected one nearby can no longer be aligned
+# with it, which moves the reported lines. Both sides have the same number of lines, so the numbers of the reported
+# lines are those of the files.
+LINES_TEXTCONV = "awk '{ printf \"%d:%s\\n\", NR, $0 }'"
+CONTEXT = 3  # lines of context in the synthetic patch, as git writes them
+
+
+def base_line(number, line):
+    """The base's version of selected line `number` (bytes with its line break): any other text, same line break."""
+    ending = b"\r\n" if line.endswith(b"\r\n") else b"\n" if line.endswith(b"\n") else b""
+    text = b"// progon: line %d of the base of the line selection" % number
+    return text + (b" " if text + ending == line else b"") + ending
+
+
+def lines_base(src, lines):
+    """(patch, lines file) of a line selection over the snapshot in `src`.
+
+    The patch goes from the synthetic base to the snapshot (the stage `since` reverts it, like the patch of
+    `--since`); every selected line is replaced in the base by `base_line`. The lines file is `path<TAB>first<TAB>
+    last` per range, sorted, as the stage `since-repo` reads the diff back.
+    """
+    from .targets import merge_ranges, text_lines
+    patch = []
+    table = []
+    for path in sorted(lines):
+        ranges = merge_ranges(lines[path])
+        with open(src / path, "rb") as handle:
+            current = text_lines(handle.read())
+        selected = {n for first, last in ranges for n in range(first, last + 1)}
+        name = path.encode("utf-8", "surrogateescape")
+        patch.append(b"diff --git a/%s b/%s\n--- a/%s\n+++ b/%s\n" % (name, name, name, name))
+        for first, last in _hunks(ranges, len(current)):
+            patch.append(b"@@ -%d,%d +%d,%d @@\n" % (first, last - first + 1, first, last - first + 1))
+            for number in range(first, last + 1):
+                line = current[number - 1]
+                if number in selected:
+                    patch += [b"-" + _ended(base_line(number, line)), b"+" + _ended(line)]
+                else:
+                    patch.append(b" " + _ended(line))
+        table += [b"%s\t%d\t%d\n" % (name, first, last) for first, last in ranges]
+    return b"".join(patch), b"".join(table)
+
+
+def _hunks(ranges, count):
+    """The line spans of the hunks of a patch that changes `ranges`: each with CONTEXT lines around, joined where
+    they touch."""
+    hunks = []
+    for first, last in ranges:
+        first, last = max(1, first - CONTEXT), min(count, last + CONTEXT)
+        if hunks and first <= hunks[-1][1] + 1:
+            hunks[-1][1] = last
+        else:
+            hunks.append([first, last])
+    return hunks
+
+
+def _ended(line):
+    return line if line.endswith(b"\n") else line + b"\n\\ No newline at end of file\n"
+
+
+def lines_repo_lines(repo_dir, lines_path):
+    """The end of stage `since-repo` for a line selection: the numbering diff driver, then the check that the diff a
+    tool asks git for (gomutants: `git diff --unified=0 --no-color --no-ext-diff --merge-base BASE_TAG`) reports
+    exactly the selected lines. A difference fails the stage: a file `prepare` rewrote is also in the diff."""
+    git = "git -C %s" % q(repo_dir)
+    log = '>> "$P/$PROGON_STAGE.log" 2>&1'
+    awk = (r'/^\+\+\+ / { p = substr($0, 5); sub(/\t.*/, "", p); if (p == "/dev/null") p = ""; '
+           r'else if (p ~ /^b\//) p = substr(p, 3); next } '
+           r'/^@@/ && p != "" { n = split($3, r, ","); s = substr(r[1], 2) + 0; c = (n > 1) ? r[2] + 0 : 1; '
+           r'if (c > 0) printf "%s\t%d\t%d\n", p, s, s + c - 1 }')
+    merge = (r'{ if ($1 == p && $2 == l + 1) { l = $3; next } if (p != "") printf "%s\t%d\t%d\n", p, f, l; '
+             r'p = $1; f = $2; l = $3 } END { if (p != "") printf "%s\t%d\t%d\n", p, f, l }')
+    return [
+        'progon_since_info="$(%s rev-parse --absolute-git-dir 2>> "$P/$PROGON_STAGE.log")/info" || stage_fail 1' % git,
+        'mkdir -p "$progon_since_info" && printf \'*.go diff=%s\\n\' > "$progon_since_info/attributes" || stage_fail 1'
+        % LINES_DRIVER,
+        "%s config diff.%s.textconv %s %s && %s config core.quotePath false %s || stage_fail 1"
+        % (git, LINES_DRIVER, q(LINES_TEXTCONV), log, git, log),
+        '%s diff --unified=0 --no-color --no-ext-diff --merge-base %s > "$W/since-lines.diff" 2>> "$P/$PROGON_STAGE.log"'
+        " || stage_fail 1" % (git, BASE_TAG),
+        "awk %s \"$W/since-lines.diff\" | LC_ALL=C sort -t \"$(printf '\\t')\" -k1,1 -k2,2n "
+        "| awk -F'\\t' %s > \"$W/since-lines.got\" || stage_fail 1" % (q(awk), q(merge)),
+        "LC_ALL=C sort -t \"$(printf '\\t')\" -k1,1 -k2,2n %s > \"$W/since-lines.want\" || stage_fail 1" % q(lines_path),
+        'if [ "$(cat "$W/since-lines.want")" != "$(cat "$W/since-lines.got")" ]; then',
+        "  { printf 'the diff of the line selection differs from the selected lines (a file prepare rewrote?)\\n';"
+        " printf 'selected:\\n'; head -n 20 \"$W/since-lines.want\"; printf 'git diff says:\\n';"
+        ' head -n 20 "$W/since-lines.got"; } %s' % log,
+        "  stage_fail 1",
+        "fi",
+    ]
+
+
+# `git merge-index` runs this for each path that both the change and `prepare` touched: the base keeps its own
+# version of the path (stage 2), or goes without the path when the change added it. Arguments: the blobs of
+# stages 1-3 (empty when absent), the path, the modes of stages 1-3.
+KEEP_BASE = """#!/bin/sh
+if [ -n "$2" ]; then exec git update-index --cacheinfo "$6" "$2" "$4"; fi
+exec git update-index --force-remove -- "$4"
+"""
+
+
+def stage_lines(repo_dir, patch_path):
+    """Stage `since`, run before `preparation`: the trees of the change and of its base, from the snapshot as it came.
+
+    The patch was made from these very files, so it reverts cleanly here; after `prepare` has rewritten some of
+    them it may not. Any git failure fails the stage with git's own message as the last line of since.log.
+    """
+    git = "git -C %s" % q(repo_dir)
+    log = '>> "$P/$PROGON_STAGE.log" 2>&1'
+    return [
+        "stage_begin since",
+        "if ! command -v git >/dev/null 2>&1; then printf 'git is needed for --since\\n' %s; stage_fail 1; fi" % log,
+        "%s init -q %s || stage_fail 1" % (git, log),
+        "%s config user.name progon %s && %s config user.email progon@localhost %s && "
+        "%s config commit.gpgsign false %s || stage_fail 1" % (git, log, git, log, git, log),
+        "%s add -A %s || stage_fail 1" % (git, log),
+        'progon_since_change=$(%s write-tree 2>> "$P/$PROGON_STAGE.log") || stage_fail 1' % git,
+        "if [ -s %s ]; then %s apply -R --cached --whitespace=nowarn %s %s || stage_fail 1; fi"
+        % (q(patch_path), git, q(patch_path), log),
+        'progon_since_base=$(%s write-tree 2>> "$P/$PROGON_STAGE.log") || stage_fail 1' % git,
+        "stage_ok",
+    ]
+
+
+def repo_lines(repo_dir, lines_path=None):
+    """Stage `since-repo`, run after `preparation`: the git repository the tool asks for the change.
+
+    HEAD is the tree as `prepare` left it (the working tree, so git sees no uncommitted edit). The tag BASE_TAG is
+    the base of the change with what `prepare` did to every other path: a three-way read-tree of (change, base,
+    prepared) takes the prepared version of a path the change left alone and the base version of a path only the
+    change touched; a path both touched keeps the base version (KEEP_BASE). So the diff since the tag is the
+    change's own paths, and a file `prepare` rewrites (a package reference, generated code, build output) is not
+    part of it unless the change touched it too. The commit of the change is a child of the base, so files the
+    change adds are tracked: untracked ones are invisible to a tool asking git for the diff since the tag.
+
+    `lines_path`: the LINES_FILE of a line selection, checked against the diff (`lines_repo_lines`).
+    """
+    git = "git -C %s" % q(repo_dir)
+    log = '>> "$P/$PROGON_STAGE.log" 2>&1'
+    index = 'GIT_INDEX_FILE="$W/since.index"'
+    return [
+        "stage_begin since-repo",
+        "%s add -A %s || stage_fail 1" % (git, log),
+        'progon_since_prepared=$(%s write-tree 2>> "$P/$PROGON_STAGE.log") || stage_fail 1' % git,
+        "cat > \"$W/since-keep-base\" <<'PROGON_KEEP_BASE_EOF'",
+        KEEP_BASE.rstrip("\n"),
+        "PROGON_KEEP_BASE_EOF",
+        'chmod 755 "$W/since-keep-base" && rm -f "$W/since.index" || stage_fail 1',
+        'env %s %s read-tree -i -m --aggressive "$progon_since_change" "$progon_since_base" "$progon_since_prepared" %s'
+        " || stage_fail 1" % (index, git, log),
+        'env %s %s merge-index -o "$W/since-keep-base" -a %s || stage_fail 1' % (index, git, log),
+        'progon_since_tree=$(env %s %s write-tree 2>> "$P/$PROGON_STAGE.log") || stage_fail 1' % (index, git),
+        "progon_since_commit=$(%s commit-tree \"$progon_since_tree\" -m 'progon: base of the change' "
+        '</dev/null 2>> "$P/$PROGON_STAGE.log") || stage_fail 1' % git,
+        '%s tag -f %s "$progon_since_commit" %s || stage_fail 1' % (git, BASE_TAG, log),
+        "progon_since_head=$(%s commit-tree \"$progon_since_prepared\" -p \"$progon_since_commit\" "
+        "-m 'progon: the change' </dev/null 2>> \"$P/$PROGON_STAGE.log\") || stage_fail 1" % git,
+        '%s reset -q "$progon_since_head" %s || stage_fail 1' % (git, log),
+    ] + (lines_repo_lines(repo_dir, lines_path) if lines_path else []) + [
+        "stage_ok",
+    ]
+

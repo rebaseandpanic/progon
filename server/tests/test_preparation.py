@@ -1,0 +1,621 @@
+"""Image preparation (protocol §5): intent before native work, the flock held to the terminal record, recovery."""
+
+import fcntl
+import io
+import json
+import urllib.parse
+import os
+import subprocess
+import sys
+import tarfile
+import unittest
+from pathlib import Path
+
+from progon_server import preparation
+from progon_server.broker.context import process_start_ticks
+from progon_server.broker.errors import BrokerError
+from tests.broker_fakes import GID, FakeNative, image_id, lock_is_held, make_root, remove_root, write_grant
+
+GIB = 1024**3
+
+
+def stale_job(root, job_id, *, state="running", kind="pull", pid=None, ticks=None, grant_id=GID, **extra):
+    """A job record as an earlier process left it (the documented on-disk record)."""
+    directory = Path(root) / "state" / "preparations"
+    directory.mkdir(parents=True, exist_ok=True)
+    record = {"job_id": job_id, "grant_id": grant_id, "owner": "alice", "kind": kind, "state": state,
+              "started_at": "2026-11-16T08:57:57+00:00", "finished_at": None, "pid": pid,
+              "pid_start_ticks": ticks, "error_code": None, "image_id": None, **extra}
+    (directory / f"{job_id}.json").write_text(json.dumps(record))
+
+
+def job_record(root, job_id):
+    return json.loads((Path(root) / "state" / "preparations" / f"{job_id}.json").read_text())
+
+
+def job_state(root, job_id):
+    return job_record(root, job_id)["state"]
+
+
+def dead_pid():
+    process = subprocess.Popen([sys.executable, "-c", "pass"])
+    process.wait()
+    return process.pid
+
+
+def tar_bytes(members):
+    """members: list of (name, data bytes | None for a directory | ('symlink', target))."""
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w") as archive:
+        for name, data in members:
+            info = tarfile.TarInfo(name)
+            if data is None:
+                info.type = tarfile.DIRTYPE
+                archive.addfile(info)
+            elif isinstance(data, tuple):
+                info.type = tarfile.SYMTYPE
+                info.linkname = data[1]
+                archive.addfile(info)
+            else:
+                info.size = len(data)
+                archive.addfile(info, io.BytesIO(data))
+    return buffer.getvalue()
+
+
+class PullTest(unittest.TestCase):
+    def setUp(self):
+        self.root = make_root(disk_mib=1024)
+        self.addCleanup(remove_root, self.root)
+        self.grant = write_grant(self.root, disk_mib=1024)
+        self.native = FakeNative()
+
+    def test_cached_image_is_not_pulled_and_reports_its_id(self):
+        self.native.images["alpine:3.20"] = {"Id": image_id("1"), "Os": "linux", "Architecture": "amd64"}
+        result = preparation.pull(self.root, self.grant, "alpine:3.20", native=self.native)
+        self.assertEqual(result, {"image_id": image_id("1"), "pulled": False})
+        self.assertEqual(self.native.pulls, [])
+        self.assertEqual(preparation.pending(self.root), [])
+
+    def test_missing_image_is_pulled_after_the_intent_and_under_the_flock(self):
+        seen = {}
+
+        def during():
+            seen["pending"] = [(job["kind"], job["state"], job["reference"]) for job in preparation.pending(self.root)]
+            seen["locked"] = lock_is_held(self.root)
+
+        self.native.during_native = during
+        result = preparation.pull(self.root, self.grant, "alpine:3.20", native=self.native)
+        self.assertEqual(result, {"image_id": image_id("c"), "pulled": True})
+        self.assertEqual(seen["pending"], [("pull", "running", "alpine:3.20")])
+        self.assertTrue(seen["locked"])
+        self.assertEqual(self.native.pulls, [("alpine:3.20", "linux/amd64")])
+        self.assertFalse(lock_is_held(self.root))
+        self.assertEqual(preparation.pending(self.root), [])
+        self.assertIn(image_id("c"), preparation.grant_image_ids(self.root, GID))
+
+    def hold_flock(self):
+        """Another preparation holds the VM-wide flock (an open file description of its own) for the test."""
+        (self.root / "state").mkdir(exist_ok=True)
+        fd = os.open(self.root / "state" / "preparation.lock", os.O_RDWR | os.O_CREAT, 0o600)
+        self.addCleanup(os.close, fd)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+
+    def test_a_cached_image_without_a_record_is_answered_while_another_preparation_holds_the_flock(self):
+        self.native.images["alpine:3.20"] = {"Id": image_id("1"), "Os": "linux", "Architecture": "amd64"}
+        own = os.getpid()
+        stale_job(self.root, "b" * 24, pid=own, ticks=process_start_ticks(own), grant_id="e" * 32)
+        self.hold_flock()
+        result = preparation.pull(self.root, self.grant, "alpine:3.20", native=self.native, wait_seconds=0.3,
+                                  record_cache_hit=False)
+        self.assertEqual(result, {"image_id": image_id("1"), "pulled": False})
+        self.assertEqual(self.native.pulls, [])
+        self.assertEqual([job["job_id"] for job in preparation.list_jobs(self.root)], ["b" * 24])
+        self.assertEqual(job_state(self.root, "b" * 24), "running")
+
+    def test_a_cached_image_by_config_digest_is_answered_by_the_daemon_id_without_the_flock(self):
+        config, daemon_id = image_id("6"), "sha256:" + "a" * 63 + "0"
+
+        class ContainerdStore:
+            """Names the image by its manifest digest only; the config digest is in the lookup index."""
+
+            def get_or_none(self, path):
+                return {"Id": daemon_id} if urllib.parse.unquote(path.split("/")[2]) == daemon_id else None
+
+            def _image(self, reference):
+                if reference == daemon_id:
+                    return {"Id": daemon_id, "Os": "linux", "Architecture": "amd64"}
+                return None
+
+        native = FakeNative(docker=ContainerdStore())
+        (self.root / "state" / "image-config-ids.json").write_text(
+            json.dumps({"configs": {config: daemon_id}, "scanned": []}))
+        self.hold_flock()
+        result = preparation.pull(self.root, self.grant, config, native=native, wait_seconds=0.3,
+                                  record_cache_hit=False)
+        self.assertEqual(result, {"image_id": daemon_id, "pulled": False})
+        self.assertEqual(native.pulls, [])
+
+    def test_a_missing_image_without_a_record_still_waits_for_the_flock(self):
+        self.hold_flock()
+        with self.assertRaises(BrokerError) as caught:
+            preparation.pull(self.root, self.grant, "alpine:3.20", native=self.native, wait_seconds=0.3,
+                             record_cache_hit=False)
+        self.assertEqual(caught.exception.code, "preparation_busy")
+        self.assertEqual(self.native.pulls, [])
+
+    def test_a_missing_image_without_a_record_is_pulled_and_recorded_like_any_pull(self):
+        result = preparation.pull(self.root, self.grant, "alpine:3.20", native=self.native, record_cache_hit=False)
+        self.assertEqual(result, {"image_id": image_id("c"), "pulled": True})
+        self.assertEqual(self.native.pulls, [("alpine:3.20", "linux/amd64")])
+        self.assertIn(image_id("c"), preparation.grant_image_ids(self.root, GID))
+
+    def test_a_cached_image_without_a_record_is_refused_to_a_closed_grant_and_for_another_platform(self):
+        self.native.images["arm:1"] = {"Id": image_id("2"), "Os": "linux", "Architecture": "arm64"}
+        with self.assertRaises(BrokerError) as caught:
+            preparation.pull(self.root, self.grant, "arm:1", native=self.native, record_cache_hit=False)
+        self.assertEqual(caught.exception.code, "unsupported_image_platform")
+        self.native.images["alpine:3.20"] = {"Id": image_id("1"), "Os": "linux", "Architecture": "amd64"}
+        closed = write_grant(self.root, disk_mib=1024, state="released")
+        with self.assertRaises(BrokerError) as caught:
+            preparation.pull(self.root, closed, "alpine:3.20", native=self.native, record_cache_hit=False)
+        self.assertEqual(caught.exception.code, "grant_closed")
+        self.assertEqual(preparation.list_jobs(self.root), [])
+
+    def test_registry_refusals_are_classified_as_auth_denied(self):
+        for text in (b"Error response from daemon: error from registry: access forbidden",
+                     b"Error response from daemon: Head \"https://r/v2/x\": denied"):
+            self.native.pull_exit = 1
+            self.native.pull_stderr = text
+            with self.assertRaises(BrokerError) as caught:
+                preparation.pull(self.root, self.grant, "r.example/x:1", native=self.native)
+            self.assertEqual(caught.exception.details["reason"], "registry_auth_denied")
+
+    def test_a_refused_anonymous_token_is_auth_denied_and_its_cause_is_reported_without_the_token_query(self):
+        # The registry refusing dockerd's anonymous token request (the form dockerd reports it in).
+        self.native.pull_exit = 1
+        self.native.pull_stderr = (
+            b"Error response from daemon: Head \"https://registry.example/v2/team/app/manifests/1\": failed to fetch "
+            b"anonymous token: unexpected status from GET request to "
+            b"https://registry.example/jwt/auth?scope=repository%3Ateam%2Fapp%3Apull&service=container_registry: "
+            b"403 Forbidden\n")
+        with self.assertRaises(BrokerError) as caught:
+            preparation.pull(self.root, self.grant, "registry.example/team/app:1", native=self.native)
+        error = caught.exception
+        self.assertEqual(error.details["reason"], "registry_auth_denied")
+        self.assertEqual(error.details["cause"],
+                         "Head \"https://registry.example/v2/team/app/manifests/1\": failed to fetch anonymous token: "
+                         "unexpected status from GET request to https://registry.example/jwt/auth?***: 403 Forbidden")
+        self.assertEqual(error.message, "docker pull failed (registry_auth_denied): " + error.details["cause"])
+
+    def test_the_pull_cause_is_the_last_line_without_credentials_and_bounded(self):
+        cases = [
+            ("docker CLI on 29.9 (observed)", b"Error response from daemon: error from registry: access forbidden\n",
+             "error from registry: access forbidden"),
+            ("last non-empty line", b"Pulling from x\nError response from daemon: manifest unknown\n\n",
+             "manifest unknown"),
+            ("credentials in a URL", b"Get \"https://bob:s3cret@r.example/v2/\": x509: unknown authority",
+             "Get \"https://***@r.example/v2/\": x509: unknown authority"),
+            ("bearer token", b"denied: Authorization: Bearer abc.def-123 rejected",
+             "denied: Authorization: Bearer *** rejected"),
+            ("prose about credentials", b"Error response from daemon: no basic auth credentials",
+             "no basic auth credentials"),
+            ("token assignment", b"unauthorized: password=hunter2 token=t0k",
+             "unauthorized: password=*** token=***"),
+            ("jwt and personal token", b"denied for eyJhbGciOi.eyJzdWIi.c2ln and glpat-AbCd_123",
+             "denied for *** and ***"),
+            ("control characters", b"bad\x1b[31m red\tline", "bad [31m red line"),
+            ("empty", b"  \n", ""),
+        ]
+        for label, stderr, expected in cases:
+            with self.subTest(label):
+                self.assertEqual(preparation.pull_cause(stderr), expected)
+        long_cause = preparation.pull_cause(b"x" * 1000)
+        self.assertEqual(len(long_cause), preparation.CAUSE_CHARS)
+        self.assertTrue(long_cause.endswith("..."))
+
+    def test_failed_pull_reports_the_classified_reason_and_leaves_nothing_pending(self):
+        self.native.pull_exit = 1
+        self.native.pull_stderr = b"Error response from daemon: manifest unknown: manifest unknown"
+        with self.assertRaises(BrokerError) as caught:
+            preparation.pull(self.root, self.grant, "alpine:9.99", native=self.native)
+        self.assertEqual(caught.exception.code, "image_pull_failed")
+        self.assertEqual(caught.exception.exit_code, 12)
+        self.assertEqual(caught.exception.details["reason"], "reference_not_found")
+        self.assertEqual(preparation.pending(self.root), [])
+        self.assertFalse(lock_is_held(self.root))
+
+    def test_refusals_before_any_native_work(self):
+        cases = [
+            ("invalid reference", "-oops", None, "invalid_image"),
+            ("url reference", "http://registry/x", None, "invalid_image"),
+            ("disk below floor plus budget", "alpine:3.20", 5 * GIB + 1024 * 1024 * 1024 - 1, "insufficient_disk"),
+        ]
+        for label, reference, free, code in cases:
+            with self.subTest(label):
+                native = FakeNative(free_bytes=free if free is not None else 100 * GIB)
+                with self.assertRaises(BrokerError) as caught:
+                    preparation.pull(self.root, self.grant, reference, native=native)
+                self.assertEqual(caught.exception.code, code)
+                self.assertEqual(native.pulls, [])
+
+    def test_closed_grant_cannot_prepare(self):
+        write_grant(self.root, state="released")
+        with self.assertRaises(BrokerError) as caught:
+            preparation.pull(self.root, self.grant, "alpine:3.20", native=self.native)
+        self.assertEqual(caught.exception.code, "grant_closed")
+
+    def test_a_grant_closed_by_its_release_after_admission_ends_the_job_before_native_work(self):
+        grant_path = self.root / "state" / "grants" / f"{GID}.json"
+
+        def release_starts(path):  # the last step of the admission: the release closes the grant right after it
+            grant_path.write_text(json.dumps(dict(json.loads(grant_path.read_text()), closing="released")))
+            return 100 * GIB
+
+        self.native.disk_free = release_starts
+        with self.assertRaises(BrokerError) as caught:
+            preparation.pull(self.root, self.grant, "alpine:3.20", native=self.native)
+        self.assertEqual(caught.exception.code, "grant_closed")
+        self.assertEqual(self.native.pulls, [])
+        self.assertEqual(preparation.pending(self.root), [])
+        (job,) = preparation.grant_jobs(self.root, GID)
+        self.assertEqual((job["state"], job["error_code"]), ("failed", "grant_closed"))
+
+    def test_non_amd64_image_is_refused(self):
+        self.native.images["arm:1"] = {"Id": image_id("2"), "Os": "linux", "Architecture": "arm64"}
+        with self.assertRaises(BrokerError) as caught:
+            preparation.pull(self.root, self.grant, "arm:1", native=self.native)
+        self.assertEqual(caught.exception.code, "unsupported_image_platform")
+
+    def test_reference_from_docker_api_query(self):
+        cases = [
+            ({"fromImage": ["alpine"], "tag": ["3.20"]}, "alpine:3.20"),
+            ({"fromImage": ["alpine"], "tag": ["sha256:" + "f" * 64]}, "alpine@sha256:" + "f" * 64),
+            ({"fromImage": ["registry.example:5000/team/app"], "tag": ["1"]}, "registry.example:5000/team/app:1"),
+        ]
+        for query, expected in cases:
+            with self.subTest(expected):
+                self.assertEqual(preparation.reference_from_query(query), expected)
+        with self.assertRaises(BrokerError) as caught:
+            preparation.reference_from_query({"fromSrc": ["-"]})
+        self.assertEqual(caught.exception.code, "invalid_pull")
+
+
+class RecoveryTest(unittest.TestCase):
+    def setUp(self):
+        self.root = make_root()
+        self.addCleanup(remove_root, self.root)
+        self.grant = write_grant(self.root)
+        self.native = FakeNative()
+        self.native.images["alpine:3.20"] = {"Id": image_id("1"), "Os": "linux", "Architecture": "amd64"}
+
+    def test_abandoned_jobs_are_failed_by_the_flock_holder(self):
+        dead = dead_pid()
+        own = os.getpid()
+        cases = [
+            ("running without pid", {"state": "running"}),
+            ("running with a dead pid", {"state": "running", "pid": dead, "ticks": "1"}),
+            ("running with a reused pid", {"state": "running", "pid": own, "ticks": "not-the-start-time"}),
+            ("build without pid", {"state": "running", "kind": "build"}),
+            # An in-process job's request held the flock until its terminal write: a live, matching
+            # pid (the long-lived broker) does not keep it running.
+            ("in-process build of a live process", {"state": "running", "kind": "build", "pid": own,
+                                                    "ticks": process_start_ticks(own), "holder": "inprocess",
+                                                    "request_token": "0" * 16}),
+            ("in-process commit", {"state": "running", "kind": "commit", "holder": "inprocess",
+                                   "request_token": "1" * 16}),
+        ]
+        for index, (label, fields) in enumerate(cases):
+            with self.subTest(label):
+                job_id = "a" * 23 + str(index)
+                stale_job(self.root, job_id, **fields)
+                result = preparation.pull(self.root, self.grant, "alpine:3.20", native=self.native)
+                self.assertEqual(result["image_id"], image_id("1"))
+                self.assertEqual(job_state(self.root, job_id), "failed")
+
+    def test_abandoned_job_fails_with_the_code_of_its_kind(self):
+        # A mismatched and a dead pid fail per kind.
+        dead = dead_pid()
+        for index, (kind, code) in enumerate((("pull", "image_pull_failed"), ("build", "image_build_failed"),
+                                              ("commit", "image_commit_failed"))):
+            with self.subTest(kind):
+                job_id = "f" * 23 + str(index)
+                stale_job(self.root, job_id, kind=kind, pid=dead, ticks="1")
+                preparation.recover(self.root)
+                record = job_record(self.root, job_id)
+                self.assertEqual((record["state"], record["error_code"]), ("failed", code))
+
+    def test_unknown_job_whose_process_lives_stays_unknown_and_blocks(self):
+        own = os.getpid()
+        stale_job(self.root, "9" * 24, state="unknown", pid=own, ticks=process_start_ticks(own), grant_id="e" * 32)
+        with self.assertRaises(BrokerError) as caught:
+            preparation.pull(self.root, self.grant, "alpine:3.20", native=self.native)
+        self.assertEqual((caught.exception.code, caught.exception.details["state"]), ("preparation_pending", "unknown"))
+        self.assertEqual(job_state(self.root, "9" * 24), "unknown")
+
+    def test_unknown_job_is_never_rewritten_by_recovery(self):
+        dead = dead_pid()
+        cases = [("dead pid", {"pid": dead, "ticks": "1"}), ("no pid", {}),
+                 ("in-process", {"kind": "build", "holder": "inprocess", "request_token": "2" * 16})]
+        for index, (label, fields) in enumerate(cases):
+            with self.subTest(label):
+                job_id = "5" * 23 + str(index)
+                stale_job(self.root, job_id, state="unknown", **fields)
+                self.assertEqual(preparation.recover(self.root), [])
+                self.assertEqual(job_state(self.root, job_id), "unknown")
+                with self.assertRaises(BrokerError) as caught:
+                    preparation.pull(self.root, self.grant, "alpine:3.20", native=self.native)
+                self.assertEqual(caught.exception.code, "preparation_pending")
+                self.assertEqual(job_state(self.root, job_id), "unknown")
+                (self.root / "state" / "preparations" / f"{job_id}.json").unlink()
+
+    def test_running_job_of_a_live_pid_without_stored_ticks_is_left_running(self):
+        own = os.getpid()
+        stale_job(self.root, "6" * 24, pid=own, ticks=None, grant_id="e" * 32)
+        self.assertEqual(preparation.recover(self.root), [])
+        self.assertEqual(job_state(self.root, "6" * 24), "running")
+
+    def test_pending_refusal_names_the_blocking_job(self):
+        stale_job(self.root, "8" * 24, state="unknown", reference="registry.example/team/app:7", grant_id="e" * 32)
+        with self.assertRaises(BrokerError) as caught:
+            preparation.pull(self.root, self.grant, "alpine:3.20", native=self.native)
+        details = caught.exception.details
+        self.assertEqual({key: details[key] for key in ("job_id", "kind", "image", "grant_id", "state")},
+                         {"job_id": "8" * 24, "kind": "pull", "image": "registry.example/team/app:7",
+                          "grant_id": "e" * 32, "state": "unknown"})
+
+    def test_live_job_blocks_the_vm_and_is_left_running(self):
+        own = os.getpid()
+        stale_job(self.root, "b" * 24, pid=own, ticks=process_start_ticks(own), grant_id="e" * 32)
+        with self.assertRaises(BrokerError) as caught:
+            preparation.pull(self.root, self.grant, "alpine:3.20", native=self.native)
+        self.assertEqual(caught.exception.code, "preparation_pending")
+        self.assertEqual(caught.exception.exit_code, 10)
+        self.assertEqual(caught.exception.details["job_id"], "b" * 24)
+        self.assertFalse(caught.exception.details["same_grant"])
+        self.assertEqual(job_state(self.root, "b" * 24), "running")
+
+    def test_a_request_waits_for_the_lock_of_another_preparation(self):
+        import threading
+        (self.root / "state").mkdir(exist_ok=True)
+        fd = os.open(self.root / "state" / "preparation.lock", os.O_RDWR | os.O_CREAT, 0o600)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        threading.Timer(0.5, lambda: os.close(fd)).start()  # the other preparation ends: closing releases the flock
+        self.assertGreater(preparation.REQUEST_WAIT_SECONDS, preparation.WAIT_SECONDS)
+        result = preparation.pull(self.root, self.grant, "alpine:3.20", native=self.native, wait_seconds=10)
+        self.assertIn("image_id", result)  # it waited for the lock instead of failing with preparation_busy
+
+    def test_no_recovery_without_the_flock(self):
+        stale_job(self.root, "c" * 24)
+        (self.root / "state").mkdir(exist_ok=True)
+        fd = os.open(self.root / "state" / "preparation.lock", os.O_RDWR | os.O_CREAT, 0o600)
+        self.addCleanup(os.close, fd)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        self.assertIsNone(preparation.recover(self.root))
+        with self.assertRaises(BrokerError) as caught:
+            preparation.pull(self.root, self.grant, "alpine:3.20", native=self.native, wait_seconds=0.3)
+        self.assertEqual(caught.exception.code, "preparation_busy")
+        self.assertEqual(job_state(self.root, "c" * 24), "running")
+        self.assertEqual([job["job_id"] for job in preparation.pending(self.root)], ["c" * 24])
+
+    def test_recover_with_a_free_flock_fails_the_abandoned_job(self):
+        stale_job(self.root, "d" * 24)
+        recovered = preparation.recover(self.root)
+        self.assertEqual([job["job_id"] for job in recovered], ["d" * 24])
+        self.assertEqual(preparation.pending(self.root), [])
+
+    def test_terminal_jobs_of_vanished_grants_are_pruned(self):
+        stale_job(self.root, "e" * 24, state="succeeded", grant_id="9" * 32)
+        preparation.recover(self.root)
+        self.assertFalse((self.root / "state" / "preparations" / ("e" * 24 + ".json")).exists())
+
+
+class ClearTest(unittest.TestCase):
+    def setUp(self):
+        self.root = make_root()
+        self.addCleanup(remove_root, self.root)
+        self.grant = write_grant(self.root)
+        self.native = FakeNative()
+        self.native.images["alpine:3.20"] = {"Id": image_id("1"), "Os": "linux", "Architecture": "amd64"}
+
+    def test_operator_clears_an_unknown_job_and_preparation_resumes(self):
+        stale_job(self.root, "3" * 24, state="unknown", error_code="image_pull_timeout")
+        result = preparation.clear(self.root, "3" * 24)
+        self.assertEqual((result["job_id"], result["state"], result["reason"]), ("3" * 24, "failed", "operator_cleared"))
+        record = job_record(self.root, "3" * 24)
+        self.assertEqual((record["state"], record["reason"], record["error_code"]),
+                         ("failed", "operator_cleared", "image_pull_timeout"))
+        self.assertIsNotNone(record["finished_at"])
+        self.assertEqual(preparation.pull(self.root, self.grant, "alpine:3.20", native=self.native)["image_id"],
+                         image_id("1"))
+
+    def test_clear_refuses_anything_but_an_unknown_job(self):
+        own = os.getpid()
+        stale_job(self.root, "4" * 24, pid=own, ticks=process_start_ticks(own))
+        stale_job(self.root, "2" * 24, state="succeeded")
+        cases = [("running", "4" * 24, "job_not_unknown", "running"), ("terminal", "2" * 24, "job_not_unknown", "succeeded"),
+                 ("missing", "0" * 24, "unknown_job", None), ("not an id", "../grants/x", "invalid_arguments", None)]
+        for label, job_id, code, state in cases:
+            with self.subTest(label):
+                with self.assertRaises(BrokerError) as caught:
+                    preparation.clear(self.root, job_id)
+                self.assertEqual(caught.exception.code, code)
+                if state is not None:
+                    self.assertEqual(job_state(self.root, job_id), state)
+
+    def test_clear_waits_for_the_flock(self):
+        stale_job(self.root, "1" * 24, state="unknown")
+        (self.root / "state").mkdir(exist_ok=True)
+        fd = os.open(self.root / "state" / "preparation.lock", os.O_RDWR | os.O_CREAT, 0o600)
+        self.addCleanup(os.close, fd)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        with self.assertRaises(BrokerError) as caught:
+            preparation.clear(self.root, "1" * 24, wait_seconds=0.3)
+        self.assertEqual(caught.exception.code, "preparation_busy")
+        self.assertEqual(job_state(self.root, "1" * 24), "unknown")
+
+
+class BuildTest(unittest.TestCase):
+    def setUp(self):
+        self.root = make_root(cpu=4, memory_mib=4096, disk_mib=1024)
+        self.addCleanup(remove_root, self.root)
+        self.grant = write_grant(self.root, cpu=4, memory_mib=4096, disk_mib=1024)
+        self.native = FakeNative()
+        self.context = tar_bytes([("Dockerfile", b"FROM scratch\n"), ("app", None), ("app/main.py", b"print(1)\n")])
+
+    def test_build_holds_its_reservation_while_running_and_registers_the_alias(self):
+        seen = {}
+
+        def during():
+            seen["reservation"] = preparation.held_reservation(self.root, GID)
+            seen["locked"] = lock_is_held(self.root)
+
+        self.native.during_native = during
+        options = preparation.parse_build_query({"t": ["myapp:1"]})
+        output = []
+        result = preparation.build(self.root, self.grant, self.context, options, native=self.native,
+                                   caps=lambda: (2.0, 2048 * 1024 * 1024), network="pg-net", on_output=output.append)
+        self.assertEqual(seen["reservation"], (2.0, 2048 * 1024 * 1024))
+        self.assertTrue(seen["locked"])
+        self.assertEqual(preparation.held_reservation(self.root, GID), (0.0, 0))
+        self.assertTrue(result["image_tag"].startswith("pg-0123456789ab/build:"))
+        self.assertEqual(preparation.image_aliases(self.root, GID), {"myapp:1": result["image_tag"]})
+        query = self.native.builds[0]
+        self.assertEqual((query["cpuquota"], query["cpuperiod"], query["memory"], query["memswap"]),
+                         ("200000", "100000", str(2048 * 1024 * 1024), str(2048 * 1024 * 1024)))
+        self.assertEqual(json.loads(query["labels"])["progon.grant"], GID)
+        self.assertEqual(query["networkmode"], "pg-net")
+        self.assertTrue(output)
+
+    def test_a_failed_build_names_its_sanitized_cause_and_releases_the_reservation(self):
+        self.native.build_error = "failed to compute cache key:\n  password=hunter2 not found"
+        with self.assertRaises(BrokerError) as caught:
+            preparation.build(self.root, self.grant, self.context, preparation.parse_build_query({}),
+                              native=self.native, caps=lambda: (1.0, 512 * 1024 * 1024), network="n",
+                              on_output=lambda _: None)
+        error = caught.exception
+        self.assertEqual((error.code, error.http_status), ("image_build_failed", 503))
+        self.assertEqual(error.details, {"cause": "failed to compute cache key: password=*** not found"})
+        self.assertEqual(error.message, "Image build failed: failed to compute cache key: password=*** not found")
+        self.assertEqual(preparation.held_reservation(self.root, GID), (0.0, 0))
+
+    def test_a_runner_image_is_the_pulled_image_plus_the_setup_commands_run_as_root(self):
+        self.native.images["node:22"] = {"Id": image_id("1"), "Os": "linux", "Architecture": "amd64"}
+        commands = ["apt-get update && apt-get install -y qpdf", "echo 'it'\"s\"\nok"]
+        result = preparation.derive(self.root, self.grant, "node:22", commands, "grant", native=self.native)
+        query = self.native.builds[0]
+        self.assertTrue(result["image_tag"].startswith("pg-0123456789ab/build:"))
+        self.assertEqual((query["networkmode"], query["memory"]), ("default", str(4096 * 1024 * 1024 - 512 * 1024 * 1024)))
+        text = preparation.setup_dockerfile("docker.io/library/node:22", commands)
+        self.assertEqual(text.splitlines()[:2], ["FROM docker.io/library/node:22", "USER root"])
+        self.assertEqual([json.loads(line[4:]) for line in text.splitlines()[2:]],
+                         [["/bin/sh", "-c", c] for c in commands])  # a newline or quote stays inside its command
+        preparation.derive(self.root, self.grant, "node:22", commands, "none", native=self.native)
+        self.assertEqual(self.native.builds[1]["networkmode"], "none")
+
+    def test_setup_commands_are_validated(self):
+        for bad in ([], "apt-get", [""], [1], ["x"] * 33, ["a\0b"], ["x" * 70000]):
+            with self.subTest(bad=bad), self.assertRaises(BrokerError) as caught:
+                preparation.setup_dockerfile("node:22", bad)
+            self.assertEqual(caught.exception.code, "invalid_setup")
+
+    def test_build_and_commit_record_an_in_process_holder_not_the_server_pid(self):
+        seen = []
+
+        def during():
+            seen.extend(preparation.pending(self.root))
+
+        self.native.during_native = during
+        preparation.build(self.root, self.grant, self.context, preparation.parse_build_query({}), native=self.native,
+                          caps=lambda: (1.0, 512 * 1024 * 1024), network="n", on_output=lambda _: None)
+        self.assertEqual(len(seen), 1)
+        self.assertEqual((seen[0]["holder"], seen[0]["pid"], seen[0]["pid_start_ticks"]), ("inprocess", None, None))
+        self.assertRegex(seen[0]["request_token"], r"^[0-9a-f]{16}$")
+        result = preparation.commit(self.root, self.grant, "c" * 64, requested="snap:1", pause=False, comment="",
+                                    author="", native=self.native)
+        record = job_record(self.root, result["job_id"])
+        self.assertEqual((record["holder"], record["pid"], record["state"]), ("inprocess", None, "succeeded"))
+
+    def test_removed_alias_releases_the_image_tag(self):
+        options = preparation.parse_build_query({"t": ["myapp:1"]})
+        result = preparation.build(self.root, self.grant, self.context, options, native=self.native,
+                                   caps=lambda: (1.0, 512 * 1024 * 1024), network="n", on_output=lambda _: None)
+        self.assertEqual(preparation.remove_alias(self.root, GID, "myapp:1"), result["image_tag"])
+        self.assertEqual(preparation.image_aliases(self.root, GID), {})
+
+    def test_context_refusals(self):
+        cases = [
+            ("absolute path", [("Dockerfile", b"x"), ("/etc/passwd", b"x")], "absolute_path"),
+            ("traversal", [("Dockerfile", b"x"), ("../up", b"x")], "parent_traversal"),
+            ("git directory", [("Dockerfile", b"x"), (".git/config", b"x")], "protected_name"),
+            ("netrc", [("Dockerfile", b"x"), ("home/.netrc", b"x")], "protected_name"),
+            ("symlink", [("Dockerfile", b"x"), ("link", ("symlink", "/etc"))], "unsupported_member_type"),
+            ("no dockerfile", [("main.py", b"x")], "dockerfile_missing"),
+        ]
+        options = preparation.parse_build_query({})
+        for label, members, rule in cases:
+            with self.subTest(label):
+                with self.assertRaises(BrokerError) as caught:
+                    preparation.build(self.root, self.grant, tar_bytes(members), options, native=self.native,
+                                      caps=lambda: (1.0, 64 * 1024 * 1024), network="n", on_output=lambda _: None)
+                self.assertEqual(caught.exception.code, "invalid_build_context")
+                self.assertEqual(caught.exception.details["rule"], rule)
+        self.assertEqual(self.native.builds, [])
+
+    def test_build_query_refusals(self):
+        cases = [
+            ({"memory": ["1073741824"]}, "build_limits_from_grant"),
+            ({"cpuquota": ["50000"]}, "build_limits_from_grant"),
+            ({"version": ["2"]}, "buildkit_unsupported"),
+            ({"pull": ["1"]}, "unsupported_build_option"),
+            ({"networkmode": ["host"]}, "unsafe_build_network"),
+            ({"cgroupparent": ["/x"]}, "unsupported_build_option"),
+            ({"squash": ["1"]}, "unsupported_build_option"),
+            ({"dockerfile": ["../Dockerfile"]}, "invalid_build"),
+            ({"labels": [json.dumps({"progon.grant": "x"})]}, "invalid_build"),
+        ]
+        for query, code in cases:
+            with self.subTest(query):
+                with self.assertRaises(BrokerError) as caught:
+                    preparation.parse_build_query(query)
+                self.assertEqual(caught.exception.code, code)
+
+    def test_the_query_of_the_docker_cli_classic_builder_is_accepted(self):
+        # Captured from `DOCKER_BUILDKIT=0 docker build -t app:1 ctx` of Docker CLI 29.9.3, the shim's fallback
+        # without python3: POST /v1.43/build?dockerfile=Dockerfile&t=app%3A1&version=1, X-Registry-Config: e30=
+        query = urllib.parse.parse_qs("dockerfile=Dockerfile&t=app%3A1&version=1", keep_blank_values=True)
+        options = preparation.parse_build_query(query)
+        self.assertEqual((options.dockerfile, options.tags), ("Dockerfile", ["app:1"]))
+
+    def test_build_caps_leave_room_for_one_default_create(self):
+        mib = 1024 * 1024
+        self.assertEqual(preparation.build_caps(4, 4096 * mib, 1, 1024 * mib), (2.0, 2560 * mib))
+        # Too little for the headroom: the whole remainder builds.
+        self.assertEqual(preparation.build_caps(2, 1024 * mib, 1.5, 768 * mib), (0.5, 256 * mib))
+        with self.assertRaises(BrokerError) as caught:
+            preparation.build_caps(2, 1024 * mib, 2, 512 * mib)
+        self.assertEqual(caught.exception.code, "build_budget_exceeded")
+
+
+    def test_build_caps_refuse_a_remainder_below_the_minimum_memory(self):
+        mib = 1024 * 1024
+        with self.assertRaises(BrokerError) as caught:
+            preparation.build_caps(2, 1024 * mib, 1, 1020 * mib)
+        self.assertEqual(caught.exception.code, "build_budget_exceeded")
+
+    def test_reservation_is_held_until_the_build_has_a_known_outcome(self):
+        # `unknown` keeps the reservation, terminal states release it.
+        mib = 1024 * 1024
+        directory = self.root / "state" / "preparations"
+        directory.mkdir(parents=True, exist_ok=True)
+        cases = [("running", (1.5, 256 * mib)), ("unknown", (1.5, 256 * mib)),
+                 ("succeeded", (0.0, 0)), ("failed", (0.0, 0))]
+        for state, held in cases:
+            with self.subTest(state):
+                (directory / ("7" * 24 + ".json")).write_text(json.dumps({
+                    "job_id": "7" * 24, "grant_id": GID, "kind": "build", "state": state,
+                    "started_at": "2026-11-16T00:00:00+00:00", "reservation": {"cpu": 1.5, "memory_bytes": 256 * mib}}))
+                self.assertEqual(preparation.held_reservation(self.root, GID), held)
+
+
+if __name__ == "__main__":
+    unittest.main()

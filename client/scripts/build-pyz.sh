@@ -1,0 +1,36 @@
+#!/bin/sh
+# Build dist/progon.pyz: the progon package as one zipapp (python3 -m zipapp), entry progon.cli:main.
+# Usage: scripts/build-pyz.sh [OUTPUT]   (from anywhere; default <checkout>/dist/progon.pyz)
+set -eu
+
+checkout=$(cd "$(dirname "$0")/.." && pwd)
+output=${1:-$checkout/dist/progon.pyz}
+stage=$(mktemp -d)
+trap 'rm -rf "$stage"' EXIT INT TERM
+
+# In a git checkout only tracked files go into the pyz (an untracked file never does); elsewhere the whole package.
+if git -C "$checkout" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    (cd "$checkout" && git ls-files -z -- progon | xargs -0 sh -c '
+        for f; do [ -e "$f" ] || continue; mkdir -p "$0/${f%/*}"; cp "$f" "$0/$f"; done' "$stage")
+else
+    cp -R "$checkout/progon" "$stage/progon"
+fi
+find "$stage" -name __pycache__ -type d -prune -exec rm -rf {} +
+find "$stage" -name '*.pyc' -type f -exec rm -f {} +
+# `progon version` names the build: the short commit ("-dirty" when this directory has changes) and the UTC date.
+commit=$(git -C "$checkout" rev-parse --short=7 HEAD 2>/dev/null || echo unknown)
+if [ "$commit" != unknown ] && [ -n "$(git -C "$checkout" status --porcelain -- . 2>/dev/null)" ]; then commit=$commit-dirty; fi
+printf 'BUILD = "%s"\nBUILT = "%s"\n' "$commit" "$(date -u +%Y-%m-%d)" > "$stage/progon/_build.py"
+# `progon help <topic>` reads these as progon/docs/ (progon/help.py); docs/ stays the only copy.
+mkdir "$stage/progon/docs"
+for doc in agent-runbook.md project-setup.md profiles.md configuration.md adapters.md; do
+    cp "$checkout/docs/$doc" "$stage/progon/docs/$doc"
+done
+# zipapp's own -m entry drops the return value of main(); this one keeps it as the exit code.
+printf '%s\n' 'import sys' '' 'from progon.cli import main' '' 'sys.exit(main())' > "$stage/__main__.py"
+
+mkdir -p "$(dirname "$output")"
+python3 -m zipapp "$stage" -p '/usr/bin/env python3' -o "$output.tmp"
+chmod 755 "$output.tmp"
+mv -f "$output.tmp" "$output"
+python3 "$output" version

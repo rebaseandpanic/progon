@@ -1,0 +1,207 @@
+"""Shared parts of the mutation adapters.
+
+- `parse_mte`: a Stryker mutation-testing-elements JSON report → normalized mutants.
+- `workers`: tool parallelism from the grant (CPU and memory).
+- `MutationAdapter`: common options, the verdict-neutral collect contract, and the
+  units `--split` divides.
+
+A mutation run is green when the tool finished; surviving mutants are listed
+for a verdict by the reader, never turned into a failure by a score.
+"""
+
+import json
+import math
+import re
+from pathlib import Path
+
+from .. import model
+from ..errors import UsageError
+from .base import Adapter
+
+REPO_PREFIX = "/work/repo/"
+RANGE_RE = re.compile(r":\d+-\d+$")  # a `file:first-last` target
+ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
+INITIAL_RUN = "initial-run"  # rawStatus of a test that failed in the tool's initial (unmutated) test run
+
+
+def initial_failure(name, suite, message, file_path=None, line=None):
+    """A test the mutation tool's initial test run reported as failed: a test failure, not infrastructure."""
+    return model.new_test(name, model.FAILED, [suite], message=message, filePath=file_path, line=line,
+                          rawStatus=INITIAL_RUN)
+
+
+def read_stream(path):
+    """A tool's console output without colour codes, or "" when there is none."""
+    path = Path(path)
+    return ANSI_RE.sub("", path.read_text(errors="replace")) if path.is_file() else ""
+
+
+def parse_mte(path, file_of=None):
+    """Read a mutation-testing-elements report. `file_of(key, mutant)` may fix up a file path."""
+    with open(path, encoding="utf-8") as handle:
+        document = json.load(handle)
+    if not isinstance(document, dict) or not isinstance(document.get("files"), dict):
+        raise ValueError("%s: not a mutation-testing-elements report (no files)" % path)
+    mutants = []
+    for key, info in sorted(document["files"].items()):
+        source = ((info or {}).get("source") or "").splitlines()
+        for mutant in (info or {}).get("mutants", []):
+            status = mutant.get("status")
+            if status not in model.MUTANT_STATUSES:
+                raise ValueError("%s: unknown mutant status %r" % (path, status))
+            file = file_of(key, mutant) if file_of else key
+            if file.startswith(REPO_PREFIX):
+                file = file[len(REPO_PREFIX):]
+            start = (mutant.get("location") or {}).get("start") or {}
+            line = start.get("line") or 0
+            # The source line, for the undetected mutants a reader looks at; the report carries the file.
+            text = source[line - 1].strip() if status in ("Survived", "NoCoverage") and 0 < line <= len(source) else None
+            mutants.append(model.new_mutant(mutant.get("id"), file, mutant.get("mutatorName") or "?", status,
+                                            line, start.get("column"), mutant.get("replacement"),
+                                            mutant.get("statusReason"), source_line=text))
+    return mutants
+
+
+def workers(profile):
+    """Parallel workers that fit the grant: CPUs, and memory per worker."""
+    explicit = profile.options.get("workers")
+    if explicit:
+        return explicit
+    by_cpu = max(1, math.floor(profile.cpu))
+    by_memory = max(1, profile.memory_mib // profile.options["worker_memory_mib"])
+    return min(by_cpu, by_memory)
+
+
+class MutationAdapter(Adapter):
+    kind = "mutation"
+    console_file = "stream.log"  # every mutation adapter writes the tool's console there
+    extra_options = {}
+    default_worker_memory_mib = 512
+
+    def validate_options(self, options, fail):
+        allowed = {"workers", "worker_memory_mib", "install", "args", "since_paths"} | set(self.extra_options)
+        for key in options:
+            if key not in allowed:
+                fail(key, "unknown option (known: %s)" % ", ".join(sorted(allowed)))
+        result = {"workers": None, "worker_memory_mib": self.default_worker_memory_mib,
+                  "install": self.default_install, "args": [], "since_paths": []}
+        for key in ("workers", "worker_memory_mib"):
+            if key in options:
+                value = options[key]
+                if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                    fail(key, "must be a positive integer")
+                result[key] = value
+        if "install" in options:
+            if not isinstance(options["install"], str):
+                fail("install", "must be a shell command, or \"\" when the tool is already in the image")
+            result["install"] = options["install"]
+        if "args" in options:
+            args = options["args"]
+            if not isinstance(args, list) or not all(isinstance(a, str) and a for a in args):
+                fail("args", "must be a list of tool arguments")
+            result["args"] = list(args)
+        if "since_paths" in options:
+            paths = options["since_paths"]
+            if (not isinstance(paths, list) or not all(isinstance(p, str) and p and not p.startswith("/")
+                                                       and ".." not in p.split("/") for p in paths)):
+                fail("since_paths", "must be a list of directories or globs inside the tree, e.g. [\"src/\"]")
+            result["since_paths"] = list(paths)
+        for key, (checker, default) in self.extra_options.items():
+            result[key] = checker(options[key], fail, key) if key in options else default
+        return result
+
+    def validate_selection(self, selection, fail):
+        for key in selection:
+            if key != "default":
+                fail(key, "unknown key (known: default)")
+        default = selection.get("default", [])
+        if not isinstance(default, list) or not all(isinstance(p, str) and p for p in default):
+            fail("default", "must be a list of targets")
+        return {"default": list(default)}
+
+    def parse_narrowing(self, args, profile):
+        for token in args:
+            if token.startswith("-"):
+                raise UsageError("%s: unknown narrowing argument %s" % (self.name, token))
+        return {"targets": list(args) or list(profile.selection["default"]), "since": None}
+
+    def check_targets(self, selection, profile, files, hidden):
+        """Fail on a target that matches nothing in the snapshot. Returns (selection, notes).
+
+        `files`: the snapshot's files {snapshot-relative path: local path}; `hidden`: files the
+        profile's `exclude` keeps out of it. Targets come back as the tool takes them (workdir-relative).
+        """
+        return selection, []
+
+    def apply_since(self, selection, since, profile):
+        raise UsageError("%s: --since is not supported (no diff mode); narrow with targets instead" % self.name)
+
+    def split_units(self, selection, profile, explicit, since, files):
+        """The targets `--split` divides, as [(target, weight)] in a stable order.
+
+        `explicit`: the caller named targets (they are in `selection`). `since`: the
+        `--since` change set ({"ref", "base", "changes"}) or None. `files`: the
+        snapshot's files, {snapshot-relative path: local path}. The weight is an
+        estimate of the work in a unit (e.g. source lines); parts are balanced by it.
+        Raise UsageError when the units cannot be known without running the tool.
+        """
+        if explicit:
+            return [(target, 1) for target in _unique(t for t in selection["targets"] if not self.shared_target(t))]
+        if since is not None:
+            raise UsageError("%s: --split with --since needs explicit targets" % self.name)
+        return self.enumerate_units(selection, profile, files)
+
+    def enumerate_units(self, selection, profile, files):
+        """Units when the caller names no targets; by default they are not known without the tool."""
+        raise UsageError("%s: --split needs explicit targets: what the tool mutates by default is decided by the "
+                         "tool and the project's configuration, which progon does not reproduce" % self.name)
+
+    def shared_target(self, target):
+        """A target that belongs to every part (an exclusion pattern), not to one."""
+        return False
+
+    def part_selection(self, selection, targets):
+        """The selection of one part: its share of the units, plus the targets every part keeps."""
+        shared = [t for t in selection["targets"] if self.shared_target(t)]
+        return dict(selection, targets=list(targets) + shared)
+
+    def describe_selection(self, selection):
+        """The targets; with --since, line ranges are counted instead of listed (the list is in the plan)."""
+        targets = selection["targets"]
+        if selection.get("since"):
+            if targets and all(RANGE_RE.search(t) for t in targets):
+                files = {RANGE_RE.sub("", t) for t in targets}
+                return "--since %s: %d range(s) in %d file(s)" % (selection["since"]["ref"], len(targets), len(files))
+            return ("%s --since %s" % (" ".join(targets), selection["since"]["ref"])).strip()
+        return " ".join(targets)
+
+    def preparation(self, profile, ctx):
+        return [profile.options["install"]] if profile.options["install"] else []
+
+
+def _unique(items):
+    seen = set()
+    result = []
+    for item in items:
+        if item not in seen:
+            seen.add(item)
+            result.append(item)
+    return result
+
+
+def string_option(value, fail, key):
+    if not isinstance(value, str) or not value:
+        fail(key, "must be a non-empty string")
+    return value
+
+
+def mutants_progress_line(done, total, survived):
+    """The mutants.tsv line; unknown values are written as empty fields."""
+    return "%s\t%s\t%s" % (done, "" if total is None else total, survived)
+
+
+def read_report_or_none(path, file_of=None):
+    path = Path(path)
+    if not path.is_file():
+        return None
+    return parse_mte(path, file_of)

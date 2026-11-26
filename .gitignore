@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+dist/
+mutants/
+.mutmut-cache
+.progon/config.local.toml

@@ -1,0 +1,12 @@
+Running tests from /work/repo/Sample.Mtp.Tests/bin/Debug/net10.0/Sample.Mtp.Tests.dll (net10.0|x64)
+/work/repo/Sample.Mtp.Tests/bin/Debug/net10.0/Sample.Mtp.Tests.dll (net10.0|x64) passed (220ms)
+
+  In process file artifacts produced:
+    - /work/results/dotnet/ubuntu_f381e32a478e_2026-11-25_21_50_25.451522.trx
+
+Test run summary: Zero tests ran
+  total: 0
+  failed: 0
+  succeeded: 0
+  skipped: 0
+  duration: 497ms

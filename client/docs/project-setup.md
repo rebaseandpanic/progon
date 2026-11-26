@@ -1,0 +1,232 @@
+# Setting up a project for progon
+
+A project is ready for progon when its repository has `.progon/<project>.toml`.
+Without it `progon <project> <kind>` answers `profile <project>.toml not found`: create it as
+below, commit it, and from then on every agent runs the project's tests with one
+command.
+
+progon not installed or not configured yet: `docs/agent-runbook.md` first (`progon help start`).
+
+## What goes into `.progon/`
+
+| File | Committed | What it is |
+|---|---|---|
+| `<project>.toml` | yes | the profile: image, stack adapter, one table per test kind |
+| more `*.toml` | yes | other projects of the same repository (one profile per project) |
+| `config.local.toml` | **no** (add to `.gitignore`) | optional site config (VM hosts, root); normally `~/.config/progon/config.toml` is used instead |
+
+`<project>` is the name you type: `progon api unit` reads `.progon/api.toml`.
+Run progon from the repository root.
+
+## Steps
+
+1. Pick the stack template below, save it as `.progon/<project>.toml`.
+2. Name the kinds you need: `unit` (no external services), `integ` (with fixtures:
+   databases, queues), `mutation` (a mutation tool). A kind is a table
+   `[kind.<name>]`; it inherits `[defaults]`.
+3. `progon check <project> <kind>` — validates the profile without touching the VMs.
+4. `progon <project> <kind>` — the first real run; fix what it reports.
+5. Commit `.progon/<project>.toml`, and put the commands into the testing section of
+   the project's `AGENTS.md`: command `progon <project> <kind>`, narrow run
+   `progon <project> <kind> <test or filter>`. The project's agents need the rules for
+   running tests once: the snippet in `progon help start`, step 6.
+
+## Templates
+
+`root = ".."` makes the repository the snapshot (tracked and untracked, not
+ignored files). The VM pulls the image when it does not have it yet
+(`prepare_image = false` only for an image put on the VMs by hand that is in no registry);
+`network = "grant"` is needed for anything that downloads packages.
+
+Go:
+
+```toml
+schema = 1
+root = ".."
+[defaults]
+adapter = "go"
+image = "golang:1.24"
+network = "grant"
+[kind.unit]
+```
+
+.NET:
+
+```toml
+schema = 1
+root = ".."
+[defaults]
+adapter = "dotnet"
+image = "mcr.microsoft.com/dotnet/sdk:9.0"
+network = "grant"
+nuget_cache = true
+memory_mib = 4096
+[kind.unit.options]
+project = "MyApp.sln"
+[kind.unit.selection]
+filter = "Category!=Integration"
+```
+
+.NET on Microsoft.Testing.Platform (a `global.json` with `"test": {"runner": "Microsoft.Testing.Platform"}`,
+found from `workdir` up): use an SDK 10 image; progon switches to MTP by itself. MSTest/NUnit keep `filter`
+(NUnit needs the package `Microsoft.Testing.Extensions.TrxReport`). xUnit v3 takes no `filter`: put a fixed
+filter in `args = ["--filter-not-trait", "Category=Integration"]` and narrow with
+`progon api unit -- --filter-class Ns.FooTests` or `-- --filter-method Ns.FooTests.Bar`. A per-test timeout needs
+the package `Microsoft.Testing.Extensions.HangDump`. `options.runner = "vstest" | "mtp"` overrides the detection.
+
+.NET builds only what `dotnet test` builds (the test projects and their references). Tests that load another
+project of the solution from its `bin/` at test time (a fixture app, a plugin) need it built first:
+`prepare = ["dotnet build MyApp.sln -c Release"]` (the same configuration the tests look in); without it they fail
+with `DirectoryNotFoundException` for that `bin/` directory.
+
+Python (pytest; for plain unittest use `mode = "unittest-discover"` and drop `prepare`):
+
+```toml
+schema = 1
+root = ".."
+[defaults]
+adapter = "python"
+image = "python:3.12-bookworm"
+network = "grant"
+prepare = ["python3 -m pip install --user -r requirements.txt"]
+[kind.unit.options]
+mode = "pytest"
+```
+
+JS/TS (vitest; `runner = "jest"` for jest):
+
+```toml
+schema = 1
+root = ".."
+[defaults]
+adapter = "js"
+image = "node:22-bookworm"
+network = "grant"
+[kind.unit.options]
+runner = "vitest"
+```
+
+Integration kind with Postgres (any image works the same way; the fixture is
+reachable by its `name` as host name):
+
+```toml
+[kind.integ]
+env = { DATABASE_URL = "postgres://postgres:test@pg:5432/postgres?sslmode=disable" }
+[[kind.integ.fixture]]
+name = "pg"
+image = "postgres:17-alpine"
+pull = true
+cpu = 1
+memory_mib = 512
+env = { POSTGRES_PASSWORD = "test" }
+tmpfs = ["/var/lib/postgresql/data"]
+ready = ["pg_isready", "-U", "postgres", "-h", "127.0.0.1"]
+```
+
+Tests that start containers themselves (Testcontainers, `docker compose`,
+`docker build`): add `broker = true` and the room they need,
+`broker_cpu = 2`, `broker_memory_mib = 2048`. A container started in `prepare` joins the
+request network to be reachable by name: `--network "$PROGON_NETWORK" --network-alias NAME`. A sibling container
+that shares files with the runner gets its group with `--group-add "$PROGON_SHARED_GID"` (the only group allowed);
+`$PROGON_GRANT_ID` is the request's id (to label containers). A container that runs setuid binaries (`sudo`) needs
+`--security-opt no-new-privileges=false` (compose: `security_opt: ["no-new-privileges=false"]`), progon-server 0.4.9.
+`docker buildx build` with BuildKit features (`--output type=oci,dest=...`, `--provenance`, `--attest type=sbom`):
+add `buildkit = true` (with `broker = true`; room `buildkit_cpu = 1`, `buildkit_memory_mib = 1024` by default),
+progon-server 0.5.0; `--load` (and `docker load -i`) puts the image into the request's Docker as its own,
+`docker run own:1` then works (progon-server 0.5.4); `--resource` is refused (RUN steps run within the room above).
+Code that retries what the broker refuses (`--network host`, sysctls) would run until the timeout: `broker_refusal = "fail"`
+ends the run at the first refusal, exit 2 `reason=broker refused <code> <status>: <message>`.
+
+Private modules or packages (Go `GOPRIVATE`, a private pip index or npm registry): add `netrc = true` to the
+kind and point `run.netrc_file` (or `PROGON_NETRC_FILE`) in your progon config at a netrc file on your
+machine; the runner gets it as `$HOME/.netrc`, plus `NETRC`, a git credential helper (`GIT_CONFIG_*`) and, for Go
+kinds without `GOPRIVATE`/`GONOSUMDB`, `GONOSUMDB` = the netrc's hosts, so test children that keep the environment
+(even with another `HOME`/`GOPATH`) fetch private modules too. Never commit credentials into `.progon/`.
+
+Stubbing an external API (a bot, a payment provider) so a run cannot reach the real one: `internal_network = true` plus a fixture `network = "both"` (or `"internal"`) with `aliases = ["api.telegram.org"]`; see "Stubbing an external API" below.
+
+More keys of a kind (`progon help profiles`): values computed in `prepare` reach the tests through `echo "NAME=value" >> "$PROGON_ENV"`, `port_relay = true` (Testcontainers' `<gateway>:<mapped port>` reaches the run's containers; needs `broker = true`), `host_gateway = true` (`NAME:host-gateway` in ExtraHosts), `git_history = true` (the commit history as `/work/repo/.progon-run/history.bundle`, the snapshot has no `.git`), `netrc_env = { NPM_TOKEN = "git.example.com" }` (a password from the netrc
+as an environment variable, for an `.npmrc` with `${NPM_TOKEN}`); `image_setup = ["apt-get update && apt-get install -y
+qpdf"]` (tools on top of the runner image, built on the VM as root); `skipped = "fail"`
+(skipped tests fail the run, `skipped_allow` lists exceptions); `ignore_tests = ["marker*"]` (not counted); `runner_alias = "itest-runner"` (a DNS name of the runner in the request network for services of a compose stack that call back; put the stack in `$PROGON_NETWORK`);
+Go `options.wrapper = ["sh", "scripts/harness.sh"]` (a script that sets up a deployment and runs `"$@"`, the
+`go test -json` command, keeping progon's report and narrowing); adapter `shell` for scripts as tests
+(`selection.default = ["tests/unit/*.sh"]`, TAP read; `options.junit = ["artifacts/test-results/*.xml"]` counts the
+test cases of the JUnit files the scripts write instead, none is not green); stryker-js `options.command` (a project wrapper around Stryker).
+
+Mutation (adapters `gomutants`, `stryker-net`, `stryker-js`, `mutmut`; gomutants needs a Go 1.26+ image):
+
+```toml
+[kind.mutation]
+adapter = "gomutants"
+image = "golang:1.26"
+cpu = 4
+memory_mib = 4096
+timeout_seconds = 7200
+```
+
+A mutation kind takes `[[kind.mutation.fixture]]`, `prepare` and `env` like `integ` (copy them: kinds do not inherit
+from each other), so DB-backed tests run under the tool too; with one shared database set `options.workers = 1`
+(Go: `GOFLAGS = "-p=1"` too). Each `--split` part gets its own fixtures. StrykerJS with Vitest: `vitest: { pool:
+'forks' }` in the Stryker config runs the tests as Vitest does (its default is `threads`). Stryker.NET runs on VSTest
+unless the profile passes `--test-runner mtp` (MTP: stryker-net#3871, Dubious coverage and Timeouts after a coverage
+timeout or a child process).
+
+## Stubbing an external API
+
+A service of the project calls `https://api.example.com`; the run must not reach the real one. The stub is a
+fixture under the real name, and the service runs where there is no route out (progon-server 0.3.6):
+
+```toml
+[kind.integ]
+broker = true
+internal_network = true                      # $PROGON_NETWORK_INTERNAL: a network with no egress, no external DNS
+[[kind.integ.fixture]]
+name = "example-stub"
+image = "mystub:1"                           # serves TLS for api.example.com; the CA is in YOUR service's image
+cpu = 0.5
+memory_mib = 128
+aliases = ["api.example.com"]
+network = "both"                             # "internal": only the internal network, invisible to the runner
+```
+
+Start the service in `prepare` on the internal network: `docker run -d --network "$PROGON_NETWORK_INTERNAL" ...`
+(or a compose file with `networks: { default: { name: "${PROGON_NETWORK_INTERNAL}", external: true } }`). It resolves
+`api.example.com` to the stub and has no other way out. The runner stays on the request network (it needs egress for
+downloads) and reaches the stub there under the same alias when the fixture is `"both"`; it does not make the runner
+itself egress-free. Check it once: from a container on the internal network, `example.com` must not resolve and a
+connect to `1.1.1.1:443` must fail. Real tokens and real endpoints never go into the run.
+
+## What progon does for you
+
+- picks the VM with the most room, waits for capacity (`quota_wait_seconds`),
+  uploads the working tree, starts fixtures, runs the tests, releases everything;
+- skips a VM that did not answer recently and probes it again later (`vm2 skipped: unreachable ...` in the
+  summary); an `acquire` without reply moves on to the next VM, and a grant the silent VM may hold is released
+  or expires;
+- one short summary: verdict, counters, failed tests with place and cause;
+- `progon status <run>` — live progress; `progon wait <run>`; `--background`;
+- `progon show <run> --failed | --skipped | --timeouts | --errors | --infra | <test>` — details on demand;
+- narrowing: `progon api unit ./internal/search/ -run TestFind` (Go), a filter
+  (.NET; xUnit v3 on MTP: `-- --filter-class Ns.FooTests`), test ids (Python), files (JS);
+- mutation: `--since origin/main` (only changed lines; a moved file counts only its edited lines; with `--split`
+  the targets come from the diff; what `prepare` rewrites is on both sides of the diff, not part of the change;
+  gomutants and Stryker.NET need git in the image, and a change that does not revert on the snapshot fails at
+  stage `since`),
+  `--split N|auto` (parallel runs as one group; `auto` picks N from the speed of the earlier runs),
+  `progon show <run> --survived`. Targets are checked before any VM: one that matches no file fails at once,
+  also in `progon check`; paths work as `src/Auth/X.cs` and as `Auth/X.cs` (relative to `workdir`; Stryker.NET gets them as full
+  paths, and a run whose patterns Stryker.NET's mutate filter matches with no file says so); part of a file:
+  `X.cs:347-367` names lines (StrykerJS, Stryker.NET and gomutants; for Stryker.NET progon turns it into the span,
+  gomutants runs the file's package with `--changed-since` a base that differs on those lines, git needed in the
+  image; other targets of that run, e.g. `./other`, select all their lines; `--since` keeps the changed ones),
+  `X.cs{a..b}` is Stryker.NET's own span in characters, not lines; a run
+  estimated beyond `timeout_seconds` is warned about before it starts;
+- `--baseline-without fix.patch` — the same tests with a patch reverted, to show
+  a test was red before a fix;
+- `progon list`, `progon cancel <run>`, `progon update`, `progon version`; a new run updates a progon.pyz
+  older than the VMs' by itself first (`progon updated <old> -> <new>`; off with `PROGON_NO_AUTO_UPDATE=1`,
+  which prints the `progon update` hint instead).
+
+This page: `progon help setup`. Install, config and the first run: `progon help start`. Full reference: `progon help profiles` (all keys, adapters, fixtures, mutation),
+`progon help adapters`, `progon help configuration`.

@@ -1,0 +1,32 @@
+CSC : warning MSTEST0001: Explicitly enable or disable tests parallelization (https://learn.microsoft.com/dotnet/core/testing/mstest-analyzers/mstest0001) [/work/repo/MsSample.Tests/MsSample.Tests.csproj]
+/work/repo/MsSample.Tests/MathTests.cs(9,32): warning MSTEST0032: Review or remove the assertion as its condition is known to be always true (https://learn.microsoft.com/dotnet/core/testing/mstest-analyzers/mstest0032) [/work/repo/MsSample.Tests/MsSample.Tests.csproj]
+/work/repo/MsSample.Tests/MathTests.cs(19,34): warning MSTEST0032: Review or remove the assertion as its condition is known to be always true (https://learn.microsoft.com/dotnet/core/testing/mstest-analyzers/mstest0032) [/work/repo/MsSample.Tests/MsSample.Tests.csproj]
+/work/repo/MsSample.Tests/MathTests.cs(12,31): warning MSTEST0025: Use 'Assert.Fail' instead of an always-failing 'Assert.AreEqual' assert (https://learn.microsoft.com/dotnet/core/testing/mstest-analyzers/mstest0025) [/work/repo/MsSample.Tests/MsSample.Tests.csproj]
+Running tests from /work/repo/MsSample.Tests/bin/Debug/net10.0/MsSample.Tests.dll (net10.0|x64)
+passed AddPasses (3ms)
+  from /work/repo/MsSample.Tests/bin/Debug/net10.0/MsSample.Tests.dll (net10.0|x64)
+failed AddFails (7ms)
+  Assert.AreEqual failed. Expected:<5>. Actual:<4>. 'expected' expression: '5', 'actual' expression: '2 + 2'.
+  from /work/repo/MsSample.Tests/bin/Debug/net10.0/MsSample.Tests.dll (net10.0|x64)
+  Assert.AreEqual failed. Expected:<5>. Actual:<4>. 'expected' expression: '5', 'actual' expression: '2 + 2'.
+    at Microsoft.VisualStudio.TestTools.UnitTesting.Assert.ThrowAssertAreEqualFailed(Object expected, Object actual, String userMessage) in /_/src/TestFramework/TestFramework/Assertions/Assert.AreEqual.cs:665
+    at Microsoft.VisualStudio.TestTools.UnitTesting.Assert.AreEqual[T](T expected, T actual, IEqualityComparer`1 comparer, String message, String expectedExpression, String actualExpression) in /_/src/TestFramework/TestFramework/Assertions/Assert.AreEqual.cs:492
+    at Microsoft.VisualStudio.TestTools.UnitTesting.Assert.AreEqual[T](T expected, T actual, String message, String expectedExpression, String actualExpression) in /_/src/TestFramework/TestFramework/Assertions/Assert.AreEqual.cs:405
+    at MsSample.Tests.MathTests.AddFails() in /work/repo/MsSample.Tests/MathTests.cs:12
+    at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+    at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)
+passed OtherPasses (0ms)
+  from /work/repo/MsSample.Tests/bin/Debug/net10.0/MsSample.Tests.dll (net10.0|x64)
+/work/repo/MsSample.Tests/bin/Debug/net10.0/MsSample.Tests.dll (net10.0|x64) failed with 1 error(s) (164ms)
+Exit code: 2
+
+  In process file artifacts produced:
+    - /work/results/dotnet/_a3382b0c45f8_2026-11-25_21_55_26.9471548.trx
+
+Test run summary: Failed!
+  total: 3
+  failed: 1
+  succeeded: 2
+  skipped: 0
+  duration: 280ms
+Test run completed with non-success exit code: 2 (see: https://aka.ms/testingplatform/exitcodes)

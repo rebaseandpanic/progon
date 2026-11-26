@@ -1,0 +1,7 @@
+# calc.core.xǁMeterǁover__mutmut_1: survived
+--- calc/core.py
++++ calc/core.py
+@@ -1,2 +1,2 @@
+ def over(self, value):
+-    return value > self.limit
++    return value >= self.limit

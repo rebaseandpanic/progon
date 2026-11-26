@@ -1,0 +1,234 @@
+"""Command line of progon-server (protocol §3).
+
+Control commands print one JSON object on stdout. The stream commands (`upload`
+reads stdin, `results` writes stdout) print errors as the same JSON on stderr.
+Exit codes: 0 ok, 2 usage, 3 credential, 4 state, 10 retryable, 12 infrastructure.
+"""
+
+import argparse
+import ast
+import json
+import sys
+import traceback
+import zipfile
+from pathlib import Path
+
+from . import PROTOCOL, config, drain, grants, release, runs, server_version, store
+from .errors import EXIT_CREDENTIAL, ProgonError, from_component
+
+CLIENT_PATH = Path("dist") / "progon.pyz"
+STREAM_COMMANDS = ("upload", "results")
+CREDENTIALED = ("image", "upload", "secret", "start", "wait", "live", "stop", "results", "diagnostics", "release")
+
+
+class _Parser(argparse.ArgumentParser):
+    def error(self, message):
+        raise ProgonError("invalid_arguments", message)
+
+
+def build_parser():
+    common = _Parser(add_help=False)
+    common.add_argument("--protocol", type=int, required=True)
+    common.add_argument("--root", help="site root (default: parent of the directory holding the server)")
+    credential = _Parser(add_help=False)
+    credential.add_argument("--grant", required=True)
+    credential.add_argument("--token", required=True)
+
+    parser = _Parser(prog="progon-server")
+    commands = parser.add_subparsers(dest="command", required=True, parser_class=_Parser)
+    commands.add_parser("hello", parents=[common])
+    commands.add_parser("gc", parents=[common])
+    drain_command = commands.add_parser("drain", parents=[common],
+                                        help="operator: refuse new grants until undrain; live grants run to their end")
+    drain_command.add_argument("--reason", help="why, shown to clients that are refused (1..%d characters)"
+                               % drain.REASON_LIMIT)
+    drain_command.add_argument("--status", action="store_true",
+                               help="only report the drain state and the grants still on the VM")
+    commands.add_parser("undrain", parents=[common], help="operator: let new grants in again")
+    clear = commands.add_parser("preparation-clear", parents=[common])
+    clear.add_argument("--job", required=True)
+    status = commands.add_parser("status", parents=[common])
+    status.add_argument("--owner", required=True)
+    acquire = commands.add_parser("acquire", parents=[common])
+    for name in ("--owner", "--request-key", "--project", "--task"):
+        acquire.add_argument(name, required=True)
+    acquire.add_argument("--cpu", type=float, required=True)
+    acquire.add_argument("--memory-mib", type=int, required=True)
+    acquire.add_argument("--disk-mib", type=int, required=True)
+    image = commands.add_parser("image", parents=[common, credential])
+    image.add_argument("--image", required=True)
+    image.add_argument("--setup", action="store_true",
+                       help="also build the runner image: --image plus the shell commands of the JSON on stdin")
+    image.add_argument("--network", choices=("none", "grant"), default="none",
+                       help="the build's network with --setup (grant: it can reach the network)")
+    secret = commands.add_parser("secret", parents=[common, credential])
+    secret.add_argument("--kind", required=True)
+    wait = commands.add_parser("wait", parents=[common, credential])
+    wait.add_argument("--seconds", type=int, required=True)
+    live = commands.add_parser("live", parents=[common, credential])
+    live.add_argument("--file", action="append", default=[])
+    live.add_argument("--max-bytes", type=int, required=True)
+    for name in ("upload", "start", "stop", "results", "diagnostics", "release"):
+        commands.add_parser(name, parents=[common, credential])
+    return parser
+
+
+def client_version(root):
+    """VERSION of the client pyz shipped in `<root>/dist/progon.pyz`, or None."""
+    try:
+        with zipfile.ZipFile(Path(root) / CLIENT_PATH) as archive:
+            source = archive.read("progon/__init__.py").decode()
+    except (OSError, KeyError, zipfile.BadZipFile, UnicodeDecodeError):
+        return None
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return None
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "VERSION" for t in node.targets):
+            if isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
+                return node.value.value + _client_build(root)
+    return None
+
+
+def _client_build(root):
+    """`+<commit>` of the shipped client pyz (progon/_build.py written by its build script), else an empty string."""
+    try:
+        with zipfile.ZipFile(Path(root) / CLIENT_PATH) as archive:
+            tree = ast.parse(archive.read("progon/_build.py").decode())
+    except (OSError, KeyError, zipfile.BadZipFile, UnicodeDecodeError, SyntaxError):
+        return ""
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "BUILD" for t in node.targets):
+            if isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
+                return "+" + node.value.value
+    return ""
+
+
+def default_context(root, site_config):
+    from .context import Context
+
+    return Context(root=root, config=site_config)
+
+
+def _setup_commands(stdin):
+    """The `run` list of the JSON document on stdin (`{"run": ["cmd", ...]}`) of `image --setup`."""
+    try:
+        document = json.loads(stdin.read(128 * 1024).decode("utf-8"))
+        commands = document["run"]
+    except (ValueError, KeyError, TypeError):
+        raise ProgonError("invalid_arguments", "--setup takes {\"run\": [shell commands]} on stdin") from None
+    return commands
+
+
+def dispatch(ctx, args, stdin, stdout):
+    command = args.command
+    if command == "gc":
+        return release.gc(ctx)
+    if command == "drain":
+        if args.status:
+            if args.reason is not None:
+                raise ProgonError("invalid_arguments", "drain --status takes no --reason", {"field": "reason"})
+            return drain.report(ctx)
+        return drain.drain(ctx, args.reason)
+    if command == "undrain":
+        return drain.undrain(ctx)
+    if command == "preparation-clear":
+        return ctx.preparation.clear(ctx.root, args.job)
+    if command == "status":
+        return grants.status(ctx, args.owner)
+    if command == "acquire":
+        return grants.acquire(ctx, args.owner, args.request_key, args.project, args.task,
+                              args.cpu, args.memory_mib, args.disk_mib)
+    gid, token = args.grant, args.token
+    if command == "image":
+        if args.setup:
+            return runs.image(ctx, gid, token, args.image, setup=_setup_commands(stdin), network=args.network)
+        return runs.image(ctx, gid, token, args.image)
+    if command == "upload":
+        return runs.upload(ctx, gid, token, stdin)
+    if command == "secret":
+        return runs.secret(ctx, gid, token, args.kind, stdin)
+    if command == "start":
+        return runs.start(ctx, gid, token, stdin.read(1024 * 1024).decode("utf-8", errors="replace"))
+    if command == "wait":
+        return runs.wait(ctx, gid, token, args.seconds)
+    if command == "live":
+        return runs.live(ctx, gid, token, args.file, args.max_bytes)
+    if command == "stop":
+        return runs.stop(ctx, gid, token)
+    if command == "results":
+        runs.results(ctx, gid, token, stdout)
+        return None
+    if command == "diagnostics":
+        return grants.diagnostics(ctx, gid, token)
+    if command == "release":
+        return release.release(ctx, gid, token)
+    raise ProgonError("invalid_arguments", "unknown command", {"command": command})
+
+
+def main(argv, stdin=None, stdout=None, stderr=None, make_context=default_context):
+    if argv and argv[0] == "broker-serve":
+        from .broker import serve
+
+        return serve.main(argv[1:])
+    stdin = stdin if stdin is not None else sys.stdin.buffer
+    stdout = stdout if stdout is not None else sys.stdout.buffer
+    stderr = stderr if stderr is not None else sys.stderr.buffer
+    command = argv[0] if argv else None
+    error_stream = stderr if command in STREAM_COMMANDS else stdout
+    ctx = None
+    args = None
+    try:
+        args = build_parser().parse_args(argv)
+        root = Path(args.root).resolve() if args.root else config.default_root()
+        if args.protocol != PROTOCOL:
+            raise ProgonError("client_outdated", "the client speaks protocol %d, the server %d"
+                              % (args.protocol, PROTOCOL), {
+                                  "server_protocol": PROTOCOL,
+                                  "client_path": str(root / CLIENT_PATH),
+                                  "client_version": client_version(root),
+                              })
+        if args.command == "hello":
+            result = {"server_version": server_version(), "protocol": PROTOCOL,
+                      "client_version": client_version(root), "client_path": str(root / CLIENT_PATH)}
+        else:
+            ctx = make_context(root, config.load(root))
+            result = dispatch(ctx, args, stdin, stdout)
+        if result is not None:
+            _emit(stdout, {"ok": True, **result})
+        stdout.flush()
+        return 0
+    except Exception as exc:  # the one place that turns any failure into the JSON contract
+        known = from_component(exc)
+        if known is not None:
+            _record_refusal(ctx, args, known)
+            _emit(error_stream, known.to_json())
+            return known.exit_code
+        error = ProgonError("internal_error", "%s: %s" % (type(exc).__name__, exc), {"type": type(exc).__name__})
+        if error_stream is not stderr:
+            stderr.write(traceback.format_exc().encode(errors="replace"))
+        _emit(error_stream, error.to_json())
+        return error.exit_code
+
+
+def _emit(stream, document):
+    stream.write(json.dumps(document, sort_keys=True).encode() + b"\n")
+    stream.flush()
+
+
+def _record_refusal(ctx, args, exc):
+    """Keep a refusal of an authenticated grant command in the grant's event log."""
+    if ctx is None or args is None or args.command not in CREDENTIALED or exc.exit_code == EXIT_CREDENTIAL:
+        return
+    try:
+        grants.authenticate(ctx, args.grant, args.token)
+        store.append_event(ctx.root, args.grant,
+                           store.make_event(ctx.now(), "refused:" + args.command, exc.code, None, exc.message))
+    except Exception:
+        pass  # the refusal itself is what the client must see
+
+
+def run():
+    """Entry point of the zipapp."""
+    sys.exit(main(sys.argv[1:]))

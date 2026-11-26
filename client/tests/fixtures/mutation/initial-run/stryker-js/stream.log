@@ -1,0 +1,23 @@
+[32m20:40:49 (79) INFO ProjectReader[39m No incremental result file found at /work/results/progon/state/stryker-incremental.json, a full mutation testing run will be performed.
+[32m20:40:49 (79) INFO ProjectReader[39m Found 1 of 6 file(s) to be mutated.
+[32m20:40:49 (79) INFO Instrumenter[39m Instrumented 1 source file(s) with 23 mutant(s)
+[32m20:40:49 (79) INFO ConcurrencyTokenProvider[39m Creating 2 test runner process(es).
+[32m20:40:50 (79) INFO DryRunExecutor[39m Starting initial test run (vitest test runner with "perTest" coverage analysis). This may take a while.
+[91m20:40:50 (79) ERROR DryRunExecutor[39m One or more tests failed in the initial test run:
+	zone self-check
+		expected +0 to be 600 // Object.is equality
+[91m20:40:50 (79) ERROR Stryker[39m There were failed tests in the initial test run.
+file:///work/repo/node_modules/@stryker-mutator/core/dist/src/process/3-dry-run-executor.js:65
+                    throw new ConfigError('There were failed tests in the initial test run.');
+                          ^
+
+ConfigError: There were failed tests in the initial test run.
+    at DryRunExecutor.validateResultCompleted (file:///work/repo/node_modules/@stryker-mutator/core/dist/src/process/3-dry-run-executor.js:65:27)
+    at DryRunExecutor.executeDryRun (file:///work/repo/node_modules/@stryker-mutator/core/dist/src/process/3-dry-run-executor.js:100:14)
+    at process.processTicksAndRejections (node:internal/process/task_queues:103:5)
+    at async WorkItem.execute (file:///work/repo/node_modules/@stryker-mutator/core/dist/src/concurrent/pool.js:32:28)
+    at async file:///work/repo/node_modules/@stryker-mutator/core/dist/src/concurrent/pool.js:69:13 {
+  innerError: undefined
+}
+
+Node.js v22.23.4

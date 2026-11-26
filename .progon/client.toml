@@ -1,0 +1,32 @@
+# Tests of the progon client (client/), run with progon from the repository root: `progon client unit`
+# (or `client/bin/progon client unit` from this checkout).
+schema = 1
+root = "../client"
+
+[defaults]
+adapter = "python"
+image = "python:3.12.16-bookworm"   # Python 3.11+ with git and awk, which the tests use
+cpu = 2
+memory_mib = 2048
+disk_gib = 2
+timeout_seconds = 900
+test_timeout_seconds = 300
+
+[kind.unit]
+[kind.unit.options]
+mode = "unittest-discover"
+start = "tests"
+pattern = "test_*.py"
+
+# Mutation testing with mutmut, once at the end of a body of work:
+# `progon client mutation` (targets: mutant name patterns).
+[kind.mutation]
+adapter = "mutmut"
+network = "grant"
+cpu = 4
+memory_mib = 4096
+timeout_seconds = 7200
+test_timeout_seconds = 3600
+progress_interval_seconds = 30
+[kind.mutation.options]
+install = "python3 -m pip install --user --quiet --disable-pip-version-check mutmut==3.8.1 pytest==8.3.4"

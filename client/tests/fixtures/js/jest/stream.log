@@ -1,0 +1,43 @@
+FAIL src/math.test.js
+  add
+    ✓ adds (1 ms)
+    ✕ is wrong on purpose (1 ms)
+    ○ skipped is skipped
+
+  ● add › is wrong on purpose
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: 5
+    Received: 4
+
+       7 |
+       8 |   test("is wrong on purpose", () => {
+    >  9 |     expect(add(2, 2)).toBe(5);
+         |                       ^
+      10 |   });
+      11 |
+      12 |   test.skip("is skipped", () => {});
+
+      at Object.toBe (src/math.test.js:9:23)
+
+FAIL src/broken.test.js
+  ● Test suite failed to run
+
+    Cannot find module './module-that-does-not-exist' from 'src/broken.test.js'
+
+    > 1 | require("./module-that-does-not-exist");
+        |                                        ^
+      2 |
+      3 | test("never runs", () => {});
+      4 |
+
+      at Resolver._throwModNotFoundError (node_modules/jest-resolve/build/resolver.js:427:11)
+      at Object.<anonymous> (src/broken.test.js:1:40)
+
+Test Suites: 2 failed, 2 total
+Tests:       1 failed, 1 skipped, 1 passed, 3 total
+Snapshots:   0 total
+Time:        0.232 s
+Ran all test suites.
+Test results written to: ../results/js/jest.json

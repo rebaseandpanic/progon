@@ -1,0 +1,46 @@
+"""Baseline comparison: does the selection fail without the patch?
+
+After the main selection, the runner reverts the given patch in the snapshot
+(`git apply -R`) and runs the same selection again with the same fixtures.
+The expectation for a regression test is green with the patch and red without
+it. Tests that fail without the patch and pass with it are the FAIL_TO_PASS
+set: the evidence that the tests catch the bug.
+"""
+
+from . import model
+
+
+def compare(adapter, results, plan, runner_stages, tests_with):
+    info = runner_stages.get("baseline")
+    if not info:
+        return {"holds": False, "line": "baseline: not run (the main selection did not finish)"}
+    if info["status"] == "fail":
+        return {"holds": False, "line": "baseline: the patch could not be reverted; see the baseline stage log"}
+    report_dir = results / (adapter.name + "-baseline")
+    tests_without, _, _ = adapter.collect(report_dir, plan["options"], plan["selection"])
+    _, with_totals = model.totals(tests_with)
+    _, without_totals = model.totals(tests_without)
+    passed_with = {_key(t) for t in tests_with if model.is_counted(t) and t["status"] == model.PASSED}
+    failed_without = {_key(t) for t in tests_without if model.is_counted(t) and t["status"] == model.FAILED}
+    fail_to_pass = sorted(passed_with & failed_without)
+    green_with = with_totals["failed"] == 0 and with_totals["passed"] > 0
+    red_without = without_totals["failed"] > 0
+    holds = green_with and red_without
+    if holds:
+        line = "baseline: holds — green with the patch, red without it (%d test(s) fail without it)" % len(fail_to_pass)
+    else:
+        parts = []
+        if not green_with:
+            parts.append("not green with the patch")
+        if not red_without:
+            parts.append("still green without the patch (%d passed)" % without_totals["passed"])
+        line = "baseline: DOES NOT HOLD — " + ", ".join(parts)
+    return {"holds": holds, "line": line, "fail_to_pass": ["%s %s" % k for k in fail_to_pass],
+            "without": {"passed": without_totals["passed"], "failed": without_totals["failed"],
+                        "skipped": without_totals["skipped"]},
+            "tests_without": tests_without}
+
+
+def _key(test):
+    # A subtest that fails stands for its test: the run that passes reports the test itself.
+    return (model.suite_key(test), (test.get("extra") or {}).get("subtestOf") or test["name"])

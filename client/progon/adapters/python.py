@@ -1,0 +1,376 @@
+"""Python stack adapter: stdlib unittest (one file at a time, or discover) and pytest.
+
+Modes (`[kind.X.options] mode`):
+- `unittest-files` (default): every file matching `pattern` under `start` runs
+  on its own, `python3 <file> -v`, as projects that keep `unittest.main()` in
+  each test file run them. Each file is one suite.
+- `unittest-discover`: `python3 -m unittest discover -s <start> -p <pattern> -v`;
+  with narrowing arguments, `python3 -m unittest -v <names or files>` instead.
+- `pytest`: `python3 -m pytest -v --junit-xml=...`, parsed from JUnit XML.
+
+A file counts only if it ran at least one test that was not skipped; a file
+that crashed before its tests ran is a failure of its own.
+"""
+
+import re
+from pathlib import Path
+
+from .. import model
+from ..errors import UsageError
+from . import junit
+from .base import Adapter, check_allowed, quote, resource_text
+
+STREAM_FILE = "stream.log"
+FILE_MARK = "PROGON-FILE "
+EXIT_MARK = "PROGON-EXIT "
+SEPARATOR = "=" * 70
+DASHES = "-" * 70
+RESULT_RE = re.compile(r"^(?P<desc>\S.*?) \.\.\. (?P<result>ok|FAIL|ERROR|skipped(?: (?P<reason>.*))?|expected failure|unexpected success)$")
+# A test whose result line is still open: it is running, or its subtests follow.
+# Output of the test body (stderr, prints) may follow the dots on the same line.
+OPEN_RE = re.compile(r"^(?P<desc>\S.*?) \.\.\. ?(?P<noise>.*)$")
+# The result alone on a line: the test wrote to the stream between its name and its result.
+BARE_RESULT_RE = re.compile(r"^(?P<result>ok|FAIL|ERROR|skipped(?: (?P<reason>.*))?|expected failure|unexpected success)$")
+# A test with a docstring is printed as two lines: `test_x (mod.Class.test_x)`, then `First docstring line ... ok`.
+HEADER_RE = re.compile(r"^\S+ \([\w.]+\)$")
+DOTTED_RE = re.compile(r"\([\w.]+\)")
+DETAIL_RE = re.compile(r"^(?P<kind>FAIL|ERROR|UNEXPECTED SUCCESS): (?P<desc>.+)$")
+RAN_RE = re.compile(r"^Ran (\d+) tests? in ")
+FRAME_RE = re.compile(r'^\s*File "(?:/work/repo/)?([^"]+)", line (\d+)')
+PYTEST_LOCATION_RE = re.compile(r"^(\S+\.py):(\d+): ", re.MULTILINE)
+MODES = ("unittest-files", "unittest-discover", "pytest")
+OUTPUT_TAIL_LINES = 50
+
+
+class PythonAdapter(Adapter):
+    name = "python"
+    console_file = STREAM_FILE
+
+    def validate_options(self, options, fail):
+        allowed = {"mode", "start", "pattern", "python", "args", "timeout_plugin"}
+        for key in options:
+            if key not in allowed:
+                fail(key, "unknown option (known: %s)" % ", ".join(sorted(allowed)))
+        mode = options.get("mode", "unittest-files")
+        if mode not in MODES:
+            fail("mode", "must be one of %s" % ", ".join(MODES))
+        result = {"mode": mode, "start": ".", "pattern": "*_test.py" if mode == "unittest-files" else "test*.py",
+                  "python": "python3", "args": ["-v"] if mode == "unittest-files" else [], "timeout_plugin": False}
+        if "start" in options:
+            start = options["start"]
+            if not isinstance(start, str) or not start or start.startswith("/") or ".." in Path(start).parts:
+                fail("start", "must be a relative directory")
+            result["start"] = start
+        for key in ("pattern", "python"):
+            if key in options:
+                if not isinstance(options[key], str) or not options[key]:
+                    fail(key, "must be a non-empty string")
+                result[key] = options[key]
+        if "args" in options:
+            args = options["args"]
+            if not isinstance(args, list) or not all(isinstance(a, str) for a in args):
+                fail("args", "must be a list of strings")
+            result["args"] = list(args)
+        if "timeout_plugin" in options:
+            if not isinstance(options["timeout_plugin"], bool):
+                fail("timeout_plugin", "must be true or false")
+            if mode != "pytest" and options["timeout_plugin"]:
+                fail("timeout_plugin", "applies to mode = \"pytest\" only")
+            result["timeout_plugin"] = options["timeout_plugin"]
+        return result
+
+    def validate_selection(self, selection, fail):
+        for key in selection:
+            if key not in ("default", "allow"):
+                fail(key, "unknown key (known: allow, default)")
+        default = selection.get("default", [])
+        if not isinstance(default, list) or not all(isinstance(p, str) and p for p in default):
+            fail("default", "must be a list of paths")
+        allow = selection.get("allow", ["paths", "-k"])
+        if not isinstance(allow, list) or not all(a in ("paths", "-k") for a in allow):
+            fail("allow", "may contain \"paths\" and \"-k\"")
+        return {"default": list(default), "allow": list(allow)}
+
+    def parse_narrowing(self, args, profile):
+        paths = []
+        keyword = None
+        index = 0
+        while index < len(args):
+            token = args[index]
+            if token == "-k":
+                check_allowed("-k", profile.selection["allow"], "python")
+                if profile.options["mode"] != "pytest":
+                    raise UsageError("python: -k needs mode = \"pytest\"")
+                index += 1
+                if index >= len(args):
+                    raise UsageError("python: -k needs an expression")
+                keyword = args[index]
+            elif token.startswith("-"):
+                raise UsageError("python: unknown narrowing argument %s" % token)
+            else:
+                check_allowed("paths", profile.selection["allow"], "python")
+                if token.startswith("/") or ".." in Path(token).parts or "'" in token:
+                    raise UsageError("python: path must be relative: %s" % token)
+                paths.append(token)
+            index += 1
+        return {"paths": paths or list(profile.selection["default"]), "keyword": keyword}
+
+    def describe_selection(self, selection):
+        parts = list(selection["paths"])
+        if selection["keyword"]:
+            parts += ["-k", selection["keyword"]]
+        return " ".join(parts)
+
+    def environment(self, profile, ctx):
+        return {"PYTHONDONTWRITEBYTECODE": "1", "PYTHONUNBUFFERED": "1"}
+
+    def test_fragment(self, profile, selection, ctx):
+        options = profile.options
+        report = ctx.report_dir
+        lines = ['mkdir -p "%s"' % report]
+        if options["mode"] == "pytest":
+            argv = [options["python"], "-m", "pytest", "-v", "-p", "no:cacheprovider",
+                    "--junit-xml=%s/junit.xml" % report]
+            if options["timeout_plugin"]:
+                argv.append("--timeout=%d" % profile.test_timeout_seconds)
+            if selection["keyword"]:
+                argv += ["-k", selection["keyword"]]
+            argv += options["args"] + selection["paths"]
+            lines.append("{ %s 2>&1; printf '%%s\\n' \"$?\" > \"%s\"; } | progon_progress > \"%s/%s\""
+                         % (quote(argv), ctx.exit_file, report, STREAM_FILE))
+            return "\n".join(lines)
+        if options["mode"] == "unittest-discover":
+            if selection["paths"]:
+                # Narrowed: unittest takes modules, classes, test ids or file paths directly.
+                argv = [options["python"], "-m", "unittest", "-v"] + options["args"] + selection["paths"]
+            else:
+                argv = [options["python"], "-m", "unittest", "discover", "-s", options["start"], "-p",
+                        options["pattern"], "-v"] + options["args"]
+            lines.append("{ printf '%s%%s\\n' %s; %s 2>&1; rc=$?; printf '\\n%s%%s\\n' \"$rc\";"
+                         " printf '%%s\\n' \"$rc\" > \"%s\"; } | progon_progress > \"%s/%s\""
+                         % (FILE_MARK, quote([options["start"]]), _with_timeout(argv, profile.test_timeout_seconds),
+                            EXIT_MARK, ctx.exit_file, report, STREAM_FILE))
+            return "\n".join(lines)
+        # unittest-files: one python process per file, in sorted order.
+        files_list = ctx.scratch_dir + "/python-files.txt"
+        if selection["paths"]:
+            lines.append(": > %s" % quote([files_list]))
+            for path in selection["paths"]:
+                lines.append("if [ -d %s ]; then find %s -type f -name %s | LC_ALL=C sort >> %s; else printf '%%s\\n' %s >> %s; fi"
+                             % (quote([path]), quote([path]), quote([options["pattern"]]), quote([files_list]),
+                                quote([path]), quote([files_list])))
+        else:
+            lines.append("find %s -type f -name %s | LC_ALL=C sort > %s"
+                         % (quote([options["start"]]), quote([options["pattern"]]), quote([files_list])))
+        # stdin of the loop is the file list: the tests must not read it.
+        run = _with_timeout([options["python"], '"$f"'] + options["args"], profile.test_timeout_seconds, raw_index=1,
+                            stdin_null=True)
+        lines.append("{ all=0; while IFS= read -r f; do printf '%s%%s\\n' \"$f\"; %s 2>&1; rc=$?;"
+                     " printf '\\n%s%%s\\n' \"$rc\"; if [ \"$rc\" -ne 0 ]; then all=1; fi; done < %s;"
+                     " printf '%%s\\n' \"$all\" > \"%s\"; } | progon_progress > \"%s/%s\""
+                     % (FILE_MARK, run, EXIT_MARK, quote([files_list]), ctx.exit_file, report, STREAM_FILE))
+        return "\n".join(lines)
+
+    def progress_awk(self):
+        return resource_text("python_progress.awk")
+
+    def collect(self, report_dir, options, selection):
+        report_dir = Path(report_dir)
+        if options["mode"] == "pytest":
+            tests = junit.parse_dir(report_dir, "junit.xml", suite_from="classname",
+                                    location_from=_pytest_location)
+            return tests, [], None
+        stream = report_dir / STREAM_FILE
+        text = stream.read_text(errors="replace") if stream.is_file() else ""
+        return parse_stream(text, by_module=options["mode"] == "unittest-discover"), [], None
+
+
+def _with_timeout(argv, seconds, raw_index=None, stdin_null=False):
+    """`timeout` around a command when the image has it. argv[raw_index] is already shell text."""
+    words = []
+    for index, arg in enumerate(argv):
+        words.append(arg if index == raw_index else quote([arg]))
+    command = " ".join(words) + (" < /dev/null" if stdin_null else "")
+    return ("if command -v timeout >/dev/null 2>&1; then timeout %ds %s; else %s; fi" % (seconds, command, command))
+
+
+def _pytest_location(text):
+    match = PYTEST_LOCATION_RE.search(text or "")
+    if match:
+        return match.group(1), int(match.group(2))
+    return None
+
+
+def _split_blocks(text):
+    """The stream → [(file, lines, exit code or None)]."""
+    blocks = []
+    current = None
+    for line in text.splitlines():
+        if line.startswith(FILE_MARK):
+            name = line[len(FILE_MARK):]
+            current = [name[2:] if name.startswith("./") else name, [], None]
+            blocks.append(current)
+        elif line.startswith(EXIT_MARK) and current is not None:
+            try:
+                current[2] = int(line[len(EXIT_MARK):].strip())
+            except ValueError:
+                current[2] = None
+            current = None
+        elif current is not None:
+            current[1].append(line)
+    return [tuple(b) for b in blocks]
+
+
+def _short_name(desc):
+    """`test_x (pkg.mod.Class.test_x)` → `Class.test_x`; other descriptions stay as they are."""
+    match = re.match(r"^(\S+) \(([\w.]+)\)(.*)$", desc)
+    if not match:
+        return desc
+    method, dotted, rest = match.groups()
+    parts = dotted.split(".")
+    if len(parts) >= 2 and parts[-1] == method:
+        return ".".join(parts[-2:]) + rest
+    return dotted + rest
+
+
+def _details(lines):
+    """FAIL/ERROR sections → {short name: (kind, traceback lines)}."""
+    details = {}
+    index = 0
+    while index < len(lines):
+        if lines[index] == SEPARATOR and index + 2 < len(lines):
+            match = DETAIL_RE.match(lines[index + 1])
+            if match and lines[index + 2] == DASHES:
+                body = []
+                cursor = index + 3
+                while cursor < len(lines) and lines[cursor] not in (SEPARATOR,) and not (
+                        lines[cursor] == DASHES and cursor + 1 < len(lines) and RAN_RE.match(lines[cursor + 1])):
+                    body.append(lines[cursor])
+                    cursor += 1
+                details.setdefault(_short_name(match.group("desc")), (match.group("kind"), body))
+                index = cursor
+                continue
+        index += 1
+    return details
+
+
+def _failure_fields(body):
+    while body and not body[-1].strip():
+        body = body[:-1]
+    message = next((l.strip() for l in reversed(body) if l.strip()), None)
+    file_path = line = None
+    for entry in body:
+        match = FRAME_RE.match(entry)
+        if match and not match.group(1).startswith("/"):
+            file_path, line = match.group(1), int(match.group(2))
+    return message, "\n".join(body).strip() or None, file_path, line
+
+
+def _module_of(desc):
+    """`test_x (pkg.mod.Class.test_x)` → `pkg.mod`, or None."""
+    match = re.match(r"^\S+ \(([\w.]+)\)", desc)
+    if not match:
+        return None
+    parts = match.group(1).split(".")
+    return ".".join(parts[:-2]) if len(parts) > 2 else None
+
+
+def parse_stream(text, by_module=False):
+    """unittest verbose stream → tests. With `by_module` (discover mode) the suite is each test's module."""
+    tests = []
+    for file, lines, exit_code in _split_blocks(text):
+        first_index = len(tests)
+        details = _details(lines)
+        results = []  # (description, result, skip reason)
+        open_desc = None
+        header = None
+        ran = None
+        sub_parents = set()
+        top_level = 0
+        for line in lines:
+            stripped = line.strip()
+            match = RESULT_RE.match(stripped)
+            bare = None if match else (BARE_RESULT_RE.match(stripped) if open_desc is not None
+                                       and not line.startswith(" ") else None)
+            if match or bare:
+                if match:
+                    desc = match.group("desc")
+                    if header is not None and not line.startswith(" ") and not DOTTED_RE.search(desc):
+                        desc = header
+                else:
+                    desc, match = open_desc, bare
+                indented = line.startswith(" ")
+                if indented and open_desc is not None:
+                    sub_parents.add(open_desc)  # the parent gets no result line of its own
+                results.append((desc, match.group("result"), match.group("reason"), indented))
+                header = None
+                if not indented:
+                    top_level += 1
+                    open_desc = None
+                continue
+            opened = OPEN_RE.match(line)
+            if opened:
+                desc = opened.group("desc")
+                if header is not None and not DOTTED_RE.search(desc):
+                    desc = header
+                open_desc = desc
+                header = None
+                continue
+            if HEADER_RE.match(line):
+                header = line
+                continue
+            if RAN_RE.match(line):
+                ran = int(RAN_RE.match(line).group(1))
+                open_desc = None
+                header = None
+        running = open_desc if ran is None else None
+        executed = 0
+        for desc, result, reason, indented in results:
+            name = _short_name(desc)
+            message = trace = file_path = line_no = None
+            if result in ("ok", "expected failure"):
+                status = model.PASSED
+            elif result.startswith("skipped"):
+                status = model.SKIPPED
+                message = (reason or "").strip("'\"") or None
+            else:
+                status = model.FAILED
+                kind, body = details.get(name, (None, []))
+                message, trace, file_path, line_no = _failure_fields(body)
+                if result == "unexpected success":
+                    message = "unexpected success"
+            if status != model.SKIPPED:
+                executed += 1
+            suite = (_module_of(desc) or file) if by_module else file
+            tests.append(model.new_test(name, status, [suite], message=message, trace=trace, filePath=file_path,
+                                        line=line_no, rawStatus=result.split(" ", 1)[0],
+                                        extra={"subtestOf": name.split(" (", 1)[0]} if indented else None))
+        output_tail = "\n".join([l for l in lines if l.strip()][-OUTPUT_TAIL_LINES:])
+        lost = (ran - top_level - len(sub_parents)) if ran is not None else 0
+        if lost > 0:
+            tests.append(model.new_test("(unparsed tests)", model.FAILED, [file],
+                                        message="unittest ran %d tests, progon read the result of %d: %d lost (the "
+                                        "output of tests mixes into the result lines; run with args = [\"-b\"])"
+                                        % (ran, ran - lost, lost), rawStatus="count-mismatch",
+                                        extra={"output": output_tail}))
+        failed_here = any(t["status"] == model.FAILED for t in tests[first_index:])
+        if exit_code == 124:
+            name = _short_name(running) if running else "(file)"
+            tests.append(model.new_test(name, model.FAILED, [file],
+                                        message="the file exceeded the per-file timeout%s"
+                                        % (" while this test was running" if running else ""),
+                                        rawStatus="timeout", extra={"output": output_tail}))
+        elif running is not None and exit_code is None:
+            tests.append(model.new_test(_short_name(running), model.OTHER, [file], rawStatus="incomplete"))
+        elif ran is None and exit_code not in (0, None):
+            message, trace, file_path, line_no = _failure_fields(lines)
+            tests.append(model.new_test("(file)", model.FAILED, [file], message=message, trace=trace,
+                                        filePath=file_path, line=line_no, rawStatus="file-failed",
+                                        extra={"output": output_tail}))
+        elif exit_code not in (0, None) and not failed_here:
+            tests.append(model.new_test("(file)", model.FAILED, [file], message="exit %d without a failed test"
+                                        % exit_code, rawStatus="file-failed", extra={"output": output_tail}))
+        elif executed == 0:
+            tests.append(model.new_test("(file)", model.SKIPPED, [file], message="no test executed in this file",
+                                        rawStatus="no-tests"))
+    return tests

@@ -1,0 +1,513 @@
+"""The completion summary and the `progon show` views."""
+
+import json
+import re
+
+from . import diagnostics, model
+from .errors import EXIT_GREEN, EXIT_INFRASTRUCTURE, EXIT_TESTS_FAILED, EXIT_TIMEOUT
+
+MAX_SUITE_LINES = 6
+MAX_FAILURE_LINES = 30
+SHOW_OUTPUT_LINES = 20
+# `show --skipped`: one line per test up to this many tests, else one line per distinct reason.
+MAX_SKIPPED_LINES = 30
+MAX_SKIP_GROUP_SUITES = 5
+NO_SKIP_REASON = "no reason recorded"
+KEY_LINE_RE = re.compile(r"\b(error|fatal|panic|exception)\b", re.IGNORECASE)
+SUMMARY_TAIL_LINES = 5  # log lines of a failed stage in the summary
+SHOW_TAIL_LINES = 50
+REASON_LOCATION_RE = re.compile(r"^(\S+?:\d+): ")
+# Raw statuses worth naming in a FAIL line; an ordinary failure needs no tag.
+SPECIAL_RAW_STATUSES = ("timeout", "build-failed", "package-failed", "incomplete", "file-failed", "crashed",
+                        "initial-run")
+
+
+def verdict(report):
+    """(exit code, label) from a finished report. Precedence: infrastructure, timeout, failures."""
+    failed_stage = next((s for s in report["stages"] if s["status"] == "fail"), None)
+    if failed_stage:
+        if failed_stage.get("timeout"):
+            return EXIT_TIMEOUT, "TIMEOUT"
+        if failed_stage.get("cancelled"):
+            return EXIT_INFRASTRUCTURE, "CANCELLED"
+        return EXIT_INFRASTRUCTURE, "INFRASTRUCTURE FAILURE"
+    tests = report["results"]["tests"]
+    _, overall = model.totals(tests)
+    if any(t.get("rawStatus") == "timeout" for t in tests):
+        return EXIT_TIMEOUT, "TIMEOUT"
+    mutation = report.get("mutation")
+    baseline = report.get("baseline")
+    if overall["failed"]:
+        return EXIT_TESTS_FAILED, "FAILED"
+    if mutation is None and overall["passed"] == 0:
+        return EXIT_TESTS_FAILED, "NOT GREEN (no test executed)"
+    if mutation is not None:
+        counts, _ = model.mutation_counts(mutation["mutants"])
+        if counts["Killed"] + counts["Survived"] + counts["Timeout"] == 0:
+            return EXIT_TESTS_FAILED, "NOT GREEN (no mutant measured)"
+    if overall["other"]:
+        return EXIT_TESTS_FAILED, "NOT GREEN (incomplete tests)"
+    if baseline is not None and not baseline["holds"]:
+        return EXIT_TESTS_FAILED, "BASELINE NOT CONFIRMED"
+    return EXIT_GREEN, "GREEN"
+
+
+UNMEASURED_CAUSES = {
+    "NoCoverage": "no test reaches them",
+    "Ignored": "the tool's configuration ignores them",
+    "CompileError": "they do not compile",
+    "RuntimeError": "they crashed the tool's run",
+    "Pending": "the tool stopped before running them",
+}
+
+
+RAN = ("Killed", "Survived", "Timeout")  # what the verdict counts as a measured mutant
+
+
+def none_ran(mutants):
+    return not any(m["status"] in RAN for m in mutants)
+
+
+def unmeasured_reason(mutants):
+    """Why a mutation run measured no mutant (nothing Killed, Survived or Timeout), as one line."""
+    if not mutants:
+        return ("no mutant measured: the tool generated 0 mutants, so the selection holds no mutable code "
+                "(a target that matches no file is refused before the run; with --since, the changed lines "
+                "contain only code the tool does not mutate)")
+    counts, _ = model.mutation_counts(mutants)
+    causes = ["%d %s (%s)" % (counts[status], status, why) for status, why in UNMEASURED_CAUSES.items() if counts[status]]
+    return "no mutant measured: the tool listed %d mutant(s), none ran: %s" % (len(mutants), "; ".join(causes) or "unknown")
+
+
+def _counts_text(counts):
+    text = "%d passed, %d failed" % (counts["passed"], counts["failed"])
+    if counts["skipped"]:
+        text += ", %d skipped" % counts["skipped"]
+    if counts["other"]:
+        text += ", %d incomplete" % counts["other"]
+    return text
+
+
+def _first_line(text):
+    for line in (text or "").splitlines():
+        if line.strip():
+            return line.strip()
+    return ""
+
+
+def summary_lines(report):
+    meta = report["meta"]
+    code, label = verdict(report)
+    lines = []
+    head = "progon %s %s: %s" % (meta["project"], meta["kind"], label)
+    details = []
+    if meta.get("selection"):
+        details.append(meta["selection"])
+    if meta.get("vm"):
+        details.append(meta["vm"])
+    if meta.get("seconds") is not None:
+        details.append("%ds" % meta["seconds"])
+    if details:
+        head += " (%s)" % ", ".join(details)
+    lines.append(head)
+    # VMs the choice skipped as unreachable, or that gave no reply to acquire: one line each.
+    lines += meta.get("vm_notes") or []
+
+    tests = report["results"]["tests"]
+    suites, overall = model.totals(tests)
+    if suites:
+        if len(suites) <= MAX_SUITE_LINES:
+            shown = suites
+        else:
+            shown = [(name, c) for name, c in suites if c["failed"] or c["other"]][:MAX_SUITE_LINES]
+        for name, counts in shown:
+            lines.append("  %s: %s" % (name, _counts_text(counts)))
+        lines.append("total: %s in %d suite(s)" % (_counts_text(overall), len(suites)))
+        if meta.get("ignored_tests"):
+            lines.append("not counted: %d test(s) matched ignore_tests" % meta["ignored_tests"])
+        if overall["skipped"]:
+            text = "WARNING: %d test(s) skipped" % overall["skipped"]
+            if len(suites) > 1:
+                top = sorted((c["skipped"], name) for name, c in suites if c["skipped"])[::-1][:3]
+                text += " (most in %s)" % ", ".join("%s %d" % (name, count) for count, name in top)
+            lines.append(text + "; details: progon show %s --skipped" % meta["run_id"])
+
+    failures = [t for t in tests if model.is_counted(t) and t["status"] == model.FAILED]
+    shown_builds = set()
+    for test in failures[:MAX_FAILURE_LINES]:
+        reason = _first_line(test.get("message"))
+        tag = " [%s]" % test["rawStatus"] if test.get("rawStatus") in SPECIAL_RAW_STATUSES else ""
+        lines.append("FAIL %s %s%s%s" % (model.suite_key(test), test["name"], tag, ": " + reason if reason else ""))
+        if test.get("rawStatus") == "build-failed":
+            # The compiler output (bounded by the adapter), once: packages failing on one dependency share it.
+            rest = [l for l in (test.get("message") or "").splitlines() if l.strip()][1:]
+            if rest and test["message"] in shown_builds:
+                lines.append("  | (the same build output as above)")
+            elif rest:
+                lines += ["  | " + l for l in rest]
+            shown_builds.add(test.get("message"))
+    if len(failures) > MAX_FAILURE_LINES:
+        lines.append("... %d more failure(s): progon show %s --failed" % (len(failures) - MAX_FAILURE_LINES,
+                                                                         meta["run_id"]))
+
+    mutation = report.get("mutation")
+    initial = any(t.get("rawStatus") == "initial-run" for t in failures)
+    measured = mutation and any(m["status"] in MEASURED for m in mutation["mutants"])
+    if initial and not measured:
+        lines.append("mutation: not run, tests failed in the tool's initial test run")
+    elif mutation:
+        lines.append(mutation_line(mutation["mutants"]))
+        uncovered = since_uncovered(meta.get("since_files"), mutation["mutants"])
+        if uncovered:
+            lines.append(uncovered)
+        if none_ran(mutation["mutants"]):
+            lines.append(unmeasured_reason(mutation["mutants"]))
+        lines += mutation.get("notes") or []
+        warning = timeout_warning(mutation["mutants"])
+        if warning:
+            lines.append(warning + "; list: progon show %s --timeouts" % meta["run_id"])
+        if initial:
+            lines.append("mutation results are affected: tests failed in the tool's initial test run")
+
+    baseline = report.get("baseline")
+    if baseline:
+        lines.append(baseline["line"])
+        for name in baseline.get("fail_to_pass", [])[:5]:
+            lines.append("  fails without the patch: %s" % name)
+
+    failed_stages = [stage for stage in report["stages"] if stage["status"] == "fail"]
+    for stage in failed_stages:
+        kind = "timeout" if stage.get("timeout") else "cancelled" if stage.get("cancelled") else "infrastructure failure"
+        text = "%s: stage=%s reason=%s" % (kind, stage["name"], stage.get("reason", "unknown"))
+        if stage.get("log"):
+            text += " log=%s" % stage["log"]
+        lines.append(text)
+        lines += ["  | " + line for line in stage_tail(stage, SUMMARY_TAIL_LINES)]
+    if failed_stages:
+        broker = diagnostics.refused_line(meta.get("broker"))
+        if broker:
+            lines.append(broker)
+        if meta.get("grant_id"):
+            lines.append("where: %s, grant %s" % (meta.get("vm") or "?", meta["grant_id"]))
+    if code != EXIT_GREEN:
+        views = ["--failed"] if failures or not failed_stages else []
+        if failed_stages:
+            views.append("--infra")
+        lines.append("details: %s" % ", ".join("progon show %s %s" % (meta["run_id"], v) for v in views))
+    return lines, code
+
+
+def stage_tail(stage, count, drop_reason=True):
+    """The last `count` log lines of a failed stage, a run of equal lines as one `<line>  ×N`.
+
+    With drop_reason, a last line that the stage's reason already repeats is left out.
+    """
+    tail = list(stage.get("tail") or [])
+    if drop_reason and tail and tail[-1].strip() and (stage.get("reason") or "").endswith(tail[-1].strip()):
+        tail.pop()
+    runs = []
+    for line in tail:
+        if runs and runs[-1][0] == line:
+            runs[-1][1] += 1
+        else:
+            runs.append([line, 1])
+    # The lines that say what went wrong first (at most half of the budget), then the most recent ones.
+    keys = [i for i, (line, _) in enumerate(runs) if KEY_LINE_RE.search(line)][-(count // 2 or 1):]
+    chosen = set(keys)
+    for index in range(len(runs) - 1, -1, -1):
+        if len(chosen) >= count:
+            break
+        chosen.add(index)
+    return [line if n == 1 else "%s  \u00d7%d" % (line, n) for i, (line, n) in enumerate(runs) if i in chosen]
+
+
+def infra_lines(report):
+    """`show --infra`: where the run ran, each failed stage with its log tail, and the grant diagnostics digest."""
+    meta = report["meta"]
+    lines = ["run %s: %s, grant %s" % (meta["run_id"], meta.get("vm") or "no VM", meta.get("grant_id") or "none")]
+    if meta.get("cleanup"):
+        lines[0] += ", cleanup %s" % meta["cleanup"]
+    failed = [stage for stage in report["stages"] if stage["status"] == "fail"]
+    if not failed:
+        lines.append("no failed stage")
+    for stage in failed:
+        kind = "timeout" if stage.get("timeout") else "cancelled" if stage.get("cancelled") else "infrastructure failure"
+        lines.append("%s: stage=%s reason=%s" % (kind, stage["name"], stage.get("reason", "unknown")))
+        if stage.get("log"):
+            tail = stage.get("tail") or []
+            lines.append("log %s, its last %d line(s):" % (stage["log"], len(tail)))
+            lines += ["  " + line for line in stage_tail(stage, SHOW_TAIL_LINES, drop_reason=False)]
+    broker = meta.get("broker")
+    if broker is None:
+        lines.append("no grant diagnostics (the server keeps them only for a run that got a grant)")
+    else:
+        lines.append(diagnostics.refused_line(broker) or "broker refused no request")
+        lines += diagnostics.latest_lines(broker)
+        if diagnostics.benign_line(broker):
+            lines.append(diagnostics.benign_line(broker))
+        lines += diagnostics.containers_lines(broker)
+    return lines
+
+
+MEASURED = ("Killed", "Survived", "Timeout", "NoCoverage")
+TIMEOUT_WARNING_SHARE = 0.2
+
+
+def timeout_warning(mutants):
+    """A warning when timeouts are a large share of the measured mutants: the score counts them as detected."""
+    counts, _ = model.mutation_counts(mutants)
+    measured = sum(counts[s] for s in MEASURED)
+    if not measured or counts["Timeout"] <= TIMEOUT_WARNING_SHARE * measured:
+        return None
+    return ("WARNING: %d of %d mutants timed out; the score counts them as detected and may be inflated: check "
+            "the workers per CPU and the tool's timeout" % (counts["Timeout"], measured))
+
+
+def since_uncovered(changed, mutants, shown=8):
+    """A warning naming the changed source files (`--since`) in which the run has no mutant, or None.
+
+    The tool may find nothing mutable in a file, or the project's arguments may exclude it; a file added by the
+    change that the tool never saw would otherwise leave a green run that did not look at it.
+    """
+    if not changed:
+        return None
+    files = {m["file"] for m in mutants}
+    missing = [name for name in changed if not any(f == name or f.endswith("/" + name) or name.endswith("/" + f)
+                                                    for f in files)]
+    if not missing:
+        return None
+    text = "WARNING: --since: no mutant in %d of %d changed source file(s): %s" % (
+        len(missing), len(changed), ", ".join(missing[:shown]))
+    if len(missing) > shown:
+        text += " (+%d more)" % (len(missing) - shown)
+    return text + " (nothing mutable in them, excluded by the tool's arguments, or not seen by the tool)"
+
+
+def mutation_line(mutants):
+    counts, score = model.mutation_counts(mutants)
+    score_text = "%.1f%%" % score if score is not None else "n/a"
+    text = ("mutation: score %s, %d killed, %d survived, %d timeout, %d no coverage"
+            % (score_text, counts["Killed"], counts["Survived"], counts["Timeout"], counts["NoCoverage"]))
+    unmeasured = counts["Pending"] + counts["CompileError"] + counts["RuntimeError"]
+    if unmeasured:
+        text += ", %d not measured" % unmeasured
+        if counts["CompileError"] + counts["RuntimeError"]:
+            text += " (the tool's errors: progon show <run> --errors)"
+    return text
+
+
+def find_tests(report, ref):
+    tests = report["results"]["tests"]
+    exact = [t for t in tests if t["name"] == ref or "%s/%s" % (model.suite_key(t), t["name"]) == ref
+             or "%s %s" % (model.suite_key(t), t["name"]) == ref]
+    if exact:
+        return exact
+    return [t for t in tests if ref in "%s %s" % (model.suite_key(t), t["name"])]
+
+
+def test_detail_lines(test):
+    lines = ["%s %s: %s%s" % (model.suite_key(test), test["name"], test["status"],
+                              " (%s)" % test["rawStatus"] if test.get("rawStatus") else "")]
+    if test.get("filePath"):
+        lines.append("at %s:%s" % (test["filePath"], test.get("line", "?")))
+    if test.get("duration"):
+        lines.append("duration: %d ms" % test["duration"])
+    if test.get("message"):
+        lines.append("message:")
+        lines += ["  " + l for l in test["message"].splitlines()]
+    if test.get("trace"):
+        lines.append("stack:")
+        lines += ["  " + l for l in test["trace"].splitlines()]
+    output = ((test.get("extra") or {}).get("output") or "").splitlines()
+    if output:
+        lines.append("output (last %d lines):" % min(len(output), SHOW_OUTPUT_LINES))
+        lines += ["  " + l for l in output[-SHOW_OUTPUT_LINES:]]
+    return lines
+
+
+def skip_reason(test):
+    """The first line of the tool's skip message, its `file:line:` kept."""
+    return _first_line(test.get("message")) or NO_SKIP_REASON
+
+
+def skipped_of(report, suite_filter=None):
+    tests = [t for t in report["results"]["tests"] if t["status"] == model.SKIPPED and model.is_counted(t)]
+    if suite_filter:
+        tests = [t for t in tests if suite_filter in model.suite_key(t)]
+    return tests
+
+
+def skipped_lines(report, suite_filter=None):
+    """Skipped tests with their reasons: one line per test, or one per distinct reason when there are many.
+
+    Grouping ignores the `file:line:` of a reason, because a helper that skips
+    (t.Helper, a fixture) reports the line of each caller; the location is kept
+    when all tests of the group share it. A suite filter always lists the tests.
+    """
+    tests = skipped_of(report, suite_filter)
+    if not tests:
+        return ["no skipped tests" + (" in suites matching %r" % suite_filter if suite_filter else "")]
+    suites = []
+    for test in tests:
+        if model.suite_key(test) not in suites:
+            suites.append(model.suite_key(test))
+    head = "%d skipped test(s) in %d suite(s)" % (len(tests), len(suites))
+    if suite_filter or len(tests) <= MAX_SKIPPED_LINES:
+        lines = [head]
+        for suite in suites:
+            lines += ["%s %s  %s" % (suite, t["name"], skip_reason(t)) for t in tests if model.suite_key(t) == suite]
+        return lines
+    groups = {}
+    for test in tests:
+        reason = skip_reason(test)
+        match = REASON_LOCATION_RE.match(reason)
+        location, text = (match.group(1), reason[match.end():]) if match else (None, reason)
+        group = groups.setdefault(text, {"count": 0, "suites": {}, "locations": set()})
+        group["count"] += 1
+        group["suites"][model.suite_key(test)] = group["suites"].get(model.suite_key(test), 0) + 1
+        group["locations"].add(location)
+    ordered = sorted(groups.items(), key=lambda item: (-item[1]["count"], item[0]))
+    lines = ["%s, %d distinct reason(s); the tests of one suite: progon show %s --skipped <suite>"
+             % (head, len(groups), report["meta"]["run_id"])]
+    for text, group in ordered[:MAX_SKIPPED_LINES]:
+        locations = group["locations"]
+        reason = "%s: %s" % (next(iter(locations)), text) if len(locations) == 1 and None not in locations else text
+        counts = sorted(group["suites"].items(), key=lambda item: (-item[1], item[0]))
+        shown = ", ".join("%s %d" % item for item in counts[:MAX_SKIP_GROUP_SUITES])
+        if len(counts) > MAX_SKIP_GROUP_SUITES:
+            shown += ", %d more suite(s)" % (len(counts) - MAX_SKIP_GROUP_SUITES)
+        lines.append("%s  \u00d7%d (%s)" % (reason, group["count"], shown))
+    rest = ordered[MAX_SKIPPED_LINES:]
+    if rest:
+        lines.append("... %d more reason(s) of %d test(s)" % (len(rest), sum(g["count"] for _, g in rest)))
+    return lines
+
+
+UNDETECTED = ("Survived", "NoCoverage")
+
+
+def survivors_of(report, file_filter=None):
+    mutation = report.get("mutation") or {"mutants": []}
+    rows = [m for m in mutation["mutants"] if m["status"] in UNDETECTED]
+    if file_filter:
+        rows = [m for m in rows if file_filter in m["file"]]
+    return rows
+
+
+def survivor_key(mutant):
+    """Identity of a survivor across runs: not its line number, which moves when code above it changes."""
+    return (mutant["file"], mutant["mutatorName"], mutant.get("replacement"), (mutant.get("sourceLine") or "").strip())
+
+
+def new_survivors(report, previous):
+    known = {survivor_key(m) for m in survivors_of(previous)}
+    return [m for m in survivors_of(report) if survivor_key(m) not in known]
+
+
+def survivor_lines(report, file_filter=None, previous=None, previous_id=None):
+    """Survivors grouped by file: a header with counts, then `line mutator: source -> replacement`."""
+    if not report.get("mutation"):
+        return ["no mutation results in this run"]
+    rows = survivors_of(report, file_filter)
+    lines = []
+    if previous is not None:
+        rows_new = new_survivors(report, previous)
+        if file_filter:
+            rows_new = [m for m in rows_new if file_filter in m["file"]]
+        lines.append("%d new survivor(s) compared with %s (%d in total)" % (len(rows_new), previous_id, len(rows)))
+        rows = rows_new
+    if not rows:
+        return lines + ["no survivors" + (" in files matching %r" % file_filter if file_filter else "")]
+    by_file = {}
+    for mutant in rows:
+        by_file.setdefault(mutant["file"], []).append(mutant)
+    for file in sorted(by_file):
+        group = sorted(by_file[file], key=lambda m: (m["location"]["start"]["line"], m["mutatorName"]))
+        survived = sum(1 for m in group if m["status"] == "Survived")
+        uncovered = len(group) - survived
+        header = "%s: %d survived" % (file, survived)
+        if uncovered:
+            header += ", %d no coverage" % uncovered
+        lines.append(header)
+        lines += [_mutant_text(mutant) for mutant in group]
+    return lines
+
+
+def _mutant_text(mutant):
+    """`  line mutator: source -> replacement` of one mutant, as listed under its file."""
+    text = "  %s %s" % (mutant["location"]["start"]["line"], mutant["mutatorName"])
+    if mutant["status"] == "NoCoverage":
+        text += " (no coverage)"
+    if mutant.get("sourceLine"):
+        text += ": %s" % mutant["sourceLine"]
+    if mutant.get("replacement") is not None:
+        text += " -> %s" % json.dumps(mutant["replacement"], ensure_ascii=False)
+    return text
+
+
+def timeouts_of(mutants, file_filter=None):
+    return [m for m in mutants if m["status"] == "Timeout" and (not file_filter or file_filter in m["file"])]
+
+
+def timeout_lines(mutants, file_filter=None):
+    """Mutants that timed out, grouped by file like survivors: a loop the mutant made, or a slow runner."""
+    rows = timeouts_of(mutants, file_filter)
+    if not rows:
+        return ["no mutant timed out" + (" in files matching %r" % file_filter if file_filter else "")]
+    lines = []
+    by_file = {}
+    for mutant in rows:
+        by_file.setdefault(mutant["file"], []).append(mutant)
+    for file in sorted(by_file):
+        group = sorted(by_file[file], key=lambda m: (m["location"]["start"]["line"], m["mutatorName"]))
+        lines.append("%s: %d timed out" % (file, len(group)))
+        lines += [_mutant_text(mutant) for mutant in group]
+    return lines
+
+
+ERROR_STATUSES = ("RuntimeError", "CompileError")
+ERROR_REASON_LINES = 12  # lines of the tool's own error kept per mutant
+
+
+def errors_of(mutants, file_filter=None):
+    return [m for m in mutants if m["status"] in ERROR_STATUSES and (not file_filter or file_filter in m["file"])]
+
+
+def error_lines(mutants, file_filter=None):
+    """Mutants the tool could not measure (RuntimeError, CompileError), with the error the tool reported for each."""
+    rows = errors_of(mutants, file_filter)
+    if not rows:
+        return ["no mutant ended with an error" + (" in files matching %r" % file_filter if file_filter else "")]
+    lines = []
+    by_file = {}
+    for mutant in rows:
+        by_file.setdefault(mutant["file"], []).append(mutant)
+    for file in sorted(by_file):
+        group = sorted(by_file[file], key=lambda m: (m["location"]["start"]["line"], m["mutatorName"]))
+        lines.append("%s: %d with an error" % (file, len(group)))
+        for mutant in group:
+            lines.append(_mutant_text(mutant) + " [%s, mutant %s]" % (mutant["status"], mutant["id"]))
+            reason = [l.rstrip() for l in (mutant.get("statusReason") or "").splitlines() if l.strip()]
+            lines += ["      " + l for l in reason[:ERROR_REASON_LINES]] or ["      (the tool gave no reason)"]
+            if len(reason) > ERROR_REASON_LINES:
+                lines.append("      ... %d more line(s): progon show <run> --errors --json" % (len(reason) - ERROR_REASON_LINES))
+    return lines
+
+
+def survivor_line(mutant):
+    """`SURVIVED file:line mutator -> replacement` of a finished run's mutant record."""
+    text = "%s %s:%s %s" % (mutant["status"].upper(), mutant["file"], mutant["location"]["start"]["line"],
+                            mutant["mutatorName"])
+    if mutant.get("replacement") is not None:
+        text += " -> %s" % json.dumps(mutant["replacement"])
+    return text
+
+
+def live_survivor_line(row):
+    """The same for a survivor known while the run is going (live rows: file, line, mutator, replacement)."""
+    text = "SURVIVED %s:%s" % (row["file"], row["line"])
+    if row["mutator"]:
+        text += " " + row["mutator"]
+    if row["replacement"]:
+        text += " -> " + row["replacement"]
+    return text

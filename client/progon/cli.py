@@ -1,0 +1,1032 @@
+"""Command line.
+
+    progon <project> <kind> [options] [narrowing...]
+    progon <project> <kind> --split N|auto [options] [targets...]   # mutation kinds: N runs, one group
+    progon show <run|group> [<test> | --failed | --infra | --skipped [<suite>] | --survived [<file>] [--new] |
+                            --timeouts [<file>] | --errors [<file>]] [--json]
+    progon status <run|group> [--json]
+    progon wait <run|group>... | --all
+    progon cancel <run|group>
+    progon list [--limit N]
+    progon check <project> <kind> [options] [narrowing...]
+    progon update                 # replace this progon.pyz with the one on the VMs (<vm.root>/dist/progon.pyz)
+    progon version
+    progon help [setup | profiles | configuration | adapters]   # the documentation; `progon help profiles` to write a profile
+
+<run> is a run id, a unique prefix of one, or `last`; <group> is the id of a split run, or a unique prefix.
+"""
+
+import json
+import os
+import re
+import stat
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from . import VERSION, build_version, model, short_version, store
+from .config import load_config
+from .errors import EXIT_INFRASTRUCTURE, EXIT_USAGE, ProgonError, UsageError
+
+SPLIT_QUOTA_WAIT = 900
+
+COMMANDS = ("show", "status", "wait", "cancel", "list", "check", "update", "version", "help", "_supervise")
+
+RUN_OPTIONS = {
+    # option: (destination, takes value, converter)
+    "--background": ("background", False, None),
+    "--keep": ("keep", False, None),
+    "--fresh": ("fresh", False, None),
+    "--baseline-without": ("baseline_without", True, str),
+    "--cpu": ("cpu", True, float),
+    "--memory-mib": ("memory_mib", True, int),
+    "--timeout": ("timeout_seconds", True, int),
+    "--test-timeout": ("test_timeout_seconds", True, int),
+    "--profile": ("profile", True, str),
+    "--since": ("since", True, str),
+    "--split": ("split", True, lambda value: value if value == "auto" else int(value)),
+    "--quota-wait": ("quota_wait_seconds", True, int),
+}
+
+USAGE = __doc__.strip() + """
+
+Run options (before the narrowing arguments; `--` ends options):
+  --background             return at once with the run id; see `progon status` and `progon wait`
+  --keep                   keep raw reports and logs of a green run
+  --fresh                  do not reuse the tool's incremental state from earlier runs (it is still saved)
+  --baseline-without PATCH also run the selection with PATCH reverted
+  --cpu N, --memory-mib N  runner budget, within the profile's [limits]
+  --timeout S              whole-run timeout in seconds, within [limits]
+  --test-timeout S         per-test-binary timeout in seconds, within [limits]
+  --profile FILE           use this profile file instead of searching for <project>.toml
+  --quota-wait S           wait up to S seconds for VM capacity instead of failing at once (0..86400);
+                           the parts of --split wait %(split_quota_wait)d s unless this or the profile sets a wait
+  --since REF              mutation runs: only lines changed since the fork point of REF
+  --split N|auto           mutation runs: divide the targets into N runs, each its own request, as one group;
+                           auto picks N from the speed of the earlier runs and timeout_seconds
+
+Exit codes: 0 green, 1 tests failed or none executed, 2 infrastructure failed, 3 timeout, 64 usage.
+""" % {"split_quota_wait": SPLIT_QUOTA_WAIT}
+
+
+def _emit(line, final=False):
+    try:
+        sys.stdout.write(line + "\n")
+        sys.stdout.flush()
+    except BrokenPipeError:
+        # The reader went away (e.g. `| head`): the run goes on to its end and its state; output is dropped.
+        devnull = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(devnull, sys.stdout.fileno())
+        os.close(devnull)
+
+
+def _parse_run_args(args):
+    options = {}
+    narrowing = []
+    index = 0
+    while index < len(args):
+        token = args[index]
+        if token == "--":
+            narrowing += args[index + 1:]
+            break
+        name, _, inline = token.partition("=")
+        if name in RUN_OPTIONS:
+            dest, takes_value, convert = RUN_OPTIONS[name]
+            if takes_value:
+                if inline:
+                    value = inline
+                else:
+                    index += 1
+                    if index >= len(args):
+                        raise UsageError("%s needs a value" % name)
+                    value = args[index]
+                try:
+                    options[dest] = convert(value)
+                except ValueError:
+                    raise UsageError("%s: invalid value %r" % (name, value)) from None
+            else:
+                if inline:
+                    raise UsageError("%s takes no value" % name)
+                options[dest] = True
+        elif token.startswith("--"):
+            raise UsageError("unknown option %s (narrowing arguments for the test tool come after `--`)" % token)
+        else:
+            narrowing.append(token)
+        index += 1
+    return options, narrowing
+
+
+def _resolve(config, project, kind, options, narrowing):
+    from .adapters import get_adapter
+    from .profile import apply_overrides, find_profile, load_profile
+    search = list(config.profile_path) + [store.Path.cwd() / ".progon"]
+    file = options.get("profile") or find_profile(project, search)
+    profile = load_profile(file, kind)
+    if profile.project != project:
+        raise UsageError("profile %s is for project %r, not %r" % (file, profile.project, project))
+    apply_overrides(profile, cpu=options.get("cpu"), memory_mib=options.get("memory_mib"),
+                    timeout_seconds=options.get("timeout_seconds"),
+                    test_timeout_seconds=options.get("test_timeout_seconds"),
+                    quota_wait_seconds=options.get("quota_wait_seconds"))
+    if options.get("split") is not None and options.get("quota_wait_seconds") is None and not profile.quota_wait_seconds:
+        # Parts start together; a moment when every VM is busy should not end half of the group.
+        profile.quota_wait_seconds = SPLIT_QUOTA_WAIT
+    adapter = get_adapter(profile.adapter, profile.file)
+    selection = adapter.parse_narrowing(narrowing, profile)
+    if adapter.kind == "mutation" and selection.get("targets"):
+        selection = _check_targets(profile, adapter, selection)
+    since = None
+    if options.get("since"):
+        from .since import compute
+        if adapter.kind != "mutation":
+            raise UsageError("--since applies to mutation adapters; %s is a test adapter" % adapter.name)
+        since = compute(profile, options["since"])
+        paths = profile.options.get("since_paths") if adapter.kind == "mutation" else None
+        if paths:
+            from .targets import filter_changes
+            since = dict(since, changes=filter_changes(since["changes"], profile, paths))
+            if not since["changes"]:
+                raise UsageError("--since %s: no changed lines under since_paths (%s)" % (options["since"],
+                                                                                          ", ".join(paths)))
+        if not since["changes"]:
+            raise UsageError("--since %s: no changed lines since the fork point %s in the files of the snapshot; "
+                             "there is nothing to mutate" % (options["since"], since["base"][:12]))
+        selection = adapter.apply_since(selection, since, profile)
+        options["since_patch"] = since["patch"]
+    return profile, adapter, selection, since
+
+
+def _check_targets(profile, adapter, selection):
+    """Refuse a target that matches nothing in the snapshot, before any VM is asked; no VM is contacted."""
+    from .snapshot import excluded_files, snapshot_files
+    selection, notes = adapter.check_targets(selection, profile, snapshot_files(profile.sources),
+                                             excluded_files(profile.sources))
+    for note in notes:
+        _emit("note: " + note)
+    return selection
+
+
+class _Plan:
+    """What `progon <project> <kind>` is going to start: one run, or the parts of a group."""
+
+    def __init__(self, selections, works, grouped, lines):
+        self.selections = selections
+        self.works = works
+        self.grouped = grouped
+        self.lines = lines  # what to tell before starting: the split decision, the time warnings
+
+
+def _units(profile, adapter, selection, options, narrowing, since):
+    from .snapshot import snapshot_files
+    if adapter.kind != "mutation":
+        raise UsageError("--split applies to mutation adapters; %s is a test adapter" % adapter.name)
+    if options.get("baseline_without"):
+        raise UsageError("--split cannot be combined with --baseline-without")
+    return adapter.split_units(selection, profile, bool(narrowing), since, snapshot_files(profile.sources))
+
+
+def _plan(config, profile, adapter, selection, options, narrowing, since):
+    """The run or the parts, with the work of each and what to say about it. No VM is contacted."""
+    from . import estimate
+    from .group import partition
+    if adapter.kind != "mutation":
+        return _Plan([selection], [None], False, [])
+    basis = estimate.basis_of(bool(narrowing), since, bool(selection.get("lines")))
+    wanted = options.get("split")
+    if wanted is None:
+        try:
+            units = adapter.split_units(selection, profile, bool(narrowing), since,
+                                        _snapshot_files_for(profile))
+        except UsageError:
+            units = None  # what the tool mutates by default is not known: no weight, no estimate
+        works = [estimate.work_of(units, basis) if units else None]
+        rate, runs = estimate.speed(config.runs_dir, profile.project, profile.kind, basis)
+        return _Plan([selection], works, False, estimate.warnings(works, rate, runs, profile, ["the run"]))
+    if wanted != "auto" and wanted < 2:
+        raise UsageError("--split needs at least 2 parts")
+    units = _units(profile, adapter, selection, options, narrowing, since)
+    rate, runs = estimate.speed(config.runs_dir, profile.project, profile.kind, basis)
+    lines = []
+    count = wanted
+    if wanted == "auto":
+        count, text = estimate.parts_for(units, rate, profile.timeout_seconds)
+        lines.append("split auto: %s" % (("%d part(s), " % count if count > 1 else "one run, ") + text
+                                         if rate is not None else text))
+        if count == 1:
+            works = [estimate.work_of(units, basis)]
+            return _Plan([selection], works, False, lines + estimate.warnings(works, rate, runs, profile, ["the run"]))
+    weights = dict(units)
+    parts = partition(units, count)
+    works = [estimate.work_of([(t, weights[t]) for t in part], basis) for part in parts]
+    selections = [adapter.part_selection(selection, part) for part in parts]
+    lines += estimate.warnings(works, rate, runs, profile, ["part %d" % n for n in range(1, len(parts) + 1)])
+    return _Plan(selections, works, True, lines)
+
+
+def _snapshot_files_for(profile):
+    from .snapshot import snapshot_files
+    return snapshot_files(profile.sources)
+
+
+def cmd_run(config, project, kind, args):
+    from . import orchestrate
+    auto_update(config, [project, kind, *args])
+    options, narrowing = _parse_run_args(args)
+    profile, adapter, selection, since = _resolve(config, project, kind, options, narrowing)
+    plan = _plan(config, profile, adapter, selection, options, narrowing, since)
+    config.require_vm()
+    for line in plan.lines:
+        _emit(line)
+    if plan.grouped:
+        return _run_split(config, profile, adapter, plan.selections, plan.works, options)
+    selection = plan.selections[0]
+    run_dir = orchestrate.prepare(config, profile, adapter, selection, dict(options, work=plan.works[0]))
+    run_id = run_dir.name
+    if options.get("background"):
+        orchestrate.start_background(config, run_dir)
+        _emit("started %s in the background" % run_id)
+        _emit("progress: progon status %s; result: progon wait %s" % (run_id, run_id))
+        return 0
+    _emit("run %s: %s %s %s" % (run_id, project, kind, adapter.describe_selection(selection)))
+    return orchestrate.supervise(config, run_dir, _emit)
+
+
+def _run_split(config, profile, adapter, selections, works, options):
+    from . import group
+    group_dir = group.create(config, profile, adapter, selections, options, works)
+    info = group.load(group_dir)
+    group_id = info["group_id"]
+    _emit("started group %s: %d parts in the background, each its own request" % (group_id, len(info["parts"])))
+    for part in info["parts"]:
+        _emit("  part %d %s: %s" % (part["part"], part["run_id"], part["selection_text"]))
+    if options.get("background"):
+        _emit("progress: progon status %s; result: progon wait %s" % (group_id, group_id))
+        return 0
+    return _wait_group(config, group_dir)
+
+
+def cmd_check(config, project, kind, args):
+    options, narrowing = _parse_run_args(args)
+    profile, adapter, selection, since = _resolve(config, project, kind, options, narrowing)
+    plan = _plan(config, profile, adapter, selection, options, narrowing, since)
+    _emit("profile %s: kind %s is valid (adapter %s, image %s, selection: %s)"
+          % (profile.file, kind, adapter.name, profile.image, adapter.describe_selection(selection) or "default"))
+    for line in plan.lines:
+        _emit(line)
+    if plan.grouped:
+        for number, part in enumerate(plan.selections, 1):
+            _emit("  part %d: %s" % (number, adapter.describe_selection(part)))
+    return 0
+
+
+def _show_running(run_dir, selector, as_json):
+    """`show --failed` / `--survived` while the run is going: what the last live snapshot holds."""
+    from .summary import live_survivor_line
+    path = run_dir / "live-state.json"
+    state = store.read_json(path) if path.is_file() else {}
+    if selector == ["--infra"]:
+        from .live import status_text
+        run_state = store.read_state(run_dir)
+        if as_json:
+            _emit(json.dumps({"running": True, "vm": run_state.get("vm"), "grant_id": run_state.get("grant_id"),
+                              "live": state}, indent=1, ensure_ascii=False))
+            return 0
+        _emit("run %s is still running%s; stage logs and the grant diagnostics export come when it ends"
+              % (run_dir.name, _where_text(run_state)))
+        if state:
+            _emit(status_text(state))
+        return 0
+    key = "survivors" if "--survived" in selector else "failures" if selector == ["--failed"] else None
+    if key is None:
+        raise UsageError("run %s is still running: only --failed, --infra and --survived are available until it ends"
+                         % run_dir.name)
+    rows = state.get(key, [])
+    if key == "survivors":
+        file_filter, _ = _survived_args(selector)
+        if file_filter:
+            rows = [r for r in rows if file_filter in r["file"]]
+    if as_json:
+        _emit(json.dumps({"running": True, "as_of": state.get("updated"), key: rows}, indent=1))
+        return 0
+    _emit("run %s is still running (as of %s UTC, stage %s): %d %s so far; details when it ends"
+          % (run_dir.name, state.get("updated", "?"), state.get("phase") or "?", len(rows),
+             "survivor(s)" if key == "survivors" else "failure(s)"))
+    for row in rows:
+        if key == "survivors":
+            _emit(live_survivor_line(row))
+        else:
+            _emit("FAIL %s %s" % (row["suite"], row["test"]))
+    return 0
+
+
+def _survived_args(selector):
+    rest = [a for a in selector if a not in ("--survived", "--new")]
+    if len(rest) > 1 or any(a.startswith("--") for a in rest):
+        raise UsageError("show: --survived takes at most one file filter and --new")
+    return (rest[0] if rest else None), "--new" in selector
+
+
+def _show_survivors(config, run_dir, report, selector, as_json):
+    from .summary import new_survivors, survivor_lines, survivors_of
+    file_filter, only_new = _survived_args(selector)
+    previous = previous_id = None
+    if only_new:
+        plan = store.read_json(run_dir / "plan.json")
+        found = store.previous_run(config.runs_dir, run_dir, lambda p: p.get("project") == plan["project"]
+                                   and p.get("kind") == plan["kind"])
+        if found is None:
+            raise UsageError("--new: no earlier finished run of %s %s" % (plan["project"], plan["kind"]))
+        previous, previous_id = model.read_report(found / "report.json"), found.name
+        if not previous.get("mutation"):
+            raise UsageError("--new: the earlier run %s has no mutation results" % previous_id)
+    if as_json:
+        rows = new_survivors(report, previous) if only_new else survivors_of(report)
+        if file_filter:
+            rows = [m for m in rows if file_filter in m["file"]]
+        _emit(json.dumps(rows, indent=1, ensure_ascii=False))
+        return 0
+    for line in survivor_lines(report, file_filter, previous, previous_id):
+        _emit(line)
+    return 0
+
+
+def _show_timeouts(mutants, selector, as_json):
+    from .summary import timeout_lines, timeouts_of
+    rest = [a for a in selector if a != "--timeouts"]
+    if len(rest) > 1 or any(a.startswith("--") for a in rest):
+        raise UsageError("show: --timeouts takes at most one file filter")
+    if mutants is None:
+        _emit("no mutation results")
+        return 0
+    file_filter = rest[0] if rest else None
+    if as_json:
+        _emit(json.dumps(timeouts_of(mutants, file_filter), indent=1, ensure_ascii=False))
+        return 0
+    for line in timeout_lines(mutants, file_filter):
+        _emit(line)
+    return 0
+
+
+def _show_errors(mutants, selector, as_json):
+    from .summary import error_lines, errors_of
+    rest = [a for a in selector if a != "--errors"]
+    if len(rest) > 1 or any(a.startswith("--") for a in rest):
+        raise UsageError("show: --errors takes at most one file filter")
+    if mutants is None:
+        _emit("no mutation results")
+        return 0
+    file_filter = rest[0] if rest else None
+    if as_json:
+        _emit(json.dumps(errors_of(mutants, file_filter), indent=1, ensure_ascii=False))
+        return 0
+    for line in error_lines(mutants, file_filter):
+        _emit(line)
+    return 0
+
+
+def _show_skipped(report, selector, as_json):
+    from .summary import skip_reason, skipped_lines, skipped_of
+    rest = [a for a in selector if a != "--skipped"]
+    if len(rest) > 1 or any(a.startswith("--") for a in rest):
+        raise UsageError("show: --skipped takes at most one suite filter")
+    suite_filter = rest[0] if rest else None
+    if as_json:
+        tests = [dict(t, reason=skip_reason(t)) for t in skipped_of(report, suite_filter)]
+        _emit(json.dumps({"tests": tests}, indent=1, ensure_ascii=False))
+        return 0
+    for line in skipped_lines(report, suite_filter):
+        _emit(line)
+    return 0
+
+
+def _load_report(run_dir):
+    path = run_dir / "report.json"
+    if not path.is_file():
+        state = store.read_state(run_dir)
+        raise UsageError("run %s has no report yet (status: %s)" % (run_dir.name, state.get("status", "unknown")))
+    return model.read_report(path)
+
+
+def cmd_show(config, args):
+    from .summary import find_tests, survivor_lines, test_detail_lines
+    as_json = "--json" in args
+    rest = [a for a in args if a != "--json"]
+    if not rest:
+        raise UsageError("show needs a run id (or `last`)")
+    kind, run_dir = store.resolve(config.runs_dir, config.groups_dir, rest[0])
+    selector = rest[1:]
+    if kind == "group":
+        return _show_group(config, run_dir, selector, as_json)
+    if not (run_dir / "report.json").is_file() and store.read_state(run_dir).get("status") in ("running", "starting"):
+        return _show_running(run_dir, selector, as_json)
+    report = _load_report(run_dir)
+    if "--survived" in selector:
+        return _show_survivors(config, run_dir, report, selector, as_json)
+    if "--skipped" in selector:
+        return _show_skipped(report, selector, as_json)
+    if "--timeouts" in selector:
+        return _show_timeouts((report.get("mutation") or {}).get("mutants"), selector, as_json)
+    if "--errors" in selector:
+        return _show_errors((report.get("mutation") or {}).get("mutants"), selector, as_json)
+    if selector == ["--infra"]:
+        from .summary import infra_lines
+        if as_json:
+            meta = report["meta"]
+            _emit(json.dumps({"vm": meta.get("vm"), "grant_id": meta.get("grant_id"), "cleanup": meta.get("cleanup"),
+                              "stages": [s for s in report["stages"] if s["status"] == "fail"],
+                              "broker": meta.get("broker")}, indent=1, ensure_ascii=False))
+            return 0
+        for line in infra_lines(report):
+            _emit(line)
+        return 0
+    if selector == ["--failed"]:
+        tests = [t for t in report["results"]["tests"] if t["status"] == model.FAILED and model.is_counted(t)]
+        stages = [s for s in report["stages"] if s["status"] == "fail"]
+        if as_json:
+            _emit(json.dumps({"tests": tests, "stages": stages}, indent=1))
+            return 0
+        for stage in stages:
+            _emit("stage %s failed: %s%s" % (stage["name"], stage.get("reason", ""),
+                                             " (log %s)" % stage["log"] if stage.get("log") else ""))
+        for test in tests:
+            for line in test_detail_lines(test):
+                _emit(line)
+            _emit("")
+        if not tests and not stages:
+            _emit("no failures")
+        return 0
+    if len(selector) == 1 and not selector[0].startswith("--"):
+        tests = find_tests(report, selector[0])
+        if not tests:
+            raise UsageError("no test matches %r in run %s" % (selector[0], run_dir.name))
+        if len(tests) > 20 and not as_json:
+            raise UsageError("%d tests match %r; be more specific" % (len(tests), selector[0]))
+        if as_json:
+            _emit(json.dumps(tests, indent=1))
+            return 0
+        for index, test in enumerate(tests):
+            if index:
+                _emit("")
+            for line in test_detail_lines(test):
+                _emit(line)
+        return 0
+    if selector:
+        raise UsageError("show: expected one of <test>, --failed, --infra, --skipped, --survived, --timeouts, --errors")
+    if as_json:
+        _emit(json.dumps(report, indent=1))
+    else:
+        _emit((run_dir / "summary.txt").read_text().rstrip("\n"))
+    return 0
+
+
+def _show_group(config, group_dir, selector, as_json):
+    from . import group
+    from .summary import live_survivor_line, survivor_line, test_detail_lines
+    info = group.load(group_dir)
+    parts = group.parts_of(config, info)
+    running = [p for p in parts if not p.done]
+    if "--survived" in selector:
+        file_filter, only_new = _survived_args(selector)
+        if only_new:
+            raise UsageError("--new compares one run with its previous run; give a part's run id")
+        rows = group.survivors(parts)
+        if file_filter:
+            rows = [r for r in rows if file_filter in r["file"]]
+        if not running and not as_json:
+            for part in parts:
+                if not (part.report or {}).get("mutation"):
+                    _emit("part %d %s: no mutation result (%s)" % (part.number, part.run_id, part.label))
+            from .summary import survivor_lines
+            for line in survivor_lines({"mutation": {"mutants": rows}}):
+                _emit(line)
+            return 0
+        if as_json:
+            _emit(json.dumps({"group_id": info["group_id"], "parts": group.part_rows(parts), "survivors": rows},
+                             indent=1))
+            return 0
+        if running:
+            _emit("group %s: %d of %d parts still running; survivors known so far"
+                  % (info["group_id"], len(running), len(parts)))
+        for part in parts:
+            if part.done and not (part.report or {}).get("mutation"):
+                _emit("part %d %s: no mutation result (%s)" % (part.number, part.run_id, part.label))
+        for row in rows:
+            _emit(live_survivor_line(row) if row.get("running") else survivor_line(row))
+        if not rows:
+            _emit("no survivors")
+        return 0
+    if "--timeouts" in selector:
+        mutants = [m for p in parts if (p.report or {}).get("mutation") for m in p.report["mutation"]["mutants"]]
+        return _show_timeouts(mutants if any((p.report or {}).get("mutation") for p in parts) else None, selector,
+                              as_json)
+    if "--errors" in selector:
+        mutants = [m for p in parts if (p.report or {}).get("mutation") for m in p.report["mutation"]["mutants"]]
+        return _show_errors(mutants if any((p.report or {}).get("mutation") for p in parts) else None, selector,
+                            as_json)
+    if selector == ["--failed"]:
+        tests, stages = group.failures(parts)
+        if as_json:
+            _emit(json.dumps({"group_id": info["group_id"], "parts": group.part_rows(parts), "tests": tests,
+                              "stages": stages}, indent=1))
+            return 0
+        for part in running:
+            _emit("part %d %s is still running" % (part.number, part.run_id))
+        for stage in stages:
+            _emit("part %d: stage %s failed: %s%s" % (stage["part"], stage["name"], stage.get("reason", ""),
+                                                     " (log %s)" % stage["log"] if stage.get("log") else ""))
+        for test in tests:
+            if test.get("running"):
+                _emit("part %d: FAIL %s %s" % (test["part"], test["suite"], test["test"]))
+                continue
+            _emit("part %d:" % test["part"])
+            for line in test_detail_lines(test):
+                _emit(line)
+            _emit("")
+        if not tests and not stages:
+            _emit("no failures")
+        return 0
+    if selector:
+        raise UsageError("show <group>: expected --failed, --survived, --timeouts or --errors")
+    if running:
+        raise UsageError("group %s is still running: only --failed and --survived are available until all parts end"
+                         % info["group_id"])
+    lines, code = group.summary_lines(info, parts)
+    if as_json:
+        rows = group.part_rows(parts)
+        for row, part in zip(rows, parts):
+            row["report"] = part.report
+        _emit(json.dumps(dict(info, exit=code, label=group.result(parts)[1], parts=rows), indent=1))
+    else:
+        for line in lines:
+            _emit(line)
+    return 0
+
+
+def _group_status(config, group_dir, as_json):
+    from . import group
+    info = group.load(group_dir)
+    parts = group.parts_of(config, info)
+    finished = all(p.done for p in parts)
+    if as_json:
+        rows = group.part_rows(parts)
+        for row, part in zip(rows, parts):
+            row["live"] = None if part.done else part.live() or None
+        _emit(json.dumps({"group_id": info["group_id"], "status": "finished" if finished else "running",
+                          "exit": group.result(parts)[0] if finished else None, "parts": rows}, indent=1))
+        return 0
+    if finished:
+        lines, code = group.summary_lines(info, parts)
+        _emit("group %s: finished exit=%d" % (info["group_id"], code))
+        for line in lines:
+            _emit(line)
+        return 0
+    for line in group.status_lines(info, parts):
+        _emit(line)
+    return 0
+
+
+def _wait_group(config, group_dir):
+    """Block until every part has ended: a line per part as it ends, then the combined summary."""
+    from . import group
+    info = group.load(group_dir)
+    reported = set()
+    try:
+        while True:
+            parts = group.parts_of(config, info)
+            for part in parts:
+                if part.done and part.number not in reported:
+                    reported.add(part.number)
+                    _emit("part %d %s ended: %s" % (part.number, part.run_id, part.label))
+            if len(reported) == len(parts):
+                lines, code = group.summary_lines(info, parts)
+                for line in lines:
+                    _emit(line)
+                return code
+            time.sleep(2)
+    except KeyboardInterrupt:
+        _emit("the parts keep running: progon wait %s, or progon cancel %s" % (info["group_id"], info["group_id"]))
+        raise
+
+
+def cmd_status(config, args):
+    from .live import status_text
+    as_json = "--json" in args
+    rest = [a for a in args if a != "--json"]
+    if len(rest) != 1:
+        raise UsageError("status needs one run or group id (or `last`)")
+    kind, run_dir = store.resolve(config.runs_dir, config.groups_dir, rest[0])
+    if kind == "group":
+        return _group_status(config, run_dir, as_json)
+    state = store.read_state(run_dir)
+    status = state.get("status", "unknown")
+    if status in ("running", "starting") and not store.process_alive(state.get("pid")):
+        status = "lost (supervisor not running; see %s)" % (run_dir / "progress.log")
+    if as_json:
+        _emit(json.dumps(dict(state, status=status, run_id=run_dir.name), indent=1))
+        return 0
+    _emit("run %s: %s%s" % (run_dir.name, status, _where_text(state)))
+    if state.get("status") == "finished":
+        _emit((run_dir / "summary.txt").read_text().rstrip("\n"))
+        return 0
+    live = run_dir / "live-state.json"
+    if live.is_file():
+        _emit(status_text(store.read_json(live)))
+        return 0
+    log = run_dir / "progress.log"
+    if log.is_file():
+        lines = [l for l in log.read_text(errors="replace").splitlines() if l.strip()]
+        for line in lines[-10:]:
+            _emit("  " + line)
+    return 0
+
+
+def cmd_wait(config, args):
+    """`wait <id>...` or `wait --all` (every run and group still going): each summary as it ends; the worst exit."""
+    from .group import worst
+    if args == ["--all"]:
+        targets = _running_targets(config)
+        if not targets:
+            _emit("no run is going")
+            return 0
+    elif args and "--all" not in args:
+        targets = [store.resolve(config.runs_dir, config.groups_dir, ref) for ref in args]
+    else:
+        raise UsageError("wait needs run or group ids (or `last`), or --all")
+    if len(targets) == 1:
+        kind, run_dir = targets[0]
+        return _wait_group(config, run_dir) if kind == "group" else _wait_run(run_dir)
+    codes = {}
+    pending = list(targets)
+    _emit("waiting for %d: %s" % (len(pending), " ".join(path.name for _, path in pending)))
+    while pending:
+        for kind, path in list(pending):
+            code = _ended(config, kind, path)
+            if code is None:
+                continue
+            pending.remove((kind, path))
+            codes[path.name] = code
+            _emit("")
+            if kind == "group":
+                from . import group
+                info = group.load(path)
+                lines, _ = group.summary_lines(info, group.parts_of(config, info))
+            elif (path / "summary.txt").is_file():
+                lines = (path / "summary.txt").read_text().rstrip("\n").splitlines()
+            else:
+                lines = ["run %s: supervisor is gone without a result; see %s" % (path.name, path / "progress.log")]
+            for line in lines:
+                _emit(line)
+        if pending:
+            time.sleep(2)
+    _emit("")
+    _emit("all %d ended: %s" % (len(codes), ", ".join("%s exit=%d" % item for item in codes.items())))
+    return worst(list(codes.values()))
+
+
+def _ended(config, kind, path):
+    """The exit code of a run or group that has ended, else None."""
+    if kind == "group":
+        from . import group
+        parts = group.parts_of(config, group.load(path))
+        return group.result(parts)[0] if all(p.done for p in parts) else None
+    state = store.read_state(path)
+    if state.get("status") == "finished":
+        return int(state.get("exit", EXIT_INFRASTRUCTURE))
+    if state.get("status") in ("running", "starting") and not store.process_alive(state.get("pid")):
+        return EXIT_INFRASTRUCTURE  # the supervisor is gone without a result
+    return None
+
+
+def _running_targets(config):
+    """Runs and groups still going; the parts of a group are waited for through their group."""
+    from . import group
+    targets = []
+    in_groups = set()
+    if config.groups_dir.is_dir():
+        for path in sorted(config.groups_dir.iterdir()):
+            if (path / group.GROUP_FILE).is_file():
+                info = group.load(path)
+                in_groups |= {p["run_id"] for p in info["parts"]}
+                if _ended(config, "group", path) is None:
+                    targets.append(("group", path))
+    if config.runs_dir.is_dir():
+        for path in sorted(config.runs_dir.iterdir()):
+            if (path / "plan.json").is_file() and path.name not in in_groups and _ended(config, "run", path) is None:
+                targets.append(("run", path))
+    return targets
+
+
+def _wait_run(run_dir):
+    while True:
+        state = store.read_state(run_dir)
+        if state.get("status") == "finished":
+            _emit((run_dir / "summary.txt").read_text().rstrip("\n"))
+            return int(state.get("exit", EXIT_INFRASTRUCTURE))
+        if state.get("status") in ("running", "starting") and not store.process_alive(state.get("pid")):
+            raise ProgonError("collection", "run %s: supervisor is gone without a result; see %s"
+                              % (run_dir.name, run_dir / "progress.log"))
+        time.sleep(2)
+
+
+def cmd_cancel(config, args):
+    from . import orchestrate
+    if len(args) != 1:
+        raise UsageError("cancel needs one run or group id (or `last`)")
+    kind, run_dir = store.resolve(config.runs_dir, config.groups_dir, args[0])
+    if kind == "group":
+        from . import group
+        for part in group.load(run_dir)["parts"]:
+            part_dir = config.runs_dir / part["run_id"]
+            if orchestrate.cancel(part_dir):
+                _emit("cancelling part %d %s; progon stops the runner and releases the grant"
+                      % (part["part"], part["run_id"]))
+            else:
+                _emit("part %d %s is not running" % (part["part"], part["run_id"]))
+        return 0
+    if orchestrate.cancel(run_dir):
+        from .live import status_text
+        live = run_dir / "live-state.json"
+        _emit("cancelling %s%s; progon stops the runner and releases the grant; the summary (`progon wait %s`) "
+              "names the stage and its last log lines" % (run_dir.name, _where_text(store.read_state(run_dir)),
+                                                          run_dir.name))
+        if live.is_file():
+            _emit("at cancel: " + status_text(store.read_json(live)))
+        return 0
+    _emit("run %s is not running" % run_dir.name)
+    return 0
+
+
+def cmd_list(config, args):
+    limit = 10
+    if args[:1] == ["--limit"] and len(args) == 2:
+        limit = int(args[1])
+    elif args:
+        raise UsageError("list takes only --limit N")
+    from . import group
+    runs = [p for p in config.runs_dir.iterdir() if (p / "plan.json").is_file()] if config.runs_dir.is_dir() else []
+    groups = ([p for p in config.groups_dir.iterdir() if (p / group.GROUP_FILE).is_file()]
+              if config.groups_dir.is_dir() else [])
+    infos = {g: group.load(g) for g in groups}
+    in_groups = {part["run_id"] for info in infos.values() for part in info["parts"]}
+    entries = [((g / group.GROUP_FILE).stat().st_mtime, "group", g) for g in groups]
+    entries += [((r / "plan.json").stat().st_mtime, "run", r) for r in runs if r.name not in in_groups]
+    for _, kind, path in sorted(entries, reverse=True)[:limit]:
+        if kind == "run":
+            _emit(_run_line(path))
+            continue
+        parts = group.parts_of(config, infos[path])
+        done = sum(1 for p in parts if p.done)
+        status = ("finished exit=%d" % group.result(parts)[0] if done == len(parts)
+                  else "running, %d of %d parts finished" % (done, len(parts)))
+        _emit("%s  group of %d: %s" % (path.name, len(parts), status))
+        for part in parts:
+            _emit("  %s  %s%s" % (part.run_id, part.status, "" if part.code is None else " exit=%d" % part.code))
+    return 0
+
+
+def _run_line(run_dir):
+    """`<id>  <kind>  <verdict or state>  <seconds>  <vm>`, one run per line."""
+    from .summary import verdict
+    state = store.read_state(run_dir)
+    plan = store.read_json(run_dir / "plan.json")
+    status = state.get("status", "unknown")
+    if status in ("running", "starting") and not store.process_alive(state.get("pid")):
+        status = "lost"
+    fields = [run_dir.name, plan.get("kind", "?")]
+    report_path = run_dir / "report.json"
+    if status == "finished" and report_path.is_file():
+        report = model.read_report(report_path)
+        code, label = verdict(report)
+        fields += ["exit=%d %s" % (code, label), "%ss" % report["meta"].get("seconds", "?")]
+    else:
+        fields.append(status if state.get("exit") is None else "%s exit=%s" % (status, state["exit"]))
+        if state.get("started") and status in ("running", "starting"):
+            fields.append("%ds" % (time.time() - state["started"]))
+        live = run_dir / "live-state.json"
+        if live.is_file():
+            fields.append("stage %s" % (store.read_json(live).get("phase") or "starting"))
+    if state.get("vm"):
+        fields.append(state["vm"])
+    return "  ".join(fields)
+
+
+def _where_text(state):
+    """` on vm1, grant <id>` once the run has a grant (recorded in its state), else ""."""
+    if not state.get("vm"):
+        return ""
+    return " on %s" % state["vm"] + (", grant %s" % state["grant_id"] if state.get("grant_id") else "")
+
+
+def running_pyz():
+    """The progon.pyz this progon runs from, or None when it runs from a checkout."""
+    archive = getattr(sys.modules[__package__].__loader__, "archive", None)  # set by zipimport only
+    return Path(archive) if archive else None
+
+
+def version_line():
+    from .server import PROTOCOL
+    pyz = running_pyz()
+    where = "pyz %s" % pyz if pyz else "checkout %s" % Path(__file__).resolve().parent.parent
+    return "progon %s (protocol %d, %s)" % (build_version(), PROTOCOL, where)
+
+
+UPDATE_CHECK_TIMEOUT = 60
+
+
+def _pyz_version(path):
+    """The version a downloaded pyz reports with `version`, or None when it does not run."""
+    try:
+        result = subprocess.run([sys.executable, "-I", str(path), "version"], capture_output=True,
+                                timeout=UPDATE_CHECK_TIMEOUT, check=False, stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired:
+        return None
+    words = result.stdout.decode(errors="replace").split()
+    return words[1] if result.returncode == 0 and len(words) > 1 and words[0] == "progon" else None
+
+
+def _replace_pyz(config, transport, target, hosts, expected=None):
+    """Replace `target`, atomically and keeping its mode, by `<vm.root>/dist/progon.pyz` of the first of `hosts`
+    ([(vm number, host)]) whose copy runs and, with `expected`, reports that version. Returns (vm number, version);
+    raises ProgonError naming every VM's problem. The download is a file next to `target`, gone afterwards."""
+    from . import server
+    remote = "%s/%s" % (config.root.rstrip("/"), server.CLIENT_PYZ)
+    problems = []
+    for index, host in hosts:
+        download = target.with_name(".%s.%d.tmp" % (target.name, os.getpid()))
+        try:
+            problem = transport.copy_from(host, remote, download)
+            if problem is None:
+                version = _pyz_version(download)
+                if version is None:
+                    problem = "the downloaded progon.pyz does not run"
+                elif expected is not None and version != expected:
+                    problem = "the downloaded progon.pyz is %s, not %s" % (version, expected)
+            if problem:
+                problems.append("vm%d: %s" % (index, problem))
+                continue
+            os.chmod(download, stat.S_IMODE(target.stat().st_mode))
+            os.replace(download, target)
+            return index, version
+        finally:
+            if download.exists():
+                download.unlink()
+    raise ProgonError("server", "cannot update from %s: %s" % (remote, "; ".join(problems)))
+
+
+def cmd_update(config, args, transport=None):
+    """Replace the running progon.pyz, atomically, by `<vm.root>/dist/progon.pyz` of the first VM that has it."""
+    from . import server
+    if args:
+        raise UsageError("update takes no arguments")
+    pyz = running_pyz()
+    if pyz is None:
+        checkout = Path(__file__).resolve().parent.parent
+        raise UsageError("progon update replaces a progon.pyz, but this progon runs from the checkout %s; update "
+                         "the checkout instead: git -C %s pull" % (checkout, checkout))
+    config.require_vm()
+    if transport is None:
+        transport = server.SshTransport(server.load_environment(config.env_script))
+    target = pyz.resolve()
+    index, version = _replace_pyz(config, transport, target, list(enumerate(config.hosts, 1)))
+    _emit("updated %s from vm%d: progon %s -> %s" % (target, index, short_version(), version))
+    return 0
+
+
+# Auto-update: `PROGON_NO_AUTO_UPDATE=1` turns it off (the hint line stays); the re-executed client finds
+# `PROGON_AUTO_UPDATED` (the version it was updated to) and does not update again.
+NO_AUTO_UPDATE = "PROGON_NO_AUTO_UPDATE"
+AUTO_UPDATED = "PROGON_AUTO_UPDATED"
+RELEASE_RE = re.compile(r"(\d+)\.(\d+)\.(\d+)(?:\+[\w.-]+)?")
+
+
+def release(text):
+    """(X, Y, Z) of `X.Y.Z` or `X.Y.Z+<build>`; None for anything else."""
+    match = RELEASE_RE.fullmatch(text) if isinstance(text, str) else None
+    return tuple(int(number) for number in match.groups()) if match else None
+
+
+def _release_text(version):
+    return "%d.%d.%d" % version
+
+
+def newer_clients(config, transport):
+    """[(vm number, host, version)] of the VMs that serve a progon.pyz newer than this one, newest first.
+
+    One `hello` per VM, all at once. A VM that does not answer, or names no version progon can read, is left out;
+    a `client_outdated` refusal names the VM's client too and counts. A VM the host memory backs off
+    (`progon.reach`) is not asked; one whose backoff has ended gets the short probe limit."""
+    from . import reach, server
+    own = release(VERSION)
+    servers = server.servers_from(config, transport, memory=reach.HostMemory(config.home))
+    numbers = {srv.label: index for index, srv in enumerate(servers, 1)}
+    asked, probed, _ = server.call_all(servers, lambda srv, timeout: srv.hello(timeout))
+    offers = []
+    for srv, future in asked + probed:
+        reply = future.result()
+        if isinstance(reply, server.ClientOutdated):
+            version = reply.details.get("client_version")
+        elif isinstance(reply, server.ServerError):
+            continue
+        else:
+            version = reply.get("client_version")
+        found = release(version)
+        if found is not None and found > own:
+            offers.append((found, numbers[srv.label], srv.host, version))
+    offers.sort(key=lambda offer: (tuple(-n for n in offer[0]), offer[1]))
+    return [(index, host, version) for _, index, host, version in offers]
+
+
+def auto_update(config, argv, transport=None, execv=os.execv):
+    """Before a new run: when the VMs serve a newer progon.pyz, replace this one and re-execute `argv` with it.
+
+    Nothing from a checkout, after a re-execution, or without VMs configured. When the update is off
+    (PROGON_NO_AUTO_UPDATE=1), the pyz's directory is not writable or the update fails, one line names the newer
+    version and `progon update`, and the run goes on with this client. Never raises."""
+    from . import server
+    updated_to = os.environ.pop(AUTO_UPDATED, None)
+    pyz = running_pyz()
+    if updated_to is not None or pyz is None or not config.hosts or not config.root:
+        return
+    try:
+        if transport is None:
+            transport = server.SshTransport(server.load_environment(config.env_script))
+        offers = newer_clients(config, transport)
+    except ProgonError:
+        return  # the run meets the same failure at its first VM contact and reports it there
+    if not offers:
+        return
+    newest = offers[0][2]
+    target = pyz.resolve()
+    why = None
+    if os.environ.get(NO_AUTO_UPDATE) == "1":
+        pass
+    elif not os.access(target.parent, os.W_OK):
+        why = "auto-update: %s is not writable" % target.parent
+    else:
+        try:
+            _replace_pyz(config, transport, target, [(i, h) for i, h, v in offers if v == newest], expected=newest)
+        except (ProgonError, OSError) as exc:
+            why = "auto-update failed: %s" % (exc.reason if isinstance(exc, ProgonError) else exc)
+        else:
+            _emit("progon updated %s -> %s" % (VERSION, _release_text(release(newest))))
+            os.environ[AUTO_UPDATED] = newest
+            execv(sys.executable, [sys.executable, str(target), *argv])
+            return  # only a test's execv returns
+    _emit("progon %s is on the VMs (you have %s): %s%s" % (_release_text(release(newest)), VERSION,
+                                                          server.UPDATE_COMMAND, "; %s" % why if why else ""))
+
+
+def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if not argv or argv[0] in ("-h", "--help"):
+        _emit(USAGE)
+        return 0 if argv else EXIT_USAGE
+    if argv[0] == "help":
+        from . import help as help_topics
+        try:
+            _emit(help_topics.text(argv[1:]))
+        except UsageError as exc:
+            sys.stderr.write("progon: %s\n" % exc)
+            return EXIT_USAGE
+        return 0
+    if argv[0] in ("--version", "version"):
+        if len(argv) > 1:
+            sys.stderr.write("progon: version takes no arguments\n")
+            return EXIT_USAGE
+        _emit(version_line())
+        return 0
+    try:
+        config = load_config()
+        command, rest = argv[0], argv[1:]
+        if command == "_supervise":
+            from . import orchestrate
+            return orchestrate.supervise(config, store.Path(rest[0]), _emit)
+        if command == "show":
+            return cmd_show(config, rest)
+        if command == "status":
+            return cmd_status(config, rest)
+        if command == "wait":
+            return cmd_wait(config, rest)
+        if command == "cancel":
+            return cmd_cancel(config, rest)
+        if command == "list":
+            return cmd_list(config, rest)
+        if command == "update":
+            return cmd_update(config, rest)
+        if command == "check":
+            if len(rest) < 2:
+                raise UsageError("check needs <project> <kind>")
+            return cmd_check(config, rest[0], rest[1], rest[2:])
+        if len(argv) < 2:
+            raise UsageError("expected <project> <kind>; see progon --help")
+        return cmd_run(config, argv[0], argv[1], argv[2:])
+    except UsageError as exc:
+        sys.stderr.write("progon: %s\n" % exc)
+        return EXIT_USAGE
+    except ProgonError as exc:
+        _emit(exc.line())
+        return exc.exit_code
+    except KeyboardInterrupt:
+        sys.stderr.write("progon: interrupted\n")
+        return EXIT_INFRASTRUCTURE

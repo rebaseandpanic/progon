@@ -1,0 +1,43 @@
+2026-11-15T20:45:25.4750945+00:00  [DBG] Stryker starting, version: "5.1.0" (e60f399b)
+2026-11-15T20:45:25.4913713+00:00  [WRN] Using a concurrency of 2 which is more than recommended 1 for normal system operation. This might have an impact on performance. (0975dd17)
+2026-11-15T20:45:25.4915048+00:00  [INF] Stryker will use a max of 2 parallel testsessions. (e73cdf13)
+2026-11-15T20:45:25.5048551+00:00  [DBG] Stryker started with options: StrykerOptions { MsBuildPath: null, DiagMode: False, ProjectPath: "/work/repo/Calc.Tests", IsSolutionContext: False, WorkingDirectory: "/work/repo/Calc.Tests", OutputPath: "/work/results/stryker-net/stryker", ReportPath: "/work/results/stryker-net/stryker/reports", ReportFileName: "mutation-report", SolutionPath: null, Configuration: null, Platform: null, TargetFramework: null, LogOptions: LogOptions { LogToFile: True, LogLevel: Information }, MutationLevel: Standard, Thresholds: Thresholds { High: 80, Low: 60, Break: 0 }, AdditionalTimeout: 10000, TimeoutRatio: 2, LanguageVersion: Default, Concurrency: 2, SourceProjectName: "", TestProjects: [], TestCaseFilter: "", Reporters: [Json, Progress], WithBaseline: False, BaselineProvider: Disk, BaselineOutputPath: "", AzureFileStorageUrl: "", AzureFileStorageSas: "", S3BucketName: "", S3Endpoint: "", S3Region: "", DashboardUrl: "https://dashboard.stryker-mutator.io", DashboardApiKey: null, Since: False, SinceTarget: "master", DiffIgnoreChanges: [], FallbackVersion: "master", ModuleName: "", ReportTypeToOpen: null, Mutate: [FilePattern { Glob: Glob { Tokens: [WildcardDirectoryToken { TrailingPathSeparator: PathSeparatorToken { Value: / }, LeadingPathSeparator: null }, WildcardToken {  }] }, IsExclude: False, TextSpans: [TextSpan { Start: 0, End: 2147483647, Length: 2147483647, IsEmpty: False }] }], IgnoredMethods: [], ExcludedMutations: [], ExcludedLinqExpressions: [], OptimizationMode: CoverageBasedTest, ProjectName: "", ProjectVersion: "", BreakOnInitialTestFailure: False, TestRunner: VsTest, MutantIdProvider: BasicIdProvider {  } } (fac41b16)
+2026-11-15T20:45:25.5219058+00:00  [INF] Analysis starting. (7076a364)
+2026-11-15T20:45:25.5234099+00:00  [DBG] Using "/work/repo/Calc.Tests/Calc.Tests.csproj" as test project (f06f90f0)
+2026-11-15T20:45:25.5234413+00:00  [INF] Analyzing 1 test project(s). (7cf2f8cc)
+2026-11-15T20:45:25.5329004+00:00  [DBG] Analyzing "Calc.Tests.csproj" (55dfba44)
+2026-11-15T20:45:26.0855640+00:00  [DBG] Project "/work/repo/Calc.Tests/Calc.Tests.csproj" supported frameworks: "net10.0". (309f4c37)
+2026-11-15T20:45:26.0873213+00:00  [WRN] Project "Calc.Tests.csproj" simulated build failed. Trying again with a nuget restore. (de813172)
+2026-11-15T20:45:27.1360367+00:00  [DBG] Project "/work/repo/Calc.Tests/Calc.Tests.csproj" supported frameworks: "net10.0". (309f4c37)
+2026-11-15T20:45:27.1361397+00:00  [WRN] Analysis of project "Calc.Tests.csproj" succeeded"." (6e092cc0)
+2026-11-15T20:45:27.1376964+00:00  [DBG] Analyzing "../Calc/Calc.csproj" (55dfba44)
+2026-11-15T20:45:27.6471506+00:00  [DBG] Project "/work/repo/Calc/Calc.csproj" supported frameworks: "net10.0". (309f4c37)
+2026-11-15T20:45:27.6472055+00:00  [DBG] Analysis of project "../Calc/Calc.csproj" succeeded"." (6e092cc0)
+2026-11-15T20:45:27.6503588+00:00  [DBG] Scanning 1 possible targets. (f75e25a3)
+2026-11-15T20:45:27.6510491+00:00  [INF] Picking "net10.0" for project "/work/repo/Calc/Calc.csproj".  (1c54a1a9)
+2026-11-15T20:45:27.7034975+00:00  [DBG] Skipping auto-generated code file: "/work/repo/Calc/obj/Debug/net10.0/.NETCoreApp,Version=v10.0.AssemblyAttributes.cs" (1e1226c3)
+2026-11-15T20:45:27.7037069+00:00  [DBG] Skipping auto-generated code file: "/work/repo/Calc/obj/Debug/net10.0/Calc.AssemblyInfo.cs" (1e1226c3)
+2026-11-15T20:45:27.7150474+00:00  [INF] Found project "/work/repo/Calc/Calc.csproj" to mutate. (1b95f70c)
+2026-11-15T20:45:27.7157980+00:00  [INF] Analysis complete. (f039f576)
+2026-11-15T20:45:27.7166076+00:00  [INF] Building test project "/work/repo/Calc.Tests/Calc.Tests.csproj" (1/1) (e2c15ab4)
+2026-11-15T20:45:27.8034259+00:00  [DBG] Started initial build using dotnet build (00e9603c)
+2026-11-15T20:45:27.8038842+00:00  [INF] Building project "Calc.Tests.csproj" using "dotnet" "build Calc.Tests.csproj -c Debug --property:Platform=AnyCPU" (directory "/work/repo/Calc.Tests".) (d9c1cee9)
+2026-11-15T20:45:29.6356552+00:00  [DBG] Initial build successful (61599426)
+2026-11-15T20:45:29.6553736+00:00  [DBG] VsTest zip was copied to: "/tmp/ic3yvvwr.1db/.vstest/vstest.zip" (0b02cb87)
+2026-11-15T20:45:29.7551179+00:00  [DBG] VsTest zip was unzipped to: "/tmp/ic3yvvwr.1db/.vstest" (1ae17561)
+2026-11-15T20:45:29.7584627+00:00  [DBG] Using vstest from deployed vstest package (6132c740)
+2026-11-15T20:45:29.7598789+00:00  [DBG] Using vstest.console: "LINUX" for OS "/tmp/ic3yvvwr.1db/.vstest/tools/net8.0/vstest.console.dll" (d8ab4bcf)
+2026-11-15T20:45:31.8196604+00:00  [INF] Number of tests found: 4 for project "/work/repo/Calc/Calc.csproj". Initial test run started. (640e6501)
+2026-11-15T20:45:32.2537181+00:00  [DBG] "Runner 1": Received testrun complete. (99b31459)
+2026-11-15T20:45:32.2543148+00:00  [DBG] "Runner 1": Test session finished. (8e4381e2)
+2026-11-15T20:45:32.2568685+00:00  [DBG] Initial test run output: "Calc.Tests.NumbersTests.ZoneSelfCheck
+
+Assert.Equal() Failure: Values differ
+Expected: 600
+Actual:   0
+Calc.Tests.NumbersTests.SecondSelfCheck
+
+Assert.Equal() Failure: Values differ
+Expected: 700
+Actual:   0". (13f68f50)
+2026-11-15T20:45:32.2705941+00:00  [INF] Time Elapsed 00:00:06.7911543 (f4427d77)

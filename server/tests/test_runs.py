@@ -1,0 +1,298 @@
+"""The run: upload safety, secret, hardened start, wait, live, stop and results (protocol §3)."""
+
+import base64
+import io
+import json
+import os
+import stat
+import tarfile
+import unittest
+
+from progon_server import store
+from tests.support import IMAGE_PATH, SERVER_TOML, Site, make_tar
+
+MIB = 1024 * 1024
+
+
+def option_values(arguments, flag):
+    return [arguments[i + 1] for i, value in enumerate(arguments[:-1]) if value == flag]
+
+
+class UploadTest(unittest.TestCase):
+    def setUp(self):
+        self.site = Site(self)
+        self.grant = self.site.grant(disk="1")
+        self.workdir = self.site.root / "runs" / self.grant["grant_id"]
+
+    def upload(self, archive):
+        return self.site.call("upload", *self.site.cred(self.grant), stdin=archive)
+
+    def test_sources_land_in_repo_with_run_directories_created(self):
+        archive = make_tar([("src", "dir", None), ("src/main.py", "file", b"print(1)\n"),
+                            ("run.sh", "exec", b"#!/bin/sh\n"), ("src/link.py", "symlink", "main.py")])
+        code, document, _ = self.upload(archive)
+        self.assertEqual(code, 0)
+        self.assertEqual(document, {"ok": True, "files": 2, "bytes": 19})
+        self.assertEqual((self.workdir / "repo" / "src" / "main.py").read_bytes(), b"print(1)\n")
+        self.assertTrue(os.access(self.workdir / "repo" / "run.sh", os.X_OK))
+        self.assertEqual(os.readlink(self.workdir / "repo" / "src" / "link.py"), "main.py")
+        for name in ("results", "home"):
+            self.assertTrue((self.workdir / name).is_dir())
+
+    def test_second_upload_replaces_the_sources(self):
+        self.upload(make_tar([("old.txt", "file", b"old")]))
+        self.upload(make_tar([("new.txt", "file", b"new")]))
+        self.assertEqual(sorted(os.listdir(self.workdir / "repo")), ["new.txt"])
+
+    def test_unsafe_archives_are_refused_and_leave_nothing_behind(self):
+        cases = {
+            "parent": [("../escape.txt", "file", b"x")],
+            "absolute": [("/etc/escape.txt", "file", b"x")],
+            "symlink out": [("out", "symlink", "../../outside")],
+            "absolute symlink": [("out", "symlink", "/etc/passwd")],
+            "hard link": [("a.txt", "file", b"a"), ("b.txt", "hardlink", "a.txt")],
+            "fifo": [("pipe", "fifo", None)],
+            "through a symlink": [("dir", "symlink", "."), ("dir/file.txt", "file", b"x")],
+        }
+        for name, entries in cases.items():
+            with self.subTest(case=name):
+                code, document, _ = self.upload(make_tar(entries))
+                self.assertEqual((code, document["error"]["code"]), (2, "unsafe_archive"))
+                leftovers = [n for n in os.listdir(self.workdir) if n.startswith(".upload-")]
+                self.assertEqual(leftovers, [])
+                self.assertFalse((self.workdir / "repo").exists())
+        self.assertFalse((self.site.root / "runs" / "escape.txt").exists())
+
+    def test_sources_over_the_disk_budget_are_refused(self):
+        code, document, _ = self.upload(make_tar([("big.bin", "file", b"\0" * (2 * MIB))]))
+        self.assertEqual((code, document["error"]["code"]), (4, "upload_too_large"))
+
+    def test_garbage_input_is_refused(self):
+        code, document, _ = self.upload(b"not a tar archive")
+        self.assertEqual((code, document["error"]["code"]), (2, "unsafe_archive"))
+
+    def test_upload_after_start_is_refused(self):
+        self.assertEqual(self.site.start(self.grant)[0], 0)
+        code, document, _ = self.upload(make_tar([("a", "file", b"a")]))
+        self.assertEqual((code, document["error"]["code"]), (4, "grant_started"))
+
+
+class SecretTest(unittest.TestCase):
+    def setUp(self):
+        self.site = Site(self)
+        self.grant = self.site.grant()
+
+    def test_netrc_is_stored_privately_and_mounted_read_only(self):
+        code, document, _ = self.site.call("secret", *self.site.cred(self.grant), "--kind", "netrc",
+                                           stdin=b"machine example login a password b\n")
+        self.assertEqual((code, document["kind"]), (0, "netrc"))
+        netrc = self.site.root / "runs" / self.grant["grant_id"] / "home" / ".netrc"
+        self.assertEqual(stat.S_IMODE(netrc.stat().st_mode), 0o600)
+        self.assertEqual(self.site.start(self.grant)[0], 0)
+        mounts = option_values(self.site.docker.created[0], "--mount")
+        self.assertIn("type=bind,src=%s,dst=/work/home/.netrc,readonly" % netrc, mounts)
+
+    def test_secret_over_64_kib_is_refused(self):
+        code, document, _ = self.site.call("secret", *self.site.cred(self.grant), "--kind", "netrc",
+                                           stdin=b"x" * (64 * 1024 + 1))
+        self.assertEqual((code, document["error"]["code"]), (2, "secret_too_large"))
+
+    def test_secret_after_start_is_refused(self):
+        self.site.ok(self.site.start(self.grant))
+        code, document, _ = self.site.call("secret", *self.site.cred(self.grant), "--kind", "netrc", stdin=b"m")
+        self.assertEqual((code, document["error"]["code"]), (4, "grant_started"))
+
+
+class StartTest(unittest.TestCase):
+    def setUp(self):
+        self.site = Site(self)
+        self.grant = self.site.grant(cpu="2", memory="2048")
+        self.gid = self.grant["grant_id"]
+
+    def test_run_container_is_hardened_labelled_and_limited(self):
+        code, document, _ = self.site.start(self.grant, cpu=1.5, memory_mib=1024, environment={"K": "V"})
+        self.assertEqual(code, 0)
+        arguments = self.site.docker.created[0]
+        self.assertEqual(option_values(arguments, "--name"), ["pg-%s-run" % self.gid[:12]])
+        labels = option_values(arguments, "--label")
+        self.assertIn("progon.grant=" + self.gid, labels)
+        self.assertIn("progon.owner=alice", labels)
+        self.assertEqual(option_values(arguments, "--cap-drop"), ["ALL"])
+        self.assertEqual(option_values(arguments, "--security-opt"), ["no-new-privileges"])
+        self.assertEqual(option_values(arguments, "--user"), ["4321:4322"])
+        self.assertEqual(option_values(arguments, "--network"), ["none"])
+        self.assertEqual(option_values(arguments, "--memory"), [str(1024 * MIB)])
+        self.assertEqual(option_values(arguments, "--memory-swap"), [str(1024 * MIB)])
+        self.assertEqual(option_values(arguments, "--cpus"), ["1.5"])
+        self.assertEqual(option_values(arguments, "--pids-limit"), ["2048"])
+        self.assertIn("type=bind,src=%s,dst=/work" % (self.site.root / "runs" / self.gid),
+                      option_values(arguments, "--mount"))
+        self.assertIn("K=V", option_values(arguments, "--env"))
+        self.assertIn("HOME=/work/home", option_values(arguments, "--env"))
+        self.assertIn("PROGON_GRANT_ID=" + self.gid, option_values(arguments, "--env"))
+        self.assertEqual(arguments[-2:], ["sh", "/work/repo/.progon-run.sh"])
+        self.assertEqual(document["container_id"], self.site.stored(self.grant)["run_container"])
+        self.assertEqual(self.site.stored(self.grant)["state"], "running")
+
+    def test_the_runner_has_the_shared_group_and_sees_its_number(self):
+        # runner_gid (4322) is not the server's primary gid here: the runner gets it as a supplementary group.
+        shared = os.getgid()
+        self.assertNotEqual(shared, 4322)
+        self.site.ok(self.site.start(self.grant, broker=True, network="grant"))
+        arguments = self.site.docker.created[0]
+        self.assertEqual(option_values(arguments, "--group-add"), [str(shared)])
+        self.assertIn("PROGON_SHARED_GID=%d" % shared, option_values(arguments, "--env"))
+
+    def test_a_runner_whose_primary_group_is_the_shared_one_gets_no_extra_group(self):
+        site = Site(self, SERVER_TOML.replace("runner_gid = 4322", "runner_gid = %d" % os.getgid()))
+        grant = site.grant()
+        site.ok(site.start(grant))
+        arguments = site.docker.created[0]
+        self.assertEqual(option_values(arguments, "--group-add"), [])
+        self.assertIn("PROGON_SHARED_GID=%d" % os.getgid(), option_values(arguments, "--env"))
+
+    def test_unknown_spec_keys_are_refused(self):
+        code, document, _ = self.site.start(self.grant, privileged=True)
+        self.assertEqual((code, document["error"]["code"]), (2, "invalid_spec"))
+        self.assertEqual(document["error"]["details"]["keys"], ["privileged"])
+
+    def test_invalid_spec_values_are_refused(self):
+        cases = {"network host": {"network": "host"}, "pids": {"pids_limit": 1}, "command": {"command": []},
+                 "timeout": {"timeout_seconds": 0}, "home": {"environment": {"HOME": "/root"}},
+                 "grant id": {"environment": {"PROGON_GRANT_ID": "x"}},
+                 "shared gid": {"environment": {"PROGON_SHARED_GID": "0"}},
+                 "env value": {"environment": {"K": 1}}}
+        for name, override in cases.items():
+            with self.subTest(case=name):
+                code, document, _ = self.site.start(self.grant, **override)
+                self.assertEqual((code, document["error"]["code"]), (2, "invalid_spec"))
+        self.assertEqual(self.site.docker.created, [])
+
+    def test_the_runner_gets_a_dns_alias_in_the_grant_network(self):
+        code, _, _ = self.site.start(self.grant, network="grant", network_alias="itest-runner")
+        self.assertEqual(code, 0)
+        arguments = self.site.docker.created[0]
+        self.assertEqual(option_values(arguments, "--network-alias"), ["itest-runner"])
+        self.assertEqual(option_values(arguments, "--network"), ["pg-%s-net" % self.gid[:12]])
+
+    def test_a_bad_alias_or_one_without_the_grant_network_is_refused(self):
+        for override in ({"network": "grant", "network_alias": "Bad_Name"}, {"network": "grant", "network_alias": 3},
+                         {"network": "none", "network_alias": "itest-runner"}):
+            with self.subTest(override=override):
+                code, document, _ = self.site.start(self.grant, **override)
+                self.assertEqual((code, document["error"]["code"]), (2, "invalid_spec"))
+        self.assertEqual(self.site.docker.created, [])
+
+    def test_container_caps_must_fit_the_grant(self):
+        code, document, _ = self.site.start(self.grant, memory_mib=4096)
+        self.assertEqual((code, document["error"]["code"]), (10, "budget_exceeded"))
+
+    def test_image_must_be_present(self):
+        code, document, _ = self.site.start(self.grant, image="missing:1")
+        self.assertEqual((code, document["error"]["code"]), (4, "image_missing"))
+
+    def test_same_spec_again_returns_the_same_container(self):
+        first = self.site.ok(self.site.start(self.grant))
+        code, second, _ = self.site.start(self.grant)
+        self.assertEqual(code, 0)
+        self.assertEqual(second["container_id"], first["container_id"])
+        self.assertEqual(len(self.site.docker.created), 1)
+
+    def test_another_spec_after_start_is_a_conflict(self):
+        self.site.ok(self.site.start(self.grant))
+        code, document, _ = self.site.start(self.grant, command=["true"])
+        self.assertEqual((code, document["error"]["code"]), (4, "idempotency_conflict"))
+
+    def test_broker_socket_and_tools_are_mounted(self):
+        code, _, _ = self.site.start(self.grant, broker=True, network="grant")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.site.broker.started[0][0], self.gid)
+        proxies = self.site.root / "proxies" / self.gid
+        arguments = self.site.docker.created[0]
+        mounts = option_values(arguments, "--mount")
+        self.assertIn("type=bind,src=%s,dst=/var/run/docker.sock" % (proxies / "docker.sock"), mounts)
+        self.assertIn("type=bind,src=%s,dst=/work/.progon-tools,readonly" % (proxies / "tools"), mounts)
+        self.assertIn("PATH=/work/.progon-tools:" + IMAGE_PATH, option_values(arguments, "--env"))
+        self.assertEqual(option_values(arguments, "--network"), ["pg-%s-net" % self.gid[:12]])
+        network = self.site.docker.inspect_network("pg-%s-net" % self.gid[:12])
+        self.assertEqual(network["Labels"], {"progon.grant": self.gid, "progon.owner": "alice"})
+
+
+class WaitLiveStopTest(unittest.TestCase):
+    def setUp(self):
+        self.site = Site(self)
+        self.grant = self.site.grant()
+        self.cred = self.site.cred(self.grant)
+
+    def test_wait_before_start_is_refused(self):
+        code, document, _ = self.site.call("wait", *self.cred, "--seconds", "1")
+        self.assertEqual((code, document["error"]["code"]), (4, "not_started"))
+
+    def test_wait_reports_running_then_the_exit(self):
+        cid = self.site.ok(self.site.start(self.grant))["container_id"]
+        code, document, _ = self.site.call("wait", *self.cred, "--seconds", "5")
+        self.assertEqual((code, document["state"], document["exit_code"]), (0, "running", None))
+        self.site.docker.exit_codes[cid] = 3
+        code, document, _ = self.site.call("wait", *self.cred, "--seconds", "5")
+        self.assertEqual((document["state"], document["exit_code"], document["oom_killed"]), ("exited", 3, False))
+        self.assertEqual(self.site.stored(self.grant)["state"], "exited")
+
+    def test_wait_longer_than_300_seconds_is_a_usage_error(self):
+        self.site.ok(self.site.start(self.grant))
+        code, document, _ = self.site.call("wait", *self.cred, "--seconds", "301")
+        self.assertEqual((code, document["error"]["code"]), (2, "invalid_arguments"))
+
+    def test_live_returns_file_tails_below_results(self):
+        self.site.ok(self.site.start(self.grant))
+        results = self.site.root / "runs" / self.grant["grant_id"] / "results"
+        (results / "out.txt").write_bytes(b"abcdef")
+        code, document, _ = self.site.call("live", *self.cred, "--file", "out.txt", "--file", "absent.txt",
+                                           "--max-bytes", "3")
+        self.assertEqual(code, 0)
+        self.assertEqual(document["state"]["status"], "running")
+        self.assertEqual(document["files"]["out.txt"]["size"], 6)
+        self.assertEqual(base64.b64decode(document["files"]["out.txt"]["tail_b64"]), b"def")
+        self.assertIsNone(document["files"]["absent.txt"]["size"])
+
+    def test_live_refuses_paths_outside_results(self):
+        code, document, _ = self.site.call("live", *self.cred, "--file", "../.owner", "--max-bytes", "10")
+        self.assertEqual((code, document["error"]["code"]), (2, "invalid_arguments"))
+
+    def test_live_does_not_follow_symlinks_out_of_results(self):
+        self.site.ok(self.site.start(self.grant))
+        results = self.site.root / "runs" / self.grant["grant_id"] / "results"
+        os.symlink("../.owner", results / "owner-link")
+        code, document, _ = self.site.call("live", *self.cred, "--file", "owner-link", "--max-bytes", "100")
+        self.assertEqual(code, 0)
+        self.assertIsNone(document["files"]["owner-link"]["size"])
+
+    def test_stop_ends_the_run(self):
+        self.site.ok(self.site.start(self.grant))
+        code, document, _ = self.site.call("stop", *self.cred)
+        self.assertEqual((code, document["stopped"], document["state"]), (0, True, "exited"))
+
+
+class ResultsTest(unittest.TestCase):
+    def test_results_archive_holds_results_and_a_capped_runner_log(self):
+        site = Site(self)
+        grant = site.grant()
+        cid = site.ok(site.start(grant))["container_id"]
+        results = site.root / "runs" / grant["grant_id"] / "results"
+        (results / "sub").mkdir()
+        (results / "sub" / "report.xml").write_bytes(b"<testsuite/>")
+        os.symlink("../.owner", results / "owner-link")
+        log = bytes(range(256)) * 40  # 10240 bytes, over logs_max_bytes = 4096
+        site.docker.logs_data[cid] = log
+        code, _, raw = site.call("results", *site.cred(grant))
+        self.assertEqual(code, 0)
+        with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as archive:
+            members = {m.name: m for m in archive.getmembers()}
+            self.assertEqual(archive.extractfile(members["sub/report.xml"]).read(), b"<testsuite/>")
+            runner_log = archive.extractfile(members["runner.log"]).read()
+        self.assertNotIn("owner-link", members)
+        self.assertEqual(len(runner_log), 4096)
+        self.assertEqual(runner_log[-1000:], log[-1000:])
+
+
+if __name__ == "__main__":
+    unittest.main()

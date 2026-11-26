@@ -1,0 +1,15 @@
+{"ImportPath":"example.com/notthere/x","Action":"build-output","Output":"# example.com/bf/missing\n"}
+{"ImportPath":"example.com/notthere/x","Action":"build-output","Output":"missing/m_test.go:3:20: cannot find module providing package example.com/notthere/x: module lookup disabled by GOPROXY=off\n"}
+{"ImportPath":"example.com/notthere/x","Action":"build-fail"}
+{"Time":"2026-11-17T06:35:11.115250179Z","Action":"start","Package":"example.com/bf/missing"}
+{"Time":"2026-11-17T06:35:11.115289195Z","Action":"output","Package":"example.com/bf/missing","Output":"FAIL\texample.com/bf/missing [setup failed]\n"}
+{"Time":"2026-11-17T06:35:11.115294685Z","Action":"fail","Package":"example.com/bf/missing","Elapsed":0,"FailedBuild":"example.com/notthere/x"}
+{"ImportPath":"example.com/bf/dep","Action":"build-output","Output":"# example.com/bf/dep\n"}
+{"ImportPath":"example.com/bf/dep","Action":"build-output","Output":"dep/dep.go:3:27: cannot use \"not an int\" (untyped string constant) as int value in return statement\n"}
+{"ImportPath":"example.com/bf/dep","Action":"build-fail"}
+{"Time":"2026-11-17T06:35:23.254491999Z","Action":"start","Package":"example.com/bf/dep"}
+{"Time":"2026-11-17T06:35:23.254555833Z","Action":"output","Package":"example.com/bf/dep","Output":"FAIL\texample.com/bf/dep [build failed]\n"}
+{"Time":"2026-11-17T06:35:23.254566653Z","Action":"fail","Package":"example.com/bf/dep","Elapsed":0,"FailedBuild":"example.com/bf/dep"}
+{"Time":"2026-11-17T06:35:23.254705535Z","Action":"start","Package":"example.com/bf/user"}
+{"Time":"2026-11-17T06:35:23.254736355Z","Action":"output","Package":"example.com/bf/user","Output":"FAIL\texample.com/bf/user [build failed]\n"}
+{"Time":"2026-11-17T06:35:23.254747797Z","Action":"fail","Package":"example.com/bf/user","Elapsed":0,"FailedBuild":"example.com/bf/dep"}

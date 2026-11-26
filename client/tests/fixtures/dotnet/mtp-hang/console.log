@@ -1,0 +1,16 @@
+Running tests from /work/repo/Sample.Mtp.Tests/bin/Debug/net10.0/Sample.Mtp.Tests.dll (net10.0|x64)
+/work/repo/Sample.Mtp.Tests/bin/Debug/net10.0/Sample.Mtp.Tests.dll (net10.0|x64) Zero tests ran (30s 113ms)
+Exit code: 7
+
+  In process file artifacts produced:
+    - /work/results/dotnet/Sample.Mtp.Tests_111_hang.log
+
+Test run summary: Zero tests ran
+  error: 1
+
+  total: 0
+  failed: 0
+  succeeded: 0
+  skipped: 0
+  duration: 30s 374ms
+Test run completed with non-success exit code: 7 (see: https://aka.ms/testingplatform/exitcodes)

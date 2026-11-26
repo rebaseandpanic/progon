@@ -1,0 +1,237 @@
+"""Measured admission (protocol §4).
+
+room = measured free - reserve - startup debt, per resource. Disk room also subtracts
+the unused part of the disk budgets of live grants. The host is sampled outside any
+lock; the decision itself is taken under the global lock on fresh grant files, where
+a grant created after the sample counts with its full budget as startup debt.
+"""
+
+import math
+import os
+import shutil
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from . import store
+from .errors import ProgonError
+
+MIB = 1024 * 1024
+STARTUP_WINDOW_SECONDS = 60
+MIN_FREE_INODES = 1000
+MAX_HOLDERS = 8
+
+
+@dataclass
+class HostSample:
+    cpu_total: float
+    cpu_busy: float
+    memory_total_mib: float
+    memory_available_mib: float
+    disk_total_mib: float
+    disk_free_mib: float
+    inodes_free: int
+    # gid -> {"cpu": cores, "memory_mib": MiB} measured over the sample, or None if unknown
+    own_usage: dict = field(default_factory=dict)
+    # gid -> MiB actually used by the grant's workdir
+    workdir_mib: dict = field(default_factory=dict)
+
+
+# ---- sampling (reads /proc and the filesystem; no lock) -------------------------
+
+def sample_host(ctx, grants, seconds=1.0):
+    now = ctx.now()
+    measured = {}
+    for grant in grants:
+        if grant["state"] in store.TERMINAL_STATES or not in_startup_window(grant, now):
+            continue
+        measured[grant["grant_id"]] = [(cid, _container_cgroup(ctx, cid)) for cid in grant.get("containers", [])]
+    first = {gid: [(cid, _cgroup_usage(group)) for cid, group in items] for gid, items in measured.items()}
+    cpu_before = _cpu_times()
+    started = time.monotonic()
+    time.sleep(seconds)
+    cpu_after = _cpu_times()
+    elapsed = max(1e-6, time.monotonic() - started)
+    own_usage = {}
+    for gid, items in measured.items():
+        cpu = 0.0
+        memory = 0
+        known = True
+        for (cid, group), (_, before) in zip(items, first[gid]):
+            after = _cgroup_usage(group)
+            if group is not None and (before is None or after is None):
+                known = False
+                break
+            if group is None:
+                continue
+            cpu += max(0, after[0] - before[0]) / 1e6 / elapsed
+            memory += after[1]
+        own_usage[gid] = {"cpu": cpu, "memory_mib": memory / MIB} if known else None
+    cpu_count = os.cpu_count() or 1
+    total_delta = max(1, cpu_after[0] - cpu_before[0])
+    idle_delta = cpu_after[1] - cpu_before[1]
+    meminfo = _meminfo()
+    disk = shutil.disk_usage(ctx.root)
+    workdir_mib = {}
+    for grant in grants:
+        if grant["state"] not in store.TERMINAL_STATES:
+            workdir_mib[grant["grant_id"]] = directory_bytes(Path(grant["workdir"])) / MIB
+    return HostSample(
+        cpu_total=float(cpu_count),
+        cpu_busy=max(0.0, (1 - idle_delta / total_delta) * cpu_count),
+        memory_total_mib=meminfo.get("MemTotal", 0) / 1024,
+        memory_available_mib=meminfo.get("MemAvailable", 0) / 1024,
+        disk_total_mib=disk.total / MIB,
+        disk_free_mib=disk.free / MIB,
+        inodes_free=os.statvfs(ctx.root).f_favail,
+        own_usage=own_usage,
+        workdir_mib=workdir_mib,
+    )
+
+
+def _cpu_times():
+    with open("/proc/stat") as handle:
+        fields = [int(value) for value in handle.readline().split()[1:9]]
+    # idle + iowait count as idle; steal counts as busy
+    return sum(fields), fields[3] + fields[4]
+
+
+def _meminfo():
+    values = {}
+    with open("/proc/meminfo") as handle:
+        for line in handle:
+            key, _, rest = line.partition(":")
+            parts = rest.split()
+            if parts and parts[0].isdigit():
+                values[key] = int(parts[0])
+    return values
+
+
+def _container_cgroup(ctx, cid):
+    """cgroup v2 directory of a running container, or None if it does not run."""
+    try:
+        info = ctx.docker.inspect_container(cid)
+    except ProgonError:
+        return "unknown"
+    pid = ((info or {}).get("State") or {}).get("Pid") or 0
+    if not pid:
+        return None
+    try:
+        with open("/proc/%d/cgroup" % pid) as handle:
+            for line in handle:
+                if line.startswith("0::"):
+                    return Path("/sys/fs/cgroup") / line[3:].strip().lstrip("/")
+    except OSError:
+        return "unknown"
+    return "unknown"
+
+
+def _cgroup_usage(group):
+    """(cpu usage in microseconds, memory bytes) or None when unreadable."""
+    if group is None:
+        return (0, 0)
+    if group == "unknown":
+        return None
+    try:
+        cpu = {}
+        for line in (group / "cpu.stat").read_text().splitlines():
+            key, _, value = line.partition(" ")
+            cpu[key] = value
+        return int(cpu["usage_usec"]), int((group / "memory.current").read_text())
+    except (OSError, KeyError, ValueError):
+        return None
+
+
+def directory_bytes(path):
+    """Allocated bytes below `path`, without following symlinks."""
+    total = 0
+    for base, dirs, files in os.walk(path, followlinks=False):
+        for name in files + [d for d in dirs if os.path.islink(os.path.join(base, d))]:
+            try:
+                total += os.lstat(os.path.join(base, name)).st_blocks * 512
+            except OSError:
+                continue
+    return total
+
+
+# ---- decision (pure) -----------------------------------------------------------
+
+def in_startup_window(grant, now):
+    started = store.epoch(grant.get("started_at"))
+    return started is None or now - started < STARTUP_WINDOW_SECONDS
+
+
+def room(sample, grants, reserve, now):
+    """Free room per resource after reserves, startup debt and unused disk budgets."""
+    cpu_debt = 0.0
+    memory_debt = 0.0
+    disk_claim = 0.0
+    for grant in grants:
+        if grant["state"] in store.TERMINAL_STATES:
+            continue
+        gid = grant["grant_id"]
+        if in_startup_window(grant, now):
+            usage = sample.own_usage.get(gid)
+            cpu_debt += max(0.0, grant["cpu"] - (usage["cpu"] if usage else 0.0))
+            memory_debt += max(0.0, grant["memory_mib"] - (usage["memory_mib"] if usage else 0.0))
+        disk_claim += max(0.0, grant["disk_mib"] - sample.workdir_mib.get(gid, 0.0))
+    return {
+        "cpu": round(sample.cpu_total - sample.cpu_busy - reserve.cpu - cpu_debt, 2),
+        "memory_mib": math.floor(sample.memory_available_mib - reserve.memory_mib - memory_debt),
+        "disk_mib": math.floor(sample.disk_free_mib - reserve.disk_mib - disk_claim),
+    }
+
+
+RESOURCES = ("cpu", "memory_mib", "disk_mib")
+# Refusal kinds of `insufficient_capacity` (protocol §3). Only a transient shortage can end by waiting.
+TRANSIENT_SHORTAGE = "transient_shortage"
+EXCEEDS_STATIC_CAP = "exceeds_static_cap"
+MEASUREMENT_BOUNDARY = "measurement_boundary"
+NEVER_FITS = (EXCEEDS_STATIC_CAP, MEASUREMENT_BOUNDARY)
+
+
+def static_capacity(sample, reserve):
+    """What an idle host could ever grant: total minus reserves, per resource."""
+    return {
+        "cpu": round(sample.cpu_total - reserve.cpu, 2),
+        "memory_mib": math.floor(sample.memory_total_mib - reserve.memory_mib),
+        "disk_mib": math.floor(sample.disk_total_mib - reserve.disk_mib),
+    }
+
+
+def admit(sample, grants, reserve, now, requested):
+    """Raise `insufficient_capacity` unless `requested` {cpu, memory_mib, disk_mib} fits.
+
+    A request above the static capacity is `exceeds_static_cap`; one equal to it is
+    `measurement_boundary` (measured use of a host is never zero, so it cannot fit either).
+    Both are refused before the room is looked at: waiting cannot help. Anything else that
+    does not fit the room now is `transient_shortage`.
+    """
+    free = room(sample, grants, reserve, now)
+    static = static_capacity(sample, reserve)
+    above = [resource for resource in RESOURCES if requested[resource] > static[resource] + 1e-9]
+    at_cap = [resource for resource in RESOURCES
+              if resource not in above and requested[resource] >= static[resource] - 1e-9]
+    if above or at_cap:
+        kind, short = (EXCEEDS_STATIC_CAP, above) if above else (MEASUREMENT_BOUNDARY, at_cap)
+        message = "%s %s the host's static capacity (total minus reserves); waiting cannot help, ask for less" % (
+            ", ".join(short), "exceeds" if above else "equals")
+    else:
+        short = [resource for resource in RESOURCES if requested[resource] > free[resource] + 1e-9]
+        if sample.inodes_free < MIN_FREE_INODES:
+            short.append("inodes")
+        if not short:
+            return free
+        kind, message = TRANSIENT_SHORTAGE, "not enough room on this host for %s now" % ", ".join(short)
+    live = sorted((g for g in grants if g["state"] not in store.TERMINAL_STATES), key=lambda g: g["created_at"])
+    holders = [{"grant_id": g["grant_id"], "task": g["task"], "cpu": g["cpu"], "memory_mib": g["memory_mib"]}
+               for g in live[:MAX_HOLDERS]]
+    raise ProgonError("insufficient_capacity", message, {
+        "kind": kind,
+        "retryable": kind == TRANSIENT_SHORTAGE,
+        "resources": short,
+        "room": free,
+        "capacity": static,
+        "requested": dict(requested),
+        "holders": holders,
+    })

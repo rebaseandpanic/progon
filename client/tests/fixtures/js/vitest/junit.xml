@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<testsuites name="vitest tests" tests="5" failures="2" errors="0" time="0.298">
+    <testsuite name="src/math.test.js" timestamp="2026-11-15T11:16:55.526Z" hostname="e179c4b2a5c0" tests="3" failures="1" errors="0" skipped="1" time="0.008109806">
+        <testcase classname="src/math.test.js" name="add &gt; adds" time="0.001237394">
+        </testcase>
+        <testcase classname="src/math.test.js" name="add &gt; is wrong on purpose" time="0.005845608">
+            <failure message="expected 4 to be 5 // Object.is equality" type="AssertionError">
+AssertionError: expected 4 to be 5 // Object.is equality
+
+- Expected
++ Received
+
+- 5
++ 4
+
+ ❯ src/math.test.js:11:23
+            </failure>
+        </testcase>
+        <testcase classname="src/math.test.js" name="add &gt; is skipped" time="0">
+            <skipped/>
+        </testcase>
+    </testsuite>
+    <testsuite name="src/other.test.js" timestamp="2026-11-15T11:16:55.528Z" hostname="e179c4b2a5c0" tests="2" failures="1" errors="0" skipped="0" time="0.006002109">
+        <testcase classname="src/other.test.js" name="throws" time="0.003770233">
+            <failure message="Expected property name or &apos;}&apos; in JSON at position 1 (line 1 column 2)" type="SyntaxError">
+SyntaxError: Expected property name or &apos;}&apos; in JSON at position 1 (line 1 column 2)
+ ❯ src/other.test.js:4:8
+            </failure>
+        </testcase>
+        <testcase classname="src/other.test.js" name="passes" time="0.00140628">
+        </testcase>
+    </testsuite>
+</testsuites>

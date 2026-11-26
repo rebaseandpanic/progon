@@ -1,0 +1,5 @@
+global.json defines test runner to be Microsoft.Testing.Platform. All projects must use that test runner.
+The following test projects are using VSTest test runner:
+MsSample.Tests.csproj
+
+See https://aka.ms/dotnet-test/mtp for more information.

@@ -1,0 +1,43 @@
+
+   _____ _              _               _   _ ______ _______  
+  / ____| |            | |             | \ | |  ____|__   __| 
+ | (___ | |_ _ __ _   _| | _____ _ __  |  \| | |__     | |    
+  \___ \| __| '__| | | | |/ / _ \ '__| | . ` |  __|    | |    
+  ____) | |_| |  | |_| |   <  __/ |    | |\  | |____   | |    
+ |_____/ \__|_|   \__, |_|\_\___|_| (_)|_| \_|______|  |_|    
+                   __/ |                                      
+                  |___/                                       
+
+
+Version: 5.1.0
+
+[20:45:25 WRN] Using a concurrency of 2 which is more than recommended 1 for normal system operation. This might have an impact on performance.
+[20:45:25 INF] Stryker will use a max of 2 parallel testsessions.
+[20:45:25 INF] Analysis starting.
+[20:45:25 INF] Analyzing 1 test project(s).
+[20:45:26 WRN] Project Calc.Tests.csproj simulated build failed. Trying again with a nuget restore.
+[20:45:27 WRN] Analysis of project Calc.Tests.csproj succeeded.
+[20:45:27 INF] Picking net10.0 for project /work/repo/Calc/Calc.csproj. 
+[20:45:27 INF] Found project /work/repo/Calc/Calc.csproj to mutate.
+[20:45:27 INF] Analysis complete.
+[20:45:27 INF] Building test project /work/repo/Calc.Tests/Calc.Tests.csproj (1/1)
+[20:45:27 INF] Building project Calc.Tests.csproj using dotnet build Calc.Tests.csproj -c Debug --property:Platform=AnyCPU (directory /work/repo/Calc.Tests.)
+[20:45:31 INF] Number of tests found: 4 for project /work/repo/Calc/Calc.csproj. Initial test run started.
+[20:45:32 INF] Time Elapsed 00:00:06.7911543
+Stryker.NET failed to mutate your project. For more information see the logs 
+below:
+
+
+Initial testrun has more than 50% failing tests.
+
+Calc.Tests.NumbersTests.ZoneSelfCheck
+
+Assert.Equal() Failure: Values differ
+Expected: 600
+Actual:   0
+Calc.Tests.NumbersTests.SecondSelfCheck
+
+Assert.Equal() Failure: Values differ
+Expected: 700
+Actual:   0
+

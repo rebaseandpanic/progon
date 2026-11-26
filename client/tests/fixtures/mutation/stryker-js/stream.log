@@ -1,0 +1,7 @@
+[32m11:50:03 (58) INFO ProjectReader[39m Found 1 of 6 file(s) to be mutated.
+[32m11:50:03 (58) INFO Instrumenter[39m Instrumented 1 source file(s) with 23 mutant(s)
+[32m11:50:03 (58) INFO ConcurrencyTokenProvider[39m Creating 2 test runner process(es).
+[32m11:50:04 (58) INFO DryRunExecutor[39m Starting initial test run (vitest test runner with "perTest" coverage analysis). This may take a while.
+[32m11:50:04 (58) INFO DryRunExecutor[39m Initial test run succeeded. Ran 2 tests in 0 seconds (net 1.0994219999998904 ms, overhead 188.9005780000001 ms).
+[32m11:50:07 (58) INFO JsonReporter[39m Your report can be found at: file:///work/repo/reports/mutation/mutation.json
+[32m11:50:07 (58) INFO MutationTestExecutor[39m Done in 3 seconds.

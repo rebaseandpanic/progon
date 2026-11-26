@@ -1,0 +1,151 @@
+# Writing an adapter
+
+The core of progon is project-agnostic and stack-agnostic. Everything that
+knows a test tool lives in one adapter module under `progon/adapters/`,
+registered in `progon/adapters/__init__.py`. A new stack or mutation tool is a
+new adapter and needs no change to the core, the profile loader or progon-server.
+
+## Where an adapter sits
+
+```
+profile + narrowing ─▶ adapter.validate_* / parse_narrowing ─▶ selection (JSON, stored in plan.json)
+                       adapter.environment / preparation / test_fragment ─▶ runner script (POSIX sh)
+runner stdout ───────▶ adapter.progress_awk (in the runner) ─▶ progon/counts.tsv, failures.tsv, mutants.tsv
+exported reports ────▶ adapter.collect (locally) ─▶ normalized tests and mutants (docs/model.md)
+```
+
+The core owns everything else: snapshot, the progon-server protocol, fixtures, stages,
+live polling, the summary, `progon show`, exit codes.
+
+## The contract (`progon/adapters/base.py`)
+
+| Method | Runs | Returns |
+|---|---|---|
+| `validate_options(options, fail)` | at profile load | normalized `[kind.X.options]`; call `fail(key, message)` on an error |
+| `validate_selection(selection, fail)` | at profile load | normalized `[kind.X.selection]` |
+| `parse_narrowing(args, profile)` | at the command line | the selection of this run; raise `UsageError` for arguments the profile does not allow |
+| `describe_selection(selection)` | for output | a short text |
+| `environment(profile, ctx)` | script generation | extra environment for every stage |
+| `preparation(profile, ctx)` | script generation | shell commands before the profile's own `prepare` |
+| `state_files(profile)` | run preparation, script generation | plain names of the files that hold the tool's incremental state between runs; `[]` (default) for none |
+| `test_fragment(profile, selection, ctx)` | script generation | shell that runs the tests in `ctx.workdir`, writes reports to `ctx.report_dir` and the native exit code to `ctx.exit_file` |
+| `progress_awk()` | script generation | an awk program for live progress, or `None` |
+| `collect(report_dir, options, selection)` | after the run, locally | `(tests, stages, mutation)` |
+| `apply_since(selection, since, profile)` | mutation adapters, `--since` | the selection aimed at the change |
+| `split_units(selection, profile, explicit, since, files)` | mutation adapters, `--split` | `[(target, weight)]` to divide; raise `UsageError` when the units are not known without the tool |
+| `part_selection(selection, targets)` | mutation adapters, `--split` | the selection of one part |
+
+Rules:
+- The fragment is POSIX sh: no bash arrays, `[[`, `pipefail` or GNU-only flags.
+  Quote with `quote()` from `base.py`. Write the test command's exit code to
+  `ctx.exit_file` from inside a `{ ...; }` group, because a pipeline's status is
+  the status of its last command.
+- Reports go under `ctx.report_dir` (`/work/results/<adapter name>`); the core
+  exports them and gives the same directory to `collect`.
+- `collect` reads only files. It never contacts a VM and never runs the tool.
+- Incremental state: when `state_files` names files and the profile keeps state,
+  `ctx.state_dir` (`/work/results/progon/state`) holds them as the last run left
+  them (absent on the first run and with `--fresh`); the fragment points the tool
+  at them there and the tool rewrites them. When `ctx.state_dir` is None, the
+  fragment runs the tool without incremental state. The core only copies these
+  files (`progon/state.py`); see "Incremental state" in `profiles.md`.
+- Counts are never taken from console totals. A run that executed nothing is not green;
+  the core enforces this from the records `collect` returns.
+
+## Live progress
+
+`progress_awk()` returns a program that the runner runs as a filter between the
+test command and its stream log, as `awk -v P=<dir> -v SUFFIX=<suffix> -f prog`
+(with `-W interactive` under mawk, which otherwise buffers its input). It must:
+- copy every input line to stdout unchanged and call `fflush()` per line;
+- rewrite `P "/counts" SUFFIX ".tsv"`: one line per suite,
+  `suite<TAB>passed<TAB>failed<TAB>skipped<TAB>finished`, where finished is `1`, `0`
+  or `-` when the tool does not report it;
+- append `suite<TAB>test` to `P "/failures" SUFFIX ".tsv"` at once when a test fails
+  (`close()` the file after each write);
+- for mutation tools, rewrite `P "/mutants.tsv"` as `done<TAB>total<TAB>survived`
+  (empty fields when unknown).
+
+The core polls these small files and prints aggregate lines; adapters never
+print progress themselves. `console_file` names the file under the report
+directory that the fragment writes the tool's console to; while the test stage
+runs, its last line is the stage's activity in heartbeat lines and `progon status`
+(the build inside `dotnet test`, a mutation tool's initial run). A tool that writes progress only to a log file can
+run a monitor loop in its fragment instead (see `stryker_net.py`).
+
+## Worked example: the Go adapter (`progon/adapters/go.py`)
+
+**Options and selection.** `validate_options` accepts `parallel`, `flags`,
+`mod_download` and `goflags`, and refuses flags progon sets itself (`-json`,
+`-timeout`, `-p`). `validate_selection` takes `default` packages and the `allow`
+list of narrowing flags. `parse_narrowing` turns
+`-run TestSearch ./internal/search/` into
+`{"flags": ["-run", "TestSearch"], "packages": ["./internal/search/"]}`.
+
+**Environment and preparation.** `GOCACHE`, `GOPATH` and `GOMODCACHE` point
+under `/work/.progon/go`; `GOTOOLCHAIN=local` keeps the image's Go.
+`preparation` adds `go mod download` when there is a `go.mod` and no `vendor/`.
+
+**The test fragment.**
+
+```sh
+mkdir -p "/work/results/go"
+{ go test -json -timeout 600s -p 1 -run TestSearch ./internal/search/ 2>"/work/results/go/stderr.txt"; printf '%s\n' "$?" > "/work/results/progon/test-exit"; } | progon_progress > "/work/results/go/test.jsonl"
+```
+
+`-timeout` is always set from `test_timeout_seconds`, so a hanging test costs
+one test binary's timeout, not the whole run.
+
+**Progress.** `go_progress.awk` reads test2json events: a terminal event of a
+test updates its package's counts, a failure is appended to `failures.tsv`, a
+terminal event without a test marks the package finished. It applies the same
+counting rule as the model: a test with subtests counts only if it failed on
+its own.
+
+**Collection.** `parse_events` builds one CTRF record per test, with:
+- the assertion lines (`file.go:N: message`) as `message`, the first as `filePath`/`line`;
+- for a panic or a `-timeout`, `trace` reduced to the panic header and the test's own
+  goroutines (`own_goroutines`), and `rawStatus` `timeout` for the hung test;
+- `(build)` records with compiler output for packages that failed to build, and
+  `(package)` records for packages that failed without a failing test (`TestMain`);
+- `extra.hasChildren` / `extra.descendantFailed` for the subtest tree.
+
+**Tests.** `tests/test_go_adapter.py` parses the unmodified `go test -json`
+stream of `tests/samples/go-edge`; the expected outcomes follow from what each
+sample package is written to do. `tests/test_go_progress_awk.py` runs the real
+awk filter through the generated shell function.
+
+## Mutation adapters
+
+Derive from `MutationAdapter` (`progon/adapters/mutation.py`): it provides the
+`workers`, `worker_memory_mib`, `install` and `args` options and target
+narrowing. `collect` returns `(tests, [], {"tool": name, "mutants": [...]})`, where
+`tests` are the tests that failed in the tool's own initial (unmutated) test run,
+built with `initial_failure` (rawStatus `initial-run`) from the tool's console or
+log; that makes the run a test failure (exit 1) rather than an infrastructure
+failure, also when the tool went on mutating (Stryker.NET does when fewer than half
+of the tests fail). The mutation part is `None` when the tool wrote no report. A
+tool that writes a mutation-testing-elements report is read with `parse_mte`;
+`gomutants.py` and `stryker_js.py` are the shortest examples. For `--since`,
+`apply_since` receives `{"ref", "base", "changes"}`: either turn `changes` (line
+ranges) into the tool's own targets, or set `needs_patch` in the selection: the
+runner script then gets the stages `since` and `since-repo` around `preparation`,
+and the fragment runs in a git repository (`/work/repo`) whose tag
+`progon-since-base` (`since.BASE_TAG`) is the base of the change.
+
+For `--split`, `split_units` returns the named targets by default (without those
+`shared_target` marks, such as `!` exclusions, which `part_selection` adds to every
+part), and refuses `--since` and an empty target list. Override `enumerate_units`
+when the tool's default units can be listed from the snapshot's files (`files` maps
+snapshot paths to local paths; see `gomutants.py`), and `split_units` when `--since`
+selects units (see `stryker_js.py`). Never guess what the tool would select: refuse
+instead.
+
+## Checklist for a new adapter
+
+1. A sample project under `tests/samples/<name>` that produces every outcome
+   the adapter maps (pass, fail, skip, crash or timeout, build failure).
+2. Run it through progon on the VMs with `--keep`, and copy the real reports and
+   stream into `tests/fixtures/<name>`.
+3. Tests for `collect`, the narrowing and the awk filter against those fixtures.
+4. A section in `docs/profiles.md` with the options, selection and narrowing.

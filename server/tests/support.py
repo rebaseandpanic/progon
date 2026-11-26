@@ -1,0 +1,416 @@
+"""Test doubles for the boundaries the unit tests do not have: Docker, broker, image preparation, host sampling.
+
+`Site` builds a temporary root with `server.toml` and calls the real command line
+(`progon_server.cli.main`) with these doubles injected.
+"""
+
+import contextlib
+import io
+import json
+import os
+import secrets
+import shutil
+import stat
+import tarfile
+import tempfile
+from pathlib import Path
+from unittest import mock
+
+from progon_server import cli, store
+from progon_server.admission import HostSample
+from progon_server.context import Context
+from progon_server.errors import ProgonError
+
+START = 1_800_000_000.0
+IMAGE = "python:3.12.16-bookworm"
+IMAGE_PATH = "/usr/local/bin:/usr/bin:/bin"
+
+SERVER_TOML = """\
+activation_seconds = 900
+lease_grace_seconds = 600
+retention_days = 7
+reclaim_image = "reclaim:1"
+runner_uid = 4321
+runner_gid = 4322
+logs_max_bytes = 4096
+
+[reserve]
+cpu = 2
+memory_mib = 4096
+disk_mib = 5120
+"""
+
+
+class FakeClock:
+    def __init__(self, now=START):
+        self.now = now
+
+    def __call__(self):
+        return self.now
+
+    def advance(self, seconds):
+        self.now += seconds
+
+
+def _labels_match(labels, selector):
+    key, _, value = selector.partition("=")
+    return (labels or {}).get(key) == value
+
+
+class FakeDocker:
+    """In-memory Docker with the method surface of `progon_server.docker.Docker`."""
+
+    def __init__(self, clock):
+        self.clock = clock
+        self.images = {IMAGE: {"Id": "sha256:" + "a" * 64, "Config": {"Env": ["PATH=" + IMAGE_PATH]}},
+                       "reclaim:1": {"Id": "sha256:" + "b" * 64, "Config": {"Env": []}}}
+        self.containers = {}
+        self.networks = {}
+        self.volumes = {}
+        self.created = []  # argument lists of every `docker create`
+        self.logs_data = {}
+        self.exit_codes = {}  # container id -> exit code it reaches when waited on
+        self.registry = {}  # tag -> image info a `docker pull` of that tag brings
+        self.pull_stderr = None  # stderr of a failing `docker pull`; None: pulls succeed
+        self.pulls = []  # (reference, platform) of every `docker pull`
+        self.reclaims = []  # container ids of reclaim helpers that ran
+        self.buildkit_exit_code = None  # set: a buildkitd container exits with it at start
+        self.builds = []  # (tag, dockerfile, labels) of every `docker build`
+        self.build_stderr = None  # stderr of a failing `docker build`; None: builds succeed
+
+    # images
+    def image_inspect(self, ref):
+        if ref in self.images:
+            return self.images[ref]
+        for info in self.images.values():
+            if info["Id"] == ref:
+                return info
+        return None
+
+    def list_images(self, label):
+        return sorted({info["Id"] for info in self.images.values()
+                       if _labels_match((info.get("Config") or {}).get("Labels"), label)})
+
+    def pull(self, ref, platform, timeout):
+        self.pulls.append((ref, platform))
+        if self.pull_stderr is not None:
+            raise ProgonError("docker_error", "docker pull failed",
+                              {"command": "pull", "returncode": 1, "stderr": self.pull_stderr})
+        if ref in self.registry:
+            self.images[ref] = self.registry[ref]
+
+    def build_image(self, tag, dockerfile, labels, timeout):
+        import hashlib
+        self.builds.append((tag, dockerfile, dict(labels)))
+        if self.build_stderr is not None:
+            raise ProgonError("docker_error", "docker build failed",
+                              {"command": "build", "returncode": 1, "stderr": self.build_stderr})
+        self.images[tag] = {"Id": "sha256:" + hashlib.sha256(dockerfile.encode()).hexdigest(),
+                            "Config": {"Env": [], "Labels": dict(labels)}}
+
+    def list_image_tags(self, reference):
+        import fnmatch
+        return sorted(tag for tag in self.images if ":" in tag and fnmatch.fnmatchcase(tag, reference + "*"))
+
+    def untag_image(self, tag):
+        return self.images.pop(tag, None) is not None
+
+    def remove_image(self, ref):
+        for tag in [tag for tag, info in self.images.items() if info["Id"] == ref]:
+            del self.images[tag]
+        return True
+
+    # containers
+    def _find(self, ref):
+        if ref in self.containers:
+            return self.containers[ref]
+        for info in self.containers.values():
+            if info["Name"] == "/" + ref:
+                return info
+        return None
+
+    def inspect_container(self, ref):
+        info = self._find(ref)
+        return json.loads(json.dumps(info)) if info else None
+
+    def list_containers(self, label):
+        return [cid for cid, info in self.containers.items() if _labels_match(info["Config"]["Labels"], label)]
+
+    def add_container(self, name, labels, cpu=1.0, memory_mib=256, status="running"):
+        cid = secrets.token_hex(32)
+        self.containers[cid] = {
+            "Id": cid, "Name": "/" + name,
+            "Config": {"Labels": dict(labels), "Image": IMAGE},
+            "State": {"Status": status, "Running": status == "running", "ExitCode": 0, "OOMKilled": False,
+                      "Pid": 0, "StartedAt": store.iso(self.clock()), "FinishedAt": "0001-01-01T00:00:00Z"},
+            "HostConfig": {"NanoCpus": int(cpu * 1e9), "Memory": memory_mib * 1024 * 1024},
+        }
+        return cid
+
+    def create_container(self, args):
+        self.created.append(list(args))
+        options = {}
+        labels = {}
+        index = 0
+        while index < len(args) and args[index].startswith("--"):
+            flag, value = args[index], args[index + 1]
+            if flag == "--label":
+                key, _, label_value = value.partition("=")
+                labels[key] = label_value
+            else:
+                options[flag] = value
+            index += 2
+        if self._find(options["--name"]) is not None:
+            raise ProgonError("docker_error", "docker create failed", {"command": "create"})
+        memory = options.get("--memory", "0")
+        memory_mib = int(memory[:-1]) if memory.endswith("m") else int(memory) // (1024 * 1024)
+        cid = self.add_container(options["--name"], labels, float(options.get("--cpus", "1")), memory_mib,
+                                 status="created")
+        if options.get("--network", "none") != "none":
+            self.containers[cid]["NetworkSettings"] = {
+                "Networks": {options["--network"]: {"IPAddress": "10.211.0.%d" % (len(self.containers) + 1)}}}
+        return cid
+
+    def start(self, cid):
+        state = self.containers[cid]["State"]
+        state.update(Status="running", Running=True, StartedAt=store.iso(self.clock()))
+        labels = self.containers[cid]["Config"]["Labels"]
+        if "progon.reclaim" in labels:
+            self.reclaims.append(cid)
+            self.finish(cid, 0)
+            self.logs_data[cid] = b"ok"
+        if labels.get("progon.role") == "buildkit":
+            if self.buildkit_exit_code is not None:
+                self.finish(cid, self.buildkit_exit_code)
+                self.logs_data[cid] = b"rootlesskit: permission denied"
+            else:
+                self.logs_data[cid] = b'level=info msg="running server on [::]:1234"\n'
+
+    def finish(self, cid, exit_code, oom_killed=False):
+        self.containers[cid]["State"].update(Status="exited", Running=False, ExitCode=exit_code,
+                                             OOMKilled=oom_killed, FinishedAt=store.iso(self.clock()))
+
+    def stop(self, cid, seconds=10):
+        self.finish(cid, 137)
+
+    def remove_container(self, cid):
+        self.containers.pop(cid, None)
+
+    def wait(self, cid, seconds):
+        if cid not in self.containers:
+            raise ProgonError("not_started", "the run container no longer exists", {"container_id": cid})
+        if cid in self.exit_codes:
+            self.finish(cid, self.exit_codes.pop(cid))
+        state = self.containers[cid]["State"]
+        return None if state["Running"] or state["Status"] == "created" else state["ExitCode"]
+
+    def logs(self, cid, max_bytes, tail_lines=None, timeout=120):
+        data = self.logs_data.get(cid, b"")
+        return data[-max_bytes:] if max_bytes else b"", len(data)
+
+    # networks
+    def list_networks(self, label):
+        return [nid for nid, info in self.networks.items() if _labels_match(info["Labels"], label)]
+
+    def inspect_network(self, ref):
+        for nid, info in self.networks.items():
+            if ref in (nid, info["Name"]):
+                return dict(info)
+        return None
+
+    def create_network(self, name, labels):
+        nid = secrets.token_hex(32)
+        self.networks[nid] = {"Id": nid, "Name": name, "Labels": dict(labels)}
+        return nid
+
+    def remove_network(self, ref):
+        info = self.inspect_network(ref)
+        if info:
+            del self.networks[info["Id"]]
+
+    # volumes
+    def list_volumes(self, label):
+        return [name for name, info in self.volumes.items() if _labels_match(info["Labels"], label)]
+
+    def inspect_volume(self, ref):
+        info = self.volumes.get(ref)
+        return dict(info) if info else None
+
+    def add_volume(self, name, labels):
+        self.volumes[name] = {"Name": name, "Labels": dict(labels)}
+
+    def create_volume(self, name, labels):
+        self.add_volume(name, labels)
+        return name
+
+    def remove_volume(self, ref):
+        self.volumes.pop(ref, None)
+
+
+class FakeBroker:
+    def __init__(self, root):
+        self.root = Path(root)
+        self.started = []
+        self.cleaned = []
+
+    def start(self, root, grant, spec):
+        self.started.append((grant["grant_id"], dict(spec)))
+        base = self.root / "proxies" / grant["grant_id"]
+        return {"socket": str(base / "docker.sock"), "tools_dir": str(base / "tools")}
+
+    def cleanup(self, root, grant):
+        self.cleaned.append(grant["grant_id"])
+
+
+class FakePreparation:
+    def __init__(self, docker):
+        self.docker = docker
+        self.jobs = []
+        self.pulls = []
+
+    def pull(self, root, grant, image, record_cache_hit=True):
+        self.pulls.append((grant["grant_id"], image))
+        pulled = image not in self.docker.images
+        self.docker.images.setdefault(image, {"Id": "sha256:" + "c" * 64, "Config": {"Env": []}})
+        return {"image_id": self.docker.images[image]["Id"], "pulled": pulled}
+
+    def derive(self, root, grant, image, commands, network):
+        self.derived = getattr(self, "derived", [])
+        self.derived.append((grant["grant_id"], image, list(commands), network))
+        tag = "pg-%s/build:%s" % (grant["grant_id"][:12], "d" * 24)
+        self.docker.images[tag] = {"Id": "sha256:" + "e" * 64, "Config": {"Env": []}}
+        return {"image_id": self.docker.images[tag]["Id"], "image_tag": tag, "job_id": "d" * 24}
+
+    def pending(self, root):
+        return list(self.jobs)
+
+
+def host_sample(cpu_total=16.0, cpu_busy=0.0, memory_total_mib=65536.0, memory_available_mib=60000.0,
+                disk_total_mib=500000.0, disk_free_mib=400000.0, inodes_free=1_000_000):
+    return HostSample(cpu_total=cpu_total, cpu_busy=cpu_busy, memory_total_mib=memory_total_mib,
+                      memory_available_mib=memory_available_mib, disk_total_mib=disk_total_mib,
+                      disk_free_mib=disk_free_mib, inodes_free=inodes_free)
+
+
+def make_tar(entries):
+    """tar.gz bytes from (name, kind, payload) with kind file|dir|symlink|hardlink|fifo."""
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+        for name, kind, payload in entries:
+            info = tarfile.TarInfo(name)
+            if kind == "file":
+                info.size = len(payload)
+                info.mode = 0o644
+                archive.addfile(info, io.BytesIO(payload))
+                continue
+            if kind == "exec":
+                info.size = len(payload)
+                info.mode = 0o755
+                archive.addfile(info, io.BytesIO(payload))
+                continue
+            info.type = {"dir": tarfile.DIRTYPE, "symlink": tarfile.SYMTYPE, "hardlink": tarfile.LNKTYPE,
+                         "fifo": tarfile.FIFOTYPE}[kind]
+            info.mode = 0o755
+            if kind in ("symlink", "hardlink"):
+                info.linkname = payload
+            archive.addfile(info)
+    return buffer.getvalue()
+
+
+@contextlib.contextmanager
+def foreign_directory(docker, path):
+    """The host reports directory `path` as owned by another uid until a reclaim helper has run.
+
+    The tests run unprivileged and cannot chown; this stands in for the directory a run container
+    of another uid leaves behind, which the reclaim helper gives back to the server uid.
+    """
+    real_lstat = os.lstat
+    target = real_lstat(path)
+
+    def lstat(name, *args, **kwargs):
+        info = real_lstat(name, *args, **kwargs)
+        if docker.reclaims or (info.st_dev, info.st_ino) != (target.st_dev, target.st_ino):
+            return info
+        fields = list(info[:10])
+        fields[4] = info.st_uid + 1  # st_uid
+        return os.stat_result(fields)
+
+    with mock.patch("os.lstat", lstat):
+        yield
+
+
+def force_remove(path):
+    """Remove a test root even when it holds read-only directories."""
+    if not os.path.lexists(path):
+        return
+    for base, dirs, _ in os.walk(path):
+        for name in dirs:
+            full = os.path.join(base, name)
+            if not os.path.islink(full):
+                os.chmod(full, stat.S_IRWXU)
+    shutil.rmtree(path, ignore_errors=True)
+
+
+class Site:
+    def __init__(self, testcase, toml=SERVER_TOML):
+        self.root = Path(tempfile.mkdtemp(prefix="progon-server-test-")).resolve()
+        testcase.addCleanup(force_remove, self.root)
+        (self.root / "server.toml").write_text(toml)
+        self.clock = FakeClock()
+        self.docker = FakeDocker(self.clock)
+        self.broker = FakeBroker(self.root)
+        self.preparation = FakePreparation(self.docker)
+        self.sample = host_sample()
+
+    def context(self, root, site_config):
+        return Context(root=root, config=site_config, docker=self.docker, clock=self.clock,
+                       sampler=lambda ctx, grants: self.sample, broker=self.broker, preparation=self.preparation)
+
+    def call(self, command, *arguments, stdin=b"", protocol="1"):
+        """(exit code, parsed JSON document or None, raw stdout bytes)."""
+        out = io.BytesIO()
+        err = io.BytesIO()
+        argv = [command, "--protocol", protocol, "--root", str(self.root), *arguments]
+        code = cli.main(argv, stdin=io.BytesIO(stdin), stdout=out, stderr=err, make_context=self.context)
+        raw = out.getvalue()
+        text = err.getvalue() if command in ("upload", "results") else raw
+        document = None
+        if text.strip():
+            try:
+                document = json.loads(text.decode().strip().splitlines()[-1])
+            except ValueError:
+                document = None
+        if command == "upload" and code == 0:
+            document = json.loads(raw)
+        return code, document, raw
+
+    def acquire(self, key="request-1", owner="alice", cpu="2", memory="2048", disk="1024", task="unit"):
+        code, document, _ = self.call("acquire", "--owner", owner, "--request-key", key, "--project", "demo",
+                                      "--task", task, "--cpu", cpu, "--memory-mib", memory, "--disk-mib", disk)
+        return code, document
+
+    def grant(self, **kwargs):
+        code, document = self.acquire(**kwargs)
+        if code != 0:
+            raise AssertionError("acquire failed: %s" % document)
+        return document
+
+    @staticmethod
+    def cred(grant):
+        return ["--grant", grant["grant_id"], "--token", grant["token"]]
+
+    def stored(self, grant):
+        return store.read_grant(self.root, grant["grant_id"])
+
+    @staticmethod
+    def ok(result):
+        """The document of a call that must succeed; the server's error otherwise."""
+        code, document, _ = result
+        if code != 0:
+            raise AssertionError("expected success, got exit %d: %s" % (code, document))
+        return document
+
+    def start(self, grant, **overrides):
+        spec = {"image": IMAGE, "command": ["sh", "/work/repo/.progon-run.sh"], "timeout_seconds": 100}
+        spec.update(overrides)
+        return self.call("start", *self.cred(grant), stdin=json.dumps(spec).encode())

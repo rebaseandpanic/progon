@@ -1,0 +1,18 @@
+# Tests of progon-server (server/), run with progon from the repository root: `progon server unit`.
+schema = 1
+root = "../server"
+
+[defaults]
+adapter = "python"
+image = "python:3.12.16-bookworm"
+cpu = 2
+memory_mib = 2048
+disk_gib = 2
+timeout_seconds = 900
+test_timeout_seconds = 300
+
+[kind.unit]
+[kind.unit.options]
+mode = "unittest-discover"
+start = "tests"
+pattern = "test_*.py"

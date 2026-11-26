@@ -1,0 +1,49 @@
+
+ RUN  v2.1.9 /work/repo
+
+ ✓ src/math.test.js > add > adds
+ × src/math.test.js > add > is wrong on purpose
+   → expected 4 to be 5 // Object.is equality
+ × src/other.test.js > throws
+   → Expected property name or '}' in JSON at position 1 (line 1 column 2)
+ ✓ src/other.test.js > passes
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/math.test.js > add > is wrong on purpose
+AssertionError: expected 4 to be 5 // Object.is equality
+
+- Expected
++ Received
+
+- 5
++ 4
+
+ ❯ src/math.test.js:11:23
+      9| 
+     10|   it("is wrong on purpose", () => {
+     11|     expect(add(2, 2)).toBe(5);
+       |                       ^
+     12|   });
+     13| 
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/2]⎯
+
+ FAIL  src/other.test.js > throws
+SyntaxError: Expected property name or '}' in JSON at position 1 (line 1 column 2)
+ ❯ src/other.test.js:4:8
+      2| 
+      3| test("throws", () => {
+      4|   JSON.parse("{not json");
+       |        ^
+      5| });
+      6| 
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/2]⎯
+
+ Test Files  2 failed (2)
+      Tests  2 failed | 2 passed | 1 skipped (5)
+   Start at  11:16:55
+   Duration  282ms (transform 13ms, setup 0ms, collect 12ms, tests 14ms, environment 0ms, prepare 78ms)
+
+JUNIT report written to /work/results/js/junit.xml

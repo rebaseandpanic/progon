@@ -1,0 +1,824 @@
+"""The run of a grant: upload, secret, image, start, wait, live, stop, results.
+
+The workdir `runs/<gid>/` is bind-mounted at /work. While a container runs it can
+rewrite anything below the workdir, so every server-side access below it after
+start goes through directory file descriptors with O_NOFOLLOW.
+"""
+
+import base64
+import contextlib
+import hashlib
+import json
+import math
+import os
+import re
+import secrets
+import shutil
+import stat
+import tarfile
+import zlib
+from pathlib import Path, PurePosixPath
+
+from . import buildkit, grants, nuget, store
+from .admission import MIB, directory_bytes
+from .broker.context import CONTAINER_SOCKET, CONTAINER_TOOLS
+from .errors import ProgonError, from_component
+
+SECRET_LIMIT = 64 * 1024
+MAX_ARCHIVE_MEMBERS = 500_000
+WAIT_LIMIT_SECONDS = 300
+STOP_TIMEOUT_SECONDS = 10
+LIVE_MAX_FILES = 32
+LIVE_MAX_BYTES = 4 * 1024 * 1024
+PIDS_RANGE = (32, 4096)
+DEFAULT_PIDS = 2048  # a runner with several test workers and a browser spawns well over 512 processes
+TIMEOUT_RANGE = (1, 86400)
+MIN_MEMORY_MIB = 6
+DEFAULT_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+TOOLS_MOUNT = CONTAINER_TOOLS
+DOCKER_SOCKET_MOUNT = CONTAINER_SOCKET
+HOME_IN_CONTAINER = "/work/home"
+NUGET_IN_CONTAINER = "/work/nuget"
+SPEC_KEYS = {"image", "command", "cpu", "memory_mib", "pids_limit", "environment", "network", "broker",
+             "gateway", "relay", "nuget_cache", "timeout_seconds", "network_alias", "buildkit"}
+BUILDKIT_KEYS = {"cpu", "memory_mib"}
+MIN_BUILDKIT_MEMORY_MIB = 256
+ALIAS = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
+ENV_KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+IMAGE_REF = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/:@+-]{0,254}")
+LIVE_STATES = ("created", "running", "paused", "restarting")
+RUN_SUFFIX = "run"
+O_DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+
+
+# ---- workdir ----------------------------------------------------------------
+
+def workdir_path(ctx, grant):
+    """The grant's workdir after checking path, type and the `.owner` marker."""
+    gid = grant["grant_id"]
+    expected = grants.workdir_of(ctx, gid)
+    if Path(grant["workdir"]) != expected:
+        raise ProgonError("unsafe_path", "workdir path does not match the grant", {"grant_id": gid})
+    try:
+        info = expected.lstat()
+    except FileNotFoundError:
+        raise ProgonError("unsafe_path", "workdir is missing", {"grant_id": gid})
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+        raise ProgonError("unsafe_path", "workdir is not an owned directory", {"grant_id": gid})
+    try:
+        fd = os.open(expected / ".owner", os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        with os.fdopen(fd) as handle:
+            marker = json.load(handle)
+    except (OSError, ValueError):
+        raise ProgonError("ownership_mismatch", "workdir marker is missing or unreadable", {"grant_id": gid})
+    if marker != {"grant_id": gid, "owner": grant["owner"]}:
+        raise ProgonError("ownership_mismatch", "workdir marker does not match the grant", {"grant_id": gid})
+    return expected
+
+
+def _modes(ctx):
+    """(directory mode, file mode) for paths the run container writes."""
+    if ctx.config.runner_uid == os.getuid():
+        return 0o755, 0o644
+    return 0o777, 0o666
+
+
+def ensure_run_dirs(ctx, workdir):
+    directory_mode, _ = _modes(ctx)
+    for name in ("repo", "results", "home", ".progon-tools"):
+        path = workdir / name
+        try:
+            os.mkdir(path, 0o700)
+            os.chmod(path, directory_mode)
+        except FileExistsError:
+            info = path.lstat()
+            if not stat.S_ISDIR(info.st_mode):
+                raise ProgonError("unsafe_path", "%s is not a directory" % name, {"path": str(path)})
+
+
+@contextlib.contextmanager
+def _open_dir(path):
+    try:
+        fd = os.open(path, O_DIR)
+    except OSError:
+        raise ProgonError("unsafe_path", "directory cannot be opened safely", {"path": str(path)})
+    try:
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def _open_below(dir_fd, relative, flags):
+    """Open `relative` below `dir_fd` without following any symlink on the way."""
+    parts = PurePosixPath(relative).parts
+    current = dir_fd
+    opened = []
+    try:
+        for part in parts[:-1]:
+            current = os.open(part, O_DIR, dir_fd=current)
+            opened.append(current)
+        return os.open(parts[-1], flags | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=current)
+    finally:
+        for fd in opened:
+            os.close(fd)
+
+
+def _relative_path(text):
+    path = PurePosixPath(text)
+    if not text or path.is_absolute() or any(part in ("..", "") for part in path.parts) or path.parts == (".",):
+        return None
+    parts = [part for part in path.parts if part != "."]
+    return PurePosixPath(*parts) if parts else None
+
+
+# ---- upload -----------------------------------------------------------------
+
+def upload(ctx, gid, token, stream):
+    grants.open_grant(ctx, gid, token)
+    with grants.locked_grant(ctx, gid) as grant:
+        grants.require_state(grant, "offered")
+        grants.refresh_activation(ctx, grant)
+        snapshot = dict(grant)
+    workdir = workdir_path(ctx, snapshot)
+    existing_repo = workdir / "repo"
+    used = directory_bytes(workdir) - (directory_bytes(existing_repo) if existing_repo.is_dir() else 0)
+    limit = snapshot["disk_mib"] * MIB - used
+    files, size = _extract_repo(ctx, workdir, stream, limit)
+    ensure_run_dirs(ctx, workdir)
+    with grants.locked_grant(ctx, gid) as grant:
+        grants.require_state(grant, "offered")
+        grants.refresh_activation(ctx, grant)
+        grant["uploaded"] = {"files": files, "bytes": size, "at": store.iso(ctx.now())}
+        grants.record(ctx, grant, "uploaded", "%d files, %d bytes" % (files, size))
+    return {"files": files, "bytes": size}
+
+
+def _extract_repo(ctx, workdir, stream, limit):
+    directory_mode, file_mode = _modes(ctx)
+    staging = workdir / (".upload-" + secrets.token_hex(6))
+    staging.mkdir(mode=0o700)
+    files = 0
+    size = 0
+    members = 0
+    try:
+        try:
+            with tarfile.open(fileobj=stream, mode="r|*") as archive:
+                for member in archive:
+                    members += 1
+                    if members > MAX_ARCHIVE_MEMBERS:
+                        raise ProgonError("unsafe_archive", "archive has too many entries",
+                                          {"limit": MAX_ARCHIVE_MEMBERS})
+                    relative = _relative_path(member.name)
+                    if relative is None:
+                        if member.isdir() and PurePosixPath(member.name).parts in ((), (".",)):
+                            continue
+                        raise ProgonError("unsafe_archive", "unsafe entry path", {"entry": member.name[:200]})
+                    target = staging.joinpath(*relative.parts)
+                    _make_parents(staging, target, directory_mode)
+                    if member.isdir():
+                        _make_directory(target, directory_mode)
+                    elif member.isfile():
+                        size += member.size
+                        if size > limit:
+                            raise ProgonError("upload_too_large", "sources exceed the disk budget of the grant",
+                                              {"limit_bytes": max(0, limit)})
+                        mode = file_mode | (0o111 if member.mode & 0o100 else 0)
+                        _write_file(target, archive.extractfile(member), member.size, mode)
+                        files += 1
+                    elif member.issym():
+                        _make_symlink(relative, target, member.linkname)
+                    else:
+                        raise ProgonError("unsafe_archive", "only files, directories and inner symlinks are allowed",
+                                          {"entry": member.name[:200]})
+        except (tarfile.TarError, EOFError, zlib.error) as exc:
+            raise ProgonError("unsafe_archive", "archive cannot be read: %s" % exc)
+        old = workdir / (".repo-old-" + secrets.token_hex(6))
+        repo = workdir / "repo"
+        if repo.is_symlink() or repo.exists():
+            os.rename(repo, old)
+        os.rename(staging, repo)
+        os.chmod(repo, directory_mode)
+        _remove_tree(old)
+    except BaseException:
+        _remove_tree(staging)
+        raise
+    return files, size
+
+
+def _make_parents(staging, target, mode):
+    current = staging
+    for part in target.relative_to(staging).parts[:-1]:
+        current = current / part
+        _make_directory(current, mode)
+
+
+def _make_directory(path, mode):
+    try:
+        os.mkdir(path, 0o700)
+        os.chmod(path, mode)
+    except FileExistsError:
+        info = path.lstat()
+        if not stat.S_ISDIR(info.st_mode):
+            raise ProgonError("unsafe_archive", "entry goes through a non-directory", {"entry": path.name[:200]})
+
+
+def _write_file(target, source, size, mode):
+    try:
+        os.unlink(target)
+    except FileNotFoundError:
+        pass
+    except IsADirectoryError:
+        raise ProgonError("unsafe_archive", "file entry replaces a directory", {"entry": target.name[:200]})
+    fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    with os.fdopen(fd, "wb") as handle:
+        remaining = size
+        while remaining > 0:
+            block = source.read(min(remaining, 1024 * 1024))
+            if not block:
+                raise ProgonError("unsafe_archive", "archive entry is truncated", {"entry": target.name[:200]})
+            handle.write(block)
+            remaining -= len(block)
+        os.fchmod(handle.fileno(), mode)
+
+
+def _make_symlink(relative, target, linkname):
+    link = PurePosixPath(linkname)
+    if not linkname or link.is_absolute():
+        raise ProgonError("unsafe_archive", "symlink points outside the sources", {"entry": str(relative)[:200]})
+    depth = len(relative.parts) - 1
+    for part in link.parts:
+        if part == "..":
+            depth -= 1
+        elif part != ".":
+            depth += 1
+        if depth < 0:
+            raise ProgonError("unsafe_archive", "symlink points outside the sources", {"entry": str(relative)[:200]})
+    try:
+        os.unlink(target)
+    except FileNotFoundError:
+        pass
+    os.symlink(linkname, target)
+
+
+def _remove_tree(path):
+    if path.is_symlink():
+        path.unlink()
+    elif path.exists():
+        shutil.rmtree(path)
+
+
+# ---- secret -----------------------------------------------------------------
+
+def secret(ctx, gid, token, kind, stream):
+    if kind != "netrc":
+        raise ProgonError("invalid_arguments", "unsupported secret kind", {"kind": kind})
+    data = stream.read(SECRET_LIMIT + 1)
+    if len(data) > SECRET_LIMIT:
+        raise ProgonError("secret_too_large", "secret exceeds 64 KiB", {"limit_bytes": SECRET_LIMIT})
+    grants.open_grant(ctx, gid, token)
+    with grants.locked_grant(ctx, gid) as grant:
+        grants.require_state(grant, "offered")
+        workdir = workdir_path(ctx, grant)
+        ensure_run_dirs(ctx, workdir)
+        with _open_dir(workdir / "home") as home:
+            temporary = ".netrc.tmp-" + secrets.token_hex(6)
+            fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600,
+                         dir_fd=home)
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(data)
+            os.replace(temporary, ".netrc", src_dir_fd=home, dst_dir_fd=home)
+        grant["secret"] = {"kind": kind, "bytes": len(data), "at": store.iso(ctx.now())}
+        grants.refresh_activation(ctx, grant)
+        grants.record(ctx, grant, "secret_stored", kind)
+    return {"kind": kind}
+
+
+# ---- image ------------------------------------------------------------------
+
+def image(ctx, gid, token, ref, setup=None, network="none"):
+    """Pull `ref`. With `setup` (a list of shell commands) also build the runner image: `ref` plus the commands."""
+    if not isinstance(ref, str) or not IMAGE_REF.fullmatch(ref):
+        raise ProgonError("invalid_arguments", "invalid image reference", {"field": "image"})
+    grants.open_grant(ctx, gid, token)
+    with grants.locked_grant(ctx, gid) as grant:
+        grants.require_state(grant, "offered")
+        grants.refresh_activation(ctx, grant)
+        snapshot = json.loads(json.dumps(grant))
+    # A cached image without setup is answered without the preparation flock; a setup build takes the flock
+    # anyway, and its base keeps the pull record as before.
+    result = ctx.preparation.pull(ctx.root, snapshot, ref, record_cache_hit=setup is not None)
+    built = None
+    if setup is not None:
+        built = ctx.preparation.derive(ctx.root, snapshot, ref, setup, network)
+    with grants.locked_grant(ctx, gid) as grant:
+        if grants.is_terminal(grant):
+            raise grants.terminal_error(grant)
+        grants.refresh_activation(ctx, grant)
+        grants.record(ctx, grant, "image_ready", "%s pulled=%s%s" % (
+            ref, bool(result.get("pulled")), " built=%s" % built["image_tag"] if built else ""))
+    reply = {"image_id": result["image_id"], "pulled": bool(result["pulled"])}
+    if built:
+        reply.update(image_id=built["image_id"], image_tag=built["image_tag"], built=True)
+    return reply
+
+
+# ---- start ------------------------------------------------------------------
+
+def parse_spec(grant, text):
+    try:
+        spec = json.loads(text)
+    except ValueError:
+        raise ProgonError("invalid_spec", "runner spec is not JSON")
+    if not isinstance(spec, dict):
+        raise ProgonError("invalid_spec", "runner spec must be an object")
+    unknown = sorted(set(spec) - SPEC_KEYS)
+    if unknown:
+        raise ProgonError("invalid_spec", "unknown runner spec keys", {"keys": unknown})
+    image_ref = spec.get("image")
+    if not isinstance(image_ref, str) or not IMAGE_REF.fullmatch(image_ref):
+        raise ProgonError("invalid_spec", "image must be an image reference", {"field": "image"})
+    command = spec.get("command")
+    if not isinstance(command, list) or not command or not all(isinstance(a, str) and "\0" not in a for a in command):
+        raise ProgonError("invalid_spec", "command must be a non-empty list of strings", {"field": "command"})
+    cpu = spec.get("cpu", grant["cpu"])
+    if isinstance(cpu, bool) or not isinstance(cpu, (int, float)) or not math.isfinite(cpu) or cpu <= 0:
+        raise ProgonError("invalid_spec", "cpu must be a positive number", {"field": "cpu"})
+    memory = spec.get("memory_mib", grant["memory_mib"])
+    if isinstance(memory, bool) or not isinstance(memory, int) or memory < MIN_MEMORY_MIB:
+        raise ProgonError("invalid_spec", "memory_mib must be an integer >= %d" % MIN_MEMORY_MIB,
+                          {"field": "memory_mib"})
+    pids = spec.get("pids_limit", DEFAULT_PIDS)
+    if isinstance(pids, bool) or not isinstance(pids, int) or not PIDS_RANGE[0] <= pids <= PIDS_RANGE[1]:
+        raise ProgonError("invalid_spec", "pids_limit must be an integer in %d..%d" % PIDS_RANGE,
+                          {"field": "pids_limit"})
+    timeout = spec.get("timeout_seconds")
+    if isinstance(timeout, bool) or not isinstance(timeout, int) or not TIMEOUT_RANGE[0] <= timeout <= TIMEOUT_RANGE[1]:
+        raise ProgonError("invalid_spec", "timeout_seconds must be an integer in %d..%d" % TIMEOUT_RANGE,
+                          {"field": "timeout_seconds"})
+    network = spec.get("network", "none")
+    if network not in ("none", "grant"):
+        raise ProgonError("invalid_spec", "network must be none or grant", {"field": "network"})
+    alias = spec.get("network_alias")
+    if alias is not None and (not isinstance(alias, str) or not ALIAS.fullmatch(alias) or network != "grant"):
+        raise ProgonError("invalid_spec", "network_alias must be a DNS label and needs network grant",
+                          {"field": "network_alias"})
+    flags = {}
+    for name in ("broker", "gateway", "relay", "nuget_cache"):
+        value = spec.get(name, False)
+        if not isinstance(value, bool):
+            raise ProgonError("invalid_spec", "%s must be a boolean" % name, {"field": name})
+        flags[name] = value
+    buildkit_spec = _parse_buildkit(spec, flags, network)
+    environment = spec.get("environment", {})
+    if not isinstance(environment, dict):
+        raise ProgonError("invalid_spec", "environment must be an object", {"field": "environment"})
+    reserved = {"HOME", "PROGON_GRANT_ID", "PROGON_SHARED_GID"}
+    if flags["broker"]:
+        reserved.add("DOCKER_HOST")
+    if flags["nuget_cache"]:
+        reserved.add("NUGET_PACKAGES")
+    if buildkit_spec is not None:
+        reserved.update(buildkit.ENV_NAMES)
+    for key, value in environment.items():
+        if not ENV_KEY.fullmatch(key) or not isinstance(value, str) or "\0" in value:
+            raise ProgonError("invalid_spec", "environment must map names to strings", {"field": "environment"})
+        if key in reserved:
+            raise ProgonError("invalid_spec", "environment variable %s is set by the server" % key,
+                              {"field": "environment", "key": key})
+    parsed = {"image": image_ref, "command": list(command), "cpu": float(cpu), "memory_mib": memory,
+              "pids_limit": pids, "environment": dict(environment), "network": network,
+              "timeout_seconds": timeout, **flags}
+    if alias is not None:
+        parsed["network_alias"] = alias
+    if buildkit_spec is not None:
+        parsed["buildkit"] = buildkit_spec
+    return parsed
+
+
+def _parse_buildkit(spec, flags, network):
+    """`buildkit: {cpu, memory_mib}`: the caps of the grant's BuildKit daemon; absent or null: none."""
+    value = spec.get("buildkit")
+    if value is None:
+        return None
+    if not isinstance(value, dict) or set(value) != BUILDKIT_KEYS:
+        raise ProgonError("invalid_spec", "buildkit must be an object with cpu and memory_mib", {"field": "buildkit"})
+    cpu, memory = value["cpu"], value["memory_mib"]
+    if isinstance(cpu, bool) or not isinstance(cpu, (int, float)) or not math.isfinite(cpu) or cpu <= 0:
+        raise ProgonError("invalid_spec", "buildkit.cpu must be a positive number", {"field": "buildkit.cpu"})
+    if isinstance(memory, bool) or not isinstance(memory, int) or memory < MIN_BUILDKIT_MEMORY_MIB:
+        raise ProgonError("invalid_spec", "buildkit.memory_mib must be an integer >= %d" % MIN_BUILDKIT_MEMORY_MIB,
+                          {"field": "buildkit.memory_mib"})
+    if not flags["broker"] or network != "grant":
+        raise ProgonError("invalid_spec", "buildkit needs broker: true and network: grant", {"field": "buildkit"})
+    return {"cpu": float(cpu), "memory_mib": memory}
+
+
+def spec_fingerprint(spec):
+    return hashlib.sha256(json.dumps(spec, sort_keys=True).encode()).hexdigest()
+
+
+def uses_broker(spec):
+    return spec["broker"] or spec["gateway"] or spec["relay"]
+
+
+def start(ctx, gid, token, text):
+    grants.open_grant(ctx, gid, token)
+    # Phase 1 (locked): validate, check budget and image, record the spec, prepare.
+    with grants.locked_grant(ctx, gid) as grant:
+        spec = parse_spec(grant, text)
+        fingerprint = spec_fingerprint(spec)
+        if grant.get("spec_fingerprint") not in (None, fingerprint):
+            raise ProgonError("idempotency_conflict", "the grant was started with a different spec",
+                              {"grant_id": gid})
+        if grant["state"] in grants.STARTED_STATES:
+            return _start_result(grant, replayed=True)
+        grants.require_state(grant, "offered")
+        workdir = workdir_path(ctx, grant)
+        ensure_run_dirs(ctx, workdir)
+        image_info = ctx.docker.image_inspect(spec["image"])
+        if image_info is None:
+            raise ProgonError("image_missing", "image is not present on the host; call `image` first",
+                              {"image": spec["image"]})
+        _check_budget(ctx, grant, spec)
+        if spec["network"] == "grant":
+            _ensure_network(ctx, grant)
+        if spec["nuget_cache"]:
+            copied = nuget.prepare(ctx.root, workdir)
+            grants.record(ctx, grant, "nuget_prepared", "%d packages" % copied)
+        grant["spec"] = spec
+        grant["spec_fingerprint"] = fingerprint
+        grants.refresh_activation(ctx, grant)
+        snapshot = json.loads(json.dumps(grant))
+    # Phase 2 (unlocked): the broker process may write events to the grant.
+    tools = None
+    if uses_broker(spec):
+        tools = _start_broker(ctx, snapshot, spec)
+    daemon = buildkit.start(ctx, snapshot, spec) if spec.get("buildkit") else None
+    # Phase 3 (locked): create with the ID recorded before start, then start.
+    with grants.locked_grant(ctx, gid) as grant:
+        if daemon is not None and (grants.is_terminal(grant) or grant.get("closing")):
+            # Made while the grant was being released: its cleanup may have removed the grant's objects already.
+            buildkit.remove(ctx, gid, daemon)
+            if not grants.is_terminal(grant):
+                raise ProgonError("cleanup_pending", "the grant is being released", {"grant_id": gid})
+        if grants.is_terminal(grant):
+            raise grants.terminal_error(grant)
+        if daemon is not None:
+            if daemon["container_id"] not in grant["containers"]:
+                grant["containers"].append(daemon["container_id"])
+                grants.record(ctx, grant, "buildkit_started", daemon["container_id"][:12])
+            if daemon["volume"] not in grant["volumes"]:
+                grant["volumes"].append(daemon["volume"])
+        if grant.get("spec_fingerprint") != fingerprint:
+            raise ProgonError("idempotency_conflict", "the grant was started with a different spec",
+                              {"grant_id": gid})
+        if grant["state"] in grants.STARTED_STATES:
+            return _start_result(grant, replayed=True)
+        cid = _existing_run_container(ctx, grant)
+        if cid is None:
+            image_info = ctx.docker.image_inspect(spec["image"])
+            if image_info is None:
+                raise ProgonError("image_missing", "image is not present on the host", {"image": spec["image"]})
+            arguments = container_arguments(ctx, grant, spec, image_info, tools,
+                                            daemon["address"] if daemon else None)
+            cid = ctx.docker.create_container(arguments)
+        if cid not in grant["containers"]:
+            grant["containers"].append(cid)
+        grant["run_container"] = cid
+        grants.record(ctx, grant, "container_created", cid[:12])
+        store.write_grant(ctx.root, grant)
+        ctx.docker.start(cid)
+        info = ctx.docker.inspect_container(cid) or {}
+        started = store.epoch((info.get("State") or {}).get("StartedAt")) or ctx.now()
+        now = ctx.now()
+        grant["state"] = "running"
+        grant["started_at"] = store.iso(started if started > 0 else now)
+        grant["lease_deadline"] = store.iso(now + spec["timeout_seconds"] + ctx.config.lease_grace_seconds)
+        grants.record(ctx, grant, "started", cid[:12])
+        return _start_result(grant, replayed=False)
+
+
+def _start_result(grant, replayed):
+    return {"container_id": grant["run_container"], "started_at": grant["started_at"],
+            "lease_deadline": grant["lease_deadline"], "replayed": replayed}
+
+
+def _check_budget(ctx, grant, spec):
+    """Σ caps of the grant's live containers plus the new one must fit the grant."""
+    cpu = 0.0
+    memory = 0
+    for cid in grant["containers"]:
+        if cid == grant.get("run_container"):
+            continue  # created by an interrupted earlier start of this same spec
+        info = ctx.docker.inspect_container(cid)
+        if info is None or (info.get("State") or {}).get("Status") not in LIVE_STATES:
+            continue
+        if ((info.get("Config") or {}).get("Labels") or {}).get(buildkit.LABEL_ROLE) == buildkit.ROLE:
+            continue  # the daemon of an interrupted earlier start: counted below from the spec
+        host = info.get("HostConfig") or {}
+        cpu += (host.get("NanoCpus") or 0) / 1e9
+        memory += host.get("Memory") or 0
+    used_mib = memory / MIB
+    requested_cpu, requested_mib = spec["cpu"], spec["memory_mib"]
+    if spec.get("buildkit"):
+        requested_cpu += spec["buildkit"]["cpu"]
+        requested_mib += spec["buildkit"]["memory_mib"]
+    if cpu + requested_cpu > grant["cpu"] + 1e-9 or used_mib + requested_mib > grant["memory_mib"]:
+        raise ProgonError("budget_exceeded", "container caps exceed the grant budget", {
+            "grant": {"cpu": grant["cpu"], "memory_mib": grant["memory_mib"]},
+            "in_use": {"cpu": round(cpu, 3), "memory_mib": math.ceil(used_mib)},
+            "requested": {"cpu": requested_cpu, "memory_mib": requested_mib},
+        })
+
+
+def _ensure_network(ctx, grant):
+    name = store.network_name(grant["grant_id"])
+    info = ctx.docker.inspect_network(name)
+    if info is not None:
+        found = info.get("Labels") or {}
+        if found.get(grants.LABEL_GRANT) != grant["grant_id"] or found.get(grants.LABEL_OWNER) != grant["owner"]:
+            raise ProgonError("ownership_mismatch", "grant network exists with foreign labels", {"network": name})
+        ident = info.get("Id") or name
+    else:
+        ident = ctx.docker.create_network(name, labels(grant))
+        grants.record(ctx, grant, "network_created", name)
+    if ident not in grant["networks"]:
+        grant["networks"].append(ident)
+    return name
+
+
+def labels(grant):
+    return {grants.LABEL_GRANT: grant["grant_id"], grants.LABEL_OWNER: grant["owner"]}
+
+
+def _start_broker(ctx, snapshot, spec):
+    try:
+        result = ctx.broker.start(ctx.root, snapshot, spec)
+    except Exception as exc:
+        known = from_component(exc)
+        if known is not None:
+            raise known
+        raise ProgonError("broker_failed", "broker could not be started: %s: %s" % (type(exc).__name__, exc))
+    socket_path = result.get("socket") if isinstance(result, dict) else None
+    tools_dir = result.get("tools_dir") if isinstance(result, dict) else None
+    if not socket_path or not tools_dir:
+        raise ProgonError("broker_failed", "broker returned no socket or tools directory")
+    return {"socket": socket_path, "tools_dir": tools_dir}
+
+
+def _existing_run_container(ctx, grant):
+    """The run container of an interrupted earlier start, if it carries our labels."""
+    name = store.name_prefix(grant["grant_id"]) + RUN_SUFFIX
+    info = ctx.docker.inspect_container(name)
+    if info is None:
+        return None
+    found = (info.get("Config") or {}).get("Labels") or {}
+    if found.get(grants.LABEL_GRANT) != grant["grant_id"] or found.get(grants.LABEL_OWNER) != grant["owner"]:
+        raise ProgonError("ownership_mismatch", "run container name is taken by a foreign container", {"name": name})
+    return info["Id"]
+
+
+def container_arguments(ctx, grant, spec, image_info, tools, buildkit_address=None):
+    """Arguments of `docker create` for the hardened run container."""
+    workdir = Path(grant["workdir"])
+    memory_bytes = str(spec["memory_mib"] * MIB)
+    network = store.network_name(grant["grant_id"]) if spec["network"] == "grant" else "none"
+    shared_gid = store.shared_gid()
+    arguments = [
+        "--name", store.name_prefix(grant["grant_id"]) + RUN_SUFFIX,
+        "--label", "%s=%s" % (grants.LABEL_GRANT, grant["grant_id"]),
+        "--label", "%s=%s" % (grants.LABEL_OWNER, grant["owner"]),
+        "--label", "progon.role=run",
+        "--cpus", repr(spec["cpu"]),
+        "--memory", memory_bytes,
+        "--memory-swap", memory_bytes,
+        "--pids-limit", str(spec["pids_limit"]),
+        "--ulimit", "core=0:0",
+        "--cap-drop", "ALL",
+        "--security-opt", "no-new-privileges",
+        "--user", "%d:%d" % (ctx.config.runner_uid, ctx.config.runner_gid),
+        *(["--group-add", str(shared_gid)] if ctx.config.runner_gid != shared_gid else []),
+        "--network", network,
+        *(["--network-alias", spec["network_alias"]] if spec.get("network_alias") else []),
+        "--restart", "no",
+        "--mount", "type=bind,src=%s,dst=/work" % workdir,
+        "--workdir", "/work/repo",
+        "--env", "HOME=" + HOME_IN_CONTAINER,
+        "--env", "PROGON_GRANT_ID=" + grant["grant_id"],
+        "--env", "PROGON_SHARED_GID=%d" % shared_gid,
+    ]
+    if (grant.get("secret") or {}).get("kind") == "netrc":
+        arguments += ["--mount", "type=bind,src=%s,dst=%s/.netrc,readonly" % (workdir / "home" / ".netrc",
+                                                                             HOME_IN_CONTAINER)]
+    if spec["nuget_cache"]:
+        arguments += ["--env", "NUGET_PACKAGES=" + NUGET_IN_CONTAINER]
+    environment = dict(spec["environment"])
+    if buildkit_address is not None:
+        environment.update(buildkit.environment(buildkit_address))
+    if tools is not None:
+        base_path = environment.get("PATH") or _image_path(image_info)
+        environment["PATH"] = TOOLS_MOUNT + ":" + base_path
+        arguments += [
+            "--mount", "type=bind,src=%s,dst=%s" % (tools["socket"], DOCKER_SOCKET_MOUNT),
+            "--mount", "type=bind,src=%s,dst=%s,readonly" % (tools["tools_dir"], TOOLS_MOUNT),
+            "--env", "DOCKER_HOST=unix://" + DOCKER_SOCKET_MOUNT,
+        ]
+    for key in sorted(environment):
+        arguments += ["--env", "%s=%s" % (key, environment[key])]
+    arguments.append(spec["image"])
+    arguments += spec["command"]
+    return arguments
+
+
+def _image_path(image_info):
+    for entry in (image_info.get("Config") or {}).get("Env") or []:
+        if entry.startswith("PATH="):
+            return entry[5:]
+    return DEFAULT_PATH
+
+
+# ---- wait, live, stop -----------------------------------------------------------
+
+def wait(ctx, gid, token, seconds):
+    if isinstance(seconds, bool) or not isinstance(seconds, int) or not 0 <= seconds <= WAIT_LIMIT_SECONDS:
+        raise ProgonError("invalid_arguments", "seconds must be in 0..%d" % WAIT_LIMIT_SECONDS, {"field": "seconds"})
+    grant = grants.open_grant(ctx, gid, token)
+    cid = grant.get("run_container")
+    if grant["state"] == "offered" or not cid:
+        raise ProgonError("not_started", "the grant has no started run", {"grant_id": gid})
+    if grant["state"] == "running":
+        try:
+            ctx.docker.wait(cid, seconds)
+        except ProgonError as exc:
+            if exc.code != "not_started":
+                raise
+        info = ctx.docker.inspect_container(cid)
+        with grants.locked_grant(ctx, gid) as fresh:
+            if info is None:
+                grants.follow_run_container(ctx, fresh)
+            elif (info.get("State") or {}).get("Status") in ("exited", "dead"):
+                grants.mark_exited(ctx, fresh, info["State"])
+            grant = fresh
+    return _wait_result(grant)
+
+
+def _wait_result(grant):
+    exited = grant["state"] != "running"
+    return {"state": "exited" if exited else "running",
+            "exit_code": grant.get("exit_code") if exited else None,
+            "oom_killed": bool(grant.get("oom_killed")) if exited else False,
+            "finished_at": grant.get("finished_at") if exited else None}
+
+
+def live(ctx, gid, token, files, max_bytes):
+    """Read-only snapshot: container state and the tails of files below results/."""
+    if isinstance(max_bytes, bool) or not isinstance(max_bytes, int) or not 0 <= max_bytes <= LIVE_MAX_BYTES:
+        raise ProgonError("invalid_arguments", "max-bytes must be in 0..%d" % LIVE_MAX_BYTES, {"field": "max_bytes"})
+    if len(files) > LIVE_MAX_FILES:
+        raise ProgonError("invalid_arguments", "at most %d files" % LIVE_MAX_FILES, {"field": "file"})
+    relatives = []
+    for text in files:
+        relative = _relative_path(text)
+        if relative is None:
+            raise ProgonError("invalid_arguments", "file must be a relative path below results/", {"file": text[:200]})
+        relatives.append((text, relative))
+    grant = grants.authenticate(ctx, gid, token)
+    if grants.is_terminal(grant):
+        raise grants.terminal_error(grant)
+    state = _container_state(ctx, grant)
+    result_files = {}
+    if relatives:
+        workdir = workdir_path(ctx, grant)
+        with _open_dir(workdir / "results") as results:
+            for text, relative in relatives:
+                result_files[text] = _tail(results, relative, max_bytes)
+        if state.get("status") != "not_started":
+            for text, relative in relatives:
+                if str(relative) == "runner.log" and result_files[text]["size"] is None:
+                    data, total = ctx.docker.logs(grant["run_container"], max_bytes, tail_lines=10000)
+                    result_files[text] = {"size": total, "tail_b64": base64.b64encode(data).decode(),
+                                          "source": "container_logs"}
+    return {"state": state, "files": result_files}
+
+
+def _container_state(ctx, grant):
+    cid = grant.get("run_container")
+    if not cid:
+        return {"status": "not_started"}
+    info = ctx.docker.inspect_container(cid)
+    if info is None:
+        return {"status": "missing"}
+    state = info.get("State") or {}
+    return {"status": state.get("Status"), "running": bool(state.get("Running")),
+            "exit_code": state.get("ExitCode"), "oom_killed": bool(state.get("OOMKilled")),
+            "started_at": state.get("StartedAt"), "finished_at": state.get("FinishedAt")}
+
+
+def _tail(results_fd, relative, max_bytes):
+    try:
+        fd = _open_below(results_fd, relative, os.O_RDONLY | os.O_NONBLOCK)
+    except OSError:
+        return {"size": None, "tail_b64": ""}
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            return {"size": None, "tail_b64": ""}
+        offset = max(0, info.st_size - max_bytes)
+        data = os.pread(fd, max_bytes, offset) if max_bytes else b""
+        return {"size": info.st_size, "tail_b64": base64.b64encode(data).decode()}
+    finally:
+        os.close(fd)
+
+
+def stop(ctx, gid, token):
+    grant = grants.open_grant(ctx, gid, token)
+    cid = grant.get("run_container")
+    if not cid or grant["state"] != "running":
+        return {"stopped": False, "state": grant["state"]}
+    ctx.docker.stop(cid, STOP_TIMEOUT_SECONDS)
+    info = ctx.docker.inspect_container(cid)
+    with grants.locked_grant(ctx, gid) as fresh:
+        if info is not None and (info.get("State") or {}).get("Status") in ("exited", "dead"):
+            grants.mark_exited(ctx, fresh, info["State"])
+        else:
+            grants.follow_run_container(ctx, fresh)
+        grants.record(ctx, fresh, "stopped", cid[:12])
+        state = fresh["state"]
+    return {"stopped": True, "state": state}
+
+
+# ---- results ----------------------------------------------------------------
+
+def results(ctx, gid, token, out):
+    """Write runner.log (capped container logs) into results/, then stream results/ as tar.gz."""
+    grant = grants.open_grant(ctx, gid, token)
+    workdir = workdir_path(ctx, grant)
+    ensure_run_dirs(ctx, workdir)
+    with _open_dir(workdir / "results") as results_fd:
+        if grant.get("run_container"):
+            write_runner_log(ctx, grant, results_fd)
+        _write_archive(results_fd, out)
+    with grants.locked_grant(ctx, gid) as fresh:
+        grants.record(ctx, fresh, "results_exported")
+
+
+def write_runner_log(ctx, grant, results_fd):
+    limit = ctx.config.logs_max_bytes
+    data, total = ctx.docker.logs(grant["run_container"], limit)
+    if total > limit:
+        marker = ("[progon-server: runner.log truncated: first %d of %d bytes dropped]\n"
+                  % (total - limit, total)).encode()
+        data = marker + data[len(marker):]
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink("runner.log", dir_fd=results_fd)
+    fd = os.open("runner.log", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o644,
+                 dir_fd=results_fd)
+    with os.fdopen(fd, "wb") as handle:
+        handle.write(data)
+
+
+class _FixedReader:
+    """Reads exactly `size` bytes from a file that may change while it is archived."""
+
+    def __init__(self, handle, size):
+        self.handle = handle
+        self.remaining = size
+
+    def read(self, count=-1):
+        if self.remaining <= 0:
+            return b""
+        if count < 0 or count > self.remaining:
+            count = self.remaining
+        data = self.handle.read(count)
+        if len(data) < count:
+            data += b"\0" * (count - len(data))
+        self.remaining -= len(data)
+        return data
+
+
+def _write_archive(results_fd, out):
+    with tarfile.open(fileobj=out, mode="w|gz") as archive:
+        for base, dirs, names, dir_fd in os.fwalk(".", dir_fd=results_fd, follow_symlinks=False):
+            relative_base = PurePosixPath(base)
+            dirs[:] = [d for d in dirs if d != ".netrc"]
+            for name in sorted(dirs):
+                info = tarfile.TarInfo(str(relative_base / name))
+                info.type = tarfile.DIRTYPE
+                info.mode = 0o755
+                archive.addfile(info)
+            for name in sorted(names):
+                if name == ".netrc":
+                    continue
+                try:
+                    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=dir_fd)
+                except OSError:
+                    continue
+                with os.fdopen(fd, "rb") as handle:
+                    status = os.fstat(handle.fileno())
+                    if not stat.S_ISREG(status.st_mode):
+                        continue
+                    info = tarfile.TarInfo(str(relative_base / name))
+                    info.size = status.st_size
+                    info.mode = 0o644
+                    info.mtime = int(status.st_mtime)
+                    archive.addfile(info, _FixedReader(handle, status.st_size))

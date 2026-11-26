@@ -1,0 +1,22 @@
+  Sample.Tests -> /work/repo/Sample.Tests/bin/Debug/net10.0/Sample.Tests.dll
+Test run for /work/repo/Sample.Tests/bin/Debug/net10.0/Sample.Tests.dll (.NETCoreApp,Version=v10.0)
+A total of 1 test files matched the specified pattern.
+[xUnit.net 00:00:00.00] xUnit.net VSTest Adapter v2.8.2+699d445a1a (64-bit .NET 10.0.15)
+[xUnit.net 00:00:00.03]   Discovering: Sample.Tests
+[xUnit.net 00:00:00.06]   Discovered:  Sample.Tests
+[xUnit.net 00:00:00.07]   Starting:    Sample.Tests
+The active test run was aborted. Reason: Test host process crashed
+Data collector 'Blame' message: The specified inactivity time of 30 seconds has elapsed. Collecting hang dumps from testhost and its child processes.
+Data collection : Test case event channel failed: Unable to read beyond the end of the stream.
+Results File: /work/results/dotnet/_92027cccd206_2026-11-15_11_04_02_net10.0.trx
+
+Test Run Aborted.
+
+The active Test Run was aborted because the host process exited unexpectedly. Please inspect the call stack above, if available, to get more information about where the exception originated from.
+The test running when the crash occurred: 
+Sample.Tests.HangTests.HangsForever
+
+This test may, or may not be the source of the crash.
+
+Attachments:
+  /work/results/dotnet/3d75adbd-539d-4b1f-b6d3-9d7bbdb480d9/Sequence_482c47ca61fb4e358085df605ed28b4a.xml

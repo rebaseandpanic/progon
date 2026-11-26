@@ -1,0 +1,55 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TestRun id="c4ce2353-10fe-4eb0-8077-8c9521f0eb09" name="@a3382b0c45f8 2026-11-25 21:55:26.9471548" xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
+  <Times creation="2026-11-25T21:55:26.851701Z" queuing="2026-11-25T21:55:26.851701Z" start="2026-11-25T21:55:26.851701Z" finish="2026-11-25T21:55:26.9475198Z" />
+  <TestSettings name="default" id="39c155d2-4e51-4d01-879e-facb9386f550">
+    <Deployment runDeploymentRoot="_a3382b0c45f8_2026-11-25_21_55_26.9471548" />
+  </TestSettings>
+  <Results>
+    <UnitTestResult executionId="04c9fe1a-acf6-46ba-9cdc-f07912015f27" testId="13e6477f-6780-8d13-b01a-bd1281213955" testName="AddPasses" computerName="a3382b0c45f8" duration="00:00:00.0036778" startTime="2026-11-25T21:55:26.9144963+00:00" endTime="2026-11-25T21:55:26.9282671+00:00" testType="13CDC9D9-DDB5-4fa4-A97D-D965CCFC6D4B" outcome="Passed" testListId="8C84FA94-04C1-424b-9868-57A2D4851A1D" relativeResultsDirectory="04c9fe1a-acf6-46ba-9cdc-f07912015f27" />
+    <UnitTestResult executionId="7a6c6c5e-0038-4550-b3bb-2d5ce0bd4564" testId="19a2b71b-a033-80f9-92f7-fc0d0a76eb49" testName="AddFails" computerName="a3382b0c45f8" duration="00:00:00.0079719" startTime="2026-11-25T21:55:26.9310562+00:00" endTime="2026-11-25T21:55:26.9398474+00:00" testType="13CDC9D9-DDB5-4fa4-A97D-D965CCFC6D4B" outcome="Failed" testListId="8C84FA94-04C1-424b-9868-57A2D4851A1D" relativeResultsDirectory="7a6c6c5e-0038-4550-b3bb-2d5ce0bd4564">
+      <Output>
+        <ErrorInfo>
+          <Message>Assert.AreEqual failed. Expected:&lt;5&gt;. Actual:&lt;4&gt;. 'expected' expression: '5', 'actual' expression: '2 + 2'.</Message>
+          <StackTrace>   at Microsoft.VisualStudio.TestTools.UnitTesting.Assert.ThrowAssertAreEqualFailed(Object expected, Object actual, String userMessage) in /_/src/TestFramework/TestFramework/Assertions/Assert.AreEqual.cs:line 665
+   at Microsoft.VisualStudio.TestTools.UnitTesting.Assert.AreEqual[T](T expected, T actual, IEqualityComparer`1 comparer, String message, String expectedExpression, String actualExpression) in /_/src/TestFramework/TestFramework/Assertions/Assert.AreEqual.cs:line 492
+   at Microsoft.VisualStudio.TestTools.UnitTesting.Assert.AreEqual[T](T expected, T actual, String message, String expectedExpression, String actualExpression) in /_/src/TestFramework/TestFramework/Assertions/Assert.AreEqual.cs:line 405
+   at MsSample.Tests.MathTests.AddFails() in /work/repo/MsSample.Tests/MathTests.cs:line 12
+   at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+   at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)</StackTrace>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="c8d145c6-aeb6-437a-bb58-791db48a034a" testId="1efa3770-3284-8b25-9e19-7384427b1715" testName="OtherPasses" computerName="a3382b0c45f8" duration="00:00:00.0001562" startTime="2026-11-25T21:55:26.9399902+00:00" endTime="2026-11-25T21:55:26.9408688+00:00" testType="13CDC9D9-DDB5-4fa4-A97D-D965CCFC6D4B" outcome="Passed" testListId="8C84FA94-04C1-424b-9868-57A2D4851A1D" relativeResultsDirectory="c8d145c6-aeb6-437a-bb58-791db48a034a" />
+  </Results>
+  <TestDefinitions>
+    <UnitTest name="AddPasses" storage="/work/repo/mssample.tests/bin/debug/net10.0/mssample.tests.dll" id="13e6477f-6780-8d13-b01a-bd1281213955">
+      <Execution id="04c9fe1a-acf6-46ba-9cdc-f07912015f27" />
+      <TestMethod codeBase="/work/repo/MsSample.Tests/bin/Debug/net10.0/MsSample.Tests.dll" adapterTypeName="executor://MSTestExtension/4.0.2" className="MsSample.Tests.MathTests" name="AddPasses" />
+    </UnitTest>
+    <UnitTest name="AddFails" storage="/work/repo/mssample.tests/bin/debug/net10.0/mssample.tests.dll" id="19a2b71b-a033-80f9-92f7-fc0d0a76eb49">
+      <Execution id="7a6c6c5e-0038-4550-b3bb-2d5ce0bd4564" />
+      <TestMethod codeBase="/work/repo/MsSample.Tests/bin/Debug/net10.0/MsSample.Tests.dll" adapterTypeName="executor://MSTestExtension/4.0.2" className="MsSample.Tests.MathTests" name="AddFails" />
+    </UnitTest>
+    <UnitTest name="OtherPasses" storage="/work/repo/mssample.tests/bin/debug/net10.0/mssample.tests.dll" id="1efa3770-3284-8b25-9e19-7384427b1715">
+      <Execution id="c8d145c6-aeb6-437a-bb58-791db48a034a" />
+      <TestMethod codeBase="/work/repo/MsSample.Tests/bin/Debug/net10.0/MsSample.Tests.dll" adapterTypeName="executor://MSTestExtension/4.0.2" className="MsSample.Tests.OtherTests" name="OtherPasses" />
+    </UnitTest>
+  </TestDefinitions>
+  <TestEntries>
+    <TestEntry testId="13e6477f-6780-8d13-b01a-bd1281213955" executionId="04c9fe1a-acf6-46ba-9cdc-f07912015f27" testListId="8C84FA94-04C1-424b-9868-57A2D4851A1D" />
+    <TestEntry testId="19a2b71b-a033-80f9-92f7-fc0d0a76eb49" executionId="7a6c6c5e-0038-4550-b3bb-2d5ce0bd4564" testListId="8C84FA94-04C1-424b-9868-57A2D4851A1D" />
+    <TestEntry testId="1efa3770-3284-8b25-9e19-7384427b1715" executionId="c8d145c6-aeb6-437a-bb58-791db48a034a" testListId="8C84FA94-04C1-424b-9868-57A2D4851A1D" />
+  </TestEntries>
+  <TestLists>
+    <TestList name="Results Not in a List" id="8C84FA94-04C1-424b-9868-57A2D4851A1D" />
+    <TestList name="All Loaded Results" id="19431567-8539-422a-85d7-44ee4e166bda" />
+  </TestLists>
+  <ResultSummary outcome="Failed">
+    <Counters total="3" executed="3" passed="2" failed="1" error="0" timeout="0" aborted="0" inconclusive="0" passedButRunAborted="0" notRunnable="0" notExecuted="0" disconnected="0" warning="0" completed="0" inProgress="0" pending="0" />
+    <RunInfos>
+      <RunInfo computerName="a3382b0c45f8" outcome="Error" timestamp="2026-11-25T21:55:26.9522556">
+        <Text>Exit code indicates failure: '2'. Please refer to https://aka.ms/testingplatform/exitcodes for more information.</Text>
+      </RunInfo>
+    </RunInfos>
+  </ResultSummary>
+</TestRun>

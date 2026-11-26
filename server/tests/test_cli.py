@@ -1,0 +1,174 @@
+"""Protocol envelope (protocol §3): one JSON object, exit classes, protocol mismatch, stream errors on stderr."""
+
+import fcntl
+import functools
+import io
+import json
+import os
+import unittest
+import zipfile
+from types import SimpleNamespace
+from unittest import mock
+
+import progon_server
+from progon_server import cli, preparation
+from tests.broker_fakes import FakeNative, image_id
+from tests.support import Site
+
+
+class CliTest(unittest.TestCase):
+    def setUp(self):
+        self.site = Site(self)
+
+    def test_hello_reports_protocol_and_client_location(self):
+        code, document, _ = self.site.call("hello")
+        self.assertEqual(code, 0)
+        self.assertTrue(document["ok"])
+        self.assertEqual(document["protocol"], 1)
+        self.assertEqual(document["client_path"], str(self.site.root / "dist" / "progon.pyz"))
+        self.assertIsNone(document["client_version"])
+
+    def test_protocol_mismatch_names_the_client_to_install(self):
+        (self.site.root / "dist").mkdir()
+        with zipfile.ZipFile(self.site.root / "dist" / "progon.pyz", "w") as archive:
+            archive.writestr("progon/__init__.py", '"""client"""\n\nVERSION = "9.8.7"\n')
+        code, document, _ = self.site.call("status", "--owner", "alice", protocol="2")
+        self.assertEqual(code, 4)
+        error = document["error"]
+        self.assertEqual(error["code"], "client_outdated")
+        self.assertEqual(error["details"]["server_protocol"], 1)
+        self.assertEqual(error["details"]["client_path"], str(self.site.root / "dist" / "progon.pyz"))
+        self.assertEqual(error["details"]["client_version"], "9.8.7")
+
+    def test_hello_names_the_build_of_the_server_and_of_the_shipped_client(self):
+        (self.site.root / "dist").mkdir()
+        with zipfile.ZipFile(self.site.root / "dist" / "progon.pyz", "w") as archive:
+            archive.writestr("progon/__init__.py", '"""client"""\n\nVERSION = "9.8.7"\n')
+            archive.writestr("progon/_build.py", 'BUILD = "abc1234"\nBUILT = "2026-11-17"\n')
+        with mock.patch.object(progon_server, "BUILD", "def5678"):
+            _, document, _ = self.site.call("hello")
+        self.assertEqual(document["server_version"], progon_server.SERVER_VERSION + "+def5678")
+        self.assertEqual(document["client_version"], "9.8.7+abc1234")
+
+    def test_argument_errors_are_json_with_exit_2(self):
+        code, document, _ = self.site.call("status")
+        self.assertEqual(code, 2)
+        self.assertFalse(document["ok"])
+        self.assertEqual(document["error"]["code"], "invalid_arguments")
+        self.assertIsInstance(document["error"]["details"], dict)
+
+    def test_missing_protocol_is_a_usage_error(self):
+        out = io.BytesIO()
+        code = cli.main(["hello", "--root", str(self.site.root)], stdin=io.BytesIO(), stdout=out,
+                        stderr=io.BytesIO(), make_context=self.site.context)
+        self.assertEqual(code, 2)
+        self.assertEqual(json.loads(out.getvalue())["error"]["code"], "invalid_arguments")
+
+    def test_missing_configuration_is_config_invalid(self):
+        (self.site.root / "server.toml").unlink()
+        code, document, _ = self.site.call("status", "--owner", "alice")
+        self.assertEqual(code, 12)
+        self.assertEqual(document["error"]["code"], "config_invalid")
+
+    def test_stream_command_errors_go_to_stderr(self):
+        grant = self.site.grant()
+        out = io.BytesIO()
+        err = io.BytesIO()
+        argv = ["results", "--protocol", "1", "--root", str(self.site.root), "--grant", grant["grant_id"],
+                "--token", "wrong"]
+        code = cli.main(argv, stdin=io.BytesIO(), stdout=out, stderr=err, make_context=self.site.context)
+        self.assertEqual(code, 3)
+        self.assertEqual(out.getvalue(), b"")
+        self.assertEqual(json.loads(err.getvalue())["error"]["code"], "invalid_credential")
+
+    def test_unknown_grant_is_a_credential_error(self):
+        code, document, _ = self.site.call("wait", "--grant", "0" * 32, "--token", "t", "--seconds", "0")
+        self.assertEqual(code, 3)
+        self.assertEqual(document["error"]["code"], "unknown_grant")
+
+    def test_malformed_grant_id_is_refused_without_touching_paths(self):
+        code, document, _ = self.site.call("wait", "--grant", "../../etc", "--token", "t", "--seconds", "0")
+        self.assertEqual(code, 3)
+        self.assertEqual(document["error"]["code"], "invalid_credential")
+
+    def test_errors_of_the_preparation_component_keep_their_code_and_exit(self):
+        class ComponentError(Exception):
+            def __init__(self):
+                super().__init__("pull_failed: manifest unknown")
+                self.code = "pull_failed"
+                self.message = "manifest unknown"
+                self.exit_code = 12
+                self.details = {"image": "missing:1"}
+
+        def failing_pull(root, grant, image, record_cache_hit=True):
+            raise ComponentError()
+
+        self.site.preparation.pull = failing_pull
+        grant = self.site.grant()
+        code, document, _ = self.site.call("image", *self.site.cred(grant), "--image", "missing:1")
+        self.assertEqual(code, 12)
+        self.assertEqual(document["error"]["code"], "pull_failed")
+        self.assertEqual(document["error"]["details"], {"image": "missing:1"})
+
+    def test_image_with_setup_builds_the_runner_image_and_names_it(self):
+        grant = self.site.grant()
+        stdin = json.dumps({"run": ["apt-get install -y qpdf"]}).encode()
+        code, document, _ = self.site.call("image", *self.site.cred(grant), "--image", "node:22", "--setup",
+                                           "--network", "grant", stdin=stdin)
+        self.assertEqual(code, 0)
+        self.assertEqual((document["built"], document["image_tag"].split("/")[1].split(":")[0]), (True, "build"))
+        self.assertEqual(self.site.preparation.derived,
+                         [(grant["grant_id"], "node:22", ["apt-get install -y qpdf"], "grant")])
+
+    def test_image_of_a_cached_image_answers_while_another_preparation_holds_the_flock(self):
+        native = FakeNative()
+        native.images["node:22"] = {"Id": image_id("1"), "Os": "linux", "Architecture": "amd64"}
+        self.site.preparation = SimpleNamespace(
+            pull=functools.partial(preparation.pull, native=native, wait_seconds=0.3),
+            derive=functools.partial(preparation.derive, native=native), pending=preparation.pending)
+        grant = self.site.grant()
+        (self.site.root / "state").mkdir(exist_ok=True)
+        fd = os.open(preparation.lock_path(self.site.root), os.O_RDWR | os.O_CREAT, 0o600)
+        self.addCleanup(os.close, fd)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        code, document, _ = self.site.call("image", *self.site.cred(grant), "--image", "node:22")
+        self.assertEqual(code, 0, document)
+        self.assertEqual((document["image_id"], document["pulled"]), (image_id("1"), False))
+        code, document, _ = self.site.call("image", *self.site.cred(grant), "--image", "missing:1")
+        self.assertEqual(document["error"]["code"], "preparation_busy")
+        code, document, _ = self.site.call("image", *self.site.cred(grant), "--image", "node:22", "--setup",
+                                           stdin=json.dumps({"run": ["true"]}).encode())
+        self.assertEqual(document["error"]["code"], "preparation_busy")  # the setup build needs the flock
+        self.assertEqual(native.pulls, [])
+
+    def test_image_setup_needs_its_commands_on_stdin(self):
+        grant = self.site.grant()
+        code, document, _ = self.site.call("image", *self.site.cred(grant), "--image", "node:22", "--setup",
+                                           stdin=b"not json")
+        self.assertEqual((code, document["error"]["code"]), (2, "invalid_arguments"))
+
+    def test_operator_clears_an_unknown_preparation_without_a_grant_credential(self):
+        self.site.preparation = preparation
+        grant = self.site.grant()
+        directory = self.site.root / "state" / "preparations"
+        directory.mkdir(parents=True, exist_ok=True)
+        for job_id, state in (("a" * 24, "unknown"), ("b" * 24, "running")):
+            (directory / f"{job_id}.json").write_text(json.dumps({
+                "job_id": job_id, "grant_id": grant["grant_id"], "kind": "pull", "state": state,
+                "reference": "alpine:3.20", "started_at": "2026-11-16T08:57:57+00:00", "pid": None,
+                "error_code": "image_pull_timeout" if state == "unknown" else None}))
+        code, document, _ = self.site.call("preparation-clear", "--job", "a" * 24)
+        self.assertEqual(code, 0)
+        self.assertEqual({key: document[key] for key in ("ok", "job_id", "kind", "image", "grant_id", "state", "reason")},
+                         {"ok": True, "job_id": "a" * 24, "kind": "pull", "image": "alpine:3.20",
+                          "grant_id": grant["grant_id"], "state": "failed", "reason": "operator_cleared"})
+        stored = json.loads((directory / ("a" * 24 + ".json")).read_text())
+        self.assertEqual((stored["state"], stored["reason"]), ("failed", "operator_cleared"))
+        code, document, _ = self.site.call("preparation-clear", "--job", "b" * 24)
+        self.assertEqual((code, document["error"]["code"], document["error"]["details"]["state"]),
+                         (4, "job_not_unknown", "running"))
+        self.assertEqual(json.loads((directory / ("b" * 24 + ".json")).read_text())["state"], "running")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,135 @@
+2026-11-21T05:11:24.1225197+00:00  [DBG] Stryker starting, version: "4.16.0" (e60f399b)
+2026-11-21T05:11:24.1469864+00:00  [WRN] Using a concurrency of 2 which is more than recommended 1 for normal system operation. This might have an impact on performance. (0975dd17)
+2026-11-21T05:11:24.1471894+00:00  [INF] Stryker will use a max of 2 parallel testsessions. (e73cdf13)
+2026-11-21T05:11:24.1684715+00:00  [DBG] Stryker started with options: StrykerOptions { MsBuildPath: null, DiagMode: False, ProjectPath: "/work/repo", IsSolutionContext: False, WorkingDirectory: "/work/repo", OutputPath: "/work/results/stryker-net/stryker", ReportPath: "/work/results/stryker-net/stryker/reports", ReportFileName: "mutation-report", SolutionPath: null, Configuration: null, Platform: null, TargetFramework: null, LogOptions: LogOptions { LogToFile: True, LogLevel: Information }, MutationLevel: Standard, Thresholds: Thresholds { High: 80, Low: 60, Break: 0 }, AdditionalTimeout: 5000, LanguageVersion: Default, Concurrency: 2, SourceProjectName: "Calc.csproj", TestProjects: ["/work/repo/Calc.Tests/Calc.Tests.csproj"], TestCaseFilter: "", Reporters: [Json, Progress], WithBaseline: False, BaselineProvider: Disk, AzureFileStorageUrl: "", AzureFileStorageSas: "", S3BucketName: "", S3Endpoint: "", S3Region: "", DashboardUrl: "https://dashboard.stryker-mutator.io", DashboardApiKey: null, Since: True, SinceTarget: "progon-since-base", DiffIgnoreChanges: [], FallbackVersion: "master", ModuleName: "", ReportTypeToOpen: null, Mutate: [FilePattern { Glob: Glob { Tokens: [LiteralToken { Value: "Calc" }, PathSeparatorToken { Value: / }, LiteralToken { Value: "Numbers.cs" }] }, IsExclude: False, TextSpans: [TextSpan { Start: 0, End: 2147483647, Length: 2147483647, IsEmpty: False }] }], IgnoredMethods: [], ExcludedMutations: [], ExcludedLinqExpressions: [], OptimizationMode: CoverageBasedTest, ProjectName: "", ProjectVersion: "", BreakOnInitialTestFailure: False, TestRunner: VsTest, MutantIdProvider: BasicIdProvider {  } } (fac41b16)
+2026-11-21T05:11:24.2042651+00:00  [INF] Analysis starting. (7076a364)
+2026-11-21T05:11:24.2071414+00:00  [DBG] Using "/work/repo/Calc.Tests/Calc.Tests.csproj" as test project (00c34121)
+2026-11-21T05:11:24.2073437+00:00  [INF] Analyzing 1 test project(s). (7cf2f8cc)
+2026-11-21T05:11:24.2345301+00:00  [DBG] Analyzing "Calc.Tests/Calc.Tests.csproj" (55dfba44)
+2026-11-21T05:11:26.6187092+00:00  [DBG] Analysis of project "Calc.Tests/Calc.Tests.csproj" succeeded. (adaf2e80)
+2026-11-21T05:11:26.6231843+00:00  [DBG] Analyzing "Calc/Calc.csproj" (55dfba44)
+2026-11-21T05:11:27.8766440+00:00  [DBG] Analysis of project "Calc/Calc.csproj" succeeded. (adaf2e80)
+2026-11-21T05:11:27.8824154+00:00  [DBG] Analyzing 1 projects. (1bfc9587)
+2026-11-21T05:11:27.9583830+00:00  [DBG] Skipping auto-generated code file: "/work/repo/Calc/obj/Debug/net10.0/.NETCoreApp,Version=v10.0.AssemblyAttributes.cs" (1e1226c3)
+2026-11-21T05:11:27.9591375+00:00  [DBG] Skipping auto-generated code file: "/work/repo/Calc/obj/Debug/net10.0/Calc.AssemblyInfo.cs" (1e1226c3)
+2026-11-21T05:11:27.9804583+00:00  [INF] Found project "/work/repo/Calc/Calc.csproj" to mutate. (1b95f70c)
+2026-11-21T05:11:27.9844953+00:00  [INF] Analysis complete. (f039f576)
+2026-11-21T05:11:27.9860879+00:00  [INF] Building test project "/work/repo/Calc.Tests/Calc.Tests.csproj" (1/1) (e2c15ab4)
+2026-11-21T05:11:28.1288965+00:00  [DBG] Started initial build using dotnet build (00e9603c)
+2026-11-21T05:11:28.1296122+00:00  [INF] Building project "Calc.Tests.csproj" using "dotnet" "build Calc.Tests.csproj -c Debug --property:Platform=AnyCPU" (directory "/work/repo/Calc.Tests".) (d9c1cee9)
+2026-11-21T05:11:31.2761269+00:00  [DBG] Initial build successful (61599426)
+2026-11-21T05:11:31.3213026+00:00  [DBG] VsTest zip was copied to: "/tmp/r1cjicwe.aq3/.vstest/vstest.zip" (0b02cb87)
+2026-11-21T05:11:31.4596801+00:00  [DBG] VsTest zip was unzipped to: "/tmp/r1cjicwe.aq3/.vstest" (1ae17561)
+2026-11-21T05:11:31.4648743+00:00  [DBG] Using vstest from deployed vstest package (6132c740)
+2026-11-21T05:11:31.4665878+00:00  [DBG] Using vstest.console: "LINUX" for OS "/tmp/r1cjicwe.aq3/.vstest/tools/net8.0/vstest.console.dll" (d8ab4bcf)
+2026-11-21T05:11:33.8530533+00:00  [INF] Number of tests found: 2 for project "/work/repo/Calc/Calc.csproj". Initial test run started. (640e6501)
+2026-11-21T05:11:34.6828313+00:00  [DBG] "Runner 0": Received testrun complete. (99b31459)
+2026-11-21T05:11:34.6838028+00:00  [DBG] "Runner 0": Test session finished. (8e4381e2)
+2026-11-21T05:11:34.6905721+00:00  [DBG] Initial test run output: "". (13f68f50)
+2026-11-21T05:11:35.4044778+00:00  [DBG] Mutating "/work/repo/Calc/Numbers.cs" (5f74b457)
+2026-11-21T05:11:35.4350088+00:00  [DBG] Mutant 0 created "{
+        if (v < lo)
+        {
+            return lo;
+        }
+        if (v > hi)
+        {
+            return hi;
+        }
+        return v;
+    }" -> "{}" using "Stryker.Core.Mutators.BlockMutator" (62b2bae2)
+2026-11-21T05:11:35.4445006+00:00  [DBG] Mutant 1 created "v < lo" -> "v > lo" using "Stryker.Core.Mutators.BinaryExpressionMutator" (62b2bae2)
+2026-11-21T05:11:35.4464091+00:00  [DBG] Mutant 2 created "v < lo" -> "v <= lo" using "Stryker.Core.Mutators.BinaryExpressionMutator" (62b2bae2)
+2026-11-21T05:11:35.4491101+00:00  [DBG] Mutant 3 created "v < lo" -> "!(v < lo)" using "Stryker.Core.Mutators.NegateConditionMutator" (62b2bae2)
+2026-11-21T05:11:35.4591639+00:00  [DBG] Mutant 4 created "{
+            return lo;
+        }" -> "{}" using "Stryker.Core.Mutators.BlockMutator" (62b2bae2)
+2026-11-21T05:11:35.4640625+00:00  [DBG] Mutant 5 created "v > hi" -> "v < hi" using "Stryker.Core.Mutators.BinaryExpressionMutator" (62b2bae2)
+2026-11-21T05:11:35.4641270+00:00  [DBG] Mutant 6 created "v > hi" -> "v >= hi" using "Stryker.Core.Mutators.BinaryExpressionMutator" (62b2bae2)
+2026-11-21T05:11:35.4641838+00:00  [DBG] Mutant 7 created "v > hi" -> "!(v > hi)" using "Stryker.Core.Mutators.NegateConditionMutator" (62b2bae2)
+2026-11-21T05:11:35.4643471+00:00  [DBG] Mutant 8 created "{
+            return hi;
+        }" -> "{}" using "Stryker.Core.Mutators.BlockMutator" (62b2bae2)
+2026-11-21T05:11:35.4717501+00:00  [DBG] Mutant 9 created "{
+        if (v > 0)
+        {
+            return 1;
+        }
+        if (v < 0)
+        {
+            return -1;
+        }
+        return 0;
+    }" -> "{}" using "Stryker.Core.Mutators.BlockMutator" (62b2bae2)
+2026-11-21T05:11:35.4724027+00:00  [DBG] Mutant 10 created "v > 0" -> "v < 0" using "Stryker.Core.Mutators.BinaryExpressionMutator" (62b2bae2)
+2026-11-21T05:11:35.4724538+00:00  [DBG] Mutant 11 created "v > 0" -> "v >= 0" using "Stryker.Core.Mutators.BinaryExpressionMutator" (62b2bae2)
+2026-11-21T05:11:35.4724946+00:00  [DBG] Mutant 12 created "v > 0" -> "!(v > 0)" using "Stryker.Core.Mutators.NegateConditionMutator" (62b2bae2)
+2026-11-21T05:11:35.4732696+00:00  [DBG] Mutant 13 created "{
+            return 1;
+        }" -> "{}" using "Stryker.Core.Mutators.BlockMutator" (62b2bae2)
+2026-11-21T05:11:35.4734547+00:00  [DBG] Mutant 14 created "v < 0" -> "v > 0" using "Stryker.Core.Mutators.BinaryExpressionMutator" (62b2bae2)
+2026-11-21T05:11:35.4734849+00:00  [DBG] Mutant 15 created "v < 0" -> "v <= 0" using "Stryker.Core.Mutators.BinaryExpressionMutator" (62b2bae2)
+2026-11-21T05:11:35.4735155+00:00  [DBG] Mutant 16 created "v < 0" -> "!(v < 0)" using "Stryker.Core.Mutators.NegateConditionMutator" (62b2bae2)
+2026-11-21T05:11:35.4736216+00:00  [DBG] Mutant 17 created "{
+            return -1;
+        }" -> "{}" using "Stryker.Core.Mutators.BlockMutator" (62b2bae2)
+2026-11-21T05:11:35.4757873+00:00  [DBG] Mutant 18 created "-1" -> "+1" using "Stryker.Core.Mutators.PrefixUnaryMutator" (62b2bae2)
+2026-11-21T05:11:35.4764037+00:00  [DBG] Mutant 19 created "{
+        if (v < 0)
+        {
+            return -v;
+        }
+        return v;
+    }" -> "{}" using "Stryker.Core.Mutators.BlockMutator" (62b2bae2)
+2026-11-21T05:11:35.4764839+00:00  [DBG] Mutant 20 created "v < 0" -> "v > 0" using "Stryker.Core.Mutators.BinaryExpressionMutator" (62b2bae2)
+2026-11-21T05:11:35.4765063+00:00  [DBG] Mutant 21 created "v < 0" -> "v <= 0" using "Stryker.Core.Mutators.BinaryExpressionMutator" (62b2bae2)
+2026-11-21T05:11:35.4765375+00:00  [DBG] Mutant 22 created "v < 0" -> "!(v < 0)" using "Stryker.Core.Mutators.NegateConditionMutator" (62b2bae2)
+2026-11-21T05:11:35.4766469+00:00  [DBG] Mutant 23 created "{
+            return -v;
+        }" -> "{}" using "Stryker.Core.Mutators.BlockMutator" (62b2bae2)
+2026-11-21T05:11:35.4767235+00:00  [DBG] Mutant 24 created "-v" -> "+v" using "Stryker.Core.Mutators.PrefixUnaryMutator" (62b2bae2)
+2026-11-21T05:11:35.4859167+00:00  [DBG] 25 mutants created (017e65ab)
+2026-11-21T05:11:35.5339776+00:00  [DBG] Trying compilation for the "first" time. (f2d91e8b)
+2026-11-21T05:11:36.5407155+00:00  [DBG] Compilation successful (17bf6fae)
+2026-11-21T05:11:36.5410998+00:00  [DBG] Injected the mutated assembly file into "/work/repo/Calc.Tests/bin/Debug/net10.0/Calc.dll" (b285eb76)
+2026-11-21T05:11:36.5439001+00:00  [INF] 25 mutants created (017e65ab)
+2026-11-21T05:11:36.5444629+00:00  [INF] Capture mutant coverage using 'CoverageBasedTest' mode. (7420d733)
+2026-11-21T05:11:37.4546088+00:00  [DBG] "Runner 0": Received testrun complete. (99b31459)
+2026-11-21T05:11:37.4547569+00:00  [DBG] "Runner 0": Test session finished. (8e4381e2)
+2026-11-21T05:11:37.4624477+00:00  [DBG] Mutant 0 will be tested against (1) tests. (e6422138)
+2026-11-21T05:11:37.4625055+00:00  [DBG] Mutant 1 will be tested against (1) tests. (e6422138)
+2026-11-21T05:11:37.4625087+00:00  [DBG] Mutant 2 will be tested against (1) tests. (e6422138)
+2026-11-21T05:11:37.4625125+00:00  [DBG] Mutant 3 will be tested against (1) tests. (e6422138)
+2026-11-21T05:11:37.4625148+00:00  [DBG] Mutant 4 will be tested against (1) tests. (e6422138)
+2026-11-21T05:11:37.4625181+00:00  [DBG] Mutant 5 will be tested against (1) tests. (e6422138)
+2026-11-21T05:11:37.4625199+00:00  [DBG] Mutant 6 will be tested against (1) tests. (e6422138)
+2026-11-21T05:11:37.4625222+00:00  [DBG] Mutant 7 will be tested against (1) tests. (e6422138)
+2026-11-21T05:11:37.4625247+00:00  [DBG] Mutant 8 will be tested against (1) tests. (e6422138)
+2026-11-21T05:11:37.4625282+00:00  [DBG] Mutant 9 will be tested against (1) tests. (e6422138)
+2026-11-21T05:11:37.4625302+00:00  [DBG] Mutant 10 will be tested against (1) tests. (e6422138)
+2026-11-21T05:11:37.4625323+00:00  [DBG] Mutant 11 will be tested against (1) tests. (e6422138)
+2026-11-21T05:11:37.4625341+00:00  [DBG] Mutant 12 will be tested against (1) tests. (e6422138)
+2026-11-21T05:11:37.4625372+00:00  [DBG] Mutant 13 will be tested against (1) tests. (e6422138)
+2026-11-21T05:11:37.4625412+00:00  [DBG] Mutant 14 will be tested against (1) tests. (e6422138)
+2026-11-21T05:11:37.4625430+00:00  [DBG] Mutant 15 will be tested against (1) tests. (e6422138)
+2026-11-21T05:11:37.4625448+00:00  [DBG] Mutant 16 will be tested against (1) tests. (e6422138)
+2026-11-21T05:11:37.4625478+00:00  [DBG] Mutant 17 will be tested against (1) tests. (e6422138)
+2026-11-21T05:11:37.4625497+00:00  [DBG] Mutant 18 will be tested against (1) tests. (e6422138)
+2026-11-21T05:11:37.4625639+00:00  [DBG] Mutant 19 is not covered by any test. (8dcb9ab3)
+2026-11-21T05:11:37.4625656+00:00  [DBG] Mutant 20 is not covered by any test. (8dcb9ab3)
+2026-11-21T05:11:37.4625671+00:00  [DBG] Mutant 21 is not covered by any test. (8dcb9ab3)
+2026-11-21T05:11:37.4625691+00:00  [DBG] Mutant 22 is not covered by any test. (8dcb9ab3)
+2026-11-21T05:11:37.4625709+00:00  [DBG] Mutant 23 is not covered by any test. (8dcb9ab3)
+2026-11-21T05:11:37.4625722+00:00  [DBG] Mutant 24 is not covered by any test. (8dcb9ab3)
+2026-11-21T05:11:37.4676317+00:00  [DBG] Looking for branch matching "progon-since-base" (d7e261c8)
+2026-11-21T05:11:37.4791395+00:00  [DBG] Looking for tag matching "progon-since-base" (df67d136)
+2026-11-21T05:11:37.4861037+00:00  [DBG] Found tag "refs/tags/progon-since-base" for diff target "progon-since-base" (620ed45f)
+2026-11-21T05:11:37.5001395+00:00  [INF] 1 files changed (c6b5804d)
+2026-11-21T05:11:37.5002873+00:00  [INF] Changed file "/work/repo/Calc/Numbers.cs" (2ce314e6)
+2026-11-21T05:11:37.5051888+00:00  [DBG] Returning all mutants in "Numbers.cs" because the file is modified (93f9fc9b)
+2026-11-21T05:11:37.5101939+00:00  [INF] 25    mutants got status Ignored.      Reason: "Removed by mutate filter" (55cfec49)
+2026-11-21T05:11:37.5103728+00:00  [INF] 25    total mutants are skipped for the above mentioned reasons (506ffda1)
+2026-11-21T05:11:37.5106534+00:00  [INF] 0     total mutants will be tested (f78142b2)
+2026-11-21T05:11:37.5110822+00:00  [WRN] It looks like all mutants with tests were ignored. Try a re-run with less ignoring! (f9974927)
+2026-11-21T05:11:38.5744451+00:00  [INF] Time Elapsed 00:00:14.4462683 (f4427d77)
+2026-11-21T05:11:38.5748967+00:00  [INF] Stryker was unable to calculate a mutation score (24fbed4d)

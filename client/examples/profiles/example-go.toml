@@ -1,0 +1,61 @@
+# Example profile for a Go module with unit tests and Postgres-backed
+# integration tests. Copy it as <project>.toml into a directory on the
+# profile search path and adapt it. Reference: docs/profiles.md.
+schema = 1
+
+# Source paths below are relative to `root`, which is relative to this file.
+root = ".."
+
+[[source]]
+repo = "."            # a git working tree
+dest = "."            # where it lands under /work/repo
+exclude = ["docs/internal"]
+
+[snapshot]
+max_mib = 128
+
+[limits]
+max_cpu = 8
+max_memory_mib = 8192
+max_timeout_seconds = 3600
+
+[defaults]
+adapter = "go"
+image = "golang:1.27"      # pulled by the VM when it does not have it
+network = "grant"          # module downloads need network
+cpu = 2
+memory_mib = 2048
+disk_gib = 4
+timeout_seconds = 1200
+test_timeout_seconds = 300
+progress_interval_seconds = 15
+
+[kind.unit]
+[kind.unit.selection]
+default = ["./..."]
+allow = ["-run", "-skip", "-count", "-short", "packages"]
+
+[kind.integ]
+cpu = 2
+memory_mib = 2048
+env = { TEST_DATABASE_URL = "postgres://postgres:test@pg:5432/postgres?sslmode=disable" }
+prepare = [
+  "docker exec -i \"$PROGON_FIXTURE_PG\" psql -U postgres -v ON_ERROR_STOP=1 < migrations/001_init.sql",
+]
+[kind.integ.options]
+parallel = 1               # one shared database: one test binary at a time
+[kind.integ.selection]
+default = ["./internal/..."]
+
+[[kind.integ.fixture]]
+name = "pg"                # reachable from the runner as host "pg"
+image = "postgres:17-alpine"
+cpu = 1
+memory_mib = 512
+env = { POSTGRES_PASSWORD = "test" }
+tmpfs = ["/var/lib/postgresql/data"]
+ready = ["pg_isready", "-U", "postgres", "-h", "127.0.0.1"]
+ready_timeout_seconds = 60
+init = [
+  ["psql", "-U", "postgres", "-v", "ON_ERROR_STOP=1", "-c", "CREATE EXTENSION IF NOT EXISTS pg_trgm"],
+]

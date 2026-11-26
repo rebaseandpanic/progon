@@ -1,0 +1,68 @@
+gomutants v0.7.3
+
+Target: [./...]
+Workers: 2 | Mutations: 28 types enabled
+
+Resolving packages... done (1 packages)
+Collecting coverage...ok  	example.com/mgo/calc	0.002s	coverage: 84.6% of statements
+ done (1.3s)
+Measuring baseline... done (100ms, ceiling: 1s)
+Discovering mutants... 36 found (3 not covered, 33 to test)
+Building per-test coverage map... done
+  [1/33] KILLED calc.go:5:7 < → >= (324ms)
+  [2/33] LIVED calc.go:5:7 < → <= (325ms)
+  [3/33] KILLED calc.go:5:12 {
+		return lo
+	} → { _ = 0 } (245ms)
+  [4/33] LIVED calc.go:6:10 lo → 0 (243ms)
+  [5/33] KILLED calc.go:8:7 > → <= (228ms)
+  [6/33] LIVED calc.go:8:7 > → >= (229ms)
+  [7/33] KILLED calc.go:8:12 {
+		return hi
+	} → { _ = 0 } (283ms)
+  [8/33] KILLED calc.go:9:10 hi → 0 (294ms)
+  [9/33] KILLED calc.go:11:9 v → 0 (290ms)
+  [10/33] LIVED calc.go:16:7 > → >= (288ms)
+  [11/33] KILLED calc.go:16:7 > → <= (227ms)
+  [12/33] LIVED calc.go:16:9 0 → -1 (219ms)
+  [13/33] KILLED calc.go:16:11 {
+		return 1
+	} → { _ = 0 } (287ms)
+  [14/33] LIVED calc.go:16:9 0 → 1 (290ms)
+  [15/33] KILLED calc.go:17:10 1 → 2 (277ms)
+  [16/33] KILLED calc.go:17:10 1 → 0 (278ms)
+  [17/33] KILLED calc.go:17:10 1 → 0 (220ms)
+  [18/33] LIVED calc.go:19:7 < → <= (224ms)
+  [19/33] LIVED calc.go:19:9 0 → -1 (284ms)
+  [20/33] KILLED calc.go:19:7 < → >= (290ms)
+  [21/33] KILLED calc.go:19:11 {
+		return -1
+	} → { _ = 0 } (221ms)
+  [22/33] LIVED calc.go:19:9 0 → 1 (224ms)
+  [23/33] KILLED calc.go:20:10 - → + (285ms)
+  [24/33] KILLED calc.go:20:10 -1 → 0 (284ms)
+  [25/33] KILLED calc.go:20:11 1 → 0 (235ms)
+  [26/33] KILLED calc.go:20:11 1 → 2 (236ms)
+  [27/33] KILLED calc.go:27:7 < → >= (273ms)
+  [28/33] LIVED calc.go:27:7 < → <= (275ms)
+  [29/33] LIVED calc.go:27:9 0 → -1 (295ms)
+  [30/33] LIVED calc.go:27:9 0 → 1 (296ms)
+  [31/33] KILLED calc.go:27:11 {
+		return -v
+	} → { _ = 0 } (290ms)
+  [32/33] KILLED calc.go:28:10 - → + (289ms)
+  [33/33] KILLED calc.go:28:10 -v → 0 (153ms)
+
+  Killed:       21  (63.6%)
+  Lived:        12  (36.4%)
+  Not covered:  3
+  Not viable:   0
+  Timed out:    0
+  Re-checked:   12  (0 killed by tests the coverage map missed)
+  Efficacy:     63.64%
+
+Re-check a survivor: re-run the same command, adding before the packages
+  --run-mutant-id '<id>' --threshold-efficacy 100
+
+Report: /work/results/gomutants/gomutants.json
+Stryker report: /work/results/gomutants/mutation.json

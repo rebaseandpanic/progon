@@ -1,0 +1,41 @@
+
+   _____ _              _               _   _ ______ _______  
+  / ____| |            | |             | \ | |  ____|__   __| 
+ | (___ | |_ _ __ _   _| | _____ _ __  |  \| | |__     | |    
+  \___ \| __| '__| | | | |/ / _ \ '__| | . ` |  __|    | |    
+  ____) | |_| |  | |_| |   <  __/ |    | |\  | |____   | |    
+ |_____/ \__|_|   \__, |_|\_\___|_| (_)|_| \_|______|  |_|    
+                   __/ |                                      
+                  |___/                                       
+
+
+Version: 5.1.0
+
+[20:40:50 WRN] Using a concurrency of 2 which is more than recommended 1 for normal system operation. This might have an impact on performance.
+[20:40:50 INF] Stryker will use a max of 2 parallel testsessions.
+[20:40:50 INF] Analysis starting.
+[20:40:50 INF] Analyzing 1 test project(s).
+[20:40:50 WRN] Project Calc.Tests.csproj simulated build failed. Trying again with a nuget restore.
+[20:40:51 WRN] Analysis of project Calc.Tests.csproj succeeded.
+[20:40:52 INF] Picking net10.0 for project /work/repo/Calc/Calc.csproj. 
+[20:40:52 INF] Found project /work/repo/Calc/Calc.csproj to mutate.
+[20:40:52 INF] Analysis complete.
+[20:40:52 INF] Building test project /work/repo/Calc.Tests/Calc.Tests.csproj (1/1)
+[20:40:52 INF] Building project Calc.Tests.csproj using dotnet build Calc.Tests.csproj -c Debug --property:Platform=AnyCPU (directory /work/repo/Calc.Tests.)
+[20:40:55 INF] Number of tests found: 3 for project /work/repo/Calc/Calc.csproj. Initial test run started.
+[20:40:55 WRN] 1 tests are failing. Stryker will continue but outcome will be impacted.
+[20:40:56 INF] 19 mutants created
+[20:40:56 INF] Capture mutant coverage using 'CoverageBasedTest' mode.
+[20:40:57 INF] 3     mutants got status Ignored.      Reason: Removed by block already covered filter
+[20:40:57 INF] 3     total mutants are skipped for the above mentioned reasons
+[20:40:57 INF] 16    total mutants will be tested
+
+Killed:   12
+Survived:  4
+Timeout:   0
+Errors:   0
+
+Your json report has been generated at:
+file:///work/results/stryker-net/stryker/reports/mutation-report.json
+[20:41:02 INF] Time Elapsed 00:00:11.9251279
+[20:41:02 INF] The final mutation score is 75.00 %

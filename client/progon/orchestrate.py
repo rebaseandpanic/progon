@@ -1,0 +1,900 @@
+"""Run orchestration: profile + snapshot + overrides → progon-server grant → report.
+
+`prepare` does everything that needs no VM (validation, snapshot, generated
+script and request) and writes `plan.json`. `supervise` acquires a grant,
+prepares the image, uploads the snapshot, starts the runner, streams
+progress, collects the results and releases the grant (progon.server). A
+background run is `supervise` in a detached process.
+"""
+
+import math
+import re
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+from . import VERSION, archive, diagnostics, model, policy, reach, script, server, state, store
+from . import since as since_module
+from .adapters import get_adapter
+from .config import read_netrc
+from .errors import ProgonError
+from .live import ProgressPrinter, broker_snapshot, live_state, parse_stages, snapshot
+from .snapshot import HISTORY_BUNDLE, build_snapshot, history_bundle
+from .summary import summary_lines
+
+SERVER_DIR = "server"
+CALLS_LOG = "server/calls.log"
+LIVE_ERRORS = "server/live-errors.txt"
+DIAGNOSTICS_FILE = "server/diagnostics.json"
+LIVE_STATE = "live-state.json"
+# The broker diagnostics are read at most this often: each read is one more SSH call.
+DIAGNOSTICS_INTERVAL = 30
+# Consecutive failed `wait` calls (no reply, or retryable) after which the run is given up.
+WAIT_FAILURES_MAX = 5
+REASON_MAX = 300
+TAIL_LINES = 50  # kept per failed stage; the summary shows the last few
+TAIL_WIDTH = 300
+# How long the end of a run waits for the reclaim of a grant a silent VM may hold, after the run's own release.
+RECLAIM_WAIT_SECONDS = 30
+ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
+
+
+def prepare(config, profile, adapter, selection, run_options, run_id=None, group=None):
+    """Validate, snapshot and write the plan. No VM is contacted. Returns the run directory.
+
+    `group` ({"id", "part", "parts"}) marks a part of a split run (progon.group).
+    """
+    run_id = run_id or store.new_run_id(profile.project, profile.kind)
+    run_dir = store.create_run_dir(config.runs_dir, run_id)
+    try:
+        src = run_dir / "src"
+        snapshot_meta = build_snapshot(profile.sources, src, profile.max_snapshot_mib)
+        tooling = src / script.SCRIPT_DIR
+        if tooling.exists():
+            raise ProgonError("snapshot", "the snapshot already contains %s/; progon needs that path" % script.SCRIPT_DIR)
+        tooling.mkdir()
+        baseline_patch = None
+        if run_options.get("baseline_without"):
+            patch = Path(run_options["baseline_without"])
+            if not patch.is_file():
+                raise ProgonError("baseline", "patch %s does not exist" % patch)
+            shutil.copyfile(patch, tooling / "baseline.patch")
+            baseline_patch = "/work/repo/%s/baseline.patch" % script.SCRIPT_DIR
+        if selection.get("lines"):
+            # A line selection: a synthetic base that differs from the snapshot on the selected lines only.
+            patch, table = since_module.lines_base(src, selection["lines"])
+            (tooling / script.SINCE_PATCH).write_bytes(patch)
+            (tooling / since_module.LINES_FILE).write_bytes(table)
+        elif run_options.get("since_patch") is not None and (selection.get("since") or {}).get("needs_patch"):
+            (tooling / script.SINCE_PATCH).write_bytes(run_options["since_patch"])
+        if profile.git_history:
+            history_bundle(Path(profile.sources[0]["repo"]), tooling / HISTORY_BUNDLE)
+        for name, data in adapter.snapshot_extras(profile, selection, src).items():
+            (tooling / name).write_bytes(data)
+        state_files = state.files(adapter, profile)
+        state_dir = state.directory(config.home, profile.project, profile.kind)
+        sources = [state_dir]
+        if group is not None:
+            # A part keeps its own state; its first run may start from the project's unsplit state.
+            sources = [state.part_directory(state_dir, selection), state_dir]
+            state_dir = sources[0]
+        restored = []
+        restored_from = None
+        if state_files and not run_options.get("fresh"):
+            restored, source = state.restore_first(sources, state_files, tooling / state.SNAPSHOT_DIR)
+            restored_from = str(source) if source is not None else None
+        text = script.generate(profile, adapter, selection, run_id, adapter.name, baseline_patch=baseline_patch)
+        entry = tooling / script.SCRIPT_NAME
+        entry.write_text(text)
+        os.chmod(entry, 0o755)
+        spec = build_spec(config, profile, run_id)
+        store.write_json(run_dir / "run.json", spec)
+        plan = {
+            "run_id": run_id,
+            "progon_version": VERSION,
+            "project": profile.project,
+            "kind": profile.kind,
+            "profile": str(profile.file),
+            "adapter": adapter.name,
+            "options": profile.options,
+            "selection": selection,
+            "selection_text": adapter.describe_selection(selection),
+            "interval": profile.progress_interval_seconds,
+            "timeout_seconds": profile.timeout_seconds,
+            "broker_refusal": profile.broker_refusal,
+            "keep": bool(run_options.get("keep")),
+            "tests_policy": {"ignore": list(profile.ignore_tests), "skipped": profile.skipped,
+                             "skipped_allow": list(profile.skipped_allow)},
+            "background": bool(run_options.get("background")),
+            "baseline": bool(baseline_patch),
+            "state": {"files": state_files, "dir": str(state_dir), "restored": restored,
+                      "restored_from": restored_from, "fresh": bool(run_options.get("fresh"))},
+            "snapshot": snapshot_meta,
+            "created": time.time(),
+        }
+        if group:
+            plan["group"] = group
+        if run_options.get("work"):
+            plan["work"] = run_options["work"]  # the weight of the units: the next run's time estimate (progon.estimate)
+        store.write_json(run_dir / "plan.json", plan)
+        store.update_state(run_dir, status="prepared")
+        return run_dir
+    except BaseException:
+        store.remove_tree(run_dir / "src")
+        if not (run_dir / "plan.json").exists():
+            store.remove_tree(run_dir)
+        raise
+
+
+def build_spec(config, profile, run_id):
+    """The request (`acquire`) and the runner spec (`start`, protocol §3) of a run."""
+    runner = {
+        "image": profile.image,
+        "command": ["sh", "/work/repo/%s/%s" % (script.SCRIPT_DIR, script.SCRIPT_NAME)],
+        "cpu": profile.cpu,
+        "memory_mib": profile.memory_mib,
+        "environment": {},
+        # The broker's containers are reached over the grant network, so the broker implies it, as fixtures do.
+        "network": "grant" if (profile.uses_broker or profile.network == "grant") else "none",
+        "broker": profile.uses_broker,
+        "gateway": bool(profile.host_gateway),
+        "relay": bool(profile.port_relay),
+        "nuget_cache": bool(profile.nuget_cache),
+        "timeout_seconds": profile.timeout_seconds,
+    }
+    if profile.pids_limit is not None:
+        runner["pids_limit"] = profile.pids_limit
+    if profile.runner_alias:
+        runner["network_alias"] = profile.runner_alias
+    if profile.buildkit:
+        # The request's own BuildKit daemon for `docker buildx` (progon-server 0.5.0), within the budget below.
+        runner["buildkit"] = {"cpu": profile.buildkit_cpu, "memory_mib": profile.buildkit_memory_mib}
+    spec = {
+        "owner": config.owner,
+        "project": profile.project,
+        "task": "progon %s %s" % (profile.kind, run_id),
+        "request_key": run_id,
+        # The grant holds the runner, every fixture and the room for what the run starts through the broker.
+        "budget": {"cpu": round(profile.budget_cpu(), 3), "memory_mib": math.ceil(profile.budget_memory_mib()),
+                   "disk_mib": profile.disk_gib * 1024},
+        "quota_wait_seconds": profile.quota_wait_seconds or 0,
+        "prepare_image": bool(profile.prepare_image),
+        "runner": runner,
+    }
+    if profile.image_setup:
+        spec["image_setup"] = list(profile.image_setup)
+    if getattr(profile, "netrc", False):
+        # Only the path: the content is read when the run sends it and is never written under the run directory.
+        spec["netrc_file"] = config.require_netrc()
+    return spec
+
+
+def supervise(config, run_dir, emit, transport=None, clock=time):
+    """Execute a prepared run to its end. Returns the exit code; never raises ProgonError.
+
+    `transport` and `clock` replace SSH and time (tests).
+    """
+    # Loaded now: `progon update` may replace the pyz this process runs from while the run goes on.
+    from . import baseline, group  # noqa: F401
+    run_dir = Path(run_dir)
+    plan = store.read_json(run_dir / "plan.json")
+    adapter = get_adapter(plan["adapter"])
+    started = clock.monotonic()
+    store.update_state(run_dir, status="running", pid=os.getpid(), started=time.time())
+    report = model.new_report({
+        "run_id": plan["run_id"], "project": plan["project"], "kind": plan["kind"], "adapter": plan["adapter"],
+        "selection": plan["selection_text"], "snapshot": plan["snapshot"], "progon_version": VERSION,
+    })
+    if (plan.get("selection") or {}).get("targets"):
+        report["meta"]["targets"] = list(plan["selection"]["targets"])
+    since_files = ((plan.get("selection") or {}).get("since") or {}).get("files")
+    if since_files:
+        report["meta"]["since_files"] = list(since_files)
+    outcome = None
+    activity = None
+    live_broker = None
+    terminate = {"requested": False}
+    kept = plan.get("state") or {}
+    if kept.get("restored"):
+        emit("incremental state: reusing %s from %s (--fresh ignores it)"
+             % (", ".join(kept["restored"]), kept.get("restored_from") or kept["dir"]))
+
+    def on_signal(signum, frame):
+        terminate["requested"] = True
+
+    previous = {sig: signal.signal(sig, on_signal) for sig in (signal.SIGINT, signal.SIGTERM)}
+    try:
+        try:
+            config.require_vm()
+            if transport is None:
+                transport = server.SshTransport(server.load_environment(config.env_script))
+            outcome, activity, live_broker = _run_remote(config, transport, run_dir, plan, emit, terminate, started,
+                                                         clock)
+        except ProgonError as exc:
+            report["stages"].append(model.new_stage(exc.stage, "fail", exc.reason, exc.log))
+        report["meta"]["seconds"] = int(clock.monotonic() - started)
+        _finalize(report, run_dir, plan, adapter, outcome, terminate["requested"], activity, live_broker)
+        _keep_state(report, run_dir, plan)
+    finally:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
+    lines, code = summary_lines(report)
+    model.write_report(run_dir / "report.json", report)
+    (run_dir / "summary.txt").write_text("\n".join(lines) + "\n")
+    for line in lines:
+        emit(line, final=True)
+    _cleanup(run_dir, plan, code)
+    store.update_state(run_dir, status="finished", exit=code, finished=time.time())
+    _notify(config, run_dir, plan, code)
+    return code
+
+
+def new_outcome():
+    """What the server side of a run came to; `_finalize` turns it into stages."""
+    return {"vm": None, "grant_id": None, "cleanup": None, "run_state": None, "error": None, "refusal": None,
+            "container_exit": None, "oom_killed": False, "notes": []}
+
+
+def _error(stage, reason):
+    return {"stage": stage, "reason": reason}
+
+
+def _server_error(stage, exc):
+    """A failed call as an outcome error; `client_outdated` is always the server stage, with the update command.
+
+    A code progon has advice for (REFUSAL_ADVICE) carries it after the call's line.
+    """
+    if isinstance(exc, server.ClientOutdated):
+        return _error("server", exc.line())
+    advice = REFUSAL_ADVICE.get(exc.code)
+    return _error(stage, exc.line() + ("; " + advice if advice else ""))
+
+
+def _run_remote(config, transport, run_dir, plan, emit, terminate, started, clock=time):
+    """Acquire, run and release one grant. Returns (outcome, last activity line, last live broker digest)."""
+    spec = store.read_json(run_dir / "run.json")
+    # Read before any VM contact, so a file gone since the run was prepared fails as configuration.
+    netrc = read_netrc(spec["netrc_file"]) if spec.get("netrc_file") else None
+    (run_dir / SERVER_DIR).mkdir(exist_ok=True)
+    calls = run_dir / CALLS_LOG
+
+    def log(line):
+        with open(calls, "a", encoding="utf-8") as handle:
+            handle.write("%s %s\n" % (time.strftime("%H:%M:%S", time.gmtime()), line))
+
+    servers = server.servers_from(config, transport, log, reach.HostMemory(config.home))
+    choice = server.Choice()
+    printer = ProgressPrinter(emit, plan["interval"])
+    outcome = new_outcome()
+    interrupted = lambda: terminate["requested"]  # noqa: E731
+    quota_wait = spec["quota_wait_seconds"]
+    if quota_wait:
+        printer.activity = "waiting for a grant, up to %d s for VM capacity" % quota_wait
+
+    def on_wait(line):
+        printer.activity = line
+        printer.heartbeat(int(clock.monotonic() - started))
+
+    budget = spec["budget"]
+    request = {"owner": spec["owner"], "request_key": spec["request_key"], "project": spec["project"],
+               "task": spec["task"], "cpu": budget["cpu"], "memory_mib": budget["memory_mib"],
+               "disk_mib": budget["disk_mib"]}
+    try:
+        chosen, grant = server.acquire(servers, request, quota_wait, on_wait, interrupted, clock, choice)
+    except server.Refused as exc:
+        if exc.capacity_line:
+            log("refused: " + exc.capacity_line)
+        outcome["refusal"] = exc.refusal
+        outcome["notes"] = vm_notes(choice, None, {}, log)
+        return outcome, printer.activity, None
+    except server.Interrupted:
+        outcome["run_state"] = "interrupted"
+        outcome["notes"] = vm_notes(choice, None, {}, log)
+        return outcome, printer.activity, None
+    except server.ServerError as exc:
+        outcome["error"] = _server_error("quota", exc)
+        outcome["notes"] = vm_notes(choice, None, {}, log)
+        return outcome, printer.activity, None
+    reclaims = _start_reclaims(choice, request, log)
+    outcome["vm"], outcome["grant_id"] = chosen.label, grant.grant_id
+    emit("run %s: on %s, grant %s" % (plan["run_id"], chosen.label, grant.grant_id))
+    store.update_state(run_dir, vm=chosen.label, grant_id=grant.grant_id)
+    printer.activity = "grant ready; preparing the runner (image, sources)"
+    try:
+        _run_grant(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, started, clock, log, netrc)
+    finally:
+        outcome["cleanup"] = _release(grant, emit, clock)
+        for thread, _ in reclaims.values():
+            thread.join(RECLAIM_WAIT_SECONDS)
+        outcome["notes"] = vm_notes(choice, chosen.label, {label: result for label, (_, result) in reclaims.items()},
+                                    log)
+    return outcome, printer.activity, printer.broker
+
+
+def _start_reclaims(choice, request, log):
+    """In the background, reclaim the grant each silent VM may hold: {label: (thread, result dict)}.
+
+    The threads are not daemons: a release that has begun is not cut off when the run ends first.
+    """
+    started = {}
+    for label, (srv, _) in sorted(choice.silent.items()):
+        result = {}
+
+        def work(srv=srv, result=result):
+            result.update(server.reclaim(srv, request))
+            log("%s reclaim: %s" % (srv.label, _reclaim_text(srv.label, result, None)))
+        thread = threading.Thread(target=work, name="progon-reclaim-%s" % label)
+        thread.start()
+        started[label] = (thread, result)
+    return started
+
+
+def _reclaim_text(label, result, expires):
+    """What became of the grant a silent VM may hold."""
+    until = " by %s UTC" % reach.clock_text(expires) if expires is not None else ""
+    outcome = result.get("outcome")
+    if outcome == server.RECLAIM_RELEASED:
+        return ("the grant it made on %s is released" % label if result.get("replayed")
+                else "%s had made no grant" % label)
+    if outcome == server.RECLAIM_NONE:
+        return "%s holds no grant of the run (%s)" % (label, result.get("code"))
+    if outcome == server.RECLAIM_FAILED:
+        return "a grant on %s could not be released (%s); it expires%s" % (label, result.get("code"), until)
+    if outcome == server.RECLAIM_SILENT:
+        return "%s still did not answer; a possible grant there expires%s" % (label, until)
+    return "a possible grant on %s is released or expires%s" % (label, until)
+
+
+def vm_notes(choice, ran_on, reclaims, log=None):
+    """The summary's lines about the VMs the choice skipped or that gave no reply to acquire.
+
+    `vm2 skipped: unreachable since 10:12, next probe 10:27 UTC`;
+    `vm1 did not answer acquire; ran on vm2 (a possible grant on vm1 is released or expires by 10:40 UTC)`.
+    """
+    notes = [reach.skipped_text(label, record) for label, record in sorted(choice.skipped.items())]
+    for label, (_, sent) in sorted(choice.silent.items()):
+        text = _reclaim_text(label, reclaims.get(label) or {}, sent + server.ACTIVATION_SECONDS)
+        if ran_on:
+            notes.append("%s did not answer acquire; ran on %s (%s)" % (label, ran_on, text))
+        else:
+            notes.append("%s did not answer acquire (a possible grant there expires by %s UTC)"
+                         % (label, reach.clock_text(sent + server.ACTIVATION_SECONDS)))
+    if log:
+        for note in notes:
+            if " did not answer acquire" in note:
+                log(note)
+    return notes
+
+
+def _run_grant(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, started, clock, log, netrc=None):
+    """image → upload → secret → start → wait loop with live reads → results → diagnostics. Errors go to `outcome`.
+
+    `netrc` (bytes) goes to the server with `secret` and nowhere else: it is not logged or written locally.
+    """
+    stage = "image"
+    try:
+        runner = spec["runner"]
+        if spec["prepare_image"]:
+            reply = grant.image(runner["image"], setup=spec.get("image_setup"), network=runner["network"],
+                                interrupt=interrupted)
+            if spec.get("image_setup"):
+                runner = dict(runner, image=reply["image_tag"])
+                log("image %s + %d setup command(s): built as %s" % (spec["runner"]["image"], len(spec["image_setup"]),
+                                                                     reply["image_tag"]))
+            else:
+                log("image %s: %s" % (runner["image"], "pulled" if reply.get("pulled") else "present"))
+        stage = "quota"
+        with tempfile.TemporaryFile() as tar:
+            archive.pack(run_dir / "src", tar)
+            tar.seek(0)
+            grant.upload(tar, interrupt=interrupted)
+        if netrc is not None:
+            grant.secret("netrc", netrc)
+        if interrupted():
+            raise server.Interrupted()
+        grant.start(runner)
+    except server.Interrupted:
+        outcome["run_state"] = "interrupted"
+        return
+    except server.ServerError as exc:
+        outcome["error"] = _server_error("image" if stage == "image" or _is_image_code(exc.code) else stage, exc)
+        return
+    except archive.ArchiveError as exc:
+        outcome["error"] = _error("snapshot", "cannot pack the snapshot: %s" % exc)
+        return
+    printer.activity = "runner started; waiting for its first stage"
+    _follow(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, started, clock)
+    try:
+        with tempfile.TemporaryFile() as tar:
+            grant.results(tar)
+            tar.seek(0)
+            archive.unpack(tar, run_dir / "results")
+    except server.ServerError as exc:
+        outcome["error"] = outcome["error"] or _server_error("collection", exc)
+    except archive.ArchiveError as exc:
+        outcome["error"] = outcome["error"] or _error("collection", "results: %s" % exc)
+    try:
+        store.write_json(run_dir / DIAGNOSTICS_FILE, grant.diagnostics())
+    except server.ServerError as exc:
+        log("diagnostics not kept: %s" % exc.code)
+
+
+def _follow(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, started, clock):
+    """The `wait` loop: each short wait is followed by a live read; ends on exit, timeout or cancel.
+
+    With `broker_refusal = "fail"`, the first reported broker refusal a diagnostics read sees ends it too.
+    """
+    interval = plan["interval"]
+    stop_on_refusal = plan.get("broker_refusal") == "fail"
+    deadline = clock.monotonic() + spec["runner"]["timeout_seconds"]
+    next_diagnostics = clock.monotonic()
+    ask_diagnostics = True
+    failures = 0
+    while True:
+        if interrupted():
+            emit("stopping: cancelling the run, waiting for cleanup")
+            outcome["run_state"] = "interrupted"
+            _stop(grant, outcome)
+            break
+        remaining = deadline - clock.monotonic()
+        if remaining <= 0:
+            outcome["run_state"] = "timeout"
+            _stop(grant, outcome)
+            break
+        problems = []
+        try:
+            reply = grant.wait(min(interval, remaining), interrupt=interrupted)
+            failures = 0
+        except server.Interrupted:
+            continue
+        except server.ServerError as exc:
+            failures += 1
+            passing = exc.transport or exc.retryable or exc.exit_code == server.EXIT_INFRASTRUCTURE
+            if isinstance(exc, server.ClientOutdated) or not passing or failures >= WAIT_FAILURES_MAX:
+                outcome["error"] = _server_error("collection", exc)
+                break
+            _live_errors(run_dir, [exc.line()])
+            try:
+                server.pause(interval, interrupted, clock)
+            except server.Interrupted:
+                pass
+            continue
+        if reply.get("state") == "exited":
+            outcome["run_state"] = "exited"
+            outcome["container_exit"] = reply.get("exit_code")
+            outcome["oom_killed"] = bool(reply.get("oom_killed"))
+            break
+        files, problem = snapshot(grant)
+        live = None
+        if files is not None:
+            printer.update(files)
+            live = live_state(files, time.strftime("%H:%M:%S", time.gmtime()))
+            live.update({"vm": outcome["vm"], "grant_id": outcome["grant_id"]})
+            if printer.remaining and "mutants" in live:
+                live["mutants"]["remaining"] = printer.remaining
+        else:
+            problems.append(problem)
+        if ask_diagnostics and clock.monotonic() >= next_diagnostics:
+            info, problem, ask_diagnostics = broker_snapshot(grant)
+            if info is not None:
+                printer.broker_update(info)
+                if stop_on_refusal and info.get("first"):
+                    emit("stopping: %s; broker_refusal = \"fail\" ends the run"
+                         % diagnostics.refusal_text(info["first"])[:REASON_MAX])
+                    outcome["run_state"] = "broker_refused"
+                    _stop(grant, outcome)
+                    break
+            else:
+                problems.append(problem + ("" if ask_diagnostics else "; not asked again in this run"))
+            next_diagnostics = clock.monotonic() + max(interval, DIAGNOSTICS_INTERVAL)
+        if live is not None:
+            if printer.broker:
+                live["broker"] = printer.broker
+            store.write_json(run_dir / LIVE_STATE, live)
+        _live_errors(run_dir, problems)
+        printer.heartbeat(int(clock.monotonic() - started))
+    state_path = run_dir / LIVE_STATE
+    if state_path.exists():
+        state_path.unlink()
+
+
+def _live_errors(run_dir, problems):
+    if problems:
+        with open(run_dir / LIVE_ERRORS, "a", encoding="utf-8") as handle:
+            for problem in problems:
+                handle.write("%s %s\n" % (time.strftime("%H:%M:%S", time.gmtime()), problem))
+
+
+def _stop(grant, outcome):
+    try:
+        grant.stop()
+    except server.ServerError as exc:
+        outcome["error"] = outcome["error"] or _server_error("collection", exc)
+
+
+RELEASE_FAILED = "release failed:"
+# A retryable refusal of `release` (exit 10: a cleanup still pending, an image preparation of the grant not finished,
+# an older server's preparation_busy) is asked again with the run's own credential, this often, for this long.
+# Not interruptible: the grant is the run's to clean up. Past the bound, gc on the VM finishes a pending cleanup.
+RELEASE_RETRY_PAUSE = 10
+RELEASE_RETRY_SECONDS = 300
+
+
+def _release(grant, emit, clock=time):
+    """Release the grant; a call without reply is tried once more, a retryable refusal until the bound.
+
+    Returns the cleanup state: the grant's final state, or `release failed: <code>`.
+    """
+    deadline = clock.monotonic() + RELEASE_RETRY_SECONDS
+    transport_retried = announced = False
+    while True:
+        try:
+            return str(grant.release().get("state") or "released")
+        except server.ServerError as exc:
+            if exc.transport and not transport_retried:
+                transport_retried = True
+                continue
+            if not exc.retryable or clock.monotonic() + RELEASE_RETRY_PAUSE > deadline:
+                return "%s %s" % (RELEASE_FAILED, exc.code)
+            if not announced:
+                emit("release: %s; retrying for up to %d s" % (exc.code, RELEASE_RETRY_SECONDS))
+                announced = True
+            clock.sleep(RELEASE_RETRY_PAUSE)
+
+
+def _is_image_code(code):
+    return code in IMAGE_REFUSALS or "image" in code
+
+
+def _tail(path, lines=TAIL_LINES):
+    """The last non-empty lines of a log, each cut to TAIL_WIDTH characters."""
+    if path is None or not Path(path).is_file():
+        return []
+    result = []
+    text = Path(path).read_bytes().decode(errors="replace")  # not read_text: it would turn each \r into a line
+    for line in ANSI_RE.sub("", text).split("\n"):
+        drawings = [piece.rstrip() for piece in line.split("\r") if piece.strip()]  # a redrawn line: the last
+        if drawings:
+            result.append(drawings[-1][:TAIL_WIDTH])
+    return result[-lines:]
+
+
+def _stage_log(results, name, adapter):
+    """The log of a runner stage: progon/<stage>.log, the test stream for the test stage, else runner.log."""
+    log = results / "progon" / ("%s.log" % name)
+    if log.is_file():
+        return log
+    stream = results / adapter.name / "stream.log"
+    if name in ("test", "baseline") and stream.is_file():
+        return stream
+    return results / "runner.log"
+
+
+def _read_stages(results):
+    """stages.tsv → ordered {stage: {status, exit}}."""
+    path = results / "progon" / "stages.tsv"
+    stages = {}
+    if not path.is_file():
+        return stages
+    for line in path.read_text(errors="replace").splitlines():
+        parts = line.split("\t")
+        if len(parts) != 4:
+            continue
+        name, status, exit_code, _ = parts
+        stages.setdefault(name, {})
+        stages[name]["status"] = status
+        stages[name]["exit"] = exit_code
+    return stages
+
+
+def _last_line(path):
+    if not path.is_file():
+        return None
+    lines = [l.strip() for l in ANSI_RE.sub("", path.read_text(errors="replace")).splitlines() if l.strip()]
+    return lines[-1][:REASON_MAX] if lines else None
+
+
+ERROR_LINE_RE = re.compile(r"\b(error|fatal|panic)\b", re.IGNORECASE)
+
+
+def _error_line(path):
+    """The last line of a tool's output that reports an error, else its last line."""
+    for line in reversed(_tail(path)):
+        if ERROR_LINE_RE.search(line):
+            return line.strip()[:REASON_MAX]
+    return _last_line(path)
+
+
+def _finalize(report, run_dir, plan, adapter, outcome, cancelled, activity=None, live_broker=None):
+    """Stages, tests and mutants of a finished run; failed stages get their log tail, meta the broker digest.
+
+    The digest comes from the diagnostics read before the release; without that file
+    (the read failed or the run never got that far), from the last live read, marked `live`.
+    """
+    if outcome and outcome.get("notes"):
+        report["meta"]["vm_notes"] = list(outcome["notes"])
+    _finalize_results(report, run_dir, plan, adapter, outcome, cancelled, activity)
+    cleanup = report["meta"].get("cleanup") or ""
+    if cleanup.startswith(RELEASE_FAILED):
+        # The grant may still hold containers, images or disk on the VM: not a verdict the tests can make green.
+        report["stages"].append(model.new_stage(
+            "release", "fail", ("the grant was not released (%s): its resources may remain on the VM; "
+                                "the run directory is kept" % cleanup[len(RELEASE_FAILED):].strip())[:REASON_MAX],
+            run_dir / CALLS_LOG if (run_dir / CALLS_LOG).is_file() else None))
+    broker = diagnostics.digest(Path(run_dir) / DIAGNOSTICS_FILE)
+    if broker is None and live_broker:
+        broker = dict(live_broker, live=True)
+    if broker is not None:
+        report["meta"]["broker"] = broker
+        if plan.get("broker_refusal") == "fail" and broker.get("first"):
+            _broker_refusal_failure(report, run_dir, adapter, broker["first"])
+    for stage in report["stages"]:
+        if stage["status"] == "fail" and stage.get("log") and "tail" not in stage:
+            stage["tail"] = _tail(stage["log"])
+
+
+def _broker_refusal_failure(report, run_dir, adapter, refusal):
+    """`broker_refusal = "fail"`: the first reported refusal fails the run as an infrastructure failure.
+
+    It goes before any other failed stage, so it is the verdict's cause (a run it stopped, or one that ended
+    green, red or by timeout after it). The stage is the runner stage that had started when the broker refused,
+    else the last one that started, else `test`. Its log is that stage's log, where the code that met the refusal
+    wrote what it did about it; the refusals themselves are in the summary's broker line and `show --infra`.
+    """
+    run_dir = Path(run_dir)
+    path = run_dir / "results" / "progon" / "stages.tsv"
+    rows = parse_stages(path.read_text(errors="replace")) if path.is_file() else []
+    started = [(name, epoch) for name, status, epoch in rows if status == "start"]
+    moment = diagnostics.epoch(refusal.get("at"))
+    before = [name for name, epoch in started if moment is not None and epoch is not None and epoch <= moment]
+    name = before[-1] if before else started[-1][0] if started else "test"
+    log = _stage_log(run_dir / "results", name, adapter)
+    if not log.is_file():
+        log = run_dir / DIAGNOSTICS_FILE
+    stage = model.new_stage(name, "fail", diagnostics.refusal_text(refusal)[:REASON_MAX],
+                            log if log.is_file() else None)
+    stage["broker_refusal"] = True
+    stages = report["stages"]
+    index = next((i for i, s in enumerate(stages) if s["status"] == "fail"), len(stages))
+    stages.insert(index, stage)
+
+
+def _finalize_results(report, run_dir, plan, adapter, outcome, cancelled, activity):
+    results = run_dir / "results"
+    stages = report["stages"]
+    if any(s["status"] == "fail" for s in stages):
+        return  # failed before any VM contact
+    report["meta"]["vm"] = outcome["vm"]
+    report["meta"]["grant_id"] = outcome["grant_id"]
+    report["meta"]["cleanup"] = outcome["cleanup"]
+    runner_stages = _read_stages(results)
+    phase = None
+    for name, info in runner_stages.items():
+        phase = name
+        status = "ok" if info["status"] in ("ok", "done") else "fail" if info["status"] == "fail" else "started"
+        if info["status"] == "fail":
+            log = results / "progon" / ("%s.log" % name)
+            reason = "exit %s: %s" % (info["exit"], _last_line(log) or "no output")
+            stages.append(model.new_stage(name, "fail", reason, log if log.is_file() else None))
+        elif status == "ok":
+            stages.append(model.new_stage(name, "ok"))
+
+    calls = run_dir / CALLS_LOG
+    if outcome["refusal"]:
+        stages.append(_refusal_stage(outcome["refusal"], calls))
+        return
+    run_state = outcome["run_state"]
+    error = outcome["error"]
+    # The runner's own last word, exported with the results, else the last one a live read saw.
+    exported = _tail(results / "progon" / "activity.txt", 1)
+    activity = exported[0] if exported else activity
+    last = "; last activity: %s" % activity if activity else ""
+    if run_state == "timeout":
+        stage = model.new_stage(phase or "test", "fail",
+                                ("run exceeded timeout_seconds=%d" % plan["timeout_seconds"] + last)[:REASON_MAX],
+                                _stage_log(results, phase or "test", adapter))
+        stage["timeout"] = True
+        stages.append(stage)
+    elif run_state == "interrupted" or cancelled:
+        reason = "cancelled" if cancelled else "interrupted"
+        if runner_stages.get("test", {}).get("status") == "done":
+            reason += " after the tests had completed (stage %s, %ds)" % (phase, report["meta"].get("seconds") or 0)
+        elif phase:
+            reason += " during stage %s after %ds" % (phase, report["meta"].get("seconds") or 0)
+        log = _stage_log(results, phase, adapter) if phase else calls
+        stage = model.new_stage(phase or "quota", "fail", (reason + last)[:REASON_MAX], log)
+        stage["cancelled"] = True
+        stages.append(stage)
+    elif error:
+        stages.append(model.new_stage(error["stage"], "fail", error["reason"][:REASON_MAX], calls))
+    elif not runner_stages:
+        reason = "the runner script did not start (container exit %s%s)" % (
+            outcome["container_exit"], ", OOM-killed" if outcome["oom_killed"] else "")
+        stages.append(model.new_stage("image", "fail", reason, results / "runner.log"))
+
+    if "test" in runner_stages:
+        try:
+            tests, extra_stages, mutation = adapter.collect(results / adapter.name, plan["options"], plan["selection"])
+        except (OSError, ValueError) as exc:
+            stages.append(model.new_stage("collection", "fail", "cannot parse reports: %s" % exc))
+            return
+        if adapter.kind != "mutation" and plan.get("tests_policy"):
+            tests, ignored = policy.apply(tests, plan["tests_policy"])
+            if ignored:
+                report["meta"][policy.IGNORED_KEY] = ignored
+        report["results"]["tests"] = tests
+        report["mutation"] = mutation
+        stages.extend(extra_stages)
+        test_exit = runner_stages["test"].get("exit")
+        stream = results / adapter.name / "stream.log"
+        log = stream if stream.is_file() else results / "runner.log"
+        if adapter.kind == "mutation":
+            initial = [t for t in tests if t.get("rawStatus") == "initial-run"]
+            if mutation is None and not initial and runner_stages["test"]["status"] == "done":
+                stages.append(model.new_stage("test", "fail", "exit %s, no mutation report: %s"
+                                              % (test_exit, _error_line(log) or "no output"), log))
+        else:
+            counted_failures = [t for t in tests if model.is_counted(t) and t["status"] == model.FAILED]
+            if test_exit not in ("0", None, "") and not counted_failures and runner_stages["test"]["status"] == "done":
+                stages.append(model.new_stage("test", "fail", "test command exited %s without a failing test in its "
+                                              "report" % test_exit, log))
+        if plan.get("baseline"):
+            from .baseline import compare
+            report["baseline"] = compare(adapter, results, plan, runner_stages, tests)
+
+
+def _keep_state(report, run_dir, plan):
+    """After a run whose test stage finished with a report, keep the state files it exported for the next run."""
+    kept = plan.get("state") or {}
+    if not kept.get("files"):
+        return
+    report["meta"]["state"] = {"restored": kept["restored"], "saved": []}
+    results = Path(run_dir) / "results"
+    finished = _read_stages(results).get("test", {}).get("status") == "done"
+    produced = report.get("mutation") is not None or bool(report["results"]["tests"])
+    if finished and produced:
+        report["meta"]["state"]["saved"] = state.save(results / state.RESULTS_DIR, kept["files"], kept["dir"])
+
+
+# Refusal and error codes about the runner image that do not name it.
+IMAGE_REFUSALS = ("preparation_pending", "preparation_busy", "insufficient_disk")
+
+
+REFUSAL_ADVICE = {
+    "insufficient_capacity": "the VMs are busy; retry later, or wait for capacity with --quota-wait S "
+                             "(quota_wait_seconds in the profile)",
+    "image_missing": "the image is not cached on the VM and the profile has prepare_image = false; drop that "
+                     "line to let the VM pull it, or put the image on the VMs by hand",
+    server.DRAINING: "the VMs are drained for maintenance; retry later, or wait for them with --quota-wait S "
+                     "(quota_wait_seconds in the profile)",
+    server.NO_SERVER: "no VM answered; check vm.hosts, vm.root, SSH access and vm.env_script",
+}
+
+
+def _vm_reason(vm, info):
+    """`vm1: transient_shortage`, `vm2: draining (docker upgrade)`: one VM's part of a refusal line."""
+    info = info if isinstance(info, dict) else {}
+    if info.get("reason") == server.DRAINING:
+        return server.draining_text(vm, info)
+    if info.get("reason") == server.UNREACHABLE and isinstance(info.get("next_probe"), (int, float)):
+        return "%s: unreachable, skipped until %s UTC" % (vm, reach.clock_text(info["next_probe"]))
+    return "%s: %s" % (vm, info.get("kind") or info.get("reason", "?"))
+
+
+def _capacities(per_vm):
+    """`: vm1 cpu 14, vm2 cpu 14` from the never-fits reasons of `insufficient_capacity`."""
+    shown = []
+    for vm, info in sorted((per_vm or {}).items()):
+        capacity = (info or {}).get("capacity")
+        if isinstance(capacity, dict):
+            shown += ["%s %s %s" % (vm, name, ("%g" % value) if isinstance(value, (int, float)) else value)
+                      for name, value in capacity.items()]
+    return (": " + ", ".join(shown)) if shown else ""
+
+
+def _refusal_stage(refusal, log):
+    """A refused request: the image stage for image refusals, else quota. One line, with progon's advice."""
+    if not isinstance(refusal, dict):
+        return model.new_stage("quota", "fail", "refused: %s" % str(refusal)[:REASON_MAX], log)
+    code = refusal.get("code") or "unknown"
+    stage = "image" if _is_image_code(code) else "quota"
+    reason = "refused: %s" % code
+    per_vm = refusal.get("vm_reasons")
+    if isinstance(per_vm, dict) and per_vm:
+        reason += " (%s)" % ", ".join(_vm_reason(vm, info) for vm, info in sorted(per_vm.items()))
+    advice = REFUSAL_ADVICE.get(code)
+    if refusal.get("never_fits"):
+        advice = "waiting cannot help, the budget is not below what the VM can ever grant (total minus reserves%s); " \
+                 "lower cpu, memory_mib or disk_gib in the profile, or pass --cpu/--memory-mib" % _capacities(per_vm)
+    elif refusal.get("quota_wait_expired"):
+        advice = "no VM had capacity within the quota wait; retry later or wait longer (--quota-wait S)"
+    if advice:
+        reason += "; " + advice
+    return model.new_stage(stage, "fail", reason[:REASON_MAX], log)
+
+
+def _cleanup(run_dir, plan, code):
+    """Remove local temporary files; raw results stay only with --keep or when the run was not green."""
+    store.remove_tree(run_dir / "src")
+    if code == 0 and not plan.get("keep"):
+        store.remove_tree(run_dir / "results")
+        store.remove_tree(run_dir / SERVER_DIR)
+        for name in ("run.json",):
+            path = run_dir / name
+            if path.exists():
+                path.unlink()
+
+
+GROUP_NOTIFIED = "notified"
+
+
+def _notify(config, run_dir, plan, code):
+    """Run notify_command after a background run; for a split, once, when the whole group has ended."""
+    if not plan.get("background") or not config.notify_command:
+        return
+    if plan.get("group"):
+        _notify_group(config, plan["group"]["id"])
+        return
+    _run_notify(config, plan["run_id"], code, run_dir / "summary.txt")
+
+
+def _notify_group(config, group_id):
+    from . import group as groups
+    group_dir = Path(config.groups_dir) / group_id
+    info = groups.load(group_dir)
+    parts = groups.parts_of(config, info)
+    if not all(p.done for p in parts):
+        return
+    try:
+        # The last parts can end together: exactly one of them notifies.
+        os.close(os.open(group_dir / GROUP_NOTIFIED, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+    except FileExistsError:
+        return
+    lines, code = groups.summary_lines(info, parts)
+    summary = group_dir / "summary.txt"
+    summary.write_text("\n".join(lines) + "\n")
+    _run_notify(config, group_id, code, summary)
+
+
+def _run_notify(config, run_id, code, summary):
+    env = dict(os.environ, PROGON_RUN_ID=run_id, PROGON_EXIT=str(code), PROGON_SUMMARY=str(summary))
+    try:
+        subprocess.run(config.notify_command, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, timeout=60, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
+def start_background(config, run_dir):
+    """Detach a supervisor for a prepared run; returns its pid."""
+    log = open(Path(run_dir) / "progress.log", "ab")
+    root = str(Path(__file__).resolve().parent.parent)
+    bootstrap = "import sys; sys.path.insert(0, sys.argv[1]); from progon.cli import main; sys.exit(main(sys.argv[2:]))"
+    argv = [sys.executable, "-I", "-c", bootstrap, root, "_supervise", str(run_dir)]
+    env = dict(os.environ)
+    if config.source != "environment":
+        env["PROGON_CONFIG"] = config.source
+    process = subprocess.Popen(argv, stdout=log, stderr=log, stdin=subprocess.DEVNULL, env=env,
+                               start_new_session=True, cwd=str(run_dir))
+    log.close()
+    # The supervisor marks itself running as it starts; `starting` must not overwrite that, or `finished`.
+    store.advance_state(run_dir, "starting", pid=process.pid)
+    return process.pid
+
+
+def cancel(run_dir):
+    state = store.read_state(run_dir)
+    if state.get("status") == "finished":
+        return False
+    pid = state.get("pid")
+    if not store.process_alive(pid):
+        return False
+    os.kill(pid, signal.SIGTERM)
+    return True
+

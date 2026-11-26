@@ -1,0 +1,246 @@
+"""Split mutation runs: one group of background runs, each its own grant.
+
+`progon <project> <kind> --split N` asks the adapter for the units of the
+selection (`split_units`), divides them into N parts (`partition`), prepares
+one run per part and starts each in the background. The group lives in
+`<home>/groups/<group-id>/group.json`; part runs are ordinary runs named
+`<group-id>-p<n>`, with `plan.json` naming their group.
+
+A group's result is the parts' results side by side: one exit code, the worst
+part by the verdict's precedence (infrastructure, then timeout, then not green),
+and the mutants of all parts together.
+"""
+
+import time
+from pathlib import Path
+
+from . import diagnostics, model, store
+from .errors import EXIT_GREEN, EXIT_INFRASTRUCTURE, EXIT_TESTS_FAILED, EXIT_TIMEOUT, UsageError
+from .live import status_text
+from .summary import SUMMARY_TAIL_LINES, mutation_line, none_ran, stage_tail, unmeasured_reason, verdict
+
+GROUP_FILE = "group.json"
+SELECTION_TEXT_MAX = 80
+# The verdict's precedence: a failed stage first, then a timeout, then any other non-green result.
+RANK = {EXIT_GREEN: 0, EXIT_TESTS_FAILED: 1, EXIT_TIMEOUT: 2, EXIT_INFRASTRUCTURE: 3}
+
+
+def partition(units, parts):
+    """Divide [(target, weight)] into `parts` lists of targets, deterministically.
+
+    The heaviest unit goes first to the lightest part (ties: the earlier unit, the
+    lower part), so the parts' weights end as even as the units allow; within a
+    part the units keep their given order.
+    """
+    if parts < 2:
+        raise UsageError("--split needs at least 2 parts")
+    if len(units) < parts:
+        raise UsageError("--split %d: the selection has only %d unit(s) to divide (%s)"
+                         % (parts, len(units), " ".join(t for t, _ in units) or "none"))
+    loads = [0] * parts
+    members = [[] for _ in range(parts)]
+    for index in sorted(range(len(units)), key=lambda i: (-units[i][1], i)):
+        part = min(range(parts), key=lambda p: (loads[p], p))
+        members[part].append(index)
+        loads[part] += units[index][1]
+    return [[units[i][0] for i in sorted(indexes)] for indexes in members]
+
+
+def worst(codes):
+    return max(codes, key=lambda code: RANK.get(code, RANK[EXIT_INFRASTRUCTURE]))
+
+
+def create(config, profile, adapter, selections, run_options, works=None):
+    """Prepare one run per part selection, then start them all. Returns the group directory."""
+    from . import orchestrate
+    group_id = store.new_run_id(profile.project, profile.kind)
+    group_dir = Path(config.groups_dir) / group_id
+    group_dir.mkdir(parents=True, exist_ok=False)
+    prepared = []
+    try:
+        parts = []
+        for number, selection in enumerate(selections, 1):
+            run_id = "%s-p%d" % (group_id, number)
+            info = {"id": group_id, "part": number, "parts": len(selections)}
+            prepared.append(orchestrate.prepare(config, profile, adapter, selection,
+                                                dict(run_options, background=True, work=works[number - 1] if works else None),
+                                                run_id=run_id, group=info))
+            parts.append({"part": number, "run_id": run_id, "selection_text": adapter.describe_selection(selection)})
+        store.write_json(group_dir / GROUP_FILE, {
+            "group_id": group_id, "project": profile.project, "kind": profile.kind, "adapter": adapter.name,
+            "parts": parts, "created": time.time(),
+        })
+    except BaseException:
+        for run_dir in prepared:
+            store.remove_tree(run_dir)
+        store.remove_tree(group_dir)
+        raise
+    for run_dir in prepared:
+        orchestrate.start_background(config, run_dir)
+    return group_dir
+
+
+def load(group_dir):
+    return store.read_json(Path(group_dir) / GROUP_FILE)
+
+
+class Part:
+    """One part as it stands: status `finished`, `running`, `starting` or `lost`, and its report once finished."""
+
+    def __init__(self, info, run_dir):
+        self.number = info["part"]
+        self.run_id = info["run_id"]
+        self.selection_text = info["selection_text"]
+        self.run_dir = run_dir
+        self.state = store.read_state(run_dir)
+        status = self.state.get("status", "unknown")
+        if status != "finished" and not store.process_alive(self.state.get("pid")):
+            status = "lost"
+        self.status = status
+        report = run_dir / "report.json"
+        self.report = model.read_report(report) if status == "finished" and report.is_file() else None
+        if self.report is not None:
+            self.code, self.label = verdict(self.report)
+        elif status == "lost":
+            self.code, self.label = EXIT_INFRASTRUCTURE, "INFRASTRUCTURE FAILURE"
+        else:
+            self.code, self.label = None, None
+
+    @property
+    def done(self):
+        return self.code is not None
+
+    def failed_stages(self):
+        if self.report is not None:
+            return [s for s in self.report["stages"] if s["status"] == "fail"]
+        if self.status == "lost":
+            return [model.new_stage("collection", "fail", "the supervisor is gone without a result",
+                                    self.run_dir / "progress.log")]
+        return []
+
+    def live(self):
+        path = self.run_dir / "live-state.json"
+        return store.read_json(path) if path.is_file() else {}
+
+
+def parts_of(config, group):
+    return [Part(info, Path(config.runs_dir) / info["run_id"]) for info in group["parts"]]
+
+
+def result(parts):
+    """(exit code, label) of finished parts: the worst part decides."""
+    code = worst([p.code for p in parts])
+    return code, next(p.label for p in parts if p.code == code)
+
+
+def _shorten(text):
+    return text if len(text) <= SELECTION_TEXT_MAX else text[:SELECTION_TEXT_MAX - 3] + "..."
+
+
+def summary_lines(group, parts):
+    """The combined summary of a finished group, and its exit code."""
+    code, label = result(parts)
+    lines = ["progon %s %s group %s: %s (%d parts)" % (group["project"], group["kind"], group["group_id"], label,
+                                                      len(parts))]
+    for part in parts:
+        details = [_shorten(part.selection_text)] if part.selection_text else []
+        meta = (part.report or {}).get("meta", {})
+        if meta.get("vm"):
+            details.append(meta["vm"])
+        if meta.get("seconds") is not None:
+            details.append("%ds" % meta["seconds"])
+        lines.append("  part %d %s: %s%s" % (part.number, part.run_id, part.label,
+                                             " (%s)" % ", ".join(details) if details else ""))
+    measured = [p for p in parts if p.report is not None and p.report.get("mutation")]
+    if measured:
+        mutants = [m for p in measured for m in p.report["mutation"]["mutants"]]
+        text = mutation_line(mutants)
+        if len(measured) < len(parts):
+            text = text.replace("mutation:", "mutation (%d of %d parts):" % (len(measured), len(parts)), 1)
+        lines.append(text)
+        if none_ran(mutants):
+            lines.append(unmeasured_reason(mutants))
+        for part in measured:
+            lines += ["part %d: %s" % (part.number, note) for note in part.report["mutation"].get("notes") or []]
+        from .summary import timeout_warning
+        warning = timeout_warning(mutants)
+        if warning:
+            lines.append(warning + "; list: progon show %s --timeouts" % group["group_id"])
+    infra = []
+    for part in parts:
+        stages = part.failed_stages()
+        for stage in stages:
+            kind = ("timeout" if stage.get("timeout") else "cancelled" if stage.get("cancelled")
+                    else "infrastructure failure")
+            text = "%s: part=%d stage=%s reason=%s" % (kind, part.number, stage["name"], stage.get("reason", "unknown"))
+            if stage.get("log"):
+                text += " log=%s" % stage["log"]
+            lines.append(text)
+            lines += ["  | " + line for line in stage_tail(stage, SUMMARY_TAIL_LINES)]
+        if stages:
+            meta = (part.report or {}).get("meta", {})
+            broker = diagnostics.refused_line(meta.get("broker"))
+            if broker:
+                lines.append("  part %d: %s" % (part.number, broker))
+            if part.report is not None:
+                infra.append(part.run_id)
+    if code != EXIT_GREEN:
+        text = "details: progon show %s --failed" % group["group_id"]
+        if infra:
+            text += "; " + ", ".join("progon show %s --infra" % run_id for run_id in infra)
+        lines.append(text)
+    return lines, code
+
+
+def status_lines(group, parts):
+    """One line for the group and one per part, for `progon status` while parts are going."""
+    finished = sum(1 for p in parts if p.done)
+    lines = ["group %s: %d parts, %d finished, %d running" % (group["group_id"], len(parts), finished,
+                                                             len(parts) - finished)]
+    for part in parts:
+        if part.done:
+            text = "%s exit=%d %s" % (part.status, part.code, part.label)
+            failed = part.failed_stages()
+            if failed:
+                text += "; stage %s: %s" % (failed[0]["name"], failed[0].get("reason", "unknown"))
+        else:
+            text = part.status
+            live = status_text(part.live())
+            if live:
+                text += "; " + live
+        lines.append("  part %d %s: %s" % (part.number, part.run_id, text))
+    return lines
+
+
+def part_rows(parts):
+    return [{"part": p.number, "run_id": p.run_id, "selection": p.selection_text, "status": p.status,
+             "exit": p.code} for p in parts]
+
+
+def survivors(parts):
+    """Survivors of finished parts (mutant records) and those known so far of running ones (live rows).
+
+    Every row carries its `part`.
+    """
+    rows = []
+    for part in parts:
+        if part.report is not None:
+            mutants = (part.report.get("mutation") or {}).get("mutants", [])
+            rows += [dict(m, part=part.number) for m in mutants if m["status"] in ("Survived", "NoCoverage")]
+        elif not part.done:
+            rows += [dict(r, part=part.number, running=True) for r in part.live().get("survivors", [])]
+    return rows
+
+
+def failures(parts):
+    """(failed tests, failed stages) of all parts, each with its `part`; running parts give live failures."""
+    tests = []
+    stages = []
+    for part in parts:
+        if part.report is not None:
+            tests += [dict(t, part=part.number) for t in part.report["results"]["tests"]
+                      if t["status"] == model.FAILED and model.is_counted(t)]
+        elif not part.done:
+            tests += [dict(r, part=part.number, running=True) for r in part.live().get("failures", [])]
+        stages += [dict(s, part=part.number) for s in part.failed_stages()]
+    return tests, stages

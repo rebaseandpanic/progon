@@ -1,0 +1,397 @@
+"""Grant lifecycle: acquire, authentication, label reconcile, deadlines, status, diagnostics.
+
+States: offered -> running -> exited -> released; expired when the activation deadline
+(before start) or the lease (after start) passes. Expiry cleans up like release.
+"""
+
+import contextlib
+import hashlib
+import json
+import math
+import os
+import re
+import secrets
+import uuid
+from pathlib import Path
+
+from . import admission, drain, store
+from .errors import ProgonError
+
+LABEL_GRANT = "progon.grant"
+LABEL_OWNER = "progon.owner"
+NAME_LIMIT = 128
+REQUEST_KEY_LIMIT = 256
+TEXT_PATTERN = re.compile(r"[^\x00-\x1f\x7f]+")
+WAITING_STATES = ("offered",)
+STARTED_STATES = ("running", "exited")
+
+
+# ---- helpers ----------------------------------------------------------------
+
+def sha256_hex(text):
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def request_key_hash(owner, request_key):
+    return sha256_hex(owner + "\0" + request_key)
+
+
+def workdir_of(ctx, gid):
+    return Path(ctx.root) / "runs" / gid
+
+
+def is_terminal(grant):
+    return grant["state"] in store.TERMINAL_STATES
+
+
+def terminal_error(grant):
+    code = "grant_expired" if grant["state"] == "expired" else "grant_released"
+    return ProgonError(code, "grant is %s" % grant["state"], {"grant_id": grant["grant_id"], "state": grant["state"]})
+
+
+def record(ctx, grant, kind, message="", code=None, http_status=None):
+    store.add_event(grant, store.make_event(ctx.now(), kind, code, http_status, message))
+
+
+@contextlib.contextmanager
+def locked_grant(ctx, gid):
+    """Hold the grant lock, yield the fresh grant, store it when the block succeeds."""
+    with store.grant_lock(ctx.root, gid):
+        grant = store.read_grant(ctx.root, gid)
+        if grant is None:
+            raise ProgonError("unknown_grant", "no such grant", {"grant_id": gid})
+        yield grant
+        store.write_grant(ctx.root, grant)
+
+
+def reload(ctx, grant):
+    """Replace the in-memory grant with the stored one (after another component wrote it)."""
+    fresh = store.read_grant(ctx.root, grant["grant_id"])
+    if fresh is None:
+        raise ProgonError("unknown_grant", "grant file disappeared", {"grant_id": grant["grant_id"]})
+    grant.clear()
+    grant.update(fresh)
+    return grant
+
+
+# ---- validation ---------------------------------------------------------------
+
+def validate_text(name, value, limit=NAME_LIMIT):
+    if not isinstance(value, str) or not value or len(value) > limit or not TEXT_PATTERN.fullmatch(value):
+        raise ProgonError("invalid_arguments", "%s must be 1..%d printable characters" % (name, limit), {"field": name})
+    return value
+
+
+def _budget(cpu, memory_mib, disk_mib):
+    if isinstance(cpu, bool) or not isinstance(cpu, (int, float)) or not math.isfinite(cpu) or cpu <= 0:
+        raise ProgonError("invalid_arguments", "cpu must be a positive number", {"field": "cpu"})
+    for name, value, minimum in (("memory_mib", memory_mib, 6), ("disk_mib", disk_mib, 1)):
+        if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
+            raise ProgonError("invalid_arguments", "%s must be an integer >= %d" % (name, minimum), {"field": name})
+    return {"cpu": float(cpu), "memory_mib": memory_mib, "disk_mib": disk_mib}
+
+
+# ---- acquire ------------------------------------------------------------------
+
+def acquire(ctx, owner, request_key, project, task, cpu, memory_mib, disk_mib):
+    validate_text("owner", owner)
+    validate_text("request_key", request_key, REQUEST_KEY_LIMIT)
+    validate_text("project", project)
+    validate_text("task", task)
+    requested = _budget(cpu, memory_mib, disk_mib)
+    key_hash = request_key_hash(owner, request_key)
+    fingerprint = sha256_hex(json.dumps({"project": project, "task": task, **requested}, sort_keys=True))
+
+    from . import release  # release depends on this module
+    release.gc(ctx)
+
+    store.ensure_layout(ctx.root)
+    with store.global_lock(ctx.root):
+        grants = store.list_grants(ctx.root)
+        existing = _find_request(grants, owner, key_hash)
+        if existing is not None:
+            return _replay(ctx, existing, fingerprint)
+        drain.refuse_if_drained(ctx.root)
+    # Sample outside the lock: the CPU sample sleeps for a second.
+    sample = ctx.sampler(ctx, grants)
+    with store.global_lock(ctx.root):
+        grants = store.list_grants(ctx.root)
+        existing = _find_request(grants, owner, key_hash)
+        if existing is not None:
+            return _replay(ctx, existing, fingerprint)
+        drain.refuse_if_drained(ctx.root)
+        admission.admit(sample, grants, ctx.config.reserve, ctx.now(), requested)
+        return _create(ctx, owner, project, task, requested, key_hash, fingerprint)
+
+
+def _find_request(grants, owner, key_hash):
+    for grant in grants:
+        if grant["owner"] == owner and grant["request_key_hash"] == key_hash:
+            return grant
+    return None
+
+
+def _replay(ctx, grant, fingerprint):
+    """Same (owner, request_key) again: the same grant with a fresh token.
+
+    Only the token hash is stored, so a lost acquire response is recovered by
+    rotating the token; the previous token stops working.
+    """
+    gid = grant["grant_id"]
+    if grant["request_fingerprint"] != fingerprint:
+        raise ProgonError("idempotency_conflict", "request key was used with a different request", {"grant_id": gid})
+    if is_terminal(grant):
+        raise terminal_error(grant)
+    token = secrets.token_hex(32)
+    with locked_grant(ctx, gid) as fresh:
+        if is_terminal(fresh):
+            raise terminal_error(fresh)
+        fresh["token_hash"] = sha256_hex(token)
+        record(ctx, fresh, "acquire_replayed")
+        result = _acquire_result(fresh, token)
+    result["replayed"] = True
+    return result
+
+
+def _create(ctx, owner, project, task, requested, key_hash, fingerprint):
+    gid = uuid.uuid4().hex
+    token = secrets.token_hex(32)
+    now = ctx.now()
+    workdir = workdir_of(ctx, gid)
+    workdir.mkdir(mode=0o700)
+    if ctx.config.runner_uid != os.getuid():
+        # The run container uses another uid: it must be able to enter /work.
+        workdir.chmod(0o711)
+    owner_marker = workdir / ".owner"
+    fd = os.open(owner_marker, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w") as handle:
+        json.dump({"grant_id": gid, "owner": owner}, handle)
+    grant = {
+        "grant_id": gid,
+        "owner": owner,
+        "project": project,
+        "task": task,
+        "request_key_hash": key_hash,
+        "request_fingerprint": fingerprint,
+        "token_hash": sha256_hex(token),
+        "cpu": requested["cpu"],
+        "memory_mib": requested["memory_mib"],
+        "disk_mib": requested["disk_mib"],
+        "state": "offered",
+        "created_at": store.iso(now),
+        "activation_deadline": store.iso(now + ctx.config.activation_seconds),
+        "lease_deadline": None,
+        "workdir": str(workdir),
+        "containers": [],
+        "networks": [],
+        "volumes": [],
+        "run_container": None,
+        "spec": None,
+        "spec_fingerprint": None,
+        "secret": None,
+        "uploaded": None,
+        "started_at": None,
+        "finished_at": None,
+        "exit_code": None,
+        "oom_killed": None,
+        "released_at": None,
+        "cleanup_pending": False,
+        "events": [],
+        "events_dropped": False,
+    }
+    record(ctx, grant, "acquired")
+    store.write_grant(ctx.root, grant)
+    result = _acquire_result(grant, token)
+    result["replayed"] = False
+    return result
+
+
+def _acquire_result(grant, token):
+    return {"grant_id": grant["grant_id"], "token": token, "workdir": grant["workdir"],
+            "activation_deadline": grant["activation_deadline"]}
+
+
+# ---- authentication, reconcile, deadlines ---------------------------------------
+
+def authenticate(ctx, gid, token):
+    if not store.valid_grant_id(gid) or not isinstance(token, str) or not token:
+        raise ProgonError("invalid_credential", "malformed grant id or token")
+    grant = store.read_grant(ctx.root, gid)
+    if grant is None:
+        raise ProgonError("unknown_grant", "no such grant", {"grant_id": gid})
+    if not secrets.compare_digest(sha256_hex(token), grant["token_hash"]):
+        raise ProgonError("invalid_credential", "wrong token for this grant", {"grant_id": gid})
+    return grant
+
+
+def reconcile(ctx, grant):
+    """Attach every Docker object labelled for this grant; follow the run container's state."""
+    gid = grant["grant_id"]
+    prefix = store.name_prefix(gid)
+    label = "%s=%s" % (LABEL_GRANT, gid)
+    docker = ctx.docker
+    for cid in docker.list_containers(label):
+        info = docker.inspect_container(cid)
+        if info is None:
+            continue
+        labels = (info.get("Config") or {}).get("Labels") or {}
+        name = (info.get("Name") or "").lstrip("/")
+        if labels.get(LABEL_OWNER) != grant["owner"] or not name.startswith(prefix):
+            record(ctx, grant, "foreign_object", "container %s carries the grant label" % cid[:12], "ownership_mismatch")
+            continue
+        if info["Id"] not in grant["containers"]:
+            grant["containers"].append(info["Id"])
+        store.keep_container_state(grant, store.container_state(info, gid, ctx.now()))
+    for kind, listing, inspect, key in (("network", docker.list_networks, docker.inspect_network, "networks"),
+                                        ("volume", docker.list_volumes, docker.inspect_volume, "volumes")):
+        for ref in listing(label):
+            info = inspect(ref)
+            if info is None:
+                continue
+            labels = info.get("Labels") or {}
+            name = info.get("Name") or ""
+            if labels.get(LABEL_OWNER) != grant["owner"] or not name.startswith(prefix):
+                record(ctx, grant, "foreign_object", "%s %s carries the grant label" % (kind, name), "ownership_mismatch")
+                continue
+            ident = info.get("Id") or name
+            if ident not in grant[key]:
+                grant[key].append(ident)
+    follow_run_container(ctx, grant)
+
+
+def follow_run_container(ctx, grant):
+    """Move running -> exited when the run container has stopped."""
+    cid = grant.get("run_container")
+    if not cid or grant["state"] != "running":
+        return
+    info = ctx.docker.inspect_container(cid)
+    if info is None:
+        grant["state"] = "exited"
+        grant["finished_at"] = store.iso(ctx.now())
+        record(ctx, grant, "container_missing", "run container disappeared")
+        return
+    state = info.get("State") or {}
+    if state.get("Status") in ("exited", "dead"):
+        mark_exited(ctx, grant, state)
+
+
+def mark_exited(ctx, grant, state):
+    if grant["state"] != "running":
+        return
+    grant["state"] = "exited"
+    grant["exit_code"] = state.get("ExitCode")
+    grant["oom_killed"] = bool(state.get("OOMKilled"))
+    finished = store.epoch(state.get("FinishedAt"))
+    grant["finished_at"] = store.iso(finished) if finished and finished > 0 else store.iso(ctx.now())
+    record(ctx, grant, "exited", "exit code %s" % grant["exit_code"])
+
+
+def deadline_passed(ctx, grant):
+    """'activation' or 'lease' when the grant is past its deadline, else None."""
+    now = ctx.now()
+    if grant["state"] in WAITING_STATES and now > store.epoch(grant["activation_deadline"]):
+        return "activation"
+    if grant["state"] in STARTED_STATES and grant.get("lease_deadline") and now > store.epoch(grant["lease_deadline"]):
+        return "lease"
+    return None
+
+
+def refresh_activation(ctx, grant):
+    if grant["state"] in WAITING_STATES:
+        grant["activation_deadline"] = store.iso(ctx.now() + ctx.config.activation_seconds)
+
+
+def open_grant(ctx, gid, token, allow_terminal=False):
+    """Authenticate, reconcile and enforce deadlines; returns a snapshot, holds no lock.
+
+    A grant past its deadline is cleaned up here and the command is refused.
+    """
+    with store.grant_lock(ctx.root, gid):
+        grant = authenticate(ctx, gid, token)
+        reconcile(ctx, grant)
+        reason = None if is_terminal(grant) else deadline_passed(ctx, grant)
+        if reason:
+            record(ctx, grant, "expiring", "%s deadline passed" % reason, "grant_expired")
+        store.write_grant(ctx.root, grant)
+    if reason:
+        from . import release
+        try:
+            release.cleanup(ctx, gid, "expired")
+        except ProgonError:
+            pass  # the grant is expired with cleanup_pending; release and gc retry
+        raise ProgonError("grant_expired", "the %s deadline of the grant passed" % reason,
+                          {"grant_id": gid, "reason": reason})
+    if is_terminal(grant) and not allow_terminal:
+        raise terminal_error(grant)
+    return grant
+
+
+def require_state(grant, *states):
+    if is_terminal(grant):
+        raise terminal_error(grant)
+    if grant["state"] not in states:
+        code = "grant_started" if grant["state"] in STARTED_STATES else "not_started"
+        raise ProgonError(code, "not allowed while the grant is %s" % grant["state"],
+                          {"grant_id": grant["grant_id"], "state": grant["state"]})
+
+
+# ---- status and diagnostics ---------------------------------------------------
+
+def status(ctx, owner):
+    validate_text("owner", owner)
+    grants = store.list_grants(ctx.root)
+    sample = ctx.sampler(ctx, grants)
+    grants = store.list_grants(ctx.root)
+    live = [g for g in grants if not is_terminal(g)]
+    own = [{
+        "grant_id": g["grant_id"], "project": g["project"], "task": g["task"], "state": g["state"],
+        "request_key_hash": g["request_key_hash"], "cpu": g["cpu"], "memory_mib": g["memory_mib"],
+        "disk_mib": g["disk_mib"], "created_at": g["created_at"],
+        "activation_deadline": g["activation_deadline"], "lease_deadline": g.get("lease_deadline"),
+    } for g in live if g["owner"] == owner]
+    return {"room": admission.room(sample, grants, ctx.config.reserve, ctx.now()),
+            "capacity": admission.static_capacity(sample, ctx.config.reserve),
+            "active_grants": len(live), "own": own, "draining": drain.current(ctx.root)}
+
+
+def diagnostics(ctx, gid, token):
+    grant = authenticate(ctx, gid, token)
+    groups = {}
+    for event in grant.get("events", []):
+        if not event.get("code"):
+            continue
+        key = (event["code"], event.get("http_status"))
+        group = groups.setdefault(key, {"error_code": key[0], "http_status": key[1], "count": 0,
+                                        "last_event_time": None})
+        group["count"] += 1
+        if group["last_event_time"] is None or (event.get("at") or "") > group["last_event_time"]:
+            group["last_event_time"] = event.get("at")
+    ordered = sorted(groups.values(), key=lambda g: (-g["count"], g["error_code"]))
+    return {"grant_id": gid, "state": grant["state"], "events": grant.get("events", []),
+            "refusal_digest": {"groups": ordered, "dropped": bool(grant.get("events_dropped"))},
+            "containers": container_states(ctx, grant),
+            "containers_dropped": bool(grant.get("container_states_dropped"))}
+
+
+def container_states(ctx, grant):
+    """The last state of each container of the grant: live for those that exist, else as recorded.
+
+    Recorded when a command reconciles the grant, when the broker removes a container and
+    when the release removes them; a container created and removed between two of those
+    (e.g. `docker run --rm`) is not seen. Read-only: the grant file is not written.
+    """
+    gid = grant["grant_id"]
+    states = {cid: dict(record, removed=True) for cid, record in (grant.get("container_states") or {}).items()}
+    if not is_terminal(grant):
+        try:
+            for cid in ctx.docker.list_containers("%s=%s" % (LABEL_GRANT, gid)):
+                info = ctx.docker.inspect_container(cid)
+                labels = ((info or {}).get("Config") or {}).get("Labels") or {}
+                if info is None or labels.get(LABEL_OWNER) != grant["owner"]:
+                    continue
+                record = store.container_state(info, gid, ctx.now())
+                states.pop(record["container_id"], None)
+                states[record["container_id"]] = dict(record, removed=False)
+        except ProgonError:
+            pass  # Docker unavailable: the recorded states are still the answer
+    return list(states.values())

@@ -1,0 +1,432 @@
+"""Doubles for the broker tests: an in-memory Docker Engine API, a fake native preparation side, a grant root."""
+
+import json
+import os
+import re
+import shutil
+import tempfile
+import urllib.parse
+from pathlib import Path
+
+from progon_server.broker.docker_api import DockerClient
+
+GID = "0123456789abcdef0123456789abcdef"
+OWNER = "alice"
+PREFIX = "pg-0123456789ab-"
+RUNNER_IMAGE = "python:3.12.16-bookworm"
+MIB = 1024 * 1024
+
+
+def image_id(char):
+    return "sha256:" + char * 64
+
+
+def make_root(cpu=2.0, memory_mib=2048, disk_mib=1024, state="running", containers=(), spec=None, run_container=None):
+    root = Path(tempfile.mkdtemp(prefix="progon-broker-test-")).resolve()
+    (root / "state" / "grants").mkdir(parents=True)
+    for name in ("repo", "results", "home"):
+        (root / "runs" / GID / name).mkdir(parents=True)
+    (root / "proxies" / GID).mkdir(parents=True)
+    write_grant(root, cpu=cpu, memory_mib=memory_mib, disk_mib=disk_mib, state=state, containers=containers,
+                spec=spec, run_container=run_container)
+    return root
+
+
+def write_grant(root, *, cpu=2.0, memory_mib=2048, disk_mib=1024, state="running", containers=(), spec=None,
+                run_container=None):
+    record = {"grant_id": GID, "owner": OWNER, "cpu": cpu, "memory_mib": memory_mib, "disk_mib": disk_mib,
+              "state": state, "containers": list(containers), "run_container": run_container,
+              "workdir": str(Path(root) / "runs" / GID),
+              "spec": spec if spec is not None else {"image": RUNNER_IMAGE}}
+    (Path(root) / "state" / "grants" / f"{GID}.json").write_text(json.dumps(record))
+    return record
+
+
+def remove_root(root):
+    shutil.rmtree(root, ignore_errors=True)
+
+
+def own_labels():
+    return {"progon.grant": GID, "progon.owner": OWNER}
+
+
+def foreign_labels():
+    return {"progon.grant": "f" * 32, "progon.owner": "mallory"}
+
+
+class FakeDocker(DockerClient):
+    """In-memory Docker Engine API with just the routes the broker uses. Records every request."""
+
+    def __init__(self):
+        super().__init__("/nonexistent/docker.sock")
+        self.requests = []
+        self.containers = {}
+        self.images = {}
+        self.networks = {}
+        self.volumes = {}
+        self.execs = {}
+        self.info = {"ID": "HOST-ID", "Name": "vm1.internal", "DockerRootDir": "/var/lib/docker",
+                     "Labels": ["site=secret"], "NCPU": 64, "MemTotal": 512 * 1024**3, "Containers": 99,
+                     "Images": 500, "ServerVersion": "27.1.1", "OSType": "linux", "Architecture": "x86_64",
+                     "RegistryConfig": {"Mirrors": ["https://mirror.internal"]}, "HttpProxy": "http://proxy:3128"}
+        self.add_image(RUNNER_IMAGE, "a")
+        self._counter = 0
+
+    # -------------------------------------------------------- seeding
+
+    def _new_id(self):
+        self._counter += 1
+        return format(self._counter, "064x")
+
+    def add_image(self, ref, char, os_name="linux", architecture="amd64"):
+        image = {"Id": image_id(char), "RepoTags": [ref], "Os": os_name, "Architecture": architecture,
+                 "Config": {"User": "", "ExposedPorts": {}, "Volumes": None}}
+        self.images[ref] = image
+        return image
+
+    def add_container(self, name, labels, state="running", cpu=1.0, memory=256 * MIB, image=RUNNER_IMAGE,
+                      networks=None, ports=None):
+        cid = self._new_id()
+        self.containers[cid] = {
+            "Id": cid, "Name": "/" + name, "Image": self.images[image]["Id"],
+            "Config": {"Labels": dict(labels), "User": "", "Image": image},
+            "HostConfig": {"NanoCpus": int(cpu * 1e9), "Memory": memory, "NetworkMode": "default"},
+            "State": {"Status": state, "Running": state == "running", "Paused": state == "paused"},
+            "NetworkSettings": {"Networks": networks or {}, "Ports": ports or {}},
+        }
+        return cid
+
+    def add_network(self, name, labels, subnet="172.30.0.0/24", gateway="172.30.0.1"):
+        nid = self._new_id()
+        self.networks[nid] = {"Id": nid, "Name": name, "Driver": "bridge", "Labels": dict(labels),
+                              "IPAM": {"Config": [{"Subnet": subnet, "Gateway": gateway}]}, "Containers": {}}
+        return nid
+
+    # -------------------------------------------------------- lookups
+
+    def _container(self, ref):
+        for container in self.containers.values():
+            if ref in (container["Id"], container["Name"].lstrip("/")) or (
+                    len(ref) >= 12 and container["Id"].startswith(ref)):
+                return container
+        return None
+
+    def _image(self, ref):
+        if ref in self.images:
+            return self.images[ref]
+        for image in self.images.values():
+            if ref == image["Id"]:
+                return image
+        return None
+
+    def _network(self, ref):
+        for network in self.networks.values():
+            if ref in (network["Id"], network["Name"]):
+                return network
+        return None
+
+    @staticmethod
+    def _label_filter(query):
+        filters = json.loads(query.get("filters", ["{}"])[0] or "{}")
+        selectors = filters.get("label", [])
+        return lambda labels: all((labels or {}).get(s.partition("=")[0]) == s.partition("=")[2] for s in selectors)
+
+    def summary(self, container):
+        return {"Id": container["Id"], "Names": [container["Name"]], "Labels": container["Config"]["Labels"],
+                "State": container["State"]["Status"], "ImageID": container["Image"],
+                "Ports": [{"PublicPort": int(b["HostPort"]), "Type": port.split("/")[1]}
+                          for port, bindings in (container["NetworkSettings"].get("Ports") or {}).items()
+                          for b in bindings or [] if b.get("HostPort")],
+                "HostConfig": {"NetworkMode": container["HostConfig"].get("NetworkMode")},
+                "NetworkSettings": {"Networks": container["NetworkSettings"]["Networks"]},
+                "Mounts": container.get("Mounts") or []}
+
+    # -------------------------------------------------------- API
+
+    def call(self, method, path, body=None, *, raw=None, content_type="application/json", timeout=None):
+        self.requests.append((method, path, body))
+        parsed = urllib.parse.urlsplit(path)
+        route = re.sub(r"^/v[0-9.]+", "", parsed.path)
+        query = urllib.parse.parse_qs(parsed.query, keep_blank_values=True)
+        route = urllib.parse.unquote(route)
+        missing = (404, {"message": "No such object"})
+
+        if method == "GET" and route == "/info":
+            return 200, dict(self.info)
+        if method == "GET" and route == "/containers/json":
+            selected = self._label_filter(query)
+            include_all = query.get("all", ["0"])[0] in ("1", "true")
+            return 200, [self.summary(c) for c in self.containers.values()
+                         if selected(c["Config"]["Labels"]) and (include_all or c["State"]["Running"])]
+        if method == "POST" and route == "/containers/create":
+            if self._image(body.get("Image", "")) is None:
+                return 404, {"message": "No such image"}
+            name = query.get("name", [""])[0]
+            if self._container(name):
+                return 409, {"message": "Conflict. The container name is already in use"}
+            cid = self._new_id()
+            self.containers[cid] = {
+                "Id": cid, "Name": "/" + name, "Image": self._image(body["Image"])["Id"], "Created": body,
+                "Config": {"Labels": body.get("Labels") or {}, "User": body.get("User", ""), "Image": body["Image"]},
+                "HostConfig": body.get("HostConfig") or {},
+                "State": {"Status": "created", "Running": False, "Paused": False},
+                "NetworkSettings": {"Networks": {}, "Ports": {}},
+                # Like the daemon: the mounts of HostConfig.Mounts, a bind under its host path.
+                "Mounts": [{"Type": m["Type"], "Source": m["Source"], "Destination": m["Target"],
+                            "RW": not m.get("ReadOnly")} for m in (body.get("HostConfig") or {}).get("Mounts") or []],
+            }
+            return 201, {"Id": cid, "Warnings": []}
+        match = re.fullmatch(r"/containers/([^/]+)(/[a-z]+)?", route)
+        if match:
+            container = self._container(match.group(1))
+            if container is None:
+                return missing
+            tail = match.group(2) or ""
+            if method == "GET" and tail == "/json":
+                return 200, json.loads(json.dumps(container))
+            if method == "POST" and tail in ("/start", "/restart"):
+                container["State"] = {"Status": "running", "Running": True, "Paused": False}
+                return 204, None
+            if method == "POST" and tail in ("/stop", "/kill"):
+                container["State"] = {"Status": "exited", "Running": False, "Paused": False}
+                return 204, None
+            if method == "DELETE" and tail == "":
+                del self.containers[container["Id"]]
+                return 204, None
+            if method == "POST" and tail == "/exec":
+                exec_id = self._new_id()
+                self.execs[exec_id] = {"ID": exec_id, "ContainerID": container["Id"]}
+                return 201, {"Id": exec_id}
+            if method == "POST" and tail == "/rename":
+                container["Name"] = "/" + query["name"][0]
+                return 204, None
+        match = re.fullmatch(r"/exec/([^/]+)/json", route)
+        if match and method == "GET":
+            return (200, self.execs[match.group(1)]) if match.group(1) in self.execs else missing
+        if method == "GET" and route == "/images/json":
+            return 200, [dict(image) for image in {i["Id"]: i for i in self.images.values()}.values()]
+        match = re.fullmatch(r"/images/(.+)/json", route)
+        if match and method == "GET":
+            image = self._image(match.group(1))
+            return (200, json.loads(json.dumps(image))) if image else missing
+        match = re.fullmatch(r"/images/(.+)", route)
+        if match and method == "DELETE":
+            return (200, [{"Untagged": match.group(1)}]) if self.images.pop(match.group(1), None) else missing
+        if method == "GET" and route == "/networks":
+            selected = self._label_filter(query)
+            return 200, [dict(n) for n in self.networks.values() if selected(n["Labels"])]
+        if method == "POST" and route == "/networks/create":
+            if self._network(body["Name"]):
+                return 409, {"message": "network exists"}
+            nid = self.add_network(body["Name"], body.get("Labels") or {})
+            if body.get("IPAM"):
+                self.networks[nid]["IPAM"] = body["IPAM"]
+            if body.get("Internal"):
+                self.networks[nid]["Internal"] = True
+            return 201, {"Id": nid, "Warning": ""}
+        match = re.fullmatch(r"/networks/([^/]+)(/(connect|disconnect))?", route)
+        if match:
+            network = self._network(match.group(1))
+            if network is None:
+                return missing
+            if method == "GET" and not match.group(2):
+                return 200, json.loads(json.dumps(network))
+            if method == "DELETE":
+                del self.networks[network["Id"]]
+                return 204, None
+            if method == "POST":
+                return 200, None
+        if method == "GET" and route == "/volumes":
+            selected = self._label_filter(query)
+            return 200, {"Volumes": [dict(v) for v in self.volumes.values() if selected(v["Labels"])], "Warnings": []}
+        if method == "POST" and route == "/volumes/create":
+            volume = {"Name": body["Name"], "Driver": "local", "Labels": body.get("Labels") or {},
+                      "Mountpoint": "/var/lib/docker/volumes/" + body["Name"]}
+            self.volumes[body["Name"]] = volume
+            return 201, dict(volume)
+        match = re.fullmatch(r"/volumes/([^/]+)", route)
+        if match:
+            volume = self.volumes.get(match.group(1))
+            if volume is None:
+                return missing
+            if method == "DELETE":
+                del self.volumes[volume["Name"]]
+                return 204, None
+            return 200, dict(volume)
+        return 404, {"message": "page not found"}
+
+    def last_create(self):
+        """The body of the last container create the daemon received."""
+        creates = [body for method, path, body in self.requests
+                   if method == "POST" and urllib.parse.urlsplit(path).path.endswith("/containers/create")]
+        return creates[-1] if creates else None
+
+    def created_name(self):
+        paths = [path for method, path, _ in self.requests
+                 if method == "POST" and urllib.parse.urlsplit(path).path.endswith("/containers/create")]
+        return urllib.parse.parse_qs(urllib.parse.urlsplit(paths[-1]).query)["name"][0]
+
+
+class FakeProcess:
+    """A finished `docker pull` stand-in that still has a real pid (the test process's child)."""
+
+    def __init__(self, exit_code, stderr=b""):
+        import subprocess
+        import sys
+
+        self._process = subprocess.Popen([sys.executable, "-c", "import sys; sys.exit(%d)" % exit_code],
+                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.pid = self._process.pid
+        self._stderr = stderr
+
+    def communicate(self, timeout=None):
+        self._process.wait(timeout=timeout)
+        self.returncode = self._process.returncode
+        return None, self._stderr
+
+    def terminate(self):
+        self._process.terminate()
+
+    def kill(self):
+        self._process.kill()
+
+
+class FakeNative:
+    """The native side of image preparation: images in memory, pulls as tiny real processes."""
+
+    def __init__(self, docker=None, free_bytes=100 * 1024**3):
+        self.docker = docker
+        self.images = {}
+        self.free_bytes = free_bytes
+        self.pull_exit = 0
+        self.pull_stderr = b""
+        self.pulls = []
+        self.builds = []
+        self.loads = []  # the archives the daemon received
+        self.load_error = None  # set: the daemon refuses a load with this message
+        self.build_error = None  # set: the daemon's build stream ends with this error
+        self.during_native = None  # callable run while the native operation is in progress
+
+    def image_inspect(self, reference):
+        if self.docker is not None:
+            return self.docker._image(reference)
+        return self.images.get(reference)
+
+    def _store(self, reference, char):
+        image = {"Id": image_id(char), "Os": "linux", "Architecture": "amd64", "RepoTags": [reference],
+                 "Config": {}}
+        if self.docker is not None:
+            self.docker.images[reference] = image
+        else:
+            self.images[reference] = image
+
+    def spawn_pull(self, reference, platform):
+        self.pulls.append((reference, platform))
+        if self.during_native:
+            self.during_native()
+        if self.pull_exit == 0:
+            self._store(reference, "c")
+        return FakeProcess(self.pull_exit, self.pull_stderr)
+
+    def build(self, query, context, on_output, timeout):
+        self.builds.append(query)
+        if self.during_native:
+            self.during_native()
+        on_output(b'{"stream":"Step 1/1 : FROM scratch\\n"}\n')
+        if self.build_error:
+            from progon_server.preparation import BuildFailed
+            on_output(json.dumps({"errorDetail": {"message": self.build_error}, "error": self.build_error}).encode()
+                      + b"\n")
+            raise BuildFailed(self.build_error)
+        self._store(query["t"], "d")
+        return image_id("d")
+
+    def load(self, body, timeout):
+        """Receive the archive like the daemon: every image of index.json under its containerd name."""
+        import io
+        import tarfile
+
+        data = b"".join(body)
+        self.loads.append(data)
+        if self.load_error:
+            from progon_server.preparation import LoadFailed
+            raise LoadFailed(self.load_error)
+        with tarfile.open(fileobj=io.BytesIO(data)) as archive:
+            index = json.loads(archive.extractfile("index.json").read())
+        for entry in index["manifests"]:
+            name = entry["annotations"]["io.containerd.image.name"].removeprefix("docker.io/")
+            image = {"Id": entry["digest"], "Os": "linux", "Architecture": "amd64", "RepoTags": [name], "Config": {}}
+            if self.docker is not None:
+                self.docker.images[name] = image
+            else:
+                self.images[name] = image
+
+    def commit(self, container_id, repo, tag, pause, comment, author):
+        self._store(f"{repo}:{tag}", "e")
+        return image_id("e")
+
+    def disk_free(self, path):
+        return self.free_bytes
+
+
+def lock_is_held(root):
+    """True when another open file description holds the preparation flock."""
+    import fcntl
+
+    fd = os.open(Path(root) / "state" / "preparation.lock", os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    finally:
+        os.close(fd)
+    return False
+
+
+def tar_bytes(members):
+    """A tar of (name, kind, data) with kind file, dir, symlink, link or fifo."""
+    import io
+    import tarfile
+
+    stream = io.BytesIO()
+    with tarfile.open(fileobj=stream, mode="w") as archive:
+        for name, kind, data in members:
+            info = tarfile.TarInfo(name)
+            if kind == "file":
+                info.size = len(data)
+                archive.addfile(info, io.BytesIO(data))
+                continue
+            info.type = {"dir": tarfile.DIRTYPE, "symlink": tarfile.SYMTYPE, "link": tarfile.LNKTYPE,
+                         "fifo": tarfile.FIFOTYPE}[kind]
+            info.linkname = data.decode() if data else ""
+            archive.addfile(info)
+    return stream.getvalue()
+
+
+def oci_members(names, manifest_tags=None, repositories=False, media_type="application/vnd.oci.image.index.v1+json"):
+    """Members of an OCI image layout as buildx exports it: one image per entry of `names` (None: no name)."""
+    import hashlib
+
+    members = [("blobs/", "dir", b""), ("blobs/sha256/", "dir", b"")]
+    entries = []
+    for number, name in enumerate(names):
+        blob = json.dumps({"schemaVersion": 2, "image": number}).encode()
+        digest = hashlib.sha256(blob).hexdigest()
+        members.append(("blobs/sha256/" + digest, "file", blob))
+        entry = {"mediaType": media_type, "digest": "sha256:" + digest, "size": len(blob)}
+        if name:
+            entry["annotations"] = {"io.containerd.image.name": name, "org.opencontainers.image.ref.name": "1",
+                                    "org.opencontainers.image.created": "2026-11-23T12:38:24Z"}
+        entries.append(entry)
+    index = {"schemaVersion": 2, "mediaType": "application/vnd.oci.image.index.v1+json", "manifests": entries}
+    members += [("oci-layout", "file", b'{"imageLayoutVersion":"1.0.0"}'), ("index.json", "file", json.dumps(index).encode())]
+    if manifest_tags is not None:
+        manifest = [{"Config": "blobs/sha256/" + "0" * 64, "RepoTags": tags, "Layers": []} for tags in manifest_tags]
+        members.append(("manifest.json", "file", json.dumps(manifest).encode()))
+    if repositories:
+        members.append(("repositories", "file", b'{"own":{"1":"abc"}}'))
+    return members
+
+
+def oci_archive(names, **kwargs):
+    return tar_bytes(oci_members(names, **kwargs))

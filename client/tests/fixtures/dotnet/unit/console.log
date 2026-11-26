@@ -1,0 +1,71 @@
+  Sample.Tests -> /work/repo/Sample.Tests/bin/Debug/net10.0/Sample.Tests.dll
+Test run for /work/repo/Sample.Tests/bin/Debug/net10.0/Sample.Tests.dll (.NETCoreApp,Version=v10.0)
+A total of 1 test files matched the specified pattern.
+[xUnit.net 00:00:00.00] xUnit.net VSTest Adapter v2.8.2+699d445a1a (64-bit .NET 10.0.15)
+[xUnit.net 00:00:00.04]   Discovering: Sample.Tests
+[xUnit.net 00:00:00.07]   Discovered:  Sample.Tests
+[xUnit.net 00:00:00.07]   Starting:    Sample.Tests
+[xUnit.net 00:00:00.13]     Sample.Tests.CalculatorTests.AddFails [FAIL]
+[xUnit.net 00:00:00.13]       Assert.Equal() Failure: Values differ
+[xUnit.net 00:00:00.13]       Expected: 5
+[xUnit.net 00:00:00.13]       Actual:   4
+[xUnit.net 00:00:00.13]       Stack Trace:
+[xUnit.net 00:00:00.13]         /work/repo/Sample.Tests/CalculatorTests.cs(18,0): at Sample.Tests.CalculatorTests.AddFails()
+[xUnit.net 00:00:00.13]            at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+[xUnit.net 00:00:00.13]            at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)
+[xUnit.net 00:00:00.13]     Sample.Tests.CalculatorTests.DivideTheory(a: 4, b: 2, expected: 3) [FAIL]
+[xUnit.net 00:00:00.13]       Assert.Equal() Failure: Values differ
+[xUnit.net 00:00:00.13]       Expected: 3
+[xUnit.net 00:00:00.13]       Actual:   2
+[xUnit.net 00:00:00.13]       Stack Trace:
+[xUnit.net 00:00:00.13]         /work/repo/Sample.Tests/CalculatorTests.cs(26,0): at Sample.Tests.CalculatorTests.DivideTheory(Int32 a, Int32 b, Int32 expected)
+[xUnit.net 00:00:00.13]            at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+[xUnit.net 00:00:00.13]            at System.Reflection.MethodBaseInvoker.InvokeDirectByRefWithFewArgs(Object obj, Span`1 copyOfArgs, BindingFlags invokeAttr)
+[xUnit.net 00:00:00.13]     Sample.Tests.CalculatorTests.Throws [FAIL]
+[xUnit.net 00:00:00.13]       System.DivideByZeroException : Attempted to divide by zero.
+[xUnit.net 00:00:00.13]       Stack Trace:
+[xUnit.net 00:00:00.13]         /work/repo/Sample.Tests/CalculatorTests.cs(9,0): at Sample.Tests.Calculator.Divide(Int32 a, Int32 b)
+[xUnit.net 00:00:00.13]         /work/repo/Sample.Tests/CalculatorTests.cs(29,0): at Sample.Tests.CalculatorTests.Throws()
+[xUnit.net 00:00:00.13]            at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+[xUnit.net 00:00:00.13]            at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)
+[xUnit.net 00:00:00.13]     Sample.Tests.CalculatorTests.Skipped [SKIP]
+[xUnit.net 00:00:00.13]       not today
+[xUnit.net 00:00:00.13]   Finished:    Sample.Tests
+Data collector 'Blame' message: All tests finished running, Sequence file will not be generated.
+  Passed Sample.Tests.CalculatorTests.AddPasses [3 ms]
+  Failed Sample.Tests.CalculatorTests.AddFails [< 1 ms]
+  Error Message:
+   Assert.Equal() Failure: Values differ
+Expected: 5
+Actual:   4
+  Stack Trace:
+     at Sample.Tests.CalculatorTests.AddFails() in /work/repo/Sample.Tests/CalculatorTests.cs:line 18
+   at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+   at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)
+  Failed Sample.Tests.CalculatorTests.DivideTheory(a: 4, b: 2, expected: 3) [< 1 ms]
+  Error Message:
+   Assert.Equal() Failure: Values differ
+Expected: 3
+Actual:   2
+  Stack Trace:
+     at Sample.Tests.CalculatorTests.DivideTheory(Int32 a, Int32 b, Int32 expected) in /work/repo/Sample.Tests/CalculatorTests.cs:line 26
+   at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+   at System.Reflection.MethodBaseInvoker.InvokeDirectByRefWithFewArgs(Object obj, Span`1 copyOfArgs, BindingFlags invokeAttr)
+  Passed Sample.Tests.CalculatorTests.DivideTheory(a: 2, b: 1, expected: 2) [< 1 ms]
+  Failed Sample.Tests.CalculatorTests.Throws [< 1 ms]
+  Error Message:
+   System.DivideByZeroException : Attempted to divide by zero.
+  Stack Trace:
+     at Sample.Tests.Calculator.Divide(Int32 a, Int32 b) in /work/repo/Sample.Tests/CalculatorTests.cs:line 9
+   at Sample.Tests.CalculatorTests.Throws() in /work/repo/Sample.Tests/CalculatorTests.cs:line 29
+   at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+   at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)
+  Skipped Sample.Tests.CalculatorTests.Skipped [1 ms]
+Results File: /work/results/dotnet/_2a3a725350bb_2026-11-15_11_02_49_net10.0.trx
+
+Test Run Failed.
+Total tests: 6
+     Passed: 2
+     Failed: 3
+    Skipped: 1
+ Total time: 0.5166 Seconds

@@ -1,0 +1,247 @@
+"""`--split N`: units per adapter, the partition, and the combined result of a group."""
+
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+
+from progon import group, model, store
+from progon.adapters.gomutants import GomutantsAdapter
+from progon.adapters.mutmut import MutmutAdapter
+from progon.adapters.stryker_js import StrykerJsAdapter
+from progon.adapters.stryker_net import StrykerNetAdapter
+from progon.cli import _parse_run_args
+from progon.errors import EXIT_GREEN, EXIT_INFRASTRUCTURE, EXIT_TESTS_FAILED, EXIT_TIMEOUT, UsageError
+
+
+class Profile:
+    def __init__(self, workdir="."):
+        self.workdir = workdir
+
+
+def temp_dir(test):
+    path = Path(tempfile.mkdtemp())
+    test.addCleanup(shutil.rmtree, path)
+    return path
+
+
+def write_files(root, contents):
+    """{relative path: text} → {relative path: local path}, the shape of snapshot_files."""
+    files = {}
+    for name, text in contents.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        files[name] = path
+    return files
+
+
+class PartitionTest(unittest.TestCase):
+    def test_equal_units_alternate_between_parts_in_order(self):
+        units = [("u%d" % i, 1) for i in range(5)]
+        self.assertEqual(group.partition(units, 2), [["u0", "u2", "u4"], ["u1", "u3"]])
+
+    def test_weights_are_balanced_and_every_unit_is_placed_once(self):
+        units = [("a", 10), ("b", 1), ("c", 6), ("d", 5), ("e", 1), ("f", 1)]
+        parts = group.partition(units, 2)
+        weights = dict(units)
+        self.assertEqual(sorted(t for part in parts for t in part), sorted(weights))
+        loads = sorted(sum(weights[t] for t in part) for part in parts)
+        self.assertEqual(loads, [12, 12])
+        # Units keep their given order within a part.
+        order = [t for t, _ in units]
+        for part in parts:
+            self.assertEqual(part, sorted(part, key=order.index))
+
+    def test_fewer_units_than_parts_is_refused(self):
+        with self.assertRaises(UsageError):
+            group.partition([("./a", 1), ("./b", 1)], 3)
+
+    def test_split_option_takes_a_number(self):
+        self.assertEqual(_parse_run_args(["--split", "3", "./a"]), ({"split": 3}, ["./a"]))
+        with self.assertRaises(UsageError):
+            _parse_run_args(["--split", "two"])
+
+
+GO_TREE = {
+    "go.mod": "module example.com/m\n",
+    "root.go": "package m\n\nfunc A() {}\n",
+    "calc/calc.go": "package calc\n" + "\n" * 9,
+    "calc/calc_test.go": "package calc\n",
+    "calc/deep/deep.go": "package deep\n",
+    "util/util.go": "package util\n\n",
+    "onlytests/x_test.go": "package onlytests\n",
+    "calc/testdata/fixture.go": "package fixture\n",
+    "vendor/example.com/v/v.go": "package v\n",
+    "_tools/t.go": "package tools\n",
+    ".hidden/h.go": "package h\n",
+    "util/_ignored.go": "package util\n",
+    "nested/go.mod": "module example.com/nested\n",
+    "nested/n.go": "package nested\n",
+    "README.md": "text\n",
+}
+
+
+class GomutantsUnitsTest(unittest.TestCase):
+    def units(self, targets, workdir=".", tree=GO_TREE, prefix=""):
+        files = write_files(temp_dir(self), {prefix + k: v for k, v in tree.items()})
+        return GomutantsAdapter().split_units({"targets": targets, "since": None}, Profile(workdir), False, None, files)
+
+    def test_packages_as_the_go_tool_lists_them_weighted_by_lines(self):
+        self.assertEqual(self.units(["./..."]), [(".", 3), ("./calc", 10), ("./calc/deep", 1), ("./util", 2)])
+
+    def test_subtree_and_single_package_targets(self):
+        self.assertEqual(self.units(["./calc/...", "./util"]), [("./calc", 10), ("./calc/deep", 1), ("./util", 2)])
+
+    def test_packages_are_relative_to_workdir(self):
+        self.assertEqual([t for t, _ in self.units(["./..."], workdir="svc", prefix="svc/")],
+                         [".", "./calc", "./calc/deep", "./util"])
+
+    def test_targets_that_name_no_package_are_refused(self):
+        for targets in (["./onlytests"], ["./missing/..."], ["example.com/m/..."]):
+            with self.subTest(targets=targets), self.assertRaises(UsageError):
+                self.units(targets)
+
+    def test_explicit_targets_are_the_units(self):
+        selection = {"targets": ["./b", "./a", "./b"], "since": None}
+        self.assertEqual(GomutantsAdapter().split_units(selection, Profile(), True, None, {}), [("./b", 1), ("./a", 1)])
+
+    def test_since_units_are_packages_with_changed_source_lines(self):
+        since = {"ref": "main", "base": "abc", "changes": {"calc/calc.go": [[3, 5], [9, 9]], "calc/calc_test.go": [[1, 40]],
+                                                          "util/util.go": [[2, 2]], "README.md": [[1, 1]]}}
+        selection = {"targets": ["./..."], "since": {"ref": "main", "base": "abc", "needs_patch": True}}
+        units = GomutantsAdapter().split_units(selection, Profile(), False, since, {})
+        self.assertEqual(units, [("./calc", 4), ("./util", 1)])
+        part = GomutantsAdapter().part_selection(selection, ["./util"])
+        self.assertEqual(part["targets"], ["./util"])
+        self.assertTrue(part["since"]["needs_patch"])
+
+    def test_since_without_changed_go_source_is_refused(self):
+        since = {"ref": "main", "base": "abc", "changes": {"calc/calc_test.go": [[1, 4]]}}
+        with self.assertRaises(UsageError):
+            GomutantsAdapter().split_units({"targets": ["./..."], "since": {}}, Profile(), False, since, {})
+
+
+class OtherAdaptersUnitsTest(unittest.TestCase):
+    def test_without_targets_the_split_is_refused(self):
+        for adapter in (StrykerJsAdapter(), StrykerNetAdapter(), MutmutAdapter()):
+            with self.subTest(adapter=adapter.name), self.assertRaises(UsageError):
+                adapter.split_units({"targets": [], "since": None}, Profile(), False, None, {})
+
+    def test_exclusion_patterns_go_to_every_part(self):
+        for adapter in (StrykerJsAdapter(), StrykerNetAdapter()):
+            selection = {"targets": ["src/a/**", "!src/**/gen.ts", "src/b/**"], "since": None}
+            units = adapter.split_units(selection, Profile(), True, None, {})
+            self.assertEqual([t for t, _ in units], ["src/a/**", "src/b/**"])
+            parts = [adapter.part_selection(selection, targets)["targets"] for targets in group.partition(units, 2)]
+            self.assertEqual(parts, [["src/a/**", "!src/**/gen.ts"], ["src/b/**", "!src/**/gen.ts"]])
+
+    def test_stryker_js_since_ranges_are_weighted_by_lines(self):
+        selection = {"targets": ["src/a.ts:3-7", "src/b.ts:20-20"], "since": {"ref": "main", "base": "abc"}}
+        units = StrykerJsAdapter().split_units(selection, Profile(), False, {"changes": {}}, {})
+        self.assertEqual(units, [("src/a.ts:3-7", 5), ("src/b.ts:20-20", 1)])
+
+    def test_mutmut_names_split_as_given(self):
+        selection = {"targets": ["calc.core.*", "calc.meter.*"], "since": None}
+        self.assertEqual(MutmutAdapter().split_units(selection, Profile(), True, None, {}),
+                         [("calc.core.*", 1), ("calc.meter.*", 1)])
+
+
+def mutant(status, line):
+    return model.new_mutant("m%d" % line, "calc/calc.go", "BOUNDARY", status, line)
+
+
+class GroupResultTest(unittest.TestCase):
+    """Part runs on disk as the supervisor leaves them: state.json and, when finished, report.json."""
+
+    def setUp(self):
+        self.runs = temp_dir(self)
+        self.info = {"group_id": "demo-mutation-1", "project": "demo", "kind": "mutation", "parts": []}
+
+    def add_part(self, state, stages=(), mutants=None, notes=None):
+        number = len(self.info["parts"]) + 1
+        run_id = "demo-mutation-1-p%d" % number
+        run_dir = self.runs / run_id
+        run_dir.mkdir()
+        store.write_json(run_dir / "state.json", state)
+        if state.get("status") == "finished":
+            report = model.new_report({"run_id": run_id, "project": "demo", "kind": "mutation", "selection": "./x"})
+            report["stages"] = list(stages)
+            report["mutation"] = None if mutants is None else {"tool": "gomutants", "mutants": mutants}
+            if notes:
+                report["mutation"]["notes"] = list(notes)
+            model.write_report(run_dir / "report.json", report)
+        self.info["parts"].append({"part": number, "run_id": run_id, "selection_text": "./p%d" % number})
+
+    def summary(self):
+        class Config:
+            runs_dir = self.runs
+        return group.summary_lines(self.info, group.parts_of(Config, self.info))
+
+    def test_green_parts_merge_their_mutants(self):
+        self.add_part({"status": "finished", "exit": 0}, mutants=[mutant("Killed", 1), mutant("Survived", 2)])
+        self.add_part({"status": "finished", "exit": 0}, mutants=[mutant("Killed", 3), mutant("Killed", 4)])
+        lines, code = self.summary()
+        self.assertEqual(code, EXIT_GREEN)
+        self.assertIn("mutation: score 75.0%, 3 killed, 1 survived, 0 timeout, 0 no coverage", lines)
+
+    def test_a_failed_part_is_named_and_decides_the_exit_code(self):
+        self.add_part({"status": "finished", "exit": 0}, mutants=[mutant("Killed", 1)])
+        self.add_part({"status": "finished", "exit": 2}, stages=[model.new_stage("quota", "fail", "refused: busy")])
+        lines, code = self.summary()
+        self.assertEqual(code, EXIT_INFRASTRUCTURE)
+        self.assertIn("infrastructure failure: part=2 stage=quota reason=refused: busy", lines)
+        self.assertTrue(any(line.startswith("mutation (1 of 2 parts):") for line in lines))
+
+    def test_precedence_infrastructure_then_timeout_then_not_green(self):
+        timeout = model.new_stage("test", "fail", "run exceeded timeout_seconds=60")
+        timeout["timeout"] = True
+        self.add_part({"status": "finished"}, mutants=[])  # no mutant measured: not green
+        self.add_part({"status": "finished"}, stages=[timeout])
+        self.assertEqual(self.summary()[1], EXIT_TIMEOUT)
+        self.add_part({"status": "finished"}, stages=[model.new_stage("image", "fail", "missing image")])
+        self.assertEqual(self.summary()[1], EXIT_INFRASTRUCTURE)
+
+    def test_a_part_without_mutants_is_not_green(self):
+        self.add_part({"status": "finished"}, mutants=[mutant("Killed", 1)])
+        self.add_part({"status": "finished"}, mutants=[])
+        self.assertEqual(self.summary()[1], EXIT_TESTS_FAILED)
+
+    def test_a_parts_adapter_note_is_named_with_the_part(self):
+        self.add_part({"status": "finished"}, mutants=[mutant("Killed", 1)])
+        self.add_part({"status": "finished"}, mutants=[mutant("Ignored", 2)], notes=["patterns matched no file"])
+        self.assertIn("part 2: patterns matched no file", self.summary()[0])
+
+    def test_a_part_whose_supervisor_is_gone_is_an_infrastructure_failure(self):
+        self.add_part({"status": "finished"}, mutants=[mutant("Killed", 1)])
+        self.add_part({"status": "running", "pid": None})
+        lines, code = self.summary()
+        self.assertEqual(code, EXIT_INFRASTRUCTURE)
+        self.assertTrue(any(line.startswith("infrastructure failure: part=2 stage=collection") for line in lines))
+
+
+class ResolveTest(unittest.TestCase):
+    def setUp(self):
+        home = temp_dir(self)
+        self.runs, self.groups = home / "runs", home / "groups"
+        for run_id in ("p-mutation-1-ab12", "p-mutation-1-cd34-p1", "p-mutation-1-cd34-p2"):
+            (self.runs / run_id).mkdir(parents=True)
+            (self.runs / run_id / "plan.json").write_text("{}")
+        (self.groups / "p-mutation-1-cd34").mkdir(parents=True)
+        (self.groups / "p-mutation-1-cd34" / "group.json").write_text("{}")
+
+    def test_a_prefix_of_a_group_and_its_parts_names_the_group(self):
+        self.assertEqual(store.resolve(self.runs, self.groups, "p-mutation-1-cd"),
+                         ("group", self.groups / "p-mutation-1-cd34"))
+
+    def test_a_part_is_a_run(self):
+        self.assertEqual(store.resolve(self.runs, self.groups, "p-mutation-1-cd34-p2"),
+                         ("run", self.runs / "p-mutation-1-cd34-p2"))
+
+    def test_a_prefix_of_a_run_and_a_group_is_ambiguous(self):
+        with self.assertRaises(UsageError):
+            store.resolve(self.runs, self.groups, "p-mutation-1-")
+
+
+if __name__ == "__main__":
+    unittest.main()

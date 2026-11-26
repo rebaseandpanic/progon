@@ -1,0 +1,1087 @@
+"""Image preparation: pull, build, commit and load under the VM-wide preparation flock.
+
+Contract (protocol §5):
+
+- A job is published only as its complete intent record (kind, caps, reservation).
+  Nothing about a job is written before that.
+- Pull, build and commit hold `<root>/state/preparation.lock` from before the intent
+  is written until the terminal record is stored. A pull with `record_cache_hit`
+  false (the `image` command without setup) answers an image already in the daemon
+  without the flock and without a job: nothing native runs and nothing is recorded.
+- Recovery runs only in the holder of that flock and touches only `running` jobs.
+  A build or commit runs inside the request that holds the flock and records
+  `holder: "inprocess"` (plus a request token) instead of a pid: whoever else holds
+  the flock is by definition not that request, so such a `running` job is abandoned
+  and becomes `failed`. A pull records the pid and start ticks of its `docker pull`
+  child: no pid, a dead pid or a pid whose start ticks differ becomes `failed`; a
+  live pid whose ticks were never stored is left alone. No process is killed and no
+  lock is removed.
+- `unknown` (the native outcome was not observed, e.g. a pull past its deadline) is
+  never rewritten by recovery: the daemon operation may still run. It blocks
+  preparation on the VM until an operator runs `preparation-clear --job ID`, which
+  writes `failed` with reason `operator_cleared` under the flock.
+- Release and expiry of a grant do not take the flock, so an unrelated preparation
+  never delays them. They first close the grant to preparation (`closing` in the grant
+  record), then `cleanup_fence` runs recovery if the flock is free and refuses while
+  the grant still has a pending job. A preparation checks that its grant is open after
+  it has published its intent: either the release sees the job, or the preparation
+  sees the closed grant and ends its job as `failed` before any native work.
+
+Job records live in `<root>/state/preparations/<job_id>.json` (one file per job, atomic
+writes). A job keeps its grant's id; records of grants whose grant file is gone are
+pruned by the flock holder.
+"""
+
+import contextlib
+import fcntl
+import io
+import json
+import os
+import posixpath
+import re
+import secrets
+import subprocess
+import tarfile
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from progon_server.broker.context import (
+    ACTIVE_STATES,
+    Grant,
+    atomic_write_json,
+    grant_file,
+    image_namespace,
+    process_start_ticks,
+    record_event,
+    utc_now,
+)
+from progon_server import imageid
+from progon_server.broker.docker_api import DOCKER_SOCKET, DockerClient, DockerError, error_message, quote, with_query
+from progon_server.broker.errors import (
+    EXIT_CAPACITY,
+    EXIT_INFRASTRUCTURE,
+    EXIT_STATE,
+    EXIT_USAGE,
+    BrokerError,
+)
+
+PLATFORM = "linux/amd64"
+WAIT_SECONDS = 45
+# A pull, build or commit asked for by a run waits for the VM-wide lock this long: a parallel `compose build`
+# of several images makes all but one wait for the others' builds. The wait ends earlier when the grant closes.
+REQUEST_WAIT_SECONDS = 900
+GRANT_CHECK_SECONDS = 2
+PULL_SECONDS = 900
+BUILD_SECONDS = 900
+COMMIT_SECONDS = 180
+LOAD_SECONDS = 900
+DISK_FLOOR_BYTES = 5 * 1024**3
+STDERR_TAIL_BYTES = 64 * 1024
+
+MAX_BUILD_BODY = 128 * 1024**2
+MAX_BUILD_UNPACKED = 512 * 1024**2
+MAX_BUILD_MEMBERS = 10000
+MAX_BUILD_TAGS = 8
+MAX_BUILD_ARGS = 64
+MAX_BUILD_LABELS = 64
+MIN_BUILD_MEMORY = 6 * 1024**2
+# An ordinary create with default limits must still fit while a build runs.
+CREATE_HEADROOM_CPU = 1.0
+CREATE_HEADROOM_MEMORY = 512 * 1024**2
+PROTECTED_CONTEXT_NAMES = (".git", ".netrc", ".owner", ".mcp.json")
+
+PENDING_STATES = ("running", "unknown")
+HOLDER_INPROCESS = "inprocess"
+_JOB_ID = re.compile(r"[0-9a-f]{24}")
+FAILURE_CODES = {"pull": "image_pull_failed", "build": "image_build_failed", "commit": "image_commit_failed",
+                 "load": "image_load_failed"}
+
+
+class PreparationError(BrokerError):
+    pass
+
+
+# ---------------------------------------------------------------- job store
+
+
+def _state_dir(root):
+    return Path(root) / "state"
+
+
+def _jobs_dir(root):
+    return _state_dir(root) / "preparations"
+
+
+def lock_path(root):
+    return _state_dir(root) / "preparation.lock"
+
+
+def _job_path(root, job_id):
+    return _jobs_dir(root) / f"{job_id}.json"
+
+
+def _write_job(root, job):
+    _jobs_dir(root).mkdir(parents=True, exist_ok=True)
+    atomic_write_json(_job_path(root, job["job_id"]), job)
+
+
+def list_jobs(root):
+    directory = _jobs_dir(root)
+    jobs = []
+    if not directory.is_dir():
+        return jobs
+    for path in directory.glob("*.json"):
+        try:
+            job = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        if isinstance(job, dict) and isinstance(job.get("job_id"), str):
+            jobs.append(job)
+    jobs.sort(key=lambda job: (job.get("started_at") or "", job["job_id"]))
+    return jobs
+
+
+def pending(root):
+    """Jobs on this VM that are `running` or `unknown`, oldest first. Read-only."""
+    return [job for job in list_jobs(root) if job.get("state") in PENDING_STATES]
+
+
+def grant_jobs(root, gid):
+    return [job for job in list_jobs(root) if job.get("grant_id") == gid]
+
+
+def _job_tags(job):
+    """(requested name, grant-local tag) pairs of a succeeded build, commit or load."""
+    if job.get("state") != "succeeded":
+        return []
+    if job.get("kind") in ("build", "commit"):
+        return [(requested, job["image_tag"]) for requested in job.get("requested_tags") or ()]
+    if job.get("kind") == "load":
+        return [(requested, image["tag"]) for image in job.get("images") or () for requested in image["requested"]]
+    return []
+
+
+def image_aliases(root, gid):
+    """Caller tag -> grant-local image tag, from the grant's succeeded builds, commits and loads."""
+    aliases = {}
+    jobs = sorted(grant_jobs(root, gid), key=lambda job: job.get("finished_at") or "")
+    for job in jobs:
+        removed = set(job.get("removed_tags") or ())
+        for requested, tag in _job_tags(job):
+            if requested not in removed:
+                aliases[requested] = tag
+    return aliases
+
+
+def tag_names(root, gid):
+    """Grant-local tag -> every name the run gave it (untagged ones too), from the grant's succeeded jobs."""
+    names = {}
+    for job in sorted(grant_jobs(root, gid), key=lambda job: job.get("finished_at") or ""):
+        for requested, tag in _job_tags(job):
+            if requested not in names.setdefault(tag, []):
+                names[tag].append(requested)
+    return names
+
+
+def grant_image_ids(root, gid):
+    """Image ids pulled, built, committed or loaded by the grant."""
+    ids = set()
+    for job in grant_jobs(root, gid):
+        if job.get("state") != "succeeded":
+            continue
+        ids.update(image.get("id") for image in job.get("images") or () if isinstance(image.get("id"), str))
+        if isinstance(job.get("image_id"), str):
+            ids.add(job["image_id"])
+    return ids
+
+
+def held_reservation(root, gid):
+    """CPU and memory still held by the grant's builds that have not reached a terminal state."""
+    cpu, memory = 0.0, 0
+    for job in grant_jobs(root, gid):
+        reservation = job.get("reservation")
+        if job.get("state") in PENDING_STATES and isinstance(reservation, dict):
+            cpu += float(reservation.get("cpu") or 0)
+            memory += int(reservation.get("memory_bytes") or 0)
+    return cpu, memory
+
+
+def remove_alias(root, gid, requested):
+    """Drop a caller tag. Returns the grant-local tag when no alias points at it any more."""
+    for job in reversed(sorted(grant_jobs(root, gid), key=lambda job: job.get("finished_at") or "")):
+        removed = list(job.get("removed_tags") or ())
+        tags = [tag for name, tag in _job_tags(job) if name == requested]
+        if not tags or requested in removed:
+            continue
+        removed.append(requested)
+        job["removed_tags"] = removed
+        # A terminal record is only ever rewritten by its own grant's broker: no flock needed.
+        _write_job(root, job)
+        still_used = any(tag == tags[0] for tag in image_aliases(root, gid).values())
+        return None if still_used else tags[0]
+    return None
+
+
+# ---------------------------------------------------------------- flock and recovery
+
+
+def _grant_record(root, gid):
+    try:
+        record = json.loads(grant_file(root, gid).read_text())
+    except (OSError, ValueError):
+        return None
+    return record if isinstance(record, dict) else None
+
+
+def _require_active(root, grant):
+    record = _grant_record(root, grant.gid) or {}
+    state = record.get("state", grant.state)
+    if state not in ACTIVE_STATES:
+        raise PreparationError("grant_closed", f"Grant is {state}; image preparation refused", EXIT_STATE)
+    if record.get("closing"):
+        raise PreparationError("grant_closed", "Grant is being released; image preparation refused", EXIT_STATE)
+
+
+def _publish(root, grant, job):
+    """Write the job's intent, then check that the grant is still open (the release fence, protocol §5).
+
+    A release closes the grant before it looks for pending jobs; this check comes after the intent is
+    written. So either the release sees this job, or this check sees the closed grant: the job then ends
+    `failed` with `grant_closed` before any native work.
+    """
+    _write_job(root, job)
+    try:
+        _require_active(root, grant)
+    except PreparationError as error:
+        job.update(state="failed", error_code=error.code, finished_at=utc_now())
+        _write_job(root, job)
+        raise
+
+
+@contextlib.contextmanager
+def preparation_lock(root, grant, wait_seconds=WAIT_SECONDS):
+    """Hold the VM-wide preparation flock. Waits a bounded time; re-checks the grant (if any) while waiting."""
+    _state_dir(root).mkdir(parents=True, exist_ok=True)
+    fd = os.open(lock_path(root), os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        deadline = time.monotonic() + wait_seconds
+        next_check = 0.0
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                now = time.monotonic()
+                if now >= deadline:
+                    raise PreparationError("preparation_busy", "Another image preparation holds the VM lock; retry later",
+                                           EXIT_CAPACITY, details={"waited_seconds": wait_seconds}) from None
+                if grant is not None and now >= next_check:
+                    _require_active(root, grant)
+                    next_check = now + GRANT_CHECK_SECONDS
+                time.sleep(min(0.1, max(0.0, deadline - now)))
+        yield
+    finally:
+        os.close(fd)  # closing the only descriptor releases the flock
+
+
+def _abandoned(job, ticks_of):
+    """True for a `running` job whose writer is gone. Only meaningful under the flock."""
+    if job.get("holder") == HOLDER_INPROCESS:
+        return True  # its request held the flock until its terminal write; the flock is ours now
+    pid = job.get("pid")
+    if not isinstance(pid, int) or isinstance(pid, bool):
+        return True
+    ticks = ticks_of(pid)
+    if ticks is None:
+        return True
+    recorded = job.get("pid_start_ticks")
+    return recorded is not None and ticks != recorded
+
+
+def _recover_locked(root, ticks_of):
+    recovered = []
+    for job in list_jobs(root):
+        if job.get("state") == "running":
+            if not _abandoned(job, ticks_of):
+                continue
+            code = FAILURE_CODES.get(job.get("kind"), "image_preparation_failed")
+            job.update(state="failed", error_code=code, recovered=True, finished_at=utc_now())
+            _write_job(root, job)
+            recovered.append(job)
+            record_event(root, job["grant_id"], "preparation_recovered", code, None,
+                         f"{job.get('kind')} job {job['job_id']} abandoned by its process; marked failed")
+        elif job.get("state") not in PENDING_STATES and not grant_file(root, job.get("grant_id", "")).exists():
+            try:
+                _job_path(root, job["job_id"]).unlink()
+            except FileNotFoundError:
+                pass
+    return recovered
+
+
+def recover(root, *, ticks_of=process_start_ticks):
+    """Run recovery if the preparation flock is free right now; None when another process holds it."""
+    _state_dir(root).mkdir(parents=True, exist_ok=True)
+    fd = os.open(lock_path(root), os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return None
+        return _recover_locked(root, ticks_of)
+    finally:
+        os.close(fd)
+
+
+def _holder_details(job, gid=None):
+    details = {"job_id": job["job_id"], "kind": job.get("kind"),
+               "image": job.get("reference") or job.get("image_tag") or (job.get("images") or [{}])[0].get("tag"),
+               "grant_id": job.get("grant_id"),
+               "state": job.get("state"), "started_at": job.get("started_at")}
+    if gid is not None:
+        details["same_grant"] = job.get("grant_id") == gid
+    return details
+
+
+def _pending_error(job, message, gid=None):
+    return PreparationError("preparation_pending", message, EXIT_CAPACITY, details=_holder_details(job, gid))
+
+
+def _admit(root, grant, native, ticks_of=process_start_ticks):
+    """Under the flock: recovery, then one in-flight preparation per VM, then the disk floor."""
+    _require_active(root, grant)
+    _recover_locked(root, ticks_of)
+    holders = pending(root)
+    if holders:
+        raise _pending_error(holders[0], "An earlier image preparation on this VM has not finished", grant.gid)
+    free = native.disk_free(root)
+    required = DISK_FLOOR_BYTES + grant.disk_bytes
+    if free < required:
+        raise PreparationError("insufficient_disk", "Free disk is below the preparation floor plus the grant disk budget",
+                               EXIT_CAPACITY, details={"available_bytes": free, "required_bytes": required})
+
+
+def cleanup_fence(root, gid, *, ticks_of=process_start_ticks):
+    """Refuse a grant's release or expiry cleanup while a preparation of the grant is pending.
+
+    The caller has already closed the grant to preparation (`closing` in the grant record), so a job
+    published from now on ends at `_publish` without native work. The VM-wide flock is not waited for:
+    a preparation of another grant may hold it for its whole pull or build. Recovery runs only when the
+    flock is free right now; an abandoned job of this grant is otherwise failed by the next flock holder.
+    A pending job of this grant refuses the cleanup with `preparation_pending`.
+    """
+    recover(root, ticks_of=ticks_of)
+    held = [job for job in pending(root) if job.get("grant_id") == gid]
+    if held:
+        raise _pending_error(held[0], "An image preparation of this grant has not finished")
+
+
+def clear(root, job_id, *, wait_seconds=WAIT_SECONDS):
+    """Operator action: an `unknown` job becomes `failed` (reason `operator_cleared`) under the flock."""
+    if not isinstance(job_id, str) or not _JOB_ID.fullmatch(job_id):
+        raise PreparationError("invalid_arguments", "A job id is 24 lowercase hex characters", EXIT_USAGE,
+                               details={"field": "job"})
+    with preparation_lock(root, None, wait_seconds):
+        try:
+            job = json.loads(_job_path(root, job_id).read_text())
+        except FileNotFoundError:
+            raise PreparationError("unknown_job", "No such preparation job", EXIT_USAGE,
+                                   details={"job_id": job_id}) from None
+        except (OSError, ValueError):
+            raise PreparationError("unknown_job", "The preparation job record is unreadable", EXIT_USAGE,
+                                   details={"job_id": job_id}) from None
+        if job.get("state") != "unknown":
+            raise PreparationError("job_not_unknown", "Only a job in state unknown can be cleared", EXIT_STATE,
+                                   details=_holder_details(job))
+        job.update(state="failed", reason="operator_cleared", finished_at=utc_now())
+        if not job.get("error_code"):
+            job["error_code"] = FAILURE_CODES.get(job.get("kind"), "image_preparation_failed")
+        _write_job(root, job)
+        record_event(root, job["grant_id"], "preparation_cleared", job["error_code"], None,
+                     f"{job.get('kind')} job {job_id} in state unknown cleared by the operator")
+        return {**_holder_details(job), "reason": "operator_cleared"}
+
+
+def _new_job(grant, kind, **fields):
+    job = {
+        "job_id": secrets.token_hex(12), "grant_id": grant.gid, "owner": grant.owner, "kind": kind,
+        "state": "running", "started_at": utc_now(), "finished_at": None, "pid": None, "pid_start_ticks": None,
+        "error_code": None, "image_id": None,
+    }
+    job.update(fields)
+    return job
+
+
+def _in_process():
+    """Marker of a job run inside the request that holds the flock (no child process to watch)."""
+    return {"holder": HOLDER_INPROCESS, "request_token": secrets.token_hex(8)}
+
+
+def _as_grant(grant):
+    return grant if isinstance(grant, Grant) else Grant.from_record(grant)
+
+
+# ---------------------------------------------------------------- native operations
+
+
+_SHA256_ID = re.compile(r"sha256:[0-9a-f]{64}")
+
+
+class Native:
+    """The Docker side of preparation: the daemon API, plus the CLI for pulls (host registry credentials)."""
+
+    def __init__(self, docker=None, cli=("docker", "--host", "unix://" + DOCKER_SOCKET)):
+        self.docker = docker or DockerClient()
+        self.cli = tuple(cli)
+
+    def image_inspect(self, reference):
+        return self.docker.get_or_none(f"/images/{quote(reference)}/json")
+
+    def spawn_pull(self, reference, platform):
+        environment = {k: v for k, v in os.environ.items() if k not in ("DOCKER_HOST", "DOCKER_CONTEXT")}
+        return subprocess.Popen([*self.cli, "pull", "--platform", platform, reference], stdin=subprocess.DEVNULL,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, env=environment)
+
+    def build(self, query, context, on_output, timeout):
+        """POST /build; streams the daemon's JSON lines to on_output. Returns the image id the daemon reports."""
+        connection, response = self.docker.open_stream("POST", with_query("/build", query), context,
+                                                       "application/x-tar", timeout)
+        try:
+            if response.status >= 400:
+                raw = response.read(65536)
+                try:
+                    value = json.loads(raw)
+                except ValueError:
+                    value = raw.decode("utf-8", errors="replace")
+                raise DockerError(response.status, error_message(value, response.status))
+            deadline = time.monotonic() + timeout
+            image_id, failure = None, None
+            while True:
+                if time.monotonic() > deadline:
+                    raise TimeoutError("build deadline")
+                line = response.readline(1024 * 1024)
+                if not line:
+                    break
+                on_output(line if line.endswith(b"\n") else line + b"\n")
+                try:
+                    message = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(message, dict):
+                    if message.get("error"):
+                        failure = str(message["error"])
+                    aux = message.get("aux")
+                    if isinstance(aux, dict) and isinstance(aux.get("ID"), str):
+                        image_id = aux["ID"]
+            if failure is not None:
+                raise BuildFailed(failure)
+            return image_id
+        finally:
+            connection.close()
+
+    def commit(self, container_id, repo, tag, pause, comment, author):
+        query = {"container": container_id, "repo": repo, "tag": tag, "pause": "1" if pause else "0",
+                 "comment": comment or None, "author": author or None}
+        return self.docker.json("POST", with_query("/commit", query), timeout=COMMIT_SECONDS)["Id"]
+
+    def load(self, body, timeout):
+        """POST /images/load of `body` (an iterable of bytes, sent chunked). LoadFailed with the daemon's error."""
+        connection, response = self.docker.open_stream("POST", "/images/load?quiet=1", body, "application/x-tar",
+                                                       timeout)
+        try:
+            if response.status >= 400:
+                raw = response.read(65536)
+                try:
+                    value = json.loads(raw)
+                except ValueError:
+                    value = raw.decode("utf-8", errors="replace")
+                raise LoadFailed(error_message(value, response.status))
+            for _ in range(10000):
+                line = response.readline(1024 * 1024)
+                if not line:
+                    return
+                try:
+                    message = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(message, dict) and message.get("error"):
+                    raise LoadFailed(str(message["error"]))
+        finally:
+            connection.close()
+
+    def disk_free(self, path):
+        stat = os.statvfs(path)
+        return stat.f_bavail * stat.f_frsize
+
+
+class BuildFailed(Exception):
+    pass
+
+
+class LoadFailed(Exception):
+    pass
+
+
+def _checked_identity(image):
+    identity = image.get("Id") if isinstance(image, dict) else None
+    if not isinstance(identity, str) or not _SHA256_ID.fullmatch(identity):
+        raise PreparationError("image_identity_missing", "Docker reported no immutable image id", EXIT_INFRASTRUCTURE)
+    if image.get("Os") != "linux" or image.get("Architecture") != "amd64":
+        raise PreparationError("unsupported_image_platform", "Only linux/amd64 images are supported", EXIT_USAGE,
+                               details={"os": image.get("Os"), "architecture": image.get("Architecture")})
+    return identity
+
+
+_PULL_REASONS = (
+    ("registry_auth_denied", ("unauthorized", "authentication required", "pull access denied", "denied", "forbidden")),
+    ("registry_rate_limited", ("toomanyrequests", "too many requests", "rate limit")),
+    ("reference_not_found", ("manifest unknown", "not found", "repository does not exist")),
+    ("local_disk_failure", ("no space left on device", "disk quota exceeded")),
+    ("image_platform", ("no matching manifest",)),
+    ("registry_unreachable", ("connection refused", "network is unreachable", "no such host", "i/o timeout",
+                              "tls handshake", "x509:")),
+)
+
+
+def pull_reason(stderr):
+    text = stderr.decode("utf-8", errors="replace").lower()
+    for reason, needles in _PULL_REASONS:
+        if any(needle in text for needle in needles):
+            return reason
+    return "unclassified"
+
+
+CAUSE_CHARS = 300
+_DAEMON_PREFIX = "Error response from daemon: "
+_SECRETS = (
+    (re.compile(r"(://)[^/\s@]+@"), r"\1***@"),  # credentials in a URL
+    # query strings (token endpoints carry scope, account, tokens); trailing punctuation stays
+    (re.compile(r"(\?)[^\s\"']*[^\s\"':,;.]"), r"\1***"),
+    # an HTTP credential, not the prose of "no basic auth credentials"
+    (re.compile(r"\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}"), r"\1 ***"),
+    # `name=value` only: "anonymous token: unexpected status" is prose, not a secret
+    (re.compile(r"\b((?:access_|refresh_|id_)?token|password|passwd|secret|api_?key)=[^\s\"',&]+", re.IGNORECASE),
+     r"\1=***"),
+    (re.compile(r"\beyJ[\w-]+\.[\w-]+\.[\w-]*"), "***"),  # JWTs
+    (re.compile(r"\b(?:glpat|gh[pousr])[-_][\w-]+"), "***"),  # known personal token prefixes
+)
+
+
+def failure_cause(text):
+    """A native failure message as one line: control characters and line breaks as spaces, without the
+    `Error response from daemon: ` prefix, credentials and tokens replaced by `***`, at most CAUSE_CHARS
+    characters; "" when it is empty."""
+    cause = " ".join("".join(c if c.isprintable() else " " for c in text).split())
+    if cause.startswith(_DAEMON_PREFIX) and len(cause) > len(_DAEMON_PREFIX):
+        cause = cause[len(_DAEMON_PREFIX):]
+    for pattern, replacement in _SECRETS:
+        cause = pattern.sub(replacement, cause)
+    return cause if len(cause) <= CAUSE_CHARS else cause[:CAUSE_CHARS - 3] + "..."
+
+
+def pull_cause(stderr):
+    """The failure_cause of the last non-empty line of a failed `docker pull`'s stderr."""
+    causes = [failure_cause(line) for line in stderr.decode("utf-8", errors="replace").splitlines()]
+    causes = [cause for cause in causes if cause]
+    return causes[-1] if causes else ""
+
+
+def _wait_process(process, timeout):
+    """Wait with a deadline. Returns (exit code or None on timeout, bounded stderr tail)."""
+    try:
+        _, stderr = process.communicate(timeout=timeout)
+        return process.returncode, (stderr or b"")[-STDERR_TAIL_BYTES:]
+    except subprocess.TimeoutExpired:
+        process.terminate()
+        try:
+            _, stderr = process.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            _, stderr = process.communicate()
+        return None, (stderr or b"")[-STDERR_TAIL_BYTES:]
+
+
+# ---------------------------------------------------------------- pull
+
+
+_REFERENCE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/:@-]*")
+_TAG = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}")
+_DIGEST = re.compile(r"sha256:[a-f0-9]{64}")
+
+
+def normalize_reference(image):
+    if (not isinstance(image, str) or not image or len(image) > 512 or not _REFERENCE.fullmatch(image)
+            or ".." in image.split("/") or "//" in image):
+        raise PreparationError("invalid_image", "Image reference is not a plain registry reference", EXIT_USAGE)
+    if "@" in image and not re.fullmatch(r"[^@]+@sha256:[a-f0-9]{64}", image):
+        raise PreparationError("invalid_image", "Digest references must be NAME@sha256:<64 hex>", EXIT_USAGE)
+    return image
+
+
+def reference_from_query(query):
+    """The reference of a Docker API `POST /images/create` (fromImage, tag, platform)."""
+    if set(query) - {"fromImage", "tag", "platform"}:
+        raise PreparationError("invalid_pull", "Only fromImage, tag and platform are supported; import is refused",
+                               EXIT_USAGE)
+
+    def one(name, default=""):
+        values = query.get(name, [default])
+        if len(values) != 1:
+            raise PreparationError("invalid_pull", f"Pass {name} once", EXIT_USAGE)
+        return values[0]
+
+    image, tag, platform = one("fromImage"), one("tag"), one("platform", PLATFORM)
+    if platform not in ("", PLATFORM):
+        raise PreparationError("unsupported_image_platform", "Only linux/amd64 images are supported", EXIT_USAGE)
+    if not tag:
+        return normalize_reference(image)
+    if _DIGEST.fullmatch(tag):
+        return normalize_reference(image + "@" + tag)
+    if not _TAG.fullmatch(tag) or "@" in image or ":" in image.rsplit("/", 1)[-1]:
+        raise PreparationError("invalid_image", "Pass either a tag or a reference that already carries one",
+                               EXIT_USAGE)
+    return normalize_reference(image + ":" + tag)
+
+
+def _cached(root, grant, native, reference):
+    """{"image_id", "pulled": False} when `reference` is in the daemon now, else None. No flock, no job record.
+
+    A failed lookup counts as absent: the pull under the flock then looks again and records the outcome.
+    """
+    _require_active(root, grant)
+    try:
+        image_object = native.image_inspect(reference)
+    except Exception:
+        return None
+    if image_object is None:
+        return None
+    return {"image_id": _checked_identity(image_object), "pulled": False}
+
+
+def pull(root, grant, image, *, native=None, wait_seconds=REQUEST_WAIT_SECONDS, record_cache_hit=True):
+    """Make `image` present in the daemon cache. Returns {"image_id", "pulled"}.
+
+    With `record_cache_hit` false an image already in the daemon is answered at once: no flock (another grant's
+    pull or build may hold it for minutes), no admission and no job record. Only a pull job record makes an image
+    one of the grant's (`grant_image_ids`, which the broker shows the run), so a caller that needs that, a broker
+    pull, keeps the default. A run's runner image is shown to the broker by the run spec and the run container,
+    and the release never removes a pulled image, so the `image` command passes false (protocol §5).
+    """
+    root = Path(root)
+    grant = _as_grant(grant)
+    reference = normalize_reference(image)
+    native = native or Native()
+    if imageid.is_digest_ref(reference) and getattr(native, "docker", None) is not None:
+        # An image given by its config digest: the daemon may call it by another id (containerd image store).
+        # Looked up before the flock: reading images for it can take a while, and others wait on the flock.
+        reference = imageid.resolve(root, native.docker, reference) or reference
+    if not record_cache_hit:
+        cached = _cached(root, grant, native, reference)
+        if cached is not None:
+            return cached
+    with preparation_lock(root, grant, wait_seconds):
+        _admit(root, grant, native)
+        job = _new_job(grant, "pull", reference=reference, cache_hit=False)
+        _publish(root, grant, job)  # the intent; the flock stays held until the terminal record
+        try:
+            image_object = native.image_inspect(reference)
+            if image_object is not None:
+                job["cache_hit"] = True
+            else:
+                process = native.spawn_pull(reference, PLATFORM)
+                job.update(pid=process.pid, pid_start_ticks=process_start_ticks(process.pid))
+                _write_job(root, job)
+                exit_code, stderr = _wait_process(process, PULL_SECONDS)
+                if exit_code is None:
+                    job.update(state="unknown", error_code="image_pull_timeout")
+                    raise PreparationError("image_pull_timeout", "docker pull exceeded its deadline and was stopped",
+                                           EXIT_INFRASTRUCTURE)
+                if exit_code != 0:
+                    reason, cause = pull_reason(stderr), pull_cause(stderr)
+                    job.update(state="failed", error_code="image_pull_failed", reason=reason, native_exit=exit_code)
+                    raise PreparationError("image_pull_failed",
+                                           f"docker pull failed ({reason})" + (f": {cause}" if cause else ""),
+                                           EXIT_INFRASTRUCTURE,
+                                           details={"reason": reason, "exit_code": exit_code, "cause": cause})
+                image_object = native.image_inspect(reference)
+                if image_object is None:
+                    job.update(state="failed", error_code="image_pull_failed", reason="absent_after_pull")
+                    raise PreparationError("image_pull_failed", "Image is absent after a successful pull",
+                                           EXIT_INFRASTRUCTURE, details={"reason": "absent_after_pull"})
+            try:
+                image_id = _checked_identity(image_object)
+            except PreparationError as error:
+                job.update(state="failed", error_code=error.code)
+                raise
+            job.update(state="succeeded", image_id=image_id)
+            return {"image_id": image_id, "pulled": not job["cache_hit"]}
+        except PreparationError:
+            raise
+        except Exception as error:
+            job.update(state="failed", error_code="image_pull_failed")
+            raise PreparationError("image_pull_failed", f"Image pull failed: {type(error).__name__}",
+                                   EXIT_INFRASTRUCTURE) from error
+        finally:
+            if job["state"] == "running":
+                job.update(state="failed", error_code="image_pull_failed")
+            job["finished_at"] = utc_now()
+            _write_job(root, job)
+
+
+# ---------------------------------------------------------------- build
+
+
+@dataclass
+class BuildOptions:
+    dockerfile: str = "Dockerfile"
+    tags: list = field(default_factory=list)
+    buildargs: dict = field(default_factory=dict)
+    labels: dict = field(default_factory=dict)
+    target: str = ""
+    nocache: bool = False
+    network_none: bool = False
+    quiet: bool = False
+
+
+_ZERO_QUERY_KEYS = ("cpuperiod", "cpuquota", "cpushares", "memory", "memswap", "shmsize")
+_EMPTY_QUERY_KEYS = ("cgroupparent", "cpusetcpus", "cpusetmems", "extrahosts")
+_EMPTY_JSON_KEYS = ("cachefrom", "ulimits")
+_BUILD_QUERY_KEYS = {"dockerfile", "t", "rm", "forcerm", "nocache", "pull", "buildargs", "labels", "target",
+                     "platform", "version", "networkmode", "q", "session"}
+_TRUE = ("1", "true", "True")
+
+
+def _build_refusal(code, message, field_name=None):
+    details = {"field": field_name} if field_name else {}
+    return PreparationError(code, message, EXIT_USAGE, details=details)
+
+
+def parse_build_query(query):
+    """Validate the query of a Docker API `POST /build`. Resources come from the grant, never from the caller."""
+    query = {k: list(v) for k, v in query.items()}
+    for key in _ZERO_QUERY_KEYS:
+        values = query.pop(key, [""])
+        if values not in ([""], ["0"], ["0.0"]):
+            raise _build_refusal("build_limits_from_grant", "Build CPU/memory limits come from the grant; remove them", key)
+    for key in _EMPTY_QUERY_KEYS:
+        if query.pop(key, [""]) not in ([""], ["[]"], ["null"]):
+            raise _build_refusal("unsupported_build_option", "Host, cgroup and cpuset build options are refused", key)
+    for key in _EMPTY_JSON_KEYS:
+        values = query.pop(key, ["null"])
+        try:
+            empty = len(values) == 1 and json.loads(values[0] or "null") in (None, [], {})
+        except ValueError:
+            empty = False
+        if not empty:
+            raise _build_refusal("unsupported_build_option", "Cache and ulimit overrides are refused", key)
+    unknown = sorted(set(query) - _BUILD_QUERY_KEYS)
+    if unknown:
+        raise _build_refusal("unsupported_build_option", "Unsupported build option", unknown[0][:64])
+    if any(len(values) != 1 for key, values in query.items() if key != "t"):
+        raise _build_refusal("invalid_build", "Pass each build option once; only tags repeat")
+
+    def value(key, default=""):
+        return query.get(key, [default])[0]
+
+    if value("version", "1") not in ("", "1"):
+        raise _build_refusal("buildkit_unsupported", "BuildKit sessions are not supported; use DOCKER_BUILDKIT=0", "version")
+    if value("session"):
+        raise _build_refusal("buildkit_unsupported", "BuildKit sessions are not supported; use DOCKER_BUILDKIT=0", "session")
+    if value("pull", "0") in _TRUE:
+        raise _build_refusal("unsupported_build_option", "--pull is refused; cached base images are reused", "pull")
+    if value("platform") not in ("", PLATFORM):
+        raise _build_refusal("unsupported_image_platform", "Only linux/amd64 builds are supported", "platform")
+    network = value("networkmode", "default")
+    if network not in ("", "default", "bridge", "none"):
+        raise _build_refusal("unsafe_build_network", "Build network must be default or none", "networkmode")
+    dockerfile = value("dockerfile", "Dockerfile") or "Dockerfile"
+    if dockerfile.startswith("/") or ".." in dockerfile.split("/") or "\x00" in dockerfile:
+        raise _build_refusal("invalid_build", "Dockerfile must be a relative path inside the context", "dockerfile")
+    tags = query.get("t", [])
+    if len(tags) > MAX_BUILD_TAGS or any(not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/:@-]{0,255}", t) for t in tags):
+        raise _build_refusal("invalid_build", "Use at most eight valid tags", "t")
+    try:
+        buildargs = json.loads(value("buildargs") or "{}") or {}
+        labels = json.loads(value("labels") or "{}") or {}
+    except ValueError:
+        raise _build_refusal("invalid_build", "buildargs and labels must be JSON objects") from None
+    if (not isinstance(buildargs, dict) or not isinstance(labels, dict) or len(buildargs) > MAX_BUILD_ARGS
+            or len(labels) > MAX_BUILD_LABELS
+            or any(not isinstance(v, (str, type(None))) for v in buildargs.values())
+            or any(not isinstance(v, str) for v in labels.values())):
+        raise _build_refusal("invalid_build", "buildargs and labels must be small string maps")
+    if any(key.startswith("progon.") for key in labels):
+        raise _build_refusal("invalid_build", "Labels in the progon. namespace are reserved", "labels")
+    return BuildOptions(dockerfile=posixpath.normpath(dockerfile), tags=tags, buildargs=buildargs, labels=labels,
+                        target=value("target"), nocache=value("nocache", "0") in _TRUE,
+                        network_none=network == "none", quiet=value("q", "0") in _TRUE)
+
+
+def validate_context(raw, limit_bytes):
+    """Check the received tar (any compression Docker accepts). Returns the set of regular file names."""
+    if len(raw) > MAX_BUILD_BODY:
+        raise _context_refusal("transfer_limit")
+    files, names, total = set(), set(), 0
+    try:
+        with tarfile.open(fileobj=io.BytesIO(raw), mode="r:*") as archive:
+            for member in archive:
+                original = member.name
+                name = posixpath.normpath(original)
+                if name == "." and member.isdir():
+                    continue
+                if original.startswith("/"):
+                    raise _context_refusal("absolute_path", original)
+                if ".." in original.split("/") or name.startswith("../") or name in ("", "..", "."):
+                    raise _context_refusal("parent_traversal", original)
+                if "\x00" in original:
+                    raise _context_refusal("nul_in_path", original)
+                if any(part in PROTECTED_CONTEXT_NAMES for part in name.split("/")):
+                    raise _context_refusal("protected_name", original)
+                if not (member.isfile() or member.isdir()):
+                    raise _context_refusal("unsupported_member_type", original)
+                if member.sparse is not None or any(k.startswith("GNU.sparse") for k in member.pax_headers):
+                    raise _context_refusal("sparse_member", original)
+                if member.mode & 0o6000:
+                    raise _context_refusal("setuid_setgid_mode", original)
+                if name in names:
+                    raise _context_refusal("duplicate_member", original)
+                names.add(name)
+                if len(names) > MAX_BUILD_MEMBERS:
+                    raise _context_refusal("member_count_limit")
+                total += member.size
+                if total > limit_bytes:
+                    raise _context_refusal("unpacked_limit")
+                if member.isfile():
+                    files.add(name)
+    except PreparationError:
+        raise
+    except (tarfile.TarError, OSError, ValueError, EOFError):
+        raise _context_refusal("malformed_archive") from None
+    if not names:
+        raise _context_refusal("empty_context")
+    return files
+
+
+def _context_refusal(rule, member=None):
+    details = {"rule": rule}
+    if member is not None:
+        details["member"] = json.dumps(member)[1:-1][:240]
+    return PreparationError("invalid_build_context", f"Build context refused: {rule}", EXIT_USAGE, details=details)
+
+
+def build_caps(limit_cpu, limit_memory, used_cpu, used_memory):
+    """Build step caps: the grant remainder minus the headroom of one default create, when that still builds."""
+    remainder_cpu = limit_cpu - used_cpu
+    remainder_memory = limit_memory - used_memory
+    if remainder_cpu <= 1e-9 or remainder_memory < MIN_BUILD_MEMORY:
+        raise PreparationError("build_budget_exceeded", "No CPU or memory left in the grant for a build", EXIT_CAPACITY,
+                               details={"remainder_cpu": round(remainder_cpu, 3),
+                                        "remainder_memory_bytes": int(remainder_memory)})
+    cpu = remainder_cpu - CREATE_HEADROOM_CPU
+    memory = remainder_memory - CREATE_HEADROOM_MEMORY
+    if cpu > 0 and memory >= MIN_BUILD_MEMORY:
+        return cpu, int(memory)
+    return remainder_cpu, int(remainder_memory)
+
+
+def _swallowing_output(on_output):
+    """Build output goes to the caller; a caller that went away does not stop the build."""
+    broken = []
+
+    def write(chunk):
+        if broken:
+            return
+        try:
+            on_output(chunk)
+        except OSError:
+            broken.append(True)
+
+    return write
+
+
+def build(root, grant, context, options, *, native, caps, network, on_output, wait_seconds=REQUEST_WAIT_SECONDS):
+    """Build an image for the grant. `caps()` returns (cpu, memory_bytes) and is called under the flock."""
+    root = Path(root)
+    grant = _as_grant(grant)
+    files = validate_context(context, min(MAX_BUILD_UNPACKED, grant.disk_bytes))
+    if options.dockerfile not in files:
+        raise _context_refusal("dockerfile_missing", options.dockerfile)
+    write = _swallowing_output(on_output)
+    with preparation_lock(root, grant, wait_seconds):
+        _admit(root, grant, native)
+        cpu, memory = caps()
+        job_id = secrets.token_hex(12)
+        tag = f"{image_namespace(grant.gid)}/build:{job_id}"
+        job = _new_job(grant, "build", image_tag=tag, requested_tags=list(options.tags),
+                       reservation={"cpu": cpu, "memory_bytes": memory}, **_in_process())
+        job["job_id"] = job_id
+        _publish(root, grant, job)  # the intent, complete with caps and reservation
+        try:
+            query = {
+                "t": tag, "dockerfile": options.dockerfile, "buildargs": json.dumps(options.buildargs),
+                "labels": json.dumps(dict(options.labels, **grant.labels)), "target": options.target or None,
+                "nocache": "1" if options.nocache else None, "rm": "1", "forcerm": "1", "version": "1",
+                "q": "1" if options.quiet else None, "networkmode": "none" if options.network_none else network,
+                "cpuperiod": "100000", "cpuquota": str(int(cpu * 100000)), "memory": str(memory),
+                "memswap": str(memory),
+            }
+            native.build(query, context, write, BUILD_SECONDS)
+            image_object = native.image_inspect(tag)
+            if image_object is None:
+                raise BuildFailed("built image is absent")
+            image_id = _checked_identity(image_object)
+            job.update(state="succeeded", image_id=image_id)
+            return {"image_id": image_id, "image_tag": tag, "job_id": job_id}
+        except PreparationError as error:
+            job.update(state="failed", error_code=error.code)
+            raise
+        except BuildFailed as error:
+            job.update(state="failed", error_code="image_build_failed")
+            cause = failure_cause(str(error))
+            raise PreparationError("image_build_failed", "Image build failed" + (f": {cause}" if cause else ""),
+                                   EXIT_INFRASTRUCTURE, details={"cause": cause}) from None
+        except DockerError as error:
+            job.update(state="failed", error_code="image_build_failed")
+            cause = failure_cause(error.message)
+            raise PreparationError("image_build_failed", "Docker refused the build" + (f": {cause}" if cause else ""),
+                                   EXIT_INFRASTRUCTURE, details={"http_status": error.status, "cause": cause}) from None
+        except Exception as error:
+            job.update(state="failed", error_code="image_build_failed")
+            raise PreparationError("image_build_failed", f"Image build failed: {type(error).__name__}",
+                                   EXIT_INFRASTRUCTURE) from error
+        finally:
+            if job["state"] == "running":
+                job.update(state="failed", error_code="image_build_failed")
+            job["finished_at"] = utc_now()
+            _write_job(root, job)
+
+
+# ---------------------------------------------------------------- derived runner image
+
+MAX_SETUP_COMMANDS = 32
+MAX_SETUP_BYTES = 64 * 1024
+
+
+def setup_dockerfile(reference, commands):
+    """The Dockerfile of a runner image: `reference` plus `commands`, each run by sh as root.
+
+    The commands go in JSON exec form, which keeps a newline or a quote of one command inside it.
+    """
+    if (not isinstance(commands, list) or not commands or len(commands) > MAX_SETUP_COMMANDS
+            or not all(isinstance(c, str) and c.strip() and "\0" not in c for c in commands)
+            or sum(len(c) for c in commands) > MAX_SETUP_BYTES):
+        raise PreparationError("invalid_setup", "setup must be 1..%d shell commands, %d bytes at most"
+                               % (MAX_SETUP_COMMANDS, MAX_SETUP_BYTES), EXIT_USAGE, details={"field": "setup"})
+    lines = [f"FROM {reference}", "USER root"]
+    lines += ["RUN " + json.dumps(["/bin/sh", "-c", command]) for command in commands]
+    return "\n".join(lines) + "\n"
+
+
+def derive(root, grant, reference, commands, network, *, native=None, on_output=None):
+    """Build the runner image of a grant: the pulled `reference` plus the setup `commands`, run as root.
+
+    Before the runner starts, the whole grant is free, so the build gets its CPU and memory. `network` is `grant`
+    (the builder can reach the network, to install packages) or `none`. The image is the grant's own, tagged
+    `pg-<grant>/build:<job>`, removed with the grant; the daemon's layer cache keeps the next run fast.
+    Returns {"image_id", "image_tag", "job_id"}.
+    """
+    grant = _as_grant(grant)
+    reference = normalize_reference(reference)
+    dockerfile = setup_dockerfile(reference, commands).encode()
+    stream = io.BytesIO()
+    with tarfile.open(fileobj=stream, mode="w") as archive:
+        member = tarfile.TarInfo("Dockerfile")
+        member.size = len(dockerfile)
+        member.mode = 0o644
+        archive.addfile(member, io.BytesIO(dockerfile))
+    options = BuildOptions(dockerfile="Dockerfile", network_none=network != "grant")
+    return build(root, grant, stream.getvalue(), options, native=native or Native(),
+                 caps=lambda: build_caps(grant.cpu, grant.memory_bytes, 0, 0),
+                 network="default", on_output=on_output or (lambda chunk: None))
+
+
+# ---------------------------------------------------------------- commit
+
+
+def commit(root, grant, container_id, *, requested, pause, comment, author, native, wait_seconds=REQUEST_WAIT_SECONDS):
+    """Commit one of the grant's containers to a grant-local image; `requested` becomes its alias."""
+    root = Path(root)
+    grant = _as_grant(grant)
+    with preparation_lock(root, grant, wait_seconds):
+        _admit(root, grant, native)
+        job_id = secrets.token_hex(12)
+        repo = f"{image_namespace(grant.gid)}/commit"
+        job = _new_job(grant, "commit", image_tag=f"{repo}:{job_id}", container_id=container_id,
+                       requested_tags=[requested] if requested else [], **_in_process())
+        job["job_id"] = job_id
+        _publish(root, grant, job)
+        try:
+            native.commit(container_id, repo, job_id, pause, comment, author)
+            image_object = native.image_inspect(job["image_tag"])
+            if image_object is None:
+                raise PreparationError("image_commit_failed", "Committed image is absent", EXIT_INFRASTRUCTURE)
+            image_id = _checked_identity(image_object)
+            job.update(state="succeeded", image_id=image_id)
+            return {"image_id": image_id, "image_tag": job["image_tag"], "job_id": job_id}
+        except PreparationError as error:
+            job.update(state="failed", error_code=error.code)
+            raise
+        except DockerError as error:
+            job.update(state="failed", error_code="image_commit_failed")
+            raise PreparationError("image_commit_failed", "Docker refused the commit", EXIT_INFRASTRUCTURE,
+                                   details={"http_status": error.status}) from None
+        except Exception as error:
+            job.update(state="failed", error_code="image_commit_failed")
+            raise PreparationError("image_commit_failed", f"Commit failed: {type(error).__name__}",
+                                   EXIT_INFRASTRUCTURE) from error
+        finally:
+            if job["state"] == "running":
+                job.update(state="failed", error_code="image_commit_failed")
+            job["finished_at"] = utc_now()
+            _write_job(root, job)
+
+
+# ---------------------------------------------------------------- load
+
+
+def load(root, grant, archive, *, native, wait_seconds=REQUEST_WAIT_SECONDS):
+    """Load a checked archive (imageload.Archive) under the grant's names. Returns {"job_id", "images"}.
+
+    Every image of the archive is named `pg-<grant>/load:<job>-<n>` in the daemon; the names the archive gave are
+    the grant's aliases of it (`requested`). `images`: [{"tag", "id", "requested"}] in the archive's order.
+    """
+    root = Path(root)
+    grant = _as_grant(grant)
+    with preparation_lock(root, grant, wait_seconds):
+        _admit(root, grant, native)
+        job_id = secrets.token_hex(12)
+        archive.name(image_namespace(grant.gid), job_id)
+        images = [{"tag": image.tag, "id": None, "requested": list(image.requested)} for image in archive.images]
+        job = _new_job(grant, "load", images=images, bytes=archive.size, **_in_process())
+        job["job_id"] = job_id
+        _publish(root, grant, job)
+        try:
+            native.load(archive.rewritten(), LOAD_SECONDS)
+            for image in images:
+                image_object = native.image_inspect(image["tag"])
+                if image_object is None:
+                    raise LoadFailed("loaded image %s is absent" % image["tag"])
+                image["id"] = _checked_identity(image_object)
+            job.update(state="succeeded", image_id=images[0]["id"])
+            return {"job_id": job_id, "images": [dict(image) for image in images]}
+        except PreparationError as error:
+            job.update(state="failed", error_code=error.code)
+            raise
+        except LoadFailed as error:
+            job.update(state="failed", error_code="image_load_failed")
+            raise PreparationError("image_load_failed", "Docker refused the image archive: %s" % str(error)[:300],
+                                   EXIT_INFRASTRUCTURE, details={"error": str(error)[:500]}) from None
+        except Exception as error:
+            job.update(state="failed", error_code="image_load_failed")
+            raise PreparationError("image_load_failed", f"Image load failed: {type(error).__name__}",
+                                   EXIT_INFRASTRUCTURE) from error
+        finally:
+            if job["state"] == "running":
+                job.update(state="failed", error_code="image_load_failed")
+            job["finished_at"] = utc_now()
+            _write_job(root, job)

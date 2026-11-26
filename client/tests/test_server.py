@@ -1,0 +1,491 @@
+"""The progon-server protocol client (protocol §3) against a fake transport that answers as the protocol says."""
+
+import base64
+import io
+import json
+import os
+import shutil
+import stat
+import tempfile
+import unittest
+from pathlib import Path
+
+from progon import archive, server
+from progon.server import (ClientOutdated, Grant, Refused, Server, ServerError, SshTransport, acquire,
+                           load_environment)
+
+ROOT = "/srv/progon"
+REQUEST = {"owner": "agent", "request_key": "run-1", "project": "demo", "task": "progon unit run-1",
+           "cpu": 2, "memory_mib": 2048, "disk_mib": 4096}
+
+
+def ok(**payload):
+    return (0, json.dumps(dict(payload, ok=True)).encode(), b"")
+
+
+def fail(code, exit_code, details=None, stream=False):
+    body = json.dumps({"ok": False, "error": {"code": code, "message": "m", "details": details or {}}}).encode()
+    return (exit_code, b"", body) if stream else (exit_code, body, b"")
+
+
+def status(cpu, memory_mib, disk_mib=100000, capacity=None, draining=None):
+    return ok(room={"cpu": cpu, "memory_mib": memory_mib, "disk_mib": disk_mib}, active_grants=0, own=[],
+              capacity=capacity or {"cpu": 14, "memory_mib": 61440, "disk_mib": 400000}, draining=draining)
+
+
+def drained(reason="docker upgrade"):
+    return {"reason": reason, "since": "2026-11-22T10:00:00Z"}
+
+
+class FakeTransport:
+    """Answers each (host, command) with its scripted replies in turn; the last one repeats."""
+
+    def __init__(self, replies):
+        self.replies = {key: list(value) if isinstance(value, list) else [value] for key, value in replies.items()}
+        self.calls = []
+
+    def run(self, host, argv, stdin=None, stdout=None, timeout=60, interrupt=None):
+        command = argv[2]
+        data = stdin if isinstance(stdin, bytes) else stdin.read() if stdin is not None else None
+        self.calls.append((host, argv, data))
+        queue = self.replies[(host, command)]
+        code, out, err = queue.pop(0) if len(queue) > 1 else queue[0]
+        if stdout is not None:
+            stdout.write(out)
+            out = b""
+        return code, out, err
+
+    def commands(self, host=None):
+        return [(h, argv[2]) for h, argv, _ in self.calls if host is None or h == host]
+
+
+class Clock:
+    def __init__(self):
+        self.now = 1000.0
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+
+def servers(transport, count=2):
+    return [Server(transport, "h%d" % n, ROOT, "vm%d" % n) for n in range(1, count + 1)]
+
+
+class CallTest(unittest.TestCase):
+    def test_command_line_is_the_server_pyz_with_the_protocol(self):
+        transport = FakeTransport({("h1", "status"): status(4, 8192)})
+        servers(transport, 1)[0].status("agent")
+        self.assertEqual(transport.calls[0][1], ["python3", ROOT + "/bin/progon-server.pyz", "status", "--protocol", "1",
+                                                 "--owner", "agent"])
+
+    def test_error_reply_keeps_code_details_and_exit_class(self):
+        transport = FakeTransport({("h1", "status"): fail("config_invalid", 4, {"key": "reserve.cpu"})})
+        with self.assertRaises(ServerError) as caught:
+            servers(transport, 1)[0].status("agent")
+        self.assertEqual((caught.exception.code, caught.exception.exit_code, caught.exception.details),
+                         ("config_invalid", 4, {"key": "reserve.cpu"}))
+        self.assertFalse(caught.exception.transport)
+
+    def test_client_outdated_names_the_update_command(self):
+        details = {"server_protocol": 2, "client_path": ROOT + "/dist/progon.pyz", "client_version": "0.3.0"}
+        transport = FakeTransport({("h1", "hello"): fail("client_outdated", 4, details)})
+        with self.assertRaises(ClientOutdated) as caught:
+            servers(transport, 1)[0].hello()
+        self.assertEqual(caught.exception.code, "client_outdated")
+        self.assertTrue(caught.exception.line().endswith("; update with: progon update"))
+
+    def test_stream_command_error_comes_on_stderr(self):
+        transport = FakeTransport({("h1", "upload"): fail("upload_too_large", 4, stream=True)})
+        grant = Grant(servers(transport, 1)[0], "g1", "secret")
+        with self.assertRaises(ServerError) as caught:
+            grant.upload(io.BytesIO(b"tar"))
+        self.assertEqual((caught.exception.code, caught.exception.exit_code), ("upload_too_large", 4))
+
+    def test_ssh_failure_without_a_reply_is_a_transport_failure(self):
+        transport = FakeTransport({("h1", "status"): (255, b"", b"ssh: connect to host h1 port 22: No route\n")})
+        with self.assertRaises(ServerError) as caught:
+            servers(transport, 1)[0].status("agent")
+        self.assertEqual(caught.exception.code, server.SSH_FAILED)
+        self.assertTrue(caught.exception.transport)
+
+    def test_text_instead_of_json_is_a_bad_reply(self):
+        transport = FakeTransport({("h1", "status"): (1, b"Traceback ...\n", b"")})
+        with self.assertRaises(ServerError) as caught:
+            servers(transport, 1)[0].status("agent")
+        self.assertEqual(caught.exception.code, server.BAD_REPLY)
+
+    def test_credentialed_calls_carry_grant_and_token_and_the_log_never_the_token(self):
+        logged = []
+        transport = FakeTransport({("h1", "stop"): ok(stopped=True)})
+        grant = Grant(Server(transport, "h1", ROOT, "vm1", logged.append), "g1", "tok-123")
+        grant.stop()
+        self.assertEqual(transport.calls[0][1][5:], ["--grant", "g1", "--token", "tok-123"])
+        self.assertEqual(logged, ["vm1 stop: ok"])
+
+    def test_live_decodes_the_file_tails(self):
+        files = {"progon/phase.txt": {"size": 5, "tail_b64": base64.b64encode(b"test\n").decode()}}
+        transport = FakeTransport({("h1", "live"): ok(state={"state": "running"}, files=files)})
+        grant = Grant(servers(transport, 1)[0], "g1", "t")
+        self.assertEqual(grant.live(["progon/phase.txt", "progon/stages.tsv"], 4096), {"progon/phase.txt": "test\n"})
+        self.assertEqual(transport.calls[0][1][9:], ["--file", "progon/phase.txt", "--file", "progon/stages.tsv",
+                                                     "--max-bytes", "4096"])
+
+    def test_wait_seconds_are_capped_at_the_protocol_limit(self):
+        transport = FakeTransport({("h1", "wait"): ok(state="running")})
+        Grant(servers(transport, 1)[0], "g1", "t").wait(900)
+        self.assertEqual(transport.calls[0][1][9:], ["--seconds", "300"])
+
+    def test_start_sends_the_runner_spec_as_json_on_stdin(self):
+        transport = FakeTransport({("h1", "start"): ok(container_id="c", started_at="t", lease_deadline="d")})
+        Grant(servers(transport, 1)[0], "g1", "t").start({"image": "python:3.12", "cpu": 2})
+        self.assertEqual(json.loads(transport.calls[0][2]), {"image": "python:3.12", "cpu": 2})
+
+
+class AcquireTest(unittest.TestCase):
+    def test_the_vm_with_most_room_is_asked_first(self):
+        transport = FakeTransport({("h1", "status"): status(8, 4096), ("h2", "status"): status(4, 16384),
+                                   ("h2", "acquire"): ok(grant_id="g2", token="t", workdir="w")})
+        chosen, grant = acquire(servers(transport), REQUEST)
+        self.assertEqual((chosen.label, grant.grant_id), ("vm2", "g2"))
+        self.assertNotIn(("h1", "acquire"), transport.commands())
+
+    def test_acquire_sends_the_request_with_its_idempotent_key(self):
+        transport = FakeTransport({("h1", "status"): status(8, 8192), ("h1", "acquire"): ok(grant_id="g", token="t")})
+        acquire(servers(transport, 1), REQUEST)
+        argv = [a for _, a, _ in transport.calls if a[2] == "acquire"][0]
+        self.assertEqual(argv[5:], ["--owner", "agent", "--request-key", "run-1", "--project", "demo", "--task",
+                                    "progon unit run-1", "--cpu", "2", "--memory-mib", "2048", "--disk-mib", "4096"])
+
+    def test_insufficient_capacity_moves_on_to_the_next_vm(self):
+        holders = [{"grant_id": "x", "task": "other", "cpu": 4, "memory_mib": 8192}]
+        transport = FakeTransport({
+            ("h1", "status"): status(8, 16384), ("h2", "status"): status(4, 8192),
+            ("h1", "acquire"): fail("insufficient_capacity", 10, {"kind": "transient_shortage", "resources": ["cpu"],
+                                                                  "holders": holders}),
+            ("h2", "acquire"): ok(grant_id="g2", token="t")})
+        chosen, _ = acquire(servers(transport), REQUEST)
+        self.assertEqual(chosen.label, "vm2")
+
+    def test_no_room_and_no_wait_is_refused_at_once(self):
+        transport = FakeTransport({("h1", "status"): status(1, 16384), ("h2", "status"): status(8, 1024)})
+        with self.assertRaises(Refused) as caught:
+            acquire(servers(transport), REQUEST, quota_wait_seconds=0)
+        refusal = caught.exception.refusal
+        self.assertEqual((refusal["code"], refusal["quota_wait_expired"]), ("insufficient_capacity", False))
+        self.assertEqual(refusal["vm_reasons"], {"vm1": {"reason": "insufficient_capacity", "kind": "transient_shortage"},
+                                                 "vm2": {"reason": "insufficient_capacity", "kind": "transient_shortage"}})
+        self.assertFalse(refusal["never_fits"])
+        self.assertEqual(caught.exception.capacity_line,
+                         "vm1: no room now for cpu (requested 2, room 1); vm2: no room now for memory_mib "
+                         "(requested 2048, room 1024)")
+        self.assertNotIn("acquire", [c for _, c in transport.commands()])
+
+    def test_a_budget_no_vm_can_ever_grant_ends_the_quota_wait_at_once(self):
+        clock = Clock()
+        lines = []
+        small = {"cpu": 2, "memory_mib": 8192, "disk_mib": 400000}
+        transport = FakeTransport({("h1", "status"): status(1, 16384, capacity=small),
+                                   ("h2", "status"): status(2, 16384, capacity={**small, "cpu": 1})})
+        with self.assertRaises(Refused) as caught:
+            acquire(servers(transport), REQUEST, quota_wait_seconds=600, on_wait=lines.append, clock=clock)
+        refusal = caught.exception.refusal
+        self.assertEqual((clock.now, lines), (1000.0, []))
+        self.assertEqual((refusal["never_fits"], refusal["quota_wait_expired"]), (True, False))
+        self.assertEqual(refusal["vm_reasons"], {
+            "vm1": {"reason": "insufficient_capacity", "kind": "measurement_boundary", "capacity": {"cpu": 2}},
+            "vm2": {"reason": "insufficient_capacity", "kind": "exceeds_static_cap", "capacity": {"cpu": 1}}})
+        self.assertEqual(caught.exception.capacity_line,
+                         "vm1: cpu 2 equals the VM's capacity 2 (total minus reserves), which measured use never "
+                         "leaves free; waiting cannot help; vm2: cpu 2 exceeds the VM's capacity 1 (total minus "
+                         "reserves); waiting cannot help")
+        self.assertNotIn("acquire", [c for _, c in transport.commands()])
+
+    def test_a_never_fits_refusal_of_acquire_ends_the_wait_too(self):
+        details = {"kind": "exceeds_static_cap", "resources": ["disk_mib"], "capacity": {"disk_mib": 1000},
+                   "requested": {"disk_mib": 4096}}
+        transport = FakeTransport({("h1", "status"): status(8, 16384),
+                                   ("h1", "acquire"): fail("insufficient_capacity", 10, details)})
+        clock = Clock()
+        with self.assertRaises(Refused) as caught:
+            acquire(servers(transport, 1), REQUEST, quota_wait_seconds=600, clock=clock)
+        self.assertTrue(caught.exception.refusal["never_fits"])
+        self.assertEqual(clock.now, 1000.0)
+
+    def test_a_vm_that_could_fit_later_keeps_the_wait_going(self):
+        clock = Clock()
+        transport = FakeTransport({("h1", "status"): status(1, 16384, capacity={"cpu": 1, "memory_mib": 8192,
+                                                                                "disk_mib": 400000}),
+                                   ("h2", "status"): status(1, 16384)})
+        with self.assertRaises(Refused) as caught:
+            acquire(servers(transport), REQUEST, quota_wait_seconds=25, clock=clock)
+        self.assertEqual((caught.exception.refusal["never_fits"], caught.exception.refusal["quota_wait_expired"]),
+                         (False, True))
+        self.assertGreaterEqual(clock.now - 1000.0, 25)
+
+    def test_quota_wait_asks_again_until_a_vm_has_room(self):
+        clock = Clock()
+        lines = []
+        transport = FakeTransport({("h1", "status"): [status(1, 16384), status(1, 16384), status(4, 16384)],
+                                   ("h1", "acquire"): ok(grant_id="g", token="t")})
+        _, grant = acquire(servers(transport, 1), REQUEST, quota_wait_seconds=60, on_wait=lines.append, clock=clock)
+        self.assertEqual(grant.grant_id, "g")
+        self.assertEqual(len(lines), 2)
+        self.assertEqual(clock.now - 1000.0, 2 * server.QUOTA_POLL_SECONDS)
+
+    def test_quota_wait_that_expires_says_so(self):
+        clock = Clock()
+        transport = FakeTransport({("h1", "status"): status(1, 16384)})
+        with self.assertRaises(Refused) as caught:
+            acquire(servers(transport, 1), REQUEST, quota_wait_seconds=25, clock=clock)
+        self.assertTrue(caught.exception.refusal["quota_wait_expired"])
+        self.assertGreaterEqual(clock.now - 1000.0, 25)
+
+    def test_interrupt_ends_the_quota_wait(self):
+        transport = FakeTransport({("h1", "status"): status(1, 16384)})
+        with self.assertRaises(server.Interrupted):
+            acquire(servers(transport, 1), REQUEST, quota_wait_seconds=600, interrupted=lambda: True, clock=Clock())
+
+    def test_unreachable_vms_are_refused_without_waiting(self):
+        clock = Clock()
+        transport = FakeTransport({("h1", "status"): (255, b"", b"ssh: timeout\n"),
+                                   ("h2", "status"): (255, b"", b"ssh: timeout\n")})
+        with self.assertRaises(Refused) as caught:
+            acquire(servers(transport), REQUEST, quota_wait_seconds=600, clock=clock)
+        self.assertEqual(caught.exception.refusal["code"], server.NO_SERVER)
+        self.assertEqual(clock.now, 1000.0)
+
+    def test_an_acquire_without_reply_is_retried_on_the_same_vm_first(self):
+        transport = FakeTransport({("h1", "status"): status(8, 16384), ("h2", "status"): status(4, 8192),
+                                   ("h1", "acquire"): [(255, b"", b"broken pipe\n"), ok(grant_id="g1", token="t")]})
+        chosen, grant = acquire(servers(transport), REQUEST)
+        self.assertEqual((chosen.label, grant.grant_id), ("vm1", "g1"))
+        self.assertEqual([c for c in transport.commands() if c[1] == "acquire"], [("h1", "acquire"), ("h1", "acquire")])
+
+    def test_an_acquire_silent_twice_moves_on_to_the_next_vm_and_is_remembered(self):
+        transport = FakeTransport({("h1", "status"): status(8, 16384), ("h2", "status"): status(4, 8192),
+                                   ("h1", "acquire"): (255, b"", b"broken pipe\n"),
+                                   ("h2", "acquire"): ok(grant_id="g2", token="t")})
+        choice = server.Choice(now=lambda: 36000.0)
+        chosen, grant = acquire(servers(transport), REQUEST, choice=choice)
+        self.assertEqual((chosen.label, grant.grant_id), ("vm2", "g2"))
+        self.assertEqual([c for c in transport.commands() if c[1] == "acquire"],
+                         [("h1", "acquire"), ("h1", "acquire"), ("h2", "acquire")])
+        self.assertEqual({label: (srv.host, sent) for label, (srv, sent) in choice.silent.items()},
+                         {"vm1": ("h1", 36000.0)})
+
+    def test_an_acquire_silent_everywhere_ends_with_its_error(self):
+        transport = FakeTransport({("h1", "status"): status(8, 16384),
+                                   ("h1", "acquire"): (255, b"", b"broken pipe\n")})
+        choice = server.Choice()
+        with self.assertRaises(ServerError) as caught:
+            acquire(servers(transport, 1), REQUEST, choice=choice)
+        self.assertEqual(caught.exception.code, server.SSH_FAILED)
+        self.assertEqual(list(choice.silent), ["vm1"])
+
+    def test_a_silent_vm_that_later_grants_is_the_choice_not_an_orphan(self):
+        clock = Clock()
+        transport = FakeTransport({
+            ("h1", "status"): status(8, 16384), ("h2", "status"): status(4, 8192),
+            ("h1", "acquire"): [(255, b"", b"x\n"), (255, b"", b"x\n"), ok(grant_id="g1", token="t", replayed=True)],
+            ("h2", "acquire"): fail("insufficient_capacity", 10, {"kind": "transient_shortage", "resources": ["cpu"]})})
+        choice = server.Choice()
+        chosen, grant = acquire(servers(transport), REQUEST, quota_wait_seconds=60, clock=clock, choice=choice)
+        self.assertEqual((chosen.label, grant.grant_id, choice.silent), ("vm1", "g1", {}))
+
+    def test_a_final_acquire_error_is_not_moved_to_another_vm(self):
+        transport = FakeTransport({("h1", "status"): status(8, 16384), ("h2", "status"): status(4, 8192),
+                                   ("h1", "acquire"): fail("invalid_spec", 4)})
+        with self.assertRaises(ServerError) as caught:
+            acquire(servers(transport), REQUEST)
+        self.assertEqual(caught.exception.code, "invalid_spec")
+        self.assertNotIn(("h2", "acquire"), transport.commands())
+
+    def test_client_outdated_on_any_vm_ends_the_request(self):
+        transport = FakeTransport({("h1", "status"): status(8, 16384),
+                                   ("h2", "status"): fail("client_outdated", 4, {"server_protocol": 2})})
+        with self.assertRaises(ClientOutdated):
+            acquire(servers(transport), REQUEST)
+
+
+class ReclaimTest(unittest.TestCase):
+    """A VM that gave no reply to acquire may hold a grant: the same request key is replayed there and released."""
+
+    def reclaim(self, replies):
+        transport = FakeTransport(replies)
+        return server.reclaim(servers(transport, 1)[0], REQUEST), transport
+
+    def test_the_grant_the_silent_acquire_made_is_replayed_and_released(self):
+        result, transport = self.reclaim({("h1", "acquire"): ok(grant_id="g1", token="t2", replayed=True),
+                                          ("h1", "release"): ok(state="released")})
+        self.assertEqual(result, {"outcome": server.RECLAIM_RELEASED, "replayed": True, "code": None})
+        acquire_argv = [a for _, a, _ in transport.calls if a[2] == "acquire"][0]
+        self.assertEqual(acquire_argv[acquire_argv.index("--request-key") + 1], REQUEST["request_key"])
+        release_argv = [a for _, a, _ in transport.calls if a[2] == "release"][0]
+        self.assertEqual((release_argv[release_argv.index("--grant") + 1],
+                          release_argv[release_argv.index("--token") + 1]), ("g1", "t2"))
+
+    def test_a_vm_that_had_no_grant_gets_its_new_one_released_too(self):
+        result, _ = self.reclaim({("h1", "acquire"): ok(grant_id="g9", token="t"),
+                                  ("h1", "release"): ok(state="released")})
+        self.assertEqual(result, {"outcome": server.RECLAIM_RELEASED, "replayed": False, "code": None})
+
+    def test_a_vm_still_silent_is_left_to_expire(self):
+        result, transport = self.reclaim({("h1", "acquire"): (255, b"", b"ssh: connect to host h1: Connection "
+                                                                         b"timed out\n")})
+        self.assertEqual(result, {"outcome": server.RECLAIM_SILENT, "replayed": False, "code": server.SSH_FAILED})
+        self.assertEqual(transport.commands(), [("h1", "acquire")])
+
+    def test_a_refusal_means_the_vm_holds_no_grant_of_the_key(self):
+        result, _ = self.reclaim({("h1", "acquire"): fail("insufficient_capacity", 10, {"kind": "transient_shortage"})})
+        self.assertEqual(result, {"outcome": server.RECLAIM_NONE, "replayed": False, "code": "insufficient_capacity"})
+
+    def test_a_release_that_fails_is_reported(self):
+        result, _ = self.reclaim({("h1", "acquire"): ok(grant_id="g1", token="t", replayed=True),
+                                  ("h1", "release"): fail("cleanup_pending", 10)})
+        self.assertEqual(result, {"outcome": server.RECLAIM_FAILED, "replayed": True, "code": "cleanup_pending"})
+
+
+class DrainTest(unittest.TestCase):
+    """A VM its operator drained (progon-server `drain`) has no room: the client takes another one, or waits."""
+
+    def test_a_drained_vm_is_not_asked_even_with_the_most_room(self):
+        transport = FakeTransport({("h1", "status"): status(14, 60000, draining=drained()),
+                                   ("h2", "status"): status(4, 8192), ("h2", "acquire"): ok(grant_id="g2", token="t")})
+        chosen, _ = acquire(servers(transport), REQUEST)
+        self.assertEqual(chosen.label, "vm2")
+        self.assertNotIn(("h1", "acquire"), transport.commands())
+
+    def test_a_vm_drained_after_its_status_moves_the_acquire_on(self):
+        transport = FakeTransport({
+            ("h1", "status"): status(8, 16384), ("h2", "status"): status(4, 8192),
+            ("h1", "acquire"): fail("draining", 10, {"reason": "kernel", "since": "x", "retryable": True}),
+            ("h2", "acquire"): ok(grant_id="g2", token="t")})
+        chosen, _ = acquire(servers(transport), REQUEST)
+        self.assertEqual(chosen.label, "vm2")
+
+    def test_all_vms_drained_without_a_wait_is_refused_with_the_reasons(self):
+        transport = FakeTransport({("h1", "status"): status(8, 16384, draining=drained()),
+                                   ("h2", "status"): status(8, 16384, draining={"reason": None, "since": "x"})})
+        with self.assertRaises(Refused) as caught:
+            acquire(servers(transport), REQUEST, quota_wait_seconds=0)
+        refusal = caught.exception.refusal
+        self.assertEqual((refusal["code"], refusal["never_fits"], refusal["quota_wait_expired"]),
+                         ("draining", False, False))
+        self.assertEqual(refusal["vm_reasons"], {"vm1": {"reason": "draining", "drain_reason": "docker upgrade"},
+                                                 "vm2": {"reason": "draining", "drain_reason": None}})
+        self.assertEqual(caught.exception.capacity_line, "vm1: draining (docker upgrade); vm2: draining")
+
+    def test_the_quota_wait_waits_through_a_drain_until_the_undrain(self):
+        clock = Clock()
+        lines = []
+        transport = FakeTransport({("h1", "status"): [status(8, 16384, draining=drained()),
+                                                      status(8, 16384, draining=drained()), status(8, 16384)],
+                                   ("h1", "acquire"): ok(grant_id="g", token="t")})
+        _, grant = acquire(servers(transport, 1), REQUEST, quota_wait_seconds=60, on_wait=lines.append, clock=clock)
+        self.assertEqual(grant.grant_id, "g")
+        self.assertEqual(len(lines), 2)
+        self.assertIn("vm1: draining (docker upgrade)", lines[0])
+        self.assertEqual([c for c in transport.commands() if c[1] == "acquire"], [("h1", "acquire")])
+
+    def test_a_drain_keeps_the_wait_going_beside_a_vm_that_can_never_fit(self):
+        clock = Clock()
+        small = {"cpu": 1, "memory_mib": 8192, "disk_mib": 400000}
+        transport = FakeTransport({("h1", "status"): status(8, 16384, draining=drained()),
+                                   ("h2", "status"): status(1, 16384, capacity=small)})
+        with self.assertRaises(Refused) as caught:
+            acquire(servers(transport), REQUEST, quota_wait_seconds=25, clock=clock)
+        refusal = caught.exception.refusal
+        self.assertEqual((refusal["code"], refusal["never_fits"], refusal["quota_wait_expired"]),
+                         ("insufficient_capacity", False, True))
+        self.assertGreaterEqual(clock.now - 1000.0, 25)
+
+    def test_a_budget_a_drained_vm_can_never_grant_is_not_waited_for(self):
+        clock = Clock()
+        small = {"cpu": 1, "memory_mib": 8192, "disk_mib": 400000}
+        transport = FakeTransport({("h1", "status"): status(1, 16384, capacity=small, draining=drained())})
+        with self.assertRaises(Refused) as caught:
+            acquire(servers(transport, 1), REQUEST, quota_wait_seconds=600, clock=clock)
+        self.assertTrue(caught.exception.refusal["never_fits"])
+        self.assertEqual(clock.now, 1000.0)
+
+
+class SshTransportTest(unittest.TestCase):
+    """The real transport with `ssh` replaced by a script that prints its arguments."""
+
+    def setUp(self):
+        if not shutil.which("sh"):
+            self.skipTest("sh is not installed")
+        self.directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.directory)
+        fake = self.directory / "ssh"
+        fake.write_text("#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done\n")
+        fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
+        self.env = dict(os.environ, PATH="%s%s%s" % (self.directory, os.pathsep, os.environ.get("PATH", "")))
+
+    def test_ssh_runs_in_batch_mode_with_one_quoted_remote_command(self):
+        code, out, _ = SshTransport(self.env).run("user@h1", ["python3", "/srv/a b/x.pyz", "status"])
+        lines = out.decode().splitlines()
+        self.assertEqual(code, 0)
+        self.assertEqual(lines[:2], ["-o", "BatchMode=yes"])
+        self.assertEqual(lines[-2:], ["user@h1", "python3 '/srv/a b/x.pyz' status"])
+
+    def test_input_reaches_a_call_slower_than_one_poll(self):
+        # The remote command reads its stdin only after more than a second (as `start` does on a busy VM).
+        slow = self.directory / "ssh"
+        slow.write_text("#!/bin/sh\nsleep 1.5\ncat\n")
+        code, out, _ = SshTransport(self.env).run("user@h1", ["python3", "x.pyz", "start"], stdin=b'{"cpu": 2}',
+                                                  timeout=30)
+        self.assertEqual((code, out), (0, b'{"cpu": 2}'))
+
+    def test_env_script_variables_reach_the_transport(self):
+        script = self.directory / "env.sh"
+        script.write_text("echo noise\nexport PROGON_TEST_AGENT=sock-1\n")
+        self.assertEqual(load_environment(str(script))["PROGON_TEST_AGENT"], "sock-1")
+
+
+class ArchiveTest(unittest.TestCase):
+    def setUp(self):
+        self.directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.directory)
+
+    def test_snapshot_round_trip_keeps_relative_names(self):
+        src = self.directory / "src"
+        (src / "pkg").mkdir(parents=True)
+        (src / "pkg" / "a.py").write_text("x = 1\n")
+        buffer = io.BytesIO()
+        archive.pack(src, buffer)
+        buffer.seek(0)
+        import tarfile
+        with tarfile.open(fileobj=buffer, mode="r:gz") as tar:
+            self.assertEqual(sorted(tar.getnames()), ["pkg", "pkg/a.py"])
+        buffer.seek(0)
+        self.assertEqual(archive.unpack(buffer, self.directory / "out"), 1)
+        self.assertEqual((self.directory / "out" / "pkg" / "a.py").read_text(), "x = 1\n")
+
+    def _tar(self, *members):
+        import tarfile
+        buffer = io.BytesIO()
+        with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
+            for info in members:
+                tar.addfile(info, io.BytesIO(b"data") if info.isfile() else None)
+        buffer.seek(0)
+        return buffer
+
+    def test_results_with_unsafe_members_are_refused(self):
+        import tarfile
+        escaping = tarfile.TarInfo("../outside.txt")
+        escaping.size = 4
+        link = tarfile.TarInfo("link")
+        link.type = tarfile.SYMTYPE
+        link.linkname = "/etc/passwd"
+        for member in (escaping, link):
+            with self.subTest(member=member.name), self.assertRaises(archive.ArchiveError):
+                archive.unpack(self._tar(member), self.directory / "out")
+        self.assertFalse((self.directory / "outside.txt").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

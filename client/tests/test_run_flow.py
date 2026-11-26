@@ -1,0 +1,486 @@
+"""A whole run against a fake progon-server (protocol §3): acquire → image → upload → start → wait/live → results → release."""
+
+import io
+import json
+import os
+import shutil
+import signal
+import tarfile
+import tempfile
+import unittest
+from pathlib import Path
+
+from progon import archive, model, reach, store
+from progon.config import Config
+from progon.errors import EXIT_GREEN, EXIT_INFRASTRUCTURE, EXIT_TIMEOUT
+from progon.orchestrate import CALLS_LOG, supervise
+from progon.summary import verdict
+
+ROOT = "/srv/progon"
+# The keys protocol §3 allows in the runner spec of `start`.
+RUNNER_KEYS = {"image", "command", "cpu", "memory_mib", "pids_limit", "environment", "network", "broker", "gateway",
+               "relay", "nuget_cache", "timeout_seconds"}
+RUNNER = {"image": "golang:1.24", "command": ["sh", "/work/repo/.progon/run.sh"], "cpu": 2, "memory_mib": 2048,
+          "environment": {}, "network": "none", "broker": False, "gateway": False, "relay": False,
+          "nuget_cache": False, "timeout_seconds": 60}
+SPEC = {"owner": "agent", "project": "demo", "task": "progon unit demo-unit-1", "request_key": "demo-unit-1",
+        "budget": {"cpu": 2, "memory_mib": 2048, "disk_mib": 4096}, "quota_wait_seconds": 0,
+        "prepare_image": True, "runner": RUNNER}
+PLAN = {"run_id": "demo-unit-1", "progon_version": "t", "project": "demo", "kind": "unit", "adapter": "go",
+        "options": {}, "selection": {}, "selection_text": "", "interval": 15, "timeout_seconds": 60, "keep": True,
+        "background": False, "baseline": False, "state": {}, "snapshot": {"repositories": [], "files": 1, "bytes": 6}}
+
+
+def ok(**payload):
+    return 0, json.dumps(dict(payload, ok=True)).encode(), b""
+
+
+def fail(code, exit_code, details=None):
+    return exit_code, json.dumps({"ok": False, "error": {"code": code, "message": "m", "details": details or {}}}).encode(), b""
+
+
+def results_tar(stages, test_lines):
+    """The tar.gz the server's `results` returns: the runner's results/ tree."""
+    tree = Path(tempfile.mkdtemp())
+    try:
+        (tree / "progon").mkdir()
+        (tree / "progon" / "stages.tsv").write_text("".join("\t".join(r) + "\n" for r in stages))
+        (tree / "go").mkdir()
+        (tree / "go" / "test.jsonl").write_text("".join(json.dumps(l) + "\n" for l in test_lines))
+        (tree / "runner.log").write_text("runner output\n")
+        buffer = io.BytesIO()
+        archive.pack(tree, buffer)
+        return buffer.getvalue()
+    finally:
+        shutil.rmtree(tree)
+
+
+GREEN_RESULTS = results_tar([("test", "start", "", "1"), ("test", "done", "0", "5")],
+                            [{"Action": "pass", "Package": "p", "Test": "TestA", "Elapsed": 0}])
+
+
+class Clock:
+    def __init__(self):
+        self.now = 5000.0
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+
+class FakeServer:
+    """Plays progon-server on two hosts. `replies[command]` is a reply or a list of replies used in turn."""
+
+    def __init__(self, clock, replies):
+        self.clock = clock
+        self.replies = {k: list(v) if isinstance(v, list) else [v] for k, v in replies.items()}
+        self.calls = []
+        self.stdin = {}
+        self.on_wait = None
+
+    def run(self, host, argv, stdin=None, stdout=None, timeout=60, interrupt=None):
+        command = argv[2]
+        self.calls.append((host, command))
+        if stdin is not None:
+            self.stdin[command] = stdin if isinstance(stdin, bytes) else stdin.read()
+        if command == "status":
+            room = {"h1": {"cpu": 8, "memory_mib": 16384, "disk_mib": 100000},
+                    "h2": {"cpu": 8, "memory_mib": 8192, "disk_mib": 100000}}[host.split("@")[-1]]
+            reply = self.replies.get("status", [ok(room=room, active_grants=0, own=[])])
+        else:
+            reply = self.replies[command]
+        code, out, err = reply.pop(0) if len(reply) > 1 else reply[0]
+        if command == "wait":
+            self.clock.now += int(argv[argv.index("--seconds") + 1])
+            if self.on_wait:
+                self.on_wait()
+        if stdout is not None:
+            stdout.write(out)
+            out = b""
+        return code, out, err
+
+    def commands(self):
+        return [c for _, c in self.calls]
+
+
+def default_replies():
+    return {"acquire": ok(grant_id="g-1", token="tok-SECRET-1", workdir=ROOT + "/runs/g-1", activation_deadline="d"),
+            "image": ok(image_id="sha256:1", pulled=True), "upload": ok(files=1, bytes=6),
+            "start": ok(container_id="c-1", started_at="s", lease_deadline="l"),
+            "wait": [ok(state="running"), ok(state="exited", exit_code=0, oom_killed=False, finished_at="f")],
+            "live": ok(state={}, files={}), "diagnostics": ok(events=[], refusal_digest={"groups": [], "dropped": 0}),
+            "results": (0, GREEN_RESULTS, b""), "stop": ok(stopped=True), "release": ok(state="released")}
+
+
+class RunFlowCase(unittest.TestCase):
+    def setUp(self):
+        self.home = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.home)
+        self.run_dir = self.home / "runs" / "demo-unit-1"
+        (self.run_dir / "src").mkdir(parents=True)
+        (self.run_dir / "src" / "a.go").write_text("package p\n")
+        store.write_json(self.run_dir / "plan.json", PLAN)
+        store.write_json(self.run_dir / "run.json", SPEC)
+        self.config = Config(["u@h1", "u@h2"], ROOT, None, "agent", self.home, [], None, "environment")
+        self.clock = Clock()
+        self.lines = []
+        self.previous = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM)}
+
+    def run_with(self, fake, spec=None):
+        if spec is not None:
+            store.write_json(self.run_dir / "run.json", spec)
+        code = supervise(self.config, self.run_dir, lambda line, final=False: self.lines.append(line),
+                         transport=fake, clock=self.clock)
+        for sig, handler in self.previous.items():
+            self.assertIs(signal.getsignal(sig), handler)
+        return code, model.read_report(self.run_dir / "report.json")
+
+    def failed(self, report):
+        return next(s for s in report["stages"] if s["status"] == "fail")
+
+
+class RunFlowTest(RunFlowCase):
+    def test_green_run_follows_the_protocol_and_releases(self):
+        fake = FakeServer(self.clock, default_replies())
+        code, report = self.run_with(fake)
+        self.assertEqual(code, EXIT_GREEN)
+        on_vm = [c for h, c in fake.calls if h == "u@h1"]
+        self.assertEqual([c for c in on_vm if c not in ("live", "diagnostics", "wait")],
+                         ["status", "acquire", "image", "upload", "start", "results", "release"])
+        self.assertNotIn("acquire", [c for h, c in fake.calls if h == "u@h2"])  # vm1 has the most memory room
+        self.assertEqual((report["meta"]["vm"], report["meta"]["grant_id"], report["meta"]["cleanup"]),
+                         ("vm1", "g-1", "released"))
+
+    def test_a_release_refused_for_now_is_asked_again_with_the_same_credential_and_the_green_run_stays_green(self):
+        replies = default_replies()
+        replies["release"] = [fail("preparation_busy", 10), fail("cleanup_pending", 10, {"cause": "cleanup_running"}),
+                              ok(state="released")]
+        fake = FakeServer(self.clock, replies)
+        credentials = []
+        run = fake.run
+
+        def recording(host, argv, **kwargs):
+            if argv[2] == "release":
+                credentials.append((host, argv[argv.index("--grant") + 1], argv[argv.index("--token") + 1]))
+            return run(host, argv, **kwargs)
+
+        fake.run = recording
+        code, report = self.run_with(fake)
+        self.assertEqual((code, verdict(report)[1]), (EXIT_GREEN, "GREEN"))
+        self.assertEqual(credentials, [("u@h1", "g-1", "tok-SECRET-1")] * 3)
+        self.assertEqual(report["meta"]["cleanup"], "released")
+        self.assertFalse([s for s in report["stages"] if s["name"] == "release"])
+
+    def release_failed(self, reply):
+        replies = default_replies()
+        replies["release"] = reply
+        fake = FakeServer(self.clock, replies)
+        code, report = self.run_with(fake)
+        self.assertEqual(code, EXIT_INFRASTRUCTURE)
+        self.assertEqual(self.failed(report)["name"], "release")
+        self.assertIn(json.loads(reply[1])["error"]["code"], self.failed(report)["reason"])
+        return fake
+
+    def test_a_release_still_refused_for_now_at_the_bound_fails_the_run(self):
+        fake = self.release_failed(fail("preparation_pending", 10))
+        self.assertGreater(fake.commands().count("release"), 1)
+
+    def test_a_release_refused_for_good_is_not_asked_again(self):
+        fake = self.release_failed(fail("docker_error", 12))
+        self.assertEqual(fake.commands().count("release"), 1)
+
+    def test_start_gets_the_runner_spec_and_upload_the_snapshot(self):
+        fake = FakeServer(self.clock, default_replies())
+        self.run_with(fake)
+        runner = json.loads(fake.stdin["start"])
+        self.assertLessEqual(set(runner), RUNNER_KEYS)
+        self.assertEqual(runner, RUNNER)
+        with tarfile.open(fileobj=io.BytesIO(fake.stdin["upload"]), mode="r:gz") as tar:
+            self.assertEqual(tar.getnames(), ["a.go"])
+
+    def test_results_land_in_the_run_directory(self):
+        fake = FakeServer(self.clock, default_replies())
+        self.run_with(fake)
+        self.assertEqual((self.run_dir / "results" / "runner.log").read_text(), "runner output\n")
+
+    def test_a_failed_start_still_releases_the_grant(self):
+        replies = default_replies()
+        replies["start"] = fail("invalid_spec", 4, {"key": "relay"})
+        fake = FakeServer(self.clock, replies)
+        code, report = self.run_with(fake)
+        self.assertEqual(code, EXIT_INFRASTRUCTURE)
+        self.assertEqual(self.failed(report)["name"], "quota")
+        self.assertEqual(fake.commands()[-1], "release")
+        self.assertNotIn("wait", fake.commands())
+
+    def test_a_missing_image_fails_the_image_stage(self):
+        replies = default_replies()
+        replies["image"] = fail("image_pull_failed", 12)
+        code, report = self.run_with(FakeServer(self.clock, replies))
+        self.assertEqual((code, self.failed(report)["name"]), (EXIT_INFRASTRUCTURE, "image"))
+
+    def test_an_uncached_image_at_start_is_the_image_stage_with_advice(self):
+        # With prepare_image = false the server refuses `start` with image_missing (exit 4).
+        replies = default_replies()
+        replies["start"] = fail("image_missing", 4, {"image": "golang:1.24"})
+        fake = FakeServer(self.clock, replies)
+        code, report = self.run_with(fake, dict(SPEC, prepare_image=False))
+        stage = self.failed(report)
+        self.assertEqual((code, stage["name"]), (EXIT_INFRASTRUCTURE, "image"))
+        self.assertTrue(stage["reason"].startswith("vm1 start: image_missing ("), stage["reason"])
+        self.assertIn("drop that line to let the VM pull it", stage["reason"])
+        self.assertEqual(fake.commands()[-1], "release")
+
+    def test_a_netrc_kind_sends_the_file_with_secret_between_upload_and_start_and_keeps_it_nowhere(self):
+        netrc = self.home / "netrc"
+        netrc.write_bytes(b"machine git.example login bot password NETRC-SECRET-1\n")
+        fake = FakeServer(self.clock, dict(default_replies(), secret=ok(kind="netrc")))
+        code, _ = self.run_with(fake, dict(SPEC, netrc_file=str(netrc)))
+        self.assertEqual(code, EXIT_GREEN)
+        on_vm = [c for h, c in fake.calls if h == "u@h1" and c not in ("live", "diagnostics", "wait")]
+        self.assertEqual(on_vm, ["status", "acquire", "image", "upload", "secret", "start", "results", "release"])
+        self.assertEqual(fake.stdin["secret"], netrc.read_bytes())
+        for path in self.run_dir.rglob("*"):
+            if path.is_file():
+                self.assertNotIn(b"NETRC-SECRET-1", path.read_bytes(), path)
+        self.assertNotIn("NETRC-SECRET-1", "\n".join(self.lines))
+
+    def test_a_netrc_file_gone_since_preparation_fails_as_configuration_before_any_vm_contact(self):
+        fake = FakeServer(self.clock, default_replies())
+        code, report = self.run_with(fake, dict(SPEC, netrc_file=str(self.home / "absent")))
+        stage = self.failed(report)
+        self.assertEqual(stage["name"], "config")
+        self.assertIn("run.netrc_file %s cannot be read" % (self.home / "absent"), stage["reason"])
+        self.assertEqual(fake.calls, [])
+
+    def test_without_netrc_no_secret_call(self):
+        fake = FakeServer(self.clock, default_replies())
+        self.run_with(fake)
+        self.assertNotIn("secret", fake.commands())
+
+    def test_without_prepare_image_no_image_call(self):
+        fake = FakeServer(self.clock, default_replies())
+        self.run_with(fake, dict(SPEC, prepare_image=False))
+        self.assertNotIn("image", fake.commands())
+
+    def test_run_timeout_stops_the_runner_and_exits_three(self):
+        replies = default_replies()
+        replies["wait"] = ok(state="running")
+        fake = FakeServer(self.clock, replies)
+        code, report = self.run_with(fake)
+        self.assertEqual(code, EXIT_TIMEOUT)
+        self.assertTrue(self.failed(report).get("timeout"))
+        commands = fake.commands()
+        self.assertLess(commands.index("stop"), commands.index("results"))
+        self.assertEqual(commands[-1], "release")
+
+    def test_cancel_stops_the_runner_and_releases(self):
+        replies = default_replies()
+        replies["wait"] = ok(state="running")
+        fake = FakeServer(self.clock, replies)
+        fake.on_wait = lambda: os.kill(os.getpid(), signal.SIGTERM)
+        code, report = self.run_with(fake)
+        self.assertEqual(verdict(report), (EXIT_INFRASTRUCTURE, "CANCELLED"))
+        self.assertEqual(fake.commands().count("wait"), 1)
+        self.assertIn("stop", fake.commands())
+        self.assertEqual(fake.commands()[-1], "release")
+
+    def test_no_capacity_is_the_quota_stage_without_a_grant(self):
+        replies = default_replies()
+        replies["status"] = ok(room={"cpu": 1, "memory_mib": 512, "disk_mib": 100000}, active_grants=3, own=[])
+        fake = FakeServer(self.clock, replies)
+        code, report = self.run_with(fake)
+        stage = self.failed(report)
+        self.assertEqual((code, stage["name"]), (EXIT_INFRASTRUCTURE, "quota"))
+        self.assertTrue(stage["reason"].startswith("refused: insufficient_capacity"))
+        self.assertNotIn("acquire", fake.commands())
+        self.assertNotIn("release", fake.commands())
+        self.assertTrue(str(stage["log"]).endswith(CALLS_LOG))
+
+    def test_a_budget_above_the_vm_capacity_says_waiting_cannot_help(self):
+        replies = default_replies()
+        replies["status"] = ok(room={"cpu": 1, "memory_mib": 512, "disk_mib": 100000}, active_grants=0, own=[],
+                               capacity={"cpu": 1.5, "memory_mib": 12288, "disk_mib": 100000})
+        fake = FakeServer(self.clock, replies)
+        code, report = self.run_with(fake, dict(SPEC, quota_wait_seconds=600))
+        stage = self.failed(report)
+        self.assertEqual((code, stage["name"]), (EXIT_INFRASTRUCTURE, "quota"))
+        self.assertEqual(stage["reason"], "refused: insufficient_capacity (vm1: exceeds_static_cap, vm2: "
+                                          "exceeds_static_cap); waiting cannot help, the budget is not below what "
+                                          "the VM can ever grant (total minus reserves: vm1 cpu 1.5, vm2 cpu 1.5); "
+                                          "lower cpu, memory_mib or disk_gib in the profile, or pass "
+                                          "--cpu/--memory-mib")
+        self.assertNotIn("acquire", fake.commands())
+
+    def test_client_outdated_is_the_server_stage_with_the_update_command(self):
+        replies = default_replies()
+        replies["status"] = fail("client_outdated", 4, {"server_protocol": 2, "client_version": "0.3.0",
+                                                        "client_path": ROOT + "/dist/progon.pyz"})
+        code, report = self.run_with(FakeServer(self.clock, replies))
+        stage = self.failed(report)
+        self.assertEqual((code, stage["name"]), (EXIT_INFRASTRUCTURE, "server"))
+        self.assertTrue(stage["reason"].endswith("update with: progon update"))
+
+    def test_the_token_never_reaches_the_run_directory(self):
+        self.run_with(FakeServer(self.clock, default_replies()))
+        for path in self.run_dir.rglob("*"):
+            if path.is_file():
+                self.assertNotIn(b"SECRET", path.read_bytes(), path)
+
+
+# 2026-11-16T11:52:00Z and on: the runner's stage epochs and the broker's refusal times share the VM's clock.
+T0 = 1794829920
+STAGED_RESULTS = results_tar([("preparation", "start", "", str(T0)), ("preparation", "ok", "0", str(T0 + 10)),
+                              ("test", "start", "", str(T0 + 10)), ("test", "done", "0", str(T0 + 20))],
+                             [{"Action": "pass", "Package": "p", "Test": "TestA", "Elapsed": 0}])
+HOST_NETWORK = {"at": "2026-11-16T11:52:15+00:00", "kind": "broker_refusal", "code": "unsafe_network",
+                "http_status": 403, "message": "POST /containers/create: Host networking is forbidden"}
+PULL_FIRST = {"at": "2026-11-16T11:52:05+00:00", "kind": "broker_refusal", "code": "not_found", "http_status": 404,
+              "message": "POST /containers/create: No such image: alpine:3.20"}
+
+
+def diagnostics_reply(*events):
+    return ok(events=list(events), refusal_digest={"groups": [], "dropped": 0})
+
+
+class BrokerRefusalTest(RunFlowCase):
+    """`broker_refusal = "fail"`: the first reported refusal ends the run as an infrastructure failure."""
+
+    def setUp(self):
+        super().setUp()
+        store.write_json(self.run_dir / "plan.json", dict(PLAN, broker_refusal="fail"))
+
+    def replies(self, diagnostics, waits):
+        replies = default_replies()
+        replies["diagnostics"] = diagnostics
+        replies["wait"] = waits
+        replies["results"] = (0, STAGED_RESULTS, b"")
+        return replies
+
+    def test_a_refusal_seen_during_the_run_stops_it_as_an_infrastructure_failure_and_releases(self):
+        fake = FakeServer(self.clock, self.replies(diagnostics_reply(PULL_FIRST, HOST_NETWORK), ok(state="running")))
+        code, report = self.run_with(fake)
+        self.assertEqual(verdict(report), (EXIT_INFRASTRUCTURE, "INFRASTRUCTURE FAILURE"))
+        self.assertEqual(code, EXIT_INFRASTRUCTURE)
+        stage = self.failed(report)
+        self.assertEqual((stage["name"], stage["reason"]),
+                         ("test", "broker refused unsafe_network 403: POST /containers/create: "
+                                  "Host networking is forbidden"))
+        self.assertTrue(stage["log"].endswith("results/runner.log"))  # the test stage's log; the sample has no stream
+        commands = fake.commands()
+        self.assertEqual(commands.count("wait"), 1)  # stopped on the first diagnostics read, not at the timeout
+        self.assertLess(commands.index("stop"), commands.index("results"))
+        self.assertEqual(commands[-1], "release")
+        self.assertIn('stopping: broker refused unsafe_network 403: POST /containers/create: Host networking is '
+                      'forbidden; broker_refusal = "fail" ends the run', self.lines)
+        summary = (self.run_dir / "summary.txt").read_text().splitlines()
+        self.assertIn("infrastructure failure: stage=test reason=broker refused unsafe_network 403: POST "
+                      "/containers/create: Host networking is forbidden log=%s" % stage["log"], summary)
+        self.assertIn("broker refused 1 request(s): unsafe_network 403 ×1", summary)
+        self.assertIn("where: vm1, grant g-1", summary)
+
+    def test_a_refusal_between_the_last_read_and_the_exit_fails_a_run_that_would_be_green(self):
+        fake = FakeServer(self.clock, self.replies([diagnostics_reply(), diagnostics_reply(HOST_NETWORK)],
+                                                   [ok(state="running"), ok(state="exited", exit_code=0)]))
+        code, report = self.run_with(fake)
+        self.assertEqual(code, EXIT_INFRASTRUCTURE)
+        self.assertNotIn("stop", fake.commands())
+        self.assertEqual(self.failed(report)["name"], "test")
+        self.assertEqual(report["results"]["tests"][0]["status"], model.PASSED)
+
+    def test_the_stage_is_the_one_the_runner_was_in_when_the_broker_refused(self):
+        early = dict(HOST_NETWORK, at="2026-11-16T11:52:05Z")  # during `preparation`
+        fake = FakeServer(self.clock, self.replies([diagnostics_reply(), diagnostics_reply(early)],
+                                                   [ok(state="running"), ok(state="exited", exit_code=0)]))
+        code, report = self.run_with(fake)
+        self.assertEqual((code, self.failed(report)["name"]), (EXIT_INFRASTRUCTURE, "preparation"))
+
+    def test_the_refusal_is_the_cause_of_a_run_that_also_timed_out(self):
+        # Two live reads (at 15 s and 45 s of the 60 s timeout) see nothing; the export after the timeout stop
+        # has the refusal, and the timeout is not the verdict.
+        fake = FakeServer(self.clock, self.replies([diagnostics_reply(), diagnostics_reply(),
+                                                    diagnostics_reply(HOST_NETWORK)], ok(state="running")))
+        code, report = self.run_with(fake)
+        self.assertEqual(verdict(report), (EXIT_INFRASTRUCTURE, "INFRASTRUCTURE FAILURE"))
+        self.assertTrue(any(s.get("timeout") for s in report["stages"]))
+
+    def test_routine_refusals_do_not_fail_the_run(self):
+        fake = FakeServer(self.clock, self.replies(diagnostics_reply(PULL_FIRST),
+                                                   [ok(state="running"), ok(state="exited", exit_code=0)]))
+        code, _ = self.run_with(fake)
+        self.assertEqual(code, EXIT_GREEN)
+        self.assertNotIn("stop", fake.commands())
+
+    def test_with_report_a_refusal_is_listed_and_the_run_goes_on_to_its_verdict(self):
+        store.write_json(self.run_dir / "plan.json", PLAN)  # a plan without the key: "report"
+        fake = FakeServer(self.clock, self.replies(diagnostics_reply(HOST_NETWORK),
+                                                   [ok(state="running"), ok(state="exited", exit_code=0)]))
+        code, report = self.run_with(fake)
+        self.assertEqual(code, EXIT_GREEN)
+        self.assertNotIn("stop", fake.commands())
+        self.assertEqual(report["meta"]["broker"]["refused"], 1)
+
+
+
+class PerHostServer(FakeServer):
+    """FakeServer whose `acquire` and `release` on one host answer from their own replies."""
+
+    def __init__(self, clock, replies, host, own):
+        super().__init__(clock, replies)
+        self.host = host
+        self.own = {k: list(v) if isinstance(v, list) else [v] for k, v in own.items()}
+
+    def run(self, host, argv, stdin=None, stdout=None, timeout=60, interrupt=None):
+        command = argv[2]
+        if host == self.host and command in self.own:
+            self.calls.append((host, command))
+            queue = self.own[command]
+            return queue.pop(0) if len(queue) > 1 else queue[0]
+        return super().run(host, argv, stdin, stdout, timeout, interrupt)
+
+
+SILENT = (255, b"", b"client_loop: send disconnect: Broken pipe\n")
+
+
+class VmChoiceNotesTest(RunFlowCase):
+    """The summary names a VM the choice skipped and a VM whose acquire got no reply (docs/configuration.md)."""
+
+    def summary(self):
+        return (self.run_dir / "summary.txt").read_text().splitlines()
+
+    def test_an_orphan_grant_on_the_silent_vm_is_released_and_the_summary_says_so(self):
+        fake = PerHostServer(self.clock, default_replies(), "u@h1", {
+            "acquire": [SILENT, SILENT, ok(grant_id="g-orphan", token="tok-O", replayed=True)],
+            "release": ok(state="released")})
+        code, report = self.run_with(fake)
+        self.assertEqual((code, report["meta"]["vm"]), (EXIT_GREEN, "vm2"))
+        self.assertEqual([c for h, c in fake.calls if h == "u@h1"], ["status", "acquire", "acquire", "acquire",
+                                                                    "release"])
+        self.assertIn("vm1 did not answer acquire; ran on vm2 (the grant it made on vm1 is released)", self.summary())
+        self.assertIn("vm1 reclaim: the grant it made on vm1 is released",
+                      (self.run_dir / CALLS_LOG).read_text())
+
+    def test_a_silent_vm_that_stays_unreachable_is_left_to_expire(self):
+        fake = PerHostServer(self.clock, default_replies(), "u@h1", {"acquire": SILENT})
+        code, report = self.run_with(fake)
+        self.assertEqual((code, report["meta"]["vm"]), (EXIT_GREEN, "vm2"))
+        notes = [line for line in self.summary() if line.startswith("vm1 ")]
+        self.assertEqual(len(notes), 1)
+        self.assertRegex(notes[0], r"^vm1 did not answer acquire; ran on vm2 \(vm1 still did not answer; a possible "
+                                   r"grant there expires by \d\d:\d\d UTC\)$")
+        self.assertNotIn("release", [c for h, c in fake.calls if h == "u@h1"])
+
+    def test_a_skipped_vm_is_named_in_the_summary(self):
+        memory = reach.HostMemory(self.home)
+        memory.failed("u@h1", memory.now(), "timeout")
+        fake = FakeServer(self.clock, default_replies())
+        code, report = self.run_with(fake)
+        self.assertEqual((code, report["meta"]["vm"]), (EXIT_GREEN, "vm2"))
+        self.assertNotIn("u@h1", [h for h, _ in fake.calls])
+        self.assertRegex(self.summary()[1], r"^vm1 skipped: unreachable since \d\d:\d\d, next probe \d\d:\d\d UTC$")
+
+
+if __name__ == "__main__":
+    unittest.main()

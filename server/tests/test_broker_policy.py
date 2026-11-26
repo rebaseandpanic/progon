@@ -1,0 +1,852 @@
+"""Broker policy (protocol §6): allow-list, create policy, Σ caps, ownership, leak fixes."""
+
+import json
+import os
+import unittest
+import urllib.parse
+
+from progon_server import preparation
+from progon_server.broker.context import process_start_ticks
+from progon_server.broker.errors import BrokerError
+from progon_server.broker.policy import Broker, Forward, Request
+from tests.broker_fakes import (
+    GID,
+    MIB,
+    OWNER,
+    PREFIX,
+    RUNNER_IMAGE,
+    FakeDocker,
+    FakeNative,
+    foreign_labels,
+    image_id,
+    make_root,
+    oci_archive,
+    oci_members,
+    own_labels,
+    remove_root,
+    tar_bytes,
+    write_grant,
+)
+
+
+class PolicyCase(unittest.TestCase):
+    cpu = 2.0
+    memory_mib = 2048
+    features = {}
+
+    def setUp(self):
+        self.root = make_root(cpu=self.cpu, memory_mib=self.memory_mib)
+        self.addCleanup(remove_root, self.root)
+        self.docker = FakeDocker()
+        self.network_id = self.docker.add_network(PREFIX + "net", own_labels(), gateway="172.30.0.1")
+        self.native = FakeNative(self.docker)
+        self.broker = Broker(self.root, GID, self.docker, features=dict(self.features), native=self.native,
+                             port_listening=lambda port, proto: False, host_routes=lambda: [])
+
+    def handle(self, method, target, body=None, headers=None):
+        raw = b"" if body is None else (body if isinstance(body, bytes) else json.dumps(body).encode())
+        return self.broker.handle(Request(method, target, headers or {}, raw))
+
+    def refused(self, method, target, body=None):
+        with self.assertRaises(BrokerError) as caught:
+            self.handle(method, target, body)
+        return caught.exception
+
+    def create(self, body, name="db"):
+        body = dict({"Image": RUNNER_IMAGE}, **body)
+        return self.handle("POST", f"/v1.43/containers/create?name={name}", body)
+
+
+class CreatePolicyTest(PolicyCase):
+    def test_create_is_hardened_labelled_and_renamed(self):
+        reply = self.create({"Cmd": ["sleep", "1"], "Labels": {"app": "db"},
+                             "HostConfig": {"PortBindings": {"5432/tcp": [{"HostPort": ""}]}}})
+        self.assertEqual(reply.status, 201)
+        sent = self.docker.last_create()
+        host = sent["HostConfig"]
+        self.assertEqual(self.docker.created_name(), PREFIX + "db")
+        self.assertEqual(sent["Labels"], {"app": "db", "progon.grant": GID, "progon.owner": OWNER})
+        self.assertEqual(host["CapDrop"], ["ALL"])
+        self.assertEqual(host["CapAdd"], ["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"])
+        self.assertEqual(host["SecurityOpt"], ["no-new-privileges"])
+        self.assertEqual(host["NanoCpus"], 1_000_000_000)  # default min(1 CPU, grant)
+        self.assertEqual(host["Memory"], 512 * MIB)  # default min(512 MiB, grant)
+        self.assertEqual(host["MemorySwap"], 512 * MIB)
+        self.assertEqual(host["PidsLimit"], 256)
+        self.assertEqual(host["RestartPolicy"], {"Name": "no"})
+        self.assertEqual(host["Ulimits"], [{"Name": "core", "Soft": 0, "Hard": 0}])
+        self.assertEqual(host["PortBindings"], {"5432/tcp": [{"HostIp": "127.0.0.1", "HostPort": ""}]})
+        self.assertEqual(host["NetworkMode"], PREFIX + "net")
+
+    def test_the_shared_group_is_the_one_group_a_container_may_add(self):
+        shared = str(os.getgid())  # the server's primary gid: what the runner sees as PROGON_SHARED_GID
+        self.assertEqual(self.create({"HostConfig": {"GroupAdd": [shared]}}).status, 201)
+        self.assertEqual(self.docker.last_create()["HostConfig"]["GroupAdd"], [shared])
+        other = str(os.getgid() + 1)
+        error = self.refused("POST", "/containers/create?name=x",
+                             {"Image": RUNNER_IMAGE, "HostConfig": {"GroupAdd": [shared, other]}})
+        self.assertEqual((error.code, error.details), ("unsafe_group", {"allowed": [shared]}))
+
+    def test_no_new_privileges_is_forced_unless_the_caller_opts_out(self):
+        cases = [
+            ("absent", None, ["no-new-privileges"]),
+            ("label only", ["label=disable"], ["no-new-privileges", "label=disable"]),
+            ("opt-out", ["no-new-privileges=false"], ["no-new-privileges=false"]),
+            ("opt-out, colon form", ["no-new-privileges:false"], ["no-new-privileges=false"]),
+            ("opt-out with label", ["label=disable", "no-new-privileges=false"],
+             ["no-new-privileges=false", "label=disable"]),
+        ]
+        for number, (label, options, expected) in enumerate(cases):
+            with self.subTest(label):
+                host = {"NanoCpus": 100_000_000, "Memory": 64 * MIB}
+                if options is not None:
+                    host["SecurityOpt"] = options
+                self.assertEqual(self.create({"HostConfig": host}, name=f"c{number}").status, 201)
+                sent = self.docker.last_create()["HostConfig"]
+                self.assertEqual(sent["SecurityOpt"], expected)
+                self.assertEqual((sent["CapDrop"], sent["CapAdd"]),
+                                 (["ALL"], ["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"]))
+
+    def test_other_security_options_are_refused(self):
+        cases = [
+            ("seccomp", ["seccomp=unconfined"]),
+            ("apparmor", ["apparmor=unconfined"]),
+            ("no-new-privileges on", ["no-new-privileges=true"]),
+            ("bare no-new-privileges", ["no-new-privileges"]),
+            ("other false spelling", ["no-new-privileges=0"]),
+            ("opt-out twice", ["no-new-privileges=false", "no-new-privileges:false"]),
+            ("label twice", ["label=disable", "label=disable"]),
+            ("opt-out beside seccomp", ["no-new-privileges=false", "seccomp=unconfined"]),
+            ("not a list", "no-new-privileges=false"),
+            ("not a string", [False]),
+        ]
+        for label, options in cases:
+            with self.subTest(label):
+                with self.assertRaises(BrokerError) as caught:
+                    self.create({"HostConfig": {"SecurityOpt": options}})
+                self.assertEqual((caught.exception.code, caught.exception.details),
+                                 ("unsafe_hostconfig", {"field": "SecurityOpt"}))
+        self.assertIsNone(self.docker.last_create())
+
+    def test_publish_all_ports_publishes_on_loopback_only(self):
+        self.create({"ExposedPorts": {"80/tcp": {}}, "HostConfig": {"PublishAllPorts": True}})
+        self.assertEqual(self.docker.last_create()["HostConfig"]["PortBindings"],
+                         {"80/tcp": [{"HostIp": "127.0.0.1", "HostPort": ""}]})
+
+    def test_dangerous_requests_are_refused(self):
+        cases = [
+            ("privileged", {"HostConfig": {"Privileged": True}}, "unsafe_hostconfig"),
+            ("host pid", {"HostConfig": {"PidMode": "host"}}, "unsafe_hostconfig"),
+            ("devices", {"HostConfig": {"Devices": [{"PathOnHost": "/dev/kvm"}]}}, "unsafe_hostconfig"),
+            ("cap add", {"HostConfig": {"CapAdd": ["SYS_ADMIN"]}}, "unsafe_hostconfig"),
+            ("seccomp off", {"HostConfig": {"SecurityOpt": ["seccomp=unconfined"]}}, "unsafe_hostconfig"),
+            ("restart always", {"HostConfig": {"RestartPolicy": {"Name": "always"}}}, "unsafe_hostconfig"),
+            ("host network", {"HostConfig": {"NetworkMode": "host"}}, "unsafe_network"),
+            ("public port", {"HostConfig": {"PortBindings": {"80/tcp": [{"HostIp": "0.0.0.0"}]}}}, "unsafe_port"),
+            ("exec tmpfs", {"HostConfig": {"Tmpfs": {"/t": "rw,exec"}}}, "unsafe_tmpfs"),
+            ("pids", {"HostConfig": {"PidsLimit": 100000}}, "invalid_pids_limit"),
+            ("unknown field", {"Platform": "linux"}, "unsupported_config"),
+            ("reserved label", {"Labels": {"progon.grant": "other"}}, "reserved_label"),
+            ("foreign group", {"HostConfig": {"GroupAdd": ["0"]}}, "unsafe_group"),
+            ("one container over the grant", {"HostConfig": {"NanoCpus": 3_000_000_000}}, "budget_exceeded"),
+        ]
+        if os.getgid() == 0:
+            cases = [case for case in cases if case[0] != "foreign group"]
+        for label, body, code in cases:
+            with self.subTest(label):
+                with self.assertRaises(BrokerError) as caught:
+                    self.create(body)
+                self.assertEqual(caught.exception.code, code)
+        self.assertIsNone(self.docker.last_create())
+
+    def test_sum_of_caps_over_labelled_containers_is_enforced(self):
+        self.docker.add_container(PREFIX + "run", own_labels(), state="running", cpu=1.5, memory=256 * MIB)
+        self.docker.add_container(PREFIX + "old", own_labels(), state="exited", cpu=2.0, memory=2048 * MIB)
+        self.docker.add_container("other", foreign_labels(), state="running", cpu=2.0, memory=2048 * MIB)
+        error = self.refused("POST", "/containers/create?name=x", {"Image": RUNNER_IMAGE,
+                                                                   "HostConfig": {"NanoCpus": 1_000_000_000}})
+        self.assertEqual(error.code, "budget_exceeded")
+        self.assertEqual(error.http_status, 403)
+        reply = self.create({"HostConfig": {"NanoCpus": 500_000_000, "Memory": 1792 * MIB}})
+        self.assertEqual(reply.status, 201)
+        error = self.refused("POST", "/containers/create?name=y", {"Image": RUNNER_IMAGE,
+                                                                   "HostConfig": {"NanoCpus": 100_000_000}})
+        self.assertEqual(error.code, "budget_exceeded")
+
+    def test_starting_a_stopped_container_rechecks_the_sum(self):
+        self.docker.add_container(PREFIX + "a", own_labels(), state="running", cpu=1.5)
+        stopped = self.docker.add_container(PREFIX + "b", own_labels(), state="exited", cpu=1.0)
+        self.assertEqual(self.refused("POST", f"/containers/{stopped}/start").code, "budget_exceeded")
+
+    def test_held_build_reservation_counts_against_the_grant(self):
+        directory = self.root / "state" / "preparations"
+        directory.mkdir(parents=True)
+        own = os.getpid()
+        (directory / ("f" * 24 + ".json")).write_text(json.dumps({
+            "job_id": "f" * 24, "grant_id": GID, "kind": "build", "state": "running", "pid": own,
+            "started_at": "2026-11-16T00:00:00+00:00", "reservation": {"cpu": 1.5, "memory_bytes": 256 * MIB}}))
+        self.assertEqual(self.refused("POST", "/containers/create?name=x", {"Image": RUNNER_IMAGE}).code,
+                         "budget_exceeded")
+
+    def test_budget_refusal_reports_used_requested_and_limit(self):
+        # The refusal keeps the numbers, held builds included.
+        self.docker.add_container(PREFIX + "run", own_labels(), state="running", cpu=1.5, memory=256 * MIB)
+        self.docker.add_container(PREFIX + "old", own_labels(), state="exited", cpu=2.0, memory=2048 * MIB)
+        directory = self.root / "state" / "preparations"
+        directory.mkdir(parents=True)
+        (directory / ("f" * 24 + ".json")).write_text(json.dumps({
+            "job_id": "f" * 24, "grant_id": GID, "kind": "build", "state": "running", "pid": os.getpid(),
+            "started_at": "2026-11-16T00:00:00+00:00", "reservation": {"cpu": 0.25, "memory_bytes": 128 * MIB}}))
+        error = self.refused("POST", "/containers/create?name=x", {"Image": RUNNER_IMAGE, "HostConfig": {
+            "NanoCpus": 500_000_000, "Memory": 512 * MIB}})
+        self.assertEqual((error.code, error.exit_code, error.http_status), ("budget_exceeded", 10, 403))
+        self.assertEqual(error.details, {"used_cpu": 1.75, "used_memory_bytes": 384 * MIB, "requested_cpu": 0.5,
+                                         "requested_memory_bytes": 512 * MIB, "limit_cpu": 2.0,
+                                         "limit_memory_bytes": 2048 * MIB})
+
+    def test_image_must_be_visible_to_the_grant(self):
+        self.docker.add_image("someone/else:1", "9")
+        error = self.refused("POST", "/containers/create?name=x", {"Image": "someone/else:1"})
+        self.assertEqual((error.code, error.http_status), ("not_found", 404))
+        preparation.pull(self.root, write_grant(self.root), "someone/else:1", native=self.native)
+        self.assertEqual(self.create({"Image": "someone/else:1"}, name="x").status, 201)
+
+    def test_extra_hosts(self):
+        self.assertEqual(self.refused("POST", "/containers/create?name=x", {
+            "Image": RUNNER_IMAGE, "HostConfig": {"ExtraHosts": ["host.docker.internal:host-gateway"]}}).code,
+            "gateway_not_enabled")
+        self.assertEqual(self.refused("POST", "/containers/create?name=x", {
+            "Image": RUNNER_IMAGE, "HostConfig": {"ExtraHosts": ["db:10.0.0.5"]}}).code,
+            "literal_extra_hosts_refused")
+
+
+class GatewayEnabledTest(PolicyCase):
+    features = {"gateway": True}
+
+    def test_host_gateway_is_the_grant_bridge_gateway(self):
+        self.create({"HostConfig": {"ExtraHosts": ["host.docker.internal:host-gateway"]}})
+        self.assertEqual(self.docker.last_create()["HostConfig"]["ExtraHosts"], ["host.docker.internal:172.30.0.1"])
+
+
+class MountPolicyTest(PolicyCase):
+    def test_binds(self):
+        (self.root / "runs" / GID / "repo" / "data").mkdir()
+        os.symlink("/etc", self.root / "runs" / GID / "repo" / "escape")
+        host_repo = str(self.root / "runs" / GID / "repo")
+        self.create({"HostConfig": {"Binds": ["/work/repo/data:/data:ro", "/var/run/docker.sock:/var/run/docker.sock"]}})
+        mounts = {m["Target"]: m for m in self.docker.last_create()["HostConfig"]["Mounts"]}
+        self.assertEqual(mounts["/data"]["Source"], host_repo + "/data")
+        self.assertTrue(mounts["/data"]["ReadOnly"])
+        self.assertEqual(mounts["/var/run/docker.sock"]["Source"], str(self.root / "proxies" / GID / "docker.sock"))
+        for label, bind in (("outside the workdir", "/etc:/x"), ("secret home", "/work/home:/x"),
+                            ("workdir root", "/work:/x"), ("through a symlink", "/work/repo/escape:/x"),
+                            ("missing", "/work/repo/nothing:/x"), ("traversal", "/work/repo/../home:/x")):
+            with self.subTest(label):
+                error = self.refused("POST", "/containers/create?name=y",
+                                     {"Image": RUNNER_IMAGE, "HostConfig": {"Binds": [bind]}})
+                self.assertEqual(error.code, "unsafe_mount")
+
+    def test_inspect_shows_bind_sources_as_the_run_container_sees_them(self):
+        # create accepted /work/... and the docker socket; inspect and the list show those, never a host path.
+        (self.root / "runs" / GID / "repo" / "data").mkdir()
+        self.create({"HostConfig": {"Binds": ["/work/repo/data:/data:ro", "/run/docker.sock:/var/run/docker.sock"]}},
+                    name="web")
+        inspected = self.handle("GET", "/containers/web/json").body
+        listed = self.handle("GET", "/containers/json?all=1").body[0]
+        expected = {"/data": "/work/repo/data", "/var/run/docker.sock": "/var/run/docker.sock"}
+        self.assertEqual({m["Destination"]: m["Source"] for m in inspected["Mounts"]}, expected)
+        self.assertEqual({m["Destination"]: m["Source"] for m in listed["Mounts"]}, expected)
+        self.assertEqual({m["Target"]: m["Source"] for m in inspected["HostConfig"]["Mounts"]}, expected)
+        for view, value in (("inspect", inspected), ("list", listed)):
+            with self.subTest(view):  # `Created` of the fake echoes the create body the daemon got
+                self.assertNotIn(str(self.root), json.dumps({k: v for k, v in value.items() if k != "Created"}))
+
+    def test_inspect_of_the_run_container_shows_its_own_paths(self):
+        # The core mounts the workdir at /work, the broker socket and the tools directory; Binds of the daemon
+        # are SOURCE:TARGET[:OPTIONS] strings.
+        host = self.root / "runs" / GID
+        proxies = self.root / "proxies" / GID
+        runner = self.docker.add_container(PREFIX + "run", own_labels())
+        self.docker.containers[runner]["Mounts"] = [
+            {"Type": "bind", "Source": str(host), "Destination": "/work"},
+            {"Type": "bind", "Source": str(proxies / "docker.sock"), "Destination": "/var/run/docker.sock"},
+            {"Type": "bind", "Source": str(proxies / "tools"), "Destination": "/work/.progon-tools"},
+            {"Type": "volume", "Name": PREFIX + "cache", "Source": "/var/lib/docker/volumes/x/_data",
+             "Destination": "/cache"}]
+        self.docker.containers[runner]["HostConfig"]["Binds"] = [str(host / "home" / ".netrc") + ":/work/home/.netrc:ro",
+                                                                 PREFIX + "cache:/cache"]
+        body = self.handle("GET", f"/containers/{runner}/json").body
+        self.assertEqual([m["Source"] for m in body["Mounts"]],
+                         ["/work", "/var/run/docker.sock", "/work/.progon-tools", "/var/lib/docker/volumes/x/_data"])
+        self.assertEqual(body["Mounts"][3]["Name"], "cache")
+        self.assertEqual(body["HostConfig"]["Binds"], ["/work/home/.netrc:/work/home/.netrc:ro", PREFIX + "cache:/cache"])
+        self.assertNotIn(str(self.root), json.dumps(body))
+
+    def test_named_and_image_volumes_become_owned_volumes(self):
+        self.docker.images[RUNNER_IMAGE]["Config"]["Volumes"] = {"/var/lib/data": {}}
+        self.create({"HostConfig": {"Binds": ["cache:/cache"]}})
+        mounts = {m["Target"]: m["Source"] for m in self.docker.last_create()["HostConfig"]["Mounts"]}
+        self.assertEqual(mounts["/cache"], PREFIX + "cache")
+        self.assertTrue(mounts["/var/lib/data"].startswith(PREFIX + "anon-"))
+        for name in mounts.values():
+            self.assertEqual(self.docker.volumes[name]["Labels"], own_labels())
+
+
+class OwnershipTest(PolicyCase):
+    def test_foreign_objects_look_absent(self):
+        foreign = self.docker.add_container("theirs", foreign_labels())
+        foreign_net = self.docker.add_network("theirs-net", foreign_labels())
+        for method, target in (("GET", f"/containers/{foreign}/json"), ("POST", f"/containers/{foreign}/stop"),
+                               ("DELETE", f"/containers/{foreign}"), ("GET", "/containers/theirs/json"),
+                               ("GET", f"/networks/{foreign_net}")):
+            with self.subTest(target):
+                error = self.refused(method, target)
+                self.assertEqual((error.code, error.http_status), ("not_found", 404))
+        self.assertEqual([m for m, p, _ in self.docker.requests if m in ("POST", "DELETE")], [])
+
+    def test_lists_show_only_own_objects_under_caller_names(self):
+        self.docker.add_container(PREFIX + "web", own_labels())
+        self.docker.add_container("theirs", foreign_labels())
+        reply = self.handle("GET", "/v1.43/containers/json?all=1")
+        self.assertEqual([item["Names"] for item in reply.body], [["/web"]])
+        reply = self.handle("GET", "/networks")
+        self.assertEqual([item["Name"] for item in reply.body], ["net"])
+
+    def test_own_container_by_caller_name(self):
+        cid = self.docker.add_container(PREFIX + "web", own_labels())
+        reply = self.handle("GET", "/containers/web/json")
+        self.assertEqual((reply.body["Id"], reply.body["Name"]), (cid, "/web"))
+        reply = self.handle("POST", "/containers/web/stop")
+        self.assertEqual(reply.status, 204)
+
+    def test_run_container_cannot_be_stopped_or_removed_through_the_broker(self):
+        runner = self.docker.add_container(PREFIX + "run", own_labels())
+        write_grant(self.root, containers=[runner], run_container=runner)
+        for method, target in (("POST", f"/containers/{runner}/stop"), ("DELETE", f"/containers/{runner}"),
+                               ("POST", f"/containers/{runner}/kill")):
+            with self.subTest(target):
+                self.assertEqual(self.refused(method, target).code, "runner_protected")
+
+    def test_containers_the_server_attached_to_the_grant_stay_the_callers_own(self):
+        # The core's reconcile lists every labelled container of the grant, fixtures included.
+        runner = self.docker.add_container(PREFIX + "run", own_labels())
+        fixture = self.docker.add_container(PREFIX + "pg", own_labels())
+        write_grant(self.root, containers=[runner, fixture], run_container=runner)
+        self.assertEqual(self.handle("POST", "/containers/pg/stop").status, 204)
+        self.assertEqual(self.handle("DELETE", "/containers/pg?force=1&v=1").status, 204)
+
+    def test_a_removed_container_leaves_its_last_state_for_the_diagnostics(self):
+        cid = self.docker.add_container(PREFIX + "web", own_labels(), state="exited")
+        self.docker.containers[cid]["State"].update(ExitCode=2, OOMKilled=False)
+        self.assertEqual(self.handle("DELETE", "/containers/web").status, 204)
+        record = json.loads((self.root / "state" / "grants" / f"{GID}.json").read_text())
+        state = record["container_states"][cid[:12]]
+        self.assertEqual({k: state[k] for k in ("name", "image", "state", "exit_code", "oom_killed")},
+                         {"name": "web", "image": RUNNER_IMAGE, "state": "exited", "exit_code": 2, "oom_killed": False})
+
+    def test_exec_privilege_escalation_is_refused(self):
+        cid = self.docker.add_container(PREFIX + "web", own_labels())
+        self.assertEqual(self.refused("POST", f"/containers/{cid}/exec", {"Cmd": ["sh"], "Privileged": True}).code,
+                         "unsafe_exec")
+        reply = self.handle("POST", f"/containers/{cid}/exec", {"Cmd": ["sh"]})
+        self.assertEqual(reply.status, 201)
+        started = self.handle("POST", f"/exec/{reply.body['Id']}/start", {"Detach": False})
+        self.assertIsInstance(started, Forward)
+        self.assertTrue(started.long_lived)
+
+    def test_exec_may_run_as_any_user_but_not_privileged(self):
+        # Root exec and a container created with any User are allowed, so another user adds no power: a probe
+        # execs as another uid to check a socket's permissions.
+        cid = self.docker.add_container(PREFIX + "web", own_labels())
+        for user in ("4321", "4321:4321", "nobody", "www-data:www-data", "0", "root"):
+            with self.subTest(user):
+                reply = self.handle("POST", f"/containers/{cid}/exec", {"Cmd": ["id"], "User": user})
+                self.assertEqual(reply.status, 201)
+                self.assertEqual(self.docker.requests[-1][2]["User"], user)
+        for label, body, code in (("privileged", {"Privileged": True, "User": "4321"}, "unsafe_exec"),
+                                  ("capabilities", {"CapAdd": ["SYS_ADMIN"]}, "unsafe_exec"),
+                                  ("not a user", {"User": "-u"}, "invalid_exec_user"),
+                                  ("three parts", {"User": "1:2:3"}, "invalid_exec_user"),
+                                  ("a number", {"User": 4321}, "invalid_exec_user")):
+            with self.subTest(label):
+                sent = len(self.docker.requests)
+                self.assertEqual(self.refused("POST", f"/containers/{cid}/exec", dict({"Cmd": ["id"]}, **body)).code,
+                                 code)
+                self.assertFalse([m for m, _, _ in self.docker.requests[sent:] if m == "POST"])
+
+    def test_closed_grant_serves_nothing(self):
+        write_grant(self.root, state="exited")
+        self.assertEqual(self.refused("GET", "/_ping").code, "grant_closed")
+
+    def test_a_running_grant_whose_release_has_started_serves_nothing(self):
+        path = self.root / "state" / "grants" / f"{GID}.json"
+        record = json.loads(path.read_text())
+        path.write_text(json.dumps(dict(record, state="running", closing="released")))
+        self.assertEqual(self.refused("GET", "/_ping").code, "grant_closed")
+
+
+class ServerDaemonTest(PolicyCase):
+    """The grant's BuildKit daemon (progon.role=buildkit) is the server's: hidden from the run, counted in its budget."""
+
+    def setUp(self):
+        super().setUp()
+        labels = dict(own_labels(), **{"progon.role": "buildkit"})
+        self.daemon = self.docker.add_container(PREFIX + "buildkit", labels, cpu=1.0, memory=512 * MIB)
+        self.docker.volumes[PREFIX + "buildkit"] = {"Name": PREFIX + "buildkit", "Driver": "local", "Labels": labels}
+
+    def test_the_daemon_and_its_volume_look_absent(self):
+        for method, target, body in (("GET", f"/containers/{self.daemon}/json", None),
+                                     ("GET", "/containers/buildkit/json", None),
+                                     ("POST", f"/containers/{self.daemon}/exec", {"Cmd": ["sh"], "User": "0"}),
+                                     ("POST", f"/containers/{self.daemon}/stop", None),
+                                     ("DELETE", f"/containers/{self.daemon}", None),
+                                     ("GET", "/volumes/buildkit", None),
+                                     ("DELETE", "/volumes/buildkit", None),
+                                     ("POST", "/networks/net/disconnect", {"Container": self.daemon})):
+            with self.subTest(target):
+                self.assertEqual(self.refused(method, target, body).code, "not_found")
+        self.assertEqual(self.handle("GET", "/containers/json?all=1").body, [])
+        self.assertEqual(self.handle("GET", "/volumes").body["Volumes"], [])
+        self.assertEqual([m for m, p, _ in self.docker.requests if m in ("POST", "DELETE")], [])
+
+    def test_its_volume_cannot_be_mounted_or_created_by_name(self):
+        error = self.refused("POST", "/containers/create?name=x", {
+            "Image": RUNNER_IMAGE, "HostConfig": {"Mounts": [{"Type": "volume", "Source": "buildkit", "Target": "/s"}]}})
+        self.assertEqual(error.code, "reserved_name")
+        self.assertEqual(self.refused("POST", "/volumes/create", {"Name": "buildkit"}).code, "reserved_name")
+        self.assertIsNone(self.docker.last_create())
+
+    def test_its_caps_count_in_the_grant_budget(self):
+        error = self.refused("POST", "/containers/create?name=x", {"Image": RUNNER_IMAGE, "HostConfig": {
+            "NanoCpus": 1_500_000_000, "Memory": 256 * MIB}})
+        self.assertEqual((error.code, error.details["used_cpu"]), ("budget_exceeded", 1.0))
+        self.assertEqual(self.create({"HostConfig": {"NanoCpus": 1_000_000_000, "Memory": 1536 * MIB}}).status, 201)
+
+
+class AllowListTest(PolicyCase):
+    def test_endpoints_outside_the_allow_list_are_denied(self):
+        cid = self.docker.add_container(PREFIX + "web", own_labels())
+        for method, target in (("GET", "/system/df"), ("POST", "/containers/prune"), ("POST", "/images/prune"),
+                               ("POST", f"/containers/{cid}/update"), ("GET", f"/containers/{cid}/export"),
+                               ("POST", "/swarm/init"), ("POST", "/auth"), ("POST", "/session")):
+            with self.subTest(target):
+                error = self.refused(method, target)
+                self.assertEqual((error.code, error.http_status), ("unsupported_endpoint", 403))
+
+    def test_ping_and_streams_are_forwarded_with_the_callers_api_version(self):
+        cid = self.docker.add_container(PREFIX + "web", own_labels())
+        ping = self.handle("GET", "/v1.43/_ping")
+        self.assertEqual((ping.method, ping.path, ping.long_lived), ("GET", "/v1.43/_ping", False))
+        logs = self.handle("GET", f"/v1.43/containers/web/logs?follow=1&stdout=1")
+        self.assertEqual(logs.path, f"/v1.43/containers/{cid}/logs?follow=1&stdout=1")
+        self.assertTrue(logs.long_lived)
+
+    def test_events_are_scoped_to_the_grant(self):
+        forward = self.handle("GET", "/events?filters=" + json.dumps({"type": {"container": True}}))
+        filters = json.loads(urllib.parse.parse_qs(forward.path.split("?", 1)[1])["filters"][0])
+        self.assertEqual(filters["type"], ["container"])
+        self.assertIn(f"progon.grant={GID}", filters["label"])
+        self.assertIn(f"progon.owner={OWNER}", filters["label"])
+
+
+class CreateNotFoundTest(PolicyCase):
+    """The Docker CLI pulls again on any 404 from create; only a missing image may answer 404."""
+
+    DIGEST_REF = "dxflrs/garage@sha256:" + "6" * 64
+
+    def setUp(self):
+        super().setUp()
+        self.docker.add_image(self.DIGEST_REF, "6")
+        preparation.pull(self.root, write_grant(self.root), self.DIGEST_REF, native=self.native)
+
+    def test_a_pulled_digest_reference_is_created_without_a_new_pull(self):
+        self.assertEqual(self.create({"Image": self.DIGEST_REF}, name="garage").status, 201)
+        self.assertEqual(self.docker.last_create()["Image"], self.DIGEST_REF)
+
+    def test_a_missing_network_is_400_not_the_404_that_makes_the_cli_pull_again(self):
+        error = self.refused("POST", "/containers/create?name=garage",
+                             {"Image": self.DIGEST_REF, "HostConfig": {"NetworkMode": "nosuchnet"}})
+        self.assertEqual((error.code, error.http_status), ("not_found", 400))
+        self.assertIn("No such network", error.message)
+
+    def test_a_missing_volume_or_container_is_400_too(self):
+        for host in ({"NetworkMode": "container:nosuch"}, {"VolumesFrom": ["nosuch"]}):
+            with self.subTest(host=host):
+                try:
+                    self.handle("POST", "/containers/create?name=garage", {"Image": self.DIGEST_REF, "HostConfig": host})
+                except BrokerError as error:
+                    self.assertNotEqual(error.http_status, 404, error)
+
+    def test_a_missing_image_stays_404(self):
+        error = self.refused("POST", "/containers/create?name=x", {"Image": "dxflrs/garage@sha256:" + "7" * 64})
+        self.assertEqual((error.code, error.http_status), ("not_found", 404))
+
+
+class LeakFixTest(PolicyCase):
+    def test_images_json_lists_only_images_of_the_grant(self):
+        self.docker.add_image("foreign/secret:1", "9")
+        self.docker.add_image("used/by-own:1", "8")
+        self.docker.add_image("pulled/by-grant:1", "7")
+        self.docker.add_container(PREFIX + "svc", own_labels(), image="used/by-own:1")
+        preparation.pull(self.root, write_grant(self.root), "pulled/by-grant:1", native=self.native)
+        reply = self.handle("GET", "/v1.43/images/json")
+        self.assertEqual(sorted(item["Id"] for item in reply.body), sorted([image_id("a"), image_id("8"), image_id("7")]))
+        error = self.refused("GET", "/images/foreign/secret:1/json")
+        self.assertEqual((error.code, error.http_status), ("not_found", 404))
+
+    def test_image_save_exports_only_images_the_grant_can_see(self):
+        self.docker.add_image("foreign/secret:1", "9")
+        self.docker.add_image("pulled/by-grant:1", "7")
+        preparation.pull(self.root, write_grant(self.root), "pulled/by-grant:1", native=self.native)
+        for target in ("/v1.43/images/get?names=pulled/by-grant:1", "/v1.43/images/pulled/by-grant:1/get"):
+            with self.subTest(target):
+                reply = self.handle("GET", target)
+                self.assertEqual((reply.method, reply.path, reply.long_lived),
+                                 ("GET", "/v1.43/images/get?names=pulled%2Fby-grant%3A1", True))
+        for target in ("/images/get?names=foreign/secret:1", "/images/foreign/secret:1/get",
+                       "/images/get?names=pulled/by-grant:1&names=foreign/secret:1"):
+            with self.subTest(target):
+                error = self.refused("GET", target)
+                self.assertEqual((error.code, error.http_status), ("not_found", 404))
+        for target in ("/images/get", "/images/get?names=pulled/by-grant:1&platform=x"):
+            with self.subTest(target):
+                self.assertIn(self.refused("GET", target).code, ("invalid_image", "unsupported_save_option"))
+
+    def test_info_hides_host_details(self):
+        self.docker.add_container(PREFIX + "svc", own_labels())
+        info = self.handle("GET", "/info").body
+        for field in ("ID", "DockerRootDir", "RegistryConfig", "HttpProxy"):
+            self.assertNotIn(field, info)
+        self.assertEqual(info["Labels"], [])
+        self.assertNotEqual(info["Name"], "vm1.internal")
+        self.assertEqual((info["NCPU"], info["MemTotal"]), (2, 2048 * MIB))
+        self.assertEqual((info["Containers"], info["ContainersRunning"]), (1, 1))
+        self.assertEqual(info["ServerVersion"], "27.1.1")
+
+    def test_info_names_the_image_store_kind_only(self):
+        # buildx exports an OCI image index for --load (attestations kept) only to a containerd image store.
+        self.docker.info["DriverStatus"] = [["driver-type", "io.containerd.snapshotter.v1"],
+                                            ["Backing Filesystem", "/var/lib/docker on ext4"]]
+        self.assertEqual(self.handle("GET", "/info").body["DriverStatus"],
+                         [["driver-type", "io.containerd.snapshotter.v1"]])
+
+
+class RefusalStatusTest(PolicyCase):
+    """Quota and ownership are 403, conflicts are 409."""
+
+    def test_conflicts_are_409_and_ownership_is_403(self):
+        cid = self.docker.add_container(PREFIX + "web", own_labels())
+        write_grant(self.root, containers=[cid], run_container=cid)
+        own = os.getpid()
+        directory = self.root / "state" / "preparations"
+        directory.mkdir(parents=True)
+
+        def port_in_use():
+            self.broker.port_listening = lambda port, proto: True
+            self.create({"HostConfig": {"PortBindings": {"80/tcp": [{"HostPort": "8080"}]}}}, name="p")
+
+        def preparation_pending():
+            (directory / ("b" * 24 + ".json")).write_text(json.dumps({
+                "job_id": "b" * 24, "grant_id": "e" * 32, "kind": "pull", "state": "running", "pid": own,
+                "pid_start_ticks": process_start_ticks(own), "started_at": "2026-11-16T00:00:00+00:00"}))
+            self.handle("POST", "/commit?container=web&repo=snap&tag=1")
+
+        cases = [
+            ("port in use", port_in_use, "port_in_use", 409),
+            ("preparation pending", preparation_pending, "preparation_pending", 409),
+            ("run container is not the caller's", lambda: self.handle("POST", f"/containers/{cid}/stop"),
+             "runner_protected", 403),
+        ]
+        for label, action, code, status in cases:
+            with self.subTest(label):
+                with self.assertRaises(BrokerError) as caught:
+                    action()
+                self.assertEqual((caught.exception.code, caught.exception.http_status), (code, status))
+
+    def test_daemon_name_conflict_reaches_the_caller_as_409(self):
+        self.docker.add_container(PREFIX + "db", own_labels())
+        self.assertEqual(self.create({}, name="db").status, 409)
+
+
+class NetworkPolicyTest(PolicyCase):
+    def test_network_create_is_owned_and_named(self):
+        reply = self.handle("POST", "/networks/create", {"Name": "proj_default", "Labels": {"com.docker.compose.project": "proj"}})
+        self.assertEqual(reply.status, 201)
+        created = self.docker._network(PREFIX + "proj_default")
+        self.assertEqual(created["Labels"]["progon.grant"], GID)
+        self.assertEqual(self.handle("GET", "/networks/proj_default").body["Name"], "proj_default")
+
+    def test_unsafe_networks_are_refused(self):
+        for label, body in (("macvlan", {"Name": "n", "Driver": "macvlan"}),
+                            ("internal as text", {"Name": "n", "Internal": "yes"}),
+                            ("foreign subnet", {"Name": "n", "IPAM": {"Config": [{"Subnet": "192.168.1.0/24"}]}})):
+            with self.subTest(label):
+                self.assertEqual(self.refused("POST", "/networks/create", body).code, "unsafe_network")
+
+    def test_an_internal_network_is_created_internal_and_only_that(self):
+        reply = self.handle("POST", "/networks/create", {"Name": "closed", "Internal": True})
+        self.assertEqual(reply.status, 201)
+        self.assertTrue(self.docker._network(PREFIX + "closed")["Internal"])
+        self.handle("POST", "/networks/create", {"Name": "open", "Internal": False})
+        self.assertNotIn("Internal", self.docker._network(PREFIX + "open"))
+        self.assertEqual(self.refused("POST", "/networks/create", {"Name": "x", "Internal": True, "Driver": "macvlan"}).code,
+                         "unsafe_network")
+
+    def connects(self):
+        return [body for method, path, body in self.docker.requests if method == "POST" and path.endswith("/connect")]
+
+    def test_connect_of_a_container_already_on_the_network_succeeds_without_the_daemon(self):
+        # The broker put the container on the grant network at create; Docker would answer "endpoint with name
+        # ... already exists in network ...".
+        endpoint = {"NetworkID": self.network_id, "Aliases": ["db"], "DNSNames": [PREFIX + "web", "4b3c2a1d0e9f", "db"]}
+        self.docker.add_container(PREFIX + "web", own_labels(), networks={PREFIX + "net": endpoint})
+        for label, ref, body in (("by name", "net", {"Container": "web"}),
+                                 ("by id, an alias it has", self.network_id,
+                                  {"Container": "web", "EndpointConfig": {"Aliases": ["db"]}}),
+                                 ("as bridge", "bridge", {"Container": "web"})):
+            with self.subTest(label):
+                reply = self.handle("POST", f"/v1.43/networks/{ref}/connect", body)
+                self.assertEqual((reply.status, reply.body), (200, None))
+        self.assertEqual(self.connects(), [])
+
+    def test_connect_with_an_alias_the_endpoint_lacks_is_refused_naming_it(self):
+        endpoint = {"NetworkID": self.network_id, "Aliases": ["db"]}
+        self.docker.add_container(PREFIX + "web", own_labels(), networks={PREFIX + "net": endpoint})
+        error = self.refused("POST", "/networks/net/connect", {"Container": "web", "EndpointConfig": {"Aliases": ["db", "cache"]}})
+        self.assertEqual((error.code, error.http_status, error.details), ("already_connected", 409,
+                                                                          {"network": "net", "aliases": ["cache"]}))
+        self.assertEqual(self.connects(), [])
+
+    def test_connect_to_another_network_reaches_the_daemon(self):
+        self.docker.add_network(PREFIX + "stand", own_labels(), subnet="10.212.0.0/24")
+        cid = self.docker.add_container(PREFIX + "web", own_labels(),
+                                        networks={PREFIX + "net": {"NetworkID": self.network_id}})
+        reply = self.handle("POST", "/networks/stand/connect", {"Container": "web", "EndpointConfig": {"Aliases": ["s3"]}})
+        self.assertEqual(reply.status, 200)
+        self.assertEqual(self.connects(), [{"Container": cid, "EndpointConfig": {"Aliases": ["s3", "web"]}}])
+
+    def test_grant_network_cannot_be_removed(self):
+        self.assertEqual(self.refused("DELETE", "/networks/net").code, "network_protected")
+
+
+class ContainerNameAliasTest(PolicyCase):
+    """Docker resolves a container's name in every user-defined network it is on (`docker run --name core
+    --network n` answers as `core` there), not in the default bridge; the daemon knows it as PREFIX + "core"."""
+    cpu = 8.0  # room for one 1-CPU container per subtest
+    memory_mib = 8192
+
+    def connects(self):
+        return [body for method, path, body in self.docker.requests if method == "POST" and path.endswith("/connect")]
+
+    def created_endpoints(self):
+        return (self.docker.last_create().get("NetworkingConfig") or {}).get("EndpointsConfig")
+
+    def test_create_gives_the_container_name_as_an_alias_in_user_defined_networks(self):
+        self.docker.add_network(PREFIX + "proj", own_labels(), subnet="10.212.0.0/24")
+        self.docker.add_network(PREFIX + "back", own_labels(), subnet="10.213.0.0/24")
+        for label, name, body, expected in (
+                ("--network proj", "core", {"HostConfig": {"NetworkMode": "proj"}}, {PREFIX + "proj": ["core"]}),
+                ("the CLI's endpoint of the mode network, with aliases", "api",
+                 {"HostConfig": {"NetworkMode": "proj"},
+                  "NetworkingConfig": {"EndpointsConfig": {"proj": {"Aliases": ["svc", "api", "svc"]}}}},
+                 {PREFIX + "proj": ["svc", "api"]}),
+                ("two networks", "cache", {"HostConfig": {"NetworkMode": "proj"},
+                                           "NetworkingConfig": {"EndpointsConfig": {"proj": {}, "back": {"Aliases": ["kv"]}}}},
+                 {PREFIX + "proj": ["cache"], PREFIX + "back": ["kv", "cache"]}),
+                ("the grant network by its name", "worker", {"HostConfig": {"NetworkMode": "net"}},
+                 {PREFIX + "net": ["worker"]})):
+            with self.subTest(label):
+                self.assertEqual(self.create(body, name=name).status, 201)
+                self.assertEqual({net: endpoint["Aliases"] for net, endpoint in self.created_endpoints().items()},
+                                 expected)
+
+    def test_create_adds_no_alias_where_docker_resolves_no_container_name(self):
+        self.docker.add_network(PREFIX + "proj", own_labels(), subnet="10.212.0.0/24")
+        self.docker.add_container(PREFIX + "app", own_labels())
+        for label, name, body, expected in (
+                ("default bridge", "a", {}, None),
+                ("--network bridge", "b", {"HostConfig": {"NetworkMode": "bridge"},
+                                           "NetworkingConfig": {"EndpointsConfig": {"bridge": {}}}},
+                 {PREFIX + "net": {"Aliases": []}}),
+                ("--network none", "c", {"HostConfig": {"NetworkMode": "none"}}, None),
+                ("--network container:app", "d", {"HostConfig": {"NetworkMode": "container:app"}}, None),
+                ("no name", None, {"HostConfig": {"NetworkMode": "proj"}}, None)):
+            with self.subTest(label):
+                target = "/v1.43/containers/create" + (f"?name={name}" if name else "")
+                self.assertEqual(self.handle("POST", target, dict({"Image": RUNNER_IMAGE}, **body)).status, 201)
+                self.assertEqual(self.created_endpoints(), expected)
+
+    def test_connect_gives_the_container_name_as_an_alias_except_on_bridge(self):
+        self.docker.add_network(PREFIX + "stand", own_labels(), subnet="10.212.0.0/24")
+        cid = self.docker.add_container(PREFIX + "web", own_labels())
+        self.assertEqual(self.handle("POST", "/networks/stand/connect", {"Container": "web"}).status, 200)
+        self.assertEqual(self.handle("POST", "/networks/bridge/connect", {"Container": "web"}).status, 200)
+        self.assertEqual(self.connects(), [{"Container": cid, "EndpointConfig": {"Aliases": ["web"]}},
+                                           {"Container": cid, "EndpointConfig": {"Aliases": []}}])
+
+    def test_the_container_name_counts_as_a_known_alias_of_an_existing_endpoint(self):
+        # Created on the default network (no alias), then `docker network connect --alias web net web`.
+        endpoint = {"NetworkID": self.network_id, "Aliases": None, "DNSNames": [PREFIX + "web", "4b3c2a1d0e9f"]}
+        self.docker.add_container(PREFIX + "web", own_labels(), networks={PREFIX + "net": endpoint})
+        reply = self.handle("POST", "/networks/net/connect", {"Container": "web", "EndpointConfig": {"Aliases": ["web"]}})
+        self.assertEqual((reply.status, reply.body), (200, None))
+        self.assertEqual(self.connects(), [])
+
+    def test_inspect_and_list_show_dns_names_without_the_daemon_name(self):
+        endpoint = {"NetworkID": self.network_id, "Aliases": ["db"],
+                    "DNSNames": [PREFIX + "web", "web", "4b3c2a1d0e9f", "db"]}
+        self.docker.add_container(PREFIX + "web", own_labels(), networks={PREFIX + "net": endpoint})
+        for view, shown in (("inspect", self.handle("GET", "/containers/web/json").body),
+                            ("list", self.handle("GET", "/containers/json").body[0])):
+            with self.subTest(view):
+                net = shown["NetworkSettings"]["Networks"]["net"]
+                self.assertEqual((net["Aliases"], net["DNSNames"]), (["db"], ["web", "4b3c2a1d0e9f", "db"]))
+
+
+class ImageEndpointsTest(PolicyCase):
+    def test_a_config_digest_reaches_the_image_the_daemon_knows_by_another_id(self):
+        from unittest import mock
+        digest = "sha256:" + "4" * 64
+        self.docker.add_image("minio:1", "6")
+        with mock.patch("progon_server.imageid.resolve", return_value=image_id("6")):
+            stream = self.handle("POST", "/images/create?fromImage=" + digest)
+            chunks = []
+            stream.produce(chunks.append)
+            self.assertNotIn("error", json.loads(chunks[-1]))
+            self.assertEqual(self.create({"Image": digest}, name="minio").status, 201)
+            self.assertEqual(self.handle("GET", "/images/%s/json" % digest).body["Id"], image_id("6"))
+
+    def test_pull_streams_progress_and_makes_the_image_visible(self):
+        self.docker.add_image("redis:7", "6")
+        stream = self.handle("POST", "/images/create?fromImage=redis&tag=7")
+        chunks = []
+        stream.produce(chunks.append)
+        lines = [json.loads(chunk) for chunk in chunks]
+        self.assertNotIn("error", lines[-1])
+        self.assertIn(image_id("6"), {item["Id"] for item in self.handle("GET", "/images/json").body})
+
+    def test_a_failed_pull_names_its_reason_and_cause_to_the_docker_cli_and_in_the_diagnostics(self):
+        self.native.pull_exit = 1
+        self.native.pull_stderr = b"Error response from daemon: error from registry: access forbidden\n"
+        stream = self.handle("POST", "/v1.43/images/create?fromImage=registry.example/team/x&tag=1")
+        chunks = []
+        stream.produce(chunks.append)
+        expected = "image_pull_failed: docker pull failed (registry_auth_denied): error from registry: access forbidden"
+        last = json.loads(chunks[-1])
+        self.assertEqual((last["error"], last["errorDetail"]["message"]), (expected, expected))
+        events = json.loads((self.root / "state" / "grants" / f"{GID}.json").read_text())["events"]
+        refusal = events[-1]
+        self.assertEqual((refusal["kind"], refusal["code"], refusal["http_status"]),
+                         ("broker_refusal", "image_pull_failed", 503))
+        self.assertEqual(refusal["message"], "POST /images/create: docker pull failed (registry_auth_denied): "
+                                             "error from registry: access forbidden")
+
+    def test_a_failed_build_streams_the_daemon_error_and_is_recorded_in_the_diagnostics_without_secrets(self):
+        # The classic builder's stream of a failing RUN step (Docker 29), a secret in the command.
+        self.native.build_error = ("The command '/bin/sh -c curl -H \"Authorization: Bearer abcdef123456\" "
+                                   "https://r.example/x?token=t0k && exit 3' returned a non-zero code: 3")
+        context = tar_bytes([("Dockerfile", "file", b"FROM scratch\nRUN exit 3\n")])
+        stream = self.handle("POST", "/v1.43/build?t=app%3A1&dockerfile=Dockerfile&version=1", context)
+        chunks = []
+        stream.produce(chunks.append)
+        lines = [json.loads(chunk) for chunk in chunks]
+        self.assertIn(self.native.build_error, [line.get("error") for line in lines])
+        cause = ("The command '/bin/sh -c curl -H \"Authorization: Bearer ***\" https://r.example/x?*** && exit 3' "
+                 "returned a non-zero code: 3")
+        events = json.loads((self.root / "state" / "grants" / f"{GID}.json").read_text())["events"]
+        refusal = events[-1]
+        self.assertEqual((refusal["kind"], refusal["code"], refusal["http_status"]),
+                         ("broker_refusal", "image_build_failed", 503))
+        self.assertEqual(refusal["message"], "POST /build: Image build failed: " + cause)
+
+    def test_pull_with_client_credentials_is_refused(self):
+        import base64
+        auth = base64.urlsafe_b64encode(json.dumps({"username": "u", "password": "p"}).encode()).decode()
+        error = self.refused_with_headers("POST", "/images/create?fromImage=redis&tag=7", {"x-registry-auth": auth})
+        self.assertEqual(error.code, "registry_auth_refused")
+
+    def refused_with_headers(self, method, target, headers):
+        with self.assertRaises(BrokerError) as caught:
+            self.handle(method, target, headers=headers)
+        return caught.exception
+
+    def test_shared_images_cannot_be_removed(self):
+        self.assertEqual(self.refused("DELETE", f"/images/{RUNNER_IMAGE}").code, "shared_image")
+
+
+class ImageLoadTest(PolicyCase):
+    """`docker load` / `buildx --load` (protocol §6 "Loading images"): the archive's images become the grant's."""
+
+    def load(self, data, target="/v1.51/images/load?quiet=0"):
+        stream = self.handle("POST", target, data)
+        chunks = []
+        stream.produce(chunks.append)
+        return [json.loads(chunk) for chunk in chunks]
+
+    def test_loaded_images_answer_like_the_daemon_and_are_the_grants_under_the_archives_names(self):
+        lines = self.load(oci_archive(["docker.io/library/own:1", None]))
+        loaded = self.native.loads[0]
+        tags = sorted(tag for tag in self.docker.images if tag.startswith("pg-0123456789ab/load:"))
+        self.assertEqual(len(tags), 2)
+        unnamed = self.docker.images[tags[1]]["Id"]
+        self.assertEqual(lines, [{"stream": "Loaded image: own:1\n"}, {"stream": f"Loaded image ID: {unnamed}\n"}])
+        self.assertNotIn(b"docker.io/library/own:1", loaded)
+        self.assertEqual(self.handle("GET", "/v1.51/images/own:1/json").body["RepoTags"], ["own:1"])
+        self.assertEqual(self.handle("GET", f"/images/{unnamed}/json").body["Id"], unnamed)
+        self.assertEqual(self.create({"Image": "own:1"}, name="app").status, 201)
+        self.assertEqual(self.docker.last_create()["Image"], tags[0])
+        listed = {item["Id"]: item["RepoTags"] for item in self.handle("GET", "/images/json").body}
+        self.assertEqual(listed[self.docker.images[tags[0]]["Id"]], ["own:1"])
+        save = self.handle("GET", "/v1.51/images/get?names=own:1")
+        self.assertEqual(save.path, "/v1.51/images/get?names=" + urllib.parse.quote(tags[0], safe=""))
+        self.assertEqual(self.handle("DELETE", "/images/own:1").body, [{"Untagged": "own:1"}])
+        self.assertNotIn(tags[0], self.docker.images)
+
+    def test_an_archive_saved_by_the_grant_loads_under_the_names_the_run_gave(self):
+        self.load(oci_archive(["docker.io/library/own:1"]))
+        own_tag = next(tag for tag in self.docker.images if tag.startswith("pg-0123456789ab/load:"))
+        self.handle("DELETE", "/images/own:1")
+        # `docker save own:1` names the image by the daemon's tag, the grant's own; the run may have untagged it since.
+        lines = self.load(oci_archive(["docker.io/" + own_tag, "docker.io/pg-ffffffffffff/load:x-0"]))
+        self.assertEqual(lines[0], {"stream": "Loaded image: own:1\n"})
+        self.assertTrue(lines[1]["stream"].startswith("Loaded image: pg-ffffffffffff/load:x-0"))
+        listed = [item["RepoTags"] for item in self.handle("GET", "/images/json").body if item["Id"] != image_id("a")]
+        self.assertIn(["own:1"], [sorted(set(tags)) for tags in listed])
+
+    def test_other_grants_cannot_see_the_loaded_image(self):
+        self.load(oci_archive(["docker.io/library/own:1"]))
+        loaded = next(image["Id"] for tag, image in self.docker.images.items() if tag.startswith("pg-0123456789ab/"))
+        other = "fedcba9876543210fedcba9876543210"
+        record = json.loads((self.root / "state" / "grants" / f"{GID}.json").read_text())
+        record["grant_id"] = other
+        (self.root / "state" / "grants" / f"{other}.json").write_text(json.dumps(record))
+        (self.root / "proxies" / other).mkdir()
+        broker = Broker(self.root, other, self.docker, native=self.native, port_listening=lambda p, q: False,
+                        host_routes=lambda: [])
+        for ref in ("own:1", loaded):
+            with self.subTest(ref), self.assertRaises(BrokerError) as caught:
+                broker.handle(Request("GET", f"/images/{ref}/json", {}, b""))
+            self.assertEqual((caught.exception.code, caught.exception.http_status), ("not_found", 404))
+        self.assertNotIn(loaded, {item["Id"] for item in broker.handle(Request("GET", "/images/json", {}, b"")).body})
+
+    def test_an_unsafe_archive_is_an_http_refusal_and_reaches_no_daemon(self):
+        error = self.refused("POST", "/images/load", tar_bytes(oci_members(["own:1"]) + [("evil", "symlink", b"/")]))
+        self.assertEqual((error.code, error.http_status), ("unsafe_load_archive", 400))
+        self.assertEqual(self.native.loads, [])
+
+    def test_a_daemon_refusal_is_the_streams_error_and_a_diagnostics_event(self):
+        self.native.load_error = "invalid tar header"
+        lines = self.load(oci_archive(["own:1"]))
+        message = "image_load_failed: Docker refused the image archive: invalid tar header"
+        self.assertEqual((lines[-1]["error"], lines[-1]["errorDetail"]["message"]), (message, message))
+        events = json.loads((self.root / "state" / "grants" / f"{GID}.json").read_text())["events"]
+        self.assertEqual((events[-1]["code"], events[-1]["http_status"]), ("image_load_failed", 503))
+        self.assertEqual(preparation.image_aliases(self.root, GID), {})
+
+    def test_load_options_other_than_quiet_are_refused(self):
+        error = self.refused("POST", "/images/load?platform=linux/arm64", oci_archive(["own:1"]))
+        self.assertEqual((error.code, error.details), ("unsupported_load_option", {"option": "platform"}))
+
+
+if __name__ == "__main__":
+    unittest.main()

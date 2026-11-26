@@ -1,0 +1,46 @@
+Running tests from /work/repo/Sample.Mtp.Tests/bin/Debug/net10.0/Sample.Mtp.Tests.dll (net10.0|x64)
+passed Sample.Mtp.Tests.GreeterTests.Greets (7ms)
+  from /work/repo/Sample.Mtp.Tests/bin/Debug/net10.0/Sample.Mtp.Tests.dll (net10.0|x64)
+failed Sample.Mtp.Tests.CalculatorTests.DivideTheory(a: 4, b: 2, expected: 3) (9ms)
+  from /work/repo/Sample.Mtp.Tests/bin/Debug/net10.0/Sample.Mtp.Tests.dll (net10.0|x64)
+  Assert.Equal() Failure: Values differ
+  Expected: 3
+  Actual:   2
+    at Sample.Mtp.Tests.CalculatorTests.DivideTheory(Int32 a, Int32 b, Int32 expected) in /work/repo/Sample.Mtp.Tests/CalculatorTests.cs:26
+    at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+    at System.Reflection.MethodBaseInvoker.InvokeDirectByRefWithFewArgs(Object obj, Span`1 copyOfArgs, BindingFlags invokeAttr)
+passed Sample.Mtp.Tests.CalculatorTests.DivideTheory(a: 2, b: 1, expected: 2) (0ms)
+  from /work/repo/Sample.Mtp.Tests/bin/Debug/net10.0/Sample.Mtp.Tests.dll (net10.0|x64)
+passed Sample.Mtp.Tests.CalculatorTests.AddPasses (0ms)
+  from /work/repo/Sample.Mtp.Tests/bin/Debug/net10.0/Sample.Mtp.Tests.dll (net10.0|x64)
+failed Sample.Mtp.Tests.CalculatorTests.AddFails (0ms)
+  from /work/repo/Sample.Mtp.Tests/bin/Debug/net10.0/Sample.Mtp.Tests.dll (net10.0|x64)
+  Assert.Equal() Failure: Values differ
+  Expected: 5
+  Actual:   4
+    at Sample.Mtp.Tests.CalculatorTests.AddFails() in /work/repo/Sample.Mtp.Tests/CalculatorTests.cs:18
+    at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+    at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)
+failed Sample.Mtp.Tests.CalculatorTests.Throws (0ms)
+  from /work/repo/Sample.Mtp.Tests/bin/Debug/net10.0/Sample.Mtp.Tests.dll (net10.0|x64)
+  Xunit.MicrosoftTestingPlatform.XunitException: System.DivideByZeroException : Attempted to divide by zero.
+    at Sample.Mtp.Tests.Calculator.Divide(Int32 a, Int32 b) in /work/repo/Sample.Mtp.Tests/CalculatorTests.cs:9
+    at Sample.Mtp.Tests.CalculatorTests.Throws() in /work/repo/Sample.Mtp.Tests/CalculatorTests.cs:29
+    at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+    at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)
+skipped Sample.Mtp.Tests.CalculatorTests.Skipped
+  not today
+  from /work/repo/Sample.Mtp.Tests/bin/Debug/net10.0/Sample.Mtp.Tests.dll (net10.0|x64)
+/work/repo/Sample.Mtp.Tests/bin/Debug/net10.0/Sample.Mtp.Tests.dll (net10.0|x64) failed with 3 error(s) (283ms)
+Exit code: 2
+
+  In process file artifacts produced:
+    - /work/results/dotnet/_79d86b5acc59_2026-11-25_21_49_06.773130.trx
+
+Test run summary: Failed!
+  total: 7
+  failed: 3
+  succeeded: 3
+  skipped: 1
+  duration: 535ms
+Test run completed with non-success exit code: 2 (see: https://aka.ms/testingplatform/exitcodes)

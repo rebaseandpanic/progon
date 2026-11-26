@@ -1,0 +1,85 @@
+# progon-server
+
+The VM-side part of progon: quotas and grants, the Docker broker, image
+preparation, transfer of sources and results, cleanup. The client is
+the progon CLI (`../client`), the only caller.
+
+## What it is
+
+`progon_server/` is a one-shot command line, run over SSH as `python3
+<root>/bin/progon-server.pyz <command> --protocol 1`; every command prints one JSON
+object (contract: `docs/protocol.md`). The root is the parent of the directory holding
+the pyz; site data comes only from `<root>/server.toml` (keys: `docs/install.md`,
+section 3, and `docs/protocol.md` §2). There is no daemon and no cron job: `acquire`
+runs the cleanup of expired grants, and a grant's broker process lives as long as
+the grant.
+
+`scripts/build-pyz.sh` builds `dist/progon-server.pyz`. `scripts/install.sh HOST ROOT
+SERVER_TOML [CLIENT_PYZ]` installs it with the client pyz (default:
+`../client/dist/progon.pyz`) and a local `server.toml` into a root on a VM,
+each file renamed into place, then runs `hello` and `status` there; it refuses a
+`server.toml` whose `runner_uid`/`runner_gid` differ from the ssh user's uid/gid on
+the host (`PROGON_INSTALL_OTHER_RUNNER=1` allows it), and a non-empty directory that
+is not already a progon-server root. Host requirements, a commented `server.toml`,
+verification, a second VM and upgrades: `docs/install.md`.
+
+`reclaim_image` and `buildkit_image` are tags on the host that anyone may remove:
+the server pulls them (`linux/amd64`, the host's registry credentials) when they
+are absent (protocol §3, §6).
+
+## Maintenance: drain a VM
+
+Work that needs a VM without runs (a Docker or kernel upgrade, a `daemon.json` change) drains it first. On the VM,
+as the server's user, for each root on it (`R` is the root, e.g. `/srv/progon`):
+
+```sh
+python3 R/bin/progon-server.pyz drain --protocol 1 --reason "docker upgrade"
+python3 R/bin/progon-server.pyz drain --protocol 1 --status   # repeat until "empty": true
+# ... the maintenance ...
+python3 R/bin/progon-server.pyz undrain --protocol 1
+```
+
+From `drain` on, new grants are refused with `draining` (retryable): clients take the other VM, or wait in their
+quota wait while every VM is drained or full, and show `vmN: draining (<reason>)`. Grants that exist run to their
+end. `drain --status` runs a gc pass and prints `live_grants` (with `grants`: id, task, state, deadline) and
+`empty`; a grant's lease bounds the wait. `empty: true` means no grant of that root holds a container, network,
+volume or workdir. A VM with two roots (production and staging) is empty when both say so. The drain survives
+restarts (`state/drain.json`); `status` shows it as `draining`. Leave no VM drained: `undrain` is the last step.
+
+## The end-of-run fence (`progon-quiesce`)
+
+Inside a run with the broker, `progon-quiesce` (in the tools directory, needs the image's `python3`) talks to
+the grant's broker. Each call prints one JSON line and exits 0, or exits 1 with the refusal code on stderr.
+
+| Call | Meaning |
+|---|---|
+| `close` | atomic and final (no reopen): from its ACK the broker refuses the requests that create effects (container create/start/restart/exec, exec start, pull, build, commit, network and volume create, network connect) with `admission_closed`. Reads, removals, stops, kills and the quiesce calls stay allowed. Returns `closed_at` and `in_flight`; waits for nothing; idempotent |
+| `wait [--timeout S]` | needs `close` (`not_closed`). Waits (default 300, at most 900) until no request admitted before the close and no preparation job of the grant is in flight. Refusals: `quiesce_timeout`, `quiesce_unknown` (a job in state unknown), `fence_uncertain`. Records `waited_ok_at` |
+| `verified` | the project's attestation, after its own final verification. Checks the CURRENT state: closed, waited, nothing in flight, no running or unknown job, not uncertain, the protected run container (the grant's recorded run container, with `progon.role=run`) present and no other container of the grant in any state (`containers_remain`, `runner_changed`). Records `verified_at` |
+| `status` | read-only: the three timestamps, `in_flight`, `uncertain`, job states, `containers` (`runner_ok`, `others`, `others_running`) |
+
+A request counts as in flight from its entry into the broker until it ends with a definite outcome. A transport
+failure after the request was sent to the daemon, a relay that did not end with the daemon's EOF, an unclassified
+exception, or a broker restart with requests in flight sets `uncertain`; it is never cleared automatically and
+refuses `wait` and `verified` for the rest of the run. `verified` proves the order close, wait, verified and that
+the caller reached that point, not that the caller's own verification was right. State: `proxies/<gid>/fence.json`
+and the journal `fence-journal.json`.
+
+## Container networks through the broker
+
+`docker inspect` of a container shows `NetworkSettings.Networks` as the daemon has it, with the grant's name prefix
+dropped: one endpoint, one entry (`{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}` gives each address
+once). The grant's default network stands in for Docker's `bridge` only by name: `GET /networks/bridge`,
+`docker network connect ... bridge` and `--network bridge` reach it; a container's networks do not list it a second time
+as `bridge` (before 0.4.1 they did, which broke templates that range over the networks; progon-12).
+`docker network connect NET C` for a container that is already on `NET` (a container is put on the grant network
+at create) succeeds without changing anything when the endpoint already has the requested `--alias`es; other
+aliases are refused (`already_connected`, 409): disconnect the container first (since 0.4.7).
+
+## Exec, inspect and the CLI's processes through the broker
+
+`docker exec -u` takes any user (`4321`, `4321:4321`, `nobody`); `--privileged` and added capabilities stay
+refused. `docker inspect` and `docker ps` show bind sources as the run container sees them: `/work/...`, the
+broker socket as `/var/run/docker.sock`, the tools as `/work/.progon-tools`, never a host path. The Docker CLI in
+the run container runs as `/work/.progon-tools/docker-cli/docker`, so its processes are named `docker` (since
+0.4.7; protocol §6).

@@ -1,0 +1,14 @@
+gomutants v0.7.3
+
+Target: [./...]
+Workers: 2 | Mutations: 28 types enabled
+
+Resolving packages... done (1 packages)
+Collecting coverage...--- FAIL: TestZoneSelfCheck (0.00s)
+    calc_test.go:26: zone self-check: got 0, want 600
+FAIL
+coverage: 84.6% of statements
+FAIL	example.com/mgo/calc	0.002s
+FAIL
+gomutants: coverage run failed: exit status 1
+

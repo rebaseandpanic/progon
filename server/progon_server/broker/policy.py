@@ -1,0 +1,1510 @@
+"""Request policy of the per-grant Docker broker.
+
+Every request is routed through an allow-list. Anything not listed is refused with
+`unsupported_endpoint`. Objects are owned by label (`progon.grant`, `progon.owner`);
+foreign objects look absent. Callers see their own names; the daemon sees
+`pg-<12 hex of gid>-<name>`. Container create is rewritten by the create policy and the
+sum of CPU/memory caps over the grant's labelled containers (and held build
+reservations) must stay within the grant.
+"""
+
+import base64
+import copy
+import ipaddress
+import json
+import logging
+import math
+import os
+import posixpath
+import re
+import secrets
+import stat
+import subprocess
+import urllib.parse
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from progon_server import imageid, imageload, preparation, store
+from progon_server.broker import fence, gateway
+from progon_server.admission import directory_bytes
+from progon_server.broker.context import (
+    CONTAINER_SOCKET,
+    CONTAINER_TOOLS,
+    CONTAINER_WORKDIR,
+    GRANT_LABEL,
+    HIDDEN_ROLES,
+    OWNER_LABEL,
+    Grant,
+    grant_network_name,
+    image_namespace,
+    load_grant_record,
+    record_event,
+    socket_path,
+    tools_dir,
+    workdir,
+)
+from progon_server.broker.docker_api import DockerError, quote, with_query
+from progon_server.broker.errors import (
+    EXIT_CAPACITY,
+    EXIT_INFRASTRUCTURE,
+    EXIT_OWNERSHIP,
+    EXIT_STATE,
+    EXIT_USAGE,
+    BrokerError,
+    not_found,
+)
+
+MIB = 1024 * 1024
+DEFAULT_CPU = 1.0
+DEFAULT_MEMORY = 512 * MIB
+MIN_MEMORY = 6 * MIB
+DEFAULT_SHM = 64 * MIB
+DEFAULT_PIDS = 256
+PIDS_RANGE = (32, 2048)
+BASE_CAPS = ["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"]
+ROOT_EXTRA_CAPS = {"SYS_CHROOT", "SYS_PTRACE"}
+COUNTED_STATES = ("created", "running", "paused", "restarting")
+BINDABLE_SUBDIRS = ("repo", "results")
+DOCKER_SOCKET_PATHS = ("/var/run/docker.sock", "/run/docker.sock", CONTAINER_SOCKET)
+NETWORK_POOLS = (ipaddress.ip_network("10.211.0.0/16"), ipaddress.ip_network("10.212.0.0/16"))
+LIFECYCLE_TIMEOUT = 330
+INFO_FIELDS = ("ServerVersion", "OSType", "Architecture", "OperatingSystem", "OSVersion", "KernelVersion", "Driver",
+               "CgroupDriver", "CgroupVersion", "DefaultRuntime", "SecurityOptions", "IndexServerAddress",
+               "ExperimentalBuild", "Isolation", "LoggingDriver")
+
+CREATE_CONFIG_KEYS = {
+    "Name", "Hostname", "Domainname", "User", "AttachStdin", "AttachStdout", "AttachStderr", "ExposedPorts", "Tty",
+    "OpenStdin", "StdinOnce", "Env", "Cmd", "Healthcheck", "ArgsEscaped", "Image", "Volumes", "WorkingDir",
+    "Entrypoint", "NetworkDisabled", "MacAddress", "OnBuild", "Labels", "StopSignal", "StopTimeout", "Shell",
+    "HostConfig", "NetworkingConfig",
+}
+HOSTCONFIG_KEYS = {
+    "Binds", "Mounts", "NetworkMode", "PortBindings", "PublishAllPorts", "AutoRemove", "ReadonlyRootfs", "Tmpfs",
+    "ShmSize", "Init", "NanoCpus", "CpuQuota", "CpuPeriod", "Memory", "MemorySwap", "PidsLimit", "GroupAdd",
+    "CapAdd", "CapDrop", "SecurityOpt", "RestartPolicy", "LogConfig", "MaskedPaths", "ReadonlyPaths", "Dns",
+    "DnsOptions", "DnsSearch", "ExtraHosts", "OomScoreAdj", "MemorySwappiness", "CpuShares", "CgroupnsMode",
+    "Ulimits", "ConsoleSize",
+}
+HOSTCONFIG_MUST_BE_EMPTY = ("Dns", "DnsOptions", "DnsSearch", "Ulimits", "MaskedPaths", "ReadonlyPaths")
+ENDPOINT_KEYS = {"Aliases", "IPAMConfig", "Links", "DriverOpts", "MacAddress", "EndpointID", "Gateway", "IPAddress",
+                 "IPPrefixLen", "IPv6Gateway", "GlobalIPv6Address", "GlobalIPv6PrefixLen", "NetworkID", "DNSNames",
+                 "GwPriority", "LinkLocalIPs", "InterfaceName"}
+SECURITY_OPT_CHOICES = {"label=disable": "label", "no-new-privileges=false": "new_privileges",
+                        "no-new-privileges:false": "new_privileges"}
+ENDPOINT_MUST_BE_EMPTY = ("IPAMConfig", "Links", "DriverOpts", "MacAddress", "LinkLocalIPs")
+
+_VALID_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,150}")
+_EXEC_USER = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}(:[A-Za-z0-9_][A-Za-z0-9_.-]{0,63})?")
+_VERSION_PREFIX = re.compile(r"^(/v[0-9]+(?:\.[0-9]+)*)(/.*)$")
+
+
+def _empty(value):
+    return value in (None, False, 0, "", [], {})
+
+
+def _refuse(code, message, exit_code=EXIT_USAGE, **kwargs):
+    return BrokerError(code, message, exit_code, **kwargs)
+
+
+# ---------------------------------------------------------------- decisions
+
+
+@dataclass
+class Request:
+    method: str
+    target: str
+    headers: dict = field(default_factory=dict)
+    body: bytes = b""
+    # The body not read yet (`POST /images/load`, spooled by the policy): a reader with read(n); else None.
+    stream: object = None
+
+    def __post_init__(self):
+        parsed = urllib.parse.urlsplit(self.target)
+        match = _VERSION_PREFIX.match(parsed.path)
+        self.version, self.route = (match.group(1), match.group(2)) if match else ("", parsed.path)
+        self.query_string = parsed.query
+        self.query = urllib.parse.parse_qs(parsed.query, keep_blank_values=True)
+
+    def json(self):
+        if not self.body or self.body.strip() in (b"", b"null"):
+            return {}
+        try:
+            value = json.loads(self.body)
+        except ValueError:
+            raise _refuse("invalid_request", "Request body is not JSON") from None
+        if not isinstance(value, dict):
+            raise _refuse("invalid_request", "Request body must be a JSON object")
+        return value
+
+    def one(self, name, default=""):
+        values = self.query.get(name, [default])
+        if len(values) != 1:
+            raise _refuse("invalid_request", f"Pass {name} once")
+        return values[0]
+
+
+@dataclass
+class Reply:
+    status: int
+    body: object = None
+    raw: bytes = None
+    content_type: str = "application/json"
+
+
+@dataclass
+class Forward:
+    """Relay the request to the daemon and the response back, byte for byte (streams, hijack)."""
+
+    method: str
+    path: str
+    body: bytes = b""
+    content_type: str = None
+    long_lived: bool = False
+
+
+@dataclass
+class Stream:
+    """A 200 response of JSON lines written by `produce(write)` (pull and build progress)."""
+
+    produce: object
+
+
+# ---------------------------------------------------------------- host checks
+
+
+def host_port_listening(port, proto):
+    """True when something on the host already listens on this port (any address)."""
+    suffix = ":" + format(port, "04X")
+    tables = ("/proc/net/tcp", "/proc/net/tcp6") if proto == "tcp" else ("/proc/net/udp", "/proc/net/udp6")
+    for table in tables:
+        try:
+            lines = Path(table).read_text().splitlines()[1:]
+        except OSError:
+            continue
+        for line in lines:
+            fields = line.split()
+            if len(fields) >= 4 and fields[1].upper().endswith(suffix) and (proto == "udp" or fields[3] == "0A"):
+                return True
+    return False
+
+
+def host_ipv4_routes():
+    """IPv4 host routes except Docker bridges; used to keep a requested subnet off the LAN."""
+    try:
+        process = subprocess.run(["ip", "-j", "-4", "route", "show", "table", "all"], capture_output=True, text=True,
+                                 timeout=5)
+        if process.returncode:
+            raise ValueError("ip route failed")
+        routes = []
+        for item in json.loads(process.stdout):
+            device, destination = item.get("dev", ""), item.get("dst", "default")
+            if destination == "default" or device == "docker0" or re.fullmatch(r"br-[0-9a-f]+", device):
+                continue
+            network = ipaddress.ip_network(destination, strict=False)
+            if network.version == 4 and network.prefixlen:
+                routes.append(network)
+        return routes
+    except (OSError, ValueError, TypeError, subprocess.TimeoutExpired):
+        raise _refuse("network_routes_unavailable", "Host routes cannot be read; explicit subnet refused",
+                      EXIT_INFRASTRUCTURE) from None
+
+
+# ---------------------------------------------------------------- broker
+
+
+class Broker:
+    def __init__(self, root, gid, docker, *, features=None, native=None, on_change=None,
+                 port_listening=host_port_listening, host_routes=host_ipv4_routes):
+        self.root = Path(root)
+        self.fence = fence.Fence(root, gid)
+        self.gid = gid
+        self.docker = docker
+        self.features = dict(features or {})
+        self.native = native or preparation.Native(docker)
+        self.on_change = on_change or (lambda: None)
+        self.port_listening = port_listening
+        self.host_routes = host_routes
+
+    def grant(self):
+        return Grant.from_record(load_grant_record(self.root, self.gid))
+
+    def handle(self, request):
+        grant = self.grant()
+        if not grant.active:
+            state = "being released" if grant.closing else grant.state
+            raise _refuse("grant_closed", f"Grant is {state}; the broker serves only open grants", EXIT_STATE)
+        return _Session(self, grant, request).route()
+
+
+_ROUTES = (
+    (("GET", "HEAD"), r"/_ping", "forward_plain"),
+    (("GET",), r"/version", "forward_plain"),
+    (("GET",), r"/info", "info"),
+    (("GET",), r"/events", "events"),
+    (("GET",), r"/containers/json", "containers_list"),
+    (("POST",), r"/containers/create", "container_create"),
+    (("GET", "HEAD", "POST", "PUT", "DELETE"), r"/containers/(?P<ref>[^/]+)(?P<tail>/[a-z]+)?", "container"),
+    (("POST",), r"/exec/(?P<ref>[^/]+)/(?P<action>start|resize)", "exec_action"),
+    (("GET",), r"/exec/(?P<ref>[^/]+)/(?P<action>json)", "exec_action"),
+    (("GET",), r"/images/json", "images_list"),
+    (("POST",), r"/images/create", "image_pull"),
+    (("POST",), r"/build", "image_build"),
+    (("POST",), r"/commit", "image_commit"),
+    (("POST",), r"/images/load", "image_load"),
+    (("GET",), r"/images/get", "images_save"),
+    (("GET",), r"/images/(?P<ref>.+)/get", "image_save_one"),
+    (("GET",), r"/images/(?P<ref>.+)/json", "image_inspect"),
+    (("DELETE",), r"/images/(?P<ref>.+)", "image_delete"),
+    (("GET",), r"/networks", "networks_list"),
+    (("POST",), r"/networks/create", "network_create"),
+    (("GET", "DELETE"), r"/networks/(?P<ref>[^/]+)", "network"),
+    (("POST",), r"/networks/(?P<ref>[^/]+)/(?P<action>connect|disconnect)", "network_attach"),
+    (("POST",), r"/progon/quiesce/(?P<action>close|wait|verified)", "quiesce"),
+    (("GET",), r"/progon/quiesce/(?P<action>status)", "quiesce"),
+    (("GET",), r"/volumes", "volumes_list"),
+    (("POST",), r"/volumes/create", "volume_create"),
+    (("GET", "DELETE"), r"/volumes/(?P<ref>[^/]+)", "volume"),
+)
+_CONTAINER_ENDPOINTS = {
+    ("GET", "/json"), ("GET", "/logs"), ("GET", "/stats"), ("GET", "/top"), ("GET", "/changes"),
+    ("GET", "/archive"), ("HEAD", "/archive"), ("PUT", "/archive"),
+    ("POST", "/wait"), ("POST", "/attach"), ("POST", "/resize"), ("POST", "/exec"), ("POST", "/start"),
+    ("POST", "/restart"), ("POST", "/stop"), ("POST", "/kill"), ("POST", "/pause"), ("POST", "/unpause"),
+    ("POST", "/rename"), ("DELETE", ""),
+}
+_COMPILED_ROUTES = tuple((methods, re.compile(pattern), handler) for methods, pattern, handler in _ROUTES)
+_CLOSES_HANDLERS = {"container_create", "image_pull", "image_build", "image_commit", "image_load", "network_create",
+                    "volume_create"}
+_CLOSES_CONTAINER_TAILS = {"/start", "/restart", "/exec"}
+
+
+def request_class(method, route):
+    """How the end-of-run fence sees a request: control (quiesce calls), read, counted, or counted and refused
+    once the fence is closed (the requests that create effects)."""
+    for methods, pattern, handler in _COMPILED_ROUTES:
+        match = pattern.fullmatch(route)
+        if not match or method not in methods:
+            continue
+        if handler == "quiesce":
+            return fence.CONTROL
+        if method in ("GET", "HEAD"):
+            return fence.READ
+        if handler in _CLOSES_HANDLERS:
+            return fence.CLOSES
+        if handler == "container":
+            tail = match.group("tail") or ""
+            if tail in _CLOSES_CONTAINER_TAILS:
+                return fence.CLOSES
+            if tail in ("/wait", "/attach", "/resize"):
+                return fence.READ  # no effect of their own
+        if handler == "exec_action" and match.group("action") == "resize":
+            return fence.READ
+        if handler == "exec_action" and match.group("action") == "start":
+            return fence.CLOSES
+        if handler == "network_attach" and match.group("action") == "connect":
+            return fence.CLOSES
+        return fence.COUNTED
+    return fence.READ  # an endpoint that is denied anyway
+
+
+class _Session:
+    """One request against one grant snapshot."""
+
+    def __init__(self, broker, grant, request):
+        self.broker = broker
+        self.docker = broker.docker
+        self.root = broker.root
+        self.grant = grant
+        self.request = request
+        self.prefix = grant.prefix
+        self._labelled = None
+        self._default_network = None
+
+    # -------------------------------------------------------- routing
+
+    def route(self):
+        request = self.request
+        for methods, pattern, handler in _COMPILED_ROUTES:
+            match = pattern.fullmatch(request.route)
+            if match and request.method in methods:
+                arguments = {k: urllib.parse.unquote(v) if isinstance(v, str) else v
+                             for k, v in match.groupdict().items()}
+                return getattr(self, handler)(**arguments)
+        raise _refuse("unsupported_endpoint", f"Docker endpoint denied: {request.method} {request.route}",
+                      EXIT_STATE, http_status=403)
+
+    def upstream(self, path, query=None):
+        """Daemon path with the caller's API version; `query` defaults to the caller's query string."""
+        if query is None:
+            query_string = self.request.query_string
+        else:
+            query_string = urllib.parse.urlencode(query, doseq=True)
+        return self.request.version + path + ("?" + query_string if query_string else "")
+
+    def call(self, method, path, body=None, query=None, timeout=None):
+        status, value = self.docker.call(method, self.upstream(path, query), body, timeout=timeout)
+        return Reply(status, value if status != 204 else None)
+
+    # -------------------------------------------------------- names and ownership
+
+    def actual(self, name):
+        if not isinstance(name, str) or not _VALID_NAME.fullmatch(name):
+            raise _refuse("invalid_name", "Names must match [A-Za-z0-9][A-Za-z0-9_.-]*")
+        return name if name.startswith(self.prefix) else self.prefix + name
+
+    def shown(self, name):
+        if not isinstance(name, str):
+            return name
+        if name.startswith("/" + self.prefix):
+            return "/" + name[len(self.prefix) + 1:]
+        if name.startswith(self.prefix):
+            return name[len(self.prefix):]
+        return name
+
+    def lookup(self, kind, ref):
+        """The owned container/network/volume named or identified by `ref`; foreign or absent is not_found."""
+        if not isinstance(ref, str) or not ref or len(ref) > 256 or "\x00" in ref:
+            raise not_found(kind[:-1])
+        candidates = [ref] if ref.startswith(self.prefix) else [self.prefix + ref, ref]
+        for candidate in candidates:
+            path = f"/{kind}/{quote(candidate)}" + ("/json" if kind == "containers" else "")
+            value = self.docker.get_or_none(path)
+            if not isinstance(value, dict):
+                continue
+            labels = (value.get("Config") or {}).get("Labels") if kind == "containers" else value.get("Labels")
+            if self.grant.owns(labels):
+                return value
+        raise not_found(kind[:-1])
+
+    def owned_container(self, ref):
+        return self.lookup("containers", ref)
+
+    def logical_alias(self, daemon_name):
+        """The container name the caller knows (the daemon's without the grant's prefix), else None.
+
+        Docker makes a container's name a DNS name in every user-defined network it is on; the daemon knows
+        the container as `pg-<12>-<name>`, so the broker adds `<name>` as an alias of its endpoints there."""
+        if not isinstance(daemon_name, str):
+            return None
+        name = self.shown(daemon_name.lstrip("/"))
+        return name if _VALID_NAME.fullmatch(name) else None
+
+    def keep_state(self, container):
+        """Record a container's last state for the grant diagnostics before it is removed (best effort)."""
+        try:
+            store.append_container_state(self.root, self.grant.gid, container)
+        except Exception:
+            logging.getLogger("progon.broker").exception("container state not recorded")
+
+    def owned_network(self, ref):
+        if ref == "bridge":
+            return self.default_network()
+        return self.lookup("networks", ref)
+
+    def held_containers(self):
+        """Every container labelled for the grant, the server-managed ones included (the budget counts them)."""
+        if self._labelled is None:
+            filters = json.dumps({"label": [f"{GRANT_LABEL}={self.grant.gid}", f"{OWNER_LABEL}={self.grant.owner}"]})
+            items = self.docker.json("GET", with_query("/containers/json", {"all": "1", "filters": filters}))
+            self._labelled = [item for item in items if self.grant.holds(item.get("Labels"))]
+        return self._labelled
+
+    def labelled_containers(self):
+        """The grant's containers the run may see and manage."""
+        return [item for item in self.held_containers() if self.grant.owns(item.get("Labels"))]
+
+    def default_network(self, create=True):
+        """The grant network made by the core, else the broker's own default bridge (created on demand)."""
+        if self._default_network is not None:
+            return self._default_network
+        for name in (grant_network_name(self.grant.gid), self.prefix + "default"):
+            value = self.docker.get_or_none(f"/networks/{quote(name)}")
+            if isinstance(value, dict) and self.grant.owns(value.get("Labels")):
+                self._default_network = value
+                return value
+        if not create:
+            return None
+        name = self.prefix + "default"
+        status, value = self.docker.call("POST", "/networks/create",
+                                         {"Name": name, "Driver": "bridge", "Labels": self.grant.labels})
+        if status >= 400 and status != 409:
+            raise DockerError(status, "default network not created")
+        self._default_network = self.lookup("networks", name)
+        return self._default_network
+
+    def scoped_query(self):
+        """The caller's query with the grant's label filters added to `filters`."""
+        query = {k: list(v) for k, v in self.request.query.items()}
+        try:
+            filters = json.loads(query.get("filters", ["{}"])[0] or "{}")
+        except ValueError:
+            raise _refuse("invalid_filters", "filters must be a JSON object") from None
+        if not isinstance(filters, dict):
+            raise _refuse("invalid_filters", "filters must be a JSON object")
+        for key, value in list(filters.items()):
+            # Compose sends boolean maps; the daemon rejects mixing them with lists.
+            if isinstance(value, dict) and all(isinstance(v, bool) for v in value.values()):
+                filters[key] = [k for k, v in value.items() if v]
+            elif isinstance(value, list) and all(isinstance(v, str) for v in value):
+                filters[key] = list(value)
+            else:
+                raise _refuse("invalid_filters", "filters must hold string lists or boolean maps")
+        labels = filters.setdefault("label", [])
+        for label in (f"{GRANT_LABEL}={self.grant.gid}", f"{OWNER_LABEL}={self.grant.owner}"):
+            if label not in labels:
+                labels.append(label)
+        query["filters"] = [json.dumps(filters)]
+        return query
+
+    # -------------------------------------------------------- budget
+
+    def used_caps(self, exclude=None):
+        cpu, memory = preparation.held_reservation(self.root, self.grant.gid)
+        for item in self.held_containers():
+            if item.get("Id") == exclude or item.get("State") not in COUNTED_STATES:
+                continue
+            container = self.docker.get_or_none(f"/containers/{item['Id']}/json")
+            if not isinstance(container, dict):
+                continue
+            host = container.get("HostConfig") or {}
+            nano = host.get("NanoCpus") or 0
+            if not nano and (host.get("CpuQuota") or 0) > 0:
+                nano = host["CpuQuota"] / (host.get("CpuPeriod") or 100000) * 1e9
+            cpu += nano / 1e9
+            memory += int(host.get("Memory") or 0)
+        return cpu, memory
+
+    def check_budget(self, cpu_nano, memory, exclude=None):
+        used_cpu, used_memory = self.used_caps(exclude)
+        if used_cpu + cpu_nano / 1e9 > self.grant.cpu + 1e-9 or used_memory + memory > self.grant.memory_bytes:
+            raise _refuse("budget_exceeded", "The grant's containers would exceed its CPU or memory", EXIT_CAPACITY,
+                          http_status=403,
+                          details={"used_cpu": round(used_cpu, 3), "used_memory_bytes": int(used_memory),
+                                   "requested_cpu": round(cpu_nano / 1e9, 3), "requested_memory_bytes": int(memory),
+                                   "limit_cpu": self.grant.cpu, "limit_memory_bytes": self.grant.memory_bytes})
+
+    def container_caps(self, host):
+        cpu = host.get("NanoCpus") or 0
+        if not cpu and (host.get("CpuQuota") or 0) > 0:
+            period = host.get("CpuPeriod") or 100000
+            if isinstance(period, bool) or not isinstance(period, (int, float)) or period <= 0:
+                raise _refuse("invalid_budget", "Invalid CPU period")
+            cpu = host["CpuQuota"] / period * 1e9
+        if not cpu:
+            cpu = min(DEFAULT_CPU, self.grant.cpu) * 1e9
+        memory = host.get("Memory") or min(DEFAULT_MEMORY, self.grant.memory_bytes)
+        for value in (cpu, memory):
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+                raise _refuse("invalid_budget", "CPU and memory must be numbers")
+        if not 0 < cpu <= self.grant.cpu * 1e9 or not MIN_MEMORY <= memory <= self.grant.memory_bytes:
+            raise _refuse("budget_exceeded", "One container may not exceed the grant's CPU or memory", EXIT_CAPACITY,
+                          http_status=403, details={"limit_cpu": self.grant.cpu,
+                                                    "limit_memory_bytes": self.grant.memory_bytes})
+        return int(cpu), int(memory)
+
+    # -------------------------------------------------------- images
+
+    def visible_image_ids(self):
+        ids = preparation.grant_image_ids(self.root, self.grant.gid)
+        ids.update(item.get("ImageID") for item in self.labelled_containers() if item.get("ImageID"))
+        runner = self.broker.features.get("runner_image") or self.grant.spec.get("image")
+        if isinstance(runner, str) and runner:
+            image = self.docker.get_or_none(f"/images/{quote(runner)}/json")
+            if isinstance(image, dict) and image.get("Id"):
+                ids.add(image["Id"])
+        return ids
+
+    def resolve_image(self, ref):
+        """(actual reference, image object) for a visible image, else not_found like the daemon."""
+        if not isinstance(ref, str) or not ref or ref.startswith("-") or len(ref) > 512:
+            raise _refuse("invalid_image", "Image reference required")
+        actual = preparation.image_aliases(self.root, self.grant.gid).get(ref, ref)
+        image = self.docker.get_or_none(f"/images/{quote(actual)}/json")
+        if image is None and imageid.is_digest_ref(actual):
+            # A config digest of a daemon that names images by manifest digest (containerd image store).
+            resolved = imageid.resolve(self.root, self.docker, actual)
+            if resolved and resolved != actual:
+                actual = resolved
+                image = self.docker.get_or_none(f"/images/{quote(actual)}/json")
+        if not isinstance(image, dict) or image.get("Id") not in self.visible_image_ids():
+            raise BrokerError("not_found", f"No such image: {ref}", EXIT_STATE, http_status=404)
+        return actual, image
+
+    def present_image(self, image):
+        image = dict(image)
+        aliases = preparation.image_aliases(self.root, self.grant.gid)
+        shown = []
+        for tag in image.get("RepoTags") or []:
+            mapped = [requested for requested, actual in aliases.items() if actual == tag]
+            shown.extend(mapped if tag.startswith(f"pg-{self.grant.gid[:12]}/") else [tag])
+        image["RepoTags"] = shown
+        return image
+
+    # -------------------------------------------------------- presentation
+
+    def present_networks(self, networks, daemon_name=None):
+        """The networks of a container as the daemon has them, under the names the caller knows (the grant's
+        prefix is dropped). One endpoint is one entry: a `range` over the networks yields each address once.
+        `/networks/bridge` and `--network bridge` still reach the grant's default network; it is not listed
+        a second time as `bridge` in a container's networks (progon-12). An endpoint's `DNSNames` leave out
+        the container's daemon name (`daemon_name`, the prefixed one): the names the caller gave (its
+        container name is an alias on its own networks, see `logical_alias`) stay."""
+        if not isinstance(networks, dict):
+            return networks
+        shown = {}
+        for name, endpoint in networks.items():
+            if isinstance(endpoint, dict) and daemon_name and isinstance(endpoint.get("DNSNames"), list):
+                endpoint = dict(endpoint, DNSNames=[dns for dns in endpoint["DNSNames"] if dns != daemon_name])
+            shown[self.shown(name)] = endpoint
+        return shown
+
+    def present_container(self, container):
+        container = copy.deepcopy(container)
+        daemon_name = container.get("Name")
+        if not isinstance(daemon_name, str) and isinstance(container.get("Names"), list) and container["Names"]:
+            daemon_name = container["Names"][0]
+        daemon_name = daemon_name.lstrip("/") if isinstance(daemon_name, str) else None
+        if "Name" in container:
+            container["Name"] = self.shown(container["Name"])
+        if isinstance(container.get("Names"), list):
+            container["Names"] = [self.shown(name) for name in container["Names"]]
+        host = container.get("HostConfig")
+        if isinstance(host, dict) and isinstance(host.get("NetworkMode"), str):
+            host["NetworkMode"] = self.shown(host["NetworkMode"])
+        settings = container.get("NetworkSettings")
+        if isinstance(settings, dict) and "Networks" in settings:
+            settings["Networks"] = self.present_networks(settings["Networks"], daemon_name)
+        for mount in container.get("Mounts") or []:
+            if isinstance(mount, dict) and mount.get("Name"):
+                mount["Name"] = self.shown(mount["Name"])
+            if isinstance(mount, dict) and mount.get("Type") == "bind":
+                mount["Source"] = self.runner_path(mount.get("Source"))
+        if isinstance(host, dict):
+            for mount in host.get("Mounts") or []:
+                if isinstance(mount, dict) and mount.get("Type") == "bind":
+                    mount["Source"] = self.runner_path(mount.get("Source"))
+            if isinstance(host.get("Binds"), list):
+                host["Binds"] = [self.runner_bind(bind) for bind in host["Binds"]]
+        return container
+
+    def runner_paths(self):
+        """(host path, path in the run container) for every host path a grant container can bind (none
+        lies inside another): the broker socket (shown where the run container has it; one container path for every requested
+        socket path), the broker's tools directory and the grant workdir."""
+        workdir_path = workdir(self.root, self.grant.gid)
+        pairs = [(str(socket_path(self.root, self.grant.gid)), CONTAINER_SOCKET),
+                 (str(tools_dir(self.root, self.grant.gid)), CONTAINER_TOOLS),
+                 (str(workdir_path), CONTAINER_WORKDIR)]
+        resolved = workdir_path.resolve()
+        if resolved != workdir_path:
+            pairs.append((str(resolved), CONTAINER_WORKDIR))
+        return pairs
+
+    def runner_path(self, source):
+        """A bind source the daemon reports (a host path) as the run container sees it, so inspect shows what
+        create accepted and no host path of the grant."""
+        if not isinstance(source, str):
+            return source
+        for host_path, shown in self.runner_paths():
+            if source == host_path:
+                return shown
+            if source.startswith(host_path + "/") and shown != CONTAINER_SOCKET:
+                return shown + source[len(host_path):]
+        return source
+
+    def runner_bind(self, bind):
+        if not isinstance(bind, str) or not bind.startswith("/"):
+            return bind
+        source, separator, rest = bind.partition(":")
+        return self.runner_path(source) + separator + rest
+
+    def present_network(self, network, as_bridge=False):
+        network = copy.deepcopy(network)
+        network["Name"] = "bridge" if as_bridge else self.shown(network.get("Name"))
+        for endpoint in (network.get("Containers") or {}).values():
+            if isinstance(endpoint, dict) and endpoint.get("Name"):
+                endpoint["Name"] = self.shown(endpoint["Name"])
+        return network
+
+    def present_volume(self, volume):
+        volume = dict(volume)
+        volume["Name"] = self.shown(volume.get("Name"))
+        return volume
+
+    # -------------------------------------------------------- system
+
+    def forward_plain(self):
+        return Forward(self.request.method, self.upstream(self.request.route))
+
+    def quiesce(self, action):
+        gate = self.broker.fence
+        if action == "status":
+            return Reply(200, dict(gate.snapshot(), jobs=self.job_states(), containers=self.inventory_summary()))
+        if action == "close":
+            return Reply(200, gate.close(self.grant.run_container))
+        if action == "wait":
+            try:
+                seconds = int(self.request.one("timeout", str(fence.DEFAULT_WAIT_SECONDS)))
+            except ValueError:
+                raise _refuse("invalid_timeout", "timeout is a number of seconds") from None
+            return Reply(200, gate.wait(seconds, self.job_states))
+        return Reply(200, gate.verify(self.job_states, self.inventory))
+
+    def job_states(self):
+        return [job.get("state") for job in preparation.grant_jobs(self.root, self.grant.gid)]
+
+    def inventory(self):
+        """(the protected runner is the recorded container with both labels, the other containers of the grant)."""
+        runner_id = self.grant.run_container
+        runner_ok, others = False, []
+        for item in self.labelled_containers():
+            labels = item.get("Labels") or {}
+            if runner_id and item.get("Id") == runner_id and labels.get("progon.role") == "run":
+                runner_ok = True
+            else:
+                others.append({"id": str(item.get("Id"))[:12], "state": item.get("State"),
+                               "names": [str(n) for n in item.get("Names") or []][:2]})
+        return runner_ok, others
+
+    def inventory_summary(self):
+        runner_ok, others = self.inventory()
+        return {"runner_ok": runner_ok, "others": len(others),
+                "others_running": sum(1 for item in others if item["state"] == "running")}
+
+    def info(self):
+        raw = self.docker.json("GET", "/info")
+        info = {key: raw[key] for key in INFO_FIELDS if key in raw}
+        # The image store kind only: buildx loads an OCI image index (attestations kept) into a containerd store.
+        info["DriverStatus"] = [pair for pair in raw.get("DriverStatus") or []
+                                if isinstance(pair, list) and pair[:1] == ["driver-type"]]
+        states = [item.get("State") for item in self.labelled_containers()]
+        info.update(
+            Name="progon-" + self.grant.gid[:12], NCPU=max(1, math.ceil(self.grant.cpu)),
+            MemTotal=self.grant.memory_bytes, Containers=len(states),
+            ContainersRunning=states.count("running"), ContainersPaused=states.count("paused"),
+            ContainersStopped=len(states) - states.count("running") - states.count("paused"),
+            Images=len(self.visible_image_ids()), Labels=[],
+        )
+        return Reply(200, info)
+
+    def events(self):
+        return Forward("GET", self.upstream("/events", self.scoped_query()), long_lived=True)
+
+    # -------------------------------------------------------- containers
+
+    def containers_list(self):
+        items = self.docker.json("GET", self.upstream("/containers/json", self.scoped_query()))
+        return Reply(200, [self.present_container(item) for item in items if self.grant.owns(item.get("Labels"))])
+
+    def container(self, ref, tail):
+        method, tail = self.request.method, tail or ""
+        if (method, tail) not in _CONTAINER_ENDPOINTS:
+            raise _refuse("unsupported_endpoint", f"Container endpoint denied: {method} {tail or '/'}", EXIT_STATE,
+                          http_status=403)
+        container = self.owned_container(ref)
+        cid = container["Id"]
+        query = self.request.query
+        state = container.get("State") or {}
+        if method == "GET" and tail == "/json":
+            return Reply(200, self.present_container(container))
+        if method == "GET" and tail in ("/logs", "/stats", "/top", "/changes"):
+            follow = (tail == "/logs" and self.request.one("follow", "0").lower() in ("1", "true")) or (
+                tail == "/stats" and self.request.one("stream", "1").lower() not in ("0", "false"))
+            return Forward("GET", self.upstream(f"/containers/{cid}{tail}"), long_lived=follow)
+        if tail == "/archive" and method in ("GET", "HEAD", "PUT"):
+            return Forward(method, self.upstream(f"/containers/{cid}/archive"), self.request.body,
+                           "application/x-tar" if method == "PUT" else None)
+        if method == "POST" and tail in ("/wait", "/attach", "/resize"):
+            return Forward("POST", self.upstream(f"/containers/{cid}{tail}"), self.request.body,
+                           "application/json" if self.request.body else None, long_lived=tail != "/resize")
+        if method == "POST" and tail == "/exec":
+            return self.exec_create(container)
+        if cid == self.grant.run_container and (method in ("POST", "DELETE")):
+            raise _refuse("runner_protected", "The run container is managed by the server", EXIT_OWNERSHIP)
+        if method == "POST" and tail in ("/start", "/restart"):
+            if not state.get("Running") and not state.get("Paused"):
+                host = container.get("HostConfig") or {}
+                self.check_budget(host.get("NanoCpus") or 0, int(host.get("Memory") or 0), exclude=cid)
+            return self.changed(self.call("POST", f"/containers/{cid}{tail}", timeout=LIFECYCLE_TIMEOUT))
+        if method == "POST" and tail in ("/stop", "/kill", "/pause", "/unpause"):
+            if tail in ("/pause", "/unpause") and query:
+                raise _refuse("invalid_request", "pause/unpause take no options")
+            return self.changed(self.call("POST", f"/containers/{cid}{tail}", timeout=LIFECYCLE_TIMEOUT))
+        if method == "DELETE" and tail == "":
+            self.keep_state(container)
+            return self.changed(self.call("DELETE", f"/containers/{cid}", timeout=LIFECYCLE_TIMEOUT))
+        if method == "POST" and tail == "/rename":
+            name = self.actual(self.request.one("name"))
+            return self.call("POST", f"/containers/{cid}/rename", query={"name": name})
+        raise _refuse("unsupported_endpoint", f"Container endpoint denied: {method} {tail or '/'}", EXIT_STATE,
+                      http_status=403)
+
+    def changed(self, reply):
+        if reply.status < 400:
+            self.broker.on_change()
+        return reply
+
+    def exec_create(self, container):
+        """Exec in an owned container as any user (`uid[:gid]` or `name[:group]`): root exec and a container
+        created with any `User` are allowed already, so another user adds no power. Privileged exec and
+        added capabilities stay refused."""
+        body = self.request.json()
+        if body.get("Privileged") or body.get("CapAdd"):
+            raise _refuse("unsafe_exec", "Privileged exec is refused", EXIT_OWNERSHIP)
+        user = body.get("User")
+        if user not in (None, "") and (not isinstance(user, str) or not _EXEC_USER.fullmatch(user)):
+            raise _refuse("invalid_exec_user", "Exec user must be uid[:gid] or name[:group]")
+        return self.call("POST", f"/containers/{container['Id']}/exec", body, query={})
+
+    def exec_action(self, ref, action):
+        if not re.fullmatch(r"[0-9a-f]{12,64}", ref):
+            raise not_found("exec")
+        instance = self.docker.get_or_none(f"/exec/{ref}/json")
+        if not isinstance(instance, dict):
+            raise not_found("exec")
+        self.owned_container(instance.get("ContainerID", ""))
+        body = self.request.body if self.request.method == "POST" else b""
+        return Forward(self.request.method, self.upstream(f"/exec/{ref}/{action}"), body,
+                       "application/json" if body else None, long_lived=action == "start")
+
+    def container_create(self):
+        return container_create(self)
+
+    # -------------------------------------------------------- images
+
+    def images_list(self):
+        visible = self.visible_image_ids()
+        items = self.docker.json("GET", self.upstream("/images/json"))
+        return Reply(200, [self.present_image(item) for item in items if item.get("Id") in visible])
+
+    def image_inspect(self, ref):
+        _, image = self.resolve_image(ref)
+        return Reply(200, self.present_image(image))
+
+    SAVE_MAX_NAMES = 16
+
+    def images_save(self):
+        """`docker image save`: an archive of images this grant can see. Only `names`."""
+        extra = sorted(set(self.request.query) - {"names"})
+        if extra:
+            raise _refuse("unsupported_save_option", "Unsupported image save option", EXIT_USAGE, details={"option": extra[0][:64]})
+        names = self.request.query.get("names") or []
+        if not names or len(names) > self.SAVE_MAX_NAMES:
+            raise _refuse("invalid_image", "Name 1..%d images to save" % self.SAVE_MAX_NAMES)
+        return self.save(names)
+
+    def image_save_one(self, ref):
+        if self.request.query_string:
+            raise _refuse("unsupported_save_option", "Unsupported image save option", EXIT_USAGE)
+        return self.save([ref])
+
+    def save(self, names):
+        actual = []
+        for name in names:
+            reference, _ = self.resolve_image(name)  # not_found for an image the grant cannot see
+            if reference not in actual:
+                actual.append(reference)
+        return Forward("GET", self.upstream("/images/get", {"names": actual}), long_lived=True)
+
+    def image_load(self):
+        """`docker load` and `docker buildx build --load`: the archive's images become the grant's (imageload.py).
+
+        The body is spooled and checked before anything reaches the daemon (a refusal is an HTTP error); the load
+        then streams the daemon-like answer: `Loaded image: <name>` per named image, `Loaded image ID: <id>` per
+        image without a name, or the error.
+        """
+        extra = sorted(set(self.request.query) - {"quiet"})
+        if extra:
+            raise _refuse("unsupported_load_option", "Unsupported image load option", details={"option": extra[0][:64]})
+        root, grant, native = self.root, self.grant, self.broker.native
+        body = self.request.stream if self.request.stream is not None else _BytesReader(self.request.body)
+
+        def budget_left():
+            return grant.disk_bytes - directory_bytes(workdir(root, grant.gid))
+
+        archive = imageload.receive(root, grant.gid, body, budget_left)
+        # An archive `docker save` wrote names the images by the grant's own tags: load them under the names the
+        # run gave those tags (also names it has untagged since).
+        names = preparation.tag_names(root, grant.gid)
+        namespace = image_namespace(grant.gid) + "/"
+        for image in archive.images:
+            image.requested = [alias for name in image.requested
+                               for alias in (names.get(name, []) if name.startswith(namespace) else [name])]
+        request = f"{self.request.method} {self.request.route}"
+
+        def produce(write):
+            try:
+                result = preparation.load(root, grant, archive, native=native)
+            except BrokerError as error:
+                record_event(root, grant.gid, "broker_refusal", error.code, error.http_status,
+                             f"{request}: {error.message}")
+                write(_json_line({"error": f"{error.code}: {error.message}",
+                                  "errorDetail": {"message": f"{error.code}: {error.message}"}}))
+                return
+            finally:
+                archive.discard()
+            for image in result["images"]:
+                line = (f"Loaded image: {image['requested'][0]}\n" if image["requested"]
+                        else f"Loaded image ID: {image['id']}\n")
+                write(_json_line({"stream": line}))
+
+        return Stream(produce)
+
+    def image_pull(self):
+        _check_registry_auth(self.request.headers, ("x-registry-auth",))
+        if self.request.headers.get("x-registry-config"):
+            raise _refuse("registry_auth_refused", "Registry credentials are provider-managed", EXIT_OWNERSHIP)
+        if self.request.body.strip() not in (b"", b"null", b"{}"):
+            raise _refuse("invalid_pull", "Pull takes no request body")
+        reference = preparation.reference_from_query(self.request.query)
+        root, grant, native = self.root, self.grant, self.broker.native
+        request = f"{self.request.method} {self.request.route}"
+
+        def produce(write):
+            write(_json_line({"status": f"Pulling from {reference}"}))
+            try:
+                result = preparation.pull(root, grant, reference, native=native)
+            except BrokerError as error:
+                # The stream already answered 200: keep the refusal in the grant's diagnostics as well.
+                record_event(root, grant.gid, "broker_refusal", error.code, error.http_status,
+                             f"{request}: {error.message}")
+                write(_json_line({"error": f"{error.code}: {error.message}",
+                                  "errorDetail": {"message": f"{error.code}: {error.message}"}}))
+                return
+            outcome = "Downloaded newer image for" if result["pulled"] else "Image is up to date for"
+            write(_json_line({"status": f"Digest: {result['image_id']}"}))
+            write(_json_line({"status": f"Status: {outcome} {reference}"}))
+
+        return Stream(produce)
+
+    def image_build(self):
+        _check_registry_auth(self.request.headers, ("x-registry-auth", "x-registry-config"))
+        options = preparation.parse_build_query(self.request.query)
+        context = self.request.body
+        files = preparation.validate_context(context, min(preparation.MAX_BUILD_UNPACKED, self.grant.disk_bytes))
+        if options.dockerfile not in files:
+            raise preparation.PreparationError("invalid_build_context", "Dockerfile is not in the build context",
+                                               EXIT_USAGE, details={"rule": "dockerfile_missing"})
+        network = None if options.network_none else self.default_network()["Name"]
+        root, grant, native = self.root, self.grant, self.broker.native
+        request = f"{self.request.method} {self.request.route}"
+
+        def caps():
+            used_cpu, used_memory = self.used_caps()
+            return preparation.build_caps(grant.cpu, grant.memory_bytes, used_cpu, used_memory)
+
+        def produce(write):
+            try:
+                result = preparation.build(root, grant, context, options, native=native, caps=caps,
+                                           network=network, on_output=write)
+            except BrokerError as error:
+                # The stream already answered 200: keep the failure in the grant's diagnostics as well.
+                record_event(root, grant.gid, "broker_refusal", error.code, error.http_status,
+                             f"{request}: {error.message}")
+                write(_json_line({"error": f"{error.code}: {error.message}",
+                                  "errorDetail": {"message": f"{error.code}: {error.message}"}}))
+                return
+            write(_json_line({"aux": {"ID": result["image_id"]}}))
+            for tag in options.tags:
+                write(_json_line({"stream": f"Successfully tagged {tag}\n"}))
+
+        return Stream(produce)
+
+    def image_commit(self):
+        query = self.request.query
+        if set(query) - {"container", "repo", "tag", "comment", "author", "pause", "changes"}:
+            raise _refuse("unsupported_commit", "Unsupported commit option")
+        if any(value for value in query.get("changes", [])) or self.request.body.strip() not in (b"", b"null", b"{}"):
+            raise _refuse("unsupported_commit", "Commit changes and configuration are refused")
+        container = self.owned_container(self.request.one("container"))
+        repo, tag = self.request.one("repo"), self.request.one("tag")
+        if repo and not re.fullmatch(r"[a-z0-9][a-z0-9._/:-]{0,199}", repo):
+            raise _refuse("invalid_image", "Unsafe commit repository")
+        if tag and not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}", tag):
+            raise _refuse("invalid_image", "Unsafe commit tag")
+        comment, author = self.request.one("comment"), self.request.one("author")
+        if len(comment) > 256 or len(author) > 128:
+            raise _refuse("unsupported_commit", "Commit comment and author must be short")
+        pause = self.request.one("pause", "1").lower() not in ("0", "false")
+        requested = (repo + (":" + tag if tag else ":latest")) if repo else ""
+        result = preparation.commit(self.root, self.grant, container["Id"], requested=requested, pause=pause,
+                                    comment=comment, author=author, native=self.broker.native)
+        return Reply(201, {"Id": result["image_id"]})
+
+    def image_delete(self, ref):
+        if self.request.one("force", "0").lower() not in ("0", "false"):
+            raise _refuse("unsafe_image_delete", "Forced image removal is refused", EXIT_OWNERSHIP)
+        actual = preparation.remove_alias(self.root, self.grant.gid, ref)
+        if actual is not None:
+            status, value = self.docker.call("DELETE", f"/images/{quote(actual)}")
+            if status >= 400 and status != 404:
+                raise DockerError(status, "image removal failed")
+            return Reply(200, [{"Untagged": ref}])
+        if preparation.image_aliases(self.root, self.grant.gid).get(ref):
+            return Reply(200, [{"Untagged": ref}])
+        self.resolve_image(ref)
+        raise _refuse("shared_image", "Shared cached images cannot be removed", EXIT_OWNERSHIP, http_status=409)
+
+    # -------------------------------------------------------- networks
+
+    def networks_list(self):
+        items = self.docker.json("GET", self.upstream("/networks", self.scoped_query()))
+        return Reply(200, [self.present_network(item) for item in items if self.grant.owns(item.get("Labels"))])
+
+    def network_create(self):
+        body = self.request.json()
+        ipam = validated_ipam(body, self.broker.host_routes)
+        labels = _user_labels(body.get("Labels"))
+        payload = {"Name": self.actual(body.get("Name", "")), "Driver": "bridge",
+                   "Labels": dict(labels, **self.grant.labels)}
+        if ipam is not None:
+            payload["IPAM"] = ipam
+        if body.get("Internal") is True:
+            payload["Internal"] = True  # no route out of the network: the containers on it have no egress
+        status, value = self.docker.call("POST", self.upstream("/networks/create", {}), payload)
+        if status >= 400:
+            return Reply(status, value)
+        return Reply(201, {"Id": value.get("Id"), "Warning": ""})
+
+    def network(self, ref):
+        network = self.owned_network(ref)
+        if self.request.method == "GET":
+            return Reply(200, self.present_network(network, as_bridge=ref == "bridge"))
+        if network.get("Name") == grant_network_name(self.grant.gid) or ref == "bridge":
+            raise _refuse("network_protected", "The grant network is managed by the server", EXIT_OWNERSHIP)
+        return self.changed(self.call("DELETE", f"/networks/{network['Id']}"))
+
+    def network_attach(self, ref, action):
+        network = self.owned_network(ref)
+        body = self.request.json()
+        container = self.owned_container(body.get("Container", ""))
+        if container["Id"] == self.grant.run_container:
+            raise _refuse("runner_protected", "The run container's networks are managed by the server",
+                          EXIT_OWNERSHIP)
+        payload = {"Container": container["Id"]}
+        if action == "connect":
+            endpoint = body.get("EndpointConfig") or {}
+            _check_endpoint(endpoint)
+            aliases = endpoint.get("Aliases") or []
+            logical = None if _default_bridge(ref) else self.logical_alias(container.get("Name"))
+            current = _endpoint_in(container, network)
+            if current is not None:
+                return self.connected_already(network, current, aliases, logical, as_bridge=ref == "bridge")
+            payload["EndpointConfig"] = {"Aliases": _with_alias(aliases, logical)}
+        else:
+            payload["Force"] = bool(body.get("Force"))
+        return self.changed(self.call("POST", f"/networks/{network['Id']}/{action}", payload))
+
+    def connected_already(self, network, endpoint, aliases, logical=None, as_bridge=False):
+        """Connect of a container that already has an endpoint in the network (the broker puts a container on
+        the grant network at create): success without a daemon call when the endpoint already answers to every
+        requested alias. Other aliases are refused: adding them needs a disconnect and a new endpoint, which
+        drops the container's connections and may change its address, so the caller decides that. The
+        container's own name (`logical`) counts as known: the broker would add it, it is never asked for."""
+        known = set(endpoint.get("Aliases") or []) | set(endpoint.get("DNSNames") or []) | {logical}
+        missing = [alias for alias in aliases if alias not in known]
+        if not missing:
+            return Reply(200, None)
+        name = "bridge" if as_bridge else self.shown(network.get("Name"))
+        raise _refuse("already_connected",
+                      f"The container is already connected to network {name}; its endpoint has no alias "
+                      f"{', '.join(missing)}: disconnect it first to connect it with other aliases",
+                      EXIT_STATE, http_status=409, details={"network": name, "aliases": missing})
+
+    # -------------------------------------------------------- volumes
+
+    def volumes_list(self):
+        value = self.docker.json("GET", self.upstream("/volumes", self.scoped_query()))
+        volumes = [self.present_volume(item) for item in (value or {}).get("Volumes") or []
+                   if self.grant.owns(item.get("Labels"))]
+        return Reply(200, {"Volumes": volumes, "Warnings": []})
+
+    def volume_create(self):
+        body = self.request.json()
+        if body.get("Driver") not in (None, "", "local") or not _empty(body.get("DriverOpts")):
+            raise _refuse("unsafe_volume", "Only local volumes without driver options are supported")
+        name = body.get("Name") or secrets.token_hex(16)
+        return Reply(201, self.present_volume(self.create_volume(name, _user_labels(body.get("Labels")))))
+
+    def create_volume(self, name, labels=None):
+        actual = self.actual(name)
+        if actual[len(self.prefix):] in HIDDEN_ROLES:
+            # The daemon answers a create of an existing name with that volume: the server's would become mountable.
+            raise _refuse("reserved_name", "The volume name is reserved for the server", EXIT_OWNERSHIP,
+                          details={"name": name})
+        payload = {"Name": actual, "Driver": "local", "Labels": dict(labels or {}, **self.grant.labels)}
+        return self.docker.json("POST", "/volumes/create", payload)
+
+    def volume(self, ref):
+        volume = self.lookup("volumes", ref)
+        if self.request.method == "GET":
+            return Reply(200, self.present_volume(volume))
+        return self.call("DELETE", f"/volumes/{quote(volume['Name'])}")
+
+
+# ---------------------------------------------------------------- create policy
+
+
+def container_create(session):
+    """POST /containers/create under the create policy.
+
+    Only a missing image answers 404: the Docker CLI takes any 404 from create for "image not found" and pulls
+    the image again before retrying, so a missing network, volume or container named by the request is 400.
+    """
+    try:
+        return _container_create(session)
+    except BrokerError as error:
+        if error.http_status != 404 or getattr(error, "image_missing", False):
+            raise
+        raise BrokerError(error.code, f"{error.message} (named by the create request)", error.exit_code,
+                          http_status=400, details=error.details) from None
+
+
+def _container_create(session):
+    request, grant = session.request, session.grant
+    body = request.json()
+    unknown = set(body) - CREATE_CONFIG_KEYS
+    if unknown:
+        raise _refuse("unsupported_config", "Unsupported create field", details={"field": sorted(unknown)[0][:80]})
+    name, named = _container_name(request, body)
+    labels = dict(_user_labels(body.get("Labels")), **grant.labels)
+    host = body.get("HostConfig") or {}
+    if not isinstance(host, dict):
+        raise _refuse("invalid_request", "HostConfig must be an object")
+    for key, value in host.items():
+        if key not in HOSTCONFIG_KEYS and not _empty(value):
+            raise _refuse("unsafe_hostconfig", f"HostConfig.{key} is forbidden", details={"field": key})
+    for key in HOSTCONFIG_MUST_BE_EMPTY:
+        if not _empty(host.get(key)):
+            raise _refuse("unsafe_hostconfig", f"Custom {key} is forbidden", details={"field": key})
+    if host.get("CgroupnsMode") not in (None, "", "private"):
+        raise _refuse("unsafe_hostconfig", "Host cgroup namespace is forbidden", details={"field": "CgroupnsMode"})
+    restart = host.get("RestartPolicy") or {}
+    if not isinstance(restart, dict) or (restart.get("Name") or "no") not in ("no", "unless-stopped"):
+        raise _refuse("unsafe_hostconfig", "Restart policies are forbidden", details={"field": "RestartPolicy"})
+    security = _security_options(host.get("SecurityOpt"))
+    requested_caps = _requested_caps(host.get("CapAdd"))
+    pids = host.get("PidsLimit") or DEFAULT_PIDS
+    if isinstance(pids, bool) or not isinstance(pids, int) or not PIDS_RANGE[0] <= pids <= PIDS_RANGE[1]:
+        raise _refuse("invalid_pids_limit", "PidsLimit must be an integer from 32 to 2048")
+    cpu, memory = session.container_caps(host)
+    session.check_budget(cpu, memory)
+
+    try:
+        image_ref, image = session.resolve_image(body.get("Image", ""))
+    except BrokerError as error:
+        error.image_missing = True
+        raise
+    image_config = image.get("Config") or {}
+    root_user = (body.get("User") or image_config.get("User") or "0").split(":")[0] in ("0", "root", "")
+    caps = list(BASE_CAPS)
+    if requested_caps:
+        if root_user:
+            caps.extend(requested_caps)
+        elif requested_caps != ["SYS_PTRACE"]:
+            raise _refuse("unsafe_hostconfig", "SYS_CHROOT is allowed only for root containers", EXIT_OWNERSHIP)
+
+    groups = host.get("GroupAdd") or []
+    if any(str(group) != str(store.shared_gid()) for group in groups):
+        raise _refuse("unsafe_group", "GroupAdd may hold only the shared group, PROGON_SHARED_GID of the runner",
+                      details={"allowed": [str(store.shared_gid())]})
+
+    network_mode, network = _network_mode(session, host.get("NetworkMode") or "default")
+    endpoints = _endpoints(session, body, host, network_mode, name if named else None)
+    extra_hosts = gateway.extra_hosts(host.get("ExtraHosts"), session.broker.features.get("gateway"), network)
+    mounts = _mounts(session, host, body, image_config, name, root_user)
+    tmpfs = host.get("Tmpfs") or {}
+    if not isinstance(tmpfs, dict):
+        raise _refuse("unsafe_tmpfs", "Tmpfs must be an object")
+    for path, options in tmpfs.items():
+        if (not isinstance(path, str) or not path.startswith("/") or not isinstance(options, str)
+                or any(option.strip().startswith(("exec", "suid", "dev")) for option in options.split(","))):
+            raise _refuse("unsafe_tmpfs", "tmpfs may not enable exec, suid or dev")
+    exposed = dict(body.get("ExposedPorts") or {})
+    bindings = host.get("PortBindings") or {}
+    if host.get("PublishAllPorts"):
+        bindings = dict(bindings)
+        for port in list(exposed) + list(image_config.get("ExposedPorts") or {}):
+            bindings.setdefault(port, [{"HostIp": "", "HostPort": ""}])
+    ports = _loopback_ports(session, bindings)
+    for port in ports:
+        exposed.setdefault(port, {})
+
+    session.check_budget(cpu, memory)  # again: volumes and networks were created in between
+    out = {k: v for k, v in body.items() if k not in ("Name", "HostConfig", "NetworkingConfig", "Volumes")}
+    out["Image"] = image_ref
+    out["Labels"] = labels
+    if exposed:
+        out["ExposedPorts"] = exposed
+    out["HostConfig"] = {
+        "NanoCpus": cpu, "Memory": memory, "MemorySwap": memory, "PidsLimit": pids,
+        "Ulimits": [{"Name": "core", "Soft": 0, "Hard": 0}], "NetworkMode": network_mode, "Mounts": mounts,
+        "PortBindings": ports, "AutoRemove": bool(host.get("AutoRemove")),
+        "ReadonlyRootfs": bool(host.get("ReadonlyRootfs")), "Tmpfs": tmpfs,
+        "ShmSize": min(host.get("ShmSize") or DEFAULT_SHM, memory), "Init": bool(host.get("Init")),
+        "GroupAdd": [str(group) for group in groups], "CapDrop": ["ALL"], "CapAdd": caps,
+        "SecurityOpt": security, "RestartPolicy": {"Name": "no"},
+    }
+    if host.get("LogConfig"):
+        out["HostConfig"]["LogConfig"] = _log_config(host["LogConfig"])
+    if extra_hosts:
+        out["HostConfig"]["ExtraHosts"] = extra_hosts
+    if endpoints:
+        out["NetworkingConfig"] = {"EndpointsConfig": endpoints}
+    status, value = session.docker.call("POST", session.upstream("/containers/create", {"name": session.actual(name)}),
+                                        out)
+    return Reply(status, value)
+
+
+def _container_name(request, body):
+    names = request.query.get("name", [])
+    if len(names) > 1:
+        raise _refuse("invalid_name", "Pass one container name")
+    body_name = body.get("Name")
+    if body_name not in (None, ""):
+        if names and names != [body_name]:
+            raise _refuse("invalid_name", "Body and query container names conflict")
+        names = [body_name]
+    named = bool(names and names[0])
+    name = names[0] if named else secrets.token_hex(6)
+    if not isinstance(name, str) or not _VALID_NAME.fullmatch(name.lstrip("/")):
+        raise _refuse("invalid_name", "Names must match [A-Za-z0-9][A-Za-z0-9_.-]*")
+    return name.lstrip("/"), named
+
+
+def _security_options(value):
+    """The SecurityOpt sent to the daemon: no-new-privileges unless the caller opts out of it with
+    `no-new-privileges=false` (or the CLI's older `no-new-privileges:false`), which is then passed on so a
+    daemon default cannot turn it back on (setuid binaries such as sudo work). `label=disable` may be added;
+    anything else, or an option given twice, is refused."""
+    items = [] if value is None else value
+    chosen = ([SECURITY_OPT_CHOICES.get(item) for item in items if isinstance(item, str)]
+              if isinstance(items, list) else [None])
+    if len(chosen) != len(items) or None in chosen or len(set(chosen)) != len(chosen):
+        raise _refuse("unsafe_hostconfig", "SecurityOpt permits only label=disable and no-new-privileges=false",
+                      EXIT_OWNERSHIP, details={"field": "SecurityOpt"})
+    privileges = "no-new-privileges=false" if "new_privileges" in chosen else "no-new-privileges"
+    return [privileges] + (["label=disable"] if "label" in chosen else [])
+
+
+def _requested_caps(value):
+    if value in (None, []):
+        return []
+    if not isinstance(value, list) or len(value) > 2:
+        raise _refuse("unsafe_hostconfig", "CapAdd permits only SYS_CHROOT and SYS_PTRACE", EXIT_OWNERSHIP,
+                      details={"field": "CapAdd"})
+    chosen = []
+    for item in value:
+        canonical = item[4:] if isinstance(item, str) and item.startswith("CAP_") else item
+        if canonical not in ROOT_EXTRA_CAPS or canonical in chosen:
+            raise _refuse("unsafe_hostconfig", "CapAdd permits only SYS_CHROOT and SYS_PTRACE", EXIT_OWNERSHIP,
+                          details={"field": "CapAdd"})
+        chosen.append(canonical)
+    return chosen
+
+
+def _log_config(value):
+    if not isinstance(value, dict) or value.get("Type") not in (None, "", "json-file", "local", "none"):
+        raise _refuse("unsafe_hostconfig", "Only local log drivers are allowed", details={"field": "LogConfig"})
+    config = value.get("Config") or {}
+    if not isinstance(config, dict) or set(config) - {"max-size", "max-file", "compress"}:
+        raise _refuse("unsafe_hostconfig", "Log options are limited to rotation", details={"field": "LogConfig"})
+    return {"Type": value.get("Type") or "json-file", "Config": config}
+
+
+def _user_labels(labels):
+    if labels in (None, {}):
+        return {}
+    if not isinstance(labels, dict) or any(not isinstance(k, str) or not isinstance(v, str) for k, v in labels.items()):
+        raise _refuse("invalid_request", "Labels must be a string map")
+    if any(key.startswith("progon.") for key in labels):
+        raise _refuse("reserved_label", "Labels in the progon. namespace are reserved")
+    return dict(labels)
+
+
+def _network_mode(session, mode):
+    """(daemon NetworkMode, network object or None)."""
+    if mode in ("default", "bridge", ""):
+        network = session.default_network()
+        return network["Name"], network
+    if mode == "none":
+        return "none", None
+    if mode.startswith("container:"):
+        return "container:" + session.owned_container(mode[len("container:"):])["Id"], None
+    if mode == "host":
+        raise _refuse("unsafe_network", "Host networking is forbidden", EXIT_OWNERSHIP)
+    network = session.owned_network(mode)
+    return network["Name"], network
+
+
+def _check_endpoint(endpoint):
+    if not isinstance(endpoint, dict) or set(endpoint) - ENDPOINT_KEYS:
+        raise _refuse("unsafe_network", "Unknown endpoint fields")
+    if any(not _empty(endpoint.get(key)) for key in ENDPOINT_MUST_BE_EMPTY):
+        raise _refuse("unsafe_network", "Static addresses, links and driver options are forbidden")
+    aliases = endpoint.get("Aliases") or []
+    if not isinstance(aliases, list) or any(not isinstance(a, str) or not _VALID_NAME.fullmatch(a) for a in aliases):
+        raise _refuse("unsafe_network", "Endpoint aliases must be plain names")
+
+
+def _endpoint_in(container, network):
+    """The container's endpoint in this network (daemon inspect), else None."""
+    networks = (container.get("NetworkSettings") or {}).get("Networks") or {}
+    if not isinstance(networks, dict):
+        return None
+    for name, endpoint in networks.items():
+        if not isinstance(endpoint, dict):
+            continue
+        if name == network.get("Name") or (endpoint.get("NetworkID") and endpoint.get("NetworkID") == network.get("Id")):
+            return endpoint
+    return None
+
+
+def _default_bridge(name):
+    """Whether the caller names Docker's default bridge (the grant's default network stands in for it)."""
+    return name in ("default", "bridge", "")
+
+
+def _with_alias(aliases, alias):
+    """`aliases` with `alias` appended once (None adds nothing)."""
+    aliases = list(dict.fromkeys(aliases))
+    return aliases + [alias] if alias and alias not in aliases else aliases
+
+
+def _endpoints(session, body, host, network_mode, container_name):
+    """The daemon's EndpointsConfig. `container_name` (the caller's name, None for an unnamed create) becomes an
+    alias of every endpoint in a network the caller named, as Docker resolves a container's name in its
+    user-defined networks; not in the default bridge (no name resolution there in Docker), and not with
+    NetworkMode none or container:<x> (no endpoint of its own)."""
+    endpoints = {}
+    config = (body.get("NetworkingConfig") or {}).get("EndpointsConfig") or {}
+    if not isinstance(config, dict):
+        raise _refuse("unsafe_network", "EndpointsConfig must be an object")
+    mode = host.get("NetworkMode") or "default"
+    if network_mode == "none" or network_mode.startswith("container:"):
+        container_name = None
+    for name, endpoint in config.items():
+        _check_endpoint(endpoint or {})
+        if _default_bridge(name) and _default_bridge(mode):
+            actual = network_mode
+        else:
+            actual = session.owned_network(name)["Name"]
+        entry = endpoints.setdefault(actual, {"Aliases": []})
+        entry["Aliases"] = _with_alias(entry["Aliases"] + ((endpoint or {}).get("Aliases") or []),
+                                       None if _default_bridge(name) else container_name)
+    if container_name and not _default_bridge(mode):
+        entry = endpoints.setdefault(network_mode, {"Aliases": []})
+        entry["Aliases"] = _with_alias(entry["Aliases"], container_name)
+    return endpoints
+
+
+def _loopback_ports(session, bindings):
+    """Every published port is bound to 127.0.0.1; an explicit host port must be free."""
+    if not isinstance(bindings, dict):
+        raise _refuse("unsafe_port", "PortBindings must be an object", EXIT_OWNERSHIP)
+    ports, seen = {}, set()
+    published = None
+    for port, items in bindings.items():
+        if not isinstance(port, str) or not re.fullmatch(r"\d{1,5}/(tcp|udp)", port):
+            raise _refuse("unsafe_port", "Ports must look like 8080/tcp", EXIT_OWNERSHIP)
+        proto = port.split("/")[1]
+        ports[port] = []
+        for binding in items or []:
+            if not isinstance(binding, dict) or binding.get("HostIp") not in (None, "", "127.0.0.1"):
+                raise _refuse("unsafe_port", "Ports are published on 127.0.0.1 only", EXIT_OWNERSHIP)
+            host_port = binding.get("HostPort")
+            if isinstance(host_port, bool) or host_port in (None, "", "0", 0):
+                ports[port].append({"HostIp": "127.0.0.1", "HostPort": ""})
+                continue
+            if not (isinstance(host_port, int) or (isinstance(host_port, str) and host_port.isdigit())):
+                raise _refuse("unsafe_port", "Host port must be 1..65535", EXIT_OWNERSHIP)
+            number = int(host_port)
+            if not 1 <= number <= 65535:
+                raise _refuse("unsafe_port", "Host port must be 1..65535", EXIT_OWNERSHIP)
+            if published is None:
+                published = _published_ports(session)
+            if (proto, number) in seen or (proto, number) in published or session.broker.port_listening(number, proto):
+                raise _refuse("port_in_use", "Host port is already in use", EXIT_CAPACITY)
+            seen.add((proto, number))
+            ports[port].append({"HostIp": "127.0.0.1", "HostPort": str(number)})
+    return ports
+
+
+def _published_ports(session):
+    used = set()
+    for item in session.docker.json("GET", "/containers/json?all=1"):
+        for entry in item.get("Ports") or []:
+            if entry.get("PublicPort"):
+                used.add((entry.get("Type"), entry["PublicPort"]))
+    return used
+
+
+def _bind_source(session, source):
+    """Host path for a bind source: the grant's socket, or an existing path under workdir/repo or results."""
+    if not isinstance(source, str) or not source.startswith("/") or "\x00" in source:
+        raise _refuse("unsafe_mount", "Bind sources must be absolute paths", EXIT_OWNERSHIP)
+    if source in DOCKER_SOCKET_PATHS:
+        return str(socket_path(session.root, session.grant.gid))
+    host_workdir = workdir(session.root, session.grant.gid)
+    path = posixpath.normpath(source)
+    relative = None
+    for base in (CONTAINER_WORKDIR, str(host_workdir)):
+        if path == base or path.startswith(base + "/"):
+            relative = path[len(base):].lstrip("/")
+            break
+    parts = relative.split("/") if relative else []
+    if not parts or parts[0] not in BINDABLE_SUBDIRS:
+        raise _refuse("unsafe_mount", "Bind sources must be inside the workdir's repo/ or results/", EXIT_OWNERSHIP,
+                      details={"allowed": [f"{CONTAINER_WORKDIR}/{name}" for name in BINDABLE_SUBDIRS]})
+    current = host_workdir
+    for index, part in enumerate(parts):
+        current = current / part
+        try:
+            info = current.lstat()
+        except OSError:
+            raise _refuse("unsafe_mount", "Bind source does not exist", EXIT_OWNERSHIP) from None
+        if stat.S_ISLNK(info.st_mode):
+            raise _refuse("unsafe_mount", "Bind sources may not pass through symlinks", EXIT_OWNERSHIP)
+        if index < len(parts) - 1 and not stat.S_ISDIR(info.st_mode):
+            raise _refuse("unsafe_mount", "Bind source parent is not a directory", EXIT_OWNERSHIP)
+        if stat.S_ISSOCK(info.st_mode):
+            raise _refuse("unsafe_mount", "Sockets cannot be mounted", EXIT_OWNERSHIP)
+    return str(current)
+
+
+def _mounts(session, host, body, image_config, container_name, root_user):
+    requested = []
+    for raw in host.get("Binds") or []:
+        if not isinstance(raw, str):
+            raise _refuse("invalid_mount", "Binds must be strings")
+        pieces = raw.split(":")
+        if len(pieces) not in (2, 3):
+            raise _refuse("invalid_mount", "Binds must be SOURCE:TARGET[:OPTIONS]")
+        options = pieces[2].split(",") if len(pieces) == 3 else []
+        if set(options) - {"ro", "rw", "z", "Z"}:
+            raise _refuse("invalid_mount", "Bind options are limited to ro, rw, z, Z")
+        source, target = pieces[0], pieces[1]
+        requested.append({"Type": "bind" if source.startswith("/") else "volume", "Source": source,
+                          "Target": target, "ReadOnly": "ro" in options})
+    for mount in host.get("Mounts") or []:
+        if not isinstance(mount, dict):
+            raise _refuse("invalid_mount", "Mounts must be objects")
+        requested.append(mount)
+    mounts, targets = [], set()
+    for mount in requested:
+        if set(mount) - {"Type", "Source", "Target", "ReadOnly", "Consistency", "BindOptions", "VolumeOptions"}:
+            raise _refuse("invalid_mount", "Unsupported mount property")
+        target, source, kind = mount.get("Target"), mount.get("Source") or "", mount.get("Type")
+        if not isinstance(target, str) or not target.startswith("/") or ".." in target.split("/"):
+            raise _refuse("invalid_mount", "Mount targets must be absolute")
+        targets.add(posixpath.normpath(target))
+        read_only = bool(mount.get("ReadOnly"))
+        if kind == "bind":
+            mounts.append({"Type": "bind", "Source": _bind_source(session, source), "Target": target,
+                           "ReadOnly": read_only, "BindOptions": {"Propagation": "rprivate"}})
+        elif kind == "volume":
+            volume_options = mount.get("VolumeOptions") or {}
+            if not isinstance(volume_options, dict) or not _empty(volume_options.get("DriverConfig")):
+                raise _refuse("unsafe_volume", "Volume driver options are forbidden")
+            mounts.append({"Type": "volume", "Source": _owned_volume_name(session, source), "Target": target,
+                           "ReadOnly": read_only})
+        else:
+            raise _refuse("invalid_mount", "Only bind and volume mounts are supported")
+    # Anonymous image volumes become owned volumes, so cleanup by label finds them.
+    for target in list(body.get("Volumes") or {}) + list(image_config.get("Volumes") or {}):
+        if posixpath.normpath(target) not in targets:
+            targets.add(posixpath.normpath(target))
+            mounts.append({"Type": "volume", "Source": _owned_volume_name(session, ""), "Target": target,
+                           "ReadOnly": False})
+    return mounts
+
+
+def _owned_volume_name(session, source):
+    if not source:
+        return session.create_volume("anon-" + secrets.token_hex(10))["Name"]
+    try:
+        return session.lookup("volumes", source)["Name"]
+    except BrokerError as error:
+        if error.code != "not_found":
+            raise
+    return session.create_volume(source)["Name"]
+
+
+def validated_ipam(body, host_routes):
+    """Bridge networks only; an explicit subnet is one /24 in 10.211/16 or 10.212/16, off every host route."""
+    if (body.get("Driver") not in (None, "", "bridge")
+            or any(not _empty(body.get(key)) for key in ("Options", "ConfigOnly", "Ingress", "EnableIPv6", "Attachable"))
+            or body.get("Internal") not in (None, True, False)
+            or body.get("Scope") not in (None, "", "local") or body.get("EnableIPv4") is False
+            or any(not _empty(value) for value in (body.get("ConfigFrom") or {}).values())):
+        raise _refuse("unsafe_network", "Only a plain IPv4 bridge network is supported")
+    ipam = body.get("IPAM") or {}
+    if (not isinstance(ipam, dict) or set(ipam) - {"Driver", "Options", "Config"}
+            or ipam.get("Driver") not in (None, "", "default") or not _empty(ipam.get("Options"))):
+        raise _refuse("unsafe_network", "Custom IPAM drivers and options are forbidden")
+    config = ipam.get("Config") or []
+    if not config:
+        return None
+    if (not isinstance(config, list) or len(config) != 1 or not isinstance(config[0], dict)
+            or set(config[0]) - {"Subnet", "Gateway", "AuxiliaryAddresses", "IPRange"}
+            or not _empty(config[0].get("IPRange"))):
+        raise _refuse("unsafe_network", "Use one approved /24 subnet without IPRange")
+    item = config[0]
+    try:
+        subnet = ipaddress.ip_network(item.get("Subnet", ""), strict=True)
+        if subnet.version != 4 or subnet.prefixlen != 24 or not any(subnet.subnet_of(pool) for pool in NETWORK_POOLS):
+            raise ValueError("pool")
+        auxiliary = item.get("AuxiliaryAddresses") or {}
+        if not isinstance(auxiliary, dict) or len(auxiliary) > 16:
+            raise ValueError("aux")
+        values = list(auxiliary.values()) + ([item["Gateway"]] if item.get("Gateway") else [])
+        addresses = [ipaddress.ip_address(value) for value in values]
+        if len(set(addresses)) != len(addresses) or any(
+                a not in subnet or a in (subnet.network_address, subnet.broadcast_address) for a in addresses):
+            raise ValueError("address")
+    except (ValueError, TypeError):
+        raise _refuse("unsafe_network", "Subnet must be 10.211.N.0/24 or 10.212.N.0/24 with addresses inside it") from None
+    if any(subnet.overlaps(route) for route in host_routes()):
+        raise _refuse("network_host_route_overlap", "Subnet overlaps a host route", EXIT_CAPACITY)
+    out = {"Subnet": str(subnet)}
+    if item.get("Gateway"):
+        out["Gateway"] = str(ipaddress.ip_address(item["Gateway"]))
+    if auxiliary:
+        out["AuxiliaryAddresses"] = {k: str(ipaddress.ip_address(v)) for k, v in auxiliary.items()}
+    return {"Driver": "default", "Config": [out]}
+
+
+def _check_registry_auth(headers, names):
+    """Registry credentials are the host's; a caller may send only empty auth objects."""
+    for name in names:
+        value = headers.get(name)
+        if not value:
+            continue
+        try:
+            if len(value) > 8192:
+                raise ValueError("size")
+            decoded = json.loads(base64.urlsafe_b64decode(value + "=" * (-len(value) % 4)))
+        except (ValueError, TypeError):
+            raise _refuse("registry_auth_refused", "Registry credentials are provider-managed", EXIT_OWNERSHIP) from None
+
+        def empty(item):
+            if isinstance(item, dict):
+                return all(empty(v) for k, v in item.items() if k != "serveraddress")
+            return item in ("", None)
+
+        if not empty(decoded):
+            raise _refuse("registry_auth_refused", "Registry credentials are provider-managed", EXIT_OWNERSHIP)
+
+
+class _BytesReader:
+    def __init__(self, data):
+        self.data, self.offset = data, 0
+
+    def read(self, size):
+        chunk = self.data[self.offset:self.offset + size]
+        self.offset += len(chunk)
+        return chunk
+
+
+def _json_line(value):
+    return (json.dumps(value) + "\n").encode()

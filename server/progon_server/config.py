@@ -1,0 +1,125 @@
+"""Site configuration: `<root>/server.toml` (protocol §2) and the location of the root."""
+
+import math
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from .errors import ProgonError
+
+CONFIG_NAME = "server.toml"
+
+# Defaults of the format, documented in the protocol (§2). Every other key is required.
+DEFAULTS = {
+    "activation_seconds": 900,
+    "lease_grace_seconds": 600,
+    "retention_days": 7,
+}
+
+
+@dataclass(frozen=True)
+class Reserve:
+    cpu: float
+    memory_mib: int
+    disk_mib: int
+
+
+@dataclass(frozen=True)
+class Config:
+    reserve: Reserve
+    activation_seconds: int
+    lease_grace_seconds: int
+    retention_days: int
+    reclaim_image: str
+    runner_uid: int
+    runner_gid: int
+    logs_max_bytes: int
+    # Optional: the image of the per-grant BuildKit daemon (protocol §6). Absent: runner specs with `buildkit` are refused.
+    buildkit_image: str | None = None
+    # The whole parsed document: other components (broker, gateway) read their own keys.
+    raw: dict = field(default_factory=dict, compare=False)
+
+
+def default_root():
+    """Parent of the directory holding the running entry (`<root>/bin/progon-server.pyz`).
+
+    Inside a zipapp `__file__` lies below the pyz file; from a checkout the entry is
+    the package directory itself.
+    """
+    package_dir = Path(__file__).resolve().parent
+    entry = package_dir
+    for candidate in package_dir.parents:
+        if candidate.is_file():
+            entry = candidate
+            break
+    return entry.parent.parent
+
+
+def load(root):
+    path = Path(root) / CONFIG_NAME
+    try:
+        with open(path, "rb") as handle:
+            document = tomllib.load(handle)
+    except FileNotFoundError:
+        raise ProgonError("config_invalid", "server configuration is missing", {"path": str(path)})
+    except (OSError, tomllib.TOMLDecodeError) as exc:
+        raise ProgonError("config_invalid", "server configuration cannot be read: %s" % exc, {"path": str(path)})
+    return parse(document, path)
+
+
+def parse(document, path="server.toml"):
+    reserve_table = document.get("reserve")
+    if not isinstance(reserve_table, dict):
+        raise _invalid(path, "reserve", "table [reserve] is required")
+    reserve = Reserve(
+        cpu=_number(reserve_table, "cpu", path, "reserve.", minimum=0),
+        memory_mib=_integer(reserve_table, "memory_mib", path, "reserve.", minimum=0),
+        disk_mib=_integer(reserve_table, "disk_mib", path, "reserve.", minimum=0),
+    )
+    return Config(
+        reserve=reserve,
+        activation_seconds=_integer(document, "activation_seconds", path, minimum=1),
+        lease_grace_seconds=_integer(document, "lease_grace_seconds", path, minimum=0),
+        retention_days=_integer(document, "retention_days", path, minimum=0),
+        reclaim_image=_string(document, "reclaim_image", path),
+        runner_uid=_integer(document, "runner_uid", path, minimum=0),
+        runner_gid=_integer(document, "runner_gid", path, minimum=0),
+        logs_max_bytes=_integer(document, "logs_max_bytes", path, minimum=4096),
+        buildkit_image=_string(document, "buildkit_image", path) if "buildkit_image" in document else None,
+        raw=document,
+    )
+
+
+def _value(table, key, path, prefix):
+    if key in table:
+        return table[key]
+    if not prefix and key in DEFAULTS:
+        return DEFAULTS[key]
+    raise _invalid(path, prefix + key, "key is required")
+
+
+def _integer(table, key, path, prefix="", minimum=None):
+    value = _value(table, key, path, prefix)
+    if isinstance(value, bool) or not isinstance(value, int) or (minimum is not None and value < minimum):
+        raise _invalid(path, prefix + key, "must be an integer >= %s" % minimum)
+    return value
+
+
+def _number(table, key, path, prefix="", minimum=None):
+    value = _value(table, key, path, prefix)
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) \
+            or (minimum is not None and value < minimum):
+        raise _invalid(path, prefix + key, "must be a number >= %s" % minimum)
+    return float(value)
+
+
+def _string(table, key, path, prefix=""):
+    value = _value(table, key, path, prefix)
+    if not isinstance(value, str) or not value.strip():
+        raise _invalid(path, prefix + key, "must be a non-empty string")
+    return value
+
+
+def _invalid(path, key, reason):
+    return ProgonError("config_invalid", "server configuration: %s: %s" % (key, reason),
+                       {"path": str(path), "key": key})

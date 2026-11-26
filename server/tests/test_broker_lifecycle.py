@@ -1,0 +1,161 @@
+"""broker.start / broker.cleanup: a real broker process in its own session, idempotent start, clean stop."""
+
+import json
+import os
+import socket
+import sys
+import time
+import unittest
+from pathlib import Path
+
+from progon_server import broker
+from progon_server.broker.context import process_start_ticks
+from progon_server.broker.errors import BrokerError
+from tests.broker_fakes import GID, make_root, remove_root, write_grant
+
+REPOSITORY = str(Path(__file__).resolve().parent.parent)
+SERVE_ENTRY = [sys.executable, "-c",
+               "import sys; sys.path.insert(0, %r); from progon_server.broker import serve; "
+               "raise SystemExit(serve.main(sys.argv[1:]))" % REPOSITORY]
+SPEC = {"image": "python:3.12.16-bookworm", "broker": True, "gateway": False, "relay": False, "network": "grant"}
+
+
+def http_get(path, target):
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    sock.settimeout(10)
+    try:
+        sock.connect(path)
+        sock.sendall(b"GET %s HTTP/1.1\r\nHost: docker\r\n\r\n" % target.encode())
+        data = b""
+        while True:
+            chunk = sock.recv(65536)
+            if not chunk:
+                return data
+            data += chunk
+    finally:
+        sock.close()
+
+
+def wait_until(condition, seconds):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if condition():
+            return True
+        time.sleep(0.05)
+    return condition()
+
+
+class LifecycleTest(unittest.TestCase):
+    def setUp(self):
+        self.root = make_root()
+        self.addCleanup(remove_root, self.root)
+        (self.root / "proxies" / GID).rmdir()
+        self.record = write_grant(self.root)
+        tools = self.root / "host-tools"
+        tools.mkdir()
+        for name in ("docker", "docker-compose", "docker-buildx"):
+            (tools / name).write_text("#!/bin/sh\necho %s\n" % name)
+            (tools / name).chmod(0o755)
+        self.host_tools = {"docker": str(tools / "docker"), "compose": str(tools / "docker-compose"),
+                           "buildx": str(tools / "docker-buildx")}
+        self.addCleanup(self._cleanup_quietly)
+
+    def _cleanup_quietly(self):
+        try:
+            broker.cleanup(self.root, self.record)
+        except BrokerError:
+            pass
+
+    def start(self, spec=SPEC, entry=SERVE_ENTRY):
+        return broker.start(self.root, self.record, spec, entry=entry, host_tools=self.host_tools,
+                            docker_socket=str(self.root / "no-daemon.sock"))
+
+    def process(self):
+        return json.loads((self.root / "proxies" / GID / "process.json").read_text())
+
+    def test_start_serves_the_socket_and_is_idempotent(self):
+        result = self.start()
+        self.assertEqual(result, {"socket": str(self.root / "proxies" / GID / "docker.sock"),
+                                  "tools_dir": str(self.root / "proxies" / GID / "tools")})
+        self.assertTrue(Path(result["socket"]).is_socket())
+        first = self.process()["pid"]
+        self.assertEqual(os.getpgid(first), first)  # its own session
+        reply = http_get(result["socket"], "/system/df")
+        self.assertIn(b" 403 ", reply.split(b"\r\n", 1)[0])
+        self.assertEqual(json.loads(reply.partition(b"\r\n\r\n")[2])["code"], "unsupported_endpoint")
+        self.assertEqual(self.start(), result)
+        self.assertEqual(self.process()["pid"], first)
+        self.assertTrue(broker.is_running(self.root, GID))
+
+    def test_tools_directory_holds_the_shim_cli_compose_and_transport(self):
+        tools = Path(self.start()["tools_dir"])
+        self.assertEqual(sorted(p.name for p in tools.iterdir()),
+                         ["docker", "docker-cli", "docker-compose", "docker-transport.py", "progon-quiesce"])
+        for path in [*tools.iterdir(), tools / "docker-cli" / "docker"]:
+            self.assertTrue(os.access(path, os.X_OK), path.name)
+        # The host CLI is a file named docker, so its processes are named docker.
+        self.assertEqual([p.name for p in (tools / "docker-cli").iterdir()], ["docker"])
+        self.assertEqual((tools / "docker-cli" / "docker").read_text(), "#!/bin/sh\necho docker\n")
+
+    def test_buildkit_adds_the_hosts_buildx_to_the_tools(self):
+        tools = Path(self.start(spec=dict(SPEC, buildkit={"cpu": 1.0, "memory_mib": 512}))["tools_dir"])
+        self.assertEqual((tools / "docker-buildx").read_text(), "#!/bin/sh\necho docker-buildx\n")
+        self.assertTrue(os.access(tools / "docker-buildx", os.X_OK))
+
+    def test_buildkit_without_a_host_buildx_is_reported(self):
+        self.host_tools["buildx"] = None
+        with self.assertRaises(BrokerError) as caught:
+            self.start(spec=dict(SPEC, buildkit={"cpu": 1.0, "memory_mib": 512}))
+        self.assertEqual((caught.exception.code, caught.exception.details), ("broker_unavailable", {"buildx": False}))
+
+    def test_cleanup_stops_the_process_and_removes_the_directory_twice_safely(self):
+        self.start()
+        pid = self.process()["pid"]
+        broker.cleanup(self.root, self.record)
+        self.assertFalse(broker.is_running(self.root, GID))
+        self.assertTrue(wait_until(lambda: process_start_ticks(pid) is None or not Path(f"/proc/{pid}/cmdline")
+                                   .read_bytes(), 5))
+        self.assertFalse((self.root / "proxies" / GID).exists())
+        broker.cleanup(self.root, self.record)
+
+    def test_dead_broker_is_replaced_on_start(self):
+        self.start()
+        first = self.process()["pid"]
+        os.kill(first, 9)
+        self.assertTrue(wait_until(lambda: not broker.is_running(self.root, GID), 5))
+        self.start()
+        self.assertNotEqual(self.process()["pid"], first)
+        self.assertTrue(broker.is_running(self.root, GID))
+
+    def test_broker_exits_when_the_grant_closes(self):
+        self.start()
+        write_grant(self.root, state="released")
+        self.assertTrue(wait_until(lambda: not broker.is_running(self.root, GID), 15))
+
+    def test_invalid_specs_are_refused(self):
+        cases = [
+            ("gateway without grant network", dict(SPEC, gateway=True, network="none")),
+            ("relay without broker", dict(SPEC, broker=False, relay=True)),
+            ("non-boolean flag", dict(SPEC, relay="yes")),
+        ]
+        for label, spec in cases:
+            with self.subTest(label):
+                with self.assertRaises(BrokerError) as caught:
+                    self.start(spec=spec)
+                self.assertEqual((caught.exception.code, caught.exception.exit_code), ("invalid_spec", 2))
+
+    def test_broker_that_dies_at_start_up_is_reported(self):
+        with self.assertRaises(BrokerError) as caught:
+            self.start(entry=[sys.executable, "-c", "raise SystemExit(3)"])
+        self.assertEqual(caught.exception.code, "broker_unavailable")
+        self.assertEqual(caught.exception.details["exit_code"], 3)
+
+    def test_missing_host_tools_are_reported(self):
+        self.host_tools = {"docker": None, "compose": None}
+        with self.assertRaises(BrokerError) as caught:
+            self.start()
+        self.assertEqual(caught.exception.code, "broker_unavailable")
+
+
+if __name__ == "__main__":
+    unittest.main()

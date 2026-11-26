@@ -1,0 +1,311 @@
+""".NET mutation adapter: Stryker.NET.
+
+Runs in `workdir` (the test project directory, or a directory with a
+stryker-config.json): `<command> --concurrency <workers> --reporter json
+--reporter progress --log-to-file --output <report>/stryker`. The tool is
+expected as a pinned local dotnet tool (`dotnet tool restore`, the default
+install) or at the path `command` names.
+
+Stryker.NET prints no progress to a non-terminal while it runs. Its log file
+(always at trace level with `--log-to-file`) records how many mutants will be
+tested and each finished test run with the mutant ids it covered, so a small
+monitor in the runner turns that file into the progress counter. Survivors
+are not known before the report, so live progress shows done/total only.
+`--since REF` maps to `--since:<base>` on a throwaway git repository.
+
+`--mutate` patterns are handed over as absolute container paths (`/work/repo/src/Auth/X.cs`). Stryker.NET
+matches a pattern against a source file's full path and against its path relative to the directory of the
+project it mutates (`CsharpProjectComponentsBuilder`: `RelativePath = GetRelativePath(<project dir>, file)`;
+`FilePatternMutantFilter` checks both), and that project is resolved by Stryker.NET (the test project's
+references, `project`, a solution), not by progon. A path relative to the repository or to the workdir
+matches neither unless the project happens to sit in that very directory; the full path matches in every
+layout, for every project of a solution.
+
+A `{a..b}` span in a pattern is Stryker.NET's own: character offsets into the file as Roslyn reads it
+(`FilePattern`: `TextSpan.FromBounds`), and a mutant is kept only when its node lies entirely inside a span.
+A target `file.cs:first-last` names lines instead; progon turns it into the `{a..b}` of those lines
+(`character_span`) before anything is sent.
+
+`--split` divides the `--mutate` globs the caller names, or with `--since` the
+changed source files; exclusions (`!...`) go to every part. The files Stryker.NET
+mutates by default follow from the project analysis, so a split without targets
+or `--since` is refused.
+"""
+
+import json
+import re
+from pathlib import Path
+
+from .. import since as since_module
+from .. import targets as targets_module
+from ..errors import UsageError
+from .base import quote, resource_text
+from .mutation import MutationAdapter, initial_failure, read_report_or_none, read_stream
+
+REPORT = "stryker/reports/mutation-report.json"
+STREAM = "stream.log"
+SOURCE_EXTENSIONS = (".cs", ".fs")
+BUILD_DIRS = {"obj", "bin"}
+
+
+def _command_option(value, fail, key):
+    if not isinstance(value, list) or not value or not all(isinstance(a, str) and a for a in value):
+        fail(key, "must be a non-empty list, e.g. [\"dotnet\", \"stryker\"]")
+    return list(value)
+
+
+def _since_option(value, fail, key):
+    if value not in ("keep", "off"):
+        fail(key, "must be \"keep\" or \"off\"")
+    return value
+
+
+NO_SINCE_CONFIG = "stryker-no-since.json"
+
+
+def without_since(text, source):
+    """A Stryker.NET config (JSON) with `since` turned off; the rest is left as it is."""
+    try:
+        document = json.loads(text)
+    except ValueError as exc:
+        raise UsageError("%s: config_since = \"off\" needs the config as plain JSON (no comments): %s"
+                         % (source, exc)) from None
+    section = document.get("stryker-config", document) if isinstance(document, dict) else None
+    if not isinstance(section, dict):
+        raise UsageError("%s: not a Stryker.NET config object" % source)
+    since = section.get("since")
+    if isinstance(since, dict):
+        since["enabled"] = False
+    else:
+        section["since"] = {"enabled": False}
+    return json.dumps(document, indent=2).encode()
+
+
+class StrykerNetAdapter(MutationAdapter):
+    name = "stryker-net"
+    default_install = "dotnet tool restore"
+    default_worker_memory_mib = 1024
+    extra_options = {"command": (_command_option, ["dotnet", "stryker"]),
+                     "config_since": (_since_option, "keep")}
+
+    def snapshot_extras(self, profile, selection, src):
+        """With `config_since = "off"` and no --since: the project's stryker-config.json with since disabled.
+
+        A config with `since.enabled = true` needs a git repository, which a run without --since has no reason
+        to build; the rest of the config (the unit filter, exclusions) stays the project's single copy.
+        """
+        if profile.options["config_since"] != "off" or selection.get("since"):
+            return {}
+        config = Path(src) / ("" if profile.workdir == "." else profile.workdir) / "stryker-config.json"
+        if not config.is_file():
+            return {}
+        extra = without_since(config.read_text(encoding="utf-8"), "%s/stryker-config.json" % profile.workdir)
+        selection["config_file"] = "/work/repo/.progon-run/" + NO_SINCE_CONFIG  # for test_fragment
+        return {NO_SINCE_CONFIG: extra}
+
+    def check_targets(self, selection, profile, files, hidden):
+        """Targets come back relative to the repository; `test_fragment` makes them absolute.
+
+        `file.cs:first-last` becomes `file.cs{a..b}`; the targets written with `{a..b}` are kept in
+        `character_spans`, for the note of a run whose mutate filter removed every mutant.
+        """
+        written = selection["targets"]
+        targets, notes = targets_module.check_file_globs(written, profile, files, hidden, SOURCE_EXTENSIONS,
+                                                         self.name, anchor="repository", line_span=character_span)
+        result = dict(selection, targets=targets)
+        characters = [checked for checked, given in zip(targets, written) if CHARACTER_SPAN_RE.search(given)]
+        if characters:
+            result["character_spans"] = characters
+        return result, notes
+
+    def changed_sources(self, since, profile):
+        """{repository-relative file: changed lines} of the changed source files (not under obj/ or bin/).
+
+        The whole change set (already narrowed to `since_paths`), not only the workdir: Stryker.NET runs in the
+        test project, and the project it mutates is next to it.
+        """
+        found = {}
+        for path, ranges in since["changes"].items():
+            if path.endswith(SOURCE_EXTENSIONS) and not set(path.split("/")) & BUILD_DIRS:
+                found[path] = sum(last - first + 1 for first, last in ranges)
+        return found
+
+    def apply_since(self, selection, since, profile):
+        if not self.changed_sources(since, profile):
+            raise UsageError("%s: no changed %s source lines since %s (obj/ and bin/ left out)"
+                             % (self.name, "/".join(SOURCE_EXTENSIONS), since["ref"]))
+        if profile.options["since_paths"] and not selection["targets"]:
+            selection["targets"] = sorted(self.changed_sources(since, profile))  # only the product's own files
+        selection["since"] = {"ref": since["ref"], "base": since["base"], "needs_patch": True}
+        return selection
+
+    def split_units(self, selection, profile, explicit, since, files):
+        if explicit or since is None:
+            return super().split_units(selection, profile, explicit, since, files)
+        return sorted(self.changed_sources(since, profile).items())
+
+    def shared_target(self, target):
+        return target.startswith("!")
+
+    def environment(self, profile, ctx):
+        return {"DOTNET_CLI_HOME": ctx.scratch_dir + "/dotnet", "DOTNET_CLI_TELEMETRY_OPTOUT": "1",
+                "DOTNET_NOLOGO": "1", "DOTNET_SKIP_FIRST_TIME_EXPERIENCE": "1"}
+
+    def test_fragment(self, profile, selection, ctx):
+        from .mutation import workers
+        output = ctx.report_dir + "/stryker"
+        argv = list(profile.options["command"]) + ["--concurrency", workers(profile), "--reporter", "json",
+                                                   "--reporter", "progress", "--log-to-file", "--output", output,
+                                                   "--skip-version-check"]
+        lines = ['mkdir -p "%s"' % output]
+        if selection.get("since"):
+            argv.append("--since:%s" % since_module.BASE_TAG)
+        if selection.get("config_file"):
+            argv += ["--config-file", selection["config_file"]]
+        for target in selection["targets"]:
+            argv += ["--mutate", absolute_pattern(target, ctx.repo_dir)]
+        argv += profile.options["args"]
+        monitor = resource_text("stryker_net_progress.awk")
+        lines += [
+            "cat > \"$W/stryker-net-progress.awk\" <<'PROGON_AWK_EOF'",
+            monitor.rstrip("\n"),
+            "PROGON_AWK_EOF",
+            "( while :; do",
+            "    for log in \"%s\"/logs/log-*.txt; do" % output,
+            "      if [ -f \"$log\" ]; then awk -f \"$W/stryker-net-progress.awk\" \"$log\" > \"$P/mutants.tsv.tmp\""
+            " && mv \"$P/mutants.tsv.tmp\" \"$P/mutants.tsv\"; fi",
+            "    done",
+            "    sleep 5",
+            "  done ) &",
+            "progon_monitor=$!",
+            "{ %s 2>&1; printf '%%s\\n' \"$?\" > \"%s\"; } | progon_progress > \"%s/%s\""
+            % (quote(argv), ctx.exit_file, ctx.report_dir, STREAM),
+            "kill \"$progon_monitor\" 2>/dev/null",
+        ]
+        return "\n".join(lines)
+
+    def collect(self, report_dir, options, selection):
+        mutants = read_report_or_none(Path(report_dir) / REPORT)
+        logs = sorted((Path(report_dir) / "stryker" / "logs").glob("log-*.txt"))
+        # The trace log has the initial run's output; the console says when Stryker.NET stopped over it.
+        tests = initial_failures("\n".join(read_stream(path) for path in logs + [Path(report_dir) / STREAM]))
+        if mutants is None:
+            return tests, [], None
+        result = {"tool": "stryker-net", "mutants": mutants}
+        note = unmatched_note(mutants, selection.get("targets") or [], selection.get("character_spans") or [])
+        if note:
+            result["notes"] = [note]
+        return tests, [], result
+
+
+CHARACTER_SPAN_RE = re.compile(r"(?:\{\d+\.\.\d+\})+$")
+# StreamReader's byte order marks, longest first (File.ReadAllText); without one the file is UTF-8.
+BYTE_ORDER_MARKS = ((b"\xff\xfe\x00\x00", "utf-32-le"), (b"\x00\x00\xfe\xff", "utf-32-be"),
+                    (b"\xef\xbb\xbf", "utf-8"), (b"\xff\xfe", "utf-16-le"), (b"\xfe\xff", "utf-16-be"))
+
+
+def character_span(path, first, last):
+    """Lines first..last (1-based, inclusive) of a source file as the Stryker.NET span `{start..end}`.
+
+    Stryker.NET reads a file with `File.ReadAllText` (the byte order mark picks the encoding and is dropped, UTF-8
+    without one) and Roslyn counts positions in UTF-16 code units, so a CRLF is two. `start` is the first character
+    of line `first`; `end` is the end of line `last` with its line break, so the last statement of the range lies
+    inside the span. Lines end at `\n`, as git and editors number them. ValueError when the range is not lines of
+    the file, or the file is not text Stryker.NET reads the same way.
+    """
+    targets_module.check_line_range(first, last)
+    data = Path(path).read_bytes()
+    mark, encoding = next(((m, name) for m, name in BYTE_ORDER_MARKS if data.startswith(m)), (b"", "utf-8"))
+    try:
+        text = data[len(mark):].decode(encoding)
+    except UnicodeDecodeError:
+        raise ValueError("the file is not valid %s, so its character offsets are not known; give the span as "
+                         "{start..end} in characters" % encoding.upper()) from None
+    lines = text.split("\n")
+    if lines[-1] == "":
+        lines.pop()  # the line break of the last line ends it, it starts no line
+    targets_module.check_line_range(first, last, len(lines))
+    units = [_utf16_units(line) + 1 for line in lines]  # with the line's \n
+    if not text.endswith("\n"):
+        units[-1] -= 1
+    start = sum(units[:first - 1])
+    return "{%d..%d}" % (start, start + sum(units[first - 1:last]))
+
+
+def _utf16_units(text):
+    return len(text) + sum(1 for char in text if ord(char) > 0xFFFF)
+
+
+def absolute_pattern(target, repo_dir):
+    """A repository-relative `--mutate` pattern as the absolute path Stryker.NET matches against a file's full path."""
+    exclude = "!" if target.startswith("!") else ""
+    return exclude + repo_dir.rstrip("/") + "/" + target[len(exclude):]
+
+
+FILTER_REASON = "Removed by "  # BroadcastMutantFilter: "Removed by <filter>"
+MUTATE_FILTER = FILTER_REASON + "mutate filter"  # FilePatternMutantFilter
+SHOWN_TARGETS = 3
+
+
+def unmatched_note(mutants, targets, character_spans=()):
+    """Why a run that names files tested no mutant, when Stryker.NET's mutate filter removed every one, or None.
+
+    Stryker.NET builds, runs the tests, mutates and compiles the whole project and captures coverage before it
+    applies the filter (StrykerRunner), then prints `0 total mutants will be tested` and stops; the report keeps
+    every mutant with its reason.
+
+    With a `{a..b}` span among the patterns the file may well be in the project: a span keeps only the mutants that
+    lie entirely inside it. `character_spans`: the patterns the caller wrote with `{a..b}` (characters, not lines).
+    """
+    included = [t for t in targets if not t.startswith("!")]
+    # The filters see every mutant but one that did not compile or was ignored before them (by a comment); the
+    # mutate filter is the first of them, so when the patterns match no file it removes every mutant it sees.
+    seen = [m for m in mutants if m["status"] != "CompileError"
+            and not (m["status"] == "Ignored" and not (m.get("statusReason") or "").startswith(FILTER_REASON))]
+    removed = sum(1 for m in seen if m.get("statusReason") == MUTATE_FILTER)
+    if not included or not removed or removed < len(seen):
+        return None
+    shown = ", ".join(included[:SHOWN_TARGETS]) + (" (+%d more)" % (len(included) - SHOWN_TARGETS)
+                                                   if len(included) > SHOWN_TARGETS else "")
+    if not any(CHARACTER_SPAN_RE.search(t) for t in included):
+        return ("stryker-net: the --mutate patterns matched no source file of the project(s) Stryker.NET mutated: "
+                "%d of %d mutant(s) removed by its mutate filter, 0 tested; patterns: %s (the files they name are "
+                "not in the project(s) under test: a test project, another project of the repository)"
+                % (removed, len(mutants), shown))
+    hint = ""
+    if any(t in character_spans for t in included):
+        hint = "; {a..b} counts characters from the start of the file, not lines: file.cs:first-last names lines"
+    return ("stryker-net: the --mutate patterns kept no mutant of the project(s) Stryker.NET mutated: %d of %d "
+            "mutant(s) removed by its mutate filter, 0 tested; patterns: %s (no mutant lies entirely inside a {a..b} "
+            "span, or the files they name are not in the project(s) under test)%s"
+            % (removed, len(mutants), shown, hint))
+
+
+INITIAL_OUTPUT_RE = re.compile(r'\[DBG\] Initial test run output: "(.*?)"\. \([0-9a-f]+\)', re.DOTALL)
+CONTINUED_RE = re.compile(r"\[WRN\] \d+ tests are failing\. Stryker will continue")
+STOPPED = "Initial testrun has more than 50% failing tests."
+
+
+def initial_failures(text):
+    """Tests that failed in Stryker.NET's initial test run.
+
+    With some tests failing it goes on (`[WRN] N tests are failing. Stryker will continue but outcome
+    will be impacted.`); with half of them or more it stops (`Initial testrun has more than 50% failing
+    tests.`). Either way its trace log has that run's output: per failed test its full name, a blank
+    line, then the message lines.
+    """
+    if not CONTINUED_RE.search(text) and STOPPED not in text:
+        return []
+    output = INITIAL_OUTPUT_RE.search(text)
+    lines = [l.rstrip() for l in (output.group(1) if output else "").splitlines()]
+    starts = [i for i in range(len(lines) - 1) if lines[i].strip() and not lines[i + 1].strip()]
+    tests = []
+    for number, start in enumerate(starts):
+        end = starts[number + 1] if number + 1 < len(starts) else len(lines)
+        message = "\n".join(l.strip() for l in lines[start + 2:end] if l.strip()) or None
+        suite, _, name = lines[start].strip().rpartition(".")
+        tests.append(initial_failure(name or lines[start].strip(), suite or "initial test run", message))
+    if not tests:
+        tests.append(initial_failure("(initial test run)", "stryker-net", "tests failed in the initial test run; "
+                                     "see the Stryker.NET log"))
+    return tests

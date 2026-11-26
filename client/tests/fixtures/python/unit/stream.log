@@ -1,0 +1,60 @@
+PROGON-FILE pkg/broken_test.py
+Traceback (most recent call last):
+  File "/work/repo/pkg/broken_test.py", line 3, in <module>
+    import module_that_does_not_exist  # noqa: F401
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ModuleNotFoundError: No module named 'module_that_does_not_exist'
+
+PROGON-EXIT 1
+PROGON-FILE pkg/calc_test.py
+test_add (__main__.CalcTest.test_add) ... ok
+test_add_wrong (__main__.CalcTest.test_add_wrong) ... FAIL
+test_error (__main__.CalcTest.test_error) ... ERROR
+test_skipped (__main__.CalcTest.test_skipped) ... skipped 'not today'
+test_subtests (__main__.CalcTest.test_subtests) ... 
+  test_subtests (__main__.CalcTest.test_subtests) (value=2) ... FAIL
+
+======================================================================
+ERROR: test_error (__main__.CalcTest.test_error)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/work/repo/pkg/calc_test.py", line 16, in test_error
+    {}["missing"]
+    ~~^^^^^^^^^^^
+KeyError: 'missing'
+
+======================================================================
+FAIL: test_add_wrong (__main__.CalcTest.test_add_wrong)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/work/repo/pkg/calc_test.py", line 13, in test_add_wrong
+    self.assertEqual(add(2, 2), 5)
+AssertionError: 4 != 5
+
+======================================================================
+FAIL: test_subtests (__main__.CalcTest.test_subtests) (value=2)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/work/repo/pkg/calc_test.py", line 25, in test_subtests
+    self.assertLess(value, 2)
+AssertionError: 2 not less than 2
+
+----------------------------------------------------------------------
+Ran 5 tests in 0.000s
+
+FAILED (failures=2, errors=1, skipped=1)
+
+PROGON-EXIT 1
+PROGON-FILE pkg/hang_test.py
+test_fast (__main__.HangTest.test_fast) ... ok
+test_hangs (__main__.HangTest.test_hangs) ... 
+PROGON-EXIT 124
+PROGON-FILE pkg/skipall_test.py
+test_query (__main__.NeedsDatabaseTest.test_query) ... skipped 'SAMPLE_DATABASE_URL is not set'
+
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+OK (skipped=1)
+
+PROGON-EXIT 0
