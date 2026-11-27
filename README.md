@@ -1,8 +1,10 @@
 # progon
 
-progon runs a project's tests on shared test VMs with one command and returns a
-short, structured result: the verdict and counters, and the failed tests with
-their location and cause.
+progon runs a project's tests (unit, integration or mutation, in any language)
+on shared test VMs with one command and returns a short, structured result: the
+verdict and counters, and the failed tests with their location and cause. Go,
+.NET, Python, JS/TS and their mutation tools have dedicated adapters; anything
+else runs through the shell adapter, which reads the exit code, TAP or JUnit XML.
 
 ## Why
 
