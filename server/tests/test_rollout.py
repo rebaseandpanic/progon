@@ -7,9 +7,11 @@ copy of the script. The pyz are small zip files the script reads its expected ve
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -38,6 +40,19 @@ name = words[2]
 state["log"].append("%%s %%s" %% (host, name + (" --status" if "--status" in words else "")))
 if name == "status":
     answer = {"ok": True, "draining": {"reason": "x", "since": "t"} if vm["drained"] else None}
+elif name == "drain" and "--status" in words and not vm["drained"]:
+    # before the drain: the grants of "before", each [grant id, state, deadline]
+    grants = vm.get("before", [])
+    answer = {"ok": True, "draining": False, "reason": None, "empty": not grants, "live_grants": len(grants),
+              "gc_pending": [], "grants": [{"grant_id": grant_id, "task": "unit", "state": grant_state,
+                                            "cleanup_pending": False, "deadline": deadline}
+                                           for grant_id, grant_state, deadline in grants]}
+elif name == "drain" and "--status" in words and vm.get("foreign_from") is not None \
+        and len([l for l in state["log"] if l == host + " drain --status"]) - 1 >= vm["foreign_from"]:
+    # from the foreign_from-th poll of the drained VM on, another operator's drain holds it
+    answer = {"ok": True, "draining": True, "reason": "kernel upgrade", "empty": False, "live_grants": 1,
+              "gc_pending": [], "grants": [{"grant_id": "%(grant)s", "task": "unit", "state": "running",
+                                            "cleanup_pending": False, "deadline": "2026-11-28T10:00:00Z"}]}
 elif name == "drain" and "--status" in words and "polls" in vm:
     # one answer per poll, then an empty VM: each a list of [grant id, state, deadline]
     grants = vm["polls"].pop(0) if vm["polls"] else []
@@ -141,9 +156,10 @@ class RolloutTest(unittest.TestCase):
         state = self.state()
         self.assertEqual(state["log"], [
             "vm1 status", "vm2 status",
-            "vm1 drain", "vm1 drain --status", "vm1 drain --status", "vm1 drain --status",
+            "vm1 drain --status", "vm1 drain", "vm1 drain --status", "vm1 drain --status", "vm1 drain --status",
             "vm1 hello", "vm1 status", "vm1 drain --status", "vm1 undrain",
-            "vm2 drain", "vm2 drain --status", "vm2 hello", "vm2 status", "vm2 drain --status", "vm2 undrain"])
+            "vm2 drain --status", "vm2 drain", "vm2 drain --status", "vm2 hello", "vm2 status", "vm2 drain --status",
+            "vm2 undrain"])
         self.assertEqual(state["violations"], [])
         self.assertEqual(self.install_lines(), [
             "install vm1 %s %s %s %s" % (ROOT, self.base / "vm1.toml", self.client_pyz, self.server_pyz),
@@ -153,7 +169,6 @@ class RolloutTest(unittest.TestCase):
 
     def test_a_failure_stops_the_walk_and_leaves_that_vm_drained(self):
         cases = {
-            "live grants past the wait": ({"vm1": {"live_polls": -1}}, {}, "0"),
             "install.sh fails": ({}, {"FAKE_INSTALL_FAILS": "vm1"}, "60"),
             "hello names another version": ({"vm1": {"server_version": "0.0.1"}}, {}, "60"),
             "the drain was lifted by someone else": ({"vm1": {"lifted": True}}, {}, "60"),
@@ -257,6 +272,78 @@ class RolloutTest(unittest.TestCase):
                                  [("vm1", [(A, "running", t1)])] * len(vm1_polls) + [("vm2", [(A, "running", t1)])])
                 self.assertEqual(len(self.install_lines()), 2)
                 self.installs.unlink()
+
+    def test_past_the_wait_its_own_drain_is_lifted_the_vm_skipped_and_the_walk_goes_on(self):
+        self.write_state({"vm1": {"drained": False, "live_polls": -1}, "vm2": {"drained": False, "live_polls": 0}})
+        completed = self.run_script(wait="0")
+        self.assertEqual(completed.returncode, 1, completed.stderr)
+        state = self.state()
+        self.assertFalse(state["hosts"]["vm1"]["drained"])
+        self.assertIn("vm1 undrain", state["log"])
+        self.assertEqual(self.install_lines(), [
+            "install vm2 %s %s %s %s" % (ROOT, self.base / "vm2.toml", self.client_pyz, self.server_pyz)])
+        self.assertIn("vm1: skipped", completed.stderr)
+        self.assertEqual(state["violations"], [])
+
+    def test_past_the_wait_another_operators_drain_is_left_and_the_walk_stops(self):
+        self.write_state({"vm1": {"drained": False, "live_polls": -1, "foreign_from": 2},
+                          "vm2": {"drained": False, "live_polls": 0}})
+        completed = self.run_script(wait="0")
+        self.assertEqual(completed.returncode, 1, completed.stderr)
+        state = self.state()
+        self.assertTrue(state["hosts"]["vm1"]["drained"])
+        self.assertNotIn("vm1 undrain", state["log"])
+        self.assertEqual([line for line in state["log"] if line.startswith("vm2")], ["vm2 status"])
+        self.assertEqual(self.install_lines(), [])
+
+    def test_a_signal_while_it_waits_lifts_its_own_drain_and_ends_the_walk(self):
+        for signal_number in (signal.SIGTERM, signal.SIGINT):
+            with self.subTest(signal=signal_number.name):
+                self.write_state({"vm1": {"drained": False, "live_polls": -1},
+                                  "vm2": {"drained": False, "live_polls": 0}})
+                argv = ["sh", str(self.base / "scripts" / "rollout.sh"), "--wait", "3600", "--poll", "600",
+                        "--client-pyz", str(self.client_pyz), "--server-pyz", str(self.server_pyz),
+                        ROOT, "vm1", str(self.base / "vm1.toml"), "vm2", str(self.base / "vm2.toml")]
+                process = subprocess.Popen(argv, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                           text=True)
+                self.addCleanup(process.kill)
+                deadline = time.monotonic() + 60
+                while "vm1 drain --status" not in self.state()["log"][3:] and time.monotonic() < deadline:
+                    time.sleep(0.1)  # the first poll of the drained VM: the script now sleeps --poll 600 s
+                time.sleep(0.5)
+                process.send_signal(signal_number)
+                _, stderr = process.communicate(timeout=60)
+                self.assertEqual(process.returncode, 1, stderr)
+                state = self.state()
+                self.assertFalse(state["hosts"]["vm1"]["drained"])
+                self.assertIn("vm1 undrain", state["log"])
+                self.assertEqual([line for line in state["log"] if line.startswith("vm2")], ["vm2 status"])
+                self.assertEqual(self.install_lines(), [])
+
+    def test_a_vm_whose_running_lease_outlasts_the_wait_is_skipped_without_a_drain(self):
+        A = "a" * 32
+        soon = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 60))
+        cases = (  # (grants of vm1 before the drain, skipped)
+            ([[A, "running", "2999-01-01T00:00:00Z"]], True),
+            ([[A, "running", soon]], False),  # its lease ends within --wait 3600: waited for as ever
+            ([[A, "offered", "2999-01-01T00:00:00Z"]], False),  # not started: no lease yet
+            ([[A, "exited", "2999-01-01T00:00:00Z"]], False),
+        )
+        for before, skipped in cases:
+            with self.subTest(before=before):
+                self.write_state({"vm1": {"drained": False, "live_polls": 0, "before": before},
+                                  "vm2": {"drained": False, "live_polls": 0}})
+                if self.installs.exists():
+                    self.installs.unlink()
+                completed = self.run_script(wait="3600")
+                state = self.state()
+                self.assertEqual(completed.returncode, 1 if skipped else 0, completed.stderr)
+                self.assertEqual("vm1 drain" in state["log"], not skipped)
+                self.assertEqual([line.split()[1] for line in self.install_lines()],
+                                 ["vm2"] if skipped else ["vm1", "vm2"])
+                if skipped:
+                    self.assertIn(A, completed.stderr)
+                self.assertFalse(any(vm["drained"] for vm in state["hosts"].values()))
 
     def test_a_vm_drained_before_the_walk_is_accepted_only_first(self):
         self.write_state({"vm1": {"drained": False, "live_polls": 0}, "vm2": {"drained": True, "live_polls": 0}})

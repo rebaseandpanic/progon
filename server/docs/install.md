@@ -232,7 +232,9 @@ files of a server release, download `rollout.sh` with them into the same folder 
 sh ./rollout.sh --client-pyz ./progon.pyz /srv/progon tester@vm1.example.com vm1.server.toml tester@vm2.example.com vm2.server.toml
 ```
 
-For each VM in turn it drains it (reason "rolling update"), runs `drain --status` every
+For each VM in turn it first reads `drain --status`: a VM with a running grant whose lease (the run's
+`timeout_seconds` plus the server's `lease_grace_seconds`) ends more than `--wait` seconds from now, by this
+machine's clock, is skipped at once and not drained, with that grant named. Otherwise it drains the VM (reason "rolling update"), runs `drain --status` every
 `--poll` seconds (default 30) until no grant has a run under way or about to start (state `running` or
 `offered`), printing the grants it waits for (id, task, state, deadline) on the first poll and again only when
 the set of awaited grants changes (a grant id or a state; a changed deadline alone is not printed). A grant whose run is over (`exited`,
@@ -244,7 +246,11 @@ next to it. At most one VM is drained at a time as long as one operator updates 
 once are not detected (both drain with the reason "rolling update"). Before the install and before the
 undrain the script checks that a drain with that reason still holds, and stops when someone lifted it or
 replaced it with another reason. When a VM is not empty within `--wait` seconds (default 3600, on the monotonic clock, counted from the drain, which
-runs a gc pass; no sleep goes past it, a remote call under way is not cut short), or a step fails, the script stops (exit 1): that VM stays drained, the
+runs a gc pass; no sleep goes past it, a remote call under way is not cut short), the script lifts its own drain
+(when a drain with the reason "rolling update" still holds; another one is left and the walk stops), names the VM
+as skipped and goes on with the next one. INT or TERM while it waits for a VM's grants lifts its drain the same
+way and ends the walk. A skipped or interrupted VM is not updated, and the script exits 1. When any other step
+fails, the script stops (exit 1): that VM stays drained, the
 script prints the `undrain` command, and the VMs after it are not touched. A VM already drained when the
 script starts is accepted only first in the list, to resume a stopped walk; another one stops the script
 before anything changes. Drain, admission bookkeeping and the preparation lock belong to

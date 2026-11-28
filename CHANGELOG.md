@@ -66,6 +66,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 ### Unreleased
 
 - Changed: `scripts/rollout.sh` prints the grants it waits for on the first `drain --status` poll and again only when their set changes (a grant id or a state), not on every poll (progon-49)
+- Changed: `scripts/rollout.sh` lifts its own drain (reason "rolling update", another drain is left as it is) when a VM's grants remain past `--wait`, then skips that VM and goes on (exit 1 at the end), and on INT or TERM while it waits, then ends; a VM with a running grant whose lease ends after `--wait` is skipped before it is drained; before, such a VM stayed drained until the operator undrained it (progon-51)
 
 ### 0.5.9 - 2026-11-29
 
