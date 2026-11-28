@@ -112,6 +112,7 @@ def summary_lines(report):
     lines.append(head)
     # VMs the choice skipped as unreachable, or that gave no reply to acquire: one line each.
     lines += meta.get("vm_notes") or []
+    lines += ["WARNING: " + warning for warning in meta.get("warnings") or []]
 
     tests = report["results"]["tests"]
     suites, overall = model.totals(tests)

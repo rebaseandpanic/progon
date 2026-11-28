@@ -40,6 +40,15 @@ class StoreTest(unittest.TestCase):
             store.append_event(self.root, GID, {"kind": "broker", "message": "nested"})
         self.assertEqual(store.read_grant(self.root, GID)["events"][-1]["message"], "nested")
 
+    def test_oom_counters_of_a_grant_recorded_before_them_survive_the_drop_of_its_records(self):
+        # A grant written by an older server: an OOM-killed container in `container_states`, no counters.
+        grant = {"container_states": {"aaaaaaaaaaaa": {"container_id": "aaaaaaaaaaaa", "name": "pg", "oom_killed": True}}}
+        self.assertEqual(store.oom_counters(grant)[1:], (1, "pg"))
+        for number in range(store.MAX_CONTAINER_STATES + 1):  # newer records push the OOM record out
+            store.keep_container_state(grant, {"container_id": "%012x" % (number + 1), "name": "x", "oom_killed": False})
+        self.assertNotIn("aaaaaaaaaaaa", grant["container_states"])
+        self.assertEqual(store.oom_counters(grant)[1:], (1, "pg"))
+
     def test_names_use_the_first_12_hex_digits(self):
         self.assertEqual(store.network_name(GID), "pg-0123456789ab-net")
 

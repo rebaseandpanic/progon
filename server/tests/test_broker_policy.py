@@ -66,8 +66,8 @@ class CreatePolicyTest(PolicyCase):
         host = sent["HostConfig"]
         self.assertEqual(self.docker.created_name(), PREFIX + "db")
         self.assertEqual(sent["Labels"], {"app": "db", "progon.grant": GID, "progon.owner": OWNER})
-        self.assertEqual(host["CapDrop"], ["ALL"])
-        self.assertEqual(host["CapAdd"], ["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"])
+        self.assertEqual(self.docker.effective_caps(reply.body["Id"]), {"CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"})
+        self.assertFalse(host.get("CapAdd"))
         self.assertEqual(host["SecurityOpt"], ["no-new-privileges"])
         self.assertEqual(host["NanoCpus"], 1_000_000_000)  # default min(1 CPU, grant)
         self.assertEqual(host["Memory"], 512 * MIB)  # default min(512 MiB, grant)
@@ -102,10 +102,49 @@ class CreatePolicyTest(PolicyCase):
                 if options is not None:
                     host["SecurityOpt"] = options
                 self.assertEqual(self.create({"HostConfig": host}, name=f"c{number}").status, 201)
-                sent = self.docker.last_create()["HostConfig"]
-                self.assertEqual(sent["SecurityOpt"], expected)
-                self.assertEqual((sent["CapDrop"], sent["CapAdd"]),
-                                 (["ALL"], ["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"]))
+                self.assertEqual(self.docker.last_create()["HostConfig"]["SecurityOpt"], expected)
+
+    def test_capabilities_are_the_base_set_minus_what_the_request_drops_plus_allowed_extras(self):
+        base = {"CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"}
+        cases = [
+            ("nothing asked", None, {}, base, []),
+            ("drop all", None, {"CapDrop": ["ALL"]}, set(), []),
+            ("drop all, lower case", None, {"CapDrop": ["all"]}, set(), []),
+            ("drop two of the base", None, {"CapDrop": ["CHOWN", "cap_setuid"]}, {"DAC_OVERRIDE", "FOWNER", "SETGID"}, []),
+            ("drop one the base lacks", None, {"CapDrop": ["NET_RAW"]}, base, []),
+            ("root adds ptrace", "0", {"CapAdd": ["SYS_PTRACE"]}, base | {"SYS_PTRACE"}, ["SYS_PTRACE"]),
+            ("root adds chroot", "root", {"CapAdd": ["CAP_SYS_CHROOT"]}, base | {"SYS_CHROOT"}, ["SYS_CHROOT"]),
+            ("root drops all, adds chroot", "0", {"CapDrop": ["ALL"], "CapAdd": ["SYS_CHROOT"]}, {"SYS_CHROOT"},
+             ["SYS_CHROOT"]),
+            ("user adds ptrace", "1000", {"CapAdd": ["SYS_PTRACE"]}, base | {"SYS_PTRACE"}, ["SYS_PTRACE"]),
+        ]
+        for number, (label, user, caps, effective, shown_add) in enumerate(cases):
+            with self.subTest(label):
+                body = {"HostConfig": dict(caps, NanoCpus=100_000_000, Memory=64 * MIB)}
+                if user is not None:
+                    body["User"] = user
+                reply = self.create(body, name=f"c{number}")
+                self.assertEqual(reply.status, 201)
+                self.assertEqual(self.docker.effective_caps(reply.body["Id"]), effective)
+                self.assertEqual(self.docker.last_create()["HostConfig"].get("CapAdd") or [], shown_add)
+
+    def test_capabilities_outside_the_rules_are_refused(self):
+        cases = [
+            ("unknown drop", {"CapDrop": ["SYS_BOGUS"]}, "CapDrop"),
+            ("drop not a list", {"CapDrop": "ALL"}, "CapDrop"),
+            ("drop not a string", {"CapDrop": [1]}, "CapDrop"),
+            ("add beyond the extras", {"CapAdd": ["NET_ADMIN"]}, "CapAdd"),
+            ("add all", {"CapAdd": ["ALL"]}, "CapAdd"),
+        ]
+        for label, caps, field in cases:
+            with self.subTest(label):
+                with self.assertRaises(BrokerError) as caught:
+                    self.create({"User": "0", "HostConfig": caps})
+                self.assertEqual((caught.exception.code, caught.exception.details), ("unsafe_hostconfig", {"field": field}))
+        with self.assertRaises(BrokerError) as caught:
+            self.create({"User": "1000", "HostConfig": {"CapAdd": ["SYS_CHROOT"]}})
+        self.assertEqual((caught.exception.code, caught.exception.details), ("unsafe_hostconfig", {"field": "CapAdd"}))
+        self.assertIsNone(self.docker.last_create())
 
     def test_other_security_options_are_refused(self):
         cases = [
@@ -229,37 +268,244 @@ class GatewayEnabledTest(PolicyCase):
 
 
 class MountPolicyTest(PolicyCase):
-    def test_binds(self):
-        (self.root / "runs" / GID / "repo" / "data").mkdir()
-        os.symlink("/etc", self.root / "runs" / GID / "repo" / "escape")
-        host_repo = str(self.root / "runs" / GID / "repo")
-        self.create({"HostConfig": {"Binds": ["/work/repo/data:/data:ro", "/var/run/docker.sock:/var/run/docker.sock"]}})
-        mounts = {m["Target"]: m for m in self.docker.last_create()["HostConfig"]["Mounts"]}
-        self.assertEqual(mounts["/data"]["Source"], host_repo + "/data")
-        self.assertTrue(mounts["/data"]["ReadOnly"])
+    def volumes_made(self):
+        return [body for method, path, body in self.docker.requests if path.endswith("/volumes/create")]
+
+    def create_paths(self):
+        return [path for method, path, _ in self.docker.requests if path.split("?")[0].endswith("/containers/create")]
+
+    def setUp(self):
+        super().setUp()
+        self.runner()
+
+    def runner(self, uid=None, mounts=("repo", "results")):
+        """Record a run container as the core makes it (runs.py): the workdir at /work, and repo/ and results/
+        as mounts of their own, which the run can neither rename nor replace. `uid` defaults to the server's."""
+        workdir = self.root / "runs" / GID
+        self.docker.containers.pop(getattr(self, "runner_id", None), None)
+        cid = self.docker.add_container(PREFIX + "run", dict(own_labels(), **{"progon.role": "run"}),
+                                        cpu=0.1, memory=64 * MIB)
+        uid = os.getuid() if uid is None else uid
+        self.docker.containers[cid]["Config"]["User"] = f"{uid}:{uid}"
+        self.docker.containers[cid]["Mounts"] = [{"Type": "bind", "Source": str(workdir), "Destination": "/work"}] + [
+            {"Type": "bind", "Source": str(workdir / name), "Destination": "/work/" + name} for name in mounts]
+        write_grant(self.root, cpu=self.cpu, memory_mib=self.memory_mib, run_container=cid)
+        self.runner_id = cid
+        return cid
+
+    def test_a_bind_is_a_subpath_of_the_repo_or_results_volume(self):
+        # The daemon resolves the subpath at every start and refuses a result outside the volume's directory;
+        # that directory is repo/ or results/ itself, which the run cannot replace: they are mount points in the
+        # run container (protocol §6).
+        workdir = self.root / "runs" / GID
+        (workdir / "repo" / "data").mkdir()
+        (workdir / "results" / "out").mkdir()
+        self.create({"HostConfig": {"Binds": ["/work/repo/data:/data:ro", "/work/repo:/src",
+                                              "/var/run/docker.sock:/var/run/docker.sock"],
+                                    "Mounts": [{"Type": "bind", "Source": str(workdir / "results" / "out"),
+                                                "Target": "/out"}]}})
+        sent = self.docker.last_create()
+        mounts = {m["Target"]: m for m in sent["HostConfig"]["Mounts"]}
+        self.assertEqual(mounts["/data"], {"Type": "volume", "Source": PREFIX + "bind-repo", "Target": "/data",
+                                           "ReadOnly": True, "VolumeOptions": {"NoCopy": True, "Subpath": "data"}})
+        self.assertEqual(mounts["/src"], {"Type": "volume", "Source": PREFIX + "bind-repo", "Target": "/src",
+                                          "ReadOnly": False, "VolumeOptions": {"NoCopy": True}})
+        self.assertEqual(mounts["/out"], {"Type": "volume", "Source": PREFIX + "bind-results", "Target": "/out",
+                                          "ReadOnly": False, "VolumeOptions": {"NoCopy": True, "Subpath": "out"}})
         self.assertEqual(mounts["/var/run/docker.sock"]["Source"], str(self.root / "proxies" / GID / "docker.sock"))
+        self.assertNotIn(str(workdir), json.dumps(sent))
+        role = dict(own_labels(), **{"progon.role": "workdir-binds"})
+        for name, device in (("bind-repo", workdir / "repo"), ("bind-results", workdir / "results")):
+            with self.subTest(name):
+                volume = self.docker.volumes[PREFIX + name]
+                self.assertEqual((volume["Options"], volume["Labels"]),
+                                 ({"type": "none", "o": "bind", "device": str(device)}, role))
+        # VolumeOptions.Subpath needs API v1.45: an older caller's create goes to the daemon at v1.45.
+        self.assertTrue(self.create_paths()[-1].startswith("/v1.45/containers/create?"), self.create_paths()[-1])
+
+    def test_the_volume_does_not_depend_on_the_runners_uid(self):
+        (self.root / "runs" / GID / "repo" / "data").mkdir()
+        self.runner(uid=os.getuid() + 1)
+        self.create({"HostConfig": {"Binds": ["/work/repo/data:/data"]}})
+        self.assertEqual([(m["Source"], m["VolumeOptions"]) for m in self.docker.last_create()["HostConfig"]["Mounts"]],
+                         [(PREFIX + "bind-repo", {"NoCopy": True, "Subpath": "data"})])
+
+    def test_a_run_container_without_repo_and_results_of_its_own_refuses_workdir_binds(self):
+        # Without those mount points the run could rename repo/ and have the daemon mount whatever it put in its
+        # place (the device is resolved at every start): fail closed, never widen the volume to the workdir.
+        workdir = self.root / "runs" / GID
+        (workdir / "repo" / "data").mkdir()
+        cases = [("no run container recorded", None), ("the run container is gone", "gone"),
+                 ("only the workdir mounted", ()), ("results/ missing", ("repo",)),
+                 ("repo/ from elsewhere", "foreign")]
+        for label, mounts in cases:
+            with self.subTest(label):
+                if mounts is None:
+                    write_grant(self.root, cpu=self.cpu, memory_mib=self.memory_mib, run_container=None)
+                elif mounts == "gone":
+                    self.docker.containers.pop(self.runner(), None)
+                elif mounts == "foreign":
+                    cid = self.runner()
+                    self.docker.containers[cid]["Mounts"][1]["Source"] = str(self.root / "elsewhere")
+                else:
+                    self.runner(mounts=mounts)
+                error = self.refused("POST", "/containers/create?name=x", {"Image": RUNNER_IMAGE, "HostConfig": {
+                    "Binds": ["/work/repo/data:/data"], "NanoCpus": 100_000_000, "Memory": 64 * MIB}})
+                self.assertEqual((error.code, error.http_status), ("binds_unavailable", 503))
+        self.assertEqual(self.volumes_made(), [])
+        self.assertIsNone(self.docker.last_create())
+        # The broker socket is not below the workdir.
+        self.assertEqual(self.create({"HostConfig": {"Binds": ["/var/run/docker.sock:/var/run/docker.sock"],
+                                                     "NanoCpus": 100_000_000, "Memory": 64 * MIB}}).status, 201)
+
+    def test_a_testcontainers_style_create_at_v1_32_reaches_the_daemon_at_v1_45_only_with_a_workdir_bind(self):
+        # Testcontainers sends its API version in the path (v1.32): a subpath needs v1.45 at the daemon.
+        (self.root / "runs" / GID / "repo" / "data").mkdir()
+        body = {"Image": RUNNER_IMAGE, "Cmd": ["sleep", "60"], "ExposedPorts": {"5432/tcp": {}},
+                "Labels": {"org.testcontainers": "true"},
+                "HostConfig": {"Binds": ["/work/repo/data:/data:rw"], "PortBindings": {"5432/tcp": [{"HostPort": ""}]},
+                               "NanoCpus": 100_000_000, "Memory": 64 * MIB}}
+        self.assertEqual(self.handle("POST", "/v1.32/containers/create?name=tc1", body).status, 201)
+        self.assertTrue(self.create_paths()[-1].startswith("/v1.45/containers/create?"), self.create_paths()[-1])
+        self.assertEqual(self.docker.last_create()["HostConfig"]["Mounts"][0]["VolumeOptions"],
+                         {"NoCopy": True, "Subpath": "data"})
+        plain = dict(body, HostConfig=dict(body["HostConfig"], Binds=[]))
+        self.assertEqual(self.handle("POST", "/v1.32/containers/create?name=tc2", plain).status, 201)
+        self.assertTrue(self.create_paths()[-1].startswith("/v1.32/containers/create?"), self.create_paths()[-1])
+        self.assertEqual(self.handle("POST", "/v1.47/containers/create?name=tc3", body).status, 201)
+        self.assertTrue(self.create_paths()[-1].startswith("/v1.47/containers/create?"), self.create_paths()[-1])
+
+    def test_a_daemon_older_than_engine_26_refuses_a_workdir_bind_with_the_brokers_own_code(self):
+        (self.root / "runs" / GID / "repo" / "data").mkdir()
+        self.docker.api_version = "1.44"
+        error = self.refused("POST", "/containers/create?name=x",
+                             {"Image": RUNNER_IMAGE, "HostConfig": {"Binds": ["/work/repo/data:/data"]}})
+        self.assertEqual((error.code, error.http_status, error.details),
+                         ("docker_engine_too_old", 503, {"api_version": "1.44", "required": "1.45"}))
+        self.assertIsNone(self.docker.last_create())
+        self.assertEqual(self.volumes_made(), [])
+        # The broker socket and repo/ itself need no subpath.
+        self.assertEqual(self.create({"HostConfig": {"Binds": ["/var/run/docker.sock:/var/run/docker.sock",
+                                                               "/work/repo:/src"]}}).status, 201)
+        self.assertEqual(self.docker.last_create()["HostConfig"]["Mounts"][1]["VolumeOptions"], {"NoCopy": True})
+
+    def test_the_bind_volume_is_made_once_and_must_be_the_grants(self):
+        (self.root / "runs" / GID / "repo" / "data").mkdir()
+        small = {"NanoCpus": 100_000_000, "Memory": 64 * MIB, "Binds": ["/work/repo/data:/data"]}
+        for name in ("a", "b"):
+            self.assertEqual(self.create({"HostConfig": small}, name=name).status, 201)
+        self.assertEqual(len(self.volumes_made()), 1)
+        self.docker.volumes[PREFIX + "bind-repo"]["Options"]["device"] = "/"
+        error = self.refused("POST", "/containers/create?name=c", {"Image": RUNNER_IMAGE, "HostConfig": small})
+        self.assertEqual(error.code, "ownership_mismatch")
+
+    def test_the_bind_volumes_are_hidden_from_the_run(self):
+        (self.root / "runs" / GID / "repo" / "data").mkdir()
+        (self.root / "runs" / GID / "results" / "out").mkdir()
+        self.create({"HostConfig": {"Binds": ["/work/repo/data:/data", "/work/results/out:/out"]}})
+        self.assertEqual(self.handle("GET", "/volumes").body["Volumes"], [])
+        for name in ("bind-repo", "bind-results"):
+            with self.subTest(name):
+                self.assertEqual(self.refused("GET", f"/volumes/{name}").code, "not_found")
+                self.assertEqual(self.refused("DELETE", f"/volumes/{name}").code, "not_found")
+                error = self.refused("POST", "/containers/create?name=x", {"Image": RUNNER_IMAGE, "HostConfig": {
+                    "Binds": [f"{name}:/w"], "NanoCpus": 100_000_000, "Memory": 64 * MIB}})
+                self.assertEqual(error.code, "reserved_name")
+                self.assertEqual(self.refused("POST", "/volumes/create", {"Name": name}).code, "reserved_name")
+
+    def test_bind_sources_outside_the_rules_are_refused(self):
+        repo = self.root / "runs" / GID / "repo"
+        (repo / "real" / "sub").mkdir(parents=True)
+        os.symlink("/etc", repo / "escape")
+        os.symlink("/", repo / "up")
+        os.symlink(repo / "real", repo / "inside")
         for label, bind in (("outside the workdir", "/etc:/x"), ("secret home", "/work/home:/x"),
-                            ("workdir root", "/work:/x"), ("through a symlink", "/work/repo/escape:/x"),
+                            ("workdir root", "/work:/x"), ("symlink at the leaf", "/work/repo/escape:/x"),
+                            ("symlink in between", "/work/repo/up/etc:/x"),
+                            ("symlink in between that stays inside", "/work/repo/inside/sub:/x"),
                             ("missing", "/work/repo/nothing:/x"), ("traversal", "/work/repo/../home:/x")):
             with self.subTest(label):
                 error = self.refused("POST", "/containers/create?name=y",
                                      {"Image": RUNNER_IMAGE, "HostConfig": {"Binds": [bind]}})
                 self.assertEqual(error.code, "unsafe_mount")
+        self.assertIsNone(self.docker.last_create())
+
+    def test_a_component_swapped_for_a_symlink_after_create_does_not_reach_the_host(self):
+        # The run owns repo/: after create accepted /work/repo/a/b it may swap `a` for a symlink to /. The daemon
+        # mounts the source at start, so that start must fail instead of mounting the host's /b.
+        for label, uid in (("runner as the server's uid", None), ("runner of another uid", os.getuid() + 1)):
+            with self.subTest(label):
+                self.runner(uid=uid)
+                repo = self.root / "runs" / GID / "repo" / label.replace(" ", "-").replace("'", "")
+                (repo / "a" / "b").mkdir(parents=True)
+                bind = f"/work/repo/{repo.name}/a/b:/data"
+                cid = self.create({"HostConfig": {"Binds": [bind], "NanoCpus": 100_000_000, "Memory": 64 * MIB}},
+                                  name=repo.name).body["Id"]
+                (repo / "a").rename(repo / "a.old")
+                os.symlink("/", repo / "a")
+                reply = self.handle("POST", f"/containers/{cid}/start")
+                self.assertEqual(reply.status, 400)
+                self.assertFalse(self.docker.containers[cid]["State"]["Running"])
+
+    def test_a_swap_cannot_lead_out_of_repo_into_the_workdir(self):
+        # Docker follows a symlink that stays inside the volume's directory: that directory must be repo/, not
+        # the workdir, or a swap after create would reach home/ (the netrc) and the server's files, whatever the
+        # runner's uid.
+        workdir = self.root / "runs" / GID
+        for label, uid in (("runner as the server's uid", None), ("runner of another uid", os.getuid() + 1)):
+            with self.subTest(label):
+                self.runner(uid=uid)
+                case = workdir / "repo" / ("c" + str(len(self.create_paths())))
+                (case / "a" / "home").mkdir(parents=True)
+                cid = self.create({"HostConfig": {"Binds": [f"/work/repo/{case.name}/a/home:/data"],
+                                                  "NanoCpus": 100_000_000, "Memory": 64 * MIB}},
+                                  name=case.name).body["Id"]
+                (case / "a").rename(case / "a.old")
+                os.symlink("../..", case / "a")  # repo/<case>/a/home is now the workdir's home/
+                reply = self.handle("POST", f"/containers/{cid}/start")
+                self.assertEqual(reply.status, 400)
+                self.assertFalse(self.docker.containers[cid]["State"]["Running"])
 
     def test_inspect_shows_bind_sources_as_the_run_container_sees_them(self):
         # create accepted /work/... and the docker socket; inspect and the list show those, never a host path.
+        # The daemon cleans a mount's Destination (`/data/`, `//data` → `/data`); HostConfig.Mounts keeps the
+        # Target as sent.
+        for label, uid in (("runner as the server's uid", None), ("runner of another uid", os.getuid() + 1)):
+            with self.subTest(label):
+                self.runner(uid=uid)
+                (self.root / "runs" / GID / "repo" / "data").mkdir(exist_ok=True)
+                name = "web" + str(len(self.create_paths()))
+                target = "/data/" if uid is None else "//data"
+                self.create({"HostConfig": {"Binds": [f"/work/repo/data:{target}:ro", "/run/docker.sock:/var/run/docker.sock"],
+                                            "NanoCpus": 100_000_000, "Memory": 64 * MIB}}, name=name)
+                inspected = self.handle("GET", f"/containers/{name}/json").body
+                listed = [item for item in self.handle("GET", "/containers/json?all=1").body
+                          if item["Names"] == ["/" + name]][0]
+                expected = {"/data": ("bind", "/work/repo/data"), "/var/run/docker.sock": ("bind", "/var/run/docker.sock")}
+                self.assertEqual({m["Destination"]: (m["Type"], m["Source"]) for m in inspected["Mounts"]}, expected)
+                self.assertEqual({m["Destination"]: (m["Type"], m["Source"]) for m in listed["Mounts"]}, expected)
+                self.assertEqual({"/" + m["Target"].strip("/"): (m["Type"], m["Source"])
+                                  for m in inspected["HostConfig"]["Mounts"]}, expected)
+                for view, value in (("inspect", inspected), ("list", listed)):
+                    # `Created` of the fake echoes the create body the daemon got
+                    shown = json.dumps({k: v for k, v in value.items() if k != "Created"})
+                    self.assertNotIn(str(self.root), shown)
+                    self.assertNotIn(PREFIX + "bind-", shown)
+
+    def test_a_container_gone_between_list_and_inspect_is_left_out_of_the_list(self):
         (self.root / "runs" / GID / "repo" / "data").mkdir()
-        self.create({"HostConfig": {"Binds": ["/work/repo/data:/data:ro", "/run/docker.sock:/var/run/docker.sock"]}},
-                    name="web")
-        inspected = self.handle("GET", "/containers/web/json").body
-        listed = self.handle("GET", "/containers/json?all=1").body[0]
-        expected = {"/data": "/work/repo/data", "/var/run/docker.sock": "/var/run/docker.sock"}
-        self.assertEqual({m["Destination"]: m["Source"] for m in inspected["Mounts"]}, expected)
-        self.assertEqual({m["Destination"]: m["Source"] for m in listed["Mounts"]}, expected)
-        self.assertEqual({m["Target"]: m["Source"] for m in inspected["HostConfig"]["Mounts"]}, expected)
-        for view, value in (("inspect", inspected), ("list", listed)):
-            with self.subTest(view):  # `Created` of the fake echoes the create body the daemon got
-                self.assertNotIn(str(self.root), json.dumps({k: v for k, v in value.items() if k != "Created"}))
+        cid = self.create({"HostConfig": {"Binds": ["/work/repo/data:/data"]}}, name="gone").body["Id"]
+        listing = self.docker.call
+
+        def call(method, path, body=None, **kwargs):
+            reply = listing(method, path, body, **kwargs)
+            if method == "GET" and path.split("?")[0].endswith("/containers/json"):
+                self.docker.containers.pop(cid, None)  # removed by someone else before the broker inspects it
+            return reply
+
+        self.docker.call = call
+        self.assertEqual([item["Names"] for item in self.handle("GET", "/containers/json?all=1").body],
+                         [["/run"]])
 
     def test_inspect_of_the_run_container_shows_its_own_paths(self):
         # The core mounts the workdir at /work, the broker socket and the tools directory; Binds of the daemon
@@ -281,6 +527,15 @@ class MountPolicyTest(PolicyCase):
         self.assertEqual(body["Mounts"][3]["Name"], "cache")
         self.assertEqual(body["HostConfig"]["Binds"], ["/work/home/.netrc:/work/home/.netrc:ro", PREFIX + "cache:/cache"])
         self.assertNotIn(str(self.root), json.dumps(body))
+
+    def test_a_bind_at_an_image_volume_written_with_two_slashes_replaces_that_volume(self):
+        # The daemon cleans `//data` to `/data`: an implicit volume there as well would be a second mount at the
+        # same destination, which the daemon refuses.
+        self.docker.images[RUNNER_IMAGE]["Config"]["Volumes"] = {"/data": {}}
+        (self.root / "runs" / GID / "repo" / "data").mkdir()
+        self.assertEqual(self.create({"HostConfig": {"Binds": ["/work/repo/data://data"]}}).status, 201)
+        mounts = self.docker.last_create()["HostConfig"]["Mounts"]
+        self.assertEqual([(m["Type"], m["Source"]) for m in mounts], [("volume", PREFIX + "bind-repo")])
 
     def test_named_and_image_volumes_become_owned_volumes(self):
         self.docker.images[RUNNER_IMAGE]["Config"]["Volumes"] = {"/var/lib/data": {}}

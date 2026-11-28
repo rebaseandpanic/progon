@@ -41,8 +41,12 @@ class ReleaseTest(unittest.TestCase):
         prefix = store.name_prefix(self.gid)
         self.site.docker.add_container(prefix + "fixture", self.labels)
         self.site.docker.add_volume(prefix + "data", self.labels)
+        leftover = store.uploads_dir(self.site.root, self.gid) / ".upload-0123456789ab"  # an interrupted upload
+        leftover.mkdir(parents=True)
+        (leftover / "half.txt").write_bytes(b"half")
         code, document, _ = self.site.call("release", *self.cred)
         self.assertEqual((code, document["state"]), (0, "released"))
+        self.assertFalse(store.uploads_dir(self.site.root, self.gid).exists())
         self.assertEqual(self.site.docker.containers, {})
         self.assertEqual(self.site.docker.networks, {})
         self.assertEqual(self.site.docker.volumes, {})
@@ -319,6 +323,7 @@ class DiagnosticsTest(unittest.TestCase):
             self.assertNotIn(secret.encode(), raw)
         groups = {(g["error_code"], g["http_status"]): g["count"] for g in document["refusal_digest"]["groups"]}
         self.assertEqual(groups, {("invalid_spec", None): 1, ("docker_api_error", 409): 1})
+        self.assertEqual((document["oom_killed_total"], document["last_oom_container"]), (0, None))
 
     def test_container_states_are_live_during_the_run_and_recorded_after_release(self):
         site = Site(self)
@@ -345,6 +350,38 @@ class DiagnosticsTest(unittest.TestCase):
         self.assertEqual({name: (c["state"], c["exit_code"], c["oom_killed"], c["removed"]) for name, c in states.items()},
                          {"pg": ("exited", 137, True, True), runner_name: ("exited", 3, False, True)})
         self.assertFalse(document["containers_dropped"])
+
+    def test_oom_counters_count_each_oom_killed_container_once_and_never_go_down(self):
+        site = Site(self)
+        grant = site.grant(cpu="4", memory="4096")
+        gid = grant["grant_id"]
+        cred = site.cred(grant)
+        site.ok(site.start(grant, cpu=1, memory_mib=1024))
+        labels = {"progon.grant": gid, "progon.owner": "alice"}
+
+        def counters():
+            _, document, _ = site.call("diagnostics", *cred)
+            return document["oom_killed_total"], document["last_oom_container"]
+
+        self.assertEqual(counters(), (0, None))
+        pg = site.docker.add_container(store.name_prefix(gid) + "pg", labels)
+        site.docker.finish(pg, 137, oom_killed=True)
+        self.assertEqual(counters(), (1, "pg"))
+        self.assertEqual(counters(), (1, "pg"))  # seen again: the same container
+        site.docker.containers.pop(pg)  # removed by the daemon (`--rm`) without any record of the server
+        self.assertEqual(counters(), (1, "pg"))
+        redis = site.docker.add_container(store.name_prefix(gid) + "redis", labels)
+        site.docker.finish(redis, 137, oom_killed=True)
+        site.ok(site.call("wait", *cred, "--seconds", "0"))  # a command that reconciles records it
+        self.assertEqual(counters(), (2, "redis"))
+        for number in range(store.MAX_CONTAINER_STATES + 2):  # the records of both are dropped
+            store.append_container_state(site.root, gid, {"Id": "%012x" % (number + 1) + "0" * 52, "Name": "/other-%d" % number,
+                                                          "State": {"Status": "exited", "ExitCode": 0}})
+        _, document, _ = site.call("diagnostics", *cred)
+        self.assertTrue(document["containers_dropped"])
+        self.assertEqual((document["oom_killed_total"], document["last_oom_container"]), (2, "redis"))
+        site.ok(site.call("release", *cred))
+        self.assertEqual(counters(), (2, "redis"))
 
     def test_event_log_keeps_the_newest_128_and_reports_the_loss(self):
         site = Site(self)

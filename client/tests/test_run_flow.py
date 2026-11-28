@@ -45,6 +45,7 @@ def results_tar(stages, test_lines):
     try:
         (tree / "progon").mkdir()
         (tree / "progon" / "stages.tsv").write_text("".join("\t".join(r) + "\n" for r in stages))
+        (tree / "progon" / "phase.txt").write_text("done\n")
         (tree / "go").mkdir()
         (tree / "go" / "test.jsonl").write_text("".join(json.dumps(l) + "\n" for l in test_lines))
         (tree / "runner.log").write_text("runner output\n")
@@ -212,7 +213,7 @@ class RunFlowTest(RunFlowCase):
         code, report = self.run_with(fake)
         self.assertEqual(code, EXIT_INFRASTRUCTURE)
         self.assertEqual(self.failed(report)["name"], "quota")
-        self.assertEqual(fake.commands()[-1], "release")
+        self.assertEqual(fake.commands()[-2:], ["release", "diagnostics"])  # the final diagnostics follow the release
         self.assertNotIn("wait", fake.commands())
 
     def test_a_missing_image_fails_the_image_stage(self):
@@ -231,7 +232,7 @@ class RunFlowTest(RunFlowCase):
         self.assertEqual((code, stage["name"]), (EXIT_INFRASTRUCTURE, "image"))
         self.assertTrue(stage["reason"].startswith("vm1 start: image_missing ("), stage["reason"])
         self.assertIn("drop that line to let the VM pull it", stage["reason"])
-        self.assertEqual(fake.commands()[-1], "release")
+        self.assertEqual(fake.commands()[-2:], ["release", "diagnostics"])  # the final diagnostics follow the release
 
     def test_a_netrc_kind_sends_the_file_with_secret_between_upload_and_start_and_keeps_it_nowhere(self):
         netrc = self.home / "netrc"
@@ -274,7 +275,7 @@ class RunFlowTest(RunFlowCase):
         self.assertTrue(self.failed(report).get("timeout"))
         commands = fake.commands()
         self.assertLess(commands.index("stop"), commands.index("results"))
-        self.assertEqual(commands[-1], "release")
+        self.assertEqual(commands[-2:], ["release", "diagnostics"])  # the final diagnostics follow the release
 
     def test_cancel_stops_the_runner_and_releases(self):
         replies = default_replies()
@@ -285,7 +286,7 @@ class RunFlowTest(RunFlowCase):
         self.assertEqual(verdict(report), (EXIT_INFRASTRUCTURE, "CANCELLED"))
         self.assertEqual(fake.commands().count("wait"), 1)
         self.assertIn("stop", fake.commands())
-        self.assertEqual(fake.commands()[-1], "release")
+        self.assertEqual(fake.commands()[-2:], ["release", "diagnostics"])  # the final diagnostics follow the release
 
     def test_no_capacity_is_the_quota_stage_without_a_grant(self):
         replies = default_replies()
@@ -372,7 +373,7 @@ class BrokerRefusalTest(RunFlowCase):
         commands = fake.commands()
         self.assertEqual(commands.count("wait"), 1)  # stopped on the first diagnostics read, not at the timeout
         self.assertLess(commands.index("stop"), commands.index("results"))
-        self.assertEqual(commands[-1], "release")
+        self.assertEqual(commands[-2:], ["release", "diagnostics"])  # the final diagnostics follow the release
         self.assertIn('stopping: broker refused unsafe_network 403: POST /containers/create: Host networking is '
                       'forbidden; broker_refusal = "fail" ends the run', self.lines)
         summary = (self.run_dir / "summary.txt").read_text().splitlines()
@@ -480,6 +481,119 @@ class VmChoiceNotesTest(RunFlowCase):
         self.assertEqual((code, report["meta"]["vm"]), (EXIT_GREEN, "vm2"))
         self.assertNotIn("u@h1", [h for h, _ in fake.calls])
         self.assertRegex(self.summary()[1], r"^vm1 skipped: unreachable since \d\d:\d\d, next probe \d\d:\d\d UTC$")
+
+
+MUTMUT = Path(__file__).parent / "fixtures" / "mutation" / "mutmut"
+
+
+def mutmut_part_results(test_exit="0"):
+    """The results of part 1 of a split mutmut run (targets `calc.core.x_sign*`): the part's own mutants, one it
+    never ran, and a mutant of the other part, which `mutmut results --all true` lists as not checked too."""
+    tree = Path(tempfile.mkdtemp())
+    try:
+        (tree / "progon").mkdir()
+        (tree / "progon" / "stages.tsv").write_text("test\tstart\t\t1\ntest\tdone\t%s\t5\n" % test_exit)
+        (tree / "progon" / "phase.txt").write_text("done\n")
+        shutil.copytree(MUTMUT, tree / "mutmut")
+        own = [l for l in (MUTMUT / "results.txt").read_text().splitlines() if ".x_sign__" in l]
+        (tree / "mutmut" / "results.txt").write_text("\n".join(own + ["    calc.core.x_sign__mutmut_9: not checked",
+                                                                     "    calc.core.x_clamp__mutmut_1: not checked"])
+                                                    + "\n")
+        buffer = io.BytesIO()
+        archive.pack(tree, buffer)
+        return buffer.getvalue()
+    finally:
+        shutil.rmtree(tree)
+
+
+def containers_reply(*containers):
+    records = [dict({"container_id": "c%d" % n, "image": "python:3.12", "state": "exited", "recorded_at": "t",
+                     "removed": False}, **c) for n, c in enumerate(containers)]
+    return ok(events=[], refusal_digest={"groups": [], "dropped": 0}, containers=records)
+
+
+class SplitPartOomTest(RunFlowCase):
+    """A part of a split mutmut run under the broker, end to end through `supervise`, without --keep."""
+
+    def run_part(self, live, final, test_exit="0", container_exit=0):
+        plan = dict(PLAN, run_id="demo-g-p1", kind="mutation", adapter="mutmut", keep=False,
+                    selection={"targets": ["calc.core.x_sign*"]}, selection_text="calc.core.x_sign*",
+                    group={"id": "demo-g", "part": 1, "parts": 2})
+        store.write_json(self.run_dir / "plan.json", plan)
+        replies = default_replies()
+        replies["results"] = (0, mutmut_part_results(test_exit), b"")
+        replies["diagnostics"] = [live, final]
+        replies["wait"] = [ok(state="running"), ok(state="exited", exit_code=container_exit, oom_killed=False,
+                                                   finished_at="f")]
+        spec = dict(SPEC, runner=dict(RUNNER, broker=True, network="grant"))
+        return self.run_with(FakeServer(self.clock, replies), spec)
+
+    def test_an_oom_kill_only_a_live_read_saw_fails_the_part_and_keeps_its_results(self):
+        # The container is gone from the final diagnostics (removed, or the list was cut): the live read is kept.
+        code, report = self.run_part(containers_reply({"name": "mutant-worker", "exit_code": 1, "oom_killed": True}),
+                                     containers_reply({"name": "run", "exit_code": 0, "oom_killed": False}))
+        self.assertEqual(code, EXIT_INFRASTRUCTURE)
+        stage = self.failed(report)
+        self.assertEqual(stage["name"], "test")
+        self.assertTrue(stage["reason"].startswith("container mutant-worker was OOM-killed (exit 1)"))
+        self.assertTrue(stage["log"].endswith("results/mutmut/stream.log"))
+        self.assertTrue(Path(stage["log"]).is_file())
+        ids = {m["id"] for m in report["mutation"]["mutants"]}
+        self.assertNotIn("calc.core.x_clamp__mutmut_1", ids)  # the other part's mutant is not this part's
+        self.assertIn("calc.core.x_sign__mutmut_9", ids)
+
+    def test_a_final_diagnostics_read_refused_for_now_is_asked_once_more(self):
+        plain = containers_reply({"name": "run", "exit_code": 0, "oom_killed": False})
+        plan = dict(PLAN, run_id="demo-g-p1", kind="mutation", adapter="mutmut", keep=False,
+                    selection={"targets": ["calc.core.x_sign*"]}, selection_text="calc.core.x_sign*")
+        store.write_json(self.run_dir / "plan.json", plan)
+        replies = default_replies()
+        replies["results"] = (0, mutmut_part_results(), b"")
+        replies["diagnostics"] = [plain, fail("busy", 10), plain]
+        fake = FakeServer(self.clock, replies)
+        code, _ = self.run_with(fake, dict(SPEC, runner=dict(RUNNER, broker=True, network="grant")))
+        self.assertEqual(code, EXIT_GREEN)
+        self.assertEqual(fake.commands().count("diagnostics"), 3)
+
+    def test_an_oom_kill_the_release_recorded_fails_the_part(self):
+        # The container ended OOM-killed after the last read during the run; the release recorded it, and the
+        # diagnostics are read after the release.
+        plain = containers_reply({"name": "run", "exit_code": 0, "oom_killed": False})
+        after = ok(events=[], refusal_digest={"groups": [], "dropped": 0}, containers=[], containers_dropped=True,
+                   oom_killed_total=1, last_oom_container="mutant-worker")
+        code, report = self.run_part(plain, after)
+        self.assertEqual(code, EXIT_INFRASTRUCTURE)
+        self.assertTrue(self.failed(report)["reason"].startswith("container mutant-worker was OOM-killed"))
+
+    def test_a_failed_start_still_reads_the_diagnostics_and_names_an_oom_kill(self):
+        replies = default_replies()
+        replies["start"] = fail("start_failed", 2)
+        replies["diagnostics"] = ok(events=[], refusal_digest={"groups": [], "dropped": 0}, containers=[],
+                                    oom_killed_total=1, last_oom_container="buildkit")
+        fake = FakeServer(self.clock, replies)
+        code, report = self.run_with(fake, dict(SPEC, runner=dict(RUNNER, broker=True, network="grant")))
+        self.assertEqual(code, EXIT_INFRASTRUCTURE)
+        failures = [s for s in report["stages"] if s["status"] == "fail"]
+        self.assertTrue(failures[0]["reason"].startswith("container buildkit was OOM-killed"))
+        self.assertIn("start_failed", failures[1]["reason"])
+        self.assertTrue(failures[0]["log"].endswith("server/diagnostics.json"))  # no stage log: the diagnostics
+        self.assertTrue(Path(failures[0]["log"]).is_file())
+        self.assertEqual(fake.commands()[-2:], ["release", "diagnostics"])
+
+    def test_a_part_whose_tool_exit_is_unknown_fails_and_keeps_its_results(self):
+        plain = containers_reply({"name": "run", "exit_code": 90, "oom_killed": False})
+        code, report = self.run_part(plain, plain, test_exit="unknown", container_exit=90)
+        self.assertEqual(code, EXIT_INFRASTRUCTURE)
+        self.assertTrue(self.failed(report)["reason"].startswith("the tool's exit is unknown (no exit file)"))
+        self.assertTrue((self.run_dir / "results" / "mutmut" / "stream.log").is_file())
+
+    def test_the_same_part_without_an_oom_kill_is_green_and_drops_its_results(self):
+        plain = containers_reply({"name": "run", "exit_code": 0, "oom_killed": False},
+                                  {"name": "stopped-by-a-test", "exit_code": 137, "oom_killed": False})
+        code, report = self.run_part(plain, plain)
+        self.assertEqual(code, EXIT_GREEN)
+        self.assertNotIn("calc.core.x_clamp__mutmut_1", {m["id"] for m in report["mutation"]["mutants"]})
+        self.assertFalse((self.run_dir / "results").exists())
 
 
 if __name__ == "__main__":

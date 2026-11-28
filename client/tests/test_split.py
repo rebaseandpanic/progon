@@ -158,7 +158,7 @@ class GroupResultTest(unittest.TestCase):
         self.runs = temp_dir(self)
         self.info = {"group_id": "demo-mutation-1", "project": "demo", "kind": "mutation", "parts": []}
 
-    def add_part(self, state, stages=(), mutants=None, notes=None):
+    def add_part(self, state, stages=(), mutants=None, notes=None, warnings=None):
         number = len(self.info["parts"]) + 1
         run_id = "demo-mutation-1-p%d" % number
         run_dir = self.runs / run_id
@@ -167,6 +167,8 @@ class GroupResultTest(unittest.TestCase):
         if state.get("status") == "finished":
             report = model.new_report({"run_id": run_id, "project": "demo", "kind": "mutation", "selection": "./x"})
             report["stages"] = list(stages)
+            if warnings:
+                report["meta"]["warnings"] = list(warnings)
             report["mutation"] = None if mutants is None else {"tool": "gomutants", "mutants": mutants}
             if notes:
                 report["mutation"]["notes"] = list(notes)
@@ -192,6 +194,17 @@ class GroupResultTest(unittest.TestCase):
         self.assertEqual(code, EXIT_INFRASTRUCTURE)
         self.assertIn("infrastructure failure: part=2 stage=quota reason=refused: busy", lines)
         self.assertTrue(any(line.startswith("mutation (1 of 2 parts):") for line in lines))
+
+    def test_a_parts_warning_and_another_parts_oom_kill_reach_the_group_summary(self):
+        warning = "older container records were dropped; an OOM kill among them is not visible: update progon-server"
+        self.add_part({"status": "finished", "exit": 0}, mutants=[mutant("Killed", 1)], warnings=[warning])
+        oom = model.new_stage("test", "fail", "container mutant-worker was OOM-killed (exit 1)")
+        self.add_part({"status": "finished", "exit": 2}, stages=[oom], mutants=[mutant("Killed", 2)])
+        lines, code = self.summary()
+        self.assertEqual(code, EXIT_INFRASTRUCTURE)
+        self.assertIn("WARNING: part 1: " + warning, lines)
+        self.assertIn("infrastructure failure: part=2 stage=test reason=container mutant-worker was OOM-killed (exit 1)",
+                      lines)
 
     def test_precedence_infrastructure_then_timeout_then_not_green(self):
         timeout = model.new_stage("test", "fail", "run exceeded timeout_seconds=60")

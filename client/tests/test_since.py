@@ -1,5 +1,6 @@
 """`--since`: change sets from real git repositories, and the base rebuilt in a runner-like tree."""
 
+import os
 import shutil
 import subprocess
 import tempfile
@@ -8,9 +9,9 @@ from pathlib import Path
 
 from progon import since
 from progon.adapters.base import Adapter
-from progon.errors import UsageError
+from progon.errors import ProgonError, UsageError
 from progon.script import SCRIPT_DIR, SINCE_PATCH, STAGE_FAILED_EXIT, Paths, generate
-from progon.snapshot import build_snapshot
+from progon.snapshot import build_snapshot, secret_of
 
 
 def git(repo, *args):
@@ -165,6 +166,63 @@ class SinceTest(unittest.TestCase):
                    "--", "calc", "mathx")
         self.assertEqual([l for l in diff.splitlines() if l.startswith(("@@", "rename "))],
                          ["rename from calc/calc.go", "rename to mathx/calc.go", "@@ -1 +1 @@"])
+
+    def test_a_changed_file_that_is_the_netrc_is_refused_before_its_patch_is_made(self):
+        netrc = self.root / "outside.netrc"
+        netrc.write_text("machine git.example login me password x\n")
+        os.link(netrc, self.repo / "creds.txt")  # a new file of the change: its content would be in the patch
+        with self.assertRaises(ProgonError) as caught:
+            since.compute(Profile(self.repo), "main", secret_of(str(netrc), "run.netrc_file"))
+        self.assertEqual(caught.exception.stage, "config")
+        self.assertIn("is the changed file creds.txt of %s (--since sends its patch)" % self.repo,
+                      caught.exception.reason)
+        self.assertIn("creds.txt", since.compute(Profile(self.repo), "main")["changes"])  # without a netrc: a change
+
+    def test_a_base_version_with_the_netrc_content_is_refused_where_the_patch_is_sent(self):
+        # The patch has the base side of a changed file, all of a deleted one: the secret's bytes would travel with
+        # it. A tool without `needs_patch` (StrykerJS) gets only line ranges: nothing to refuse there.
+        netrc = self.root / "outside.netrc"
+        netrc.write_text("machine git.example login me password from-the-base\n")
+        secret = secret_of(str(netrc), "run.netrc_file")
+        repo = self.root / "other"
+        repo.mkdir()
+        git(repo, "init", "-q", "-b", "main")
+        (repo / "creds.txt").write_bytes(netrc.read_bytes())
+        (repo / "edited.txt").write_bytes(netrc.read_bytes())
+        (repo / "a.txt").write_text("a\n")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-qm", "base with the netrc content, by mistake")
+        git(repo, "checkout", "-qb", "work")
+        (repo / "a.txt").write_text("A\n")
+        for name, change in (("creds.txt", lambda p: p.unlink()), ("edited.txt", lambda p: p.write_text("clean\n"))):
+            with self.subTest(name=name):
+                git(repo, "checkout", "-q", "--", ".")
+                change(repo / name)
+                result = since.compute(Profile(repo), "main", secret)  # line ranges alone carry no bytes
+                self.assertIn(b"from-the-base", result["patch"])  # what a tool with needs_patch would get
+                with self.assertRaises(ProgonError) as caught:
+                    since.refuse_secret_in_patch(Profile(repo), result, secret)
+                self.assertEqual(caught.exception.stage, "config")
+                self.assertIn("has its content in %s at the base of --since in %s" % (name, repo),
+                              caught.exception.reason)
+
+    def test_a_file_name_with_pathspec_magic_selects_only_itself(self):
+        # `a*.txt` is a legitimate name; as a pathspec it would also select `abc.txt`, which the profile excludes.
+        repo = self.root / "magic"
+        repo.mkdir()
+        git(repo, "init", "-q", "-b", "main")
+        for name in ("a*.txt", "abc.txt", ":x.txt"):
+            (repo / name).write_text("base\n")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-qm", "base")
+        git(repo, "checkout", "-qb", "work")
+        (repo / "a*.txt").write_text("changed\n")
+        (repo / ":x.txt").write_text("changed too\n")
+        (repo / "abc.txt").write_text("machine git.example login me password excluded\n")
+        result = since.compute(Profile(repo, exclude=["abc.txt"]), "main")
+        self.assertNotIn(b"excluded", result["patch"])
+        self.assertEqual(sorted(result["changes"]), [":x.txt", "a*.txt"])
+        self.assertEqual(result["changed"], [":x.txt", "a*.txt"])
 
     def test_unknown_ref(self):
         with self.assertRaises(UsageError):

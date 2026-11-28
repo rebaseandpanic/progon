@@ -3,8 +3,9 @@
 Started by `broker.start` as `progon-server.pyz broker-serve --root <root> --grant <gid>` in
 its own session. It serves the Docker Engine API on `<root>/proxies/<gid>/docker.sock`,
 applies the policy (policy.py) to every request, relays allowed requests to the host
-daemon, runs the mapped-port relay when the grant asked for a relay or a gateway, and
-exits when the grant is no longer open.
+daemon, runs the mapped-port relay when the grant asked for a relay or a gateway, counts the
+grant's OOM-killed containers from the daemon's events (oomwatch.py), and exits when the grant
+is no longer open.
 """
 
 import argparse
@@ -34,6 +35,7 @@ from progon_server.broker.context import (
 )
 from progon_server.broker.docker_api import DOCKER_SOCKET, DockerClient, DockerError
 from progon_server.broker.errors import EXIT_INFRASTRUCTURE, BrokerError
+from progon_server.broker.oomwatch import OomWatch
 from progon_server.broker.policy import Broker, Forward, Reply, Request, Stream, request_class
 from progon_server.broker.relay import Relay
 
@@ -544,6 +546,15 @@ def main(argv):
     relay = None
     broker = Broker(root, gid, docker, features=features)
     broker.grant()  # refuse to serve a grant whose record is missing or unreadable
+    # OOM-killed containers of the grant counted as the daemon reports them, before `--rm` removes them. Its
+    # position is the daemon's clock, taken now or before the first request that creates effects.
+    stopping = threading.Event()
+    oom_watch = OomWatch(root, gid, docker, stopping)
+    broker.before_effect = oom_watch.ensure_position
+    try:
+        oom_watch.ensure_position()
+    except BrokerError:
+        log.warning("daemon clock not read at start grant=%s", gid)
     if features.get("relay") or features.get("gateway"):
         relay = Relay(broker.grant, docker)
         broker.on_change = relay.trigger
@@ -552,7 +563,6 @@ def main(argv):
         path.unlink()
     server = BrokerServer(str(path), broker, args.docker_socket)
     os.chmod(path, 0o666)
-    stopping = threading.Event()
 
     def stop(*_):
         if not stopping.is_set():
@@ -568,6 +578,7 @@ def main(argv):
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
     threading.Thread(target=watch_grant, name="grant-watch", daemon=True).start()
+    threading.Thread(target=oom_watch.run, name="oom-watch", daemon=True).start()
     if relay is not None:
         relay.start()
     log.info("broker serving grant=%s relay=%s gateway=%s", gid, bool(features.get("relay")),
@@ -576,6 +587,10 @@ def main(argv):
         server.serve_forever(poll_interval=0.5)
     finally:
         stopping.set()
+        try:
+            oom_watch.drain()  # the events up to now, once: release removes the grant's containers next
+        except Exception:
+            log.exception("oom watch not drained grant=%s", gid)
         if relay is not None:
             relay.close()
         server.server_close()

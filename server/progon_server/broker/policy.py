@@ -34,6 +34,9 @@ from progon_server.broker.context import (
     GRANT_LABEL,
     HIDDEN_ROLES,
     OWNER_LABEL,
+    BIND_VOLUMES,
+    ROLE_LABEL,
+    WORKDIR_ROLE,
     Grant,
     grant_network_name,
     image_namespace,
@@ -61,8 +64,24 @@ MIN_MEMORY = 6 * MIB
 DEFAULT_SHM = 64 * MIB
 DEFAULT_PIDS = 256
 PIDS_RANGE = (32, 2048)
-BASE_CAPS = ["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"]
+# A container of the grant has at most these capabilities, less what its request drops, plus the extras it may add.
+BASE_CAPS = ("CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID")
 ROOT_EXTRA_CAPS = {"SYS_CHROOT", "SYS_PTRACE"}
+# The daemon's base set, which it narrows by CapDrop and widens by CapAdd (moby daemon/pkg/oci/caps/defaults.go,
+# `DefaultCapabilities`; built in, not a daemon setting). The broker drops from it what a container may not have,
+# so a container that asks for nothing has an empty CapAdd.
+DAEMON_DEFAULT_CAPS = ("CHOWN", "DAC_OVERRIDE", "FSETID", "FOWNER", "MKNOD", "NET_RAW", "SETGID", "SETUID", "SETFCAP",
+                       "SETPCAP", "NET_BIND_SERVICE", "SYS_CHROOT", "KILL", "AUDIT_WRITE")
+# Every Linux capability (capabilities(7)): what a request may name in CapDrop.
+LINUX_CAPS = frozenset((
+    "CHOWN", "DAC_OVERRIDE", "DAC_READ_SEARCH", "FOWNER", "FSETID", "KILL", "SETGID", "SETUID", "SETPCAP",
+    "LINUX_IMMUTABLE", "NET_BIND_SERVICE", "NET_BROADCAST", "NET_ADMIN", "NET_RAW", "IPC_LOCK", "IPC_OWNER",
+    "SYS_MODULE", "SYS_RAWIO", "SYS_CHROOT", "SYS_PTRACE", "SYS_PACCT", "SYS_ADMIN", "SYS_BOOT", "SYS_NICE",
+    "SYS_RESOURCE", "SYS_TIME", "SYS_TTY_CONFIG", "MKNOD", "LEASE", "AUDIT_WRITE", "AUDIT_CONTROL", "SETFCAP",
+    "MAC_OVERRIDE", "MAC_ADMIN", "SYSLOG", "WAKE_ALARM", "BLOCK_SUSPEND", "AUDIT_READ", "PERFMON", "BPF",
+    "CHECKPOINT_RESTORE"))
+# `VolumeOptions.Subpath` of a mount needs this API version of the daemon (Docker Engine 26.0).
+SUBPATH_API = (1, 45)
 COUNTED_STATES = ("created", "running", "paused", "restarting")
 BINDABLE_SUBDIRS = ("repo", "results")
 DOCKER_SOCKET_PATHS = ("/var/run/docker.sock", "/run/docker.sock", CONTAINER_SOCKET)
@@ -213,7 +232,7 @@ def host_ipv4_routes():
 
 
 class Broker:
-    def __init__(self, root, gid, docker, *, features=None, native=None, on_change=None,
+    def __init__(self, root, gid, docker, *, features=None, native=None, on_change=None, before_effect=None,
                  port_listening=host_port_listening, host_routes=host_ipv4_routes):
         self.root = Path(root)
         self.fence = fence.Fence(root, gid)
@@ -222,6 +241,8 @@ class Broker:
         self.features = dict(features or {})
         self.native = native or preparation.Native(docker)
         self.on_change = on_change or (lambda: None)
+        # Called before a request that creates effects (fence.CLOSES): the OOM watch takes its start position.
+        self.before_effect = before_effect or (lambda: None)
         self.port_listening = port_listening
         self.host_routes = host_routes
 
@@ -233,6 +254,8 @@ class Broker:
         if not grant.active:
             state = "being released" if grant.closing else grant.state
             raise _refuse("grant_closed", f"Grant is {state}; the broker serves only open grants", EXIT_STATE)
+        if request_class(request.method, request.route) == fence.CLOSES:
+            self.before_effect()
         return _Session(self, grant, request).route()
 
 
@@ -319,6 +342,8 @@ class _Session:
         self.prefix = grant.prefix
         self._labelled = None
         self._default_network = None
+        self._bind_volumes = {}
+        self._bind_roots_pinned = False
 
     # -------------------------------------------------------- routing
 
@@ -558,7 +583,9 @@ class _Session:
             shown[self.shown(name)] = endpoint
         return shown
 
-    def present_container(self, container):
+    def present_container(self, container, requested_mounts=None):
+        """The container under the names the caller knows. `requested_mounts` is HostConfig.Mounts when the
+        container itself (a list entry) lacks it."""
         container = copy.deepcopy(container)
         daemon_name = container.get("Name")
         if not isinstance(daemon_name, str) and isinstance(container.get("Names"), list) and container["Names"]:
@@ -574,7 +601,17 @@ class _Session:
         settings = container.get("NetworkSettings")
         if isinstance(settings, dict) and "Networks" in settings:
             settings["Networks"] = self.present_networks(settings["Networks"], daemon_name)
+        if requested_mounts is None and isinstance(host, dict):
+            requested_mounts = host.get("Mounts")
+        sources = self.bind_sources(requested_mounts)
+        bases = self.bind_volume_bases()
         for mount in container.get("Mounts") or []:
+            if isinstance(mount, dict) and mount.get("Type") == "volume" and mount.get("Name") in bases:
+                destination, writable = mount.get("Destination"), mount.get("RW")
+                source = sources.get(_clean_target(destination), bases[mount["Name"]])
+                mount.clear()
+                mount.update(Type="bind", Source=source, Destination=destination, Mode="", RW=writable,
+                             Propagation="rprivate")
             if isinstance(mount, dict) and mount.get("Name"):
                 mount["Name"] = self.shown(mount["Name"])
             if isinstance(mount, dict) and mount.get("Type") == "bind":
@@ -583,9 +620,87 @@ class _Session:
             for mount in host.get("Mounts") or []:
                 if isinstance(mount, dict) and mount.get("Type") == "bind":
                     mount["Source"] = self.runner_path(mount.get("Source"))
+                elif isinstance(mount, dict) and mount.get("Type") == "volume" and mount.get("Source") in bases:
+                    target, read_only = mount.get("Target"), mount.get("ReadOnly")
+                    source = sources.get(_clean_target(target), bases[mount["Source"]])
+                    mount.clear()
+                    mount.update(Type="bind", Source=source, Target=target, ReadOnly=read_only,
+                                 BindOptions={"Propagation": "rprivate"})
             if isinstance(host.get("Binds"), list):
                 host["Binds"] = [self.runner_bind(bind) for bind in host["Binds"]]
         return container
+
+    def bind_volume_bases(self):
+        """{daemon name of a bind volume: the directory it stands for in the run container's terms}."""
+        return {self.prefix + name: (CONTAINER_WORKDIR + "/" + directory if directory else CONTAINER_WORKDIR)
+                for directory, name in BIND_VOLUMES.items()}
+
+    def bind_sources(self, mounts):
+        """{cleaned target: bind source as create accepted it} of the binds among HostConfig.Mounts as the broker
+        sent them (a bind volume and its subpath)."""
+        bases = self.bind_volume_bases()
+        sources = {}
+        for mount in mounts or []:
+            if isinstance(mount, dict) and mount.get("Type") == "volume" and mount.get("Source") in bases:
+                subpath = (mount.get("VolumeOptions") or {}).get("Subpath") or ""
+                base = bases[mount["Source"]]
+                sources[_clean_target(mount.get("Target"))] = base + "/" + subpath if subpath else base
+        return sources
+
+    def check_bind_roots_pinned(self):
+        """Refuse a bind below the workdir unless the run container has repo/ and results/ as mounts of their own.
+        A mount point cannot be renamed or replaced from inside the container, so the directory a bind volume
+        stands for stays the one the core made; without them the run could rename repo/ and have the daemon mount
+        whatever took its place (the volume's device is resolved at every start). Never widened to the workdir:
+        that would put home/ (the netrc) and the server's files inside the volume."""
+        if self._bind_roots_pinned:
+            return
+        cid = self.grant.run_container
+        runner = self.docker.get_or_none(f"/containers/{quote(cid)}/json") if cid else None
+        mounts = runner.get("Mounts") if isinstance(runner, dict) else None
+        sources = {mount.get("Destination"): mount.get("Source") for mount in mounts or []
+                   if isinstance(mount, dict) and mount.get("Type") == "bind"}
+        host = workdir(self.root, self.grant.gid)
+        for directory in BIND_VOLUMES:
+            if sources.get(CONTAINER_WORKDIR + "/" + directory) not in (str(host / directory),
+                                                                       str(host.resolve() / directory)):
+                raise _refuse("binds_unavailable", "Binds below /work need the run container's own mounts of "
+                              "/work/repo and /work/results, which this run container lacks", EXIT_INFRASTRUCTURE,
+                              http_status=503, details={"missing": CONTAINER_WORKDIR + "/" + directory})
+        self._bind_roots_pinned = True
+
+    def bind_volume(self, directory):
+        """The daemon name of the grant's bind-type local volume of `directory` (repo or results), made on first
+        use. A bind is a subpath of it: at every start the daemon resolves the subpath,
+        symlinks followed, and refuses a result outside the volume's directory, so a component the run swaps
+        after create cannot lead out of it. The volume is the server's: the run cannot see, mount, create or
+        remove it by name."""
+        if directory not in self._bind_volumes:
+            name = self.prefix + BIND_VOLUMES[directory]
+            options = {"type": "none", "o": "bind", "device": str(workdir(self.root, self.grant.gid) / directory)}
+            volume = self.docker.get_or_none(f"/volumes/{quote(name)}")
+            if volume is None:
+                volume = self.docker.json("POST", "/volumes/create", {
+                    "Name": name, "Driver": "local", "DriverOpts": options,
+                    "Labels": dict(self.grant.labels, **{ROLE_LABEL: WORKDIR_ROLE})})
+            labels = volume.get("Labels") if isinstance(volume, dict) else None
+            if (not isinstance(volume, dict) or not self.grant.holds(labels) or labels.get(ROLE_LABEL) != WORKDIR_ROLE
+                    or volume.get("Driver") != "local" or (volume.get("Options") or {}) != options):
+                raise _refuse("ownership_mismatch", "The grant's bind volume is not the one the broker made",
+                              EXIT_OWNERSHIP, http_status=409, details={"volume": name})
+            self._bind_volumes[directory] = name
+        return self._bind_volumes[directory]
+
+    def check_subpath_support(self):
+        """Refuse a workdir bind on a daemon older than API v1.45 (Docker Engine 26.0), which has no volume subpaths,
+        with the broker's own refusal instead of the daemon's version error."""
+        value = self.docker.json("GET", "/version")
+        reported = value.get("ApiVersion") if isinstance(value, dict) else None
+        if not isinstance(reported, str) or _api_older("/v" + reported, SUBPATH_API) or not re.fullmatch(
+                r"[0-9]+\.[0-9]+", reported):
+            raise _refuse("docker_engine_too_old", "Docker Engine 26.0+ required for binds (API v1.45; the daemon "
+                          f"has {reported if isinstance(reported, str) else 'no version'})", EXIT_INFRASTRUCTURE,
+                          http_status=503, details={"api_version": str(reported)[:16], "required": "1.45"})
 
     def runner_paths(self):
         """(host path, path in the run container) for every host path a grant container can bind (none
@@ -694,7 +809,20 @@ class _Session:
 
     def containers_list(self):
         items = self.docker.json("GET", self.upstream("/containers/json", self.scoped_query()))
-        return Reply(200, [self.present_container(item) for item in items if self.grant.owns(item.get("Labels"))])
+        shown = []
+        for item in items:
+            if not self.grant.owns(item.get("Labels")):
+                continue
+            requested = None
+            if any(isinstance(mount, dict) and mount.get("Name") in self.bind_volume_bases()
+                   for mount in item.get("Mounts") or []):
+                # A list entry has no HostConfig.Mounts, so no subpath of a workdir bind: inspect has it.
+                inspected = self.docker.get_or_none(f"/containers/{quote(item.get('Id', ''))}/json")
+                if not isinstance(inspected, dict):
+                    continue  # removed since the list: the entry is stale
+                requested = (inspected.get("HostConfig") or {}).get("Mounts") or []
+            shown.append(self.present_container(item, requested))
+        return Reply(200, shown)
 
     def container(self, ref, tail):
         method, tail = self.request.method, tail or ""
@@ -1028,7 +1156,7 @@ class _Session:
 
     def create_volume(self, name, labels=None):
         actual = self.actual(name)
-        if actual[len(self.prefix):] in HIDDEN_ROLES:
+        if actual[len(self.prefix):] in HIDDEN_ROLES or actual[len(self.prefix):] in BIND_VOLUMES.values():
             # The daemon answers a create of an existing name with that volume: the server's would become mountable.
             raise _refuse("reserved_name", "The volume name is reserved for the server", EXIT_OWNERSHIP,
                           details={"name": name})
@@ -1084,6 +1212,7 @@ def _container_create(session):
         raise _refuse("unsafe_hostconfig", "Restart policies are forbidden", details={"field": "RestartPolicy"})
     security = _security_options(host.get("SecurityOpt"))
     requested_caps = _requested_caps(host.get("CapAdd"))
+    dropped_caps = _dropped_caps(host.get("CapDrop"))
     pids = host.get("PidsLimit") or DEFAULT_PIDS
     if isinstance(pids, bool) or not isinstance(pids, int) or not PIDS_RANGE[0] <= pids <= PIDS_RANGE[1]:
         raise _refuse("invalid_pids_limit", "PidsLimit must be an integer from 32 to 2048")
@@ -1097,12 +1226,10 @@ def _container_create(session):
         raise
     image_config = image.get("Config") or {}
     root_user = (body.get("User") or image_config.get("User") or "0").split(":")[0] in ("0", "root", "")
-    caps = list(BASE_CAPS)
-    if requested_caps:
-        if root_user:
-            caps.extend(requested_caps)
-        elif requested_caps != ["SYS_PTRACE"]:
-            raise _refuse("unsafe_hostconfig", "SYS_CHROOT is allowed only for root containers", EXIT_OWNERSHIP)
+    if requested_caps and not root_user and requested_caps != ["SYS_PTRACE"]:
+        raise _refuse("unsafe_hostconfig", "SYS_CHROOT is allowed only for root containers", EXIT_OWNERSHIP,
+                      details={"field": "CapAdd"})
+    cap_drop, cap_add = _capabilities(dropped_caps, requested_caps)
 
     groups = host.get("GroupAdd") or []
     if any(str(group) != str(store.shared_gid()) for group in groups):
@@ -1142,7 +1269,7 @@ def _container_create(session):
         "PortBindings": ports, "AutoRemove": bool(host.get("AutoRemove")),
         "ReadonlyRootfs": bool(host.get("ReadonlyRootfs")), "Tmpfs": tmpfs,
         "ShmSize": min(host.get("ShmSize") or DEFAULT_SHM, memory), "Init": bool(host.get("Init")),
-        "GroupAdd": [str(group) for group in groups], "CapDrop": ["ALL"], "CapAdd": caps,
+        "GroupAdd": [str(group) for group in groups], "CapDrop": cap_drop, "CapAdd": cap_add,
         "SecurityOpt": security, "RestartPolicy": {"Name": "no"},
     }
     if host.get("LogConfig"):
@@ -1151,9 +1278,27 @@ def _container_create(session):
         out["HostConfig"]["ExtraHosts"] = extra_hosts
     if endpoints:
         out["NetworkingConfig"] = {"EndpointsConfig": endpoints}
-    status, value = session.docker.call("POST", session.upstream("/containers/create", {"name": session.actual(name)}),
-                                        out)
+    version = request.version
+    if any((mount.get("VolumeOptions") or {}).get("Subpath") for mount in mounts) and _api_older(version, SUBPATH_API):
+        version = "/v%d.%d" % SUBPATH_API  # the daemon refuses a subpath at an older version of the caller
+    query = urllib.parse.urlencode({"name": session.actual(name)})
+    status, value = session.docker.call("POST", f"{version}/containers/create?{query}", out)
     return Reply(status, value)
+
+
+def _clean_target(target):
+    """A mount target as the daemon reports it in `Mounts[].Destination`, cleaned like Go's `path.Clean`
+    (`/data/` and `//data` → `/data`; `posixpath.normpath` keeps exactly two leading slashes)."""
+    if not isinstance(target, str) or not target:
+        return target
+    cleaned = posixpath.normpath(target)
+    return "/" + cleaned.lstrip("/") if cleaned.startswith("/") else cleaned
+
+
+def _api_older(version, wanted):
+    """Whether a request's API version prefix (`/v1.43`; empty: the daemon's own) is older than `wanted`."""
+    match = re.fullmatch(r"/v([0-9]+)\.([0-9]+)", version or "")
+    return bool(match) and (int(match.group(1)), int(match.group(2))) < wanted
 
 
 def _container_name(request, body):
@@ -1187,6 +1332,31 @@ def _security_options(value):
     return [privileges] + (["label=disable"] if "label" in chosen else [])
 
 
+def _capabilities(dropped, added):
+    """(CapDrop, CapAdd) for the daemon. The container gets BASE_CAPS minus what the request drops (`ALL`: all of
+    them), plus the extras it may add, and CapAdd holds only those extras: the base set is what is left of the
+    daemon's built-in set after CapDrop (`DAEMON_DEFAULT_CAPS`)."""
+    if dropped == "ALL":
+        return ["ALL"], added or None
+    effective = (set(BASE_CAPS) - dropped) | set(added)
+    return [cap for cap in DAEMON_DEFAULT_CAPS if cap not in effective], added or None
+
+
+def _dropped_caps(value):
+    """The capabilities a request drops: "ALL" or a set of names (case and the CAP_ prefix as Docker takes them)."""
+    if value in (None, []):
+        return set()
+    if not isinstance(value, list) or len(value) > len(LINUX_CAPS) + 1:
+        raise _refuse("unsafe_hostconfig", "CapDrop must list capabilities", details={"field": "CapDrop"})
+    names = set()
+    for item in value:
+        canonical = item.upper().removeprefix("CAP_") if isinstance(item, str) else None
+        if canonical != "ALL" and canonical not in LINUX_CAPS:
+            raise _refuse("unsafe_hostconfig", "CapDrop names an unknown capability", details={"field": "CapDrop"})
+        names.add(canonical)
+    return "ALL" if "ALL" in names else names
+
+
 def _requested_caps(value):
     if value in (None, []):
         return []
@@ -1195,7 +1365,7 @@ def _requested_caps(value):
                       details={"field": "CapAdd"})
     chosen = []
     for item in value:
-        canonical = item[4:] if isinstance(item, str) and item.startswith("CAP_") else item
+        canonical = item.upper().removeprefix("CAP_") if isinstance(item, str) else item
         if canonical not in ROOT_EXTRA_CAPS or canonical in chosen:
             raise _refuse("unsafe_hostconfig", "CapAdd permits only SYS_CHROOT and SYS_PTRACE", EXIT_OWNERSHIP,
                           details={"field": "CapAdd"})
@@ -1339,12 +1509,17 @@ def _published_ports(session):
     return used
 
 
-def _bind_source(session, source):
-    """Host path for a bind source: the grant's socket, or an existing path under workdir/repo or results."""
+def _bind_mount(session, source, target, read_only):
+    """The daemon's mount for a bind: the grant's socket as a bind, or an existing path under workdir/repo or
+    results as a subpath of a bind volume of repo/ or results/ itself (`_Session.bind_volume`), which the run
+    container pins (`_Session.check_bind_roots_pinned`). The path is checked here for a clear refusal;
+    the daemon resolves it again at every start and refuses a result outside the volume's directory. NoCopy: the
+    daemon would otherwise fill an empty directory with the image's files at the target, as for a volume."""
     if not isinstance(source, str) or not source.startswith("/") or "\x00" in source:
         raise _refuse("unsafe_mount", "Bind sources must be absolute paths", EXIT_OWNERSHIP)
     if source in DOCKER_SOCKET_PATHS:
-        return str(socket_path(session.root, session.grant.gid))
+        return {"Type": "bind", "Source": str(socket_path(session.root, session.grant.gid)), "Target": target,
+                "ReadOnly": read_only, "BindOptions": {"Propagation": "rprivate"}}
     host_workdir = workdir(session.root, session.grant.gid)
     path = posixpath.normpath(source)
     relative = None
@@ -1369,7 +1544,14 @@ def _bind_source(session, source):
             raise _refuse("unsafe_mount", "Bind source parent is not a directory", EXIT_OWNERSHIP)
         if stat.S_ISSOCK(info.st_mode):
             raise _refuse("unsafe_mount", "Sockets cannot be mounted", EXIT_OWNERSHIP)
-    return str(current)
+    session.check_bind_roots_pinned()
+    directory, subpath = parts[0], "/".join(parts[1:])
+    options = {"NoCopy": True}
+    if subpath:
+        session.check_subpath_support()
+        options["Subpath"] = subpath
+    return {"Type": "volume", "Source": session.bind_volume(directory), "Target": target, "ReadOnly": read_only,
+            "VolumeOptions": options}
 
 
 def _mounts(session, host, body, image_config, container_name, root_user):
@@ -1397,11 +1579,10 @@ def _mounts(session, host, body, image_config, container_name, root_user):
         target, source, kind = mount.get("Target"), mount.get("Source") or "", mount.get("Type")
         if not isinstance(target, str) or not target.startswith("/") or ".." in target.split("/"):
             raise _refuse("invalid_mount", "Mount targets must be absolute")
-        targets.add(posixpath.normpath(target))
+        targets.add(_clean_target(target))
         read_only = bool(mount.get("ReadOnly"))
         if kind == "bind":
-            mounts.append({"Type": "bind", "Source": _bind_source(session, source), "Target": target,
-                           "ReadOnly": read_only, "BindOptions": {"Propagation": "rprivate"}})
+            mounts.append(_bind_mount(session, source, target, read_only))
         elif kind == "volume":
             volume_options = mount.get("VolumeOptions") or {}
             if not isinstance(volume_options, dict) or not _empty(volume_options.get("DriverConfig")):
@@ -1412,8 +1593,8 @@ def _mounts(session, host, body, image_config, container_name, root_user):
             raise _refuse("invalid_mount", "Only bind and volume mounts are supported")
     # Anonymous image volumes become owned volumes, so cleanup by label finds them.
     for target in list(body.get("Volumes") or {}) + list(image_config.get("Volumes") or {}):
-        if posixpath.normpath(target) not in targets:
-            targets.add(posixpath.normpath(target))
+        if _clean_target(target) not in targets:
+            targets.add(_clean_target(target))
             mounts.append({"Type": "volume", "Source": _owned_volume_name(session, ""), "Target": target,
                            "ReadOnly": False})
     return mounts

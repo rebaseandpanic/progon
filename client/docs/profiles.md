@@ -201,7 +201,7 @@ declares that room.
 
 The broker refuses what a run may not do on a shared VM (`--network host`, sysctls, privileged
 options, unsupported endpoints) with an error code, an HTTP status and a reason. progon reads the
-grant's diagnostics during the run (at most every 30 seconds) and once more before it releases the
+grant's diagnostics during the run (at most every 30 seconds) and once more after it releases the
 grant; routine refusals (the Docker CLI's ping, a client that went away, the `not_found` before a pull
 or a network create) are never counted. With `broker_refusal = "report"` (the default) refusals are
 listed (`broker refused N request(s) ...`) and the run goes on to its own verdict. `progon show <run> --infra` also prints the
@@ -263,10 +263,20 @@ The broker starts every container with `no-new-privileges`, so setuid binaries (
 container that needs them (a fixture that tests `sudo` itself) opts out with
 `docker run --security-opt no-new-privileges=false ...` (compose: `security_opt: ["no-new-privileges=false"]`),
 which also holds for `docker exec` into it. Besides it only `label=disable` is accepted; other options are refused
-(`unsafe_hostconfig`). Capabilities are set by the broker, not by the request: every container gets
-`CapDrop: ["ALL"]` plus `CapAdd: ["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"]` (5 of Docker's 14
-default capabilities). A requested `--cap-drop` is ignored today, so `--cap-drop ALL` still gets these 5; a root
-container may add only `SYS_CHROOT` and `SYS_PTRACE`, any other `--cap-add` is refused (`unsafe_hostconfig`).
+(`unsafe_hostconfig`). Capabilities: a container gets at most `CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `SETGID` and
+`SETUID` (5 of Docker's 14 default capabilities), less what its `--cap-drop` names (`--cap-drop ALL`: none of them),
+plus `--cap-add SYS_PTRACE`, and for a root container `--cap-add SYS_CHROOT`; any other `--cap-add` is refused
+(`unsafe_hostconfig`). The broker expresses the 5 by dropping the rest of Docker's default set, so a container that
+adds nothing shows an empty `HostConfig.CapAdd`, as after a plain `docker run` (protocol §6).
+`-v` / `--mount type=bind` take an existing path under `/work/repo` or `/work/results` with no symlink on the way
+(`unsafe_mount` otherwise), and the broker socket; the daemon resolves the path again at each start of the
+container and fails that start when a directory replaced by a symlink after `docker create` leads out of `repo/` or
+`results/`. A bind's directory keeps its contents: the image's files at the target are not copied into it. With the
+broker `/work/repo` and `/work/results` are mounts of their own: `ln` from one into the other fails (EXDEV,
+"Invalid cross-device link"), and `mv` copies and removes instead of renaming, so it is not atomic; for an atomic
+result write it inside `results/` under a temporary name and rename it there. A bind
+below `/work/repo` or `/work/results` (not of the directory itself) needs Docker Engine 26.0 or newer on the VM
+(`docker_engine_too_old` otherwise).
 `PROGON_NETWORK` holds the request network, which the runner is on (fixtures and `broker = true` put it
 there): a container started in `prepare` joins it to be reachable by name,
 `docker run -d --name s3 --network "$PROGON_NETWORK" --network-alias s3 IMAGE`. Without fixtures it is looked
@@ -332,9 +342,16 @@ docker buildx build --output type=oci,dest=/work/results/img.tar --provenance=mo
 ### Credentials for downloads
 
 `netrc = true` in a kind sends a netrc file to the run: the file named by `run.netrc_file` (or
-`PROGON_NETRC_FILE`) on the machine that runs progon. Keep that file outside every `[[source]]` tree: only the
-name `.netrc` is left out of the snapshot, so a file under another name inside the repository that git does not
-ignore is uploaded with the snapshot like any other file. A kind
+`PROGON_NETRC_FILE`) on the machine that runs progon. Keep that file outside every `[[source]]` tree: the
+name `.netrc` is always left out of the snapshot, and the configured file is refused before any grant with a
+configuration error (exit 64), whatever the kind's `netrc`, wherever a run would upload it: as a file of the
+snapshot under any name (tracked, or untracked and not ignored by git or `exclude`; the file's identity is
+compared, so a hard link counts, and each file is checked on the descriptor it is copied from), as a kept state
+file, as the `--baseline-without` patch, as a changed file of `--since`, as the base side of a file `--since`
+changed or deleted (a base version with the file's content; only for a tool that takes the patch, gomutants or
+Stryker.NET, and not with a line range, whose patch is made from the checked snapshot), or in the history `git_history = true` sends (the configured path or its current content among the
+objects the bundle's tip reaches, merge commits included). A configured file whose identity cannot be read is a
+configuration error too. A kind
 with `netrc = true` and no such file configured (or one that cannot be read, is empty, or is larger than
 64 KiB) fails before any grant with a configuration error (exit 64). The file goes to progon-server with
 its `secret` call before the runner starts; that copy is not logged or kept in the run directory, and the

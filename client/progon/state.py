@@ -49,22 +49,27 @@ def part_directory(base, selection):
     return Path(base) / "parts" / key
 
 
-def restore_first(sources, names, target):
+def restore_first(sources, names, target, secret=None):
     """Restore from the first source directory that holds any of the files; returns (names, source)."""
     for source in sources:
         if any((Path(source) / name).is_file() for name in names):
-            return restore(source, names, target), source
+            return restore(source, names, target, secret), source
     return [], None
 
 
-def restore(source, names, target):
-    """Copy the kept files that exist from `source` to `target`; returns the names copied."""
+def restore(source, names, target, secret=None):
+    """Copy the kept files that exist from `source` to `target`; returns the names copied.
+
+    They go into the snapshot, so each is copied through `snapshot.copy_checked`: never the `secret` file.
+    """
+    from .snapshot import copy_checked
     copied = []
     for name in names:
         path = Path(source) / name
         if path.is_file():
             Path(target).mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(path, Path(target) / name)
+            copy_checked(path, Path(target) / name, secret, "is the kept state file %s" % path,
+                         "keep it out of progon's state directory", follow=True)
             copied.append(name)
     return copied
 

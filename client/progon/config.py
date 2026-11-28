@@ -18,6 +18,24 @@ NETRC_MAX_BYTES = 64 * 1024
 
 
 LOCAL_CONFIG = Path(".progon") / "config.local.toml"
+NO_HOME = ("cannot determine the home directory (no HOME, and the uid has no passwd entry): set HOME, or set "
+           "PROGON_CONFIG and PROGON_HOME to absolute paths")
+
+
+def _home():
+    """The home directory; a configuration error when there is none (pathlib raises RuntimeError)."""
+    try:
+        return Path.home()
+    except (RuntimeError, KeyError):
+        raise ProgonError("config", NO_HOME) from None
+
+
+def _expand(path):
+    """`path` with a leading `~` expanded; a configuration error when the home directory is unknown."""
+    try:
+        return Path(path).expanduser()
+    except (RuntimeError, KeyError):
+        raise ProgonError("config", "%s: %s" % (path, NO_HOME)) from None
 
 
 def default_config_path():
@@ -29,16 +47,16 @@ def default_config_path():
     """
     explicit = os.environ.get("PROGON_CONFIG")
     if explicit:
-        return Path(explicit).expanduser()
+        return _expand(explicit)
     local = Path.cwd() / LOCAL_CONFIG
     if local.is_file():
         return local
-    base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(Path.home(), ".config")
+    base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(_home(), ".config")
     return Path(base) / "progon" / "config.toml"
 
 
 def default_home():
-    base = os.environ.get("XDG_CACHE_HOME") or os.path.join(Path.home(), ".cache")
+    base = os.environ.get("XDG_CACHE_HOME") or os.path.join(_home(), ".cache")
     return Path(base) / "progon"
 
 
@@ -47,12 +65,28 @@ class Config:
         self.hosts = hosts
         self.root = root
         self.env_script = env_script
-        self.owner = owner
+        self._owner = owner
         self.home = home
         self.profile_path = profile_path
         self.notify_command = notify_command
         self.source = source
         self.netrc_file = netrc_file
+
+    @property
+    def owner(self):
+        """The grant owner: `run.owner` / PROGON_OWNER, else `<user>@<hostname>`; needed only by a run's request.
+
+        The user name comes from the environment or the password database; a container whose uid has no entry and
+        no USER or LOGNAME has none, which is a configuration error (getpass raises KeyError before Python 3.13,
+        OSError since).
+        """
+        if self._owner:
+            return self._owner
+        try:
+            user = getpass.getuser()
+        except (KeyError, OSError):
+            raise ProgonError("config", "cannot determine the run owner: set PROGON_OWNER or run.owner") from None
+        return "%s@%s" % (user, socket.gethostname())
 
     def require_vm(self):
         """VM settings are needed only once a run contacts a VM."""
@@ -137,18 +171,16 @@ def load_config(path=None):
         raise ProgonError("config", "%s: vm.root must be an absolute path on the VMs" % source)
     env_script = os.environ.get("PROGON_ENV_SCRIPT") or vm.get("env_script")
     if env_script:
-        env_script = str(Path(env_script).expanduser())
-    owner = os.environ.get("PROGON_OWNER") or run.get("owner")
-    if not owner:
-        owner = "%s@%s" % (getpass.getuser(), socket.gethostname())
+        env_script = str(_expand(env_script))
+    owner = os.environ.get("PROGON_OWNER") or run.get("owner") or None  # default: Config.owner
     home = os.environ.get("PROGON_HOME") or run.get("home")
-    home = Path(home).expanduser() if home else default_home()
+    home = _expand(home) if home else default_home()
     profile_path = run.get("profile_path", [])
     if profile_path:
         profile_path = _string_list(profile_path, "run.profile_path", source)
     if os.environ.get("PROGON_PROFILE_PATH"):
         profile_path = [p for p in os.environ["PROGON_PROFILE_PATH"].split(os.pathsep) if p]
-    profile_path = [Path(p).expanduser() for p in profile_path]
+    profile_path = [_expand(p) for p in profile_path]
     notify = run.get("notify_command")
     if notify is not None:
         notify = _string_list(notify, "run.notify_command", source)
@@ -156,5 +188,5 @@ def load_config(path=None):
     if netrc_file is not None and (not isinstance(netrc_file, str) or not netrc_file):
         raise ProgonError("config", "%s: run.netrc_file must be a path" % source)
     if netrc_file:
-        netrc_file = str((Path.cwd() / Path(netrc_file).expanduser()).resolve())
+        netrc_file = str((Path.cwd() / _expand(netrc_file)).resolve())
     return Config(hosts, root, env_script, owner, home, profile_path, notify, source, netrc_file)

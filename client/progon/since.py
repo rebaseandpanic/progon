@@ -20,7 +20,9 @@ Two products:
   with what `prepare` did to the snapshot on both sides (`stage_lines`, `repo_lines`).
 """
 
+import os
 import re
+import stat
 import subprocess
 from shlex import quote as q
 
@@ -31,16 +33,26 @@ HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 BASE_TAG = "progon-since-base"
 
 
+# File names given to git are its literal paths, never pathspec patterns: a name such as `a*.txt` must not also
+# select another file (one the snapshot leaves out) into the patch, the line ranges or the base blobs.
+LITERAL_PATHSPECS = {"GIT_LITERAL_PATHSPECS": "1"}
+
+
 def _git(repo, *args, ok=(0,)):
-    result = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, check=False)
+    result = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, check=False,
+                            env=dict(os.environ, **LITERAL_PATHSPECS))
     if result.returncode not in ok:
         lines = result.stderr.decode(errors="replace").strip().splitlines()
         raise ProgonError("snapshot", "%s: git %s failed: %s" % (repo, args[0], lines[-1] if lines else result.returncode))
     return result.stdout
 
 
-def compute(profile, ref):
-    """Return {"ref", "base", "changes", "patch"} for a single-source profile."""
+def compute(profile, ref, secret=None):
+    """Return {"ref", "base", "changes", "patch"} for a single-source profile.
+
+    A changed or new file that is `secret` (snapshot.Secret) is refused for every adapter; what else the patch
+    carries is checked by `refuse_secret_in_patch` where the patch is sent (a tool with `needs_patch`).
+    """
     if len(profile.sources) != 1 or profile.sources[0]["dest"] != ".":
         raise UsageError("--since needs a profile with one [[source]] at dest \".\"")
     source = profile.sources[0]
@@ -59,6 +71,8 @@ def compute(profile, ref):
     changed = sorted(n for n in tracked if n in in_snapshot or not (repo / n).exists() and not excluded(n, source["exclude"]))
     new_files = sorted(n for n in untracked if n in in_snapshot)
 
+    if secret is not None:
+        _refuse_secret_files(repo, changed + new_files, secret)
     patch = b""
     changes = {}
     if changed:
@@ -82,7 +96,52 @@ def compute(profile, ref):
         with open(repo / name, "rb") as handle:
             lines = handle.read().count(b"\n") or 1
         changes[name] = [[1, lines]]
-    return {"ref": ref, "base": base, "changes": changes, "patch": patch}
+    return {"ref": ref, "base": base, "changes": changes, "patch": patch, "changed": changed,
+            "files": changed + new_files}
+
+
+def _refuse_secret_files(repo, names, secret):
+    """Refuse when a file of the change set is `secret` now (its identity)."""
+    secret.refresh()
+    for name in names:
+        try:
+            info = os.lstat(repo / name)
+        except OSError:
+            continue  # deleted: only its base side is in the patch
+        if stat.S_ISREG(info.st_mode) and secret.matches(info):
+            secret.refuse("is the changed file %s of %s (--since sends its patch)" % (name, repo))
+
+
+def sends_patch(selection):
+    """Whether the run sends the `--since` patch: a tool that needs it, and no line selection (whose synthetic
+    patch is made from the checked snapshot instead, `lines_base`)."""
+    return bool((selection.get("since") or {}).get("needs_patch")) and not selection.get("lines")
+
+
+def refuse_secret_in_patch(profile, since, secret):
+    """Refuse a `--since` patch that would carry `secret` (snapshot.Secret); called when the patch is sent.
+
+    The patch has the working-tree side of every changed and new file, and the base side of every changed one (all
+    of a deleted file). The base is a commit, so its blobs cannot change: one with the secret's content is refused.
+    The working-tree files were checked before git read them (`compute`) and are checked again now, after it.
+    """
+    if secret is None:
+        return
+    repo = profile.sources[0]["repo"]
+    _refuse_secret_files(repo, since["files"], secret)
+    changed = since["changed"]
+    if not changed:
+        return
+    blob = secret.blob(repo)
+    if blob is None:
+        secret.refuse("cannot be checked against the base of --since in %s (--since sends its patch)" % repo)
+    listing = _git(repo, "ls-tree", "-r", "-z", since["base"], "--", *changed).decode(errors="surrogateescape")
+    for entry in listing.split("\0"):
+        info, _, name = entry.partition("\t")
+        if info.split(" ")[-1:] == [blob]:
+            secret.refuse("has its content in %s at the base of --since in %s (--since sends its patch, with the "
+                          "base side of a changed or deleted file)" % (name, repo),
+                          "move it out of the tree and change its credentials, or run without --since")
 
 
 # A line selection (`selection["lines"]`, {snapshot-relative file: [[first, last], ...]}): a tool that only filters

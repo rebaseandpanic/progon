@@ -98,6 +98,13 @@ def grants_dir(root):
     return state_dir(root) / "grants"
 
 
+def uploads_dir(root, gid):
+    """Where `upload` unpacks a grant's sources and puts the tree it replaces: outside the workdir, so nothing
+    mounted into a run container reaches it; on the root's filesystem, so publication is a rename."""
+    _require_grant_id(gid)
+    return state_dir(root) / "uploads" / gid
+
+
 def grant_path(root, gid):
     _require_grant_id(gid)
     return grants_dir(root) / (gid + ".json")
@@ -292,13 +299,51 @@ def container_state(info, gid, now):
 
 
 def keep_container_state(grant, record):
-    """Store `record` as the last state of its container, keeping the newest MAX_CONTAINER_STATES."""
+    """Store `record` as the last state of its container, keeping the newest MAX_CONTAINER_STATES, and count an
+    OOM-killed container the first time it is seen (`count_oom`). The counters of a grant recorded before they
+    existed are taken from its records first, before a record of it can be dropped."""
+    _materialize_oom(grant)
+    count_oom(grant, record)
     states = grant.setdefault("container_states", {})
     states.pop(record["container_id"], None)
     states[record["container_id"]] = record
     while len(states) > MAX_CONTAINER_STATES:
         del states[next(iter(states))]
         grant["container_states_dropped"] = True
+
+
+def oom_counters(grant):
+    """(counted container ids, oom_killed_total, last_oom_container) of a grant. A grant recorded before the
+    counters existed starts from its recorded container states."""
+    if "oom_killed_ids" in grant:
+        return list(grant["oom_killed_ids"]), int(grant.get("oom_killed_total") or 0), grant.get("last_oom_container")
+    counted, last = [], None
+    for cid, record in (grant.get("container_states") or {}).items():
+        if record.get("oom_killed"):
+            counted.append(cid)
+            last = record.get("name") or cid
+    return counted, len(counted), last
+
+
+def _materialize_oom(grant):
+    if "oom_killed_ids" not in grant:
+        counted, total, last = oom_counters(grant)
+        grant.update(oom_killed_ids=counted, oom_killed_total=total, last_oom_container=last)
+
+
+def count_oom(grant, record):
+    """Count `record`'s container in `oom_killed_total` and name it `last_oom_container` when it was OOM-killed and
+    is not counted yet; returns whether it was counted. Every counted id is kept for the grant's life, so a
+    container is counted once and the counters never go down (dropping old container records keeps them)."""
+    if not record.get("oom_killed"):
+        return False
+    counted, total, last = oom_counters(grant)
+    if record["container_id"] in counted:
+        return False
+    grant["oom_killed_ids"] = counted + [record["container_id"]]
+    grant["oom_killed_total"] = total + 1
+    grant["last_oom_container"] = record.get("name") or record["container_id"]
+    return True
 
 
 def append_container_state(root, gid, info):

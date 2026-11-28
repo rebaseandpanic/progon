@@ -2,6 +2,7 @@
 
 import json
 import os
+import posixpath
 import re
 import shutil
 import tempfile
@@ -54,6 +55,28 @@ def foreign_labels():
     return {"progon.grant": "f" * 32, "progon.owner": "mallory"}
 
 
+# The daemon's base capability set (moby daemon/pkg/oci/caps/defaults.go, `DefaultCapabilities`).
+DAEMON_DEFAULT_CAPS = ("CHOWN", "DAC_OVERRIDE", "FSETID", "FOWNER", "MKNOD", "NET_RAW", "SETGID", "SETUID", "SETFCAP",
+                       "SETPCAP", "NET_BIND_SERVICE", "SYS_CHROOT", "KILL", "AUDIT_WRITE")
+
+
+def go_clean(path):
+    """Go's `path.Clean` for an absolute path, as the daemon cleans a mount's Destination."""
+    return "/" + posixpath.normpath(path).lstrip("/")
+
+
+def effective_caps(host_config):
+    """The capabilities the daemon gives a container (moby `caps.TweakCapabilities`, not privileged): CapDrop
+    ALL leaves CapAdd only; else the default set minus CapDrop, plus CapAdd."""
+    def names(values):
+        return {value.upper().removeprefix("CAP_") for value in values or []}
+
+    drop, add = names(host_config.get("CapDrop")), names(host_config.get("CapAdd"))
+    if "ALL" in drop:
+        return add
+    return (set(DAEMON_DEFAULT_CAPS) - drop) | add
+
+
 class FakeDocker(DockerClient):
     """In-memory Docker Engine API with just the routes the broker uses. Records every request."""
 
@@ -69,6 +92,7 @@ class FakeDocker(DockerClient):
                      "Labels": ["site=secret"], "NCPU": 64, "MemTotal": 512 * 1024**3, "Containers": 99,
                      "Images": 500, "ServerVersion": "27.1.1", "OSType": "linux", "Architecture": "x86_64",
                      "RegistryConfig": {"Mirrors": ["https://mirror.internal"]}, "HttpProxy": "http://proxy:3128"}
+        self.api_version = "1.47"
         self.add_image(RUNNER_IMAGE, "a")
         self._counter = 0
 
@@ -153,6 +177,8 @@ class FakeDocker(DockerClient):
 
         if method == "GET" and route == "/info":
             return 200, dict(self.info)
+        if method == "GET" and route == "/version":
+            return 200, {"Version": self.info["ServerVersion"], "ApiVersion": self.api_version}
         if method == "GET" and route == "/containers/json":
             selected = self._label_filter(query)
             include_all = query.get("all", ["0"])[0] in ("1", "true")
@@ -171,9 +197,9 @@ class FakeDocker(DockerClient):
                 "HostConfig": body.get("HostConfig") or {},
                 "State": {"Status": "created", "Running": False, "Paused": False},
                 "NetworkSettings": {"Networks": {}, "Ports": {}},
-                # Like the daemon: the mounts of HostConfig.Mounts, a bind under its host path.
-                "Mounts": [{"Type": m["Type"], "Source": m["Source"], "Destination": m["Target"],
-                            "RW": not m.get("ReadOnly")} for m in (body.get("HostConfig") or {}).get("Mounts") or []],
+                # Like the daemon: the mounts of HostConfig.Mounts, a bind under its host path, a volume under its
+                # name and its mountpoint.
+                "Mounts": [self._mount_point(m) for m in (body.get("HostConfig") or {}).get("Mounts") or []],
             }
             return 201, {"Id": cid, "Warnings": []}
         match = re.fullmatch(r"/containers/([^/]+)(/[a-z]+)?", route)
@@ -185,6 +211,9 @@ class FakeDocker(DockerClient):
             if method == "GET" and tail == "/json":
                 return 200, json.loads(json.dumps(container))
             if method == "POST" and tail in ("/start", "/restart"):
+                refused = self._subpath_refusal(container)
+                if refused:
+                    return 400, {"message": refused}
                 container["State"] = {"Status": "running", "Running": True, "Paused": False}
                 return 204, None
             if method == "POST" and tail in ("/stop", "/kill"):
@@ -240,8 +269,11 @@ class FakeDocker(DockerClient):
             selected = self._label_filter(query)
             return 200, {"Volumes": [dict(v) for v in self.volumes.values() if selected(v["Labels"])], "Warnings": []}
         if method == "POST" and route == "/volumes/create":
+            if body["Name"] in self.volumes:  # like the daemon: a create of an existing name answers that volume
+                return 201, dict(self.volumes[body["Name"]])
             volume = {"Name": body["Name"], "Driver": "local", "Labels": body.get("Labels") or {},
-                      "Mountpoint": "/var/lib/docker/volumes/" + body["Name"]}
+                      "Options": dict(body.get("DriverOpts") or {}) or None,
+                      "Mountpoint": "/var/lib/docker/volumes/" + body["Name"] + "/_data"}
             self.volumes[body["Name"]] = volume
             return 201, dict(volume)
         match = re.fullmatch(r"/volumes/([^/]+)", route)
@@ -254,6 +286,38 @@ class FakeDocker(DockerClient):
                 return 204, None
             return 200, dict(volume)
         return 404, {"message": "page not found"}
+
+    def _mount_point(self, mount):
+        if mount["Type"] == "volume":
+            volume = self.volumes.get(mount["Source"]) or {}
+            return {"Type": "volume", "Name": mount["Source"], "Source": volume.get("Mountpoint", ""),
+                    "Destination": go_clean(mount["Target"]), "Driver": "local",
+                    "RW": not mount.get("ReadOnly")}
+        return {"Type": mount["Type"], "Source": mount["Source"], "Destination": go_clean(mount["Target"]),
+                "RW": not mount.get("ReadOnly")}
+
+    def _subpath_refusal(self, container):
+        """Like the daemon at every start (moby `safepath.Join`): the volume's directory and the subpath below it
+        are resolved with symlinks followed (`evaluatePath`); the result must exist and stay inside the volume's
+        directory, else the start fails. A bind-type local volume (`type=none`, `o=bind`) has the directory
+        `device`, which mount(2) also resolves at that moment."""
+        for mount in container["HostConfig"].get("Mounts") or []:
+            if mount.get("Type") != "volume":
+                continue
+            options = (self.volumes.get(mount["Source"]) or {}).get("Options") or {}
+            if options.get("type") != "none" or options.get("o") != "bind":
+                continue
+            base = os.path.realpath(options["device"])
+            subpath = (mount.get("VolumeOptions") or {}).get("Subpath") or ""
+            combined = os.path.realpath(os.path.join(base, subpath))
+            if not os.path.exists(combined):
+                return "cannot access path %s" % combined
+            if base != "/" and combined != base and not combined.startswith(base + "/"):
+                return "path %s is outside of the volume root %s" % (subpath, base)
+        return None
+
+    def effective_caps(self, ref):
+        return effective_caps(self._container(ref)["HostConfig"])
 
     def last_create(self):
         """The body of the last container create the daemon received."""

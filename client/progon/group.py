@@ -151,6 +151,9 @@ def summary_lines(group, parts):
             details.append("%ds" % meta["seconds"])
         lines.append("  part %d %s: %s%s" % (part.number, part.run_id, part.label,
                                              " (%s)" % ", ".join(details) if details else ""))
+    for part in parts:
+        lines += ["WARNING: part %d: %s" % (part.number, warning)
+                  for warning in ((part.report or {}).get("meta", {}).get("warnings") or [])]
     measured = [p for p in parts if p.report is not None and p.report.get("mutation")]
     if measured:
         mutants = [m for p in measured for m in p.report["mutation"]["mutants"]]

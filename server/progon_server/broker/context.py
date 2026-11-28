@@ -18,8 +18,14 @@ from progon_server.broker.errors import EXIT_STATE, EXIT_USAGE, BrokerError
 GRANT_LABEL = "progon.grant"
 OWNER_LABEL = "progon.owner"
 ROLE_LABEL = "progon.role"
-# Containers and volumes the server creates for a grant that the broker never shows to the run (runs/buildkit.py).
-HIDDEN_ROLES = ("buildkit",)
+# The role of the bind-type volumes that carry the run's binds below the grant workdir (broker/policy.py), and
+# their names after the grant's prefix by the directory they stand for. The core mounts these directories into the
+# run container as mounts of their own (runs.py), so the run can neither rename nor replace them.
+WORKDIR_ROLE = "workdir-binds"
+BIND_VOLUMES = {"repo": "bind-repo", "results": "bind-results"}
+# Containers and volumes the server creates for a grant that the broker never shows to the run (runs/buildkit.py,
+# the workdir volume).
+HIDDEN_ROLES = ("buildkit", WORKDIR_ROLE)
 ACTIVE_STATES = ("offered", "running")
 MIB = 1024 * 1024
 

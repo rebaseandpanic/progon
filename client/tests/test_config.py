@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest import mock
 
 from progon.config import default_config_path, load_config
-from progon.errors import ProgonError
+from progon.errors import EXIT_USAGE, ProgonError
 
 LOCAL = """
 [vm]
@@ -85,6 +85,20 @@ class VmSettingsTest(ConfigCase):
         self.assertEqual(load_config().netrc_file, str(self.workspace.resolve() / "secrets" / "netrc"))
         with mock.patch.dict(os.environ, {"PROGON_NETRC_FILE": str(self.root / "other")}):
             self.assertEqual(load_config().netrc_file, str(self.root / "other"))
+
+    def test_an_unknown_user_without_an_owner_is_a_configuration_error_of_the_run_only(self):
+        # A container whose uid has no passwd entry and no USER/LOGNAME: getpass has no user name.
+        (self.user / "config.toml").write_text("")
+        for error in (KeyError("getpwuid(): uid not found: 1000"), OSError("No username set in the environment")):
+            with self.subTest(error=type(error).__name__), mock.patch("getpass.getuser", side_effect=error):
+                config = load_config()  # commands that make no request (list, show, check) still work
+                with self.assertRaises(ProgonError) as caught:
+                    config.owner
+                self.assertEqual((caught.exception.stage, caught.exception.exit_code), ("config", EXIT_USAGE))
+                self.assertEqual(caught.exception.reason,
+                                 "cannot determine the run owner: set PROGON_OWNER or run.owner")
+        with mock.patch("getpass.getuser", return_value="me"), mock.patch("socket.gethostname", return_value="box"):
+            self.assertEqual(load_config().owner, "me@box")
 
     def test_netrc_file_is_unset_by_default_and_must_be_a_path(self):
         os.environ["PROGON_OWNER"] = "o"

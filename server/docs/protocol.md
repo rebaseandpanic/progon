@@ -41,10 +41,13 @@ the per-grant Docker broker. Code cites the sections as `protocol §N`. Installi
   state/grants/<gid>.json    one file per grant (atomic write: tmp + rename)
   state/preparation.lock     image preparation flock
   state/preparations/<job>.json  one file per image preparation job (§5)
+  state/uploads/<gid>/       0700: where `upload` unpacks the sources before publishing them as repo/, and the
+                             replaced tree before it is removed; never mounted into a container; removed at cleanup
   runs/<gid>/                workdir, mounted at /work in the run container
     .owner                   {grant_id, owner}
-    repo/                    sources (upload)
-    results/                 written by the run; runner.log added by the server
+    repo/                    sources (upload); with the broker a mount of its own at /work/repo (§6, binds)
+    results/                 written by the run; runner.log added by the server; with the broker a mount of its own
+                             at /work/results
     home/                    $HOME of the run (netrc lives here, read-only mount)
   proxies/<gid>/             broker socket and tools
   cache/nuget/               shared NuGet cache
@@ -92,14 +95,14 @@ Transport: `ssh -o BatchMode=yes <host> python3 <root>/bin/progon-server.pyz <co
 | `status` | `--owner O` | `room{cpu, memory_mib, disk_mib}, capacity{cpu, memory_mib, disk_mib}, active_grants (count), own[{grant_id, project, task, state, request_key_hash, cpu, memory_mib, disk_mib, created_at, activation_deadline, lease_deadline}], draining` | a snapshot without any lock: grant files are read as written (atomically), around a 1 s CPU sample; `capacity` is the static capacity (total minus reserves); `own` lists the caller's live grants only (`lease_deadline` null before start); `draining`: `null`, or `{reason, since}` while the root is drained |
 | `acquire` | `--owner --request-key --project --task --cpu --memory-mib --disk-mib` | `grant_id, token, workdir, activation_deadline, replayed` | owner, project, task 1..N printable characters, request key ≤ 256. Idempotent per (owner, request_key): a replay with the same project, task and budget returns the live grant with `replayed: true` and a new token, and the previous token stops working, so the caller keeps the token of the latest reply; a replay with other values → `idempotency_conflict` (exit 4); a replay of a released or expired grant → `grant_released` / `grant_expired` (exit 4). A drained root refuses a new grant with `draining` exit 10, `details{reason, since, retryable: true}`, but still answers a replay. Refusal `insufficient_capacity` exit 10 with `details{kind, retryable, resources, room, capacity, requested, holders[≤8]{grant_id, task, cpu, memory_mib}}`, `kind` as below |
 | `image` | cred, `--image REF` [`--setup` [`--network none\|grant`, default `none`], stdin `{"run": [shell commands]}`] | `image_id, pulled (bool)`; with `--setup` also `image_tag, built: true` | before `start` only; pull if absent, preparation contract (§5); refreshes activation. Without `--setup` an image already in the daemon is answered at once (`pulled: false`) without the flock, admission or a job record, so a run whose image is cached never waits for another grant's pull or build. With `--setup` the base image always goes through the flock (a cached base is a job too), then the runner image is built: `REF` plus the commands, each run by `sh -c` as root, under the same flock, with the network of `--network` (`grant`: the default bridge). Its CPU and memory are the grant's, minus 1 CPU and 512 MiB of headroom when what is left still builds. The image is the grant's own `pg-<first 12 of the grant id>/build:<job>` (removed with the grant, §6); the client names it as `image` in `start`. stdin is read up to 128 KiB: malformed JSON or no `run` → `invalid_arguments` (exit 2) before anything runs; after the base is ready, a `run` that is not 1..32 non-empty strings of 65536 characters in all → `invalid_setup` (exit 2) |
-| `upload` | cred, stdin tar.gz | `files, bytes` | before `start` only; safe extract into `repo/` (no absolute paths, no `..`, no links out, size cap from disk budget); creates `results/`, `home/`; refreshes activation |
+| `upload` | cred, stdin tar.gz | `files, bytes` | before `start` only: refused (`grant_started`) once the run container is recorded, also after a start interrupted before `docker start`, and the sources are then left as they are; the archive is unpacked into `state/uploads/<gid>/` (never mounted into a container, so a run container that a concurrent `start` creates does not reach it) and published as `repo/` by a rename under the grant lock, which `start` holds while it creates the run container; `state/` and `runs/` of the root must be one filesystem (`unsafe_path` otherwise); safe extract into `repo/` (no absolute paths, no `..`, no links out, size cap from disk budget); creates `results/`, `home/`; refreshes activation |
 | `secret` | cred, `--kind netrc`, stdin ≤64 KiB | `kind` | before `start` only; mounted read-only as `$HOME/.netrc`; refreshes activation |
 | `start` | cred, stdin JSON runner spec (≤ 1 MiB) | `container_id, started_at, lease_deadline, replayed` | spec below; idempotent: the same spec again → the same container, `replayed: true`; another spec → `idempotency_conflict` (exit 4) |
 | `wait` | cred, `--seconds S` (0..300) | `state: running\|exited, exit_code, oom_killed, finished_at` | returns early on exit; the client loops (short SSH calls, no long streams) |
 | `live` | cred, `--file REL` (repeatable, ≤ 32), `--max-bytes N` (0..4 MiB) | `state{status, running, exit_code, oom_killed, started_at, finished_at}, files{REL: {size, tail_b64}}` | read-only, no lock, no reconcile and no deadline check; refused for a released or expired grant. Paths relative to `results/`. `state.status` is `not_started` before start, `missing` when the container is gone, else Docker's. A missing or non-regular file is `{size: null, tail_b64: ""}`; a missing `runner.log` after start is read from the container's logs, with `source: "container_logs"` |
 | `stop` | cred | `stopped (bool), state` | stop timeout 10 s, then kill; `stopped: false` when no run is running |
 | `results` | cred | stdout: tar.gz of `results/` | `runner.log` (container logs capped at `logs_max_bytes`) is written first once a run container exists; the archive holds regular files and directories only, never a symlink or a `.netrc` |
-| `diagnostics` | cred | `grant_id, state, events[≤128]{at, kind, code, http_status, message}, refusal_digest{groups[{error_code, http_status, count, last_event_time}], dropped}, containers[≤128]{container_id (12), name, image, state, exit_code, oom_killed, recorded_at, removed}, containers_dropped` | read-only, no reconcile; allowed after release while the grant file exists; `message` ≤ 500 characters; `containers`: the last state of each container of the grant, inspected live while it exists, else as recorded by the last reconcile, the broker's removal of it or the release (a container created and removed between those, e.g. `docker run --rm`, is not seen); `exit_code` is null while the container has not finished |
+| `diagnostics` | cred | `grant_id, state, events[≤128]{at, kind, code, http_status, message}, refusal_digest{groups[{error_code, http_status, count, last_event_time}], dropped}, containers[≤128]{container_id (12), name, image, state, exit_code, oom_killed, recorded_at, removed}, containers_dropped, oom_killed_total, last_oom_container` | read-only, no reconcile (one exception below); allowed after release while the grant file exists; `message` ≤ 500 characters; `containers`: the last state of each container of the grant, inspected live while it exists, else as recorded by the last reconcile, the broker's removal of it or the release (a container created and removed between those, e.g. `docker run --rm`, is not seen); `exit_code` is null while the container has not finished; `oom_killed_total` (int): how many containers of the grant were OOM-killed over its life, each counted once, counted where a container state is recorded, when diagnostics sees one live, and, while the broker runs, at the daemon's `oom` event of the container: the broker takes the daemon's clock (`SystemTime` of `GET /info`) when it starts, or at the latest before the first request that creates effects (refused with `docker_unavailable`, 503, while the clock cannot be read), opens every events stream of the grant's containers with `since` that position or the daemon's time of the last event it read, so the daemon replays what came while no stream was open, and when it stops (release, expiry) reads once more up to the daemon's clock at that moment (`until`) before the core removes the containers; so a container the daemon removes itself (`docker run --rm`) is counted too; never going down (not when records are dropped, `containers_dropped`, nor when a container is removed); every counted id is kept for the grant's life; a grant recorded before these fields starts from its recorded container states. Not counted: an OOM-killed container removed while no broker watches (a run without the broker has no such containers: the runner itself is waited for; a broker that died is not restarted), or one whose event the daemon no longer has when the broker replays (its event buffer is bounded), or one whose event comes after the final read at stop; `last_oom_container` (string or null): the `name` of the last container counted there (its `container_id` when it has no name). Diagnostics writes the grant only to count an OOM-killed container it sees live for the first time |
 | `release` | cred | `state: released\|expired` | stop containers, broker, gateway, relay; remove networks/volumes by label; NuGet publish; reclaim + remove workdir; idempotent (an expired grant keeps `expired`). A cleanup that cannot finish → `cleanup_pending` (exit 10, `details{grant_id, cause, ...}`); the grant keeps `cleanup_pending` and gc retries |
 | `gc` | — | `removed[{grant_id, action: cleaned\|expired\|deleted, reason}], pending[{grant_id, code}]` | operator command, also run inside `acquire` and `drain --status`: expires grants past a deadline (`reason`: `activation` or `lease`, with `expired` only), retries pending cleanups, deletes grant records `retention_days` after their release; `pending` names the cleanups it could not finish |
 | `drain` | [`--reason TEXT`] (1..200 printable characters) | `draining, reason, since, live_grants, empty, grants[{grant_id, task, state, cleanup_pending, deadline}], gc_pending[{grant_id, code}]` | operator command, no grant credential: from now on `acquire` on this root refuses new grants with `draining`; every existing grant keeps working to its end (upload, start, wait, release, gc, broker). Idempotent: a second drain keeps `since` and replaces the reason only when one is given. The state is `state/drain.json`, written under the global lock, so it survives restarts and an acquire either sees it or created its grant before it. The payload is that of `drain --status` |
@@ -409,11 +412,65 @@ container's setting). `label=disable` may be added; any other option, or one giv
 (`unsafe_hostconfig`, `details{field: SecurityOpt}`). Capabilities, users, mounts, devices and networks follow
 the same rules either way; the run container itself always has `no-new-privileges`.
 
+Capabilities: a container gets the base set `CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `SETGID`, `SETUID`, minus what
+`HostConfig.CapDrop` names (`ALL`: all of them; any Linux capability may be named, in any case, with or without
+`CAP_`; another value is `unsafe_hostconfig`, `details{field: CapDrop}`), plus the extras `HostConfig.CapAdd` asks
+for: `SYS_PTRACE`, and for a root container `SYS_CHROOT` too (anything else is `unsafe_hostconfig`,
+`details{field: CapAdd}`). The daemon gets `CapAdd` with only those extras (null when none is asked for, as from a
+plain `docker run`) and a `CapDrop` that narrows its built-in default set to the result: the default set minus the
+container's capabilities, or `["ALL"]` when the request drops all. Docker's default set is built into the daemon
+(moby `caps.DefaultCapabilities`) and is not a daemon setting, so the result does not depend on the host's
+configuration (the set is fixed; whether dockerd holds all of it is a matter of its service, below); a daemon whose
+default set held a capability outside Docker's would leave it in the container. The daemon refuses a `CapDrop` that names a capability dockerd itself lacks ("capability not supported by your kernel or
+not available in the current environment"), so dockerd must hold Docker's whole default set, as a rootful dockerd
+does unless its service limits its capabilities (`server/docs/install.md`).
+
+Binds: a bind source is the broker socket (`/var/run/docker.sock`, `/run/docker.sock`), passed as a bind of the
+grant's socket, or an existing path below `/work/repo` or `/work/results` (or the same path below the grant
+workdir on the host) whose every component is neither a symlink nor, at the end, a socket (`unsafe_mount`
+otherwise). Such a path is sent to the daemon not as a host path but as a mount of one of the grant's bind
+volumes, with the rest of the path as `VolumeOptions.Subpath` (none for the directory itself) and
+`VolumeOptions.NoCopy` (else the daemon fills an empty directory with the image's files at the target, as for any
+volume, even a read-only one). A bind volume is a local volume of driver options `type=none,o=bind,device=<dir>`,
+labelled with the grant and `progon.role=workdir-binds`, made on first use and removed with the grant:
+`pg-<12>-bind-repo` of `repo/` and `pg-<12>-bind-results` of `results/`, never one of the whole workdir (it would hold
+`home/` with the netrc and the server's files). The daemon resolves a volume's `device` at every start, so the
+directory must not be replaceable. With the broker, `start` mounts `repo/` and `results/` into the run container as
+mounts of their own at `/work/repo` and `/work/results` beside the workdir at `/work`: a mount point cannot be
+renamed, removed or replaced from inside the container (EBUSY), whatever the runner's uid, and the server renames
+neither once the run container exists (`upload` is refused then; a rename from the host's mount namespace would
+detach the mount). `rename(2)` and `link(2)` between `/work/repo` and `/work/results` are then across mounts and
+fail with EXDEV: `ln` fails, and `mv` falls back to copying and removing, which is not atomic; for an atomic result
+write the file inside `results/` under a temporary name and rename it there. Without the broker `/work` is one mount. The broker checks those two mounts on the
+run container (`Mounts`, sources under the grant workdir) before the first bind below the workdir and refuses the
+bind without them (`binds_unavailable`, 503, `details{missing}`: a run container that lacks one, or no run
+container recorded); it never falls back to a wider volume.
+
+At every start of the container the daemon resolves the subpath below the volume's directory with symlinks
+followed and refuses a result outside that directory (moby `safepath`: `EvalSymlinks`, then openat2
+`RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS` on the result, or a walk with `O_NOFOLLOW` per component on a kernel without
+openat2, bind-mounting the object it opened). A component the run
+swaps for a symlink after create therefore fails that start when it leads out of the volume's directory, and is
+followed when it stays inside. A subpath needs API v1.45 (Docker Engine 26.0): a create with one goes to the daemon
+at v1.45 when the caller's version is older, and only then; every other request keeps the caller's version, so a
+caller older than the daemon's minimum API version (`MinAPIVersion` in `GET /version`) is refused by the daemon on
+those regardless. A daemon that reports an older `ApiVersion` in `GET /version` refuses a bind below `repo/` or `results/`
+(one with a subpath) with `docker_engine_too_old` (503, `details{api_version, required: "1.45"}`, "Docker Engine
+26.0+ required for binds") before the container is created (the grant's default network or a volume named earlier in
+the same request may exist by then; they are the grant's and go with it); a bind of `/work/repo` or `/work/results` itself and of the
+broker socket needs no subpath. The bind volumes are the server's: like the BuildKit volume they are absent for the
+run (inspect, list, remove), and `bind-repo` and `bind-results` are reserved volume names (`reserved_name`). A volume of such a name that is not the one the broker
+makes (labels, driver or options differ) refuses the bind (`ownership_mismatch`, 409).
+
 Container inspect and list present bind sources in the run container's paths, so they match what create
 accepted and show no host path of the grant: a source under the grant workdir as `/work/...`, the broker
 socket as `/var/run/docker.sock` (whichever socket path the request named: one container path stands for
 all), the tools directory as `/work/.progon-tools`. This holds for `Mounts`, `HostConfig.Mounts` and the
-sources of `HostConfig.Binds`. Named volumes keep the daemon's `Source`.
+sources of `HostConfig.Binds`. A bind below the workdir (a bind volume and a subpath for the daemon) is shown
+as the bind create accepted: `Type: bind`, `Source: /work/<path>`, without the volume, matched by the target as the
+daemon cleans it (`/data/` and `/data` are one target); a list entry whose container is gone by the time the broker
+inspects it is left out. Named volumes keep the
+daemon's `Source`.
 
 Container names: the daemon knows a container as `pg-<12>-<name>`, but Docker makes a container's name a
 DNS name in every user-defined network it is on, so `docker run --name core --network n` answers as `core` there. The

@@ -7,6 +7,7 @@ start goes through directory file descriptors with O_NOFOLLOW.
 
 import base64
 import contextlib
+import errno
 import hashlib
 import json
 import math
@@ -143,19 +144,49 @@ def upload(ctx, gid, token, stream):
     existing_repo = workdir / "repo"
     used = directory_bytes(workdir) - (directory_bytes(existing_repo) if existing_repo.is_dir() else 0)
     limit = snapshot["disk_mib"] * MIB - used
-    files, size = _extract_repo(ctx, workdir, stream, limit)
-    ensure_run_dirs(ctx, workdir)
-    with grants.locked_grant(ctx, gid) as grant:
-        grants.require_state(grant, "offered")
-        grants.refresh_activation(ctx, grant)
-        grant["uploaded"] = {"files": files, "bytes": size, "at": store.iso(ctx.now())}
-        grants.record(ctx, grant, "uploaded", "%d files, %d bytes" % (files, size))
+    staging, files, size = _extract_repo(ctx, gid, stream, limit)
+    old = None
+    try:
+        # Published under the grant lock, and only while no run container exists: `start` creates it under the
+        # same lock and mounts repo/ into it as a mount point of its own, which must stay the published tree (a
+        # rename from the host's mount namespace would detach that mount; protocol §6, binds).
+        with grants.locked_grant(ctx, gid) as grant:
+            grants.require_state(grant, "offered")
+            if grant.get("run_container"):
+                raise ProgonError("grant_started", "the run container exists; the sources can no longer change",
+                                  {"grant_id": gid, "state": grant["state"]})
+            old = _publish_repo(ctx, gid, workdir, staging)
+            ensure_run_dirs(ctx, workdir)
+            grants.refresh_activation(ctx, grant)
+            grant["uploaded"] = {"files": files, "bytes": size, "at": store.iso(ctx.now())}
+            grants.record(ctx, grant, "uploaded", "%d files, %d bytes" % (files, size))
+    finally:
+        _remove_tree(staging)  # gone after a publication; the unpublished tree after a refusal
+        if old is not None:
+            _remove_tree(old)
     return {"files": files, "bytes": size}
 
 
-def _extract_repo(ctx, workdir, stream, limit):
+def _uploads(ctx, gid):
+    """The grant's private upload directory (mode 0700, the server's; never mounted into a container)."""
+    uploads = store.uploads_dir(ctx.root, gid)
+    uploads.parent.mkdir(mode=0o700, exist_ok=True)
+    try:
+        os.mkdir(uploads, 0o700)
+    except FileExistsError:
+        pass
+    info = uploads.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) & 0o077:
+        raise ProgonError("unsafe_path", "upload directory is not a private directory of the server",
+                          {"path": str(uploads)})
+    return uploads
+
+
+def _extract_repo(ctx, gid, stream, limit):
+    """Unpack the archive into a new directory of `_uploads`, outside the workdir: a run container that a `start`
+    creates meanwhile mounts the workdir, and must not reach a tree the server is still writing."""
     directory_mode, file_mode = _modes(ctx)
-    staging = workdir / (".upload-" + secrets.token_hex(6))
+    staging = _uploads(ctx, gid) / (".upload-" + secrets.token_hex(6))
     staging.mkdir(mode=0o700)
     files = 0
     size = 0
@@ -192,17 +223,36 @@ def _extract_repo(ctx, workdir, stream, limit):
                                           {"entry": member.name[:200]})
         except (tarfile.TarError, EOFError, zlib.error) as exc:
             raise ProgonError("unsafe_archive", "archive cannot be read: %s" % exc)
-        old = workdir / (".repo-old-" + secrets.token_hex(6))
-        repo = workdir / "repo"
-        if repo.is_symlink() or repo.exists():
-            os.rename(repo, old)
-        os.rename(staging, repo)
-        os.chmod(repo, directory_mode)
-        _remove_tree(old)
     except BaseException:
         _remove_tree(staging)
         raise
-    return files, size
+    return staging, files, size
+
+
+def _publish_repo(ctx, gid, workdir, staging):
+    """Make `staging` the workdir's repo/; returns the previous tree's new path (moved into `_uploads`, to remove)
+    or None. When `staging` cannot take its place, the previous tree is put back before the error is raised. The
+    caller holds the grant lock."""
+    directory_mode, _ = _modes(ctx)
+    os.chmod(staging, directory_mode)  # before the rename: a published repo/ never has the staging mode
+    repo = workdir / "repo"
+    old = None
+    try:
+        if repo.is_symlink() or repo.exists():
+            old = _uploads(ctx, gid) / (".repo-old-" + secrets.token_hex(6))
+            os.rename(repo, old)
+        try:
+            os.rename(staging, repo)
+        except OSError:
+            if old is not None:
+                os.rename(old, repo)  # the previous sources stay published
+            raise
+    except OSError as exc:
+        if exc.errno == errno.EXDEV:
+            raise ProgonError("unsafe_path", "the server root's state/ and runs/ must be on one filesystem",
+                              {"path": str(store.state_dir(ctx.root))})
+        raise
+    return old
 
 
 def _make_parents(staging, target, mode):
@@ -619,6 +669,11 @@ def container_arguments(ctx, grant, spec, image_info, tools, buildkit_address=No
         base_path = environment.get("PATH") or _image_path(image_info)
         environment["PATH"] = TOOLS_MOUNT + ":" + base_path
         arguments += [
+            # With the broker only (binds are its): repo/ and results/ as mount points of their own, which the run
+            # can neither rename nor replace, so the broker's bind volumes of them keep standing for these
+            # directories (protocol §6). A rename or hard link between them is then across mounts (EXDEV).
+            "--mount", "type=bind,src=%s,dst=/work/repo" % (workdir / "repo"),
+            "--mount", "type=bind,src=%s,dst=/work/results" % (workdir / "results"),
             "--mount", "type=bind,src=%s,dst=%s" % (tools["socket"], DOCKER_SOCKET_MOUNT),
             "--mount", "type=bind,src=%s,dst=%s,readonly" % (tools["tools_dir"], TOOLS_MOUNT),
             "--env", "DOCKER_HOST=unix://" + DOCKER_SOCKET_MOUNT,

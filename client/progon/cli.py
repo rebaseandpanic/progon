@@ -133,6 +133,9 @@ def _resolve(config, project, kind, options, narrowing):
         # Parts start together; a moment when every VM is busy should not end half of the group.
         profile.quota_wait_seconds = SPLIT_QUOTA_WAIT
     adapter = get_adapter(profile.adapter, profile.file)
+    from .snapshot import refuse_secret, secret_of
+    secret = secret_of(config.netrc_file, "run.netrc_file")
+    refuse_secret(profile.sources, secret)  # early, for `check` too; the snapshot checks each file it copies
     selection = adapter.parse_narrowing(narrowing, profile)
     if adapter.kind == "mutation" and selection.get("targets"):
         selection = _check_targets(profile, adapter, selection)
@@ -141,7 +144,7 @@ def _resolve(config, project, kind, options, narrowing):
         from .since import compute
         if adapter.kind != "mutation":
             raise UsageError("--since applies to mutation adapters; %s is a test adapter" % adapter.name)
-        since = compute(profile, options["since"])
+        since = compute(profile, options["since"], secret)
         paths = profile.options.get("since_paths") if adapter.kind == "mutation" else None
         if paths:
             from .targets import filter_changes
@@ -153,6 +156,9 @@ def _resolve(config, project, kind, options, narrowing):
             raise UsageError("--since %s: no changed lines since the fork point %s in the files of the snapshot; "
                              "there is nothing to mutate" % (options["since"], since["base"][:12]))
         selection = adapter.apply_since(selection, since, profile)
+        from .since import refuse_secret_in_patch, sends_patch
+        if sends_patch(selection):
+            refuse_secret_in_patch(profile, since, secret)  # exactly the patch that goes into the snapshot
         options["since_patch"] = since["patch"]
     return profile, adapter, selection, since
 
@@ -760,7 +766,12 @@ def cmd_cancel(config, args):
 def cmd_list(config, args):
     limit = 10
     if args[:1] == ["--limit"] and len(args) == 2:
-        limit = int(args[1])
+        try:
+            limit = int(args[1]) if re.fullmatch(r"[0-9]+", args[1]) else 0
+        except ValueError:  # more digits than int() converts (sys.set_int_max_str_digits)
+            limit = 0
+        if limit < 1:
+            raise UsageError("list --limit takes a positive integer, not %r" % args[1][:40])
     elif args:
         raise UsageError("list takes only --limit N")
     from . import group
@@ -977,8 +988,26 @@ def auto_update(config, argv, transport=None, execv=os.execv):
                                                           server.UPDATE_COMMAND, "; %s" % why if why else ""))
 
 
+TRACEBACK_ENV = "PROGON_TRACEBACK"
+
+
 def main(argv=None):
+    """The command line's exit code. An unexpected exception is one line on stderr and exit 2, never exit 1:
+    1 is only the verdict "tests failed". `PROGON_TRACEBACK=1` adds the full traceback."""
     argv = list(sys.argv[1:] if argv is None else argv)
+    try:
+        return _main(argv)
+    except Exception as exc:  # noqa: BLE001 - the last line of defence: no traceback, no exit 1
+        if os.environ.get(TRACEBACK_ENV) == "1":
+            import traceback
+            traceback.print_exc()
+        text = " ".join(str(exc).split())[:300]
+        sys.stderr.write("progon: internal error: %s%s (%s=1 prints the traceback)\n"
+                         % (type(exc).__name__, ": " + text if text else "", TRACEBACK_ENV))
+        return EXIT_INFRASTRUCTURE
+
+
+def _main(argv):
     if not argv or argv[0] in ("-h", "--help"):
         _emit(USAGE)
         return 0 if argv else EXIT_USAGE

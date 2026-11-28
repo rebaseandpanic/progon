@@ -168,6 +168,11 @@ def _remove_files(ctx, grant):
         except (OSError, ProgonError, ValueError) as exc:
             grants.record(ctx, grant, "nuget_publish_failed", str(exc), "nuget_publish_failed")
     _remove_workdir(ctx, grant, workdir)
+    uploads = store.uploads_dir(ctx.root, grant["grant_id"])  # what an interrupted upload left (server's own)
+    if uploads.is_symlink():
+        uploads.unlink()
+    elif uploads.exists():
+        shutil.rmtree(uploads)
 
 
 def _remove_docker_objects(ctx, grant):

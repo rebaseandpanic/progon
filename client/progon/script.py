@@ -22,6 +22,7 @@ SCRIPT_DIR = ".progon-run"  # inside the snapshot, i.e. /work/repo/.progon-run
 SCRIPT_NAME = "run.sh"
 SINCE_PATCH = "since.patch"  # in SCRIPT_DIR, with --since for a tool that sets needs_patch
 STAGE_FAILED_EXIT = 90
+PHASE_DONE = "done"  # the last line of progon/phase.txt once the script reached its end, after every stage
 ACTIVITY_MAX = 300  # characters of activity.txt
 ACTIVITY_SECONDS = 5
 
@@ -188,7 +189,7 @@ def generate(profile, adapter, selection, run_id, report_dir, baseline_patch=Non
             "printf 'baseline\\tdone\\t%s\\t%s\\n' \"$base_exit\" \"$(date +%s)\" >> \"$P/stages.tsv\"",
         ]
 
-    lines += ["", "printf 'done\\n' > \"$P/phase.txt\"",
+    lines += ["", "printf '%s\\n' > \"$P/phase.txt\"" % PHASE_DONE,
               'case "$test_exit" in 0) exit 0 ;; unknown) exit %d ;; *) exit 1 ;; esac' % STAGE_FAILED_EXIT, ""]
     return "\n".join(lines)
 

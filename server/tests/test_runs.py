@@ -7,8 +7,9 @@ import os
 import stat
 import tarfile
 import unittest
+from unittest import mock
 
-from progon_server import store
+from progon_server import runs, store
 from tests.support import IMAGE_PATH, SERVER_TOML, Site, make_tar
 
 MIB = 1024 * 1024
@@ -60,6 +61,7 @@ class UploadTest(unittest.TestCase):
                 self.assertEqual((code, document["error"]["code"]), (2, "unsafe_archive"))
                 leftovers = [n for n in os.listdir(self.workdir) if n.startswith(".upload-")]
                 self.assertEqual(leftovers, [])
+                self.assertEqual(os.listdir(store.uploads_dir(self.site.root, self.grant["grant_id"])), [])
                 self.assertFalse((self.workdir / "repo").exists())
         self.assertFalse((self.site.root / "runs" / "escape.txt").exists())
 
@@ -75,6 +77,79 @@ class UploadTest(unittest.TestCase):
         self.assertEqual(self.site.start(self.grant)[0], 0)
         code, document, _ = self.upload(make_tar([("a", "file", b"a")]))
         self.assertEqual((code, document["error"]["code"]), (4, "grant_started"))
+
+    def assert_sources_kept(self, inode):
+        repo = self.workdir / "repo"
+        self.assertEqual((sorted(os.listdir(repo)), os.stat(repo).st_ino), (["kept.txt"], inode))
+        self.assertEqual([n for n in os.listdir(self.workdir) if n.startswith((".upload-", ".repo-old-"))], [])
+        self.assertEqual(os.listdir(store.uploads_dir(self.site.root, self.grant["grant_id"])), [])
+
+    def test_a_publish_that_fails_after_moving_the_sources_aside_puts_them_back(self):
+        self.assertEqual(self.upload(make_tar([("kept.txt", "file", b"kept")]))[0], 0)
+        inode = os.stat(self.workdir / "repo").st_ino
+        rename = os.rename
+
+        def failing(source, target, *arguments, **keywords):
+            if os.path.basename(str(source)).startswith(".upload-") and str(target) == str(self.workdir / "repo"):
+                raise OSError(5, "Input/output error")  # the new tree cannot take repo/'s place
+            return rename(source, target, *arguments, **keywords)
+
+        with mock.patch.object(runs.os, "rename", failing):
+            code, _, _ = self.upload(make_tar([("new.txt", "file", b"new")]))
+        self.assertNotEqual(code, 0)
+        self.assert_sources_kept(inode)
+
+    def test_a_start_during_the_unpacking_finds_nothing_of_it_in_the_workdir(self):
+        # The run container mounts the whole workdir; the tree being written must not be in it (the runner may
+        # have the server's uid and could reshape it under the server's writes).
+        self.assertEqual(self.upload(make_tar([("kept.txt", "file", b"kept")]))[0], 0)
+        inode = os.stat(self.workdir / "repo").st_ino
+        write = runs._write_file
+        seen = {}
+
+        def write_during_start(target, *arguments):
+            if not seen:
+                self.assertEqual(self.site.start(self.grant)[0], 0)
+                seen["workdir"] = sorted(os.listdir(self.workdir))
+                seen["target"] = target
+            return write(target, *arguments)
+
+        with mock.patch.object(runs, "_write_file", write_during_start):
+            code, document, _ = self.upload(make_tar([("new.txt", "file", b"new")]))
+        self.assertEqual((code, document["error"]["code"]), (4, "grant_started"))
+        self.assertEqual([n for n in seen["workdir"] if n.startswith((".upload-", ".repo-old-"))], [])
+        self.assertFalse(str(seen["target"]).startswith(str(self.workdir) + os.sep), seen["target"])
+        self.assertTrue(str(seen["target"]).startswith(str(store.uploads_dir(self.site.root, self.grant["grant_id"]))))
+        self.assert_sources_kept(inode)
+
+    def test_an_upload_that_start_overtakes_is_refused_and_leaves_the_mounted_sources(self):
+        # start runs while the upload unpacks (outside the grant lock) and mounts repo/ into the run container;
+        # the upload must then neither rename nor replace repo/ (that would detach the mount, protocol §6).
+        self.assertEqual(self.upload(make_tar([("kept.txt", "file", b"kept")]))[0], 0)
+        inode = os.stat(self.workdir / "repo").st_ino
+        extract = runs._extract_repo
+
+        def overtaken(*arguments, **keywords):
+            staged = extract(*arguments, **keywords)
+            self.assertEqual(self.site.start(self.grant)[0], 0)
+            return staged
+
+        with mock.patch.object(runs, "_extract_repo", overtaken):
+            code, document, _ = self.upload(make_tar([("new.txt", "file", b"new")]))
+        self.assertEqual((code, document["error"]["code"]), (4, "grant_started"))
+        self.assert_sources_kept(inode)
+
+    def test_an_upload_after_an_interrupted_start_is_refused(self):
+        # The run container is recorded before `docker start`: a start interrupted there leaves the grant offered,
+        # and a retried start reuses that container with repo/ as its mount point.
+        self.assertEqual(self.upload(make_tar([("kept.txt", "file", b"kept")]))[0], 0)
+        inode = os.stat(self.workdir / "repo").st_ino
+        stored = store.read_grant(self.site.root, self.grant["grant_id"])
+        stored["run_container"] = "f" * 64
+        store.write_grant(self.site.root, stored)
+        code, document, _ = self.upload(make_tar([("new.txt", "file", b"new")]))
+        self.assertEqual((code, document["error"]["code"]), (4, "grant_started"))
+        self.assert_sources_kept(inode)
 
 
 class SecretTest(unittest.TestCase):
@@ -125,8 +200,11 @@ class StartTest(unittest.TestCase):
         self.assertEqual(option_values(arguments, "--memory-swap"), [str(1024 * MIB)])
         self.assertEqual(option_values(arguments, "--cpus"), ["1.5"])
         self.assertEqual(option_values(arguments, "--pids-limit"), ["2048"])
-        self.assertIn("type=bind,src=%s,dst=/work" % (self.site.root / "runs" / self.gid),
-                      option_values(arguments, "--mount"))
+        workdir = self.site.root / "runs" / self.gid
+        mounts = option_values(arguments, "--mount")
+        self.assertIn("type=bind,src=%s,dst=/work" % workdir, mounts)
+        # Without the broker /work is one mount: a rename between repo/ and results/ stays within it.
+        self.assertEqual([m for m in mounts if m.endswith((",dst=/work/repo", ",dst=/work/results"))], [])
         self.assertIn("K=V", option_values(arguments, "--env"))
         self.assertIn("HOME=/work/home", option_values(arguments, "--env"))
         self.assertIn("PROGON_GRANT_ID=" + self.gid, option_values(arguments, "--env"))
@@ -212,6 +290,11 @@ class StartTest(unittest.TestCase):
         mounts = option_values(arguments, "--mount")
         self.assertIn("type=bind,src=%s,dst=/var/run/docker.sock" % (proxies / "docker.sock"), mounts)
         self.assertIn("type=bind,src=%s,dst=/work/.progon-tools,readonly" % (proxies / "tools"), mounts)
+        # repo/ and results/ are mount points of their own: the run can neither rename nor replace them, so a
+        # broker bind volume of either cannot be pointed elsewhere (protocol §6).
+        workdir = self.site.root / "runs" / self.gid
+        for name in ("repo", "results"):
+            self.assertIn("type=bind,src=%s,dst=/work/%s" % (workdir / name, name), mounts)
         self.assertIn("PATH=/work/.progon-tools:" + IMAGE_PATH, option_values(arguments, "--env"))
         self.assertEqual(option_values(arguments, "--network"), ["pg-%s-net" % self.gid[:12]])
         network = self.site.docker.inspect_network("pg-%s-net" % self.gid[:12])

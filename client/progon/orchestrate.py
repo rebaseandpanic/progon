@@ -10,7 +10,6 @@ background run is `supervise` in a detached process.
 import math
 import re
 import os
-import shutil
 import signal
 import subprocess
 import sys
@@ -23,10 +22,10 @@ from . import VERSION, archive, diagnostics, model, policy, reach, script, serve
 from . import since as since_module
 from .adapters import get_adapter
 from .config import read_netrc
-from .errors import ProgonError
+from .errors import EXIT_GREEN, ProgonError
 from .live import ProgressPrinter, broker_snapshot, live_state, parse_stages, snapshot
-from .snapshot import HISTORY_BUNDLE, build_snapshot, history_bundle
-from .summary import summary_lines
+from .snapshot import HISTORY_BUNDLE, build_snapshot, copy_checked, history_bundle, secret_of
+from .summary import summary_lines, verdict
 
 SERVER_DIR = "server"
 CALLS_LOG = "server/calls.log"
@@ -40,6 +39,9 @@ WAIT_FAILURES_MAX = 5
 REASON_MAX = 300
 TAIL_LINES = 50  # kept per failed stage; the summary shows the last few
 TAIL_WIDTH = 300
+DROPPED_WARNING = ("older container records were dropped; an OOM kill among them is not visible: "
+                   "update progon-server")
+RUNNER_CONTAINER = "run"  # the runner's name in the grant diagnostics (progon-server's run container)
 # How long the end of a run waits for the reclaim of a grant a silent VM may hold, after the run's own release.
 RECLAIM_WAIT_SECONDS = 30
 ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
@@ -50,11 +52,15 @@ def prepare(config, profile, adapter, selection, run_options, run_id=None, group
 
     `group` ({"id", "part", "parts"}) marks a part of a split run (progon.group).
     """
+    # The netrc file goes to the VM only as a secret (`build_spec`), never with the sources: every file copied into
+    # the snapshot (sources, baseline patch, kept state) is checked on the descriptor it is copied from, the history
+    # bundle by its objects, the `--since` patch where it is made.
+    secret = secret_of(config.netrc_file, "run.netrc_file")
     run_id = run_id or store.new_run_id(profile.project, profile.kind)
     run_dir = store.create_run_dir(config.runs_dir, run_id)
     try:
         src = run_dir / "src"
-        snapshot_meta = build_snapshot(profile.sources, src, profile.max_snapshot_mib)
+        snapshot_meta = build_snapshot(profile.sources, src, profile.max_snapshot_mib, secret)
         tooling = src / script.SCRIPT_DIR
         if tooling.exists():
             raise ProgonError("snapshot", "the snapshot already contains %s/; progon needs that path" % script.SCRIPT_DIR)
@@ -64,17 +70,18 @@ def prepare(config, profile, adapter, selection, run_options, run_id=None, group
             patch = Path(run_options["baseline_without"])
             if not patch.is_file():
                 raise ProgonError("baseline", "patch %s does not exist" % patch)
-            shutil.copyfile(patch, tooling / "baseline.patch")
+            copy_checked(patch, tooling / "baseline.patch", secret, "is the --baseline-without patch",
+                         "name the patch file instead", follow=True)
             baseline_patch = "/work/repo/%s/baseline.patch" % script.SCRIPT_DIR
         if selection.get("lines"):
             # A line selection: a synthetic base that differs from the snapshot on the selected lines only.
             patch, table = since_module.lines_base(src, selection["lines"])
             (tooling / script.SINCE_PATCH).write_bytes(patch)
             (tooling / since_module.LINES_FILE).write_bytes(table)
-        elif run_options.get("since_patch") is not None and (selection.get("since") or {}).get("needs_patch"):
+        elif run_options.get("since_patch") is not None and since_module.sends_patch(selection):
             (tooling / script.SINCE_PATCH).write_bytes(run_options["since_patch"])
         if profile.git_history:
-            history_bundle(Path(profile.sources[0]["repo"]), tooling / HISTORY_BUNDLE)
+            history_bundle(Path(profile.sources[0]["repo"]), tooling / HISTORY_BUNDLE, secret)
         for name, data in adapter.snapshot_extras(profile, selection, src).items():
             (tooling / name).write_bytes(data)
         state_files = state.files(adapter, profile)
@@ -87,7 +94,7 @@ def prepare(config, profile, adapter, selection, run_options, run_id=None, group
         restored = []
         restored_from = None
         if state_files and not run_options.get("fresh"):
-            restored, source = state.restore_first(sources, state_files, tooling / state.SNAPSHOT_DIR)
+            restored, source = state.restore_first(sources, state_files, tooling / state.SNAPSHOT_DIR, secret)
             restored_from = str(source) if source is not None else None
         text = script.generate(profile, adapter, selection, run_id, adapter.name, baseline_patch=baseline_patch)
         entry = tooling / script.SCRIPT_NAME
@@ -238,7 +245,14 @@ def supervise(config, run_dir, emit, transport=None, clock=time):
 def new_outcome():
     """What the server side of a run came to; `_finalize` turns it into stages."""
     return {"vm": None, "grant_id": None, "cleanup": None, "run_state": None, "error": None, "refusal": None,
-            "container_exit": None, "oom_killed": False, "notes": []}
+            "container_exit": None, "oom_killed": False, "notes": [],
+            # OOM-killed containers any diagnostics read saw, {name: exit code}: a later read may no longer list them.
+            "oom_containers": {}, "broker": False, "diagnostics_error": None,
+            # A diagnostics read said the server dropped container records: an OOM kill may be among them.
+            "containers_dropped": False,
+            # The server's own count of OOM-killed containers of the grant and the latest one's name; None from a
+            # server without them (progon-server older than the fields).
+            "oom_total": None, "last_oom": None}
 
 
 def _error(stage, reason):
@@ -306,10 +320,14 @@ def _run_remote(config, transport, run_dir, plan, emit, terminate, started, cloc
     emit("run %s: on %s, grant %s" % (plan["run_id"], chosen.label, grant.grant_id))
     store.update_state(run_dir, vm=chosen.label, grant_id=grant.grant_id)
     printer.activity = "grant ready; preparing the runner (image, sources)"
+    outcome["broker"] = bool(spec["runner"].get("broker"))
     try:
         _run_grant(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, started, clock, log, netrc)
     finally:
         outcome["cleanup"] = _release(grant, emit, clock)
+        # After the release: it records the last state of every container it removes, OOM kills included, so this
+        # read is the whole request, also after a failed start (protocol §diagnostics allows it after release).
+        _final_diagnostics(grant, run_dir, outcome, log)
         for thread, _ in reclaims.values():
             thread.join(RECLAIM_WAIT_SECONDS)
         outcome["notes"] = vm_notes(choice, chosen.label, {label: result for label, (_, result) in reclaims.items()},
@@ -419,10 +437,6 @@ def _run_grant(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, 
         outcome["error"] = outcome["error"] or _server_error("collection", exc)
     except archive.ArchiveError as exc:
         outcome["error"] = outcome["error"] or _error("collection", "results: %s" % exc)
-    try:
-        store.write_json(run_dir / DIAGNOSTICS_FILE, grant.diagnostics())
-    except server.ServerError as exc:
-        log("diagnostics not kept: %s" % exc.code)
 
 
 def _follow(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, started, clock):
@@ -484,6 +498,7 @@ def _follow(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, sta
             info, problem, ask_diagnostics = broker_snapshot(grant)
             if info is not None:
                 printer.broker_update(info)
+                _note_oom(outcome, info)
                 if stop_on_refusal and info.get("first"):
                     emit("stopping: %s; broker_refusal = \"fail\" ends the run"
                          % diagnostics.refusal_text(info["first"])[:REASON_MAX])
@@ -502,6 +517,37 @@ def _follow(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, sta
     state_path = run_dir / LIVE_STATE
     if state_path.exists():
         state_path.unlink()
+
+
+def _final_diagnostics(grant, run_dir, outcome, log):
+    """Read and keep the grant diagnostics once the grant is released; a call without reply, or a refusal for now,
+    is asked once more, since the verdict depends on it."""
+    for attempt in (1, 2):
+        try:
+            data = grant.diagnostics()
+        except server.ServerError as exc:
+            if attempt == 1 and (exc.transport or exc.retryable):
+                continue
+            outcome["diagnostics_error"] = exc.code
+            log("diagnostics not kept: %s" % exc.code)
+            return
+        store.write_json(run_dir / DIAGNOSTICS_FILE, data)
+        _note_oom(outcome, diagnostics.digest_data(data))
+        return
+
+
+def _note_oom(outcome, digest):
+    """Keep the OOM-killed containers a diagnostics digest lists; an OOM kill once seen is never forgotten."""
+    digest = digest or {}
+    if digest.get("containers_dropped"):
+        outcome["containers_dropped"] = True
+    total = digest.get("oom_killed_total")
+    if total is not None:
+        outcome["oom_total"] = max(total, outcome.get("oom_total") or 0)
+        outcome["last_oom"] = digest.get("last_oom_container") or outcome.get("last_oom")
+    for container in (digest or {}).get("containers") or []:
+        if container.get("oom_killed"):
+            outcome["oom_containers"][container.get("name") or "?"] = container.get("exit_code")
 
 
 def _live_errors(run_dir, problems):
@@ -614,7 +660,7 @@ def _error_line(path):
 def _finalize(report, run_dir, plan, adapter, outcome, cancelled, activity=None, live_broker=None):
     """Stages, tests and mutants of a finished run; failed stages get their log tail, meta the broker digest.
 
-    The digest comes from the diagnostics read before the release; without that file
+    The digest comes from the diagnostics read after the release; without that file
     (the read failed or the run never got that far), from the last live read, marked `live`.
     """
     if outcome and outcome.get("notes"):
@@ -634,6 +680,7 @@ def _finalize(report, run_dir, plan, adapter, outcome, cancelled, activity=None,
         report["meta"]["broker"] = broker
         if plan.get("broker_refusal") == "fail" and broker.get("first"):
             _broker_refusal_failure(report, run_dir, adapter, broker["first"])
+    _container_oom_failure(report, run_dir, adapter, broker, outcome)
     for stage in report["stages"]:
         if stage["status"] == "fail" and stage.get("log") and "tail" not in stage:
             stage["tail"] = _tail(stage["log"])
@@ -714,9 +761,12 @@ def _finalize_results(report, run_dir, plan, adapter, outcome, cancelled, activi
     elif error:
         stages.append(model.new_stage(error["stage"], "fail", error["reason"][:REASON_MAX], calls))
     elif not runner_stages:
-        reason = "the runner script did not start (container exit %s%s)" % (
-            outcome["container_exit"], ", OOM-killed" if outcome["oom_killed"] else "")
+        reason = "the runner script did not start (%s)" % _container_text(outcome)
         stages.append(model.new_stage("image", "fail", reason, results / "runner.log"))
+    elif run_state == "exited":
+        stage = _runner_exit_failure(runner_stages, outcome, results, adapter, last)
+        if stage is not None:
+            stages.append(stage)
 
     if "test" in runner_stages:
         try:
@@ -736,17 +786,147 @@ def _finalize_results(report, run_dir, plan, adapter, outcome, cancelled, activi
         log = stream if stream.is_file() else results / "runner.log"
         if adapter.kind == "mutation":
             initial = [t for t in tests if t.get("rawStatus") == "initial-run"]
-            if mutation is None and not initial and runner_stages["test"]["status"] == "done":
+            finished = runner_stages["test"]["status"] == "done"
+            counted = [t for t in tests if model.is_counted(t) and t["status"] == model.FAILED]
+            if finished and test_exit in ("unknown", "") and not counted and not _failed(stages):
+                # No usable exit of the tool (its exit file missing or empty): whatever report it left is not known
+                # to be complete, so it is no verdict, whatever its mutants say.
+                stages.append(model.new_stage("test", "fail", ("the tool's exit is unknown (%s): %s" % (
+                    "no exit file" if test_exit == "unknown" else "an empty exit file",
+                    _error_line(log) or "no output"))[:REASON_MAX], log))
+            elif mutation is None and not initial and finished:
                 stages.append(model.new_stage("test", "fail", "exit %s, no mutation report: %s"
                                               % (test_exit, _error_line(log) or "no output"), log))
+            elif mutation is not None and finished and test_exit != "0" and not _failed(stages) and not counted:
+                # The tool stopped with mutants it never ran and no failed test says why (its initial test run
+                # failing is a test failure, exit 1): the run is cut short, not measured (an OOM, a crash).
+                pending = sum(1 for m in mutation["mutants"] if m["status"] == "Pending")
+                if pending:
+                    stages.append(model.new_stage(
+                        "test", "fail", ("the tool exited %s with %d mutant(s) not run: %s"
+                                         % (test_exit, pending, _error_line(log) or "no output"))[:REASON_MAX], log))
         else:
             counted_failures = [t for t in tests if model.is_counted(t) and t["status"] == model.FAILED]
-            if test_exit not in ("0", None, "") and not counted_failures and runner_stages["test"]["status"] == "done":
+            if test_exit not in ("0", None) and not counted_failures and runner_stages["test"]["status"] == "done":
+                # An empty exit file is no usable exit either: the report alone does not make the run green.
                 stages.append(model.new_stage("test", "fail", "test command exited %s without a failing test in its "
-                                              "report" % test_exit, log))
+                                              "report" % (test_exit or "with no code (an empty exit file)"), log))
         if plan.get("baseline"):
             from .baseline import compare
             report["baseline"] = compare(adapter, results, plan, runner_stages, tests)
+
+
+def _failed(stages):
+    return any(s["status"] == "fail" for s in stages)
+
+
+def _container_text(outcome):
+    """`container exit 137, OOM-killed`: how the runner container ended."""
+    return "container exit %s%s" % (outcome["container_exit"], ", OOM-killed" if outcome["oom_killed"] else "")
+
+
+def _runner_exit_failure(runner_stages, outcome, results, adapter, last):
+    """The failed stage of a runner that exited on its own as a finished runner script never does, else None.
+
+    A stage the runner began and never closed (no `ok`, `fail` or `done` row) means the runner died in it. With
+    every stage closed and none failed, the script's own end is the only way out (script.py): after the test stage
+    and every stage after it (a wrapper's `finalize`, the baseline) it writes PHASE_DONE to phase.txt and exits 0
+    when the tests exited 0, STAGE_FAILED_EXIT when their exit is unknown, else 1. A runner without that mark, or
+    with another container exit (killed between two stages, e.g. after `test done` and before `finalize`, or before
+    the test stage began), did not finish: what its stages left behind is not a verdict.
+    """
+    opened = [name for name, info in runner_stages.items() if info["status"] == "start"]
+    last_stage = list(runner_stages)[-1]
+    if opened:
+        name = opened[-1]
+        reason = "the runner exited during stage %s (%s)%s" % (name, _container_text(outcome), last)
+    elif any(info["status"] == "fail" for info in runner_stages.values()):
+        return None
+    elif "test" not in runner_stages:
+        name = last_stage
+        reason = "the runner exited after stage %s, before the test stage began (%s)%s" % (
+            name, _container_text(outcome), last)
+    else:
+        test_exit = runner_stages["test"].get("exit")
+        # As the script's own `case` does: only `unknown` (no exit file) is STAGE_FAILED_EXIT, anything else non-zero 1.
+        expected = 0 if test_exit == "0" else script.STAGE_FAILED_EXIT if test_exit == "unknown" else 1
+        finished = _tail(results / "progon" / "phase.txt", 1) == [script.PHASE_DONE]
+        if finished and _exit_code(outcome["container_exit"]) == expected:
+            return None
+        name = last_stage
+        if finished:
+            reason = ("the runner exited after stage %s ended without finishing (%s; a runner that finishes exits %d)%s"
+                      % (name, _container_text(outcome), expected, last))
+        else:
+            # Its last stage ended, but the script did not reach its end (e.g. killed before a wrapper's `finalize`).
+            reason = ("the runner exited after stage %s ended, before the end of its script (%s; no `%s` in "
+                      "progon/phase.txt)%s" % (name, _container_text(outcome), script.PHASE_DONE, last))
+    return model.new_stage(name, "fail", reason[:REASON_MAX], _stage_log(results, name, adapter))
+
+
+def _exit_code(value):
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _container_oom_failure(report, run_dir, adapter, broker, outcome):
+    """An OOM-killed container of the request fails the run as an infrastructure failure (exit 2).
+
+    The containers are the runner (its `wait` reply), every container any diagnostics read listed during the
+    run or after the release (a fixture, one the tests started, BuildKit), and, from a server that counts them,
+    `oom_killed_total` over the whole grant, also containers whose records were dropped. What such a container did is
+    lost, so no
+    other verdict holds: the stage goes before any other failed stage (the tool's exit or a failed preparation are
+    its consequences, a timeout may be), except a cancel, which stays the verdict. The diagnostics do not say when a
+    container was created, so the stage is `test` when it began, else the last runner stage that began. A non-zero
+    exit without an OOM kill fails nothing: tests may stop their own containers.
+
+    A broker run whose diagnostics could not be read after the release cannot rule an OOM kill out: it fails as
+    `collection`, so it is not green and keeps its results. Dropped container records from a server without the
+    count fail nothing (a large suite would never be green): the summary warns that an OOM kill there is not visible.
+    """
+    outcome = dict(outcome or {})  # a copy: the final digest is noted here without changing the caller's outcome
+    outcome["oom_containers"] = dict(outcome.get("oom_containers") or {})
+    _note_oom(outcome, broker)
+    killed = dict(outcome.get("oom_containers") or {})
+    if outcome.get("oom_killed"):
+        killed.setdefault(RUNNER_CONTAINER, outcome.get("container_exit"))
+    if outcome.get("oom_total") and not killed:
+        # Counted by the server over the whole grant: also a container whose record was dropped or never listed.
+        killed[outcome.get("last_oom") or "of the request"] = None
+    stages = report["stages"]
+    results = Path(run_dir) / "results"
+    if not killed:
+        if outcome.get("broker") and outcome.get("diagnostics_error") and verdict(report)[0] == EXIT_GREEN:
+            # Only a green verdict needs the OOM ruled out; a red or failed run keeps its own cause and code.
+            stages.append(model.new_stage(
+                "collection", "fail", "the grant diagnostics were not read after the release (%s): an OOM kill of a "
+                                      "container of the request cannot be ruled out" % outcome["diagnostics_error"],
+                Path(run_dir) / CALLS_LOG if (Path(run_dir) / CALLS_LOG).is_file() else None))
+        elif outcome.get("containers_dropped") and outcome.get("oom_total") is None:
+            report["meta"].setdefault("warnings", []).append(DROPPED_WARNING)
+        return
+    runner_stages = _read_stages(results)
+    name = "test" if "test" in runner_stages else list(runner_stages)[-1] if runner_stages else "image"
+    names = sorted(killed, key=lambda n: (n != RUNNER_CONTAINER, n))
+    reason = "container %s was OOM-killed%s" % (names[0], "" if killed[names[0]] is None else
+                                                 " (exit %s)" % killed[names[0]])
+    if len(names) > 1:
+        reason += ", and %d more: %s" % (len(names) - 1, ", ".join(names[1:]))
+    reason += "; raise the memory of that container or the profile's memory_mib"
+    # The stage's log; without one (the run never started, e.g. a failed start), the diagnostics that name the
+    # container, else the calls log. The containers themselves: the summary's broker line, `show --infra`.
+    log = next((p for p in (_stage_log(results, name, adapter), Path(run_dir) / DIAGNOSTICS_FILE,
+                            Path(run_dir) / CALLS_LOG) if p.is_file()), None)
+    stage = model.new_stage(name, "fail", reason[:REASON_MAX], log)
+    stage["oom_killed"] = True
+    if any(s.get("cancelled") for s in stages):
+        stages.append(stage)
+        return
+    index = next((i for i, s in enumerate(stages) if s["status"] == "fail"), len(stages))
+    stages.insert(index, stage)
 
 
 def _keep_state(report, run_dir, plan):

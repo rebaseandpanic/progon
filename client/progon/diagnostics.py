@@ -1,7 +1,7 @@
 """A short digest of the grant diagnostics progon-server keeps for a grant.
 
 progon reads them with the server's `diagnostics` command: during the run
-(at most every 30 seconds) and once more before it releases the grant, when
+(at most every 30 seconds) and once more after it releases the grant, when
 it keeps them in the run directory as `server/diagnostics.json`. Their
 `events` are `{at, kind, code, http_status, message}`; the broker records each
 Docker request of the runner it refused as `kind: broker_refusal`, with the
@@ -10,7 +10,9 @@ The server keeps a bounded number of events per grant; `refusal_digest.dropped`
 says that older ones are gone. `containers` is the last state of each container
 of the grant (`name`, `image`, `state`, `exit_code`, `oom_killed`, `removed`):
 live while it exists, else as the server recorded it when it last reconciled the
-grant, when the broker removed it or when the release did.
+grant, when the broker removed it or when the release did. A newer server also
+keeps `oom_killed_total` (how many containers of the grant were OOM-killed, never
+lowered when records are dropped) and `last_oom_container` (the latest one's name).
 
 Some refusals are routine and are counted apart as `benign`: a request whose
 own client went away (`client_disconnected`), the Docker CLI's `ping`, and
@@ -81,7 +83,14 @@ def digest_data(data):
     return {"refused": sum(counts.values()), "by": rows, "benign": _rows(benign), "last": last, "first": first,
             "latest": [latest[(code, status)] for code, status, _ in rows],
             "dropped": bool(digest_part.get("dropped")), "containers": containers,
-            "containers_dropped": bool(data.get("containers_dropped"))}
+            "containers_dropped": bool(data.get("containers_dropped")),
+            # Kept over the whole grant, also when container records are dropped; None from a server without them.
+            "oom_killed_total": _count(data.get("oom_killed_total")),
+            "last_oom_container": _text(data.get("last_oom_container"))}
+
+
+def _count(value):
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
 
 
 def _text(value):

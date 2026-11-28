@@ -81,6 +81,9 @@ aliases are refused (`already_connected`, 409): disconnect the container first.
 
 `docker exec -u` takes any user (`4321`, `4321:4321`, `nobody`); `--privileged` and added capabilities stay
 refused. `docker inspect` and `docker ps` show bind sources as the run container sees them: `/work/...`, the
-broker socket as `/var/run/docker.sock`, the tools as `/work/.progon-tools`, never a host path. The Docker CLI in
+broker socket as `/var/run/docker.sock`, the tools as `/work/.progon-tools`, never a host path. A bind below
+`/work/repo` or `/work/results` reaches the daemon as a subpath of a hidden bind volume of `repo/` or `results/`,
+which the daemon resolves inside that directory at every start; the run container has both as mount points of their
+own, so the run cannot replace them (Docker Engine 26.0 or newer for a path below them; protocol §6). The Docker CLI in
 the run container runs as `/work/.progon-tools/docker-cli/docker`, so its processes are named `docker`
 (protocol §6).

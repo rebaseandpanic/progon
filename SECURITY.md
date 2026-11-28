@@ -29,8 +29,16 @@ trusted users, not a determined attacker with a shell on the VM.
 - **Docker through a per-grant broker.** With `broker = true` the run gets no
   Docker socket of the host, only the grant's broker. Every request goes
   through an allow-list, anything else is refused (`unsupported_endpoint`);
-  objects of other grants look absent; containers it creates drop all
-  capabilities (only `SYS_CHROOT` and `SYS_PTRACE` may be added back), get
+  objects of other grants look absent; containers it creates get at most five
+  of Docker's default capabilities (`CHOWN`, `DAC_OVERRIDE`, `FOWNER`,
+  `SETGID`, `SETUID`) less what they drop, and only `SYS_CHROOT` and
+  `SYS_PTRACE` may be added; a bind may only name a path below the
+  workdir's `repo/` or `results/`, and the daemon resolves it again at
+  every start inside a volume of that very directory, which the run
+  container holds as a mount point of its own and cannot replace (and the
+  server no longer replaces it once that container exists), so a path
+  swapped after create reaches neither the host nor the rest of the
+  workdir (`home/` with the netrc); they get
   `no-new-privileges` unless the caller opts out of it, and stay within the
   grant's CPU and memory; privileged exec is refused
   (`server/progon_server/broker/policy.py`).
@@ -44,8 +52,26 @@ trusted users, not a determined attacker with a shell on the VM.
   a command line; the client neither logs it nor writes it into the run
   directory. The server keeps it in the grant's workdir with mode 0600, mounts
   it read-only into the run container, records only its size, and leaves it
-  out of the results archive. Keep the file outside every source tree of the
-  profile: a file inside one can end up in the snapshot like any other file.
+  out of the results archive. The client refuses a run that would upload the
+  configured file with the sources: a file of the snapshot, a kept state file
+  or the `--baseline-without` patch with its identity (device and inode,
+  checked on the descriptor it is copied from), a changed file of `--since` or
+  a base version of one with the file's content in the patch, or the objects
+  of the history bundle `git_history` sends (`client/progon/snapshot.py`,
+  `client/progon/since.py`). Keep it outside every source tree.
+
+  These checks guard against a netrc left in a source tree by mistake, on the
+  machine of the trusted user who runs progon; a netrc already committed to git
+  is in that user's repository and every clone of it, whatever progon sends.
+  Known gaps, by design of that model:
+  - the `--since` patch is made by git from the live working tree; its files are
+    compared with the netrc before and after git reads them, so a file swapped
+    in and back between those two checks is not seen;
+  - the history bundle is checked against the netrc's current content and its
+    configured path as `git rev-list --objects` names each blob (one name per
+    blob): an older version of the netrc committed under another name than the
+    one git lists, or any version once the configured file is gone locally
+    (there is nothing to compare), is not seen.
 
 ## Reporting a vulnerability
 

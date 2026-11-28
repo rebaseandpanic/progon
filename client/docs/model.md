@@ -41,8 +41,10 @@ A small, complete example (a Go mutation run with a fixture):
 `vm`, `grant_id` and `cleanup` (the grant's final state, or
 `release failed: <code>`). Optional: `targets` (mutation targets), `since_files`
 (the files a `--since` change touched), `vm_notes` (the summary lines about
-skipped or silent VMs), `ignored_tests` (how many tests the profile's test
-policy ignored), `state` and `broker` (below). `mutation` is `null` for a test
+skipped or silent VMs), `warnings` (lines the summary prints as `WARNING: ...`, a split's group summary as
+`WARNING: part <N>: ...`),
+`ignored_tests` (how many tests the profile's test policy ignored), `state` and
+`broker` (below). `mutation` is `null` for a test
 run or when the tool wrote no report; `baseline` is `null` without
 `--baseline-without`, else `{holds, line, fail_to_pass, without: {passed, failed,
 skipped}, tests_without}` (only `holds` and `line` when the baseline did not run).
@@ -52,7 +54,8 @@ skipped}, tests_without}` (only `holds` and `line` when the baseline did not run
 earlier one, and the files kept from it.
 
 `meta.broker` is a digest of the grant diagnostics progon reads with the
-server's `diagnostics` before it releases the grant (kept as
+server's `diagnostics` once it has released the grant, when the release has
+recorded the last state of every container it removed (kept as
 `server/diagnostics.json` in the run directory, which a green run without
 `--keep` removes):
 
@@ -72,7 +75,9 @@ server's `diagnostics` before it releases the grant (kept as
   container exists, else as progon-server recorded it when it last reconciled the
   grant, when the broker removed the container or when the release did. A
   container created and removed between two of those (e.g. `docker run --rm`) is
-  not listed. `containers_dropped`: the list was cut.
+  not listed. `containers_dropped`: the list was cut. `oom_killed_total` and
+  `last_oom_container`: how many containers of the grant were OOM-killed over its
+  whole life, and the latest one's name; `null` from a server without them.
 
 When the final read is missing (it failed, or the run was stopped before it), the
 digest is the one of the last read during the run, with `"live": true`. It is
@@ -143,6 +148,50 @@ and has `cancelled: true`, which makes the verdict `CANCELLED` (exit 2). A stage
 the broker's first refusal failed (`broker_refusal = "fail"`) has
 `broker_refusal: true`.
 
+A runner that did not finish its script is an infrastructure failure, and its raw
+results stay in the run directory, whatever its stages wrote:
+
+- a stage that had begun and had not ended when the runner exited fails with
+  `the runner exited during stage <stage> (container exit <N>[, OOM-killed])`;
+- with every stage ended and none failed, the script ends only one way: after the
+  test stage and every stage after it (a wrapper's `finalize`, the baseline) it
+  writes `done` to `progon/phase.txt` and exits 0 when the tests exited 0, 1 when
+  they exited non-zero (an empty exit file too), 90 when there is no exit file
+  (`unknown`). A runner without that mark
+  (killed between two stages, e.g. after the tests and before a wrapper's
+  `finalize`) fails the last stage with `the runner exited after stage <stage>
+  ended, before the end of its script (...)`; one with the mark and another
+  container exit with `the runner exited after stage <stage> ended without
+  finishing (container exit <N>; a runner that finishes exits <M>)`; one that
+  never began the test stage with `... after stage <stage>, before the test stage
+  began (...)`.
+
+An OOM-killed container of the request fails the run (`oom_killed: true` on the
+stage): the runner (its `wait` reply), and every container any diagnostics read
+listed, during the run or after the release, as OOM-killed: a fixture, one the
+tests started, BuildKit; a container a later read no longer lists still counts.
+A progon-server that counts them also reports `oom_killed_total`, never lowered
+when it drops old container records: above 0, it fails the run with the latest
+such container's name (`last_oom_container`) even when no record lists it.
+The reason is `container <name> was OOM-killed (exit <N>)` (`run` is the runner;
+without `(exit <N>)` when only the count knows the container),
+the stage `test` when it began, else the last runner stage that began (the
+diagnostics do not say when a container was created). The stage goes before every
+other failed stage, which an OOM kill can cause (a tool's exit, a failed
+preparation, a timeout), so the verdict is `INFRASTRUCTURE FAILURE`; after a cancel
+it goes last and the verdict stays `CANCELLED`. A container that exited non-zero
+without an OOM kill fails nothing: tests may stop their own containers. A run with
+the broker that would otherwise be green, whose diagnostics could not be read after
+the release (asked twice when the first call gets no reply or a refusal for now),
+fails as `collection` (a red run keeps its verdict): `the grant
+diagnostics were not read after the release (<code>): an OOM kill of a container of
+the request cannot be ruled out`. Dropped container records (`containers_dropped`)
+fail nothing: with `oom_killed_total` the count covers them; from an older server
+without it, the summary warns `WARNING: older container records were dropped; an
+OOM kill among them is not visible: update progon-server` (`meta.warnings`), and
+an OOM kill of a container created and removed between two of the server's
+records of it (e.g. `docker run --rm`) goes unseen as well.
+
 The summary shows at most five lines of a failed stage's tail, colour codes
 removed, a run of equal lines as one `<line>  ×N`: the latest lines that report
 an error (at most half of them), filled up with the most recent lines, in their
@@ -170,6 +219,18 @@ In this order, the first that applies:
 7. a baseline that does not hold: `BASELINE NOT CONFIRMED` (1);
 8. otherwise `GREEN` (0).
 
+A test run whose test command exited non-zero, or left an empty exit file,
+without a failing test in its report gets a failed `test` stage, so it is an
+infrastructure failure (2).
+
 Survivors alone never fail a run. A mutation run whose test stage finished
 without a report and without failures of the initial test run gets a failed
-`test` stage, so it is an infrastructure failure (2).
+`test` stage, so it is an infrastructure failure (2). So does one whose tool
+exited non-zero with mutants it never ran (`Pending`, e.g. mutmut's
+`not checked`) and no failed test that explains the stop: `the tool exited <N>
+with <M> mutant(s) not run: <its last error line>`, with `stream.log` as the log.
+A failed initial test run (the tool stops before any mutant: tests with
+`rawStatus` `initial-run`) is a test failure, `FAILED` (1). A mutation run whose
+tool exit is unknown (its exit file missing or empty) and that has no failed test
+gets a failed `test` stage too: `the tool's exit is unknown (...)`, whatever its
+mutants say.

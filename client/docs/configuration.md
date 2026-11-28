@@ -45,7 +45,7 @@ brackets (progon adds the brackets scp needs).
 | `vm.hosts` | `PROGON_VM_HOSTS` (comma-separated) | none: required for runs |
 | `vm.root` | `PROGON_VM_ROOT` | none: required for runs (an absolute path) |
 | `vm.env_script` | `PROGON_ENV_SCRIPT` | none |
-| `run.owner` | `PROGON_OWNER` | `<user>@<hostname>` |
+| `run.owner` | `PROGON_OWNER` | `<user>@<hostname>`; with no user name known (a uid without a passwd entry and no `USER`/`LOGNAME`) a run is refused: `cannot determine the run owner: set PROGON_OWNER or run.owner` (exit 64) |
 | `run.home` | `PROGON_HOME` | `$XDG_CACHE_HOME/progon` or `~/.cache/progon`: runs, kept tool state, unreachable VMs |
 | `run.profile_path` | `PROGON_PROFILE_PATH` (`:`-separated) | empty; `./.progon/` is always searched last |
 | `run.notify_command` | — | none |
@@ -54,6 +54,15 @@ brackets (progon adds the brackets scp needs).
 `vm.root` is the directory that holds `bin/progon-server.pyz` and
 `dist/progon.pyz` on each VM. Every server call is
 `ssh -o BatchMode=yes <host> python3 <vm.root>/bin/progon-server.pyz <command> --protocol 1 ...`.
+
+Without `HOME` and with a uid that has no passwd entry (a bare container), the home
+directory is unknown: unless `PROGON_CONFIG` and `PROGON_HOME` (or `XDG_CONFIG_HOME`
+and `XDG_CACHE_HOME`) name the paths, every command that reads the config stops with
+`cannot determine the home directory ...` (exit 64).
+
+`PROGON_TRACEBACK=1` is for reporting a bug in progon: an unexpected error, which
+progon otherwise prints as one line `progon: internal error: <type>: <message>` with
+exit 2, is preceded by its full Python traceback on stderr.
 
 ## How a run takes a VM
 
@@ -101,7 +110,10 @@ Timing:
 `netrc_file` is a netrc (at most 64 KiB) with the credentials the tests need for
 downloads: private Go modules, a private pip index or npm registry. It is site data
 like the VM addresses, so it belongs here and never in a profile, nor anywhere
-inside a source tree of the profile. progon sends it only to runs whose kind has
+inside a source tree of the profile: a run that would upload the file with the
+sources (the snapshot under any name, a hard link included; `--since`; the
+`--baseline-without` patch; the history of `git_history = true`) is refused with a
+configuration error (exit 64), and `progon check` refuses a snapshot that would take it. progon sends it only to runs whose kind has
 `netrc = true` (see ["Credentials for downloads"](profiles.md#credentials-for-downloads)),
 with progon-server's `secret` call before the runner starts; that content is never
 logged or copied into the run directory.

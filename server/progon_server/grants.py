@@ -367,10 +367,29 @@ def diagnostics(ctx, gid, token):
         if group["last_event_time"] is None or (event.get("at") or "") > group["last_event_time"]:
             group["last_event_time"] = event.get("at")
     ordered = sorted(groups.values(), key=lambda g: (-g["count"], g["error_code"]))
+    containers = container_states(ctx, grant)
+    grant = _count_live_ooms(ctx, grant, containers)
     return {"grant_id": gid, "state": grant["state"], "events": grant.get("events", []),
             "refusal_digest": {"groups": ordered, "dropped": bool(grant.get("events_dropped"))},
-            "containers": container_states(ctx, grant),
-            "containers_dropped": bool(grant.get("container_states_dropped"))}
+            "containers": containers,
+            "containers_dropped": bool(grant.get("container_states_dropped")),
+            "oom_killed_total": store.oom_counters(grant)[1],
+            "last_oom_container": store.oom_counters(grant)[2]}
+
+
+def _count_live_ooms(ctx, grant, containers):
+    """The grant with the OOM-killed containers diagnostics sees live counted and stored. The only write of
+    diagnostics, and only when such a container is not counted yet: a container removed by the daemon itself
+    (`--rm`) leaves no record, so a count taken only from the view would go down once it is gone."""
+    counted = set(store.oom_counters(grant)[0])
+    new = [record for record in containers
+           if not record["removed"] and record["oom_killed"] and record["container_id"] not in counted]
+    if not new:
+        return grant
+    with locked_grant(ctx, grant["grant_id"]) as fresh:
+        for record in new:
+            store.count_oom(fresh, {key: value for key, value in record.items() if key != "removed"})
+    return fresh
 
 
 def container_states(ctx, grant):

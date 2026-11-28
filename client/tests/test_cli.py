@@ -3,16 +3,18 @@
 import contextlib
 import io
 import json
+import os
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from progon import model
-from progon.cli import _parse_run_args, _show_skipped, cmd_list, cmd_wait
-from progon.errors import UsageError
+from progon.cli import _parse_run_args, _show_skipped, cmd_list, cmd_wait, main
+from progon.errors import EXIT_INFRASTRUCTURE, EXIT_USAGE, UsageError
 
 
 class RunArgsTest(unittest.TestCase):
@@ -129,6 +131,102 @@ class ListAndWaitTest(unittest.TestCase):
 
     def test_wait_all_with_nothing_going(self):
         self.assertEqual(self.output(cmd_wait, ["--all"]), (0, ["no run is going"]))
+
+
+TRACEBACK_ENV = "PROGON_TRACEBACK"  # documented in docs/configuration.md
+
+
+class MainExitCodeTest(unittest.TestCase):
+    """Exit 1 means only "tests failed": a bad argument is 64, anything unexpected 2, as one line."""
+
+    def setUp(self):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root)
+        environment = mock.patch.dict(os.environ, {"PROGON_CONFIG": str(root / "none.toml"),
+                                                   "PROGON_HOME": str(root / "home"), "PROGON_OWNER": "agent"})
+        environment.start()
+        self.addCleanup(environment.stop)
+        os.environ.pop(TRACEBACK_ENV, None)
+
+    def main(self, argv):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+            code = main(argv)
+        return code, err.getvalue()
+
+    def test_a_bad_list_limit_is_a_usage_error(self):
+        for value in ("x", "0", "-1", "2.5"):
+            with self.subTest(value=value):
+                code, err = self.main(["list", "--limit", value])
+                self.assertEqual(code, EXIT_USAGE)
+                self.assertEqual(err, "progon: list --limit takes a positive integer, not %r\n" % value)
+
+    def test_a_limit_with_more_digits_than_int_converts_is_a_usage_error(self):
+        code, err = self.main(["list", "--limit", "1" + "0" * 5000])
+        self.assertEqual(code, EXIT_USAGE)
+        self.assertTrue(err.startswith("progon: list --limit takes a positive integer, not '1000"))
+
+    def test_an_unknown_home_directory_is_a_configuration_error(self):
+        # A uid without a passwd entry and no HOME: pathlib cannot find a home for the default paths.
+        for name in ("HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "PROGON_CONFIG", "PROGON_HOME"):
+            os.environ.pop(name, None)
+        out = io.StringIO()
+        with mock.patch("pathlib.Path.home", side_effect=RuntimeError("Could not determine home directory.")), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            code = main(["list"])
+        self.assertEqual(code, EXIT_USAGE)
+        self.assertEqual(out.getvalue(), "configuration error: stage=config reason=cannot determine the home directory "
+                                         "(no HOME, and the uid has no passwd entry): set HOME, or set PROGON_CONFIG "
+                                         "and PROGON_HOME to absolute paths\n")
+
+    @unittest.skipUnless(shutil.which("git"), "git is not installed in this environment")
+    def test_an_unknown_user_without_an_owner_refuses_a_run_before_any_vm(self):
+        root = Path(os.environ["PROGON_HOME"]).parent
+        repo = root / "repo"
+        repo.mkdir()
+        subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
+        (repo / "go.mod").write_text("module example.com/demo\n")
+        profile = root / "demo.toml"
+        profile.write_text('schema = 1\nroot = "repo"\n[defaults]\nadapter = "go"\nimage = "golang:1.27"\n'
+                           '[kind.unit]\n')
+        os.environ.pop("PROGON_OWNER")
+        os.environ.update({"PROGON_VM_HOSTS": "tester@vm.invalid", "PROGON_VM_ROOT": "/srv/progon",
+                           "PROGON_NO_AUTO_UPDATE": "1"})
+        out = io.StringIO()
+        with mock.patch("getpass.getuser", side_effect=KeyError("getpwuid(): uid not found: 1000")), \
+                mock.patch("progon.server.SshTransport", side_effect=AssertionError("no VM may be contacted")), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            code = main(["demo", "unit", "--profile", str(profile)])
+        self.assertEqual(code, EXIT_USAGE)
+        self.assertEqual(out.getvalue().splitlines()[-1], "configuration error: stage=config reason=cannot determine "
+                                                          "the run owner: set PROGON_OWNER or run.owner")
+
+    def test_a_cpu_that_is_not_a_finite_number_is_a_usage_error(self):
+        root = Path(os.environ["PROGON_HOME"]).parent
+        (root / "repo").mkdir()
+        profile = root / "demo.toml"
+        profile.write_text('schema = 1\nroot = "repo"\n[defaults]\nadapter = "go"\nimage = "golang:1.27"\n'
+                           '[kind.unit]\n')
+        for value in ("nan", "inf", "-1", "0.0001"):  # 0.0001 would be sent rounded to 0
+            with self.subTest(value=value):
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+                    code = main(["check", "demo", "unit", "--profile", str(profile), "--cpu", value])
+                self.assertEqual(code, EXIT_USAGE)
+                self.assertIn("reason=--cpu: must be a positive number", out.getvalue())
+
+    def test_an_unexpected_exception_is_one_line_and_exit_two(self):
+        with mock.patch("progon.cli.cmd_list", side_effect=RuntimeError("disk\nfull")):
+            code, err = self.main(["list"])
+            self.assertEqual(code, EXIT_INFRASTRUCTURE)
+            self.assertEqual(err, "progon: internal error: RuntimeError: disk full (%s=1 prints the traceback)\n"
+                             % TRACEBACK_ENV)
+            with mock.patch.dict(os.environ, {TRACEBACK_ENV: "1"}):
+                code, err = self.main(["list"])
+        self.assertEqual(code, EXIT_INFRASTRUCTURE)
+        self.assertTrue(err.startswith("Traceback (most recent call last):"))
+        self.assertTrue(err.endswith("progon: internal error: RuntimeError: disk full (%s=1 prints the traceback)\n"
+                                     % TRACEBACK_ENV))
 
 
 class QuotaWaitTest(unittest.TestCase):

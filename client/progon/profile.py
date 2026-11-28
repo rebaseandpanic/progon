@@ -5,6 +5,7 @@ layout and one table per test kind (`[kind.<name>]`). Every error names the
 file and the key. See docs/profiles.md for the reference.
 """
 
+import math
 import re
 import tomllib
 from pathlib import Path
@@ -69,6 +70,7 @@ FIXTURE_NETWORKS = ("request", "internal", "both")
 # What a refusal of the broker does to the run: "report" lists it in the summary, "fail" ends the run at once.
 BROKER_REFUSAL_MODES = ("report", "fail")
 DNS_NAME_RE = re.compile(r"^[a-z0-9]([a-z0-9_.-]{0,251}[a-z0-9])?$")
+MIN_CPU = 0.001  # the smallest CPU a request carries: budgets are sent rounded to three decimals
 LIMIT_KEYS = {"max_cpu", "max_memory_mib", "max_timeout_seconds", "max_test_timeout_seconds"}
 SOURCE_KEYS = {"repo", "dest", "exclude"}
 TOP_KEYS = {"schema", "root", "source", "snapshot", "defaults", "limits", "kind"}
@@ -453,8 +455,9 @@ def apply_overrides(profile, cpu=None, memory_mib=None, timeout_seconds=None, te
         raise ProgonError("profile", "%s: %s (profile %s)" % (flag, message, profile.file))
 
     if cpu is not None:
-        if cpu <= 0:
-            fail("--cpu", "must be positive")
+        if not math.isfinite(cpu) or cpu < MIN_CPU:
+            # The request carries the CPU to three decimals (orchestrate.build_spec): less would be sent as 0.
+            fail("--cpu", "must be a positive number of at least %g" % MIN_CPU)
         profile.cpu = cpu
     if memory_mib is not None:
         if memory_mib < 128:

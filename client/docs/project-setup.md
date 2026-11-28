@@ -147,7 +147,7 @@ ends the run at the first refusal, exit 2 `reason=broker refused <code> <status>
 
 Private modules or packages (Go `GOPRIVATE`, a private pip index or npm registry): add `netrc = true` to the
 kind and point `run.netrc_file` (or `PROGON_NETRC_FILE`) in your progon config at a netrc file on your
-machine, outside the repository (only the name `.netrc` is kept out of the snapshot); the runner gets it as `$HOME/.netrc`, plus `NETRC`, a git credential helper (`GIT_CONFIG_*`) and, for Go
+machine, outside the repository and never committed (a run that would upload that file with the sources or its history is refused, exit 64); the runner gets it as `$HOME/.netrc`, plus `NETRC`, a git credential helper (`GIT_CONFIG_*`) and, for Go
 kinds without `GOPRIVATE`/`GONOSUMDB`, `GONOSUMDB` = the netrc's hosts, so test children that keep the environment
 (even with another `HOME`/`GOPATH`) fetch private modules too. Never commit credentials anywhere in the repository.
 

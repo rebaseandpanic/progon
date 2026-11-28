@@ -163,7 +163,7 @@ so a client needs one address.
 ## Requirements
 
 - **Client:** Python 3.11+, `git`, `ssh` and `scp` with key-based access to the VMs.
-- **VM:** Linux on amd64, rootful Docker at `/var/run/docker.sock` with the
+- **VM:** Linux on amd64, rootful Docker at `/var/run/docker.sock` (Engine 26.0+ for binds below `/work/repo` or `/work/results` through the broker) with the
   compose plugin, Python 3.11+, an ssh user with Docker access (no root needed
   for progon itself). BuildKit runs additionally need subordinate ids and unprivileged user namespaces.
   Details: [server/docs/install.md](server/docs/install.md).

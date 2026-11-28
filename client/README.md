@@ -166,8 +166,8 @@ when a run is not green or `--keep` is given; they are never printed by default.
 | Code | Meaning |
 |---|---|
 | 0 | green: tests ran and none failed |
-| 1 | tests failed, no test was executed, tests were left incomplete, or a baseline was not confirmed |
-| 2 | infrastructure failed: server, quota, image, fixture, preparation, baseline revert, collection, a release of the grant that did not finish (stage `release`, the run directory is kept), a broker refusal with `broker_refusal = "fail"` (reason `broker refused <code> <status>: <message>`); or the run was cancelled (verdict `CANCELLED`) |
+| 1 | a negative verdict of the run and nothing else: tests failed, no test was executed, no mutant was measured, tests were left incomplete, or a baseline was not confirmed |
+| 2 | infrastructure failed: server, quota, image, fixture, preparation, baseline revert, collection, a release of the grant that did not finish (stage `release`, the run directory is kept), a broker refusal with `broker_refusal = "fail"` (reason `broker refused <code> <status>: <message>`), a runner that did not finish its script (killed in a stage or between two), any container of the request (runner, fixture, one the tests started) that was OOM-killed, a run with the broker that would be green but whose diagnostics could not be read after the release, a mutation tool whose exit is unknown, or that exited non-zero with mutants it never ran, and no failed test to say why (a failed initial test run is exit 1); or the run was cancelled (verdict `CANCELLED`); or an unexpected error in progon itself (`progon: internal error: <type>: <message>`, the traceback with `PROGON_TRACEBACK=1`) |
 | 3 | timeout: the whole run, or a test binary hit the per-test timeout |
 | 64 | usage or configuration error, found before a grant is requested (`progon check` contacts no VM; a run from a pyz may first ask the VMs for a newer client, [docs/configuration.md](docs/configuration.md#updating-progon)) |
 

@@ -1,5 +1,6 @@
 """Mapping what the server side of a run came to (the outcome of a grant) to stages and exit codes."""
 
+import json
 import shutil
 import tempfile
 import unittest
@@ -9,11 +10,12 @@ from progon import model
 from progon.adapters.go import GoAdapter
 from progon.errors import EXIT_INFRASTRUCTURE, EXIT_TESTS_FAILED, EXIT_TIMEOUT
 from progon.orchestrate import CALLS_LOG, DIAGNOSTICS_FILE, _finalize, new_outcome
-from progon.summary import verdict
+from progon.summary import summary_lines, verdict
 
 EDGE_REPORT = Path(__file__).parent / "fixtures" / "go" / "edge-report"
 DIAGNOSTICS = Path(__file__).parent / "fixtures" / "diagnostics" / "fixture-cleanup-refused.json"
 INITIAL_RUN = Path(__file__).parent / "fixtures" / "mutation" / "initial-run"
+MUTMUT = Path(__file__).parent / "fixtures" / "mutation" / "mutmut"
 PLAN = {"run_id": "demo-unit-1", "timeout_seconds": 900, "options": {}, "selection": {}, "baseline": False}
 
 
@@ -32,8 +34,10 @@ class FinalizeTest(unittest.TestCase):
                             container_exit=0)
         self.outcome.update(fields)
 
-    def stages(self, *rows):
+    def stages(self, *rows, done=True):
+        """The runner's stage rows; `done`: the script reached its end (phase.txt), as it does after every stage."""
         (self.run_dir / "results" / "progon" / "stages.tsv").write_text("".join("\t".join(r) + "\n" for r in rows))
+        (self.run_dir / "results" / "progon" / "phase.txt").write_text("done\n" if done else "test\n")
 
     def finalize(self, cancelled=False, activity=None, seconds=None, live_broker=None):
         report = model.new_report({"run_id": "demo-unit-1", "project": "demo", "kind": "unit", "seconds": seconds})
@@ -112,7 +116,7 @@ class FinalizeTest(unittest.TestCase):
         self.assertIn("container exit 125", stage["reason"])
 
     def test_finished_tests_are_parsed(self):
-        self.summary()
+        self.summary(container_exit=1)  # the runner exits 1 after tests that exited non-zero
         self.stages(("test", "start", "", "1"), ("test", "done", "1", "40"))
         shutil.copytree(EDGE_REPORT, self.run_dir / "results" / "go")
         report = self.finalize()
@@ -123,14 +127,275 @@ class FinalizeTest(unittest.TestCase):
         self.assertEqual(verdict(report)[0], EXIT_TIMEOUT)
 
     def test_nonzero_test_exit_without_failing_test_is_not_green(self):
-        self.summary()
+        self.summary(container_exit=1)
         self.stages(("test", "start", "", "1"), ("test", "done", "2", "4"))
-        go = self.run_dir / "results" / "go"
-        go.mkdir()
-        (go / "test.jsonl").write_text('{"Action":"pass","Package":"p","Test":"TestA","Elapsed":0}\n')
+        self.passing_go_report()
         report = self.finalize()
         self.assertEqual(self.failed_stage(report)["name"], "test")
         self.assertNotEqual(verdict(report)[0], 0)
+
+    def passing_go_report(self):
+        go = self.run_dir / "results" / "go"
+        shutil.rmtree(go, ignore_errors=True)
+        go.mkdir()
+        (go / "test.jsonl").write_text('{"Action":"pass","Package":"p","Test":"TestA","Elapsed":0}\n')
+
+    def failures(self, report):
+        return [(s["name"], s["reason"]) for s in report["stages"] if s["status"] == "fail"]
+
+    def test_a_runner_that_died_in_an_open_stage_is_an_infrastructure_failure(self):
+        # The runner began a stage and never closed it: what the stage wrote is not a result, even a passing one.
+        for exit_code, stage, rows in ((137, "test", [("test", "start", "", "1")]),
+                                       (143, "preparation", [("preparation", "start", "", "1")])):
+            with self.subTest(exit_code=exit_code, stage=stage):
+                self.summary(container_exit=exit_code)
+                self.stages(*rows)
+                self.passing_go_report()
+                report = self.finalize()
+                failed = self.failed_stage(report)
+                self.assertEqual(failed["name"], stage)
+                self.assertTrue(failed["reason"].startswith(
+                    "the runner exited during stage %s (container exit %d)" % (stage, exit_code)))
+                self.assertEqual(verdict(report), (EXIT_INFRASTRUCTURE, "INFRASTRUCTURE FAILURE"))
+
+    def test_a_runner_that_exited_between_two_stages_is_an_infrastructure_failure(self):
+        # Every stage closed, but the container did not exit as the script's own end does (script.py): killed after
+        # `test done` and before the wrapper's `finalize`, or after preparation and before the test stage.
+        for container_exit, rows, reason in (
+                (137, [("test", "start", "", "1"), ("test", "done", "0", "2")],
+                 "the runner exited after stage test ended without finishing (container exit 137; a runner that "
+                 "finishes exits 0)"),
+                (0, [("test", "start", "", "1"), ("test", "done", "1", "2")],
+                 "the runner exited after stage test ended without finishing (container exit 0; a runner that "
+                 "finishes exits 1)"),
+                (None, [("test", "start", "", "1"), ("test", "done", "0", "2")],
+                 "the runner exited after stage test ended without finishing (container exit None; a runner that "
+                 "finishes exits 0)"),
+                (0, [("preparation", "start", "", "1"), ("preparation", "ok", "0", "2")],
+                 "the runner exited after stage preparation, before the test stage began (container exit 0)")):
+            with self.subTest(container_exit=container_exit, rows=rows):
+                self.summary(container_exit=container_exit)
+                self.stages(*rows)
+                self.passing_go_report()
+                report = self.finalize()
+                self.assertEqual(self.failures(report)[0][1], reason)
+                self.assertEqual(verdict(report)[0], EXIT_INFRASTRUCTURE)
+        # The script's own ends: green after exit 0, red after exit 1 with the failed test, the tests' unknown exit
+        # as STAGE_FAILED_EXIT (then the test stage fails on its own: an exit without a failing test).
+        for container_exit, test_exit, report_file, expected in ((0, "0", None, (0, "GREEN")),
+                                                                 (1, "1", EDGE_REPORT, (EXIT_TIMEOUT, "TIMEOUT")),
+                                                                 (90, "unknown", None, (EXIT_INFRASTRUCTURE,
+                                                                                        "INFRASTRUCTURE FAILURE"))):
+            with self.subTest(container_exit=container_exit, test_exit=test_exit):
+                self.summary(container_exit=container_exit)
+                self.stages(("test", "start", "", "1"), ("test", "done", test_exit, "2"))
+                self.passing_go_report()
+                if report_file:
+                    shutil.rmtree(self.run_dir / "results" / "go")
+                    shutil.copytree(report_file, self.run_dir / "results" / "go")
+                report = self.finalize()
+                self.assertEqual(verdict(report), expected)
+                self.assertEqual([n for n, _ in self.failures(report)], [] if container_exit != 90 else ["test"])
+
+    def test_an_empty_test_exit_is_no_usable_exit(self):
+        # The script's `case` sends anything but 0 and `unknown` to exit 1, an empty exit file included: the runner
+        # finished as it should, but the tests have no usable exit, so a passing report is not green.
+        self.summary(container_exit=1)
+        self.stages(("test", "start", "", "1"), ("test", "done", "", "2"))
+        self.passing_go_report()
+        report = self.finalize()
+        self.assertEqual([n for n, _ in self.failures(report)], ["test"])
+        self.assertNotIn("the runner exited", self.failures(report)[0][1])  # the script's own end, not a dead runner
+        self.assertEqual(verdict(report)[0], EXIT_INFRASTRUCTURE)
+
+    def test_a_runner_that_did_not_reach_the_end_of_its_script_is_an_infrastructure_failure(self):
+        # The wrapper's `finalize` never began: `test done` with exit 0 and a container exit of 0, but no end mark.
+        self.summary(container_exit=0)
+        self.stages(("test", "start", "", "1"), ("test", "done", "0", "2"), done=False)
+        self.passing_go_report()
+        report = self.finalize()
+        stage = self.failed_stage(report)
+        self.assertEqual(stage["name"], "test")
+        self.assertTrue(stage["reason"].startswith("the runner exited after stage test ended, before the end of its "
+                                                   "script (container exit 0"))
+        self.assertEqual(verdict(report)[0], EXIT_INFRASTRUCTURE)
+
+    def test_an_oom_killed_runner_is_an_infrastructure_failure_even_when_every_stage_closed(self):
+        for container_exit, rows in ((0, [("test", "start", "", "1"), ("test", "done", "0", "5")]),
+                                     (137, [("test", "start", "", "1")])):
+            with self.subTest(container_exit=container_exit):
+                self.summary(container_exit=container_exit, oom_killed=True)
+                self.stages(*rows)
+                self.passing_go_report()
+                report = self.finalize()
+                failed = self.failed_stage(report)
+                self.assertEqual(failed["name"], "test")
+                self.assertTrue(failed["reason"].startswith(
+                    "container run was OOM-killed (exit %d)" % container_exit))
+                self.assertEqual(verdict(report)[0], EXIT_INFRASTRUCTURE)
+
+    def mutmut_run(self, exit_code, extra_results="", cancelled=False):
+        from progon.adapters.mutmut import MutmutAdapter
+        self.stages(("test", "start", "", "1"), ("test", "done", exit_code, "40"))
+        shutil.rmtree(self.run_dir / "results" / "mutmut", ignore_errors=True)
+        shutil.copytree(MUTMUT, self.run_dir / "results" / "mutmut")
+        results = self.run_dir / "results" / "mutmut" / "results.txt"
+        results.write_text(results.read_text() + extra_results)
+        report = model.new_report({"run_id": "demo-mutation-1", "project": "demo", "kind": "mutation"})
+        _finalize(report, self.run_dir, PLAN, MutmutAdapter(), self.outcome, cancelled)
+        return report
+
+    def test_a_mutation_tool_that_died_with_mutants_not_run_is_an_infrastructure_failure(self):
+        # mutmut killed mid-queue: it exits non-zero and `mutmut results` lists the rest as `not checked`.
+        self.summary(container_exit=1)
+        report = self.mutmut_run("1", "    calc.core.x_more__mutmut_1: not checked\n"
+                                      "    calc.core.x_more__mutmut_2: not checked\n")
+        failed = self.failed_stage(report)
+        self.assertEqual(failed["name"], "test")
+        self.assertIn("the tool exited 1 with 2 mutant(s) not run", failed["reason"])
+        self.assertTrue(failed["log"].endswith("stream.log"))
+        self.assertEqual(verdict(report)[0], EXIT_INFRASTRUCTURE)
+
+    def test_a_mutation_run_without_a_usable_tool_exit_is_an_infrastructure_failure(self):
+        # The tool's exit file is missing (`unknown`, the script exits 90) or empty: its report, even one with every
+        # mutant measured, is not known to be complete.
+        for test_exit, container_exit, why in (("unknown", 90, "no exit file"), ("", 1, "an empty exit file")):
+            with self.subTest(test_exit=test_exit):
+                self.summary(container_exit=container_exit)
+                report = self.mutmut_run(test_exit)
+                self.assertFalse([m for m in report["mutation"]["mutants"] if m["status"] == "Pending"])
+                failed = self.failed_stage(report)
+                self.assertEqual(failed["name"], "test")
+                self.assertTrue(failed["reason"].startswith("the tool's exit is unknown (%s)" % why))
+                self.assertEqual(verdict(report)[0], EXIT_INFRASTRUCTURE)
+
+    def test_a_failed_initial_test_run_of_mutmut_is_a_test_failure_not_infrastructure(self):
+        # mutmut ran the tests once before any mutant; they failed, so it stopped with every mutant `not checked`
+        # and exited 1: the failed tests explain the stop (exit 1), unlike a tool killed mid-queue (exit 2).
+        from progon.adapters.mutmut import MutmutAdapter
+        self.summary(container_exit=1)
+        self.stages(("test", "start", "", "1"), ("test", "done", "1", "40"))
+        shutil.copytree(INITIAL_RUN / "mutmut", self.run_dir / "results" / "mutmut")
+        report = model.new_report({"run_id": "demo-mutation-1", "project": "demo", "kind": "mutation"})
+        _finalize(report, self.run_dir, PLAN, MutmutAdapter(), self.outcome, False)
+        self.assertEqual(self.failures(report), [])
+        self.assertTrue(report["mutation"]["mutants"])
+        self.assertTrue(all(m["status"] == "Pending" for m in report["mutation"]["mutants"]))
+        self.assertEqual(verdict(report), (EXIT_TESTS_FAILED, "FAILED"))
+
+    def test_a_mutation_run_the_tool_finished_stays_green(self):
+        for exit_code, extra in (("0", "    calc.core.x_more__mutmut_1: not checked\n"), ("1", "")):
+            with self.subTest(exit_code=exit_code):
+                self.summary(container_exit=int(exit_code))
+                report = self.mutmut_run(exit_code, extra)
+                self.assertEqual([s for s in report["stages"] if s["status"] == "fail"], [])
+                self.assertEqual(verdict(report)[0], 0)
+
+    def diagnostics(self, *containers):
+        records = [dict({"container_id": "c%d" % n, "image": "python:3.12", "state": "exited", "recorded_at": "t",
+                         "removed": True}, **c) for n, c in enumerate(containers)]
+        (self.run_dir / DIAGNOSTICS_FILE).write_text(json.dumps({"events": [], "containers": records}))
+
+    def test_an_oom_killed_container_of_the_request_is_an_infrastructure_failure(self):
+        # The report: mutmut under its wrapper with the broker; a container of the request exited 1, OOM-killed,
+        # while the runner itself ended normally and mutmut left mutants not checked.
+        self.summary(container_exit=0)
+        self.diagnostics({"name": "run", "exit_code": 0, "oom_killed": False},
+                         {"name": "mutant-worker", "exit_code": 1, "oom_killed": True})
+        report = self.mutmut_run("0", "    calc.core.x_more__mutmut_1: not checked\n")
+        failed = self.failed_stage(report)
+        self.assertEqual(failed["name"], "test")
+        self.assertTrue(failed["reason"].startswith("container mutant-worker was OOM-killed (exit 1)"))
+        self.assertEqual(verdict(report)[0], EXIT_INFRASTRUCTURE)
+
+    def test_an_oom_kill_a_live_read_saw_is_not_lost_when_the_final_read_no_longer_lists_it(self):
+        self.summary(container_exit=0, broker=True, oom_containers={"mutant-worker": 1})
+        self.diagnostics({"name": "run", "exit_code": 0, "oom_killed": False})
+        report = self.mutmut_run("0")
+        self.assertTrue(self.failed_stage(report)["reason"].startswith("container mutant-worker was OOM-killed (exit 1)"))
+        self.assertEqual(verdict(report)[0], EXIT_INFRASTRUCTURE)
+
+    def test_a_broker_run_without_its_final_diagnostics_is_not_green(self):
+        self.summary(container_exit=0, broker=True, diagnostics_error="internal_error")
+        failed = self.failed_stage(self.mutmut_run("0"))
+        self.assertEqual(failed["name"], "collection")
+        self.assertEqual(failed["reason"], "the grant diagnostics were not read after the release (internal_error): "
+                                           "an OOM kill of a container of the request cannot be ruled out")
+        # A red run keeps its verdict and cause: only a green one needs the OOM kill ruled out.
+        self.summary(container_exit=1, broker=True, diagnostics_error="internal_error")
+        self.stages(("test", "start", "", "1"), ("test", "done", "1", "40"))
+        self.passing_go_report()
+        (self.run_dir / "results" / "go" / "test.jsonl").write_text(
+            '{"Action":"fail","Package":"p","Test":"TestA","Elapsed":0}\n')
+        red = self.finalize()
+        self.assertEqual(([n for n, _ in self.failures(red)], verdict(red)), ([], (EXIT_TESTS_FAILED, "FAILED")))
+        self.assertEqual([t["status"] for t in red["results"]["tests"]], [model.FAILED])
+        # Without the broker the runner is the only container, and its `wait` reply says whether it was OOM-killed.
+        self.summary(container_exit=0, broker=False, diagnostics_error="internal_error")
+        self.assertEqual(verdict(self.mutmut_run("0"))[0], 0)
+
+    def final_diagnostics(self, **fields):
+        (self.run_dir / DIAGNOSTICS_FILE).write_text(json.dumps(dict({"events": [], "containers": []}, **fields)))
+
+    def test_the_servers_oom_count_fails_a_run_even_when_the_containers_record_was_dropped(self):
+        # A large suite: the server dropped the record of the OOM-killed container, its count over the grant stays.
+        self.summary(container_exit=0)
+        self.final_diagnostics(containers_dropped=True, oom_killed_total=1, last_oom_container="tc-postgres-7")
+        report = self.mutmut_run("0")
+        failed = self.failed_stage(report)
+        self.assertEqual(failed["name"], "test")
+        self.assertTrue(failed["reason"].startswith("container tc-postgres-7 was OOM-killed; raise the memory"))
+        self.assertEqual(verdict(report)[0], EXIT_INFRASTRUCTURE)
+        (self.run_dir / DIAGNOSTICS_FILE).unlink()
+        self.summary(container_exit=0, oom_total=2, last_oom="tc-kafka-3")  # counted by a read during the run
+        self.assertTrue(self.failed_stage(self.mutmut_run("0"))["reason"].startswith("container tc-kafka-3 was"))
+
+    def test_dropped_container_records_alone_fail_nothing(self):
+        # With the server's count at 0, dropped records hide no OOM kill.
+        self.summary(container_exit=0)
+        self.final_diagnostics(containers_dropped=True, oom_killed_total=0, last_oom_container=None)
+        report = self.mutmut_run("0")
+        self.assertEqual((verdict(report)[0], report["meta"].get("warnings")), (0, None))
+        # An older server has no count: the run keeps its verdict and the summary says what it cannot see.
+        self.final_diagnostics(containers_dropped=True)
+        report = self.mutmut_run("0")
+        self.assertEqual(verdict(report)[0], 0)
+        self.assertIn("WARNING: older container records were dropped; an OOM kill among them is not visible: "
+                      "update progon-server", summary_lines(report)[0])
+
+    def test_an_oom_kill_goes_before_the_failures_it_causes_but_not_before_a_cancel(self):
+        self.summary(container_exit=1, oom_containers={"mutant-worker": 137})
+        report = self.mutmut_run("1", "    calc.core.x_more__mutmut_1: not checked\n")
+        self.assertEqual([n for n, _ in self.failures(report)], ["test", "test"])
+        self.assertTrue(self.failures(report)[0][1].startswith("container mutant-worker was OOM-killed (exit 137)"))
+        self.assertIn("the tool exited 1 with 1 mutant(s) not run", self.failures(report)[1][1])
+        self.summary(run_state="timeout", oom_containers={"mutant-worker": 137})
+        self.stages(("test", "start", "", "1"))
+        self.assertEqual(verdict(self.finalize()), (EXIT_INFRASTRUCTURE, "INFRASTRUCTURE FAILURE"))
+        self.summary(run_state="interrupted", oom_containers={"mutant-worker": 137})
+        report = self.finalize(cancelled=True)
+        self.assertEqual(verdict(report)[1], "CANCELLED")
+        self.assertIn("container mutant-worker was OOM-killed", self.failures(report)[-1][1])
+
+    def test_an_oom_killed_fixture_fails_the_run_and_a_plain_exit_fails_nothing(self):
+        self.summary(container_exit=90)
+        self.stages(("fixture", "start", "", "1"), ("fixture", "ok", "0", "2"), ("preparation", "start", "", "3"),
+                    ("preparation", "fail", "1", "4"))
+        self.diagnostics({"name": "progon-1-pg", "exit_code": 137, "oom_killed": True})
+        failures = self.failures(self.finalize())
+        self.assertEqual([n for n, _ in failures], ["preparation", "preparation"])
+        self.assertTrue(failures[0][1].startswith("container progon-1-pg was OOM-killed (exit 137)"))
+        self.summary()
+        self.stages(("fixture", "start", "", "1"), ("fixture", "ok", "0", "2"), ("test", "start", "", "3"),
+                    ("test", "done", "0", "4"))
+        self.passing_go_report()
+        stage = self.failed_stage(self.finalize())
+        self.assertEqual((stage["name"], stage["reason"][:40]), ("test", "container progon-1-pg was OOM-killed (ex"))
+        self.diagnostics({"name": "progon-1-pg", "exit_code": 1, "oom_killed": False},
+                         {"name": "started-by-a-test", "exit_code": 137, "oom_killed": False})
+        report = self.finalize()
+        self.assertEqual([s for s in report["stages"] if s["status"] == "fail"], [])
+        self.assertEqual(verdict(report)[0], 0)
 
     def test_cancelled(self):
         self.summary(run_state="interrupted")
@@ -160,7 +425,7 @@ class FinalizeTest(unittest.TestCase):
 
     def test_initial_test_run_failure_of_stryker_js_is_a_failed_test_not_infrastructure(self):
         from progon.adapters.stryker_js import StrykerJsAdapter
-        self.summary()
+        self.summary(container_exit=1)
         self.stages(("test", "start", "", "1"), ("test", "done", "1", "40"))
         shutil.copytree(INITIAL_RUN / "stryker-js", self.run_dir / "results" / "stryker-js")
         report = model.new_report({"run_id": "demo-mutation-1", "project": "demo", "kind": "mutation"})
@@ -207,7 +472,7 @@ class FinalizeTest(unittest.TestCase):
         self.assertEqual(report["meta"]["broker"], dict(live, live=True))
         shutil.copy(DIAGNOSTICS, self.run_dir / DIAGNOSTICS_FILE)
         report = self.finalize(cancelled=True, live_broker=live)
-        self.assertNotIn("live", report["meta"]["broker"])  # the read before release wins
+        self.assertNotIn("live", report["meta"]["broker"])  # the final read, after the release, wins
         self.assertEqual(report["meta"]["broker"]["refused"], 2)
 
 
