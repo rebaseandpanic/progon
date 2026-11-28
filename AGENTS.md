@@ -87,6 +87,8 @@ separately and released with tags `client-vX.Y.Z` and `server-vX.Y.Z`.
 
   A new or removed document is added to or removed from this table and from
   the "Documentation" table in `README.md`.
+- `CHANGELOG.md`: one line per entry, no hard wraps (the release notes are taken from it as is), and every
+  entry ends with the id of its task in parentheses, e.g. `(progon-24)`.
 - Everything in the repository is in English.
 
 ## Build and static checks
