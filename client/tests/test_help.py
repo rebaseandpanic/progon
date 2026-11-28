@@ -13,7 +13,7 @@ from pathlib import Path
 from unittest import mock
 
 from progon import cli, help as help_topics, model
-from progon.errors import EXIT_USAGE
+from progon.errors import EXIT_USAGE, UsageError
 
 CHECKOUT = Path(__file__).resolve().parent.parent
 # A stable heading of each topic's document, not its full text.
@@ -65,6 +65,17 @@ class CheckoutHelpTest(unittest.TestCase):
         code, out, _ = run_main(["--help"])
         self.assertEqual(code, 0)
         self.assertIn("Run options", out)
+
+
+def shell_lines(markdown):
+    """The lines of the ```sh blocks of a markdown text."""
+    lines, inside = [], None
+    for line in markdown.splitlines():
+        if line.startswith("```"):
+            inside = None if inside is not None else line.strip("`").strip()
+        elif inside == "sh":
+            lines.append(line)
+    return lines
 
 
 # The synopsis each command's help starts with: the command line of the brief, not the help text itself.
@@ -123,26 +134,73 @@ class CommandHelpTest(unittest.TestCase):
                 self.assertEqual(by_topic, by_flag)
 
     def test_a_command_help_needs_no_readable_configuration(self):
+        self.add_run("20261128-101010-aaaa")
+        self.assertEqual(run_main(["status", "last"])[0], 0)  # control: a valid configuration reads the run
         (self.root / "none.toml").write_text("[vm\n")  # not TOML
-        self.assertEqual(run_main(["status", "last"])[0], EXIT_USAGE)  # the configuration really is broken
+        self.assertEqual(run_main(["status", "last"])[0], EXIT_USAGE)  # the configuration now stops the command
         code, out, _ = run_main(["status", "--help"])
         self.assertEqual(code, 0)
         self.assertTrue(out.startswith(SYNOPSES["status"]))
 
     def test_a_reference_that_starts_with_a_dash_never_names_a_run(self):
-        self.add_run("--help-1")  # a directory so named would match `--he` as a prefix
-        for argv in (["status", "--he"], ["show", "--he"], ["wait", "--he"], ["cancel", "--he"]):
+        # Run directories named like options: a prefix (`--he`) or the exact name would find them in the store.
+        for run_id in ("--help-1", "--help", "--bogus"):
+            self.add_run(run_id)
+        self.add_run("20261128-101010-aaaa")
+        self.assertEqual(run_main(["status", "20261128-101010-aaaa"])[0], 0)  # control: the store is readable
+        for argv in (["status", "--he"], ["show", "--he"], ["wait", "--he"], ["cancel", "--he"],
+                     ["status", "--bogus"], ["show", "--bogus"], ["wait", "--bogus"], ["cancel", "--bogus"]):
             with self.subTest(argv=argv):
                 code, out, _ = run_main(argv)
                 self.assertEqual((code, out), (EXIT_USAGE, ""))
+        code, out, _ = run_main(["wait", "--help"])
+        self.assertEqual(code, 0)
+        self.assertTrue(out.startswith(SYNOPSES["wait"]))
 
-    def test_a_run_prints_the_run_usage_but_help_after_double_dash_is_the_tools(self):
+    def demo_profile(self):
+        (self.root / "repo").mkdir()
+        (self.root / "demo.toml").write_text('schema = 1\nroot = "repo"\n[defaults]\n'
+                                             'adapter = "python"\nimage = "python:3.13"\n[kind.unit]\n'
+                                             '[kind.unit.options]\nmode = "pytest"\n')
+        os.environ["PROGON_PROFILE_PATH"] = str(self.root)
+
+    def test_help_after_double_dash_or_as_an_option_value_is_not_progon_help(self):
+        self.demo_profile()
+        code, out, _ = run_main(["check", "demo", "unit", "--", "-k", "--help"])
+        self.assertEqual(code, 0, out)
+        self.assertIn("-k --help)", out)  # the selection: the keyword goes to pytest
+        (self.root / "--help").write_text((self.root / "demo.toml").read_text())
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.root)
+        # A profile file named --help: read as the value of --profile (its project is then `--help`, not `demo`).
+        code, out, err = run_main(["check", "demo", "unit", "--profile", "--help"])
+        self.assertEqual((code, out), (EXIT_USAGE, ""))
+        self.assertIn("profile --help is for project '--help'", err)
+
+    def test_a_run_passes_help_after_double_dash_to_the_tool(self):
+        self.demo_profile()
+        os.environ.update({"PROGON_VM_HOSTS": "u@h1", "PROGON_VM_ROOT": "/srv/progon"})
+        prepared = []
+
+        def prepare(config, profile, adapter, selection, options):
+            prepared.append(selection)
+            raise UsageError("stopped before the VMs")
+
+        with mock.patch("progon.cli.auto_update"), mock.patch("progon.server.local_transport"), \
+                mock.patch("progon.orchestrate.prepare", side_effect=prepare):
+            code, _, _ = run_main(["demo", "unit", "--", "-k", "--help"])
+        self.assertEqual(code, EXIT_USAGE)
+        self.assertEqual([s["keyword"] for s in prepared], ["--help"])
+
+    def test_a_run_prints_the_run_usage(self):
         code, out, _ = run_main(["demo", "unit", "--help"])
         self.assertEqual(code, 0)
         self.assertIn("Run options", out)
-        code, out, _ = run_main(["check", "nosuch", "unit", "--", "--help"])
-        self.assertEqual(code, EXIT_USAGE)  # the profile is looked for: no help was taken
-        self.assertFalse(out.startswith(SYNOPSES["check"]))
+
+    def test_the_overview_names_command_help(self):
+        out = run_main(["help"])[1]
+        self.assertIn("progon help <command>", out)
+        self.assertIn("progon <command> --help", out)
 
 
 @unittest.skipUnless(shutil.which("sh"), "sh is not installed in this environment")
@@ -168,6 +226,19 @@ class PyzHelpTest(unittest.TestCase):
         result = self.run_pyz("help", "profiles")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("\n## Minimal profiles\n", result.stdout)
+
+    def test_help_start_waits_for_several_runs_with_one_command(self):
+        # What the agent reads in `progon help start` (the runbook, from the shipped pyz): the commands it runs.
+        result = self.run_pyz("help", "start")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        commands = [line.split("#")[0].strip() for line in shell_lines(result.stdout)]
+        waits = [c.split()[2:] for c in commands if c.startswith("progon wait ")]
+        self.assertTrue(any(len(ids) >= 2 and not any(i.startswith("-") for i in ids) for ids in waits), waits)
+        self.assertIn(["--all"], waits)
+        self.assertIn(["<group>"], waits)
+        self.assertTrue(any(c.endswith("--background") for c in commands), commands)
+        for command in commands:
+            self.assertFalse({"pgrep", "sleep"} & set(command.split()), command)
 
     def test_every_topic_is_shipped(self):
         for topic, heading in HEADINGS.items():

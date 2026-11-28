@@ -1224,13 +1224,26 @@ def _asks_help(argv):
     command, rest = argv[0], argv[1:]
     if command in help_topics.COMMAND_HELP:
         if command == "check":
-            options = rest[:rest.index("--")] if "--" in rest else rest
-            return help_topics.COMMAND_HELP[command] if "--help" in options or rest[:1] == ["-h"] else None
+            return help_topics.COMMAND_HELP[command] if rest[:1] == ["-h"] or _run_asks_help(rest) else None
         return help_topics.COMMAND_HELP[command] if any(arg in HELP_FLAGS for arg in rest) else None
     if command in COMMANDS:
         return None
-    options = rest[:rest.index("--")] if "--" in rest else rest
-    return USAGE if "--help" in options else None
+    return USAGE if _run_asks_help(rest) else None
+
+
+def _run_asks_help(args):
+    """Whether the arguments of a run or `check` hold `--help` as an option: before `--`, and not as the value of a
+    run option that takes one (`--profile --help` names a file)."""
+    index = 0
+    while index < len(args):
+        token = args[index]
+        if token == "--":
+            return False
+        if token == "--help":
+            return True
+        option = RUN_OPTIONS.get(token)
+        index += 2 if option and option[1] else 1
+    return False
 
 
 def _main(argv):

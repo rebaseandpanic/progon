@@ -161,11 +161,21 @@ Fix the profile until the run is green or fails only on real tests, then commit
 Long runs: `progon <project> <kind> --background` returns a run id at once;
 `progon status <run>` prints one line, `progon wait <run>` the summary.
 Several runs at once: start each with `--background`, then wait for all of them
-with one command, `progon wait <run1> <run2> <run3>` (or a group id, or `--all`):
-it prints each summary as its run ends and exits with the worst code. Do not
-write your own polling loop (`pgrep`, `sleep` cycles): a `pgrep -f` loop can match
-itself and never end. An agent whose shell wakes it when a background command
-exits (Claude Code) runs that one `progon wait ...` as its background command.
+with one command; it prints each summary as its run ends and exits with the worst
+code:
+
+```sh
+progon <project> unit --background          # started <run1> in the background
+progon <project> integration --background   # started <run2> in the background
+progon wait <run1> <run2>                   # every run named, in one command
+progon wait <group>                         # every part of a split run
+progon wait --all                           # every run of this machine still going
+```
+
+Do not write your own polling loop (`pgrep`, `sleep` cycles): a `pgrep -f` loop
+can match itself and never end. An agent whose shell wakes it when a background
+command exits (Claude Code) runs that one `progon wait <run1> <run2>` as its
+background command.
 Each command's arguments: `progon <command> --help` or `progon help <command>`.
 Output contract and every `show` view: [`client/README.md`](../README.md#output-contract)
 in the progon repository (it is not a `progon help` topic).
