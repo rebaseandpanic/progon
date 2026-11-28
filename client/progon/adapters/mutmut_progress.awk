@@ -13,9 +13,11 @@
 		total = substr(part, index(part, "/") + 1)
 		sub(/ .*/, "", total)
 		survived = ""
-		i = index($0, "\360\237\231\201 ")
+		mark = "\360\237\231\201 "   # the survived emoji and a space
+		i = index($0, mark)
 		if (i > 0) {
-			survived = substr($0, i + 5)
+			# length(mark), not a byte count: in a UTF-8 locale awk counts characters
+			survived = substr($0, i + length(mark))
 			sub(/ .*/, "", survived)
 		}
 		if (survived != "") {
