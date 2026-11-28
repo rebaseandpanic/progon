@@ -132,8 +132,8 @@ place of `progon`.
   the reason.
 - Server unit tests need no Docker: `server/tests/support.py` injects an
   in-memory Docker and doubles of the broker and image preparation.
-- mutmut has no diff mode: target mutants by name pattern; "no mutants found"
-  does not prove a test is sensitive.
+- mutmut itself has no diff mode; progon's `--since` selects the changed functions by name (function
+  granularity, `client/docs/profiles.md`). "no mutants found" does not prove a test is sensitive.
 
 ## Commits
 
