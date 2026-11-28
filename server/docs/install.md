@@ -234,7 +234,8 @@ sh ./rollout.sh --client-pyz ./progon.pyz /srv/progon tester@vm1.example.com vm1
 
 For each VM in turn it drains it (reason "rolling update"), runs `drain --status` every
 `--poll` seconds (default 30) until no grant has a run under way or about to start (state `running` or
-`offered`), printing the grants it waits for (id, task, state, deadline). A grant whose run is over (`exited`,
+`offered`), printing the grants it waits for (id, task, state, deadline) on the first poll and again only when
+the set of awaited grants changes (a grant id or a state; a changed deadline alone is not printed). A grant whose run is over (`exited`,
 its owner has not fetched the results yet; or released or expired with its cleanup pending) has no running
 container and only files under `runs/`, which an install does not touch: the script does not wait for it and
 says how many there are. Then it runs `install.sh`, checks that `hello` names the versions of the pyz it installed and that

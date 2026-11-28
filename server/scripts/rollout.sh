@@ -14,7 +14,8 @@
 #
 # For each VM in the order given: `drain` (reason "rolling update"); `drain --status` every --poll seconds until no
 # grant has a run under way or about to start (state `running` or `offered`; a finished one, `exited` with its results
-# not fetched yet, keeps only files under runs/ and is not waited for), printing the grants it waits for; install.sh with the VM's SERVER_TOML and both pyz; `hello` must name the versions of these pyz and `status`
+# not fetched yet, keeps only files under runs/ and is not waited for), printing the grants it waits for on the first
+# poll and again only when their ids or states change; install.sh with the VM's SERVER_TOML and both pyz; `hello` must name the versions of these pyz and `status`
 # must answer; then `undrain`. At most one VM is drained at a time. On any failure the walk stops and that VM stays
 # drained (the script prints how to undrain it); the VMs after it are not touched. A VM drained before the walk is
 # accepted only first in the list (to resume a stopped walk): another one stops the script before it changes
@@ -159,21 +160,25 @@ print("null" if value is None else str(value).lower() if isinstance(value, bool)
 }
 
 # busy: the grants of a `drain --status` document on stdin that the install waits for, one per line (none: no
-# line), followed by a line `other N` with the count of grants it does not wait for. It waits for a grant whose
-# run is under way or may still start (`running`, `offered`); a finished run (`exited`: its results not fetched
-# yet; or released or expired with a cleanup pending) has no running container and keeps only files under runs/,
-# which an install does not touch.
+# line), followed by a line `other N` with the count of grants it does not wait for and a line `set ...`: the
+# (grant id, state) pairs of the awaited grants, sorted, so that two answers with the same grants in the same
+# states give the same line whatever their order and deadlines. It waits for a grant whose run is under way or may
+# still start (`running`, `offered`); a finished run (`exited`: its results not fetched yet; or released or expired
+# with a cleanup pending) has no running container and keeps only files under runs/, which an install does not touch.
 busy() {
     python3 -c 'import json, sys
 document = json.loads(sys.stdin.read().strip().splitlines()[-1])
 other = 0
+awaited = []
 for grant in document.get("grants") or []:
     if grant.get("state") in ("running", "offered"):
         print("  %s task=%s state=%s deadline=%s" % (grant.get("grant_id"), grant.get("task"), grant.get("state"),
               grant.get("deadline")))
+        awaited.append("%s:%s" % (grant.get("grant_id"), grant.get("state")))
     else:
         other += 1
-print("other %d" % other)'
+print("other %d" % other)
+print("set %s" % " ".join(sorted(awaited)))'
 }
 
 now() {
@@ -246,6 +251,7 @@ while [ $# -gt 0 ]; do
     [ "$(printf '%s\n' "$answer" | field draining)" = true ] || stop "$host" "drain failed: $answer"
     echo "$host: drained"
 
+    shown=  # the `set` line of the grants last printed for this VM: the list is printed again only when it changes
     while :; do
         answer=$(remote "$host" drain --status) || stop "$host" "drain --status failed: $answer"
         ours "$answer" || lifted "$host" "the drain of this rollout is gone (undrained or replaced); nothing installed"
@@ -253,8 +259,12 @@ while [ $# -gt 0 ]; do
         waiting=$(printf '%s\n' "$grants" | grep -c '^  ' || :)
         other=$(printf '%s\n' "$grants" | sed -n 's/^other //p')
         [ "$waiting" -eq 0 ] && break
-        echo "$host: waiting for $waiting grant(s) with a run under way or about to start:"
-        printf '%s\n' "$grants" | grep '^  '
+        awaited=$(printf '%s\n' "$grants" | sed -n 's/^set //p')
+        if [ "$awaited" != "$shown" ]; then
+            echo "$host: waiting for $waiting grant(s) with a run under way or about to start:"
+            printf '%s\n' "$grants" | grep '^  '
+            shown=$awaited
+        fi
         left=$(( deadline - $(now) ))
         if [ "$left" -le 0 ]; then
             stop "$host" "grants with a run remain after ${wait_seconds} s (listed above)"
