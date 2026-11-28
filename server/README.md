@@ -16,8 +16,8 @@ grant's broker process lives as long as the grant. On an idle VM a grant whose c
 the next of these calls.
 
 `scripts/build-pyz.sh` builds `dist/progon-server.pyz`. `scripts/install.sh HOST ROOT
-SERVER_TOML [CLIENT_PYZ]` installs it with the client pyz (default:
-`../client/dist/progon.pyz`) and a local `server.toml` into a root on a VM,
+SERVER_TOML [CLIENT_PYZ [SERVER_PYZ]]` installs it (default: `progon-server.pyz` next to
+the script, else `dist/`) with the client pyz (default: `../client/dist/progon.pyz`) and a local `server.toml` into a root on a VM,
 each file renamed into place, then runs `hello` and `status` there; it refuses a
 `server.toml` whose `runner_uid`/`runner_gid` differ from the ssh user's uid/gid on
 the host (`PROGON_INSTALL_OTHER_RUNNER=1` allows it), and a non-empty directory that

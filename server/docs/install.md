@@ -121,7 +121,15 @@ server/scripts/build-pyz.sh     # server/dist/progon-server.pyz
 server/scripts/install.sh tester@vm1.example.com /srv/progon vm1.server.toml
 ```
 
-`install.sh HOST ROOT SERVER_TOML [CLIENT_PYZ]`:
+From the files of a GitHub Release instead of a checkout: download `progon-server.pyz`,
+`install.sh` and `SHA256SUMS` of a server release into one folder, and `progon.pyz` of
+the latest client release, check them with `sha256sum -c SHA256SUMS`, then
+
+```sh
+sh ./install.sh tester@vm1.example.com /srv/progon vm1.server.toml ./progon.pyz
+```
+
+`install.sh HOST ROOT SERVER_TOML [CLIENT_PYZ [SERVER_PYZ]]`:
 
 - `HOST` is the SSH destination; an IPv6 address bare (`tester@2001:db8::10`), the
   script adds the brackets scp needs;
@@ -129,7 +137,9 @@ server/scripts/install.sh tester@vm1.example.com /srv/progon vm1.server.toml
   `/` is dropped); it must not exist, be empty, or already be a progon-server root
   (it holds `bin/progon-server.pyz`). Every VM a client uses has its root at the same
   path (`vm.root` is one value);
-- `CLIENT_PYZ` defaults to `client/dist/progon.pyz` of the same checkout.
+- `CLIENT_PYZ` defaults to `client/dist/progon.pyz` of the same checkout;
+- `SERVER_PYZ` defaults to `progon-server.pyz` in the folder of `install.sh` (a
+  downloaded release), else `server/dist/progon-server.pyz` of the same checkout.
 
 It checks that `SERVER_TOML` is TOML and that its `runner_uid`/`runner_gid` are the
 SSH user's on the VM, creates `ROOT/bin` and `ROOT/dist`, copies

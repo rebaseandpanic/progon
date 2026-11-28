@@ -83,6 +83,7 @@ separately and released with tags `client-vX.Y.Z` and `server-vX.Y.Z`.
   | `CONTRIBUTING.md` | running the tests without VMs, checks, bug reports, pull requests |
   | `SECURITY.md` | trust model, run hardening, reporting a vulnerability |
   | `CHANGELOG.md` | releases of the client and the server |
+  | `RELEASING.md` | versions, tags, how a release is made, release files |
 
   A new or removed document is added to or removed from this table and from
   the "Documentation" table in `README.md`.

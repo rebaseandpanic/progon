@@ -143,7 +143,7 @@ Every key and option: [client/docs/profiles.md](client/docs/profiles.md).
 
 Also planned: disk autonomy on the VMs (eviction of unused runner images,
 free-space thresholds, disk state in `status`), a pool list served by the VMs
-so a client needs one address, and public CI for this repository.
+so a client needs one address.
 
 ## progon, CI and local runs
 
@@ -195,6 +195,7 @@ so a client needs one address, and public CI for this repository.
 | [CONTRIBUTING.md](CONTRIBUTING.md) | contributors | running the tests without VMs, checks, bug reports, pull requests |
 | [SECURITY.md](SECURITY.md) | everyone | trust model, what a run is hardened against, reporting a vulnerability |
 | [CHANGELOG.md](CHANGELOG.md) | everyone | releases of the client and the server |
+| [RELEASING.md](RELEASING.md) | maintainers | versions, tags, how a release is made, release files |
 
 ## License
 

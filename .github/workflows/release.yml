@@ -1,0 +1,207 @@
+name: Release
+
+# Publishes a GitHub Release of one half (client or server) from its tag:
+# client-vX.Y.Z or server-vX.Y.Z.
+# The rules (versions, tags, what is refused) are in RELEASING.md; keep the
+# two in step.
+#
+# Order of work: the tag is checked first (verify), then the CI workflow runs
+# on the tagged commit, then the release job, gated by the `release`
+# environment, builds the half's pyz and creates the Release. Nothing is
+# published before the last step.
+
+on:
+  push:
+    tags:
+      - "client-v*"
+      - "server-v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Check the tag
+    runs-on: ubuntu-24.04
+    outputs:
+      half: ${{ steps.tag.outputs.half }}
+      version: ${{ steps.tag.outputs.version }}
+      notes: ${{ steps.changelog.outputs.notes }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # main's history and all tags
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Check the tag, its commit and the version in code
+        id: tag
+        shell: bash
+        run: |
+          set -euo pipefail
+          re='^(client|server)-v((0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*))$'
+          if ! [[ "$TAG" =~ $re ]]; then
+            echo "::error::Tag $TAG is not client-vX.Y.Z or server-vX.Y.Z (RELEASING.md)."
+            exit 1
+          fi
+          half="${BASH_REMATCH[1]}"
+          version="${BASH_REMATCH[2]}"
+          commit="$(git rev-parse "refs/tags/${TAG}^{commit}")"
+
+          if ! git merge-base --is-ancestor "$commit" "origin/${DEFAULT_BRANCH}"; then
+            echo "::error::The commit of $TAG ($commit) is not on the history of ${DEFAULT_BRANCH}."
+            exit 1
+          fi
+
+          case "$half" in
+            client) code="$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import progon; print(progon.VERSION)' client)"
+                    where="client/progon/__init__.py (VERSION)" ;;
+            server) code="$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import progon_server; print(progon_server.SERVER_VERSION)' server)"
+                    where="server/progon_server/__init__.py (SERVER_VERSION)" ;;
+          esac
+          if [ "$code" != "$version" ]; then
+            echo "::error::Tag $TAG is version $version, but $where says $code."
+            exit 1
+          fi
+
+          # A missing Release is the only answer that lets the run go on; any
+          # other failure to ask stops it.
+          if out="$(gh release view "$TAG" --json tagName 2>&1)"; then
+            echo "::error::A GitHub Release $TAG already exists. Tags are never moved or reused: release the next version."
+            exit 1
+          elif [[ "$out" != *"release not found"* ]]; then
+            echo "::error::Could not check whether Release $TAG exists: $out"
+            exit 1
+          fi
+
+          {
+            echo "half=$half"
+            echo "version=$version"
+          } >> "$GITHUB_OUTPUT"
+          echo "$TAG: $half $version, commit $commit"
+
+      - name: Take the release notes from CHANGELOG.md
+        id: changelog
+        shell: bash
+        env:
+          HALF: ${{ steps.tag.outputs.half }}
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          set -euo pipefail
+          case "$HALF" in client) section="## Client" ;; server) section="## Server" ;; esac
+          # The entry is `### X.Y.Z - date` in the half's section, up to the
+          # next `###` or `##` heading; `#### Upgrade notes` belongs to it.
+          awk -v section="$section" -v heading="### $VERSION" '
+            $0 == section { in_section = 1; next }
+            in_section && /^## / { exit }
+            in_section && ($0 == heading || index($0, heading " ") == 1) { found = 1; next }
+            found && /^##+ / && !/^####/ { exit }
+            found { print }
+          ' CHANGELOG.md | sed -e '/./,$!d' > "$RUNNER_TEMP/notes.md"
+          if ! grep -q '[^[:space:]]' "$RUNNER_TEMP/notes.md"; then
+            echo "::error::CHANGELOG.md has no entry '### $VERSION' under '$section'."
+            exit 1
+          fi
+          delimiter="NOTES_$(openssl rand -hex 16)"
+          {
+            echo "notes<<$delimiter"
+            cat "$RUNNER_TEMP/notes.md"
+            echo "$delimiter"
+          } >> "$GITHUB_OUTPUT"
+          cat "$RUNNER_TEMP/notes.md"
+
+  ci:
+    name: CI on the tagged commit
+    needs: verify
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    name: Publish the GitHub Release
+    needs: [verify, ci]
+    runs-on: ubuntu-24.04
+    environment: release
+    permissions:
+      contents: write   # create the GitHub Release and upload its files
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+      HALF: ${{ needs.verify.outputs.half }}
+      VERSION: ${{ needs.verify.outputs.version }}
+      NOTES: ${{ needs.verify.outputs.notes }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build the pyz and check what it names
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -n "$(git status --porcelain)" ]; then
+            echo "::error::The checkout is not clean before the build:"
+            git status --porcelain
+            exit 1
+          fi
+          short="$(git rev-parse --short=7 HEAD)"
+          assets="$RUNNER_TEMP/assets"
+          mkdir -p "$assets"
+
+          case "$HALF" in
+            client)
+              line="$(client/scripts/build-pyz.sh | tail -n 1)"
+              echo "$line"
+              case "$line" in
+                "progon ${VERSION}+${short} built "*) ;;
+                *) echo "::error::The client pyz says '$line', expected progon ${VERSION}+${short} (not -dirty)."; exit 1 ;;
+              esac
+              cp client/dist/progon.pyz "$assets/progon.pyz"
+              ;;
+            server)
+              server/scripts/build-pyz.sh
+              root="$RUNNER_TEMP/progon-root"
+              mkdir -p "$root/bin" "$root/dist"
+              cp server/dist/progon-server.pyz "$root/bin/progon-server.pyz"
+              got="$(python3 "$root/bin/progon-server.pyz" hello --protocol 1 \
+                       | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["server_version"])')"
+              if [ "$got" != "${VERSION}+${short}" ]; then
+                echo "::error::The server pyz says server_version '$got', expected ${VERSION}+${short} (not -dirty)."
+                exit 1
+              fi
+              echo "progon-server $got"
+              cp server/dist/progon-server.pyz "$assets/progon-server.pyz"
+              cp server/scripts/install.sh "$assets/install.sh"
+              ;;
+          esac
+
+          (cd "$assets" && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)
+
+      # ---- From here on the Release is published. ----------------------------
+
+      - name: Create the GitHub Release
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$HALF" in client) name="progon client" ;; server) name="progon-server" ;; esac
+          printf '%s\n' "$NOTES" > "$RUNNER_TEMP/notes.md"
+          gh release create "$TAG" --verify-tag --title "$name $VERSION" --notes-file "$RUNNER_TEMP/notes.md" \
+            "$RUNNER_TEMP"/assets/* \
+            || { echo "::error::The Release $TAG was not created completely. Remove a leftover draft or incomplete Release of $TAG (not the tag) and re-run this job (RELEASING.md, After a failure)."; exit 1; }

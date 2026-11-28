@@ -3,7 +3,8 @@
 All notable changes are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The client and the
 server are versioned separately; each has its own section and its own tags
-(`client-vX.Y.Z`, `server-vX.Y.Z`).
+(`client-vX.Y.Z`, `server-vX.Y.Z`). How versions are chosen and releases are
+made: [RELEASING.md](RELEASING.md).
 
 ## Client
 

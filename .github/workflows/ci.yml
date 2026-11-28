@@ -1,0 +1,64 @@
+name: CI
+
+# Static checks, the unit tests of both halves and both builds, without VMs
+# (CONTRIBUTING.md). The release workflow calls this workflow on the tagged
+# commit, so a release passes the same checks as a pull request.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Python ${{ matrix.python }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Static checks
+        run: python3 -m compileall -q client server
+
+      # The tests import their package from the directory above tests/.
+      # A client test that needs a missing tool (sh, awk, git) skips itself.
+      - name: Client unit tests
+        working-directory: client
+        run: python3 -m unittest discover -s tests -t . -p 'test_*.py'
+
+      - name: Server unit tests
+        working-directory: server
+        run: python3 -m unittest discover -s tests -t . -p 'test_*.py'
+
+      # Each build script ends by running what it built: the client prints
+      # `progon version`, the server prints the path of its pyz.
+      - name: Build the client pyz
+        run: client/scripts/build-pyz.sh
+
+      - name: Build the server pyz
+        run: server/scripts/build-pyz.sh
+
+      # Both pyz in the install layout of a VM (server/docs/install.md §4):
+      # `hello` reads no server.toml and names both versions.
+      - name: Run the built pyz
+        run: |
+          set -eu
+          python3 client/dist/progon.pyz version
+          root="$RUNNER_TEMP/progon-root"
+          mkdir -p "$root/bin" "$root/dist"
+          cp server/dist/progon-server.pyz "$root/bin/progon-server.pyz"
+          cp client/dist/progon.pyz "$root/dist/progon.pyz"
+          python3 "$root/bin/progon-server.pyz" hello --protocol 1

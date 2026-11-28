@@ -1,13 +1,15 @@
 #!/bin/sh
 # Install progon-server and the progon client into a root on a VM (protocol §2, docs/install.md).
 #
-# Usage: scripts/install.sh HOST ROOT SERVER_TOML [CLIENT_PYZ]
+# Usage: scripts/install.sh HOST ROOT SERVER_TOML [CLIENT_PYZ [SERVER_PYZ]]
 #   HOST         ssh destination, e.g. tester@vm1.example or tester@2001:db8::10
 #   ROOT         absolute path of the root on the VM, e.g. /srv/progon
 #   SERVER_TOML  local server.toml for that VM (site data: keep it out of git)
 #   CLIENT_PYZ   local progon.pyz; default: client/dist/progon.pyz of this checkout
+#   SERVER_PYZ   local progon-server.pyz; default: progon-server.pyz next to this script
+#                (the files of a server release in one folder), else dist/ of this checkout
 #
-# Installs <ROOT>/bin/progon-server.pyz (from dist/, built by scripts/build-pyz.sh),
+# Installs <ROOT>/bin/progon-server.pyz (SERVER_PYZ, see above; scripts/build-pyz.sh builds dist/),
 # <ROOT>/dist/progon.pyz and <ROOT>/server.toml. Each file is copied under a
 # temporary name and renamed into place, so a command running during the install
 # sees either the old or the new file. A ROOT that exists and is not empty must
@@ -21,15 +23,22 @@
 # The ssh environment (agent socket) is the caller's.
 set -eu
 
-if [ $# -lt 3 ] || [ $# -gt 4 ]; then
-    echo "usage: $0 HOST ROOT SERVER_TOML [CLIENT_PYZ]" >&2
+if [ $# -lt 3 ] || [ $# -gt 5 ]; then
+    echo "usage: $0 HOST ROOT SERVER_TOML [CLIENT_PYZ [SERVER_PYZ]]" >&2
     exit 2
 fi
 host=$1
 root=${2%/}
 server_toml=$3
-here=$(cd "$(dirname "$0")/.." && pwd)
-server_pyz=$here/dist/progon-server.pyz
+scripts=$(cd "$(dirname "$0")" && pwd)
+here=$(cd "$scripts/.." && pwd)
+if [ $# -ge 5 ]; then
+    server_pyz=$5
+elif [ -f "$scripts/progon-server.pyz" ]; then
+    server_pyz=$scripts/progon-server.pyz
+else
+    server_pyz=$here/dist/progon-server.pyz
+fi
 client_pyz=${4:-$here/../client/dist/progon.pyz}
 
 case "$root" in
@@ -41,7 +50,7 @@ case "$root" in
 esac
 for file in "$server_toml" "$server_pyz" "$client_pyz"; do
     if [ ! -f "$file" ]; then
-        echo "missing file: $file (build the pyz with scripts/build-pyz.sh)" >&2
+        echo "missing file: $file (build the pyz with scripts/build-pyz.sh, or pass it)" >&2
         exit 2
     fi
 done
