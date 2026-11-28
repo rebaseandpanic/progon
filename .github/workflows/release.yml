@@ -109,7 +109,7 @@ jobs:
             in_section && ($0 == heading || index($0, heading " ") == 1) { found = 1; next }
             found && /^##+ / && !/^####/ { exit }
             found { print }
-          ' CHANGELOG.md | sed -e '/./,$!d' > "$RUNNER_TEMP/notes.md"
+          ' CHANGELOG.md | sed -e '/./,$!d' | python3 -I .github/scripts/unwrap-notes.py > "$RUNNER_TEMP/notes.md"
           if ! grep -q '[^[:space:]]' "$RUNNER_TEMP/notes.md"; then
             echo "::error::CHANGELOG.md has no entry '### $VERSION' under '$section'."
             exit 1
