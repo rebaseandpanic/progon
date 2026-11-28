@@ -192,7 +192,7 @@ jobs:
               ;;
           esac
 
-          (cd "$assets" && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)
+          (cd "$assets" && sha256sum -- * > "SHA256SUMS.$HALF" && cat "SHA256SUMS.$HALF")
 
       # ---- From here on the Release is published. ----------------------------
 

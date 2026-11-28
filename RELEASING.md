@@ -84,11 +84,18 @@ the next release.
 
 | Release | Files |
 |---|---|
-| client (`client-v*`) | `progon.pyz`, `SHA256SUMS` |
-| server (`server-v*`) | `progon-server.pyz`, `install.sh`, `SHA256SUMS` |
+| client (`client-v*`) | `progon.pyz`, `SHA256SUMS.client` |
+| server (`server-v*`) | `progon-server.pyz`, `install.sh`, `SHA256SUMS.server` |
 
-Check the download first with `sha256sum -c SHA256SUMS` in the directory that
-holds the files.
+The checksum files have different names, so both releases can be downloaded
+into one folder; check with `sha256sum -c SHA256SUMS.client` and
+`sha256sum -c SHA256SUMS.server` there.
+
+Where to find them: the newest client release is the repository's "Latest"
+(`https://github.com/rebaseandpanic/progon/releases/latest/download/progon.pyz`);
+the newest server release is the newest `server-v*` tag on the Releases page
+(`gh release list --repo rebaseandpanic/progon`). Links to a specific version
+use its tag: `.../releases/download/<tag>/<file>`.
 
 - **Client:** a user's agent installs `progon.pyz` from a VM, which serves the
   client it was installed with ([client/docs/agent-runbook.md](client/docs/agent-runbook.md));

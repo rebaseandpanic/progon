@@ -122,8 +122,10 @@ server/scripts/install.sh tester@vm1.example.com /srv/progon vm1.server.toml
 ```
 
 From the files of a GitHub Release instead of a checkout: download `progon-server.pyz`,
-`install.sh` and `SHA256SUMS` of a server release into one folder, and `progon.pyz` of
-the latest client release, check them with `sha256sum -c SHA256SUMS`, then
+`install.sh` and `SHA256SUMS.server` of the newest server release (the newest `server-v*`
+on the Releases page, `gh release list`), and `progon.pyz` and `SHA256SUMS.client` of the
+latest client release (the repository's "Latest"), all into one folder; check them with
+`sha256sum -c SHA256SUMS.server` and `sha256sum -c SHA256SUMS.client`, then
 
 ```sh
 sh ./install.sh tester@vm1.example.com /srv/progon vm1.server.toml ./progon.pyz
