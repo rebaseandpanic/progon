@@ -195,7 +195,7 @@ class FakeDocker(DockerClient):
             self.containers[cid] = {
                 "Id": cid, "Name": "/" + name, "Image": self._image(body["Image"])["Id"], "Created": body,
                 "Config": {"Labels": body.get("Labels") or {}, "User": body.get("User", ""), "Image": body["Image"]},
-                "HostConfig": body.get("HostConfig") or {},
+                "HostConfig": self._stored_host_config(body.get("HostConfig") or {}),
                 "State": {"Status": "created", "Running": False, "Paused": False},
                 "NetworkSettings": {"Networks": {}, "Ports": {}},
                 # Like the daemon: the mounts of HostConfig.Mounts, a bind under its host path, a volume under its
@@ -288,14 +288,30 @@ class FakeDocker(DockerClient):
             return 200, dict(volume)
         return 404, {"message": "page not found"}
 
+    @staticmethod
+    def _stored_host_config(host):
+        """HostConfig as inspect gives it back: each of HostConfig.Mounts as the daemon encodes a `mount.Mount`,
+        whose `ReadOnly`, `Consistency`, `Source`, `BindOptions` and `VolumeOptions` are `omitempty` (a false
+        ReadOnly is left out, never sent as false or null)."""
+        host = json.loads(json.dumps(host))
+        mounts = host.get("Mounts")
+        if isinstance(mounts, list):
+            host["Mounts"] = [{key: value for key, value in mount.items()
+                               if key not in ("ReadOnly", "Consistency", "Source", "BindOptions", "VolumeOptions")
+                               or value}
+                              for mount in mounts]
+        return host
+
     def _mount_point(self, mount):
+        # A `MountPoint` of inspect: Type, Source, Destination, Mode, RW and Propagation are always there (Name and
+        # Driver only for a volume); a bind made through HostConfig.Mounts has Mode "" and Propagation "rprivate".
         if mount["Type"] == "volume":
             volume = self.volumes.get(mount["Source"]) or {}
             return {"Type": "volume", "Name": mount["Source"], "Source": volume.get("Mountpoint", ""),
-                    "Destination": go_clean(mount["Target"]), "Driver": "local",
-                    "RW": not mount.get("ReadOnly")}
+                    "Destination": go_clean(mount["Target"]), "Driver": "local", "Mode": "",
+                    "RW": not mount.get("ReadOnly"), "Propagation": ""}
         return {"Type": mount["Type"], "Source": mount["Source"], "Destination": go_clean(mount["Target"]),
-                "RW": not mount.get("ReadOnly")}
+                "Mode": "", "RW": not mount.get("ReadOnly"), "Propagation": "rprivate"}
 
     def _subpath_refusal(self, container):
         """Like the daemon at every start (moby `safepath.Join`): the volume's directory and the subpath below it

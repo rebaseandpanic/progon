@@ -616,7 +616,8 @@ class _Session:
         bases = self.bind_volume_bases()
         for mount in container.get("Mounts") or []:
             if isinstance(mount, dict) and mount.get("Type") == "volume" and mount.get("Name") in bases:
-                destination, writable = mount.get("Destination"), mount.get("RW")
+                # A `MountPoint` always has a bool RW; it is the daemon's own, never left null.
+                destination, writable = mount.get("Destination"), mount.get("RW") is not False
                 source = sources.get(_clean_target(destination), bases[mount["Name"]])
                 mount.clear()
                 mount.update(Type="bind", Source=source, Destination=destination, Mode="", RW=writable,
@@ -630,10 +631,12 @@ class _Session:
                 if isinstance(mount, dict) and mount.get("Type") == "bind":
                     mount["Source"] = self.runner_path(mount.get("Source"))
                 elif isinstance(mount, dict) and mount.get("Type") == "volume" and mount.get("Source") in bases:
-                    target, read_only = mount.get("Target"), mount.get("ReadOnly")
+                    target, read_only = mount.get("Target"), mount.get("ReadOnly") is True
                     source = sources.get(_clean_target(target), bases[mount["Source"]])
                     mount.clear()
-                    mount.update(Type="bind", Source=source, Target=target, ReadOnly=read_only,
+                    # As the daemon encodes a `mount.Mount`: ReadOnly is `omitempty`, left out when false (a null
+                    # breaks strict clients, progon-57).
+                    mount.update(Type="bind", Source=source, Target=target, **({"ReadOnly": True} if read_only else {}),
                                  BindOptions={"Propagation": "rprivate"})
             if isinstance(host.get("Binds"), list):
                 host["Binds"] = [self.runner_bind(bind) for bind in host["Binds"]]

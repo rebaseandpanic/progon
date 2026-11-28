@@ -649,6 +649,42 @@ class MountPolicyTest(PolicyCase):
                     self.assertNotIn(str(self.root), shown)
                     self.assertNotIn(PREFIX + "bind-", shown)
 
+    def test_inspect_gives_bind_mounts_the_types_docker_gives_them(self):
+        # progon-57: a bind of HostConfig.Mounts without ReadOnly came back as `"ReadOnly": null`, which strict
+        # clients refuse (Docker.DotNet: "The JSON value could not be converted to System.Boolean"). Docker leaves
+        # a false ReadOnly out (`omitempty`) and gives every MountPoint a string Mode and Propagation and a bool RW.
+        self.runner()
+        for part in ("data", "ro"):
+            (self.root / "runs" / GID / "repo" / part).mkdir(exist_ok=True)
+        self.create({"HostConfig": {
+            "Mounts": [{"Type": "bind", "Source": "/work/repo/data", "Target": "/data"},
+                       {"Type": "bind", "Source": "/work/repo/ro", "Target": "/ro", "ReadOnly": True}],
+            "Binds": ["/work/repo/data:/binds-rw", "/work/repo/ro:/binds-ro:ro", "/run/docker.sock:/var/run/docker.sock"],
+            "NanoCpus": 100_000_000, "Memory": 64 * MIB}}, name="strict")
+        inspected = self.handle("GET", "/containers/strict/json").body
+        listed = [item for item in self.handle("GET", "/containers/json?all=1").body if item["Names"] == ["/strict"]][0]
+        read_only = {"/data": False, "/ro": True, "/binds-rw": False, "/binds-ro": True, "/var/run/docker.sock": False}
+        host_mounts = {m["Target"]: m for m in inspected["HostConfig"]["Mounts"]}
+        self.assertEqual(sorted(host_mounts), sorted(read_only))
+        for target, mount in host_mounts.items():
+            with self.subTest(view="HostConfig.Mounts", target=target):
+                self.assertNotIn(None, mount.values())
+                self.assertEqual((mount["Type"], type(mount["Source"]), type(mount["Target"])), ("bind", str, str))
+                if read_only[target]:
+                    self.assertIs(mount["ReadOnly"], True)
+                else:
+                    self.assertNotIn("ReadOnly", mount)  # as Docker: a false ReadOnly is left out
+                self.assertEqual(mount.get("BindOptions"), {"Propagation": "rprivate"})
+        for view, value in (("inspect", inspected), ("list", listed)):
+            points = {m["Destination"]: m for m in value["Mounts"]}
+            self.assertEqual(sorted(points), sorted(read_only))
+            for destination, point in points.items():
+                with self.subTest(view=view, destination=destination):
+                    self.assertNotIn(None, point.values())
+                    self.assertEqual((point["Type"], type(point["Source"]), type(point["Mode"]),
+                                      type(point["Propagation"])), ("bind", str, str, str))
+                    self.assertIs(point["RW"], not read_only[destination])
+
     def test_a_container_gone_between_list_and_inspect_is_left_out_of_the_list(self):
         (self.root / "runs" / GID / "repo" / "data").mkdir()
         cid = self.create({"HostConfig": {"Binds": ["/work/repo/data:/data"]}}, name="gone").body["Id"]
