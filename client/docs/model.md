@@ -1,54 +1,91 @@
 # The normalized result model
 
-Every run produces `report.json` in its run directory. Adapters fill it; the
-core summarizes and shows it. Schema identifier: `progon/1`.
+Every finished run produces `report.json` in its run directory. Adapters fill
+it; the core summarizes and shows it. Schema identifier: `progon/1`. A command
+refused before a run was prepared (exit 64), or a supervisor killed before it
+wrote the file, leaves no report.
+
+A small, complete example (a Go mutation run with a fixture):
 
 ```json
 {
   "schema": "progon/1",
-  "meta": {"run_id": "...", "project": "...", "kind": "...", "adapter": "go", "selection": "-run TestX ./...",
-           "vm": "vm1", "grant_id": "...", "cleanup": "released", "seconds": 84,
-           "snapshot": {"repositories": [{"path": "...", "dest": ".", "head": "<sha>", "dirty": false, "files": 120}],
-                        "files": 120, "bytes": 51234},
+  "meta": {"run_id": "api-mut-20261115-161000-1a2b", "project": "api", "kind": "mut", "adapter": "gomutants",
+           "selection": "./calc", "progon_version": "0.6.24", "targets": ["./calc"],
+           "vm": "vm1", "grant_id": "60c929563207485ca00ee70d3aae9b42", "cleanup": "released", "seconds": 84,
+           "snapshot": {"repositories": [{"path": "/home/me/api", "dest": ".", "head": "4f1c2e9", "dirty": false,
+                                          "files": 120}], "files": 120, "bytes": 51234},
            "state": {"restored": ["gomutants-cache.json"], "saved": ["gomutants-cache.json"]},
-           "broker": {"refused": 2, "by": [["docker_api_error", 409, 1], ["broker_error", 503, 1]], "benign": [],
-                      "last": "2026-11-15T16:11:25.999355+00:00", "dropped": false,
+           "broker": {"refused": 1, "by": [["docker_api_error", 409, 1]], "benign": [["not_found", 404, 2]],
+                      "last": "2026-11-15T16:11:25+00:00",
+                      "first": {"code": "docker_api_error", "http_status": 409, "message": "POST /containers/create: conflict",
+                                "at": "2026-11-15T16:11:25+00:00"},
+                      "latest": [{"code": "docker_api_error", "http_status": 409,
+                                  "message": "POST /containers/create: conflict", "at": "2026-11-15T16:11:25+00:00"}],
+                      "dropped": false,
                       "containers": [{"name": "pg", "image": "postgres:17", "state": "exited", "exit_code": 137,
                                       "oom_killed": true, "removed": true}],
                       "containers_dropped": false}},
-  "stages": [{"name": "fixture", "status": "ok"}, {"name": "test", "status": "fail", "reason": "...", "log": "...",
-              "tail": ["...", "..."], "timeout": true}],
-  "results": {"tests": [ ... ]},
-  "mutation": {"mutants": [ ... ]},
-  "baseline": {"holds": true, "line": "...", "fail_to_pass": ["suite test"], "without": {"passed": 1, "failed": 1}}
+  "stages": [{"name": "fixture", "status": "ok"}, {"name": "test", "status": "ok"}],
+  "results": {"tests": []},
+  "mutation": {"tool": "gomutants",
+               "mutants": [{"id": "calc/calc.go:Clamp:CONDITIONALS_BOUNDARY#1", "file": "calc/calc.go",
+                            "mutatorName": "CONDITIONALS_BOUNDARY", "status": "Survived",
+                            "location": {"start": {"line": 5, "column": 7}}, "replacement": "<="}]},
+  "baseline": null
 }
 ```
 
-`meta.state` is present for adapters with incremental state (see `profiles.md`):
-the files given to this run from an earlier one, and the files kept from it.
+`meta` always has `run_id`, `project`, `kind`, `adapter`, `selection`,
+`snapshot`, `progon_version` and `seconds`. Once a VM was contacted it also has
+`vm`, `grant_id` and `cleanup` (the grant's final state, or
+`release failed: <code>`). Optional: `targets` (mutation targets), `since_files`
+(the files a `--since` change touched), `vm_notes` (the summary lines about
+skipped or silent VMs), `ignored_tests` (how many tests the profile's test
+policy ignored), `state` and `broker` (below). `mutation` is `null` for a test
+run or when the tool wrote no report; `baseline` is `null` without
+`--baseline-without`, else `{holds, line, fail_to_pass, without: {passed, failed,
+skipped}, tests_without}` (only `holds` and `line` when the baseline did not run).
+
+`meta.state` is present for adapters with incremental state (see
+[profiles.md](profiles.md#incremental-state)): the files given to this run from an
+earlier one, and the files kept from it.
 
 `meta.broker` is a digest of the grant diagnostics progon reads with the
 server's `diagnostics` before it releases the grant (kept as
-`server/diagnostics.json` in the run directory): the Docker requests of the runner
-that the broker refused, by error code and HTTP status, whether older events
-were dropped, and the last recorded state of each container of the grant (name,
-image, Docker state, exit code, OOM kill, whether it was removed): live while the
-container exists, else as progon-server recorded it when it last reconciled the
-grant, when the broker removed the container or when the release did. A container
-created and removed between two of those (e.g. `docker run --rm`) is not listed.
-Refusals that are routine are counted apart in `benign`: a request whose client
-went away (`client_disconnected`) and the Docker CLI's `ping` it closed itself.
-The summary names only the others; `last` is the time of the latest of them.
-When that read is missing (it failed, or the run was stopped before it), the
-digest is the one of the last read during the run (see below), with `"live": true`. It is absent when
-neither exists (for example, no grant was made).
+`server/diagnostics.json` in the run directory, which a green run without
+`--keep` removes):
 
-While a run is going, progon reads the same diagnostics at most every 30 seconds and
-keeps the digest in the run's live state, under `broker`.
+- `refused` and `by` (`[code, http_status, count]`): the Docker requests of the
+  runner that the broker refused, by error code and HTTP status; `benign` the same
+  for routine refusals, counted apart: a request whose client went away
+  (`client_disconnected`), `not_found` (the Docker CLI meets it on the first
+  `docker run` of an image the grant has not used, and before it creates a
+  network or volume) and the Docker CLI's `ping`. The summary names only the
+  others.
+- `first`, `latest` (one per row of `by`), `last`: the earliest reported refusal,
+  the latest of each code, and the time of the latest, as
+  `{code, http_status, message, at}`; `null` or empty when none.
+- `dropped`: older events were dropped.
+- `containers`: the last recorded state of each container of the grant (name,
+  image, Docker state, exit code, OOM kill, whether it was removed): live while the
+  container exists, else as progon-server recorded it when it last reconciled the
+  grant, when the broker removed the container or when the release did. A
+  container created and removed between two of those (e.g. `docker run --rm`) is
+  not listed. `containers_dropped`: the list was cut.
+
+When the final read is missing (it failed, or the run was stopped before it), the
+digest is the one of the last read during the run, with `"live": true`. It is
+absent when neither exists (for example, no grant was made).
+
+While a run is going, progon reads the same diagnostics after a `wait` and a
+`live` read, at most every `max(progress_interval_seconds, 30)` seconds, and keeps
+the digest in the run's live state, under `broker`.
 
 ## Tests
 
-Test records follow [CTRF](https://ctrf.io) test objects:
+Test records follow [CTRF](https://ctrf.io) test objects. Every record has
+`name`, `status`, `duration` and `suite`; the other fields are optional:
 
 | Field | Meaning |
 |---|---|
@@ -57,52 +94,82 @@ Test records follow [CTRF](https://ctrf.io) test objects:
 | `duration` | milliseconds |
 | `suite` | list of suite names, outermost first (Go: `[package]`) |
 | `message` | assertion lines, compiler errors, or the panic line; for a skipped test, the tool's skip reason (Go and pytest keep its `file:line:`), absent when the report records none (Jest, a bare JUnit `<skipped/>`) |
-| `trace` | for a panic or timeout: the panic header and only the test's own goroutines or threads |
-| `filePath`, `line` | first assertion location, or the first stack frame inside the snapshot |
-| `rawStatus` | the tool's status, or `timeout`, `build-failed`, `package-failed`, `incomplete`, or `initial-run` (failed in a mutation tool's initial test run) |
-| `extra.output` | the last 50 output lines, without a goroutine dump |
-| `extra.parent`, `extra.hasChildren`, `extra.descendantFailed` | the subtest tree |
+| `trace` | the stack or details the tool reports: for Go a panic or timeout reduced to the panic header and the test's own goroutines; Jest, TRX and JUnit also give it for an ordinary failure |
+| `filePath`, `line` | first assertion location, or the first stack frame inside the snapshot, when known |
+| `rawStatus` | the tool's status, or one progon sets: `timeout`, `build-failed`, `package-failed`, `file-failed`, `crashed`, `incomplete`, `count-mismatch`, `no-tests`, `no-report`, `skipped` (made a failure by `skipped = "fail"`), `initial-run` (failed in a mutation tool's initial test run) |
+| `extra.output` | the last output lines of the test (Go: up to 50, without a goroutine dump) |
+| `extra.parent`, `extra.hasChildren`, `extra.descendantFailed` | the subtest tree (Go) |
+| `extra.subtestOf` | the test a Python `subTest` belongs to |
 
 **Counting.** A test with subtests is a container: only its leaves count. It
 counts by itself only when it failed while none of its subtests failed (a
 failure reported by the parent is never lost). So a parent whose subtests were
 all skipped counts as nothing, and its subtests count as skipped.
 
-Synthetic records, one per suite, carry failures that belong to no test: `(build)`
-(the compiler output) and `(package)` (for example `TestMain` exiting non-zero).
+Synthetic records carry failures that belong to no test, named after what
+failed, for example Go's `(build)` (the compiler output) and `(package)`
+(`TestMain` exiting non-zero), .NET's `(build)` and `(hung test)`, Jest's
+`(file)` for a file that did not load.
 
 ## Mutants
 
-Mutant records follow the Stryker mutation-testing-elements report schema:
-`id`, `mutatorName`, `replacement`, `location.start.line` (and `column`),
+`mutation` is `{"tool": <name>, "mutants": [...]}`, plus `notes` (lines the
+summary prints under the mutation line) when the adapter has any. Mutant records
+follow the Stryker mutation-testing-elements report schema: `id`, `mutatorName`,
 `status` (`Killed`, `Survived`, `NoCoverage`, `CompileError`, `RuntimeError`,
-`Timeout`, `Ignored`, `Pending`), `statusReason`, plus `file` (the path the
-schema keeps as a key of `files`).
+`Timeout`, `Ignored`, `Pending`), `location.start.line`, plus `file` (the path the
+schema keeps as a key of `files`); optional: `location.start.column`,
+`replacement`, `statusReason`, `sourceLine`.
 
-Score: detected / (detected + undetected), where detected = Killed + Timeout and
-undetected = Survived + NoCoverage, as the schema defines it.
+Score, in percent: 100 × detected / (detected + undetected), where
+detected = Killed + Timeout and undetected = Survived + NoCoverage, as the schema
+defines it; `n/a` when the denominator is 0.
 
 ## Stages
 
-`name` is one of `config`, `profile`, `snapshot`, `server`, `quota`, `image`,
-`fixture`, `preparation`, `test`, `baseline`, `collection`. A failed stage has a
-one-line `reason` and, where one exists, the `log` path and its `tail` (the last
-50 non-empty lines). `timeout: true` marks a whole-run timeout. A timeout or a
-cancelled run names the stage that was running, how long the run had gone, and
-the stage's last activity line (see below); a cancelled one has `cancelled: true`,
-which makes the verdict `CANCELLED` (exit 2), and says when the tests had already
-completed. The summary shows the last five lines of the tail, lines that report
-an error first, colour codes removed.
+`name` is one of, in the order of a run: `config`, `profile`, `snapshot`,
+`server`, `quota`, `image`, then the runner's stages `since` (with `--since` for
+a tool that needs a git repository, or a line selection), `fixture`,
+`preparation`, `since-repo` (with `since`), `test`, `finalize` (a fenced
+wrapper run), `baseline` (with `--baseline-without`), and after the run
+`collection` and `release` (added when the grant could not be released). A
+failed stage has a one-line `reason` and, where one exists, the `log` path and
+its `tail` (the last 50 non-empty lines). `timeout: true` marks a whole-run
+timeout: its reason names `timeout_seconds` and the stage's last activity line
+(see below), and the elapsed time is `meta.seconds`, also in the summary's first
+line. A cancelled run names the stage that was running, how long the run had
+gone, and its last activity line, says when the tests had already completed,
+and has `cancelled: true`, which makes the verdict `CANCELLED` (exit 2). A stage
+the broker's first refusal failed (`broker_refusal = "fail"`) has
+`broker_refusal: true`.
+
+The summary shows at most five lines of a failed stage's tail, colour codes
+removed, a run of equal lines as one `<line>  ×N`: the latest lines that report
+an error (at most half of them), filled up with the most recent lines, in their
+original order.
 
 While a stage runs, the runner keeps one line on what it is doing in
 `/work/results/progon/activity.txt`: the last line of the stage log while a
-preparation or fixture step runs, and for a fixture's readiness wait
-`fixture <name>: waiting for ready, <elapsed>/<limit> s, last: <last line of the
-readiness command>`. Live progress and `progon status` show it.
+preparation or fixture step runs, the last line of the tool's console during the
+test stage for adapters that keep one (`console_file`), and for a fixture's
+readiness wait `fixture <name>: waiting for ready, <elapsed>/<limit> s, last:
+<last line of the readiness command>`. Live progress and `progon status` show it.
 
 ## Verdict
 
-In this order: a failed stage → 2 (3 if it is a timeout); a test with
-`rawStatus` `timeout` → 3; a counted failure → 1; no passed test in a test run → 1;
-incomplete tests → 1; a mutation run without a measured mutant (Killed, Survived or
-Timeout) → 1; a baseline that does not hold → 1; otherwise 0. Survivors alone never fail a run.
+In this order, the first that applies:
+
+1. a failed stage, the first one in `stages`: `TIMEOUT` (3) when it is a timeout,
+   `CANCELLED` (2) when cancelled, else `INFRASTRUCTURE FAILURE` (2);
+2. a test with `rawStatus` `timeout`: `TIMEOUT` (3);
+3. a counted failure: `FAILED` (1);
+4. a test run (no `mutation`) without a passed test: `NOT GREEN (no test executed)` (1);
+5. a mutation run without a measured mutant (Killed, Survived or Timeout):
+   `NOT GREEN (no mutant measured)` (1);
+6. incomplete tests (`other`): `NOT GREEN (incomplete tests)` (1);
+7. a baseline that does not hold: `BASELINE NOT CONFIRMED` (1);
+8. otherwise `GREEN` (0).
+
+Survivors alone never fail a run. A mutation run whose test stage finished
+without a report and without failures of the initial test run gets a failed
+`test` stage, so it is an infrastructure failure (2).

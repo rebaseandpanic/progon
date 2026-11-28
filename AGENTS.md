@@ -62,6 +62,30 @@ separately and released with tags `client-vX.Y.Z` and `server-vX.Y.Z`.
   `client/docs/profiles.md`.
 - `client/docs/agent-runbook.md` (`progon help start`) takes a new user's agent
   from nothing to a first run; it links to the references and never copies them.
+- Documentation changes with the code, in the same commit. A change to the
+  architecture, a command, a profile key, the output, the protocol, an adapter
+  or installation updates every document it makes wrong:
+
+  | Document | What it covers |
+  |---|---|
+  | `README.md` | what progon is, how it works, features, the "Supported today and planned" table, requirements, limitations, the list of documents |
+  | `client/README.md`, `server/README.md` | each half: CLI and output contract; server commands and state |
+  | `client/docs/agent-runbook.md` | a user's agent from nothing to a first run (`progon help start`) |
+  | `client/docs/project-setup.md` | writing `.progon/<project>.toml` (`progon help setup`) |
+  | `client/docs/profiles.md` | full profile reference |
+  | `client/docs/configuration.md` | client config: VMs, owner, environment variables, updates |
+  | `client/docs/model.md` | verdicts and the normalized `report.json` |
+  | `client/docs/adapters.md` | the adapter contract |
+  | `client/docs/verification.md` | checking a change on real VMs |
+  | `server/docs/install.md` | installing progon-server on a VM |
+  | `server/docs/protocol.md` | protocol 1 between client and server |
+  | `AGENTS.md` | this file: layout, rules, build, tests |
+  | `CONTRIBUTING.md` | running the tests without VMs, checks, bug reports, pull requests |
+  | `SECURITY.md` | trust model, run hardening, reporting a vulnerability |
+  | `CHANGELOG.md` | releases of the client and the server |
+
+  A new or removed document is added to or removed from this table and from
+  the "Documentation" table in `README.md`.
 - Everything in the repository is in English.
 
 ## Build and static checks

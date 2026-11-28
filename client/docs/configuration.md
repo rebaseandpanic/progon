@@ -13,16 +13,21 @@ Config file, the first that applies:
    out of git: add `.progon/config.local.toml` to the workspace's `.gitignore`;
 3. `$XDG_CONFIG_HOME/progon/config.toml`, else `~/.config/progon/config.toml`.
 
-Only one file is read. Its keys and the precedence rules are the same whichever
-file it is: an environment variable always wins over the file. Relative paths in
-the file (`home`, `profile_path`, `env_script`) resolve against the current
-directory. A background run keeps using the file its command found.
+Only one file is read; files are never merged. Its keys and the precedence rules
+are the same whichever file it is: an environment variable always wins over the
+file. A background run keeps using the file its command found.
+
+Use absolute paths (or `~`) for `PROGON_CONFIG`, `home`, `profile_path` and
+`env_script`. They are not made absolute when the config is loaded, and a
+background run, like every part of a split run, works from its run directory,
+where a relative path no longer names the same file. `netrc_file` is resolved
+against the current directory when the config is loaded.
 
 ```toml
 [vm]
-hosts = ["tester@vm1.example", "tester@[2001:db8::10]"]   # vm1, vm2 in progon's output; `progon update` tries them in order
+hosts = ["tester@vm1.example", "tester@2001:db8::10"]   # vm1, vm2 in progon's output; `progon update` tries them in order
 root = "/srv/progon"                            # the progon-server root on every VM
-env_script = "~/.config/progon/ssh-env.sh"                # optional: sourced by sh before ssh/scp
+env_script = "~/.config/progon/ssh-env.sh"      # optional: sourced once per command, for ssh/scp
 
 [run]
 owner = "my-agent-id"                     # grant owner shown by progon-server
@@ -31,6 +36,9 @@ profile_path = ["~/work/profiles"]        # where <project>.toml is searched
 notify_command = ["notify-send", "progon"] # optional: run when a background run finishes
 netrc_file = "~/.config/progon/netrc"     # optional: credentials sent to kinds with netrc = true
 ```
+
+`vm.hosts` are SSH destinations as ssh takes them: an IPv6 address bare, without
+brackets (progon adds the brackets scp needs).
 
 | Key | Environment | Default |
 |---|---|---|
@@ -47,47 +55,68 @@ netrc_file = "~/.config/progon/netrc"     # optional: credentials sent to kinds 
 `dist/progon.pyz` on each VM. Every server call is
 `ssh -o BatchMode=yes <host> python3 <vm.root>/bin/progon-server.pyz <command> --protocol 1 ...`.
 
-A run asks `status` on every host at once and calls `acquire` on the VM with
-the most room first (memory, then CPU), moving on to the next on
-`insufficient_capacity`; the request key is the run id, so a repeated
-`acquire` on the same VM gets the same grant. With a quota wait
-(`quota_wait_seconds`, `--quota-wait`) it asks again every 10 seconds until a
-VM grants or the wait ends; the progress line says what each VM lacks. The wait
-ends at once when every VM that refused for capacity can never grant the budget:
-progon-server's refusal kind `exceeds_static_cap` (above the VM's capacity, its
-total minus reserves) or `measurement_boundary` (equal to it), which `status`
-already shows; the quota stage then says that waiting cannot help. A VM its
-operator drained for maintenance (progon-server `drain`, shown by `status` as
-`draining`, or an `acquire` refused with `draining`) has no room until it is
-undrained: the run takes another VM, and the quota wait keeps waiting while every
-VM is drained or full. The progress line, `server/calls.log` and the quota stage
-of a refused run name it as `vm1: draining (<reason>)`. A VM that does not answer
-is skipped for a while (see "Unreachable VMs" below), and the wait does not end as
-"waiting cannot help" while any VM was skipped or did not answer `status`: it may
-have the capacity the others lack. Then
-`image` (unless `prepare_image = false`), `upload`, `secret` (with `netrc = true`), `start`, a loop of short `wait` and
-`live` calls, `results`, `diagnostics`, and `release`, which runs whatever
-happened before it. A release the server refuses for now (exit 10, e.g. an image
-preparation of the grant not finished) is asked again every 10 seconds with the
-run's own credential for up to 5 minutes; only a release that still fails then
-makes the run an infrastructure failure. progon itself stops the runner at `timeout_seconds` and on
-`progon cancel`; the server's lease ends a grant whose progon was killed.
+## How a run takes a VM
 
-`netrc_file` is a netrc (at most 64 KiB) with the credentials the tests need for downloads: private Go
-modules, a private pip index or npm registry. It is site data like the VM addresses, so it belongs here and
-never in a profile. progon sends it only to runs whose kind has `netrc = true` (see "Credentials for
-downloads" in `profiles.md`), with progon-server's `secret` call before the runner starts; it is never logged
-or copied into the run directory. A relative path resolves against the current directory when the config is
-loaded.
+A run asks `status` on every host at once. A VM whose `status` shows it cannot
+fit the budget now, or that its operator drained for maintenance
+(progon-server `drain`, shown as `draining`), is not asked to `acquire`; the
+others are asked in order of room (memory, then CPU), moving on to the next on
+`insufficient_capacity` or `draining`. The request key is the run id: a repeated
+`acquire` with the same request on the same VM gets the same live grant with a
+fresh token (the earlier token stops working), a changed request is refused with
+`idempotency_conflict`, and a grant that has already ended is not given again.
+
+With a quota wait (`quota_wait_seconds`, `--quota-wait`; 0 for a single run
+unless set, 900 s for a split run) progon asks again every 10 seconds until a VM
+grants or the wait ends; the progress line says what each VM lacks. It waits
+only while some VM refused for capacity or is drained: VMs that are only
+unreachable do not start a wait. The wait ends at once, with "waiting cannot
+help", when at least one VM refused for capacity, every VM that did can never
+grant the budget (progon-server's refusal kind `exceeds_static_cap`, above the
+VM's capacity, its total minus reserves, or `measurement_boundary`, equal to it),
+no VM is drained, and every VM answered `status` and `acquire` (a skipped or
+silent VM may have the capacity the others lack). A drained VM keeps the wait
+going like a busy one. The progress line, `server/calls.log` and the quota stage
+of a refused run name it as `vm1: draining (<reason>)`.
+
+Then `image` (unless `prepare_image = false`), `upload`, `secret` (with
+`netrc = true`), `start`, a loop of short `wait` and `live` calls, `results`,
+`diagnostics`, and `release`, which runs whatever happened before it.
+
+Timing:
+
+- progon stops the runner `timeout_seconds` after it started, and on
+  `progon cancel`; the quota wait, the image, the upload and the results come on
+  top of it.
+- Each server call has its own local limit (for example 120 s for `acquire`,
+  1800 s for `image`, 600 s for `release`), which only ends a hung connection.
+- A `release` without a reply is tried once more. One the server refuses for now
+  (exit 10, e.g. an image preparation of the grant not finished) is asked again
+  every 10 seconds with the run's own credential while 5 minutes have not passed
+  since the first attempt; any other refusal, or one still there then, makes the
+  run an infrastructure failure (stage `release`).
+- A grant whose progon was killed is expired by the VM's gc at its lease, the
+  next time a command there runs gc.
+
+`netrc_file` is a netrc (at most 64 KiB) with the credentials the tests need for
+downloads: private Go modules, a private pip index or npm registry. It is site data
+like the VM addresses, so it belongs here and never in a profile, nor anywhere
+inside a source tree of the profile. progon sends it only to runs whose kind has
+`netrc = true` (see ["Credentials for downloads"](profiles.md#credentials-for-downloads)),
+with progon-server's `secret` call before the runner starts; that content is never
+logged or copied into the run directory.
 
 The env script is for SSH agent sockets and similar session settings. It is
-sourced with its output discarded; progon never prints the environment.
+sourced by sh with its output discarded, once per progon command; the resulting
+environment is used for every ssh and scp call of that command. progon never
+prints the environment.
 
-`notify_command` runs after a `--background` run ends, with `PROGON_RUN_ID`,
+`notify_command` runs after a background run ends, with `PROGON_RUN_ID`,
 `PROGON_EXIT` and `PROGON_SUMMARY` (path of the summary file) in its environment.
-For a split run (`--split N`) it runs once, when
-every part has ended, with the group id in `PROGON_RUN_ID`, the group's exit code
-and its combined summary.
+For a split run (`--split N|auto`) it runs once, when every part has ended, with
+the group id in `PROGON_RUN_ID`, the group's exit code and its combined summary;
+the parts always run in the background, so this holds also when the command waits
+in the foreground.
 
 ## Unreachable VMs
 
@@ -129,20 +158,23 @@ included. Once the run has its grant elsewhere, progon repeats the acquire on th
 silent VM in the background with the same request key; a grant it returns (the
 replay of the lost one, or a new one) is released. A VM that still does not answer
 keeps that grant, if there is one, until its activation deadline, when the VM's gc
-expires it: by default 15 minutes after the acquire (progon-server
-`activation_seconds`). The summary says it in one line, e.g.
+expires it (progon-server `activation_seconds`, counted from when the VM made the
+grant). The summary says it in one line, e.g.
 `vm1 did not answer acquire; ran on vm2 (the grant it made on vm1 is released)` or
 `vm1 did not answer acquire; ran on vm2 (vm1 still did not answer; a possible grant
-there expires by 10:40 UTC)`; the time assumes the default activation of 15 minutes.
-The end of the run waits at most 30 s for that reclaim, and says `a possible grant
-on vm1 is released or expires by 10:40 UTC` when it has not finished. When no
-other VM grants the run, it fails with the acquire's error as before, and the
+there expires by 10:40 UTC)`; that time is an estimate: when the first acquire was
+sent plus the default activation of 15 minutes. The end of the run waits at most
+30 s per silent VM for that reclaim, and says `a possible grant on vm1 is released
+or expires by 10:40 UTC` when it has not finished; a reclaim still under way keeps
+the progon process alive until it ends, so a release it began is not cut off. When
+no other VM grants the run, it fails with the acquire's error as before, and the
 summary names the possible grant and when it expires.
 
 ## Updating progon
 
 `progon update` replaces the running `progon.pyz` by `<vm.root>/dist/progon.pyz` of the first VM in
 `vm.hosts` whose copy runs: downloaded next to it, checked with `version`, renamed over it, its mode kept.
+The directory of the pyz (of the real file, when `progon` is a symlink) must be writable.
 
 A command that starts a new run (`progon <project> <kind>`, also with `--split` or `--background`) first asks
 every VM `hello` at once, which names the version of the client it serves (also when it refuses the
@@ -157,19 +189,24 @@ line and the run goes on with the current client:
 - the pyz's directory is not writable, or no download ran and reported the version: the same line with
   `; auto-update: <dir> is not writable` or `; auto-update failed: <why per VM>`.
 
-Nothing is asked or printed from a checkout (`bin/progon`: update it with git), when no VM answers or names
-a version, or when the client is as new as the VMs' or newer. `progon check`, `status`, `wait`, `show`,
-`list` and `cancel` never update: they work on the run directories that exist.
+`hello` is still asked with `PROGON_NO_AUTO_UPDATE=1`, so a run command can contact the VMs before its
+arguments and profile are checked. Nothing is asked or printed from a checkout (`bin/progon`: update it with
+git), when no VM answers or names a version, or when the client is as new as the VMs' or newer.
+`progon check` (it reads only the profile and the local sources), `status`, `wait`, `show`, `list` and
+`cancel` never update.
 
 ## Where state is kept
 
 - `<home>/hosts/` — the record of each VM that did not answer (see "Unreachable VMs").
 - `<home>/state/<project>/<kind>/` — the incremental state of mutation tools,
-  kept between runs (see "Incremental state" in `profiles.md`).
+  kept between runs (see ["Incremental state"](profiles.md#incremental-state));
+  a part of a split run keeps its own under `parts/<key>/`, keyed by its selection.
 - `<home>/runs/<run-id>/` — one directory per run, see `progon/store.py`.
   A green run keeps only `plan.json`, `state.json` (with its `state.lock`),
-  `report.json` and `summary.txt`; other runs, or runs with `--keep`, also keep
+  `report.json` and `summary.txt`, plus `progress.log` for a background run or a
+  split part; other runs, or runs with `--keep`, also keep
   `results/` (raw reports and logs, `runner.log`) and `server/` (`calls.log`: one line per
   server call, never the grant token; `live-errors.txt`; `diagnostics.json`).
-- `<home>/groups/<group-id>/group.json` — a split run (`--split N`): its parts,
-  which are runs named `<group-id>-p<n>`.
+- `<home>/groups/<group-id>/` — a split run: `group.json` with its parts, which
+  are runs named `<group-id>-p<n>`; with `notify_command`, also the combined
+  `summary.txt` and the `notified` marker.

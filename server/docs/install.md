@@ -1,63 +1,82 @@
 # Installing progon-server on a VM
 
-For the agent (or person) who sets up a test VM. The result: a root on the VM with
-the server and the client pyz, which progon clients reach over ssh. Contract of
-every command: `docs/protocol.md`.
+For the agent (or person) who sets up a test VM. The result is an installation
+directory on the VM, the *root* (for example `/srv/progon`), holding the server and
+the client pyz, which progon clients reach over SSH. Contract of every command:
+[protocol.md](protocol.md).
 
-progon-server is no daemon: every call is a one-shot `ssh <host> python3
-<root>/bin/progon-server.pyz <command> --protocol 1`, run as the ssh user. Cleanup of
-old grants runs inside `acquire`, so there is no cron job and no service unit. A run
-with `broker = true` starts a per-grant broker process, which ends with the grant.
+progon-server is a one-shot command, not a daemon: every call is `ssh <host> python3
+<root>/bin/progon-server.pyz <command> --protocol 1`, run as the SSH user. There is no
+cron job and no service unit: expired grants are cleaned up by the gc pass that
+`acquire`, `gc` and `drain --status` run, and by any credentialed command that finds
+its grant past a deadline ([protocol.md §3](protocol.md#3-protocol)). A run with
+`broker = true` starts a per-grant broker process, which ends with the grant.
 
 ## 1. Host requirements
 
-| What | Why | Check (as the server's ssh user) |
+| What | Why | Check (as the server's SSH user) |
 |---|---|---|
 | Linux on amd64 | images are pulled as `linux/amd64`; the host is read through `/proc` | `uname -sm` → `Linux x86_64` |
-| Python 3.11+ as `python3` on the non-interactive ssh `PATH` | the server and the client are zipapps (`tomllib`) | `python3 -c 'import sys; print(sys.version_info >= (3, 11))'` → `True` |
+| Python 3.11+ as `python3` on the non-interactive SSH `PATH` | the server and the client are zipapps (`tomllib`) | `python3 -c 'import sys; print(sys.version_info >= (3, 11))'` → `True` |
 | Docker Engine, rootful, at `/var/run/docker.sock` | the server runs the `docker` CLI; the broker connects to `/var/run/docker.sock` directly. Rootless Docker (its socket elsewhere) is not supported | `docker info --format '{{.SecurityOptions}}'` answers without sudo and shows no `name=rootless`; `test -S /var/run/docker.sock && echo ok` |
-| an ssh user with access to that socket (the `docker` group) | every command runs as that user; the run containers run as its uid | `id`; `docker ps -q` without sudo |
-| the Docker CLI on `PATH` and the compose plugin | the broker copies both into each run that has `broker = true` (`broker_unavailable` otherwise) | `docker compose version`; the plugin must be a file in one of `~/.docker/cli-plugins`, `/usr/local/lib/docker/cli-plugins`, `/usr/local/libexec/docker/cli-plugins`, `/usr/lib/docker/cli-plugins`, `/usr/libexec/docker/cli-plugins` |
-| for `buildkit` runs only: the buildx plugin, in the same directories | copied into runs with `buildkit = true` | `docker buildx version` |
-| for `buildkit` runs only: a non-root ssh user with at least 65536 subordinate uids and gids | the BuildKit daemon maps its build users to the runner's own ranges (`buildkit_unavailable`, reason `runner_is_root` / `no_subordinate_ids`, otherwise) | `grep "^$(id -un):" /etc/subuid /etc/subgid` → one line per file, third field ≥ 65536 (a line may also name the uid instead of the login) |
-| for `buildkit` runs only: unprivileged user namespaces | rootless BuildKit; nothing on the host is changed for it | `cat /proc/sys/user/max_user_namespaces` → greater than 0 |
+| an SSH user with access to that socket (the `docker` group) | every command runs as that user; the run containers run as its uid | `id`; `docker ps -q` without sudo |
+| the Docker CLI on `PATH` and the compose plugin | the broker copies both into each run that has `broker = true` (`broker_unavailable` otherwise) | `docker compose version`; the plugin must be an executable file in one of `~/.docker/cli-plugins`, `/usr/local/lib/docker/cli-plugins`, `/usr/local/libexec/docker/cli-plugins`, `/usr/lib/docker/cli-plugins`, `/usr/libexec/docker/cli-plugins` |
+| for `buildkit` runs only: the buildx plugin, an executable file in the same directories | copied as is into runs with `buildkit = true`; it must also run inside the run image (a static build runs in glibc and musl images), else the image's own `docker buildx` is used | `docker buildx version` on the host; a first `buildkit` run proves it in the image |
+| for `buildkit` runs only: a non-root SSH user (uid and gid not 0) with at least 65536 subordinate uids and gids | the BuildKit daemon maps its build users to the runner's own ranges (`buildkit_unavailable`, reason `runner_is_root` / `no_subordinate_ids`, otherwise) | `grep -E "^($(id -un)\|$(id -u)):" /etc/subuid /etc/subgid`: the server uses the first matching line of each file (by login or by uid); its third field must be ≥ 65536 |
+| for `buildkit` runs only: unprivileged user namespaces | rootless BuildKit; nothing on the host is changed for it | `cat /proc/sys/user/max_user_namespaces` → greater than 0 (a preliminary check: the daemon proves it at its first start) |
+| for `buildkit` runs whose `--load` must keep attestations: the containerd image store | buildx loads an OCI image index with its attestations only into a containerd image store; the classic store keeps the image without them | `docker info --format '{{json .DriverStatus}}'` names `driver-type` `io.containerd.snapshotter.v1` |
 | cgroup v2 (recommended) | admission measures the containers of a starting grant through their cgroup; without it a starting grant counts with its whole budget | `docker info --format '{{.CgroupVersion}}'` → `2` |
-| outbound access to the image registries the projects use | the server pulls images with the host's registry credentials (`docker login` as the ssh user) | `docker pull --platform linux/amd64 <an image the projects use>` |
+| outbound access to the image registries the projects use | the server pulls images with the host's registry credentials (`docker login` as the SSH user) | `docker pull --platform linux/amd64 <an image the projects use>` |
 
-Disk: workdirs live under the root, images in Docker's data root. Admission
-measures the filesystem of the root only. progon sets no minimum; a request must be
-below the static capacity (total minus `reserve`) of some VM, and the client's
-default request is 2 CPUs, 2048 MiB of memory and 4 GiB of disk.
+Disk: workdirs live under the root, images in Docker's data root. Two checks read
+only the filesystem of the root; a separate Docker data filesystem is not measured:
 
-Access to the Docker socket is root on the host: give ssh access to that user only
-to people and agents you trust with the VM. ssh access is the whole trust boundary,
-operator commands (`drain`, `gc`) included (`docs/protocol.md` §3).
+- admission (`acquire`): the disk budget must be below the static capacity (total
+  minus `reserve.disk_mib`) and fit the room now; fewer than 1000 free inodes also
+  refuse. The client's default request is 2 CPUs, 2048 MiB of memory and 4 GiB of disk.
+- image preparation (a pull or build that is not cached): the root's filesystem must
+  have 5 GiB plus the grant's disk budget free, else `insufficient_disk` (exit 10,
+  `details{available_bytes, required_bytes}`). With the default budget that is 9 GiB
+  free at the first run of an uncached image.
+
+Access to the Docker socket is root on the host: give SSH access to that user only
+to people and agents you trust with the VM. SSH access is the whole trust boundary,
+operator commands (`drain`, `gc`) included ([protocol.md §3](protocol.md#3-protocol)).
 
 ## 2. Prepare the host (as an administrator)
 
 ```sh
 sudo useradd --create-home --shell /bin/sh tester            # or use an existing user
 sudo usermod -aG docker tester
-sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 tester   # only for buildkit, if absent
-sudo install -d -o tester -g tester -m 755 /srv/progon           # the root, empty, owned by the user
+sudo install -d -o tester -g "$(id -gn tester)" -m 755 /srv/progon   # the root, empty, owned by the user
+```
+
+For `buildkit` runs only, the user needs its own subordinate id ranges. `useradd`
+usually allots them on its own (`SUB_UID_MIN` and the like in `/etc/login.defs`);
+check with the command in §1. An existing user without them gets a range that no
+other line of `/etc/subuid` and `/etc/subgid` overlaps, chosen by the administrator:
+
+```sh
+sudo usermod --add-subuids <first>-<last> --add-subgids <first>-<last> tester   # at least 65536 ids, unused
 ```
 
 Add the public keys of the clients (and of your own machine, for the install) to
 `~tester/.ssh/authorized_keys`. Clients connect with `BatchMode=yes`: keys only.
 
-The root (here `/srv/progon`) must not exist, or be empty, or already be a
-progon-server root: `install.sh` refuses any other directory. Every VM a client uses
-has its root at the same path (`vm.root` is one value).
-
 ## 3. `server.toml`
 
-One per VM, kept out of git (it is site data). Every key without a default is
-required: a missing or invalid key makes every command except `hello` fail with
-`config_invalid`, naming the key.
+One per VM, kept out of git (it is site data). Save the template below on your
+machine as `vm1.server.toml` and put in the uid and gid of the SSH user on the VM
+(`ssh tester@vm1.example.com 'id -u; id -g'`).
+
+A missing or unreadable file, invalid TOML, or a missing or invalid key makes every
+command except `hello` fail with `config_invalid` (exit 12); `details.path` names the
+file, and `details.key` the key when one is at fault. Keys without a default below
+are required.
 
 ```toml
-# uid and gid of the run container. Must be the ssh user's (`id -u`, `id -g` on the VM):
-# install.sh refuses another value unless PROGON_INSTALL_OTHER_RUNNER=1.
+# uid and gid of the run container (integers >= 0). Must be the SSH user's (`id -u`, `id -g` on
+# the VM): install.sh refuses another value unless PROGON_INSTALL_OTHER_RUNNER=1.
 runner_uid = 1000
 runner_gid = 1000
 
@@ -68,22 +87,23 @@ reclaim_image = "python:3.12-slim"
 # Cap of results/runner.log (the run container's log) in bytes; at least 4096.
 logs_max_bytes = 8388608
 
-# Seconds a grant may wait between acquire and start; every upload or image call
-# before start renews it. Default 900.
+# Seconds (>= 1) a grant may wait between acquire and start; every upload, secret or
+# image call before start, and start itself, renews it. Default 900.
 activation_seconds = 900
 
-# Seconds past a run's own timeout_seconds after which the server stops and releases
-# a grant whose client is gone. Default 600.
+# Seconds (>= 0) past a run's own timeout_seconds after which the server stops and
+# releases a grant whose client is gone (at the next command or gc pass). Default 600.
 lease_grace_seconds = 600
 
-# Days the files of finished grants are kept (diagnostics). Default 7.
+# Days (>= 0) a finished grant's record is kept for diagnostics; its workdir is removed
+# at release. Default 7.
 retention_days = 7
 
 # Optional: the rootless BuildKit image for runs with `buildkit = true`. Without it
 # such a run is refused with buildkit_unavailable. Pulled when absent. Pin a tag.
 # buildkit_image = "moby/buildkit:v0.35.1-rootless"
 
-# What admission keeps free for the host itself: room = measured free - reserve.
+# What admission keeps free for the host itself: room = measured free - reserve (all >= 0).
 [reserve]
 cpu = 2            # CPUs (a number)
 memory_mib = 4096  # MiB of memory
@@ -92,8 +112,8 @@ disk_mib = 5120    # MiB on the filesystem of the root
 
 ## 4. Build and install
 
-On your machine, in a checkout of the progon repository, with Python 3.11+, ssh and
-scp, and ssh access to the VM as the server user:
+On your machine, in a git checkout of the progon repository, with Python 3.11+, git,
+ssh and scp, and SSH access to the VM as the server user:
 
 ```sh
 client/scripts/build-pyz.sh     # client/dist/progon.pyz, prints its version
@@ -101,29 +121,46 @@ server/scripts/build-pyz.sh     # server/dist/progon-server.pyz
 server/scripts/install.sh tester@vm1.example.com /srv/progon vm1.server.toml
 ```
 
-`install.sh HOST ROOT SERVER_TOML [CLIENT_PYZ]`: `HOST` as ssh takes it (an IPv6
-address bare, `tester@2001:db8::10`); `ROOT` absolute; `CLIENT_PYZ` defaults to
-`client/dist/progon.pyz` of the same checkout. It checks that `SERVER_TOML` is TOML and that its
-`runner_uid`/`runner_gid` are the ssh user's on the VM, creates `ROOT/bin` and
-`ROOT/dist`, copies `bin/progon-server.pyz`, `dist/progon.pyz` and `server.toml` (mode
-600) under temporary names and renames each into place, then runs `hello` and
-`status` on the VM.
+`install.sh HOST ROOT SERVER_TOML [CLIENT_PYZ]`:
+
+- `HOST` is the SSH destination; an IPv6 address bare (`tester@2001:db8::10`), the
+  script adds the brackets scp needs;
+- `ROOT` is an absolute path of ASCII letters, digits and `._/-` only (one trailing
+  `/` is dropped); it must not exist, be empty, or already be a progon-server root
+  (it holds `bin/progon-server.pyz`). Every VM a client uses has its root at the same
+  path (`vm.root` is one value);
+- `CLIENT_PYZ` defaults to `client/dist/progon.pyz` of the same checkout.
+
+It checks that `SERVER_TOML` is TOML and that its `runner_uid`/`runner_gid` are the
+SSH user's on the VM, creates `ROOT/bin` and `ROOT/dist`, copies
+`bin/progon-server.pyz`, `dist/progon.pyz` and `server.toml` (mode 600) under
+temporary names and renames each into place, then runs `hello` and `status` on the VM.
+
+The server finds its root as the parent of the directory holding
+`progon-server.pyz`; `--root DIR` on any command overrides that.
 
 ## 5. Verify
 
 The end of `install.sh` prints two JSON lines:
 
-- `hello`: `"ok": true`, `"protocol": 1`, `server_version` (`<version>+<commit>`) and
-  `client_version`, the client pyz now served from `ROOT/dist/progon.pyz`;
+- `hello`: `"ok": true`, `"protocol": 1`, `server_version` (`<version>+<commit>`),
+  `client_version` and `client_path` (`ROOT/dist/progon.pyz`). Compare both versions
+  with what the builds printed; `client_version: null` means the client pyz there is
+  missing or unreadable. `hello` does not read `server.toml`;
 - `status`: `"ok": true`, `capacity` (static capacity: total minus `reserve`), `room`
-  (free now), `active_grants`, `draining: null`. A `config_invalid` error names the
-  key to fix.
+  (free now), `active_grants`, `own` (`[]` for the install's owner) and `draining`:
+  `null` on a fresh root, `{reason, since}` on a root drained for an upgrade (§7).
+  A `config_invalid` error names the file and, when one is at fault, the key.
 
 `status` reads `/proc` and the root's filesystem; on an empty root it does not call
 Docker. Docker access, the image pull and the run container are proven by the first
-real run: from a client configured for this VM (`client/docs/agent-runbook.md`),
-run any project's kind, or progon's own `progon client unit` from the root of its
-checkout. Again later, from your machine:
+real run: from a client configured for this VM
+([agent-runbook.md](../../client/docs/agent-runbook.md)), run a project's kind (a
+named run in its profile), or progon's own `progon client unit` from the root of its
+checkout. That proves a basic run only: an image already cached is not pulled again,
+and the broker, compose and BuildKit are exercised only by a kind that enables them.
+Run such a kind for every feature you enabled on this VM. Again later, from your
+machine:
 
 ```sh
 ssh -o BatchMode=yes tester@vm1.example.com python3 /srv/progon/bin/progon-server.pyz status --protocol 1 --owner check
@@ -131,18 +168,27 @@ ssh -o BatchMode=yes tester@vm1.example.com python3 /srv/progon/bin/progon-serve
 
 ## 6. A second VM
 
-Repeat 1–5 on it, with its own `server.toml` (its ssh user's uid and gid; `reserve`
-for its size) and the same root path. Then add it to `vm.hosts` of every client: a
-run asks every VM and takes the one with the most room.
+Repeat 1–5 on it, with its own `server.toml` (its SSH user's uid and gid; `reserve`
+for its size) and the same root path. Then add it to `vm.hosts` of every client. A
+run asks every VM for its room and tries the ones that fit, most free memory first;
+the full rules, and when a quota wait ends:
+[configuration.md](../../client/docs/configuration.md).
 
 ## 7. Upgrade
 
 Build both pyz again and run `install.sh` with the same arguments on every VM. A
-command that runs during the install sees either the old or the new file. To upgrade
-with no run in flight, drain the VM first and undrain it afterwards (`README.md`,
-"Maintenance: drain a VM"); clients take the other VM meanwhile. Clients update
-themselves: a new run first asks every VM's `hello` and replaces an older client with
-`ROOT/dist/progon.pyz`.
+command that runs during the install sees either the old or the new file.
 
-A server of another protocol answers clients with `client_outdated`, which names
-`progon update`.
+To upgrade with no run in flight, drain the root first, wait until
+`drain --status` reports `"empty": true`, install, check the versions (§5), then
+undrain ([server/README.md](../README.md#maintenance-drain-a-vm)); clients take the
+other VMs meanwhile. Drain, admission bookkeeping and the preparation lock belong to
+one root: a second root on the same VM (a staging one) has its own, but shares the
+host's capacity and Docker daemon, so for maintenance of the whole VM drain every root.
+
+Clients update themselves: before a run, an installed client asks the VMs' `hello`
+and replaces itself with a newer `ROOT/dist/progon.pyz` when it may (rules:
+[configuration.md, "Updating progon"](../../client/docs/configuration.md#updating-progon)).
+A server of another protocol refuses every command with `client_outdated`, whose
+`details` name the protocol and the client it serves; the client turns that into a
+line naming `progon update`.

@@ -3,17 +3,23 @@
 A profile describes one project: what to snapshot, which image runs the tests,
 which fixtures they need, and one table per test kind. It is a TOML file named
 `<project>.toml`, found through the profile search path (`progon help
-configuration`; `./.progon/` is always searched) or given with `--profile FILE`.
+configuration`; `./.progon/` is always searched) or given with `--profile FILE`
+(any path, but the file name must be `<project>.toml`: `progon api unit --profile /path/to/api.toml`).
 Run kind `unit` of it with `progon <project> unit`.
 
-The loader validates everything before any VM contact; `progon check <project>
-<kind>` runs it alone. An error names the file and the key, e.g. `demo.toml:
+The loader validates the top level, `[defaults]` and the kind being run (not the
+other kinds), its options, narrowing and mutation targets. `progon check <project>
+<kind>` does only that and contacts no VM. A run does it before it asks for a grant;
+an installed `progon.pyz` first asks the VMs for their client version (auto-update,
+`progon help configuration`). The snapshot, the netrc and checks that read the
+snapshot (e.g. the .NET runner detection) come at the start of the run, still before
+the grant. An error names the file and the key, e.g. `demo.toml:
 kind.integ.fixture[0].ready: must be a list of non-empty strings`, exit code 64.
 
 ## Minimal profiles
 
 Each one is `<repo>/.progon/<project>.toml`, run from `<repo>`. `root = ".."`
-makes the repository (the profile's parent directory) the snapshot. The VM pulls
+makes the directory above `.progon/` (the repository) the snapshot. The VM pulls
 the image when it does not have it yet (`prepare_image`); anything that downloads
 (modules, packages) needs `network = "grant"`.
 
@@ -76,7 +82,11 @@ network = "grant"
 runner = "vitest"
 ```
 
-A kind needing a database adds a fixture, reachable by its `name` as host:
+A kind needing a database adds a fixture, reachable by its `name` as host. This is
+an addition to one of the profiles above; a kind's `options` replace those of
+`[defaults]` as a whole and do not come from another kind, so repeat the adapter
+options the stack needs in `[kind.integ.options]` (`mode = "pytest"`,
+`runner = "jest"`), or put them in `[defaults.options]`:
 
 ```toml
 [kind.integ]
@@ -105,7 +115,7 @@ keys, adapter options and narrowing are in the reference below.
 | `[snapshot]` | table | | snapshot limits |
 | `[limits]` | table | | ceilings for the profile and for command-line overrides |
 | `[defaults]` | table | | run keys shared by every kind |
-| `[kind.<name>]` | table | | one test kind; same keys as `[defaults]`. A key set in the kind replaces the default value, except `env`, whose entries are merged over the defaults' |
+| `[kind.<name>]` | table | | one test kind; same keys as `[defaults]`. A key set in the kind replaces the default value, except `env` and `netrc_env`, whose entries are merged over the defaults' |
 
 ### `[[source]]`
 
@@ -118,7 +128,10 @@ keys, adapter options and narrowing are in the reference below.
 A snapshot holds tracked files plus untracked files that are not ignored
 (`git ls-files -co --exclude-standard`). `.git`, `.owner`, `.mcp.json` and
 `.netrc` are never included; symlinks are refused because the runner cannot
-take them. The run records each repository's HEAD and whether it was dirty.
+take them; files deleted in the working tree are left out. A git submodule is
+not entered: its files come only from a `[[source]]` of its own (`repo` = the
+submodule's directory, `dest` = its path). The run records each repository's
+HEAD and whether it was dirty.
 
 ### `[snapshot]`
 
@@ -139,35 +152,35 @@ take them. The run records each repository's HEAD and whether it was dirty.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `adapter` | string | required | stack adapters `go`, `dotnet`, `python`, `js`; mutation adapters `gomutants`, `stryker-js`, `stryker-net`, `mutmut` (below) |
+| `adapter` | string | required | stack adapters `go`, `dotnet`, `python`, `js`, `shell`; mutation adapters `gomutants`, `stryker-js`, `stryker-net`, `mutmut` (below) |
 | `image` | string | required | runner image; the VM pulls it when it does not have it yet (`prepare_image`) |
-| `prepare_image` | bool | true | progon-server pulls the runner image before start when the VM does not have it (`image`; from progon-server 0.5.6 a cached image is answered at once, without waiting for another run's image preparation). `false`: no pull, the image must already be on every VM, else `start` is refused with `image_missing`; only for an image built or loaded on the VMs by hand that is in no registry the VMs can pull from |
+| `prepare_image` | bool | true | progon-server pulls the runner image before start when the VM does not have it (`image`; without `image_setup` a cached image is answered at once, without waiting for another run's image preparation). `false`: no pull, the image must already be on every VM, else `start` is refused with `image_missing`; only for an image built or loaded on the VMs by hand that is in no registry the VMs can pull from |
 | `cpu` | number | 2 | runner CPUs |
 | `memory_mib` | int | 2048 | runner memory |
 | `disk_gib` | int | 4 | disk allowance of the whole request |
 | `network` | `"none"` / `"grant"` | `"none"` | `grant` gives the runner outbound network (downloads); fixtures and `broker = true` imply it |
 | `netrc` | bool | false | the kind needs credentials for downloads (private Go modules, a private pip index or npm registry): progon sends the netrc file named by `run.netrc_file` / `PROGON_NETRC_FILE` of the machine running progon (`progon help configuration`), and the runner finds it as `$HOME/.netrc`. See "Credentials for downloads" |
-| `runner_alias` | string | unset | a stable DNS name of the runner in the request network (`runner_alias = "itest-runner"`): containers the run starts through the broker (a compose stack) reach the runner by it, e.g. a service calling back the tests. Needs `network = "grant"` or the broker. The runner cannot `docker network connect` itself (the broker refuses it, `runner_protected`); put the stack in `$PROGON_NETWORK` instead: in the compose file `networks: { default: { name: "${PROGON_NETWORK}", external: true } }` (or `docker run --network "$PROGON_NETWORK"`). Needs progon-server 0.3.0 |
-| `netrc_env` | table | `{}` | needs `netrc = true`: `NAME = "host"` exports `NAME` in the runner with the password the netrc holds for the machine `host`, for tools that read a token from the environment (npm: a project `.npmrc` with `_authToken=${NAME}`). The value is in the runner's shell and its children only, never in the plan or the logs; a host without a password is logged in `progon/netrc.log` and `NAME` stays unset. Kind entries merge over defaults |
+| `runner_alias` | string | unset | a stable DNS name of the runner in the request network (`runner_alias = "itest-runner"`): containers the run starts through the broker (a compose stack) reach the runner by it, e.g. a service calling back the tests. Needs `network = "grant"` or the broker. The runner cannot `docker network connect` itself (the broker refuses it, `runner_protected`); put the stack in `$PROGON_NETWORK` instead: in the compose file `networks: { default: { name: "${PROGON_NETWORK}", external: true } }` (or `docker run --network "$PROGON_NETWORK"`) |
+| `netrc_env` | table | `{}` | needs `netrc = true`: `NAME = "host"` exports `NAME` in the runner with the password the netrc holds for the machine `host`, for tools that read a token from the environment (npm: a project `.npmrc` with `_authToken=${NAME}`). The value is in the runner's shell and its children only, never in the plan or the logs; a host without a password is logged in `progon/netrc.log` and `NAME` is not exported by progon (a value it already has from `env` or the image stays). Kind entries merge over defaults |
 | `port_relay` | bool | `false` | needs `broker = true`: the mapped-port relay. The broker publishes every container port on the VM's `127.0.0.1` only; the relay listens on the gateway IP of the request network at each port the run's own containers publish and forwards to it, so code that uses the Testcontainers address `<gateway>:<mapped port>` (the default `Host`) from inside the runner reaches the container. Only the run's own containers may connect. It runs inside the broker process and reserves no CPU or memory of the run's budget. Without it, reach a service by its network alias instead |
 | `host_gateway` | bool | `false` | needs `broker = true`: `ExtraHosts: ["NAME:host-gateway"]` of a container the run creates is rewritten to the request network's gateway IP (with `port_relay`, the published ports of the run's containers are served there), so a sibling container can reach ports published by other containers of the run. Without it such a request is refused (`gateway_not_enabled`) |
 | `git_history` | bool | `false` | puts the commit history of HEAD of the first source into the run as a git bundle, `/work/repo/.progon-run/history.bundle` (the snapshot has no `.git`). A script that needs commits (a merge-base or ancestor check) restores it: `git init -q && git fetch -q /work/repo/.progon-run/history.bundle HEAD && git update-ref HEAD FETCH_HEAD` in a scratch directory, or in the workdir. The bundle holds the committed history only; uncommitted changes are in the snapshot files as always |
-| `internal_network` | bool | `false` | needs `broker = true` or a fixture, progon-server 0.3.6: the run creates a network with no route out (`docker network create --internal`) and `$PROGON_NETWORK_INTERNAL` names it. Containers on it have no egress and no external DNS; they resolve each other and the fixtures placed there by name and `aliases`. The runner is never on it (it is on the request network, which has egress for downloads). See "Stubbing an external API" |
-| `image_setup` | list of strings | `[]` | not with `prepare_image = false`: shell commands run as root on top of `image` to make the runner image (`["apt-get update && apt-get install -y poppler-utils qpdf"]`). progon-server builds it before the run, as the grant's own image (removed with the grant; the daemon's layer cache makes the next run fast). The build has the network when the kind does (`network = "grant"` or a broker), else none. Needs a progon-server with `image --setup` |
+| `internal_network` | bool | `false` | needs `broker = true` or a fixture: the run creates a network with no route out (`docker network create --internal`) and `$PROGON_NETWORK_INTERNAL` names it. Containers on it have no egress and no external DNS; they resolve each other and the fixtures placed there by name and `aliases`. The runner is never on it (it is on the request network, which has egress for downloads). See "Stubbing an external API" |
+| `image_setup` | list of strings | `[]` | not with `prepare_image = false`: shell commands run as root on top of `image` to make the runner image (`["apt-get update && apt-get install -y poppler-utils qpdf"]`). progon-server builds it before the run, as the grant's own image (removed with the grant; the daemon's layer cache makes the next run fast). The build has the network when the kind does (`network = "grant"` or a broker), else none |
 | `skipped` | `"warn"` / `"fail"` | `"warn"` | `fail` turns every skipped test into a failure, with its skip reason as the message, so a layer that skips when its environment is missing (an integration layer without its database) fails the run instead of passing quietly. Test kinds only |
 | `skipped_allow` | list of strings | `[]` | with `skipped = "fail"`: globs on a test's name or `suite/name` that may skip |
 | `ignore_tests` | list of strings | `[]` | globs on a test's name or `suite/name`: matching tests are left out of the results (a precondition marker that always passes would make a run without a real test look green); the summary says how many were not counted. Test kinds only |
-| `timeout_seconds` | int | 1800 | whole run, 60..86400 |
-| `test_timeout_seconds` | int | 600 | per test binary (Go `-timeout`); always applied; below `timeout_seconds` |
-| `quota_wait_seconds` | int | 0 | wait this long for capacity instead of failing at once; a budget no VM can ever grant (at or above its capacity) fails at once |
+| `timeout_seconds` | int | 1800 | how long the runner container may run, 60..86400; waiting for a grant, image preparation, the upload and collecting the results come on top |
+| `test_timeout_seconds` | int | 600 | below `timeout_seconds`; each adapter applies it its own way: Go `go test -timeout`; .NET the hang timeout (on MTP only with the HangDump package); Python per file or per discover run (needs `timeout` in the image), pytest only with `timeout_plugin`; shell per script (default of `script_timeout_seconds`, needs `timeout` in the image); JS does not use it |
+| `quota_wait_seconds` | int | 0 | wait this long for capacity instead of failing at once (default 0; the parts of `--split` wait 900 s unless this or `--quota-wait` is set). The wait ends at once when every VM refused the budget as beyond its capacity and none was unreachable, unanswered or draining |
 | `progress_interval_seconds` | int | 15 | live poll interval, 1..30 |
 | `workdir` | string | `"."` | directory under `/work/repo` where commands run |
 | `env` | table | `{}` | environment of every stage; kind entries are merged over defaults |
 | `prepare` | list of strings | `[]` | commands run in `workdir` after fixtures, before tests (stage `preparation`), after the adapter's own preparation (e.g. Go's `go mod download`). Each runs as `sh -c "set -u; cd <workdir> && <command>"` with the run's environment; the first one that fails stops the stage. Output goes to `progon/preparation.log`. Each command has its own shell, so what it exports is lost; to hand a value to the tests, append `NAME=value` to the file `$PROGON_ENV` (`echo "IMAGE=$ref" >> "$PROGON_ENV"`): when the stage ends, every such line (one per line, no newlines in a value, a valid variable name) is exported for the tests |
-| `broker` | bool | false | give the runner the request's Docker broker (the `docker` CLI with the compose plugin) without fixtures; fixtures imply it. `docker image save` works for images the request pulled or built (or uses); `docker load -i x.tar` (an OCI image layout, as `docker save` on the VMs writes) loads its images as the request's own, progon-server 0.5.4 |
+| `broker` | bool | false | give the runner the request's Docker broker (the `docker` CLI with the compose plugin) without fixtures; fixtures imply it. `docker image save` works for images the request pulled or built (or uses); `docker load -i x.tar` (an OCI image layout, as `docker save` on the VMs writes) loads its images as the request's own |
 | `broker_cpu`, `broker_memory_mib` | number, int | 0 | room in the request for the containers and image builds the run starts itself through the broker (`docker run`, `docker compose`, `docker build`), beyond the runner and the fixtures; needs `broker = true` or a fixture |
 | `broker_refusal` | `"report"` / `"fail"` | `"report"` | needs `broker = true` or a fixture: what a request the broker refuses does to the run. `report` lists it in the summary; `fail` stops the run at the first one and fails it as an infrastructure failure. See "Broker refusals" below |
-| `buildkit` | bool | false | needs `broker = true` (or a fixture), progon-server 0.5.0: the request's own BuildKit daemon, so `docker buildx build` has BuildKit features (OCI exporter, provenance and SBOM attestations). See "BuildKit" below |
+| `buildkit` | bool | false | needs `broker = true` (or a fixture): the request's own BuildKit daemon, so `docker buildx build` has BuildKit features (OCI exporter, provenance and SBOM attestations). See "BuildKit" below |
 | `buildkit_cpu`, `buildkit_memory_mib` | number, int | 1, 1024 | with `buildkit = true`: the daemon's CPUs and memory (memory ≥ 256), added to the request's budget; every RUN step of a build runs within them |
 | `nuget_cache` | bool | false | the progon-server shared NuGet cache (.NET) |
 | `pids_limit` | int | progon-server default (2048) | runner PID limit, 32..2048 (the server default is 2048: 4 mutation workers plus a browser need far more than 512; `spawn ps EAGAIN` in a log means this limit) |
@@ -222,7 +235,7 @@ its `name` as host name, on the request's own network.
 | `ready` | `[]` | readiness command run inside the container, retried (pause 1 s) until it succeeds |
 | `ready_timeout_seconds` | 60 | elapsed time after which waiting gives up and fails the `fixture` stage |
 | `init` | `[]` | commands (each a list of arguments) run inside the container once it is ready |
-| `aliases` | `[]` | more DNS names of the fixture in the network(s) it is on, e.g. `["api.telegram.org"]`: a stub of an external API answers under the real name |
+| `aliases` | `[]` | more DNS names of the fixture in the network(s) it is on, e.g. `["api.example.com"]`: a stub of an external API answers under the real name |
 | `network` | `"request"` | `"request"` (the request network, reachable from the runner), `"internal"` (only the `internal_network`: invisible to the runner, no egress), `"both"` (on the request network and connected to the internal one: the bridge between them). `internal` and `both` need `internal_network = true` |
 
 After every failed readiness attempt (and once after start when there is no
@@ -237,19 +250,23 @@ fixture's container name (`<NAME>` is the fixture name upper-cased, with every
 character other than a letter or digit replaced by `_`: `pg-main` → `PG_MAIN`),
 so a file from the snapshot can be fed to it:
 `docker exec -i "$PROGON_FIXTURE_PG" psql -U postgres < migrations/001.sql`.
-Every runner gets from progon-server `PROGON_GRANT_ID` (the request's grant id, also the `progon.grant` label of
-every container of the request: label your own containers with it) and `PROGON_SHARED_GID`, the one group the broker
+Every runner gets from progon-server `PROGON_GRANT_ID` (the request's grant id; the broker sets the label
+`progon.grant` on every container of the request itself and refuses labels in the `progon.` namespace, so a label
+of your own goes elsewhere, e.g. `--label test.grant="$PROGON_GRANT_ID"`) and `PROGON_SHARED_GID`, the one group the broker
 lets a container add. The runner always has that group (it is normally its primary group), so
 `docker run --group-add "$PROGON_SHARED_GID" ...` (compose: `group_add: ["${PROGON_SHARED_GID}"]`) gives a sibling
 container that runs as another user the runner's group, e.g. to share the checkout: files the runner makes
 group-writable (`umask 002`, `chmod -R g+rwX`; `chgrp -R "$PROGON_SHARED_GID"` first for files that came with the
 snapshot) are writable from it. Any other `--group-add` is refused (`unsafe_group`). The profile's `env` cannot set
-these names. Needs progon-server 0.4.5 (`PROGON_GRANT_ID`: 0.4.4).
+these names.
 The broker starts every container with `no-new-privileges`, so setuid binaries (`sudo`) do not work in it; a
 container that needs them (a fixture that tests `sudo` itself) opts out with
 `docker run --security-opt no-new-privileges=false ...` (compose: `security_opt: ["no-new-privileges=false"]`),
 which also holds for `docker exec` into it. Besides it only `label=disable` is accepted; other options are refused
-(`unsafe_hostconfig`), and capabilities stay as they are. Needs progon-server 0.4.9.
+(`unsafe_hostconfig`). Capabilities are set by the broker, not by the request: every container gets
+`CapDrop: ["ALL"]` plus `CapAdd: ["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"]` (5 of Docker's 14
+default capabilities). A requested `--cap-drop` is ignored today, so `--cap-drop ALL` still gets these 5; a root
+container may add only `SYS_CHROOT` and `SYS_PTRACE`, any other `--cap-add` is refused (`unsafe_hostconfig`).
 `PROGON_NETWORK` holds the request network, which the runner is on (fixtures and `broker = true` put it
 there): a container started in `prepare` joins it to be reachable by name,
 `docker run -d --name s3 --network "$PROGON_NETWORK" --network-alias s3 IMAGE`. Without fixtures it is looked
@@ -264,30 +281,42 @@ brings its own `docker` CLI (e.g. `docker:*-cli`), which is then used instead.
 
 ### BuildKit
 
-With `buildkit = true` (and `broker = true` or a fixture; progon-server 0.5.0), progon-server starts for the
+With `buildkit = true` (and `broker = true` or a fixture), progon-server starts for the
 request its own rootless BuildKit daemon, and `docker buildx ...` in the runner talks to it through a ready
-builder (`BUILDX_BUILDER=progon`, created on first use from `PROGON_BUILDKIT_HOST`):
+builder (`BUILDX_BUILDER=progon`, created on first use from `PROGON_BUILDKIT_HOST`). The VM needs a BuildKit
+image in its `server.toml` and subordinate ids for the runner user ([install.md](../../server/docs/install.md)), else the run is
+refused with `buildkit_unavailable`. A kind that builds with a script, added to a profile:
 
 ```toml
 [kind.image]
 adapter = "shell"
+image = "docker:27-cli"
 broker = true
 buildkit = true            # buildkit_cpu = 1, buildkit_memory_mib = 1024 by default
+[kind.image.selection]
+default = ["scripts/build-image.sh"]
 ```
 
 ```sh
+# scripts/build-image.sh
 docker buildx build --output type=oci,dest=/work/results/img.tar --provenance=mode=max --attest type=sbom .
 ```
+
+`/work/results` comes back to `<home>/runs/<run>/results/`; a green run removes it unless it ran with `--keep`
+(`progon <project> image --keep`).
 
 - Works: exporters that write a file (`--output type=oci|docker|tar|local,dest=...`), `--provenance`,
   `--attest type=sbom` (the OCI archive holds a real image index with the attestation manifests), multi-stage
   builds, `RUN --mount=type=cache`. `--push` and registry caches are not restricted by progon (they use the
   runner's network and registry credentials).
-- `--load` (and `type=docker` without `dest`), progon-server 0.5.4: the image goes into the VM's Docker as the
-  request's own, an OCI image index with its attestations, so the run uses it like a `docker build` result:
+- `--load` (and `type=docker` without `dest`): the image goes into the VM's Docker as the
+  request's own, an OCI image index with its attestations (the attestations only when the VM's Docker uses the
+  containerd image store, [install.md](../../server/docs/install.md#1-host-requirements)), so the run uses it like a
+  `docker build` result:
   `docker buildx build --load --provenance=mode=max -t own:1 .`, then `docker run own:1`, `docker image inspect own:1`,
   `docker save own:1 -o /work/results/own.tar`. Only the request sees it under `own:1`; no tag of the VM changes
-  (in the daemon it is `pg-<request>/load:...`), and it is removed when the request is released. `docker load -i`
+  (in the daemon it is `pg-<request>/load:...`), and progon-server removes its tags when the request is released
+(a refusal by Docker is recorded as a diagnostic event, not an error). `docker load -i`
   works the same way for an OCI image layout archive (as `docker save` on the VMs and buildx write).
 - Refused: `RUN --network=host` and `--security=insecure` (the daemon grants no insecure entitlement);
   `--resource` (the rootless daemon has no cgroup per RUN step and would not apply it: every step runs within
@@ -299,15 +328,16 @@ docker buildx build --output type=oci,dest=/work/results/img.tar --provenance=mo
 - `docker build` and `docker compose build` stay classic broker builds. `docker buildx` uses the VM's buildx,
   a static build that runs in Alpine images too; `BUILDX_BUILDER`, `BUILDX_CONFIG` and `PROGON_BUILDKIT_HOST`
   are set by progon-server, the profile's `env` cannot set them.
-- A VM whose progon-server has no BuildKit image configured refuses the run with `buildkit_unavailable`.
 
 ### Credentials for downloads
 
 `netrc = true` in a kind sends a netrc file to the run: the file named by `run.netrc_file` (or
-`PROGON_NETRC_FILE`) on the machine that runs progon, never a file in the repository or the profile. A kind
+`PROGON_NETRC_FILE`) on the machine that runs progon. Keep that file outside every `[[source]]` tree: only the
+name `.netrc` is left out of the snapshot, so a file under another name inside the repository that git does not
+ignore is uploaded with the snapshot like any other file. A kind
 with `netrc = true` and no such file configured (or one that cannot be read, is empty, or is larger than
-64 KiB) fails before any VM contact with a configuration error (exit 64). The file goes to progon-server with
-its `secret` call before the runner starts; progon does not log it or keep it in the run directory, and the
+64 KiB) fails before any grant with a configuration error (exit 64). The file goes to progon-server with
+its `secret` call before the runner starts; that copy is not logged or kept in the run directory, and the
 runner sees it read-only as `$HOME/.netrc` (do not set `HOME` in `env`). The tools find it there:
 
 - Go: `go` fetches private modules with `git` over https, which reads `$HOME/.netrc`. Unless `env` (or the
@@ -320,8 +350,8 @@ runner sees it read-only as `$HOME/.netrc` (do not set `HOME` in `env`). The too
   as long as they inherit the environment: the runner exports `NETRC` (its absolute path, read by `go` and
   curl-style tools), a git credential helper that reads it through `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_0`/
   `GIT_CONFIG_VALUE_0` (not set when `GIT_CONFIG_COUNT` is already set), and Go's `GOMODCACHE` (absolute, so a
-  child with another `GOPATH` reuses the downloaded modules). Only paths and host names are in the environment,
-  never the credentials. A child started with a cleared environment (`cmd.Env = []string{...}`) must pass
+  child with another `GOPATH` reuses the downloaded modules). These put only paths and host names into the
+  environment, never the credentials (only `netrc_env` exports a password, by name). A child started with a cleared environment (`cmd.Env = []string{...}`) must pass
   these variables on itself;
 - pip: reads `$HOME/.netrc` for the index URLs (`--index-url`, `--extra-index-url`) by itself;
 - npm does not read a netrc: when the image has `node` and there is no `$HOME/.npmrc`, progon writes one with
@@ -337,9 +367,17 @@ machine github.com
 ## Command-line overrides
 
 `--cpu`, `--memory-mib`, `--timeout`, `--test-timeout` change one run within
-`[limits]`. `--keep`, `--background`, `--fresh` (see "Incremental state") and
-`--baseline-without PATCH` are run options; mutation kinds also take `--since REF` and `--split N|auto` (below). Everything else after `<project> <kind>` is narrowing, interpreted by
-the adapter and limited by `selection.allow`.
+`[limits]`. `--keep`, `--background`, `--fresh` (see "Incremental state"), `--quota-wait S`,
+`--profile FILE` and `--baseline-without PATCH` are run options; mutation kinds also take `--since REF` and
+`--split N|auto` (below). Any other `--...` before `--` is refused, so an argument of
+the tool that starts with `--` goes after `--` (`progon api unit -- --filter-class Ns.FooTests`). The rest is
+narrowing, interpreted by the adapter and limited by its `selection.allow` where the adapter has one (shell and
+mutation adapters take targets only).
+
+`--baseline-without PATCH`: after the test stage the runner reverts PATCH on the snapshot (`git apply -R` from
+the snapshot root when the image has git, else `patch -R -p1`, so the patch is relative to the snapshot root
+and must revert cleanly) and runs the same selection again; the baseline holds when the run is green with
+the patch and red without it (`BASELINE NOT CONFIRMED`, exit 1, otherwise). Not with `--split`.
 
 ## Go adapter keys
 
@@ -351,7 +389,8 @@ the adapter and limited by `selection.allow`.
 | `flags` | `[]` | fixed extra `go test` flags, e.g. `["-race"]`; not `-json`, `-timeout`, `-p` |
 | `mod_download` | true | run `go mod download` in preparation, before the profile's `prepare`, when there is a `go.mod` and no `vendor/`. For a module without a complete `go.sum`, set it to false and put `go mod tidy` in `prepare` |
 | `goflags` | unset | `GOFLAGS` |
-| `wrapper` | `[]` | a command that runs `go test` for progon, e.g. `["sh", "scripts/harness.sh"]`: progon runs `<wrapper> go test -json -timeout ... <flags> <packages>` in `workdir`, with its usual narrowing and report. The wrapper prepares what the tests need (a compose deployment through the broker, the runner joined to its network, migrations) and ends with `exec "$@"` or runs `"$@"` and returns its exit code. Its stdout must be the `go test -json` stream and nothing else: its own messages go to stderr (kept in the run as `stderr.txt`). `$PROGON_NETWORK` and the broker are available when the kind uses the broker |
+| `wrapper` | `[]` | a command that runs `go test` for progon, e.g. `["sh", "scripts/harness.sh"]`: progon runs `<wrapper> go test -json -timeout ... <flags> <packages>` in `workdir`, with its usual narrowing and report. The wrapper prepares what the tests need (a compose deployment through the broker placed in the runner's network `$PROGON_NETWORK`, e.g. compose
+`networks: { default: { name: "${PROGON_NETWORK}", external: true } }`, migrations) and ends with `exec "$@"` or runs `"$@"` and returns its exit code. Its stdout must be the `go test -json` stream and nothing else: its own messages go to stderr (kept as `results/go/stderr.txt` in the run directory when the run is not green or ran with `--keep`). `$PROGON_NETWORK` and the broker are available when the kind uses the broker |
 
 `[kind.X.selection]`:
 
@@ -470,7 +509,10 @@ before running its tests (e.g. an import error) is a `(file)` failure with the
 cause; a file that executed no test that was not skipped adds a skipped
 `(file)` record, so it never counts as passed.
 
-`[kind.X.selection]`: `default` (paths), `allow` (`"paths"`, `"-k"`; `-k` needs pytest).
+`[kind.X.selection]`: `default` (paths), `allow` (`"paths"`, `"-k"`; `-k` needs pytest). What a positional
+target is depends on `mode`: pytest takes node ids (`tests/test_a.py::test_x`) and paths; `unittest-discover`
+takes test names (`tests.test_a.TestA.test_x`); `unittest-files` takes files or directories. `"paths"` in `allow`
+admits all of these.
 
 ## JS/TS adapter keys
 
@@ -499,7 +541,8 @@ script needs (an image built through the broker, a container started from it), i
 `prepare` does (`broker = true`, `broker_cpu`, `broker_memory_mib`).
 
 `[kind.X.options]`: `shell` (default `["sh"]`; `["bash"]`, `["sh", "-e"]`), `script_timeout_seconds`
-(default `test_timeout_seconds`), `junit` (below). `[kind.X.selection]`: `default` (required: script paths or shell
+(default `test_timeout_seconds`; applied with the image's `timeout` command; without it only
+`timeout_seconds` bounds a script), `junit` (below). `[kind.X.selection]`: `default` (required: script paths or shell
 globs relative to `workdir`, no spaces or quotes, e.g. `["tests/unit/*.sh"]`). Narrowing: `progon <project> <kind>
 tests/unit/a.sh` or a glob. Live progress counts finished scripts.
 
@@ -531,16 +574,18 @@ default = ["tests/unit/*.sh"]
 ## Mutation adapters
 
 A mutation kind runs one mutation tool and reads its report into the model
-(mutation-testing-elements statuses). The run is green when the tool finished
-and wrote its report; survivors are listed (`progon show <run> --survived`) for
-a verdict, and no score threshold is applied. Live progress is
+(mutation-testing-elements statuses). The verdict follows the usual rules (no
+failed stage, no timeout, no failed test) and needs at least one measured mutant
+(`Killed`, `Survived` or `Timeout`), else it is `NOT GREEN (no mutant measured)`,
+exit 1. Survivors do not change the exit code: they are listed (`progon show <run>
+--survived`), and no score threshold is applied. Live progress is
 `mutation: <done>/<total> mutants, <n> survived, ~<time> left`.
 
 Common `[kind.X.options]`:
 
 | Key | Default | Meaning |
 |---|---|---|
-| `workers` | from the grant | tool parallelism; by default `min(floor(cpu), memory_mib / worker_memory_mib)` |
+| `workers` | from the grant | tool parallelism; by default `min(max(1, floor(cpu)), max(1, floor(memory_mib / worker_memory_mib)))` of the runner |
 | `worker_memory_mib` | per adapter (512–1024) | memory one worker needs, for the default above |
 | `install` | per adapter | shell command in preparation that installs the tool; `""` when the image has it |
 | `args` | `[]` | extra tool arguments |
@@ -618,10 +663,11 @@ Notes per tool:
   its line break, and says so in a note. A mutant is kept only when its node lies entirely inside a span, so a
   span cut through a statement keeps none of it. A line range needs one file (no glob), and an exclusion
   `!file.cs:first-last` takes it too; a glob, a line 0, `first` after `last`, or a line past the end of the file
-  fails before any VM is asked (also in `progon check`). Several ranges of a file are several targets. The test
+  fails before any grant (also in `progon check`). Several ranges of a file are several targets. The test
   runner is Stryker.NET's own choice: VSTest by default; Microsoft Testing Platform only when the profile asks for it (`args = ["--test-runner", "mtp"]`, with a
   test project that runs on MTP). Stryker.NET 5.x on MTP with per-test coverage marks every later test Dubious once
-  one test times out while coverage is captured, or a test starts a child process (stryker-net#3871, open: `Timed
+  one test times out while coverage is captured, or a test starts a child process
+  ([stryker-net issue 3871](https://github.com/stryker-mutator/stryker-net/issues/3871): `Timed
   out waiting for coverage relay ack` in the log); mutants those tests cover then end as Timeout. Without the MTP
   arguments the same tests run on VSTest.
 - mutmut: configured by the project (`[mutmut] source_paths`); survivors get their file
@@ -650,9 +696,7 @@ and kind, so that run re-tests only what changed:
 - A run that reuses state says so before it starts
   (`incremental state: reusing <file> from <dir> (--fresh ignores it)`), and
   `report.json` records it in `meta.state`.
-- What counts as unchanged is the tool's own decision. Observed with gomutants
-  0.7.3: adding a package to the module re-tested every package; changing one
-  package's test re-tested only that package.
+- What counts as unchanged is the tool's own decision.
 - Runs of one project and kind share the state; a narrowed run records what it ran.
 - Each part of a `--split` run keeps its own state, in
   `<home>/state/<project>/<kind>/parts/<key of the part's selection>/`, so the
@@ -660,36 +704,28 @@ and kind, so that run re-tests only what changed:
   gives the same parts, so a repeated split reuses each part's state. A part with
   no state of its own yet starts from the project's unsplit state, if there is one.
 
-StrykerJS 10.0.0 keeps a survivor's verdict when only the tests changed: on a module-level (static) mutant,
-`/^[a-z]+$/` → `/[a-z]+$/`, that survived, adding the test that kills it left `Survived` in the next incremental
-run; a fresh run reported it `Killed`. Strengthening a test is the usual answer to a survivor, so before each run
-that uses the kept file progon removes its `Survived` and `NoCoverage` mutants (the `node` of the image does this;
+StrykerJS can keep a survivor's verdict when only the tests changed (seen on a module-level mutant: the new
+killing test left it `Survived` in the incremental run, a fresh run reported it `Killed`). Strengthening a test is
+the usual answer to a survivor, so before each run that uses the kept file progon removes its `Survived` and
+`NoCoverage` mutants (the `node` of the image does this;
 the run's log says `progon: N surviving mutant(s) of the kept state are tested again`). Killed results are kept: a
 killing test that was removed is still noticed by Stryker. `--fresh` and `force = true` test everything.
 
-mutmut keeps no state between runs. Its state is the `mutants/` directory: a copy
-of the source tree with the mutated code, a `.meta` file per source file with the
-verdict of every mutant and per-function hashes, and `mutmut-stats.json` (which
-tests cover which function). Size is not the obstacle: over this repository
-(28 files, 11886 mutants) `mutants/` held 26.3 MB, the `.meta` files with
-`mutmut-stats.json` 0.91 MB. Reuse is not correct, though: mutmut 3.8.1 drops a
-cached verdict when the mutated function's source hash or its test configuration
-changes, not when a test changes. On the
-`python-mutation` sample, after `assert sign(0) == 0` was added to the existing
-test, a run on the kept `.meta` files and `mutmut-stats.json` still reported
-`x_sign__mutmut_1`, `_4`, `_5` and `_8` as survived (8 survivors); a fresh run
-with the same test reports them killed (4 survivors). Strengthening a test is the
-usual answer to a survivor, so kept mutmut state would hide the very fix being
-checked.
+mutmut keeps no state between runs. Its state (the `mutants/` directory with a
+`.meta` file per source file and `mutmut-stats.json`) is not safe to reuse:
+mutmut 3.8.1 drops a cached verdict when the mutated function's source or its test
+configuration changes, not when a test changes, so a strengthened test would still
+see the old survivors, which hides the very fix being checked.
 
 ### Splitting a mutation run
 
 `--split N|auto` divides the run's units into N parts and starts one background run per
 part, each its own grant with the kind's full budget (`cpu`, `memory_mib`,
 `workers`) and its own fixtures (containers of that part's request, not shared between parts), as one group
-(see `README.md`). The units are:
+(see [Split mutation runs](../README.md#output-contract) in the client README). The units are:
 
-1. the targets the caller names, when there are any;
+1. the targets the caller names, when there are any (StrykerJS with `--since`: the changed ranges replace
+   named targets; Stryker.NET keeps the named targets and their `--since:`);
 2. otherwise, with `--since`, what the change selects;
 3. otherwise, units the adapter lists from the snapshot, when it can do so without
    running the tool.
@@ -702,21 +738,21 @@ The same selection always gives the same parts. Fewer units than N is a usage er
 |---|---|---|---|
 | `gomutants` | the package patterns; ranged targets of one package are one unit, weighed by their selected lines, and each part keeps its own lines | packages with changed lines in non-test `.go` files; every part keeps `--changed-since` | packages under `workdir` that the selection's patterns (`./...`, `./dir/...`, `./dir`) match: directories with non-test `.go` files, without `testdata`, `vendor`, directories starting with `.` or `_`, and nested modules |
 | `stryker-js` | the `--mutate` patterns; `!` exclusions go to every part | the `file:first-last` ranges | refused: the config's `mutate` set is not known without StrykerJS |
-| `stryker-net` | the `--mutate` globs (a `file.cs:3-9` or `{a..b}` target is one unit); `!` exclusions go to every part | the changed `.cs`/`.fs` files under `workdir` (not `obj`, `bin`), weighted by changed lines; every part keeps `--since:` | refused: the mutated files follow from the project analysis |
+| `stryker-net` | the `--mutate` globs (a `file.cs:3-9` or `{a..b}` target is one unit); `!` exclusions go to every part | the changed `.cs`/`.fs` files of the whole snapshot (not `obj`, `bin`; narrowed by `since_paths`), weighted by changed lines; every part keeps `--since:` | refused: the mutated files follow from the project analysis |
 | `mutmut` | the mutant name patterns | not supported | refused: what is mutated follows from mutmut's configuration |
 
 `--split auto` takes N from an estimate: the slowest seconds-per-unit of the last 5 finished runs
-of the same project, kind and basis of weight (`since`, `explicit` or `default`; they are not
-comparable), times the weight of the units. Each part is aimed at 60% of `timeout_seconds`; at most 4
-parts, never more than units. One part left means one plain run. Without such a run, 2 parts, said so.
+of the same project, kind and basis of weight (`since`, `lines`, `explicit` or `default`; they are not
+comparable) that had no failed stage and measured at least one mutant, times the weight of the units. Each
+part is aimed at 60% of `timeout_seconds`; at most 4 parts, never more than units. One part left means one
+plain run. Without such a run, at most 2 parts, said so.
 Each run keeps the weight of its units in its `plan.json` (`work`) for the next estimate. A run (or
 a part) estimated beyond `timeout_seconds` is warned about before it starts, with the limit
 `limits.max_timeout_seconds`; nothing is invented when there is no earlier run.
 
 ### Targets are checked first
 
-Before any run (and in `progon check`) the targets are matched against the snapshot's files; no VM is
-contacted. A target is read relative to `workdir` or to the repository.
+Before any grant (and in `progon check`) the targets are matched against the snapshot's files. A target is read relative to `workdir` or to the repository.
 
 | Adapter | A target is | Fails when |
 |---|---|---|
@@ -743,8 +779,8 @@ run does once.
 
 ### The mutmut wrapper (end-of-run fence)
 
-`options.wrapper = ["sh", "scripts/guard.sh"]` for `mutmut` (needs `broker = true` or a fixture, progon-server
-0.4.0): progon runs `<wrapper> -- mutmut run ...` with the original, unchanged tool argv after `--`. The wrapper
+`options.wrapper = ["sh", "scripts/guard.sh"]` for `mutmut` (needs `broker = true`; a fixture alone is not
+enough): progon runs `<wrapper> -- mutmut run ...` with the original, unchanged tool argv after `--`. The wrapper
 launches the tool, owns its PID and signals, keeps stdout/stderr flowing, and exits with the tool's code. A killed
 worker of a mutant can leave work in flight in the request, so the wrapper ends the run like this:
 
@@ -760,6 +796,6 @@ After the test stage, progon reads the broker's record (`progon-quiesce status`)
 `waited_ok_at` or `verified_at`, an uncertain fence (`uncertain` not null), or the wrapper's `70`/`71` fail the
 stage `finalize`: verdict INFRASTRUCTURE FAILURE even when mutmut's exit code was 0, with the mutation statuses
 still read from the run. A run timeout or cancel stops the container (SIGTERM, then SIGKILL after ~10 s): no step
-can be relied on after it. `progon-quiesce` needs `python3` in the image; its calls and codes are in the
-progon-server README ("The end-of-run fence"). `verified` proves the order close, wait, verified and that the
+can be relied on after it. `progon-quiesce` needs `python3` in the image; its calls and codes are in
+[the end-of-run fence](../../server/README.md#the-end-of-run-fence-progon-quiesce) of the progon-server README. `verified` proves the order close, wait, verified and that the
 wrapper reached it, not that the project's own verification was right.

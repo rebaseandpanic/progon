@@ -1,4 +1,4 @@
-# progon
+# progon client
 
 progon runs a project's tests on shared test VMs with one command and returns
 low-noise, structured results, so that an AI agent (or a person) spends its
@@ -12,7 +12,7 @@ progon <project> mutation --since origin/main       # a mutation kind, aimed at 
 progon <project> mutation --split 4                 # the targets in 4 runs, each its own request, as one group
 progon <project> mutation --since origin/main --split auto   # the diff, in as many runs as the time limit needs
 progon show <run|group> [<test> | --failed | --infra | --skipped [<suite>] | --survived [<file>] [--new] |
-                         --timeouts [<file>]] [--json]
+                         --timeouts [<file>] | --errors [<file>]] [--json]
 progon status <run|group>     progon wait <run|group>... | --all     progon cancel <run|group>
 progon list [--limit N]                            # newest first: id, kind, verdict, seconds, VM
 progon check <project> <kind> [narrowing...]       # validate the profile, no VM contact
@@ -35,7 +35,7 @@ declarative profile, and each test stack or mutation tool is an adapter:
 
 ## Install
 
-An agent setting progon up for a project follows `docs/agent-runbook.md` (`progon help
+An agent setting progon up for a project follows [docs/agent-runbook.md](docs/agent-runbook.md) (`progon help
 start`): install, VM config, checks, the first profile and run, and a snippet for the
 project's `AGENTS.md`.
 
@@ -44,7 +44,7 @@ starts runs. No third-party packages.
 
 progon is one file, `progon.pyz`, which every VM serves at
 `<vm.root>/dist/progon.pyz` (`vm.root` is the progon-server root, see
-`docs/configuration.md`):
+[docs/configuration.md](docs/configuration.md)):
 
 ```sh
 scp 'tester@vm1.example:/srv/progon/dist/progon.pyz' ~/.local/bin/progon
@@ -57,13 +57,13 @@ A new run updates progon by itself first when a VM serves a newer `progon.pyz`
 (`progon updated 0.6.8 -> 0.6.9`, then the same command runs with the new client);
 with `PROGON_NO_AUTO_UPDATE=1` or a pyz it cannot replace it prints
 `progon 0.6.9 is on the VMs (you have 0.6.8): progon update` and goes on
-(`docs/configuration.md`, "Updating progon").
+([docs/configuration.md](docs/configuration.md#updating-progon), "Updating progon").
 `scripts/build-pyz.sh` builds `dist/progon.pyz` from a checkout (`python3 -m
 zipapp`). A checkout also runs as is, through `bin/progon`; `progon update` then
 refuses and a checkout is updated with git.
 
-Then configure the VMs (`docs/configuration.md`) and write a profile
-(`docs/profiles.md`, `examples/profiles/`). Without a checkout, `progon help
+Then configure the VMs ([docs/configuration.md](docs/configuration.md)) and write a profile
+([docs/profiles.md](docs/profiles.md), [examples/profiles/](examples/profiles/)). Without a checkout, `progon help
 configuration` and `progon help profiles` print the same files.
 
 ## Output contract
@@ -89,7 +89,7 @@ configuration` and `progon help profiles` print the same files.
    choice skipped because it did not answer before (`vm2 skipped: unreachable since
    10:12, next probe 10:27 UTC`) or that gave no reply to `acquire` (`vm1 did not
    answer acquire; ran on vm2 (the grant it made on vm1 is released)`); see
-   `docs/configuration.md`, "Unreachable VMs". A green run's summary is at most about ten lines.
+   [docs/configuration.md](docs/configuration.md#unreachable-vms), "Unreachable VMs". A green run's summary is at most about ten lines.
 3. **Details on request**: `progon show <run> <test>` prints the assertion
    lines, the stack of the test's own goroutine or thread for a panic or a
    timeout, and the last output lines. `--failed` shows every failure that way.
@@ -150,12 +150,13 @@ one score, one exit code (the worst part: infrastructure, then timeout, then not
 green). A part that fails is named with its part number and stage, and the group
 is not green. `progon check <project> <kind> --split N` shows the parts without
 contacting a VM. `--split auto` picks N: each part is aimed at 60% of `timeout_seconds`
-at the speed of the slowest of the last 5 finished runs of the same project, kind and kind
-of selection (diff, named targets or default), at most 4 parts; without such a run it is 2 parts,
+at the speed of the slowest of the last 5 finished runs of the same project, kind and basis
+of selection (diff, selected lines, named targets or default) that had no failed stage and measured at
+least one mutant; at most 4 parts and never more than the targets; without such a run at most 2 parts,
 and the run records its speed for the next time. A short run stays one plain run. Splitting only pays when the quota grants the N requests at the
 same time; when it does not, one run with more workers (`--cpu`,
 `--memory-mib`) is better. Which targets can be split is in
-`docs/profiles.md` ("Splitting a mutation run").
+[docs/profiles.md](docs/profiles.md#splitting-a-mutation-run) ("Splitting a mutation run").
 
 Raw reports and logs stay in the run directory (`~/.cache/progon/runs/<run>`)
 when a run is not green or `--keep` is given; they are never printed by default.
@@ -168,9 +169,10 @@ when a run is not green or `--keep` is given; they are never printed by default.
 | 1 | tests failed, no test was executed, tests were left incomplete, or a baseline was not confirmed |
 | 2 | infrastructure failed: server, quota, image, fixture, preparation, baseline revert, collection, a release of the grant that did not finish (stage `release`, the run directory is kept), a broker refusal with `broker_refusal = "fail"` (reason `broker refused <code> <status>: <message>`); or the run was cancelled (verdict `CANCELLED`) |
 | 3 | timeout: the whole run, or a test binary hit the per-test timeout |
-| 64 | usage or configuration error, found before any VM contact |
+| 64 | usage or configuration error, found before a grant is requested (`progon check` contacts no VM; a run from a pyz may first ask the VMs for a newer client, [docs/configuration.md](docs/configuration.md#updating-progon)) |
 
-Infrastructure failures always print `infrastructure failure: stage=<stage> reason=<one line> log=<path>`.
+A failed stage prints `infrastructure failure: stage=<stage> reason=<one line> log=<path>` (`timeout:` or
+`cancelled:` instead of `infrastructure failure:` for those verdicts; `log=` only when the stage has a log).
 Stage `server` is a failure to talk to progon-server at all (the env script,
 `client_outdated`, a reply that is not the protocol's); `quota` is the request
 on the VMs (no VM with room or none reachable, a refused acquire, upload or
@@ -181,8 +183,8 @@ none had room.
 run once it has one. A cancelled run's summary names the stage it stopped in,
 its last activity and the stage's last log lines, like any other failure.
 Broker refusals show while the run is going: progon reads the grant's
-diagnostics during the run (at most every 30
-seconds) and prints `broker refused 2 request(s) so far: docker_api_error 409 ×2;
+diagnostics during the run (at most once per 30 seconds or per
+progress interval, whichever is longer) and prints `broker refused 2 request(s) so far: docker_api_error 409 ×2;
 last at 16:11:25 UTC` when the count grows; `progon status` carries the same
 part. Routine refusals (the Docker CLI's ping, a client that went away, and the
 `not_found` the Docker CLI meets before it pulls an image or creates a network)
@@ -193,10 +195,10 @@ it run on until the timeout.
 
 ## Documentation
 
-- `docs/agent-runbook.md` — install, configure, first profile and run, for a new user's agent
-- `docs/project-setup.md` — what goes into a project's `.progon/`, templates per stack
-- `docs/configuration.md` — VM settings, environment, where state is kept
-- `docs/profiles.md` — the profile reference
-- `docs/model.md` — the normalized result model
-- `docs/adapters.md` — writing a stack or mutation adapter, with the Go adapter as the worked example
-- `docs/verification.md` — verifying progon itself on the VMs
+- [docs/agent-runbook.md](docs/agent-runbook.md) — install, configure, first profile and run, for a new user's agent
+- [docs/project-setup.md](docs/project-setup.md) — what goes into a project's `.progon/`, templates per stack
+- [docs/configuration.md](docs/configuration.md) — VM settings, environment, where state is kept
+- [docs/profiles.md](docs/profiles.md) — the profile reference
+- [docs/model.md](docs/model.md) — the normalized result model
+- [docs/adapters.md](docs/adapters.md) — writing a stack or mutation adapter, with the Go adapter as the worked example
+- [docs/verification.md](docs/verification.md) — verifying progon itself on the VMs

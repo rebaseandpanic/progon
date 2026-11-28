@@ -1,16 +1,27 @@
 # progon
 
 progon runs a project's tests (unit, integration or mutation, in any language)
-on shared test VMs with one command and returns a short, structured result: the
-verdict and counters, and the failed tests with their location and cause. Go,
-.NET, Python, JS/TS and their mutation tools have dedicated adapters; anything
-else runs through the shell adapter, which reads the exit code, TAP or JUnit XML.
+on shared test VMs with **one command**, and the agent gets back **only what it
+needs**: the verdict and counters, and the failed tests with their location and
+cause. No logs to read, no context wasted. Common test frameworks and mutation
+tools have dedicated adapters ([supported today](#supported-today-and-planned));
+anything else runs through the shell adapter, which reads the exit code, TAP or
+JUnit XML.
+
+## Quick start
+
+Give your agent [client/docs/agent-runbook.md](client/docs/agent-runbook.md)
+(`progon help start`) and the addresses of your test VMs. It installs the
+client, writes the project's profile and makes the first run.
+
+- No VMs yet: install progon-server on one, [server/docs/install.md](server/docs/install.md).
+- Describe a project by hand: [client/docs/project-setup.md](client/docs/project-setup.md)
+  (`progon help setup`).
 
 ## Why
 
 progon is built for one scenario: AI agents that run tests themselves while
-they develop, including mutation tests on the diff (gomutants, StrykerJS,
-Stryker.NET), instead of pushing and
+they develop, including mutation tests on the diff, instead of pushing and
 waiting for a CI pipeline on a runner.
 
 Doing that without progon hurts in three ways:
@@ -32,22 +43,44 @@ progon's answer:
    once.
 3. From then on a test run is one command. progon picks a VM, sends the
    source, runs the tests in a container, collects the results and cleans up.
-   The agent gets a short summary instead of the logs; details (a failed
-   test's output, the full log) come only on request, and live progress
-   (including done/total and time left for mutation runs, once the tool's
-   initial test run is over) is one more command. Locally progon only reads
-   git, packs the snapshot, talks ssh and parses the downloaded reports.
+   The agent gets a short summary instead of the logs; details come only on
+   request, and live progress (including done/total and time left for mutation
+   runs) is one more command.
 
 The context stays small, the development machine stays free, and the tests run
 where there is room for them.
 
-progon-server gives out **quotas** on the test VMs: every run holds a grant
-for the CPU, memory and disk it asked for, and a VM admits a run only when it
-has room. Many agents can test at the same time without fighting over a VM or
-overloading it; a run that does not fit goes to another VM or, with
-`--quota-wait` (or `quota_wait_seconds` in the profile), waits for room.
-The server also watches the VM's disk: it keeps a reserve free, counts the
-disk budgets of live grants and refuses image preparation below a floor.
+## What the agent gets
+
+- **One command runs the tests.** VM choice, source upload, the run, result
+  collection and cleanup happen inside; the agent does none of it by hand.
+- **Only what it needs comes back.** The verdict, the counters and one line per
+  failed test with its location and cause. Details only on request.
+- **The context stays clean.** No build logs, no thousands of passing tests, no
+  log polling: progress is one more command with a one-line answer.
+
+## How it works
+
+Terms used below: a **kind** is one named way to run a project's tests in its
+profile (`unit`, `integ`, `mutation`, ...); **narrowing** is the optional
+selection after the kind (packages, filters, test ids, files); a **grant** is a
+VM's reservation of CPU, memory and disk for one run; the **broker** is a
+per-grant Docker API proxy through which a run starts its own containers.
+
+- **Quotas.** Every run holds a grant for the CPU, memory and disk it asked
+  for; a VM admits a run only when it has room, so many agents can test at once
+  without overloading a VM. A run that does not fit goes to another VM or, with
+  `--quota-wait`, waits for room.
+- **Any number of VMs, no centre.** VMs never talk to each other. The client
+  asks every VM in its `vm.hosts` for free room at once and takes the one with
+  the most; adding capacity is one more VM in that list.
+- **No daemon.** progon-server is a command called over ssh; a grant whose
+  client died ends once its lease has passed, at the next `acquire`, `gc` or call
+  for that grant on that VM, and its containers, networks, volumes and workdir are removed.
+- **Disk.** The server keeps a reserve free, counts the disk budgets of live
+  grants and refuses image preparation below a floor.
+- **Locally** progon only reads git, packs the snapshot, talks ssh and parses
+  the downloaded reports.
 
 ## Usage
 
@@ -55,11 +88,6 @@ disk budgets of live grants and refuses image preparation below a floor.
 progon <project> <kind> [narrowing...]    # e.g. progon api unit ./internal/search/
 progon status <run>    progon wait <run>    progon show <run> --failed
 ```
-
-A project describes itself in a declarative profile (`.progon/<project>.toml`);
-each test stack (Go, .NET, Python, JS/TS with Vitest or Jest, shell scripts)
-and mutation tool (gomutants, Stryker.NET, StrykerJS, mutmut) is an adapter.
-Python 3.11+, standard library only, on both sides.
 
 A real run of this repository's own tests:
 
@@ -78,76 +106,44 @@ A failed test adds one line, `FAIL <suite> <test>: <first assertion line>`, and
 
 ## Features
 
-- **Running**
-  - One command per run: `progon <project> <kind> [narrowing...]`
-  - Narrowing per stack: Go packages and `-run`, .NET filters, Python test ids, JS files, shell scripts
-  - `--background`, then `progon status`, `progon wait <run>... | --all`, `progon cancel`
-  - `--cpu`, `--memory-mib`, `--timeout`, `--test-timeout` per run, within the profile's `[limits]`
-  - `--baseline-without fix.patch`: the same tests with the patch reverted, to prove they fail without it
-  - `notify_command` runs when a background run ends
-  - `progon list`: recent runs with kind, verdict, seconds and VM
-- **Results and output**
-  - A green summary is a few lines; one `FAIL` line per failed test with its first assertion
-  - A run that executed no test, or measured no mutant, is never green
-  - `progon show <run> <test> | --failed | --skipped | --infra`, any view as `--json`
-  - Panics and timeouts show only the test's own goroutine or thread
-  - Normalized `report.json` (`progon/1`): CTRF-style tests, mutation-testing-elements mutants
-  - Raw reports and logs are kept locally for non-green runs or with `--keep`, never printed
-- **Live progress**
-  - Stage changes, failures as they happen, a heartbeat with what the current stage is doing
-  - `progon status <run>`: one line with stage, counters and, for mutation, done/total and time left
-  - Fixture readiness and image preparation show their last log line while they wait
-  - Docker broker refusals are reported during the run, not only at the end
-- **Mutation testing**
-  - Adapters: gomutants, StrykerJS, Stryker.NET, mutmut
-  - `--since REF`: only lines changed since the merge-base, working tree included (not mutmut)
-  - Line-range targets `file:first-last` (gomutants, StrykerJS, Stryker.NET)
-  - `--split N|auto`: parallel parts on separate grants, one group id, one combined score
-  - Targets are checked against the snapshot before any VM is contacted
-  - Incremental state kept between runs (gomutants, StrykerJS); `--fresh` ignores it
-  - `progon show --survived [<file>] [--new]`, `--timeouts`, `--errors`
-  - Survivors never fail a run; there is no score threshold
-- **Stacks and adapters**
-  - Tests: Go (`go test -json`), .NET (TRX; VSTest or Microsoft.Testing.Platform), Python (unittest, pytest), JS/TS (Vitest, Jest), shell scripts (exit code, TAP or JUnit)
-  - One module per stack or tool; the core and the server know no stack
-- **Profiles**
-  - One declarative TOML file per project: `.progon/<project>.toml`, one table per test kind
-  - Validated before any VM contact; `progon check` runs the validation alone
-  - Several git sources per snapshot, with excludes and a size cap
-  - `prepare` commands, `image_setup` to extend the runner image, `env`, `workdir`
-  - `skipped = "fail"` and `ignore_tests` keep a skipping or placeholder layer from looking green
-  - Private dependencies through a netrc kept outside the repository (`netrc = true`)
-- **VM pool, quotas and disk**
-  - Every run holds a grant for CPU, memory and disk; a VM admits it only when it has room
-  - The client asks all VMs at once and takes the one with the most room
-  - `--quota-wait` waits for room; a request no VM can ever fit stops waiting at once
-  - The server keeps a disk reserve free, counts the unused disk budgets of live grants, and refuses image preparation below a floor
-  - Unreachable VMs are backed off and probed again; a silent `acquire` moves to the next VM
-  - Operators drain a VM for maintenance; runs move to the others
-- **Isolation and security**
-  - Run container: all capabilities dropped, `no-new-privileges`, PID and memory limits, the runner's uid
-  - No network by default; outbound network only for kinds that ask for it
-  - Uploads are extracted safely: no absolute paths, no `..`, no links out, size bounded by the grant
-  - Grant tokens are stored only as hashes; the netrc secret is mounted read-only and never logged
-- **Docker broker and fixtures**
-  - Fixtures (databases, queues, stubs) with readiness checks and init commands
-  - `docker`, `docker compose`, `docker build` inside the run through a per-grant broker
-  - Allow-listed Docker API, resource caps across the grant, other grants' objects hidden
-  - Port relay and host-gateway for Testcontainers-style addresses
-  - Internal networks without egress, for stubbing external APIs under their real names
-  - Optional rootless BuildKit per grant: OCI export, provenance and SBOM attestations, `--load`
-- **Images**
-  - The VM pulls the runner image when absent; a cached image is used at once
-  - One image preparation per VM at a time, crash-safe job records
-  - Pull and build errors are classified, with credentials removed from the message
-- **Cleanup**
-  - Release removes the grant's containers, networks, volumes, images and workdir
-  - A grant whose client died ends at its lease; expired grants are cleaned on the next `acquire`
-  - No daemon and no cron job on the VM
-- **Client self-update**
-  - One file, `progon.pyz`, served by every VM
-  - A new run updates an older client from the VMs first; `progon update` does it on demand
-  - `PROGON_NO_AUTO_UPDATE=1` turns it off
+- One command per run; narrowing in the stack's own terms (packages, filters, test ids, files)
+- A short summary, exit code = verdict; a run that executed no test is never green
+- Details only on request: `progon show <run> --failed | --skipped | --infra`, any view as `--json`
+- One-line live status, with done/total and time left for mutation runs
+- Mutation on the diff (`--since`), split across VMs (`--split N|auto`) with one combined score
+- `--baseline-without fix.patch`: proves the new tests fail without the fix
+- Profile and targets checked before any VM is used (`progon check`)
+- Fixtures (databases, queues, stubs) and `docker` / `docker compose` / `docker build` inside the run through a per-grant Docker broker
+- Hardened run container: no capabilities, no network unless asked, the runner's uid
+- The client is one file and updates itself from the VMs
+
+Every key and option: [client/docs/profiles.md](client/docs/profiles.md).
+
+## Supported today and planned
+
+✅ works today · 🗓 planned. "diff" means `--since` (mutate only changed lines),
+"incremental" means results are kept between runs.
+
+| Stack | Tests | Mutation |
+|---|---|---|
+| Go | ✅ `go test -json` | ✅ gomutants (diff, incremental) |
+| .NET | ✅ `dotnet test` on VSTest or Microsoft.Testing.Platform: xUnit, MSTest; NUnit goes through the same TRX path but has no test fixture yet · 🗓 TUnit | ✅ Stryker.NET (diff) on VSTest; `--test-runner mtp` is passed through as is · 🗓 incremental baseline |
+| JS/TS | ✅ Vitest, Jest · 🗓 Node test runner, Playwright Test, Mocha, Deno, Bun | ✅ StrykerJS (diff, incremental) |
+| Python | ✅ unittest, pytest · 🗓 Robot Framework | ✅ mutmut · 🗓 Cosmic Ray (diff, incremental) |
+| Anything else | ✅ shell adapter: exit code, TAP or JUnit XML | — |
+| JVM (Java, Kotlin) | 🗓 Gradle, Maven (JUnit 5/6, Kotest, Spock) | 🗓 PIT |
+| Rust | 🗓 cargo-nextest | 🗓 cargo-mutants (diff) |
+| PHP | 🗓 PHPUnit, Pest | 🗓 Infection (diff) |
+| Ruby | 🗓 RSpec, Minitest | |
+| Scala | 🗓 sbt, Mill | 🗓 Stryker4s |
+| Dart / Flutter | 🗓 `dart test`, `flutter test` | |
+| C / C++ | 🗓 CTest, GoogleTest, Catch2 | |
+| Elixir / Erlang | 🗓 ExUnit, Common Test | |
+| Swift | 🗓 `swift test` | |
+
+Also planned: disk autonomy on the VMs (eviction of unused runner images,
+free-space thresholds, disk state in `status`), a pool list served by the VMs
+so a client needs one address, and public CI for this repository.
 
 ## progon, CI and local runs
 
@@ -178,24 +174,27 @@ A failed test adds one line, `FAIL <suite> <test>: <first assertion line>`, and
   sandbox for untrusted code.
 - There is no server-side queue: waiting for room is the client polling, up to
   `--quota-wait`.
-- mutmut has no `--since` and no incremental state.
 
-## Layout
+## Documentation
 
-| Path | What |
-|---|---|
-| `client/` | the `progon` CLI: profiles, adapters, progress, summaries ([client/README.md](client/README.md)) |
-| `server/` | progon-server, the VM side: grants, admission, Docker broker, image preparation, cleanup ([server/README.md](server/README.md)) |
-| `server/docs/protocol.md` | protocol 1 between them, over SSH |
-
-## Getting started
-
-- Set up the client and a first run: [client/docs/agent-runbook.md](client/docs/agent-runbook.md)
-  (`progon help start`).
-- Describe a project: [client/docs/project-setup.md](client/docs/project-setup.md)
-  (`progon help setup`), full reference in [client/docs/profiles.md](client/docs/profiles.md).
-- Install progon-server on a VM: [server/docs/install.md](server/docs/install.md).
-- Contributing: [AGENTS.md](AGENTS.md).
+| Document | For | What |
+|---|---|---|
+| [README.md](README.md) | everyone | this page: what progon is, how it works, features, requirements, limitations |
+| [client/README.md](client/README.md) | users, tools | the `progon` CLI, output contract, `show` views, exit codes |
+| [server/README.md](server/README.md) | operators, contributors | progon-server commands, state, draining a VM, the end-of-run fence |
+| [client/docs/agent-runbook.md](client/docs/agent-runbook.md) | a user's agent | from nothing to a first run (`progon help start`) |
+| [client/docs/project-setup.md](client/docs/project-setup.md) | a project's agent | writing `.progon/<project>.toml` (`progon help setup`) |
+| [client/docs/profiles.md](client/docs/profiles.md) | everyone | full profile reference |
+| [client/docs/configuration.md](client/docs/configuration.md) | users | client config: VMs, owner, environment variables, updates |
+| [client/docs/model.md](client/docs/model.md) | tools | verdicts and the normalized `report.json` |
+| [client/docs/adapters.md](client/docs/adapters.md) | contributors | adding a test stack or mutation tool |
+| [client/docs/verification.md](client/docs/verification.md) | contributors | checking a change on real VMs |
+| [server/docs/install.md](server/docs/install.md) | operators | installing progon-server on a VM |
+| [server/docs/protocol.md](server/docs/protocol.md) | contributors | protocol 1 between client and server |
+| [AGENTS.md](AGENTS.md) | contributors | layout, rules, build and tests of this repository |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | contributors | running the tests without VMs, checks, bug reports, pull requests |
+| [SECURITY.md](SECURITY.md) | everyone | trust model, what a run is hardened against, reporting a vulnerability |
+| [CHANGELOG.md](CHANGELOG.md) | everyone | releases of the client and the server |
 
 ## License
 
