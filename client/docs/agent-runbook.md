@@ -157,21 +157,14 @@ names, and add its kinds to the project's testing section:
 ````markdown
 ## Tests: on the test VMs, through progon
 
-Tests run on the test VMs through progon, never on this machine, unit tests included.
-Builds, lint and static checks run here.
+Tests run on the test VMs through progon, never on this machine. Builds and lint run here.
 
-- Run: `progon <project> <kind> [tests]` from the repository root; the kinds are in
-  `.progon/<project>.toml`. Narrow to what you changed: a package, a filter or test ids.
-- Long runs: add `--background`, then `progon status <run>` (one line) and
-  `progon wait <run>`. Do not poll logs.
-- Exit codes: 0 green, 1 tests failed (`progon show <run> --failed`), 2 infrastructure
-  or cancelled (`progon show <run> --infra`), 3 timeout, 64 usage. `progon list` shows
-  recent runs.
-- Long-running kinds (mutation, e2e): take the exact command from the testing section
-  of this file.
-- progon missing or not configured: follow `client/docs/agent-runbook.md` in the progon
-  repository (`progon help start` once installed). Outdated client: `progon update`.
-- No `.progon/<project>.toml` for a project: `progon help setup`.
+- Run: `progon <project> <kind> [tests]`; kinds are in `.progon/<project>.toml`. Narrow to what you changed.
+- Long runs: `--background`, then `progon status <run>` / `progon wait <run>`. Do not poll logs.
+- Exit 0 green, 1 failed (`progon show <run> --failed`), 2 infrastructure (`progon show <run> --infra`).
+- Tests may start containers (Testcontainers, compose) in kinds with `broker = true`.
+- Mutation and other long kinds: the exact command is in this file's testing section.
+- Not installed, no profile or outdated: `progon help start`, `progon help setup`, `progon update`.
 ````
 
 ## Reference
