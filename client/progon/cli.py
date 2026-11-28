@@ -12,8 +12,10 @@
     progon update                 # a pyz: replace it with the one on the VMs; a package: run its upgrade command
     progon version
     progon help [start | setup | profiles | configuration | adapters]   # the documentation; `progon help start` first
+    progon <command> --help | -h, progon help <command>                 # one command's arguments
 
 <run> is a run id, a unique prefix of one, or `last`; <group> is the id of a split run, or a unique prefix.
+Several runs: start each with --background, then `progon wait <run> <run>...` once; no polling loops.
 """
 
 import json
@@ -426,13 +428,20 @@ def _load_report(run_dir):
     return model.read_report(path)
 
 
+def _resolve_ref(config, ref):
+    """("run" | "group", directory) of a reference; one that starts with "-" is an option, never a run id."""
+    if ref.startswith("-"):
+        raise UsageError("%s is an option, not a run or group id (ids never start with \"-\")" % ref)
+    return store.resolve(config.runs_dir, config.groups_dir, ref)
+
+
 def cmd_show(config, args):
     from .summary import find_tests, survivor_lines, test_detail_lines
     as_json = "--json" in args
     rest = [a for a in args if a != "--json"]
     if not rest:
         raise UsageError("show needs a run id (or `last`)")
-    kind, run_dir = store.resolve(config.runs_dir, config.groups_dir, rest[0])
+    kind, run_dir = _resolve_ref(config, rest[0])
     selector = rest[1:]
     if kind == "group":
         return _show_group(config, run_dir, selector, as_json)
@@ -641,7 +650,7 @@ def cmd_status(config, args):
     rest = [a for a in args if a != "--json"]
     if len(rest) != 1:
         raise UsageError("status needs one run or group id (or `last`)")
-    kind, run_dir = store.resolve(config.runs_dir, config.groups_dir, rest[0])
+    kind, run_dir = _resolve_ref(config, rest[0])
     if kind == "group":
         return _group_status(config, run_dir, as_json)
     state = store.settled_state(run_dir)
@@ -677,7 +686,7 @@ def cmd_wait(config, args):
             _emit("no run is going")
             return 0
     elif args and "--all" not in args:
-        targets = [store.resolve(config.runs_dir, config.groups_dir, ref) for ref in args]
+        targets = [_resolve_ref(config, ref) for ref in args]
     else:
         raise UsageError("wait needs run or group ids (or `last`), or --all")
     if len(targets) == 1:
@@ -793,7 +802,7 @@ def cmd_cancel(config, args):
     from . import orchestrate
     if len(args) != 1:
         raise UsageError("cancel needs one run or group id (or `last`)")
-    kind, run_dir = store.resolve(config.runs_dir, config.groups_dir, args[0])
+    kind, run_dir = _resolve_ref(config, args[0])
     if kind == "group":
         from . import group
         code = 0
@@ -1204,10 +1213,34 @@ def _command_profile_note(argv):
     return ""
 
 
+HELP_FLAGS = ("-h", "--help")
+
+
+def _asks_help(argv):
+    """The help `argv` asks for, before any configuration is read: a command's (`progon wait --help`, `-h` anywhere
+    among its arguments), the usage for a run (`progon <project> <kind> --help`), or None. Arguments after `--` of
+    a run or `check` go to the test tool, so `--help` there is the tool's, and `-h` of a run is narrowing too."""
+    from . import help as help_topics
+    command, rest = argv[0], argv[1:]
+    if command in help_topics.COMMAND_HELP:
+        if command == "check":
+            options = rest[:rest.index("--")] if "--" in rest else rest
+            return help_topics.COMMAND_HELP[command] if "--help" in options or rest[:1] == ["-h"] else None
+        return help_topics.COMMAND_HELP[command] if any(arg in HELP_FLAGS for arg in rest) else None
+    if command in COMMANDS:
+        return None
+    options = rest[:rest.index("--")] if "--" in rest else rest
+    return USAGE if "--help" in options else None
+
+
 def _main(argv):
-    if not argv or argv[0] in ("-h", "--help"):
+    if not argv or argv[0] in HELP_FLAGS:
         _emit(USAGE)
         return 0 if argv else EXIT_USAGE
+    asked = _asks_help(argv)
+    if asked is not None:
+        _emit(asked)
+        return 0
     if argv[0] == "help":
         from . import help as help_topics
         try:

@@ -250,7 +250,8 @@ connect to `1.1.1.1:443` must fail. Real tokens and real endpoints never go into
   summary); an `acquire` without reply moves on to the next VM, and a grant the silent VM may hold is released
   or expires;
 - one short summary: verdict, counters, failed tests with place and cause;
-- `progon status <run>` — live progress; `progon wait <run>`; `--background`;
+- `progon status <run>` — live progress; `progon wait <run> <run>...` (or `--all`): several background runs in
+  one command, no polling loop; `--background`; `progon <command> --help`;
 - `progon show <run> --failed | --skipped | --timeouts | --errors | --infra | <test>` — details on demand;
 - narrowing: `progon api unit ./internal/search/ -run TestFind` (Go), a filter
   (.NET; xUnit v3 on MTP: `-- --filter-class Ns.FooTests`), Python node ids (pytest, `tests/test_a.py::test_x`),

@@ -19,6 +19,7 @@ progon check <project> <kind> [narrowing...]       # validate the profile, no VM
 progon update                                      # a pyz: the VMs' copy; a package: its tool's upgrade
 progon version
 progon help [start | setup | profiles | configuration | adapters]  # this documentation, also from the pyz
+progon <command> --help | -h, progon help <command>               # one command's arguments
 ```
 
 It talks to progon-server on the VMs over SSH (protocol 1): progon snapshots
@@ -137,7 +138,8 @@ tests failed so far, and `progon show <run> --survived` the mutants known to hav
 survived so far (gomutants reports them as it goes; StrykerJS, Stryker.NET and
 mutmut only at the end). `progon wait <run>` blocks until the summary;
 `progon wait <id> <id>...` or `progon wait --all` prints each summary as its run
-ends and exits with the worst code.
+ends and exits with the worst code: several background runs are waited for with
+this one command, never with a polling loop of the agent's own.
 
 **Targets are checked before the run.** A mutation target that matches nothing in the snapshot
 (a wrong path, a file outside `workdir`, a file the profile's `exclude` keeps out, a pattern that

@@ -21,12 +21,75 @@ TOPICS = {
 
 FILES = tuple(name for name, _ in TOPICS.values())
 
+# command: its help, for `progon <command> --help` (or -h) and `progon help <command>`; the first line is its synopsis.
+# `<run>` is a run id, a unique prefix of one, or `last`; `<group>` the id of a split run. An id never starts with "-".
+COMMAND_HELP = {
+    "show": """\
+progon show <run|group> [<test> | --failed | --infra | --skipped [<suite>] | --survived [<file>] [--new] |
+                         --timeouts [<file>] | --errors [<file>]] [--json]
+
+Details of a run or a group; without a view, its summary.
+  <test>                 every test whose name contains it: status, assertion, stack, last output
+  --failed               the failed tests and stages (while running: the failures so far)
+  --infra                where it ran, cleanup, each failed stage with the end of its log, broker refusals
+  --skipped [<suite>]    the skipped tests with their reasons
+  --survived [<file>]    the surviving mutants (while running: those known so far); --new: not in the previous run
+  --timeouts [<file>]    the mutants that timed out
+  --errors [<file>]      the mutants the tool could not measure, with its error text
+  --json                 the view (or the whole report) as JSON""",
+    "status": """\
+progon status <run|group> [--json]
+
+One look at a run or a group, without waiting: its state, the VM and grant, and the live progress line (stage,
+tests or mutants done, failures so far); the summary once it has ended. To block until the end: progon wait.""",
+    "wait": """\
+progon wait <run|group>... | --all
+
+Block until every run and group named has ended; print each summary as it ends, then exit with the worst exit
+code (2 for a run whose supervisor progon cannot follow).
+  <run|group>...   one or more run ids (or prefixes, or `last`) and group ids, in one command
+  --all            every run and group of this machine still going
+
+Several runs at once: start each with --background, then wait for all of them with ONE command:
+  progon <project> <kind> --background        # prints `started <run> in the background`; repeat per run
+  progon wait <run1> <run2> <run3>            # or a group id (--split), or --all
+Do not write a polling loop (`pgrep`, `sleep` cycles): `progon wait` already waits, and a `pgrep -f` loop can
+match itself and never end. An agent whose shell wakes it when a background command exits (Claude Code) runs
+that one `progon wait <run1> <run2> ...` as its background command. Progress meanwhile: progon status <run>.""",
+    "cancel": """\
+progon cancel <run|group>
+
+Stop a run, or every part of a group: progon stops the runner and releases the grant; the summary (progon wait)
+names the stage it was in. A run whose supervisor progon cannot identify is not signalled: the line names the
+pid to stop by hand (exit 2).""",
+    "list": """\
+progon list [--limit N]
+
+The runs and groups of this machine, newest first (default 10): id, kind, verdict or state, seconds, VM.""",
+    "check": """\
+progon check <project> <kind> [options] [narrowing...]
+
+Validate the profile's kind, the run options, the narrowing arguments and the mutation targets, without
+contacting a VM (exit 0 valid, 64 with the file and key that are wrong). The options are those of a run:
+progon --help. Arguments after `--` go to the test tool, --help among them.""",
+    "update": """\
+progon update
+
+Update this client the way it is installed: a progon.pyz is replaced by the copy the VMs serve; an installed
+package is upgraded by the tool that installed it (uv, pipx). From a checkout it names the git command instead.""",
+    "version": """\
+progon version
+
+The client's version and build, its protocol, and how it is installed (pyz, package, checkout).""",
+}
+
 COMMANDS = """\
   progon <project> <kind> [options] [narrowing...]   run a kind of tests on the VMs (progon --help: options)
   progon check <project> <kind> [narrowing...]       validate the profile, no VM contact
   progon show <run> [<test> | --failed | --infra | --skipped | --survived] [--json]   details of a run
   progon status <run>    progon wait <run>... | --all    progon cancel <run>    progon list
-  progon update          progon version"""
+  progon update          progon version
+  progon <command> --help, progon help <command>     one command's arguments (e.g. progon help wait)"""
 
 
 def overview():
@@ -48,13 +111,16 @@ def doc_file(name):
 
 
 def topic_text(topic):
+    if topic in COMMAND_HELP:
+        return COMMAND_HELP[topic]
     if topic not in TOPICS:
-        raise UsageError("unknown help topic %r; topics: %s" % (topic, ", ".join(TOPICS)))
+        raise UsageError("unknown help topic %r; topics: %s; commands: %s"
+                         % (topic, ", ".join(TOPICS), ", ".join(COMMAND_HELP)))
     return doc_file(TOPICS[topic][0]).read_text(encoding="utf-8")
 
 
 def text(args):
-    if not args:
+    if not args or args == ["--help"] or args == ["-h"]:
         return overview()
     if len(args) > 1:
         raise UsageError("help takes at most one topic")

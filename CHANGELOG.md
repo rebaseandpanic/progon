@@ -6,6 +6,10 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
+### Unreleased
+
+- Added: `progon <command> --help` (or `-h`) and `progon help <command>` print that command's arguments for `show`, `status`, `wait`, `cancel`, `list`, `check`, `update` and `version`, before any configuration is read; `progon <project> <kind> --help` prints the run usage (after `--` it stays the test tool's); a reference that starts with `-` is refused as an option, never looked up as a run id (`progon wait --help` said "no run or group matches '--help'"); `progon help wait`, `progon help start` and the runbook show waiting for several runs with one `progon wait <run> <run>...` instead of a polling loop (progon-28)
+
 ### 0.6.28 - 2026-11-28
 
 - Added: the `cosmic-ray` mutation adapter (Cosmic Ray 8.9): `--since` through `cr-filter-git` against the base of the change, the session kept between runs (Killed results reused only while no file of the prepared tree, no mode, link, setting, `$PROGON_ENV` value or tool version changed; kept as digests; survivors tested again), the baseline test run before mutating (a red or broken baseline is a test failure and nothing is mutated), live progress and survivors read from the session, `--split` by module, module-path targets (progon-29)

@@ -159,8 +159,15 @@ Fix the profile until the run is green or fails only on real tests, then commit
 `.progon/<project>.toml`.
 
 Long runs: `progon <project> <kind> --background` returns a run id at once;
-`progon status <run>` prints one line, `progon wait <run>` the summary. Output
-contract and every `show` view: [`client/README.md`](../README.md#output-contract)
+`progon status <run>` prints one line, `progon wait <run>` the summary.
+Several runs at once: start each with `--background`, then wait for all of them
+with one command, `progon wait <run1> <run2> <run3>` (or a group id, or `--all`):
+it prints each summary as its run ends and exits with the worst code. Do not
+write your own polling loop (`pgrep`, `sleep` cycles): a `pgrep -f` loop can match
+itself and never end. An agent whose shell wakes it when a background command
+exits (Claude Code) runs that one `progon wait ...` as its background command.
+Each command's arguments: `progon <command> --help` or `progon help <command>`.
+Output contract and every `show` view: [`client/README.md`](../README.md#output-contract)
 in the progon repository (it is not a `progon help` topic).
 
 ## 6. Tell the project's other agents
@@ -175,6 +182,8 @@ Tests run on the test VMs through progon, never on this machine. Builds and lint
 
 - Run: `progon <project> <kind> [tests]`; kinds are in `.progon/<project>.toml`. Narrow to what you changed.
 - Long runs: `--background`, then `progon status <run>` / `progon wait <run>`. Do not poll logs.
+- Several runs: each with `--background`, then one `progon wait <run> <run>...` (or `--all`), as one background
+  command; never a `pgrep`/`sleep` loop.
 - Exit 0 green, 1 failed (`progon show <run> --failed`), 2 infrastructure (`progon show <run> --infra`).
 - Tests may start containers (Testcontainers, compose) in kinds with `broker = true`.
 - Mutation and other long kinds: the exact command is in this file's testing section.

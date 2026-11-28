@@ -96,7 +96,7 @@ per-grant Docker API proxy through which a run starts its own containers.
 
 ```
 progon <project> <kind> [narrowing...]    # e.g. progon api unit ./internal/search/
-progon status <run>    progon wait <run>    progon show <run> --failed
+progon status <run>    progon wait <run> <run>...    progon show <run> --failed
 ```
 
 A real run of this repository's own tests:
