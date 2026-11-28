@@ -4,10 +4,10 @@ from ..errors import ProgonError
 
 
 def _registry():
-    from . import dotnet, go, gomutants, js, mutmut, python, shell, stryker_js, stryker_net
-    adapters = (go.GoAdapter, dotnet.DotnetAdapter, python.PythonAdapter, js.JsAdapter,
+    from . import cosmic_ray, dotnet, go, gomutants, js, mutmut, python, robot, shell, stryker_js, stryker_net
+    adapters = (go.GoAdapter, dotnet.DotnetAdapter, python.PythonAdapter, robot.RobotAdapter, js.JsAdapter,
                 gomutants.GomutantsAdapter, stryker_js.StrykerJsAdapter, stryker_net.StrykerNetAdapter,
-                mutmut.MutmutAdapter, shell.ShellAdapter)
+                mutmut.MutmutAdapter, cosmic_ray.CosmicRayAdapter, shell.ShellAdapter)
     return {cls.name: cls for cls in adapters}
 
 

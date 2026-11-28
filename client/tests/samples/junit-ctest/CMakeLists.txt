@@ -1,0 +1,15 @@
+cmake_minimum_required(VERSION 3.21)
+project(sample C)
+enable_testing()
+
+add_executable(check check.c)
+
+add_test(NAME passes COMMAND check pass)
+add_test(NAME fails COMMAND check fail)
+add_test(NAME crashes COMMAND check crash)
+add_test(NAME skips COMMAND check skip)
+set_tests_properties(skips PROPERTIES SKIP_RETURN_CODE 77)
+add_test(NAME hangs COMMAND check hang)
+set_tests_properties(hangs PROPERTIES TIMEOUT 2)
+add_test(NAME disabled COMMAND check pass)
+set_tests_properties(disabled PROPERTIES DISABLED TRUE)

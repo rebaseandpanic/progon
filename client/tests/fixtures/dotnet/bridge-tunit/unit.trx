@@ -1,0 +1,126 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TestRun id="9c06aee8-bb73-420f-9832-079892ecd925" name="@47aa055a78ab 2026-11-28 20:28:11.9368142" xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
+  <Times creation="2026-11-28T20:28:11.7868866Z" queuing="2026-11-28T20:28:11.7868866Z" start="2026-11-28T20:28:11.7868866Z" finish="2026-11-28T20:28:11.9370886Z" />
+  <TestSettings name="default" id="367773a7-d5c3-4d89-90b6-ef86b133e465">
+    <Deployment runDeploymentRoot="_47aa055a78ab_2026-11-28_20_28_11.9368142" />
+  </TestSettings>
+  <Results>
+    <UnitTestResult executionId="19fba9f5-5aa6-41e3-b44d-4a25cfab79a1" testId="10dfa451-6e85-b4f6-6a05-7eae89615139" testName="AddPasses" computerName="47aa055a78ab" duration="00:00:00.0016433" startTime="2026-11-28T20:28:11.8505643+00:00" endTime="2026-11-28T20:28:11.8522076+00:00" testType="13CDC9D9-DDB5-4fa4-A97D-D965CCFC6D4B" outcome="Passed" testListId="8C84FA94-04C1-424b-9868-57A2D4851A1D" relativeResultsDirectory="19fba9f5-5aa6-41e3-b44d-4a25cfab79a1" />
+    <UnitTestResult executionId="e3a52c4b-5187-448b-92c1-7e414c6283ae" testId="d60e8e1e-58d4-294b-7f5c-ec3aae455b96" testName="Skipped" computerName="47aa055a78ab" duration="00:00:00.0080981" startTime="2026-11-28T20:28:11.8458869+00:00" endTime="2026-11-28T20:28:11.8539850+00:00" testType="13CDC9D9-DDB5-4fa4-A97D-D965CCFC6D4B" outcome="NotExecuted" testListId="8C84FA94-04C1-424b-9868-57A2D4851A1D" relativeResultsDirectory="e3a52c4b-5187-448b-92c1-7e414c6283ae">
+      <Output>
+        <DebugTrace>Skipped: not today</DebugTrace>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="1e22cf57-b445-4695-8056-d5f28403e6b4" testId="9af1b77d-8edd-ae2e-a970-53fbe981e3aa" testName="DivideTheory(2, 1, 2)" computerName="47aa055a78ab" duration="00:00:00.0002655" startTime="2026-11-28T20:28:11.8543479+00:00" endTime="2026-11-28T20:28:11.8546134+00:00" testType="13CDC9D9-DDB5-4fa4-A97D-D965CCFC6D4B" outcome="Passed" testListId="8C84FA94-04C1-424b-9868-57A2D4851A1D" relativeResultsDirectory="1e22cf57-b445-4695-8056-d5f28403e6b4" />
+    <UnitTestResult executionId="10528d5b-e19b-47f2-9935-793d7ef2e0ab" testId="791ddd0f-3350-595e-e5d9-24bc0ba6384c" testName="AddFails" computerName="47aa055a78ab" duration="00:00:00.0417790" startTime="2026-11-28T20:28:11.8466954+00:00" endTime="2026-11-28T20:28:11.8884744+00:00" testType="13CDC9D9-DDB5-4fa4-A97D-D965CCFC6D4B" outcome="Failed" testListId="8C84FA94-04C1-424b-9868-57A2D4851A1D" relativeResultsDirectory="10528d5b-e19b-47f2-9935-793d7ef2e0ab">
+      <Output>
+        <ErrorInfo>
+          <Message>AssertionException: Expected to be 5
+but found 4
+
+at Assert.That(Calculator.Add(2, 2)).IsEqualTo(5)</Message>
+          <StackTrace>   at TUnitSample.Tests.CalculatorTests.AddFails() in /work/repo/TUnitSample.Tests/CalculatorTests.cs:line 17
+   --- TUnit internals omitted (run with --detailed-stacktrace for full trace) ---</StackTrace>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="75ff870f-8183-4b7f-8126-7c21339a3cbe" testId="7fc183ed-4ef7-3ba5-71ec-40d845b0934a" testName="DivideTheory(4, 2, 3)" computerName="47aa055a78ab" duration="00:00:00.0324836" startTime="2026-11-28T20:28:11.8559908+00:00" endTime="2026-11-28T20:28:11.8884744+00:00" testType="13CDC9D9-DDB5-4fa4-A97D-D965CCFC6D4B" outcome="Failed" testListId="8C84FA94-04C1-424b-9868-57A2D4851A1D" relativeResultsDirectory="75ff870f-8183-4b7f-8126-7c21339a3cbe">
+      <Output>
+        <ErrorInfo>
+          <Message>AssertionException: Expected to be 3
+but found 2
+
+at Assert.That(Calculator.Divide(a, b)).IsEqualTo(expected)</Message>
+          <StackTrace>   at TUnitSample.Tests.CalculatorTests.DivideTheory(Int32 a, Int32 b, Int32 expected) in /work/repo/TUnitSample.Tests/CalculatorTests.cs:line 25
+   --- TUnit internals omitted (run with --detailed-stacktrace for full trace) ---</StackTrace>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="9762aa59-9168-4d39-93a8-b69a9d016390" testId="97d1f983-2cec-c302-828c-86a522e84dc2" testName="Throws" computerName="47aa055a78ab" duration="00:00:00.0003793" startTime="2026-11-28T20:28:11.8927603+00:00" endTime="2026-11-28T20:28:11.8931396+00:00" testType="13CDC9D9-DDB5-4fa4-A97D-D965CCFC6D4B" outcome="Failed" testListId="8C84FA94-04C1-424b-9868-57A2D4851A1D" relativeResultsDirectory="9762aa59-9168-4d39-93a8-b69a9d016390">
+      <Output>
+        <ErrorInfo>
+          <Message>DivideByZeroException: Attempted to divide by zero.</Message>
+          <StackTrace>   at TUnitSample.Tests.Calculator.Divide(Int32 a, Int32 b) in /work/repo/TUnitSample.Tests/CalculatorTests.cs:line 8
+   at TUnitSample.Tests.CalculatorTests.Throws() in /work/repo/TUnitSample.Tests/CalculatorTests.cs:line 28
+   --- TUnit internals omitted (run with --detailed-stacktrace for full trace) ---</StackTrace>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="b15a3291-3c30-4b5e-b428-78f8bb91a6ab" testId="5103eaba-bc02-0a46-cc05-6514e54d0793" testName="Greets" computerName="47aa055a78ab" duration="00:00:00.0044378" startTime="2026-11-28T20:28:11.8954556+00:00" endTime="2026-11-28T20:28:11.8998934+00:00" testType="13CDC9D9-DDB5-4fa4-A97D-D965CCFC6D4B" outcome="Passed" testListId="8C84FA94-04C1-424b-9868-57A2D4851A1D" relativeResultsDirectory="b15a3291-3c30-4b5e-b428-78f8bb91a6ab" />
+    <UnitTestResult executionId="a8a0d26f-b9be-4969-97ff-c4d5715241be" testId="96ae1454-3f1c-20db-606a-01c9a4bbbb4e" testName="SlowPasses" computerName="47aa055a78ab" duration="00:00:00.0109926" startTime="2026-11-28T20:28:11.8935947+00:00" endTime="2026-11-28T20:28:11.9045873+00:00" testType="13CDC9D9-DDB5-4fa4-A97D-D965CCFC6D4B" outcome="Passed" testListId="8C84FA94-04C1-424b-9868-57A2D4851A1D" relativeResultsDirectory="a8a0d26f-b9be-4969-97ff-c4d5715241be" />
+  </Results>
+  <TestDefinitions>
+    <UnitTest name="AddPasses" storage="/work/repo/tunitsample.tests/bin/debug/net9.0/tunitsample.tests.dll" id="10dfa451-6e85-b4f6-6a05-7eae89615139">
+      <Execution id="19fba9f5-5aa6-41e3-b44d-4a25cfab79a1" />
+      <TestMethod codeBase="/work/repo/TUnitSample.Tests/bin/Debug/net9.0/TUnitSample.Tests.dll" adapterTypeName="executor://TUnitExtension/1.88.0.0" className="TUnitSample.Tests.CalculatorTests" name="AddPasses" />
+    </UnitTest>
+    <UnitTest name="Skipped" storage="/work/repo/tunitsample.tests/bin/debug/net9.0/tunitsample.tests.dll" id="d60e8e1e-58d4-294b-7f5c-ec3aae455b96">
+      <Execution id="e3a52c4b-5187-448b-92c1-7e414c6283ae" />
+      <TestMethod codeBase="/work/repo/TUnitSample.Tests/bin/Debug/net9.0/TUnitSample.Tests.dll" adapterTypeName="executor://TUnitExtension/1.88.0.0" className="TUnitSample.Tests.CalculatorTests" name="Skipped" />
+    </UnitTest>
+    <UnitTest name="DivideTheory(2, 1, 2)" storage="/work/repo/tunitsample.tests/bin/debug/net9.0/tunitsample.tests.dll" id="9af1b77d-8edd-ae2e-a970-53fbe981e3aa">
+      <Execution id="1e22cf57-b445-4695-8056-d5f28403e6b4" />
+      <TestMethod codeBase="/work/repo/TUnitSample.Tests/bin/Debug/net9.0/TUnitSample.Tests.dll" adapterTypeName="executor://TUnitExtension/1.88.0.0" className="TUnitSample.Tests.CalculatorTests" name="DivideTheory" />
+    </UnitTest>
+    <UnitTest name="AddFails" storage="/work/repo/tunitsample.tests/bin/debug/net9.0/tunitsample.tests.dll" id="791ddd0f-3350-595e-e5d9-24bc0ba6384c">
+      <Execution id="10528d5b-e19b-47f2-9935-793d7ef2e0ab" />
+      <TestMethod codeBase="/work/repo/TUnitSample.Tests/bin/Debug/net9.0/TUnitSample.Tests.dll" adapterTypeName="executor://TUnitExtension/1.88.0.0" className="TUnitSample.Tests.CalculatorTests" name="AddFails" />
+    </UnitTest>
+    <UnitTest name="DivideTheory(4, 2, 3)" storage="/work/repo/tunitsample.tests/bin/debug/net9.0/tunitsample.tests.dll" id="7fc183ed-4ef7-3ba5-71ec-40d845b0934a">
+      <Execution id="75ff870f-8183-4b7f-8126-7c21339a3cbe" />
+      <TestMethod codeBase="/work/repo/TUnitSample.Tests/bin/Debug/net9.0/TUnitSample.Tests.dll" adapterTypeName="executor://TUnitExtension/1.88.0.0" className="TUnitSample.Tests.CalculatorTests" name="DivideTheory" />
+    </UnitTest>
+    <UnitTest name="Throws" storage="/work/repo/tunitsample.tests/bin/debug/net9.0/tunitsample.tests.dll" id="97d1f983-2cec-c302-828c-86a522e84dc2">
+      <Execution id="9762aa59-9168-4d39-93a8-b69a9d016390" />
+      <TestMethod codeBase="/work/repo/TUnitSample.Tests/bin/Debug/net9.0/TUnitSample.Tests.dll" adapterTypeName="executor://TUnitExtension/1.88.0.0" className="TUnitSample.Tests.CalculatorTests" name="Throws" />
+    </UnitTest>
+    <UnitTest name="Greets" storage="/work/repo/tunitsample.tests/bin/debug/net9.0/tunitsample.tests.dll" id="5103eaba-bc02-0a46-cc05-6514e54d0793">
+      <Execution id="b15a3291-3c30-4b5e-b428-78f8bb91a6ab" />
+      <TestMethod codeBase="/work/repo/TUnitSample.Tests/bin/Debug/net9.0/TUnitSample.Tests.dll" adapterTypeName="executor://TUnitExtension/1.88.0.0" className="TUnitSample.Tests.GreeterTests" name="Greets" />
+    </UnitTest>
+    <UnitTest name="SlowPasses" storage="/work/repo/tunitsample.tests/bin/debug/net9.0/tunitsample.tests.dll" id="96ae1454-3f1c-20db-606a-01c9a4bbbb4e">
+      <TestCategory>
+        <TestCategoryItem TestCategory="Slow" />
+      </TestCategory>
+      <Execution id="a8a0d26f-b9be-4969-97ff-c4d5715241be" />
+      <Properties>
+        <Property>
+          <Key>Slow</Key>
+          <Value></Value>
+        </Property>
+      </Properties>
+      <TestMethod codeBase="/work/repo/TUnitSample.Tests/bin/Debug/net9.0/TUnitSample.Tests.dll" adapterTypeName="executor://TUnitExtension/1.88.0.0" className="TUnitSample.Tests.CalculatorTests" name="SlowPasses" />
+    </UnitTest>
+  </TestDefinitions>
+  <TestEntries>
+    <TestEntry testId="10dfa451-6e85-b4f6-6a05-7eae89615139" executionId="19fba9f5-5aa6-41e3-b44d-4a25cfab79a1" testListId="8C84FA94-04C1-424b-9868-57A2D4851A1D" />
+    <TestEntry testId="d60e8e1e-58d4-294b-7f5c-ec3aae455b96" executionId="e3a52c4b-5187-448b-92c1-7e414c6283ae" testListId="8C84FA94-04C1-424b-9868-57A2D4851A1D" />
+    <TestEntry testId="9af1b77d-8edd-ae2e-a970-53fbe981e3aa" executionId="1e22cf57-b445-4695-8056-d5f28403e6b4" testListId="8C84FA94-04C1-424b-9868-57A2D4851A1D" />
+    <TestEntry testId="791ddd0f-3350-595e-e5d9-24bc0ba6384c" executionId="10528d5b-e19b-47f2-9935-793d7ef2e0ab" testListId="8C84FA94-04C1-424b-9868-57A2D4851A1D" />
+    <TestEntry testId="7fc183ed-4ef7-3ba5-71ec-40d845b0934a" executionId="75ff870f-8183-4b7f-8126-7c21339a3cbe" testListId="8C84FA94-04C1-424b-9868-57A2D4851A1D" />
+    <TestEntry testId="97d1f983-2cec-c302-828c-86a522e84dc2" executionId="9762aa59-9168-4d39-93a8-b69a9d016390" testListId="8C84FA94-04C1-424b-9868-57A2D4851A1D" />
+    <TestEntry testId="5103eaba-bc02-0a46-cc05-6514e54d0793" executionId="b15a3291-3c30-4b5e-b428-78f8bb91a6ab" testListId="8C84FA94-04C1-424b-9868-57A2D4851A1D" />
+    <TestEntry testId="96ae1454-3f1c-20db-606a-01c9a4bbbb4e" executionId="a8a0d26f-b9be-4969-97ff-c4d5715241be" testListId="8C84FA94-04C1-424b-9868-57A2D4851A1D" />
+  </TestEntries>
+  <TestLists>
+    <TestList name="Results Not in a List" id="8C84FA94-04C1-424b-9868-57A2D4851A1D" />
+    <TestList name="All Loaded Results" id="19431567-8539-422a-85d7-44ee4e166bda" />
+  </TestLists>
+  <ResultSummary outcome="Failed">
+    <Counters total="8" executed="7" passed="4" failed="3" error="0" timeout="0" aborted="0" inconclusive="0" passedButRunAborted="0" notRunnable="0" notExecuted="1" disconnected="0" warning="0" completed="0" inProgress="0" pending="0" />
+    <RunInfos>
+      <RunInfo computerName="47aa055a78ab" outcome="Error" timestamp="2026-11-28T20:28:11.9417869">
+        <Text>Exit code indicates failure: '2'. Please refer to https://aka.ms/testingplatform/exitcodes for more information.</Text>
+      </RunInfo>
+    </RunInfos>
+    <CollectorDataEntries>
+      <Collector agentName="47aa055a78ab" uri="datacollector://TUnitExtensionHtmlReporter/1.88.0.0" collectorDisplayName="TUnit">
+        <UriAttachments>
+          <UriAttachment>
+            <A href="47aa055a78ab/TUnitSample.Tests-linux-net9.0-report.html" />
+          </UriAttachment>
+        </UriAttachments>
+      </Collector>
+    </CollectorDataEntries>
+  </ResultSummary>
+</TestRun>

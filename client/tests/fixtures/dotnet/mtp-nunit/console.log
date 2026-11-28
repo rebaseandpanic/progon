@@ -1,0 +1,62 @@
+Running tests from /work/repo/NUnitMtpSample.Tests/bin/Debug/net10.0/NUnitMtpSample.Tests.dll (net10.0|x64)
+failed AddFails (18ms)
+  from /work/repo/NUnitMtpSample.Tests/bin/Debug/net10.0/NUnitMtpSample.Tests.dll (net10.0|x64)
+    Assert.That(Calculator.Add(2, 2), Is.EqualTo(5))
+    Expected: 5
+    But was:  4
+
+    at NUnitMtpSample.Tests.CalculatorTests.AddFails() in /work/repo/NUnitMtpSample.Tests/CalculatorTests.cs:17
+
+    1)    at NUnitMtpSample.Tests.CalculatorTests.AddFails() in /work/repo/NUnitMtpSample.Tests/CalculatorTests.cs:line 17
+
+
+passed AddPasses (0ms)
+  from /work/repo/NUnitMtpSample.Tests/bin/Debug/net10.0/NUnitMtpSample.Tests.dll (net10.0|x64)
+passed DivideTheory(2,1,2) (0ms)
+  from /work/repo/NUnitMtpSample.Tests/bin/Debug/net10.0/NUnitMtpSample.Tests.dll (net10.0|x64)
+failed DivideTheory(4,2,3) (0ms)
+  from /work/repo/NUnitMtpSample.Tests/bin/Debug/net10.0/NUnitMtpSample.Tests.dll (net10.0|x64)
+    Assert.That(Calculator.Divide(a, b), Is.EqualTo(expected))
+    Expected: 3
+    But was:  2
+
+    at NUnitMtpSample.Tests.CalculatorTests.DivideTheory(Int32 a, Int32 b, Int32 expected) in /work/repo/NUnitMtpSample.Tests/CalculatorTests.cs:24
+    at InvokeStub_CalculatorTests.DivideTheory(Object, Span`1)
+
+    1)    at NUnitMtpSample.Tests.CalculatorTests.DivideTheory(Int32 a, Int32 b, Int32 expected) in /work/repo/NUnitMtpSample.Tests/CalculatorTests.cs:line 24
+    at InvokeStub_CalculatorTests.DivideTheory(Object, Span`1)
+
+
+skipped Skipped
+  not today
+  from /work/repo/NUnitMtpSample.Tests/bin/Debug/net10.0/NUnitMtpSample.Tests.dll (net10.0|x64)
+  Standard output
+    not today
+  Error output
+failed Throws (1ms)
+  from /work/repo/NUnitMtpSample.Tests/bin/Debug/net10.0/NUnitMtpSample.Tests.dll (net10.0|x64)
+  System.DivideByZeroException : Attempted to divide by zero.
+    at NUnitMtpSample.Tests.Calculator.Divide(Int32 a, Int32 b) in /work/repo/NUnitMtpSample.Tests/CalculatorTests.cs:8
+    at NUnitMtpSample.Tests.CalculatorTests.Throws() in /work/repo/NUnitMtpSample.Tests/CalculatorTests.cs:27
+    at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+    at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)
+    1)    at NUnitMtpSample.Tests.Calculator.Divide(Int32 a, Int32 b) in /work/repo/NUnitMtpSample.Tests/CalculatorTests.cs:line 8
+    at NUnitMtpSample.Tests.CalculatorTests.Throws() in /work/repo/NUnitMtpSample.Tests/CalculatorTests.cs:27
+    at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+    at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)
+
+passed Greets (0ms)
+  from /work/repo/NUnitMtpSample.Tests/bin/Debug/net10.0/NUnitMtpSample.Tests.dll (net10.0|x64)
+/work/repo/NUnitMtpSample.Tests/bin/Debug/net10.0/NUnitMtpSample.Tests.dll (net10.0|x64) failed with 3 error(s) (346ms)
+Exit code: 2
+
+  In process file artifacts produced:
+    - /work/results/dotnet/NUnitMtpSample.Tests_net10.0_x64.trx
+
+Test run summary: Failed!
+  total: 7
+  failed: 3
+  succeeded: 3
+  skipped: 1
+  duration: 597ms
+Test run completed with non-success exit code: 2 (see: https://aka.ms/testingplatform/exitcodes)

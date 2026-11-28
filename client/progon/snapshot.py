@@ -99,15 +99,21 @@ def snapshot_files(sources):
     return files
 
 
-def copy_checked(src, dst, secret, where, advice=None, follow=False):
+class TooLarge(Exception):
+    """A file `copy_checked` refused because it is larger than the bytes left (`max_bytes`)."""
+
+
+def copy_checked(src, dst, secret, where, advice=None, follow=False, dir_fd=None, max_bytes=None):
     """Copy the regular file `src` to `dst` with its mode and times, refusing it when it is `secret`.
 
     The identity is compared on the descriptor the bytes are copied from: what is checked is what is copied. Every
     file progon puts into a snapshot from this machine goes through here. `follow`: a symlink is opened as its target
     (a file named on the command line or kept by progon); a file of a source tree never is (the runner refuses them).
+    `dir_fd`: `src` is a name relative to that open directory. `max_bytes`: a larger file raises TooLarge before
+    anything is written. Returns the size copied.
     """
     try:
-        fd = os.open(src, os.O_RDONLY | (0 if follow else getattr(os, "O_NOFOLLOW", 0)))
+        fd = os.open(src, os.O_RDONLY | (0 if follow else getattr(os, "O_NOFOLLOW", 0)), dir_fd=dir_fd)
     except OSError as exc:
         raise ProgonError("snapshot", "cannot read %s: %s" % (src, exc.strerror or exc)) from None
     try:
@@ -118,12 +124,23 @@ def copy_checked(src, dst, secret, where, advice=None, follow=False):
             secret.refresh()
             if secret.matches(info):
                 secret.refuse(where, *([advice] if advice else []))
+        if max_bytes is not None and info.st_size > max_bytes:
+            raise TooLarge(info.st_size)
+        copied = 0
         with os.fdopen(os.dup(fd), "rb") as source, open(dst, "wb") as target:
-            shutil.copyfileobj(source, target)
+            while True:
+                chunk = source.read(1024 * 1024)
+                if not chunk:
+                    break
+                copied += len(chunk)
+                if max_bytes is not None and copied > max_bytes:
+                    raise TooLarge(copied)  # it grew while being copied
+                target.write(chunk)
     finally:
         os.close(fd)
     os.chmod(dst, info.st_mode & 0o777)
     os.utime(dst, ns=(info.st_atime_ns, info.st_mtime_ns))
+    return copied
 
 
 class Secret:

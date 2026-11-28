@@ -1,0 +1,51 @@
+/work/repo/MsTestSample.Tests/CalculatorTests.cs(36,29): warning MSTEST0032: Review or remove the assertion as its condition is known to be always true (https://learn.microsoft.com/dotnet/core/testing/mstest-analyzers/mstest0032) [/work/repo/MsTestSample.Tests/MsTestSample.Tests.csproj]
+  MsTestSample.Tests -> /work/repo/MsTestSample.Tests/bin/Debug/net10.0/MsTestSample.Tests.dll
+Test run for /work/repo/MsTestSample.Tests/bin/Debug/net10.0/MsTestSample.Tests.dll (.NETCoreApp,Version=v10.0)
+A total of 1 test files matched the specified pattern.
+Data collector 'Blame' message: All tests finished running, Sequence file will not be generated.
+  Passed AddPasses [7 ms]
+  Failed AddFails [5 ms]
+  Error Message:
+   Assertion failed. Expected values to be equal.
+
+expected: 5
+actual:   4
+
+Assert.AreEqual(5, Calculator.Add(2, 2))
+  Stack Trace:
+     at MsTestSample.Tests.CalculatorTests.AddFails() in /work/repo/MsTestSample.Tests/CalculatorTests.cs:line 18
+   at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+   at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)
+  Skipped Skipped
+  Passed DivideTheory (2,1,2) [< 1 ms]
+  Failed DivideTheory (4,2,3) [< 1 ms]
+  Error Message:
+   Assertion failed. Expected values to be equal.
+
+expected: 3
+actual:   2
+
+Assert.AreEqual(expected, Calculator.Divide(a, b))
+  Stack Trace:
+     at MsTestSample.Tests.CalculatorTests.DivideTheory(Int32 a, Int32 b, Int32 expected) in /work/repo/MsTestSample.Tests/CalculatorTests.cs:line 26
+   at InvokeStub_CalculatorTests.DivideTheory(Object, Span`1)
+   at System.Reflection.MethodBaseInvoker.InvokeWithFewArgs(Object obj, BindingFlags invokeAttr, Binder binder, Object[] parameters, CultureInfo culture)
+  Failed Throws [< 1 ms]
+  Error Message:
+   Test method MsTestSample.Tests.CalculatorTests.Throws threw exception:
+System.DivideByZeroException: Attempted to divide by zero.
+  Stack Trace:
+     at MsTestSample.Tests.Calculator.Divide(Int32 a, Int32 b) in /work/repo/MsTestSample.Tests/CalculatorTests.cs:line 8
+   at MsTestSample.Tests.CalculatorTests.Throws() in /work/repo/MsTestSample.Tests/CalculatorTests.cs:line 29
+   at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+   at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)
+
+  Passed Greets [< 1 ms]
+Results File: /work/results/dotnet/_133ae219dc19_2026-11-28_20_14_20_net10.0.trx
+
+Test Run Failed.
+Total tests: 7
+     Passed: 3
+     Failed: 3
+    Skipped: 1
+ Total time: 0.5619 Seconds

@@ -151,11 +151,12 @@ def _resolve(config, project, kind, options, narrowing):
         paths = profile.options.get("since_paths") if adapter.kind == "mutation" else None
         if paths:
             from .targets import filter_changes
-            since = dict(since, changes=filter_changes(since["changes"], profile, paths))
-            if not since["changes"]:
+            since = dict(since, changes=filter_changes(since["changes"], profile, paths),
+                         deletions=filter_changes(since.get("deletions", {}), profile, paths))
+            if not since["changes"] and not since["deletions"]:
                 raise UsageError("--since %s: no changed lines under since_paths (%s)" % (options["since"],
                                                                                           ", ".join(paths)))
-        if not since["changes"]:
+        if not since["changes"] and not since.get("deletions"):
             raise UsageError("--since %s: no changed lines since the fork point %s in the files of the snapshot; "
                              "there is nothing to mutate" % (options["since"], since["base"][:12]))
         selection = adapter.apply_since(selection, since, profile)

@@ -1,0 +1,119 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TestRun id="4ce53929-5cba-40e1-95d4-810a88cadde2" name="@a7f2ccb304dd 2026-11-28 20:26:54.1959212" xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
+  <Times creation="2026-11-28T20:26:53.9603133Z" queuing="2026-11-28T20:26:53.9603133Z" start="2026-11-28T20:26:53.9603133Z" finish="2026-11-28T20:26:54.1964893Z" />
+  <TestSettings name="default" id="c7cf455d-1660-49cb-a6ac-bf4ab9df3627">
+    <Deployment runDeploymentRoot="_a7f2ccb304dd_2026-11-28_20_26_54.1959212" />
+  </TestSettings>
+  <Results>
+    <UnitTestResult executionId="2410c751-e78a-49a9-90bc-65d7b6cf927c" testId="48e57f1d-acd4-792a-bf16-25fe746c95ad" testName="AddFails" computerName="a7f2ccb304dd" duration="00:00:00.0185430" startTime="2026-11-28T20:26:54.1326835+00:00" endTime="2026-11-28T20:26:54.1511966+00:00" testType="13CDC9D9-DDB5-4fa4-A97D-D965CCFC6D4B" outcome="Failed" testListId="8C84FA94-04C1-424b-9868-57A2D4851A1D" relativeResultsDirectory="2410c751-e78a-49a9-90bc-65d7b6cf927c">
+      <Output>
+        <ErrorInfo>
+          <Message>  Assert.That(Calculator.Add(2, 2), Is.EqualTo(5))
+  Expected: 5
+  But was:  4
+</Message>
+          <StackTrace>   at NUnitMtpSample.Tests.CalculatorTests.AddFails() in /work/repo/NUnitMtpSample.Tests/CalculatorTests.cs:line 17
+
+1)    at NUnitMtpSample.Tests.CalculatorTests.AddFails() in /work/repo/NUnitMtpSample.Tests/CalculatorTests.cs:line 17
+
+</StackTrace>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="7173ba29-d49f-45dc-a817-77b37a4bc336" testId="355f7059-e587-769b-264a-fd9bc8b61b0d" testName="AddPasses" computerName="a7f2ccb304dd" duration="00:00:00.0001570" startTime="2026-11-28T20:26:54.1519865+00:00" endTime="2026-11-28T20:26:54.1521433+00:00" testType="13CDC9D9-DDB5-4fa4-A97D-D965CCFC6D4B" outcome="Passed" testListId="8C84FA94-04C1-424b-9868-57A2D4851A1D" relativeResultsDirectory="7173ba29-d49f-45dc-a817-77b37a4bc336" />
+    <UnitTestResult executionId="f4632497-ed2d-468f-abb9-2c61152b9ca3" testId="c3949f77-5fab-acc6-4453-809fdde16dd9" testName="DivideTheory(2,1,2)" computerName="a7f2ccb304dd" duration="00:00:00.0001050" startTime="2026-11-28T20:26:54.1521849+00:00" endTime="2026-11-28T20:26:54.1522894+00:00" testType="13CDC9D9-DDB5-4fa4-A97D-D965CCFC6D4B" outcome="Passed" testListId="8C84FA94-04C1-424b-9868-57A2D4851A1D" relativeResultsDirectory="f4632497-ed2d-468f-abb9-2c61152b9ca3" />
+    <UnitTestResult executionId="bc9daec4-3128-4c39-9e87-a40bde1f0a57" testId="4c5b5641-12a2-261d-ae1e-547f9a4efa44" testName="DivideTheory(4,2,3)" computerName="a7f2ccb304dd" duration="00:00:00.0004680" startTime="2026-11-28T20:26:54.1522977+00:00" endTime="2026-11-28T20:26:54.1527657+00:00" testType="13CDC9D9-DDB5-4fa4-A97D-D965CCFC6D4B" outcome="Failed" testListId="8C84FA94-04C1-424b-9868-57A2D4851A1D" relativeResultsDirectory="bc9daec4-3128-4c39-9e87-a40bde1f0a57">
+      <Output>
+        <ErrorInfo>
+          <Message>  Assert.That(Calculator.Divide(a, b), Is.EqualTo(expected))
+  Expected: 3
+  But was:  2
+</Message>
+          <StackTrace>   at NUnitMtpSample.Tests.CalculatorTests.DivideTheory(Int32 a, Int32 b, Int32 expected) in /work/repo/NUnitMtpSample.Tests/CalculatorTests.cs:line 24
+   at InvokeStub_CalculatorTests.DivideTheory(Object, Span`1)
+
+1)    at NUnitMtpSample.Tests.CalculatorTests.DivideTheory(Int32 a, Int32 b, Int32 expected) in /work/repo/NUnitMtpSample.Tests/CalculatorTests.cs:line 24
+   at InvokeStub_CalculatorTests.DivideTheory(Object, Span`1)
+
+</StackTrace>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="f21c1991-4fab-4988-a78b-90713b74688e" testId="20b728e9-ee9f-ce2e-6809-c65c51c89ea3" testName="Skipped" computerName="a7f2ccb304dd" duration="00:00:00.0001190" startTime="2026-11-28T20:26:54.1534308+00:00" endTime="2026-11-28T20:26:54.1535494+00:00" testType="13CDC9D9-DDB5-4fa4-A97D-D965CCFC6D4B" outcome="NotExecuted" testListId="8C84FA94-04C1-424b-9868-57A2D4851A1D" relativeResultsDirectory="f21c1991-4fab-4988-a78b-90713b74688e">
+      <Output>
+        <StdOut>not today</StdOut>
+        <ErrorInfo>
+          <Message>not today</Message>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="7256e841-dd70-49ee-bbf6-2c9869b594ba" testId="cc8b4a16-fa18-47b4-6978-c37b0ef91574" testName="Throws" computerName="a7f2ccb304dd" duration="00:00:00.0019320" startTime="2026-11-28T20:26:54.1535571+00:00" endTime="2026-11-28T20:26:54.1554888+00:00" testType="13CDC9D9-DDB5-4fa4-A97D-D965CCFC6D4B" outcome="Failed" testListId="8C84FA94-04C1-424b-9868-57A2D4851A1D" relativeResultsDirectory="7256e841-dd70-49ee-bbf6-2c9869b594ba">
+      <Output>
+        <ErrorInfo>
+          <Message>System.DivideByZeroException : Attempted to divide by zero.</Message>
+          <StackTrace>   at NUnitMtpSample.Tests.Calculator.Divide(Int32 a, Int32 b) in /work/repo/NUnitMtpSample.Tests/CalculatorTests.cs:line 8
+   at NUnitMtpSample.Tests.CalculatorTests.Throws() in /work/repo/NUnitMtpSample.Tests/CalculatorTests.cs:line 27
+   at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+   at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)
+1)    at NUnitMtpSample.Tests.Calculator.Divide(Int32 a, Int32 b) in /work/repo/NUnitMtpSample.Tests/CalculatorTests.cs:line 8
+   at NUnitMtpSample.Tests.CalculatorTests.Throws() in /work/repo/NUnitMtpSample.Tests/CalculatorTests.cs:line 27
+   at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+   at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)
+</StackTrace>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="f5a33e90-c6a5-4826-b250-72e43333f8fb" testId="a43c7d46-c440-b8ae-10e9-7242829a2532" testName="Greets" computerName="a7f2ccb304dd" duration="00:00:00.0005050" startTime="2026-11-28T20:26:54.1560976+00:00" endTime="2026-11-28T20:26:54.1566021+00:00" testType="13CDC9D9-DDB5-4fa4-A97D-D965CCFC6D4B" outcome="Passed" testListId="8C84FA94-04C1-424b-9868-57A2D4851A1D" relativeResultsDirectory="f5a33e90-c6a5-4826-b250-72e43333f8fb" />
+  </Results>
+  <TestDefinitions>
+    <UnitTest name="AddFails" storage="/work/repo/nunitmtpsample.tests/bin/debug/net10.0/nunitmtpsample.tests.dll" id="48e57f1d-acd4-792a-bf16-25fe746c95ad">
+      <Execution id="2410c751-e78a-49a9-90bc-65d7b6cf927c" />
+      <TestMethod codeBase="/work/repo/NUnitMtpSample.Tests/bin/Debug/net10.0/NUnitMtpSample.Tests.dll" adapterTypeName="executor://NUnitExtension/6.3.1+3fcfb233a6b4ceee0f7f28dab41994d118e701d8" className="NUnitMtpSample.Tests.CalculatorTests" name="AddFails" />
+    </UnitTest>
+    <UnitTest name="AddPasses" storage="/work/repo/nunitmtpsample.tests/bin/debug/net10.0/nunitmtpsample.tests.dll" id="355f7059-e587-769b-264a-fd9bc8b61b0d">
+      <Execution id="7173ba29-d49f-45dc-a817-77b37a4bc336" />
+      <TestMethod codeBase="/work/repo/NUnitMtpSample.Tests/bin/Debug/net10.0/NUnitMtpSample.Tests.dll" adapterTypeName="executor://NUnitExtension/6.3.1+3fcfb233a6b4ceee0f7f28dab41994d118e701d8" className="NUnitMtpSample.Tests.CalculatorTests" name="AddPasses" />
+    </UnitTest>
+    <UnitTest name="DivideTheory(2,1,2)" storage="/work/repo/nunitmtpsample.tests/bin/debug/net10.0/nunitmtpsample.tests.dll" id="c3949f77-5fab-acc6-4453-809fdde16dd9">
+      <Execution id="f4632497-ed2d-468f-abb9-2c61152b9ca3" />
+      <TestMethod codeBase="/work/repo/NUnitMtpSample.Tests/bin/Debug/net10.0/NUnitMtpSample.Tests.dll" adapterTypeName="executor://NUnitExtension/6.3.1+3fcfb233a6b4ceee0f7f28dab41994d118e701d8" className="NUnitMtpSample.Tests.CalculatorTests" name="DivideTheory" />
+    </UnitTest>
+    <UnitTest name="DivideTheory(4,2,3)" storage="/work/repo/nunitmtpsample.tests/bin/debug/net10.0/nunitmtpsample.tests.dll" id="4c5b5641-12a2-261d-ae1e-547f9a4efa44">
+      <Execution id="bc9daec4-3128-4c39-9e87-a40bde1f0a57" />
+      <TestMethod codeBase="/work/repo/NUnitMtpSample.Tests/bin/Debug/net10.0/NUnitMtpSample.Tests.dll" adapterTypeName="executor://NUnitExtension/6.3.1+3fcfb233a6b4ceee0f7f28dab41994d118e701d8" className="NUnitMtpSample.Tests.CalculatorTests" name="DivideTheory" />
+    </UnitTest>
+    <UnitTest name="Skipped" storage="/work/repo/nunitmtpsample.tests/bin/debug/net10.0/nunitmtpsample.tests.dll" id="20b728e9-ee9f-ce2e-6809-c65c51c89ea3">
+      <Execution id="f21c1991-4fab-4988-a78b-90713b74688e" />
+      <TestMethod codeBase="/work/repo/NUnitMtpSample.Tests/bin/Debug/net10.0/NUnitMtpSample.Tests.dll" adapterTypeName="executor://NUnitExtension/6.3.1+3fcfb233a6b4ceee0f7f28dab41994d118e701d8" className="NUnitMtpSample.Tests.CalculatorTests" name="Skipped" />
+    </UnitTest>
+    <UnitTest name="Throws" storage="/work/repo/nunitmtpsample.tests/bin/debug/net10.0/nunitmtpsample.tests.dll" id="cc8b4a16-fa18-47b4-6978-c37b0ef91574">
+      <Execution id="7256e841-dd70-49ee-bbf6-2c9869b594ba" />
+      <TestMethod codeBase="/work/repo/NUnitMtpSample.Tests/bin/Debug/net10.0/NUnitMtpSample.Tests.dll" adapterTypeName="executor://NUnitExtension/6.3.1+3fcfb233a6b4ceee0f7f28dab41994d118e701d8" className="NUnitMtpSample.Tests.CalculatorTests" name="Throws" />
+    </UnitTest>
+    <UnitTest name="Greets" storage="/work/repo/nunitmtpsample.tests/bin/debug/net10.0/nunitmtpsample.tests.dll" id="a43c7d46-c440-b8ae-10e9-7242829a2532">
+      <Execution id="f5a33e90-c6a5-4826-b250-72e43333f8fb" />
+      <TestMethod codeBase="/work/repo/NUnitMtpSample.Tests/bin/Debug/net10.0/NUnitMtpSample.Tests.dll" adapterTypeName="executor://NUnitExtension/6.3.1+3fcfb233a6b4ceee0f7f28dab41994d118e701d8" className="NUnitMtpSample.Tests.GreeterTests" name="Greets" />
+    </UnitTest>
+  </TestDefinitions>
+  <TestEntries>
+    <TestEntry testId="48e57f1d-acd4-792a-bf16-25fe746c95ad" executionId="2410c751-e78a-49a9-90bc-65d7b6cf927c" testListId="8C84FA94-04C1-424b-9868-57A2D4851A1D" />
+    <TestEntry testId="355f7059-e587-769b-264a-fd9bc8b61b0d" executionId="7173ba29-d49f-45dc-a817-77b37a4bc336" testListId="8C84FA94-04C1-424b-9868-57A2D4851A1D" />
+    <TestEntry testId="c3949f77-5fab-acc6-4453-809fdde16dd9" executionId="f4632497-ed2d-468f-abb9-2c61152b9ca3" testListId="8C84FA94-04C1-424b-9868-57A2D4851A1D" />
+    <TestEntry testId="4c5b5641-12a2-261d-ae1e-547f9a4efa44" executionId="bc9daec4-3128-4c39-9e87-a40bde1f0a57" testListId="8C84FA94-04C1-424b-9868-57A2D4851A1D" />
+    <TestEntry testId="20b728e9-ee9f-ce2e-6809-c65c51c89ea3" executionId="f21c1991-4fab-4988-a78b-90713b74688e" testListId="8C84FA94-04C1-424b-9868-57A2D4851A1D" />
+    <TestEntry testId="cc8b4a16-fa18-47b4-6978-c37b0ef91574" executionId="7256e841-dd70-49ee-bbf6-2c9869b594ba" testListId="8C84FA94-04C1-424b-9868-57A2D4851A1D" />
+    <TestEntry testId="a43c7d46-c440-b8ae-10e9-7242829a2532" executionId="f5a33e90-c6a5-4826-b250-72e43333f8fb" testListId="8C84FA94-04C1-424b-9868-57A2D4851A1D" />
+  </TestEntries>
+  <TestLists>
+    <TestList name="Results Not in a List" id="8C84FA94-04C1-424b-9868-57A2D4851A1D" />
+    <TestList name="All Loaded Results" id="19431567-8539-422a-85d7-44ee4e166bda" />
+  </TestLists>
+  <ResultSummary outcome="Failed">
+    <Counters total="7" executed="6" passed="3" failed="3" error="0" timeout="0" aborted="0" inconclusive="0" passedButRunAborted="0" notRunnable="0" notExecuted="1" disconnected="0" warning="0" completed="0" inProgress="0" pending="0" />
+    <RunInfos>
+      <RunInfo computerName="a7f2ccb304dd" outcome="Error" timestamp="2026-11-28T20:26:54.2015244">
+        <Text>Exit code indicates failure: '2'. Please refer to https://aka.ms/testingplatform/exitcodes for more information.</Text>
+      </RunInfo>
+    </RunInfos>
+  </ResultSummary>
+</TestRun>

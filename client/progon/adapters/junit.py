@@ -1,29 +1,69 @@
-"""JUnit XML → normalized tests. Shared by the adapters whose tools write JUnit.
+"""JUnit XML → normalized tests: the layer shared by the adapters whose tools write JUnit (docs/adapters.md).
 
-Handles `<testsuites>` with nested `<testsuite>` elements and a bare
-`<testsuite>` root. A `<testcase>` with `<failure>` or `<error>` failed, with
-`<skipped>` was skipped, otherwise passed. The suite of a test is the name of
-its innermost `<testsuite>` unless the adapter asks for the `classname`.
+Reading (`parse_file`, `parse_dir`, `parse_copied`). `<testsuites>` with nested `<testsuite>` elements and a bare
+`<testsuite>` root; a `<testcase>` outside any suite belongs to `default_suite` (the file's stem). The suite of a test
+is the name of its innermost `<testsuite>` unless the adapter asks for the `classname`. A `<testcase>` with
+`<failure>` or `<error>` failed; with `<skipped>`, or with a `status` of `disabled`, `notrun`, `skipped` or `ignored`
+(CTest), was skipped; one whose `<skipped>` has `type="todo"` (the Node test runner) passed, as a TAP TODO does,
+even when it also holds a failure; otherwise it passed. Retries: `<flakyFailure>`/`<flakyError>` in a passed case and
+`<rerunFailure>`/`<rerunError>` in a failed one (Surefire, nextest) set `extra.attempts`, and a passed case with
+earlier failed attempts gets `extra.flaky`. Every `<testcase>` is a result of its own: cases are never merged, so
+the reruns Surefire writes as separate cases (with `@Nested` classes) count as separate tests, a failed first attempt
+included; a false red is safer than a pass hiding an independent failure.
+
+Failure detail. `message` is the failure's `message` attribute, unless it is only a header (Rust's `thread '...'
+panicked at ...`) or missing: then it is the first paragraph of the body, without the line that names the test
+(PHPUnit) or the panic header. The location: what `locate(Failure)` finds; else the case's `file`/`line` attributes;
+else what `location_from(text)` finds; paths under /work/repo/ are made relative to it.
+`locate_path_line` and `java_frame` are hooks for the common cases.
+
+Collecting. `clear_fragment` and `copy_fragment` are the runner lines that remove reports left in the snapshot before
+the tool runs and copy the files the tool wrote (globs relative to the working directory) into the report directory
+as `junit/<n>.xml` with `junit.tsv` mapping n to the path; `parse_copied` reads them back.
+
+Live progress (`progress_program`): an awk filter built from `ProgressRule`s, one per kind of console line the tool
+prints per test, which keeps counts.tsv and failures.tsv; the JUnit files themselves are written at the end.
 """
 
+import re
 import xml.etree.ElementTree as ET
+from collections import namedtuple
 from pathlib import Path
 
 from .. import model
 
 OUTPUT_TAIL_LINES = 50
+MESSAGE_LINES = 10
 REPO_PREFIX = "/work/repo/"
+JUNIT_DIR = "junit"
+JUNIT_TABLE = "junit.tsv"
+JUNIT_FAILED = "junit-failed.txt"  # the matching files that could not be copied
+
+SKIPPED_STATUSES = ("disabled", "notrun", "skipped", "ignored")
+PANIC_HEADER_RE = re.compile(r"^thread '.*' panicked at ")
+RUST_NOTE_RE = re.compile(r"^note: run with `RUST_BACKTRACE=")
+# `path/to/file.ext:LINE` (optionally `:COLUMN`), relative or under /work/repo/: never a path outside the snapshot.
+PATH_LINE_RE = re.compile(r"(?<![\w/.-])((?:/work/repo/)?(?![/.])[\w./-]*\w\.[A-Za-z]\w*):(\d+)(?::\d+)?")
+
+# What a location hook receives about a failed test case.
+Failure = namedtuple("Failure", "name classname file text output")
+COPIED_NUMBER_RE = re.compile(r"^[1-9][0-9]*$")
 
 
 def _tag(element):
     return element.tag.rsplit("}", 1)[-1]
 
 
-def parse_file(path, suite_from="testsuite", location_from=None):
-    """Parse one JUnit file. `location_from(test_text)` may return (file, line) for a failure."""
+def parse_file(path, suite_from="testsuite", location_from=None, locate=None, default_suite=None):
+    """Parse one JUnit file into test records.
+
+    `locate(Failure)` or `location_from(text)` may return (file, line) for a failure; `default_suite` names the suite
+    of test cases outside any `<testsuite>` (default: the file's stem).
+    """
     tree = ET.parse(path)
     root = tree.getroot()
     tests = []
+    hooks = (location_from, locate)
 
     def walk(element, suite_name):
         for child in element:
@@ -31,57 +71,63 @@ def parse_file(path, suite_from="testsuite", location_from=None):
             if tag == "testsuite":
                 walk(child, child.get("name") or suite_name)
             elif tag == "testcase":
-                tests.append(_case(child, suite_name, suite_from, location_from))
+                tests.append(_case(child, suite_name, suite_from, hooks))
 
+    outer = default_suite or Path(path).stem
     if _tag(root) == "testsuite":
-        walk(root, root.get("name") or Path(path).stem)
+        walk(root, root.get("name") or outer)
     else:
-        walk(root, Path(path).stem)
+        walk(root, outer)
     return tests
 
 
-def _case(case, suite_name, suite_from, location_from):
+def _case(case, suite_name, suite_from, hooks):
     name = case.get("name") or "(unnamed)"
     classname = case.get("classname") or ""
     suite = classname if suite_from == "classname" and classname else suite_name
-    try:
-        duration_ms = round(float(case.get("time") or 0) * 1000)
-    except ValueError:
-        duration_ms = 0
+    duration_ms = _milliseconds(case.get("time"))
     status = model.PASSED
     raw = "passed"
     message = None
     trace = None
+    todo = None
+    flaky = reruns = 0
     for child in case:
         tag = _tag(child)
-        if tag in ("failure", "error"):
+        if tag in ("failure", "error") and status != model.FAILED:
             status = model.FAILED
             raw = tag
-            message = child.get("message") or None
             body = (child.text or "").strip()
             trace = body or None
-            if not message and body:
-                message = body.splitlines()[0]
-            break
-        if tag == "skipped":
+            message = _failure_message(child.get("message"), body, name, case.get("class") or classname)
+        elif tag == "skipped" and child.get("type") == "todo":
+            todo = child.get("message") or None
+        elif tag == "skipped" and status == model.PASSED:
             status = model.SKIPPED
             raw = "skipped"
             # pytest puts `path:line: reason` in the body and the bare reason in `message`.
             body = (child.text or "").strip()
             message = _repo_relative(body.splitlines()[0]) if body else child.get("message") or None
+        elif tag in ("flakyFailure", "flakyError"):
+            flaky += 1
+        elif tag in ("rerunFailure", "rerunError"):
+            reruns += 1
+    if status == model.PASSED and (case.get("status") or "").lower() in SKIPPED_STATUSES:
+        status = model.SKIPPED
+        raw = case.get("status").lower()
+        message = raw
+    if any(_tag(c) == "skipped" and c.get("type") == "todo" for c in case):
+        # The Node test runner's todo: reported, never counted as a failure.
+        status, raw, message, trace = model.PASSED, "todo", todo, None
     output = []
     for child in case:
         if _tag(child) in ("system-out", "system-err") and child.text:
             output += [l for l in child.text.splitlines() if l.strip()]
-    file_path = case.get("file")
-    line = None
-    if case.get("line"):
-        try:
-            line = int(case.get("line"))
-        except ValueError:
-            line = None
-    if status == model.FAILED and location_from is not None and not line:
-        found = location_from("%s\n%s" % (message or "", trace or ""))
+    file_path = _repo_relative(case.get("file")) if case.get("file") else None
+    line = _integer(case.get("line"))
+    if status == model.FAILED:
+        found = _locate(hooks, Failure(name, classname, file_path, "%s\n%s" % (message or "", trace or ""),
+                                       "\n".join(output)), line is not None)
         if found:
             file_path, line = found
     extra = {}
@@ -89,19 +135,293 @@ def _case(case, suite_name, suite_from, location_from):
         extra["classname"] = classname
     if output:
         extra["output"] = "\n".join(output[-OUTPUT_TAIL_LINES:])
+    if status == model.PASSED and flaky:
+        extra["flaky"] = True
+        extra["attempts"] = flaky + 1
+        raw = "flaky"
+    elif status == model.FAILED and reruns:
+        extra["attempts"] = reruns + 1
     return model.new_test(name, status, [suite], duration_ms, message=message, trace=trace, filePath=file_path,
                           line=line, rawStatus=raw, extra=extra)
+
+
+def _milliseconds(value):
+    text = (value or "").strip()
+    if "," in text:
+        # Locale-formatted times: `1,234.5` (grouping) or `0,25` (decimal comma).
+        text = text.replace(",", "") if "." in text else text.replace(",", ".")
+    try:
+        return round(float(text or 0) * 1000)
+    except ValueError:
+        return 0
+
+
+def _integer(value):
+    try:
+        return int(value) if value else None
+    except ValueError:
+        return None
+
+
+def _failure_message(attribute, body, name, classname):
+    """The assertion lines of a failure: its message attribute, or the first paragraph of the body."""
+    if attribute and not PANIC_HEADER_RE.match(attribute):
+        return attribute
+    lines = body.splitlines()
+    while lines and (not lines[0].strip() or _names_test(lines[0].strip(), name, classname)
+                     or PANIC_HEADER_RE.match(lines[0])):
+        lines.pop(0)
+    paragraph = []
+    for line in lines:
+        if not line.strip() or RUST_NOTE_RE.match(line):
+            break
+        paragraph.append(line.rstrip())
+    return "\n".join(paragraph[:MESSAGE_LINES]) or attribute or None
+
+
+def _names_test(line, name, classname):
+    """Whether a body line is the test's own id, as PHPUnit writes `Class::method` before the assertion."""
+    if line == name:
+        return True
+    qualified = classname.replace(".", "\\")
+    return line in ("%s::%s" % (classname, name), "%s::%s" % (qualified, name), "%s.%s" % (classname, name))
+
+
+def _locate(hooks, failure, has_line):
+    """`locate` overrides the case's own line; `location_from` is asked only for a case without one."""
+    location_from, locate = hooks
+    found = locate(failure) if locate is not None else None
+    if not found and location_from is not None and not has_line:
+        found = location_from(failure.text)
+    return found
 
 
 def _repo_relative(text):
     return text[len(REPO_PREFIX):] if text.startswith(REPO_PREFIX) else text
 
 
-def parse_dir(directory, pattern="*.xml", **kwargs):
-    tests = []
-    for path in sorted(Path(directory).glob(pattern)):
+def locate_path_line(failure):
+    """A `locate` hook: the first `file.ext:LINE` inside the snapshot in the failure (PHPUnit, Rust panics, Node),
+    else in the test's output (CTest writes only a verdict word as the failure)."""
+    for text in (failure.text, failure.output or ""):
+        for match in PATH_LINE_RE.finditer(text):
+            return _repo_relative(match.group(1)), int(match.group(2))
+    return None
+
+
+def java_frame(roots=(), base=None):
+    """A `locate` hook for JVM stacks: the frame of the test's own class, `at pkg.Class.method(File.java:N)` (also
+    with a class loader or module before the class, as Gradle writes `at app//pkg.Class...`).
+
+    The frame of the exact class (a nested `Outer$Inner` included) is taken first, else one of its outermost class or
+    a class nested in it. The file is the package path of the class plus the frame's file name, under the first of
+    `roots` (source roots relative to `base`, the local tree of the sources, e.g. "src/test/java") where that file
+    exists; without `base`, or when no root holds it, the package path alone.
+    """
+    def frames(classname):
+        # Java 9+ may prefix the class with its class loader and module: `app//pkg.Class`, `java.base/java.x.Y`.
+        return re.compile(r"^\s*at (?:[^\s/()]*/){0,2}%s\.[\w$<>]+\(([\w$-]+\.(?:java|kt|groovy|scala)):(\d+)\)"
+                          % classname, re.MULTILINE)
+
+    def locate(failure):
+        if not failure.classname:
+            return None
+        outer = failure.classname.split("$", 1)[0]
+        match = (frames(re.escape(failure.classname)).search(failure.text)
+                 or frames(re.escape(outer) + r"(?:\$[\w$]+)?").search(failure.text))
+        if not match:
+            return None
+        package = outer.rsplit(".", 1)[0].replace(".", "/") if "." in outer else ""
+        relative = (package + "/" if package else "") + match.group(1)
+        if base is not None:
+            for root in roots:
+                if (Path(base) / root / relative).is_file():
+                    return "%s/%s" % (root.rstrip("/"), relative), int(match.group(2))
+        return relative, int(match.group(2))
+    return locate
+
+
+def parse_files(paths, **kwargs):
+    """Parse the JUnit files of one run, every case a test of its own. An invalid file raises ValueError naming it."""
+    return _parse_all([(path, path) for path in paths], kwargs)
+
+
+def _parse_all(files, kwargs):
+    parsed = []
+    for local, shown in files:
         try:
-            tests += parse_file(path, **kwargs)
+            parsed += parse_file(local, **kwargs)
         except ET.ParseError as exc:
-            raise ValueError("%s: invalid JUnit XML: %s" % (path, exc)) from None
-    return tests
+            raise ValueError("%s: invalid JUnit XML: %s" % (shown, exc)) from None
+    return parsed
+
+
+def parse_dir(directory, pattern="*.xml", **kwargs):
+    """The files of `directory` matching `pattern`, in name order, read as by `parse_files`."""
+    return parse_files(sorted(Path(directory).glob(pattern)), **kwargs)
+
+
+# --- Collecting the files a tool wrote ------------------------------------------------------------------------------
+
+def clear_fragment(globs):
+    """A runner line that removes the files matching `globs` (relative to the working directory) before the tool runs:
+    reports left in the snapshot are not this run's. `globs` are paths or globs without spaces, quotes or `..`."""
+    return "for j in %s; do if [ -f \"$j\" ] || [ -L \"$j\" ]; then rm -f \"$j\"; fi; done" % " ".join(globs)
+
+
+def copy_fragment(globs, report="$R"):
+    """Runner lines that copy every regular file matching `globs` into `<report>/junit/<n>.xml` (never a link), list
+    them in `<report>/junit.tsv` (n, path) and print how many there were; a file that cannot be copied is listed in
+    `<report>/junit-failed.txt`, which makes `parse_copied` fail."""
+    return [
+        'mkdir -p "%s/%s"; : > "%s/%s"; : > "%s/%s"; k=0' % (report, JUNIT_DIR, report, JUNIT_TABLE, report,
+                                                           JUNIT_FAILED),
+        "for j in %s; do" % " ".join(globs),
+        "  if [ -f \"$j\" ] && [ ! -L \"$j\" ]; then",
+        "    if cp \"$j\" \"%s/%s/$((k + 1)).xml\"; then k=$((k + 1)); printf '%%s\\t%%s\\n' \"$k\" \"$j\" >> \"%s/%s\";"
+        " else printf '%%s\\n' \"$j\" >> \"%s/%s\"; fi" % (report, JUNIT_DIR, report, JUNIT_TABLE, report, JUNIT_FAILED),
+        "  fi",
+        "done",
+        "printf 'JUnit files: %s\\n' \"$k\"",
+    ]
+
+
+def parse_copied(report_dir, **kwargs):
+    """(tests, paths) of the files `copy_fragment` copied: the parsed tests (as by `parse_files`) and the workdir paths
+    they came from, in order. A row that is not `<n><TAB><path>` with n a positive number naming a regular file of
+    `junit/`, a file the runner could not copy, or an invalid file, raises ValueError."""
+    report_dir = Path(report_dir)
+    failed = report_dir / JUNIT_FAILED
+    lost = [l for l in failed.read_text(errors="replace").splitlines() if l] if failed.is_file() else []
+    if lost:
+        raise ValueError("JUnit file(s) the runner could not copy: %s" % ", ".join(lost[:5]))
+    table = report_dir / JUNIT_TABLE
+    rows = table.read_text(errors="replace").splitlines() if table.is_file() else []
+    files = []
+    for row in rows:
+        number, _, path = row.partition("\t")
+        local = report_dir / JUNIT_DIR / (number + ".xml")
+        if not COPIED_NUMBER_RE.match(number) or not path or local.is_symlink() or not local.is_file():
+            raise ValueError("%s: not a row of a copied JUnit file: %r" % (table, row))
+        files.append((local, path))
+    return _parse_all(files, kwargs), [path for _, path in files]
+
+
+# --- Live progress from the console ----------------------------------------------------------------------------------
+
+class ProgressRule:
+    """One kind of console line, for `progress_program`.
+
+    `pattern` (a POSIX ERE) selects the line; `kind` is what it reports: `pass`, `fail` or `skip` (a test finished),
+    `suite-start` or `suite-end` (a suite begins or ends: a stack of current suites). The name is the line with the
+    ERE `head` removed from its start and `tail` from its end. Its suite: with `separator`, the text before the first
+    `separator` in the name (the rest is the name); else the current suite, or the program's default suite.
+    """
+
+    KINDS = ("pass", "fail", "skip", "suite-start", "suite-end")
+
+    def __init__(self, pattern, kind, head="", tail="", separator=None):
+        if kind not in self.KINDS:
+            raise ValueError("unknown progress rule kind: %s" % kind)
+        self.pattern, self.kind, self.head, self.tail, self.separator = pattern, kind, head, tail, separator
+
+
+def _awk_string(text):
+    return '"%s"' % text.replace("\\", "\\\\").replace('"', '\\"')
+
+
+PROGRESS_HEAD = r'''# Live progress filter built by progon.adapters.junit.progress_program.
+#
+# Copies every input line to stdout unchanged (flushed per line) and keeps counts.tsv / failures.tsv under P (with
+# SUFFIX before ".tsv"). A test is counted once by suite and name: a line repeated in the tool's final recap is not.
+
+function writecounts(    i, s) {
+	for (i = 1; i <= ns; i++) {
+		s = order[i]
+		printf "%s\t%d\t%d\t%d\t%s\n", s, pass[s], fail[s], skip[s], (s in done) ? 1 : "-" > cf
+	}
+	close(cf)
+}
+
+function suite(s) {
+	if (!(s in seen)) {
+		seen[s] = 1
+		order[++ns] = s
+		pass[s] = 0
+		fail[s] = 0
+		skip[s] = 0
+	}
+}
+
+function record(s, name, kind,    key) {
+	suite(s)
+	key = s SUBSEP name
+	if (key in counted)
+		return
+	counted[key] = 1
+	if (kind == "pass")
+		pass[s]++
+	else if (kind == "skip")
+		skip[s]++
+	else {
+		fail[s]++
+		printf "%s\t%s\n", s, name >> ff
+		close(ff)
+	}
+	writecounts()
+}
+
+function strip(text, head, tail) {
+	if (head != "")
+		sub(head, "", text)
+	if (tail != "")
+		sub(tail, "", text)
+	return text
+}
+
+BEGIN {
+	cf = P "/counts" SUFFIX ".tsv"
+	ff = P "/failures" SUFFIX ".tsv"
+	ns = 0
+	depth = 0
+	printf "" > cf
+	close(cf)
+}
+
+{
+	print
+	fflush()
+	line = $0
+'''
+
+
+def progress_program(rules, default_suite="tests"):
+    """An awk progress filter (docs/adapters.md, "Live progress") that applies `rules` to each line, first match wins.
+
+    The finished column is 1 for a suite a `suite-end` rule closed, else "-".
+    """
+    body = []
+    for rule in rules:
+        name = "strip(line, %s, %s)" % (_awk_string("^" + rule.head if rule.head else ""),
+                                       _awk_string(rule.tail + "$" if rule.tail else ""))
+        body.append("\tif (line ~ %s) {" % _awk_string(rule.pattern))
+        body.append("\t\tname = %s" % name)
+        if rule.kind == "suite-start":
+            body += ["\t\tstack[++depth] = name", "\t\tsuite(name)", "\t\twritecounts()"]
+        elif rule.kind == "suite-end":
+            body += ["\t\tif (depth > 0) {", "\t\t\tdone[stack[depth]] = 1", "\t\t\tdepth--", "\t\t}",
+                     "\t\twritecounts()"]
+        else:
+            if rule.separator is not None:
+                sep = _awk_string(rule.separator)
+                body += ["\t\ti = index(name, %s)" % sep,
+                         "\t\tif (i > 0) {",
+                         "\t\t\ts = substr(name, 1, i - 1)",
+                         "\t\t\tname = substr(name, i + length(%s))" % sep,
+                         "\t\t} else",
+                         "\t\t\ts = %s" % _awk_string(default_suite)]
+            else:
+                body.append("\t\ts = depth > 0 ? stack[depth] : %s" % _awk_string(default_suite))
+            body.append("\t\trecord(s, name, %s)" % _awk_string(rule.kind))
+        body += ["\t\tnext", "\t}"]
+    return PROGRESS_HEAD + "\n".join(body) + "\n}\n\nEND {\n\twritecounts()\n}\n"

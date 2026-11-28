@@ -153,7 +153,7 @@ HEAD and whether it was dirty.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `adapter` | string | required | stack adapters `go`, `dotnet`, `python`, `js`, `shell`; mutation adapters `gomutants`, `stryker-js`, `stryker-net`, `mutmut` (below) |
+| `adapter` | string | required | stack adapters `go`, `dotnet`, `python`, `robot`, `js`, `shell`; mutation adapters `gomutants`, `stryker-js`, `stryker-net`, `mutmut`, `cosmic-ray` (below) |
 | `image` | string | required | runner image; the VM pulls it when it does not have it yet (`prepare_image`) |
 | `prepare_image` | bool | true | progon-server pulls the runner image before start when the VM does not have it (`image`; without `image_setup` a cached image is answered at once, without waiting for another run's image preparation). `false`: no pull, the image must already be on every VM, else `start` is refused with `image_missing`; only for an image built or loaded on the VMs by hand that is in no registry the VMs can pull from |
 | `cpu` | number | 2 | runner CPUs |
@@ -172,7 +172,7 @@ HEAD and whether it was dirty.
 | `skipped_allow` | list of strings | `[]` | with `skipped = "fail"`: globs on a test's name or `suite/name` that may skip |
 | `ignore_tests` | list of strings | `[]` | globs on a test's name or `suite/name`: matching tests are left out of the results (a precondition marker that always passes would make a run without a real test look green); the summary says how many were not counted. Test kinds only |
 | `timeout_seconds` | int | 1800 | how long the runner container may run, 60..86400; waiting for a grant, image preparation, the upload and collecting the results come on top |
-| `test_timeout_seconds` | int | 600 | below `timeout_seconds`; each adapter applies it its own way: Go `go test -timeout`; .NET the hang timeout (on MTP only with the HangDump package); Python per file or per discover run (needs `timeout` in the image), pytest only with `timeout_plugin`; shell per script (default of `script_timeout_seconds`, needs `timeout` in the image); JS does not use it |
+| `test_timeout_seconds` | int | 600 | below `timeout_seconds`; each adapter applies it its own way: Go `go test -timeout`; .NET the hang timeout (on MTP only with the HangDump package); Python per file or per discover run (needs `timeout` in the image), pytest only with `timeout_plugin`; Robot Framework the whole run (TERM to Robot and its child processes, KILL 5 s later); shell per script (default of `script_timeout_seconds`, needs `timeout` in the image); JS does not use it |
 | `quota_wait_seconds` | int | 0 | wait this long for capacity instead of failing at once (default 0; the parts of `--split` wait 900 s unless this or `--quota-wait` is set). The wait ends at once when every VM refused the budget as beyond its capacity and none was unreachable, unanswered or draining |
 | `progress_interval_seconds` | int | 15 | live poll interval, 1..30 |
 | `workdir` | string | `"."` | directory under `/work/repo` where commands run |
@@ -465,13 +465,36 @@ options:
 - `--ignore-exit-code 8`: a run that selects no test is reported as "no test
   executed", not as a broken command.
 
-Packages are read from the project file named by `project`, or from the
-project files, `.props` and `.targets` under the solution's or the
-directory's folder, with the `Directory.Build.*`/`Directory.Packages.props`
-files above it. xUnit v3 and MSTest/NUnit projects in one MTP run are
-refused: point `project` at one framework's projects. Needs an image with the
-.NET 10 SDK or later. A VSTest project under an MTP `global.json` fails with
-the projects named.
+A refused option fails the run with its name when the test application names it (MTP 2.x:
+`unknown option --x`), else with what progon passed.
+
+**MTP applications on the .NET 8/9 SDK.** Without an MTP `global.json`, `dotnet test` drives
+MTP test applications in its VSTest mode when a project sets `TestingPlatformDotnetTestSupport`
+(TUnit's package sets it itself); it ignores the VSTest arguments and passes the
+application's own after `--`. progon then runs (`runner = "mtp-bridge"`, chosen by itself
+when the test projects of the run are MTP applications (TUnit, xUnit v3, `EnableMSTestRunner`,
+`EnableNUnitRunner`, `IsTestingPlatformApplication`, `MSTest.Sdk` without `UseVSTest`) with the
+property on (TUnit and `MSTest.Sdk` set it themselves). This is a heuristic: per project, from the files
+read below in MSBuild's order, the last value winning, `false` too, a `Condition` not evaluated;
+projects without tests (no `IsTestProject`, no test package) do not count; when the test projects
+differ, the run takes `vstest` and its line says `runner chosen: vstest (set options.runner to
+override)`) `dotnet test <project>
+-p:TestingPlatformCaptureOutput=false -- --results-directory <report dir> --no-progress --no-ansi
+--output Detailed` with the same TRX, hang dump, exit code and filter options as in MTP mode,
+and `options.args` after them, so they too go to the test application. The .NET 10 SDK refuses
+this mode for MTP 2.x applications (xUnit v3 4.x, TUnit, the MSTest and NUnit runners): the run
+fails asking for the `global.json` above. Checked on the .NET 9 SDK; the .NET 8 SDK has the same
+mode, untested here.
+
+Packages and properties are read from the projects the run tests: the project file named by
+`project`, the projects a solution (`.sln`, `.slnx`, `.slnf`) lists, or the one project or solution
+file in the directory, as dotnet takes it (a listed project outside the snapshot is not read); with each, the nearest `Directory.Build.props`,
+`Directory.Build.targets` and `Directory.Packages.props` from the project's own directory up to the
+snapshot root and the files they import by a plain relative path. A directory with several or no
+project and solution files: every project file, `.props` and `.targets` under it. xUnit v3 and MSTest/NUnit projects in one MTP run are
+refused, as are TUnit and another framework: point `project` at one framework's projects. MTP mode (the `global.json`)
+needs an image with the .NET 10 SDK or later; `mtp-bridge` needs a .NET 8/9 SDK. A VSTest project
+under an MTP `global.json` fails with the projects named.
 
 `[kind.X.options]`:
 
@@ -480,8 +503,8 @@ the projects named.
 | `project` | none | project, solution or directory, relative to `workdir` |
 | `configuration` | dotnet default | `--configuration` |
 | `restore` | true | `dotnet restore` in preparation, then `--no-restore` |
-| `runner` | `"auto"` | `"auto"`: MTP when the `global.json` says so, else VSTest; `"vstest"` or `"mtp"` to force one |
-| `args` | `[]` | extra `dotnet test` arguments; not `--logger`, `--results-directory`, `--filter`, `--blame-hang-timeout`, `--report-trx`, `--report-xunit-trx`, `--hangdump*`, `--ignore-exit-code` |
+| `runner` | `"auto"` | `"auto"`: MTP when the `global.json` says so, else `mtp-bridge` for MTP applications (above), else VSTest; `"vstest"`, `"mtp"` or `"mtp-bridge"` to force one |
+| `args` | `[]` | extra `dotnet test` arguments (with `mtp-bridge`: the test application's); not `--logger`, `--results-directory`, `--filter`, `--blame-hang-timeout`, `--report-trx`, `--report-xunit-trx`, `--hangdump*`, `--ignore-exit-code` |
 
 `[kind.X.selection]`:
 
@@ -511,6 +534,28 @@ either end. A fixed filter goes into `args`, e.g. `["--filter-not-trait",
 `--filter-class` with that `--filter-not-trait` runs the class without the
 excluded trait).
 
+TUnit (a `TUnit` or `TUnit.Engine` package; MTP mode or `mtp-bridge`) narrows only with the
+tree-node filter `/<assembly>/<namespace>/<class>/<test>`; a VSTest expression or
+`selection.filter` is a usage error:
+
+```sh
+progon api unit -- --treenode-filter '/*/*/SessionTests/*'           # a class
+progon api unit -- --treenode-filter '/*/*/SessionTests/Expires'     # a test
+progon api unit -- --treenode-filter '/*/*/*/*[Category=Fast]'       # a property; also !=, (A)|(B), (A)&(B)
+```
+
+One tree-node filter per run: a fixed one goes into `args` (`["--treenode-filter",
+"/*/*/*/*[Category!=Integration]"]`), and then a narrowing with another is refused. The `TUnit`
+package brings the TRX extension; `TUnit.Engine` alone needs
+`Microsoft.Testing.Extensions.TrxReport`. TUnit prints a test's own name without its class, so
+live progress counts its tests under one suite `tests`; the summary takes the classes from the TRX.
+
+Frameworks checked by real runs (`client/tests/samples/dotnet-*`): xUnit v2, xUnit v3, NUnit,
+MSTest, Expecto (F#; its `a/b` names come as `a.b`, the suite is the test list) and Reqnroll on
+xUnit v2 (a scenario is a test, its feature the suite; a missing step definition fails the
+scenario) on VSTest; xUnit v3, MSTest, NUnit and TUnit in MTP mode; MSTest and TUnit with
+`mtp-bridge` on the .NET 9 SDK.
+
 ## Python adapter keys
 
 `[kind.X.options]`:
@@ -535,6 +580,30 @@ cause; a file that executed no test that was not skipped adds a skipped
 target is depends on `mode`: pytest takes node ids (`tests/test_a.py::test_x`) and paths; `unittest-discover`
 takes test names (`tests.test_a.TestA.test_x`); `unittest-files` takes files or directories. `"paths"` in `allow`
 admits all of these.
+
+## Robot Framework adapter keys
+
+`adapter = "robot"` runs `python3 -m robot` in `workdir` with `--console quiet`, progon's listener (one line per
+finished test, so live progress counts tests per suite) and `--output` into the report directory (`--log NONE
+--report NONE`); the results come from `output.xml` (Robot Framework 6.1 and 7). Robot Framework itself is the
+project's: install it in `prepare` or the image.
+
+`[kind.X.options]`: `python` (default `"python3"`), `args` (Robot options before the narrowing, e.g. `["--variable",
+"ENV:ci"]`). `[kind.X.selection]`: `default` (test files or directories, default `["."]`), `allow` (default all of
+`"paths"`, `"--test"`, `"--suite"`, `"--include"`, `"--exclude"`). Narrowing after `--`: `progon <project> <kind> --
+--include smoke -t 'Login*' tests/login.robot` (`-t`, `-s`, `-i`, `-e` and `--test=X` work too).
+
+A test's suite is its suite's full name (`Tests.Login`), its place the suite file and the test's line; a failure
+lists the keywords that failed, outermost first. `SKIP` and `NOT RUN` count as skipped. A test's own `[Timeout]` is a
+failure of that test. A failed suite teardown fails every test of its suite that passed (Robot's own result model
+does so; `output.xml` keeps the status from before the teardown), also with `--nostatusrc`. `test_timeout_seconds`
+bounds the whole run: at the deadline a watchdog marks the run timed out and sends TERM to Robot and every process
+below it (a library's child that holds the output open is stopped too), and KILL to what is left 5 s later. The
+timeout is that mark, never the exit code (Robot exits with its number of failed tests, 124 among them). Robot stops
+at the first SIGTERM and still writes `output.xml`, and the test it was running is reported as `timeout`; without
+`output.xml` (killed, or stuck in native code) or without such a test the run gets a `(robot)` timeout. A selection
+that matches no test (exit 252, `contains no tests` or, for tasks, `contains no tasks`) is "no test executed"; 252
+for invalid options or data fails the run with Robot's message. Narrowing values reach Robot as literal arguments.
 
 ## JS/TS adapter keys
 
@@ -574,7 +643,12 @@ is a harness around a test runner writing JUnit (`dotnet test --logger junit`, `
 TAP is not read. Files that match before the first script runs (left in the snapshot) are removed; after the last
 script, every matching regular file goes to the run's results through the report directory (`shell/junit/<n>.xml`,
 `shell/junit.tsv` maps n to the path). Counting follows the JUnit file: a `<testcase>` with `<failure>` or `<error>`
-failed, with `<skipped>` was skipped. Not green:
+failed, with `<skipped>` or a CTest `status="disabled"`/`"notrun"` was skipped, a Node `<skipped type="todo">` passed;
+retries recorded inside a case (`<flakyFailure>`, `<rerunFailure>`: Surefire, nextest) count once, as the final
+outcome, with `extra.attempts` (the dialects: [adapters.md](adapters.md#the-shared-junit-layer-progonadaptersjunitpy)).
+every `<testcase>` is a result of its own, so the reruns Surefire writes as separate cases (with `@Nested` classes)
+count separately and a test that passed only on its rerun is a failure. A matching file the runner cannot copy fails
+the collection (exit 2). Not green:
 - no file matches: one failed test `(junit)`;
 - files without a test case (or only skipped ones): no test executed;
 - a script's non-zero exit when the files hold no failed test: a failed test `<script> (exit N)` with the script's
@@ -641,8 +715,9 @@ touched it too, and then the change is its base version against its prepared one
 |---|---|---|---|---|
 | `gomutants` | `go install github.com/gomutants/gomutants@<version>` | package patterns, default `./...`; `file.go:first-last` lines (below) | `--changed-since` on a git repository rebuilt in the runner (needs git in the image) | `version` (default `v0.7.3`; needs Go 1.26+) |
 | `stryker-js` | `npm ci --no-audit --no-fund` | `--mutate` patterns (JS/TS files, and `.html`, `.htm`, `.vue`, `.svelte` for their inline scripts) | changed source lines as `--mutate file:a-b` (test files left out) | `command` (default `["npx", "--no-install", "stryker", "run"]`; a project wrapper, e.g. `["node", "scripts/mutation-diff.mjs"]`, gets the config file, `--concurrency`, `--reporters`, `--incremental` and `--mutate` as Stryker would), `config` (config file), `report` (default `reports/mutation/mutation.json`, the path the config writes), `force` (`--force`: test every mutant and rewrite the incremental file) |
-| `stryker-net` | `dotnet tool restore` (a pinned tool manifest) | `--mutate` globs | `--since:` on a rebuilt git repository | `command` (default `["dotnet", "stryker"]`), `config_since` (`"off"`: a run without `--since` uses the project's `stryker-config.json` with `since.enabled` turned off, the rest of the config (unit filter, exclusions) unchanged. Without it a config that has `since.enabled = true` fails the run: no git repository outside `--since`. The config must be plain JSON, no comments) |
-| `mutmut` | `pip install --user mutmut==3.8.1` | mutant name patterns, e.g. `pkg.mod.x_func*` | not supported (no diff mode) | `python`, `wrapper` (a command that launches mutmut under the end-of-run fence, see "The mutmut wrapper") |
+| `stryker-net` | `dotnet tool restore` (a pinned tool manifest) | `--mutate` globs | `--since:` on a rebuilt git repository; incremental: no (see the notes) | `command` (default `["dotnet", "stryker"]`), `config_since` (`"off"`: a run without `--since` uses the project's `stryker-config.json` with `since.enabled` turned off, the rest of the config (unit filter, exclusions) unchanged. Without it a config that has `since.enabled = true` fails the run: no git repository outside `--since`. The config must be plain JSON, no comments) |
+| `mutmut` | `pip install --user mutmut==3.8.1` | mutant name patterns, e.g. `pkg.mod.x_func*` | the mutants of the changed functions and methods as name patterns (below); no targets with it | `python`, `wrapper` (a command that launches mutmut under the end-of-run fence, see "The mutmut wrapper"), `since_granularity` (`"function"`, default, or `"file"`) |
+| `cosmic-ray` | `pip install --user cosmic-ray==8.9.0` | module paths relative to `workdir` (a `.py` file or a directory), which replace the config's `module-path` | `cr-filter-git` against the base of the change, on a git repository rebuilt in the runner (needs git in the image): only mutations on changed lines | `config` (default `cosmic-ray.toml`, the project's Cosmic Ray configuration, relative to `workdir`), `python` (default `"python3"`, the interpreter with Cosmic Ray, for progon's helper); `workers` is refused (below) |
 
 Notes per tool:
 - gomutants: progress from `-v`; its report keys files by base name, progon takes the
@@ -663,6 +738,9 @@ Notes per tool:
   test that passes under `vitest` and fails in the initial test run may depend on its process (observed: a test
   that sets `process.env.TZ` at run time got UTC offset 0 under `threads`). Set `vitest: { pool: 'forks' }` in
   the Stryker config to run the tests as Vitest does.
+- Stryker.NET keeps no incremental state (incremental: no): its baseline (`--with-baseline`) reuses a stored
+  verdict for any mutant with the same code and mutator, also after its covering test changed, so a strengthened
+  test would still see the old survivor. A faster run is `--since`.
 - Stryker.NET: runs in `workdir` (the test project). It prints no progress to a
   non-terminal; progon reads its `--log-to-file` log, so live progress shows done/total
   without survivors. `--mutate` patterns (targets, and with `--since` and `since_paths` the
@@ -687,14 +765,55 @@ Notes per tool:
   `!file.cs:first-last` takes it too; a glob, a line 0, `first` after `last`, or a line past the end of the file
   fails before any grant (also in `progon check`). Several ranges of a file are several targets. The test
   runner is Stryker.NET's own choice: VSTest by default; Microsoft Testing Platform only when the profile asks for it (`args = ["--test-runner", "mtp"]`, with a
-  test project that runs on MTP). Stryker.NET 5.x on MTP with per-test coverage marks every later test Dubious once
-  one test times out while coverage is captured, or a test starts a child process
+  test project that runs on MTP, e.g. TUnit or xUnit v3; or `"test-runner": "mtp"` in the project's
+  `stryker-config.json`; checked with Stryker.NET 5.1.0 and TUnit 1.88.0, no `global.json` needed). TUnit runs only
+  on MTP, so its mutation runs need the MTP runner. The MTP runner is a preview of Stryker.NET (4.13 and later): no .NET Framework test
+  projects, `disable-mix-mutants` is ignored, and for applications without `--filter` (xUnit v3, TUnit)
+  Stryker.NET applies `test-case-filter` itself with only `FullyQualifiedName`, `Name`, `DisplayName` and
+  `ClassName` (a trait or category is an error). Stryker.NET 5.x on MTP with per-test coverage marks every later test Dubious once
+  one test times out while coverage is captured, or a test starts a child process that loads the mutated assembly
   ([stryker-net issue 3871](https://github.com/stryker-mutator/stryker-net/issues/3871): `Timed
   out waiting for coverage relay ack` in the log); mutants those tests cover then end as Timeout. Without the MTP
-  arguments the same tests run on VSTest.
+  arguments the same tests run on VSTest, when the framework has a VSTest adapter (TUnit has none).
 - mutmut: configured by the project (`[mutmut] source_paths`); survivors get their file
   line from `mutmut show`, computed inside the runner with the image's python. Mutants a
   narrowed run did not select (listed by mutmut as `not checked`) are left out.
+- mutmut, `--since`: mutmut has no diff mode, so progon selects by name: the changed lines of each `.py` file are
+  mapped (Python's `ast` on the client) to the top-level functions and the methods of top-level classes they fall in,
+  from the first decorator to the last line, and each becomes `<module>.x_<function>__mutmut_*` or
+  `<module>.xǁ<class>ǁ<method>__mutmut_*`; removed or replaced lines belong to the function they were in in the base
+  (its `ast`, from `git show`): a removed first decorator selects its function, a removed function selects nothing,
+  not its neighbour; `<module>` is the path relative to `workdir` without `.py`, a leading
+  `src.` and `__init__`, as mutmut names it. The granularity is the function: every mutant of a changed function is
+  tested, also on its unchanged lines, and a function whose own lines did not change is not, even when the change
+  alters what it does. A changed line outside every function (module-level code, a class attribute, a nested class)
+  selects nothing; `since_granularity = "file"` selects every function of a changed file instead (`<module>.x_*` and `<module>.xǁ*`: of that module, not of its
+  submodules; only a submodule named `x_...` would match too). A file, or its base, that the client's Python cannot
+  parse is selected whole, with a note. Targets cannot be named with `--since`
+  (narrow the change with `since_paths`). Patterns of files mutmut does not mutate (outside its `source_paths`, a
+  test file) match nothing; when none matches, mutmut stops (`Filtered for specific mutants, but nothing matches`)
+  and the run is "no mutant measured" with that reason (only that assertion with exit 1: a wrapper's 70/71 or another
+  failure stays). With `--split` each pattern is a unit.
+- Cosmic Ray, in this order: `cosmic-ray baseline` (and its dump); only when it passed `cosmic-ray init`,
+  `cr-filter-git` with `--since`, progon's copy of the kept results, `cosmic-ray exec`, `cosmic-ray dump`; with a
+  configuration made from the project's own (read with Cosmic Ray's loader in the
+  runner): `module-path` replaced by the targets, the distributor set to `local` (the run has no HTTP workers; a
+  config that names another distributor gets a line in the stream), and with `--since`
+  `filters.git-filter.branch` set to the tag `progon-since-base`. `cr-filter-git` keeps a mutation only on an added
+  or changed line, so lines that were only removed select nothing (unlike mutmut's rule); it reads `git diff`
+  headers as they are, so progon sets `core.quotePath = false` (non-ASCII names work) and refuses `--since` over a
+  changed module whose path has a space, a tab, a quote, a backslash or a line break. The local distributor tests one mutant at a
+  time, so `workers` is refused: divide a long run with `--split`. Cosmic Ray writes each mutation into the source file itself
+  while that mutant's tests run; in progon that file is the run's own copy in the container, never the user's working
+  tree. Cosmic Ray counts any failing test run as a
+  killed mutant, so the baseline (the tests without a mutation) runs first; only a baseline that passed lets the run
+  go on (Cosmic Ray's own exit is 0 also when the test command cannot start); when it fails the run stops there and
+  its pytest `FAILED` lines are the failed tests (`initial-run`; Cosmic Ray keeps only stdout, so a runner that
+  reports on stderr, such as unittest, gives one failure without names). The per-mutant `timeout` is the config's
+  own; a mutant that ran past it is `Timeout`. Live progress reads the session every 2 s (Cosmic Ray prints
+  nothing per mutant): done and total without the mutants `cr-filter-git` skipped, survivors as they come (`progon
+  show <run> --survived` while it runs). Mutants outside the change are left out of the report, and the summary
+  says how many.
 
 ### Incremental state
 
@@ -706,11 +825,37 @@ and kind, so that run re-tests only what changed:
 | Adapter | Kept file | Tool option | What the tool reuses |
 |---|---|---|---|
 | `gomutants` | `gomutants-cache.json` | `--cache <file>` | outcomes of mutants whose package source and covering tests are byte-identical to the cached run (`Cache: N mutant outcomes reused`) |
+| `cosmic-ray` | `cosmic-ray-session.sqlite`, `cosmic-ray-files.json` | the session file of `cosmic-ray init` / `exec` | Killed results (timeouts included) of the same mutation (module, operator and its arguments, occurrence, position), only when no file of the prepared tree, no file mode and no setting changed (below) |
 | `stryker-js` | `stryker-incremental.json` | `--incremental --incrementalFile <file>` | results of mutants whose code and covering tests did not change (`N of M mutant result(s) are reused`); progon first drops the kept `Survived` and `NoCoverage` results so they are tested again (below) |
 
 - The file goes into the snapshot (`.progon-run/state/`), the runner copies it to
   `/work/results/progon/state/` before the test stage, and the tool reads and
-  rewrites it there. It is kept again only after a run whose test stage finished
+  rewrites it there. An adapter may keep a directory instead of a file (a tool
+  whose state is a tree, such as cargo-mutants' `mutants.out/`): it is kept, sent
+  and replaced as a whole, and holds only directories and regular files, read
+  without following any link. It is kept as generations
+  (`<name>.d/g-<id>/` and the pointer `<name>.d/current`): a run publishes a new
+  generation and switches the pointer by one rename, so the next run always finds
+  a whole tree and a failed save leaves the previous one. A link or another kind
+  of file in the kept tree stops the run (stage `snapshot`, exit 2) until it is
+  removed, or the run uses `--fresh`. A run that reads a kept directory holds a
+  shared lock on it (`<name>.d/lock`); an old generation is removed only under
+  the exclusive lock, never while a run reads it.
+- After the tool the runner lists every path of a state directory
+  (`progon/state-manifest/`, each path followed by a NUL, so a name may hold a
+  line break). The tree is kept only when exactly those paths
+  arrived with the results: one the export left out (a link, a device, a
+  `.netrc`, a file the VM side could not read) or a listing that failed keeps the
+  earlier tree, per directory, and the summary says
+  `WARNING: incremental state <name>/: not kept, ...`. Nothing is kept, no file and
+  no directory, after a run whose results were not fetched and unpacked to the
+  end, or that timed out or was cancelled (a file cut off in the archive would
+  replace the kept one).
+- The kept state is uploaded with the sources and counts toward `snapshot.max_mib`:
+  a run whose sources and kept state exceed it stops as soon as the copy goes over
+  (stage `snapshot`, exit 2); raise the limit, or run with `--fresh`. Every kept file,
+  also inside a directory, is checked like the sources: the configured netrc file
+  (`run.netrc_file`) under any name stops the run (exit 64). It is kept again only after a run whose test stage finished
   with a report; a run without one (the tool failed, the run was cancelled or
   timed out) leaves the earlier state.
 - `--fresh` runs without the kept state; what that run writes is kept for the
@@ -724,7 +869,7 @@ and kind, so that run re-tests only what changed:
   `<home>/state/<project>/<kind>/parts/<key of the part's selection>/`, so the
   parts do not overwrite each other's files. The same split of the same targets
   gives the same parts, so a repeated split reuses each part's state. A part with
-  no state of its own yet starts from the project's unsplit state, if there is one.
+  no state of its own yet starts from the project's unsplit state, if there is one, entry by entry: a part that kept one file but not a directory gets the directory from the unsplit state.
 
 StrykerJS can keep a survivor's verdict when only the tests changed (seen on a module-level mutant: the new
 killing test left it `Survived` in the incremental run, a fresh run reported it `Killed`). Strengthening a test is
@@ -732,6 +877,20 @@ the usual answer to a survivor, so before each run that uses the kept file progo
 `NoCoverage` mutants (the `node` of the image does this;
 the run's log says `progon: N surviving mutant(s) of the kept state are tested again`). Killed results are kept: a
 killing test that was removed is still noticed by Stryker. `--fresh` and `force = true` test everything.
+
+Cosmic Ray's `init` always starts a session over (new job ids, every result cleared) and `exec` performs only the
+work items without a result. So each run initializes a new session and progon copies into it, before the run, the
+Killed results of the kept one for the same mutation, only when the run that measured them had the same
+fingerprint: the sha256 and mode of every file of the tree as `prepare` left it (in the runner, before the
+baseline), the text of every link (a link that leads out of the tree reuses nothing: it cannot be compared), the
+run's settings (`image`, `install`, `prepare`, `env`, `workdir`, `config`, `args`, `python`, the fixtures), what
+`prepare` exported through `$PROGON_ENV`, the Cosmic Ray and Python versions; `cosmic-ray-files.json` holds it, as
+digests only (no setting or environment value is written into it). Any change at all, also of a
+module other than the mutated one (it may be what kills a mutant), a test or data, reuses nothing: the reuse is for
+repeating a run over the same tree (other targets, `--since`, after a timeout or cancel of another run). Survivors
+and all other outcomes are always tested again. The stream says what was reused (`progon: N killed mutant
+result(s) of the kept state reused`) or what changed, and the summary how many. A run whose baseline fails, or
+cannot start the test command, leaves the kept state as it was.
 
 mutmut keeps no state between runs. Its state (the `mutants/` directory with a
 `.meta` file per source file and `mutmut-stats.json`) is not safe to reuse:
@@ -761,7 +920,8 @@ The same selection always gives the same parts. Fewer units than N is a usage er
 | `gomutants` | the package patterns; ranged targets of one package are one unit, weighed by their selected lines, and each part keeps its own lines | packages with changed lines in non-test `.go` files; every part keeps `--changed-since` | packages under `workdir` that the selection's patterns (`./...`, `./dir/...`, `./dir`) match: directories with non-test `.go` files, without `testdata`, `vendor`, directories starting with `.` or `_`, and nested modules |
 | `stryker-js` | the `--mutate` patterns; `!` exclusions go to every part | the `file:first-last` ranges | refused: the config's `mutate` set is not known without StrykerJS |
 | `stryker-net` | the `--mutate` globs (a `file.cs:3-9` or `{a..b}` target is one unit); `!` exclusions go to every part | the changed `.cs`/`.fs` files of the whole snapshot (not `obj`, `bin`; narrowed by `since_paths`), weighted by changed lines; every part keeps `--since:` | refused: the mutated files follow from the project analysis |
-| `mutmut` | the mutant name patterns | not supported | refused: what is mutated follows from mutmut's configuration |
+| `mutmut` | the mutant name patterns | the name patterns of the changed functions | refused: what is mutated follows from mutmut's configuration |
+| `cosmic-ray` | the modules of the named paths, each once (a directory is its modules), weighted by non-blank lines | the changed `.py` files of the modules, weighted by changed lines; every part keeps `cr-filter-git` | the `.py` files of the config's `module-path` (`**/*.py`, names starting with `.` left out) less `excluded-modules`, weighted by their non-blank lines; empty files are no unit |
 
 `--split auto` takes N from an estimate: the slowest seconds-per-unit of the last 5 finished runs
 of the same project, kind and basis of weight (`since`, `lines`, `explicit` or `default`; they are not
@@ -781,6 +941,7 @@ Before any grant (and in `progon check`) the targets are matched against the sna
 | `gomutants` | `./dir`, `./dir/...`, `./...`, with or without `./`; a `.go` file stands for its package; `file.go:3-9` (lines) | no Go package of the snapshot matches (a directory with only tests is none). An import path (`example.com/m/p`) cannot be checked and goes through, except next to a ranged target. `file.go:3-9`: a glob or a package, line 0, first after last, a line past the end of the file, no such file, a `_test.go` file, a file the tool does not mutate (`testdata`, `vendor`, `_x.go`) |
 | `stryker-js`, `stryker-net` | a path or glob (`**`, `*`, `?`, `{a,b}`), `!` exclusions; `file.ts:3-9` and `file.cs:3-9` (lines); `file.cs{1..5}` (stryker-net only: character offsets, not lines) | no file matches; all matches are excluded by the `!` patterns; only files the tool does not mutate match; the file exists but the profile's `exclude` keeps it out of the snapshot. stryker-net, `file.cs:3-9`: a glob, line 0, first after last, a line past the end of the file |
 | `mutmut` | a mutant name pattern `pkg.module.x_func*` | the module is no Python module of the snapshot. A path is refused with the module name it stands for (mutmut names are not paths) |
+| `cosmic-ray` | a module path: a `.py` file or a directory, relative to `workdir` or to the repository | no `.py` file of the snapshot under it; a line range or a glob (`module-path` takes neither) |
 
 A failing check lists every bad target with files or modules that look like it. A mutation run that
 measures no mutant anyway says why in the summary: no mutant generated, or how many were not

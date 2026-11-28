@@ -1,0 +1,118 @@
+cargo-nextest 0.9.152 (26ebeda79 2026-11-13)
+release: 0.9.152
+commit-hash: 26ebeda79b9ae1d008cf64ddb01984bcaa6e1239
+commit-date: 2026-11-13
+host: x86_64-unknown-linux-gnu
+   Compiling sample v0.1.0 (/work/repo)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.18s
+────────────
+ Nextest run ID 5a38c62b-7fb1-45cc-8fbd-d807cf4a19a4 with nextest profile: ci
+    Starting 5 tests across 1 binary (1 test skipped)
+        PASS [   0.003s] (1/5) sample tests::adds
+  TRY 1 FAIL [   0.004s] (───) sample tests::add_fails
+  stdout ───
+
+    running 1 test
+    test tests::add_fails ... FAILED
+
+    failures:
+
+    failures:
+        tests::add_fails
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'tests::add_fails' panicked at src/lib.rs:20:9:
+    assertion `left == right` failed: one plus two
+      left: 3
+     right: 4
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+  TRY 1 FAIL [   0.003s] (───) sample tests::divides_by_zero
+  stdout ───
+
+    running 1 test
+    test tests::divides_by_zero ... FAILED
+
+    failures:
+
+    failures:
+        tests::divides_by_zero
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'tests::divides_by_zero' panicked at src/lib.rs:6:5:
+    attempt to divide by zero
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+  TRY 2 FAIL [   0.003s] (2/5) sample tests::add_fails
+  stdout ───
+
+    running 1 test
+    test tests::add_fails ... FAILED
+
+    failures:
+
+    failures:
+        tests::add_fails
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'tests::add_fails' panicked at src/lib.rs:20:9:
+    assertion `left == right` failed: one plus two
+      left: 3
+     right: 4
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+  TRY 2 FAIL [   0.003s] (3/5) sample tests::divides_by_zero
+  stdout ───
+
+    running 1 test
+    test tests::divides_by_zero ... FAILED
+
+    failures:
+
+    failures:
+        tests::divides_by_zero
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'tests::divides_by_zero' panicked at src/lib.rs:6:5:
+    attempt to divide by zero
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+  TRY 1 FAIL [   0.003s] (───) sample tests::flaky
+  stdout ───
+
+    running 1 test
+    test tests::flaky ... FAILED
+
+    failures:
+
+    failures:
+        tests::flaky
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'tests::flaky' panicked at src/lib.rs:38:13:
+    first attempt
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        PASS [   0.003s] (4/5) sample tests::panics_as_expected
+  TRY 2 PASS [   0.003s] (5/5) sample tests::flaky
+────────────
+     Summary [   0.016s] 5 tests run: 3 passed (1 flaky), 2 failed, 1 skipped
+   FLAKY 2/2 [   0.003s] (5/5) sample tests::flaky
+  TRY 2 FAIL [   0.003s] (2/5) sample tests::add_fails
+  TRY 2 FAIL [   0.003s] (3/5) sample tests::divides_by_zero
+error: test run failed

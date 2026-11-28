@@ -1,0 +1,27 @@
+Running tests from /work/repo/TUnitSample.Tests/bin/Debug/net10.0/TUnitSample.Tests.dll (net10.0|x64)
+failed AddFails (11ms)
+  [Test Failure] AssertionException: Expected to be 5
+but found 4
+
+at Assert.That(Calculator.Add(2, 2)).IsEqualTo(5)
+  from /work/repo/TUnitSample.Tests/bin/Debug/net10.0/TUnitSample.Tests.dll (net10.0|x64)
+  TUnit.Engine.Exceptions.TestFailedException: [Test Failure] AssertionException: Expected to be 5
+  but found 4
+
+  at Assert.That(Calculator.Add(2, 2)).IsEqualTo(5)
+    at TUnitSample.Tests.CalculatorTests.AddFails() in /work/repo/TUnitSample.Tests/CalculatorTests.cs:17
+       --- TUnit internals omitted (run with --detailed-stacktrace for full trace) ---
+/work/repo/TUnitSample.Tests/bin/Debug/net10.0/TUnitSample.Tests.dll (net10.0|x64) failed with 1 error(s) (250ms)
+Exit code: 2
+
+  In process file artifacts produced:
+    - /work/results/dotnet/TUnitSample.Tests-linux-net10.0-report.html
+    - /work/results/dotnet/TUnitSample.Tests_net10.0_x64.trx
+
+Test run summary: Failed!
+  total: 1
+  failed: 1
+  succeeded: 0
+  skipped: 0
+  duration: 524ms
+Test run completed with non-success exit code: 2 (see: https://aka.ms/testingplatform/exitcodes)

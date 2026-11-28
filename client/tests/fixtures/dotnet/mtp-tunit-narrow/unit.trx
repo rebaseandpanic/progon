@@ -1,0 +1,51 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TestRun id="779e0f1a-ca5f-42f3-9153-6025f816e527" name="@d8cf0c86815f 2026-11-28 20:12:57.8486829" xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
+  <Times creation="2026-11-28T20:12:57.7056679Z" queuing="2026-11-28T20:12:57.7056679Z" start="2026-11-28T20:12:57.7056679Z" finish="2026-11-28T20:12:57.8489727Z" />
+  <TestSettings name="default" id="62d481b9-03ed-4417-a914-b5b9615db3d6">
+    <Deployment runDeploymentRoot="_d8cf0c86815f_2026-11-28_20_12_57.8486829" />
+  </TestSettings>
+  <Results>
+    <UnitTestResult executionId="9c00a8a1-bbdd-400f-9fbe-75c9d54cd484" testId="791ddd0f-3350-595e-e5d9-24bc0ba6384c" testName="AddFails" computerName="d8cf0c86815f" duration="00:00:00.0117431" startTime="2026-11-28T20:12:57.8027816+00:00" endTime="2026-11-28T20:12:57.8145247+00:00" testType="13CDC9D9-DDB5-4fa4-A97D-D965CCFC6D4B" outcome="Failed" testListId="8C84FA94-04C1-424b-9868-57A2D4851A1D" relativeResultsDirectory="9c00a8a1-bbdd-400f-9fbe-75c9d54cd484">
+      <Output>
+        <ErrorInfo>
+          <Message>AssertionException: Expected to be 5
+but found 4
+
+at Assert.That(Calculator.Add(2, 2)).IsEqualTo(5)</Message>
+          <StackTrace>   at TUnitSample.Tests.CalculatorTests.AddFails() in /work/repo/TUnitSample.Tests/CalculatorTests.cs:line 17
+   --- TUnit internals omitted (run with --detailed-stacktrace for full trace) ---</StackTrace>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+  </Results>
+  <TestDefinitions>
+    <UnitTest name="AddFails" storage="/work/repo/tunitsample.tests/bin/debug/net10.0/tunitsample.tests.dll" id="791ddd0f-3350-595e-e5d9-24bc0ba6384c">
+      <Execution id="9c00a8a1-bbdd-400f-9fbe-75c9d54cd484" />
+      <TestMethod codeBase="/work/repo/TUnitSample.Tests/bin/Debug/net10.0/TUnitSample.Tests.dll" adapterTypeName="executor://TUnitExtension/1.88.0.0" className="TUnitSample.Tests.CalculatorTests" name="AddFails" />
+    </UnitTest>
+  </TestDefinitions>
+  <TestEntries>
+    <TestEntry testId="791ddd0f-3350-595e-e5d9-24bc0ba6384c" executionId="9c00a8a1-bbdd-400f-9fbe-75c9d54cd484" testListId="8C84FA94-04C1-424b-9868-57A2D4851A1D" />
+  </TestEntries>
+  <TestLists>
+    <TestList name="Results Not in a List" id="8C84FA94-04C1-424b-9868-57A2D4851A1D" />
+    <TestList name="All Loaded Results" id="19431567-8539-422a-85d7-44ee4e166bda" />
+  </TestLists>
+  <ResultSummary outcome="Failed">
+    <Counters total="1" executed="1" passed="0" failed="1" error="0" timeout="0" aborted="0" inconclusive="0" passedButRunAborted="0" notRunnable="0" notExecuted="0" disconnected="0" warning="0" completed="0" inProgress="0" pending="0" />
+    <RunInfos>
+      <RunInfo computerName="d8cf0c86815f" outcome="Error" timestamp="2026-11-28T20:12:57.8534885">
+        <Text>Exit code indicates failure: '2'. Please refer to https://aka.ms/testingplatform/exitcodes for more information.</Text>
+      </RunInfo>
+    </RunInfos>
+    <CollectorDataEntries>
+      <Collector agentName="d8cf0c86815f" uri="datacollector://TUnitExtensionHtmlReporter/1.88.0.0" collectorDisplayName="TUnit">
+        <UriAttachments>
+          <UriAttachment>
+            <A href="d8cf0c86815f/TUnitSample.Tests-linux-net10.0-report.html" />
+          </UriAttachment>
+        </UriAttachments>
+      </Collector>
+    </CollectorDataEntries>
+  </ResultSummary>
+</TestRun>

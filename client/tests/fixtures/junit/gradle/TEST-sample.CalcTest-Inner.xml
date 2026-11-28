@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="sample.CalcTest$Inner" tests="1" skipped="0" failures="0" errors="0" timestamp="2026-11-28T20:05:45.734Z" hostname="25c7451dcd71" time="0.0">
+  <properties/>
+  <testcase name="innerPasses()" classname="sample.CalcTest$Inner" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

@@ -131,12 +131,15 @@ class Adapter:
         return []
 
     def state_files(self, profile):
-        """Plain file names that carry the tool's incremental state from one run to the next.
+        """The entries that carry the tool's incremental state from one run to the next.
 
-        progon keeps them per (project, kind) and puts the last ones into
-        `ctx.state_dir` before the test stage; the fragment points the tool at
-        them there, and the tool reads and rewrites them. A file the tool does
-        not write is simply not kept. Default: no state.
+        Each is a plain file name, or a plain directory name ending in `/` for
+        a tool that keeps a tree (`mutants.out/`). progon keeps them per
+        (project, kind) and puts the last ones into `ctx.state_dir` before the
+        test stage (a directory as `ctx.state_dir/<name>`, without the `/`);
+        the fragment points the tool at them there, and the tool reads and
+        rewrites them. An entry the tool does not write is simply not kept.
+        Default: no state.
         """
         return []
 

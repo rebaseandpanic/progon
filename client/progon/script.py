@@ -257,8 +257,9 @@ def generate(profile, adapter, selection, run_id, report_dir, baseline_patch=Non
     lines += _waited(adapter.test_fragment(profile, selection, ctx))
     if adapter.console_file:
         lines += ['kill "$progon_test_watcher" 2>/dev/null', "progon_test_watcher="]
-    lines += ['test_exit=$(cat "$P/test-exit" 2>/dev/null || printf unknown)',
-              "printf 'test\\tdone\\t%s\\t%s\\n' \"$test_exit\" \"$(date +%s)\" >> \"$P/stages.tsv\""]
+    lines += ['test_exit=$(cat "$P/test-exit" 2>/dev/null || printf unknown)']
+    lines += _state_check_lines(state_files, paths, state_dir)
+    lines += ["printf 'test\\tdone\\t%s\\t%s\\n' \"$test_exit\" \"$(date +%s)\" >> \"$P/stages.tsv\""]
     finalize = adapter.finalize_fragment(profile)
     if finalize:
         lines += [""] + finalize
@@ -323,8 +324,36 @@ def _state_lines(names, paths, state_dir):
     kept = "%s/%s/%s" % (paths.repo, SCRIPT_DIR, state.SNAPSHOT_DIR)
     lines = ["mkdir -p %s || stage_fail 1" % q(state_dir)]
     for name in names:
-        source, target = q(kept + "/" + name), q(state_dir + "/" + name)
-        lines.append("if [ -f %s ]; then cp %s %s || stage_fail 1; fi" % (source, source, target))
+        plain = name.rstrip("/")
+        source, target = q(kept + "/" + plain), q(state_dir + "/" + plain)
+        if state.is_directory(name):
+            lines.append("if [ -d %s ]; then cp -R %s %s || stage_fail 1; fi" % (source, source, target))
+        else:
+            lines.append("if [ -f %s ]; then cp %s %s || stage_fail 1; fi" % (source, source, target))
+    return lines
+
+
+def _state_check_lines(names, paths, state_dir):
+    """After the tool: list every path of each state directory (state.MANIFEST_DIR), so that the client keeps a tree
+    only when all of it arrived with the results."""
+    directories = [name.rstrip("/") for name in names if state.is_directory(name)]
+    if not directories:
+        return []
+    manifest = paths.results + "/" + state.MANIFEST_DIR
+    lines = ["mkdir -p %s" % q(manifest)]
+    for plain in directories:
+        listing, errors = q(manifest + "/" + plain + ".txt"), q(manifest + "/" + plain + ".err")
+        lines += [
+            "if [ -d %s ]; then" % q(state_dir + "/" + plain),
+            "  if command -v find >/dev/null 2>&1; then",
+            # NUL after each path (POSIX printf `\\0`): a name may hold a line break.
+            "    (cd %s && find %s -exec printf '%%s\\0' {} +) > %s 2> %s || printf '%%s\\n' 'find failed' >> %s"
+            % (q(state_dir), q(plain), listing, errors, errors),
+            "  else",
+            "    : > %s; printf '%%s\\n' 'the image has no find' > %s" % (listing, errors),
+            "  fi",
+            "fi",
+        ]
     return lines
 
 

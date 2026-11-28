@@ -1,6 +1,7 @@
 """Runner image setup, passwords from the netrc in the environment, the shell adapter, test policy."""
 
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -353,6 +354,44 @@ class ShellJunitTest(unittest.TestCase):
         (stale / "old.xml").write_text(JUNIT_REPORT % ("0", ""))
         names, _ = self.run_scripts({"it.sh": "true\n"})
         self.assertEqual(names, [("(junit)", "failed")])
+
+    def test_reruns_surefire_writes_as_separate_cases_are_separate_results(self):
+        # The real reports of tests/samples/junit-maven (a @Nested class, one rerun): the first run of CalcTest is in
+        # the nested class's file, the reruns of its four failed tests in CalcTest's own.
+        fixtures = Path(__file__).parent / "fixtures" / "junit" / "maven-nested"
+        names, tests = self.run_scripts({"it.sh": "mkdir -p artifacts/test-results\ncp '%s' '%s' artifacts/test-results/\n"
+                                                  % (fixtures / "first-run.xml", fixtures / "rerun.xml")})
+        # Every case is a result of its own: the first, failed attempt of the flaky test stays a failure (a false
+        # red, never a pass that could hide an independent failure of the same name).
+        self.assertEqual(len(tests), 12)
+        self.assertEqual(model.totals(tests)[1], dict(model.totals(tests)[1], passed=4, failed=7, skipped=1))
+        self.assertEqual(sorted(t["status"] for t in tests if t["name"] == "flaky"), ["failed", "passed"])
+
+    def test_two_independent_cases_of_one_name_are_two_tests_and_the_failure_counts(self):
+        # Two harness scripts that each write a report of the same suite and test: not attempts of one test.
+        names, tests = self.run_scripts({
+            "a.sh": self.writer('<failure message="expected 2">at Ledger.cs</failure>'),
+            "b.sh": self.writer().replace("stand.xml", "stand-b.xml")})
+        self.assertIn(("Reads", "failed"), names)
+        self.assertIn(("Reads", "passed"), names)
+        self.assertEqual(policy_free_verdict(tests), "FAILED")
+
+    def test_ctest_and_node_reports_through_the_shell_adapter(self):
+        fixtures = Path(__file__).parent / "fixtures" / "junit"
+        names, _ = self.run_scripts({"it.sh": "mkdir -p artifacts/test-results\ncp '%s' artifacts/test-results/c.xml\n"
+                                              "cp '%s' artifacts/test-results/n.xml\n"
+                                              % (fixtures / "ctest" / "junit.xml", fixtures / "node" / "junit.xml")})
+        self.assertIn(("disabled", "skipped"), names)  # CTest status="disabled"
+        self.assertIn(("todo", "passed"), names)  # Node todo
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads every file")
+    def test_a_report_the_runner_cannot_copy_fails_the_collection(self):
+        script = ("mkdir -p artifacts/test-results\n" + self.writer().split("exit")[0]
+                  + "cp artifacts/test-results/stand.xml artifacts/test-results/locked.xml\n"
+                  "chmod 000 artifacts/test-results/locked.xml\n")
+        self.addCleanup(lambda: os.chmod(self.root / "artifacts/test-results/locked.xml", 0o600))
+        with self.assertRaisesRegex(ValueError, "could not copy: artifacts/test-results/locked.xml"):
+            self.run_scripts({"it.sh": script})
 
     def test_invalid_xml_names_the_file(self):
         with self.assertRaisesRegex(ValueError, "artifacts/test-results/bad.xml"):

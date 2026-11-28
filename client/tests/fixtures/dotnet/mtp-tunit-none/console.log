@@ -1,0 +1,12 @@
+Running tests from /work/repo/TUnitSample.Tests/bin/Debug/net10.0/TUnitSample.Tests.dll (net10.0|x64)
+/work/repo/TUnitSample.Tests/bin/Debug/net10.0/TUnitSample.Tests.dll (net10.0|x64) passed (163ms)
+
+  In process file artifacts produced:
+    - /work/results/dotnet/TUnitSample.Tests_net10.0_x64.trx
+
+Test run summary: Zero tests ran
+  total: 0
+  failed: 0
+  succeeded: 0
+  skipped: 0
+  duration: 446ms

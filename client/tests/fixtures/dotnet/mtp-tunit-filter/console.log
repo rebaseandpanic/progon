@@ -1,0 +1,22 @@
+/work/repo/TUnitSample.Tests/bin/Debug/net10.0/TUnitSample.Tests.dll (net10.0) Zero tests ran
+Exit code: 5
+  Standard output: Unknown option '--filter'
+  Run '--help' to see the options registered by this test application. If the option belongs to an extension, ensure its package is referenced and the extension is registered.
+  Command line: --results-directory /work/results/dotnet --report-trx --ignore-exit-code 8 --filter FullyQualifiedName~CalculatorTests --no-banner --server dotnettestcli --dotnet-test-pipe /tmp/706aaf6ff6214c738bea82542612cde6
+
+Test run summary: Failed!
+  error: 1
+
+  total: 0
+  failed: 0
+  succeeded: 0
+  skipped: 0
+  duration: 87ms
+Test run completed with non-success exit code: 5 (see: https://aka.ms/testingplatform/exitcodes)
+
+Handshake failures:
+  /work/repo/TUnitSample.Tests/bin/Debug/net10.0/TUnitSample.Tests.dll (net10.0)
+Exit code: 5
+  Standard output: Unknown option '--filter'
+  Run '--help' to see the options registered by this test application. If the option belongs to an extension, ensure its package is referenced and the extension is registered.
+  Command line: --results-directory /work/results/dotnet --report-trx --ignore-exit-code 8 --filter FullyQualifiedName~CalculatorTests --no-banner --server dotnettestcli --dotnet-test-pipe /tmp/706aaf6ff6214c738bea82542612cde6

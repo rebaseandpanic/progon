@@ -1,0 +1,58 @@
+/work/repo/MsTestRunnerSample.Tests/CalculatorTests.cs(36,29): warning MSTEST0032: Review or remove the assertion as its condition is known to be always true (https://learn.microsoft.com/dotnet/core/testing/mstest-analyzers/mstest0032) [/work/repo/MsTestRunnerSample.Tests/MsTestRunnerSample.Tests.csproj]
+  MsTestRunnerSample.Tests -> /work/repo/MsTestRunnerSample.Tests/bin/Debug/net9.0/MsTestRunnerSample.Tests.dll
+  Run tests: '/work/repo/MsTestRunnerSample.Tests/bin/Debug/net9.0/MsTestRunnerSample.Tests.dll' [net9.0|x64]
+  warning: --no-progress is deprecated; use --progress off instead.
+  warning: --no-progress is deprecated; use --progress off instead.
+  passed AddPasses (4ms)
+  failed AddFails (43ms)
+    Assertion failed. Expected values to be equal.
+
+    expected: 5
+    actual:   4
+
+    Assert.AreEqual(5, Calculator.Add(2, 2))
+    Expected
+      5
+    Actual
+      4
+      at MsTestRunnerSample.Tests.CalculatorTests.AddFails() in /work/repo/MsTestRunnerSample.Tests/CalculatorTests.cs:18
+      at System.RuntimeMethodHandle.InvokeMethod(Object target, Void** arguments, Signature sig, Boolean isConstructor)
+      at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)
+  skipped Skipped (0ms)
+    not today
+  passed DivideTheory (2,1,2) (0ms)
+  failed DivideTheory (4,2,3) (0ms)
+    Assertion failed. Expected values to be equal.
+
+    expected: 3
+    actual:   2
+
+    Assert.AreEqual(expected, Calculator.Divide(a, b))
+    Expected
+      3
+    Actual
+      2
+      at MsTestRunnerSample.Tests.CalculatorTests.DivideTheory(Int32 a, Int32 b, Int32 expected) in /work/repo/MsTestRunnerSample.Tests/CalculatorTests.cs:26
+      at InvokeStub_CalculatorTests.DivideTheory(Object, Span`1)
+      at System.Reflection.MethodBaseInvoker.InvokeWithFewArgs(Object obj, BindingFlags invokeAttr, Binder binder, Object[] parameters, CultureInfo culture)
+  failed Throws (0ms)
+    Test method MsTestRunnerSample.Tests.CalculatorTests.Throws threw exception:
+    System.DivideByZeroException: Attempted to divide by zero.
+      at MsTestRunnerSample.Tests.Calculator.Divide(Int32 a, Int32 b) in /work/repo/MsTestRunnerSample.Tests/CalculatorTests.cs:8
+      at MsTestRunnerSample.Tests.CalculatorTests.Throws() in /work/repo/MsTestRunnerSample.Tests/CalculatorTests.cs:29
+      at System.RuntimeMethodHandle.InvokeMethod(Object target, Void** arguments, Signature sig, Boolean isConstructor)
+      at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)
+
+  passed Greets (0ms)
+  Failed! - Failed: 3, Passed: 3, Skipped: 1, Total: 7, Duration: 127ms - MsTestRunnerSample.Tests.dll (net9.0|x64)
+
+  Test run summary: Failed! - /work/repo/MsTestRunnerSample.Tests/bin/Debug/net9.0/MsTestRunnerSample.Tests.dll (net9.0|x64)
+    total: 7
+    failed: 3
+    succeeded: 3
+    skipped: 1
+    duration: 150ms
+    Out of process file artifacts produced:
+      - /work/results/dotnet/MsTestRunnerSample.Tests_net9.0_x64.trx
+
+/work/repo/MsTestRunnerSample.Tests/bin/Debug/net9.0/MsTestRunnerSample.Tests.dll : error run failed: Tests failed: '/work/results/dotnet/MsTestRunnerSample.Tests_net9.0_x64.log' [net9.0|x64] [/work/repo/MsTestRunnerSample.Tests/MsTestRunnerSample.Tests.csproj]

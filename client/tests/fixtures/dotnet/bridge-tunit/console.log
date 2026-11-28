@@ -1,0 +1,66 @@
+  TUnitSample.Tests -> /work/repo/TUnitSample.Tests/bin/Debug/net9.0/TUnitSample.Tests.dll
+  Run tests: '/work/repo/TUnitSample.Tests/bin/Debug/net9.0/TUnitSample.Tests.dll' [net9.0|x64]
+  warning: --no-progress is deprecated; use --progress off instead.
+  warning: --no-progress is deprecated; use --progress off instead.
+  passed AddPasses (1ms)
+  skipped Skipped (8ms)
+    not today
+  passed DivideTheory(2, 1, 2) (0ms)
+  failed AddFails (41ms)
+    TUnit.Engine.Exceptions.TestFailedException: [Test Failure] AssertionException: Expected to be 5
+    but found 4
+
+    at Assert.That(Calculator.Add(2, 2)).IsEqualTo(5)
+      at TUnitSample.Tests.CalculatorTests.AddFails() in /work/repo/TUnitSample.Tests/CalculatorTests.cs:17
+         --- TUnit internals omitted (run with --detailed-stacktrace for full trace) ---
+  failed DivideTheory(4, 2, 3) (32ms)
+    TUnit.Engine.Exceptions.TestFailedException: [Test Failure] AssertionException: Expected to be 3
+    but found 2
+
+    at Assert.That(Calculator.Divide(a, b)).IsEqualTo(expected)
+      at TUnitSample.Tests.CalculatorTests.DivideTheory(Int32 a, Int32 b, Int32 expected) in /work/repo/TUnitSample.Tests/CalculatorTests.cs:25
+         --- TUnit internals omitted (run with --detailed-stacktrace for full trace) ---
+  failed Throws (0ms)
+    TUnit.Engine.Exceptions.TestFailedException: [Test Failure] DivideByZeroException: Attempted to divide by zero.
+      at TUnitSample.Tests.Calculator.Divide(Int32 a, Int32 b) in /work/repo/TUnitSample.Tests/CalculatorTests.cs:8
+      at TUnitSample.Tests.CalculatorTests.Throws() in /work/repo/TUnitSample.Tests/CalculatorTests.cs:28
+         --- TUnit internals omitted (run with --detailed-stacktrace for full trace) ---
+  passed Greets (4ms)
+/work/repo/TUnitSample.Tests/CalculatorTests.cs(17): error test failed: AddFails (41ms): AssertionException: Expected to be 5 [/work/repo/TUnitSample.Tests/TUnitSample.Tests.csproj]
+/work/repo/TUnitSample.Tests/CalculatorTests.cs(17): error test failed: but found 4 [/work/repo/TUnitSample.Tests/TUnitSample.Tests.csproj]
+/work/repo/TUnitSample.Tests/CalculatorTests.cs(17): error test failed:  [/work/repo/TUnitSample.Tests/TUnitSample.Tests.csproj]
+/work/repo/TUnitSample.Tests/CalculatorTests.cs(17): error test failed: at Assert.That(Calculator.Add(2, 2)).IsEqualTo(5) [/work/repo/TUnitSample.Tests/TUnitSample.Tests.csproj]
+/work/repo/TUnitSample.Tests/CalculatorTests.cs(17): error test failed: Stack Trace: [/work/repo/TUnitSample.Tests/TUnitSample.Tests.csproj]
+/work/repo/TUnitSample.Tests/CalculatorTests.cs(17): error test failed:    at TUnitSample.Tests.CalculatorTests.AddFails() in /work/repo/TUnitSample.Tests/CalculatorTests.cs:line 17 [/work/repo/TUnitSample.Tests/TUnitSample.Tests.csproj]
+/work/repo/TUnitSample.Tests/CalculatorTests.cs(17): error test failed:    --- TUnit internals omitted (run with --detailed-stacktrace for full trace) --- [/work/repo/TUnitSample.Tests/TUnitSample.Tests.csproj]
+/work/repo/TUnitSample.Tests/CalculatorTests.cs(17): error test failed:  [/work/repo/TUnitSample.Tests/TUnitSample.Tests.csproj]
+/work/repo/TUnitSample.Tests/CalculatorTests.cs(25): error test failed: DivideTheory(4, 2, 3) (32ms): AssertionException: Expected to be 3 [/work/repo/TUnitSample.Tests/TUnitSample.Tests.csproj]
+/work/repo/TUnitSample.Tests/CalculatorTests.cs(25): error test failed: but found 2 [/work/repo/TUnitSample.Tests/TUnitSample.Tests.csproj]
+/work/repo/TUnitSample.Tests/CalculatorTests.cs(25): error test failed:  [/work/repo/TUnitSample.Tests/TUnitSample.Tests.csproj]
+/work/repo/TUnitSample.Tests/CalculatorTests.cs(25): error test failed: at Assert.That(Calculator.Divide(a, b)).IsEqualTo(expected) [/work/repo/TUnitSample.Tests/TUnitSample.Tests.csproj]
+/work/repo/TUnitSample.Tests/CalculatorTests.cs(25): error test failed: Stack Trace: [/work/repo/TUnitSample.Tests/TUnitSample.Tests.csproj]
+/work/repo/TUnitSample.Tests/CalculatorTests.cs(25): error test failed:    at TUnitSample.Tests.CalculatorTests.DivideTheory(Int32 a, Int32 b, Int32 expected) in /work/repo/TUnitSample.Tests/CalculatorTests.cs:line 25 [/work/repo/TUnitSample.Tests/TUnitSample.Tests.csproj]
+/work/repo/TUnitSample.Tests/CalculatorTests.cs(25): error test failed:    --- TUnit internals omitted (run with --detailed-stacktrace for full trace) --- [/work/repo/TUnitSample.Tests/TUnitSample.Tests.csproj]
+/work/repo/TUnitSample.Tests/CalculatorTests.cs(25): error test failed:  [/work/repo/TUnitSample.Tests/TUnitSample.Tests.csproj]
+/work/repo/TUnitSample.Tests/CalculatorTests.cs(8): error test failed: Throws (0ms): DivideByZeroException: Attempted to divide by zero. [/work/repo/TUnitSample.Tests/TUnitSample.Tests.csproj]
+/work/repo/TUnitSample.Tests/CalculatorTests.cs(8): error test failed: Stack Trace: [/work/repo/TUnitSample.Tests/TUnitSample.Tests.csproj]
+/work/repo/TUnitSample.Tests/CalculatorTests.cs(8): error test failed:    at TUnitSample.Tests.Calculator.Divide(Int32 a, Int32 b) in /work/repo/TUnitSample.Tests/CalculatorTests.cs:line 8 [/work/repo/TUnitSample.Tests/TUnitSample.Tests.csproj]
+/work/repo/TUnitSample.Tests/CalculatorTests.cs(8): error test failed:    at TUnitSample.Tests.CalculatorTests.Throws() in /work/repo/TUnitSample.Tests/CalculatorTests.cs:line 28 [/work/repo/TUnitSample.Tests/TUnitSample.Tests.csproj]
+/work/repo/TUnitSample.Tests/CalculatorTests.cs(8): error test failed:    --- TUnit internals omitted (run with --detailed-stacktrace for full trace) --- [/work/repo/TUnitSample.Tests/TUnitSample.Tests.csproj]
+/work/repo/TUnitSample.Tests/CalculatorTests.cs(8): error test failed:  [/work/repo/TUnitSample.Tests/TUnitSample.Tests.csproj]
+  passed SlowPasses (10ms)
+  Failed! - Failed: 3, Passed: 4, Skipped: 1, Total: 8, Duration: 131ms - TUnitSample.Tests.dll (net9.0|x64)
+
+    In process file artifacts produced:
+      - /work/results/dotnet/TUnitSample.Tests-linux-net9.0-report.html
+
+  Test run summary: Failed! - /work/repo/TUnitSample.Tests/bin/Debug/net9.0/TUnitSample.Tests.dll (net9.0|x64)
+    total: 8
+    failed: 3
+    succeeded: 4
+    skipped: 1
+    duration: 178ms
+    Out of process file artifacts produced:
+      - /work/results/dotnet/TUnitSample.Tests_net9.0_x64.trx
+
+/work/repo/TUnitSample.Tests/bin/Debug/net9.0/TUnitSample.Tests.dll : error run failed: Tests failed: '/work/results/dotnet/TUnitSample.Tests_net9.0_x64.log' [net9.0|x64] [/work/repo/TUnitSample.Tests/TUnitSample.Tests.csproj]

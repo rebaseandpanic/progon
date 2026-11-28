@@ -1,0 +1,47 @@
+  ExpectoSample.Tests -> /work/repo/ExpectoSample.Tests/bin/Debug/net10.0/ExpectoSample.Tests.dll
+Test run for /work/repo/ExpectoSample.Tests/bin/Debug/net10.0/ExpectoSample.Tests.dll (.NETCoreApp,Version=v10.0)
+A total of 1 test files matched the specified pattern.
+Data collector 'Blame' message: All tests finished running, Sequence file will not be generated.
+  Passed calculator.add passes [2 ms]
+  Failed calculator.add fails [26 ms]
+  Error Message:
+
+the sum.
+expected: 5
+  actual: 4
+   at ExpectoSample.Tests.CalculatorTests.calculator@12-1.Invoke(Unit unitVar) in /work/repo/ExpectoSample.Tests/CalculatorTests.fs:line 12
+   at Expecto.Impl.execTestAsync@578-1.Invoke(Unit unitVar)
+   at Microsoft.FSharp.Control.AsyncPrimitives.CallThenInvoke[T,TResult](AsyncActivation`1 ctxt, TResult result1, FSharpFunc`2 part2) in /__w/1/s/src/fsharp/src/FSharp.Core/async.fs:line 510
+   at Microsoft.FSharp.Control.Trampoline.Execute(FSharpFunc`2 firstAction) in /__w/1/s/src/fsharp/src/FSharp.Core/async.fs:line 113
+
+  Skipped calculator.skipped
+  Passed calculator.divide.2 by 1
+  Failed calculator.divide.4 by 2
+  Error Message:
+
+the quotient.
+expected: 3
+  actual: 2
+   at ExpectoSample.Tests.CalculatorTests.calculator@16-4.Invoke(Unit unitVar) in /work/repo/ExpectoSample.Tests/CalculatorTests.fs:line 16
+   at Expecto.Impl.execTestAsync@578-1.Invoke(Unit unitVar)
+   at Microsoft.FSharp.Control.AsyncPrimitives.CallThenInvoke[T,TResult](AsyncActivation`1 ctxt, TResult result1, FSharpFunc`2 part2) in /__w/1/s/src/fsharp/src/FSharp.Core/async.fs:line 510
+   at Microsoft.FSharp.Control.Trampoline.Execute(FSharpFunc`2 firstAction) in /__w/1/s/src/fsharp/src/FSharp.Core/async.fs:line 113
+
+  Failed calculator.throws
+  Error Message:
+   Attempted to divide by zero.
+  Stack Trace:
+     at ExpectoSample.Tests.CalculatorTests.divide(Int32 a, Int32 b) in /work/repo/ExpectoSample.Tests/CalculatorTests.fs:line 6
+   at ExpectoSample.Tests.CalculatorTests.calculator@18-5.Invoke(Unit unitVar) in /work/repo/ExpectoSample.Tests/CalculatorTests.fs:line 18
+   at Expecto.Impl.execTestAsync@578-1.Invoke(Unit unitVar)
+   at Microsoft.FSharp.Control.AsyncPrimitives.CallThenInvoke[T,TResult](AsyncActivation`1 ctxt, TResult result1, FSharpFunc`2 part2) in /__w/1/s/src/fsharp/src/FSharp.Core/async.fs:line 510
+   at Microsoft.FSharp.Control.Trampoline.Execute(FSharpFunc`2 firstAction) in /__w/1/s/src/fsharp/src/FSharp.Core/async.fs:line 113
+  Passed greeter.greets [3 ms]
+Results File: /work/results/dotnet/_235600b775d9_2026-11-28_20_14_19_net10.0.trx
+
+Test Run Failed.
+Total tests: 7
+     Passed: 3
+     Failed: 3
+    Skipped: 1
+ Total time: 0.6609 Seconds

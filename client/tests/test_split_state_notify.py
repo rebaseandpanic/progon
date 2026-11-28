@@ -27,14 +27,14 @@ class PartStateTest(unittest.TestCase):
         base.mkdir()
         (base / "cache.json").write_text("unsplit")
         copied, source = state.restore_first([part, base], ["cache.json"], self.root / "t1")
-        self.assertEqual((copied, source, (self.root / "t1" / "cache.json").read_text()), (["cache.json"], base, "unsplit"))
+        self.assertEqual((copied, source, (self.root / "t1" / "cache.json").read_text()), (["cache.json"], {"cache.json": base}, "unsplit"))
         part.mkdir(parents=True)
         (part / "cache.json").write_text("part")
         copied, source = state.restore_first([part, base], ["cache.json"], self.root / "t2")
-        self.assertEqual((source, (self.root / "t2" / "cache.json").read_text()), (part, "part"))
+        self.assertEqual((source, (self.root / "t2" / "cache.json").read_text()), ({"cache.json": part}, "part"))
 
     def test_nothing_kept_restores_nothing(self):
-        self.assertEqual(state.restore_first([self.root / "x"], ["cache.json"], self.root / "t"), ([], None))
+        self.assertEqual(state.restore_first([self.root / "x"], ["cache.json"], self.root / "t"), ([], {}))
 
 
 class Config:

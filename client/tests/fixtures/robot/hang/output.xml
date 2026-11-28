@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<robot generator="Robot 7.5.1 (Python 3.12.16 on linux)" generated="2026-11-28T21:13:16.957091" rpa="false" schemaversion="5">
+<suite id="s1" name="Tests" source="/work/repo/tests">
+<suite id="s1-s1" name="Hang" source="/work/repo/tests/hang.robot">
+<test id="s1-s1-t1" name="Hangs Forever" line="2">
+<kw name="Sleep" owner="BuiltIn">
+<arg>600 seconds</arg>
+<doc>Pauses execution for the given time.</doc>
+<status status="FAIL" start="2026-11-28T21:13:16.997347" elapsed="19.599553">Execution terminated by signal</status>
+</kw>
+<tag>hang</tag>
+<status status="FAIL" start="2026-11-28T21:13:16.996924" elapsed="19.600244">Execution terminated by signal</status>
+</test>
+<status status="FAIL" start="2026-11-28T21:13:16.996229" elapsed="19.601337"/>
+</suite>
+<status status="FAIL" start="2026-11-28T21:13:16.982018" elapsed="19.615844"/>
+</suite>
+<statistics>
+<total>
+<stat pass="0" fail="1" skip="0">All Tests</stat>
+</total>
+<tag>
+<stat pass="0" fail="1" skip="0">hang</stat>
+</tag>
+<suite>
+<stat name="Tests" id="s1" pass="0" fail="1" skip="0">Tests</stat>
+<stat name="Hang" id="s1-s1" pass="0" fail="1" skip="0">Tests.Hang</stat>
+</suite>
+</statistics>
+<errors>
+</errors>
+</robot>

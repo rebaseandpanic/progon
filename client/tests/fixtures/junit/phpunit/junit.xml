@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites>
+  <testsuite name="CLI Arguments" tests="7" assertions="4" errors="1" failures="2" skipped="2" time="0.000593">
+    <testsuite name="Sample\Tests\CalcTest" file="/work/repo/tests/CalcTest.php" tests="7" assertions="4" errors="1" failures="2" skipped="2" time="0.000593">
+      <testcase name="testAdds" file="/work/repo/tests/CalcTest.php" line="15" class="Sample\Tests\CalcTest" classname="Sample.Tests.CalcTest" assertions="1" time="0.000090"/>
+      <testcase name="testAddFails" file="/work/repo/tests/CalcTest.php" line="20" class="Sample\Tests\CalcTest" classname="Sample.Tests.CalcTest" assertions="1" time="0.000151">
+        <failure type="PHPUnit\Framework\ExpectationFailedException">Sample\Tests\CalcTest::testAddFails
+one plus two
+Failed asserting that 3 is identical to 4.
+
+/work/repo/tests/CalcTest.php:22</failure>
+      </testcase>
+      <testcase name="testDividesByZero" file="/work/repo/tests/CalcTest.php" line="25" class="Sample\Tests\CalcTest" classname="Sample.Tests.CalcTest" assertions="0" time="0.000091">
+        <error type="DivisionByZeroError">Sample\Tests\CalcTest::testDividesByZero
+DivisionByZeroError: Division by zero
+
+/work/repo/src/Calc.php:16
+/work/repo/tests/CalcTest.php:27</error>
+      </testcase>
+      <testcase name="testSkipped" file="/work/repo/tests/CalcTest.php" line="30" class="Sample\Tests\CalcTest" classname="Sample.Tests.CalcTest" assertions="0" time="0.000053">
+        <skipped/>
+      </testcase>
+      <testcase name="testIncomplete" file="/work/repo/tests/CalcTest.php" line="35" class="Sample\Tests\CalcTest" classname="Sample.Tests.CalcTest" assertions="0" time="0.000068">
+        <skipped/>
+      </testcase>
+      <testsuite name="Sample\Tests\CalcTest::testPositive" tests="2" assertions="2" errors="0" failures="1" skipped="0" time="0.000140">
+        <testcase name="testPositive with data set &quot;one&quot;" file="/work/repo/tests/CalcTest.php" line="41" class="Sample\Tests\CalcTest" classname="Sample.Tests.CalcTest" assertions="1" time="0.000095">
+          <failure type="PHPUnit\Framework\ExpectationFailedException">Sample\Tests\CalcTest::testPositive with data set "one"
+Failed asserting that 1 is greater than 1.
+
+/work/repo/tests/CalcTest.php:43</failure>
+        </testcase>
+        <testcase name="testPositive with data set &quot;two&quot;" file="/work/repo/tests/CalcTest.php" line="41" class="Sample\Tests\CalcTest" classname="Sample.Tests.CalcTest" assertions="1" time="0.000045"/>
+      </testsuite>
+    </testsuite>
+  </testsuite>
+</testsuites>

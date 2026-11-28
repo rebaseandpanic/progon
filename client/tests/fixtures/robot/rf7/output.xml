@@ -1,0 +1,148 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<robot generator="Robot 7.5.1 (Python 3.12.16 on linux)" generated="2026-11-28T20:28:42.118420" rpa="false" schemaversion="5">
+<suite id="s1" name="Tests" source="/work/repo/tests">
+<suite id="s1-s1" name="Calc" source="/work/repo/tests/calc.robot">
+<test id="s1-s1-t1" name="Add Works" line="5">
+<kw name="Add" owner="CalcLibrary">
+<msg time="2026-11-28T20:28:42.149083" level="INFO">${sum} = 5</msg>
+<var>${sum}</var>
+<arg>2</arg>
+<arg>3</arg>
+<status status="PASS" start="2026-11-28T20:28:42.148981" elapsed="0.000124"/>
+</kw>
+<kw name="Should Be Equal As Integers" owner="BuiltIn">
+<msg time="2026-11-28T20:28:42.149327" level="INFO">Argument types are:
+&lt;class 'int'&gt;
+&lt;class 'str'&gt;</msg>
+<arg>${sum}</arg>
+<arg>5</arg>
+<doc>Fails if objects are unequal after converting them to integers.</doc>
+<status status="PASS" start="2026-11-28T20:28:42.149176" elapsed="0.000182"/>
+</kw>
+<tag>fast</tag>
+<status status="PASS" start="2026-11-28T20:28:42.148669" elapsed="0.000741"/>
+</test>
+<test id="s1-s1-t2" name="Add Fails" line="10">
+<kw name="Add" owner="CalcLibrary">
+<msg time="2026-11-28T20:28:42.149650" level="INFO">${sum} = 4</msg>
+<var>${sum}</var>
+<arg>2</arg>
+<arg>2</arg>
+<status status="PASS" start="2026-11-28T20:28:42.149591" elapsed="0.000069"/>
+</kw>
+<kw name="Should Be Equal As Integers" owner="BuiltIn">
+<msg time="2026-11-28T20:28:42.149895" level="INFO">Argument types are:
+&lt;class 'int'&gt;
+&lt;class 'str'&gt;</msg>
+<msg time="2026-11-28T20:28:42.149953" level="FAIL">two and two is not five: 4 != 5</msg>
+<arg>${sum}</arg>
+<arg>5</arg>
+<arg>two and two is not five</arg>
+<doc>Fails if objects are unequal after converting them to integers.</doc>
+<status status="FAIL" start="2026-11-28T20:28:42.149709" elapsed="0.000306">two and two is not five: 4 != 5</status>
+</kw>
+<tag>fast</tag>
+<status status="FAIL" start="2026-11-28T20:28:42.149485" elapsed="0.000601">two and two is not five: 4 != 5</status>
+</test>
+<test id="s1-s1-t3" name="Divide By Zero" line="15">
+<kw name="Divide" owner="CalcLibrary">
+<msg time="2026-11-28T20:28:42.150297" level="FAIL">ZeroDivisionError: division by zero</msg>
+<arg>1</arg>
+<arg>0</arg>
+<status status="FAIL" start="2026-11-28T20:28:42.150237" elapsed="0.000229">ZeroDivisionError: division by zero</status>
+</kw>
+<status status="FAIL" start="2026-11-28T20:28:42.150147" elapsed="0.000398">ZeroDivisionError: division by zero</status>
+</test>
+<test id="s1-s1-t4" name="Not Today" line="18">
+<kw name="Skip" owner="BuiltIn">
+<msg time="2026-11-28T20:28:42.150812" level="SKIP">not today</msg>
+<arg>not today</arg>
+<doc>Stops the current test or task and sets its status to SKIP.</doc>
+<status status="SKIP" start="2026-11-28T20:28:42.150699" elapsed="0.000141">not today</status>
+</kw>
+<tag>slow</tag>
+<status status="SKIP" start="2026-11-28T20:28:42.150602" elapsed="0.000284">not today</status>
+</test>
+<test id="s1-s1-t5" name="Own Timeout" line="22">
+<kw name="Sleep" owner="BuiltIn">
+<msg time="2026-11-28T20:28:43.151496" level="FAIL">Test timeout 1 second exceeded.</msg>
+<arg>5 seconds</arg>
+<doc>Pauses execution for the given time.</doc>
+<status status="FAIL" start="2026-11-28T20:28:42.151081" elapsed="1.000479">Test timeout 1 second exceeded.</status>
+</kw>
+<tag>slow</tag>
+<timeout value="1 second"/>
+<status status="FAIL" start="2026-11-28T20:28:42.150977" elapsed="1.000708">Test timeout 1 second exceeded.</status>
+</test>
+<status status="FAIL" start="2026-11-28T20:28:42.147773" elapsed="1.004152"/>
+</suite>
+<suite id="s1-s2" name="Strings" source="/work/repo/tests/strings.robot">
+<kw name="Log" owner="BuiltIn" type="SETUP">
+<msg time="2026-11-28T20:28:43.157005" level="INFO">strings suite starts</msg>
+<arg>strings suite starts</arg>
+<doc>Logs the given message with the given level.</doc>
+<status status="PASS" start="2026-11-28T20:28:43.156875" elapsed="0.000158"/>
+</kw>
+<test id="s1-s2-t1" name="Upper Works" line="6">
+<kw name="Convert To Upper Case" owner="String">
+<msg time="2026-11-28T20:28:43.157267" level="INFO">${text} = ABC</msg>
+<var>${text}</var>
+<arg>abc</arg>
+<doc>Converts string to upper case.</doc>
+<status status="PASS" start="2026-11-28T20:28:43.157195" elapsed="0.000082"/>
+</kw>
+<kw name="Should Be Equal" owner="BuiltIn">
+<arg>${text}</arg>
+<arg>ABC</arg>
+<doc>Fails if the given objects are unequal.</doc>
+<status status="PASS" start="2026-11-28T20:28:43.157344" elapsed="0.000125"/>
+</kw>
+<status status="PASS" start="2026-11-28T20:28:43.157070" elapsed="0.000442"/>
+</test>
+<test id="s1-s2-t2" name="Nested Keyword Fails" line="10">
+<kw name="Check Lengths">
+<kw name="Get Length" owner="BuiltIn">
+<msg time="2026-11-28T20:28:43.158096" level="INFO">Length is 3.</msg>
+<msg time="2026-11-28T20:28:43.158129" level="INFO">${length} = 3</msg>
+<var>${length}</var>
+<arg>${text}</arg>
+<doc>Returns and logs the length of the given item as an integer.</doc>
+<status status="PASS" start="2026-11-28T20:28:43.157903" elapsed="0.000235"/>
+</kw>
+<kw name="Should Be Equal As Integers" owner="BuiltIn">
+<msg time="2026-11-28T20:28:43.158283" level="INFO">Argument types are:
+&lt;class 'int'&gt;
+&lt;class 'str'&gt;</msg>
+<msg time="2026-11-28T20:28:43.158335" level="FAIL">3 != 4</msg>
+<arg>${length}</arg>
+<arg>${expected}</arg>
+<doc>Fails if objects are unequal after converting them to integers.</doc>
+<status status="FAIL" start="2026-11-28T20:28:43.158188" elapsed="0.000179">3 != 4</status>
+</kw>
+<arg>abc</arg>
+<arg>4</arg>
+<status status="FAIL" start="2026-11-28T20:28:43.157770" elapsed="0.000652">3 != 4</status>
+</kw>
+<status status="FAIL" start="2026-11-28T20:28:43.157588" elapsed="0.000890">3 != 4</status>
+</test>
+<status status="FAIL" start="2026-11-28T20:28:43.152057" elapsed="0.006550"/>
+</suite>
+<status status="FAIL" start="2026-11-28T20:28:42.136561" elapsed="1.022224"/>
+</suite>
+<statistics>
+<total>
+<stat pass="2" fail="4" skip="1">All Tests</stat>
+</total>
+<tag>
+<stat pass="1" fail="1" skip="0">fast</stat>
+<stat pass="0" fail="1" skip="1">slow</stat>
+</tag>
+<suite>
+<stat name="Tests" id="s1" pass="2" fail="4" skip="1">Tests</stat>
+<stat name="Calc" id="s1-s1" pass="1" fail="3" skip="1">Tests.Calc</stat>
+<stat name="Strings" id="s1-s2" pass="1" fail="1" skip="0">Tests.Strings</stat>
+</suite>
+</statistics>
+<errors>
+</errors>
+</robot>

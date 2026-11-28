@@ -95,8 +95,17 @@ def prepare(config, profile, adapter, selection, run_options, run_id=None, group
         restored = []
         restored_from = None
         if state_files and not run_options.get("fresh"):
-            restored, source = state.restore_first(sources, state_files, tooling / state.SNAPSHOT_DIR, secret)
-            restored_from = str(source) if source is not None else None
+            # The kept state is uploaded with the sources, under the same limit; the copy stops once it is exceeded.
+            room = max(profile.max_snapshot_mib * 1024 * 1024 - snapshot_meta["bytes"], 0)
+            try:
+                restored, origins = state.restore_first(sources, state_files, tooling / state.SNAPSHOT_DIR, secret,
+                                                        max_bytes=room)
+            except state.TooLarge as exc:
+                raise ProgonError("snapshot", "the sources (%d bytes) and the kept state (over %d bytes, in %s) exceed "
+                                              "snapshot.max_mib=%d; raise snapshot.max_mib, or run with --fresh"
+                                  % (snapshot_meta["bytes"], exc.args[0], ", ".join(str(s) for s in sources),
+                                     profile.max_snapshot_mib)) from None
+            restored_from = state.describe_origins(origins) if origins else None
         text = script.generate(profile, adapter, selection, run_id, adapter.name, baseline_patch=baseline_patch)
         entry = tooling / script.SCRIPT_NAME
         entry.write_text(text)
@@ -211,8 +220,8 @@ def supervise(config, run_dir, emit, transport=None, clock=time):
     terminate = {"requested": False}
     kept = plan.get("state") or {}
     if kept.get("restored"):
-        emit("incremental state: reusing %s from %s (--fresh ignores it)"
-             % (", ".join(kept["restored"]), kept.get("restored_from") or kept["dir"]))
+        emit("incremental state: reusing %s (--fresh ignores it)"
+             % (kept.get("restored_from") or "%s from %s" % (", ".join(kept["restored"]), kept["dir"])))
 
     def on_signal(signum, frame):
         terminate["requested"] = True
@@ -233,7 +242,7 @@ def supervise(config, run_dir, emit, transport=None, clock=time):
         report["meta"]["seconds"] = int(clock.monotonic() - started)
         try:
             _finalize(report, run_dir, plan, adapter, outcome, terminate["requested"], activity, live_broker)
-            _keep_state(report, run_dir, plan)
+            _keep_state(report, run_dir, plan, bool(outcome and outcome.get("results_whole")))
         except Exception as exc:  # noqa: BLE001 - the run still ends: a report, a summary, the state `finished`
             report["stages"].append(model.new_stage("collection", "fail", _internal_text("while finishing the run",
                                                                                          exc)))
@@ -468,6 +477,7 @@ def _run_grant(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, 
             grant.results(tar)
             tar.seek(0)
             archive.unpack(tar, run_dir / "results")
+        outcome["results_whole"] = True  # fetched and unpacked to the end: the only results state is kept from
     except server.ServerError as exc:
         outcome["error"] = outcome["error"] or _server_error("collection", exc)
     except archive.ArchiveError as exc:
@@ -986,8 +996,11 @@ def _container_oom_failure(report, run_dir, adapter, broker, outcome):
     stages.insert(index, stage)
 
 
-def _keep_state(report, run_dir, plan):
-    """After a run whose test stage finished with a report, keep the state files it exported for the next run."""
+def _keep_state(report, run_dir, plan, results_whole=False):
+    """After a run whose test stage finished with a report, keep the state files it exported for the next run.
+
+    Only from results fetched and unpacked to the end (`results_whole`), and never after a run that timed out or was
+    cancelled: a file cut off in the archive would replace the kept one."""
     kept = plan.get("state") or {}
     if not kept.get("files"):
         return
@@ -995,8 +1008,30 @@ def _keep_state(report, run_dir, plan):
     results = Path(run_dir) / "results"
     finished = _read_stages(results).get("test", {}).get("status") == "done"
     produced = report.get("mutation") is not None or bool(report["results"]["tests"])
-    if finished and produced:
-        report["meta"]["state"]["saved"] = state.save(results / state.RESULTS_DIR, kept["files"], kept["dir"])
+    # A collection that failed (the results could not be fetched or unpacked whole) may have left any file half
+    # written: nothing of it is kept.
+    collected = results_whole and not any(s["name"] == "collection" and s["status"] == "fail"
+                                          for s in report["stages"])
+    # The run itself timed out or was cancelled (not one test's own timeout in a run that ended).
+    stopped = next(("timed out" if s.get("timeout") else "was cancelled" for s in report["stages"]
+                    if s.get("timeout") or s.get("cancelled")), None)
+    refused = []
+    if finished and produced and stopped:
+        refused = ["%s: not kept, the run %s" % (n, stopped) for n in kept["files"]]
+    elif finished and produced and not collected:
+        refused = ["%s: not kept, the results did not arrive whole" % n for n in kept["files"]]
+    elif finished and produced:
+        names = []
+        for name in kept["files"]:
+            problem = state.export_problem(results, name) if state.is_directory(name) else None
+            if problem:
+                refused.append("%s: not kept, %s" % (name, problem))
+            else:
+                names.append(name)
+        report["meta"]["state"]["saved"] = state.save(results / state.RESULTS_DIR, names, kept["dir"], refused)
+    if refused:
+        report["meta"]["state"]["refused"] = refused
+        report["meta"].setdefault("warnings", []).extend("incremental state " + r for r in refused)
 
 
 # Refusal and error codes about the runner image that do not name it.

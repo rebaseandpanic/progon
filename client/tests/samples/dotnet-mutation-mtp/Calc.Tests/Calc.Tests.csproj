@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="TUnit" Version="1.88.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Calc/Calc.csproj" />
+  </ItemGroup>
+</Project>

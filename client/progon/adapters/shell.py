@@ -11,7 +11,7 @@ or the kind's `prepare` does.
 With option `junit` (globs relative to `workdir`, e.g. `["artifacts/test-results/*.xml"]`) the run's tests are
 the test cases of the JUnit files the scripts wrote there, not the scripts: files that match before the first
 script runs are removed, and after the last one every matching regular file is copied into the report directory
-(`junit/<n>.xml`, `junit.tsv` maps n to the path). No matching file is a failed test `(junit)`; files without a
+(`junit/<n>.xml`, `junit.tsv` maps n to the path). Every test case is a result of its own; a matching file that cannot be copied fails the collection. No matching file is a failed test `(junit)`; files without a
 test case leave the run without an executed test, which is not green either. A script's non-zero exit is a failed
 test `<script> (exit N)` when the JUnit files hold no failed test (else the exit reports those failures); a timeout
 (124) and exit 127 (the script or a command it runs not found) are always failed tests.
@@ -29,8 +29,6 @@ from .base import Adapter, quote
 
 RESULTS_FILE = "shell.tsv"
 LOG_DIR = "out"
-JUNIT_DIR = "junit"
-JUNIT_TABLE = "junit.tsv"
 NOT_FOUND_EXIT = 127
 TARGET_RE = re.compile(r"^[A-Za-z0-9_./*?\[\]+@%=,-]+$")  # a path or a glob: no spaces, quotes or `$`
 TAP_RE = re.compile(r"^(not )?ok\b[ \t]*(\d+)?[ \t]*-?[ \t]*(.*)$")
@@ -104,8 +102,7 @@ class ShellAdapter(Adapter):
         ]
         if junit_globs:
             # Reports left in the snapshot are not this run's: only files the scripts write count.
-            lines.append("for j in %s; do if [ -f \"$j\" ] || [ -L \"$j\" ]; then rm -f \"$j\"; fi; done"
-                         % junit_globs)
+            lines.append(junit.clear_fragment(profile.options["junit"]))
         lines += [
             "progon_shell_counts() { printf '%s\\t%d\\t%d\\t0\\t%d\\n' scripts \"$1\" \"$2\" \"$3\" > " + counts + "; }",
             "pass=0; fail=0; n=0; worst=0",
@@ -130,14 +127,7 @@ class ShellAdapter(Adapter):
             "if [ \"$n\" -eq 0 ]; then printf 'no script matches: %s\\n'" + " %s; worst=1; fi" % quote([patterns]),
         ]
         if junit_globs:
-            lines += [
-                'mkdir -p "$R/%s"; : > "$R/%s"; k=0' % (JUNIT_DIR, JUNIT_TABLE),
-                "for j in %s; do" % junit_globs,
-                "  if [ -f \"$j\" ] && [ ! -L \"$j\" ]; then k=$((k + 1)); cp \"$j\" \"$R/%s/$k.xml\" &&"
-                " printf '%%s\\t%%s\\n' \"$k\" \"$j\" >> \"$R/%s\"; fi" % (JUNIT_DIR, JUNIT_TABLE),
-                "done",
-                "printf 'JUnit files: %s\\n' \"$k\"",
-            ]
+            lines += junit.copy_fragment(profile.options["junit"])
         lines.append("printf '%%s\\n' \"$worst\" > \"%s\"" % ctx.exit_file)
         return "\n".join(lines)
 
@@ -166,16 +156,9 @@ class ShellAdapter(Adapter):
 
 def junit_tests(report_dir, globs, scripts, timeout_seconds=None):
     """The tests of a run with option `junit`: the JUnit files' test cases, plus the scripts that failed on their own."""
-    tests = []
-    table = report_dir / JUNIT_TABLE
-    rows = [row.split("\t", 1) for row in table.read_text(errors="replace").splitlines()] if table.is_file() else []
-    for number, path in (row for row in rows if len(row) == 2):
-        try:
-            tests += junit.parse_file(report_dir / JUNIT_DIR / (number + ".xml"))
-        except junit.ET.ParseError as exc:
-            raise ValueError("%s: invalid JUnit XML: %s" % (path, exc)) from None
+    tests, paths = junit.parse_copied(report_dir)
     failed = any(t["status"] == model.FAILED for t in tests)
-    if not rows:
+    if not paths:
         tests.append(model.new_test("(junit)", model.FAILED, ["scripts"], message="no JUnit file matches %s after the "
                                     "scripts ran" % " ".join(globs), rawStatus="no-report"))
     for script, code, duration_ms, text in scripts:

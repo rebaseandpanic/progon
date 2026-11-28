@@ -1,0 +1,147 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TestRun id="7638873f-2712-45c8-8dca-9e79f334ad05" name="@bbefd7b01726 2026-11-28 20:26:56" xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
+  <Times creation="2026-11-28T20:26:56.1781877+00:00" queuing="2026-11-28T20:26:56.1781877+00:00" start="2026-11-28T20:26:55.2758572+00:00" finish="2026-11-28T20:26:56.1819198+00:00" />
+  <TestSettings name="default" id="dcfca72e-4445-43fa-be78-9e444cff8da6">
+    <Deployment runDeploymentRoot="_bbefd7b01726_2026-11-28_20_26_56" />
+  </TestSettings>
+  <Results>
+    <UnitTestResult executionId="deca6b08-06d3-4ffb-872c-b1cd205a1c68" testId="18a21e5e-0413-011a-17b4-b3e5ff1228a3" testName="XunitV3Sample.Tests.GreeterTests.Greets" computerName="bbefd7b01726" duration="00:00:00.0089856" startTime="2026-11-28T20:26:56.0515455+00:00" endTime="2026-11-28T20:26:56.0668711+00:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="deca6b08-06d3-4ffb-872c-b1cd205a1c68" />
+    <UnitTestResult executionId="a3b8b2ca-fc31-434c-af9e-3cf89fca4559" testId="8cd7c1c7-831a-c36b-c547-e7c704a7d004" testName="XunitV3Sample.Tests.CalculatorTests.Skipped" computerName="bbefd7b01726" duration="00:00:00.0010000" startTime="2026-11-28T20:26:56.0810592+00:00" endTime="2026-11-28T20:26:56.0814149+00:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="NotExecuted" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="a3b8b2ca-fc31-434c-af9e-3cf89fca4559">
+      <Output>
+        <ErrorInfo>
+          <Message>not today</Message>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="09941246-b57e-40b1-9110-1596468dd722" testId="40cdd440-18b1-cd6b-8bc9-7a420d6c33e9" testName="XunitV3Sample.Tests.CalculatorTests.AddFails" computerName="bbefd7b01726" duration="00:00:00.0017167" startTime="2026-11-28T20:26:56.0816545+00:00" endTime="2026-11-28T20:26:56.0844602+00:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Failed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="09941246-b57e-40b1-9110-1596468dd722">
+      <Output>
+        <ErrorInfo>
+          <Message>Assert.Equal() Failure: Values differ
+Expected: 5
+Actual:   4</Message>
+          <StackTrace>   at XunitV3Sample.Tests.CalculatorTests.AddFails() in /work/repo/XunitV3Sample.Tests/CalculatorTests.cs:line 18
+   at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+   at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)</StackTrace>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="209fd720-8cea-4119-8a04-0bbc4e8a87e6" testId="d903d210-599c-e937-2156-f8da9855e3a0" testName="XunitV3Sample.Tests.CalculatorTests.DivideTheory(a: 2, b: 1, expected: 2)" computerName="bbefd7b01726" duration="00:00:00.0001660" startTime="2026-11-28T20:26:56.0854310+00:00" endTime="2026-11-28T20:26:56.0856184+00:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="209fd720-8cea-4119-8a04-0bbc4e8a87e6" />
+    <UnitTestResult executionId="012d2ab3-4b53-4073-8a77-61c0a052477c" testId="2c91c637-0c9a-76f5-a46d-68733a5da982" testName="XunitV3Sample.Tests.CalculatorTests.AddPasses" computerName="bbefd7b01726" duration="00:00:00.0091997" startTime="2026-11-28T20:26:56.0515384+00:00" endTime="2026-11-28T20:26:56.0668785+00:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="012d2ab3-4b53-4073-8a77-61c0a052477c" />
+    <UnitTestResult executionId="27539046-bbf0-47bf-bb07-453f96f2e434" testId="8f5e8164-607f-be78-42c0-7be46f55860f" testName="XunitV3Sample.Tests.CalculatorTests.DivideTheory(a: 4, b: 2, expected: 3)" computerName="bbefd7b01726" duration="00:00:00.0001187" startTime="2026-11-28T20:26:56.0851123+00:00" endTime="2026-11-28T20:26:56.0853093+00:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Failed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="27539046-bbf0-47bf-bb07-453f96f2e434">
+      <Output>
+        <ErrorInfo>
+          <Message>Assert.Equal() Failure: Values differ
+Expected: 3
+Actual:   2</Message>
+          <StackTrace>   at XunitV3Sample.Tests.CalculatorTests.DivideTheory(Int32 a, Int32 b, Int32 expected) in /work/repo/XunitV3Sample.Tests/CalculatorTests.cs:line 26
+   at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+   at System.Reflection.MethodBaseInvoker.InvokeDirectByRefWithFewArgs(Object obj, Span`1 copyOfArgs, BindingFlags invokeAttr)</StackTrace>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="cb091bcc-5c36-44c6-92b3-f45b9519a199" testId="93919bf7-226f-68f9-4633-506557a21e2c" testName="XunitV3Sample.Tests.CalculatorTests.Throws" computerName="bbefd7b01726" duration="00:00:00.0016432" startTime="2026-11-28T20:26:56.0709899+00:00" endTime="2026-11-28T20:26:56.0803888+00:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Failed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="cb091bcc-5c36-44c6-92b3-f45b9519a199">
+      <Output>
+        <ErrorInfo>
+          <Message>System.DivideByZeroException : Attempted to divide by zero.</Message>
+          <StackTrace>   at XunitV3Sample.Tests.Calculator.Divide(Int32 a, Int32 b) in /work/repo/XunitV3Sample.Tests/CalculatorTests.cs:line 9
+   at XunitV3Sample.Tests.CalculatorTests.Throws() in /work/repo/XunitV3Sample.Tests/CalculatorTests.cs:line 29
+   at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+   at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)</StackTrace>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+  </Results>
+  <TestDefinitions>
+    <UnitTest name="XunitV3Sample.Tests.CalculatorTests.AddFails" storage="/work/repo/xunitv3sample.tests/bin/debug/net10.0/xunitv3sample.tests.dll" id="40cdd440-18b1-cd6b-8bc9-7a420d6c33e9">
+      <Execution id="09941246-b57e-40b1-9110-1596468dd722" />
+      <TestMethod codeBase="/work/repo/XunitV3Sample.Tests/bin/Debug/net10.0/XunitV3Sample.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="XunitV3Sample.Tests.CalculatorTests" name="AddFails" />
+    </UnitTest>
+    <UnitTest name="XunitV3Sample.Tests.CalculatorTests.DivideTheory(a: 4, b: 2, expected: 3)" storage="/work/repo/xunitv3sample.tests/bin/debug/net10.0/xunitv3sample.tests.dll" id="8f5e8164-607f-be78-42c0-7be46f55860f">
+      <Execution id="27539046-bbf0-47bf-bb07-453f96f2e434" />
+      <TestMethod codeBase="/work/repo/XunitV3Sample.Tests/bin/Debug/net10.0/XunitV3Sample.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="XunitV3Sample.Tests.CalculatorTests" name="DivideTheory" />
+    </UnitTest>
+    <UnitTest name="XunitV3Sample.Tests.CalculatorTests.Skipped" storage="/work/repo/xunitv3sample.tests/bin/debug/net10.0/xunitv3sample.tests.dll" id="8cd7c1c7-831a-c36b-c547-e7c704a7d004">
+      <Execution id="a3b8b2ca-fc31-434c-af9e-3cf89fca4559" />
+      <TestMethod codeBase="/work/repo/XunitV3Sample.Tests/bin/Debug/net10.0/XunitV3Sample.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="XunitV3Sample.Tests.CalculatorTests" name="Skipped" />
+    </UnitTest>
+    <UnitTest name="XunitV3Sample.Tests.GreeterTests.Greets" storage="/work/repo/xunitv3sample.tests/bin/debug/net10.0/xunitv3sample.tests.dll" id="18a21e5e-0413-011a-17b4-b3e5ff1228a3">
+      <Execution id="deca6b08-06d3-4ffb-872c-b1cd205a1c68" />
+      <TestMethod codeBase="/work/repo/XunitV3Sample.Tests/bin/Debug/net10.0/XunitV3Sample.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="XunitV3Sample.Tests.GreeterTests" name="Greets" />
+    </UnitTest>
+    <UnitTest name="XunitV3Sample.Tests.CalculatorTests.AddPasses" storage="/work/repo/xunitv3sample.tests/bin/debug/net10.0/xunitv3sample.tests.dll" id="2c91c637-0c9a-76f5-a46d-68733a5da982">
+      <Execution id="012d2ab3-4b53-4073-8a77-61c0a052477c" />
+      <TestMethod codeBase="/work/repo/XunitV3Sample.Tests/bin/Debug/net10.0/XunitV3Sample.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="XunitV3Sample.Tests.CalculatorTests" name="AddPasses" />
+    </UnitTest>
+    <UnitTest name="XunitV3Sample.Tests.CalculatorTests.Throws" storage="/work/repo/xunitv3sample.tests/bin/debug/net10.0/xunitv3sample.tests.dll" id="93919bf7-226f-68f9-4633-506557a21e2c">
+      <Execution id="cb091bcc-5c36-44c6-92b3-f45b9519a199" />
+      <TestMethod codeBase="/work/repo/XunitV3Sample.Tests/bin/Debug/net10.0/XunitV3Sample.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="XunitV3Sample.Tests.CalculatorTests" name="Throws" />
+    </UnitTest>
+    <UnitTest name="XunitV3Sample.Tests.CalculatorTests.DivideTheory(a: 2, b: 1, expected: 2)" storage="/work/repo/xunitv3sample.tests/bin/debug/net10.0/xunitv3sample.tests.dll" id="d903d210-599c-e937-2156-f8da9855e3a0">
+      <Execution id="209fd720-8cea-4119-8a04-0bbc4e8a87e6" />
+      <TestMethod codeBase="/work/repo/XunitV3Sample.Tests/bin/Debug/net10.0/XunitV3Sample.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="XunitV3Sample.Tests.CalculatorTests" name="DivideTheory" />
+    </UnitTest>
+  </TestDefinitions>
+  <TestEntries>
+    <TestEntry testId="18a21e5e-0413-011a-17b4-b3e5ff1228a3" executionId="deca6b08-06d3-4ffb-872c-b1cd205a1c68" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="8cd7c1c7-831a-c36b-c547-e7c704a7d004" executionId="a3b8b2ca-fc31-434c-af9e-3cf89fca4559" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="40cdd440-18b1-cd6b-8bc9-7a420d6c33e9" executionId="09941246-b57e-40b1-9110-1596468dd722" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="d903d210-599c-e937-2156-f8da9855e3a0" executionId="209fd720-8cea-4119-8a04-0bbc4e8a87e6" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="2c91c637-0c9a-76f5-a46d-68733a5da982" executionId="012d2ab3-4b53-4073-8a77-61c0a052477c" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="8f5e8164-607f-be78-42c0-7be46f55860f" executionId="27539046-bbf0-47bf-bb07-453f96f2e434" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="93919bf7-226f-68f9-4633-506557a21e2c" executionId="cb091bcc-5c36-44c6-92b3-f45b9519a199" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+  </TestEntries>
+  <TestLists>
+    <TestList name="Results Not in a List" id="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestList name="All Loaded Results" id="19431567-8539-422a-85d7-44ee4e166bda" />
+  </TestLists>
+  <ResultSummary outcome="Failed">
+    <Counters total="7" executed="6" passed="3" failed="3" error="0" timeout="0" aborted="0" inconclusive="0" passedButRunAborted="0" notRunnable="0" notExecuted="0" disconnected="0" warning="0" completed="0" inProgress="0" pending="0" />
+    <Output>
+      <StdOut>[xUnit.net 00:00:00.00] xUnit.net VSTest Adapter v3.1.5+1b188a7b0a (64-bit .NET 10.0.15)
+[xUnit.net 00:00:00.10]   Discovering: XunitV3Sample.Tests
+[xUnit.net 00:00:00.24]   Discovered:  XunitV3Sample.Tests
+[xUnit.net 00:00:00.38]   Starting:    XunitV3Sample.Tests
+[xUnit.net 00:00:00.46]       System.DivideByZeroException : Attempted to divide by zero.
+[xUnit.net 00:00:00.46]       Stack Trace:
+[xUnit.net 00:00:00.46]         /work/repo/XunitV3Sample.Tests/CalculatorTests.cs(9,0): at XunitV3Sample.Tests.Calculator.Divide(Int32 a, Int32 b)
+[xUnit.net 00:00:00.46]         /work/repo/XunitV3Sample.Tests/CalculatorTests.cs(29,0): at XunitV3Sample.Tests.CalculatorTests.Throws()
+[xUnit.net 00:00:00.46]            at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+[xUnit.net 00:00:00.46]            at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)
+[xUnit.net 00:00:00.46]       not today
+[xUnit.net 00:00:00.47]       Assert.Equal() Failure: Values differ
+[xUnit.net 00:00:00.47]       Expected: 5
+[xUnit.net 00:00:00.47]       Actual:   4
+[xUnit.net 00:00:00.47]       Stack Trace:
+[xUnit.net 00:00:00.47]         /work/repo/XunitV3Sample.Tests/CalculatorTests.cs(18,0): at XunitV3Sample.Tests.CalculatorTests.AddFails()
+[xUnit.net 00:00:00.47]            at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+[xUnit.net 00:00:00.47]            at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)
+[xUnit.net 00:00:00.47]       Assert.Equal() Failure: Values differ
+[xUnit.net 00:00:00.47]       Expected: 3
+[xUnit.net 00:00:00.47]       Actual:   2
+[xUnit.net 00:00:00.47]       Stack Trace:
+[xUnit.net 00:00:00.47]         /work/repo/XunitV3Sample.Tests/CalculatorTests.cs(26,0): at XunitV3Sample.Tests.CalculatorTests.DivideTheory(Int32 a, Int32 b, Int32 expected)
+[xUnit.net 00:00:00.47]            at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+[xUnit.net 00:00:00.47]            at System.Reflection.MethodBaseInvoker.InvokeDirectByRefWithFewArgs(Object obj, Span`1 copyOfArgs, BindingFlags invokeAttr)
+[xUnit.net 00:00:00.47]   Finished:    XunitV3Sample.Tests (ID = 'f68be4fe66029dbfe7114ac637acfac6a963984d00ab878604ce1a866cd153a3')
+Test 'XunitV3Sample.Tests.CalculatorTests.Skipped' was skipped in the test run.
+</StdOut>
+    </Output>
+    <RunInfos>
+      <RunInfo computerName="bbefd7b01726" outcome="Error" timestamp="2026-11-28T20:26:56.0942961+00:00">
+        <Text>[xUnit.net 00:00:00.46]     XunitV3Sample.Tests.CalculatorTests.Throws [FAIL]</Text>
+      </RunInfo>
+      <RunInfo computerName="bbefd7b01726" outcome="Warning" timestamp="2026-11-28T20:26:56.0974412+00:00">
+        <Text>[xUnit.net 00:00:00.46]     XunitV3Sample.Tests.CalculatorTests.Skipped [SKIP]</Text>
+      </RunInfo>
+      <RunInfo computerName="bbefd7b01726" outcome="Error" timestamp="2026-11-28T20:26:56.0988712+00:00">
+        <Text>[xUnit.net 00:00:00.47]     XunitV3Sample.Tests.CalculatorTests.AddFails [FAIL]</Text>
+      </RunInfo>
+      <RunInfo computerName="bbefd7b01726" outcome="Error" timestamp="2026-11-28T20:26:56.1000226+00:00">
+        <Text>[xUnit.net 00:00:00.47]     XunitV3Sample.Tests.CalculatorTests.DivideTheory(a: 4, b: 2, expected: 3) [FAIL]</Text>
+      </RunInfo>
+      <RunInfo computerName="bbefd7b01726" outcome="Warning" timestamp="2026-11-28T20:26:56.1355983+00:00">
+        <Text>Data collector 'Blame' message: All tests finished running, Sequence file will not be generated.</Text>
+      </RunInfo>
+    </RunInfos>
+  </ResultSummary>
+</TestRun>

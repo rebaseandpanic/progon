@@ -131,6 +131,23 @@ class StatefulAdapter(FakeAdapter):
         ])
 
 
+class DirectoryStateAdapter(FakeAdapter):
+    """A tool whose state is a directory (cargo-mutants' `mutants.out/`): it reads a nested file and adds one."""
+
+    def state_files(self, profile):
+        return ["tool.out/"]
+
+    def test_fragment(self, profile, selection, ctx):
+        state = ctx.state_dir + "/tool.out"
+        return "\n".join([
+            'mkdir -p "%s" "%s/log"' % (ctx.report_dir, state),
+            'if [ -f "%s/log/1.log" ]; then cat "%s/log/1.log" > "%s/seen.txt"; else printf missing > "%s/seen.txt"; fi'
+            % (state, state, ctx.report_dir, ctx.report_dir),
+            'printf new > "%s/log/2.log"' % state,
+            "printf '0\\n' > \"%s\"" % ctx.exit_file,
+        ])
+
+
 class SleepingAdapter(FakeAdapter):
     """Tests that take long: a tool in a pipeline, as a test command is, writes its pid and sleeps."""
 
@@ -484,6 +501,30 @@ class ScriptTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual((self.root / "results/fake/seen.txt").read_text(), "from the last run")
         self.assertEqual((self.root / "results/progon/state/tool-state.txt").read_text(), "new")
+
+    def test_a_kept_directory_reaches_the_tool_as_a_tree_and_its_rewrite_is_exported(self):
+        kept = self.root / "repo" / ".progon-run" / "state" / "tool.out" / "log"
+        kept.mkdir(parents=True)
+        (kept / "1.log").write_text("from the last run")
+        code, _ = self.run_script(Profile(), DirectoryStateAdapter())
+        self.assertEqual(code, 0)
+        self.assertEqual((self.root / "results/fake/seen.txt").read_text(), "from the last run")
+        exported = self.root / "results/progon/state/tool.out/log"
+        self.assertEqual(sorted((p.name, p.read_text()) for p in exported.iterdir()),
+                         [("1.log", "from the last run"), ("2.log", "new")])
+
+    def test_the_runner_lists_every_path_of_a_state_directory(self):
+        class Linking(DirectoryStateAdapter):
+            def test_fragment(self, profile, selection, ctx):
+                return (super().test_fragment(profile, selection, ctx) + '\nln -s /etc/passwd "%s/tool.out/link"'
+                        % ctx.state_dir + "\nprintf x > \"%s/tool.out/log/line\nbreak\"" % ctx.state_dir)
+        code, _ = self.run_script(Profile(), Linking())
+        self.assertEqual(code, 0)
+        manifest = self.root / "results/progon/state-manifest"
+        self.assertEqual(sorted((manifest / "tool.out.txt").read_bytes().split(b"\0")),
+                         [b"", b"tool.out", b"tool.out/link", b"tool.out/log", b"tool.out/log/2.log",
+                          b"tool.out/log/line\nbreak"])
+        self.assertEqual((manifest / "tool.out.err").read_text(), "")
 
     def test_without_kept_state_the_tool_starts_empty(self):
         code, _ = self.run_script(Profile(), StatefulAdapter())

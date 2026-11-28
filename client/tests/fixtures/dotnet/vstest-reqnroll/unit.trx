@@ -1,0 +1,310 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TestRun id="84a0b386-5474-442d-9d3e-9f4dd7ceed00" name="@5714a9bcd455 2026-11-28 20:14:21" xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
+  <Times creation="2026-11-28T20:14:21.2484585+00:00" queuing="2026-11-28T20:14:21.2484586+00:00" start="2026-11-28T20:14:20.4786065+00:00" finish="2026-11-28T20:14:21.2526607+00:00" />
+  <TestSettings name="default" id="a33244cf-252e-4ef4-add3-a2c9c1bae6d3">
+    <Deployment runDeploymentRoot="_5714a9bcd455_2026-11-28_20_14_21" />
+  </TestSettings>
+  <Results>
+    <UnitTestResult executionId="fc20d5fe-553f-432a-9e3a-90784e34ae20" testId="c0666ddc-7102-c7bb-f389-ef21953ea33d" testName="Divide(a: &quot;2&quot;, b: &quot;1&quot;, result: &quot;2&quot;, __pickleIndex: &quot;3&quot;, exampleTags: [])" computerName="5714a9bcd455" duration="00:00:00.0012613" startTime="2026-11-28T20:14:21.1392838+00:00" endTime="2026-11-28T20:14:21.1397178+00:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="fc20d5fe-553f-432a-9e3a-90784e34ae20">
+      <Output>
+        <StdOut>Given the numbers 2 and 1
+-&gt; done: CalculatorSteps.GivenTheNumbers(2, 1) (0.0s)
+When they are divided
+-&gt; done: CalculatorSteps.WhenDivided() (0.0s)
+Then the result is 2
+-&gt; done: CalculatorSteps.ThenTheResultIs(2) (0.0s)</StdOut>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="f152a6aa-84de-4d27-bd4a-1bf24165aeec" testId="7214440d-4512-8f91-f154-32cd5e178999" testName="Add two numbers" computerName="5714a9bcd455" duration="00:00:00.0006144" startTime="2026-11-28T20:14:21.1476076+00:00" endTime="2026-11-28T20:14:21.1477695+00:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="f152a6aa-84de-4d27-bd4a-1bf24165aeec">
+      <Output>
+        <StdOut>Given the numbers 1 and 2
+-&gt; done: CalculatorSteps.GivenTheNumbers(1, 2) (0.0s)
+When they are added
+-&gt; done: CalculatorSteps.WhenAdded() (0.0s)
+Then the result is 3
+-&gt; done: CalculatorSteps.ThenTheResultIs(3) (0.0s)</StdOut>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="65deeb0a-95fa-4e65-935a-ae623e86be28" testId="473ea561-31b5-e7af-7e4e-2b36595b3ade" testName="Divide(a: &quot;4&quot;, b: &quot;2&quot;, result: &quot;3&quot;, __pickleIndex: &quot;4&quot;, exampleTags: [])" computerName="5714a9bcd455" duration="00:00:00.0393764" startTime="2026-11-28T20:14:21.0949684+00:00" endTime="2026-11-28T20:14:21.1179486+00:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Failed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="65deeb0a-95fa-4e65-935a-ae623e86be28">
+      <Output>
+        <StdOut>Given the numbers 4 and 2
+-&gt; done: CalculatorSteps.GivenTheNumbers(4, 2) (0.0s)
+When they are divided
+-&gt; done: CalculatorSteps.WhenDivided() (0.0s)
+Then the result is 3
+-&gt; error: Assert.Equal() Failure: Values differ
+Expected: 3
+Actual:   2 (0.0s)</StdOut>
+        <ErrorInfo>
+          <Message>Assert.Equal() Failure: Values differ
+Expected: 3
+Actual:   2</Message>
+          <StackTrace>   at ReqnrollSample.Tests.CalculatorSteps.ThenTheResultIs(Int32 expected) in /work/repo/ReqnrollSample.Tests/CalculatorSteps.cs:line 23
+   at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+   at System.Reflection.MethodBaseInvoker.InvokeDirectByRefWithFewArgs(Object obj, Span`1 copyOfArgs, BindingFlags invokeAttr)
+--- End of stack trace from previous location ---
+   at Reqnroll.Bindings.BindingInvoker.InvokeBindingAsync(IBinding binding, IContextManager contextManager, Object[] arguments, ITestTracer testTracer, DurationHolder durationHolder)
+   at Reqnroll.Infrastructure.TestExecutionEngine.ExecuteStepMatchAsync(BindingMatch match, Object[] arguments, DurationHolder durationHolder)
+   at Reqnroll.Infrastructure.TestExecutionEngine.ExecuteStepMatchAsync(BindingMatch match, Object[] arguments, DurationHolder durationHolder)
+   at Reqnroll.Infrastructure.TestExecutionEngine.&lt;&gt;c__DisplayClass57_0.&lt;&lt;ExecuteStepAsync&gt;b__7&gt;d.MoveNext()
+--- End of stack trace from previous location ---
+   at Reqnroll.Infrastructure.TestExecutionEngine.&lt;&gt;c__DisplayClass57_0.&lt;&lt;ExecuteStepAsync&gt;g__HandleStepExecutionExceptions|0&gt;d.MoveNext()
+   at Reqnroll.Infrastructure.TestExecutionEngine.OnAfterLastStepAsync()
+   at Reqnroll.TestRunner.CollectScenarioErrorsAsync()
+   at ReqnrollSample.Tests.Features.CalculatorFeature.ScenarioCleanupAsync()
+   at ReqnrollSample.Tests.Features.CalculatorFeature.Divide(String a, String b, String result, String __pickleIndex, String[] exampleTags) in /work/repo/ReqnrollSample.Tests/Features/Calculator.feature:line 22
+--- End of stack trace from previous location ---</StackTrace>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="64f6079e-bd5e-43a2-a220-fb8938132b92" testId="9937154c-7d9c-7e4b-16f8-854d7695dcac" testName="A step nobody wrote" computerName="5714a9bcd455" duration="00:00:00.0185259" startTime="2026-11-28T20:14:21.1459116+00:00" endTime="2026-11-28T20:14:21.1459999+00:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Failed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="64f6079e-bd5e-43a2-a220-fb8938132b92">
+      <Output>
+        <StdOut>Given a step nobody wrote
+-&gt; undefined: No matching step definition found for the step. Use the following code to create one:
+        [Given("a step nobody wrote")]
+        public void GivenAStepNobodyWrote()
+        {
+            throw new PendingStepException();
+        }</StdOut>
+        <ErrorInfo>
+          <Message>Reqnroll.xUnit.ReqnrollPlugin.XUnitPendingStepException : Test pending: No matching step definition found for one or more steps.
+using System;
+using Reqnroll;
+
+namespace MyNamespace
+{
+    [Binding]
+    public class StepDefinitions
+    {
+        private readonly IReqnrollOutputHelper _outputHelper;
+
+        public StepDefinitions(IReqnrollOutputHelper outputHelper)
+        {
+            _outputHelper = outputHelper;
+        }
+        [Given("a step nobody wrote")]
+        public void GivenAStepNobodyWrote()
+        {
+            throw new PendingStepException();
+        }
+    }
+}
+</Message>
+          <StackTrace>   at Reqnroll.xUnit.ReqnrollPlugin.XUnitRuntimeProvider.TestPending(String message)
+   at Reqnroll.ErrorHandling.ErrorProvider.ThrowPendingError(ScenarioExecutionStatus testStatus, String message)
+   at Reqnroll.Infrastructure.TestExecutionEngine.OnAfterLastStepAsync()
+   at Reqnroll.TestRunner.CollectScenarioErrorsAsync()
+   at ReqnrollSample.Tests.Features.CalculatorFeature.ScenarioCleanupAsync()
+   at ReqnrollSample.Tests.Features.CalculatorFeature.AStepNobodyWrote() in /work/repo/ReqnrollSample.Tests/Features/Calculator.feature:line 30
+--- End of stack trace from previous location ---</StackTrace>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="31a783aa-8e0e-4959-bd63-593b05a82383" testId="5a62ef28-4aa0-11e8-ec22-b46083d8f7b3" testName="Not today" computerName="5714a9bcd455" duration="00:00:00.0010000" startTime="2026-11-28T20:14:21.1439724+00:00" endTime="2026-11-28T20:14:21.1441985+00:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="NotExecuted" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="31a783aa-8e0e-4959-bd63-593b05a82383">
+      <Output>
+        <ErrorInfo>
+          <Message>Ignored</Message>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="9b1a1e83-e7fa-4615-91f4-9a24cd1a6a07" testId="62c20d56-8fc0-9d0b-7c1a-0f1b765be789" testName="Add wrongly" computerName="5714a9bcd455" duration="00:00:00.0013660" startTime="2026-11-28T20:14:21.1422120+00:00" endTime="2026-11-28T20:14:21.1423334+00:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Failed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="9b1a1e83-e7fa-4615-91f4-9a24cd1a6a07">
+      <Output>
+        <StdOut>Given the numbers 2 and 2
+-&gt; done: CalculatorSteps.GivenTheNumbers(2, 2) (0.0s)
+When they are added
+-&gt; done: CalculatorSteps.WhenAdded() (0.0s)
+Then the result is 5
+-&gt; error: Assert.Equal() Failure: Values differ
+Expected: 5
+Actual:   4 (0.0s)</StdOut>
+        <ErrorInfo>
+          <Message>Assert.Equal() Failure: Values differ
+Expected: 5
+Actual:   4</Message>
+          <StackTrace>   at ReqnrollSample.Tests.CalculatorSteps.ThenTheResultIs(Int32 expected) in /work/repo/ReqnrollSample.Tests/CalculatorSteps.cs:line 23
+   at InvokeStub_Action`2.Invoke(Object, Span`1)
+   at System.Reflection.MethodBaseInvoker.InvokeWithFewArgs(Object obj, BindingFlags invokeAttr, Binder binder, Object[] parameters, CultureInfo culture)
+--- End of stack trace from previous location ---
+   at Reqnroll.Bindings.BindingInvoker.InvokeBindingAsync(IBinding binding, IContextManager contextManager, Object[] arguments, ITestTracer testTracer, DurationHolder durationHolder)
+   at Reqnroll.Infrastructure.TestExecutionEngine.ExecuteStepMatchAsync(BindingMatch match, Object[] arguments, DurationHolder durationHolder)
+   at Reqnroll.Infrastructure.TestExecutionEngine.ExecuteStepMatchAsync(BindingMatch match, Object[] arguments, DurationHolder durationHolder)
+   at Reqnroll.Infrastructure.TestExecutionEngine.&lt;&gt;c__DisplayClass57_0.&lt;&lt;ExecuteStepAsync&gt;b__7&gt;d.MoveNext()
+--- End of stack trace from previous location ---
+   at Reqnroll.Infrastructure.TestExecutionEngine.&lt;&gt;c__DisplayClass57_0.&lt;&lt;ExecuteStepAsync&gt;g__HandleStepExecutionExceptions|0&gt;d.MoveNext()
+   at Reqnroll.Infrastructure.TestExecutionEngine.OnAfterLastStepAsync()
+   at Reqnroll.TestRunner.CollectScenarioErrorsAsync()
+   at ReqnrollSample.Tests.Features.CalculatorFeature.ScenarioCleanupAsync()
+   at ReqnrollSample.Tests.Features.CalculatorFeature.AddWrongly() in /work/repo/ReqnrollSample.Tests/Features/Calculator.feature:line 11
+--- End of stack trace from previous location ---</StackTrace>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+  </Results>
+  <TestDefinitions>
+    <UnitTest name="Add two numbers" storage="/work/repo/reqnrollsample.tests/bin/debug/net10.0/reqnrollsample.tests.dll" id="7214440d-4512-8f91-f154-32cd5e178999">
+      <Execution id="f152a6aa-84de-4d27-bd4a-1bf24165aeec" />
+      <TestMethod codeBase="/work/repo/ReqnrollSample.Tests/bin/Debug/net10.0/ReqnrollSample.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="ReqnrollSample.Tests.Features.CalculatorFeature" name="AddTwoNumbers" />
+    </UnitTest>
+    <UnitTest name="Not today" storage="/work/repo/reqnrollsample.tests/bin/debug/net10.0/reqnrollsample.tests.dll" id="5a62ef28-4aa0-11e8-ec22-b46083d8f7b3">
+      <Execution id="31a783aa-8e0e-4959-bd63-593b05a82383" />
+      <TestMethod codeBase="/work/repo/ReqnrollSample.Tests/bin/Debug/net10.0/ReqnrollSample.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="ReqnrollSample.Tests.Features.CalculatorFeature" name="NotToday" />
+    </UnitTest>
+    <UnitTest name="Divide(a: &quot;2&quot;, b: &quot;1&quot;, result: &quot;2&quot;, __pickleIndex: &quot;3&quot;, exampleTags: [])" storage="/work/repo/reqnrollsample.tests/bin/debug/net10.0/reqnrollsample.tests.dll" id="c0666ddc-7102-c7bb-f389-ef21953ea33d">
+      <Execution id="fc20d5fe-553f-432a-9e3a-90784e34ae20" />
+      <TestMethod codeBase="/work/repo/ReqnrollSample.Tests/bin/Debug/net10.0/ReqnrollSample.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="ReqnrollSample.Tests.Features.CalculatorFeature" name="Divide" />
+    </UnitTest>
+    <UnitTest name="Divide(a: &quot;4&quot;, b: &quot;2&quot;, result: &quot;3&quot;, __pickleIndex: &quot;4&quot;, exampleTags: [])" storage="/work/repo/reqnrollsample.tests/bin/debug/net10.0/reqnrollsample.tests.dll" id="473ea561-31b5-e7af-7e4e-2b36595b3ade">
+      <Execution id="65deeb0a-95fa-4e65-935a-ae623e86be28" />
+      <TestMethod codeBase="/work/repo/ReqnrollSample.Tests/bin/Debug/net10.0/ReqnrollSample.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="ReqnrollSample.Tests.Features.CalculatorFeature" name="Divide" />
+    </UnitTest>
+    <UnitTest name="Add wrongly" storage="/work/repo/reqnrollsample.tests/bin/debug/net10.0/reqnrollsample.tests.dll" id="62c20d56-8fc0-9d0b-7c1a-0f1b765be789">
+      <Execution id="9b1a1e83-e7fa-4615-91f4-9a24cd1a6a07" />
+      <TestMethod codeBase="/work/repo/ReqnrollSample.Tests/bin/Debug/net10.0/ReqnrollSample.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="ReqnrollSample.Tests.Features.CalculatorFeature" name="AddWrongly" />
+    </UnitTest>
+    <UnitTest name="A step nobody wrote" storage="/work/repo/reqnrollsample.tests/bin/debug/net10.0/reqnrollsample.tests.dll" id="9937154c-7d9c-7e4b-16f8-854d7695dcac">
+      <Execution id="64f6079e-bd5e-43a2-a220-fb8938132b92" />
+      <TestMethod codeBase="/work/repo/ReqnrollSample.Tests/bin/Debug/net10.0/ReqnrollSample.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner3/netcore/" className="ReqnrollSample.Tests.Features.CalculatorFeature" name="AStepNobodyWrote" />
+    </UnitTest>
+  </TestDefinitions>
+  <TestEntries>
+    <TestEntry testId="c0666ddc-7102-c7bb-f389-ef21953ea33d" executionId="fc20d5fe-553f-432a-9e3a-90784e34ae20" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="7214440d-4512-8f91-f154-32cd5e178999" executionId="f152a6aa-84de-4d27-bd4a-1bf24165aeec" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="473ea561-31b5-e7af-7e4e-2b36595b3ade" executionId="65deeb0a-95fa-4e65-935a-ae623e86be28" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="9937154c-7d9c-7e4b-16f8-854d7695dcac" executionId="64f6079e-bd5e-43a2-a220-fb8938132b92" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="5a62ef28-4aa0-11e8-ec22-b46083d8f7b3" executionId="31a783aa-8e0e-4959-bd63-593b05a82383" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="62c20d56-8fc0-9d0b-7c1a-0f1b765be789" executionId="9b1a1e83-e7fa-4615-91f4-9a24cd1a6a07" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+  </TestEntries>
+  <TestLists>
+    <TestList name="Results Not in a List" id="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestList name="All Loaded Results" id="19431567-8539-422a-85d7-44ee4e166bda" />
+  </TestLists>
+  <ResultSummary outcome="Failed">
+    <Counters total="6" executed="5" passed="2" failed="3" error="0" timeout="0" aborted="0" inconclusive="0" passedButRunAborted="0" notRunnable="0" notExecuted="0" disconnected="0" warning="0" completed="0" inProgress="0" pending="0" />
+    <Output>
+      <StdOut>[xUnit.net 00:00:00.00] xUnit.net VSTest Adapter v3.1.5+1b188a7b0a (64-bit .NET 10.0.15)
+[xUnit.net 00:00:00.07]   Discovering: ReqnrollSample.Tests
+[xUnit.net 00:00:00.11]   Discovered:  ReqnrollSample.Tests
+[xUnit.net 00:00:00.13]   Starting:    ReqnrollSample.Tests
+-&gt; Loading plugin /work/repo/ReqnrollSample.Tests/bin/Debug/net10.0/Reqnroll.xUnit.ReqnrollPlugin.dll
+-&gt; Loading plugin /work/repo/ReqnrollSample.Tests/bin/Debug/net10.0/ReqnrollSample.Tests.dll
+-&gt; Using default config
+[xUnit.net 00:00:00.31]       Assert.Equal() Failure: Values differ
+[xUnit.net 00:00:00.31]       Expected: 3
+[xUnit.net 00:00:00.31]       Actual:   2
+[xUnit.net 00:00:00.31]       Stack Trace:
+[xUnit.net 00:00:00.31]         /work/repo/ReqnrollSample.Tests/CalculatorSteps.cs(23,0): at ReqnrollSample.Tests.CalculatorSteps.ThenTheResultIs(Int32 expected)
+[xUnit.net 00:00:00.31]            at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+[xUnit.net 00:00:00.31]            at System.Reflection.MethodBaseInvoker.InvokeDirectByRefWithFewArgs(Object obj, Span`1 copyOfArgs, BindingFlags invokeAttr)
+[xUnit.net 00:00:00.31]         --- End of stack trace from previous location ---
+[xUnit.net 00:00:00.31]            at Reqnroll.Bindings.BindingInvoker.InvokeBindingAsync(IBinding binding, IContextManager contextManager, Object[] arguments, ITestTracer testTracer, DurationHolder durationHolder)
+[xUnit.net 00:00:00.31]            at Reqnroll.Infrastructure.TestExecutionEngine.ExecuteStepMatchAsync(BindingMatch match, Object[] arguments, DurationHolder durationHolder)
+[xUnit.net 00:00:00.31]            at Reqnroll.Infrastructure.TestExecutionEngine.ExecuteStepMatchAsync(BindingMatch match, Object[] arguments, DurationHolder durationHolder)
+[xUnit.net 00:00:00.31]            at Reqnroll.Infrastructure.TestExecutionEngine.&lt;&gt;c__DisplayClass57_0.&lt;&lt;ExecuteStepAsync&gt;b__7&gt;d.MoveNext()
+[xUnit.net 00:00:00.31]         --- End of stack trace from previous location ---
+[xUnit.net 00:00:00.31]            at Reqnroll.Infrastructure.TestExecutionEngine.&lt;&gt;c__DisplayClass57_0.&lt;&lt;ExecuteStepAsync&gt;g__HandleStepExecutionExceptions|0&gt;d.MoveNext()
+[xUnit.net 00:00:00.31]            at Reqnroll.Infrastructure.TestExecutionEngine.OnAfterLastStepAsync()
+[xUnit.net 00:00:00.31]            at Reqnroll.TestRunner.CollectScenarioErrorsAsync()
+[xUnit.net 00:00:00.31]            at ReqnrollSample.Tests.Features.CalculatorFeature.ScenarioCleanupAsync()
+[xUnit.net 00:00:00.31]         /work/repo/ReqnrollSample.Tests/Features/Calculator.feature(22,0): at ReqnrollSample.Tests.Features.CalculatorFeature.Divide(String a, String b, String result, String __pickleIndex, String[] exampleTags)
+[xUnit.net 00:00:00.31]         --- End of stack trace from previous location ---
+[xUnit.net 00:00:00.31]       Output:
+[xUnit.net 00:00:00.31]         Given the numbers 4 and 2
+[xUnit.net 00:00:00.31]         -&gt; done: CalculatorSteps.GivenTheNumbers(4, 2) (0.0s)
+[xUnit.net 00:00:00.31]         When they are divided
+[xUnit.net 00:00:00.31]         -&gt; done: CalculatorSteps.WhenDivided() (0.0s)
+[xUnit.net 00:00:00.31]         Then the result is 3
+[xUnit.net 00:00:00.31]         -&gt; error: Assert.Equal() Failure: Values differ
+[xUnit.net 00:00:00.31]         Expected: 3
+[xUnit.net 00:00:00.31]         Actual:   2 (0.0s)
+[xUnit.net 00:00:00.33]       Assert.Equal() Failure: Values differ
+[xUnit.net 00:00:00.33]       Expected: 5
+[xUnit.net 00:00:00.33]       Actual:   4
+[xUnit.net 00:00:00.33]       Stack Trace:
+[xUnit.net 00:00:00.33]         /work/repo/ReqnrollSample.Tests/CalculatorSteps.cs(23,0): at ReqnrollSample.Tests.CalculatorSteps.ThenTheResultIs(Int32 expected)
+[xUnit.net 00:00:00.33]            at InvokeStub_Action`2.Invoke(Object, Span`1)
+[xUnit.net 00:00:00.33]            at System.Reflection.MethodBaseInvoker.InvokeWithFewArgs(Object obj, BindingFlags invokeAttr, Binder binder, Object[] parameters, CultureInfo culture)
+[xUnit.net 00:00:00.33]         --- End of stack trace from previous location ---
+[xUnit.net 00:00:00.33]            at Reqnroll.Bindings.BindingInvoker.InvokeBindingAsync(IBinding binding, IContextManager contextManager, Object[] arguments, ITestTracer testTracer, DurationHolder durationHolder)
+[xUnit.net 00:00:00.33]            at Reqnroll.Infrastructure.TestExecutionEngine.ExecuteStepMatchAsync(BindingMatch match, Object[] arguments, DurationHolder durationHolder)
+[xUnit.net 00:00:00.33]            at Reqnroll.Infrastructure.TestExecutionEngine.ExecuteStepMatchAsync(BindingMatch match, Object[] arguments, DurationHolder durationHolder)
+[xUnit.net 00:00:00.33]            at Reqnroll.Infrastructure.TestExecutionEngine.&lt;&gt;c__DisplayClass57_0.&lt;&lt;ExecuteStepAsync&gt;b__7&gt;d.MoveNext()
+[xUnit.net 00:00:00.33]         --- End of stack trace from previous location ---
+[xUnit.net 00:00:00.33]            at Reqnroll.Infrastructure.TestExecutionEngine.&lt;&gt;c__DisplayClass57_0.&lt;&lt;ExecuteStepAsync&gt;g__HandleStepExecutionExceptions|0&gt;d.MoveNext()
+[xUnit.net 00:00:00.33]            at Reqnroll.Infrastructure.TestExecutionEngine.OnAfterLastStepAsync()
+[xUnit.net 00:00:00.33]            at Reqnroll.TestRunner.CollectScenarioErrorsAsync()
+[xUnit.net 00:00:00.33]            at ReqnrollSample.Tests.Features.CalculatorFeature.ScenarioCleanupAsync()
+[xUnit.net 00:00:00.33]         /work/repo/ReqnrollSample.Tests/Features/Calculator.feature(11,0): at ReqnrollSample.Tests.Features.CalculatorFeature.AddWrongly()
+[xUnit.net 00:00:00.33]         --- End of stack trace from previous location ---
+[xUnit.net 00:00:00.33]       Output:
+[xUnit.net 00:00:00.33]         Given the numbers 2 and 2
+[xUnit.net 00:00:00.33]         -&gt; done: CalculatorSteps.GivenTheNumbers(2, 2) (0.0s)
+[xUnit.net 00:00:00.33]         When they are added
+[xUnit.net 00:00:00.33]         -&gt; done: CalculatorSteps.WhenAdded() (0.0s)
+[xUnit.net 00:00:00.33]         Then the result is 5
+[xUnit.net 00:00:00.33]         -&gt; error: Assert.Equal() Failure: Values differ
+[xUnit.net 00:00:00.33]         Expected: 5
+[xUnit.net 00:00:00.33]         Actual:   4 (0.0s)
+[xUnit.net 00:00:00.34]       Ignored
+[xUnit.net 00:00:00.34]       Reqnroll.xUnit.ReqnrollPlugin.XUnitPendingStepException : Test pending: No matching step definition found for one or more steps.
+[xUnit.net 00:00:00.34]       using System;
+[xUnit.net 00:00:00.34]       using Reqnroll;
+[xUnit.net 00:00:00.34]
+[xUnit.net 00:00:00.34]       namespace MyNamespace
+[xUnit.net 00:00:00.34]       {
+[xUnit.net 00:00:00.34]           [Binding]
+[xUnit.net 00:00:00.34]           public class StepDefinitions
+[xUnit.net 00:00:00.34]           {
+[xUnit.net 00:00:00.34]               private readonly IReqnrollOutputHelper _outputHelper;
+[xUnit.net 00:00:00.34]
+[xUnit.net 00:00:00.34]               public StepDefinitions(IReqnrollOutputHelper outputHelper)
+[xUnit.net 00:00:00.34]               {
+[xUnit.net 00:00:00.34]                   _outputHelper = outputHelper;
+[xUnit.net 00:00:00.34]               }
+[xUnit.net 00:00:00.34]               [Given("a step nobody wrote")]
+[xUnit.net 00:00:00.34]               public void GivenAStepNobodyWrote()
+[xUnit.net 00:00:00.34]               {
+[xUnit.net 00:00:00.34]                   throw new PendingStepException();
+[xUnit.net 00:00:00.34]               }
+[xUnit.net 00:00:00.34]           }
+[xUnit.net 00:00:00.34]       }
+[xUnit.net 00:00:00.34]
+[xUnit.net 00:00:00.34]       Stack Trace:
+[xUnit.net 00:00:00.34]            at Reqnroll.xUnit.ReqnrollPlugin.XUnitRuntimeProvider.TestPending(String message)
+[xUnit.net 00:00:00.34]            at Reqnroll.ErrorHandling.ErrorProvider.ThrowPendingError(ScenarioExecutionStatus testStatus, String message)
+[xUnit.net 00:00:00.34]            at Reqnroll.Infrastructure.TestExecutionEngine.OnAfterLastStepAsync()
+[xUnit.net 00:00:00.34]            at Reqnroll.TestRunner.CollectScenarioErrorsAsync()
+[xUnit.net 00:00:00.34]            at ReqnrollSample.Tests.Features.CalculatorFeature.ScenarioCleanupAsync()
+[xUnit.net 00:00:00.34]         /work/repo/ReqnrollSample.Tests/Features/Calculator.feature(30,0): at ReqnrollSample.Tests.Features.CalculatorFeature.AStepNobodyWrote()
+[xUnit.net 00:00:00.34]         --- End of stack trace from previous location ---
+[xUnit.net 00:00:00.34]       Output:
+[xUnit.net 00:00:00.34]         Given a step nobody wrote
+[xUnit.net 00:00:00.34]         -&gt; undefined: No matching step definition found for the step. Use the following code to create one:
+[xUnit.net 00:00:00.34]                 [Given("a step nobody wrote")]
+[xUnit.net 00:00:00.34]                 public void GivenAStepNobodyWrote()
+[xUnit.net 00:00:00.34]                 {
+[xUnit.net 00:00:00.34]                     throw new PendingStepException();
+[xUnit.net 00:00:00.34]                 }
+[xUnit.net 00:00:00.34]
+[xUnit.net 00:00:00.35]   Finished:    ReqnrollSample.Tests
+Test 'Not today' was skipped in the test run.
+</StdOut>
+    </Output>
+    <RunInfos>
+      <RunInfo computerName="5714a9bcd455" outcome="Error" timestamp="2026-11-28T20:14:21.1197090+00:00">
+        <Text>[xUnit.net 00:00:00.31]     Divide(a: "4", b: "2", result: "3", __pickleIndex: "4", exampleTags: []) [FAIL]</Text>
+      </RunInfo>
+      <RunInfo computerName="5714a9bcd455" outcome="Error" timestamp="2026-11-28T20:14:21.1428251+00:00">
+        <Text>[xUnit.net 00:00:00.33]     Add wrongly [FAIL]</Text>
+      </RunInfo>
+      <RunInfo computerName="5714a9bcd455" outcome="Warning" timestamp="2026-11-28T20:14:21.1447748+00:00">
+        <Text>[xUnit.net 00:00:00.34]     Not today [SKIP]</Text>
+      </RunInfo>
+      <RunInfo computerName="5714a9bcd455" outcome="Error" timestamp="2026-11-28T20:14:21.1461595+00:00">
+        <Text>[xUnit.net 00:00:00.34]     A step nobody wrote [FAIL]</Text>
+      </RunInfo>
+      <RunInfo computerName="5714a9bcd455" outcome="Warning" timestamp="2026-11-28T20:14:21.1931057+00:00">
+        <Text>Data collector 'Blame' message: All tests finished running, Sequence file will not be generated.</Text>
+      </RunInfo>
+    </RunInfos>
+  </ResultSummary>
+</TestRun>

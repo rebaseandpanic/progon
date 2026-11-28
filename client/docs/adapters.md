@@ -31,7 +31,7 @@ live polling, the summary, `progon show`, exit codes. The result model is
 | `snapshot_extras(profile, selection, src)` | after the snapshot is complete, before the script; optional | `{name: bytes}` added to `/work/repo/.progon-run/`; may note in `selection` what the fragment needs; raise `UsageError` when a file cannot be made |
 | `environment(profile, ctx)` | script generation | extra environment for every stage |
 | `preparation(profile, ctx)` | script generation | shell commands before the profile's own `prepare` |
-| `state_files(profile)` | run preparation, script generation | plain names of the files that hold the tool's incremental state between runs; `[]` (default) for none |
+| `state_files(profile)` | run preparation, script generation | the entries that hold the tool's incremental state between runs: plain file names, or plain directory names ending in `/` (`mutants.out/`); `[]` (default) for none |
 | `test_fragment(profile, selection, ctx)` | script generation | shell that runs the tests in `ctx.workdir`, writes reports to `ctx.report_dir` and the native exit code to `ctx.exit_file` |
 | `finalize_fragment(profile)` | script generation; optional | shell lines of a `finalize` stage after the test stage (the fenced wrapper's checks, `base.FENCE_FINALIZE`); default none |
 | `progress_awk()` | script generation | an awk program for live progress, or `None` |
@@ -62,7 +62,8 @@ Rules:
   (`incremental` is not `false`), `ctx.state_dir` (`/work/results/progon/state`)
   is set and holds the files as the last run left them; on the first run and with
   `--fresh` it is empty, and the tool writes the state for the next run there. The
-  fragment points the tool at them there and the tool rewrites them. `ctx.state_dir`
+  fragment points the tool at them there and the tool rewrites them. A directory entry
+  `name/` is `ctx.state_dir/name`, kept and restored as a whole tree. `ctx.state_dir`
   is None only without state files or with `incremental = false`: the fragment then
   runs the tool without incremental state. The core only copies these files
   (`progon/state.py`); see ["Incremental state"](profiles.md#incremental-state).
@@ -99,6 +100,86 @@ directory that the fragment writes the tool's console to; while the test stage
 runs, its last line is the stage's activity in heartbeat lines and `progon status`
 (the build inside `dotnet test`, a mutation tool's initial run). A tool that writes progress only to a log file can
 run a monitor loop in its fragment instead (see `stryker_net.py`).
+
+## The shared JUnit layer (`progon/adapters/junit.py`)
+
+A tool that writes JUnit XML (Gradle, Maven Surefire, cargo-nextest, PHPUnit, CTest, the
+Node test runner, pytest, Vitest) needs no parser of its own. The layer reads the
+common dialects into the normalized model; the adapter keeps what is the tool's: the
+command, its narrowing (passed to the tool as the caller gave it; the layer reads what
+the tool wrote for that run), where the files land and which hooks apply.
+
+**Collecting the files.** `clear_fragment(globs)` is the runner line that removes
+matching files left in the snapshot before the tool runs; `copy_fragment(globs)` copies
+every matching regular file the tool wrote into the report directory as
+`junit/<n>.xml`, with `junit.tsv` mapping n to its path, and lists a matching file it
+could not copy in `junit-failed.txt`; `parse_copied(report_dir, **options)` reads them
+back as `(tests, paths)` and raises ValueError (a collection failure) for a file that
+could not be copied or a row that names no copied file. Globs are relative to the working
+directory, without spaces, quotes or `..`. The shell adapter's option `junit` is these
+three calls.
+
+**Reading.** `parse_file(path, suite_from, location_from, locate, default_suite)` for one
+file, `parse_files(paths, ...)` and `parse_dir(directory, pattern, ...)` for the files of
+one run:
+
+| What the file says | Record |
+|---|---|
+| `<testsuites>`/`<testsuite>` nesting | the suite is the innermost `<testsuite>`; `suite_from="classname"` takes the case's `classname` instead (JVM classes, pytest modules); a case outside any suite belongs to `default_suite` (the file's stem) |
+| `<failure>`, `<error>` | failed; `rawStatus` the element's name |
+| `<skipped>`, or `status="disabled"`/`notrun`/`skipped`/`ignored` (CTest writes a disabled test with the status only) | skipped, with the reason when the file has one |
+| `<skipped type="todo">` (Node) | passed, `rawStatus` `todo`, also when the case holds a failure: the runner does not count it |
+| `<flakyFailure>`/`<flakyError>` in a passed case, `<rerunFailure>`/`<rerunError>` in a failed one (Surefire, nextest) | `extra.attempts`; a passed case with earlier failed attempts also `extra.flaky` and `rawStatus` `flaky` |
+| `time` | milliseconds, also a locale-formatted `0,25` or `1,234.5` |
+
+`message` is the failure's `message` attribute, unless it is missing or only a header
+(Rust's `thread '...' panicked at ...`): then it is the first paragraph of the body,
+without the line naming the test (PHPUnit writes `Class::method` first) and the panic
+header. Every `<testcase>` is a result of its own; cases are never merged, also not two
+of one name in one or several files. A flaky test is seen only through the
+`flakyFailure`/`rerunFailure` elements inside its case. So the reruns Surefire writes as
+separate cases with `@Nested` classes (the first run of a class in the nested class's
+file, each rerun as a case of its own in the class's file) count as separate results: a
+test that failed and then passed on the rerun is a failure. That red is false, but safe:
+merging by name could let a pass hide an independent failure of the same name.
+
+**Location.** For a failed case `locate(Failure)` is asked first and overrides the
+case's own `file`/`line` (for PHPUnit the line of the test method); it gets `name`,
+`classname`, `file`, the failure `text` and the test's `output` (system-out and
+system-err). Then the case's attributes; `location_from(text)`, the older hook, is asked
+only for a case without a line. Paths under `/work/repo/`
+become snapshot paths. Two hooks come with the layer: `locate_path_line`, the first
+`file.ext:LINE` of the failure inside the snapshot (a PHPUnit assertion line, a Rust
+panic, a Node stack), else of the output (CTest); `java_frame(roots, base)`, the frame of
+the test's own class, the exact (nested) class first (`at pkg.Class.method(File.java:N)`,
+also with Gradle's `app//` loader prefix), as `<root>/<package path>/File.java` under the
+first of `roots` where `base` (the local source tree) holds that file, else the package
+path alone.
+
+What the JUnit file does not say stays unknown: nextest leaves `#[ignore]` tests out of
+the file, Gradle and PHPUnit write a bare `<skipped/>` without the reason (PHPUnit's
+TeamCity stream has it), CTest's message is the verdict word (`Failed`, `Timeout`) with
+the test's output in `extra.output`.
+
+**Live progress.** JUnit files are written at the end, so per-test progress comes from
+the console. `progress_program(rules, default_suite)` builds the awk filter of "Live
+progress" from `ProgressRule(pattern, kind, head, tail, separator)`s, first matching
+rule wins: `pattern` is a POSIX ERE that selects a line; `kind` is `pass`, `fail` or
+`skip`, or `suite-start`/`suite-end` for a tool that announces suites (a stack: tests
+belong to the innermost; a closed suite is finished); the name is the line without the
+ERE `head` at its start and `tail` at its end; with `separator`, the text before its
+first occurrence is the suite. A test is counted once by suite and name, by the first
+line that matches, so a recap of failures at the end is not counted again: the rules
+must therefore match only a test's final outcome, never an intermediate attempt (for
+nextest, a line with the `(n/m)` counter, not `TRY 1 FAIL ... (───)`). A tool that prints
+no line telling a final outcome from an attempt gets no per-test rules: its live progress
+stays per script or per suite. For example, cargo-nextest's
+`PASS [   0.003s] (1/5) sample tests::adds` with a rule that removes everything up to
+the `(n/m) ` counter and `separator = " "`, PHPUnit's `--teamcity` messages with
+`suite-start`/`suite-end` rules on `testSuiteStarted`/`testSuiteFinished` and
+`testFinished` as `pass` (a test already counted by its `testFailed` or `testIgnored` is
+not counted again), Gradle's `testLogging` lines `CalcTest > adds() PASSED` with
+`separator = " > "`. `tests/test_junit.py` runs such rules over real consoles.
 
 ## Worked example: the Go adapter (`progon/adapters/go.py`)
 
@@ -157,8 +238,9 @@ of the tests fail). The mutation part is `None` when the tool wrote no report. A
 tool that writes a mutation-testing-elements report is read with `parse_mte`;
 `gomutants.py` and `stryker_js.py` are the shortest examples.
 
-For `--since`, `apply_since` receives `{"ref", "base", "changes"}`: either turn
-`changes` (line ranges) into the tool's own targets, or set
+For `--since`, `apply_since` receives `{"ref", "base", "changes", "deletions"}`
+(`deletions`: per file, the new-side lines after which lines were only removed,
+0 before the first line): either turn `changes` (line ranges) into the tool's own targets, or set
 `selection["since"] = {"ref", "base", "needs_patch": True, ...}`. With
 `needs_patch`, or with a line selection (`selection["lines"]`), the runner
 script gets the stage `since` before the fixtures and `since-repo` after

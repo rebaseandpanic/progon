@@ -1,0 +1,13 @@
+    calc.core.x_clamp__mutmut_1: not checked
+    calc.core.x_clamp__mutmut_2: not checked
+    calc.core.x_sign__mutmut_1: survived
+    calc.core.x_sign__mutmut_2: survived
+    calc.core.x_sign__mutmut_3: killed
+    calc.core.x_sign__mutmut_4: survived
+    calc.core.x_sign__mutmut_5: survived
+    calc.core.x_sign__mutmut_6: killed
+    calc.core.x_sign__mutmut_7: killed
+    calc.core.x_sign__mutmut_8: survived
+    calc.core.x_sign__mutmut_9: survived
+    calc.core.xǁMeterǁ__init____mutmut_1: not checked
+    calc.core.xǁMeterǁover__mutmut_1: not checked

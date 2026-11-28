@@ -1,0 +1,9 @@
+PROGON-ROBOT-TEST	PASS	Tests.Calc	Add Works
+PROGON-ROBOT-TEST	FAIL	Tests.Calc	Add Fails
+PROGON-ROBOT-TEST	FAIL	Tests.Calc	Divide By Zero
+PROGON-ROBOT-TEST	SKIP	Tests.Calc	Not Today
+PROGON-ROBOT-TEST	FAIL	Tests.Calc	Own Timeout
+PROGON-ROBOT-SUITE	Tests.Calc
+PROGON-ROBOT-TEST	PASS	Tests.Strings	Upper Works
+PROGON-ROBOT-TEST	FAIL	Tests.Strings	Nested Keyword Fails
+PROGON-ROBOT-SUITE	Tests.Strings

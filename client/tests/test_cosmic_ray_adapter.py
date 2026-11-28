@@ -1,0 +1,505 @@
+"""Cosmic Ray adapter: real output of Cosmic Ray 8.9.0 over tests/samples/python-cosmic-ray (pytest 8.3, Python 3.12).
+
+- `cosmic-ray/`: a fresh run of the sample: `dump.jsonl`, `baseline.jsonl`, `stream.log`, the live
+  `survivors.tsv`, and the kept session with its `cosmic-ray-files.json`.
+- `cosmic-ray-reused/`: the next run without a change (the kept session reused).
+- `cosmic-ray-stale/`: a run after a test was added (the kept session not reused).
+- `cosmic-ray-since/`: `--since HEAD~1` after `return 0` in `sign` became `return 0 * v` (line 14).
+- `initial-run/cosmic-ray/`: the baseline after `clamp(5, 0, 3) == 3` became `== 4` in the test.
+
+The sample never checks `sign(0)`, the boundaries of `clamp` and `over`, or a negative `countdown`, so the
+mutants of those lines survive; mutating `n -= 1` in `countdown` makes the loop endless (Cosmic Ray's timeout).
+"""
+
+import contextlib
+import io
+import json
+import os
+import shutil
+import sqlite3
+import subprocess
+import tempfile
+import textwrap
+import unittest
+from pathlib import Path
+
+from progon.adapters import cosmic_ray_run
+from progon.adapters.base import TestContext
+from progon.adapters.cosmic_ray import CosmicRayAdapter, initial_failures, parse_dump, python_glob_match
+from progon.errors import ProgonError, UsageError
+from progon.profile import load_profile
+
+FIXTURES = Path(__file__).parent / "fixtures" / "mutation"
+SAMPLE = Path(__file__).parent / "samples" / "python-cosmic-ray"
+# The lines of the sample whose mutants the tests cannot kill (see the module docstring).
+SURVIVING_LINES = {2, 4, 10, 12, 14, 19, 30}
+ENDLESS_LOOP_LINE = 20
+
+PROFILE = """
+schema = 1
+root = "repo"
+[defaults]
+adapter = "cosmic-ray"
+image = "python:3.12"
+timeout_seconds = 900
+test_timeout_seconds = 300
+[kind.mutation]
+%s
+"""
+
+
+def git(repo, *args):
+    subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+                   check=True, capture_output=True)
+
+
+class DumpTest(unittest.TestCase):
+    def test_survivors_timeout_and_killed_mutants_of_the_sample(self):
+        mutants, filtered = parse_dump(FIXTURES / "cosmic-ray" / "dump.jsonl")
+        self.assertEqual(filtered, 0)
+        self.assertEqual({m["location"]["start"]["line"] for m in mutants if m["status"] == "Survived"},
+                         SURVIVING_LINES)
+        timeouts = [m for m in mutants if m["status"] == "Timeout"]
+        self.assertEqual([(m["file"], m["location"]["start"]["line"]) for m in timeouts],
+                         [("calc/core.py", ENDLESS_LOOP_LINE)])
+        self.assertEqual({m["status"] for m in mutants}, {"Killed", "Survived", "Timeout"})
+
+    def test_a_survivor_has_its_operator_column_replacement_and_source_line(self):
+        mutants, _ = parse_dump(FIXTURES / "cosmic-ray" / "dump.jsonl")
+        survivor = next(m for m in mutants if m["status"] == "Survived" and m["location"]["start"]["line"] == 4)
+        self.assertEqual((survivor["mutatorName"], survivor["location"]["start"]["column"], survivor["replacement"],
+                          survivor["sourceLine"]),
+                         ("core/ReplaceComparisonOperator_Gt_GtE", 10, "if v >= hi:", "if v > hi:"))
+
+    def test_paths_are_repository_relative_with_the_workdir_prefix(self):
+        mutants, _ = parse_dump(FIXTURES / "cosmic-ray" / "dump.jsonl", "lib/")
+        self.assertEqual({m["file"] for m in mutants}, {"lib/calc/core.py"})
+
+    def test_since_leaves_out_the_mutants_cr_filter_git_skipped(self):
+        _, _, mutation = CosmicRayAdapter().collect(FIXTURES / "cosmic-ray-since", {},
+                                                    {"targets": ["calc/core.py"], "since": {"ref": "HEAD~1"}})
+        self.assertEqual({m["location"]["start"]["line"] for m in mutation["mutants"]}, {14})
+        self.assertIn("outside them left out (cr-filter-git)", mutation["notes"][0])
+
+    def test_other_outcomes(self):
+        lines = [
+            [{"job_id": "a", "mutations": [_mutation(3)]}, None],
+            [{"job_id": "b", "mutations": [_mutation(4)]}, {"worker_outcome": "exception", "output": "Trace\nOSError: x",
+                                                           "test_outcome": "incompetent", "diff": None}],
+            [{"job_id": "c", "mutations": [_mutation(5)]}, {"worker_outcome": "no-test", "output": None,
+                                                           "test_outcome": None, "diff": None}],
+            [{"job_id": "d", "mutations": [_mutation(6)]}, {"worker_outcome": "skipped", "output": "Filtered pragma",
+                                                           "test_outcome": None, "diff": None}],
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "dump.jsonl"
+            path.write_text("".join(json.dumps(line) + "\n" for line in lines))
+            mutants, filtered = parse_dump(path)
+        self.assertEqual(filtered, 0)
+        self.assertEqual([(m["id"], m["status"]) for m in mutants],
+                         [("a", "Pending"), ("b", "RuntimeError"), ("c", "Ignored"), ("d", "Ignored")])
+        self.assertIn("OSError: x", mutants[1]["statusReason"])
+
+
+def _mutation(row):
+    return {"module_path": "calc/core.py", "operator_name": "core/NumberReplacer", "occurrence": 0,
+            "start_pos": [row, 4], "end_pos": [row, 5], "operator_args": {}, "definition_name": "f"}
+
+
+class BaselineTest(unittest.TestCase):
+    def test_a_red_suite_stops_the_run_and_its_failure_is_named(self):
+        tests = initial_failures(FIXTURES / "initial-run" / "cosmic-ray" / "baseline.jsonl")
+        self.assertEqual([(t["suite"], t["name"], t["message"], t["rawStatus"]) for t in tests],
+                         [(["tests/test_core.py"], "test_clamp", "assert 3 == 4", "initial-run")])
+        tests, _, mutation = CosmicRayAdapter().collect(FIXTURES / "initial-run" / "cosmic-ray", {}, {"targets": []})
+        self.assertEqual(len(tests), 1)
+        self.assertIsNone(mutation)
+
+    def test_a_green_baseline_is_no_failure(self):
+        self.assertEqual(initial_failures(FIXTURES / "cosmic-ray" / "baseline.jsonl"), [])
+
+
+class KeptSessionTest(unittest.TestCase):
+    """`carry` against the real kept session: a new session holds the same mutations under new job ids, as
+    `cosmic-ray init` makes them, without results."""
+
+    def setUp(self):
+        self.directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.directory)
+        self.kept = self.directory / "kept.sqlite"
+        shutil.copyfile(FIXTURES / "cosmic-ray" / "cosmic-ray-session.sqlite", self.kept)
+        self.session = self.directory / "session.sqlite"
+        shutil.copyfile(self.kept, self.session)
+        connection = sqlite3.connect(self.session)
+        with connection:
+            connection.execute("delete from work_results")
+            for (job,) in connection.execute("select job_id from work_items").fetchall():
+                connection.execute("update mutation_specs set job_id = ? where job_id = ?", ("new-" + job, job))
+                connection.execute("update work_items set job_id = ? where job_id = ?", ("new-" + job, job))
+        connection.close()
+        self.files = json.loads((FIXTURES / "cosmic-ray" / "cosmic-ray-files.json").read_text())
+
+    def carry(self, files):
+        (self.directory / "kept-files.json").write_text(json.dumps(self.files))
+        (self.directory / "files.json").write_text(json.dumps(files))
+        with contextlib.redirect_stdout(io.StringIO()) as printed:
+            cosmic_ray_run.carry(str(self.kept), str(self.session), str(self.directory / "kept-files.json"),
+                                 str(self.directory / "files.json"), str(self.directory / "reused.txt"))
+        self.printed = printed.getvalue()
+        connection = sqlite3.connect(self.session)
+        rows = connection.execute("select s.start_pos_row, s.operator_name, r.test_outcome from work_results r "
+                                  "join mutation_specs s on s.job_id = r.job_id").fetchall()
+        connection.close()
+        return rows
+
+    def kept_killed(self):
+        connection = sqlite3.connect(self.kept)
+        rows = connection.execute("select s.start_pos_row, s.operator_name, r.test_outcome from work_results r "
+                                  "join mutation_specs s on s.job_id = r.job_id where r.test_outcome = 'KILLED'"
+                                  ).fetchall()
+        connection.close()
+        return rows
+
+    def test_an_unchanged_fingerprint_reuses_the_killed_results_and_tests_survivors_again(self):
+        rows = self.carry(dict(self.files))
+        self.assertEqual(sorted(rows), sorted(self.kept_killed()))
+        self.assertNotIn("SURVIVED", {r[2] for r in rows})
+        self.assertEqual((self.directory / "reused.txt").read_text().strip(), str(len(rows)))
+
+    def test_any_change_reuses_nothing(self):
+        # Another module the mutated one may import, a test, the mutated module, a mode, a setting.
+        self.files["calc/shape.py"] = "1" * 64 + " 644"
+        changes = {"calc/shape.py": "2" * 64 + " 644", "tests/test_core.py": "0" * 64,
+                   "calc/core.py": "0" * 64, "\0settings": "{}"}
+        for name, value in changes.items():
+            with self.subTest(changed=name):
+                self.assertEqual(self.carry(dict(self.files, **{name: value})), [])
+                self.assertIn("kept state not reused", self.printed)
+                self.assertIn(name.replace("\0", ""), self.printed)
+
+    def test_a_link_out_of_the_tree_reuses_nothing(self):
+        files = dict(self.files, **{"\0uncomparable": "data/outside"})
+        self.files = dict(files)
+        self.assertEqual(self.carry(files), [])
+        self.assertIn("data/outside is a link that leads out of the tree", self.printed)
+
+    def test_the_summary_names_the_reuse(self):
+        _, _, mutation = CosmicRayAdapter().collect(FIXTURES / "cosmic-ray-reused", {}, {"targets": []})
+        self.assertIn("48 killed result(s) reused from the kept session", mutation["notes"][0])
+        _, _, stale = CosmicRayAdapter().collect(FIXTURES / "cosmic-ray-stale", {}, {"targets": []})
+        self.assertNotIn("notes", stale)
+
+
+class FingerprintTest(unittest.TestCase):
+    def setUp(self):
+        self.directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.directory)
+        self.root = self.directory / "repo"
+        for name in ("calc/core.py", ".progon-run/x", ".git/HEAD", "data/.hidden", "data/a.txt", "data/b.txt"):
+            (self.root / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / name).write_text(name)
+        self.settings = self.directory / "settings.json"
+        self.settings.write_text('{"env": {"API_TOKEN": "s3cret"}}')
+        self.env = self.directory / "prepare.env"
+        self.env.write_text("MODE=fast\n")
+
+    def fingerprint(self):
+        out = self.directory / "out.json"
+        cosmic_ray_run.fingerprint(str(self.root), str(self.settings), str(self.env), str(out))
+        self.text = out.read_text()
+        return json.loads(self.text)
+
+    def test_files_modes_and_settings_without_the_tooling_and_git(self):
+        first = self.fingerprint()
+        self.assertEqual(sorted(k for k in first if not k.startswith("\0")),
+                         ["calc/core.py", "data/.hidden", "data/a.txt", "data/b.txt"])
+        os.chmod(self.root / "calc/core.py", 0o755)
+        self.assertNotEqual(self.fingerprint()["calc/core.py"], first["calc/core.py"])
+
+    def test_values_are_kept_as_digests_only(self):
+        self.fingerprint()
+        self.assertNotIn("s3cret", self.text)
+        self.assertNotIn("fast", self.text)
+
+    def test_what_prepare_exported_is_an_input(self):
+        first = self.fingerprint()
+        self.env.write_text("MODE=slow\n")
+        self.assertNotEqual(self.fingerprint()["\0prepare-env"], first["\0prepare-env"])
+
+    def test_a_link_is_its_text_and_one_out_of_the_tree_cannot_be_compared(self):
+        os.symlink("a.txt", self.root / "data/current")
+        first = self.fingerprint()
+        self.assertEqual(first["data/current"], "link a.txt")
+        self.assertNotIn("\0uncomparable", first)
+        os.symlink("b.txt", self.root / "data/next")
+        os.replace(self.root / "data/next", self.root / "data/current")
+        self.assertNotEqual(self.fingerprint()["data/current"], first["data/current"])
+        os.symlink("/etc", self.root / "data/outside")
+        self.assertEqual(self.fingerprint()["\0uncomparable"], "data/outside")
+
+
+class BaselineCheckTest(unittest.TestCase):
+    def check(self, lines):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "baseline.jsonl"
+            if lines is not None:
+                path.write_text("".join(json.dumps(line) + "\n" for line in lines))
+            with contextlib.redirect_stdout(io.StringIO()):
+                return cosmic_ray_run.baseline_check(str(path))
+
+    def test_only_one_passed_baseline_lets_the_run_go_on(self):
+        passed = json.loads((FIXTURES / "cosmic-ray" / "baseline.jsonl").read_text())
+        failed = json.loads((FIXTURES / "initial-run" / "cosmic-ray" / "baseline.jsonl").read_text())
+        incompetent = [passed[0], {"worker_outcome": "normal", "output": "FileNotFoundError: pytest",
+                                   "test_outcome": "incompetent", "diff": None}]
+        exception = [passed[0], {"worker_outcome": "exception", "output": "Traceback", "test_outcome": "incompetent",
+                                 "diff": None}]
+        self.assertEqual(self.check([passed]), 0)
+        for name, lines in {"failed": [failed], "incompetent": [incompetent], "exception": [exception],
+                            "empty": [], "two": [passed, passed], "no result": [[passed[0], None]],
+                            "missing": None}.items():
+            with self.subTest(name):
+                self.assertEqual(self.check(lines), 1)
+
+    def test_an_incompetent_baseline_is_a_failure_of_the_run(self):
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / "baseline.jsonl").write_text(json.dumps(
+                [{"job_id": "baseline", "mutations": []}, {"worker_outcome": "normal", "test_outcome": "incompetent",
+                                                           "output": "Traceback\nFileNotFoundError: pytest",
+                                                           "diff": None}]) + "\n")
+            tests, _, mutation = CosmicRayAdapter().collect(directory, {}, {"targets": []})
+        self.assertEqual([(t["name"], t["rawStatus"]) for t in tests], [("(baseline)", "initial-run")])
+        self.assertIn("FileNotFoundError: pytest", tests[0]["message"])
+        self.assertIsNone(mutation)
+
+
+FAKE_CONFIG = """import json, tomllib
+
+
+def load_config(path):
+    with open(path, "rb") as handle:
+        return tomllib.load(handle)["cosmic-ray"]
+
+
+def serialize_config(config):
+    return json.dumps(config)
+"""
+
+# `cosmic-ray`: records its subcommand; `dump` of the baseline session prints $STUB_BASELINE (or fails when unset).
+STUB = """#!/bin/sh
+while [ "${1#-}" != "$1" ]; do shift; done
+echo "$1" >> "$STUB_LOG"
+case "$1" in
+  dump) case "$2" in *baseline*) [ -n "${STUB_BASELINE:-}" ] || exit 1; printf '%s\\n' "$STUB_BASELINE" ;; esac ;;
+esac
+exit 0
+"""
+
+
+@unittest.skipUnless(shutil.which("sh"), "sh is not installed in this environment")
+class RunnerTest(unittest.TestCase):
+    """The generated fragment in sh, with stubs for `cosmic-ray` and Cosmic Ray's config module."""
+
+    def setUp(self):
+        self.directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.directory)
+        for name in ("W", "P", "report", "state", "bin", "lib/cosmic_ray", "repo/.progon-run"):
+            (self.directory / name).mkdir(parents=True)
+        (self.directory / "lib/cosmic_ray/__init__.py").write_text("")
+        (self.directory / "lib/cosmic_ray/config.py").write_text(FAKE_CONFIG)
+        (self.directory / "bin/cosmic-ray").write_text(STUB)
+        os.chmod(self.directory / "bin/cosmic-ray", 0o755)
+        shutil.copyfile(SAMPLE / "cosmic-ray.toml", self.directory / "repo/cosmic-ray.toml")
+        (self.directory / "repo/.progon-run/cosmic-ray-settings.json").write_text("{}")
+        self.kept = self.directory / "state" / "cosmic-ray-session.sqlite"
+        self.kept.write_text("the kept session")
+
+    def run_fragment(self, baseline, state=True):
+        path = self.directory / "sample.toml"
+        path.write_text(textwrap.dedent(PROFILE % ""))
+        profile = load_profile(path, "mutation")
+        ctx = TestContext(str(self.directory / "repo"), str(self.directory / "report"), str(self.directory / "exit"),
+                          str(self.directory / "W"), str(self.directory), 1, repo_dir=str(self.directory / "repo"),
+                          state_dir=str(self.directory / "state") if state else None)
+        script = "\n".join(["set -u", "W=%s" % (self.directory / "W"), "P=%s" % (self.directory / "P"),
+                            "cd %s" % (self.directory / "repo"),
+                            CosmicRayAdapter().test_fragment(profile, {"targets": []}, ctx)])
+        env = dict(os.environ, PATH="%s:%s" % (self.directory / "bin", os.environ.get("PATH", "")),
+                   PYTHONPATH=str(self.directory / "lib"), STUB_LOG=str(self.directory / "log"))
+        if baseline is not None:
+            env["STUB_BASELINE"] = json.dumps(baseline)
+        subprocess.run(["sh", "-c", script], env=env, capture_output=True, check=True, timeout=60)
+        log = (self.directory / "log").read_text().split() if (self.directory / "log").is_file() else []
+        return log, (self.directory / "exit").read_text().strip()
+
+    def test_an_incompetent_baseline_stops_the_run_and_keeps_the_state(self):
+        baseline = [{"job_id": "baseline", "mutations": []},
+                    {"worker_outcome": "normal", "test_outcome": "incompetent", "output": "no pytest", "diff": None}]
+        log, code = self.run_fragment(baseline)
+        self.assertEqual((log, code), (["baseline", "dump"], "1"))
+        self.assertEqual(self.kept.read_text(), "the kept session")
+        self.assertIn("the baseline did not pass", (self.directory / "report" / "stream.log").read_text())
+
+    def test_a_baseline_that_cannot_be_dumped_stops_the_run(self):
+        log, code = self.run_fragment(None)
+        self.assertEqual((log, code), (["baseline", "dump"], "1"))
+        self.assertEqual(self.kept.read_text(), "the kept session")
+
+    def test_a_passed_baseline_lets_the_mutants_run(self):
+        baseline = json.loads((FIXTURES / "cosmic-ray" / "baseline.jsonl").read_text())
+        log, code = self.run_fragment(baseline, state=False)
+        self.assertEqual((log, code), (["baseline", "dump", "init", "exec", "dump"], "0"))
+
+
+class ProgressTest(unittest.TestCase):
+    def test_done_total_and_survivors_from_the_session(self):
+        with tempfile.TemporaryDirectory() as directory:
+            seen = set()
+            session = str(FIXTURES / "cosmic-ray" / "cosmic-ray-session.sqlite")
+            self.assertTrue(cosmic_ray_run.progress_once(session, directory, "", seen))
+            self.assertTrue(cosmic_ray_run.progress_once(session, directory, "", seen))
+            mutants = (Path(directory) / "mutants.tsv").read_text()
+            rows = [line.split("\t") for line in (Path(directory) / "survivors.tsv").read_text().splitlines()]
+        dumped, _ = parse_dump(FIXTURES / "cosmic-ray" / "dump.jsonl")
+        survived = sum(1 for m in dumped if m["status"] == "Survived")
+        self.assertEqual(mutants, "%d\t%d\t%d\n" % (len(dumped), len(dumped), survived))
+        self.assertEqual(len(rows), survived)  # each once, though read twice
+        self.assertIn(["calc/core.py", "4", "core/ReplaceComparisonOperator_Gt_GtE", "if v >= hi:"], rows)
+        self.assertEqual({int(r[1]) for r in rows}, SURVIVING_LINES)
+
+    def test_a_session_that_cannot_be_read_is_no_progress(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.assertFalse(cosmic_ray_run.progress_once(directory + "/missing.sqlite", directory, "", set()))
+
+
+@unittest.skipUnless(shutil.which("git"), "git is not installed in this environment")
+class SelectionTest(unittest.TestCase):
+    def setUp(self):
+        self.directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.directory)
+        self.repo = self.directory / "repo"
+        shutil.copytree(SAMPLE, self.repo, ignore=shutil.ignore_patterns("__pycache__"))
+        (self.repo / "calc" / "shape.py").write_text("def area(w, h):\n    return w * h\n")
+        (self.repo / "calc" / "generated.py").write_text("X = 1\n")
+        config = (self.repo / "cosmic-ray.toml").read_text()
+        (self.repo / "cosmic-ray.toml").write_text(config.replace("excluded-modules = []",
+                                                                  'excluded-modules = ["calc/gen*.py"]'))
+        git(self.repo, "init", "-q")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "sample")
+
+    def profile(self, kind=""):
+        path = self.directory / "sample.toml"
+        path.write_text(textwrap.dedent(PROFILE % kind))
+        return load_profile(path, "mutation")
+
+    def files(self):
+        from progon.snapshot import snapshot_files
+        return snapshot_files(self.profile().sources)
+
+    def test_targets_are_module_paths(self):
+        profile = self.profile()
+        selection, _ = CosmicRayAdapter().check_targets({"targets": ["calc/core.py", "./calc"]}, profile,
+                                                        self.files(), {})
+        self.assertEqual(selection["targets"], ["calc/core.py", "calc"])
+        for target in ("calc/nope.py", "calc/core.py:3-9", "calc/*.py", "nope/"):
+            with self.subTest(target=target), self.assertRaises(UsageError):
+                CosmicRayAdapter().check_targets({"targets": [target]}, profile, self.files(), {})
+
+    def test_split_units_are_the_modules_of_the_config_less_exclusions_and_empty_files(self):
+        units = CosmicRayAdapter().enumerate_units({"targets": []}, self.profile(), self.files())
+        self.assertEqual([name for name, _ in units], ["calc/core.py", "calc/shape.py"])
+        self.assertEqual(dict(units)["calc/shape.py"], 2)
+
+    def test_named_paths_split_into_their_modules_each_once(self):
+        profile = self.profile()
+        units = CosmicRayAdapter().split_units({"targets": ["calc", "calc/core.py"]}, profile, True, None, self.files())
+        self.assertEqual([name for name, _ in units], ["calc/core.py", "calc/shape.py"])
+        units = CosmicRayAdapter().split_units({"targets": ["calc/shape.py"]}, profile, True, None, self.files())
+        self.assertEqual(units, [("calc/shape.py", 2)])
+
+    def test_since_targets_the_changed_modules_only(self):
+        since = {"ref": "main", "base": "abc", "changes": {"calc/core.py": [[14, 14]], "tests/test_core.py": [[1, 2]],
+                                                           "calc/generated.py": [[1, 1]]}}
+        selection = CosmicRayAdapter().apply_since({"targets": [], "since": None}, since, self.profile())
+        self.assertEqual(selection["targets"], ["calc/core.py"])
+        self.assertEqual(selection["since"]["lines"], {"calc/core.py": [[14, 14]]})
+        self.assertTrue(selection["since"]["needs_patch"])
+        units = CosmicRayAdapter().split_units(selection, self.profile(), False, since, self.files())
+        self.assertEqual(units, [("calc/core.py", 1)])
+
+    def test_since_refuses_a_module_path_cr_filter_git_cannot_read(self):
+        since = {"ref": "main", "base": "abc", "changes": {"calc/my module.py": [[1, 1]]}}
+        (self.repo / "calc" / "my module.py").write_text("def f():\n    return 1\n")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "space")
+        with self.assertRaises(UsageError):
+            CosmicRayAdapter().apply_since({"targets": [], "since": None}, since, self.profile())
+
+    def test_since_without_a_changed_module_is_refused(self):
+        since = {"ref": "main", "base": "abc", "changes": {"tests/test_core.py": [[1, 2]]}}
+        with self.assertRaises(UsageError):
+            CosmicRayAdapter().apply_since({"targets": [], "since": None}, since, self.profile())
+
+    def test_a_missing_config_is_refused(self):
+        profile = self.profile('[kind.mutation.options]\nconfig = "other.toml"')
+        with self.assertRaises(UsageError):
+            CosmicRayAdapter().enumerate_units({"targets": []}, profile, self.files())
+
+    def test_workers_are_refused(self):
+        with self.assertRaises(ProgonError):
+            self.profile("[kind.mutation.options]\nworkers = 2")
+
+
+class ExclusionGlobTest(unittest.TestCase):
+    def test_excluded_modules_match_as_python_glob_does(self):
+        cases = [
+            ("calc/{left,right}.py", "calc/left.py", False),  # braces are literal in glob.glob
+            ("calc/{left,right}.py", "calc/{left,right}.py", True),
+            ("calc/[lr]*.py", "calc/left.py", True),
+            ("calc/*.py", "calc/sub/x.py", False),
+            ("calc/**/*.py", "calc/x.py", True),
+            ("calc/**/*.py", "calc/sub/deep/x.py", True),
+            ("calc/**", "calc/sub/x.py", True),
+            ("**/*.py", "calc/.hidden/x.py", False),  # wildcards skip names starting with "."
+            ("calc/*.py", "calc/.x.py", False),
+            ("calc/.*.py", "calc/.x.py", True),
+            ("./calc/x.py", "calc/x.py", True),
+            ("calc", "calc/x.py", False),  # a directory is not its files: glob lists the directory itself
+            ("calc/x.py/", "calc/x.py", False),  # a trailing slash lists directories only
+        ]
+        for pattern, path, expected in cases:
+            with self.subTest(pattern=pattern, path=path):
+                self.assertEqual(python_glob_match(pattern, path), expected)
+
+
+class FragmentTest(unittest.TestCase):
+    def fragment(self, selection, state_dir=None):
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        path = directory / "sample.toml"
+        path.write_text(textwrap.dedent(PROFILE % ""))
+        profile = load_profile(path, "mutation")
+        ctx = TestContext("/work/repo", "/work/results/cosmic-ray", "/work/results/progon/test-exit", "/work/.progon",
+                          "/work/results", 2, repo_dir="/work/repo", state_dir=state_dir)
+        text = CosmicRayAdapter().test_fragment(profile, selection, ctx)
+        return text[text.index("progon_cosmic_ray() {"):]  # the steps, without the helper's source
+
+    def test_since_runs_cr_filter_git_against_the_base_of_the_change(self):
+        text = self.fragment({"targets": ["calc/core.py"], "since": {"ref": "main"}})
+        self.assertIn("--module-path calc/core.py --git-branch progon-since-base", text)
+        self.assertIn('cr-filter-git --config "$W/cosmic-ray.toml"', text)
+        self.assertIn("git config core.quotePath false", text)
+        self.assertNotIn(" carry ", text)
+
+    def test_kept_state_is_carried_into_a_new_session(self):
+        text = self.fragment({"targets": []}, state_dir="/work/results/progon/state")
+        self.assertIn('cosmic-ray init "$W/cosmic-ray.toml" "/work/results/progon/state/cosmic-ray-session.sqlite"',
+                      text)
+        self.assertIn(' carry "$W/kept.sqlite" ', text)
+        self.assertIn(" fingerprint /work/repo ", text)
+        self.assertNotIn("cr-filter-git", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

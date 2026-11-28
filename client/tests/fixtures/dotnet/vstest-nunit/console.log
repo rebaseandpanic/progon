@@ -1,0 +1,59 @@
+  NUnitSample.Tests -> /work/repo/NUnitSample.Tests/bin/Debug/net10.0/NUnitSample.Tests.dll
+Test run for /work/repo/NUnitSample.Tests/bin/Debug/net10.0/NUnitSample.Tests.dll (.NETCoreApp,Version=v10.0)
+A total of 1 test files matched the specified pattern.
+NUnit Adapter 6.3.1.0: Test execution started
+Running all tests in /work/repo/NUnitSample.Tests/bin/Debug/net10.0/NUnitSample.Tests.dll
+   NUnit3TestExecutor discovered 7 of 7 NUnit test cases using Current Discovery mode, Non-Explicit run
+Skipped: not today
+Data collector 'Blame' message: All tests finished running, Sequence file will not be generated.
+  Failed AddFails [30 ms]
+  Error Message:
+     Assert.That(Calculator.Add(2, 2), Is.EqualTo(5))
+  Expected: 5
+  But was:  4
+
+  Stack Trace:
+     at NUnitSample.Tests.CalculatorTests.AddFails() in /work/repo/NUnitSample.Tests/CalculatorTests.cs:line 17
+
+1)    at NUnitSample.Tests.CalculatorTests.AddFails() in /work/repo/NUnitSample.Tests/CalculatorTests.cs:line 17
+
+
+  Passed AddPasses [< 1 ms]
+  Passed DivideTheory(2,1,2) [< 1 ms]
+  Failed DivideTheory(4,2,3) [< 1 ms]
+  Error Message:
+     Assert.That(Calculator.Divide(a, b), Is.EqualTo(expected))
+  Expected: 3
+  But was:  2
+
+  Stack Trace:
+     at NUnitSample.Tests.CalculatorTests.DivideTheory(Int32 a, Int32 b, Int32 expected) in /work/repo/NUnitSample.Tests/CalculatorTests.cs:line 24
+   at InvokeStub_CalculatorTests.DivideTheory(Object, Span`1)
+
+1)    at NUnitSample.Tests.CalculatorTests.DivideTheory(Int32 a, Int32 b, Int32 expected) in /work/repo/NUnitSample.Tests/CalculatorTests.cs:line 24
+   at InvokeStub_CalculatorTests.DivideTheory(Object, Span`1)
+
+
+  Skipped Skipped [< 1 ms]
+  Failed Throws [1 ms]
+  Error Message:
+   System.DivideByZeroException : Attempted to divide by zero.
+  Stack Trace:
+     at NUnitSample.Tests.Calculator.Divide(Int32 a, Int32 b) in /work/repo/NUnitSample.Tests/CalculatorTests.cs:line 8
+   at NUnitSample.Tests.CalculatorTests.Throws() in /work/repo/NUnitSample.Tests/CalculatorTests.cs:line 27
+   at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+   at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)
+1)    at NUnitSample.Tests.Calculator.Divide(Int32 a, Int32 b) in /work/repo/NUnitSample.Tests/CalculatorTests.cs:line 8
+   at NUnitSample.Tests.CalculatorTests.Throws() in /work/repo/NUnitSample.Tests/CalculatorTests.cs:line 27
+   at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+   at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)
+
+  Passed Greets [< 1 ms]
+Results File: /work/results/dotnet/_e616434879e0_2026-11-28_20_14_20_net10.0.trx
+
+Test Run Failed.
+Total tests: 7
+     Passed: 3
+     Failed: 3
+    Skipped: 1
+ Total time: 0.5912 Seconds

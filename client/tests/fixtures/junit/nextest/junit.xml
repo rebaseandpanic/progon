@@ -1,0 +1,124 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="nextest-run" tests="5" skipped="0" failures="2" errors="0" uuid="5a38c62b-7fb1-45cc-8fbd-d807cf4a19a4" timestamp="2026-11-28T20:05:26.791+00:00" time="0.016">
+    <testsuite name="sample" tests="5" skipped="0" errors="0" failures="2">
+        <testcase name="tests::adds" classname="sample" timestamp="2026-11-28T20:05:26.791+00:00" time="0.003"/>
+        <testcase name="tests::add_fails" classname="sample" timestamp="2026-11-28T20:05:26.791+00:00" time="0.004">
+            <failure message="thread &apos;tests::add_fails&apos; panicked at src/lib.rs:20:9" type="test failure with exit code 101">thread &apos;tests::add_fails&apos; panicked at src/lib.rs:20:9:
+assertion `left == right` failed: one plus two
+  left: 3
+ right: 4
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace</failure>
+            <rerunFailure timestamp="2026-11-28T20:05:26.796+00:00" time="0.003" message="thread &apos;tests::add_fails&apos; panicked at src/lib.rs:20:9" type="test failure with exit code 101">thread &apos;tests::add_fails&apos; panicked at src/lib.rs:20:9:
+assertion `left == right` failed: one plus two
+  left: 3
+ right: 4
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+                <system-out>
+running 1 test
+test tests::add_fails ... FAILED
+
+failures:
+
+failures:
+    tests::add_fails
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s
+
+</system-out>
+                <system-err>
+thread &apos;tests::add_fails&apos; panicked at src/lib.rs:20:9:
+assertion `left == right` failed: one plus two
+  left: 3
+ right: 4
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+</system-err>
+            </rerunFailure>
+            <system-out>
+running 1 test
+test tests::add_fails ... FAILED
+
+failures:
+
+failures:
+    tests::add_fails
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s
+
+</system-out>
+            <system-err>
+thread &apos;tests::add_fails&apos; panicked at src/lib.rs:20:9:
+assertion `left == right` failed: one plus two
+  left: 3
+ right: 4
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+</system-err>
+        </testcase>
+        <testcase name="tests::divides_by_zero" classname="sample" timestamp="2026-11-28T20:05:26.794+00:00" time="0.003">
+            <failure message="thread &apos;tests::divides_by_zero&apos; panicked at src/lib.rs:6:5" type="test failure with exit code 101">thread &apos;tests::divides_by_zero&apos; panicked at src/lib.rs:6:5:
+attempt to divide by zero
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace</failure>
+            <rerunFailure timestamp="2026-11-28T20:05:26.798+00:00" time="0.003" message="thread &apos;tests::divides_by_zero&apos; panicked at src/lib.rs:6:5" type="test failure with exit code 101">thread &apos;tests::divides_by_zero&apos; panicked at src/lib.rs:6:5:
+attempt to divide by zero
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+                <system-out>
+running 1 test
+test tests::divides_by_zero ... FAILED
+
+failures:
+
+failures:
+    tests::divides_by_zero
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s
+
+</system-out>
+                <system-err>
+thread &apos;tests::divides_by_zero&apos; panicked at src/lib.rs:6:5:
+attempt to divide by zero
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+</system-err>
+            </rerunFailure>
+            <system-out>
+running 1 test
+test tests::divides_by_zero ... FAILED
+
+failures:
+
+failures:
+    tests::divides_by_zero
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s
+
+</system-out>
+            <system-err>
+thread &apos;tests::divides_by_zero&apos; panicked at src/lib.rs:6:5:
+attempt to divide by zero
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+</system-err>
+        </testcase>
+        <testcase name="tests::panics_as_expected" classname="sample" timestamp="2026-11-28T20:05:26.802+00:00" time="0.003"/>
+        <testcase name="tests::flaky" classname="sample" timestamp="2026-11-28T20:05:26.803+00:00" time="0.003">
+            <flakyFailure timestamp="2026-11-28T20:05:26.799+00:00" time="0.003" message="thread &apos;tests::flaky&apos; panicked at src/lib.rs:38:13" type="test failure with exit code 101">thread &apos;tests::flaky&apos; panicked at src/lib.rs:38:13:
+first attempt
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+                <system-out>
+running 1 test
+test tests::flaky ... FAILED
+
+failures:
+
+failures:
+    tests::flaky
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s
+
+</system-out>
+                <system-err>
+thread &apos;tests::flaky&apos; panicked at src/lib.rs:38:13:
+first attempt
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+</system-err>
+            </flakyFailure>
+        </testcase>
+    </testsuite>
+</testsuites>

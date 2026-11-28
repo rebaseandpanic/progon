@@ -76,8 +76,13 @@ filter = "Category!=Integration"
 found from `workdir` up): use an SDK 10 image; progon switches to MTP by itself. MSTest/NUnit keep `filter`
 (NUnit needs the package `Microsoft.Testing.Extensions.TrxReport`). xUnit v3 takes no `filter`: put a fixed
 filter in `args = ["--filter-not-trait", "Category=Integration"]` and narrow with
-`progon api unit -- --filter-class Ns.FooTests` or `-- --filter-method Ns.FooTests.Bar`. A per-test timeout needs
-the package `Microsoft.Testing.Extensions.HangDump`. `options.runner = "vstest" | "mtp"` overrides the detection.
+`progon api unit -- --filter-class Ns.FooTests` or `-- --filter-method Ns.FooTests.Bar`. TUnit takes no `filter`
+either: narrow with `-- --treenode-filter '/*/*/FooTests/*'` (a test: `/*/*/FooTests/Bar`, a property:
+`'/*/*/*/*[Category=Fast]'`), one per run; a fixed one goes into `args`. A per-test timeout needs
+the package `Microsoft.Testing.Extensions.HangDump`. MTP applications (TUnit, or `TestingPlatformDotnetTestSupport`
+set) without that `global.json` need an SDK 8/9 image: progon passes their options after `--` (`runner =
+"mtp-bridge"`; also for `MSTest.Sdk` without `UseVSTest`); the SDK 10 refuses MTP 2.x applications without the `global.json`. `options.runner = "vstest" | "mtp" | "mtp-bridge"`
+overrides the detection.
 
 .NET builds only what `dotnet test` builds (the test projects and their references). Tests that load another
 project of the solution from its `bin/` at test time (a fixture app, a plugin) need it built first:
@@ -96,6 +101,19 @@ network = "grant"
 prepare = ["python3 -m pip install --user -r requirements.txt"]
 [kind.unit.options]
 mode = "pytest"
+```
+
+Robot Framework (`progon <project> acceptance -- --include smoke tests/login.robot`: `--test`, `--suite`,
+`--include`, `--exclude` and paths; per-test progress; `test_timeout_seconds` bounds the whole run):
+
+```toml
+[kind.acceptance]
+adapter = "robot"
+image = "python:3.12-bookworm"
+network = "grant"
+prepare = ["python3 -m pip install --user robotframework==7.5.1"]
+[kind.acceptance.selection]
+default = ["tests"]
 ```
 
 JS/TS (vitest; `runner = "jest"` for jest):
@@ -161,9 +179,9 @@ qpdf"]` (tools on top of the runner image, built on the VM as root); `skipped = 
 Go `options.wrapper = ["sh", "scripts/harness.sh"]` (a script that sets up a deployment and runs `"$@"`, the
 `go test -json` command, keeping progon's report and narrowing); adapter `shell` for scripts as tests
 (`selection.default = ["tests/unit/*.sh"]`, TAP read; `options.junit = ["artifacts/test-results/*.xml"]` counts the
-test cases of the JUnit files the scripts write instead, none is not green); stryker-js `options.command` (a project wrapper around Stryker).
+test cases of the JUnit files the scripts write instead, a retried test once with its final outcome, none is not green); stryker-js `options.command` (a project wrapper around Stryker).
 
-Mutation (adapters `gomutants`, `stryker-net`, `stryker-js`, `mutmut`; gomutants needs a Go 1.26+ image):
+Mutation (adapters `gomutants`, `stryker-net`, `stryker-js`, `mutmut`, `cosmic-ray`; gomutants needs a Go 1.26+ image):
 
 ```toml
 [kind.mutation]
@@ -178,9 +196,25 @@ A mutation kind takes `[[kind.mutation.fixture]]`, `prepare` and `env` like `int
 from each other), so DB-backed tests run under the tool too; with one shared database set `options.workers = 1`
 (Go: `GOFLAGS = "-p=1"` too). Each `--split` part gets its own fixtures. StrykerJS with Vitest: `vitest: { pool:
 'forks' }` in the Stryker config runs the tests as Vitest does (its default is `threads`). Stryker.NET runs on VSTest
-unless the profile passes `--test-runner mtp` (on MTP, after one test times out during coverage capture or starts a child
-process, Stryker.NET marks the later tests Dubious and their mutants end as Timeout:
+unless the profile passes `--test-runner mtp` or its `stryker-config.json` sets `"test-runner": "mtp"` (needed for
+TUnit, which has no VSTest adapter; Stryker.NET keeps no incremental state, a
+faster run is `--since`; on MTP, after one test times out during per-test coverage capture or starts a child
+process that loads the mutated assembly, Stryker.NET marks the later tests Dubious and their mutants end as Timeout:
 [stryker-net issue 3871](https://github.com/stryker-mutator/stryker-net/issues/3871)).
+mutmut with `--since` selects the mutants of the changed functions and methods (`options.since_granularity =
+"file"`: of the changed files), never lines; give no targets with it. Cosmic Ray reads the project's
+`cosmic-ray.toml` (`options.config`; targets are module paths that replace `module-path`), tests one mutant at a
+time (divide with `--split`), filters `--since` by line with `cr-filter-git` (git in the image) and keeps its
+session between runs (reused only while no file, file mode, link, setting, `$PROGON_ENV` value or tool version changed):
+
+```toml
+[kind.mutation]
+adapter = "cosmic-ray"
+image = "python:3.12-bookworm"
+network = "grant"
+[kind.mutation.options]
+install = "python3 -m pip install --user cosmic-ray==8.9.0 pytest"
+```
 
 ## Stubbing an external API
 
@@ -220,10 +254,11 @@ connect to `1.1.1.1:443` must fail. Real tokens and real endpoints never go into
 - `progon show <run> --failed | --skipped | --timeouts | --errors | --infra | <test>` — details on demand;
 - narrowing: `progon api unit ./internal/search/ -run TestFind` (Go), a filter
   (.NET; xUnit v3 on MTP: `-- --filter-class Ns.FooTests`), Python node ids (pytest, `tests/test_a.py::test_x`),
-  test names (unittest-discover, `tests.test_a.TestA`) or files (unittest-files), files (JS);
+  test names (unittest-discover, `tests.test_a.TestA`) or files (unittest-files), files (JS), Robot
+  `-- --test 'Login*' tests/` (after `--`);
 - mutation: `--since origin/main` (only changed lines; a moved file counts only its edited lines; with `--split`
   and no named targets the parts come from the diff, StrykerJS always takes the diff's ranges; what `prepare` rewrites is on both sides of the diff, not part of the change;
-  gomutants and Stryker.NET need git in the image, and a change that does not revert on the snapshot fails at
+  gomutants, Stryker.NET and Cosmic Ray need git in the image, and a change that does not revert on the snapshot fails at
   stage `since`),
   `--split N|auto` (parallel runs as one group; `auto` picks N from the speed of the earlier runs),
   `progon show <run> --survived`. Targets are checked before any grant: one that matches no file fails at once,

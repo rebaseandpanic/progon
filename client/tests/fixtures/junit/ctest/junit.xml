@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="(empty)"
+	tests="6"
+	failures="3"
+	disabled="1"
+	skipped="1"
+	hostname=""
+	time="2"
+	timestamp="2026-11-28T20:08:02"
+	>
+	<testcase name="passes" classname="passes" time="0.000750392" status="run">
+		<properties/>
+		<system-out>ok
+</system-out>
+	</testcase>
+	<testcase name="fails" classname="fails" time="0.000566499" status="fail">
+		<failure message="Failed"/>
+		<properties/>
+		<system-out>check.c:9: expected 4, got 3
+</system-out>
+	</testcase>
+	<testcase name="crashes" classname="crashes" time="0.000580184" status="fail">
+		<failure message="SEGFAULT"/>
+		<properties/>
+		<system-out></system-out>
+	</testcase>
+	<testcase name="skips" classname="skips" time="0.000532996" status="notrun">
+		<skipped message="SKIP_RETURN_CODE=77"/>
+		<properties/>
+		<system-out>not today
+</system-out>
+	</testcase>
+	<testcase name="hangs" classname="hangs" time="2.0027" status="fail">
+		<failure message="Timeout"/>
+		<properties/>
+		<system-out></system-out>
+	</testcase>
+	<testcase name="disabled" classname="disabled" time="0" status="disabled">
+		<properties/>
+		<system-out>Disabled</system-out>
+	</testcase>
+</testsuite>

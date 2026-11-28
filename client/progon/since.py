@@ -9,9 +9,14 @@ old path and adds the new one, so the base rebuilt in the runner has the file at
 its old path and git there reports a rename with only the edited lines, as it does
 in the repository; `changes` lists those lines under the new path.
 
-Two products:
+Four products:
 - `changes`: {path: [[first, last], ...]} line ranges of the new side, for
   tools that take line ranges (StrykerJS `--mutate file:a-b`);
+- `removed`: {path: [[base path, first, last], ...]} the base-side lines each hunk
+  removed or replaced, for a tool that maps them to what they were in the base;
+- `deletions`: {path: [line, ...]} where lines were only removed: the new-side
+  line after which they were (0 before the first line), as git's hunk `+N,0`
+  says; a deletion has no line of its own in `changes`;
 - `patch`: a binary git patch base → working tree. Tools that need git history
   (gomutants `--changed-since`, Stryker.NET `--since`) set `needs_patch`, and the
   runner script rebuilds a throwaway repository around the snapshot in two stages:
@@ -30,7 +35,38 @@ from .errors import ProgonError, UsageError
 from .snapshot import excluded, list_files
 from .targets import text_lines
 
-HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
+FULL_HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+C_ESCAPES = {b"a": b"\a", b"b": b"\b", b"t": b"\t", b"n": b"\n", b"v": b"\v", b"f": b"\f", b"r": b"\r",
+             b'"': b'"', b"\\": b"\\"}
+
+
+def header_path(text, prefix):
+    """The path of a `--- a/...` or `+++ b/...` header (bytes after the marker), or None for /dev/null.
+
+    git writes a path with a space followed by a tab, and a path with a quote, a backslash or a control character
+    (or, with core.quotePath on, a byte above 0x7f) C-quoted: `"b/a\\tb.py"`, octal escapes for bytes.
+    """
+    if text.startswith(b'"') and text.rstrip(b"\t").endswith(b'"'):
+        body, out, index = text.rstrip(b"\t")[1:-1], b"", 0
+        while index < len(body):
+            char = body[index:index + 1]
+            if char == b"\\" and index + 1 < len(body):
+                following = body[index + 1:index + 2]
+                if following.isdigit():
+                    out += bytes([int(body[index + 1:index + 4], 8)])
+                    index += 4
+                    continue
+                out += C_ESCAPES.get(following, following)
+                index += 2
+                continue
+            out += char
+            index += 1
+        text = out
+    elif text.endswith(b"\t"):
+        text = text[:-1]
+    if text == b"/dev/null" or not text.startswith(prefix):
+        return None
+    return text[len(prefix):].decode("utf-8", errors="surrogateescape")
 BASE_TAG = "progon-since-base"
 
 
@@ -76,29 +112,39 @@ def compute(profile, ref, secret=None):
         _refuse_secret_files(repo, changed + new_files, secret)
     patch = b""
     changes = {}
+    deletions = {}
+    removed = {}
     if changed:
         patch += _git(repo, "diff", "--relative", "--no-renames", "--binary", "--full-index", base, "--", *changed)
         # The lines git reports in the repository: a moved file counts only its edited lines.
-        unified = _git(repo, "diff", "--relative", "--find-renames", "--unified=0", "--no-color", base, "--",
-                       *changed).decode(errors="replace")
-        current = None
-        for line in unified.splitlines():
-            if line.startswith("+++ "):
-                current = line[6:] if line.startswith("+++ b/") else None
-            elif current and line.startswith("@@"):
-                match = HUNK_RE.match(line)
+        unified = _git(repo, "-c", "core.quotePath=false", "diff", "--relative", "--find-renames", "--unified=0",
+                       "--no-color", "--no-ext-diff", base, "--", *changed)
+        old_path = current = None
+        for raw in unified.split(b"\n"):
+            if raw.startswith(b"--- "):
+                old_path = header_path(raw[4:], b"a/")
+            elif raw.startswith(b"+++ "):
+                current = header_path(raw[4:], b"b/")
+            elif current and raw.startswith(b"@@"):
+                match = FULL_HUNK_RE.match(raw.decode("ascii", errors="replace"))
                 if match:
-                    first = int(match.group(1))
-                    count = int(match.group(2)) if match.group(2) is not None else 1
+                    old_first = int(match.group(1))
+                    old_count = int(match.group(2)) if match.group(2) is not None else 1
+                    first = int(match.group(3))
+                    count = int(match.group(4)) if match.group(4) is not None else 1
                     if count > 0:
                         changes.setdefault(current, []).append([first, first + count - 1])
+                    else:
+                        deletions.setdefault(current, []).append(first)
+                    if old_count > 0 and old_path:
+                        removed.setdefault(current, []).append([old_path, old_first, old_first + old_count - 1])
     for name in new_files:
         patch += _git(repo, "diff", "--binary", "--full-index", "--no-index", "--", "/dev/null", name, ok=(0, 1))
         with open(repo / name, "rb") as handle:
             lines = len(text_lines(handle.read())) or 1  # text after the last line break is a line too
         changes[name] = [[1, lines]]
-    return {"ref": ref, "base": base, "changes": changes, "patch": patch, "changed": changed,
-            "files": changed + new_files}
+    return {"ref": ref, "base": base, "changes": changes, "deletions": deletions, "removed": removed, "patch": patch,
+            "changed": changed, "files": changed + new_files}
 
 
 def _refuse_secret_files(repo, names, secret):

@@ -18,7 +18,7 @@ from progon import model, script, state, store
 from progon.adapters.gomutants import GomutantsAdapter
 from progon.adapters.stryker_js import StrykerJsAdapter
 from progon.config import Config
-from progon.errors import EXIT_USAGE, ProgonError
+from progon.errors import EXIT_INFRASTRUCTURE, EXIT_USAGE, ProgonError
 from progon.orchestrate import _keep_state, prepare
 from progon.profile import load_profile
 from progon.snapshot import refuse_secret, secret_of
@@ -253,6 +253,316 @@ class PrepareTest(unittest.TestCase):
         self.assertIn("is the --baseline-without patch", self.refused(baseline_without=str(netrc)))
 
 
+class DirectoryStateAdapter(GomutantsAdapter):
+    """A tool whose incremental state is a directory, as cargo-mutants keeps `mutants.out/`."""
+
+    def state_files(self, profile):
+        return ["mutants.out/", "cache.json"]
+
+
+def tree(directory):
+    """{relative path: bytes} of the regular files under `directory`."""
+    directory = Path(directory)
+    return {p.relative_to(directory).as_posix(): p.read_bytes() for p in sorted(directory.rglob("*")) if p.is_file()}
+
+
+KEPT_TREE = {"mutants.out/outcomes.json": b'{"outcomes": []}\n', "mutants.out/log/1.log": b"caught\n",
+             "cache.json": CACHE}
+
+
+def write_tree(directory, files):
+    for name, data in files.items():
+        (Path(directory) / name).parent.mkdir(parents=True, exist_ok=True)
+        (Path(directory) / name).write_bytes(data)
+
+
+def generation(kept, name="mutants.out"):
+    """The current generation of a kept directory, as the pointer names it."""
+    store = Path(kept) / (name + ".d")
+    return store / (store / "current").read_text().split()[0]
+
+
+@unittest.skipUnless(shutil.which("git"), "git is not installed in this environment")
+class DirectoryStateTest(unittest.TestCase):
+    """A state entry named `name/` is a directory: kept, checked, limited and restored as a tree."""
+
+    def setUp(self):
+        self.directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.directory)
+        repo = self.directory / "repo"
+        repo.mkdir()
+        git(repo, "init", "-q")
+        (repo / "go.mod").write_text("module example.com/demo\n")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-qm", "init")
+        self.profile_file = self.directory / "demo.toml"
+        self.profile_file.write_text(textwrap.dedent(PROFILE))
+        self.config = Config([], None, None, "owner", self.directory / "home", [], None, "environment")
+        self.kept = state.directory(self.config.home, "demo", "mutation")
+        exported = self.directory / "exported"
+        write_tree(exported, KEPT_TREE)
+        self.assertEqual(state.save(exported, ["mutants.out/", "cache.json"], self.kept), ["mutants.out/", "cache.json"])
+
+    def prepare(self, **options):
+        profile = load_profile(self.profile_file, "mutation")
+        adapter = DirectoryStateAdapter()
+        run_dir = prepare(self.config, profile, adapter, adapter.parse_narrowing([], profile), options)
+        return run_dir, run_dir / "src" / script.SCRIPT_DIR / state.SNAPSHOT_DIR
+
+    def refused(self, stage="config"):
+        with self.assertRaises(ProgonError) as caught:
+            self.prepare()
+        expected = EXIT_USAGE if stage == "config" else EXIT_INFRASTRUCTURE
+        self.assertEqual((caught.exception.stage, caught.exception.exit_code), (stage, expected))
+        self.assertEqual(list(self.config.runs_dir.iterdir()) if self.config.runs_dir.exists() else [], [])
+        return caught.exception.reason
+
+    def save_tree(self, files, refused=None):
+        exported = Path(tempfile.mkdtemp(dir=self.directory))
+        write_tree(exported, files)
+        return state.save(exported, ["mutants.out/"], self.kept, refused)
+
+    def test_a_kept_directory_goes_into_the_snapshot_as_a_tree(self):
+        run_dir, placed = self.prepare()
+        self.assertEqual(tree(placed), KEPT_TREE)
+        plan = store.read_json(run_dir / "plan.json")
+        self.assertEqual(plan["state"]["restored"], ["mutants.out/", "cache.json"])
+
+    def test_the_snapshot_with_a_kept_directory_survives_the_upload_archive(self):
+        from progon import archive
+        import io
+        run_dir, placed = self.prepare()
+        packed = io.BytesIO()
+        archive.pack(run_dir / "src", packed)
+        packed.seek(0)
+        archive.unpack(packed, self.directory / "unpacked")
+        self.assertEqual(tree(self.directory / "unpacked" / script.SCRIPT_DIR / state.SNAPSHOT_DIR), KEPT_TREE)
+
+    def test_a_file_inside_a_kept_directory_that_is_the_netrc_is_refused(self):
+        netrc = self.directory / "outside.netrc"
+        netrc.write_text("machine git.example login me password x\n")
+        inner = generation(self.kept) / "log" / "2.log"
+        os.link(netrc, inner)
+        self.config.netrc_file = str(netrc)
+        self.assertIn("is the kept state file %s" % inner, self.refused())
+
+    def test_a_link_inside_a_kept_directory_is_refused(self):
+        netrc = self.directory / "outside.netrc"
+        netrc.write_text("machine git.example login me password x\n")
+        for link in (generation(self.kept) / "log" / "2.log", generation(self.kept) / "elsewhere"):
+            with self.subTest(link=link.name):
+                link.symlink_to(netrc if link.name == "2.log" else self.directory, target_is_directory=True)
+                reason = self.refused("snapshot")
+                self.assertIn("%s is not a regular file or directory" % link, reason)
+                self.assertIn("--fresh", reason)
+                link.unlink()
+
+    def test_a_link_in_place_of_the_kept_generation_is_refused(self):
+        current = generation(self.kept)
+        moved = self.directory / "moved"
+        os.rename(current, moved)
+        current.symlink_to(moved, target_is_directory=True)
+        self.assertIn("%s is not a regular file or directory" % current, self.refused("snapshot"))
+
+    def test_kept_state_counts_toward_the_snapshot_limit_and_its_copy_stops_there(self):
+        self.profile_file.write_text(textwrap.dedent(PROFILE) + "\n[snapshot]\nmax_mib = 1\n")
+        self.save_tree({"mutants.out/a.bin": b"\0" * (700 * 1024), "mutants.out/b.bin": b"\0" * (700 * 1024),
+                        "mutants.out/c.bin": b"\0" * (700 * 1024)})
+        reason = self.refused("snapshot")
+        self.assertIn("snapshot.max_mib=1", reason)
+        self.assertIn("kept state", reason)
+        target = self.directory / "copy"
+        with self.assertRaises(state.TooLarge):
+            state.restore(self.kept, ["mutants.out/"], target, max_bytes=1024 * 1024)
+        self.assertLessEqual(state.size(target), 1024 * 1024)  # it stopped at the file that went over
+        run_dir, placed = self.prepare(fresh=True)  # --fresh sends none of it
+        self.assertFalse(placed.exists())
+
+    def test_a_finished_run_replaces_the_whole_kept_directory(self):
+        self.assertEqual(self.save_tree({"mutants.out/outcomes.json": b"rewritten\n"}), ["mutants.out/"])
+        target = self.directory / "restored"
+        self.assertEqual(state.restore(self.kept, ["mutants.out/", "cache.json"], target), ["mutants.out/", "cache.json"])
+        # The log of the earlier run is gone with its generation; the file the run did not write stays as it was.
+        self.assertEqual(tree(target), {"mutants.out/outcomes.json": b"rewritten\n", "cache.json": CACHE})
+
+    def test_the_previous_generation_stays_for_a_reader_and_the_one_before_it_goes(self):
+        first = generation(self.kept)
+        self.save_tree({"mutants.out/outcomes.json": b"second\n"})
+        second = generation(self.kept)
+        self.assertTrue(first.is_dir())  # a restore that began before the switch still reads a whole tree
+        self.save_tree({"mutants.out/outcomes.json": b"third\n"})
+        self.assertFalse(first.exists())
+        self.assertEqual(sorted(p.name for p in (self.kept / "mutants.out.d").iterdir()),
+                         sorted(["current", state.LOCK, second.name, generation(self.kept).name]))
+
+    def test_no_generation_is_removed_while_a_run_reads_one(self):
+        import fcntl
+        import threading
+        reading = generation(self.kept)
+        reader = state._locked(self.kept / "mutants.out.d", fcntl.LOCK_SH)  # a restore in the middle of its copy
+        done = threading.Event()
+
+        def publish_twice():
+            self.save_tree({"mutants.out/outcomes.json": b"second\n"})
+            self.save_tree({"mutants.out/outcomes.json": b"third\n"})
+            done.set()
+
+        worker = threading.Thread(target=publish_twice)
+        worker.start()
+        self.assertFalse(done.wait(1))  # the second publish waits to remove the generation being read
+        self.assertTrue((reading / "log" / "1.log").is_file())
+        os.close(reader)
+        worker.join(30)
+        self.assertTrue(done.is_set())
+        self.assertFalse(reading.exists())
+
+    def test_a_failed_save_leaves_the_kept_directory_as_it_was(self):
+        before = generation(self.kept)
+        with mock.patch("progon.state.shutil.copyfileobj", side_effect=OSError(28, "No space left on device")):
+            with self.assertRaises(OSError):
+                self.save_tree({"mutants.out/outcomes.json": b"new\n", "mutants.out/more.json": b"more\n"})
+        self.assertEqual(generation(self.kept), before)
+        self.assertEqual(sorted(p.name for p in (self.kept / "mutants.out.d").iterdir()), sorted(["current", before.name]))
+        target = self.directory / "restored"
+        state.restore(self.kept, ["mutants.out/"], target)
+        self.assertEqual(tree(target), {k: v for k, v in KEPT_TREE.items() if k != "cache.json"})
+
+    def test_an_exported_tree_with_a_link_is_not_kept(self):
+        exported = self.directory / "exported-link"
+        write_tree(exported, {"mutants.out/outcomes.json": b"new\n"})
+        (exported / "mutants.out" / "link").symlink_to(self.directory / "outside")
+        before = generation(self.kept)
+        refused = []
+        self.assertEqual(state.save(exported, ["mutants.out/"], self.kept, refused), [])
+        self.assertEqual(generation(self.kept), before)
+        self.assertEqual(len(refused), 1)
+        self.assertIn("mutants.out/: %s is not a regular file or directory" % (exported / "mutants.out" / "link"),
+                      refused[0])
+
+    def test_a_part_without_its_own_directory_starts_from_the_unsplit_one(self):
+        part = state.part_directory(self.kept, {"targets": ["./calc"]})
+        copied, source = state.restore_first([part, self.kept], ["mutants.out/"], self.directory / "t")
+        self.assertEqual((copied, source), (["mutants.out/"], {"mutants.out/": self.kept}))
+        self.assertEqual(tree(self.directory / "t"), {k: v for k, v in KEPT_TREE.items() if k != "cache.json"})
+
+    def test_each_entry_comes_from_the_first_source_that_holds_it(self):
+        # A part kept its own cache.json but no directory (refused, or never written): the unsplit one is used for it.
+        part = state.part_directory(self.kept, {"targets": ["./calc"]})
+        part.mkdir(parents=True)
+        (part / "cache.json").write_bytes(b"the part's own\n")
+        target = self.directory / "t"
+        copied, source = state.restore_first([part, self.kept], ["mutants.out/", "cache.json"], target)
+        self.assertEqual((sorted(copied), source), (["cache.json", "mutants.out/"],
+                                                    {"mutants.out/": self.kept, "cache.json": part}))
+        self.assertEqual(state.describe_origins(source), "mutants.out/ from %s; cache.json from %s" % (self.kept, part))
+        self.assertEqual(tree(target), dict({k: v for k, v in KEPT_TREE.items() if k != "cache.json"},
+                                            **{"cache.json": b"the part's own\n"}))
+
+    def test_state_names_are_plain_files_or_plain_directories(self):
+        profile = load_profile(self.profile_file, "mutation")
+        for good in (["mutants.out/"], ["cache.json", "out/"]):
+            with self.subTest(good):
+                adapter = DirectoryStateAdapter()
+                adapter.state_files = lambda p, names=good: names
+                self.assertEqual(state.files(adapter, profile), good)
+        for bad in ("a/b", "a/b/", "/", "./", "../", "", "a//"):
+            with self.subTest(bad):
+                adapter = DirectoryStateAdapter()
+                adapter.state_files = lambda p, name=bad: [name]
+                with self.assertRaises(ValueError):
+                    state.files(adapter, profile)
+
+
+class KeepDirectoryStateTest(unittest.TestCase):
+    """After the run: a state directory is kept only when all the runner listed of it arrived with the results."""
+
+    def setUp(self):
+        self.run_dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.run_dir)
+        self.kept = self.run_dir / "home-state"
+        self.results = self.run_dir / "results"
+        write_tree(self.results / state.RESULTS_DIR, {"mutants.out/outcomes.json": b"from this run\n",
+                                                      "other.out/a.json": b"a\n"})
+        (self.results / "progon" / "stages.tsv").write_text("test\tstart\t\t1\ntest\tdone\t0\t2\n")
+        self.plan = {"state": {"files": ["mutants.out/", "other.out/", "cache.json"], "dir": str(self.kept),
+                               "restored": [], "fresh": False}}
+        (self.results / state.RESULTS_DIR / "cache.json").write_bytes(CACHE)
+        self.listing("mutants.out", ["mutants.out", "mutants.out/outcomes.json"])
+        self.listing("other.out", ["other.out", "other.out/a.json"])
+
+    def listing(self, name, lines, errors=""):
+        manifest = self.results / state.MANIFEST_DIR
+        manifest.mkdir(parents=True, exist_ok=True)
+        (manifest / (name + ".txt")).write_bytes(b"".join(os.fsencode(l) + b"\0" for l in lines))
+        (manifest / (name + ".err")).write_text(errors)
+
+    def keep(self, stages=(), results_whole=True):
+        report = model.new_report({"run_id": "demo-mutation-1", "project": "demo", "kind": "mutation"})
+        report["mutation"] = {"tool": "t", "mutants": []}
+        report["stages"] += list(stages)
+        _keep_state(report, self.run_dir, self.plan, results_whole)
+        return report["meta"]
+
+    def test_a_name_with_a_line_break_the_export_dropped_is_seen(self):
+        # `item` and `item<LF>`: one line-based list would show the same lines whether the second arrived or not.
+        (self.results / state.RESULTS_DIR / "mutants.out" / "item").write_bytes(b"x")
+        self.listing("mutants.out", ["mutants.out", "mutants.out/outcomes.json", "mutants.out/item",
+                                     "mutants.out/item\n"])
+        meta = self.keep()
+        self.assertNotIn("mutants.out/", meta["state"]["saved"])
+        self.assertIn("left out 1 of its 4 entries", meta["state"]["refused"][0])
+        (self.results / state.RESULTS_DIR / "mutants.out" / "item\n").write_bytes(b"y")
+        self.assertIn("mutants.out/", self.keep()["state"]["saved"])
+
+    def test_a_list_cut_off_is_not_trusted(self):
+        manifest = self.results / state.MANIFEST_DIR / "mutants.out.txt"
+        manifest.write_bytes(manifest.read_bytes() + b"mutants.out/half")
+        self.assertIn("cut off", self.keep()["state"]["refused"][0])
+
+    def test_nothing_is_kept_from_results_not_unpacked_whole_or_after_a_timeout_or_a_cancel(self):
+        # The unpack may have stopped inside a state file: cache.json is then a part of a file.
+        stage = model.new_stage("test", "fail", "run exceeded timeout_seconds=60")
+        stage["timeout"] = True
+        cancelled = model.new_stage("test", "fail", "cancelled")
+        cancelled["cancelled"] = True
+        for label, stages, whole in (("not unpacked whole", [], False), ("timeout", [stage], True),
+                                     ("cancelled", [cancelled], True)):
+            with self.subTest(label):
+                meta = self.keep(stages, whole)
+                self.assertEqual(meta["state"]["saved"], [])
+                self.assertEqual(len(meta["state"]["refused"]), 3)
+                self.assertFalse(self.kept.exists())
+
+    def test_trees_that_arrived_whole_are_kept(self):
+        meta = self.keep()
+        self.assertEqual(meta["state"]["saved"], ["mutants.out/", "other.out/", "cache.json"])
+        self.assertNotIn("warnings", meta)
+
+    def test_a_tree_the_export_left_incomplete_is_not_kept_and_the_others_are(self):
+        # What the runner saw that the export dropped: a link, a `.netrc`, a file only the runner's uid could read.
+        for case, lines, errors in (
+                ("dropped", ["mutants.out", "mutants.out/outcomes.json", "mutants.out/link"], ""),
+                ("listing failed", ["mutants.out"], "find: 'mutants.out/x': Permission denied\n"),
+                ("not listed", None, None)):
+            with self.subTest(case):
+                if lines is None:
+                    for suffix in (".txt", ".err"):
+                        (self.results / state.MANIFEST_DIR / ("mutants.out" + suffix)).unlink()
+                else:
+                    self.listing("mutants.out", lines, errors)
+                meta = self.keep()
+                self.assertEqual(meta["state"]["saved"], ["other.out/", "cache.json"])
+                self.assertEqual(len(meta["state"]["refused"]), 1)
+                self.assertTrue(meta["warnings"][-1].startswith("incremental state mutants.out/: not kept"))
+                self.assertFalse((self.kept / "mutants.out.d").exists())
+
+    def test_nothing_is_kept_after_a_failed_collection(self):
+        meta = self.keep([model.new_stage("collection", "fail", "results: cannot extract the archive")])
+        self.assertEqual(meta["state"]["saved"], [])
+        self.assertEqual(len(meta["state"]["refused"]), 3)
+        self.assertFalse(self.kept.exists())
+
+
 @unittest.skipUnless(shutil.which("git"), "git is not installed in this environment")
 class GitHistoryTest(unittest.TestCase):
     def test_bundle_restores_the_history_without_a_git_directory(self):
@@ -301,20 +611,20 @@ class KeepStateTest(unittest.TestCase):
 
     def test_finished_run_with_a_report_replaces_kept_state(self):
         report = self.report("done", with_report=True)
-        _keep_state(report, self.run_dir, self.plan)
+        _keep_state(report, self.run_dir, self.plan, True)
         self.assertEqual((self.kept / "gomutants-cache.json").read_bytes(), b"cache rewritten by this run\n")
         self.assertEqual(report["meta"]["state"], {"restored": ["gomutants-cache.json"],
                                                    "saved": ["gomutants-cache.json"]})
 
     def test_run_without_a_report_keeps_the_earlier_state(self):
         report = self.report("done", with_report=False)
-        _keep_state(report, self.run_dir, self.plan)
+        _keep_state(report, self.run_dir, self.plan, True)
         self.assertEqual((self.kept / "gomutants-cache.json").read_bytes(), CACHE)
         self.assertEqual(report["meta"]["state"]["saved"], [])
 
     def test_unfinished_test_stage_keeps_the_earlier_state(self):
         report = self.report("fail", with_report=True)
-        _keep_state(report, self.run_dir, self.plan)
+        _keep_state(report, self.run_dir, self.plan, True)
         self.assertEqual((self.kept / "gomutants-cache.json").read_bytes(), CACHE)
 
 

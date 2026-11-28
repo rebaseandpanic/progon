@@ -1,0 +1,454 @@
+"""Python mutation adapter: Cosmic Ray (https://github.com/sixty-north/cosmic-ray).
+
+The run, in the workdir, with the project's configuration (option `config`, default `cosmic-ray.toml`):
+
+    cosmic-ray baseline <config of the run> --session-file <baseline session>  # the tests without a mutation
+    cosmic-ray dump <baseline session>   # the run goes on only when this holds one passed result
+    cosmic-ray init <config of the run> <session>        # every mutation of the modules, as work items
+    cr-filter-git --config <config of the run> <session> # --since: skip mutations outside the changed lines
+    (progon carries results of the kept session, below)
+    cosmic-ray exec <config of the run> <session>        # performs the pending work items
+    cosmic-ray dump <session>                            # JSON lines [WorkItem, WorkResult or null]
+
+The configuration of the run is the project's, read with Cosmic Ray's own loader in the runner
+(cosmic_ray_run.py): `module-path` becomes the targets when there are any, the distributor is `local` (the
+run has no HTTP workers, so one mutant is tested at a time; `--split` divides a run between grants), and with
+`--since` `filters.git-filter.branch` is the base of the change, the tag `progon-since-base` of the git
+repository the runner rebuilds (`needs_patch`). `cr-filter-git` runs `git diff --relative -U0 <branch> .` and
+marks every mutation whose lines do not meet an added or changed line as skipped (`Filtered git`); those
+are not selected and are left out of the report. It takes the `+++ b/` headers as they are: progon sets
+`core.quotePath = false` and refuses a changed module whose path git would end with a tab or quote.
+
+`cosmic-ray baseline` runs the tests once without a mutation: Cosmic Ray counts any failing test run as a
+killed mutant, so a red suite would kill everything. When the baseline fails the run stops there and its
+failures are the run's failed tests (rawStatus `initial-run`), from the test command's output.
+
+Live progress: Cosmic Ray prints nothing per mutant at its default verbosity, so a monitor reads the session
+(SQLite) every few seconds: done and total without the skipped work items, survivors as they come.
+
+Incremental state: the session file is kept between runs. `cosmic-ray init` always starts a session over
+(new job ids, every result cleared), and `exec` performs only the work items without a result; so progon
+initializes a new session and copies into it the Killed results (timeouts included) of the kept one, for the
+same mutation (module, operator and its arguments, occurrence, position), only when the run that measured
+them had the same fingerprint (`cosmic-ray-files.json`, digests made in the runner after `prepare`): every
+file of the tree with its mode, every link's text, the run's settings, what `prepare` exported through
+$PROGON_ENV, the Cosmic Ray and Python versions. A change anywhere, also in
+another module, can change what kills a mutant, so then nothing is reused. Survivors and every other outcome
+are tested again: a strengthened test must be able to kill a survivor.
+"""
+
+import fnmatch
+import json
+import posixpath
+import tomllib
+from pathlib import Path
+
+from .. import model
+from .. import since as since_module
+from .. import targets as targets_module
+from ..errors import UsageError
+from .base import quote, resource_text
+from .mutation import MutationAdapter, initial_failure, string_option
+
+STREAM = "stream.log"
+DUMP = "dump.jsonl"
+BASELINE = "baseline.jsonl"
+REUSED = "reused.txt"
+SESSION = "cosmic-ray-session.sqlite"
+FILES = "cosmic-ray-files.json"
+SETTINGS = "cosmic-ray-settings.json"
+HELPER = "cosmic_ray_run.py"
+FILTERED_GIT = "Filtered git"
+TOOLING = ".progon-run/"
+UNFILTERABLE = (" ", "\t", "\n", '"', "\\")  # in a path, git's diff header no longer is `+++ b/<path>`
+
+
+def _workers_option(value, fail, key):
+    fail(key, "Cosmic Ray tests one mutant at a time here (its local distributor); divide a run with --split")
+
+
+class CosmicRayAdapter(MutationAdapter):
+    name = "cosmic-ray"
+    default_install = "python3 -m pip install --user --quiet --disable-pip-version-check cosmic-ray==8.9.0"
+    extra_options = {"config": (string_option, "cosmic-ray.toml"), "python": (string_option, "python3")}
+
+    def validate_options(self, options, fail):
+        if "workers" in options:
+            _workers_option(options["workers"], fail, "workers")
+        if "worker_memory_mib" in options:
+            _workers_option(options["worker_memory_mib"], fail, "worker_memory_mib")
+        result = super().validate_options(options, fail)
+        config = result["config"]
+        if config.startswith("/") or ".." in config.split("/"):
+            fail("config", "must be a path relative to workdir")
+        return result
+
+    # Targets: module paths (files or directories) relative to workdir, as `module-path` takes them.
+
+    def check_targets(self, selection, profile, files, hidden):
+        local = targets_module.under_workdir(files, profile)
+        result = []
+        problems = []
+        notes = []
+        for target in selection["targets"]:
+            if targets_module.split_span(target)[1] or any(c in target for c in targets_module.GLOB_CHARS):
+                problems.append("%s: Cosmic Ray takes module paths (a .py file or a directory), not line ranges "
+                                "or globs" % target)
+                continue
+            reading = next((r for r in targets_module.forms(target, profile) if _python_files(r, local)), None)
+            if reading is None:
+                close = targets_module.close_files(target, sorted(local))
+                problems.append("%s: no Python file of the snapshot under workdir %s%s" % (
+                    target, profile.workdir, "; did you mean: %s" % ", ".join(close) if close else ""))
+                continue
+            if reading != posixpath.normpath(target):
+                notes.append("target %s is read as %s (relative to workdir %s)" % (target, reading, profile.workdir))
+            result.append(reading)
+        if problems:
+            raise UsageError("cosmic-ray: %d target(s) match no Python module, the run would measure no mutant\n  %s"
+                             "\n  (`progon check` repeats this check without a VM)"
+                             % (len(problems), "\n  ".join(problems)))
+        return dict(selection, targets=result), notes
+
+    def apply_since(self, selection, since, profile):
+        from ..snapshot import snapshot_files
+        local = targets_module.under_workdir(snapshot_files(profile.sources), profile)
+        modules = self._modules(selection, profile, local)
+        prefix = targets_module.workdir_prefix(profile)
+        changed = sorted(name[len(prefix):] for name in since["changes"]
+                         if name.startswith(prefix) and name[len(prefix):] in modules)
+        if not changed:
+            raise UsageError("cosmic-ray: no changed or added lines since %s in the modules Cosmic Ray mutates (%s); "
+                             "cr-filter-git keeps only mutations on such lines, so lines that were only removed select "
+                             "nothing" % (since["ref"], self._module_text(selection, profile)))
+        unreadable = [name for name in changed if any(c in name for c in UNFILTERABLE)]
+        if unreadable:
+            raise UsageError("cosmic-ray: cr-filter-git cannot read the changed module path(s) %s: it takes `git diff` "
+                             "headers as they are, and git ends a path with a space with a tab and quotes one with a "
+                             "tab, a quote, a backslash or a line break; rename the module or run without --since"
+                             % ", ".join(unreadable))
+        selection["targets"] = changed
+        selection["since"] = {"ref": since["ref"], "base": since["base"], "needs_patch": True,
+                              "lines": {name: since["changes"][prefix + name] for name in changed}}
+        return selection
+
+    def split_units(self, selection, profile, explicit, since, files):
+        if selection.get("since"):
+            return [(name, max(1, sum(last - first + 1 for first, last in selection["since"]["lines"][name])))
+                    for name in selection["targets"]]
+        return self.enumerate_units(selection, profile, files)
+
+    def enumerate_units(self, selection, profile, files):
+        """The modules the run mutates, each once: of the named paths (a directory is its modules, a file inside a
+        named directory is no second unit) or of the config's `module-path`, less `excluded-modules`."""
+        local = targets_module.under_workdir(files, profile)
+        # An empty module (a bare __init__.py) has no mutation: as a part of its own it would measure nothing.
+        modules = {name: _line_count(local[name]) for name in self._modules(selection, profile, local)}
+        units = [(name, lines) for name, lines in sorted(modules.items()) if lines]
+        if not units:
+            raise UsageError("cosmic-ray: no Python module with code under %s" % self._module_text(selection, profile))
+        return units
+
+    def part_selection(self, selection, targets):
+        result = super().part_selection(selection, targets)
+        if selection.get("since"):
+            result["since"] = dict(selection["since"],
+                                   lines={n: r for n, r in selection["since"]["lines"].items() if n in targets})
+        return result
+
+    def describe_selection(self, selection):
+        targets = " ".join(selection["targets"])
+        if selection.get("since"):
+            return ("%s --since %s" % (targets, selection["since"]["ref"])).strip()
+        return targets
+
+    def _config(self, profile, local):
+        name = posixpath.normpath(profile.options["config"])
+        if name not in local:
+            raise UsageError("cosmic-ray: the config %s (option config) is not in the snapshot under workdir %s"
+                             % (name, profile.workdir))
+        try:
+            with open(local[name], "rb") as handle:
+                config = tomllib.load(handle).get("cosmic-ray")
+        except (OSError, tomllib.TOMLDecodeError) as exc:
+            raise UsageError("cosmic-ray: cannot read %s: %s" % (name, exc)) from None
+        if not isinstance(config, dict):
+            raise UsageError("cosmic-ray: %s has no [cosmic-ray] table" % name)
+        return config
+
+    def _module_text(self, selection, profile):
+        return " ".join(selection["targets"]) or "module-path of %s" % profile.options["config"]
+
+    def _modules(self, selection, profile, local):
+        """The workdir-relative .py files `cosmic-ray init` takes: the targets or the config's `module-path`,
+        found as its `find_modules` does (glob `**/*.py`, which skips names starting with `.`), less
+        `excluded-modules` (globs)."""
+        config = self._config(profile, local)
+        paths = selection["targets"]
+        if not paths:
+            value = config.get("module-path")
+            paths = [value] if isinstance(value, str) else list(value or [])
+        found = set()
+        for path in paths:
+            found |= _python_files(posixpath.normpath(path), local)
+        excluded = config.get("excluded-modules") or []
+        return {name for name in found if not any(python_glob_match(p, name) for p in excluded)}
+
+    def environment(self, profile, ctx):
+        return {"PYTHONDONTWRITEBYTECODE": "1"}
+
+    def preparation(self, profile, ctx):
+        return ['export PATH="$HOME/.local/bin:$PATH"; ' + c for c in super().preparation(profile, ctx)]
+
+    def state_files(self, profile):
+        return [SESSION, FILES]
+
+    def snapshot_extras(self, profile, selection, src):
+        """`cosmic-ray-settings.json`: the run's settings, part of the fingerprint the kept session is reused against
+        (see the module docstring). Notes in `selection`: `workdir_prefix`, which makes the module paths of the report
+        repository-relative."""
+        selection["workdir_prefix"] = targets_module.workdir_prefix(profile)
+        if not profile.incremental:
+            return {}
+        fixtures = [{k: v for k, v in sorted(vars(f).items())} for f in profile.fixture]
+        settings = {"image": profile.image, "install": profile.options["install"], "prepare": profile.prepare,
+                    "env": profile.env, "workdir": profile.workdir, "config": profile.options["config"],
+                    "args": profile.options["args"], "python": profile.options["python"], "fixtures": fixtures}
+        return {SETTINGS: json.dumps(settings, sort_keys=True, default=str).encode()}
+
+    def test_fragment(self, profile, selection, ctx):
+        report = ctx.report_dir
+        helper = '%s "$W/%s"' % (quote([profile.options["python"]]), HELPER)
+        config = '"$W/cosmic-ray.toml"'
+        prefix = targets_module.workdir_prefix(profile)
+        session = ctx.state_dir + "/" + SESSION if ctx.state_dir else "$W/" + SESSION
+        tool = quote(["cosmic-ray"] + profile.options["args"])
+        overrides = []
+        for target in selection["targets"]:
+            overrides += ["--module-path", target]
+        if selection.get("since"):
+            overrides += ["--git-branch", since_module.BASE_TAG]
+        steps = ["%s config %s %s %s || return 1" % (helper, quote([profile.options["config"]]), config,
+                                                     quote(overrides))]
+        if ctx.state_dir:
+            # Before the baseline, which may write into the tree (a test cache).
+            steps.append('%s fingerprint %s "%s%s%s" "$P/prepare.env" "$W/%s" || return 1'
+                         % (helper, quote([ctx.repo_dir]), ctx.repo_dir.rstrip("/") + "/", TOOLING, SETTINGS, FILES))
+        # The baseline gates everything after it: Cosmic Ray counts a failing test run as a killed mutant, and its
+        # `baseline` exits 0 also when the test command cannot start. A red or broken baseline leaves the kept state.
+        steps += [
+            'printf \'test: baseline test run\\n\' > "$P/phase.txt"',
+            '%s baseline %s --session-file "$W/baseline.sqlite"; progon_rc=$?' % (tool, config),
+            'cosmic-ray dump "$W/baseline.sqlite" > "%s/%s" || { echo "progon: the baseline session cannot be dumped";'
+            ' return 1; }' % (report, BASELINE),
+            '[ "$progon_rc" -eq 0 ] || return "$progon_rc"',
+            '%s baseline-check "%s/%s" || return 1' % (helper, report, BASELINE),
+        ]
+        if ctx.state_dir:
+            steps.append('if [ -f "%s" ]; then mv "%s" "$W/kept.sqlite" || return 1; fi' % (session, session))
+        steps.append('%s init %s "%s" || return 1' % (tool, config, session))
+        if selection.get("since"):
+            # cr-filter-git reads the `+++ b/` headers of `git diff` as they are: non-ASCII names unquoted.
+            steps.append('git config core.quotePath false || return 1')
+            steps.append('cr-filter-git --config %s "%s" || return 1' % (config, session))
+        if ctx.state_dir:
+            kept_files = ctx.state_dir + "/" + FILES
+            steps.append('%s carry "$W/kept.sqlite" "%s" "%s" "$W/%s" "%s/%s" || return 1'
+                         % (helper, session, kept_files, FILES, report, REUSED))
+            steps.append('cp "$W/%s" "%s" || return 1' % (FILES, kept_files))
+        steps += [
+            'printf \'test: mutants\\n\' > "$P/phase.txt"',
+            '%s progress "%s" "$P" %s &' % (helper, session, quote([prefix])),
+            "progon_monitor=$!",
+            '%s exec %s "%s"; progon_rc=$?' % (tool, config, session),
+            'kill "$progon_monitor" 2>/dev/null',
+            'cosmic-ray dump "%s" > "%s/%s" || return 1' % (session, report, DUMP),
+            'return "$progon_rc"',
+        ]
+        lines = [
+            'mkdir -p "%s"' % report,
+            'export PATH="$HOME/.local/bin:$PATH"',
+            "cat > \"$W/%s\" <<'PROGON_PY_EOF'" % HELPER,
+            resource_text(HELPER).rstrip("\n"),
+            "PROGON_PY_EOF",
+            "progon_cosmic_ray() {",
+        ] + ["  " + step for step in steps] + [
+            "}",
+            "{ progon_cosmic_ray 2>&1; printf '%%s\\n' \"$?\" > \"%s\"; } > \"%s/%s\"" % (ctx.exit_file, report, STREAM),
+        ]
+        return "\n".join(lines)
+
+    def collect(self, report_dir, options, selection):
+        report_dir = Path(report_dir)
+        prefix = (selection or {}).get("workdir_prefix", "")
+        tests = initial_failures(report_dir / BASELINE)
+        dump = report_dir / DUMP
+        if tests or not dump.is_file():
+            return tests, [], None
+        mutants, filtered = parse_dump(dump, prefix)
+        result = {"tool": "cosmic-ray", "mutants": mutants}
+        notes = []
+        if selection and selection.get("since"):
+            notes.append("cosmic-ray: --since %s: %d mutant(s) meet the changed lines; %d outside them left out "
+                         "(cr-filter-git)" % (selection["since"]["ref"], len(mutants), filtered))
+        reused = report_dir / REUSED
+        if reused.is_file() and reused.read_text().strip() not in ("", "0"):
+            notes.append("cosmic-ray: %s killed result(s) reused from the kept session; survivors were tested "
+                         "again" % reused.read_text().strip())
+        if notes:
+            result["notes"] = notes
+        return tests, [], result
+
+
+def _python_files(path, local):
+    """The .py files `find_modules` takes for one module path: the file, or `<dir>/**/*.py` without names that
+    start with `.` below it."""
+    if path in local:
+        return {path} if path.endswith(".py") else set()
+    base = "" if path == "." else path.rstrip("/") + "/"
+    return {name for name in local if name.startswith(base) and name.endswith(".py")
+            and not any(part.startswith(".") for part in name[len(base):].split("/"))}
+
+
+def python_glob_match(pattern, path):
+    """Whether `glob.glob(pattern, recursive=True)` (Cosmic Ray's `excluded-modules`) lists the relative file `path`.
+
+    Python's rules: segments are matched with fnmatch (`*`, `?`, `[...]`; braces are literal), a `**` segment is zero
+    or more directories, and a wildcard does not match a name that starts with `.` unless the pattern's segment does.
+    """
+    if pattern.endswith("/"):
+        return False  # glob lists only directories then, and a module is a file
+    parts = path.split("/")
+    segments = [p for p in pattern.split("/") if p not in ("", ".")]
+
+    def magic(segment):
+        return any(c in segment for c in "*?[")
+
+    def match(i, j):
+        if i == len(segments):
+            return j == len(parts)
+        segment = segments[i]
+        if segment == "**":
+            if match(i + 1, j):
+                return True
+            return j < len(parts) and not parts[j].startswith(".") and match(i, j + 1)
+        if j == len(parts):
+            return False
+        name = parts[j]
+        if magic(segment):
+            if name.startswith(".") and not segment.startswith("."):
+                return False
+            if not fnmatch.fnmatchcase(name, segment):
+                return False
+        elif name != segment:
+            return False
+        return match(i + 1, j + 1)
+
+    return match(0, 0)
+
+
+def _line_count(path):
+    """The weight of a module: its lines that are not blank."""
+    with open(path, "rb") as handle:
+        return sum(1 for line in handle.read().splitlines() if line.strip())
+
+
+def _diff_lines(diff):
+    """(original line, replacement) of a mutation diff: its first removed and first added line."""
+    original = replacement = None
+    for line in (diff or "").splitlines():
+        if line.startswith(("---", "+++")):
+            continue
+        if line.startswith("-") and original is None:
+            original = line[1:].strip()
+        elif line.startswith("+") and replacement is None:
+            replacement = line[1:].strip()
+    return original, replacement
+
+
+def _reason(output):
+    lines = [line for line in (output or "").splitlines() if line.strip()]
+    return lines[-1].strip() if lines else None
+
+
+def parse_dump(path, prefix=""):
+    """`cosmic-ray dump` JSON lines → (mutants, how many cr-filter-git left out).
+
+    WorkerOutcome normal: test outcome survived → Survived, killed → Killed, or Timeout when the output is
+    `timeout` (testing.run_tests reports a timed-out test run that way), incompetent → RuntimeError.
+    skipped: `Filtered git` is outside --since and left out; any other filter → Ignored. no-test (no mutation
+    possible at that occurrence) → Ignored; exception and abnormal → RuntimeError; no result → Pending.
+    """
+    mutants = []
+    filtered = 0
+    with open(path, encoding="utf-8") as handle:
+        for number, line in enumerate(handle, 1):
+            if not line.strip():
+                continue
+            try:
+                item, result = json.loads(line)
+            except ValueError:
+                raise ValueError("%s:%d: not a cosmic-ray dump line" % (path, number)) from None
+            result = result or {}
+            worker, test, output = result.get("worker_outcome"), result.get("test_outcome"), result.get("output")
+            if worker == "skipped" and (output or "").startswith(FILTERED_GIT):
+                filtered += 1
+                continue
+            reason = None
+            if worker is None:
+                status = "Pending"
+            elif worker == "normal" and test == "survived":
+                status = "Survived"
+            elif worker == "normal" and test == "killed":
+                status = "Timeout" if output == "timeout" else "Killed"
+            elif worker == "normal":
+                status, reason = "RuntimeError", "test outcome %s: %s" % (test, _reason(output))
+            elif worker in ("skipped", "no-test"):
+                status, reason = "Ignored", "worker outcome %s%s" % (worker, ": " + output if output else "")
+            else:
+                status, reason = "RuntimeError", "worker outcome %s: %s" % (worker, _reason(output))
+            original, replacement = _diff_lines(result.get("diff"))
+            for mutation in item.get("mutations") or []:
+                operator = mutation.get("operator_name") or "?"
+                if mutation.get("operator_args"):
+                    operator += " " + json.dumps(mutation["operator_args"], sort_keys=True)
+                row, column = (mutation.get("start_pos") or [0, 0])[:2]
+                mutants.append(model.new_mutant(
+                    item.get("job_id"), prefix + mutation.get("module_path", "?"), operator, status, row or 0,
+                    column + 1 if column is not None else None, replacement, reason,
+                    source_line=original if status in ("Survived", "NoCoverage") else None))
+    return mutants, filtered
+
+
+def initial_failures(path):
+    """The baseline run (`cosmic-ray baseline`, dumped): a killed baseline is a failing test suite.
+
+    Cosmic Ray keeps the test command's stdout; pytest's short summary there has `FAILED <file>::<test> - <message>`
+    lines, one failed test each. Any other output (unittest writes to stderr, which Cosmic Ray drops) is one failure.
+    """
+    from .mutmut import PYTEST_FAILED_RE
+    path = Path(path)
+    if not path.is_file():
+        return []
+    tests = []
+    for line in path.read_text(errors="replace").splitlines():
+        if not line.strip():
+            continue
+        _, result = json.loads(line)
+        result = result or {}
+        if result.get("worker_outcome") == "normal" and result.get("test_outcome") == "survived":
+            return []  # "survived" without a mutation: the tests pass
+        output = result.get("output") or ""
+        if output == "timeout":
+            tests.append(initial_failure("(baseline)", "cosmic-ray", "the test command ran past Cosmic Ray's "
+                                         "timeout without a mutation"))
+            continue
+        for text in output.splitlines():
+            match = PYTEST_FAILED_RE.match(text.strip())
+            if match:
+                suite, name, message = match.groups()
+                tests.append(initial_failure(name or "(file)", suite, message))
+        if not tests:
+            tests.append(initial_failure("(baseline)", "cosmic-ray", "the tests failed without a mutation (%s): %s"
+                                         % (result.get("worker_outcome"), _reason(output) or "no output")))
+    return tests

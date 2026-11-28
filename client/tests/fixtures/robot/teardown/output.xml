@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<robot generator="Robot 7.5.1 (Python 3.12.16 on linux)" generated="2026-11-28T21:14:27.744663" rpa="false" schemaversion="5">
+<suite id="s1" name="Cleanup" source="/work/repo/teardown/cleanup.robot">
+<test id="s1-t1" name="Passes Before Teardown" line="5">
+<kw name="Should Be Equal" owner="BuiltIn">
+<arg>1</arg>
+<arg>1</arg>
+<doc>Fails if the given objects are unequal.</doc>
+<status status="PASS" start="2026-11-28T21:14:27.780415" elapsed="0.000240"/>
+</kw>
+<status status="PASS" start="2026-11-28T21:14:27.779983" elapsed="0.000752"/>
+</test>
+<test id="s1-t2" name="Skips Before Teardown" line="8">
+<kw name="Skip" owner="BuiltIn">
+<msg time="2026-11-28T21:14:27.781189" level="SKIP">not here</msg>
+<arg>not here</arg>
+<doc>Stops the current test or task and sets its status to SKIP.</doc>
+<status status="SKIP" start="2026-11-28T21:14:27.781014" elapsed="0.000266">not here</status>
+</kw>
+<status status="SKIP" start="2026-11-28T21:14:27.780861" elapsed="0.000504">not here</status>
+</test>
+<kw name="Fail" owner="BuiltIn" type="TEARDOWN">
+<msg time="2026-11-28T21:14:27.781808" level="FAIL">cleanup broke</msg>
+<arg>cleanup broke</arg>
+<doc>Fails the test or task with the given message and optionally alters its tags.</doc>
+<status status="FAIL" start="2026-11-28T21:14:27.781640" elapsed="0.000208">cleanup broke</status>
+</kw>
+<status status="FAIL" start="2026-11-28T21:14:27.765616" elapsed="0.016267">Suite teardown failed:
+cleanup broke</status>
+</suite>
+<statistics>
+<total>
+<stat pass="0" fail="1" skip="1">All Tests</stat>
+</total>
+<tag>
+</tag>
+<suite>
+<stat name="Cleanup" id="s1" pass="0" fail="1" skip="1">Cleanup</stat>
+</suite>
+</statistics>
+<errors>
+</errors>
+</robot>

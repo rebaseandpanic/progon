@@ -51,7 +51,7 @@ skipped}, tests_without}` (only `holds` and `line` when the baseline did not run
 
 `meta.state` is present for adapters with incremental state (see
 [profiles.md](profiles.md#incremental-state)): the files given to this run from an
-earlier one, and the files kept from it.
+earlier one, and the files kept from it; `refused` lists the entries not kept and why (a state directory that did not arrive whole, a failed collection).
 
 `meta.broker` is a digest of the grant diagnostics progon reads with the
 server's `diagnostics` once it has released the grant, when the release has
@@ -101,10 +101,11 @@ Test records follow [CTRF](https://ctrf.io) test objects. Every record has
 | `message` | assertion lines, compiler errors, or the panic line; for a skipped test, the tool's skip reason (Go and pytest keep its `file:line:`), absent when the report records none (Jest, a bare JUnit `<skipped/>`) |
 | `trace` | the stack or details the tool reports: for Go a panic or timeout reduced to the panic header and the test's own goroutines; Jest, TRX and JUnit also give it for an ordinary failure |
 | `filePath`, `line` | first assertion location, or the first stack frame inside the snapshot, when known |
-| `rawStatus` | the tool's status, or one progon sets: `timeout`, `build-failed`, `package-failed`, `file-failed`, `crashed`, `incomplete`, `count-mismatch`, `no-tests`, `no-report`, `skipped` (made a failure by `skipped = "fail"`), `initial-run` (failed in a mutation tool's initial test run) |
+| `rawStatus` | the tool's status, or one progon sets: `timeout`, `build-failed`, `package-failed`, `file-failed`, `crashed`, `incomplete`, `count-mismatch`, `no-tests`, `no-report`, `skipped` (made a failure by `skipped = "fail"`), `initial-run` (failed in a mutation tool's initial test run), `flaky` (passed after a failed attempt), `todo` (a Node todo test, counted as passed) |
 | `extra.output` | the last output lines of the test (Go: up to 50, without a goroutine dump) |
 | `extra.parent`, `extra.hasChildren`, `extra.descendantFailed` | the subtest tree (Go) |
 | `extra.subtestOf` | the test a Python `subTest` belongs to |
+| `extra.attempts`, `extra.flaky` | how many times a retried test ran, and whether it passed after a failed attempt (JUnit `flakyFailure`/`rerunFailure`: Surefire, nextest) |
 
 **Counting.** A test with subtests is a container: only its leaves count. It
 counts by itself only when it failed while none of its subtests failed (a

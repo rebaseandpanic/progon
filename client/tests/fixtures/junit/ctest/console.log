@@ -1,0 +1,47 @@
+  WARNING: The scripts ccmake, cmake, cpack and ctest are installed in '/work/home/.local/bin' which is not on PATH.
+  Consider adding this directory to PATH or, if you prefer to suppress this warning, use --no-warn-script-location.
+ctest version 3.31.6
+
+CMake suite maintained and supported by Kitware (kitware.com/cmake).
+-- The C compiler identification is GNU 12.2.0
+-- Detecting C compiler ABI info
+-- Detecting C compiler ABI info - done
+-- Check for working C compiler: /usr/bin/cc - skipped
+-- Detecting C compile features
+-- Detecting C compile features - done
+-- Configuring done (0.1s)
+-- Generating done (0.0s)
+-- Build files have been written to: /work/repo/build
+[ 50%] Building C object CMakeFiles/check.dir/check.c.o
+[100%] Linking C executable check
+[100%] Built target check
+Internal ctest changing into directory: /work/repo/build
+Test project /work/repo/build
+    Start 1: passes
+1/6 Test #1: passes ...........................   Passed    0.00 sec
+    Start 2: fails
+2/6 Test #2: fails ............................***Failed    0.00 sec
+    Start 3: crashes
+3/6 Test #3: crashes ..........................***Exception: SegFault  0.00 sec
+    Start 4: skips
+4/6 Test #4: skips ............................***Skipped   0.00 sec
+    Start 5: hangs
+5/6 Test #5: hangs ............................***Timeout   2.00 sec
+    Start 6: disabled
+6/6 Test #6: disabled .........................***Not Run (Disabled)   0.00 sec
+
+40% tests passed, 3 tests failed out of 5
+
+Total Test time (real) =   2.01 sec
+
+The following tests did not run:
+	  4 - skips (Skipped)
+	  6 - disabled (Disabled)
+
+The following tests FAILED:
+	  2 - fails (Failed)
+	  3 - crashes (SEGFAULT)
+	  5 - hangs (Timeout)
+Errors while running CTest
+Output from these tests are in: /work/repo/build/Testing/Temporary/LastTest.log
+Use "--rerun-failed --output-on-failure" to re-run the failed cases verbosely.

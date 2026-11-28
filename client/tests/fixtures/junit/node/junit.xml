@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="utf-8"?>
+<testsuites>
+	<testcase name="adds" time="0.000413" classname="test"/>
+	<testcase name="add fails" time="0.000486" classname="test" failure="one plus two3 !== 4">
+		<failure type="testCodeFailure" message="one plus two3 !== 4">
+[Error [ERR_TEST_FAILURE]: one plus two
+
+3 !== 4
+] {
+  code: 'ERR_TEST_FAILURE',
+  failureType: 'testCodeFailure',
+  cause: AssertionError [ERR_ASSERTION]: one plus two
+  
+  3 !== 4
+  
+      at TestContext.&lt;anonymous> (/work/repo/test/calc.test.js:11:10)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1047:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:744:18)
+      at Test.postRun (node:internal/test_runner/test:1173:19)
+      at Test.run (node:internal/test_runner/test:1101:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:296:3) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 3,
+    expected: 4,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+}
+		</failure>
+	</testcase>
+	<testcase name="throws" time="0.000059" classname="test" failure="not a number">
+		<failure type="testCodeFailure" message="not a number">
+[Error [ERR_TEST_FAILURE]: not a number] {
+  code: 'ERR_TEST_FAILURE',
+  failureType: 'testCodeFailure',
+  cause: TypeError: not a number
+      at TestContext.&lt;anonymous> (/work/repo/test/calc.test.js:15:9)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1047:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:744:18)
+      at Test.postRun (node:internal/test_runner/test:1173:19)
+      at Test.run (node:internal/test_runner/test:1101:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+}
+		</failure>
+	</testcase>
+	<testcase name="skipped" time="0.000058" classname="test">
+		<skipped type="skipped" message="not today"/>
+	</testcase>
+	<testcase name="todo" time="0.000118" classname="test" failure="not written yet">
+		<skipped type="todo" message="later"/>
+		<failure type="testCodeFailure" message="not written yet">
+[Error [ERR_TEST_FAILURE]: not written yet] {
+  code: 'ERR_TEST_FAILURE',
+  failureType: 'testCodeFailure',
+  cause: AssertionError [ERR_ASSERTION]: not written yet
+      at TestContext.&lt;anonymous> (/work/repo/test/calc.test.js:21:10)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1047:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:744:18)
+      at Test.postRun (node:internal/test_runner/test:1173:19)
+      at Test.run (node:internal/test_runner/test:1101:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:744:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: undefined,
+    operator: 'fail',
+    diff: 'simple'
+  }
+}
+		</failure>
+	</testcase>
+	<testsuite name="outer" time="0.000191" disabled="0" errors="0" tests="1" failures="0" skipped="0" hostname="674fbcb3b6c1">
+		<testcase name="inner passes" time="0.000077" classname="test"/>
+	</testsuite>
+	<!-- tests 6 -->
+	<!-- suites 1 -->
+	<!-- pass 2 -->
+	<!-- fail 2 -->
+	<!-- cancelled 0 -->
+	<!-- skipped 1 -->
+	<!-- todo 1 -->
+	<!-- duration_ms 39.80675 -->
+</testsuites>

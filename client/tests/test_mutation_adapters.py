@@ -85,11 +85,15 @@ class GomutantsSinceFilesTest(unittest.TestCase):
 
 class StrykerNetTest(unittest.TestCase):
     def test_absolute_paths_become_snapshot_relative(self):
-        _, _, mutation = StrykerNetAdapter().collect(FIXTURES / "stryker-net", {}, {})
-        self.assertEqual({m["file"] for m in mutation["mutants"]}, {"Calc/Numbers.cs"})
-        # `v < lo` (7), `v > hi` (11), `v > 0` (20), `v < 0` (24): boundary mutants survive.
-        self.assertEqual(survivors(mutation), {("Calc/Numbers.cs", 7), ("Calc/Numbers.cs", 11),
-                                               ("Calc/Numbers.cs", 20), ("Calc/Numbers.cs", 24)})
+        # stryker-net-mtp: Stryker.NET 5.1.0 with `--test-runner mtp` over dotnet-mutation-mtp (the same Calc, its
+        # tests in TUnit 1.88.0).
+        for fixture in ("stryker-net", "stryker-net-mtp"):
+            with self.subTest(fixture):
+                _, _, mutation = StrykerNetAdapter().collect(FIXTURES / fixture, {}, {})
+                self.assertEqual({m["file"] for m in mutation["mutants"]}, {"Calc/Numbers.cs"})
+                # `v < lo` (7), `v > hi` (11), `v > 0` (20), `v < 0` (24): boundary mutants survive.
+                self.assertEqual(survivors(mutation), {("Calc/Numbers.cs", 7), ("Calc/Numbers.cs", 11),
+                                                       ("Calc/Numbers.cs", 20), ("Calc/Numbers.cs", 24)})
 
 
 class StrykerNetMutatePatternsTest(unittest.TestCase):
@@ -265,10 +269,13 @@ class MutationProgressTest(unittest.TestCase):
 
     def test_stryker_net_log_monitor(self):
         program = Path(__file__).resolve().parent.parent / "progon" / "adapters" / "stryker_net_progress.awk"
-        result = subprocess.run(["awk", "-f", str(program), str(FIXTURES / "stryker-net" / "stryker" / "logs" / "log.txt")],
-                                capture_output=True, text=True, check=True)
-        # The log announces 16 mutants to test; its 8 finished test runs cover two mutants each.
-        self.assertEqual(result.stdout, "16\t16\t\n")
+        # Each log announces 16 mutants to test; on VSTest its 8 finished test runs cover two mutants each, the MTP
+        # runner tests one mutant per run.
+        for fixture in ("stryker-net", "stryker-net-mtp"):
+            with self.subTest(fixture):
+                result = subprocess.run(["awk", "-f", str(program), str(FIXTURES / fixture / "stryker" / "logs" / "log.txt")],
+                                        capture_output=True, text=True, check=True)
+                self.assertEqual(result.stdout, "16\t16\t\n")
 
     def test_stryker_net_log_monitor_counts_a_retested_mutant_once(self):
         program = Path(__file__).resolve().parent.parent / "progon" / "adapters" / "stryker_net_progress.awk"

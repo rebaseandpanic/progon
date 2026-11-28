@@ -1,0 +1,31 @@
+[11/28/26 20:57:12] ERROR    ERROR:root:Baseline failed. Execution    cli.py:196
+                             with no mutation gives those following             
+                             errors:                                            
+                               >>> F                                            
+                               >>>                                              
+                             ===================================                
+                             FAILURES                                           
+                             ===================================                
+                               >>> __________________________________           
+                             test_clamp                                         
+                             __________________________________                 
+                               >>>                                              
+                               >>>     def test_clamp():                        
+                               >>> >       assert clamp(5, 0, 3) == 4           
+                               >>> E       assert 3 == 4                        
+                               >>> E        +  where 3 = clamp(5, 0,            
+                             3)                                                 
+                               >>>                                              
+                               >>> tests/test_core.py:5:                        
+                             AssertionError                                     
+                               >>> =========================== short            
+                             test summary info                                  
+                             ============================                       
+                               >>> FAILED                                       
+                             tests/test_core.py::test_clamp - assert            
+                             3 == 4                                             
+                               >>> !!!!!!!!!!!!!!!!!!!!!!!!!!                   
+                             stopping after 1 failures                          
+                             !!!!!!!!!!!!!!!!!!!!!!!!!!!                        
+                               >>> 1 failed in 0.01s                            
+                               >>>                                              

@@ -1,0 +1,38 @@
+{
+ "calc.core.x_sign__mutmut_1": {
+  "file": "calc/core.py",
+  "line": 10,
+  "replacement": "if v >= 0:",
+  "source": "if v > 0:"
+ },
+ "calc.core.x_sign__mutmut_2": {
+  "file": "calc/core.py",
+  "line": 10,
+  "replacement": "if v > 1:",
+  "source": "if v > 0:"
+ },
+ "calc.core.x_sign__mutmut_4": {
+  "file": "calc/core.py",
+  "line": 12,
+  "replacement": "if v <= 0:",
+  "source": "if v < 0:"
+ },
+ "calc.core.x_sign__mutmut_5": {
+  "file": "calc/core.py",
+  "line": 12,
+  "replacement": "if v < 1:",
+  "source": "if v < 0:"
+ },
+ "calc.core.x_sign__mutmut_8": {
+  "file": "calc/core.py",
+  "line": 14,
+  "replacement": "return 0 / v",
+  "source": "return 0 * v"
+ },
+ "calc.core.x_sign__mutmut_9": {
+  "file": "calc/core.py",
+  "line": 14,
+  "replacement": "return 1 * v",
+  "source": "return 0 * v"
+ }
+}
