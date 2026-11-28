@@ -219,7 +219,7 @@ class RolloutTest(unittest.TestCase):
         completed = self.run_script(wait="0")
         self.assertEqual(completed.returncode, 1)
         self.assertIn("%s task=unit state=running" % GRANT, completed.stdout)
-        self.assertEqual(self.install_lines(), [])
+        self.assertEqual([line.split()[1] for line in self.install_lines()], ["vm2"])  # vm1 skipped, not installed
 
     def waiting_blocks(self, stdout):
         """[(host, [(grant id, state, deadline)...])] of each `waiting for` block the script printed, in order."""
