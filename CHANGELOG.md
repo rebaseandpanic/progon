@@ -8,6 +8,12 @@ made: [RELEASING.md](RELEASING.md).
 
 ## Client
 
+### 0.6.25 - 2026-11-28
+
+- The client is published on PyPI: `uv tool install progon` or
+  `pipx install progon`. A package installation does not update itself from
+  the VMs; upgrade it with the same tool (`uv tool upgrade progon`).
+
 ### 0.6.24 - 2026-11-28
 
 Initial public release. Tag `client-v0.6.24`; speaks protocol 1.

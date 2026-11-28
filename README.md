@@ -14,6 +14,9 @@ Give your agent [client/docs/agent-runbook.md](client/docs/agent-runbook.md)
 (`progon help start`) and the addresses of your test VMs. It installs the
 client, writes the project's profile and makes the first run.
 
+The client alone: `uv tool install progon` or `pipx install progon` (PyPI), or
+`progon.pyz` from the [latest release](https://github.com/rebaseandpanic/progon/releases/latest).
+
 - No VMs yet: install progon-server on one, [server/docs/install.md](server/docs/install.md).
 - Describe a project by hand: [client/docs/project-setup.md](client/docs/project-setup.md)
   (`progon help setup`).

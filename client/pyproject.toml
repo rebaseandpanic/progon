@@ -1,0 +1,44 @@
+# The progon client as a Python package (PyPI: `uv tool install progon`, `pipx install progon`).
+# Built by scripts/build-dist.sh, which stages the help topics as progon/docs/ and the build stamp first.
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "progon"
+dynamic = ["version"]
+description = "Run a project's tests on shared test VMs with one command; built for AI coding agents."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "rebaseandpanic" }]
+keywords = ["testing", "test-runner", "ai-agents", "mutation-testing", "cli"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Operating System :: POSIX",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Topic :: Software Development :: Testing",
+]
+
+[project.urls]
+Homepage = "https://github.com/rebaseandpanic/progon"
+Documentation = "https://github.com/rebaseandpanic/progon/blob/main/client/docs/agent-runbook.md"
+Changelog = "https://github.com/rebaseandpanic/progon/blob/main/CHANGELOG.md"
+Issues = "https://github.com/rebaseandpanic/progon/issues"
+
+[project.scripts]
+progon = "progon.cli:main"
+
+[tool.setuptools]
+packages = ["progon", "progon.adapters", "progon.docs"]
+
+[tool.setuptools.package-data]
+"progon.docs" = ["*.md"]
+"progon.adapters" = ["*.awk", "*.js"]
+
+[tool.setuptools.dynamic]
+version = { attr = "progon.VERSION" }

@@ -84,7 +84,7 @@ the next release.
 
 | Release | Files |
 |---|---|
-| client (`client-v*`) | `progon.pyz`, `SHA256SUMS.client` |
+| client (`client-v*`) | `progon.pyz`, `SHA256SUMS.client`; the same client as the `progon` package on PyPI (published by the same run) |
 | server (`server-v*`) | `progon-server.pyz`, `install.sh`, `SHA256SUMS.server` |
 
 The checksum files have different names, so both releases can be downloaded

@@ -136,6 +136,7 @@ jobs:
     environment: release
     permissions:
       contents: write   # create the GitHub Release and upload its files
+      id-token: write   # PyPI Trusted Publishing of the client package
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
@@ -174,6 +175,12 @@ jobs:
                 *) echo "::error::The client pyz says '$line', expected progon ${VERSION}+${short} (not -dirty)."; exit 1 ;;
               esac
               cp client/dist/progon.pyz "$assets/progon.pyz"
+              # The same client as a Python package for PyPI (published after the GitHub Release).
+              python3 -m pip install --quiet build
+              client/scripts/build-dist.sh "$RUNNER_TEMP/pypi"
+              for f in "$RUNNER_TEMP/pypi/progon-${VERSION}.tar.gz" "$RUNNER_TEMP/pypi/progon-${VERSION}-py3-none-any.whl"; do
+                [ -f "$f" ] || { echo "::error::The package build did not produce $f."; ls -l "$RUNNER_TEMP/pypi"; exit 1; }
+              done
               ;;
             server)
               server/scripts/build-pyz.sh
@@ -213,3 +220,9 @@ jobs:
           gh release create "$TAG" --verify-tag --title "$name $VERSION" --notes-file "$RUNNER_TEMP/notes.md" \
             --latest="$latest" "$RUNNER_TEMP"/assets/* \
             || { echo "::error::The Release $TAG was not created completely. Remove a leftover draft or incomplete Release of $TAG (not the tag) and re-run this job (RELEASING.md, After a failure)."; exit 1; }
+
+      - name: Publish the client package on PyPI
+        if: env.HALF == 'client'
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: ${{ runner.temp }}/pypi
