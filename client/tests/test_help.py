@@ -56,10 +56,18 @@ class CheckoutHelpTest(unittest.TestCase):
         code, out, _ = run_main(["--help"])
         line = next(l for l in out.splitlines() if l.strip().startswith("progon help ["))
         named = line.split("[", 1)[1].split("]", 1)[0].replace("|", " ").split()
-        self.assertEqual((code, named), (0, list(help_topics.TOPICS)))
+        self.assertEqual((code, named), (0, ["start", "setup", "profiles", "configuration", "adapters"]))
 
     def test_two_topics_are_a_usage_error(self):
         self.assertEqual(run_main(["help", "profiles", "adapters"])[0], EXIT_USAGE)
+
+    def test_help_of_help_is_the_overview(self):
+        for flag in ("--help", "-h"):
+            with self.subTest(flag=flag):
+                code, out, _ = run_main(["help", flag])
+                self.assertEqual(code, 0)
+                self.assertIn("\n  start ", out)  # a topic
+                self.assertIn("progon wait <run>... | --all", out)  # a command
 
     def test_dash_help_still_prints_the_full_usage(self):
         code, out, _ = run_main(["--help"])
@@ -133,6 +141,18 @@ class CommandHelpTest(unittest.TestCase):
                 self.assertEqual(by_topic[0], 0)
                 self.assertEqual(by_topic, by_flag)
 
+    def test_wait_help_names_several_ids_a_group_and_all(self):
+        # The acceptance of progon-28: one wait for several runs, a group or every run; not one id only.
+        for argv in (["help", "wait"], ["wait", "--help"]):
+            with self.subTest(argv=argv):
+                out = run_main(argv)[1]
+                commands = [line.split("#")[0].strip() for line in out.splitlines()]
+                waits = [c.split()[2:] for c in commands if c.startswith("progon wait ")]
+                self.assertTrue(any(len(ids) >= 2 for ids in waits), waits)
+                body = out.split("\n", 1)[1]  # past the synopsis
+                for word in ("--all", "group", "--background"):
+                    self.assertIn(word, body)
+
     def test_a_command_help_needs_no_readable_configuration(self):
         self.add_run("20261128-101010-aaaa")
         self.assertEqual(run_main(["status", "last"])[0], 0)  # control: a valid configuration reads the run
@@ -172,10 +192,26 @@ class CommandHelpTest(unittest.TestCase):
         (self.root / "--help").write_text((self.root / "demo.toml").read_text())
         self.addCleanup(os.chdir, os.getcwd())
         os.chdir(self.root)
-        # A profile file named --help: read as the value of --profile (its project is then `--help`, not `demo`).
-        code, out, err = run_main(["check", "demo", "unit", "--profile", "--help"])
-        self.assertEqual((code, out), (EXIT_USAGE, ""))
-        self.assertIn("profile --help is for project '--help'", err)
+        # A profile file named --help is the value of --profile in every form; the profile loader gets that file.
+        from progon import profile as profiles
+        for argv in (["check", "demo", "unit", "--profile", "--help"], ["check", "demo", "unit", "--profile=", "--help"],
+                     ["demo", "unit", "--profile", "--help"]):
+            with self.subTest(argv=argv), mock.patch("progon.profile.load_profile",
+                                                     wraps=profiles.load_profile) as loader:
+                code, out, _ = run_main(argv)
+                self.assertEqual(code, EXIT_USAGE)  # it is a profile of the project `--help`, not `demo`
+                self.assertEqual([Path(c.args[0]).name for c in loader.call_args_list], ["--help"])
+                self.assertFalse(out.startswith(SYNOPSES["check"]))
+        code, out, _ = run_main(["check", "demo", "unit", "--profile=--help"])
+        self.assertEqual(code, EXIT_USAGE)
+        self.assertNotIn("Run options", out)
+        self.assertEqual(run_main(["check", "demo", "unit", "--profile"])[0], EXIT_USAGE)  # no value
+
+    def test_dash_h_among_the_narrowing_is_the_tools(self):
+        self.demo_profile()
+        code, out, _ = run_main(["check", "demo", "unit", "-k", "-h"])
+        self.assertEqual(code, 0, out)
+        self.assertIn("-k -h)", out)  # the selection: -h is the keyword pytest gets
 
     def test_a_run_passes_help_after_double_dash_to_the_tool(self):
         self.demo_profile()
@@ -188,9 +224,25 @@ class CommandHelpTest(unittest.TestCase):
 
         with mock.patch("progon.cli.auto_update"), mock.patch("progon.server.local_transport"), \
                 mock.patch("progon.orchestrate.prepare", side_effect=prepare):
-            code, _, _ = run_main(["demo", "unit", "--", "-k", "--help"])
-        self.assertEqual(code, EXIT_USAGE)
-        self.assertEqual([s["keyword"] for s in prepared], ["--help"])
+            for argv in (["demo", "unit", "--", "-k", "--help"], ["demo", "unit", "-k", "-h"]):
+                code, _, _ = run_main(argv)
+                self.assertEqual(code, EXIT_USAGE)
+        self.assertEqual([s["keyword"] for s in prepared], ["--help", "-h"])
+
+    def test_show_takes_a_filter_that_starts_with_a_dash_after_its_id(self):
+        run_dir = self.root / "home" / "runs" / "20261128-101010-aaaa"
+        self.add_run(run_dir.name)
+        report = model.new_report({"run_id": run_dir.name, "project": "demo", "kind": "unit", "seconds": 1})
+        report["results"]["tests"] = [model.new_test("TestA", model.SKIPPED, ["pkg/x-h"], message="no db"),
+                                      model.new_test("TestB", model.SKIPPED, ["pkg/y"], message="no net")]
+        model.write_report(run_dir / "report.json", report)
+        for argv in (["show", "last", "--skipped", "-h"], ["show", "last", "--skipped", "--", "-h"]):
+            with self.subTest(argv=argv):
+                code, out, _ = run_main(argv)
+                self.assertEqual(code, 0, out)
+                self.assertIn("TestA", out)  # the suite pkg/x-h matches the filter -h
+                self.assertNotIn("TestB", out)
+                self.assertFalse(out.startswith(SYNOPSES["show"]))
 
     def test_a_run_prints_the_run_usage(self):
         code, out, _ = run_main(["demo", "unit", "--help"])
@@ -238,7 +290,7 @@ class PyzHelpTest(unittest.TestCase):
         self.assertIn(["<group>"], waits)
         self.assertTrue(any(c.endswith("--background") for c in commands), commands)
         for command in commands:
-            self.assertFalse({"pgrep", "sleep"} & set(command.split()), command)
+            self.assertNotRegex(command, r"(?<![\w-])(pgrep|sleep)(?![\w-])")  # also `(sleep 15)`, `;sleep`
 
     def test_every_topic_is_shipped(self):
         for topic, heading in HEADINGS.items():

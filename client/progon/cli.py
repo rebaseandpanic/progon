@@ -437,8 +437,9 @@ def _resolve_ref(config, ref):
 
 def cmd_show(config, args):
     from .summary import find_tests, survivor_lines, test_detail_lines
-    as_json = "--json" in args
-    rest = [a for a in args if a != "--json"]
+    head, tail = (args[:args.index("--")], args[args.index("--") + 1:]) if "--" in args else (args, [])
+    as_json = "--json" in head
+    rest = [a for a in head if a != "--json"] + tail  # after `--`: values, e.g. a filter that starts with "-"
     if not rest:
         raise UsageError("show needs a run id (or `last`)")
     kind, run_dir = _resolve_ref(config, rest[0])
@@ -1225,6 +1226,10 @@ def _asks_help(argv):
     if command in help_topics.COMMAND_HELP:
         if command == "check":
             return help_topics.COMMAND_HELP[command] if rest[:1] == ["-h"] or _run_asks_help(rest) else None
+        if command == "show":
+            # the flag in an option's place, alone or after the id; later it is a filter's value (--skipped -h)
+            options = rest[:rest.index("--")] if "--" in rest else rest
+            return help_topics.COMMAND_HELP[command] if any(a in HELP_FLAGS for a in options[:2]) else None
         return help_topics.COMMAND_HELP[command] if any(arg in HELP_FLAGS for arg in rest) else None
     if command in COMMANDS:
         return None
@@ -1241,8 +1246,10 @@ def _run_asks_help(args):
             return False
         if token == "--help":
             return True
-        option = RUN_OPTIONS.get(token)
-        index += 2 if option and option[1] else 1
+        # as _parse_run_args reads it: `--profile F`, `--profile=F`; `--profile=` takes the next token too
+        name, _, inline = token.partition("=")
+        option = RUN_OPTIONS.get(name)
+        index += 2 if option and option[1] and not inline else 1
     return False
 
 

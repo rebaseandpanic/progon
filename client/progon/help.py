@@ -36,7 +36,9 @@ Details of a run or a group; without a view, its summary.
   --survived [<file>]    the surviving mutants (while running: those known so far); --new: not in the previous run
   --timeouts [<file>]    the mutants that timed out
   --errors [<file>]      the mutants the tool could not measure, with its error text
-  --json                 the view (or the whole report) as JSON""",
+  --json                 the view (or the whole report) as JSON
+A group (--split) has its summary, --failed, --survived [<file>], --timeouts and --errors; the other views take a
+part's run id. A filter that starts with "-" goes after `--`: progon show <run> --skipped -- -h""",
     "status": """\
 progon status <run|group> [--json]
 
