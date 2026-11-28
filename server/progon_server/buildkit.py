@@ -114,20 +114,58 @@ def start(ctx, grant, spec):
         raise ProgonError("buildkit_unavailable", "this host has no buildkit_image in server.toml",
                           {"key": "buildkit_image"})
     base = hostimage.ensure(ctx, grant, ref, "buildkit_failed", "buildkit image", "buildkit_image_pulled")
-    image = runner_image(ctx, grant, base)
-    volume = _volume(ctx, grant)
-    info = _existing(ctx, grant)
-    if info is not None and not (info.get("State") or {}).get("Running"):
-        ctx.docker.remove_container(info["Id"])  # left by an interrupted start: start it afresh
-        info = None
-    if info is None:
-        user = "%d:%d" % (ctx.config.runner_uid, ctx.config.runner_gid)
-        cid = ctx.docker.create_container(container_arguments(grant, spec, image["Id"], user))
-        ctx.docker.start(cid)
-    else:
-        cid = info["Id"]
-    address = _wait_ready(ctx, grant, cid)
+    image = runner_image(ctx, grant, base)  # may take minutes: the grant may be released meanwhile
+    made = {}
+    try:
+        # The check that the grant is open and the create are one step under the grant lock, which a release
+        # holds while it closes the grant and while it removes its Docker objects: an object is made either before
+        # (and removed by that release) or not at all.
+        with store.grant_lock(ctx.root, gid):
+            _require_open(ctx, gid)
+            volume = _volume(ctx, grant, made)
+            info = _existing(ctx, grant)
+            if info is not None and not (info.get("State") or {}).get("Running"):
+                ctx.docker.remove_container(info["Id"])  # left by an interrupted start: start it afresh
+                info = None
+            if info is None:
+                user = "%d:%d" % (ctx.config.runner_uid, ctx.config.runner_gid)
+                cid = ctx.docker.create_container(container_arguments(grant, spec, image["Id"], user))
+                made["container_id"] = cid
+                ctx.docker.start(cid)
+            else:
+                cid = info["Id"]
+        address = _wait_ready(ctx, grant, cid)
+    except BaseException:
+        _undo(ctx, gid, made)
+        raise
     return {"container_id": cid, "volume": volume, "address": address}
+
+
+def _require_open(ctx, gid):
+    """Refuse to make the daemon's objects for a grant whose release or expiry has begun: its cleanup may be past
+    them already."""
+    grant = store.read_grant(ctx.root, gid)
+    if grant is None or grants.is_terminal(grant) or store.is_closing(ctx.root, grant):
+        raise ProgonError("cleanup_pending", "the grant is being released", {"grant_id": gid})
+
+
+def _undo(ctx, gid, made):
+    """Remove what a failed start made, when the grant closed meanwhile (an open grant keeps them for the next
+    start, and its release removes them). What cannot be removed leaves the grant's cleanup pending; gc also finds
+    such objects by their label."""
+    grant = store.read_grant(ctx.root, gid)
+    if grant is not None and not grants.is_terminal(grant) and not store.is_closing(ctx.root, grant):
+        return
+    try:
+        remove(ctx, gid, made, strict=True)
+    except ProgonError:
+        with store.grant_lock(ctx.root, gid):
+            fresh = store.read_grant(ctx.root, gid)
+            if fresh is not None:
+                fresh["cleanup_pending"] = True
+                grants.record(ctx, fresh, "cleanup_failed", "buildkit objects of a failed start remain",
+                              "buildkit_failed")
+                store.write_grant(ctx.root, fresh)
 
 
 def subordinate_ids(path, uid):
@@ -199,22 +237,27 @@ def runner_image(ctx, grant, base):
     return image
 
 
-def remove(ctx, gid, started):
-    """Remove what `start` made (best effort) when the grant closed meanwhile; release removes it otherwise."""
+def remove(ctx, gid, started, strict=False):
+    """Remove what `start` made when the grant closed meanwhile; release removes it otherwise. Best effort, or with
+    `strict` the first failure is raised after every removal was tried."""
+    failure = None
     for action, ref in ((ctx.docker.remove_container, started.get("container_id")),
                         (ctx.docker.remove_volume, started.get("volume"))):
         if ref:
             try:
                 action(ref)
-            except ProgonError:
-                pass
+            except ProgonError as exc:
+                failure = failure or exc
+    if strict and failure is not None:
+        raise failure
 
 
-def _volume(ctx, grant):
+def _volume(ctx, grant, made):
     volume = name(grant["grant_id"])
     info = ctx.docker.inspect_volume(volume)
     if info is None:
         ctx.docker.create_volume(volume, labels(grant))
+        made["volume"] = volume
     elif not _ours(grant, info.get("Labels")):
         raise ProgonError("ownership_mismatch", "buildkit volume name is taken by a foreign volume", {"volume": volume})
     return volume

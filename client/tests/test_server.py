@@ -11,6 +11,7 @@ import unittest
 from pathlib import Path
 
 from progon import archive, server
+from progon.errors import EXIT_USAGE, ProgonError
 from progon.server import (ClientOutdated, Grant, Refused, Server, ServerError, SshTransport, acquire,
                            load_environment)
 
@@ -439,6 +440,14 @@ class SshTransportTest(unittest.TestCase):
         code, out, _ = SshTransport(self.env).run("user@h1", ["python3", "x.pyz", "start"], stdin=b'{"cpu": 2}',
                                                   timeout=30)
         self.assertEqual((code, out), (0, b'{"cpu": 2}'))
+
+    def test_without_ssh_or_scp_on_path_the_call_is_a_configuration_error(self):
+        bare = dict(self.env, PATH=str(self.directory / "empty"))
+        with self.assertRaises(ProgonError) as caught:
+            SshTransport(bare).run("user@h1", ["python3", "x.pyz", "status"])
+        self.assertEqual((caught.exception.stage, caught.exception.exit_code), ("config", EXIT_USAGE))
+        problem = SshTransport(bare).copy_from("user@h1", "/srv/x", self.directory / "copy")
+        self.assertTrue(problem.startswith("cannot run scp"), problem)
 
     def test_env_script_variables_reach_the_transport(self):
         script = self.directory / "env.sh"

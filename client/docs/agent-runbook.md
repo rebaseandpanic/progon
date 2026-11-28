@@ -24,8 +24,8 @@ per command and uses that environment for all its SSH and scp calls.
 ## 1. Install the client
 
 Needed on this machine: Python 3.11 or newer as `python3`, `git`, `ssh`, `scp`.
-No packages. progon is one file, `progon.pyz`, which every VM serves at
-`<root>/dist/progon.pyz`.
+progon itself has no dependencies: it is the PyPI package `progon`, and the same
+client as one file, `progon.pyz`, which every VM serves at `<root>/dist/progon.pyz`.
 
 progon calls ssh with `BatchMode=yes`: key authentication only, and each VM's host
 key already known. Check each VM once; `accept-new` records a host key seen for the
@@ -36,7 +36,19 @@ have one):
 ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new tester@vm1.example.com true
 ```
 
-Install from any VM (scp needs brackets around an IPv6 address: `'tester@[2001:db8::10]:/srv/...'`):
+Install the package with uv or pipx, whichever this machine has:
+
+```sh
+uv tool install progon      # or: pipx install progon
+```
+
+A run then names a newer client the VMs serve in one line,
+`progon <new> is available: uv tool upgrade progon`, and goes on; `progon update`
+runs that command. A VM that no longer speaks this client's protocol stops the run
+(exit 64) with the same command.
+
+Without uv and pipx, or when PyPI cannot be reached, take the pyz from any VM
+instead (scp needs brackets around an IPv6 address: `'tester@[2001:db8::10]:/srv/...'`):
 
 ```sh
 mkdir -p ~/.local/bin
@@ -47,7 +59,7 @@ chmod 755 ~/.local/bin/progon
 `~/.local/bin` must be on `PATH`. Keep the file, and the directory that holds it
 (the real file's directory when `progon` on `PATH` is a symlink), writable: a run
 replaces the file by itself when the VMs serve a newer client
-(`progon updated <old> -> <new>`).
+(`progon updated <old> -> <new>`). Updates of either kind: [configuration.md](configuration.md#updating-progon).
 
 ## 2. Write the config
 
@@ -75,9 +87,9 @@ key and the environment variables that override them: `progon help configuration
 progon version
 ```
 
-prints `progon <version>+<commit> built <date> (protocol 1, pyz <path>)`
-(from a checkout: `progon <version> (protocol 1, checkout <path>)`). Then ask each
-VM's server directly (the same call progon makes):
+prints `progon <version>+<commit> built <date> (protocol 1, <how it is installed>)`:
+`package <dir>, uv tool` (or `pipx`), `pyz <path>`, or from a checkout
+`checkout <path>`. Then ask each VM's server directly (the same call progon makes):
 
 ```sh
 ssh -o BatchMode=yes tester@vm1.example.com python3 /srv/progon/bin/progon-server.pyz hello --protocol 1
@@ -88,7 +100,8 @@ non-null `client_version`, the client that VM serves (`null` means its
 `dist/progon.pyz` is missing or unreadable: tell the operator). A failure here is
 SSH access or the root path: fix the config before going on.
 `"error": {"code": "client_outdated", ...}` means the client and the server speak
-different protocols; when this client is the older one: `progon update`.
+different protocols; when this client is the older one: `progon update` (a pyz is
+replaced from the VMs, a package is upgraded by its tool).
 `hello` does not read the server's `server.toml`: a VM whose configuration is
 broken still answers it, and fails the first run instead (the operator checks it
 with `status`, install.md §5).
@@ -126,11 +139,12 @@ summary of about ten lines when green. The exit code is the verdict:
 | 1 | tests failed, none ran, tests incomplete, no mutant measured, or a baseline not confirmed | `progon show <run> --failed` (assertion, stack, last output per test) |
 | 2 | infrastructure or cancelled: `infrastructure failure: stage=<stage> reason=<...>` (or `cancelled: ...`), with `log=<path>` when the stage has a log | `progon show <run> --infra`; table below |
 | 3 | timeout | raise `timeout_seconds` in the profile, or narrow the run |
-| 64 | usage or configuration: no run started (an installed pyz may already have asked the VMs `hello` for auto-update) | the message names the key |
+| 64 | usage or configuration: no run started (a run whose local checks passed may have asked the VMs `hello`; an installed package a VM refuses stops here with its upgrade command), or a run's verdict `CONFIGURATION ERROR` (stage `config`: a VM refuses this client's protocol, no `ssh`) | the message names the key or the command |
 
 | Stage | Usual cause |
 |---|---|
-| `server` | `vm.env_script` is missing or fails, or `client_outdated` (protocols differ): `progon update` |
+| `server` | a reply that is not the protocol's, or no reply |
+| `config` (exit 64) | `client_outdated` (protocols differ): the line says what to update; `vm.env_script` is missing or fails; no `ssh`/`scp` on PATH; `run.netrc_file` unreadable |
 | `quota` | no VM answered (`no_server_reachable`: SSH access, `vm.root`, `vm.env_script`, step 3), or no VM has room: lower `cpu`, `memory_mib` or `disk_gib`, or wait with `--quota-wait S` (the message says when waiting cannot help) |
 | `image` | the image does not exist or the VM cannot pull it: fix `image` |
 | `preparation`, `fixture` | a `prepare` command or a fixture failed: its log lines are in the summary |

@@ -43,6 +43,11 @@ class GlobTest(unittest.TestCase):
         self.assertTrue(targets.glob_match("Auth/{X,Y}.cs", "Auth/Y.cs"))
         self.assertFalse(targets.glob_match("Auth/{X,Y}.cs", "Auth/Z.cs"))
 
+    def test_a_bracket_expression_no_regular_expression_takes_is_a_usage_error(self):
+        with self.assertRaises(UsageError) as caught:
+            targets.glob_match("src/x[z-a].cs", "src/xb.cs")
+        self.assertIn("src/x[z-a].cs", str(caught.exception))
+
 
 SPLIT = tree("src/Auth/SessionWindow.cs", "src/Auth/Other.cs", "src/Tests/AuthTests.cs", "src/Tests/Tests.csproj",
              "src/Web.csproj", "docs/readme.md")

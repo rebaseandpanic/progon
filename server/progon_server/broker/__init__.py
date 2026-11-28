@@ -190,6 +190,11 @@ def _find_plugin(name):
     return None
 
 
+# The build transport's source, read with this module (cli.preload imports it at start): a pyz renamed over the
+# running one later must not be read at the old offsets.
+TRANSPORT = pkgutil.get_data(__name__, "transport.py")
+
+
 def _install_tools(tools, host_tools, buildkit=False):
     if host_tools is None:
         docker_cli, compose, buildx = shutil.which("docker"), _find_plugin("docker-compose"), _find_plugin("docker-buildx")
@@ -213,10 +218,9 @@ def _install_tools(tools, host_tools, buildkit=False):
             raise BrokerError("broker_unavailable", f"{target.name} source is not a regular file",
                               EXIT_INFRASTRUCTURE)
         _install(str(resolved), target)
-    transport = pkgutil.get_data("progon_server.broker", "transport.py")
-    if transport is None:
+    if TRANSPORT is None:
         raise BrokerError("broker_unavailable", "The build transport is missing from the server", EXIT_INFRASTRUCTURE)
-    _install(transport, tools / "docker-transport.py")
+    _install(TRANSPORT, tools / "docker-transport.py")
     _install(SHIM.encode(), tools / "docker")
     _install(QUIESCE_SHIM.encode(), tools / "progon-quiesce")
 

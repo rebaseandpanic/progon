@@ -16,7 +16,7 @@ progon show <run|group> [<test> | --failed | --infra | --skipped [<suite>] | --s
 progon status <run|group>     progon wait <run|group>... | --all     progon cancel <run|group>
 progon list [--limit N]                            # newest first: id, kind, verdict, seconds, VM
 progon check <project> <kind> [narrowing...]       # validate the profile, no VM contact
-progon update                                      # replace this progon.pyz by the one on the VMs
+progon update                                      # a pyz: the VMs' copy; a package: its tool's upgrade
 progon version
 progon help [start | setup | profiles | configuration | adapters]  # this documentation, also from the pyz
 ```
@@ -42,21 +42,30 @@ project's `AGENTS.md`.
 Requirements: Python 3.11 or newer, `git`, `ssh` and `scp` on the machine that
 starts runs. No third-party packages.
 
-progon is one file, `progon.pyz`, which every VM serves at
+progon is the PyPI package `progon`:
+
+```sh
+uv tool install progon      # or: pipx install progon
+progon version
+```
+
+The same client is one file, `progon.pyz`, which every VM serves at
 `<vm.root>/dist/progon.pyz` (`vm.root` is the progon-server root, see
-[docs/configuration.md](docs/configuration.md)):
+[docs/configuration.md](docs/configuration.md)), for a machine without uv and pipx:
 
 ```sh
 scp 'tester@vm1.example:/srv/progon/dist/progon.pyz' ~/.local/bin/progon
 chmod 755 ~/.local/bin/progon
-progon version
 ```
 
-`progon update` replaces it by the VMs' copy (from the first VM that answers).
-A new run updates progon by itself first when a VM serves a newer `progon.pyz`
-(`progon updated 0.6.8 -> 0.6.9`, then the same command runs with the new client);
-with `PROGON_NO_AUTO_UPDATE=1` or a pyz it cannot replace it prints
-`progon 0.6.9 is on the VMs (you have 0.6.8): progon update` and goes on
+`progon update` updates the client the way it is installed: a pyz is replaced by
+the VMs' copy (from the first VM that answers), a package is upgraded by the tool
+that installed it. A new run checks the VMs first: a pyz updates itself when a VM
+serves a newer `progon.pyz` (`progon updated 0.6.8 -> 0.6.9`, then the same command
+runs with the new client; with `PROGON_NO_AUTO_UPDATE=1` or a pyz it cannot replace
+it prints `progon 0.6.9 is on the VMs (you have 0.6.8): progon update` and goes on);
+a package prints `progon 0.6.9 is available: uv tool upgrade progon` and goes on, or
+stops (exit 64) with that command when a VM refuses its protocol
 ([docs/configuration.md](docs/configuration.md#updating-progon), "Updating progon").
 `scripts/build-pyz.sh` builds `dist/progon.pyz` from a checkout (`python3 -m
 zipapp`). A checkout also runs as is, through `bin/progon`; `progon update` then
@@ -69,7 +78,8 @@ configuration` and `progon help profiles` print the same files.
 ## Output contract
 
 1. **Live progress** while a run executes, after at most one line about a newer
-   progon on the VMs (`progon updated <old> -> <new>`, or the `progon update` hint): short lines such as
+   progon on the VMs (`progon updated <old> -> <new>`, the `progon update` hint, or for a package
+   `progon <new> is available: <upgrade command>`): short lines such as
    `stage: test`, `stage fixture: ok in 4 s` (every stage, also one shorter than
    a poll), `tests: 18 done, 0 failed; suites: 1 finished, 2 running`,
    `<suite> finished: 17 passed, 1 failed, 0 skipped` for a suite with failures, and a
@@ -169,18 +179,24 @@ when a run is not green or `--keep` is given; they are never printed by default.
 | 1 | a negative verdict of the run and nothing else: tests failed, no test was executed, no mutant was measured, tests were left incomplete, or a baseline was not confirmed |
 | 2 | infrastructure failed: server, quota, image, fixture, preparation, baseline revert, collection, a release of the grant that did not finish (stage `release`, the run directory is kept), a broker refusal with `broker_refusal = "fail"` (reason `broker refused <code> <status>: <message>`), a runner that did not finish its script (killed in a stage or between two), any container of the request (runner, fixture, one the tests started) that was OOM-killed, a run with the broker that would be green but whose diagnostics could not be read after the release, a mutation tool whose exit is unknown, or that exited non-zero with mutants it never ran, and no failed test to say why (a failed initial test run is exit 1); or the run was cancelled (verdict `CANCELLED`); or an unexpected error in progon itself (`progon: internal error: <type>: <message>`, the traceback with `PROGON_TRACEBACK=1`) |
 | 3 | timeout: the whole run, or a test binary hit the per-test timeout |
-| 64 | usage or configuration error, found before a grant is requested (`progon check` contacts no VM; a run from a pyz may first ask the VMs for a newer client, [docs/configuration.md](docs/configuration.md#updating-progon)) |
+| 64 | usage or configuration error, found before a grant is requested (`progon check` contacts no VM; a run whose local checks passed may first ask the VMs for a newer client, and an installed package a VM refuses stops here, [docs/configuration.md](docs/configuration.md#updating-progon)); also a run's verdict `CONFIGURATION ERROR`: stage `config` (`client_outdated` from a VM, no `ssh` on PATH, the netrc file gone) |
 
 A failed stage prints `infrastructure failure: stage=<stage> reason=<one line> log=<path>` (`timeout:` or
-`cancelled:` instead of `infrastructure failure:` for those verdicts; `log=` only when the stage has a log).
-Stage `server` is a failure to talk to progon-server at all (the env script,
-`client_outdated`, a reply that is not the protocol's); `quota` is the request
+`cancelled:` instead of `infrastructure failure:` for those verdicts, `configuration error:` for stage `config`;
+`log=` only when the stage has a log).
+Stage `server` is a failure to talk to progon-server at all (a reply that is not the protocol's); the env
+script, a missing `ssh` and `client_outdated` are stage `config`, exit 64, with what to fix; `quota` is the request
 on the VMs (no VM with room or none reachable, a refused acquire, upload or
 start). For both the log is `server/calls.log` in the run directory: one line
 per server call with its exit class and error code, and the VMs' capacity when
 none had room.
 `progon status`, `progon list` and `progon cancel` name the VM and grant of a
-run once it has one. A cancelled run's summary names the stage it stopped in,
+run once it has one. `cancel` signals a run's supervisor only when its process is
+proven to be the one the run recorded (its start, from /proc or `ps`); a run an
+older progon started, or a process this system cannot identify, gets no signal:
+`cancel` exits 2 with the pid to stop by hand, `status` says `unknown` (a part of a
+split run too) and `wait` (of the run, its group, or `--all`) exits 2 with that line,
+never a verdict. A cancelled run's summary names the stage it stopped in,
 its last activity and the stage's last log lines, like any other failure.
 Broker refusals show while the run is going: progon reads the grant's
 diagnostics during the run (at most once per 30 seconds or per

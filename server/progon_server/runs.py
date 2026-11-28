@@ -14,13 +14,12 @@ import math
 import os
 import re
 import secrets
-import shutil
 import stat
 import tarfile
 import zlib
 from pathlib import Path, PurePosixPath
 
-from . import buildkit, grants, nuget, store
+from . import buildkit, grants, nuget, store, tree
 from .admission import MIB, directory_bytes
 from .broker.context import CONTAINER_SOCKET, CONTAINER_TOOLS
 from .errors import ProgonError, from_component
@@ -66,11 +65,8 @@ def workdir_path(ctx, grant):
         raise ProgonError("unsafe_path", "workdir is missing", {"grant_id": gid})
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
         raise ProgonError("unsafe_path", "workdir is not an owned directory", {"grant_id": gid})
-    try:
-        fd = os.open(expected / ".owner", os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
-        with os.fdopen(fd) as handle:
-            marker = json.load(handle)
-    except (OSError, ValueError):
+    marker = store.read_marker(expected / ".owner")
+    if marker is None:
         raise ProgonError("ownership_mismatch", "workdir marker is missing or unreadable", {"grant_id": gid})
     if marker != {"grant_id": gid, "owner": grant["owner"]}:
         raise ProgonError("ownership_mismatch", "workdir marker does not match the grant", {"grant_id": gid})
@@ -85,16 +81,27 @@ def _modes(ctx):
 
 
 def ensure_run_dirs(ctx, workdir):
+    """Create the directories a run uses. Every step goes through descriptors and never follows a symlink: `results`
+    calls this while the run container may still run, and a directory it swapped for a symlink must not make the
+    server change the mode of a path elsewhere."""
     directory_mode, _ = _modes(ctx)
-    for name in ("repo", "results", "home", ".progon-tools"):
-        path = workdir / name
-        try:
-            os.mkdir(path, 0o700)
-            os.chmod(path, directory_mode)
-        except FileExistsError:
-            info = path.lstat()
-            if not stat.S_ISDIR(info.st_mode):
-                raise ProgonError("unsafe_path", "%s is not a directory" % name, {"path": str(path)})
+    with _open_dir(workdir) as top:
+        for name in ("repo", "results", "home", ".progon-tools"):
+            try:
+                os.mkdir(name, 0o700, dir_fd=top)
+            except FileExistsError:
+                # Only its type is checked, without opening it: the run may have made it unreadable.
+                if not stat.S_ISDIR(os.stat(name, dir_fd=top, follow_symlinks=False).st_mode):
+                    raise ProgonError("unsafe_path", "%s is not a directory" % name, {"path": str(workdir / name)})
+                continue
+            try:
+                fd = os.open(name, O_DIR, dir_fd=top)
+            except OSError:
+                raise ProgonError("unsafe_path", "%s is not a directory" % name, {"path": str(workdir / name)}) from None
+            try:
+                os.fchmod(fd, directory_mode)
+            finally:
+                os.close(fd)
 
 
 @contextlib.contextmanager
@@ -110,18 +117,20 @@ def _open_dir(path):
 
 
 def _open_below(dir_fd, relative, flags):
-    """Open `relative` below `dir_fd` without following any symlink on the way."""
+    """Open `relative` below `dir_fd` without following any symlink on the way, holding one directory of the way
+    open at a time (`dir_fd` stays the caller's)."""
     parts = PurePosixPath(relative).parts
     current = dir_fd
-    opened = []
     try:
         for part in parts[:-1]:
-            current = os.open(part, O_DIR, dir_fd=current)
-            opened.append(current)
+            following = os.open(part, O_DIR, dir_fd=current)
+            if current != dir_fd:
+                os.close(current)
+            current = following
         return os.open(parts[-1], flags | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=current)
     finally:
-        for fd in opened:
-            os.close(fd)
+        if current != dir_fd:
+            os.close(current)
 
 
 def _relative_path(text):
@@ -138,6 +147,7 @@ def upload(ctx, gid, token, stream):
     grants.open_grant(ctx, gid, token)
     with grants.locked_grant(ctx, gid) as grant:
         grants.require_state(grant, "offered")
+        _require_open(ctx, grant)
         grants.refresh_activation(ctx, grant)
         snapshot = dict(grant)
     workdir = workdir_path(ctx, snapshot)
@@ -152,6 +162,7 @@ def upload(ctx, gid, token, stream):
         # rename from the host's mount namespace would detach that mount; protocol §6, binds).
         with grants.locked_grant(ctx, gid) as grant:
             grants.require_state(grant, "offered")
+            _require_open(ctx, grant)
             if grant.get("run_container"):
                 raise ProgonError("grant_started", "the run container exists; the sources can no longer change",
                                   {"grant_id": gid, "state": grant["state"]})
@@ -311,10 +322,7 @@ def _make_symlink(relative, target, linkname):
 
 
 def _remove_tree(path):
-    if path.is_symlink():
-        path.unlink()
-    elif path.exists():
-        shutil.rmtree(path)
+    tree.remove(path)  # the uploaded tree may be of any depth
 
 
 # ---- secret -----------------------------------------------------------------
@@ -335,6 +343,11 @@ def secret(ctx, gid, token, kind, stream):
             fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600,
                          dir_fd=home)
             with os.fdopen(fd, "wb") as handle:
+                if ctx.config.runner_uid != os.getuid():
+                    # The runner has another uid: it reads the file through the shared group, which the run
+                    # container always has; nobody else may.
+                    os.fchown(handle.fileno(), -1, store.shared_gid())
+                    os.fchmod(handle.fileno(), 0o640)
                 handle.write(data)
             os.replace(temporary, ".netrc", src_dir_fd=home, dst_dir_fd=home)
         grant["secret"] = {"kind": kind, "bytes": len(data), "at": store.iso(ctx.now())}
@@ -471,10 +484,18 @@ def uses_broker(spec):
     return spec["broker"] or spec["gateway"] or spec["relay"]
 
 
+def _require_open(ctx, grant):
+    """Refuse work on a grant whose release or expiry has begun (recorded `closing`, or its open marker removed): a
+    cleanup checks for the grant's objects once, so nothing may be made after it started."""
+    if not grants.is_terminal(grant) and store.is_closing(ctx.root, grant):
+        raise ProgonError("cleanup_pending", "the grant is being released", {"grant_id": grant["grant_id"]})
+
+
 def start(ctx, gid, token, text):
     grants.open_grant(ctx, gid, token)
     # Phase 1 (locked): validate, check budget and image, record the spec, prepare.
     with grants.locked_grant(ctx, gid) as grant:
+        _require_open(ctx, grant)
         spec = parse_spec(grant, text)
         fingerprint = spec_fingerprint(spec)
         if grant.get("spec_fingerprint") not in (None, fingerprint):
@@ -494,7 +515,11 @@ def start(ctx, gid, token, text):
             _ensure_network(ctx, grant)
         if spec["nuget_cache"]:
             copied = nuget.prepare(ctx.root, workdir)
-            grants.record(ctx, grant, "nuget_prepared", "%d packages" % copied)
+            if copied is None:
+                grants.record(ctx, grant, "nuget_cache_untrusted", "the shared cache has no %s %s: not used"
+                              % (nuget.TRUST_MARK, nuget.TRUST_VERSION), "nuget_cache_untrusted")
+            else:
+                grants.record(ctx, grant, "nuget_prepared", "%d packages" % copied)
         grant["spec"] = spec
         grant["spec_fingerprint"] = fingerprint
         grants.refresh_activation(ctx, grant)
@@ -506,13 +531,19 @@ def start(ctx, gid, token, text):
     daemon = buildkit.start(ctx, snapshot, spec) if spec.get("buildkit") else None
     # Phase 3 (locked): create with the ID recorded before start, then start.
     with grants.locked_grant(ctx, gid) as grant:
-        if daemon is not None and (grants.is_terminal(grant) or grant.get("closing")):
-            # Made while the grant was being released: its cleanup may have removed the grant's objects already.
-            buildkit.remove(ctx, gid, daemon)
-            if not grants.is_terminal(grant):
-                raise ProgonError("cleanup_pending", "the grant is being released", {"grant_id": gid})
-        if grants.is_terminal(grant):
-            raise grants.terminal_error(grant)
+        if grants.is_terminal(grant) or store.is_closing(ctx.root, grant):
+            # Released meanwhile: its cleanup may have removed the grant's objects already, so nothing made since
+            # may stay. The container is never created; the daemon and the broker started in phase 2 go now.
+            if daemon is not None:
+                buildkit.remove(ctx, gid, daemon)
+            if tools is not None:
+                try:
+                    ctx.broker.cleanup(ctx.root, grant)
+                except Exception:  # the broker also ends by itself once it sees its grant closed
+                    pass
+            if grants.is_terminal(grant):
+                raise grants.terminal_error(grant)
+            raise ProgonError("cleanup_pending", "the grant is being released", {"grant_id": gid})
         if daemon is not None:
             if daemon["container_id"] not in grant["containers"]:
                 grant["containers"].append(daemon["container_id"])
@@ -852,18 +883,26 @@ class _FixedReader:
 
 
 def _write_archive(results_fd, out):
+    """results/ as tar.gz: directories and regular files only, never a symlink or a `.netrc`, at any depth (one
+    directory open at a time, tree.walk)."""
     with tarfile.open(fileobj=out, mode="w|gz") as archive:
-        for base, dirs, names, dir_fd in os.fwalk(".", dir_fd=results_fd, follow_symlinks=False):
-            relative_base = PurePosixPath(base)
-            dirs[:] = [d for d in dirs if d != ".netrc"]
-            for name in sorted(dirs):
+        def add(dir_fd, relative_base):
+            dirs, names = [], []
+            for name in os.listdir(dir_fd):
+                if name == ".netrc":
+                    continue
+                try:
+                    is_dir = stat.S_ISDIR(os.stat(name, dir_fd=dir_fd, follow_symlinks=False).st_mode)
+                except OSError:
+                    continue
+                (dirs if is_dir else names).append(name)
+            dirs.sort()
+            for name in dirs:
                 info = tarfile.TarInfo(str(relative_base / name))
                 info.type = tarfile.DIRTYPE
                 info.mode = 0o755
                 archive.addfile(info)
             for name in sorted(names):
-                if name == ".netrc":
-                    continue
                 try:
                     fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=dir_fd)
                 except OSError:
@@ -877,3 +916,6 @@ def _write_archive(results_fd, out):
                     info.mode = 0o644
                     info.mtime = int(status.st_mtime)
                     archive.addfile(info, _FixedReader(handle, status.st_size))
+            return dirs
+
+        tree.walk(".", add, dir_fd=results_fd)

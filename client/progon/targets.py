@@ -1,8 +1,8 @@
 """Checking the targets of a mutation run against the source snapshot, before anything is sent anywhere.
 
-A target that matches nothing used to travel to a VM, wait for a grant, install the tool and
-end as "no mutant measured". Here it fails at once, in `progon <project> <kind>` and in
-`progon check`, with the files that look like what was meant. Nothing here contacts a VM.
+A target that matches nothing in the snapshot is refused at once, in `progon <project> <kind>`
+and in `progon check`, with the files that look like what was meant, before any VM is asked
+for a grant. Nothing here contacts a VM.
 
 Paths are accepted in both forms: relative to the repository (`src/Auth/X.cs`) and relative to the
 profile's `workdir` (`Auth/X.cs` for workdir `src`). The target comes back relative to the workdir, or,
@@ -20,8 +20,12 @@ GLOB_CHARS = "*?["
 
 
 def glob_match(pattern, path):
-    """Minimatch-like: `**` crosses directories, `*` and `?` stay within one path segment."""
-    return re.fullmatch(_regex(pattern), path) is not None
+    """Minimatch-like: `**` crosses directories, `*` and `?` stay within one path segment. A pattern with a bracket
+    expression no regular expression takes (a reversed range such as `[z-a]`) is a usage error."""
+    try:
+        return re.fullmatch(_regex(pattern), path) is not None
+    except re.error as exc:
+        raise UsageError("invalid glob %r: %s" % (pattern, exc)) from None
 
 
 def _regex(pattern):

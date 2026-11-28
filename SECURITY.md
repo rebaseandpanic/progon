@@ -13,6 +13,14 @@ untrusted code.
 - Runs of different agents on one VM are separated by Docker, by labels and
   names per grant and by the broker's policy, not by a stronger isolation
   boundary.
+- The VMs are trusted with the client too. A `progon.pyz` client replaces
+  itself before a run with `<vm.root>/dist/progon.pyz` of a VM that names a
+  newer version in `hello`, and executes it: whoever can write that file on any
+  configured VM, or answer `hello` in its place, runs code as the user on every
+  such client. Nothing verifies a signature. `PROGON_NO_AUTO_UPDATE=1` turns
+  the replacement off; a client installed as a package (`uv tool install
+  progon`, `pipx install progon`) never replaces itself from the VMs and only
+  names its upgrade command.
 
 ## What a run is hardened against
 
@@ -41,7 +49,15 @@ trusted users, not a determined attacker with a shell on the VM.
   workdir (`home/` with the netrc); they get
   `no-new-privileges` unless the caller opts out of it, and stay within the
   grant's CPU and memory; privileged exec is refused
-  (`server/progon_server/broker/policy.py`).
+  (`server/progon_server/broker/policy.py`). The broker's socket is mode 0660,
+  of the server's uid and primary group, so other users of the VM cannot
+  drive a grant's broker (`server/progon_server/broker/serve.py`).
+- **Shared NuGet cache.** A run with `nuget_cache` starts from a copy of the
+  VM's shared cache, which only the operator fills; nothing a run restores is
+  copied back, since the run could plant any package under any version there.
+  The cache is read only once the operator marks it (`.progon-cache-version`),
+  since servers up to 0.5.7 did copy runs' packages into it
+  (`server/progon_server/nuget.py`).
 - **Upload extraction.** The source archive is extracted into a staging
   directory: absolute paths, `..`, devices and other special files are
   refused, symlinks must point inside the sources, the number of entries and
@@ -50,7 +66,9 @@ trusted users, not a determined attacker with a shell on the VM.
   compares it in constant time (`server/progon_server/grants.py`).
 - **Download credentials.** A netrc file goes to the server on stdin, never on
   a command line; the client neither logs it nor writes it into the run
-  directory. The server keeps it in the grant's workdir with mode 0600, mounts
+  directory. The server keeps it in the grant's workdir with mode 0600 (0640
+  with the server's primary group, which the run container always has, when
+  the runner has another uid), mounts
   it read-only into the run container, records only its size, and leaves it
   out of the results archive. The client refuses a run that would upload the
   configured file with the sources: a file of the snapshot, a kept state file

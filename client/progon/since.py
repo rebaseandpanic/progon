@@ -28,6 +28,7 @@ from shlex import quote as q
 
 from .errors import ProgonError, UsageError
 from .snapshot import excluded, list_files
+from .targets import text_lines
 
 HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 BASE_TAG = "progon-since-base"
@@ -94,7 +95,7 @@ def compute(profile, ref, secret=None):
     for name in new_files:
         patch += _git(repo, "diff", "--binary", "--full-index", "--no-index", "--", "/dev/null", name, ok=(0, 1))
         with open(repo / name, "rb") as handle:
-            lines = handle.read().count(b"\n") or 1
+            lines = len(text_lines(handle.read())) or 1  # text after the last line break is a line too
         changes[name] = [[1, lines]]
     return {"ref": ref, "base": base, "changes": changes, "patch": patch, "changed": changed,
             "files": changed + new_files}
@@ -172,7 +173,7 @@ def lines_base(src, lines):
     `--since`); every selected line is replaced in the base by `base_line`. The lines file is `path<TAB>first<TAB>
     last` per range, sorted, as the stage `since-repo` reads the diff back.
     """
-    from .targets import merge_ranges, text_lines
+    from .targets import merge_ranges
     patch = []
     table = []
     for path in sorted(lines):
@@ -211,11 +212,18 @@ def _ended(line):
     return line if line.endswith(b"\n") else line + b"\n\\ No newline at end of file\n"
 
 
+def _captured(name, command):
+    """`name` set to what `command` prints, through a file: a value from $(...) would keep the runner from acting on a
+    stop until the command ends (script.py, run_step)."""
+    return ('%s > "$W/%s" 2>> "$P/$PROGON_STAGE.log" || stage_fail 1; %s=$(cat "$W/%s")'
+            % (command, name, name, name))
+
+
 def lines_repo_lines(repo_dir, lines_path):
     """The end of stage `since-repo` for a line selection: the numbering diff driver, then the check that the diff a
     tool asks git for (gomutants: `git diff --unified=0 --no-color --no-ext-diff --merge-base BASE_TAG`) reports
     exactly the selected lines. A difference fails the stage: a file `prepare` rewrote is also in the diff."""
-    git = "git -C %s" % q(repo_dir)
+    git = "progon_run git -C %s" % q(repo_dir)
     log = '>> "$P/$PROGON_STAGE.log" 2>&1'
     awk = (r'/^\+\+\+ / { p = substr($0, 5); sub(/\t.*/, "", p); if (p == "/dev/null") p = ""; '
            r'else if (p ~ /^b\//) p = substr(p, 3); next } '
@@ -224,7 +232,8 @@ def lines_repo_lines(repo_dir, lines_path):
     merge = (r'{ if ($1 == p && $2 == l + 1) { l = $3; next } if (p != "") printf "%s\t%d\t%d\n", p, f, l; '
              r'p = $1; f = $2; l = $3 } END { if (p != "") printf "%s\t%d\t%d\n", p, f, l }')
     return [
-        'progon_since_info="$(%s rev-parse --absolute-git-dir 2>> "$P/$PROGON_STAGE.log")/info" || stage_fail 1' % git,
+        _captured("progon_since_info", "%s rev-parse --absolute-git-dir" % git),
+        'progon_since_info="$progon_since_info/info"',
         'mkdir -p "$progon_since_info" && printf \'*.go diff=%s\\n\' > "$progon_since_info/attributes" || stage_fail 1'
         % LINES_DRIVER,
         "%s config diff.%s.textconv %s %s && %s config core.quotePath false %s || stage_fail 1"
@@ -258,7 +267,7 @@ def stage_lines(repo_dir, patch_path):
     The patch was made from these very files, so it reverts cleanly here; after `prepare` has rewritten some of
     them it may not. Any git failure fails the stage with git's own message as the last line of since.log.
     """
-    git = "git -C %s" % q(repo_dir)
+    git = "progon_run git -C %s" % q(repo_dir)
     log = '>> "$P/$PROGON_STAGE.log" 2>&1'
     return [
         "stage_begin since",
@@ -267,10 +276,10 @@ def stage_lines(repo_dir, patch_path):
         "%s config user.name progon %s && %s config user.email progon@localhost %s && "
         "%s config commit.gpgsign false %s || stage_fail 1" % (git, log, git, log, git, log),
         "%s add -A %s || stage_fail 1" % (git, log),
-        'progon_since_change=$(%s write-tree 2>> "$P/$PROGON_STAGE.log") || stage_fail 1' % git,
+        _captured("progon_since_change", "%s write-tree" % git),
         "if [ -s %s ]; then %s apply -R --cached --whitespace=nowarn %s %s || stage_fail 1; fi"
         % (q(patch_path), git, q(patch_path), log),
-        'progon_since_base=$(%s write-tree 2>> "$P/$PROGON_STAGE.log") || stage_fail 1' % git,
+        _captured("progon_since_base", "%s write-tree" % git),
         "stage_ok",
     ]
 
@@ -288,26 +297,26 @@ def repo_lines(repo_dir, lines_path=None):
 
     `lines_path`: the LINES_FILE of a line selection, checked against the diff (`lines_repo_lines`).
     """
-    git = "git -C %s" % q(repo_dir)
+    git = "progon_run git -C %s" % q(repo_dir)
     log = '>> "$P/$PROGON_STAGE.log" 2>&1'
     index = 'GIT_INDEX_FILE="$W/since.index"'
+    indexed = "progon_run env %s git -C %s" % (index, q(repo_dir))  # env runs git; progon_run runs env
     return [
         "stage_begin since-repo",
         "%s add -A %s || stage_fail 1" % (git, log),
-        'progon_since_prepared=$(%s write-tree 2>> "$P/$PROGON_STAGE.log") || stage_fail 1' % git,
+        _captured("progon_since_prepared", "%s write-tree" % git),
         "cat > \"$W/since-keep-base\" <<'PROGON_KEEP_BASE_EOF'",
         KEEP_BASE.rstrip("\n"),
         "PROGON_KEEP_BASE_EOF",
         'chmod 755 "$W/since-keep-base" && rm -f "$W/since.index" || stage_fail 1',
-        'env %s %s read-tree -i -m --aggressive "$progon_since_change" "$progon_since_base" "$progon_since_prepared" %s'
-        " || stage_fail 1" % (index, git, log),
-        'env %s %s merge-index -o "$W/since-keep-base" -a %s || stage_fail 1' % (index, git, log),
-        'progon_since_tree=$(env %s %s write-tree 2>> "$P/$PROGON_STAGE.log") || stage_fail 1' % (index, git),
-        "progon_since_commit=$(%s commit-tree \"$progon_since_tree\" -m 'progon: base of the change' "
-        '</dev/null 2>> "$P/$PROGON_STAGE.log") || stage_fail 1' % git,
+        '%s read-tree -i -m --aggressive "$progon_since_change" "$progon_since_base" "$progon_since_prepared" %s'
+        " || stage_fail 1" % (indexed, log),
+        '%s merge-index -o "$W/since-keep-base" -a %s || stage_fail 1' % (indexed, log),
+        _captured("progon_since_tree", "%s write-tree" % indexed),
+        _captured("progon_since_commit", "%s commit-tree \"$progon_since_tree\" -m 'progon: base of the change'" % git),
         '%s tag -f %s "$progon_since_commit" %s || stage_fail 1' % (git, BASE_TAG, log),
-        "progon_since_head=$(%s commit-tree \"$progon_since_prepared\" -p \"$progon_since_commit\" "
-        "-m 'progon: the change' </dev/null 2>> \"$P/$PROGON_STAGE.log\") || stage_fail 1" % git,
+        _captured("progon_since_head", "%s commit-tree \"$progon_since_prepared\" -p \"$progon_since_commit\" "
+                                       "-m 'progon: the change'" % git),
         '%s reset -q "$progon_since_head" %s || stage_fail 1' % (git, log),
     ] + (lines_repo_lines(repo_dir, lines_path) if lines_path else []) + [
         "stage_ok",

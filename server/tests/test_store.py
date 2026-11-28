@@ -1,14 +1,20 @@
 """Grant files: atomic replacement and the capped event log other components append to."""
 
+import fcntl
 import os
 import tempfile
+import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from progon_server import store
 from tests.support import force_remove
 
 GID = "0123456789abcdef0123456789abcdef"
+RECORD = {"grant_id": GID, "owner": "alice", "task": "unit", "request_key_hash": "0" * 64,
+          "created_at": "2026-11-16T00:00:00Z", "token_hash": "0" * 64, "workdir": "/w", "project": "demo",
+          "request_fingerprint": "0" * 64, "activation_deadline": None, "cpu": 1.0, "memory_mib": 512, "disk_mib": 512, "events": []}
 
 
 class StoreTest(unittest.TestCase):
@@ -16,10 +22,10 @@ class StoreTest(unittest.TestCase):
         self.root = Path(tempfile.mkdtemp(prefix="progon-store-test-"))
         self.addCleanup(force_remove, self.root)
         store.ensure_layout(self.root)
-        store.write_grant(self.root, {"grant_id": GID, "state": "offered", "events": []})
+        store.write_grant(self.root, dict(RECORD, state="offered"))
 
     def test_write_replaces_the_file_and_leaves_no_temporary_files(self):
-        store.write_grant(self.root, {"grant_id": GID, "state": "running", "events": []})
+        store.write_grant(self.root, dict(RECORD, state="running"))
         self.assertEqual(store.read_grant(self.root, GID)["state"], "running")
         self.assertEqual(sorted(os.listdir(store.grants_dir(self.root))), [GID + ".json"])
 
@@ -39,6 +45,33 @@ class StoreTest(unittest.TestCase):
         with store.grant_lock(self.root, GID):
             store.append_event(self.root, GID, {"kind": "broker", "message": "nested"})
         self.assertEqual(store.read_grant(self.root, GID)["events"][-1]["message"], "nested")
+
+    def test_a_second_thread_waits_for_the_grant_lock_and_loses_no_update(self):
+        # The broker serves requests in threads: a refusal recorded while a core command rewrites the grant must
+        # neither be lost nor overwrite the core's change.
+        real_flock = fcntl.flock
+        waiting = threading.Event()
+
+        def flock(fd, operation):
+            if threading.current_thread() is appender:
+                waiting.set()
+            return real_flock(fd, operation)
+
+        appender = threading.Thread(target=store.append_event,
+                                    args=(self.root, GID, {"kind": "broker", "message": "refused"}))
+        with mock.patch.object(fcntl, "flock", flock):
+            with store.grant_lock(self.root, GID):
+                grant = store.read_grant(self.root, GID)
+                appender.start()
+                while not waiting.is_set() and appender.is_alive():
+                    waiting.wait(0.01)
+                grant["closing"] = "released"
+                store.write_grant(self.root, grant)
+            appender.join(10)
+        self.assertFalse(appender.is_alive())
+        grant = store.read_grant(self.root, GID)
+        self.assertEqual(grant["closing"], "released")
+        self.assertEqual([event["message"] for event in grant["events"]], ["refused"])
 
     def test_oom_counters_of_a_grant_recorded_before_them_survive_the_drop_of_its_records(self):
         # A grant written by an older server: an OOM-killed container in `container_states`, no counters.

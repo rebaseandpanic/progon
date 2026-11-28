@@ -2,7 +2,10 @@
 
 import json
 import logging
+import os
+import select
 import socket
+import stat
 import threading
 import time
 import unittest
@@ -117,6 +120,11 @@ class ServeTest(unittest.TestCase):
         head, _, body = receive_all(sock).partition(b"\r\n\r\n")
         return head.decode().split("\r\n")[0], body
 
+    def test_the_socket_is_open_to_the_server_user_and_its_group_only(self):
+        # The run container has the server's uid or its group; another user of the host may not drive the grant.
+        info = os.stat(self.socket_path)
+        self.assertEqual((stat.S_IMODE(info.st_mode), info.st_gid), (0o660, os.getgid()))
+
     def test_ping_is_relayed_to_the_daemon(self):
         status, body = self.exchange(b"GET /v1.43/_ping HTTP/1.1\r\nHost: docker\r\n\r\n")
         self.assertEqual((status, body), ("HTTP/1.1 200 OK", b"OK"))
@@ -188,6 +196,122 @@ class ServeTest(unittest.TestCase):
                                         % (3 * 1024 * 1024))
         self.assertEqual(status.split(" ")[1], "413")
         self.assertEqual(json.loads(payload)["code"], "request_too_large")
+
+
+class LargeBodyTest(ServeTest):
+    """A body above the JSON limit stays in the broker's memory until its request ends: one at a time."""
+
+    def setUp(self):
+        patcher = mock.patch.object(serve, "LARGE_BODY_WAIT_SECONDS", 0.2)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        super().setUp()
+
+    def start_upload(self, size):
+        """An archive upload whose headers the broker has admitted (it answered 100 Continue)."""
+        sock = self.connect()
+        sock.sendall(b"PUT /v1.43/containers/web/archive?path=/tmp HTTP/1.1\r\nHost: docker\r\n"
+                     b"Content-Type: application/x-tar\r\nExpect: 100-continue\r\nContent-Length: %d\r\n\r\n" % size)
+        return sock, sock.recv(64)
+
+    def test_a_second_large_body_waits_for_the_first_and_is_refused_when_it_does_not_end(self):
+        self.docker.add_container(PREFIX + "web", own_labels())
+        size = 3 * 1024 * 1024
+        first, answer = self.start_upload(size)
+        self.assertTrue(answer.startswith(b"HTTP/1.1 100"), answer)
+        second, answer = self.start_upload(size)
+        head, _, payload = (answer + receive_all(second)).partition(b"\r\n\r\n")
+        self.assertEqual(head.split(b" ")[1], b"503", head)
+        refusal = json.loads(payload)
+        self.assertEqual((refusal["code"], refusal["details"]), ("broker_busy", {"pool": "large_body", "limit": 1}))
+        first.sendall(b"x" * size)
+        self.assertTrue(receive_all(first).startswith(b"HTTP/1.1 200"))
+        third, answer = self.start_upload(size)  # the slot is free again
+        self.assertTrue(answer.startswith(b"HTTP/1.1 100"), answer)
+        third.sendall(b"x" * size)
+        self.assertTrue(receive_all(third).startswith(b"HTTP/1.1 200"))
+
+
+class LargeBodyPoolTest(ServeTest):
+    """A request waiting for the large-body slot holds no slot of the request pool, nor of the stream pool."""
+
+    def setUp(self):
+        for name in ("REQUEST_CONNECTIONS", "STREAM_CONNECTIONS"):
+            patcher = mock.patch.object(serve, name, 2)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        super().setUp()
+
+class LargeBodyStreamPoolTest(ServeTest):
+    """Requests waiting for the large-body slot hold no slot of the stream pool (the request pool has room for all
+    of them while they are read, so none is refused there)."""
+
+    def setUp(self):
+        for name, limit in (("REQUEST_CONNECTIONS", 8), ("STREAM_CONNECTIONS", 2)):
+            patcher = mock.patch.object(serve, name, limit)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        super().setUp()
+
+    def test_a_stream_opens_while_large_bodies_wait(self):
+        self.docker.add_container(PREFIX + "web", own_labels())
+        size = 3 * 1024 * 1024
+        first, answer = LargeBodyTest.start_upload(self, size)
+        self.assertTrue(answer.startswith(b"HTTP/1.1 100"), answer)
+        waiting = []
+        for _ in range(2):  # as many waiting as the stream pool holds
+            sock = self.connect()
+            sock.sendall(b"PUT /v1.43/containers/web/archive?path=/tmp HTTP/1.1\r\nHost: docker\r\n"
+                         b"Content-Type: application/x-tar\r\nExpect: 100-continue\r\nContent-Length: %d\r\n\r\n" % size)
+            waiting.append(sock)
+        follow = b"GET /v1.43/containers/web/logs?follow=1&stdout=1 HTTP/1.1\r\nHost: docker\r\n\r\n"
+        deadline = time.monotonic() + 10
+        head = b""
+        while not head.startswith(b"HTTP/1.1 200") and time.monotonic() < deadline:
+            stream = self.connect()
+            stream.sendall(follow)
+            head = stream.recv(15)
+            if not head.startswith(b"HTTP/1.1 200"):
+                stream.close()
+                time.sleep(0.05)
+        self.assertTrue(head.startswith(b"HTTP/1.1 200"), head)
+        stream.close()
+        first.sendall(b"x" * size)
+        self.assertTrue(receive_all(first).startswith(b"HTTP/1.1 200"))
+        while waiting:  # both were queued, not refused: each goes on in turn, in whatever order
+            ready, _, _ = select.select(waiting, [], [], 10)
+            self.assertTrue(ready, "no queued request went on")
+            sock = ready[0]
+            self.assertTrue(sock.recv(64).startswith(b"HTTP/1.1 100"))
+            sock.sendall(b"x" * size)
+            self.assertTrue(receive_all(sock).startswith(b"HTTP/1.1 200"))
+            waiting.remove(sock)
+
+    def test_short_requests_pass_while_a_large_body_waits(self):
+        self.docker.add_container(PREFIX + "web", own_labels())
+        size = 3 * 1024 * 1024
+        first, answer = LargeBodyTest.start_upload(self, size)
+        self.assertTrue(answer.startswith(b"HTTP/1.1 100"), answer)
+        waiting = self.connect()  # waits for the slot of the first
+        waiting.sendall(b"PUT /v1.43/containers/web/archive?path=/tmp HTTP/1.1\r\nHost: docker\r\n"
+                        b"Content-Type: application/x-tar\r\nExpect: 100-continue\r\nContent-Length: %d\r\n\r\n" % size)
+        # Until the waiting request has left the request pool, a ping may still find it full: try for a bounded time.
+        deadline = time.monotonic() + 10
+        answer = None
+        while answer != b"OK" and time.monotonic() < deadline:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+                sock.settimeout(10)
+                sock.connect(self.socket_path)
+                sock.sendall(b"GET /v1.43/_ping HTTP/1.1\r\nHost: docker\r\n\r\n")
+                head, _, answer = receive_all(sock).partition(b"\r\n\r\n")
+            if answer != b"OK":
+                time.sleep(0.05)
+        self.assertEqual(answer, b"OK", head)
+        first.sendall(b"x" * size)
+        self.assertTrue(receive_all(first).startswith(b"HTTP/1.1 200"))
+        self.assertTrue(waiting.recv(64).startswith(b"HTTP/1.1 100"))
+        waiting.sendall(b"x" * size)
+        self.assertTrue(receive_all(waiting).startswith(b"HTTP/1.1 200"))
 
 
 class PoolTest(ServeTest):

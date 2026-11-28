@@ -14,7 +14,7 @@ import secrets
 import uuid
 from pathlib import Path
 
-from . import admission, drain, store
+from . import admission, drain, store, tree
 from .errors import ProgonError
 
 LABEL_GRANT = "progon.grant"
@@ -154,7 +154,21 @@ def _replay(ctx, grant, fingerprint):
 
 
 def _create(ctx, owner, project, task, requested, key_hash, fingerprint):
+    """Make a grant: workdir, marker and state files, then its record. A failure before the record is published
+    removes what this attempt made (gc sees grants by their records only); one after it keeps everything."""
     gid = uuid.uuid4().hex
+    try:
+        return _make(ctx, gid, owner, project, task, requested, key_hash, fingerprint)
+    except BaseException:
+        if not store.grant_path(ctx.root, gid).exists():
+            with contextlib.suppress(OSError, ProgonError):
+                tree.remove(workdir_of(ctx, gid))
+            with contextlib.suppress(OSError):
+                store.delete_grant(ctx.root, gid)
+        raise
+
+
+def _make(ctx, gid, owner, project, task, requested, key_hash, fingerprint):
     token = secrets.token_hex(32)
     now = ctx.now()
     workdir = workdir_of(ctx, gid)
@@ -198,8 +212,10 @@ def _create(ctx, owner, project, task, requested, key_hash, fingerprint):
         "cleanup_pending": False,
         "events": [],
         "events_dropped": False,
+        "open_file": True,  # closed by removing state/grants/<gid>.open (store.close_grant)
     }
     record(ctx, grant, "acquired")
+    store.make_grant_files(ctx.root, gid)
     store.write_grant(ctx.root, grant)
     result = _acquire_result(grant, token)
     result["replayed"] = False

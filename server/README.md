@@ -20,8 +20,11 @@ SERVER_TOML [CLIENT_PYZ [SERVER_PYZ]]` installs it (default: `progon-server.pyz`
 the script, else `dist/`) with the client pyz (default: `../client/dist/progon.pyz`) and a local `server.toml` into a root on a VM,
 each file renamed into place, then runs `hello` and `status` there; it refuses a
 `server.toml` whose `runner_uid`/`runner_gid` differ from the ssh user's uid/gid on
-the host (`PROGON_INSTALL_OTHER_RUNNER=1` allows it), and a non-empty directory that
-is not already a progon-server root. Host requirements, a commented `server.toml`,
+the host (`PROGON_INSTALL_OTHER_RUNNER=1` allows it), a `server.toml` the server
+would refuse (checked before anything is copied), and a non-empty directory that
+is not already a progon-server root. `scripts/rollout.sh ROOT HOST SERVER_TOML
+[HOST SERVER_TOML]...` updates a pool of VMs one at a time: drain, wait until empty,
+install, check, undrain. Host requirements, a commented `server.toml`,
 verification, a second VM and upgrades: [docs/install.md](docs/install.md).
 
 `reclaim_image` and `buildkit_image` are tags on the host that anyone may remove:

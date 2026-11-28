@@ -9,9 +9,9 @@
     progon cancel <run|group>
     progon list [--limit N]
     progon check <project> <kind> [options] [narrowing...]
-    progon update                 # replace this progon.pyz with the one on the VMs (<vm.root>/dist/progon.pyz)
+    progon update                 # a pyz: replace it with the one on the VMs; a package: run its upgrade command
     progon version
-    progon help [setup | profiles | configuration | adapters]   # the documentation; `progon help profiles` to write a profile
+    progon help [start | setup | profiles | configuration | adapters]   # the documentation; `progon help start` first
 
 <run> is a run id, a unique prefix of one, or `last`; <group> is the id of a split run, or a unique prefix.
 """
@@ -19,6 +19,7 @@
 import json
 import os
 import re
+import shlex
 import stat
 import subprocess
 import sys
@@ -133,6 +134,8 @@ def _resolve(config, project, kind, options, narrowing):
         # Parts start together; a moment when every VM is busy should not end half of the group.
         profile.quota_wait_seconds = SPLIT_QUOTA_WAIT
     adapter = get_adapter(profile.adapter, profile.file)
+    if options.get("baseline_without") and not Path(options["baseline_without"]).is_file():
+        raise ProgonError("baseline", "patch %s does not exist" % options["baseline_without"], exit_code=EXIT_USAGE)
     from .snapshot import refuse_secret, secret_of
     secret = secret_of(config.netrc_file, "run.netrc_file")
     refuse_secret(profile.sources, secret)  # early, for `check` too; the snapshot checks each file it copies
@@ -197,6 +200,8 @@ def _plan(config, profile, adapter, selection, options, narrowing, since):
     from . import estimate
     from .group import partition
     if adapter.kind != "mutation":
+        if options.get("split") is not None:
+            raise UsageError("--split applies to mutation adapters; %s is a test adapter" % adapter.name)
         return _Plan([selection], [None], False, [])
     basis = estimate.basis_of(bool(narrowing), since, bool(selection.get("lines")))
     wanted = options.get("split")
@@ -237,11 +242,17 @@ def _snapshot_files_for(profile):
 
 def cmd_run(config, project, kind, args):
     from . import orchestrate
-    auto_update(config, [project, kind, *args])
     options, narrowing = _parse_run_args(args)
     profile, adapter, selection, since = _resolve(config, project, kind, options, narrowing)
     plan = _plan(config, profile, adapter, selection, options, narrowing, since)
     config.require_vm()
+    config.owner  # noqa: B018 - its configuration error, before any VM is asked
+    if getattr(profile, "netrc", False):
+        config.require_netrc()
+    from .server import local_transport
+    transport = local_transport(config)  # the env script and ssh: for every way progon is installed
+    # Only a run whose local checks passed asks the VMs; a pyz replaced here checks its arguments again.
+    auto_update(config, [project, kind, *args], transport=transport)
     for line in plan.lines:
         _emit(line)
     if plan.grouped:
@@ -255,7 +266,7 @@ def cmd_run(config, project, kind, args):
         _emit("progress: progon status %s; result: progon wait %s" % (run_id, run_id))
         return 0
     _emit("run %s: %s %s %s" % (run_id, project, kind, adapter.describe_selection(selection)))
-    return orchestrate.supervise(config, run_dir, _emit)
+    return orchestrate.supervise(config, run_dir, _emit, transport=transport)
 
 
 def _run_split(config, profile, adapter, selections, works, options):
@@ -578,7 +589,9 @@ def _group_status(config, group_dir, as_json):
         rows = group.part_rows(parts)
         for row, part in zip(rows, parts):
             row["live"] = None if part.done else part.live() or None
-        _emit(json.dumps({"group_id": info["group_id"], "status": "finished" if finished else "running",
+        status = ("finished" if finished else "unknown" if any(p.status == "unknown" for p in parts)
+                  else "running")  # as the text: a part progon cannot follow is not running as far as it knows
+        _emit(json.dumps({"group_id": info["group_id"], "status": status,
                           "exit": group.result(parts)[0] if finished else None, "parts": rows}, indent=1))
         return 0
     if finished:
@@ -600,6 +613,12 @@ def _wait_group(config, group_dir):
     try:
         while True:
             parts = group.parts_of(config, info)
+            unknown = [p for p in parts if p.status == "unknown"]
+            if unknown:
+                # As `wait` of one run: no verdict for a group with a part progon cannot follow.
+                for part in unknown:
+                    _emit("part %d %s: %s" % (part.number, part.run_id, _unidentified(part.run_dir)))
+                return EXIT_INFRASTRUCTURE
             for part in parts:
                 if part.done and part.number not in reported:
                     reported.add(part.number)
@@ -624,10 +643,11 @@ def cmd_status(config, args):
     kind, run_dir = store.resolve(config.runs_dir, config.groups_dir, rest[0])
     if kind == "group":
         return _group_status(config, run_dir, as_json)
-    state = store.read_state(run_dir)
+    state = store.settled_state(run_dir)
     status = state.get("status", "unknown")
-    if status in ("running", "starting") and not store.process_alive(state.get("pid")):
-        status = "lost (supervisor not running; see %s)" % (run_dir / "progress.log")
+    if status in ("running", "starting") and not store.run_alive(state):
+        status = ("unknown: %s" % _unidentified(run_dir) if store.unidentified(state)
+                  else "lost (supervisor not running; see %s)" % (run_dir / "progress.log"))
     if as_json:
         _emit(json.dumps(dict(state, status=status, run_id=run_dir.name), indent=1))
         return 0
@@ -663,10 +683,20 @@ def cmd_wait(config, args):
         kind, run_dir = targets[0]
         return _wait_group(config, run_dir) if kind == "group" else _wait_run(run_dir)
     codes = {}
+    unfollowed = []
     pending = list(targets)
     _emit("waiting for %d: %s" % (len(pending), " ".join(path.name for _, path in pending)))
     while pending:
         for kind, path in list(pending):
+            unknown = _unknown_lines(config, kind, path)
+            if unknown:
+                # Never followed, never a verdict: said once, counted as exit 2.
+                pending.remove((kind, path))
+                unfollowed.append(path.name)
+                _emit("")
+                for line in unknown:
+                    _emit(line)
+                continue
             code = _ended(config, kind, path)
             if code is None:
                 continue
@@ -680,26 +710,47 @@ def cmd_wait(config, args):
             elif (path / "summary.txt").is_file():
                 lines = (path / "summary.txt").read_text().rstrip("\n").splitlines()
             else:
-                lines = ["run %s: supervisor is gone without a result; see %s" % (path.name, path / "progress.log")]
+                lines = ["run %s: %s" % (path.name, _unidentified(path)) if store.unidentified(store.read_state(path))
+                         else "run %s: supervisor is gone without a result; see %s" % (path.name, path / "progress.log")]
             for line in lines:
                 _emit(line)
         if pending:
             time.sleep(2)
     _emit("")
-    _emit("all %d ended: %s" % (len(codes), ", ".join("%s exit=%d" % item for item in codes.items())))
+    ended = ", ".join("%s exit=%d" % item for item in codes.items())
+    if unfollowed:
+        # Not ended as far as progon knows: they are not counted as such, and the wait is exit 2 for them.
+        _emit("%d ended%s; not followed (supervisor not identified): %s"
+              % (len(codes), ": " + ended if ended else "", " ".join(unfollowed)))
+        return worst(list(codes.values()) + [EXIT_INFRASTRUCTURE])
+    _emit("all %d ended: %s" % (len(codes), ended))
     return worst(list(codes.values()))
 
 
+def _unknown_lines(config, kind, path):
+    """The lines for a run, or the parts of a group, whose supervisor cannot be told apart from another process with
+    its pid (store.unidentified): progon does not follow them. [] when there is none."""
+    if kind == "group":
+        from . import group
+        return ["part %d %s: %s" % (p.number, p.run_id, _unidentified(p.run_dir))
+                for p in group.parts_of(config, group.load(path)) if p.status == "unknown"]
+    state = store.settled_state(path)  # a supervisor that just finished is not unknown
+    if state.get("status") in ("running", "starting") and store.unidentified(state):
+        return ["run %s: %s" % (path.name, _unidentified(path))]
+    return []
+
+
 def _ended(config, kind, path):
-    """The exit code of a run or group that has ended, else None."""
+    """The exit code of a run or group that has ended, else None (also for one progon cannot follow)."""
     if kind == "group":
         from . import group
         parts = group.parts_of(config, group.load(path))
         return group.result(parts)[0] if all(p.done for p in parts) else None
-    state = store.read_state(path)
+    state = store.settled_state(path)
     if state.get("status") == "finished":
         return int(state.get("exit", EXIT_INFRASTRUCTURE))
-    if state.get("status") in ("running", "starting") and not store.process_alive(state.get("pid")):
+    if state.get("status") in ("running", "starting") and not store.run_alive(state) \
+            and not store.unidentified(state):
         return EXIT_INFRASTRUCTURE  # the supervisor is gone without a result
     return None
 
@@ -725,11 +776,13 @@ def _running_targets(config):
 
 def _wait_run(run_dir):
     while True:
-        state = store.read_state(run_dir)
+        state = store.settled_state(run_dir)
         if state.get("status") == "finished":
             _emit((run_dir / "summary.txt").read_text().rstrip("\n"))
             return int(state.get("exit", EXIT_INFRASTRUCTURE))
-        if state.get("status") in ("running", "starting") and not store.process_alive(state.get("pid")):
+        if state.get("status") in ("running", "starting") and not store.run_alive(state):
+            if store.unidentified(state):
+                raise ProgonError("collection", "run %s: %s" % (run_dir.name, _unidentified(run_dir)))
             raise ProgonError("collection", "run %s: supervisor is gone without a result; see %s"
                               % (run_dir.name, run_dir / "progress.log"))
         time.sleep(2)
@@ -742,15 +795,24 @@ def cmd_cancel(config, args):
     kind, run_dir = store.resolve(config.runs_dir, config.groups_dir, args[0])
     if kind == "group":
         from . import group
+        code = 0
         for part in group.load(run_dir)["parts"]:
             part_dir = config.runs_dir / part["run_id"]
-            if orchestrate.cancel(part_dir):
+            result = orchestrate.cancel(part_dir)
+            if result == "sent":
                 _emit("cancelling part %d %s; progon stops the runner and releases the grant"
                       % (part["part"], part["run_id"]))
+            elif result == "unknown":
+                _emit("part %d %s: %s" % (part["part"], part["run_id"], _unidentified(part_dir)))
+                code = EXIT_INFRASTRUCTURE
             else:
                 _emit("part %d %s is not running" % (part["part"], part["run_id"]))
-        return 0
-    if orchestrate.cancel(run_dir):
+        return code
+    result = orchestrate.cancel(run_dir)
+    if result == "unknown":
+        _emit("run %s: %s" % (run_dir.name, _unidentified(run_dir)))
+        return EXIT_INFRASTRUCTURE
+    if result == "sent":
         from .live import status_text
         live = run_dir / "live-state.json"
         _emit("cancelling %s%s; progon stops the runner and releases the grant; the summary (`progon wait %s`) "
@@ -761,6 +823,13 @@ def cmd_cancel(config, args):
         return 0
     _emit("run %s is not running" % run_dir.name)
     return 0
+
+
+def _unidentified(run_dir):
+    pid = store.read_state(run_dir).get("pid")
+    return ("its supervisor (pid %s) cannot be told apart from another process with that pid (its start was not "
+            "recorded or cannot be read), so progon sends no signal; if `ps -p %s` shows `progon _supervise %s` or "
+            "the run's command, stop it yourself: kill %s" % (pid, pid, run_dir, pid))
 
 
 def cmd_list(config, args):
@@ -799,11 +868,11 @@ def cmd_list(config, args):
 def _run_line(run_dir):
     """`<id>  <kind>  <verdict or state>  <seconds>  <vm>`, one run per line."""
     from .summary import verdict
-    state = store.read_state(run_dir)
+    state = store.settled_state(run_dir)
     plan = store.read_json(run_dir / "plan.json")
     status = state.get("status", "unknown")
-    if status in ("running", "starting") and not store.process_alive(state.get("pid")):
-        status = "lost"
+    if status in ("running", "starting") and not store.run_alive(state):
+        status = "unknown" if store.unidentified(state) else "lost"
     fields = [run_dir.name, plan.get("kind", "?")]
     report_path = run_dir / "report.json"
     if status == "finished" and report_path.is_file():
@@ -830,16 +899,20 @@ def _where_text(state):
 
 
 def running_pyz():
-    """The progon.pyz this progon runs from, or None when it runs from a checkout."""
+    """The progon.pyz this progon runs from, or None when it runs from files (a package, a checkout)."""
     archive = getattr(sys.modules[__package__].__loader__, "archive", None)  # set by zipimport only
     return Path(archive) if archive else None
 
 
+def installation():
+    """How this progon runs: a pyz, an installed package, a checkout or a copy of the sources (progon.install)."""
+    from . import install
+    return install.detect(running_pyz())
+
+
 def version_line():
     from .server import PROTOCOL
-    pyz = running_pyz()
-    where = "pyz %s" % pyz if pyz else "checkout %s" % Path(__file__).resolve().parent.parent
-    return "progon %s (protocol %d, %s)" % (build_version(), PROTOCOL, where)
+    return "progon %s (protocol %d, %s)" % (build_version(), PROTOCOL, installation().describe())
 
 
 UPDATE_CHECK_TIMEOUT = 60
@@ -847,10 +920,15 @@ UPDATE_CHECK_TIMEOUT = 60
 
 def _pyz_version(path):
     """The version a downloaded pyz reports with `version`, or None when it does not run."""
+    return _reported_version([sys.executable, "-I", str(path), "version"])
+
+
+def _reported_version(argv):
+    """The version `argv` (a progon's `version` command) prints, or None when it does not run."""
     try:
-        result = subprocess.run([sys.executable, "-I", str(path), "version"], capture_output=True,
-                                timeout=UPDATE_CHECK_TIMEOUT, check=False, stdin=subprocess.DEVNULL)
-    except subprocess.TimeoutExpired:
+        result = subprocess.run(argv, capture_output=True, timeout=UPDATE_CHECK_TIMEOUT, check=False,
+                                stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
         return None
     words = result.stdout.decode(errors="replace").split()
     return words[1] if result.returncode == 0 and len(words) > 1 and words[0] == "progon" else None
@@ -885,22 +963,65 @@ def _replace_pyz(config, transport, target, hosts, expected=None):
     raise ProgonError("server", "cannot update from %s: %s" % (remote, "; ".join(problems)))
 
 
-def cmd_update(config, args, transport=None):
-    """Replace the running progon.pyz, atomically, by `<vm.root>/dist/progon.pyz` of the first VM that has it."""
-    from . import server
+UPGRADE_TIMEOUT = 900
+
+
+def cmd_update(config, args, transport=None, run=subprocess.run):
+    """Update this progon the way it is installed: a progon.pyz is replaced, atomically, by `<vm.root>/dist/progon.pyz`
+    of the first VM that has it; an installed package is upgraded by the tool that installed it (`run` replaces
+    subprocess.run in tests). A checkout or a copy of the sources is refused with how to update it."""
+    from . import install, server
     if args:
         raise UsageError("update takes no arguments")
-    pyz = running_pyz()
-    if pyz is None:
-        checkout = Path(__file__).resolve().parent.parent
-        raise UsageError("progon update replaces a progon.pyz, but this progon runs from the checkout %s; update "
-                         "the checkout instead: git -C %s pull" % (checkout, checkout))
+    where = installation()
+    if where.kind == install.PACKAGE:
+        return _upgrade_package(where, run)
+    if where.kind == install.CHECKOUT:
+        raise UsageError("progon update cannot update the checkout %s that this progon runs from; update it with "
+                         "git: git -C %s pull" % (where.path, shlex.quote(str(where.path))))
+    if where.kind == install.SOURCES:
+        raise UsageError("progon update cannot update the sources %s that this progon runs from (not a git work "
+                         "tree); install progon instead: uv tool install progon" % where.path)
     config.require_vm()
     if transport is None:
         transport = server.SshTransport(server.load_environment(config.env_script))
-    target = pyz.resolve()
+    target = where.path.resolve()
     index, version = _replace_pyz(config, transport, target, list(enumerate(config.hosts, 1)))
     _emit("updated %s from vm%d: progon %s -> %s" % (target, index, short_version(), version))
+    return 0
+
+
+def _upgrade_package(where, run):
+    """Run the upgrade command of the tool that installed progon; one line with the versions before and after."""
+    command = where.upgrade_text()
+    if not where.upgrade:
+        raise UsageError("progon is a package installed by %s, which progon has no upgrade command for: %s"
+                         % (where.installer or "an unknown tool", command))
+    try:
+        result = run(where.upgrade, capture_output=True, stdin=subprocess.DEVNULL, timeout=UPGRADE_TIMEOUT,
+                     check=False)
+    except subprocess.TimeoutExpired:
+        sys.stderr.write("progon: `%s` did not end within %d s\n" % (command, UPGRADE_TIMEOUT))
+        return EXIT_INFRASTRUCTURE
+    except OSError as exc:
+        sys.stderr.write("progon: cannot run `%s`: %s\n" % (command, exc.strerror or exc))
+        return EXIT_INFRASTRUCTURE
+    if result.returncode != 0:
+        output = (result.stderr or b"").decode(errors="replace").strip() or \
+            (result.stdout or b"").decode(errors="replace").strip()
+        last = output.splitlines()[-1] if output else "no output"
+        sys.stderr.write("progon: `%s` failed (exit %d): %s\n" % (command, result.returncode, last[:300]))
+        return EXIT_INFRASTRUCTURE
+    # The upgraded package, as the next `progon` starts it: a new interpreter, from the same environment.
+    # -P: not the current directory first on sys.path, so no local `progon` directory stands in for the package;
+    # the user site stays (pip install --user).
+    version = _reported_version([sys.executable, "-E", "-P", "-m", "progon", "version"])
+    if version is None:
+        _emit("upgraded with `%s`; `progon version` names the installed version" % command)
+    elif version == short_version():
+        _emit("progon %s is already the newest release `%s` finds" % (version, command))
+    else:
+        _emit("upgraded with `%s`: progon %s -> %s" % (command, short_version(), version))
     return 0
 
 
@@ -922,53 +1043,70 @@ def _release_text(version):
 
 
 def newer_clients(config, transport):
-    """[(vm number, host, version)] of the VMs that serve a progon.pyz newer than this one, newest first.
+    """([(vm number, host, version, required)] of the VMs that serve a progon newer than this one, newest first;
+    [(vm number, its client version or None, its protocol)] of the VMs that refuse this client's protocol).
 
-    One `hello` per VM, all at once. A VM that does not answer, or names no version progon can read, is left out;
-    a `client_outdated` refusal names the VM's client too and counts. A VM the host memory backs off
-    (`progon.reach`) is not asked; one whose backoff has ended gets the short probe limit."""
+    One `hello` per VM, all at once. A VM that does not answer, or names no version progon can read, offers
+    nothing; a `client_outdated` refusal is a refusal whatever version it names (none when its pyz is missing),
+    and its client, when newer, is an offer with `required` true. A VM the host memory backs off (`progon.reach`)
+    is not asked; one whose backoff has ended gets the short probe limit."""
     from . import reach, server
     own = release(VERSION)
     servers = server.servers_from(config, transport, memory=reach.HostMemory(config.home))
     numbers = {srv.label: index for index, srv in enumerate(servers, 1)}
     asked, probed, _ = server.call_all(servers, lambda srv, timeout: srv.hello(timeout))
     offers = []
+    refusals = []
     for srv, future in asked + probed:
         reply = future.result()
-        if isinstance(reply, server.ClientOutdated):
+        required = isinstance(reply, server.ClientOutdated)
+        if required:
             version = reply.details.get("client_version")
+            refusals.append((numbers[srv.label], version if release(version) else None,
+                             reply.details.get("server_protocol")))
         elif isinstance(reply, server.ServerError):
             continue
         else:
             version = reply.get("client_version")
         found = release(version)
         if found is not None and found > own:
-            offers.append((found, numbers[srv.label], srv.host, version))
+            offers.append((found, numbers[srv.label], srv.host, version, required))
     offers.sort(key=lambda offer: (tuple(-n for n in offer[0]), offer[1]))
-    return [(index, host, version) for _, index, host, version in offers]
+    return [(index, host, version, required) for _, index, host, version, required in offers], sorted(refusals)
 
 
 def auto_update(config, argv, transport=None, execv=os.execv):
-    """Before a new run: when the VMs serve a newer progon.pyz, replace this one and re-execute `argv` with it.
+    """Before a new run, once its arguments and profile are checked: act on a newer progon the VMs serve.
 
-    Nothing from a checkout, after a re-execution, or without VMs configured. When the update is off
+    A progon.pyz is replaced by the newest one and `argv` is executed again with it. When the update is off
     (PROGON_NO_AUTO_UPDATE=1), the pyz's directory is not writable or the update fails, one line names the newer
-    version and `progon update`, and the run goes on with this client. Never raises."""
-    from . import server
+    version and `progon update`, and the run goes on with this client. An installed package is never replaced: one
+    line names the newer version and the upgrade command, and the run goes on; when a VM refuses this client's
+    protocol (`client_outdated`), the run stops with that command (ProgonError, exit 64). Nothing happens from a
+    checkout or a copy of the sources, after a re-execution, or without VMs configured; any other failure is left
+    to the run's first VM contact."""
+    from . import install, server
     updated_to = os.environ.pop(AUTO_UPDATED, None)
-    pyz = running_pyz()
-    if updated_to is not None or pyz is None or not config.hosts or not config.root:
+    if updated_to is not None or not config.hosts or not config.root:
+        return
+    where = installation()
+    if where.kind not in (install.PYZ, install.PACKAGE):
         return
     try:
         if transport is None:
             transport = server.SshTransport(server.load_environment(config.env_script))
-        offers = newer_clients(config, transport)
-    except ProgonError:
+        offers, refusals = newer_clients(config, transport)
+    except ProgonError as exc:
+        if exc.stage == "config":
+            raise  # a local precondition (no ssh): the run would only meet it later, after its snapshot
         return  # the run meets the same failure at its first VM contact and reports it there
+    if where.kind == install.PACKAGE:
+        _package_offer(where, offers, refusals)
+        return
     if not offers:
         return
     newest = offers[0][2]
-    target = pyz.resolve()
+    target = where.path.resolve()
     why = None
     if os.environ.get(NO_AUTO_UPDATE) == "1":
         pass
@@ -976,7 +1114,8 @@ def auto_update(config, argv, transport=None, execv=os.execv):
         why = "auto-update: %s is not writable" % target.parent
     else:
         try:
-            _replace_pyz(config, transport, target, [(i, h) for i, h, v in offers if v == newest], expected=newest)
+            _replace_pyz(config, transport, target, [(i, h) for i, h, v, _ in offers if v == newest],
+                         expected=newest)
         except (ProgonError, OSError) as exc:
             why = "auto-update failed: %s" % (exc.reason if isinstance(exc, ProgonError) else exc)
         else:
@@ -986,6 +1125,44 @@ def auto_update(config, argv, transport=None, execv=os.execv):
             return  # only a test's execv returns
     _emit("progon %s is on the VMs (you have %s): %s%s" % (_release_text(release(newest)), VERSION,
                                                           server.UPDATE_COMMAND, "; %s" % why if why else ""))
+
+
+def _package_offer(where, offers, refusals):
+    """A package's answer to the VMs: a stop when one refuses its protocol, else a line when one serves a newer
+    progon, and the run goes on."""
+    if refusals:
+        index, version, protocol = refusals[0]
+        raise ProgonError("config", outdated_advice("vm%d" % index, {"server_protocol": protocol,
+                                                                      "client_version": version}, where))
+    if offers:
+        _emit("progon %s is available: %s" % (_release_text(release(offers[0][2])), where.upgrade_text()))
+
+
+def outdated_advice(label, details, where=None):
+    """The one line for a VM (`label`) that refuses this client's protocol (`client_outdated` details): for an older
+    server, that the VM needs a newer progon-server; else what to update here, as this progon is installed."""
+    from . import install
+    from .server import PROTOCOL
+    where = where or installation()
+    protocol = details.get("server_protocol")
+    if isinstance(protocol, int) and protocol < PROTOCOL:
+        return ("%s speaks protocol %d, older than progon %s (protocol %d): that VM needs a newer progon-server"
+                % (label, protocol, VERSION, PROTOCOL))
+    version = details.get("client_version")
+    served = ", serves progon %s" % _release_text(release(version)) if release(version) else ""
+    if where.kind == install.PACKAGE:
+        command = "upgrade: %s" % where.upgrade_text()
+    elif where.kind == install.CHECKOUT:
+        command = "update with: git -C %s pull" % shlex.quote(str(where.path))
+    elif where.kind == install.SOURCES:
+        command = "install progon: uv tool install progon"
+    else:
+        command = "update with: %s" % UPDATE_COMMAND_PYZ
+    return "%s refuses progon %s (protocol %d; it speaks protocol %s%s); %s" % (
+        label, VERSION, PROTOCOL, protocol if protocol is not None else "?", served, command)
+
+
+UPDATE_COMMAND_PYZ = "progon update"
 
 
 TRACEBACK_ENV = "PROGON_TRACEBACK"
@@ -1005,6 +1182,25 @@ def main(argv=None):
         sys.stderr.write("progon: internal error: %s%s (%s=1 prints the traceback)\n"
                          % (type(exc).__name__, ": " + text if text else "", TRACEBACK_ENV))
         return EXIT_INFRASTRUCTURE
+
+
+def _command_profile_note(argv):
+    """For a command's usage error: a profile named after the command (`.progon/status.toml`) is a project that
+    `progon status <kind>` cannot run, since the command line takes the name as the command. The command itself
+    works as ever; this only says why `progon <project> <kind>` did not run the project. "" when there is none."""
+    if len(argv) < 2 or argv[0] not in COMMANDS or argv[0].startswith("_") or argv[1] == "last" \
+            or argv[1].startswith("-"):
+        return ""  # `progon status last`, `progon wait --all`: the command, not a project
+    try:
+        search = list(load_config().profile_path) + [store.Path.cwd() / ".progon"]
+    except ProgonError:
+        return ""
+    for directory in search:
+        candidate = Path(directory) / (argv[0] + ".toml")
+        if candidate.is_file():
+            return ("; note: profile %s is named after the command `progon %s`, so that project cannot be run: "
+                    "rename the profile" % (candidate, argv[0]))
+    return ""
 
 
 def _main(argv):
@@ -1051,7 +1247,7 @@ def _main(argv):
             raise UsageError("expected <project> <kind>; see progon --help")
         return cmd_run(config, argv[0], argv[1], argv[2:])
     except UsageError as exc:
-        sys.stderr.write("progon: %s\n" % exc)
+        sys.stderr.write("progon: %s%s\n" % (exc, _command_profile_note(argv)))
         return EXIT_USAGE
     except ProgonError as exc:
         _emit(exc.line())

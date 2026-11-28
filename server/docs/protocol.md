@@ -39,18 +39,25 @@ the per-grant Docker broker. Code cites the sections as `protocol §N`. Installi
   state/lock                 flock for admission, grant creation and the drain state
   state/drain.json           {reason, since}: present while the root is drained (atomic write)
   state/grants/<gid>.json    one file per grant (atomic write: tmp + rename)
+  state/grants/<gid>.lock    flock of every read-modify-write of the grant
+  state/grants/<gid>.cleanup flock of one cleanup of the grant at a time, made with the grant; the only lock of a
+                             cleanup (nothing a run can reach is locked)
+  state/grants/<gid>.open    present while the grant is open; a cleanup removes it first (an unlink needs no room),
+                             so the grant is closed to preparation and gc finds the cleanup again when a full disk
+                             kept the record from saying so (grants recorded with `open_file`)
   state/preparation.lock     image preparation flock
   state/preparations/<job>.json  one file per image preparation job (§5)
   state/uploads/<gid>/       0700: where `upload` unpacks the sources before publishing them as repo/, and the
                              replaced tree before it is removed; never mounted into a container; removed at cleanup
   runs/<gid>/                workdir, mounted at /work in the run container
-    .owner                   {grant_id, owner}
+    .owner                   {grant_id, owner}; read without blocking and only as a regular file ≤ 4 KiB (the run
+                             can write /work), else the workdir is not the grant's: `ownership_mismatch`
     repo/                    sources (upload); with the broker a mount of its own at /work/repo (§6, binds)
     results/                 written by the run; runner.log added by the server; with the broker a mount of its own
                              at /work/results
     home/                    $HOME of the run (netrc lives here, read-only mount)
   proxies/<gid>/             broker socket and tools
-  cache/nuget/               shared NuGet cache
+  cache/nuget/               shared NuGet cache, filled by the operator only (§3, `nuget_cache`)
 ```
 
 The root is the parent of the directory holding `progon-server.pyz`, unless a command
@@ -93,7 +100,7 @@ Transport: `ssh -o BatchMode=yes <host> python3 <root>/bin/progon-server.pyz <co
 |---|---|---|---|
 | `hello` | — | `server_version, protocol, client_version, client_path` | no lock, does not read `server.toml`; `client_version` null as above |
 | `status` | `--owner O` | `room{cpu, memory_mib, disk_mib}, capacity{cpu, memory_mib, disk_mib}, active_grants (count), own[{grant_id, project, task, state, request_key_hash, cpu, memory_mib, disk_mib, created_at, activation_deadline, lease_deadline}], draining` | a snapshot without any lock: grant files are read as written (atomically), around a 1 s CPU sample; `capacity` is the static capacity (total minus reserves); `own` lists the caller's live grants only (`lease_deadline` null before start); `draining`: `null`, or `{reason, since}` while the root is drained |
-| `acquire` | `--owner --request-key --project --task --cpu --memory-mib --disk-mib` | `grant_id, token, workdir, activation_deadline, replayed` | owner, project, task 1..N printable characters, request key ≤ 256. Idempotent per (owner, request_key): a replay with the same project, task and budget returns the live grant with `replayed: true` and a new token, and the previous token stops working, so the caller keeps the token of the latest reply; a replay with other values → `idempotency_conflict` (exit 4); a replay of a released or expired grant → `grant_released` / `grant_expired` (exit 4). A drained root refuses a new grant with `draining` exit 10, `details{reason, since, retryable: true}`, but still answers a replay. Refusal `insufficient_capacity` exit 10 with `details{kind, retryable, resources, room, capacity, requested, holders[≤8]{grant_id, task, cpu, memory_mib}}`, `kind` as below |
+| `acquire` | `--owner --request-key --project --task --cpu --memory-mib --disk-mib` | `grant_id, token, workdir, activation_deadline, replayed` | owner, project, task 1..N printable characters, request key ≤ 256. A grant record that cannot be read (only damage from outside: records are replaced atomically) refuses every acquire, and `status`, with `state_corrupt` (exit 12, `details{grant_id, path, reason}`): admission cannot count what that grant holds, so the root takes no grant until the operator repairs or removes the file; clients take the other VMs. Idempotent per (owner, request_key): a replay with the same project, task and budget returns the live grant with `replayed: true` and a new token, and the previous token stops working, so the caller keeps the token of the latest reply; a replay with other values → `idempotency_conflict` (exit 4); a replay of a released or expired grant → `grant_released` / `grant_expired` (exit 4). A drained root refuses a new grant with `draining` exit 10, `details{reason, since, retryable: true}`, but still answers a replay. Refusal `insufficient_capacity` exit 10 with `details{kind, retryable, resources, room, capacity, requested, holders[≤8]{grant_id, task, cpu, memory_mib}}`, `kind` as below |
 | `image` | cred, `--image REF` [`--setup` [`--network none\|grant`, default `none`], stdin `{"run": [shell commands]}`] | `image_id, pulled (bool)`; with `--setup` also `image_tag, built: true` | before `start` only; pull if absent, preparation contract (§5); refreshes activation. Without `--setup` an image already in the daemon is answered at once (`pulled: false`) without the flock, admission or a job record, so a run whose image is cached never waits for another grant's pull or build. With `--setup` the base image always goes through the flock (a cached base is a job too), then the runner image is built: `REF` plus the commands, each run by `sh -c` as root, under the same flock, with the network of `--network` (`grant`: the default bridge). Its CPU and memory are the grant's, minus 1 CPU and 512 MiB of headroom when what is left still builds. The image is the grant's own `pg-<first 12 of the grant id>/build:<job>` (removed with the grant, §6); the client names it as `image` in `start`. stdin is read up to 128 KiB: malformed JSON or no `run` → `invalid_arguments` (exit 2) before anything runs; after the base is ready, a `run` that is not 1..32 non-empty strings of 65536 characters in all → `invalid_setup` (exit 2) |
 | `upload` | cred, stdin tar.gz | `files, bytes` | before `start` only: refused (`grant_started`) once the run container is recorded, also after a start interrupted before `docker start`, and the sources are then left as they are; the archive is unpacked into `state/uploads/<gid>/` (never mounted into a container, so a run container that a concurrent `start` creates does not reach it) and published as `repo/` by a rename under the grant lock, which `start` holds while it creates the run container; `state/` and `runs/` of the root must be one filesystem (`unsafe_path` otherwise); safe extract into `repo/` (no absolute paths, no `..`, no links out, size cap from disk budget); creates `results/`, `home/`; refreshes activation |
 | `secret` | cred, `--kind netrc`, stdin ≤64 KiB | `kind` | before `start` only; mounted read-only as `$HOME/.netrc`; refreshes activation |
@@ -103,10 +110,10 @@ Transport: `ssh -o BatchMode=yes <host> python3 <root>/bin/progon-server.pyz <co
 | `stop` | cred | `stopped (bool), state` | stop timeout 10 s, then kill; `stopped: false` when no run is running |
 | `results` | cred | stdout: tar.gz of `results/` | `runner.log` (container logs capped at `logs_max_bytes`) is written first once a run container exists; the archive holds regular files and directories only, never a symlink or a `.netrc` |
 | `diagnostics` | cred | `grant_id, state, events[≤128]{at, kind, code, http_status, message}, refusal_digest{groups[{error_code, http_status, count, last_event_time}], dropped}, containers[≤128]{container_id (12), name, image, state, exit_code, oom_killed, recorded_at, removed}, containers_dropped, oom_killed_total, last_oom_container` | read-only, no reconcile (one exception below); allowed after release while the grant file exists; `message` ≤ 500 characters; `containers`: the last state of each container of the grant, inspected live while it exists, else as recorded by the last reconcile, the broker's removal of it or the release (a container created and removed between those, e.g. `docker run --rm`, is not seen); `exit_code` is null while the container has not finished; `oom_killed_total` (int): how many containers of the grant were OOM-killed over its life, each counted once, counted where a container state is recorded, when diagnostics sees one live, and, while the broker runs, at the daemon's `oom` event of the container: the broker takes the daemon's clock (`SystemTime` of `GET /info`) when it starts, or at the latest before the first request that creates effects (refused with `docker_unavailable`, 503, while the clock cannot be read), opens every events stream of the grant's containers with `since` that position or the daemon's time of the last event it read, so the daemon replays what came while no stream was open, and when it stops (release, expiry) reads once more up to the daemon's clock at that moment (`until`) before the core removes the containers; so a container the daemon removes itself (`docker run --rm`) is counted too; never going down (not when records are dropped, `containers_dropped`, nor when a container is removed); every counted id is kept for the grant's life; a grant recorded before these fields starts from its recorded container states. Not counted: an OOM-killed container removed while no broker watches (a run without the broker has no such containers: the runner itself is waited for; a broker that died is not restarted), or one whose event the daemon no longer has when the broker replays (its event buffer is bounded), or one whose event comes after the final read at stop; `last_oom_container` (string or null): the `name` of the last container counted there (its `container_id` when it has no name). Diagnostics writes the grant only to count an OOM-killed container it sees live for the first time |
-| `release` | cred | `state: released\|expired` | stop containers, broker, gateway, relay; remove networks/volumes by label; NuGet publish; reclaim + remove workdir; idempotent (an expired grant keeps `expired`). A cleanup that cannot finish → `cleanup_pending` (exit 10, `details{grant_id, cause, ...}`); the grant keeps `cleanup_pending` and gc retries |
-| `gc` | — | `removed[{grant_id, action: cleaned\|expired\|deleted, reason}], pending[{grant_id, code}]` | operator command, also run inside `acquire` and `drain --status`: expires grants past a deadline (`reason`: `activation` or `lease`, with `expired` only), retries pending cleanups, deletes grant records `retention_days` after their release; `pending` names the cleanups it could not finish |
+| `release` | cred | `state: released\|expired` | stop containers, broker, gateway, relay; remove networks/volumes by label; reclaim + remove workdir (the `.owner` marker last, so a removal stopped half way goes on at the next cleanup); idempotent (an expired grant keeps `expired`). A cleanup that cannot finish → `cleanup_pending` (exit 10, `details{grant_id, cause, ...}`; `cause` `remove_failed` for a file the server could not remove, `internal_error` for an unexpected failure); the grant keeps `cleanup_pending` and gc retries. A grant record that cannot be written (a full disk) does not stop the cleanup: the grant's objects are removed all the same, and the release answers `cleanup_pending`, cause `state_write_failed`, when the end could not be recorded; the next release, gc or command finds less to remove and records it |
+| `gc` | — | `removed[{grant_id, action: cleaned\|expired\|deleted, reason}], pending[{grant_id, code}]` | operator command, also run inside `acquire` and `drain --status`: expires grants past a deadline (`reason`: `activation` or `lease`, with `expired` only), retries pending cleanups, deletes grant records `retention_days` after their release; `pending` names the cleanups it could not finish. Each grant is on its own: whatever fails for one (a full disk, a tree it cannot remove, an unexpected error: `code` `internal_error`) lands in `pending` and the pass goes on, so a cleanup that fails does not refuse `acquire` for the others. An unreadable record is `pending` too (`state_corrupt`), and refuses `acquire` and `status` as well (see `acquire`). A live grant recorded by an older server gets its lock files and open marker (§2) in this pass while the disk has room; one whose files cannot be made then (its first cleanup on an already full disk) is refused with `cleanup_pending`, cause `cleanup_lock_unavailable`, and waits until a file can be made, at the latest past its deadline: an accepted limit of the upgrade. A finished grant that Docker objects labelled for it still name (a start that raced its release) is cleaned again (`action: cleaned`); while Docker does not answer that inventory, every finished grant is `pending` with Docker's code (e.g. `docker_unavailable`) and no record is deleted, past its retention too |
 | `drain` | [`--reason TEXT`] (1..200 printable characters) | `draining, reason, since, live_grants, empty, grants[{grant_id, task, state, cleanup_pending, deadline}], gc_pending[{grant_id, code}]` | operator command, no grant credential: from now on `acquire` on this root refuses new grants with `draining`; every existing grant keeps working to its end (upload, start, wait, release, gc, broker). Idempotent: a second drain keeps `since` and replaces the reason only when one is given. The state is `state/drain.json`, written under the global lock, so it survives restarts and an acquire either sees it or created its grant before it. The payload is that of `drain --status` |
-| `drain --status` | — | as `drain` | runs a gc pass first (as `acquire` does), then reports; `live_grants` counts the grants not yet released or expired plus those whose cleanup is pending (`cleanup_pending`), `empty` is true when there are none: then no grant of this root has a container, network, volume or workdir on the host. `grants` lists them; `gc_pending` names the cleanups the gc pass could not finish |
+| `drain --status` | — | as `drain` | runs a gc pass first (as `acquire` does), then reports; `live_grants` counts the grants not yet released or expired plus those whose cleanup is pending (`cleanup_pending`), `empty` is true when there are none and the gc pass left nothing in `gc_pending` (an inventory Docker did not answer is not an empty one): then no grant of this root has a container, network, volume or workdir on the host. `grants` lists them; `gc_pending` names the cleanups the gc pass could not finish |
 | `undrain` | — | `draining: false, was_draining` | operator command: `acquire` admits new grants again; idempotent |
 | `preparation-clear` | `--job ID` | `job_id, kind, image, grant_id, state, started_at, reason: operator_cleared` | operator command, no grant credential: writes `failed` with `reason: operator_cleared` on an `unknown` preparation job under the preparation flock (§5). Refusals: an ID that is not 24 lowercase hex characters → `invalid_arguments` (exit 2); no record, or an unreadable one → `unknown_job` (exit 2); a job in another state → `job_not_unknown` (exit 4, the job's details); the flock not free within 45 s → `preparation_busy` (exit 10) |
 
@@ -166,7 +173,13 @@ The run container runs as `runner_uid:runner_gid` and gets from the server, besi
 with the broker `DOCKER_HOST`, with `nuget_cache` `NUGET_PACKAGES`, with `buildkit`
 `PROGON_BUILDKIT_HOST` (`tcp://<daemon IP>:1234`), `BUILDX_BUILDER=progon` and `BUILDX_CONFIG=/work/home/.docker/buildx`. When
 `runner_gid` is not the shared gid, the run container gets the shared gid as a supplementary group
-(`--group-add`), so it always has it. `environment` may not set `HOME`, `PROGON_GRANT_ID` or
+(`--group-add`), so it always has it. With `nuget_cache` the server copies the completed packages of the shared
+cache `cache/nuget/` into `/work/nuget` before the run; nothing the run writes there goes back: a package's
+`.nupkg.sha512` there is the run's own, so the shared cache holds only what the operator put in it
+([install.md §3](install.md#3-servertoml)). Servers up to 0.5.7 copied a run's packages into it, so the cache is
+read only while it holds the operator's mark `cache/nuget/.progon-cache-version` with `1` (a regular file of the
+server user; the server never writes it); without it nothing is copied and the grant records a
+`nuget_cache_untrusted` diagnostics event. `environment` may not set `HOME`, `PROGON_GRANT_ID` or
 `PROGON_SHARED_GID`, nor the names the server sets for an enabled feature (`invalid_spec`). It may set
 `PATH`: with the broker the tools directory is put in front of it (in front of the image's own `PATH`
 when `environment` has none).
@@ -238,7 +251,8 @@ root only, and measures the filesystem of the root only. No server queue: the cl
   broker and preparation treat the grant as closed), run the recovery above only if
   the flock is free at that moment, and refuse `preparation_pending` while the grant
   has a pending job (the grant keeps `cleanup_pending`; an expiring grant becomes
-  `expired`; gc retries). A pull, build, commit or load checks that its grant is open
+  `expired`; gc retries). A `running` job whose process is gone, found so under the free flock, does not hold
+  the cleanup even when a full disk keeps its `failed` record from being written (the next recovery writes it). A pull, build, commit or load checks that its grant is open
   after it has written its intent, so either the release sees the job or the job ends
   `failed` with `grant_closed` before any native work. One cleanup of a grant runs at
   a time: a second one is refused with `cleanup_pending`, cause `cleanup_running`.
@@ -383,17 +397,37 @@ daemon-wide, so the broker never passes one through as sent ([imageload.py](../p
   content, it cannot alter another image). The name the archive gave an image (`io.containerd.image.name`, or an
   `org.opencontainers.image.ref.name` holding a `/` or `:`), in the Docker CLI's form (`docker.io/library/own:1` is
   `own:1`; `:latest` also without its tag), becomes the grant's alias of it, as the tags of a build do: the run
-  creates, runs, inspects, saves and untags `own:1` through the broker. A name by digest or one Docker would not
+  creates, runs, inspects, saves and untags `own:1` through the broker (an untag reaches the daemon with
+  `noprune=1`, whatever the run asked: an untagged parent of the image may be another's). A name by digest or one Docker would not
   accept gives no alias. An archive the run saved from its own images names them by their grant-local tags: those
   load under the names the run gave them. An image without a name is the grant's by
   its id. Only this grant sees them (other grants get `not_found`);
 - the answer is a stream like the daemon's: `{"stream": "Loaded image: own:1\n"}` per named image,
   `{"stream": "Loaded image ID: <id>\n"}` per image without a name; a failure is the stream's error line
   ("Errors" above);
-- release, expiry and gc try to remove every tag of the grant's namespace `pg-<12>/` by tag, unforced (after the
-  labelled images of its builds): the image goes with its last tag, an image another tag still names stays. A tag
-  or image Docker refuses to remove is recorded as an `image_remove_failed` diagnostics event and does not fail the
-  cleanup.
+- release, expiry and gc remove only references of the grant: every tag of its namespace `pg-<12>/`, by tag,
+  unforced and with `--no-prune` (an untagged parent, which may be another's, stays), so an image goes with its last
+  tag and stays while anything else names it: a tag, or a digest reference in another repository (the daemon drops
+  the digest references of a repository with its last tag, and the grant's namespace is its own); a tagged image is
+  never removed by id. An image without a tag that carries both of the grant's labels (an untagged step of its
+  builds; `docker image ls --filter dangling=true` with them) is removed by id, unforced, with `--no-prune`, when an
+  inspect right before shows neither a tag nor a digest reference; a reference added between that inspect and the
+  removal goes with it (the daemon has no conditional removal: an accepted limit). The server never prunes. A tag or
+  an image Docker refuses to remove is recorded as an `image_remove_failed` diagnostics event and does not fail the
+  cleanup; it is not retried once the grant is finished.
+
+### Saving images (`GET /images/get`, `GET /images/{name}/get`)
+
+`docker image save` exports images the grant can see (others are `not_found`), by the names the run gave them; at
+most 16 names. Of the query only `names` and `platform` are taken (another option: `unsupported_save_option`, 400).
+`platform` (`docker image save --platform linux/amd64`, Docker API v1.48) is one JSON-encoded OCI platform; every
+image on the VM is linux/amd64, so it must name that (`{"architecture":"amd64","os":"linux"}`, fields with empty
+values ignored): another platform, a variant or two values → `unsupported_image_platform` (400), a value that is not
+an OCI platform in JSON (an unknown or repeated field, a field of the wrong type) → `invalid_platform` (400). The
+daemon gets the broker's canonical `{"architecture":"amd64","os":"linux"}`, never the caller's text. A save with `platform` goes to the daemon at v1.48 when the
+caller's version is older; a daemon whose `ApiVersion` (`GET /version`) is older refuses it with
+`docker_engine_too_old` (503, `details{api_version, required: "1.48"}`, "Docker Engine 28.0+ required for image save
+--platform").
 
 The host CLI is installed in the tools directory as `docker-cli/docker`: a process is named after the file it
 runs, so the CLI's processes show `comm` `docker` and the cmdline `/work/.progon-tools/docker-cli/docker <args>`
@@ -498,3 +532,15 @@ short requests (create, start, inspect, list, remove, ...). A compose stack star
 attached holds about two streams per service (attach and wait) plus its events and any
 `logs -f` or exec streams. A full pool is refused with HTTP 503
 `broker_busy`, `details{pool: request|stream, limit}`, and recorded as a diagnostics event.
+A body above 2 MiB (a build context, an archive for `docker cp`) stays in the broker's memory, outside the grant's
+cgroup, until its request ends: one such body is read at a time. A second one waits for it in a queue of its own (8
+places), so it holds no slot of the request or stream pool, at most 900 s (as a build waits for the image
+preparation lock), and is then refused the same way, `details{pool: large_body, limit: 1}`; a full queue is
+`broker_busy` at once, `details{pool: large_body_wait, limit: 8}`. Requests are served in parallel, but a Σ caps check and the
+create, start or restart it admits run one at a time, as does a build's reservation of its caps, so parallel
+creates (`docker compose up`), a build next to a create, or a create while a container restarts never both count
+the same room. A start of a stopped container and every restart count the container's caps against the others.
+
+The socket is `0660`, of the server's uid and primary group (the shared gid): the run container reaches it as
+either, a container it starts as root (with `DAC_OVERRIDE`, which it has unless it drops it) or with
+`--group-add "$PROGON_SHARED_GID"`; other users of the host cannot.

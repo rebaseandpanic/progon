@@ -10,9 +10,11 @@
 #                (the files of a server release in one folder), else dist/ of this checkout
 #
 # Installs <ROOT>/bin/progon-server.pyz (SERVER_PYZ, see above; scripts/build-pyz.sh builds dist/),
-# <ROOT>/dist/progon.pyz and <ROOT>/server.toml. Each file is copied under a
-# temporary name and renamed into place, so a command running during the install
-# sees either the old or the new file. A ROOT that exists and is not empty must
+# <ROOT>/dist/progon.pyz and <ROOT>/server.toml. SERVER_TOML is checked by the server about
+# to be installed before anything is copied. Each file is copied under a temporary name and
+# renamed into place, so a command starting during the install sees either the old or the new
+# file (a running one has every module of its own pyz loaded already); the temporary files of
+# a failed or interrupted install are removed. A ROOT that exists and is not empty must
 # already be a progon-server root (holds bin/progon-server.pyz): the script never
 # writes into another tool's directory. It ends with `hello` and a read-only
 # `status`, which also validates server.toml; on a root without grants `status` does not
@@ -54,8 +56,50 @@ for file in "$server_toml" "$server_pyz" "$client_pyz"; do
         exit 2
     fi
 done
-python3 -c 'import sys, tomllib; tomllib.load(open(sys.argv[1], "rb"))' "$server_toml" \
-    || { echo "$server_toml is not valid TOML" >&2; exit 2; }
+# Both pyz must start before anything changes: the server answers `hello` and names the client it would ship,
+# the client answers `version` with that version. Prints "<server version> <client version>".
+check_pyz() {
+    python3 -I - "$1" "$2" <<'EOF'
+import json, os, subprocess, sys, tempfile
+server, client = (os.path.abspath(path) for path in sys.argv[1:3])
+with tempfile.TemporaryDirectory() as root:
+    os.mkdir(os.path.join(root, "dist"))
+    os.symlink(client, os.path.join(root, "dist", "progon.pyz"))
+    hello = subprocess.run([sys.executable, "-I", server, "hello", "--protocol", "1", "--root", root],
+                           capture_output=True, text=True, timeout=120)
+try:
+    answer = json.loads(hello.stdout.strip().splitlines()[-1])
+except (ValueError, IndexError):
+    answer = {}
+if hello.returncode != 0 or not isinstance(answer, dict) or answer.get("ok") is not True:
+    sys.exit("%s does not start as progon-server: %s" % (server, (hello.stderr or hello.stdout).strip()[-300:]))
+expected = answer.get("client_version")
+if not expected:
+    sys.exit("%s is not a progon client pyz: it names no version" % client)
+version = subprocess.run([sys.executable, "-I", client, "version"], capture_output=True, text=True, timeout=120)
+words = version.stdout.split()
+if version.returncode != 0 or words[:2] != ["progon", expected]:
+    sys.exit("%s does not start as progon %s: %s" % (client, expected, (version.stderr or version.stdout).strip()[-300:]))
+print(answer["server_version"], expected)
+EOF
+}
+check_pyz "$server_pyz" "$client_pyz" >/dev/null || exit 2
+
+# The whole check of server.toml, by the server about to be installed: nothing on the VM changes for a bad file.
+wanted=$(PYTHONPATH=$server_pyz python3 -P - "$server_toml" <<'EOF'
+import sys, tomllib
+from progon_server import config
+from progon_server.errors import ProgonError
+try:
+    with open(sys.argv[1], "rb") as handle:
+        settings = config.parse(tomllib.load(handle), sys.argv[1])
+except (OSError, tomllib.TOMLDecodeError) as exc:
+    sys.exit("%s is not valid TOML: %s" % (sys.argv[1], exc))
+except ProgonError as exc:
+    sys.exit(exc.message)
+print(settings.runner_uid, settings.runner_gid)
+EOF
+) || exit 2
 
 # scp needs brackets around an IPv6 address; ssh takes it bare.
 user_part=
@@ -69,9 +113,6 @@ case "$address" in
     *) scp_host=$host ;;
 esac
 
-wanted=$(python3 -c 'import sys, tomllib
-d = tomllib.load(open(sys.argv[1], "rb"))
-print(d.get("runner_uid", ""), d.get("runner_gid", ""))' "$server_toml")
 actual=$(ssh -o BatchMode=yes "$host" 'echo $(id -u) $(id -g)')
 if [ "$wanted" != "$actual" ] && [ "${PROGON_INSTALL_OTHER_RUNNER:-}" != 1 ]; then
     echo "$server_toml has runner_uid/runner_gid $wanted, but the ssh user on $host is $actual:" \
@@ -79,7 +120,22 @@ if [ "$wanted" != "$actual" ] && [ "${PROGON_INSTALL_OTHER_RUNNER:-}" != 1 ]; th
     exit 2
 fi
 
-suffix=".install-$$"
+# Unique across machines, not only processes: installs from two workstations never share temporary files.
+suffix=".install-$(python3 -c 'import secrets; print(secrets.token_hex(8))')"
+# On any exit before the renames, the temporary files go (an interrupted scp leaves one too).
+uploaded=
+remove_temporary() {
+    [ -n "$uploaded" ] || return 0
+    ssh -o BatchMode=yes "$host" sh -s -- "$root" "$suffix" <<'EOF' && return 0
+rm -f "$1/bin/progon-server.pyz$2" "$1/dist/progon.pyz$2" "$1/server.toml$2"
+EOF
+    echo "temporary files may remain on $host: $root/bin/progon-server.pyz$suffix $root/dist/progon.pyz$suffix" \
+        "$root/server.toml$suffix" >&2
+}
+trap remove_temporary EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
 ssh -o BatchMode=yes "$host" sh -s -- "$root" <<'EOF'
 set -eu
 root=$1
@@ -90,6 +146,7 @@ fi
 mkdir -p "$root/bin" "$root/dist"
 EOF
 
+uploaded=1
 scp -q -o BatchMode=yes "$server_pyz" "$scp_host:$root/bin/progon-server.pyz$suffix"
 scp -q -o BatchMode=yes "$client_pyz" "$scp_host:$root/dist/progon.pyz$suffix"
 scp -q -o BatchMode=yes "$server_toml" "$scp_host:$root/server.toml$suffix"
@@ -100,9 +157,15 @@ root=$1
 suffix=$2
 chmod 644 "$root/bin/progon-server.pyz$suffix" "$root/dist/progon.pyz$suffix"
 chmod 600 "$root/server.toml$suffix"
-mv -f "$root/server.toml$suffix" "$root/server.toml"
-mv -f "$root/dist/progon.pyz$suffix" "$root/dist/progon.pyz"
-mv -f "$root/bin/progon-server.pyz$suffix" "$root/bin/progon-server.pyz"
+replaced=
+for name in server.toml dist/progon.pyz bin/progon-server.pyz; do
+    if ! mv -f "$root/$name$suffix" "$root/$name"; then
+        echo "install stopped at $root/$name; already replaced: ${replaced:-nothing}" >&2
+        exit 1
+    fi
+    replaced="$replaced $name"
+done
 python3 "$root/bin/progon-server.pyz" hello --protocol 1
 python3 "$root/bin/progon-server.pyz" status --protocol 1 --owner progon-install
 EOF
+uploaded=

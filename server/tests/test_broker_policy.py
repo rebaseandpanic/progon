@@ -2,6 +2,7 @@
 
 import json
 import os
+import threading
 import unittest
 import urllib.parse
 
@@ -211,6 +212,162 @@ class CreatePolicyTest(PolicyCase):
         error = self.refused("POST", "/containers/create?name=y", {"Image": RUNNER_IMAGE,
                                                                    "HostConfig": {"NanoCpus": 100_000_000}})
         self.assertEqual(error.code, "budget_exceeded")
+
+    def test_two_creates_at_once_cannot_both_take_the_same_room(self):
+        # `docker compose up` creates services in parallel: the second create must count the first one.
+        in_daemon, entered, release_first = threading.Event(), threading.Event(), threading.Event()
+        real_call = self.docker.call
+
+        def call(method, path, body=None, **kwargs):
+            if method == "POST" and "/containers/create" in path and "first" in path:
+                in_daemon.set()
+                release_first.wait(10)  # the first create is inside the daemon
+            return real_call(method, path, body, **kwargs)
+
+        class Watched:
+            """The broker's budget lock; `entered` once the second request asks for it."""
+
+            def __init__(self, lock):
+                self.lock = lock
+
+            def __enter__(self):
+                if threading.current_thread() is second:
+                    entered.set()
+                return self.lock.__enter__()
+
+            def __exit__(self, *exc):
+                return self.lock.__exit__(*exc)
+
+        self.docker.call = call
+        self.broker.budget_lock = Watched(self.broker.budget_lock)
+        outcomes = {}
+
+        def create(name):
+            body = {"Image": RUNNER_IMAGE, "HostConfig": {"NanoCpus": 1_500_000_000, "Memory": 256 * MIB}}
+            try:
+                outcomes[name] = self.handle("POST", f"/containers/create?name={name}", body).status
+            except BrokerError as error:
+                outcomes[name] = error.code
+
+        first = threading.Thread(target=create, args=("first",))
+        second = threading.Thread(target=create, args=("second",))
+        first.start()
+        while not in_daemon.is_set() and first.is_alive():
+            in_daemon.wait(0.01)
+        second.start()
+        while not entered.is_set() and second.is_alive():
+            entered.wait(0.01)
+        release_first.set()
+        first.join(10)
+        second.join(10)
+        self.assertEqual(outcomes, {"first": 201, "second": "budget_exceeded"})
+
+    def test_a_build_reserves_only_what_a_create_running_at_once_leaves(self):
+        # A build takes the grant's remainder as its caps: a create that is under way must be counted, not raced.
+        in_daemon, entered, release_create = threading.Event(), threading.Event(), threading.Event()
+        real_call = self.docker.call
+
+        def call(method, path, body=None, **kwargs):
+            if method == "POST" and "/containers/create" in path:
+                in_daemon.set()
+                release_create.wait(10)
+            return real_call(method, path, body, **kwargs)
+
+        class Watched:
+            def __init__(self, lock):
+                self.lock = lock
+
+            def __enter__(self):
+                if threading.current_thread() is builder:
+                    entered.set()
+                return self.lock.__enter__()
+
+            def __exit__(self, *exc):
+                return self.lock.__exit__(*exc)
+
+        self.docker.call = call
+        self.broker.budget_lock = Watched(self.broker.budget_lock)
+        outcomes = {}
+
+        def create():
+            body = {"Image": RUNNER_IMAGE, "HostConfig": {"NanoCpus": 1_500_000_000, "Memory": 256 * MIB}}
+            outcomes["create"] = self.handle("POST", "/containers/create?name=web", body).status
+
+        def build():
+            context = tar_bytes([("Dockerfile", "file", b"FROM scratch\n")])
+            self.handle("POST", "/v1.43/build?t=app%3A1&dockerfile=Dockerfile&version=1", context).produce(
+                lambda chunk: None)
+
+        creator = threading.Thread(target=create)
+        builder = threading.Thread(target=build)
+        creator.start()
+        while not in_daemon.is_set() and creator.is_alive():
+            in_daemon.wait(0.01)
+        builder.start()
+        while not entered.is_set() and builder.is_alive():
+            entered.wait(0.01)
+        release_create.set()
+        creator.join(10)
+        builder.join(10)
+        self.assertEqual(outcomes, {"create": 201})
+        self.assertEqual([query["cpuquota"] for query in self.native.builds], ["50000"])  # 2 CPUs - 1.5 created
+
+    def test_a_create_cannot_take_the_room_of_a_container_being_restarted(self):
+        # `docker restart` stops the container for a moment: a create in that gap must not count it out.
+        restarting = self.docker.add_container(PREFIX + "b", own_labels(), state="running", cpu=1.0)
+        in_daemon, entered, release_restart = threading.Event(), threading.Event(), threading.Event()
+        real_call = self.docker.call
+
+        def call(method, path, body=None, **kwargs):
+            if method == "POST" and path.endswith(f"/containers/{restarting}/restart"):
+                self.docker.containers[restarting]["State"].update(Status="exited", Running=False)  # the stop
+                in_daemon.set()
+                release_restart.wait(10)
+            return real_call(method, path, body, **kwargs)
+
+        class Watched:
+            def __init__(self, lock):
+                self.lock = lock
+
+            def __enter__(self):
+                if threading.current_thread() is creator:
+                    entered.set()
+                return self.lock.__enter__()
+
+            def __exit__(self, *exc):
+                return self.lock.__exit__(*exc)
+
+        self.docker.call = call
+        self.broker.budget_lock = Watched(self.broker.budget_lock)
+        outcomes = {}
+
+        def restart():
+            outcomes["restart"] = self.handle("POST", f"/containers/{restarting}/restart").status
+
+        def create():
+            body = {"Image": RUNNER_IMAGE, "HostConfig": {"NanoCpus": 1_500_000_000, "Memory": 256 * MIB}}
+            try:
+                outcomes["create"] = self.handle("POST", "/containers/create?name=web", body).status
+            except BrokerError as error:
+                outcomes["create"] = error.code
+
+        restarter = threading.Thread(target=restart)
+        creator = threading.Thread(target=create)
+        restarter.start()
+        while not in_daemon.is_set() and restarter.is_alive():
+            in_daemon.wait(0.01)
+        creator.start()
+        while not entered.is_set() and creator.is_alive():
+            entered.wait(0.01)
+        release_restart.set()
+        restarter.join(10)
+        creator.join(10)
+        self.assertEqual(outcomes["create"], "budget_exceeded")
+
+    def test_restarting_a_running_container_over_the_grant_is_refused(self):
+        self.docker.add_container(PREFIX + "a", own_labels(), state="running", cpu=1.5)
+        running = self.docker.add_container(PREFIX + "b", own_labels(), state="running", cpu=1.0)
+        self.assertEqual(self.refused("POST", f"/containers/{running}/restart").code, "budget_exceeded")
 
     def test_starting_a_stopped_container_rechecks_the_sum(self):
         self.docker.add_container(PREFIX + "a", own_labels(), state="running", cpu=1.5)
@@ -763,9 +920,48 @@ class LeakFixTest(PolicyCase):
             with self.subTest(target):
                 error = self.refused("GET", target)
                 self.assertEqual((error.code, error.http_status), ("not_found", 404))
-        for target in ("/images/get", "/images/get?names=pulled/by-grant:1&platform=x"):
+        for target in ("/images/get", "/images/get?names=pulled/by-grant:1&compress=1",
+                       "/images/pulled/by-grant:1/get?compress=1"):
             with self.subTest(target):
                 self.assertIn(self.refused("GET", target).code, ("invalid_image", "unsupported_save_option"))
+
+    def test_image_save_for_the_platform_of_the_vm_reaches_the_daemon_at_v1_48(self):
+        # `docker image save --platform linux/amd64` sends the platform as a JSON-encoded OCI platform (API v1.48).
+        self.docker.add_image("pulled/by-grant:1", "7")
+        preparation.pull(self.root, write_grant(self.root), "pulled/by-grant:1", native=self.native)
+        self.docker.api_version = "1.51"
+        platform = urllib.parse.quote('{"architecture":"amd64","os":"linux"}')
+        expected = "/images/get?names=pulled%2Fby-grant%3A1&platform=" + platform
+        # Sent as the canonical JSON of what was checked, whatever the caller's text (spaces, empty fields).
+        loose = urllib.parse.quote('{"os": "linux", "architecture": "amd64", "variant": ""}')
+        reply = self.handle("GET", "/v1.51/images/get?names=pulled/by-grant:1&platform=" + loose)
+        self.assertEqual(reply.path, "/v1.51/images/get?names=pulled%2Fby-grant%3A1&platform=" + platform)
+        for target, version in (("/v1.47/images/get?names=pulled/by-grant:1&platform=" + platform, "/v1.48"),
+                                ("/v1.47/images/pulled/by-grant:1/get?platform=" + platform, "/v1.48"),
+                                ("/v1.51/images/get?names=pulled/by-grant:1&platform=" + platform, "/v1.51")):
+            with self.subTest(target):
+                reply = self.handle("GET", target)
+                self.assertEqual((reply.method, reply.path, reply.long_lived), ("GET", version + expected, True))
+
+    def test_image_save_refuses_another_platform_and_a_daemon_without_the_option(self):
+        self.docker.add_image("pulled/by-grant:1", "7")
+        preparation.pull(self.root, write_grant(self.root), "pulled/by-grant:1", native=self.native)
+        self.docker.api_version = "1.51"
+        target = "/images/get?names=pulled/by-grant:1&platform="
+        for platform, code in (('{"architecture":"arm64","os":"linux"}', "unsupported_image_platform"),
+                               ('{"architecture":"amd64","os":"linux","variant":"v8"}', "unsupported_image_platform"),
+                               ("linux/amd64", "invalid_platform"),
+                               ('{"architecture":"amd64","os":"linux","cpu":"x"}', "invalid_platform"),
+                               ('{"architecture":"amd64","os":"linux","variant":[]}', "invalid_platform"),
+                               ('{"architecture":"amd64","os":"linux","os":"windows"}', "invalid_platform")):
+            with self.subTest(platform):
+                self.assertEqual(self.refused("GET", target + urllib.parse.quote(platform)).code, code)
+        amd64 = urllib.parse.quote('{"architecture":"amd64","os":"linux"}')
+        self.assertEqual(self.refused("GET", target + amd64 + "&platform=" + amd64).code, "unsupported_image_platform")
+        self.docker.api_version = "1.47"
+        error = self.refused("GET", target + amd64)
+        self.assertEqual((error.code, error.http_status, error.details),
+                         ("docker_engine_too_old", 503, {"api_version": "1.47", "required": "1.48"}))
 
     def test_info_hides_host_details(self):
         self.docker.add_container(PREFIX + "svc", own_labels())
@@ -1054,8 +1250,11 @@ class ImageLoadTest(PolicyCase):
         self.assertEqual(listed[self.docker.images[tags[0]]["Id"]], ["own:1"])
         save = self.handle("GET", "/v1.51/images/get?names=own:1")
         self.assertEqual(save.path, "/v1.51/images/get?names=" + urllib.parse.quote(tags[0], safe=""))
-        self.assertEqual(self.handle("DELETE", "/images/own:1").body, [{"Untagged": "own:1"}])
+        self.assertEqual(self.handle("DELETE", "/images/own:1?noprune=0").body, [{"Untagged": "own:1"}])
         self.assertNotIn(tags[0], self.docker.images)
+        # The daemon is asked not to remove untagged parents, which may be another owner's, whatever the run asked.
+        deletes = [path for method, path, _ in self.docker.requests if method == "DELETE"]
+        self.assertEqual(deletes, ["/images/" + urllib.parse.quote(tags[0], safe="") + "?noprune=1"])
 
     def test_an_archive_saved_by_the_grant_loads_under_the_names_the_run_gave(self):
         self.load(oci_archive(["docker.io/library/own:1"]))

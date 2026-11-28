@@ -4,7 +4,7 @@ import json
 import re
 
 from . import diagnostics, model
-from .errors import EXIT_GREEN, EXIT_INFRASTRUCTURE, EXIT_TESTS_FAILED, EXIT_TIMEOUT
+from .errors import CONFIGURATION_STAGES, EXIT_GREEN, EXIT_INFRASTRUCTURE, EXIT_TESTS_FAILED, EXIT_TIMEOUT, EXIT_USAGE
 
 MAX_SUITE_LINES = 6
 MAX_FAILURE_LINES = 30
@@ -30,6 +30,10 @@ def verdict(report):
             return EXIT_TIMEOUT, "TIMEOUT"
         if failed_stage.get("cancelled"):
             return EXIT_INFRASTRUCTURE, "CANCELLED"
+        if failed_stage["name"] in CONFIGURATION_STAGES:
+            # The caller's setup (config, profile, this client's protocol), found before any grant: as the command
+            # line reports it before a run starts.
+            return EXIT_USAGE, "CONFIGURATION ERROR"
         return EXIT_INFRASTRUCTURE, "INFRASTRUCTURE FAILURE"
     tests = report["results"]["tests"]
     _, overall = model.totals(tests)
@@ -93,6 +97,15 @@ def _first_line(text):
         if line.strip():
             return line.strip()
     return ""
+
+
+def _failure_kind(stage):
+    """What a failed stage's line is called: as the verdict (verdict) and the command line (errors.ProgonError)."""
+    if stage.get("timeout"):
+        return "timeout"
+    if stage.get("cancelled"):
+        return "cancelled"
+    return "configuration error" if stage["name"] in CONFIGURATION_STAGES else "infrastructure failure"
 
 
 def summary_lines(report):
@@ -178,7 +191,7 @@ def summary_lines(report):
 
     failed_stages = [stage for stage in report["stages"] if stage["status"] == "fail"]
     for stage in failed_stages:
-        kind = "timeout" if stage.get("timeout") else "cancelled" if stage.get("cancelled") else "infrastructure failure"
+        kind = _failure_kind(stage)
         text = "%s: stage=%s reason=%s" % (kind, stage["name"], stage.get("reason", "unknown"))
         if stage.get("log"):
             text += " log=%s" % stage["log"]
@@ -232,7 +245,7 @@ def infra_lines(report):
     if not failed:
         lines.append("no failed stage")
     for stage in failed:
-        kind = "timeout" if stage.get("timeout") else "cancelled" if stage.get("cancelled") else "infrastructure failure"
+        kind = _failure_kind(stage)
         lines.append("%s: stage=%s reason=%s" % (kind, stage["name"], stage.get("reason", "unknown")))
         if stage.get("log"):
             tail = stage.get("tail") or []

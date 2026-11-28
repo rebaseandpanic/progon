@@ -49,6 +49,12 @@ class CheckoutHelpTest(unittest.TestCase):
         self.assertEqual((code, out), (EXIT_USAGE, ""))
         self.assertIn("unknown help topic 'profile'; topics: start, setup, profiles, configuration, adapters", err)
 
+    def test_the_usage_names_every_help_topic(self):
+        code, out, _ = run_main(["--help"])
+        line = next(l for l in out.splitlines() if l.strip().startswith("progon help ["))
+        named = line.split("[", 1)[1].split("]", 1)[0].replace("|", " ").split()
+        self.assertEqual((code, named), (0, list(help_topics.TOPICS)))
+
     def test_two_topics_are_a_usage_error(self):
         self.assertEqual(run_main(["help", "profiles", "adapters"])[0], EXIT_USAGE)
 

@@ -77,7 +77,8 @@ def report(ctx):
 
     A grant remains while it is not released or expired, or while its cleanup is pending:
     either one still has a workdir or Docker objects on the host. `empty` is true when none
-    remains; `gc_pending` lists the grants whose cleanup the gc pass could not finish.
+    remains and the gc pass left nothing pending; `gc_pending` lists the grants whose cleanup the gc
+    pass could not finish or check (a Docker inventory that did not answer is not an empty one).
     """
     from . import grants, release  # both import this module
 
@@ -90,5 +91,5 @@ def report(ctx):
         "deadline": g.get("lease_deadline") or g.get("activation_deadline"),
     } for g in remaining]
     return {"draining": state is not None, "reason": state["reason"] if state else None,
-            "since": state["since"] if state else None, "live_grants": len(remaining), "empty": not remaining,
+            "since": state["since"] if state else None, "live_grants": len(remaining), "empty": not remaining and not swept["pending"],
             "grants": listed, "gc_pending": swept["pending"]}

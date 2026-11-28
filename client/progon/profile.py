@@ -64,6 +64,15 @@ RUN_KEYS = {
 SERVER_ENV = ("PROGON_GRANT_ID", "PROGON_SHARED_GID")
 # Set by progon-server for a run with buildkit = true (its protocol §6).
 BUILDKIT_ENV = ("BUILDX_BUILDER", "BUILDX_CONFIG", "PROGON_BUILDKIT_HOST")
+# The runner script's own variables (progon.script): its directories R, P and W, HOSTNAME (the runner's container,
+# for the grant network), every PROGON_* name and its working variables progon_* (pids it signals among them). A
+# value from the profile or from a prepare step would redirect it.
+RUNNER_VARIABLES = ("R", "P", "W", "HOSTNAME")
+RUNNER_PREFIXES = ("PROGON_", "progon_")
+
+
+def runner_variable(name):
+    return name in RUNNER_VARIABLES or name.startswith(RUNNER_PREFIXES)
 FIXTURE_KEYS = {"name", "image", "cpu", "memory_mib", "env", "command", "ready", "ready_timeout_seconds",
                 "init", "pull", "tmpfs", "aliases", "network"}
 FIXTURE_NETWORKS = ("request", "internal", "both")
@@ -312,6 +321,10 @@ def load_profile(file, kind):
     """Load `file` and resolve `kind` into a KindProfile. No VM is contacted."""
     file = Path(file).resolve()
     check = _Checker(file)
+    from .cli import COMMANDS  # local import: the command line imports this module
+    if file.stem in COMMANDS:
+        raise ProgonError("profile", "%s: the project name %r is a progon command, so `progon %s <kind>` cannot "
+                                     "run it: rename the profile" % (file, file.stem, file.stem))
     try:
         with open(file, "rb") as handle:
             data = tomllib.load(handle)
@@ -418,6 +431,11 @@ def load_profile(file, kind):
         for name in SERVER_ENV + (BUILDKIT_ENV if values["buildkit"] else ()):
             if name in values[table]:
                 check.fail("%s.%s.%s" % (where, table, name), "is set by progon-server for every run; do not set it")
+        for name in values[table]:
+            if runner_variable(name):
+                check.fail("%s.%s.%s" % (where, table, name), "is a variable of progon's runner script (%s and "
+                           "%s): choose another name" % (", ".join(RUNNER_VARIABLES),
+                                                          ", ".join(p + "*" for p in RUNNER_PREFIXES)))
     _check_within_limits(check, where, values, limits)
 
     project = file.stem
@@ -427,7 +445,7 @@ def load_profile(file, kind):
     profile.options = adapter.validate_options(profile.options, lambda key, msg: check.fail(where + ".options." + key, msg))
     profile.selection = adapter.validate_selection(profile.selection,
                                                    lambda key, msg: check.fail(where + ".selection." + key, msg))
-    if adapter.fence_wrapper(profile) and not profile.broker:
+    if adapter.fence_wrapper(profile) and not profile.uses_broker:
         check.fail(where + ".options.wrapper", "is supervised by the end-of-run fence of the request's Docker broker: "
                                                "set broker = true (or declare a fixture)")
     return profile

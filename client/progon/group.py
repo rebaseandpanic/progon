@@ -15,14 +15,14 @@ import time
 from pathlib import Path
 
 from . import diagnostics, model, store
-from .errors import EXIT_GREEN, EXIT_INFRASTRUCTURE, EXIT_TESTS_FAILED, EXIT_TIMEOUT, UsageError
+from .errors import EXIT_GREEN, EXIT_INFRASTRUCTURE, EXIT_TESTS_FAILED, EXIT_TIMEOUT, EXIT_USAGE, UsageError
 from .live import status_text
 from .summary import SUMMARY_TAIL_LINES, mutation_line, none_ran, stage_tail, unmeasured_reason, verdict
 
 GROUP_FILE = "group.json"
 SELECTION_TEXT_MAX = 80
 # The verdict's precedence: a failed stage first, then a timeout, then any other non-green result.
-RANK = {EXIT_GREEN: 0, EXIT_TESTS_FAILED: 1, EXIT_TIMEOUT: 2, EXIT_INFRASTRUCTURE: 3}
+RANK = {EXIT_GREEN: 0, EXIT_TESTS_FAILED: 1, EXIT_TIMEOUT: 2, EXIT_INFRASTRUCTURE: 3, EXIT_USAGE: 4}
 
 
 def partition(units, parts):
@@ -92,10 +92,11 @@ class Part:
         self.run_id = info["run_id"]
         self.selection_text = info["selection_text"]
         self.run_dir = run_dir
-        self.state = store.read_state(run_dir)
+        self.state = store.settled_state(run_dir)
         status = self.state.get("status", "unknown")
-        if status != "finished" and not store.process_alive(self.state.get("pid")):
-            status = "lost"
+        if status != "finished" and not store.run_alive(self.state):
+            # `unknown`: its pid runs a process that cannot be proven to be its supervisor; not followed either.
+            status = "unknown" if store.unidentified(self.state) else "lost"
         self.status = status
         report = run_dir / "report.json"
         self.report = model.read_report(report) if status == "finished" and report.is_file() else None
@@ -103,6 +104,7 @@ class Part:
             self.code, self.label = verdict(self.report)
         elif status == "lost":
             self.code, self.label = EXIT_INFRASTRUCTURE, "INFRASTRUCTURE FAILURE"
+        # `unknown` has no result yet and is not done: a supervisor may still run it (cli says so, never a verdict).
         else:
             self.code, self.label = None, None
 
@@ -115,6 +117,10 @@ class Part:
             return [s for s in self.report["stages"] if s["status"] == "fail"]
         if self.status == "lost":
             return [model.new_stage("collection", "fail", "the supervisor is gone without a result",
+                                    self.run_dir / "progress.log")]
+        if self.status == "unknown":
+            return [model.new_stage("collection", "fail", "the supervisor (pid %s) cannot be told apart from another "
+                                    "process with that pid; progon does not follow it" % self.state.get("pid"),
                                     self.run_dir / "progress.log")]
         return []
 
@@ -198,14 +204,18 @@ def summary_lines(group, parts):
 def status_lines(group, parts):
     """One line for the group and one per part, for `progon status` while parts are going."""
     finished = sum(1 for p in parts if p.done)
-    lines = ["group %s: %d parts, %d finished, %d running" % (group["group_id"], len(parts), finished,
-                                                             len(parts) - finished)]
+    unknown = sum(1 for p in parts if p.status == "unknown")
+    lines = ["group %s: %d parts, %d finished, %d running%s" % (
+        group["group_id"], len(parts), finished, len(parts) - finished - unknown,
+        ", %d unknown" % unknown if unknown else "")]
     for part in parts:
         if part.done:
             text = "%s exit=%d %s" % (part.status, part.code, part.label)
             failed = part.failed_stages()
             if failed:
                 text += "; stage %s: %s" % (failed[0]["name"], failed[0].get("reason", "unknown"))
+        elif part.status == "unknown":
+            text = "unknown: " + part.failed_stages()[0]["reason"]
         else:
             text = part.status
             live = status_text(part.live())

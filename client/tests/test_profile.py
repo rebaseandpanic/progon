@@ -277,5 +277,44 @@ class ProfileTest(unittest.TestCase):
             find_profile("other", [first, second])
 
 
+class ReservedNamesTest(unittest.TestCase):
+    def setUp(self):
+        self.directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.directory)
+
+    def refused(self, text, name="demo.toml"):
+        path = self.directory / name
+        path.write_text(text)
+        with self.assertRaises(ProgonError) as caught:
+            load_profile(path, "unit")
+        self.assertEqual((caught.exception.stage, caught.exception.exit_code), ("profile", EXIT_USAGE))
+        return caught.exception.reason
+
+    def test_a_project_named_after_a_command_is_refused(self):
+        # `progon list unit` runs `list`: such a project could never be run.
+        for command in ("show", "status", "wait", "cancel", "list", "check", "update", "version", "help"):
+            with self.subTest(command=command):
+                self.assertIn("%r" % command, self.refused(BASE, "%s.toml" % command))
+        load_profile(self.write_named(BASE, "lister.toml"), "unit")  # a name that only starts like one is fine
+
+    def write_named(self, text, name):
+        path = self.directory / name
+        path.write_text(text)
+        return path
+
+    def test_a_variable_of_the_runner_script_cannot_be_set_by_the_profile(self):
+        # The runner keeps its directories in R, P and W and inspects its container by HOSTNAME (progon.script).
+        for table, name in (("env", "P"), ("env", "R"), ("env", "W"), ("env", "HOSTNAME"), ("env", "PROGON_STAGE"),
+                            ("netrc_env", "PROGON_TOKEN")):
+            with self.subTest(table=table, name=name):
+                value = '"x"' if table == "env" else '"git.example"'
+                text = BASE.replace("[kind.unit]\n", "[kind.unit]\nnetrc = true\n%s = { %s = %s }\n"
+                                    % (table, name, value))
+                self.assertIn("unit.%s.%s" % (table, name), self.refused(text))
+        text = BASE.replace("[kind.unit]\n", '[kind.unit]\nenv = { PATH_EXTRA = "x", PROGRESS = "1" }\n')
+        self.assertEqual(load_profile(self.write_named(text, "demo.toml"), "unit").env,
+                         {"PATH_EXTRA": "x", "PROGRESS": "1"})
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -61,7 +61,7 @@ class GroupNotifyTest(unittest.TestCase):
             run_dir.mkdir(parents=True)
             store.write_json(run_dir / "plan.json", {"run_id": run_id})
             # Both parts are running: their supervisor process is alive (this test's own).
-            store.update_state(run_dir, status="running", pid=os.getpid())
+            store.update_state(run_dir, status="running", pid=os.getpid(), pid_identity=store.process_identity(os.getpid()))
         store.write_json(group_dir / "group.json", {"group_id": "demo-g", "project": "demo", "kind": "mutation",
                                                    "adapter": "gomutants", "parts": parts})
 

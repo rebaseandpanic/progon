@@ -1,8 +1,8 @@
 """Release, expiry cleanup and garbage collection.
 
 Cleanup order: broker components of the grant (broker, gateway, relay) first, then
-containers, networks and volumes found by label, NuGet publish, the root reclaim
-helper for directories left by other uids, and finally the workdir. A cleanup that
+containers, networks and volumes found by label, the root reclaim helper for
+directories left by other uids, and finally the workdir. A cleanup that
 cannot finish leaves `cleanup_pending` set; `release` and `gc` retry it.
 
 Release and expiry close the grant to image preparation (`closing`) before the
@@ -11,14 +11,19 @@ preparation of another grant never delays them. A pending image preparation of t
 grant refuses release with `preparation_pending` and leaves an expiring grant
 `expired`; both keep `cleanup_pending`, so gc finishes the cleanup. One cleanup of a
 grant runs at a time (`store.cleanup_lock`).
+
+A grant record that cannot be written (a full disk) does not stop a cleanup: the
+grant's own objects are removed all the same, and the record left as it was makes the
+next release, gc or command retry the cleanup, which then finds less to remove. Tree
+walks keep one directory open at a time and no recursion, so no depth of a tree the run
+made stops them.
 """
 
-import json
+import contextlib
 import os
-import shutil
 import stat
 
-from . import grants, hostimage, nuget, preparation, store
+from . import grants, hostimage, preparation, store, tree
 from .broker.context import image_namespace
 from .errors import ProgonError, from_component
 
@@ -28,6 +33,7 @@ RECLAIM_TIMEOUT_SECONDS = 120
 RECLAIM_PULL_SECONDS = 300
 SECONDS_PER_DAY = 86400
 O_DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+MARKER = ".owner"
 
 # Runs as root (CHOWN and DAC_READ_SEARCH only) inside the reclaim helper container.
 # It gives every directory below the workdir back to the server uid; the server can
@@ -43,33 +49,51 @@ def fail(reason):
     sys.stdout.flush()
     raise SystemExit(3)
 
-def visit(dir_fd, device, uid, gid):
-    for name in os.listdir(dir_fd):
+def subdirectories(fd, device):
+    found = []
+    for name in os.listdir(fd):
         try:
-            info = os.lstat(name, dir_fd=dir_fd)
+            info = os.lstat(name, dir_fd=fd)
         except FileNotFoundError:
             continue
         if not stat.S_ISDIR(info.st_mode):
             continue
         if info.st_dev != device:
             fail("device")
-        child = os.open(name, DIRECTORY, dir_fd=dir_fd)
-        try:
-            opened = os.fstat(child)
-            if opened.st_ino != info.st_ino or opened.st_dev != device:
-                fail("changed")
-            if opened.st_uid != uid:
-                os.fchown(child, uid, gid)
-            visit(child, device, uid, gid)
-        finally:
-            os.close(child)
+        found.append((name, info.st_ino))
+    return found
 
-top = os.open(sys.argv[1], DIRECTORY)
 uid, gid = int(sys.argv[2]), int(sys.argv[3])
-top_info = os.fstat(top)
-if top_info.st_uid != uid:
-    os.fchown(top, uid, gid)
-visit(top, top_info.st_dev, uid, gid)
+fd = os.open(sys.argv[1], DIRECTORY)
+top = os.fstat(fd)
+device = top.st_dev
+if top.st_uid != uid:
+    os.fchown(fd, uid, gid)
+# One directory open at a time, no recursion: (inode, subdirectories not visited yet) from the top down.
+stack = [(top.st_ino, subdirectories(fd, device))]
+while stack:
+    inode, pending = stack[-1]
+    if pending:
+        name, child_inode = pending.pop()
+        child = os.open(name, DIRECTORY, dir_fd=fd)
+        opened = os.fstat(child)
+        if opened.st_ino != child_inode or opened.st_dev != device:
+            fail("changed")
+        if opened.st_uid != uid:
+            os.fchown(child, uid, gid)
+        os.close(fd)
+        fd = child
+        stack.append((child_inode, subdirectories(fd, device)))
+        continue
+    stack.pop()
+    if stack:
+        parent = os.open("..", DIRECTORY, dir_fd=fd)
+        os.close(fd)
+        fd = parent
+        opened = os.fstat(fd)
+        if opened.st_ino != stack[-1][0] or opened.st_dev != device:
+            fail("changed")
+os.close(fd)
 sys.stdout.write("ok")
 """
 
@@ -80,7 +104,7 @@ def release(ctx, gid, token):
     with store.grant_lock(ctx.root, gid):
         grant = grants.authenticate(ctx, gid, token)
         grants.reconcile(ctx, grant)
-        store.write_grant(ctx.root, grant)
+        _write(ctx, grant)
     if grants.is_terminal(grant) and not grant.get("cleanup_pending") and not os.path.lexists(grant["workdir"]):
         return {"state": grant["state"]}
     state = cleanup(ctx, gid, "released")
@@ -93,16 +117,17 @@ def cleanup(ctx, gid, final_state):
     The grant is closed to image preparation (`closing`) before anything is removed, and
     `preparation.cleanup_fence` then refuses while a preparation of the grant is pending:
     no pull, build or commit of the grant can run during the Docker cleanup. The VM-wide
-    preparation flock is not taken. NuGet publish and workdir removal follow.
+    preparation flock is not taken. Workdir removal follows.
     """
     with store.cleanup_lock(ctx.root, gid):
         with store.grant_lock(ctx.root, gid):
             snapshot = store.read_grant(ctx.root, gid)
             if snapshot is None:
                 raise ProgonError("unknown_grant", "no such grant", {"grant_id": gid})
+            store.close_grant(ctx.root, gid)  # the fence that holds when the record below cannot be written
             if not grants.is_terminal(snapshot) and not snapshot.get("closing"):
                 snapshot["closing"] = final_state
-                store.write_grant(ctx.root, snapshot)
+                _write(ctx, snapshot)
         try:
             preparation.cleanup_fence(ctx.root, gid)
         except preparation.PreparationError as exc:
@@ -125,21 +150,45 @@ def cleanup(ctx, gid, final_state):
                                       % (type(broker_error).__name__, broker_error))
                 grants.reconcile(ctx, grant)
                 _remove_docker_objects(ctx, grant)
-            except ProgonError as exc:
-                raise _cleanup_failed(ctx, grant, final_state, exc)
-            store.write_grant(ctx.root, grant)
+            except Exception as exc:
+                raise _cleanup_failed(ctx, grant, final_state, _as_error(exc))
+            _write(ctx, grant)
         with store.grant_lock(ctx.root, gid):
             grant = store.read_grant(ctx.root, gid)
             try:
                 _remove_files(ctx, grant)
-            except ProgonError as exc:
-                raise _cleanup_failed(ctx, grant, final_state, exc)
+            except Exception as exc:
+                raise _cleanup_failed(ctx, grant, final_state, _as_error(exc))
             grant["cleanup_pending"] = False
             if not grants.is_terminal(grant):
                 _finish(ctx, grant, final_state)
             grants.record(ctx, grant, "cleaned")
-            store.write_grant(ctx.root, grant)
+            if not _write(ctx, grant):
+                # Everything is removed, but the record still says otherwise: the next cleanup finds nothing left
+                # and writes it.
+                raise ProgonError("cleanup_pending", "cleanup is not complete: the grant record cannot be written",
+                                  {"grant_id": gid, "cause": "state_write_failed"})
             return grant["state"]
+
+
+def _write(ctx, grant):
+    """Store the grant; False when the record cannot be written (a full disk). The cleanup goes on without it:
+    the record left as it was makes the next release or gc retry."""
+    try:
+        store.write_grant(ctx.root, grant)
+    except OSError:
+        return False
+    return True
+
+
+def _as_error(exc):
+    """A failure of a cleanup step as a ProgonError: an OSError names the path, anything else is internal_error."""
+    if isinstance(exc, ProgonError):
+        return exc
+    if isinstance(exc, OSError):
+        return ProgonError("remove_failed", "%s: %s" % (exc.strerror or type(exc).__name__, exc.filename or ""),
+                           {"errno": exc.errno})
+    return ProgonError("internal_error", "%s: %s" % (type(exc).__name__, exc))
 
 
 def _cleanup_failed(ctx, grant, final_state, exc):
@@ -148,7 +197,7 @@ def _cleanup_failed(ctx, grant, final_state, exc):
     if final_state == "expired" and not grants.is_terminal(grant):
         _finish(ctx, grant, "expired")
     grants.record(ctx, grant, "cleanup_failed", exc.message, exc.code)
-    store.write_grant(ctx.root, grant)
+    _write(ctx, grant)
     return ProgonError("cleanup_pending", "cleanup is not complete: %s" % exc.message,
                        {"grant_id": grant["grant_id"], "cause": exc.code, **exc.details})
 
@@ -161,18 +210,12 @@ def _finish(ctx, grant, state):
 
 def _remove_files(ctx, grant):
     workdir = grants.workdir_of(ctx, grant["grant_id"])
-    if (grant.get("spec") or {}).get("nuget_cache") and _is_real_directory(workdir / "nuget"):
-        try:
-            published = nuget.publish(ctx.root, workdir)
-            grants.record(ctx, grant, "nuget_published", "%d packages" % published)
-        except (OSError, ProgonError, ValueError) as exc:
-            grants.record(ctx, grant, "nuget_publish_failed", str(exc), "nuget_publish_failed")
     _remove_workdir(ctx, grant, workdir)
     uploads = store.uploads_dir(ctx.root, grant["grant_id"])  # what an interrupted upload left (server's own)
     if uploads.is_symlink():
         uploads.unlink()
     elif uploads.exists():
-        shutil.rmtree(uploads)
+        tree.remove(uploads)
 
 
 def _remove_docker_objects(ctx, grant):
@@ -199,21 +242,24 @@ def _remove_docker_objects(ctx, grant):
 
 
 def _remove_images(ctx, grant, label):
-    """Images the grant built or committed through the broker carry its label; shared pulls do not. Every tag in the
-    grant's namespace `pg-<12>/` (its builds, commits and loaded archives) is removed too, by tag and unforced: a
-    loaded image carries the labels its archive gave it, and its content may be another image's as well."""
-    for image_id in ctx.docker.list_images(label):
-        info = ctx.docker.image_inspect(image_id)
-        found = ((info or {}).get("Config") or {}).get("Labels") or {}
-        if found.get(grants.LABEL_GRANT) != grant["grant_id"]:
-            continue
-        if found.get(grants.LABEL_OWNER, grant["owner"]) != grant["owner"]:
-            continue
-        if not ctx.docker.remove_image(image_id):
-            grants.record(ctx, grant, "image_remove_failed", image_id[:19], "image_remove_failed")
+    """Only references of the grant are removed: every tag in the grant's namespace `pg-<12>/` (its builds, commits
+    and loaded archives), by tag and unforced, so an image goes with its last tag and stays while anything else names
+    it (a tag or a digest reference). Then each image the grant built that has no tag (an untagged step of its build)
+    and carries both of its labels is removed by id, unforced, when an inspect right before shows no tag and no digest
+    reference: unforced, the daemon refuses while something uses the image or several references name it, but takes
+    a single reference along, so one added since the listing must stop the removal. A refusal is recorded as a
+    diagnostics event and does not fail the cleanup; it is tried again only when a cleanup of the grant runs
+    again for another reason."""
     for tag in ctx.docker.list_image_tags(image_namespace(grant["grant_id"]) + "/*"):
         if not ctx.docker.untag_image(tag):
             grants.record(ctx, grant, "image_remove_failed", tag[:80], "image_remove_failed")
+    owner = "%s=%s" % (grants.LABEL_OWNER, grant["owner"])
+    for image_id in ctx.docker.list_dangling_images([label, owner]):
+        info = ctx.docker.image_inspect(image_id)
+        if info is None or info.get("RepoTags") or info.get("RepoDigests"):
+            continue  # gone, or named meanwhile: not the grant's to remove
+        if not ctx.docker.remove_image(image_id):
+            grants.record(ctx, grant, "image_remove_failed", image_id[:19], "image_remove_failed")
 
 
 def _ours(grant, found):
@@ -221,16 +267,11 @@ def _ours(grant, found):
     return found.get(grants.LABEL_GRANT) == grant["grant_id"] and found.get(grants.LABEL_OWNER) == grant["owner"]
 
 
-def _is_real_directory(path):
-    try:
-        return stat.S_ISDIR(path.lstat().st_mode)
-    except FileNotFoundError:
-        return False
-
-
 # ---- workdir removal ------------------------------------------------------------
 
 def _remove_workdir(ctx, grant, workdir):
+    """Remove the workdir after its marker matched the grant. The marker goes last: a removal stopped half way (by
+    a failure or a record that could not be written) finds it again and goes on."""
     gid = grant["grant_id"]
     if str(workdir) != grant["workdir"]:
         raise ProgonError("unsafe_path", "workdir path does not match the grant", {"grant_id": gid})
@@ -240,63 +281,35 @@ def _remove_workdir(ctx, grant, workdir):
         return
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
         raise ProgonError("unsafe_path", "workdir is not an owned directory", {"grant_id": gid})
+    # The run may have taken the server's own access away (a runner with the server's uid owns /work).
+    os.chmod(workdir, stat.S_IMODE(info.st_mode) | 0o700)
     if not grant.get("removal_started"):
+        if not os.listdir(workdir):
+            # Emptied by a cleanup that stopped between the marker and the rmdir, unrecorded: nothing is left to
+            # check, and an empty directory of the server loses nothing.
+            os.rmdir(workdir)
+            return
         _check_marker(grant, workdir)
         grant["removal_started"] = True
-        store.write_grant(ctx.root, grant)
-    if _prepare_removal(workdir):
+        _write(ctx, grant)
+    if tree.clear(workdir, keep=MARKER):
         _run_reclaim_helper(ctx, grant, workdir)
-        if _prepare_removal(workdir):
+        if tree.clear(workdir, keep=MARKER):
             raise ProgonError("reclaim_failed", "directories of other users remain after the reclaim helper",
                               {"grant_id": gid})
-    shutil.rmtree(workdir)
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(workdir / MARKER)
+    os.rmdir(workdir)
 
 
 def _check_marker(grant, workdir):
-    try:
-        fd = os.open(workdir / ".owner", os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
-        with os.fdopen(fd) as handle:
-            marker = json.load(handle)
-    except (OSError, ValueError):
+    marker = store.read_marker(workdir / MARKER)
+    if marker is None:
         raise ProgonError("ownership_mismatch", "workdir marker is missing or unreadable",
                           {"grant_id": grant["grant_id"]})
     if marker != {"grant_id": grant["grant_id"], "owner": grant["owner"]}:
         raise ProgonError("ownership_mismatch", "workdir marker does not match the grant",
                           {"grant_id": grant["grant_id"]})
-
-
-def _prepare_removal(workdir):
-    """Make owned directories writable; True when a directory of another uid exists."""
-    uid = os.getuid()
-    foreign = False
-
-    def visit(dir_fd):
-        nonlocal foreign
-        for name in os.listdir(dir_fd):
-            try:
-                info = os.lstat(name, dir_fd=dir_fd)
-            except FileNotFoundError:
-                continue
-            if not stat.S_ISDIR(info.st_mode):
-                continue
-            if info.st_uid != uid:
-                foreign = True
-                continue
-            if info.st_mode & 0o700 != 0o700:
-                os.chmod(name, stat.S_IMODE(info.st_mode) | 0o700, dir_fd=dir_fd)
-            child = os.open(name, O_DIR, dir_fd=dir_fd)
-            try:
-                visit(child)
-            finally:
-                os.close(child)
-
-    os.chmod(workdir, 0o700)
-    top = os.open(workdir, O_DIR)
-    try:
-        visit(top)
-    finally:
-        os.close(top)
-    return foreign
 
 
 def _run_reclaim_helper(ctx, grant, workdir):
@@ -360,48 +373,100 @@ def _drop_reclaim_helper(ctx, gid, name):
 # ---- gc ---------------------------------------------------------------------
 
 def gc(ctx):
-    """Expire grants past their deadlines, retry pending cleanups, drop old grant files."""
+    """Expire grants past their deadlines, retry pending cleanups, drop old grant files.
+
+    Each grant is on its own: whatever fails for one (an unreadable record, a full disk, a tree that cannot be
+    removed) is reported in `pending` and the pass goes on, so no grant stops admission on the VM (`acquire` runs
+    this pass first).
+    """
     removed = []
     pending = []
     now = ctx.now()
     retention = ctx.config.retention_days * SECONDS_PER_DAY
+    leftovers = None  # grant ids that Docker objects carry, read once when a finished grant is there to check
     for gid in store.list_grant_ids(ctx.root):
-        grant = store.read_grant(ctx.root, gid)
-        if grant is None:
-            continue
         try:
+            grant = store.read_grant(ctx.root, gid)
+            if grant is None:
+                continue
+            if not (grant.get("open_file") or grant.get("closing") or grant.get("cleanup_pending")
+                    or grants.is_terminal(grant)):
+                _adopt_open_marker(ctx, gid)
             if (grant.get("cleanup_pending") or grant.get("closing")) and not grants.is_terminal(grant):
                 # A release that could not finish (its caller is gone): the run is over, so finish it as released
-                # instead of waiting for the grant's deadline (progon-13). A cleanup still running is refused by its
+                # instead of waiting for the grant's deadline. A cleanup still running is refused by its
                 # cleanup lock and retried by the next gc.
                 cleanup(ctx, gid, grant.get("closing") or "released")
                 removed.append({"grant_id": gid, "action": "cleaned"})
             elif not grants.is_terminal(grant):
                 reason = grants.deadline_passed(ctx, grant)
-                if reason is None or not _mark_expiring(ctx, gid, reason):
-                    continue
-                cleanup(ctx, gid, "expired")
-                removed.append({"grant_id": gid, "action": "expired", "reason": reason})
+                if reason is not None and _mark_expiring(ctx, gid, reason):
+                    cleanup(ctx, gid, "expired")
+                    removed.append({"grant_id": gid, "action": "expired", "reason": reason})
+                elif store.closing_unrecorded(ctx.root, grant):
+                    # A release began (its open marker is gone) but a full disk kept it from being recorded.
+                    cleanup(ctx, gid, "released")
+                    removed.append({"grant_id": gid, "action": "cleaned"})
             elif grant.get("cleanup_pending"):
                 cleanup(ctx, gid, grant["state"])
                 removed.append({"grant_id": gid, "action": "cleaned"})
             else:
+                if leftovers is None:
+                    leftovers = _labelled(ctx)
+                if isinstance(leftovers, ProgonError):
+                    # Docker did not answer the inventory: whether it still holds something of the grant is not
+                    # known, so nothing is decided (the record stays, past its retention too) and the pass says so.
+                    pending.append({"grant_id": gid, "code": leftovers.code})
+                    continue
+                if gid in leftovers:
+                    # Finished, yet Docker still holds something of it (a start that raced its release): clean again.
+                    cleanup(ctx, gid, grant["state"])
+                    removed.append({"grant_id": gid, "action": "cleaned"})
+                    continue
                 ended = store.epoch(grant.get("released_at") or grant["created_at"])
                 if now - ended > retention:
                     with store.grant_lock(ctx.root, gid):
                         store.delete_grant(ctx.root, gid)
                     removed.append({"grant_id": gid, "action": "deleted"})
-        except ProgonError as exc:
-            pending.append({"grant_id": gid, "code": exc.code})
+        except Exception as exc:
+            pending.append({"grant_id": gid, "code": _as_error(exc).code})
     return {"removed": removed, "pending": pending}
 
 
+def _labelled(ctx):
+    """Grant ids that a container, network or volume on the host carries (one listing per kind), or the ProgonError
+    of a listing Docker did not answer: then the inventory is unknown, not empty."""
+    try:
+        return ctx.docker.labelled_grants(grants.LABEL_GRANT)
+    except ProgonError as exc:
+        return exc
+
+
+def _adopt_open_marker(ctx, gid):
+    """Give a live grant recorded by an older server its open marker while the disk has room, so a later cleanup of
+    it on a full disk is closed to preparation and found again by gc like one of a new grant. Skipped while a cleanup
+    of the grant runs, and when the files or the record cannot be written (the next pass tries again)."""
+    try:
+        with store.cleanup_lock(ctx.root, gid):
+            with store.grant_lock(ctx.root, gid):
+                grant = store.read_grant(ctx.root, gid)
+                if grant is None or grant.get("open_file") or grant.get("closing") or grant.get("cleanup_pending") \
+                        or grants.is_terminal(grant):
+                    return
+                store.make_grant_files(ctx.root, gid)
+                grant["open_file"] = True
+                store.write_grant(ctx.root, grant)
+    except (OSError, ProgonError):
+        pass
+
+
 def _mark_expiring(ctx, gid, reason):
-    """Re-check the deadline under the grant lock; True when the grant must expire."""
+    """Re-check the deadline under the grant lock; True when the grant must expire (also when the record of it
+    cannot be written: the cleanup frees the disk all the same)."""
     with store.grant_lock(ctx.root, gid):
         grant = store.read_grant(ctx.root, gid)
         if grant is None or grants.is_terminal(grant) or grants.deadline_passed(ctx, grant) != reason:
             return False
         grants.record(ctx, grant, "expiring", "%s deadline passed" % reason, "grant_expired")
-        store.write_grant(ctx.root, grant)
+        _write(ctx, grant)
         return True

@@ -10,6 +10,7 @@ from progon import model
 from progon.adapters.go import GoAdapter
 from progon.errors import EXIT_INFRASTRUCTURE, EXIT_TESTS_FAILED, EXIT_TIMEOUT
 from progon.orchestrate import CALLS_LOG, DIAGNOSTICS_FILE, _finalize, new_outcome
+from progon.script import STAGE_STOPPED
 from progon.summary import summary_lines, verdict
 
 EDGE_REPORT = Path(__file__).parent / "fixtures" / "go" / "edge-report"
@@ -157,6 +158,42 @@ class FinalizeTest(unittest.TestCase):
                 self.assertTrue(failed["reason"].startswith(
                     "the runner exited during stage %s (container exit %d)" % (stage, exit_code)))
                 self.assertEqual(verdict(report), (EXIT_INFRASTRUCTURE, "INFRASTRUCTURE FAILURE"))
+
+    def test_a_runner_stopped_by_a_signal_in_a_stage_is_an_infrastructure_failure_naming_the_stop(self):
+        # Its TERM trap wrote the `stopped` row (script.STOP_LINES); the passing partial report is no verdict.
+        self.summary(container_exit=143)
+        self.stages(("test", "start", "", "1"), ("test", STAGE_STOPPED, "143", "2"), done=False)
+        self.passing_go_report()
+        report = self.finalize()
+        self.assertEqual(self.failures(report), [("test", "the runner was stopped by a signal during stage test "
+                                                          "(it exited 143; container exit 143)")])
+        self.assertEqual(verdict(report), (EXIT_INFRASTRUCTURE, "INFRASTRUCTURE FAILURE"))
+
+    def test_reports_of_a_shape_the_adapter_does_not_expect_are_a_collection_failure(self):
+        class Broken(GoAdapter):
+            def collect(self, report_dir, options, selection):
+                raise TypeError("'int' object is not subscriptable")
+
+        self.stages(("test", "start", "", "1"), ("test", "done", "0", "2"))
+        report = model.new_report({"run_id": "demo-unit-1", "project": "demo", "kind": "unit"})
+        _finalize(report, self.run_dir, PLAN, Broken(), self.outcome, False)
+        self.assertEqual([s["name"] for s in report["stages"] if s["status"] == "fail"], ["collection"])
+        self.assertEqual(verdict(report)[0], EXIT_INFRASTRUCTURE)
+
+    def test_baseline_reports_the_adapter_cannot_read_are_a_collection_failure(self):
+        class BrokenBaseline(GoAdapter):
+            def collect(self, report_dir, options, selection):
+                if str(report_dir).endswith("-baseline"):
+                    raise KeyError("Action")
+                return super().collect(report_dir, options, selection)
+
+        self.stages(("test", "start", "", "1"), ("test", "done", "0", "2"), ("baseline", "start", "", "3"),
+                    ("baseline", "done", "1", "4"))
+        self.passing_go_report()
+        report = model.new_report({"run_id": "demo-unit-1", "project": "demo", "kind": "unit"})
+        _finalize(report, self.run_dir, dict(PLAN, baseline=True), BrokenBaseline(), self.outcome, False)
+        self.assertEqual([s["name"] for s in report["stages"] if s["status"] == "fail"], ["collection"])
+        self.assertEqual(verdict(report)[0], EXIT_INFRASTRUCTURE)
 
     def test_a_runner_that_exited_between_two_stages_is_an_infrastructure_failure(self):
         # Every stage closed, but the container did not exit as the script's own end does (script.py): killed after

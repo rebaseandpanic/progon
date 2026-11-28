@@ -5,15 +5,16 @@ which fixtures they need, and one table per test kind. It is a TOML file named
 `<project>.toml`, found through the profile search path (`progon help
 configuration`; `./.progon/` is always searched) or given with `--profile FILE`
 (any path, but the file name must be `<project>.toml`: `progon api unit --profile /path/to/api.toml`).
-Run kind `unit` of it with `progon <project> unit`.
+Run kind `unit` of it with `progon <project> unit`. A project cannot be named after a progon command
+(`show`, `status`, `wait`, `cancel`, `list`, `check`, `update`, `version`, `help`): the loader refuses it.
 
 The loader validates the top level, `[defaults]` and the kind being run (not the
 other kinds), its options, narrowing and mutation targets. `progon check <project>
-<kind>` does only that and contacts no VM. A run does it before it asks for a grant;
-an installed `progon.pyz` first asks the VMs for their client version (auto-update,
-`progon help configuration`). The snapshot, the netrc and checks that read the
-snapshot (e.g. the .NET runner detection) come at the start of the run, still before
-the grant. An error names the file and the key, e.g. `demo.toml:
+<kind>` does only that and contacts no VM. A run does it, with its arguments and the
+configuration, before it contacts any VM; then a pyz or an installed package asks the
+VMs for their client version (auto-update, `progon help configuration`). The snapshot
+and checks that read the snapshot (e.g. the .NET runner detection) come after, at the
+start of the run, still before the grant. An error names the file and the key, e.g. `demo.toml:
 kind.integ.fixture[0].ready: must be a list of non-empty strings`, exit code 64.
 
 ## Minimal profiles
@@ -175,14 +176,14 @@ HEAD and whether it was dirty.
 | `quota_wait_seconds` | int | 0 | wait this long for capacity instead of failing at once (default 0; the parts of `--split` wait 900 s unless this or `--quota-wait` is set). The wait ends at once when every VM refused the budget as beyond its capacity and none was unreachable, unanswered or draining |
 | `progress_interval_seconds` | int | 15 | live poll interval, 1..30 |
 | `workdir` | string | `"."` | directory under `/work/repo` where commands run |
-| `env` | table | `{}` | environment of every stage; kind entries are merged over defaults |
-| `prepare` | list of strings | `[]` | commands run in `workdir` after fixtures, before tests (stage `preparation`), after the adapter's own preparation (e.g. Go's `go mod download`). Each runs as `sh -c "set -u; cd <workdir> && <command>"` with the run's environment; the first one that fails stops the stage. Output goes to `progon/preparation.log`. Each command has its own shell, so what it exports is lost; to hand a value to the tests, append `NAME=value` to the file `$PROGON_ENV` (`echo "IMAGE=$ref" >> "$PROGON_ENV"`): when the stage ends, every such line (one per line, no newlines in a value, a valid variable name) is exported for the tests |
+| `env` | table | `{}` | environment of every stage; kind entries are merged over defaults. Not `R`, `P`, `W`, `HOSTNAME`, a `PROGON_*` or a `progon_*` name: those are the runner script's own (also for `netrc_env`) |
+| `prepare` | list of strings | `[]` | commands run in `workdir` after fixtures, before tests (stage `preparation`), after the adapter's own preparation (e.g. Go's `go mod download`). Each runs as `sh -c "set -u; cd <workdir> && <command>"` with the run's environment; the first one that fails stops the stage. Output goes to `progon/preparation.log`. Each command has its own shell, so what it exports is lost; to hand a value to the tests, append `NAME=value` to the file `$PROGON_ENV` (`echo "IMAGE=$ref" >> "$PROGON_ENV"`): when the stage ends, every such line (one per line, no newlines in a value, a valid variable name) is exported for the tests, except the names the profile may not set either (`R`, `P`, `W`, `HOSTNAME`, `PROGON_*`, `progon_*`, and with `buildkit = true` `BUILDX_BUILDER`, `BUILDX_CONFIG`), which are skipped with a line in `progon/preparation.log` |
 | `broker` | bool | false | give the runner the request's Docker broker (the `docker` CLI with the compose plugin) without fixtures; fixtures imply it. `docker image save` works for images the request pulled or built (or uses); `docker load -i x.tar` (an OCI image layout, as `docker save` on the VMs writes) loads its images as the request's own |
 | `broker_cpu`, `broker_memory_mib` | number, int | 0 | room in the request for the containers and image builds the run starts itself through the broker (`docker run`, `docker compose`, `docker build`), beyond the runner and the fixtures; needs `broker = true` or a fixture |
 | `broker_refusal` | `"report"` / `"fail"` | `"report"` | needs `broker = true` or a fixture: what a request the broker refuses does to the run. `report` lists it in the summary; `fail` stops the run at the first one and fails it as an infrastructure failure. See "Broker refusals" below |
 | `buildkit` | bool | false | needs `broker = true` (or a fixture): the request's own BuildKit daemon, so `docker buildx build` has BuildKit features (OCI exporter, provenance and SBOM attestations). See "BuildKit" below |
 | `buildkit_cpu`, `buildkit_memory_mib` | number, int | 1, 1024 | with `buildkit = true`: the daemon's CPUs and memory (memory ≥ 256), added to the request's budget; every RUN step of a build runs within them |
-| `nuget_cache` | bool | false | the progon-server shared NuGet cache (.NET) |
+| `nuget_cache` | bool | false | start from a copy of the progon-server shared NuGet cache (.NET); the VM's operator fills it, a run's restored packages never go back into it |
 | `pids_limit` | int | progon-server default (2048) | runner PID limit, 32..2048 (the server default is 2048: 4 mutation workers plus a browser need far more than 512; `spawn ps EAGAIN` in a log means this limit) |
 | `incremental` | bool | true | keep the tool's incremental state between runs, for adapters that have one (see "Incremental state"); false runs the tool without it |
 | `options` | table | `{}` | adapter options |
@@ -233,7 +234,7 @@ its `name` as host name, on the request's own network.
 | `tmpfs` | `[]` | container paths mounted as tmpfs (e.g. a database data directory) |
 | `pull` | false | `docker pull` the image first |
 | `ready` | `[]` | readiness command run inside the container, retried (pause 1 s) until it succeeds |
-| `ready_timeout_seconds` | 60 | elapsed time after which waiting gives up and fails the `fixture` stage |
+| `ready_timeout_seconds` | 60 | elapsed time after which waiting gives up and fails the `fixture` stage. It bounds the whole wait: an attempt still running then is stopped (SIGTERM, SIGKILL 2 s later; `ready attempt stopped at the ready timeout` in `progon/fixture.log`), and so is the check that the fixture still runs; no attempt begins after it |
 | `init` | `[]` | commands (each a list of arguments) run inside the container once it is ready |
 | `aliases` | `[]` | more DNS names of the fixture in the network(s) it is on, e.g. `["api.example.com"]`: a stub of an external API answers under the real name |
 | `network` | `"request"` | `"request"` (the request network, reachable from the runner), `"internal"` (only the `internal_network`: invisible to the runner, no egress), `"both"` (on the request network and connected to the internal one: the bridge between them). `internal` and `both` need `internal_network = true` |
@@ -281,8 +282,12 @@ below `/work/repo` or `/work/results` (not of the directory itself) needs Docker
 there): a container started in `prepare` joins it to be reachable by name,
 `docker run -d --name s3 --network "$PROGON_NETWORK" --network-alias s3 IMAGE`. Without fixtures it is looked
 up at the start of the `preparation` stage. Fixtures are removed when the
-runner exits, fails or is interrupted, and progon-server removes everything of the
-request when it releases it.
+runner exits, fails or is stopped (SIGTERM, as `docker stop` sends on a cancel or
+timeout, or SIGINT: every other process of the runner's process group gets
+SIGTERM, then SIGKILL after 3 s, so no tool of it works while its fixtures are
+removed; a process that made a process group or session of its own ends with the
+container; the stage is marked `stopped`), and progon-server removes everything of
+the request when it releases it; a SIGKILL of the runner skips its own cleanup.
 
 `docker build` through the broker uses the classic builder (no BuildKit features; for them see "BuildKit" below). It runs with the image's
 `python3` when there is one, else with the Docker CLI and `DOCKER_BUILDKIT=0`. The broker's Docker CLI is the

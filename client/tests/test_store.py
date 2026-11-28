@@ -113,6 +113,9 @@ class StatusOrderTest(unittest.TestCase):
 class Config:
     source = "environment"
 
+    def child_environment(self, environ):
+        return dict(environ)
+
 
 class StartBackgroundTest(unittest.TestCase):
     """The supervisor may record itself before or after the client returns from spawning it."""
@@ -132,7 +135,8 @@ class StartBackgroundTest(unittest.TestCase):
                 if child_first:
                     store.update_state(run_dir, status="running", pid=self.pid, started=1.0)
 
-        with mock.patch.object(orchestrate.subprocess, "Popen", Supervisor):
+        with mock.patch.object(orchestrate.subprocess, "Popen", Supervisor), \
+                mock.patch("progon.store.process_identity", return_value="proc:7"):
             return orchestrate.start_background(Config(), run_dir)
 
     def test_a_supervisor_already_running_stays_running(self):
@@ -141,7 +145,208 @@ class StartBackgroundTest(unittest.TestCase):
 
     def test_a_supervisor_not_yet_running_is_starting_with_its_pid(self):
         self.assertEqual(self.spawn(child_first=False), 4242)
-        self.assertEqual(store.read_state(self.run_dir), {"status": "starting", "pid": 4242})
+        self.assertEqual(store.read_state(self.run_dir), {"status": "starting", "pid": 4242, "pid_identity": "proc:7"})
+
+
+class ProcessIdentityTest(unittest.TestCase):
+    """A recorded pid is the run's process only while that pid's process is the one that started then."""
+
+    def setUp(self):
+        self.run_dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.run_dir)
+
+    def child(self):
+        process = subprocess.Popen(["sleep", "30"])
+        self.addCleanup(lambda: (process.kill(), process.wait()))
+        return process
+
+    def identity(self, pid):
+        identity = store.process_identity(pid)
+        if identity is None:
+            self.skipTest("this system tells no process start (neither /proc nor ps -o lstart)")
+        return identity
+
+    def record(self, pid, identity):
+        store.update_state(self.run_dir, status="running", pid=pid, pid_identity=identity)
+
+    def test_the_identity_of_a_running_process_stays_the_same_and_a_gone_one_has_none(self):
+        process = self.child()
+        first = self.identity(process.pid)
+        self.assertEqual(store.process_identity(process.pid), first)
+        self.assertTrue(store.process_alive(process.pid, first))
+        process.kill()
+        process.wait()
+        self.assertIsNone(store.process_identity(process.pid))
+
+    def test_another_start_however_close_is_another_process_and_is_never_signalled(self):
+        process = self.child()
+        identity = self.identity(process.pid)
+        head, _, start = identity.rpartition(":")
+        close = "%s:%s" % (head, int(start) + 1) if identity.startswith("proc:") else identity + " "  # one tick off
+        self.record(process.pid, close)
+        self.assertFalse(store.run_alive(store.read_state(self.run_dir)))
+        self.assertEqual(orchestrate.cancel(self.run_dir), "gone")
+        self.assertIsNone(process.poll())  # still running: the cancel sent it nothing
+        self.record(process.pid, identity)
+        self.assertEqual(orchestrate.cancel(self.run_dir), "sent")
+        self.assertEqual(process.wait(timeout=10), -15)
+
+    def test_without_a_recorded_or_a_readable_identity_cancel_sends_nothing(self):
+        process = self.child()
+        identity = self.identity(process.pid)
+        store.update_state(self.run_dir, status="running", pid=process.pid)  # a state from an older progon
+        self.assertFalse(store.run_alive(store.read_state(self.run_dir)))  # status and wait do not follow it either
+        self.assertTrue(store.unidentified(store.read_state(self.run_dir)))
+        self.assertEqual(orchestrate.cancel(self.run_dir), "unknown")
+        self.record(process.pid, identity)
+        with mock.patch("progon.store.process_identity", return_value=None):  # running, but unreadable now
+            self.assertFalse(store.run_alive(store.read_state(self.run_dir)))
+            self.assertEqual(orchestrate.cancel(self.run_dir), "unknown")
+        self.assertIsNone(process.poll())
+
+    def test_status_and_wait_of_a_run_an_older_progon_started_do_not_follow_its_pid(self):
+        import contextlib
+        import io
+        import os
+        from progon import cli
+        home = self.run_dir / "home"
+        run = home / "runs" / "demo-unit-20260101-000000-abcd"
+        run.mkdir(parents=True)
+        store.write_json(run / "plan.json", {"run_id": run.name, "kind": "unit"})
+        process = self.child()
+        store.update_state(run, status="running", pid=process.pid)  # no pid_identity: an older progon's state
+        env = {"PROGON_HOME": str(home), "PROGON_CONFIG": str(home / "none.toml"), "PROGON_OWNER": "o"}
+        with mock.patch.dict(os.environ, env):
+            for argv, expected in ((["status", run.name], 0), (["wait", run.name], 2)):
+                with self.subTest(argv=argv), contextlib.redirect_stdout(io.StringIO()) as out:
+                    self.assertEqual(cli.main(argv), expected)
+                    self.assertIn("cannot be told apart from another process", out.getvalue())
+        self.assertIsNone(process.poll())
+
+    def test_a_group_or_wait_all_never_gives_a_verdict_for_a_part_progon_cannot_follow(self):
+        import contextlib
+        import io
+        import os
+        from progon import cli, model
+        home = self.run_dir / "home"
+        group_dir = home / "groups" / "demo-g"
+        group_dir.mkdir(parents=True)
+        process = self.child()
+        parts = []
+        for number in (1, 2):
+            run = home / "runs" / ("demo-g-p%d" % number)
+            run.mkdir(parents=True)
+            store.write_json(run / "plan.json", {"run_id": run.name, "kind": "mutation"})
+            parts.append({"part": number, "run_id": run.name, "selection_text": "./p%d" % number})
+        report = model.new_report({"run_id": "demo-g-p1", "project": "demo", "kind": "mutation"})
+        report["mutation"] = {"mutants": [model.new_mutant("1", "a.go", "X", "Killed", 3)]}
+        model.write_report(home / "runs" / "demo-g-p1" / "report.json", report)
+        store.update_state(home / "runs" / "demo-g-p1", status="finished", exit=0)
+        # Part 2 still runs under a supervisor an older progon started: its state has no identity.
+        store.update_state(home / "runs" / "demo-g-p2", status="running", pid=process.pid)
+        store.write_json(group_dir / "group.json", {"group_id": "demo-g", "project": "demo", "kind": "mutation",
+                                                   "adapter": "gomutants", "parts": parts})
+        env = {"PROGON_HOME": str(home), "PROGON_CONFIG": str(home / "none.toml"), "PROGON_OWNER": "o"}
+
+        def run(argv):
+            with mock.patch.dict(os.environ, env), contextlib.redirect_stdout(io.StringIO()) as out:
+                code = cli.main(argv)
+            return code, out.getvalue()
+
+        code, out = run(["status", "demo-g"])
+        self.assertEqual(code, 0)
+        self.assertIn("1 finished, 0 running, 1 unknown", out)
+        self.assertIn("part 2 demo-g-p2: unknown: ", out)
+        self.assertNotIn("group demo-g: finished", out)
+        code, out = run(["status", "demo-g", "--json"])
+        status = json.loads(out)
+        self.assertEqual((status["status"], [p["status"] for p in status["parts"]]), ("unknown", ["finished", "unknown"]))
+        code, out = run(["list"])
+        self.assertIn("running, 1 of 2 parts finished", out)
+        for argv in (["wait", "demo-g"], ["wait", "--all"]):
+            with self.subTest(argv=argv):
+                code, out = run(argv)
+                self.assertEqual(code, 2)
+                self.assertIn("demo-g-p2: its supervisor (pid %d) cannot be told apart" % process.pid, out)
+                self.assertNotIn("no run is going", out)
+                self.assertNotIn("GREEN", out)  # no group verdict
+        # Beside a run that did end, it is not counted among the ended ones.
+        done = home / "runs" / "demo-unit-20260101-000000-abcd"
+        done.mkdir()
+        store.write_json(done / "plan.json", {"run_id": done.name, "kind": "unit"})
+        (done / "summary.txt").write_text("progon demo unit: GREEN\n")
+        store.update_state(done, status="finished", exit=0)
+        code, out = run(["wait", done.name, "demo-g"])
+        self.assertEqual(code, 2)
+        self.assertIn("1 ended: %s exit=0; not followed (supervisor not identified): demo-g" % done.name, out)
+        self.assertNotIn("all 2 ended", out)
+        self.assertIsNone(process.poll())
+
+    def test_a_run_that_finishes_between_reading_its_state_and_checking_its_pid_is_not_lost(self):
+        import contextlib
+        import io
+        import os
+        from progon import cli, group, model
+        home = self.run_dir / "home"
+        run = home / "runs" / "demo-g-p1"
+        run.mkdir(parents=True)
+        store.write_json(run / "plan.json", {"run_id": run.name, "kind": "mutation"})
+        report = model.new_report({"run_id": run.name, "project": "demo", "kind": "mutation"})
+        report["mutation"] = {"mutants": [model.new_mutant("1", "a.go", "X", "Killed", 3)]}
+        model.write_report(run / "report.json", report)
+        (run / "summary.txt").write_text("progon demo mutation: GREEN\n")
+        process = self.child()
+        running = {"status": "running", "pid": process.pid, "pid_identity": self.identity(process.pid)}
+        store.update_state(run, status="finished", exit=0)
+        reads = []
+
+        def read_state(path):
+            # The first read sees the run still going; the supervisor then writes `finished` and exits.
+            reads.append(path)
+            if len(reads) == 1:
+                return dict(running)
+            return json.loads((Path(path) / "state.json").read_text())
+
+        process.kill()
+        process.wait()
+        env = {"PROGON_HOME": str(home), "PROGON_CONFIG": str(home / "none.toml"), "PROGON_OWNER": "o"}
+        with mock.patch("progon.store.read_state", side_effect=read_state), mock.patch.dict(os.environ, env), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(cli.main(["wait", run.name]), 0)
+        self.assertIn("GREEN", out.getvalue())
+        # Among several ids too: an old-format state that becomes `finished` on the second read is not unknown.
+        other = home / "runs" / "demo-unit-20260101-000000-abcd"
+        other.mkdir()
+        store.write_json(other / "plan.json", {"run_id": other.name, "kind": "unit"})
+        (other / "summary.txt").write_text("progon demo unit: GREEN\n")
+        store.update_state(other, status="finished", exit=0)
+        legacy = {"status": "running", "pid": os.getpid()}  # alive, no identity
+
+        def read_legacy_then_finished(path):
+            reads.append(path)
+            if Path(path) == run and len([p for p in reads if Path(p) == run]) == 1:
+                return dict(legacy)
+            return json.loads((Path(path) / "state.json").read_text())
+
+        reads.clear()
+        with mock.patch("progon.store.read_state", side_effect=read_legacy_then_finished), \
+                mock.patch.dict(os.environ, env), contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(cli.main(["wait", run.name, other.name]), 0)
+        self.assertIn("all 2 ended", out.getvalue())
+        reads.clear()
+        with mock.patch("progon.store.read_state", side_effect=read_state):
+            part = group.Part({"part": 1, "run_id": run.name, "selection_text": "./p1"}, run)
+        self.assertEqual((part.status, part.code), ("finished", 0))
+
+    def test_a_finished_run_or_a_gone_process_is_not_running(self):
+        process = self.child()
+        identity = self.identity(process.pid)
+        process.kill()
+        process.wait()
+        self.record(process.pid, identity)
+        self.assertEqual(orchestrate.cancel(self.run_dir), "gone")
+        store.update_state(self.run_dir, status="finished")
+        self.assertEqual(orchestrate.cancel(self.run_dir), "gone")
 
 
 if __name__ == "__main__":

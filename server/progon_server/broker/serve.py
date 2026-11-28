@@ -25,7 +25,7 @@ import traceback
 import urllib.parse
 from pathlib import Path
 
-from progon_server import preparation
+from progon_server import preparation, store
 from progon_server.broker.context import (
     check_grant_id,
     features_file,
@@ -51,6 +51,14 @@ MAX_HEADERS = 100
 # service, events) plus 20 more for `logs -f`; 128 leaves room for exec streams beside that.
 REQUEST_CONNECTIONS = 64
 STREAM_CONNECTIONS = 128
+# A body above MAX_JSON_BODY (a build context, an archive for `docker cp`) is held in memory until its request ends,
+# and the broker runs outside the grant's cgroup: one such body at a time. A request that has to wait for it waits in
+# a pool of its own (LARGE_BODY_WAITERS), so it takes no slot of short requests or streams, at most as long as a build
+# waits for the image preparation lock, since parallel builds of a compose stack queue there anyway.
+LARGE_BODIES = 1
+LARGE_BODY_WAITERS = 8
+LARGE_BODY_WAIT_SECONDS = preparation.REQUEST_WAIT_SECONDS
+SOCKET_MODE = 0o660
 REQUEST_TIMEOUT = 30
 # An image archive arrives while buildx exports it: the export may pause longer than a short request may.
 STREAM_BODY_IDLE_SECONDS = 300
@@ -62,11 +70,12 @@ log = logging.getLogger("progon.broker")
 
 
 class RequestError(Exception):
-    def __init__(self, status, code, message):
+    def __init__(self, status, code, message, details=None):
         super().__init__(message)
         self.status = status
         self.code = code
         self.message = message
+        self.details = details
 
 
 # ---------------------------------------------------------------- HTTP plumbing
@@ -173,7 +182,8 @@ def _body_limit(method, target):
     return MAX_JSON_BODY
 
 
-def read_request(reader, send_continue):
+def read_request(reader, send_continue, admit_large=lambda: None):
+    """The request on `reader`; `admit_large` is called before a body above MAX_JSON_BODY is read (it may refuse)."""
     line = reader.readline(8192).decode("latin-1").rstrip("\r\n")
     parts = line.split(" ")
     if len(parts) != 3 or not parts[2].startswith("HTTP/1."):
@@ -196,9 +206,12 @@ def read_request(reader, send_continue):
     length = headers.get("content-length")
     if length is not None and not length.isdigit():
         raise RequestError(400, "invalid_request", "Malformed Content-Length")
+    streamed = _streams_body(method, target)
+    if not streamed and limit > MAX_JSON_BODY and (chunked or int(length or 0) > MAX_JSON_BODY):
+        admit_large()
     if (chunked or length not in (None, "0")) and headers.get("expect", "").lower() == "100-continue":
         send_continue()
-    if _streams_body(method, target):
+    if streamed:
         reader.sock.settimeout(STREAM_BODY_IDLE_SECONDS)
         return Request(method, target, headers, b"", stream=_BodyStream(reader, chunked, 0 if chunked else int(length or 0)))
     if chunked:
@@ -318,8 +331,9 @@ class Handler(socketserver.BaseRequestHandler):
         self.uncertain = None
         request = None
         token = None
+        self.large_body = False
         try:
-            request = read_request(reader, lambda: sock.sendall(b"HTTP/1.1 100 Continue\r\n\r\n"))
+            request = read_request(reader, lambda: sock.sendall(b"HTTP/1.1 100 Continue\r\n\r\n"), self.admit_large)
             token = server.broker.fence.enter(request_class(request.method, request.route),
                                               f"{request.method} {request.route}")
             decision = server.broker.handle(request)
@@ -327,7 +341,7 @@ class Handler(socketserver.BaseRequestHandler):
                 server.enter_stream_pool()
             self.execute(decision, request, reader)
         except RequestError as error:
-            self.refuse(error.status, error.code, error.message, request)
+            self.refuse(error.status, error.code, error.message, request, error.details)
         except BrokerError as error:
             self.refuse(error.http_status, error.code, error.message, request, error.details)
         except DockerError as error:
@@ -347,6 +361,18 @@ class Handler(socketserver.BaseRequestHandler):
             self.refuse(500, "broker_error", "Internal broker error", request)
         finally:
             server.broker.fence.leave(token, self.uncertain)
+            if self.large_body:
+                server.large_body_slots.release()
+
+    def admit_large(self):
+        if self.server.large_body_slots.acquire(blocking=False):
+            self.large_body = True
+            return
+        self.server.enter_pool("large_body_wait", LARGE_BODY_WAITERS)
+        if not self.server.large_body_slots.acquire(timeout=LARGE_BODY_WAIT_SECONDS):
+            raise RequestError(503, "broker_busy", "another large request body (a build context or an archive) is "
+                               "being handled; retry later", {"pool": "large_body", "limit": LARGE_BODIES})
+        self.large_body = True
 
     def refuse(self, status, code, message, request, details=None):
         record_event(self.server.root, self.server.gid, "broker_refusal", code, status,
@@ -413,6 +439,7 @@ def is_stream(decision):
 POOL_DESCRIPTIONS = {
     "request": "the request pool (connections reading or answering a short request)",
     "stream": "the stream pool (exec/attach, wait, followed logs and stats, events, pull and build output)",
+    "large_body_wait": "the queue of requests waiting to send a body above 2 MiB",
 }
 
 
@@ -432,15 +459,31 @@ class BrokerServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
         self.docker_socket = docker_socket
         self.request_slots = threading.BoundedSemaphore(REQUEST_CONNECTIONS)
         self.stream_slots = threading.BoundedSemaphore(STREAM_CONNECTIONS)
+        self.large_body_wait_slots = threading.BoundedSemaphore(LARGE_BODY_WAITERS)
+        self.large_body_slots = threading.BoundedSemaphore(LARGE_BODIES)
         self.held = threading.local()  # the pool whose slot the current handler thread holds
         super().__init__(path, Handler)
+        # The run container reaches the socket as the server's uid or through the shared group, which it always
+        # has; a container it starts, as root or with that group. Other users of the host may not connect.
+        os.chown(path, -1, store.shared_gid())
+        os.chmod(path, SOCKET_MODE)
 
     def enter_stream_pool(self):
-        """Move the current connection from the request pool to the stream pool, or refuse it."""
-        if not self.stream_slots.acquire(blocking=False):
-            raise busy_error("stream", STREAM_CONNECTIONS)
-        self.request_slots.release()
-        self.held.pool = "stream"
+        """Move the current connection to the stream pool, or refuse it (once: a connection already there stays)."""
+        self.enter_pool("stream", STREAM_CONNECTIONS)
+
+    def enter_pool(self, pool, limit):
+        """Move the current connection from the pool whose slot it holds to `pool`, or refuse it with broker_busy."""
+        if getattr(self.held, "pool", None) == pool:
+            return
+        if not self._slots(pool).acquire(blocking=False):
+            raise busy_error(pool, limit)
+        self._slots(self.held.pool).release()
+        self.held.pool = pool
+
+    def _slots(self, pool):
+        return {"request": self.request_slots, "stream": self.stream_slots,
+                "large_body_wait": self.large_body_wait_slots}[pool]
 
     def grant_open(self):
         try:
@@ -463,7 +506,7 @@ class BrokerServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
         try:
             super().process_request_thread(request, client_address)
         finally:
-            (self.stream_slots if self.held.pool == "stream" else self.request_slots).release()
+            self._slots(self.held.pool).release()
 
     def _refuse_busy(self, request):
         try:
@@ -562,7 +605,6 @@ def main(argv):
     if path.is_socket():
         path.unlink()
     server = BrokerServer(str(path), broker, args.docker_socket)
-    os.chmod(path, 0o666)
 
     def stop(*_):
         if not stopping.is_set():

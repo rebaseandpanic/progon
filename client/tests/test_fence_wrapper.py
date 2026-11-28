@@ -12,7 +12,7 @@ from progon.adapters.base import FENCE_FINALIZE, TestContext
 from progon.adapters.mutmut import MutmutAdapter
 from progon.errors import ProgonError
 from progon.profile import load_profile
-from progon.script import generate
+from progon.script import PROGON_BOUNDED, generate
 
 PROFILE = """
 schema = 1
@@ -65,6 +65,15 @@ class WrapperTest(unittest.TestCase):
             self.profile(defaults="")
         self.assertIn("broker = true", caught.exception.reason)
 
+    def test_a_fixture_brings_the_broker_the_wrapper_needs(self):
+        path = self.directory / "demo.toml"
+        path.write_text(textwrap.dedent(PROFILE % "") + '[[kind.mutation.fixture]]\nname = "pg"\n'
+                        'image = "postgres:17-alpine"\ncpu = 1\nmemory_mib = 512\n')
+        profile = load_profile(path, "mutation")
+        self.assertEqual((profile.broker, profile.uses_broker), (False, True))
+        script = generate(profile, MutmutAdapter(), {"targets": ["pkg.mod.x_*"]}, "run-1", "mutmut")
+        self.assertIn("stage_begin finalize", script)
+
     def test_the_wrapper_is_a_non_empty_command(self):
         path = self.directory / "bad.toml"
         path.write_text(textwrap.dedent(PROFILE % "broker = true").replace('["sh", "scripts/guard.sh"]', "[]"))
@@ -88,9 +97,9 @@ class FinalizeStageTest(unittest.TestCase):
         stub.chmod(0o755)
 
     def run_finalize(self, test_exit, status):
-        script = ("P=%s\nstage_begin() { :; }\nstage_ok() { echo STAGE_OK; }\n"
-                  "stage_fail() { echo \"STAGE_FAIL $1\"; exit 90; }\ntest_exit=%s\n%s\n"
-                  % (self.directory, test_exit, "\n".join(FENCE_FINALIZE)))
+        script = ("P=%s\nW=%s\nstage_begin() { :; }\nstage_ok() { echo STAGE_OK; }\n"
+                  "stage_fail() { echo \"STAGE_FAIL $1\"; exit 90; }\ntest_exit=%s\n%s\n%s\n"
+                  % (self.directory, self.directory, test_exit, "\n".join(PROGON_BOUNDED), "\n".join(FENCE_FINALIZE)))
         result = subprocess.run(["sh", "-c", script], capture_output=True, text=True,
                                 env=dict(os.environ, PATH=str(self.directory) + os.pathsep + os.environ["PATH"],
                                          STATUS=status))

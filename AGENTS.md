@@ -22,7 +22,8 @@ separately and released with tags `client-vX.Y.Z` and `server-vX.Y.Z`.
   grant calls), `orchestrate` (the run flow), `live`, `model` (normalized
   results), `summary`, `store` (run directories), `baseline`, `since`,
   `targets`, `estimate`, `group` (split runs), `state`, `policy`, `reach`,
-  `diagnostics`, `errors`, `help`.
+  `diagnostics`, `errors`, `help`, `install` (how progon runs: pyz, package,
+  checkout, and how each updates).
 - `client/progon/adapters/` — one module per test stack or mutation tool,
   registered in `client/progon/adapters/__init__.py`, with its `*.awk` progress
   scripts. The core never parses a tool's report.
@@ -34,7 +35,7 @@ separately and released with tags `client-vX.Y.Z` and `server-vX.Y.Z`.
 - `client/examples/profiles/` — generic example profiles.
 - `server/progon_server/` — the one-shot server CLI; `broker/` is the per-grant
   Docker API proxy.
-- `server/scripts/` — `build-pyz.sh` and `install.sh` (installing a VM:
+- `server/scripts/` — `build-pyz.sh`, `install.sh` and `rollout.sh` (installing a VM and updating a pool:
   `server/docs/install.md`).
 - `server/tests/` — stdlib `unittest`; Docker, the broker, image preparation and
   host sampling are replaced by doubles (`tests/support.py`, `tests/broker_fakes.py`).

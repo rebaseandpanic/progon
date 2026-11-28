@@ -1,7 +1,11 @@
 """The docker CLI wrapper: what counts as an absent object."""
 
+import os
+import shutil
 import subprocess
+import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from progon_server.docker import Docker
@@ -30,6 +34,35 @@ class AbsentObjectTest(unittest.TestCase):
         with self.assertRaises(ProgonError) as caught:
             self.inspect("inspect_volume", b"Error response from daemon: permission denied")
         self.assertEqual(caught.exception.code, "docker_error")
+
+
+class ImageRemovalTest(unittest.TestCase):
+    def test_an_image_or_a_tag_is_removed_unforced_and_without_its_parents(self):
+        # Forced, the daemon would take every reference of the image; without --no-prune also its untagged parents,
+        # which may be another owner's.
+        for method, ref in (("remove_image", "sha256:" + "d" * 64), ("untag_image", "pg-0123456789ab/build:x")):
+            with self.subTest(method), mock.patch("subprocess.run", return_value=completed(0)) as run:
+                self.assertTrue(getattr(Docker(), method)(ref))
+                self.assertEqual(run.call_args.args[0], ["docker", "image", "rm", "--no-prune", ref])
+
+    def test_untagged_images_are_listed_by_every_label(self):
+        with mock.patch("subprocess.run", return_value=completed(0, stdout=b"sha256:b\nsha256:a\n")) as run:
+            self.assertEqual(Docker().list_dangling_images(["progon.grant=g", "progon.owner=alice"]),
+                             ["sha256:a", "sha256:b"])
+        self.assertEqual(run.call_args.args[0], ["docker", "image", "ls", "-q", "--no-trunc", "--filter", "dangling=true",
+                                                 "--filter", "label=progon.grant=g", "--filter", "label=progon.owner=alice"])
+
+
+@unittest.skipUnless(shutil.which("sh"), "needs sh")
+class LogsTest(unittest.TestCase):
+    def test_no_bytes_asked_is_an_empty_tail_with_the_total(self):
+        base = Path(tempfile.mkdtemp(prefix="progon-docker-test-"))
+        self.addCleanup(shutil.rmtree, base)
+        binary = base / "docker"
+        binary.write_text("#!/bin/sh\nprintf 'line one\\nline two\\n'\n")
+        os.chmod(binary, 0o755)
+        self.assertEqual(Docker(str(binary)).logs("c", 0), (b"", 18))
+        self.assertEqual(Docker(str(binary)).logs("c", 4), (b"two\n", 18))
 
 
 if __name__ == "__main__":

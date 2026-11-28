@@ -17,11 +17,11 @@ Only one file is read; files are never merged. Its keys and the precedence rules
 are the same whichever file it is: an environment variable always wins over the
 file. A background run keeps using the file its command found.
 
-Use absolute paths (or `~`) for `PROGON_CONFIG`, `home`, `profile_path` and
-`env_script`. They are not made absolute when the config is loaded, and a
-background run, like every part of a split run, works from its run directory,
-where a relative path no longer names the same file. `netrc_file` is resolved
-against the current directory when the config is loaded.
+A relative path in `PROGON_CONFIG`, `home`, `profile_path`, `env_script` and
+`netrc_file` (from the file or from its environment variable, after `~` is
+expanded) is made absolute against the current directory once, when the config
+is loaded. A background run, like every part of a split run, works from its run
+directory and gets those absolute paths, so it reads the same files.
 
 ```toml
 [vm]
@@ -184,28 +184,59 @@ summary names the possible grant and when it expires.
 
 ## Updating progon
 
-`progon update` replaces the running `progon.pyz` by `<vm.root>/dist/progon.pyz` of the first VM in
-`vm.hosts` whose copy runs: downloaded next to it, checked with `version`, renamed over it, its mode kept.
-The directory of the pyz (of the real file, when `progon` is a symlink) must be writable.
+How progon updates depends on how it runs; `progon version` names it:
+`(protocol 1, pyz <file>)`, `(protocol 1, package <dir>, uv tool)` (the tool that
+installed it: `uv tool`, `pipx`, `pip` or `uv`), `(protocol 1, checkout <work tree>)`,
+or `(protocol 1, sources <dir>)` for a copy of the sources outside git.
 
-A command that starts a new run (`progon <project> <kind>`, also with `--split` or `--background`) first asks
-every VM `hello` at once, which names the version of the client it serves (also when it refuses the
-protocol with `client_outdated`). When a VM serves a newer one (versions compared as numbers `X.Y.Z`, the
-`+<commit>` ignored), progon replaces itself the same way from a VM serving the newest, checks that the
-download reports exactly that version, prints `progon updated 0.6.8 -> 0.6.9` and executes the new client
-with the same arguments, before it reads the profile or starts anything. The new client does not update
-again (`PROGON_AUTO_UPDATED` marks the re-execution and is not passed on). Instead of updating it prints one
-line and the run goes on with the current client:
+`progon update`:
 
-- `PROGON_NO_AUTO_UPDATE=1`: `progon 0.6.9 is on the VMs (you have 0.6.8): progon update`;
-- the pyz's directory is not writable, or no download ran and reported the version: the same line with
-  `; auto-update: <dir> is not writable` or `; auto-update failed: <why per VM>`.
+- a pyz: replaced by `<vm.root>/dist/progon.pyz` of the first VM in `vm.hosts`
+  whose copy runs: downloaded next to it, checked with `version`, renamed over it,
+  its mode kept. The directory of the pyz (of the real file, when `progon` is a
+  symlink) must be writable;
+- a package: progon never replaces its files; it runs the upgrade of the tool that
+  installed it (`uv tool upgrade progon`, `pipx upgrade progon`,
+  `<python> -m pip install --upgrade progon`, with `--user` for a package in the user site,
+  `uv pip install --python <python> --upgrade progon`) and prints one line with the command and
+  `progon <old> -> <new>`, or `progon <version> is already the newest release <command> finds`. A failed upgrade is
+  exit 2 with the last line of its output; a tool progon has no command for is
+  refused (exit 64) with its name;
+- a checkout is refused (exit 64): update it with `git -C <work tree> pull`;
+  a copy of the sources is refused with how to install progon.
 
-`hello` is still asked with `PROGON_NO_AUTO_UPDATE=1`, so a run command can contact the VMs before its
-arguments and profile are checked. Nothing is asked or printed from a checkout (`bin/progon`: update it with
-git), when no VM answers or names a version, or when the client is as new as the VMs' or newer.
-`progon check` (it reads only the profile and the local sources), `status`, `wait`, `show`, `list` and
-`cancel` never update.
+A command that starts a new run (`progon <project> <kind>`, also with `--split` or
+`--background`) asks every VM `hello` at once once its arguments, profile, targets
+and configuration are checked (a run they refuse contacts no VM), and before it
+prepares the snapshot. `hello` names the version of the client the VM serves, also
+when it refuses this client's protocol with `client_outdated`. A newer one (versions
+compared as numbers `X.Y.Z`, the `+<commit>` ignored):
+
+- a pyz replaces itself the same way from a VM serving the newest, checks that the
+  download reports exactly that version, prints `progon updated 0.6.8 -> 0.6.9` and
+  executes the new client with the same arguments. The new client does not update
+  again (`PROGON_AUTO_UPDATED` marks the re-execution and is not passed on). Instead
+  of updating it prints one line and the run goes on with the current client:
+  - `PROGON_NO_AUTO_UPDATE=1`: `progon 0.6.9 is on the VMs (you have 0.6.8): progon update`;
+  - the pyz's directory is not writable, or no download ran and reported the version:
+    the same line with `; auto-update: <dir> is not writable` or
+    `; auto-update failed: <why per VM>`;
+- a package prints `progon 0.6.9 is available: uv tool upgrade progon` (its tool's
+  command) and the run goes on; when a VM refuses its protocol (`client_outdated`),
+  the run stops before anything starts, exit 64, whatever version the VM names:
+  `configuration error: stage=config reason=vm1 refuses progon 0.6.8 (protocol 1; it speaks
+  protocol 2, serves progon 0.7.0); upgrade: uv tool upgrade progon` (`, serves ...` only when
+  the VM names its client), or, for a VM whose protocol is older than the client's,
+  `vm1 speaks protocol 0, older than progon 0.6.8 (protocol 1): that VM needs a newer progon-server`.
+  A refusal that only a run meets (a VM `hello` did not ask) ends it as a configuration
+  error too (exit 64, stage `config`), with the same line (a pyz: `update with: progon update`;
+  a checkout: its git command).
+
+`hello` is still asked with `PROGON_NO_AUTO_UPDATE=1`. Nothing is asked or printed
+from a checkout or a copy of the sources, when no VM answers or names a version, or
+when the client is as new as the VMs' or newer. `progon check` (it reads only the
+profile and the local sources), `status`, `wait`, `show`, `list` and `cancel` never
+update.
 
 ## Where state is kept
 

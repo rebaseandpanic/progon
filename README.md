@@ -125,7 +125,7 @@ A failed test adds one line, `FAIL <suite> <test>: <first assertion line>`, and
 - Profile and targets checked before any VM is used (`progon check`)
 - Fixtures (databases, queues, stubs) and `docker` / `docker compose` / `docker build` inside the run through a per-grant Docker broker
 - Hardened run container: no capabilities, no network unless asked, the runner's uid
-- The client is one file and updates itself from the VMs
+- The client from PyPI (`uv tool install progon`) or as one file from the VMs; it keeps up with the VMs: a pyz updates itself, a package names its upgrade command
 
 Every key and option: [client/docs/profiles.md](client/docs/profiles.md).
 

@@ -1,17 +1,22 @@
-"""Shared NuGet package cache (`<root>/cache/nuget`).
+"""Shared NuGet package cache (`<root>/cache/nuget`), filled by the operator only.
 
 Before a run, completed packages are copied into the grant's private
-`<workdir>/nuget` (the runner sees `NUGET_PACKAGES=/work/nuget`); at release, packages
-the run completed are published back. The shared cache is never mounted into a
+`<workdir>/nuget` (the runner sees `NUGET_PACKAGES=/work/nuget`). Nothing flows back:
+the private cache is written by the run, and a package's `.nupkg.sha512` there is the
+run's own word, so a package from it could hand any content to every later grant. The
+private cache goes with the workdir at release. The shared cache is never mounted into a
 container. A package version is "completed" when its directory holds exactly one
 `.nupkg` whose sha512 matches the `.nupkg.sha512` file, plus `.nupkg.metadata`.
+
+Servers up to 0.5.7 copied a run's packages into the shared cache, so a cache they used may hold a
+planted package. The shared cache is read only once it holds `.progon-cache-version` with `1`, which the
+server never writes: the operator writes it after emptying the cache, or refilling it from trusted feeds.
 """
 
 import base64
 import contextlib
 import fcntl
 import hashlib
-import json
 import os
 import re
 import shutil
@@ -25,6 +30,8 @@ PACKAGE_LIMIT = 512 * 1024 * 1024
 ID_PATTERN = re.compile(r"[a-z0-9][a-z0-9._-]*")
 VERSION_PATTERN = re.compile(r"[a-z0-9][a-z0-9.+_-]*")
 FORBIDDEN_NAMES = {"nuget.config", "credentials", "credentials.json"}
+TRUST_MARK = ".progon-cache-version"
+TRUST_VERSION = "1"
 
 
 def shared_cache(root):
@@ -36,21 +43,28 @@ def private_cache(workdir):
 
 
 def prepare(root, workdir):
-    """Copy completed shared packages into the private cache; returns the count copied."""
+    """Copy completed shared packages into the private cache; returns the count copied, or None when the shared
+    cache carries no trust mark of the operator (nothing is copied then)."""
     private = private_cache(workdir)
     _owned_directory(private)
-    return _transfer(root, shared_cache(root), private, publish=False)
+    if not trusted(root):
+        return None
+    return _transfer(root, shared_cache(root), private)
 
 
-def publish(root, workdir):
-    """Copy completed private packages into the shared cache; returns the count copied."""
-    private = private_cache(workdir)
-    if not private.exists():
-        return 0
-    return _transfer(root, private, shared_cache(root), publish=True)
+def trusted(root):
+    """Whether the operator marked the shared cache as filled from trusted feeds only (TRUST_MARK)."""
+    mark = shared_cache(root) / TRUST_MARK
+    try:
+        info = mark.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid():
+            return False
+        return mark.read_text().strip() == TRUST_VERSION
+    except (OSError, UnicodeDecodeError):
+        return False
 
 
-def _transfer(root, source, target, publish):
+def _transfer(root, source, target):
     cache_root = Path(root) / "cache"
     _owned_directory(cache_root)
     _owned_directory(shared_cache(root))
@@ -70,20 +84,16 @@ def _transfer(root, source, target, publish):
                 if destination.exists():
                     continue
                 _owned_directory(destination.parent)
-                _copy_package(cache_root, version, destination, publish)
+                _copy_package(cache_root, version, destination)
                 copied += 1
     return copied
 
 
-def _copy_package(cache_root, version, destination, publish):
+def _copy_package(cache_root, version, destination):
     stage = Path(tempfile.mkdtemp(prefix=".nuget-stage-", dir=cache_root))
     try:
         staged = stage / "package"
         shutil.copytree(version, staged, symlinks=True)
-        if publish:
-            nupkg = next(staged.glob("*.nupkg"))
-            content_hash = (staged / (nupkg.name + ".sha512")).read_text().strip()
-            (staged / ".nupkg.metadata").write_text(json.dumps({"version": 2, "contentHash": content_hash}))
         os.replace(staged, destination)
     finally:
         shutil.rmtree(stage, ignore_errors=True)

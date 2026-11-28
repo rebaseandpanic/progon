@@ -20,6 +20,7 @@ import re
 import secrets
 import stat
 import subprocess
+import threading
 import urllib.parse
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -82,6 +83,11 @@ LINUX_CAPS = frozenset((
     "CHECKPOINT_RESTORE"))
 # `VolumeOptions.Subpath` of a mount needs this API version of the daemon (Docker Engine 26.0).
 SUBPATH_API = (1, 45)
+# The `platform` query of `GET /images/get` (`docker image save --platform`) needs this API version (Docker Engine 28.0).
+SAVE_PLATFORM_API = (1, 48)
+# The only platform of the VM's images (pulls and builds are linux/amd64), as the CLI encodes it: an OCI platform in JSON.
+SAVE_PLATFORM = {"os": "linux", "architecture": "amd64"}
+OCI_PLATFORM_KEYS = {"os", "architecture", "variant", "os.version", "os.features"}
 COUNTED_STATES = ("created", "running", "paused", "restarting")
 BINDABLE_SUBDIRS = ("repo", "results")
 DOCKER_SOCKET_PATHS = ("/var/run/docker.sock", "/run/docker.sock", CONTAINER_SOCKET)
@@ -245,6 +251,9 @@ class Broker:
         self.before_effect = before_effect or (lambda: None)
         self.port_listening = port_listening
         self.host_routes = host_routes
+        # Requests are served in threads: a budget check and the create or start it admits happen under this lock,
+        # so two of them never both count the same room.
+        self.budget_lock = threading.RLock()
 
     def grant(self):
         return Grant.from_record(load_grant_record(self.root, self.gid))
@@ -694,13 +703,20 @@ class _Session:
     def check_subpath_support(self):
         """Refuse a workdir bind on a daemon older than API v1.45 (Docker Engine 26.0), which has no volume subpaths,
         with the broker's own refusal instead of the daemon's version error."""
+        self.require_api(SUBPATH_API, "26.0", "binds")
+
+    def require_api(self, wanted, engine, feature):
+        """Refuse with `docker_engine_too_old` (503) when the daemon's API version (`GET /version`) is older than
+        `wanted`, the version of Docker Engine `engine` that brought `feature`."""
         value = self.docker.json("GET", "/version")
         reported = value.get("ApiVersion") if isinstance(value, dict) else None
-        if not isinstance(reported, str) or _api_older("/v" + reported, SUBPATH_API) or not re.fullmatch(
+        required = "%d.%d" % wanted
+        if not isinstance(reported, str) or _api_older("/v" + reported, wanted) or not re.fullmatch(
                 r"[0-9]+\.[0-9]+", reported):
-            raise _refuse("docker_engine_too_old", "Docker Engine 26.0+ required for binds (API v1.45; the daemon "
-                          f"has {reported if isinstance(reported, str) else 'no version'})", EXIT_INFRASTRUCTURE,
-                          http_status=503, details={"api_version": str(reported)[:16], "required": "1.45"})
+            raise _refuse("docker_engine_too_old", f"Docker Engine {engine}+ required for {feature} (API v{required}; "
+                          f"the daemon has {reported if isinstance(reported, str) else 'no version'})",
+                          EXIT_INFRASTRUCTURE, http_status=503,
+                          details={"api_version": str(reported)[:16], "required": required})
 
     def runner_paths(self):
         """(host path, path in the run container) for every host path a grant container can bind (none
@@ -850,10 +866,15 @@ class _Session:
         if cid == self.grant.run_container and (method in ("POST", "DELETE")):
             raise _refuse("runner_protected", "The run container is managed by the server", EXIT_OWNERSHIP)
         if method == "POST" and tail in ("/start", "/restart"):
-            if not state.get("Running") and not state.get("Paused"):
-                host = container.get("HostConfig") or {}
-                self.check_budget(host.get("NanoCpus") or 0, int(host.get("Memory") or 0), exclude=cid)
-            return self.changed(self.call("POST", f"/containers/{cid}{tail}", timeout=LIFECYCLE_TIMEOUT))
+            # The whole start or restart under the budget lock: a restart stops the container for a moment, and a
+            # create or build in that gap would take its room. Its caps count against the others, read now.
+            with self.broker.budget_lock:
+                current = self.docker.get_or_none(f"/containers/{cid}/json")
+                current_state = (current or {}).get("State") or {}
+                if tail == "/restart" or not (current_state.get("Running") or current_state.get("Paused")):
+                    host = (current or container).get("HostConfig") or {}
+                    self.check_budget(host.get("NanoCpus") or 0, int(host.get("Memory") or 0), exclude=cid)
+                return self.changed(self.call("POST", f"/containers/{cid}{tail}", timeout=LIFECYCLE_TIMEOUT))
         if method == "POST" and tail in ("/stop", "/kill", "/pause", "/unpause"):
             if tail in ("/pause", "/unpause") and query:
                 raise _refuse("invalid_request", "pause/unpause take no options")
@@ -912,27 +933,43 @@ class _Session:
     SAVE_MAX_NAMES = 16
 
     def images_save(self):
-        """`docker image save`: an archive of images this grant can see. Only `names`."""
-        extra = sorted(set(self.request.query) - {"names"})
-        if extra:
-            raise _refuse("unsupported_save_option", "Unsupported image save option", EXIT_USAGE, details={"option": extra[0][:64]})
+        """`docker image save`: an archive of images this grant can see. Only `names` and `platform`."""
+        self._refuse_save_options({"names", "platform"})
         names = self.request.query.get("names") or []
         if not names or len(names) > self.SAVE_MAX_NAMES:
             raise _refuse("invalid_image", "Name 1..%d images to save" % self.SAVE_MAX_NAMES)
         return self.save(names)
 
     def image_save_one(self, ref):
-        if self.request.query_string:
-            raise _refuse("unsupported_save_option", "Unsupported image save option", EXIT_USAGE)
+        self._refuse_save_options({"platform"})
         return self.save([ref])
 
+    def _refuse_save_options(self, allowed):
+        extra = sorted(set(self.request.query) - allowed)
+        if extra:
+            raise _refuse("unsupported_save_option", "Unsupported image save option", EXIT_USAGE,
+                          details={"option": extra[0][:64]})
+
     def save(self, names):
+        """Forward the save of `names` as the grant's references, with the `platform` asked for (the VM's only
+        platform, linux/amd64), at API v1.48 when the caller's version is older."""
+        platforms = self.request.query.get("platform") or []
+        if len(platforms) > 1:
+            raise _refuse("unsupported_image_platform", "Save one platform: linux/amd64", EXIT_USAGE)
+        platforms = [_check_save_platform(platform) for platform in platforms]
         actual = []
         for name in names:
             reference, _ = self.resolve_image(name)  # not_found for an image the grant cannot see
             if reference not in actual:
                 actual.append(reference)
-        return Forward("GET", self.upstream("/images/get", {"names": actual}), long_lived=True)
+        query = {"names": actual}
+        version = self.request.version
+        if platforms:
+            self.require_api(SAVE_PLATFORM_API, "28.0", "image save --platform")
+            query["platform"] = platforms
+            if _api_older(version, SAVE_PLATFORM_API):
+                version = "/v%d.%d" % SAVE_PLATFORM_API  # the daemon ignores or refuses the option at an older version
+        return Forward("GET", version + "/images/get?" + urllib.parse.urlencode(query, doseq=True), long_lived=True)
 
     def image_load(self):
         """`docker load` and `docker buildx build --load`: the archive's images become the grant's (imageload.py).
@@ -1014,7 +1051,7 @@ class _Session:
             raise preparation.PreparationError("invalid_build_context", "Dockerfile is not in the build context",
                                                EXIT_USAGE, details={"rule": "dockerfile_missing"})
         network = None if options.network_none else self.default_network()["Name"]
-        root, grant, native = self.root, self.grant, self.broker.native
+        root, grant, native, budget = self.root, self.grant, self.broker.native, self.broker.budget_lock
         request = f"{self.request.method} {self.request.route}"
 
         def caps():
@@ -1024,7 +1061,7 @@ class _Session:
         def produce(write):
             try:
                 result = preparation.build(root, grant, context, options, native=native, caps=caps,
-                                           network=network, on_output=write)
+                                           network=network, on_output=write, budget=budget)
             except BrokerError as error:
                 # The stream already answered 200: keep the failure in the grant's diagnostics as well.
                 record_event(root, grant.gid, "broker_refusal", error.code, error.http_status,
@@ -1064,7 +1101,8 @@ class _Session:
             raise _refuse("unsafe_image_delete", "Forced image removal is refused", EXIT_OWNERSHIP)
         actual = preparation.remove_alias(self.root, self.grant.gid, ref)
         if actual is not None:
-            status, value = self.docker.call("DELETE", f"/images/{quote(actual)}")
+            # Never pruning: an untagged parent of the grant's image may be another's, whatever the caller asked.
+            status, value = self.docker.call("DELETE", f"/images/{quote(actual)}?noprune=1")
             if status >= 400 and status != 404:
                 raise DockerError(status, "image removal failed")
             return Reply(200, [{"Untagged": ref}])
@@ -1180,7 +1218,8 @@ def container_create(session):
     the image again before retrying, so a missing network, volume or container named by the request is 400.
     """
     try:
-        return _container_create(session)
+        with session.broker.budget_lock:  # the budget checks and the daemon's create, one request at a time
+            return _container_create(session)
     except BrokerError as error:
         if error.http_status != 404 or getattr(error, "image_missing", False):
             raise
@@ -1293,6 +1332,34 @@ def _clean_target(target):
         return target
     cleaned = posixpath.normpath(target)
     return "/" + cleaned.lstrip("/") if cleaned.startswith("/") else cleaned
+
+
+def _check_save_platform(value):
+    """A save's `platform`: an OCI platform in JSON (`{"architecture":"amd64","os":"linux"}` from
+    `docker image save --platform linux/amd64`) naming linux/amd64, the platform of every image on the VM. Returns
+    it as the broker sends it to the daemon: the canonical JSON of what it checked, never the caller's text."""
+    def unique(pairs):
+        keys = [key for key, _ in pairs]
+        if len(keys) != len(set(keys)):
+            raise ValueError("duplicate key")
+        return dict(pairs)
+
+    try:
+        platform = json.loads(value, object_pairs_hook=unique)
+    except ValueError:
+        platform = None
+    invalid = not isinstance(platform, dict) or not set(platform) <= OCI_PLATFORM_KEYS or any(
+        not isinstance(item, list if key == "os.features" else str) for key, item in platform.items())
+    if not invalid and "os.features" in platform:
+        invalid = not all(isinstance(feature, str) for feature in platform["os.features"])
+    if invalid:
+        raise _refuse("invalid_platform", "platform must be a JSON-encoded OCI platform", EXIT_USAGE,
+                      details={"platform": str(value)[:64]})
+    named = {key: item for key, item in platform.items() if item not in ("", [])}
+    if named != SAVE_PLATFORM:
+        raise _refuse("unsupported_image_platform", "Only linux/amd64 images are supported", EXIT_USAGE,
+                      details={"platform": str(value)[:64]})
+    return json.dumps(SAVE_PLATFORM, sort_keys=True, separators=(",", ":"))
 
 
 def _api_older(version, wanted):

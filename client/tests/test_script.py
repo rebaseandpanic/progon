@@ -7,30 +7,46 @@ import tempfile
 import time
 import re
 import shlex
+import signal
 import unittest
 from pathlib import Path
 from unittest import mock
 
 from progon.adapters.base import Adapter
 from progon.profile import Fixture
-from progon.script import STAGE_FAILED_EXIT, Paths, generate
+from progon.script import STAGE_FAILED_EXIT, STAGE_STOPPED, Paths, generate
 
 # A stand-in for the docker CLI the broker provides; DOCKER_STUB_MODE picks the fixture's behaviour.
 DOCKER_STUB = r"""#!/bin/sh
 case "$1" in
   inspect)
     case "$3" in
-      *Networks*) echo "${DOCKER_STUB_NETWORKS-bridge net}" ;;
-      *) if [ "$DOCKER_STUB_MODE" = exited ]; then echo "exited 3"; else echo "running 0"; fi ;;
+      *Networks*) if [ -n "${DOCKER_STUB_NET_HANG:-}" ]; then : > "$DOCKER_STUB_NET_HANG"; trap '' TERM; sleep 30; fi
+                  echo "${DOCKER_STUB_NETWORKS-bridge net}" ;;
+      *) if [ "${DOCKER_STUB_INSPECT:-}" = stubborn ]; then trap '' TERM; sleep 30; fi
+         if [ "$DOCKER_STUB_MODE" = exited ]; then echo "exited 3"; else echo "running 0"; fi ;;
     esac ;;
   run) if [ -n "${DOCKER_STUB_RUN_LOG:-}" ]; then echo "$*" >> "$DOCKER_STUB_RUN_LOG"; fi; echo container-id ;;
   exec)
     if [ "$DOCKER_STUB_MODE" = ready ]; then exit 0; fi
     if [ "$DOCKER_STUB_MODE" = slow ]; then sleep 3; fi
+    if [ "$DOCKER_STUB_MODE" = hang ]; then sleep 30; fi
+    if [ "$DOCKER_STUB_MODE" = stubborn ]; then trap '' TERM; sleep 30; fi
+    if [ "$DOCKER_STUB_MODE" = late ]; then
+      # The first attempt fails after 1.5 s; any later one would succeed at once.
+      if [ -f "$DOCKER_STUB_TRIED" ]; then exit 0; fi
+      : > "$DOCKER_STUB_TRIED"; sleep 1.5
+    fi
     echo "Error response from daemon: Docker API 409" >&2; exit 1 ;;
   logs) echo "starting"; echo "FATAL: data directory has wrong ownership" ;;
   network) echo "$*" >> "${DOCKER_STUB_NET_LOG:-/dev/null}" ;;
-  rm) if [ -n "${DOCKER_STUB_RM_LOG:-}" ]; then echo "$*" >> "$DOCKER_STUB_RM_LOG"; fi; exit 0 ;;
+  rm) if [ -n "${DOCKER_STUB_RM_LOG:-}" ]; then echo "$*" >> "$DOCKER_STUB_RM_LOG"; fi
+      # A tool still at work while its fixture is removed: DOCKER_STUB_TOOL_PID names the file with its pid.
+      if [ -n "${DOCKER_STUB_TOOL_PID:-}" ] && [ -s "$DOCKER_STUB_TOOL_PID" ]; then
+        state=$(cut -d' ' -f3 "/proc/$(cat "$DOCKER_STUB_TOOL_PID")/stat" 2>/dev/null)
+        if [ -n "$state" ] && [ "$state" != Z ]; then echo "tool alive" >> "$DOCKER_STUB_RM_LOG"; fi
+      fi
+      exit 0 ;;
 esac
 """
 
@@ -115,6 +131,29 @@ class StatefulAdapter(FakeAdapter):
         ])
 
 
+class SleepingAdapter(FakeAdapter):
+    """Tests that take long: a tool in a pipeline, as a test command is, writes its pid and sleeps."""
+
+    def __init__(self, pid_file):
+        super().__init__(0)
+        self.pid_file = pid_file
+
+    def test_fragment(self, profile, selection, ctx):
+        tool = "echo $$ > %s; : > %s/began; exec sleep 20" % (shlex.quote(str(self.pid_file)), ctx.report_dir)
+        return "\n".join(['mkdir -p "%s"' % ctx.report_dir,
+                          "{ sh -c %s; printf '0\\n' > \"%s\"; } | cat" % (shlex.quote(tool), ctx.exit_file)])
+
+
+class EnvAdapter(FakeAdapter):
+    """Records the runner's progress directory and a variable a prepare step exported."""
+
+    def test_fragment(self, profile, selection, ctx):
+        return "\n".join(['mkdir -p "%s"' % ctx.report_dir,
+                          'printf "%%s|%%s|%%s" "$P" "${KEEP-unset}" "${BUILDX_BUILDER-unset}" > "%s/env.txt"'
+                          % ctx.report_dir,
+                          "printf '0\\n' > \"%s\"" % ctx.exit_file])
+
+
 class ScriptTest(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp())
@@ -144,22 +183,24 @@ class ScriptTest(unittest.TestCase):
         self.assertEqual(seen, "%s/fake|it's quoted|%s/repo/sub" % (self.paths.scratch, self.root))
         self.assertEqual((self.root / "results/progon/phase.txt").read_text(), "done\n")
 
-    def run_with_fixture(self, mode, ready_timeout, prepare=(), networks=None):
+    def run_with_fixture(self, mode, ready_timeout, prepare=(), networks=None, extra_env=None, ready=("pg_isready",)):
         bin_dir = self.root / "bin"
         bin_dir.mkdir()
         (bin_dir / "docker").write_text(DOCKER_STUB)
         (bin_dir / "docker").chmod(0o755)
         profile = Profile()
         profile.fixture = [Fixture({"name": "pg", "image": "postgres:17-alpine", "cpu": 1, "memory_mib": 512, "env": {},
-                                    "command": [], "ready": ["pg_isready"], "ready_timeout_seconds": ready_timeout,
+                                    "command": [], "ready": list(ready), "ready_timeout_seconds": ready_timeout,
                                     "init": [], "pull": False, "tmpfs": []})]
         profile.prepare = list(prepare)
         text = generate(profile, FakeAdapter(0), {}, "demo-unit-20260101-000000-abcd", "fake", paths=self.paths)
         (self.root / "run.sh").write_text(text)
         env = dict(os.environ, PATH="%s:%s" % (bin_dir, os.environ["PATH"]), DOCKER_STUB_MODE=mode, HOSTNAME="runner",
-                   DOCKER_STUB_RM_LOG=str(self.root / "rm.log"), DOCKER_STUB_RUN_LOG=str(self.root / "run.log"))
+                   DOCKER_STUB_RM_LOG=str(self.root / "rm.log"), DOCKER_STUB_RUN_LOG=str(self.root / "run.log"),
+                   DOCKER_STUB_TRIED=str(self.root / "tried"))
         if networks is not None:
             env["DOCKER_STUB_NETWORKS"] = networks
+        env.update(extra_env or {})
         started = time.monotonic()
         result = subprocess.run(["sh", str(self.root / "run.sh")], capture_output=True, text=True, timeout=60, env=env)
         stages = [l.split("\t")[:3] for l in (self.root / "results/progon/stages.tsv").read_text().splitlines()]
@@ -364,9 +405,10 @@ class ScriptTest(unittest.TestCase):
         self.assertLess(elapsed, 7)
 
     def test_readiness_wait_reports_its_progress_and_the_last_attempt_line(self):
-        self.run_with_fixture("slow", ready_timeout=3)
+        # The first 3 s attempt ends within the 5 s: its last line is what the wait reports.
+        self.run_with_fixture("slow", ready_timeout=5)
         activity = (self.root / "results/progon/activity.txt").read_text().strip()
-        self.assertRegex(activity, r"^fixture pg: waiting for ready, \d+/3 s, last: "
+        self.assertRegex(activity, r"^fixture pg: waiting for ready, \d+/5 s, last: "
                                    + re.escape("Error response from daemon: Docker API 409") + "$")
 
     def test_a_running_step_reports_the_last_line_of_its_log_and_its_watcher_leaves_fixtures_alone(self):
@@ -456,6 +498,137 @@ class ScriptTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual((self.root / "results/fake/seen.txt").read_text(), "none")
         self.assertFalse((self.root / "results/progon/state").exists())
+
+    # A TERM (`docker stop`) or INT stops the runner at once, mid-step: the step's processes end (TERM, then KILL),
+    # the stage is recorded, then the fixtures are removed. The runner gets a session of its own here, as it is the
+    # only process group of its container: the stop signals its whole group.
+
+    def start(self, profile, adapter, marker, extra_env=None):
+        bin_dir = self.root / "bin"
+        bin_dir.mkdir()
+        (bin_dir / "docker").write_text(DOCKER_STUB)
+        (bin_dir / "docker").chmod(0o755)
+        text = generate(profile, adapter, {}, "demo-unit-20260101-000000-abcd", "fake", paths=self.paths)
+        (self.root / "run.sh").write_text(text)
+        env = dict(os.environ, PATH="%s:%s" % (bin_dir, os.environ["PATH"]), DOCKER_STUB_MODE="ready",
+                   HOSTNAME="runner", DOCKER_STUB_NETWORKS="bridge net", DOCKER_STUB_RM_LOG=str(self.root / "rm.log"),
+                   DOCKER_STUB_TOOL_PID=str(self.root / "tool.pid"))
+        env.update(extra_env or {})
+        process = subprocess.Popen(["sh", str(self.root / "run.sh")], stdout=subprocess.DEVNULL,
+                                   stderr=subprocess.DEVNULL, env=env, start_new_session=True)
+        self.addCleanup(self.kill_group, process)
+        deadline = time.monotonic() + 20
+        while not marker.exists():
+            self.assertIsNone(process.poll(), "the runner ended before the step began")
+            self.assertLess(time.monotonic(), deadline, "the step did not begin")
+            time.sleep(0.05)
+        return process
+
+    def kill_group(self, process):
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        process.wait()
+
+    def stop(self, process, sig):
+        started = time.monotonic()
+        process.send_signal(sig)
+        code = process.wait(timeout=20)
+        stages = [line.split("\t")[:3] for line in (self.root / "results/progon/stages.tsv").read_text().splitlines()]
+        return code, stages, time.monotonic() - started
+
+    def tool_alive(self):
+        """Whether the tool the step started (its pid in tool.pid) still runs."""
+        try:
+            stat = Path("/proc/%s/stat" % (self.root / "tool.pid").read_text().strip()).read_text()
+        except OSError:
+            return False
+        return stat.rpartition(")")[2].split()[0] != "Z"
+
+    def fixture_profile(self):
+        profile = Profile()
+        profile.fixture = [Fixture({"name": "pg", "image": "postgres:17-alpine", "cpu": 1, "memory_mib": 512, "env": {},
+                                    "command": [], "ready": [], "ready_timeout_seconds": 5, "init": [], "pull": False,
+                                    "tmpfs": []})]
+        return profile
+
+    @unittest.skipUnless(os.path.isdir("/proc/self"), "the stop reads the runner's process group from /proc")
+    def test_a_stop_during_a_step_ends_its_tool_records_the_stage_then_removes_the_fixtures(self):
+        # The tool is a grandchild of the runner that ignores TERM: it must be gone before the fixture is removed.
+        for sig, code in ((signal.SIGTERM, 143), (signal.SIGINT, 130)):
+            with self.subTest(signal=sig.name):
+                self.setUp()
+                marker = self.root / "began"
+                profile = self.fixture_profile()
+                tool = "echo $$ > %s; trap '' TERM; : > %s; while :; do sleep 1; done" % (
+                    shlex.quote(str(self.root / "tool.pid")), shlex.quote(str(marker)))
+                profile.prepare = ["sh -c %s" % shlex.quote(tool)]
+                process = self.start(profile, FakeAdapter(0), marker)
+                exit_code, stages, elapsed = self.stop(process, sig)
+                self.assertEqual((exit_code, stages[-1]), (code, ["preparation", STAGE_STOPPED, str(code)]))
+                self.assertLess(elapsed, 10)  # the grace, not the tool's endless loop
+                self.assertEqual((self.root / "results/progon/phase.txt").read_text(), "preparation stopped\n")
+                self.assertEqual((self.root / "rm.log").read_text().splitlines(), ["rm -f -v progon--000000-abcd-pg"])
+                self.assertFalse(self.tool_alive())
+                self.assertFalse((self.root / "results/fake").exists())
+
+    @unittest.skipUnless(os.path.isdir("/proc/self"), "the stop reads the runner's process group from /proc")
+    def test_a_stop_while_the_grant_network_is_looked_up_acts_at_once(self):
+        marker = self.root / "inspecting"
+        process = self.start(self.fixture_profile(), FakeAdapter(0), marker,
+                             {"DOCKER_STUB_NET_HANG": str(marker)})
+        code, stages, elapsed = self.stop(process, signal.SIGTERM)
+        self.assertEqual((code, stages[-1]), (143, ["fixture", STAGE_STOPPED, "143"]))
+        self.assertLess(elapsed, 10)  # not after the 30 s inspect that ignores TERM
+
+    @unittest.skipUnless(os.path.isdir("/proc/self"), "the stop reads the runner's process group from /proc")
+    def test_a_stop_during_the_tests_ends_the_tool_deep_in_its_pipeline(self):
+        process = self.start(Profile(), SleepingAdapter(self.root / "tool.pid"), self.root / "results/fake/began")
+        code, stages, elapsed = self.stop(process, signal.SIGTERM)
+        self.assertEqual((code, stages[-1]), (143, ["test", STAGE_STOPPED, "143"]))
+        self.assertLess(elapsed, 10)
+        self.assertFalse(self.tool_alive())
+
+    def test_a_prepare_step_cannot_redirect_the_runner_through_its_environment_file(self):
+        profile = Profile()
+        profile.buildkit = True  # progon-server sets BUILDX_BUILDER for the run's own BuildKit daemon
+        profile.prepare = ["printf 'P=/tmp/elsewhere\\nPROGON_STAGE=x\\nHOSTNAME=other\\nprogon_child=1\\n"
+                           "BUILDX_BUILDER=other\\nKEEP=yes\\n' >> \"$PROGON_ENV\""]
+        code, stages = self.run_script(profile, EnvAdapter())
+        self.assertEqual((code, stages[-1]), (0, ["test", "done", "0"]))
+        self.assertEqual((self.root / "results/fake/env.txt").read_text(), "%s|yes|unset" % self.paths.progon)
+
+    def test_a_ready_attempt_that_hangs_is_stopped_at_the_ready_timeout(self):
+        # `hang` ends on TERM; `stubborn` ignores it and is killed.
+        for mode in ("hang", "stubborn"):
+            with self.subTest(mode=mode):
+                self.setUp()
+                code, stages, log, elapsed = self.run_with_fixture(mode, ready_timeout=3)
+                self.assertEqual((code, stages[-1]), (STAGE_FAILED_EXIT, ["fixture", "fail", "1"]))
+                self.assertEqual(log[-1], "fixture pg not ready after 3 s")
+                self.assertLess(elapsed, 10)  # not after the 30 s attempt
+
+    def test_a_fixture_without_ready_whose_state_cannot_be_read_in_time_fails_the_stage(self):
+        with mock.patch("progon.script.FIXTURE_CHECK_SECONDS", 3):
+            code, stages, _, elapsed = self.run_with_fixture("ready", ready_timeout=3, ready=(),
+                                                             extra_env={"DOCKER_STUB_INSPECT": "stubborn"})
+        self.assertEqual((code, stages[-1]), (STAGE_FAILED_EXIT, ["fixture", "fail", "1"]))
+        self.assertNotIn("test", [name for name, _, _ in stages])  # never taken for a running fixture
+        self.assertLess(elapsed, 10)
+
+    def test_no_attempt_begins_after_the_ready_timeout(self):
+        # The first attempt fails at 1.5 s, the pause ends past the 2 s: the next attempt, which would succeed, never runs.
+        code, stages, log, _ = self.run_with_fixture("late", ready_timeout=2)
+        self.assertEqual((code, stages[-1]), (STAGE_FAILED_EXIT, ["fixture", "fail", "1"]))
+        self.assertEqual(log[-1], "fixture pg not ready after 2 s")
+
+    def test_a_check_of_the_fixture_that_hangs_ends_at_the_ready_timeout_too(self):
+        code, stages, log, elapsed = self.run_with_fixture("failing", ready_timeout=3,
+                                                           extra_env={"DOCKER_STUB_INSPECT": "stubborn"})
+        self.assertEqual((code, stages[-1]), (STAGE_FAILED_EXIT, ["fixture", "fail", "1"]))
+        self.assertEqual(log[-1], "fixture pg not ready after 3 s")
+        self.assertLess(elapsed, 10)  # not after the 30 s inspect
 
 
 if __name__ == "__main__":

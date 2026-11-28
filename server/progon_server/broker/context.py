@@ -85,9 +85,14 @@ def process_file(root, gid):
 
 
 def load_grant_record(root, gid):
+    """The grant record, `closing` set also when a cleanup removed the grant's open marker without recording it."""
     path = grant_file(root, check_grant_id(gid))
     try:
-        return json.loads(path.read_text())
+        record = json.loads(path.read_text())
+        if isinstance(record, dict) and record.get("open_file") and not record.get("closing") and not os.path.lexists(
+                path.with_name(f"{gid}.open")):
+            record["closing"] = "released"
+        return record
     except FileNotFoundError:
         raise BrokerError("grant_not_found", "Grant record does not exist", EXIT_STATE, http_status=409) from None
     except (OSError, ValueError) as error:

@@ -104,17 +104,17 @@ class ServerError(Exception):
 
 
 class ClientOutdated(ServerError):
-    def line(self):
-        return outdated_text(self.label, self.details)
+    def line(self, command=UPDATE_COMMAND):
+        return outdated_text(self.label, self.details, command)
 
 
-def outdated_text(label, details):
+def outdated_text(label, details, command=UPDATE_COMMAND):
     """The one line for `client_outdated`: what differs and the command that fixes it."""
     text = "progon %s speaks protocol %d, %s speaks protocol %s" % (VERSION, PROTOCOL, label,
                                                                      details.get("server_protocol", "?"))
     if details.get("client_version"):
         text += " (its progon is %s)" % details["client_version"]
-    return text + "; update with: %s" % UPDATE_COMMAND
+    return text + "; update with: %s" % command
 
 
 class Interrupted(Exception):
@@ -145,16 +145,33 @@ def load_environment(env_script):
     if not env_script:
         return env
     if not os.path.isfile(env_script):
-        raise ProgonError("server", "vm.env_script %s does not exist" % env_script)
-    result = subprocess.run(["sh", "-c", '. "$0" >/dev/null 2>&1; env -0', env_script],
-                            capture_output=True, check=False)
+        raise ProgonError("config", "vm.env_script %s does not exist" % env_script)
+    # The script's own status, not that of `env`: a script that fails leaves a partial environment.
+    try:
+        result = subprocess.run(["sh", "-c", '. "$0" >/dev/null 2>&1 || exit "$?"; env -0', env_script],
+                                capture_output=True, check=False, stdin=subprocess.DEVNULL)
+    except OSError as exc:
+        raise ProgonError("config", "cannot run sh for vm.env_script %s: %s" % (env_script, exc.strerror or exc)) \
+            from None
     if result.returncode != 0:
-        raise ProgonError("server", "sourcing vm.env_script %s failed (exit %d)" % (env_script, result.returncode))
+        raise ProgonError("config", "sourcing vm.env_script %s failed (exit %d)" % (env_script, result.returncode))
     for item in result.stdout.split(b"\0"):
         if b"=" in item:
             key, value = item.split(b"=", 1)
             env[key.decode(errors="replace")] = value.decode(errors="replace")
     return env
+
+
+def local_transport(config):
+    """The SSH transport a run will use, once its local preconditions are checked: the env script sources and
+    `ssh` and `scp` are on the PATH of that environment. ProgonError (stage config, exit 64) otherwise."""
+    import shutil
+    env = load_environment(config.env_script)
+    missing = [tool for tool in ("ssh", "scp") if shutil.which(tool, path=env.get("PATH")) is None]
+    if missing:
+        raise ProgonError("config", "%s not on PATH%s; progon needs ssh and scp" % (
+            " and ".join(missing), " (after vm.env_script)" if config.env_script else ""))
+    return SshTransport(env)
 
 
 def scp_host(host):
@@ -182,9 +199,13 @@ class SshTransport:
         command = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=%d" % CONNECT_TIMEOUT, host,
                    " ".join(shlex.quote(a) for a in argv)]
         data = stdin if isinstance(stdin, bytes) else None
-        process = subprocess.Popen(command, env=self.env,
-                                   stdin=subprocess.PIPE if data is not None else (stdin or subprocess.DEVNULL),
-                                   stdout=stdout or subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            process = subprocess.Popen(command, env=self.env,
+                                       stdin=subprocess.PIPE if data is not None else (stdin or subprocess.DEVNULL),
+                                       stdout=stdout or subprocess.PIPE, stderr=subprocess.PIPE)
+        except OSError as exc:
+            raise ProgonError("config", "cannot run ssh: %s; progon needs ssh and scp on PATH"
+                                        % (exc.strerror or exc)) from None
         deadline = time.monotonic() + timeout
         while True:
             try:
@@ -209,6 +230,8 @@ class SshTransport:
                                     capture_output=True, env=self.env, timeout=timeout, check=False)
         except subprocess.TimeoutExpired:
             return "scp timed out after %d s" % timeout
+        except OSError as exc:
+            return "cannot run scp: %s" % (exc.strerror or exc)
         if result.returncode != 0:
             return "scp exit %d: %s" % (result.returncode, _one_line(result.stderr.decode(errors="replace")))
         return None
@@ -289,16 +312,22 @@ class Server:
         """Tell the host memory how a VM-choosing call went: a reply clears, a network failure counts, else nothing."""
         if self.memory is None or command not in REACH_COMMANDS:
             return
-        if error is None or not error.transport:
-            self.memory.answered(self.host)
-        elif reach.counts(error, command):
-            record = self.memory.failed(self.host, started, error.line())
-            if record is not None:
-                self._log(command, "unreachable, next probe %s UTC" % reach.clock_text(record["next_probe"]))
+        try:
+            if error is None or not error.transport:
+                self.memory.answered(self.host)
+            elif reach.counts(error, command):
+                record = self.memory.failed(self.host, started, error.line())
+                if record is not None:
+                    self._log(command, "unreachable, next probe %s UTC" % reach.clock_text(record["next_probe"]))
+        except OSError:
+            pass  # the memory only speeds up the next choice; a reply (an acquired grant) must not be lost to it
 
     def _log(self, command, text):
         if self.log:
-            self.log("%s %s: %s" % (self.label, command, text))
+            try:
+                self.log("%s %s: %s" % (self.label, command, text))
+            except OSError:
+                pass  # the call log is a record; a reply (an acquired grant) must not be lost to a failed write
 
     def hello(self, timeout=None):
         return self.call("hello", timeout=timeout)
@@ -311,7 +340,11 @@ class Server:
                                       "--project", request["project"], "--task", request["task"],
                                       "--cpu", _number(request["cpu"]), "--memory-mib", str(request["memory_mib"]),
                                       "--disk-mib", str(request["disk_mib"])])
-        return Grant(self, str(reply["grant_id"]), str(reply["token"]), reply)
+        if not all(isinstance(reply.get(key), str) and reply[key] for key in ("grant_id", "token")):
+            # No usable grant in the reply: as for no reply, the VM may hold one, which the choice reclaims.
+            raise self._failed("acquire", ServerError(self.label, "acquire", BAD_REPLY,
+                                                      "the reply names no grant_id and token"))
+        return Grant(self, reply["grant_id"], reply["token"], reply)
 
 
 def _number(value):
@@ -337,7 +370,10 @@ class Grant:
         if not setup:
             return self._call("image", ["--image", ref], interrupt=interrupt)
         body = json.dumps({"run": list(setup)}).encode()
-        return self._call("image", ["--image", ref, "--setup", "--network", network], stdin=body, interrupt=interrupt)
+        reply = self._call("image", ["--image", ref, "--setup", "--network", network], stdin=body, interrupt=interrupt)
+        if not isinstance(reply.get("image_tag"), str) or not reply["image_tag"]:
+            raise ServerError(self.server.label, "image", BAD_REPLY, "the reply of a build names no image_tag")
+        return reply
 
     def upload(self, archive, interrupt=None):
         """`archive` is a binary file holding the tar.gz of the sources."""

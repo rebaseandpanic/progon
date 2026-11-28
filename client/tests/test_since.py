@@ -1,16 +1,19 @@
 """`--since`: change sets from real git repositories, and the base rebuilt in a runner-like tree."""
 
 import os
+import shlex
 import shutil
+import signal
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
 from progon import since
 from progon.adapters.base import Adapter
 from progon.errors import ProgonError, UsageError
-from progon.script import SCRIPT_DIR, SINCE_PATCH, STAGE_FAILED_EXIT, Paths, generate
+from progon.script import SCRIPT_DIR, SINCE_PATCH, STAGE_FAILED_EXIT, STAGE_STOPPED, Paths, generate
 from progon.snapshot import build_snapshot, secret_of
 
 
@@ -74,6 +77,12 @@ class SinceTest(unittest.TestCase):
         self.assertEqual(result["base"], git(self.repo, "merge-base", "main", "HEAD").strip())
         self.assertEqual(result["changes"], {"a.txt": [[2, 2], [5, 5]], "new.txt": [[1, 2]]})
 
+    def test_every_line_of_a_new_file_counts_also_without_a_final_line_break(self):
+        (self.repo / "tail.txt").write_text("t1\nt2\nt3")  # git numbers `t3` as line 3
+        (self.repo / "one.txt").write_text("only")
+        changes = since.compute(Profile(self.repo), "main")["changes"]
+        self.assertEqual((changes["tail.txt"], changes["one.txt"]), ([[1, 3]], [[1, 1]]))
+
     def run_runner(self, prepare=(), spoil=None):
         """The runner script of a --since run over a snapshot of the work tree; returns (exit, stages, tree).
 
@@ -94,6 +103,47 @@ class SinceTest(unittest.TestCase):
         run = subprocess.run(["sh", "-c", text], capture_output=True, text=True, timeout=60)
         stages = [l.split("\t")[:2] for l in (self.root / "results/progon/stages.tsv").read_text().splitlines()]
         return run.returncode, stages, tree
+
+    @unittest.skipUnless(os.path.isdir("/proc/self"), "the stop reads the runner's process group from /proc")
+    def test_a_stop_during_a_git_step_of_the_since_stage_acts_at_once(self):
+        # A git step that hangs and ignores TERM (a slow `write-tree` on a big tree): the stop does not wait for it.
+        result = since.compute(Profile(self.repo), "main")
+        tree = self.root / "tree"
+        build_snapshot(Profile(self.repo).sources, tree, 10)
+        (tree / SCRIPT_DIR).mkdir()
+        (tree / SCRIPT_DIR / SINCE_PATCH).write_bytes(result["patch"])
+        paths = Paths(repo=str(tree), results=str(self.root / "results"), scratch=str(self.root / "scratch"))
+        text = generate(RunnerProfile(), RecordingAdapter(), {"since": {"ref": "main", "needs_patch": True}},
+                        "demo-mutation-20260101-000000-abcd", "fake", paths=paths)
+        bin_dir = self.root / "bin"
+        bin_dir.mkdir()
+        began = self.root / "began"
+        (bin_dir / "git").write_text('#!/bin/sh\ncase " $* " in *" write-tree "*) trap "" TERM; : > %s; '
+                                     'while :; do sleep 1; done ;; esac\nexec %s "$@"\n'
+                                     % (shlex.quote(str(began)), shutil.which("git")))
+        (bin_dir / "git").chmod(0o755)
+        env = dict(os.environ, PATH="%s%s%s" % (bin_dir, os.pathsep, os.environ["PATH"]))
+        process = subprocess.Popen(["sh", "-c", text], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                   start_new_session=True)
+
+        def kill_group():
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            process.wait()
+        self.addCleanup(kill_group)
+        deadline = time.monotonic() + 30
+        while not began.exists():
+            self.assertIsNone(process.poll(), "the runner ended before write-tree")
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.05)
+        stopped = time.monotonic()
+        process.send_signal(signal.SIGTERM)
+        self.assertEqual(process.wait(timeout=20), 143)
+        self.assertLess(time.monotonic() - stopped, 10)
+        stages = [l.split("\t")[:3] for l in (self.root / "results/progon/stages.tsv").read_text().splitlines()]
+        self.assertEqual(stages[-1], ["since", STAGE_STOPPED, "143"])
 
     def test_runner_rebuilds_the_base_and_keeps_the_tree(self):
         code, stages, tree = self.run_runner()
@@ -132,7 +182,7 @@ class SinceTest(unittest.TestCase):
         self.assertFalse((self.root / "results/fake").exists())
 
     def move_with_an_edit(self):
-        """Commit on `work`: calc/calc.go moved to mathx/calc.go with its first line edited (progon-19)."""
+        """Commit on `work`: calc/calc.go moved to mathx/calc.go with its first line edited."""
         body = "".join("func F%d() int { return %d }\n" % (n, n) for n in range(1, 21))
         git(self.repo, "stash", "-q", "-u")
         (self.repo / "calc").mkdir()
@@ -146,7 +196,7 @@ class SinceTest(unittest.TestCase):
         git(self.repo, "stash", "pop", "-q")
 
     def test_a_moved_file_counts_only_its_edited_lines(self):
-        # progon-19: the move's source path was not in the change set, so the moved file counted as all new.
+        # The move's source path belongs to the change set: without it the moved file would count as all new.
         self.move_with_an_edit()
         result = since.compute(Profile(self.repo), "before-move")
         self.assertEqual(result["changes"]["mathx/calc.go"], [[1, 1]])

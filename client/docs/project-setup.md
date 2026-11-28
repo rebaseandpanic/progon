@@ -15,7 +15,8 @@ progon not installed or not configured yet: [agent-runbook.md](agent-runbook.md)
 | more `*.toml` | yes | other projects of the same repository (one profile per project) |
 | `config.local.toml` | **no** (add to `.gitignore`) | optional site config (VM hosts, root) |
 
-`<project>` is the name you type: `progon api unit` reads `.progon/api.toml`.
+`<project>` is the name you type: `progon api unit` reads `.progon/api.toml`. It cannot be the name of a progon
+command (`show`, `status`, `wait`, `cancel`, `list`, `check`, `update`, `version`, `help`).
 Run progon from the repository root. progon reads one config file, not a merge: `$PROGON_CONFIG`, else
 `./.progon/config.local.toml` when it exists, else `$XDG_CONFIG_HOME/progon/config.toml`
 (`~/.config/progon/config.toml`); see [configuration.md](configuration.md).

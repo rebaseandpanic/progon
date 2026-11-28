@@ -68,7 +68,7 @@ class PrepareEnvTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, directory)
         steps = ["sh -c 'echo \"IMAGE=reg/x@sha256:ab\" >> \"$PROGON_ENV\"; echo \"A B=1\" >> \"$PROGON_ENV\"; echo no-equals >> \"$PROGON_ENV\"; "
                  "echo \"9X=1\" >> \"$PROGON_ENV\"; echo \"LAST=1\" | tr -d \"\\n\" >> \"$PROGON_ENV\"'"]
-        text = "\n".join(["set -u", 'P=%s' % directory] + script.PREPARE_ENV_BEGIN + steps + script.PREPARE_ENV_LOAD
+        text = "\n".join(["set -u", 'P=%s' % directory] + script.PREPARE_ENV_BEGIN + steps + script.prepare_env_load(object())
                          + ['printf "%s|%s|%s\\n" "$IMAGE" "${LAST:-}" "$(env | grep -c "^A B")"'])
         result = subprocess.run(["sh", "-c", text], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -131,7 +131,7 @@ class RunnerImageTest(unittest.TestCase):
         class Recorder:
             def call(self, command, args, **kwargs):
                 calls.append((command, list(args), kwargs.get("stdin")))
-                return {}
+                return {"image_tag": "progon-image:built"}  # what a build's reply names
 
         grant = server.Grant(Recorder(), "g", "t")
         grant.image("node:22")

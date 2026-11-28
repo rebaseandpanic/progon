@@ -153,6 +153,8 @@ results stay in the run directory, whatever its stages wrote:
 
 - a stage that had begun and had not ended when the runner exited fails with
   `the runner exited during stage <stage> (container exit <N>[, OOM-killed])`;
+  stopped by SIGTERM or SIGINT (its stage row `stopped`), with `the runner was
+  stopped by a signal during stage <stage> (it exited 143; container exit <N>)`;
 - with every stage ended and none failed, the script ends only one way: after the
   test stage and every stage after it (a wrapper's `finalize`, the baseline) it
   writes `done` to `progon/phase.txt` and exits 0 when the tests exited 0, 1 when
@@ -209,7 +211,9 @@ readiness wait `fixture <name>: waiting for ready, <elapsed>/<limit> s, last:
 In this order, the first that applies:
 
 1. a failed stage, the first one in `stages`: `TIMEOUT` (3) when it is a timeout,
-   `CANCELLED` (2) when cancelled, else `INFRASTRUCTURE FAILURE` (2);
+   `CANCELLED` (2) when cancelled, `CONFIGURATION ERROR` (64) for stage `config` or
+   `profile` (the caller's setup: a netrc file gone, no `ssh`, a VM that refuses this
+   client's protocol), else `INFRASTRUCTURE FAILURE` (2);
 2. a test with `rawStatus` `timeout`: `TIMEOUT` (3);
 3. a counted failure: `FAILED` (1);
 4. a test run (no `mutation`) without a passed test: `NOT GREEN (no test executed)` (1);

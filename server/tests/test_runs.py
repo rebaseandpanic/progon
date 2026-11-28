@@ -4,13 +4,16 @@ import base64
 import io
 import json
 import os
+import resource
 import stat
 import tarfile
+import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from progon_server import runs, store
-from tests.support import IMAGE_PATH, SERVER_TOML, Site, make_tar
+from tests.support import IMAGE_PATH, SERVER_TOML, Site, force_remove, make_tar
 
 MIB = 1024 * 1024
 
@@ -157,15 +160,28 @@ class SecretTest(unittest.TestCase):
         self.site = Site(self)
         self.grant = self.site.grant()
 
-    def test_netrc_is_stored_privately_and_mounted_read_only(self):
+    def test_netrc_is_readable_by_the_runner_only_and_mounted_read_only(self):
+        # The runner (uid 4321 here) is not the server: it reads the file through a group of the run container.
         code, document, _ = self.site.call("secret", *self.site.cred(self.grant), "--kind", "netrc",
                                            stdin=b"machine example login a password b\n")
         self.assertEqual((code, document["kind"]), (0, "netrc"))
         netrc = self.site.root / "runs" / self.grant["grant_id"] / "home" / ".netrc"
-        self.assertEqual(stat.S_IMODE(netrc.stat().st_mode), 0o600)
         self.assertEqual(self.site.start(self.grant)[0], 0)
-        mounts = option_values(self.site.docker.created[0], "--mount")
+        created = self.site.docker.created[0]
+        mounts = option_values(created, "--mount")
         self.assertIn("type=bind,src=%s,dst=/work/home/.netrc,readonly" % netrc, mounts)
+        groups = {int(option_values(created, "--user")[0].split(":")[1])}
+        groups |= {int(value) for value in option_values(created, "--group-add")}
+        info = netrc.stat()
+        self.assertIn(info.st_gid, groups)
+        self.assertEqual(stat.S_IMODE(info.st_mode), 0o640)
+
+    def test_netrc_of_a_runner_with_the_servers_uid_is_its_own(self):
+        site = Site(self, SERVER_TOML.replace("runner_uid = 4321", "runner_uid = %d" % os.getuid()))
+        grant = site.grant()
+        site.ok(site.call("secret", *site.cred(grant), "--kind", "netrc", stdin=b"machine example\n"))
+        netrc = site.root / "runs" / grant["grant_id"] / "home" / ".netrc"
+        self.assertEqual(stat.S_IMODE(netrc.stat().st_mode), 0o600)
 
     def test_secret_over_64_kib_is_refused(self):
         code, document, _ = self.site.call("secret", *self.site.cred(self.grant), "--kind", "netrc",
@@ -337,6 +353,23 @@ class WaitLiveStopTest(unittest.TestCase):
         self.assertEqual(base64.b64decode(document["files"]["out.txt"]["tail_b64"]), b"def")
         self.assertIsNone(document["files"]["absent.txt"]["size"])
 
+    def test_live_reads_a_deep_file_with_few_descriptors_to_spare(self):
+        # The way down keeps one directory open at a time: a file 200 levels deep is read with 64 descriptors free.
+        self.site.ok(self.site.start(self.grant))
+        results = self.site.root / "runs" / self.grant["grant_id"] / "results"
+        relative = "/".join(["d"] * 200) + "/log.txt"
+        (results / relative).parent.mkdir(parents=True)
+        (results / relative).write_bytes(b"deep tail")
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        resource.setrlimit(resource.RLIMIT_NOFILE, (len(os.listdir("/proc/self/fd")) + 64, hard))
+        try:
+            code, document, _ = self.site.call("live", *self.cred, "--file", relative, "--max-bytes", "4")
+        finally:
+            resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
+        self.assertEqual(code, 0, document)
+        self.assertEqual((document["files"][relative]["size"], base64.b64decode(document["files"][relative]["tail_b64"])),
+                         (9, b"tail"))
+
     def test_live_refuses_paths_outside_results(self):
         code, document, _ = self.site.call("live", *self.cred, "--file", "../.owner", "--max-bytes", "10")
         self.assertEqual((code, document["error"]["code"]), (2, "invalid_arguments"))
@@ -375,6 +408,42 @@ class ResultsTest(unittest.TestCase):
         self.assertNotIn("owner-link", members)
         self.assertEqual(len(runner_log), 4096)
         self.assertEqual(runner_log[-1000:], log[-1000:])
+
+    def test_results_are_collected_while_another_run_directory_is_unreadable(self):
+        site = Site(self)
+        grant = site.grant()
+        site.ok(site.start(grant))
+        workdir = site.root / "runs" / grant["grant_id"]
+        (workdir / "results" / "report.xml").write_bytes(b"<testsuite/>")
+        os.chmod(workdir / "repo", 0)
+        self.addCleanup(os.chmod, workdir / "repo", 0o700)
+        code, _, raw = site.call("results", *site.cred(grant))
+        self.assertEqual(code, 0)
+        with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as archive:
+            self.assertIn("report.xml", archive.getnames())
+
+    def test_a_results_directory_swapped_for_a_symlink_never_changes_a_path_elsewhere(self):
+        # results/ is made again while the run may still run: the run removed it, and swaps the new one for a link.
+        site = Site(self)
+        grant = site.grant()
+        site.ok(site.start(grant))
+        workdir = site.root / "runs" / grant["grant_id"]
+        os.rmdir(workdir / "results")
+        outside = Path(tempfile.mkdtemp(prefix="progon-outside-"))
+        self.addCleanup(force_remove, outside)
+        os.chmod(outside, 0o700)
+        real_mkdir = os.mkdir
+
+        def mkdir(path, mode=0o777, *, dir_fd=None):
+            real_mkdir(path, mode, dir_fd=dir_fd)
+            if os.path.basename(os.fspath(path)) == "results":  # the run's swap, right after the mkdir
+                os.rmdir(path, dir_fd=dir_fd)
+                os.symlink(outside, path, dir_fd=dir_fd)
+
+        with mock.patch("os.mkdir", mkdir):
+            code, document, _ = site.call("results", *site.cred(grant))
+        self.assertEqual((code, document["error"]["code"]), (3, "unsafe_path"))
+        self.assertEqual(stat.S_IMODE(outside.stat().st_mode), 0o700)
 
 
 if __name__ == "__main__":

@@ -72,8 +72,9 @@ class Docker:
         return sorted({line.strip() for line in output.splitlines() if line.strip() and "<none>" not in line})
 
     def untag_image(self, tag):
-        """Remove one tag (never forced): the image goes only with its last tag and when nothing uses it."""
-        return self.run(["image", "rm", tag], timeout=120, check=False).returncode == 0
+        """Remove one tag (never forced, never pruning untagged parents, which may be another's): the image goes only
+        with its last tag and when nothing uses it."""
+        return self.run(["image", "rm", "--no-prune", tag], timeout=120, check=False).returncode == 0
 
     def pull(self, ref, platform, timeout):
         """`docker pull` with the host's registry credentials; docker_error (with stderr) or docker_unavailable."""
@@ -86,9 +87,17 @@ class Docker:
             args += ["--label", "%s=%s" % (key, value)]
         self.run([*args, "-"], timeout=timeout, input_bytes=dockerfile.encode())
 
-    def remove_image(self, ref):
-        """Remove an image with all its tags; False when Docker refuses (for example, still in use)."""
-        return self.run(["image", "rm", "--force", ref], timeout=120, check=False).returncode == 0
+    def list_dangling_images(self, labels):
+        """Ids of the images without a tag that carry every label in `labels`."""
+        args = ["image", "ls", "-q", "--no-trunc", "--filter", "dangling=true"]
+        for label in labels:
+            args += ["--filter", "label=" + label]
+        return sorted(set(self._ids(args)))
+
+    def remove_image(self, image_id):
+        """`docker image rm --no-prune <id>`, never forced: the daemon refuses while a container uses the image or
+        several references name it, and leaves its untagged parents (they may be another's). False when it refuses."""
+        return self.run(["image", "rm", "--no-prune", image_id], timeout=120, check=False).returncode == 0
 
     # ---- containers ---------------------------------------------------------
 
@@ -162,7 +171,7 @@ class Docker:
                 total += len(chunk)
                 chunks.append(chunk)
                 kept += len(chunk)
-                while kept - len(chunks[0]) >= max_bytes:
+                while chunks and kept - len(chunks[0]) >= max_bytes:
                     kept -= len(chunks.popleft())
         finally:
             process.stdout.close()
@@ -173,6 +182,15 @@ class Docker:
                 process.wait()
         data = b"".join(chunks)
         return data[-max_bytes:] if max_bytes > 0 else b"", total
+
+    def labelled_grants(self, key):
+        """Grant ids (values of label `key`) that some container, network or volume carries."""
+        found = set()
+        for args in (["ps", "-a", "--filter", "label=" + key, "--format", '{{.Label "%s"}}' % key],
+                     ["network", "ls", "--filter", "label=" + key, "--format", '{{.Label "%s"}}' % key],
+                     ["volume", "ls", "--filter", "label=" + key, "--format", '{{.Label "%s"}}' % key]):
+            found.update(line.strip() for line in self.run(args).stdout.decode().splitlines() if line.strip())
+        return found
 
     # ---- networks and volumes -------------------------------------------------
 

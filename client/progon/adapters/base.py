@@ -29,6 +29,8 @@ def wrapper_option(value, fail, key):
 # The `finalize` stage of a fenced wrapper run: the wrapper itself closes the broker's end-of-run fence, drains,
 # waits and attests (`progon-quiesce close`, `wait`, `verified`); progon checks the broker's own record of it.
 # Exit codes of the wrapper: 70 the guard stopped the tool, 71 the project's final verification failed.
+# Seconds `progon-quiesce status` may take to answer in the finalize stage.
+FENCE_STATUS_SECONDS = 120
 FENCE_FINALIZE = (
     "stage_begin finalize",
     'fin_log="$P/finalize.log"; : > "$fin_log"',
@@ -36,7 +38,10 @@ FENCE_FINALIZE = (
     '  70) echo "the wrapper reported a fatal guard (exit 70): the tool was stopped; its raw reports are kept" >> "$fin_log"; stage_fail 70 ;;',
     '  71) echo "the wrapper reported that the final verification failed (exit 71)" >> "$fin_log"; stage_fail 71 ;;',
     "esac",
-    'fence_status=$(progon-quiesce status 2>> "$fin_log") || { echo "progon-quiesce status failed" >> "$fin_log"; stage_fail 1; }',
+    # Bounded and waited for in the background (script.py, progon_bounded), read from a file: a stop acts while the
+    # broker answers, and a broker that does not answer fails the stage.
+    'progon_bounded "$(( $(date +%%s) + %d ))" progon-quiesce status > "$W/fence-status" 2>> "$fin_log" || { echo "progon-quiesce status failed or did not answer within %d s" >> "$fin_log"; stage_fail 1; }' % (FENCE_STATUS_SECONDS, FENCE_STATUS_SECONDS),
+    'fence_status=$(cat "$W/fence-status")',
     "for fence_key in closed_at waited_ok_at verified_at; do",
     '  case "$fence_status" in',
     '    *\\"$fence_key\\":\\ \\"*) ;;',

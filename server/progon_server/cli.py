@@ -7,7 +7,9 @@ Exit codes: 0 ok, 2 usage, 3 credential, 4 state, 10 retryable, 12 infrastructur
 
 import argparse
 import ast
+import importlib
 import json
+import pkgutil
 import sys
 import traceback
 import zipfile
@@ -231,4 +233,16 @@ def _record_refusal(ctx, args, exc):
 
 def run():
     """Entry point of the zipapp."""
+    preload()
     sys.exit(main(sys.argv[1:]))
+
+
+def preload():
+    """Import every module of the package now. Python reads a module from the zipapp when it is first imported, at
+    the offsets of the archive it opened at start, but by path: once an install renamed a new pyz into place, a
+    later first import would read the new file at the old offsets. With every module loaded at start, a running
+    command or broker never reads the archive again."""
+    package = sys.modules[__package__]
+    for module in pkgutil.walk_packages(package.__path__, __package__ + "."):
+        if module.name != __package__ + ".__main__":
+            importlib.import_module(module.name)

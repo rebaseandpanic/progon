@@ -112,5 +112,67 @@ class VmSettingsTest(ConfigCase):
         self.assertEqual(self.config_error('[vm]\nhosts = ["a@h1"]\nroot = "srv/p"\n').stage, "config")
 
 
+class RelativePathsTest(ConfigCase):
+    """Relative paths are made absolute against the current directory once, when the config is loaded: a background
+    supervisor works from its run directory, where they would name other files."""
+
+    def test_paths_from_the_environment_and_from_the_file_become_absolute(self):
+        (self.workspace / "conf").mkdir()
+        (self.workspace / "conf" / "progon.toml").write_text(
+            '[vm]\nenv_script = "ssh-env.sh"\n[run]\nhome = "state"\nprofile_path = ["profiles"]\n')
+        os.environ.update({"PROGON_CONFIG": "conf/progon.toml", "PROGON_OWNER": "o"})
+        config = load_config()
+        here = Path.cwd()
+        self.assertEqual((config.source, config.env_script, config.home, config.profile_path),
+                         (str(here / "conf/progon.toml"), str(here / "ssh-env.sh"), here / "state", [here / "profiles"]))
+        os.environ.update({"PROGON_HOME": "env-state", "PROGON_ENV_SCRIPT": "env.sh", "PROGON_PROFILE_PATH": "a:b"})
+        config = load_config()
+        self.assertEqual((config.env_script, config.home, config.profile_path),
+                         (str(here / "env.sh"), here / "env-state", [here / "a", here / "b"]))
+
+    def test_a_background_supervisor_gets_the_absolute_paths_in_its_environment(self):
+        os.environ.update({"PROGON_HOME": "state", "PROGON_ENV_SCRIPT": "env.sh", "PROGON_PROFILE_PATH": "p",
+                           "PROGON_NETRC_FILE": "netrc", "PROGON_OWNER": "o"})
+        (self.workspace / ".progon" / "config.local.toml").write_text(LOCAL)
+        config = load_config()
+        here = Path.cwd()
+        env = config.child_environment(os.environ)
+        self.assertEqual({k: env[k] for k in ("PROGON_CONFIG", "PROGON_HOME", "PROGON_ENV_SCRIPT",
+                                              "PROGON_PROFILE_PATH", "PROGON_NETRC_FILE")},
+                         {"PROGON_CONFIG": str(here / ".progon" / "config.local.toml"),
+                          "PROGON_HOME": str(here / "state"), "PROGON_ENV_SCRIPT": str(here / "env.sh"),
+                          "PROGON_PROFILE_PATH": str(here / "p"), "PROGON_NETRC_FILE": str((here / "netrc").resolve())})
+        os.chdir(self.root)  # what the supervisor loads from elsewhere names the same files
+        with mock.patch.dict(os.environ, env):
+            again = load_config()
+        self.assertEqual((again.source, again.home, again.env_script, again.profile_path, again.netrc_file),
+                         (config.source, config.home, config.env_script, config.profile_path, config.netrc_file))
+
+    def test_a_supervisor_in_its_run_directory_reads_the_relative_paths_of_the_file_as_the_parent_did(self):
+        (self.workspace / ".progon" / "config.local.toml").write_text(
+            '[vm]\nhosts = ["a@h1"]\nroot = "/srv/p"\nenv_script = "ssh-env.sh"\n'
+            '[run]\nowner = "o"\nhome = "state"\nprofile_path = ["profiles"]\nnetrc_file = "netrc"\n')
+        config = load_config()
+        here = Path.cwd()
+        env = config.child_environment(os.environ)
+        run_dir = self.root / "home" / "runs" / "demo-unit-1"
+        run_dir.mkdir(parents=True)
+        os.chdir(run_dir)
+        with mock.patch.dict(os.environ, env, clear=True):
+            again = load_config()
+        self.assertEqual((again.source, again.home, again.env_script, again.profile_path, again.netrc_file),
+                         (config.source, config.home, config.env_script, config.profile_path, config.netrc_file))
+        self.assertEqual((again.home, again.env_script), (here / "state", str(here / "ssh-env.sh")))
+
+    def test_a_section_that_is_not_a_table_or_a_value_that_is_not_a_string_is_a_configuration_error(self):
+        os.environ["PROGON_OWNER"] = "o"
+        for text in ('vm = "x"\n', '[run]\nhome = 3\n', '[run]\nowner = []\n', '[vm]\nenv_script = false\n'):
+            with self.subTest(text=text):
+                (self.workspace / ".progon" / "config.local.toml").write_text(text)
+                with self.assertRaises(ProgonError) as caught:
+                    load_config()
+                self.assertEqual((caught.exception.stage, caught.exception.exit_code), ("config", EXIT_USAGE))
+
+
 if __name__ == "__main__":
     unittest.main()

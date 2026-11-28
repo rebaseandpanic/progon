@@ -38,6 +38,13 @@ def _expand(path):
         raise ProgonError("config", "%s: %s" % (path, NO_HOME)) from None
 
 
+def _absolute(path):
+    """`path` with `~` expanded and made absolute against the current directory, once, as the config is loaded: a
+    background run and every part of a split run work from their run directory, where a relative path names
+    another file."""
+    return Path.cwd() / _expand(path)
+
+
 def default_config_path():
     """The config file: $PROGON_CONFIG, else ./.progon/config.local.toml if it exists, else the user config.
 
@@ -47,7 +54,7 @@ def default_config_path():
     """
     explicit = os.environ.get("PROGON_CONFIG")
     if explicit:
-        return _expand(explicit)
+        return _absolute(explicit)
     local = Path.cwd() / LOCAL_CONFIG
     if local.is_file():
         return local
@@ -57,7 +64,7 @@ def default_config_path():
 
 def default_home():
     base = os.environ.get("XDG_CACHE_HOME") or os.path.join(_home(), ".cache")
-    return Path(base) / "progon"
+    return _absolute(Path(base) / "progon")
 
 
 class Config:
@@ -110,6 +117,24 @@ class Config:
         read_netrc(self.netrc_file)
         return self.netrc_file
 
+    def child_environment(self, environ):
+        """`environ` for a progon started from a run directory (a background supervisor): the config file and the
+        paths this config resolved, as absolute values in the variables that win over the file. The file's own
+        relative paths would resolve against the run directory there."""
+        env = dict(environ)
+        if self.source != "environment":
+            env["PROGON_CONFIG"] = self.source
+        absolute = {"PROGON_HOME": str(self.home), "PROGON_ENV_SCRIPT": self.env_script,
+                    # A lone separator is an empty path that still wins over the file's.
+                    "PROGON_PROFILE_PATH": os.pathsep.join(str(p) for p in self.profile_path) or os.pathsep,
+                    "PROGON_NETRC_FILE": self.netrc_file}
+        for name, value in absolute.items():
+            if value:
+                env[name] = value
+            else:
+                env.pop(name, None)  # unset here too: an empty variable does not win over the file
+        return env
+
     @property
     def runs_dir(self):
         return self.home / "runs"
@@ -140,7 +165,7 @@ def _string_list(value, key, source):
 
 
 def load_config(path=None):
-    path = Path(path) if path else default_config_path()
+    path = _absolute(path) if path else default_config_path()
     data = {}
     source = "environment"
     if path.is_file():
@@ -155,6 +180,13 @@ def load_config(path=None):
         raise ProgonError("config", "%s: unknown section(s): %s" % (source, ", ".join(sorted(unknown))))
     vm = data.get("vm", {})
     run = data.get("run", {})
+    for name, section in (("vm", vm), ("run", run)):
+        if not isinstance(section, dict):
+            raise ProgonError("config", "%s: [%s] must be a table" % (source, name))
+    for name, section, keys in (("vm", vm, ("env_script",)), ("run", run, ("owner", "home"))):
+        for key in keys:
+            if key in section and (not isinstance(section[key], str) or not section[key]):
+                raise ProgonError("config", "%s: %s.%s must be a non-empty string" % (source, name, key))
     for section, allowed in ((vm, {"hosts", "root", "env_script"}),
                              (run, {"owner", "home", "profile_path", "notify_command", "netrc_file"})):
         extra = set(section) - allowed
@@ -171,16 +203,16 @@ def load_config(path=None):
         raise ProgonError("config", "%s: vm.root must be an absolute path on the VMs" % source)
     env_script = os.environ.get("PROGON_ENV_SCRIPT") or vm.get("env_script")
     if env_script:
-        env_script = str(_expand(env_script))
+        env_script = str(_absolute(env_script))
     owner = os.environ.get("PROGON_OWNER") or run.get("owner") or None  # default: Config.owner
     home = os.environ.get("PROGON_HOME") or run.get("home")
-    home = _expand(home) if home else default_home()
+    home = _absolute(home) if home else default_home()
     profile_path = run.get("profile_path", [])
     if profile_path:
         profile_path = _string_list(profile_path, "run.profile_path", source)
     if os.environ.get("PROGON_PROFILE_PATH"):
         profile_path = [p for p in os.environ["PROGON_PROFILE_PATH"].split(os.pathsep) if p]
-    profile_path = [_expand(p) for p in profile_path]
+    profile_path = [_absolute(p) for p in profile_path]
     notify = run.get("notify_command")
     if notify is not None:
         notify = _string_list(notify, "run.notify_command", source)
@@ -188,5 +220,5 @@ def load_config(path=None):
     if netrc_file is not None and (not isinstance(netrc_file, str) or not netrc_file):
         raise ProgonError("config", "%s: run.netrc_file must be a path" % source)
     if netrc_file:
-        netrc_file = str((Path.cwd() / _expand(netrc_file)).resolve())
+        netrc_file = str(_absolute(netrc_file).resolve())
     return Config(hosts, root, env_script, owner, home, profile_path, notify, source, netrc_file)

@@ -2,7 +2,7 @@
 
 Each run lives in `<home>/runs/<run-id>/`:
   plan.json      what the supervisor executes (no secrets)
-  state.json     prepared / starting / running / finished, pid, exit code, timestamps
+  state.json     prepared / starting / running / finished, pid and its start time, exit code, timestamps
   state.lock     serializes the writers of state.json (the starting client and the supervisor)
   progress.log   progress lines of a background run
   summary.txt    the printed summary
@@ -21,6 +21,7 @@ import json
 import os
 import secrets
 import shutil
+import subprocess
 import tempfile
 import time
 from pathlib import Path
@@ -186,7 +187,54 @@ def remove_tree(path):
         shutil.rmtree(path, ignore_errors=True)
 
 
-def process_alive(pid):
+# A pid names the run's own process only while the process with that pid is the one that started then: once the
+# supervisor is gone its pid can be reused by any process. Its identity is its start, read exactly: the boot's id and
+# the start in clock ticks after it from /proc (Linux), else the start time `ps -o lstart=` prints (to the second).
+PS_TIMEOUT = 10
+
+
+def process_identity(pid):
+    """The identity of the running process `pid` (`proc:<boot id>:<ticks>` or `ps:<start>`), or None when it is gone, a
+    zombie, or this system tells neither."""
+    identity = _proc_identity(pid)
+    return identity if identity is not None else _ps_identity(pid)
+
+
+def _proc_identity(pid):
+    try:
+        with open("/proc/%d/stat" % int(pid), encoding="ascii", errors="replace") as handle:
+            fields = handle.read().rpartition(")")[2].split()
+    except (OSError, ValueError, TypeError):
+        return None
+    # After the command name in parentheses: the state (field 3 of proc(5)), ..., the start (field 22) is the 20th.
+    if len(fields) < 20 or fields[0] in ("Z", "X") or not fields[19].isdigit():
+        return None
+    # The start counts from the boot: with the boot's id, a state kept over a reboot names no process of this one.
+    try:
+        with open("/proc/sys/kernel/random/boot_id", encoding="ascii", errors="replace") as handle:
+            boot = handle.read().strip()
+    except OSError:
+        boot = ""
+    return "proc:%s:%s" % (boot, fields[19])
+
+
+def _ps_identity(pid):
+    if os.path.isdir("/proc/self"):
+        return None  # /proc answers for every process here: a pid it does not show is gone
+    try:
+        result = subprocess.run(["ps", "-o", "stat=", "-o", "lstart=", "-p", str(int(pid))], capture_output=True,
+                                stdin=subprocess.DEVNULL, timeout=PS_TIMEOUT, check=False)
+    except (OSError, ValueError, TypeError, subprocess.TimeoutExpired):
+        return None
+    state, _, start = result.stdout.decode(errors="replace").strip().partition(" ")
+    if result.returncode != 0 or not start.strip() or state.startswith("Z"):
+        return None
+    return "ps:" + " ".join(start.split())
+
+
+def process_alive(pid, identity=None):
+    """Whether the process `pid` runs and, with `identity` (its `process_identity` when it was recorded), is that
+    same process. Without a recorded identity (a state written by an older progon) a running pid counts as alive."""
     if not pid:
         return False
     try:
@@ -194,5 +242,71 @@ def process_alive(pid):
     except ProcessLookupError:
         return False
     except PermissionError:
+        pass  # a process of another user: never the run's own supervisor when an identity was recorded
+    if identity is None:
         return True
-    return True
+    return process_identity(pid) == identity
+
+
+def run_alive(state):
+    """Whether the supervisor a run's state records is still that run's process. Without an identity (an older
+    progon wrote the state, or this system told no process start) the process that has its pid now is not proven
+    to be it: not alive (`unidentified` tells that from gone)."""
+    if state.get("pid_identity") is None:
+        return False
+    return process_alive(state.get("pid"), state["pid_identity"])
+
+
+def settled_state(run_dir):
+    """The run's state, read again when it says running but its supervisor is not (proven) alive: the supervisor
+    writes `finished` and exits, and a state read before that must not make a finished run look lost."""
+    state = read_state(run_dir)
+    if state.get("status") in ("running", "starting") and not run_alive(state):
+        state = read_state(run_dir)
+    return state
+
+
+def unidentified(state):
+    """Whether a run's pid runs a process that cannot be proven to be, or not to be, its supervisor."""
+    pid = state.get("pid")
+    if not pid or not process_alive(pid):
+        return False
+    return "pid_identity" not in state or state["pid_identity"] is None or process_identity(pid) is None
+
+
+def signal_run(state, signum):
+    """Send `signum` to the run's supervisor only when it is provably that process: "sent", "gone" (no such process
+    any more), or "unknown" (its identity was not recorded or cannot be read: nothing is sent). On Linux the signal
+    goes through a pidfd opened before the identity is checked, so a pid reused meanwhile is never hit."""
+    pid, identity = state.get("pid"), state.get("pid_identity")
+    if not pid or not process_alive(pid):
+        return "gone"
+    if identity is None:
+        return "unknown"
+    pidfd_open = getattr(os, "pidfd_open", None)
+    if pidfd_open is not None:
+        try:
+            fd = pidfd_open(pid)
+        except ProcessLookupError:
+            return "gone"
+        except OSError:
+            fd = None  # no pidfd on this kernel
+        if fd is not None:
+            try:
+                current = process_identity(pid)
+                if current != identity:
+                    return "gone" if current is not None or not process_alive(pid) else "unknown"
+                import signal as signals
+                signals.pidfd_send_signal(fd, signum)
+                return "sent"
+            except ProcessLookupError:
+                return "gone"
+            finally:
+                os.close(fd)
+    current = process_identity(pid)
+    if current is None:
+        return "gone" if not process_alive(pid) else "unknown"
+    if current != identity:
+        return "gone"
+    os.kill(pid, signum)
+    return "sent"

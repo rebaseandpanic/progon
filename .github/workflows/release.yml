@@ -196,6 +196,7 @@ jobs:
               echo "progon-server $got"
               cp server/dist/progon-server.pyz "$assets/progon-server.pyz"
               cp server/scripts/install.sh "$assets/install.sh"
+              cp server/scripts/rollout.sh "$assets/rollout.sh"
               ;;
           esac
 

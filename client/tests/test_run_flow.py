@@ -8,11 +8,12 @@ import signal
 import tarfile
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
-from progon import archive, model, reach, store
+from progon import archive, install, model, reach, store
 from progon.config import Config
-from progon.errors import EXIT_GREEN, EXIT_INFRASTRUCTURE, EXIT_TIMEOUT
+from progon.errors import EXIT_GREEN, EXIT_INFRASTRUCTURE, EXIT_TIMEOUT, EXIT_USAGE
 from progon.orchestrate import CALLS_LOG, supervise
 from progon.summary import verdict
 
@@ -174,6 +175,19 @@ class RunFlowTest(RunFlowCase):
         self.assertEqual(report["meta"]["cleanup"], "released")
         self.assertFalse([s for s in report["stages"] if s["name"] == "release"])
 
+    def test_a_retry_notice_that_cannot_be_printed_does_not_stop_the_release(self):
+        replies = default_replies()
+        replies["release"] = [fail("cleanup_pending", 10, {"cause": "cleanup_running"}), ok(state="released")]
+        fake = FakeServer(self.clock, replies)
+
+        def emit(line, final=False):
+            if line.startswith("release:"):
+                raise OSError(28, "No space left on device")  # a background run's progress.log on a full disk
+        code = supervise(self.config, self.run_dir, emit, transport=fake, clock=self.clock)
+        report = model.read_report(self.run_dir / "report.json")
+        self.assertEqual((code, report["meta"]["cleanup"]), (EXIT_GREEN, "released"))
+        self.assertEqual([c for c in fake.commands() if c == "release"], ["release", "release"])
+
     def release_failed(self, reply):
         replies = default_replies()
         replies["release"] = reply
@@ -216,6 +230,69 @@ class RunFlowTest(RunFlowCase):
         self.assertEqual(fake.commands()[-2:], ["release", "diagnostics"])  # the final diagnostics follow the release
         self.assertNotIn("wait", fake.commands())
 
+    def test_a_build_reply_without_its_image_tag_fails_the_image_stage_and_releases(self):
+        replies = default_replies()
+        replies["image"] = ok(image_id="sha256:1")  # a build must name the image it made
+        fake = FakeServer(self.clock, replies)
+        code, report = self.run_with(fake, dict(SPEC, image_setup=["apt-get install -y make"]))
+        self.assertEqual((code, self.failed(report)["name"]), (EXIT_INFRASTRUCTURE, "image"))
+        self.assertIn("release", fake.commands())
+        self.assertNotIn("start", fake.commands())
+
+    def test_an_unexpected_error_during_the_run_still_ends_it_with_a_report_and_releases_the_grant(self):
+        class Crashing(FakeServer):
+            def run(self, host, argv, stdin=None, stdout=None, timeout=60, interrupt=None):
+                if argv[2] == "start":
+                    self.calls.append((host, "start"))
+                    raise RuntimeError("a defect")
+                return super().run(host, argv, stdin, stdout, timeout, interrupt)
+
+        fake = Crashing(self.clock, default_replies())
+        code, report = self.run_with(fake)
+        failed = self.failed(report)
+        self.assertEqual((code, failed["name"]), (EXIT_INFRASTRUCTURE, "server"))
+        self.assertIn("RuntimeError: a defect", failed["reason"])
+        self.assertEqual(store.read_state(self.run_dir)["status"], "finished")
+        self.assertEqual(fake.commands()[-2:], ["release", "diagnostics"])
+
+    def test_an_error_while_finishing_still_ends_the_run_finished_with_a_report(self):
+        with mock.patch("progon.orchestrate._keep_state", side_effect=RuntimeError("a defect")):
+            code, report = self.run_with(FakeServer(self.clock, default_replies()))
+        self.assertEqual((code, self.failed(report)["name"]), (EXIT_INFRASTRUCTURE, "collection"))
+        self.assertEqual(store.read_state(self.run_dir)["status"], "finished")
+        self.assertTrue((self.run_dir / "summary.txt").is_file())
+
+    def test_a_call_log_that_cannot_be_written_neither_loses_the_grant_nor_fails_the_run(self):
+        (self.run_dir / CALLS_LOG).mkdir(parents=True)  # every write fails, the one of `acquire: ok` too
+        fake = FakeServer(self.clock, default_replies())
+        code, _ = self.run_with(fake)
+        self.assertEqual(code, EXIT_GREEN)
+        self.assertEqual(fake.commands()[-2:], ["release", "diagnostics"])
+
+    def test_a_summary_that_cannot_be_printed_still_leaves_the_run_finished(self):
+        def emit(line, final=False):
+            if final:
+                raise OSError(28, "No space left on device")
+        code = supervise(self.config, self.run_dir, emit, transport=FakeServer(self.clock, default_replies()),
+                         clock=self.clock)
+        self.assertEqual(code, EXIT_GREEN)
+        self.assertEqual(store.read_state(self.run_dir)["status"], "finished")
+
+    def test_an_error_right_after_the_acquire_still_releases_the_grant(self):
+        fake = FakeServer(self.clock, default_replies())
+        update = store.update_state
+
+        def failing(run_dir, **fields):
+            if "grant_id" in fields:
+                raise OSError(28, "No space left on device")
+            return update(run_dir, **fields)
+
+        with mock.patch("progon.orchestrate.store.update_state", side_effect=failing):
+            code, report = self.run_with(fake)
+        self.assertEqual((code, self.failed(report)["name"]), (EXIT_INFRASTRUCTURE, "server"))
+        self.assertEqual(fake.commands()[-2:], ["release", "diagnostics"])
+        self.assertNotIn("image", fake.commands())
+
     def test_a_missing_image_fails_the_image_stage(self):
         replies = default_replies()
         replies["image"] = fail("image_pull_failed", 12)
@@ -252,7 +329,7 @@ class RunFlowTest(RunFlowCase):
         fake = FakeServer(self.clock, default_replies())
         code, report = self.run_with(fake, dict(SPEC, netrc_file=str(self.home / "absent")))
         stage = self.failed(report)
-        self.assertEqual(stage["name"], "config")
+        self.assertEqual((code, stage["name"]), (EXIT_USAGE, "config"))
         self.assertIn("run.netrc_file %s cannot be read" % (self.home / "absent"), stage["reason"])
         self.assertEqual(fake.calls, [])
 
@@ -315,14 +392,27 @@ class RunFlowTest(RunFlowCase):
                                           "--cpu/--memory-mib")
         self.assertNotIn("acquire", fake.commands())
 
-    def test_client_outdated_is_the_server_stage_with_the_update_command(self):
-        replies = default_replies()
-        replies["status"] = fail("client_outdated", 4, {"server_protocol": 2, "client_version": "0.3.0",
-                                                        "client_path": ROOT + "/dist/progon.pyz"})
-        code, report = self.run_with(FakeServer(self.clock, replies))
-        stage = self.failed(report)
-        self.assertEqual((code, stage["name"]), (EXIT_INFRASTRUCTURE, "server"))
-        self.assertTrue(stage["reason"].endswith("update with: progon update"))
+    def test_client_outdated_is_a_configuration_error_with_the_advice_of_the_check_before_the_run(self):
+        # The refusal the check before the run did not see (that VM was backed off, or changed since): exit 64 as
+        # there, with the same advice for how progon is installed, or for a VM whose protocol is older.
+        def refusing(protocol):
+            replies = default_replies()
+            replies["status"] = fail("client_outdated", 4, {"server_protocol": protocol, "client_version": None,
+                                                            "client_path": ROOT + "/dist/progon.pyz"})
+            return FakeServer(self.clock, replies)
+
+        for installation, protocol, ending in (
+                (install.Installation(install.PACKAGE, "/env/progon", "pipx", ["pipx", "upgrade", "progon"]), 2,
+                 "upgrade: pipx upgrade progon"),
+                (install.Installation(install.PYZ, "/home/u/bin/progon"), 2, "update with: progon update"),
+                (install.Installation(install.CHECKOUT, "/src/progon"), 2, "update with: git -C /src/progon pull"),
+                (install.Installation(install.PYZ, "/home/u/bin/progon"), 0, "that VM needs a newer progon-server")):
+            with self.subTest(kind=installation.kind, protocol=protocol), \
+                    mock.patch("progon.cli.installation", return_value=installation):
+                code, report = self.run_with(refusing(protocol))
+                stage = self.failed(report)
+                self.assertEqual((code, stage["name"]), (EXIT_USAGE, "config"))
+                self.assertTrue(stage["reason"].endswith(ending), stage["reason"])
 
     def test_the_token_never_reaches_the_run_directory(self):
         self.run_with(FakeServer(self.clock, default_replies()))
@@ -462,6 +552,29 @@ class VmChoiceNotesTest(RunFlowCase):
         self.assertIn("vm1 did not answer acquire; ran on vm2 (the grant it made on vm1 is released)", self.summary())
         self.assertIn("vm1 reclaim: the grant it made on vm1 is released",
                       (self.run_dir / CALLS_LOG).read_text())
+
+    def test_an_acquire_reply_without_a_token_counts_as_no_reply_and_its_grant_is_reclaimed(self):
+        no_token = ok(grant_id="g-orphan", workdir=ROOT + "/runs/g-orphan", activation_deadline="d")
+        fake = PerHostServer(self.clock, default_replies(), "u@h1", {
+            "acquire": [no_token, no_token, ok(grant_id="g-orphan", token="tok-O", replayed=True)],
+            "release": ok(state="released")})
+        code, report = self.run_with(fake)
+        self.assertEqual((code, report["meta"]["vm"]), (EXIT_GREEN, "vm2"))
+        self.assertEqual([c for h, c in fake.calls if h == "u@h1"], ["status", "acquire", "acquire", "acquire",
+                                                                    "release"])
+
+    def test_a_possible_grant_is_reclaimed_also_when_no_vm_grants_the_run(self):
+        no_token = ok(grant_id="g-orphan", workdir=ROOT + "/runs/g-orphan", activation_deadline="d")
+        replies = default_replies()
+        replies["acquire"] = fail("insufficient_capacity", 10, {"kind": "transient_shortage", "retryable": True})
+        fake = PerHostServer(self.clock, replies, "u@h1", {
+            "acquire": [no_token, no_token, ok(grant_id="g-orphan", token="tok-O", replayed=True)],
+            "release": ok(state="released")})
+        code, report = self.run_with(fake)
+        self.assertEqual((code, self.failed(report)["name"]), (EXIT_INFRASTRUCTURE, "quota"))
+        self.assertEqual([c for h, c in fake.calls if h == "u@h1"][-2:], ["acquire", "release"])
+        self.assertIn("vm1 did not answer acquire (the grant it made on vm1 is released)",
+                      (self.run_dir / "summary.txt").read_text())
 
     def test_a_silent_vm_that_stays_unreachable_is_left_to_expire(self):
         fake = PerHostServer(self.clock, default_replies(), "u@h1", {"acquire": SILENT})

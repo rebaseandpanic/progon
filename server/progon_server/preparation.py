@@ -239,7 +239,9 @@ def _require_active(root, grant):
     state = record.get("state", grant.state)
     if state not in ACTIVE_STATES:
         raise PreparationError("grant_closed", f"Grant is {state}; image preparation refused", EXIT_STATE)
-    if record.get("closing"):
+    # A cleanup removes the open marker first (no room needed), so the fence holds when `closing` was not written.
+    if record.get("closing") or (record.get("open_file") and not os.path.lexists(
+            grant_file(root, grant.gid).with_name(f"{grant.gid}.open"))):
         raise PreparationError("grant_closed", "Grant is being released; image preparation refused", EXIT_STATE)
 
 
@@ -299,7 +301,9 @@ def _abandoned(job, ticks_of):
     return recorded is not None and ticks != recorded
 
 
-def _recover_locked(root, ticks_of):
+def _recover_locked(root, ticks_of, unwritten=None):
+    """Fail every abandoned `running` job. With `unwritten` (a list), a job whose `failed` record cannot be written
+    (a full disk) is still known to be over: its id goes there instead of an error, for a cleanup to pass it."""
     recovered = []
     for job in list_jobs(root):
         if job.get("state") == "running":
@@ -307,10 +311,19 @@ def _recover_locked(root, ticks_of):
                 continue
             code = FAILURE_CODES.get(job.get("kind"), "image_preparation_failed")
             job.update(state="failed", error_code=code, recovered=True, finished_at=utc_now())
-            _write_job(root, job)
+            try:
+                _write_job(root, job)
+            except OSError:
+                if unwritten is None:
+                    raise
+                unwritten.append(job["job_id"])
+                continue
             recovered.append(job)
-            record_event(root, job["grant_id"], "preparation_recovered", code, None,
-                         f"{job.get('kind')} job {job['job_id']} abandoned by its process; marked failed")
+            try:
+                record_event(root, job["grant_id"], "preparation_recovered", code, None,
+                             f"{job.get('kind')} job {job['job_id']} abandoned by its process; marked failed")
+            except OSError:
+                pass  # the job record says it; the grant's event log is diagnostics only
         elif job.get("state") not in PENDING_STATES and not grant_file(root, job.get("grant_id", "")).exists():
             try:
                 _job_path(root, job["job_id"]).unlink()
@@ -319,7 +332,7 @@ def _recover_locked(root, ticks_of):
     return recovered
 
 
-def recover(root, *, ticks_of=process_start_ticks):
+def recover(root, *, ticks_of=process_start_ticks, unwritten=None):
     """Run recovery if the preparation flock is free right now; None when another process holds it."""
     _state_dir(root).mkdir(parents=True, exist_ok=True)
     fd = os.open(lock_path(root), os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
@@ -328,7 +341,7 @@ def recover(root, *, ticks_of=process_start_ticks):
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return None
-        return _recover_locked(root, ticks_of)
+        return _recover_locked(root, ticks_of, unwritten)
     finally:
         os.close(fd)
 
@@ -367,11 +380,15 @@ def cleanup_fence(root, gid, *, ticks_of=process_start_ticks):
     The caller has already closed the grant to preparation (`closing` in the grant record), so a job
     published from now on ends at `_publish` without native work. The VM-wide flock is not waited for:
     a preparation of another grant may hold it for its whole pull or build. Recovery runs only when the
-    flock is free right now; an abandoned job of this grant is otherwise failed by the next flock holder.
-    A pending job of this grant refuses the cleanup with `preparation_pending`.
+    flock is free right now and its records can be written; an abandoned job of this grant is otherwise failed by
+    the next flock holder. A pending job of this grant refuses the cleanup with `preparation_pending`.
     """
-    recover(root, ticks_of=ticks_of)
-    held = [job for job in pending(root) if job.get("grant_id") == gid]
+    over = []  # abandoned jobs, found under the flock, whose `failed` record a full disk kept from being written
+    try:
+        recover(root, ticks_of=ticks_of, unwritten=over)
+    except OSError:
+        pass  # the flock file cannot be made (a full disk, no job ever ran); the pending jobs are still read below
+    held = [job for job in pending(root) if job.get("grant_id") == gid and job["job_id"] not in over]
     if held:
         raise _pending_error(held[0], "An image preparation of this grant has not finished")
 
@@ -899,8 +916,11 @@ def _swallowing_output(on_output):
     return write
 
 
-def build(root, grant, context, options, *, native, caps, network, on_output, wait_seconds=REQUEST_WAIT_SECONDS):
-    """Build an image for the grant. `caps()` returns (cpu, memory_bytes) and is called under the flock."""
+def build(root, grant, context, options, *, native, caps, network, on_output, wait_seconds=REQUEST_WAIT_SECONDS,
+          budget=None):
+    """Build an image for the grant. `caps()` returns (cpu, memory_bytes) and is called under the flock and under
+    `budget` (the broker's budget lock, a context manager): the caps and the published reservation of the build are
+    one step against the broker's creates and starts, which check the budget under the same lock."""
     root = Path(root)
     grant = _as_grant(grant)
     files = validate_context(context, min(MAX_BUILD_UNPACKED, grant.disk_bytes))
@@ -909,13 +929,14 @@ def build(root, grant, context, options, *, native, caps, network, on_output, wa
     write = _swallowing_output(on_output)
     with preparation_lock(root, grant, wait_seconds):
         _admit(root, grant, native)
-        cpu, memory = caps()
-        job_id = secrets.token_hex(12)
-        tag = f"{image_namespace(grant.gid)}/build:{job_id}"
-        job = _new_job(grant, "build", image_tag=tag, requested_tags=list(options.tags),
-                       reservation={"cpu": cpu, "memory_bytes": memory}, **_in_process())
-        job["job_id"] = job_id
-        _publish(root, grant, job)  # the intent, complete with caps and reservation
+        with budget if budget is not None else contextlib.nullcontext():
+            cpu, memory = caps()
+            job_id = secrets.token_hex(12)
+            tag = f"{image_namespace(grant.gid)}/build:{job_id}"
+            job = _new_job(grant, "build", image_tag=tag, requested_tags=list(options.tags),
+                           reservation={"cpu": cpu, "memory_bytes": memory}, **_in_process())
+            job["job_id"] = job_id
+            _publish(root, grant, job)  # the intent, complete with caps and reservation
         try:
             query = {
                 "t": tag, "dockerfile": options.dockerfile, "buildargs": json.dumps(options.buildargs),

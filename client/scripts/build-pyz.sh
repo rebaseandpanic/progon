@@ -3,10 +3,16 @@
 # Usage: scripts/build-pyz.sh [OUTPUT]   (from anywhere; default <checkout>/dist/progon.pyz)
 set -eu
 
-checkout=$(cd "$(dirname "$0")/.." && pwd)
+# CDPATH unset: with it, cd may go elsewhere and print the path into $checkout.
+checkout=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 output=${1:-$checkout/dist/progon.pyz}
 stage=$(mktemp -d)
-trap 'rm -rf "$stage"' EXIT INT TERM
+tmp=
+# A signal ends the build (the EXIT trap removes the stage and this build's own temporary output); a trap that only
+# cleaned up would let it go on.
+trap 'rm -rf "$stage"; if [ -n "$tmp" ]; then rm -f "$tmp"; fi' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 # In a git checkout only tracked files go into the pyz (an untracked file never does); elsewhere the whole package.
 if git -C "$checkout" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
@@ -29,8 +35,12 @@ done
 # zipapp's own -m entry drops the return value of main(); this one keeps it as the exit code.
 printf '%s\n' 'import sys' '' 'from progon.cli import main' '' 'sys.exit(main())' > "$stage/__main__.py"
 
-mkdir -p "$(dirname "$output")"
-python3 -m zipapp "$stage" -p '/usr/bin/env python3' -o "$output.tmp"
-chmod 755 "$output.tmp"
-mv -f "$output.tmp" "$output"
+# A file of this build's own next to the output: a rename publishes it whole, after it ran.
+mkdir -p "$(dirname -- "$output")"
+tmp=$(mktemp "$(dirname -- "$output")/.progon.pyz.XXXXXX")
+python3 -m zipapp "$stage" -p '/usr/bin/env python3' -o "$tmp"
+chmod 755 "$tmp"
+python3 "$tmp" version >/dev/null
+mv -f -- "$tmp" "$output"
+tmp=
 python3 "$output" version

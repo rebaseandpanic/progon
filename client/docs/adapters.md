@@ -54,6 +54,9 @@ Rules:
   the status of its last command.
 - Reports go under `ctx.report_dir` (`/work/results/<adapter name>`); the core
   exports them and gives the same directory to `collect`.
+- The fragment runs in a subshell the runner waits for, so a stop (SIGTERM, SIGINT)
+  ends it at once: what it hands on is files (`ctx.exit_file`, reports), never shell
+  variables, and its `exit` ends only the subshell.
 - `collect` reads only files. It never contacts a VM and never runs the tool.
 - Incremental state: when `state_files` names files and the profile keeps state
   (`incremental` is not `false`), `ctx.state_dir` (`/work/results/progon/state`)

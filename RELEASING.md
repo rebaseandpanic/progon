@@ -85,7 +85,7 @@ the next release.
 | Release | Files |
 |---|---|
 | client (`client-v*`) | `progon.pyz`, `SHA256SUMS.client`; the same client as the `progon` package on PyPI (published by the same run) |
-| server (`server-v*`) | `progon-server.pyz`, `install.sh`, `SHA256SUMS.server` |
+| server (`server-v*`) | `progon-server.pyz`, `install.sh`, `rollout.sh`, `SHA256SUMS.server` |
 
 The checksum files have different names, so both releases can be downloaded
 into one folder; check with `sha256sum -c SHA256SUMS.client` and
@@ -104,7 +104,8 @@ use its tag: `.../releases/download/<tag>/<file>`.
 - **Server:** download the server release's files into one folder and run
   `sh ./install.sh HOST ROOT SERVER_TOML <progon.pyz of the latest client release>`
   there; it takes `progon-server.pyz` from its own folder
-  ([server/docs/install.md](server/docs/install.md) §4).
+  ([server/docs/install.md](server/docs/install.md) §4). `rollout.sh` from the
+  same folder updates a pool of VMs one at a time with it (install.md §7).
 
 ## What the workflow refuses
 

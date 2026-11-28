@@ -13,7 +13,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import store
+from . import store, tree
 from .errors import ProgonError
 
 MIB = 1024 * 1024
@@ -143,15 +143,8 @@ def _cgroup_usage(group):
 
 
 def directory_bytes(path):
-    """Allocated bytes below `path`, without following symlinks."""
-    total = 0
-    for base, dirs, files in os.walk(path, followlinks=False):
-        for name in files + [d for d in dirs if os.path.islink(os.path.join(base, d))]:
-            try:
-                total += os.lstat(os.path.join(base, name)).st_blocks * 512
-            except OSError:
-                continue
-    return total
+    """Allocated bytes below `path`, without following symlinks; a tree of any depth (tree.directory_bytes)."""
+    return tree.directory_bytes(path)
 
 
 # ---- decision (pure) -----------------------------------------------------------

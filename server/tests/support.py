@@ -77,15 +77,23 @@ class FakeDocker:
         self.buildkit_exit_code = None  # set: a buildkitd container exits with it at start
         self.builds = []  # (tag, dockerfile, labels) of every `docker build`
         self.build_stderr = None  # stderr of a failing `docker build`; None: builds succeed
+        self.removed_by_id = []  # ids of every `docker image rm <id>`
 
     # images
     def image_inspect(self, ref):
-        if ref in self.images:
-            return self.images[ref]
-        for info in self.images.values():
-            if info["Id"] == ref:
-                return info
-        return None
+        """The image by tag or id, with `RepoTags` as the daemon reports them: every key naming it but its id."""
+        info = self.images.get(ref)
+        if info is None:
+            info = next((found for found in self.images.values() if found["Id"] == ref), None)
+        if info is None:
+            return None
+        references = self._tags_of(info["Id"])
+        return dict(info, RepoTags=[ref for ref in references if "@" not in ref],
+                    RepoDigests=[ref for ref in references if "@" in ref])
+
+    def _tags_of(self, image_id):
+        """Every reference of the image: tags and digest references (`repo@sha256:...`), the keys but its id."""
+        return sorted(tag for tag, info in self.images.items() if info["Id"] == image_id and tag != image_id)
 
     def list_images(self, label):
         return sorted({info["Id"] for info in self.images.values()
@@ -115,9 +123,26 @@ class FakeDocker:
     def untag_image(self, tag):
         return self.images.pop(tag, None) is not None
 
-    def remove_image(self, ref):
-        for tag in [tag for tag, info in self.images.items() if info["Id"] == ref]:
-            del self.images[tag]
+    def list_dangling_images(self, labels):
+        """`docker image ls --filter dangling=true --filter label=...`: images without a tag (a digest reference does
+        not keep an image from dangling)."""
+        ids = {info["Id"] for info in self.images.values()
+               if all(_labels_match((info.get("Config") or {}).get("Labels"), label) for label in labels)}
+        found = sorted(image_id for image_id in ids if not [r for r in self._tags_of(image_id) if "@" not in r])
+        self.after_dangling_list()
+        return found
+
+    def after_dangling_list(self):
+        """A hook for tests: runs right after a dangling list, before anything is removed."""
+
+    def remove_image(self, image_id):
+        """`docker image rm <id>`, unforced, as the daemon does it: refused while several references name the image,
+        and a single reference goes with the image."""
+        self.removed_by_id.append(image_id)
+        if len(self._tags_of(image_id)) > 1:
+            return False
+        for key in [key for key, info in self.images.items() if info["Id"] == image_id]:
+            del self.images[key]
         return True
 
     # containers
@@ -207,6 +232,14 @@ class FakeDocker:
     def logs(self, cid, max_bytes, tail_lines=None, timeout=120):
         data = self.logs_data.get(cid, b"")
         return data[-max_bytes:] if max_bytes else b"", len(data)
+
+    def labelled_grants(self, key):
+        found = set()
+        for collection, labels_of in ((self.containers, lambda info: info["Config"]["Labels"]),
+                                      (self.networks, lambda info: info["Labels"]),
+                                      (self.volumes, lambda info: info["Labels"])):
+            found.update((labels_of(info) or {})[key] for info in collection.values() if key in (labels_of(info) or {}))
+        return found
 
     # networks
     def list_networks(self, label):

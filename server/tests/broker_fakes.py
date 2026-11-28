@@ -36,7 +36,8 @@ def make_root(cpu=2.0, memory_mib=2048, disk_mib=1024, state="running", containe
 def write_grant(root, *, cpu=2.0, memory_mib=2048, disk_mib=1024, state="running", containers=(), spec=None,
                 run_container=None):
     record = {"grant_id": GID, "owner": OWNER, "cpu": cpu, "memory_mib": memory_mib, "disk_mib": disk_mib,
-              "state": state, "containers": list(containers), "run_container": run_container,
+              "task": "unit", "request_key_hash": "0" * 64, "created_at": "2026-11-16T00:00:00Z", "token_hash": "0" * 64, "project": "demo",
+              "request_fingerprint": "0" * 64, "activation_deadline": None, "state": state, "containers": list(containers), "run_container": run_container,
               "workdir": str(Path(root) / "runs" / GID),
               "spec": spec if spec is not None else {"image": RUNNER_IMAGE}}
     (Path(root) / "state" / "grants" / f"{GID}.json").write_text(json.dumps(record))

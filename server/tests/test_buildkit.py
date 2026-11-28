@@ -3,11 +3,13 @@
 import json
 import shutil
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
 
 from progon_server import buildkit
+from progon_server.errors import ProgonError
 from tests.support import SERVER_TOML, Site
 from tests.test_runs import option_values
 
@@ -52,6 +54,57 @@ class BuildkitCase(unittest.TestCase):
 
 
 class StartTest(BuildkitCase):
+    def test_a_release_cannot_finish_while_the_daemon_volume_is_made(self):
+        # A release that comes between the start's "grant open" check and its volume must wait for the volume and
+        # remove it, not finish (and let `drain --status` say empty) before the volume exists.
+        real_create_volume = self.site.docker.create_volume
+        outcome = {}
+
+        def release():
+            outcome["release"] = self.site.call("release", *self.site.cred(self.grant))[:2]
+
+        releaser = threading.Thread(target=release)
+
+        def create_volume(name, labels):
+            releaser.start()
+            releaser.join(3)
+            outcome["released_before_the_volume"] = not releaser.is_alive()
+            return real_create_volume(name, labels)
+
+        self.site.docker.create_volume = create_volume
+        code, document, _ = self.start()
+        releaser.join(30)
+        self.assertFalse(outcome["released_before_the_volume"])
+        self.assertEqual(outcome["release"][0], 0, outcome["release"])
+        # The start may still win its last phase (then the release removes the run as well) or lose it.
+        self.assertIn(code, (0, 4, 10), document)  # 4: released by then, 10: being released
+        self.assertEqual((self.site.docker.volumes, self.site.docker.containers), ({}, {}))
+        _, status, _ = self.site.call("drain", "--status")
+        self.assertTrue(status["empty"])
+
+    def test_a_release_during_the_image_build_leaves_no_daemon_volume(self):
+        # The daemon's image is derived first, which may take minutes; the grant is released meanwhile, and a
+        # failure after its volume would be made must leave nothing of it either.
+        real_build = self.site.docker.build_image
+        real_create = self.site.docker.create_container
+
+        def build_image(tag, dockerfile, labels, timeout):
+            self.assertEqual(self.site.call("release", *self.site.cred(self.grant))[0], 0)
+            return real_build(tag, dockerfile, labels, timeout)
+
+        def create_container(args):
+            if "progon.role=buildkit" in args:
+                raise ProgonError("docker_error", "docker create failed", {"command": "create"})
+            return real_create(args)
+
+        self.site.docker.build_image = build_image
+        self.site.docker.create_container = create_container
+        code, document, _ = self.start()
+        self.assertNotEqual(code, 0, document)
+        self.assertEqual(self.site.docker.volumes, {})
+        _, status, _ = self.site.call("drain", "--status")
+        self.assertEqual((status["live_grants"], status["empty"]), (0, True))
+
     def test_daemon_is_the_grants_confined_capped_and_on_the_grant_network_only(self):
         self.site.ok(self.start())
         [arguments] = self.created("buildkit")

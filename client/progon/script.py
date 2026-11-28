@@ -13,6 +13,7 @@ import shlex
 
 from . import since, state
 from .adapters.base import TestContext
+from .profile import BUILDKIT_ENV, RUNNER_PREFIXES, RUNNER_VARIABLES
 
 RESULTS = "/work/results"
 PROGON_RESULTS = RESULTS + "/progon"
@@ -23,6 +24,91 @@ SCRIPT_NAME = "run.sh"
 SINCE_PATCH = "since.patch"  # in SCRIPT_DIR, with --since for a tool that sets needs_patch
 STAGE_FAILED_EXIT = 90
 PHASE_DONE = "done"  # the last line of progon/phase.txt once the script reached its end, after every stage
+# The status of the stages.tsv row the runner writes when a TERM or INT stops it, with the exit it ends with.
+STAGE_STOPPED = "stopped"
+
+# `progon_run CMD...`: CMD in the background, waited for (as run_step does, so a stop acts at once): its exit status.
+PROGON_RUN = [
+    "progon_run() {",
+    '  "$@" &',
+    "  progon_child=$!",
+    '  wait "$progon_child"',
+    "  progon_rc=$?",
+    "  progon_child=",
+    '  return "$progon_rc"',
+    "}",
+]
+PROGON_BOUNDED = [
+    # `progon_bounded DEADLINE CMD...`: CMD in the background, waited for as run_step does, and stopped at DEADLINE
+    # (seconds since the epoch, at least one second from now): TERM, then KILL 2 s later; its exit status.
+    # $W/bounded-stopped tells the caller that the deadline stopped it.
+    "progon_bounded() {",
+    "  progon_left=$(( $1 - $(date +%s) )); shift",
+    '  if [ "$progon_left" -lt 1 ]; then progon_left=1; fi',
+    '  rm -f "$W/bounded-stopped"',
+    '  "$@" &',
+    "  progon_child=$!",
+    '  ( sleep "$progon_left"; : > "$W/bounded-stopped"; kill -TERM "$progon_child"; sleep 2;'
+    ' kill -KILL "$progon_child" ) >/dev/null 2>&1 &',
+    "  progon_killer=$!",
+    # Without the shell's own "Terminated" for a stopped command: it would be the last line of the log.
+    '  wait "$progon_child" 2>/dev/null',
+    "  progon_rc=$?",
+    "  progon_child=",
+    '  kill "$progon_killer" 2>/dev/null',
+    '  return "$progon_rc"',
+    "}",
+]
+# Seconds the removal of a fixture may take when the runner ends.
+FIXTURE_REMOVE_SECONDS = 5
+# Seconds a check that a fixture without `ready` runs may take (docker inspect, logs through the broker).
+FIXTURE_CHECK_SECONDS = 60
+# Seconds the processes of a stopped runner get between TERM and KILL; docker stop allows 10 s in all.
+STOP_GRACE_SECONDS = 3
+
+# Stopped by TERM (`docker stop`) or INT: every other process of the runner's process group (the step, the tool and
+# its children, the watchers) gets TERM, then KILL after the grace, before the stage gets a `stopped` row naming the
+# exit and the EXIT trap (fixture_cleanup) runs, so no tool works while its fixtures are removed. The group is read
+# from /proc (a runner is a Linux container; without /proc only the direct children are signalled). A KILL of the
+# runner itself ends it with none of this.
+STOP_LINES = [
+    "# `progon_signal_group SIG` (TERM, KILL, 0): SIG to every live process of the runner's process group but the",
+    "# runner; true when there was one.",
+    "progon_signal_group() {",
+    '  { read -r progon_stat < "/proc/$$/stat"; } 2>/dev/null || return 1',
+    '  set -- "$1" ${progon_stat##*) }',
+    "  progon_sig=$1; progon_pgrp=$4; progon_hit=1",
+    "  for progon_dir in /proc/[0-9]*; do",
+    '    progon_p=${progon_dir#/proc/}',
+    '    [ "$progon_p" = "$$" ] && continue',
+    '    { read -r progon_stat < "$progon_dir/stat"; } 2>/dev/null || continue',
+    "    set -- ${progon_stat##*) }",
+    '    [ "$1" != Z ] && [ "$3" = "$progon_pgrp" ] || continue',
+    '    kill "-$progon_sig" "$progon_p" 2>/dev/null && progon_hit=0',
+    "  done",
+    '  return "$progon_hit"',
+    "}",
+    "progon_stop() {",
+    "  trap '' TERM INT",
+    "  if progon_signal_group TERM; then",
+    "    progon_i=0",
+    '    while [ "$progon_i" -lt %d ] && progon_signal_group 0; do sleep 1; progon_i=$((progon_i + 1)); done'
+    % STOP_GRACE_SECONDS,
+    "    progon_signal_group KILL",
+    "  else",
+    '    for progon_p in $progon_child $progon_watcher $progon_test_watcher; do kill "$progon_p" 2>/dev/null; done',
+    "  fi",
+    '  if [ "$PROGON_STAGE" != none ]; then',
+    # To runner.log: a test stage's progon/test.log would stand in for its tool's stream as the stage's log.
+    "    printf 'progon: the runner was stopped (SIG%s) during stage %s\\n' \"$2\" \"$PROGON_STAGE\"",
+    "    printf '%%s\\t%s\\t%%s\\t%%s\\n' \"$PROGON_STAGE\" \"$1\" \"$(date +%%s)\" >> \"$P/stages.tsv\"" % STAGE_STOPPED,
+    "    printf '%s stopped\\n' \"$PROGON_STAGE\" > \"$P/phase.txt\"",
+    "  fi",
+    '  exit "$1"',
+    "}",
+    "trap 'progon_stop 143 TERM' TERM",
+    "trap 'progon_stop 130 INT' INT",
+]
 ACTIVITY_MAX = 300  # characters of activity.txt
 ACTIVITY_SECONDS = 5
 
@@ -99,17 +185,24 @@ def generate(profile, adapter, selection, run_id, report_dir, baseline_patch=Non
         "    activity \"$1: ${line:-no output yet}\"",
         "  done",
         "}",
+        # A step runs in the background and the runner waits for it: a shell runs a trap only between commands,
+        # and `wait` is the one a signal interrupts, so a stop (TERM from `docker stop`, INT) acts at once.
+        "progon_child=",
+        "progon_watcher=",
+        "progon_test_watcher=",
         "run_step() {",
         '  activity_watch "$PROGON_STAGE" "$P/$PROGON_STAGE.log" &',
-        "  watcher=$!",
-        '  "$@" >> "$P/$PROGON_STAGE.log" 2>&1',
+        "  progon_watcher=$!",
+        '  "$@" >> "$P/$PROGON_STAGE.log" 2>&1 &',
+        "  progon_child=$!",
+        '  wait "$progon_child"',
         "  rc=$?",
-        '  kill "$watcher" 2>/dev/null',
+        "  progon_child=",
+        '  kill "$progon_watcher" 2>/dev/null',
+        "  progon_watcher=",
         '  if [ "$rc" -ne 0 ]; then stage_fail "$rc"; fi',
         "}",
-        "trap 'exit 143' TERM",
-        "trap 'exit 130' INT",
-    ]
+    ] + PROGON_RUN + PROGON_BOUNDED + STOP_LINES
     lines += _progress_function(adapter)
     uses_broker = bool(profile.fixture) or bool(getattr(profile, "broker", False))
     if uses_broker:
@@ -150,7 +243,7 @@ def generate(profile, adapter, selection, run_id, report_dir, baseline_patch=Non
         lines += PREPARE_ENV_BEGIN
         for command in preparation:
             lines.append("run_step sh -c %s" % q("set -u; cd %s && %s" % (q(ctx.workdir), command)))
-        lines += PREPARE_ENV_LOAD
+        lines += prepare_env_load(profile)
         lines.append("stage_ok")
 
     if needs_since_repo:
@@ -160,10 +253,10 @@ def generate(profile, adapter, selection, run_id, report_dir, baseline_patch=Non
     lines += ["", "stage_begin test", 'rm -f "$P/test-exit"']
     lines += _state_lines(state_files, paths, state_dir)
     if adapter.console_file:
-        lines += ["activity_watch test %s &" % q(ctx.report_dir + "/" + adapter.console_file), "test_watcher=$!"]
-    lines += [adapter.test_fragment(profile, selection, ctx)]
+        lines += ["activity_watch test %s &" % q(ctx.report_dir + "/" + adapter.console_file), "progon_test_watcher=$!"]
+    lines += _waited(adapter.test_fragment(profile, selection, ctx))
     if adapter.console_file:
-        lines.append('kill "$test_watcher" 2>/dev/null')
+        lines += ['kill "$progon_test_watcher" 2>/dev/null', "progon_test_watcher="]
     lines += ['test_exit=$(cat "$P/test-exit" 2>/dev/null || printf unknown)',
               "printf 'test\\tdone\\t%s\\t%s\\n' \"$test_exit\" \"$(date +%s)\" >> \"$P/stages.tsv\""]
     finalize = adapter.finalize_fragment(profile)
@@ -184,7 +277,9 @@ def generate(profile, adapter, selection, run_id, report_dir, baseline_patch=Non
             "cd %s || stage_fail 1" % q(base_ctx.workdir),
             "PROGON_COUNTS_SUFFIX=-baseline",
             'rm -f %s' % q(base_ctx.exit_file),
-            adapter.test_fragment(profile, selection, base_ctx),
+        ]
+        lines += _waited(adapter.test_fragment(profile, selection, base_ctx))
+        lines += [
             'base_exit=$(cat %s 2>/dev/null || printf unknown)' % q(base_ctx.exit_file),
             "printf 'baseline\\tdone\\t%s\\t%s\\n' \"$base_exit\" \"$(date +%s)\" >> \"$P/stages.tsv\"",
         ]
@@ -194,17 +289,31 @@ def generate(profile, adapter, selection, run_id, report_dir, baseline_patch=Non
     return "\n".join(lines)
 
 
+def _waited(fragment):
+    """An adapter's test fragment in a subshell the runner waits for, as run_step does with a step: a stop ends it at
+    once. What it leaves for the runner is files (its exit file, reports), never shell variables."""
+    return ["(", fragment, ") &", "progon_child=$!", 'wait "$progon_child"', "progon_child="]
+
+
 # A `prepare` command runs in its own shell, so what it exports is lost. It can instead append `NAME=value`
 # lines to the file $PROGON_ENV; when the stage ends, the runner exports them for the tests (and the baseline).
 PREPARE_ENV_BEGIN = ['PROGON_ENV="$P/prepare.env"; : > "$PROGON_ENV"; export PROGON_ENV']
-PREPARE_ENV_LOAD = [
-    'while IFS= read -r progon_line || [ -n "$progon_line" ]; do',
-    '  progon_name=${progon_line%%=*}',
-    '  case "$progon_line" in *=*) ;; *) continue ;; esac',
-    '  case "$progon_name" in ""|[0-9]*|*[!A-Za-z0-9_]*) continue ;; esac',
-    '  export "$progon_line"',
-    'done < "$PROGON_ENV"',
-]
+def prepare_env_load(profile):
+    """Export the `NAME=value` lines a prepare step appended to $PROGON_ENV, but the names the profile may not set
+    either (profile.runner_variable, and the BuildKit variables of a buildkit run), which are logged and skipped."""
+    reserved = list(RUNNER_VARIABLES) + [prefix + "*" for prefix in RUNNER_PREFIXES]
+    if getattr(profile, "buildkit", False):
+        reserved += [name for name in BUILDKIT_ENV if not name.startswith(RUNNER_PREFIXES)]
+    return [
+        'while IFS= read -r progon_line || [ -n "$progon_line" ]; do',
+        '  progon_name=${progon_line%%=*}',
+        '  case "$progon_line" in *=*) ;; *) continue ;; esac',
+        '  case "$progon_name" in ""|[0-9]*|*[!A-Za-z0-9_]*) continue ;; esac',
+        '  case "$progon_name" in %s) printf %s "$progon_name" >> "$P/$PROGON_STAGE.log"; continue ;; esac'
+        % ("|".join(reserved), shlex.quote("progon: $PROGON_ENV sets %s, which progon sets itself; not exported\\n")),
+        '  export "$progon_line"',
+        'done < "$PROGON_ENV"',
+    ]
 
 
 def _state_lines(names, paths, state_dir):
@@ -271,8 +380,10 @@ def _network_function():
     return [
         "",
         "grant_network() {",
-        "  nets=$(docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' \"$HOSTNAME\""
-        " 2>> \"$P/$PROGON_STAGE.log\") || stage_fail 1",
+        # Bounded and through a file, as fixture_alive: a stop acts at once, a hung broker ends the stage.
+        "  progon_bounded \"$(( $(date +%%s) + %d ))\" docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}"
+        "{{$k}} {{end}}' \"$HOSTNAME\" > \"$W/grant-networks\" 2>> \"$P/$PROGON_STAGE.log\" || stage_fail 1" % FIXTURE_CHECK_SECONDS,
+        '  nets=$(cat "$W/grant-networks")',
         "  PROGON_NETWORK=",
         "  for n in $nets; do",
         "    case \"$n\" in",
@@ -427,19 +538,25 @@ def _fixture_functions(profile, run_id):
         "",
         "PROGON_FIXTURES=%s" % q(names),
         "fixture_cleanup() {",
-        "  for c in $PROGON_FIXTURES; do docker rm -f -v \"$c\" >/dev/null 2>&1; done",
+        # Bounded: a broker that does not answer must not hold the runner's end (docker stop allows 10 s in all).
+        "  for c in $PROGON_FIXTURES; do progon_bounded \"$(( $(date +%%s) + %d ))\" docker rm -f -v \"$c\""
+        " >/dev/null 2>&1; done" % FIXTURE_REMOVE_SECONDS,
         "}",
         "trap fixture_cleanup EXIT",
         # A fixture that is not running cannot become ready: fail at once, with its exit code
         # and the tail of its log; the last line of fixture.log is the stage's one-line reason.
+        # `fixture_alive CONTAINER NAME DEADLINE`: its calls to the broker end by DEADLINE too. A check cut short by it
+        # returns 1 and decides nothing: the caller fails the stage with its own reason (never taken for running).
         "fixture_alive() {",
-        "  state=$(docker inspect -f '{{.State.Status}} {{.State.ExitCode}}' \"$1\" 2>> \"$P/fixture.log\")"
-        " || state='missing -'",
+        # Through a file, not $(...): a process the stopped command leaves behind would hold a pipe open.
+        "  if progon_bounded \"$3\" docker inspect -f '{{.State.Status}} {{.State.ExitCode}}' \"$1\""
+        " > \"$W/fixture-state\" 2>> \"$P/fixture.log\"; then state=$(cat \"$W/fixture-state\"); else state='missing -'; fi",
+        '  if [ -f "$W/bounded-stopped" ]; then return 1; fi',
         "  case \"$state\" in",
         "    running*) return 0 ;;",
         "  esac",
         "  printf 'last lines of the %s log:\\n' \"$2\" >> \"$P/fixture.log\"",
-        "  docker logs --tail 30 \"$1\" >> \"$P/fixture.log\" 2>&1",
+        "  progon_bounded \"$3\" docker logs --tail 30 \"$1\" >> \"$P/fixture.log\" 2>&1",
         "  printf 'fixture %s is not running: %s, exit code %s; its log is in fixture.log\\n'"
         " \"$2\" \"${state%% *}\" \"${state#* }\" >> \"$P/fixture.log\"",
         "  stage_fail 1",
@@ -473,22 +590,33 @@ def _fixture_functions(profile, run_id):
         lines.append("  export %s=%s" % (fixture_env_name(fixture), q(container)))
         if fixture.ready:
             ready = " ".join(q(a) for a in ["docker", "exec", container] + fixture.ready)
-            # Bounded by elapsed time: one attempt through the broker can itself take seconds.
+            not_ready = ("printf 'fixture %s not ready after %d s\\n' >> \"$P/fixture.log\"; stage_fail 1"
+                         % (fixture.name, fixture.ready_timeout_seconds))
+            # One deadline for everything of the wait: each attempt, the check that the fixture still runs, the pause;
+            # no attempt begins after it (an attempt through the broker can itself take seconds, or hang).
             lines += [
                 "  started=$(date +%s)",
+                "  deadline=$((started + %d))" % fixture.ready_timeout_seconds,
                 "  activity %s" % q("fixture %s: waiting for ready, 0/%d s" % (fixture.name, fixture.ready_timeout_seconds)),
-                "  until %s >> \"$P/fixture.log\" 2>&1; do" % ready,
-                "    fixture_alive %s %s" % (q(container), q(fixture.name)),
+                "  while :; do",
+                # No attempt begins at or after the deadline: one that succeeded then would end the wait late.
+                '    if [ "$(date +%%s)" -ge "$deadline" ]; then %s; fi' % not_ready,
+                '    if progon_bounded "$deadline" %s >> "$P/fixture.log" 2>&1; then break; fi' % ready,
                 "    activity \"fixture %s: waiting for ready, $(( $(date +%%s) - started ))/%d s, last: $(last_log_line"
                 " fixture)\"" % (fixture.name, fixture.ready_timeout_seconds),
-                "    if [ $(( $(date +%%s) - started )) -ge %d ]; then"
-                " printf 'fixture %s not ready after %d s\\n' >> \"$P/fixture.log\"; stage_fail 1; fi"
-                % (fixture.ready_timeout_seconds, fixture.name, fixture.ready_timeout_seconds),
+                '    if [ -f "$W/bounded-stopped" ]; then'
+                " printf 'ready attempt stopped at the ready timeout\\n' >> \"$P/fixture.log\"; fi",
+                '    if [ "$(date +%%s)" -ge "$deadline" ]; then %s; fi' % not_ready,
+                '    fixture_alive %s %s "$deadline" || { %s; }' % (q(container), q(fixture.name), not_ready),
+                '    if [ "$(date +%%s)" -ge "$deadline" ]; then %s; fi' % not_ready,
                 "    sleep 1",
                 "  done",
             ]
         else:
-            lines.append("  fixture_alive %s %s" % (q(container), q(fixture.name)))
+            lines.append('  fixture_alive %s %s "$(( $(date +%%s) + %d ))" || { printf %s >> "$P/fixture.log"; stage_fail 1; }'
+                         % (q(container), q(fixture.name), FIXTURE_CHECK_SECONDS,
+                            q("fixture %s: its state could not be read within %d s\n"
+                              % (fixture.name, FIXTURE_CHECK_SECONDS))))
         for step in fixture.init:
             lines.append("  run_step %s" % " ".join(q(a) for a in ["docker", "exec", container] + step))
         lines.append("}")

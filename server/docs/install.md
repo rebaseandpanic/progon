@@ -111,6 +111,15 @@ memory_mib = 4096  # MiB of memory
 disk_mib = 5120    # MiB on the filesystem of the root
 ```
 
+Runs with `nuget_cache = true` start with a copy of the shared NuGet cache `ROOT/cache/nuget`
+(packages whose `.nupkg` matches its `.nupkg.sha512`). Nothing a run restores goes back into it:
+the run writes those files itself, so a package from it could hand any content to later runs.
+The cache is filled by the operator only, as the server's SSH user, by a restore from feeds you
+trust, for example `NUGET_PACKAGES=/srv/progon/cache/nuget dotnet restore` in a project whose
+packages the runs need, and is used only once it holds the mark `.progon-cache-version` with `1`
+(`echo 1 > /srv/progon/cache/nuget/.progon-cache-version`); the server never writes the mark.
+Without it the runs restore from their feeds every time.
+
 ## 4. Build and install
 
 On your machine, in a git checkout of the progon repository, with Python 3.11+, git,
@@ -123,7 +132,7 @@ server/scripts/install.sh tester@vm1.example.com /srv/progon vm1.server.toml
 ```
 
 From the files of a GitHub Release instead of a checkout: download `progon-server.pyz`,
-`install.sh` and `SHA256SUMS.server` of the newest server release (the newest `server-v*`
+`install.sh`, `rollout.sh` (§7) and `SHA256SUMS.server` of the newest server release (the newest `server-v*`
 on the Releases page, `gh release list`), and `progon.pyz` and `SHA256SUMS.client` of the
 latest client release (the repository's "Latest"), all into one folder; check them with
 `sha256sum -c SHA256SUMS.server` and `sha256sum -c SHA256SUMS.client`, then
@@ -144,10 +153,13 @@ sh ./install.sh tester@vm1.example.com /srv/progon vm1.server.toml ./progon.pyz
 - `SERVER_PYZ` defaults to `progon-server.pyz` in the folder of `install.sh` (a
   downloaded release), else `server/dist/progon-server.pyz` of the same checkout.
 
-It checks that `SERVER_TOML` is TOML and that its `runner_uid`/`runner_gid` are the
-SSH user's on the VM, creates `ROOT/bin` and `ROOT/dist`, copies
+It checks `SERVER_TOML` with the server it installs (every key, as the server reads it: a
+file the server would refuse changes nothing on the VM) and that its `runner_uid`/`runner_gid`
+are the SSH user's on the VM, creates `ROOT/bin` and `ROOT/dist`, copies
 `bin/progon-server.pyz`, `dist/progon.pyz` and `server.toml` (mode 600) under
 temporary names and renames each into place, then runs `hello` and `status` on the VM.
+The temporary files of a failed or interrupted install are removed; a failure between
+the renames names the files already replaced.
 
 The server finds its root as the parent of the directory holding
 `progon-server.pyz`; `--root DIR` on any command overrides that.
@@ -190,12 +202,51 @@ the full rules, and when a quota wait ends:
 ## 7. Upgrade
 
 Build both pyz again and run `install.sh` with the same arguments on every VM. A
-command that runs during the install sees either the old or the new file.
+command that starts during the install sees either the old or the new file; one that
+runs already has every module and file of its own pyz loaded (a broker of a running
+grant too). Only a command that starts within the moment of the rename itself may fail
+to start (a Python import error); the client reports it like a lost connection. This
+holds for a running server of a version that loads its pyz at start: one up to 0.5.7
+reads modules later in a command, so upgrade from it with the VM drained and empty
+(`rollout.sh` does).
+
+From a server up to 0.5.7: those servers copied a run's packages into the shared NuGet
+cache, so a package there may be one a run planted. The new server ignores the cache until
+it holds the mark above: empty it (`rm -rf /srv/progon/cache/nuget`) or restore it again from
+trusted feeds into an empty directory, then write the mark.
 
 To upgrade with no run in flight, drain the root first, wait until
 `drain --status` reports `"empty": true`, install, check the versions (§5), then
 undrain ([server/README.md](../README.md#maintenance-drain-a-vm)); clients take the
-other VMs meanwhile. Drain, admission bookkeeping and the preparation lock belong to
+other VMs meanwhile. `scripts/rollout.sh` does this for a pool, one VM at a time:
+
+```sh
+server/scripts/rollout.sh /srv/progon tester@vm1.example.com vm1.server.toml tester@vm2.example.com vm2.server.toml
+```
+
+`rollout.sh [--wait SECONDS] [--poll SECONDS] [--client-pyz FILE] [--server-pyz FILE] ROOT HOST SERVER_TOML
+[HOST SERVER_TOML]...` takes the same pyz defaults as `install.sh` and runs the `install.sh` next to it. From the
+files of a server release, download `rollout.sh` with them into the same folder (§4) and pass the client:
+
+```sh
+sh ./rollout.sh --client-pyz ./progon.pyz /srv/progon tester@vm1.example.com vm1.server.toml tester@vm2.example.com vm2.server.toml
+```
+
+For each VM in turn it drains it (reason "rolling update"), runs `drain --status` every
+`--poll` seconds (default 30) until no grant has a run under way or about to start (state `running` or
+`offered`), printing the grants it waits for (id, task, state, deadline). A grant whose run is over (`exited`,
+its owner has not fetched the results yet; or released or expired with its cleanup pending) has no running
+container and only files under `runs/`, which an install does not touch: the script does not wait for it and
+says how many there are. Then it runs `install.sh`, checks that `hello` names the versions of the pyz it installed and that
+`status` answers, and undrains it. Before any drain it checks that both pyz start and that `install.sh` is
+next to it. At most one VM is drained at a time as long as one operator updates the pool: two rollouts at
+once are not detected (both drain with the reason "rolling update"). Before the install and before the
+undrain the script checks that a drain with that reason still holds, and stops when someone lifted it or
+replaced it with another reason. When a VM is not empty within `--wait` seconds (default 3600, on the monotonic clock, counted from the drain, which
+runs a gc pass; no sleep goes past it, a remote call under way is not cut short), or a step fails, the script stops (exit 1): that VM stays drained, the
+script prints the `undrain` command, and the VMs after it are not touched. A VM already drained when the
+script starts is accepted only first in the list, to resume a stopped walk; another one stops the script
+before anything changes. Drain, admission bookkeeping and the preparation lock belong to
 one root: a second root on the same VM (a staging one) has its own, but shares the
 host's capacity and Docker daemon, so for maintenance of the whole VM drain every root.
 

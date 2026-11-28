@@ -1,17 +1,73 @@
 """Release (protocol §3): broker cleanup, Docker objects by label, workdir removal, idempotency, diagnostics."""
 
+import errno
 import fcntl
+import io
 import json
 import os
+import subprocess
+import sys
+import tarfile
+import tempfile
+import threading
 import unittest
-
 from pathlib import Path
+from unittest import mock
 
-from progon_server import preparation, store
+from progon_server import admission, preparation, release, store
 from progon_server.broker.context import process_start_ticks
+from progon_server.errors import ProgonError
 from progon_server.broker.errors import BrokerError
+from tests.broker_fakes import FakeDocker as FakeDaemon
 from tests.broker_fakes import FakeNative
-from tests.support import Site, foreign_directory, make_tar
+from tests.support import Site, force_remove, foreign_directory, make_tar
+
+O_DIR = os.O_RDONLY | os.O_DIRECTORY
+# Deeper than Python's recursion limit, and its path longer than PATH_MAX.
+DEEP = 1500
+
+
+def make_deep_tree(base, depth=DEEP, payload=b""):
+    """A chain of `depth` directories `dd/dd/...` below `base` with a file `leaf` (holding `payload`) at the bottom,
+    made through directory descriptors (the path is too long for path-based calls)."""
+    fd = os.open(base, O_DIR)
+    try:
+        for _ in range(depth):
+            os.mkdir("dd", dir_fd=fd)
+            child = os.open("dd", O_DIR, dir_fd=fd)
+            os.close(fd)
+            fd = child
+        leaf = os.open("leaf", os.O_CREAT | os.O_WRONLY, 0o600, dir_fd=fd)
+        os.write(leaf, payload)
+        os.close(leaf)
+    finally:
+        os.close(fd)
+
+
+def remove_deep_tree(base):
+    """Undo `make_deep_tree`, whatever part of it is left."""
+    fd = os.open(base, O_DIR)
+    depth = 0
+    try:
+        while "dd" in os.listdir(fd):
+            child = os.open("dd", O_DIR, dir_fd=fd)
+            os.close(fd)
+            fd = child
+            depth += 1
+        for name in os.listdir(fd):
+            os.unlink(name, dir_fd=fd)
+        for _ in range(depth):
+            parent = os.open("..", O_DIR, dir_fd=fd)
+            os.close(fd)
+            fd = parent
+            os.rmdir("dd", dir_fd=fd)
+    finally:
+        os.close(fd)
+
+
+def full_disk():
+    """Every grant record write fails as on a full disk."""
+    return mock.patch.object(store, "write_json", side_effect=OSError(errno.ENOSPC, "No space left on device"))
 
 
 def write_job(root, job_id, gid, *, state, kind="pull", **fields):
@@ -55,15 +111,365 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.site.stored(self.grant)["state"], "released")
 
     def test_release_removes_images_built_by_the_grant_and_keeps_shared_ones(self):
-        self.site.docker.images["built:1"] = {"Id": "sha256:" + "d" * 64,
-                                              "Config": {"Env": [], "Labels": dict(self.labels)}}
+        built = "pg-%s/build:%s" % (self.gid[:12], "a" * 24)
+        self.site.docker.images[built] = {"Id": "sha256:" + "d" * 64, "Config": {"Env": [], "Labels": dict(self.labels)}}
+        step = "sha256:" + "9" * 64  # an untagged step of the grant's build
+        self.site.docker.images[step] = {"Id": step, "Config": {"Env": [], "Labels": dict(self.labels)}}
         self.site.docker.images["foreign:1"] = {"Id": "sha256:" + "e" * 64,
                                                 "Config": {"Env": [], "Labels": {"progon.grant": "f" * 32,
                                                                                  "progon.owner": "bob"}}}
         self.assertEqual(self.site.call("release", *self.cred)[0], 0)
-        self.assertNotIn("built:1", self.site.docker.images)
+        self.assertNotIn(built, self.site.docker.images)
+        self.assertNotIn(step, self.site.docker.images)
         self.assertIn("foreign:1", self.site.docker.images)
         self.assertIn("python:3.12.16-bookworm", self.site.docker.images)
+
+    def test_an_image_of_the_grant_keeps_a_tag_someone_else_gave_it(self):
+        # `docker image rm --force <id>` would take every tag of the image, also one that is not the grant's.
+        built = "pg-%s/build:%s" % (self.gid[:12], "a" * 24)
+        image = {"Id": "sha256:" + "d" * 64, "Config": {"Env": [], "Labels": dict(self.labels)}}
+        self.site.docker.images[built] = image
+        self.site.docker.images["team/app:1"] = image
+        code, document, _ = self.site.call("release", *self.cred)
+        self.assertEqual((code, document["state"]), (0, "released"))
+        self.assertNotIn(built, self.site.docker.images)
+        self.assertEqual(self.site.docker.image_inspect("team/app:1")["RepoTags"], ["team/app:1"])
+        events = [event["code"] for event in self.site.stored(self.grant)["events"]]
+        self.assertNotIn("image_remove_failed", events)
+
+    def test_only_references_of_the_grant_are_removed_and_only_untagged_images_by_id(self):
+        # Unforced, `docker image rm <id>` still takes a single reference along: only the grant's tags go, and by id
+        # only an image that an inspect right before shows unnamed (a digest reference or a late tag keeps it).
+        own = "pg-%s/build:" % self.gid[:12]
+        image = {"Id": "sha256:" + "d" * 64, "Config": {"Env": [], "Labels": dict(self.labels)}}
+        self.site.docker.images[own + "a" * 24] = image
+        digest = "team/app@sha256:" + "5" * 64  # someone else's digest reference to the same image
+        self.site.docker.images[digest] = image
+        late_image = {"Id": "sha256:" + "6" * 64, "Config": {"Env": [], "Labels": dict(self.labels)}}
+        self.site.docker.images[own + "b" * 24] = late_image
+        step = "sha256:" + "9" * 64
+        self.site.docker.images[step] = {"Id": step, "Config": {"Env": [], "Labels": dict(self.labels)}}
+        def tag_late():  # tagged after the listing found it dangling, before any removal
+            self.site.docker.images["team/late:1"] = late_image
+
+        self.site.docker.after_dangling_list = tag_late
+        code, document, _ = self.site.call("release", *self.cred)
+        self.assertEqual((code, document["state"]), (0, "released"))
+        self.assertEqual(sorted(tag for tag in self.site.docker.images if not tag.startswith("sha256:") and
+                                self.site.docker.images[tag]["Id"] in (image["Id"], late_image["Id"])),
+                         sorted([digest, "team/late:1"]))
+        self.assertNotIn(step, self.site.docker.images)
+        self.assertEqual(self.site.docker.removed_by_id, [step])
+
+    def test_a_grant_has_its_cleanup_lock_file_before_any_cleanup(self):
+        # Made with the grant: a full disk later cannot keep its first cleanup from taking the lock.
+        self.assertTrue((store.grants_dir(self.site.root) / (self.gid + ".cleanup")).is_file())
+
+    def test_a_grant_without_a_cleanup_lock_file_waits_for_room_on_a_full_disk(self):
+        # A grant of an older server has no .cleanup file, and a full disk refuses to make one: nothing a run can
+        # reach stands in for it (the accepted case of protocol §3 gc); the cleanup is refused and runs once a file
+        # can be made.
+        (store.grants_dir(self.site.root) / (self.gid + ".cleanup")).unlink()
+        real_open = os.open
+
+        def refusing(path, flags, *args, **kwargs):
+            if str(path).endswith(".cleanup") and flags & os.O_CREAT:
+                raise OSError(errno.ENOSPC, "No space left on device")
+            return real_open(path, flags, *args, **kwargs)
+
+        with mock.patch("os.open", refusing):
+            code, document, _ = self.site.call("release", *self.cred)
+        self.assertEqual((code, document["error"]["code"], document["error"]["details"]["cause"]),
+                         (10, "cleanup_pending", "cleanup_lock_unavailable"))
+        code, document, _ = self.site.call("release", *self.cred)
+        self.assertEqual((code, document["state"]), (0, "released"), document)
+        self.assertFalse((self.site.root / "runs" / self.gid).exists())
+
+    def test_a_lock_the_run_holds_on_its_workdir_does_not_hold_the_release_off(self):
+        # A runner with the server's uid sees the workdir as /work and may flock it.
+        workdir = self.site.root / "runs" / self.gid
+        fd = os.open(workdir, os.O_RDONLY | os.O_DIRECTORY)
+        self.addCleanup(os.close, fd)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        code, document, _ = self.site.call("release", *self.cred)
+        self.assertEqual((code, document["state"]), (0, "released"), document)
+        self.assertFalse(workdir.exists())
+
+    def within(self, seconds, call):
+        """`call()` on a thread: its result, or a failure when it has not returned in `seconds`."""
+        results = []
+        worker = threading.Thread(target=lambda: results.append(call()), daemon=True)
+        worker.start()
+        worker.join(seconds)
+        self.assertFalse(worker.is_alive(), "did not return in %d s" % seconds)
+        return results[0]
+
+    def test_a_fifo_for_a_marker_neither_hangs_the_release_nor_gc(self):
+        # A runner with the server's uid can replace /work/.owner by a FIFO nobody writes to.
+        marker = self.site.root / "runs" / self.gid / ".owner"
+        marker.unlink()
+        os.mkfifo(marker)
+        code, document, _ = self.within(20, lambda: self.site.call("release", *self.cred))
+        self.assertEqual((code, document["error"]["details"]["cause"]), (10, "ownership_mismatch"))
+        code, document = self.within(20, lambda: self.site.acquire(key="request-2"))  # its gc retries the cleanup
+        self.assertEqual(code, 0, document)
+
+    def test_a_finished_grant_whose_docker_objects_remain_is_cleaned_by_gc(self):
+        # A start that raced its release (BuildKit makes a volume late) left an object labelled for the grant.
+        self.assertEqual(self.site.call("release", *self.cred)[0], 0)
+        self.site.docker.add_volume(store.name_prefix(self.gid) + "buildkit", self.labels)
+        _, document, _ = self.site.call("gc")
+        self.assertEqual(document["removed"], [{"grant_id": self.gid, "action": "cleaned"}])
+        self.assertEqual(self.site.docker.volumes, {})
+        _, document, _ = self.site.call("gc")
+        self.assertEqual(document["removed"], [])
+
+    def test_an_inventory_docker_does_not_answer_is_not_an_empty_host(self):
+        self.assertEqual(self.site.call("release", *self.cred)[0], 0)
+        self.site.docker.add_volume(store.name_prefix(self.gid) + "late", self.labels)  # left by a raced start
+        self.site.clock.advance(8 * 86400)  # past retention_days = 7
+        real = self.site.docker.labelled_grants
+
+        def unavailable(key):
+            raise ProgonError("docker_unavailable", "docker cannot be executed", {"command": "ps"})
+
+        self.site.docker.labelled_grants = unavailable
+        _, document, _ = self.site.call("gc")
+        self.assertEqual((document["removed"], document["pending"]),
+                         ([], [{"grant_id": self.gid, "code": "docker_unavailable"}]))
+        self.assertIsNotNone(self.site.stored(self.grant))  # kept: the record is how the next pass finds the volume
+        _, status, _ = self.site.call("drain", "--status")
+        self.assertFalse(status["empty"])
+        self.site.docker.labelled_grants = real
+        _, document, _ = self.site.call("gc")
+        self.assertEqual(document["removed"], [{"grant_id": self.gid, "action": "cleaned"}])
+        self.assertEqual(self.site.docker.volumes, {})
+
+    def test_a_live_tree_of_any_depth_is_measured_and_its_results_exported(self):
+        self.site.ok(self.site.start(self.grant))
+        results = self.site.root / "runs" / self.gid / "results"
+        make_deep_tree(results, payload=b"x" * 8192)
+        self.addCleanup(lambda: results.exists() and remove_deep_tree(results))
+        self.assertGreaterEqual(admission.directory_bytes(results), 8192)  # the leaf at the bottom is counted
+        code, _, raw = self.site.call("results", *self.cred)
+        self.assertEqual(code, 0)
+        with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as archive:
+            leaves = [name for name in archive.getnames() if name.endswith("/leaf")]
+        self.assertEqual(len(leaves), 1)
+        self.assertEqual(leaves[0].count("dd/"), DEEP)
+
+    def test_a_full_disk_still_closes_the_grant_to_image_preparation(self):
+        refusals = []
+
+        def broker_cleanup(root, grant):  # during the cleanup, after the fence
+            native = FakeNative(FakeDaemon())
+            try:
+                preparation.pull(root, store.read_grant(root, self.gid), "team/app:1", native=native)
+            except preparation.PreparationError as error:
+                refusals.append(error.code)
+
+        self.site.broker.cleanup = broker_cleanup
+        with full_disk():
+            self.site.call("release", *self.cred)
+        self.assertEqual(refusals, ["grant_closed"])
+
+    def test_a_release_begun_on_a_full_disk_is_finished_by_gc_before_the_deadline(self):
+        self.site.ok(self.site.start(self.grant))
+        prefix = store.name_prefix(self.gid)
+        with full_disk():
+            self.assertEqual(self.site.call("release", *self.cred)[1]["error"]["code"], "cleanup_pending")
+        self.assertEqual(self.site.stored(self.grant)["state"], "running")  # nothing of it was recorded
+        self.site.docker.add_container(prefix + "late", self.labels)  # still something to remove
+        _, document, _ = self.site.call("gc")
+        self.assertEqual(document["removed"], [{"grant_id": self.gid, "action": "cleaned"}])
+        stored = self.site.stored(self.grant)
+        self.assertEqual((stored["state"], stored["cleanup_pending"]), ("released", False))
+        self.assertEqual(self.site.docker.containers, {})
+
+    def test_a_grant_of_an_older_server_gets_its_open_marker_and_a_full_disk_release_of_it_is_finished(self):
+        # Recorded before the open marker existed: no `open_file`, no `.open`.
+        self.site.ok(self.site.start(self.grant))
+        record = self.site.stored(self.grant)
+        del record["open_file"]
+        store.write_grant(self.site.root, record)
+        store.open_path(self.site.root, self.gid).unlink()
+        self.site.call("gc")  # the first pass of the new server, the disk still has room
+        self.assertTrue(self.site.stored(self.grant)["open_file"])
+        self.assertTrue(store.open_path(self.site.root, self.gid).exists())
+        with full_disk():
+            self.assertEqual(self.site.call("release", *self.cred)[1]["error"]["code"], "cleanup_pending")
+        _, document, _ = self.site.call("gc")
+        self.assertEqual(document["removed"], [{"grant_id": self.gid, "action": "cleaned"}])
+        self.assertEqual(self.site.stored(self.grant)["state"], "released")
+
+    def no_new_state_files(self):
+        """A full disk that refuses every new file under state/ (inodes exhausted), the grant's own included."""
+        real_open = os.open
+        state = str(self.site.root / "state")
+
+        def refusing(path, flags, *args, **kwargs):
+            target = os.fspath(path)
+            if (flags & os.O_CREAT and "dir_fd" not in kwargs and target.startswith(state)
+                    and not os.path.lexists(target)):
+                raise OSError(errno.ENOSPC, "No space left on device")
+            return real_open(path, flags, *args, **kwargs)
+
+        return mock.patch("os.open", refusing)
+
+    def test_a_grant_never_used_is_cleaned_when_no_new_file_can_be_made(self):
+        workdir = self.site.root / "runs" / self.gid
+        with self.no_new_state_files():
+            code, document, _ = self.site.call("release", *self.cred)
+        self.assertEqual((code, document["error"]["code"], document["error"]["details"]["cause"]),
+                         (10, "cleanup_pending", "state_write_failed"))
+        self.assertFalse(workdir.exists())
+        other = self.site.grant(key="request-2")
+        self.site.clock.advance(1000)  # past its activation deadline
+        with self.no_new_state_files():
+            _, document, _ = self.site.call("gc")
+        self.assertIn({"grant_id": other["grant_id"], "code": "cleanup_pending"}, document["pending"])
+        self.assertFalse((self.site.root / "runs" / other["grant_id"]).exists())
+
+    def test_a_workdir_the_run_made_unreadable_is_cleaned(self):
+        # A runner with the server's uid owns /work and may take the read bit away from it.
+        self.site.ok(self.site.start(self.grant))
+        workdir = self.site.root / "runs" / self.gid
+        os.chmod(workdir, 0o300)
+        code, document, _ = self.site.call("release", *self.cred)
+        self.assertEqual((code, document["state"]), (0, "released"), document)
+        self.assertFalse(workdir.exists())
+
+    def test_a_start_during_a_release_makes_no_container(self):
+        # The start comes in while the release is past its Docker cleanup (the last Docker call there lists the
+        # grant's image tags) and before the workdir goes: nothing it made would be removed any more.
+        real_tags = self.site.docker.list_image_tags
+        answers = []
+
+        def list_image_tags(reference):
+            if not answers:
+                answers.append(self.site.start(self.grant))
+            return real_tags(reference)
+
+        self.site.docker.list_image_tags = list_image_tags
+        code, document, _ = self.site.call("release", *self.cred)
+        self.assertEqual((code, document["state"]), (0, "released"))
+        started_code, started, _ = answers[0]
+        self.assertEqual((started_code, started["error"]["code"]), (10, "cleanup_pending"))
+        self.assertEqual((self.site.docker.created, self.site.docker.containers), ([], {}))
+        _, status, _ = self.site.call("drain", "--status")
+        self.assertEqual((status["live_grants"], status["empty"]), (0, True))
+
+    def test_a_record_of_the_wrong_shape_is_unreadable_too(self):
+        valid = self.site.stored(self.grant)
+        broken = {"cpu as text": dict(valid, cpu="2"), "no workdir": {k: v for k, v in valid.items() if k != "workdir"},
+                  "an unknown state": dict(valid, state="flying"), "no cpu left": dict(valid, cpu=0),
+                  "created_at not a time": dict(valid, created_at="yesterday"),
+                  "created_at empty": dict(valid, created_at=""),
+                  "no project": {k: v for k, v in valid.items() if k != "project"},
+                  "no request_fingerprint": {k: v for k, v in valid.items() if k != "request_fingerprint"},
+                  "no activation_deadline": {k: v for k, v in valid.items() if k != "activation_deadline"}}
+        for case, text in [("an empty object", "{}"), ("a list", "[]")] + [(k, json.dumps(v)) for k, v in broken.items()]:
+            with self.subTest(case):
+                store.grant_path(self.site.root, self.gid).write_text(text)
+                for command in (lambda: self.site.acquire(key="request-2")[:2],
+                                lambda: self.site.call("status", "--owner", "alice")[:2]):
+                    code, document = command()
+                    self.assertEqual((code, document["error"]["code"]), (12, "state_corrupt"))
+                _, document, _ = self.site.call("gc")
+                self.assertEqual(document["pending"], [{"grant_id": self.gid, "code": "state_corrupt"}])
+
+    def test_an_acquire_that_fails_before_its_record_leaves_nothing_and_can_be_repeated(self):
+        before = sorted(os.listdir(self.site.root / "runs")), sorted(os.listdir(store.grants_dir(self.site.root)))
+        with full_disk():
+            code, document = self.site.acquire(key="request-2")
+        self.assertNotEqual(code, 0, document)
+        after = sorted(os.listdir(self.site.root / "runs")), sorted(os.listdir(store.grants_dir(self.site.root)))
+        self.assertEqual(after, before)
+        code, document = self.site.acquire(key="request-2")
+        self.assertEqual((code, document["replayed"]), (0, False))
+
+    def test_an_unreadable_grant_record_refuses_admission_and_names_the_file(self):
+        store.grant_path(self.site.root, self.gid).write_text("{not json")
+        code, document = self.site.acquire(key="request-2")
+        self.assertEqual((code, document["error"]["code"]), (12, "state_corrupt"))
+        self.assertEqual(document["error"]["details"]["path"], str(store.grant_path(self.site.root, self.gid)))
+        _, document, _ = self.site.call("gc")
+        self.assertEqual(document["pending"], [{"grant_id": self.gid, "code": "state_corrupt"}])
+
+    def test_a_workdir_emptied_by_a_cleanup_that_stopped_before_its_rmdir_is_removed(self):
+        # The marker went last, then the cleanup stopped (its process killed) before the rmdir; nothing was recorded.
+        workdir = self.site.root / "runs" / self.gid
+        for name in os.listdir(workdir):
+            path = workdir / name
+            os.rmdir(path) if path.is_dir() and not path.is_symlink() else path.unlink()
+        code, document, _ = self.site.call("release", *self.cred)
+        self.assertEqual((code, document["state"]), (0, "released"), document)
+        self.assertFalse(workdir.exists())
+
+    def test_a_tree_deeper_than_the_recursion_limit_is_removed(self):
+        self.site.ok(self.site.start(self.grant))
+        workdir = self.site.root / "runs" / self.gid
+        make_deep_tree(workdir / "repo")
+        self.addCleanup(lambda: workdir.exists() and remove_deep_tree(workdir / "repo"))
+        code, document, _ = self.site.call("release", *self.cred)
+        self.assertEqual((code, document["state"]), (0, "released"))
+        self.assertFalse(workdir.exists())
+
+    def test_a_failure_of_one_grant_stops_neither_gc_nor_acquire(self):
+        self.site.ok(self.site.start(self.grant))
+        self.site.clock.advance(10_000)  # past the lease deadline
+        failing = "progon.grant=" + self.gid
+        real = self.site.docker.list_volumes
+
+        def list_volumes(label):
+            if label == failing:
+                raise ValueError("unexpected answer of docker volume ls")
+            return real(label)
+
+        self.site.docker.list_volumes = list_volumes
+        code, document = self.site.acquire(key="request-2")
+        self.assertEqual(code, 0, document)
+        _, document, _ = self.site.call("gc")
+        self.assertEqual(document["pending"], [{"grant_id": self.gid, "code": "cleanup_pending"}])
+        stored = self.site.stored(self.grant)
+        self.assertEqual((stored["state"], stored["cleanup_pending"]), ("expired", True))
+        self.assertEqual(stored["events"][-1]["code"], "internal_error")
+        self.site.docker.list_volumes = real
+        _, document, _ = self.site.call("gc")
+        self.assertEqual(document["removed"], [{"grant_id": self.gid, "action": "cleaned"}])
+        self.assertFalse(self.site.stored(self.grant)["cleanup_pending"])
+
+    def test_a_full_disk_neither_stops_the_cleanup_nor_loses_it(self):
+        self.site.ok(self.site.start(self.grant))
+        workdir = self.site.root / "runs" / self.gid
+        (workdir / "repo" / "big.bin").write_bytes(b"x" * 1024)
+        built = "pg-%s/build:%s" % (self.gid[:12], "a" * 24)
+        self.site.docker.images[built] = {"Id": "sha256:" + "d" * 64, "Config": {"Env": [], "Labels": dict(self.labels)}}
+        self.site.clock.advance(10_000)  # past the lease deadline
+        with full_disk():
+            code, document, _ = self.site.call("gc")
+        self.assertEqual(code, 0, document)
+        self.assertEqual(document["pending"], [{"grant_id": self.gid, "code": "cleanup_pending"}])
+        # The grant's objects are gone although nothing of it could be recorded.
+        self.assertEqual(self.site.docker.containers, {})
+        self.assertNotIn(built, self.site.docker.images)
+        self.assertFalse(workdir.exists())
+        self.assertEqual(self.site.stored(self.grant)["state"], "running")
+        # Once the disk has room, the next pass finds nothing to remove and records the end.
+        _, document, _ = self.site.call("gc")
+        self.assertEqual(document["removed"], [{"grant_id": self.gid, "action": "expired", "reason": "lease"}])
+        stored = self.site.stored(self.grant)
+        self.assertEqual((stored["state"], stored["cleanup_pending"]), ("expired", False))
+
+    def test_a_release_on_a_full_disk_removes_and_answers_cleanup_pending(self):
+        self.site.ok(self.site.start(self.grant))
+        with full_disk():
+            code, document, _ = self.site.call("release", *self.cred)
+        self.assertEqual((code, document["error"]["code"]), (10, "cleanup_pending"))
+        self.assertEqual(document["error"]["details"]["cause"], "state_write_failed")
+        self.assertFalse((self.site.root / "runs" / self.gid).exists())
+        code, document, _ = self.site.call("release", *self.cred)
+        self.assertEqual((code, document["state"]), (0, "released"))
 
     def test_release_removes_the_tags_of_the_grants_namespace_and_no_other(self):
         # A loaded image carries the labels its archive gave it: it is found by the grant's tags, removed by tag.
@@ -124,6 +530,19 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual((code, document["state"]), (0, "released"))
         self.assertEqual((job(self.site.root, "c" * 24)["state"], job(self.site.root, "d" * 24)["state"]),
                          ("failed", "failed"))
+
+    def test_an_abandoned_preparation_of_the_grant_does_not_hold_a_full_disk_release_off(self):
+        # Its process is gone, but its `failed` record cannot be written: it is over all the same.
+        preparation.lock_path(self.site.root).touch()  # a preparation ran on this VM before
+        write_job(self.site.root, "c" * 24, self.gid, state="running", pid=None)
+        with self.no_new_state_files():
+            code, document, _ = self.site.call("release", *self.cred)
+        self.assertEqual((code, document["error"]["details"]["cause"]), (10, "state_write_failed"))
+        self.assertFalse((self.site.root / "runs" / self.gid).exists())
+        self.assertEqual(job(self.site.root, "c" * 24)["state"], "running")  # recorded by the next recovery
+        code, document, _ = self.site.call("release", *self.cred)
+        self.assertEqual((code, document["state"]), (0, "released"))
+        self.assertEqual(job(self.site.root, "c" * 24)["state"], "failed")
 
     def test_release_is_not_held_up_by_an_image_preparation_of_another_grant(self):
         # The VM-wide preparation flock is held for a whole pull or build of another grant (up to 15 min).
@@ -274,6 +693,35 @@ class ReclaimImageTest(unittest.TestCase):
         code, document, _ = self.release()
         self.assertEqual((code, document["state"]), (0, "released"))
         self.assertFalse(self.workdir.exists())
+
+    def test_a_removal_stopped_half_way_without_a_record_goes_on_at_the_next_release(self):
+        # The first release removes what the server may and stops at the directory of another uid; on a full disk
+        # it cannot record that the removal started. The marker stays until the end, so the next release resumes.
+        (self.workdir / "repo" / "kept.txt").write_bytes(b"k")
+        self.site.docker.pull_stderr = "Error response from daemon: pull access denied for reclaim"
+        with full_disk():
+            code, document, _ = self.release()
+        self.assertEqual((code, document["error"]["code"]), (10, "cleanup_pending"))
+        self.assertFalse((self.workdir / "repo" / "kept.txt").exists())
+        self.assertFalse(self.site.stored(self.grant).get("removal_started"))
+        self.site.docker.pull_stderr = None
+        self.site.docker.registry["reclaim:1"] = self.reclaim
+        code, document, _ = self.release()
+        self.assertEqual((code, document["state"]), (0, "released"))
+        self.assertFalse(self.workdir.exists())
+
+
+class ReclaimScriptTest(unittest.TestCase):
+    """The reclaim helper's script, run as the test user (a chown to one's own uid changes nothing)."""
+
+    def test_the_script_walks_a_tree_deeper_than_the_recursion_limit(self):
+        base = Path(tempfile.mkdtemp(prefix="progon-reclaim-test-"))
+        self.addCleanup(force_remove, base)
+        make_deep_tree(base)
+        self.addCleanup(remove_deep_tree, base)
+        completed = subprocess.run([sys.executable, "-I", "-B", "-c", release.RECLAIM_SCRIPT, str(base),
+                                    str(os.getuid()), str(os.getgid())], capture_output=True, timeout=120)
+        self.assertEqual((completed.returncode, completed.stdout), (0, b"ok"), completed.stderr[-400:])
 
 
 class DiagnosticsTest(unittest.TestCase):

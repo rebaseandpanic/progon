@@ -5,20 +5,29 @@ Layout (protocol §2):
   state/drain.json           present while the VM is drained (progon_server/drain.py)
   state/grants/<gid>.json    one grant (written as tmp + fsync + rename)
   state/grants/<gid>.lock    per-grant flock: every read-modify-write of that grant
-  state/grants/<gid>.cleanup per-grant flock: one release or expiry cleanup of that grant at a time
+  state/grants/<gid>.cleanup per-grant flock: one release or expiry cleanup of that grant at a time (made with the
+                             grant, so a full disk cannot keep a cleanup from taking it)
+  state/grants/<gid>.open    present while the grant is open: a cleanup removes it first, which needs no room on
+                             the disk, so the grant is closed to image preparation and its cleanup is found again
+                             even when the record cannot be written (grants that carry `open_file`)
 
 Lock order is global, then cleanup, then per-grant; nothing takes the global lock while
-holding a grant lock, nor the cleanup lock while holding a grant lock. Locks are reentrant inside one process, so code that already holds a
-grant lock may call `append_event` for the same grant.
+holding a grant lock, nor the cleanup lock while holding a grant lock. Locks are reentrant inside one thread, so code
+that already holds a grant lock may call `append_event` for the same grant. Another thread of the same process (the
+broker serves requests in threads) opens a descriptor of its own and waits in `flock` like another process: flocks of
+separate open files conflict inside one process too.
 """
 
 import contextlib
 import datetime
 import fcntl
 import json
+import math
 import os
 import re
 import secrets
+import stat
+import threading
 import time
 from pathlib import Path
 
@@ -27,13 +36,14 @@ from .errors import ProgonError
 MAX_EVENTS = 128
 MESSAGE_LIMIT = 500
 MAX_CONTAINER_STATES = 128
+MARKER_LIMIT = 4096
 # Docker states in which a container has no exit code of its own yet.
 NOT_FINISHED = ("created", "running", "paused", "restarting", "removing")
 GRANT_ID_PATTERN = re.compile(r"[0-9a-f]{32}")
 TERMINAL_STATES = ("released", "expired")
 
-# path -> [file descriptor, depth] for locks held by this process
-_held_locks = {}
+# Per thread: path -> [file descriptor, depth] for the locks that thread holds.
+_held = threading.local()
 
 
 # ---- time -----------------------------------------------------------------
@@ -122,7 +132,8 @@ def ensure_layout(root):
 @contextlib.contextmanager
 def _flock(path):
     key = str(path)
-    held = _held_locks.get(key)
+    held_locks = _held_locks()
+    held = held_locks.get(key)
     if held is not None:
         held[1] += 1
         try:
@@ -134,14 +145,22 @@ def _flock(path):
     fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
-        _held_locks[key] = [fd, 1]
+        held_locks[key] = [fd, 1]
         try:
             yield
         finally:
-            del _held_locks[key]
+            del held_locks[key]
             fcntl.flock(fd, fcntl.LOCK_UN)
     finally:
         os.close(fd)
+
+
+def _held_locks():
+    """The locks the calling thread holds."""
+    locks = getattr(_held, "locks", None)
+    if locks is None:
+        locks = _held.locks = {}
+    return locks
 
 
 def global_lock(root):
@@ -157,17 +176,50 @@ def _cleanup_lock_path(root, gid):
     return grants_dir(root) / (gid + ".cleanup")
 
 
+def open_path(root, gid):
+    _require_grant_id(gid)
+    return grants_dir(root) / (gid + ".open")
+
+
+def make_grant_files(root, gid):
+    """The files a new grant needs for its cleanup, made before its record: its record lock, its cleanup lock and its
+    open marker, so a cleanup on a full disk never has to make a file before it can remove anything."""
+    for path in (grants_dir(root) / (gid + ".lock"), _cleanup_lock_path(root, gid), open_path(root, gid)):
+        os.close(os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600))
+
+
+def close_grant(root, gid):
+    """Remove the open marker: from now on the grant is closing, recorded or not (an unlink needs no room)."""
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(open_path(root, gid))
+
+
+def closing_unrecorded(root, grant):
+    """Whether a cleanup of the grant has started that its record does not show (its open marker is gone)."""
+    return bool(grant.get("open_file")) and not os.path.lexists(open_path(root, grant["grant_id"]))
+
+
+def is_closing(root, grant):
+    """The grant is closed to new work: its record says so, or a cleanup removed its open marker."""
+    return bool(grant.get("closing")) or closing_unrecorded(root, grant)
+
+
 @contextlib.contextmanager
 def cleanup_lock(root, gid):
     """Hold the grant's cleanup flock, without waiting: a second cleanup of the grant is refused.
 
     A release and a gc, or a release retried while the first one still runs, would otherwise remove
     the same objects at once. The refusal is `cleanup_pending` (retryable) with cause `cleanup_running`.
+    The lock is `state/grants/<gid>.cleanup` only, out of every run's reach (a flock on anything a run can open,
+    its workdir for one, would let it hold the cleanup off). A grant made by an older server gets the file at its
+    first cleanup; on a full disk that may fail: cause `cleanup_lock_unavailable`, retried later.
     """
     _require_grant_id(gid)
-    path = _cleanup_lock_path(root, gid)
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    try:
+        fd = os.open(_cleanup_lock_path(root, gid), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    except OSError:
+        raise ProgonError("cleanup_pending", "the cleanup lock of the grant cannot be made",
+                          {"grant_id": gid, "cause": "cleanup_lock_unavailable"}) from None
     try:
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -179,18 +231,74 @@ def cleanup_lock(root, gid):
         os.close(fd)  # closing the only descriptor releases the flock
 
 
+def read_marker(path):
+    """The workdir marker `{grant_id, owner}`, or None when it is missing or not a small regular file. Read without
+    blocking and without following a symlink: the run can write the workdir and leave a FIFO or a device there."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError:
+        return None
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > MARKER_LIMIT:
+            return None
+        return json.loads(os.read(fd, MARKER_LIMIT + 1))
+    except (OSError, ValueError):
+        return None
+    finally:
+        os.close(fd)
+
+
 # ---- grant files ----------------------------------------------------------
 
+# Fields every command relies on, with their types: a record without them is as unreadable as broken JSON.
+RECORD_FIELDS = {"grant_id": str, "owner": str, "state": str, "created_at": str, "task": str, "project": str,
+                 "workdir": str, "token_hash": str, "request_key_hash": str, "request_fingerprint": str,
+                 "cpu": (int, float), "memory_mib": int, "disk_mib": int}
+RECORD_STATES = ("offered", "running", "exited") + TERMINAL_STATES
+
+
 def read_grant(root, gid):
-    """The grant, or None when no file exists."""
+    """The grant, or None when no file exists.
+
+    Records are replaced atomically: only damage from outside makes one unreadable (an I/O error, broken JSON, a
+    record without the fields every command relies on). Admission cannot count what such a grant holds, so it is
+    `state_corrupt` with the file named, and the VM refuses grants until the operator repairs or removes it.
+    """
     path = grant_path(root, gid)
     try:
         with open(path, "rb") as handle:
-            return json.loads(handle.read())
+            grant = json.loads(handle.read())
     except FileNotFoundError:
         return None
-    except ValueError as exc:
-        raise ProgonError("internal_error", "grant file is corrupt", {"grant_id": gid, "reason": str(exc)})
+    except (OSError, ValueError) as exc:
+        raise _corrupt(gid, path, str(exc))
+    if not isinstance(grant, dict):
+        raise _corrupt(gid, path, "not a JSON object")
+    for name, kind in RECORD_FIELDS.items():
+        value = grant.get(name)
+        if not isinstance(value, kind) or isinstance(value, bool):
+            raise _corrupt(gid, path, "field %s is missing or invalid" % name)
+    if grant["grant_id"] != gid:
+        raise _corrupt(gid, path, "grant_id does not match the file")
+    if grant["state"] not in RECORD_STATES:
+        raise _corrupt(gid, path, "unknown state")
+    if not (math.isfinite(grant["cpu"]) and grant["cpu"] > 0 and grant["memory_mib"] > 0 and grant["disk_mib"] > 0):
+        raise _corrupt(gid, path, "budget out of range")
+    try:
+        created = epoch(grant["created_at"])
+    except ValueError:
+        created = None
+    if created is None:
+        raise _corrupt(gid, path, "created_at is not a time")
+    if "activation_deadline" not in grant:
+        raise _corrupt(gid, path, "field activation_deadline is missing")
+    return grant
+
+
+def _corrupt(gid, path, reason):
+    return ProgonError("state_corrupt", "grant file is unreadable", {"grant_id": gid, "path": str(path),
+                                                                     "reason": reason[:200]})
 
 
 def write_grant(root, grant):
@@ -227,7 +335,8 @@ def sync_directory(path):
 
 
 def delete_grant(root, gid):
-    for path in (grant_path(root, gid), grants_dir(root) / (gid + ".lock"), _cleanup_lock_path(root, gid)):
+    for path in (grant_path(root, gid), grants_dir(root) / (gid + ".lock"), _cleanup_lock_path(root, gid),
+                 open_path(root, gid)):
         with contextlib.suppress(FileNotFoundError):
             path.unlink()
 
