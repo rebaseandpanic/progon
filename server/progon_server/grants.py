@@ -367,7 +367,7 @@ def status(ctx, owner):
     } for g in live if g["owner"] == owner]
     return {"room": admission.room(sample, grants, ctx.config.reserve, ctx.now()),
             "capacity": admission.static_capacity(sample, ctx.config.reserve),
-            "active_grants": len(live), "own": own, "draining": drain.current(ctx.root)}
+            "active_grants": len(live), "own": own, "draining": drain.public(drain.current(ctx.root))}
 
 
 def diagnostics(ctx, gid, token):

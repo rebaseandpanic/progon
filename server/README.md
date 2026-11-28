@@ -50,6 +50,12 @@ end. `drain --status` runs a gc pass and prints `live_grants` (with `grants`: id
 volume or workdir. A VM with two roots (production and staging) is empty when both say so. The drain survives
 restarts (`state/drain.json`); `status` shows it as `draining`. Leave no VM drained: `undrain` is the last step.
 
+`drain --owner TOKEN` gives the drain an owner (any token you choose; `scripts/rollout.sh` makes one per walk): a
+`drain` or `undrain` that does not name the same owner is refused with `drain_owned` and the drain stays, so
+nobody lifts or takes over a drain by mistake; `drain --status` shows `owner`. `undrain --owner TOKEN` lifts it;
+`undrain --force` lifts any drain, whatever its owner: use it only for a drain whose owner is gone (a stopped
+rollout prints its `--resume TOKEN` instead, which lets the next walk take its drain over).
+
 ## The end-of-run fence (`progon-quiesce`)
 
 Inside a run with the broker, `progon-quiesce` (in the tools directory, needs the image's `python3`) talks to

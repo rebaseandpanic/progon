@@ -1,5 +1,6 @@
 """Operator drain (protocol §3 `drain`, `undrain`): new acquires are refused, live grants run to their end."""
 
+import threading
 import unittest
 
 from progon_server import store
@@ -88,7 +89,7 @@ class DrainTest(unittest.TestCase):
     def test_undrain_lets_acquires_in_again(self):
         self.drain()
         self.assertEqual(self.site.ok(self.site.call("undrain")), {"ok": True, "draining": False,
-                                                                    "was_draining": True})
+                                                                    "was_draining": True, "owner": None})
         code, _ = self.site.acquire()
         self.assertEqual(code, 0)
         self.assertIsNone(self.site.ok(self.site.call("status", "--owner", "alice"))["draining"])
@@ -111,6 +112,106 @@ class DrainTest(unittest.TestCase):
                 code, document, _ = self.site.call("drain", *arguments)
                 self.assertEqual((code, document["error"]["code"]), (2, "invalid_arguments"))
         self.assertFalse(self.drain("--status")["draining"])
+
+
+class DrainOwnerTest(unittest.TestCase):
+    """A drain with an owner: only the same owner takes it again or lifts it; `undrain --force` lifts any."""
+
+    def setUp(self):
+        self.site = Site(self)
+
+    def call(self, *arguments):
+        code, document, _ = self.site.call(*arguments)
+        return code, document
+
+    def refused(self, *arguments):
+        code, document = self.call(*arguments)
+        self.assertEqual((code, document["error"]["code"]), (4, "drain_owned"), document)
+        return document["error"]["details"]
+
+    def drained(self):
+        return self.site.ok(self.site.call("drain", "--status"))
+
+    def test_another_owner_can_neither_take_over_nor_lift_the_drain(self):
+        self.site.ok(self.site.call("drain", "--reason", "rolling update", "--owner", "walk-a"))
+        details = self.refused("drain", "--reason", "kernel", "--owner", "walk-b")
+        self.assertEqual((details["owner"], details["reason"], details["requested_owner"]),
+                         ("walk-a", "rolling update", "walk-b"))
+        self.refused("drain", "--reason", "kernel")  # no owner: not this drain's either
+        self.refused("undrain", "--owner", "walk-b")
+        self.refused("undrain")
+        report = self.drained()
+        self.assertEqual((report["draining"], report["owner"], report["reason"]), (True, "walk-a", "rolling update"))
+        self.assertEqual(self.site.acquire(key="new")[0], 10)  # still drained: no new grant
+
+    def test_the_same_owner_drains_again_idempotently_and_lifts_it(self):
+        first = self.site.ok(self.site.call("drain", "--reason", "rolling update", "--owner", "walk-a"))
+        self.site.clock.advance(60)
+        again = self.site.ok(self.site.call("drain", "--reason", "still rolling", "--owner", "walk-a"))
+        self.assertEqual((again["since"], again["reason"], again["owner"]), (first["since"], "still rolling", "walk-a"))
+        lifted = self.site.ok(self.site.call("undrain", "--owner", "walk-a"))
+        self.assertEqual((lifted["draining"], lifted["was_draining"], lifted["owner"]), (False, True, "walk-a"))
+        self.assertFalse(self.drained()["draining"])
+        self.assertEqual(self.site.acquire(key="new")[0], 0)
+
+    def test_force_lifts_a_drain_of_any_owner(self):
+        self.site.ok(self.site.call("drain", "--owner", "walk-a"))
+        lifted = self.site.ok(self.site.call("undrain", "--force"))
+        self.assertEqual((lifted["was_draining"], lifted["owner"]), (True, "walk-a"))
+        self.assertFalse(self.drained()["draining"])
+        code, document = self.call("undrain", "--force", "--owner", "walk-a")
+        self.assertEqual((code, document["error"]["code"]), (2, "invalid_arguments"))
+
+    def test_a_drain_without_an_owner_is_lifted_as_before_but_not_by_an_owner(self):
+        self.site.ok(self.site.call("drain", "--reason", "kernel"))
+        self.assertIsNone(self.drained()["owner"])
+        self.refused("drain", "--owner", "walk-a")
+        self.refused("undrain", "--owner", "walk-a")
+        self.assertTrue(self.site.ok(self.site.call("undrain"))["was_draining"])
+
+    def test_undrain_of_a_vm_not_drained_is_idempotent_for_any_owner(self):
+        lifted = self.site.ok(self.site.call("undrain", "--owner", "walk-a"))
+        self.assertEqual((lifted["draining"], lifted["was_draining"]), (False, False))
+
+    def test_clients_do_not_see_the_owner(self):
+        self.site.ok(self.site.call("drain", "--reason", "rolling update", "--owner", "walk-a"))
+        status = self.site.ok(self.site.call("status", "--owner", "alice"))
+        self.assertEqual(status["draining"], {"reason": "rolling update", "since": store.iso(START)})
+        code, document = self.site.acquire(key="new")
+        self.assertNotIn("owner", document["error"]["details"])
+
+    def test_of_drains_with_two_owners_at_once_exactly_one_holds(self):
+        results = {}
+
+        def drain(owner):
+            results[owner] = self.call("drain", "--owner", owner)[0]
+
+        threads = [threading.Thread(target=drain, args=("walk-%d" % n,)) for n in range(8)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(60)
+        winners = [owner for owner, code in results.items() if code == 0]
+        self.assertEqual(len(results), 8)
+        self.assertEqual(len(winners), 1, results)
+        self.assertEqual(sorted(set(results.values())), [0, 4])
+        self.assertEqual(self.drained()["owner"], winners[0])
+
+    def test_drain_status_gives_the_lease_left_by_the_vm_clock(self):
+        offered = self.site.grant(key="one")
+        started = self.site.grant(key="two")
+        self.site.ok(self.site.call("upload", *self.site.cred(started), stdin=make_tar([("a.txt", "file", b"a")])))
+        self.site.ok(self.site.start(started, timeout_seconds=100))  # lease: 100 s plus lease_grace_seconds 600
+        self.site.clock.advance(250)
+        left = {g["grant_id"]: g["lease_remaining_seconds"] for g in self.drained()["grants"]}
+        self.assertEqual(left, {offered["grant_id"]: None, started["grant_id"]: 450})
+
+    def test_owner_and_reason_are_validated_and_status_takes_no_owner(self):
+        for arguments in (("drain", "--owner", ""), ("drain", "--owner", "x" * 129), ("undrain", "--owner", "a\nb"),
+                          ("drain", "--status", "--owner", "walk-a")):
+            with self.subTest(arguments=arguments):
+                code, document = self.call(*arguments)
+                self.assertEqual((code, document["error"]["code"]), (2, "invalid_arguments"))
 
 
 if __name__ == "__main__":

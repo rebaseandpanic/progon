@@ -23,6 +23,7 @@ EXIT_CODES = {
     # state
     "client_outdated": EXIT_STATE,
     "idempotency_conflict": EXIT_STATE,
+    "drain_owned": EXIT_STATE,
     "grant_expired": EXIT_STATE,
     "grant_released": EXIT_STATE,
     "grant_started": EXIT_STATE,

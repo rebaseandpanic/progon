@@ -46,7 +46,11 @@ def build_parser():
                                % drain.REASON_LIMIT)
     drain_command.add_argument("--status", action="store_true",
                                help="only report the drain state and the grants still on the VM")
-    commands.add_parser("undrain", parents=[common], help="operator: let new grants in again")
+    drain_command.add_argument("--owner", help="an opaque token: only an undrain with the same owner lifts this drain "
+                               "(1..%d characters)" % drain.OWNER_LIMIT)
+    undrain_command = commands.add_parser("undrain", parents=[common], help="operator: let new grants in again")
+    undrain_command.add_argument("--owner", help="lift the drain only when it has this owner")
+    undrain_command.add_argument("--force", action="store_true", help="lift the drain whatever its owner")
     clear = commands.add_parser("preparation-clear", parents=[common])
     clear.add_argument("--job", required=True)
     status = commands.add_parser("status", parents=[common])
@@ -129,12 +133,13 @@ def dispatch(ctx, args, stdin, stdout):
         return release.gc(ctx)
     if command == "drain":
         if args.status:
-            if args.reason is not None:
-                raise ProgonError("invalid_arguments", "drain --status takes no --reason", {"field": "reason"})
+            for field in ("reason", "owner"):
+                if getattr(args, field) is not None:
+                    raise ProgonError("invalid_arguments", "drain --status takes no --%s" % field, {"field": field})
             return drain.report(ctx)
-        return drain.drain(ctx, args.reason)
+        return drain.drain(ctx, args.reason, args.owner)
     if command == "undrain":
-        return drain.undrain(ctx)
+        return drain.undrain(ctx, args.owner, args.force)
     if command == "preparation-clear":
         return ctx.preparation.clear(ctx.root, args.job)
     if command == "status":

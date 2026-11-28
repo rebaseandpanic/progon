@@ -65,6 +65,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ### Unreleased
 
+- Added: `drain --owner TOKEN`: a drain with an owner is taken over (`drain`) or lifted (`undrain`) only by the same owner, checked under the global lock (else `drain_owned`, exit 4, and the drain stays); `undrain --force` lifts any drain; `drain --status` shows `owner` and, per grant, `lease_remaining_seconds` by the VM's clock; `undrain` answers the `owner` it lifted; clients' `status` does not show the owner (progon-51)
 - Changed: `scripts/rollout.sh` prints the grants it waits for on the first `drain --status` poll and again only when their set changes (a grant id or a state), not on every poll (progon-49)
 - Changed: `scripts/rollout.sh` lifts its own drain (reason "rolling update", another drain is left as it is) when a VM's grants remain past `--wait`, then skips that VM and goes on (exit 1 at the end), and on INT or TERM while it waits, then ends; a VM with a running grant whose lease ends after `--wait` is skipped before it is drained; before, such a VM stayed drained until the operator undrained it (progon-51)
 
