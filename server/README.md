@@ -23,8 +23,10 @@ each file renamed into place, then runs `hello` and `status` there; it refuses a
 the host (`PROGON_INSTALL_OTHER_RUNNER=1` allows it), a `server.toml` the server
 would refuse (checked before anything is copied), and a non-empty directory that
 is not already a progon-server root. `scripts/rollout.sh ROOT HOST SERVER_TOML
-[HOST SERVER_TOML]...` updates a pool of VMs one at a time: drain, wait until empty,
-install, check, undrain. Host requirements, a commented `server.toml`,
+[HOST SERVER_TOML]...` updates a pool of VMs one at a time: drain with an owner token of its own, wait until
+empty, install, check, undrain with that token. A VM with a running lease longer than `--wait` is skipped without a
+drain; past `--wait`, or on INT/TERM while it waits, the walk lifts its own drain and skips the VM (exit 1); any
+other failure leaves that VM drained by the walk and prints its token for `--resume`. Host requirements, a commented `server.toml`,
 verification, a second VM and upgrades: [docs/install.md](docs/install.md).
 
 `reclaim_image` and `buildkit_image` are tags on the host that anyone may remove:

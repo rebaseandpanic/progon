@@ -224,36 +224,54 @@ other VMs meanwhile. `scripts/rollout.sh` does this for a pool, one VM at a time
 server/scripts/rollout.sh /srv/progon tester@vm1.example.com vm1.server.toml tester@vm2.example.com vm2.server.toml
 ```
 
-`rollout.sh [--wait SECONDS] [--poll SECONDS] [--client-pyz FILE] [--server-pyz FILE] ROOT HOST SERVER_TOML
-[HOST SERVER_TOML]...` takes the same pyz defaults as `install.sh` and runs the `install.sh` next to it. From the
-files of a server release, download `rollout.sh` with them into the same folder (§4) and pass the client:
+`rollout.sh [--wait SECONDS] [--poll SECONDS] [--resume TOKEN] [--client-pyz FILE] [--server-pyz FILE] ROOT HOST
+SERVER_TOML [HOST SERVER_TOML]...` takes the same pyz defaults as `install.sh` and runs the `install.sh` next to it.
+From the files of a server release, download `rollout.sh` with them into the same folder (§4) and pass the client:
 
 ```sh
 sh ./rollout.sh --client-pyz ./progon.pyz /srv/progon tester@vm1.example.com vm1.server.toml tester@vm2.example.com vm2.server.toml
 ```
 
-For each VM in turn it first reads `drain --status`: a VM with a running grant whose lease (the run's
-`timeout_seconds` plus the server's `lease_grace_seconds`) ends more than `--wait` seconds from now, by this
-machine's clock, is skipped at once and not drained, with that grant named. Otherwise it drains the VM (reason "rolling update"), runs `drain --status` every
-`--poll` seconds (default 30) until no grant has a run under way or about to start (state `running` or
-`offered`), printing the grants it waits for (id, task, state, deadline) on the first poll and again only when
-the set of awaited grants changes (a grant id or a state; a changed deadline alone is not printed). A grant whose run is over (`exited`,
-its owner has not fetched the results yet; or released or expired with its cleanup pending) has no running
-container and only files under `runs/`, which an install does not touch: the script does not wait for it and
-says how many there are. Then it runs `install.sh`, checks that `hello` names the versions of the pyz it installed and that
-`status` answers, and undrains it. Before any drain it checks that both pyz start and that `install.sh` is
-next to it. At most one VM is drained at a time as long as one operator updates the pool: two rollouts at
-once are not detected (both drain with the reason "rolling update"). Before the install and before the
-undrain the script checks that a drain with that reason still holds, and stops when someone lifted it or
-replaced it with another reason. When a VM is not empty within `--wait` seconds (default 3600, on the monotonic clock, counted from the drain, which
-runs a gc pass; no sleep goes past it, a remote call under way is not cut short), the script lifts its own drain
-(when a drain with the reason "rolling update" still holds; another one is left and the walk stops), names the VM
-as skipped and goes on with the next one. INT or TERM while it waits for a VM's grants lifts its drain the same
-way and ends the walk. A skipped or interrupted VM is not updated, and the script exits 1. When any other step
-fails, the script stops (exit 1): that VM stays drained, the
-script prints the `undrain` command, and the VMs after it are not touched. A VM already drained when the
-script starts is accepted only first in the list, to resume a stopped walk; another one stops the script
-before anything changes. Drain, admission bookkeeping and the preparation lock belong to
+Each walk makes an owner token of its own (`rollout-<16 hex>`) and drains with it (`drain --owner`): only that
+token lifts the drain (`undrain --owner`), so a walk never lifts, or takes over, a drain it did not set, also one
+another walk set ([server/README.md](../README.md#maintenance-drain-a-vm)). `--wait` and `--poll` are whole seconds,
+read as decimal (`010` is ten).
+
+Before anything changes the script checks that both pyz start, that `install.sh` is next to it, every
+`SERVER_TOML`, and every VM's `drain --status`: a VM whose server has no drain owners (older than this script)
+stops it, to be updated once with `install.sh` (or the earlier `rollout.sh`); so does any VM that is drained,
+except the first one when it is drained by the walk that `--resume TOKEN` names (the token a stopped walk printed):
+the walk then takes that drain over and goes on with the same token.
+
+For each VM in turn it reads `drain --status` again: a VM drained meanwhile stops the walk, nothing changed on it;
+a VM with a running grant whose lease ends more than `--wait` seconds from now, by the VM's own clock
+(`lease_remaining_seconds`: the run's `timeout_seconds` plus `lease_grace_seconds` from its start, the latest it can
+end), is skipped at once and not drained, with that grant named (a resumed first VM is not checked). Otherwise it
+drains the VM (reason "rolling update"; a drain of another owner that came in between is refused by the server,
+and the walk stops with nothing changed), runs `drain --status` every `--poll` seconds (default 30) until no grant
+has a run under way or about to start (state `running` or `offered`), printing the grants it waits for (id, task,
+state, deadline) on the first poll and again only when the set of awaited grants changes (a grant id or a state; a
+changed deadline alone is not printed). A grant whose run is over (`exited`, its owner has not fetched the results
+yet; or released or expired with its cleanup pending) has no running container and only files under `runs/`, which
+an install does not touch: the script does not wait for it and says how many there are. Then it runs `install.sh`,
+checks that `hello` names the versions of the pyz it installed and that `status` answers, and undrains it with its
+token. While the walk's drain holds, nobody but the walk (or `undrain --force`) can lift it, so no new grant comes
+during the install.
+
+`--wait` (default 3600) counts on the monotonic clock from the drain, which runs a gc pass; no sleep goes past it,
+a remote call under way is not cut short, and an empty answer that arrives after `--wait` does not count (only
+the first answer after the drain always does: `--wait 0` installs a VM that is already empty). When a VM is not
+empty within `--wait`, the script lifts its drain, names the VM as skipped and goes on with the next one. INT or
+TERM while it waits for a VM's grants lifts its drain the same way and ends the walk; a second signal does not cut
+that undrain short. A script started in the background by a shell without job control ignores INT: stop it with
+TERM. A skipped or interrupted VM is not updated, and the script exits 1. When the walk's drain is gone or another
+owner's when the script looks at it or lifts it (someone used `undrain --force`, or drained it after that), the
+walk stops and leaves the drain state as it is. When any other step after the drain fails (`install.sh`, `hello`,
+`status`, the undrain), the script stops (exit 1): that VM stays drained by the walk, the VMs after it are not
+touched, and the script prints the token for `--resume TOKEN` (listing that VM first) and the
+`undrain --owner TOKEN` command. A failure before its drain says so and prints no undrain command: nothing of the
+walk is to be lifted there.
+Drain, admission bookkeeping and the preparation lock belong to
 one root: a second root on the same VM (a staging one) has its own, but shares the
 host's capacity and Docker daemon, so for maintenance of the whole VM drain every root.
 
