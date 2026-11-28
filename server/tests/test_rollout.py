@@ -54,12 +54,12 @@ elif name == "drain" and "--status" in words and vm.get("foreign_from") is not N
               "gc_pending": [], "grants": [{"grant_id": "%(grant)s", "task": "unit", "state": "running",
                                             "cleanup_pending": False, "deadline": "2026-11-28T10:00:00Z"}]}
 elif name == "drain" and "--status" in words and "polls" in vm:
-    # one answer per poll, then an empty VM: each a list of [grant id, state, deadline]
+    # one answer per poll, then an empty VM: each a list of [grant id, state, deadline] or [..., task]
     grants = vm["polls"].pop(0) if vm["polls"] else []
     answer = {"ok": True, "draining": True, "reason": "rolling update", "empty": not grants,
               "live_grants": len(grants), "gc_pending": [],
-              "grants": [{"grant_id": grant_id, "task": "unit", "state": grant_state, "cleanup_pending": False,
-                          "deadline": deadline} for grant_id, grant_state, deadline in grants]}
+              "grants": [{"grant_id": grant[0], "task": grant[3] if len(grant) > 3 else "unit", "state": grant[1],
+                          "cleanup_pending": False, "deadline": grant[2]} for grant in grants]}
 elif name == "drain" and "--status" in words and vm.get("lifted"):
     answer = {"ok": True, "draining": False, "reason": None, "empty": True, "live_grants": 0, "grants": [],
               "gc_pending": []}
@@ -101,6 +101,11 @@ FAKE_INSTALL = '''#!/bin/sh
 echo "install $*" >> "$FAKE_INSTALLS"
 [ "$1" != "${FAKE_INSTALL_FAILS:-}" ]
 '''
+
+
+def row(grant_id, state, deadline, task="unit"):
+    """A grant line of a waiting block as `waiting_blocks` reads it."""
+    return grant_id, task, state, deadline
 
 
 @unittest.skipUnless(shutil.which("sh"), "needs sh")
@@ -222,21 +227,24 @@ class RolloutTest(unittest.TestCase):
         self.assertEqual([line.split()[1] for line in self.install_lines()], ["vm2"])  # vm1 skipped, not installed
 
     def waiting_blocks(self, stdout):
-        """[(host, [(grant id, state, deadline)...])] of each `waiting for` block the script printed, in order."""
-        blocks = []
+        """[(host, [(grant id, task, state, deadline)...] sorted)] of each `waiting for N grant(s)` block the script
+        printed, in order; N must be the number of grant lines under it."""
+        blocks, counts = [], []
         for line in stdout.splitlines():
             if ": waiting for " in line:
                 blocks.append((line.split(":")[0], []))
+                counts.append(int(line.split(": waiting for ")[1].split()[0]))
             elif line.startswith("  ") and blocks:
                 grant_id, task, state, deadline = line.split()
-                blocks[-1][1].append((grant_id, state.split("=")[1], deadline.split("=")[1]))
-        return blocks
+                blocks[-1][1].append((grant_id, task.split("=")[1], state.split("=")[1], deadline.split("=")[1]))
+        self.assertEqual(counts, [len(grants) for _, grants in blocks])
+        return [(host, sorted(grants)) for host, grants in blocks]
 
     def test_the_grants_waited_for_are_printed_again_only_when_their_ids_or_states_change(self):
         A, B, C = "a" * 32, "b" * 32, "c" * 32
         t1, t2, t3 = "2026-11-28T10:00:00Z", "2026-11-28T10:05:00Z", "2026-11-28T10:10:00Z"
         cases = {
-            # name: (polls of vm1, the blocks expected: [[(id, state, deadline)...]...])
+            # name: (polls of vm1, the blocks expected: [[(id, state, deadline[, task])...]...]; task "unit" if none)
             "equal answers in a row": ([[[A, "running", t1]]] * 3, [[(A, "running", t1)]]),
             "the state of the second grant only": (
                 [[[A, "running", t1], [B, "offered", t1]]] * 2 + [[[A, "running", t1], [B, "running", t1]]],
@@ -252,13 +260,20 @@ class RolloutTest(unittest.TestCase):
                 [[(A, "offered", t1)], [(A, "running", t3)]]),
             "a finished grant appears beside the same awaited one": (
                 [[[A, "running", t1]], [[A, "running", t1], [B, "exited", t1]]], [[(A, "running", t1)]]),
+            "one grant of two ends": (
+                [[[A, "running", t1, "unit"], [B, "running", t1, "integ"]], [[A, "running", t1, "unit"]]],
+                [[(A, "running", t1, "unit"), (B, "running", t1, "integ")], [(A, "running", t1, "unit")]]),
+            "a grant added, then one removed": (
+                [[[A, "running", t1]], [[A, "running", t1], [B, "offered", t1, "e2e"]], [[B, "offered", t1, "e2e"]]],
+                [[(A, "running", t1)], [(A, "running", t1), (B, "offered", t1, "e2e")], [(B, "offered", t1, "e2e")]]),
         }
         for case, (polls, expected) in cases.items():
             with self.subTest(case):
                 self.write_state({"vm1": {"drained": False, "polls": polls}})
                 completed = self.run_script(ROOT, "vm1", str(self.base / "vm1.toml"))
                 self.assertEqual(completed.returncode, 0, completed.stderr)
-                self.assertEqual(self.waiting_blocks(completed.stdout), [("vm1", block) for block in expected])
+                self.assertEqual(self.waiting_blocks(completed.stdout),
+                                 [("vm1", sorted(row(*grant) for grant in block)) for block in expected])
 
     def test_each_vm_starts_its_own_wait_list(self):
         A, t1 = "a" * 32, "2026-11-28T10:00:00Z"
@@ -269,7 +284,7 @@ class RolloutTest(unittest.TestCase):
                 completed = self.run_script()
                 self.assertEqual(completed.returncode, 0, completed.stderr)
                 self.assertEqual(self.waiting_blocks(completed.stdout),
-                                 [("vm1", [(A, "running", t1)])] * len(vm1_polls) + [("vm2", [(A, "running", t1)])])
+                                 [("vm1", [row(A, "running", t1)])] * len(vm1_polls) + [("vm2", [row(A, "running", t1)])])
                 self.assertEqual(len(self.install_lines()), 2)
                 self.installs.unlink()
 
