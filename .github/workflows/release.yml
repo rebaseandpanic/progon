@@ -200,8 +200,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          case "$HALF" in client) name="progon client" ;; server) name="progon-server" ;; esac
+          # GitHub marks one release of the repository as "Latest": always the client, which users download.
+          case "$HALF" in client) name="progon client"; latest=true ;; server) name="progon server"; latest=false ;; esac
           printf '%s\n' "$NOTES" > "$RUNNER_TEMP/notes.md"
           gh release create "$TAG" --verify-tag --title "$name $VERSION" --notes-file "$RUNNER_TEMP/notes.md" \
-            "$RUNNER_TEMP"/assets/* \
+            --latest="$latest" "$RUNNER_TEMP"/assets/* \
             || { echo "::error::The Release $TAG was not created completely. Remove a leftover draft or incomplete Release of $TAG (not the tag) and re-run this job (RELEASING.md, After a failure)."; exit 1; }

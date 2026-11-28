@@ -43,6 +43,8 @@ together.**
   (`install.sh` puts both on the VM, and the VMs serve that client to
   `progon update` and auto-update), so a VM never serves a client older than
   the latest release.
+- On GitHub the client release is always marked "Latest" (what users
+  download); a server release never takes that mark.
 
 ## How a release is made
 
