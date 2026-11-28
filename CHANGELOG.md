@@ -2,6 +2,8 @@
 
 All notable changes are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The client and the server are versioned separately; each has its own section and its own tags (`client-vX.Y.Z`, `server-vX.Y.Z`). How versions are chosen and releases are made: [RELEASING.md](RELEASING.md).
 
+The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](https://skein.net) ([GitHub](https://github.com/tryskein/skein)), the open-source task tracker for agents and people that progon is developed with.
+
 ## Client
 
 ### 0.6.26 - 2026-11-28
