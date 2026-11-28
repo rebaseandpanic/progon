@@ -17,7 +17,7 @@ from progon.adapters.base import TestContext
 from progon.adapters.mutmut import MutmutAdapter, function_spans, mutant_module
 from progon.script import _progress_function
 from progon.since import compute
-from progon.errors import ProgonError, UsageError
+from progon.errors import NothingToMutate, ProgonError, UsageError
 from progon.profile import load_profile
 
 FIXTURES = Path(__file__).parent / "fixtures" / "mutation"
@@ -122,7 +122,7 @@ class ApplySinceTest(unittest.TestCase):
 
     def test_a_change_outside_every_function_is_refused(self):
         (self.repo / "calc" / "core.py").write_text("LIMIT = 3\n" + (self.repo / "calc" / "core.py").read_text())
-        with self.assertRaises(UsageError):
+        with self.assertRaises(NothingToMutate):
             MutmutAdapter().apply_since({"targets": []}, self.since({"calc/core.py": [[1, 1]]}), self.profile())
 
     def test_named_targets_are_refused_with_since(self):
@@ -158,7 +158,7 @@ class ApplySinceTest(unittest.TestCase):
     def test_a_function_removed_right_after_another_selects_neither(self):
         self.commit("calc/pair.py", "def a():\n    return 1\ndef b():\n    return 2\n")
         (self.repo / "calc/pair.py").write_text("def a():\n    return 1\n")
-        with self.assertRaises(UsageError):
+        with self.assertRaises(NothingToMutate):
             MutmutAdapter().apply_since({"targets": []}, compute(self.profile(), "HEAD"), self.profile())
 
     def test_paths_git_writes_with_a_tab_or_quotes_keep_their_names(self):
@@ -176,7 +176,7 @@ class ApplySinceTest(unittest.TestCase):
         core = self.repo / "calc" / "core.py"
         core.write_text("".join(core.read_text().splitlines(keepends=True)[8:]))
         since = compute(self.profile(), "HEAD")
-        with self.assertRaises(UsageError):
+        with self.assertRaises(NothingToMutate):
             MutmutAdapter().apply_since({"targets": []}, since, self.profile())
 
     def test_each_changed_function_is_a_split_unit(self):

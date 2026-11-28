@@ -143,6 +143,12 @@ class Adapter:
         """
         return []
 
+    def prune_state(self, name, path):
+        """Drop from the kept state entry `name`, restored at `path` in the snapshot, every result other than Killed
+        and Timeout, so the tool tests those mutants again; returns how many were dropped. The file is the run's own
+        copy. Default: nothing to drop."""
+        return 0
+
     def snapshot_extras(self, profile, selection, src):
         """Files the adapter adds to the run's tooling directory (`/work/repo/.progon-run/<name>`): {name: bytes}.
 

@@ -21,7 +21,7 @@ from progon.adapters.mutmut import MutmutAdapter
 from progon.adapters.mutmut_locate import function_line, locate
 from progon.adapters.stryker_js import StrykerJsAdapter
 from progon.adapters.stryker_net import StrykerNetAdapter
-from progon.errors import UsageError
+from progon.errors import NothingToMutate, UsageError
 from progon.script import _progress_function
 
 FIXTURES = Path(__file__).parent / "fixtures" / "mutation"
@@ -66,7 +66,7 @@ class StrykerJsTest(unittest.TestCase):
     def test_since_without_source_changes_is_refused(self):
         class Profile:
             workdir = "."
-        with self.assertRaises(UsageError):
+        with self.assertRaises(NothingToMutate):
             StrykerJsAdapter().apply_since({"targets": []}, {"ref": "main", "base": "a", "changes": {}}, Profile())
 
 

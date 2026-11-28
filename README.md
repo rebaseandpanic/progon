@@ -120,7 +120,8 @@ A failed test adds one line, `FAIL <suite> <test>: <first assertion line>`, and
 - A short summary, exit code = verdict; a run that executed no test is never green
 - Details only on request: `progon show <run> --failed | --skipped | --infra`, any view as `--json`
 - One-line live status, with done/total and time left for mutation runs
-- Mutation on the diff (`--since`), split across VMs (`--split N|auto`) with one combined score
+- Mutation on the diff by default (to the main branch, or `--since REF`; `--full` for everything), split across
+  VMs (`--split N|auto`) with one combined score
 - `--baseline-without fix.patch`: proves the new tests fail without the fix
 - Profile and targets checked before any VM is used (`progon check`)
 - Fixtures (databases, queues, stubs) and `docker` / `docker compose` / `docker build` inside the run through a per-grant Docker broker
@@ -131,13 +132,13 @@ Every key and option: [client/docs/profiles.md](client/docs/profiles.md).
 
 ## Supported today and planned
 
-✅ works today · 🗓 planned. "diff" means `--since` (mutate only changed lines),
-"incremental" means results are kept between runs.
+✅ works today · 🗓 planned. "diff" means mutating only changed lines (the default run, or `--since`),
+"incremental" means a `--full --baseline` run reuses the Killed and Timeout results of earlier full runs.
 
 | Stack | Tests | Mutation |
 |---|---|---|
 | Go | ✅ `go test -json` | ✅ gomutants (diff, incremental) |
-| .NET | ✅ `dotnet test` on VSTest or Microsoft.Testing.Platform (also MTP applications on the .NET 8/9 SDK): xUnit v2/v3, NUnit, MSTest, TUnit (tree-node filter), Expecto, Reqnroll | ✅ Stryker.NET (diff) on VSTest or its MTP runner (`--test-runner mtp`, e.g. TUnit) |
+| .NET | ✅ `dotnet test` on VSTest or Microsoft.Testing.Platform (also MTP applications on the .NET 8/9 SDK): xUnit v2/v3, NUnit, MSTest, TUnit (tree-node filter), Expecto, Reqnroll | ✅ Stryker.NET (diff, incremental) on VSTest or its MTP runner (`--test-runner mtp`, e.g. TUnit) |
 | JS/TS | ✅ Vitest, Jest · 🗓 Node test runner, Playwright Test, Mocha, Deno, Bun | ✅ StrykerJS (diff, incremental) |
 | Python | ✅ unittest, pytest, Robot Framework | ✅ mutmut (diff by changed functions), Cosmic Ray (diff, incremental) |
 | Anything else | ✅ shell adapter: exit code, TAP or JUnit XML (the reports of Gradle, Maven Surefire, cargo-nextest, PHPUnit, CTest and the Node test runner are read with their retries, todo and disabled tests) | — |
@@ -162,7 +163,7 @@ so a client needs one address.
 | Feedback | push, then wait for a runner | immediate | immediate, one command |
 | Load on the dev machine | none | all of it | none |
 | What the agent reads | job logs | the whole tool output | a short summary; details on request |
-| Mutation on the diff | rarely set up | possible, heavy | `--since`, `--split` across VMs |
+| Mutation on the diff | rarely set up | possible, heavy | the default; `--split` across VMs |
 | Progress of a long run | job log | tool output, often none for mutation | one line: done/total, time left |
 | Many agents at once | runner queue | they slow each other down | quotas on shared VMs |
 | Cleanup | runner | by hand | the grant cleans up after itself |

@@ -32,7 +32,7 @@ from pathlib import Path
 
 from . import VERSION, build_version, model, short_version, store
 from .config import load_config
-from .errors import EXIT_INFRASTRUCTURE, EXIT_USAGE, ProgonError, UsageError
+from .errors import EXIT_INFRASTRUCTURE, EXIT_TESTS_FAILED, EXIT_USAGE, NothingToMutate, ProgonError, UsageError
 
 SPLIT_QUOTA_WAIT = 900
 
@@ -43,6 +43,8 @@ RUN_OPTIONS = {
     "--background": ("background", False, None),
     "--keep": ("keep", False, None),
     "--fresh": ("fresh", False, None),
+    "--full": ("full", False, None),
+    "--baseline": ("baseline", False, None),
     "--baseline-without": ("baseline_without", True, str),
     "--cpu": ("cpu", True, float),
     "--memory-mib": ("memory_mib", True, int),
@@ -59,7 +61,9 @@ USAGE = __doc__.strip() + """
 Run options (before the narrowing arguments; `--` ends options):
   --background             return at once with the run id; see `progon status` and `progon wait`
   --keep                   keep raw reports and logs of a green run
-  --fresh                  do not reuse the tool's incremental state from earlier runs (it is still saved)
+  --full                   mutation runs: mutate everything (the profile's targets), not the diff to the main branch
+  --baseline               with --full: reuse the tool's kept results of earlier full runs (only Killed and Timeout)
+  --fresh                  with --baseline: do not reuse the kept results (this run's are still kept)
   --baseline-without PATCH also run the selection with PATCH reverted
   --cpu N, --memory-mib N  runner budget, within the profile's [limits]
   --timeout S              whole-run timeout in seconds, within [limits]
@@ -67,7 +71,9 @@ Run options (before the narrowing arguments; `--` ends options):
   --profile FILE           use this profile file instead of searching for <project>.toml
   --quota-wait S           wait up to S seconds for VM capacity instead of failing at once (0..86400);
                            the parts of --split wait %(split_quota_wait)d s unless this or the profile sets a wait
-  --since REF              mutation runs: only lines changed since the fork point of REF
+  --since REF              mutation runs: the lines changed since the fork point of REF (without targets, --since
+                           and --full a mutation run is the diff to the main branch: options.since, origin/HEAD,
+                           main or master)
   --split N|auto           mutation runs: divide the targets into N runs, each its own request, as one group;
                            auto picks N from the speed of the earlier runs and timeout_seconds
 
@@ -146,29 +152,87 @@ def _resolve(config, project, kind, options, narrowing):
     selection = adapter.parse_narrowing(narrowing, profile)
     if adapter.kind == "mutation" and selection.get("targets"):
         selection = _check_targets(profile, adapter, selection)
-    since = None
-    if options.get("since"):
-        from .since import compute
-        if adapter.kind != "mutation":
-            raise UsageError("--since applies to mutation adapters; %s is a test adapter" % adapter.name)
-        since = compute(profile, options["since"], secret)
-        paths = profile.options.get("since_paths") if adapter.kind == "mutation" else None
-        if paths:
-            from .targets import filter_changes
-            since = dict(since, changes=filter_changes(since["changes"], profile, paths),
-                         deletions=filter_changes(since.get("deletions", {}), profile, paths))
-            if not since["changes"] and not since["deletions"]:
-                raise UsageError("--since %s: no changed lines under since_paths (%s)" % (options["since"],
-                                                                                          ", ".join(paths)))
-        if not since["changes"] and not since.get("deletions"):
-            raise UsageError("--since %s: no changed lines since the fork point %s in the files of the snapshot; "
-                             "there is nothing to mutate" % (options["since"], since["base"][:12]))
+    _check_mode_flags(profile, adapter, options, narrowing)  # before the diff: a wrong flag is never "nothing to do"
+    since = _since(profile, adapter, options, narrowing, secret)
+    if since is not None:
         selection = adapter.apply_since(selection, since, profile)
         from .since import refuse_secret_in_patch, sends_patch
         if sends_patch(selection):
             refuse_secret_in_patch(profile, since, secret)  # exactly the patch that goes into the snapshot
         options["since_patch"] = since["patch"]
+    if _baseline(profile, adapter, options, narrowing):
+        selection["baseline"] = True  # the tool's kept state is reused and kept (progon.state)
     return profile, adapter, selection, since
+
+
+def _since(profile, adapter, options, narrowing, secret):
+    """The change set a mutation run is aimed at, or None for a run of the targets or of everything.
+
+    Without targets, `--since` and `--full`, a mutation run is the diff to the main branch (`since.default_ref`).
+    A change with nothing to mutate raises NothingToMutate.
+    """
+    from . import since as since_module
+    ref = options.get("since")
+    implicit = adapter.kind == "mutation" and not ref and not narrowing and not options.get("full")
+    if implicit:
+        ref = since_module.default_ref(profile)
+    if not ref:
+        return None
+    since = since_module.compute(profile, ref, secret)
+    since["implicit"] = implicit
+    paths = profile.options.get("since_paths")
+    if paths:
+        from .targets import filter_changes
+        since = dict(since, changes=filter_changes(since["changes"], profile, paths),
+                     deletions=filter_changes(since.get("deletions", {}), profile, paths))
+        if not since["changes"] and not since["deletions"]:
+            raise NothingToMutate("no changed lines since the fork point %s of %s under since_paths (%s)"
+                                  % (since["base"][:12], ref, ", ".join(paths)))
+    if not since["changes"] and not since.get("deletions"):
+        raise NothingToMutate("no changed lines since the fork point %s of %s in the files of the snapshot"
+                              % (since["base"][:12], ref))
+    return since
+
+
+def _check_mode_flags(profile, adapter, options, narrowing):
+    """Refuse the mode flags that do not fit the run: `--since`, `--full` and `--baseline` are for mutation kinds;
+    `--full` and `--since` exclude each other; `--baseline` needs `--full`, no targets, an adapter that keeps state
+    and a kind without `incremental = false`."""
+    for flag in ("since", "full", "baseline"):
+        if options.get(flag) and adapter.kind != "mutation":
+            raise UsageError("--%s applies to mutation adapters; %s is a test adapter" % (flag, adapter.name))
+    if options.get("full") and options.get("since"):
+        raise UsageError("--full mutates everything and --since REF the lines changed since REF: give one of them")
+    if options.get("baseline"):
+        if not options.get("full") or narrowing:
+            raise UsageError("--baseline reuses the kept results of earlier full runs: give it with --full and no "
+                             "targets")
+        if not adapter.state_files(profile):
+            raise UsageError("--baseline: %s keeps no results between runs" % adapter.name)
+        if not profile.incremental:
+            raise UsageError("--baseline: the profile sets incremental = false for kind %s" % profile.kind)
+
+
+def _baseline(profile, adapter, options, narrowing):
+    """Whether this run reuses and keeps the tool's state: a full run (`--full`, no targets) with `--baseline` or
+    `options.baseline = true`, of an adapter that keeps state, in a kind without `incremental = false`."""
+    if options.get("baseline"):
+        return True  # _check_mode_flags let it through
+    full = bool(options.get("full")) and not narrowing
+    return bool(full and profile.options.get("baseline") and adapter.state_files(profile) and profile.incremental)
+
+
+def _mode_line(since):
+    """What a run without targets, --since and --full mutates, said before it starts; None for any other run."""
+    if since is None or not since.get("implicit"):
+        return None
+    return ("mutation: the diff since the fork point %s of %s (the default; --full mutates everything)"
+            % (since["base"][:12], since["ref"]))
+
+
+def _nothing_lines(project, kind, exc):
+    return ["progon %s %s: NOT GREEN (nothing to mutate)" % (project, kind), "  %s" % exc,
+            "hint: progon %s %s --full mutates everything" % (project, kind)]
 
 
 def _check_targets(profile, adapter, selection):
@@ -248,7 +312,12 @@ def _snapshot_files_for(profile):
 def cmd_run(config, project, kind, args):
     from . import orchestrate
     options, narrowing = _parse_run_args(args)
-    profile, adapter, selection, since = _resolve(config, project, kind, options, narrowing)
+    try:
+        profile, adapter, selection, since = _resolve(config, project, kind, options, narrowing)
+    except NothingToMutate as exc:
+        for line in _nothing_lines(project, kind, exc):
+            _emit(line)
+        return EXIT_TESTS_FAILED
     plan = _plan(config, profile, adapter, selection, options, narrowing, since)
     config.require_vm()
     config.owner  # noqa: B018 - its configuration error, before any VM is asked
@@ -258,7 +327,8 @@ def cmd_run(config, project, kind, args):
     transport = local_transport(config)  # the env script and ssh: for every way progon is installed
     # Only a run whose local checks passed asks the VMs; a pyz replaced here checks its arguments again.
     auto_update(config, [project, kind, *args], transport=transport)
-    for line in plan.lines:
+    mode = _mode_line(since)
+    for line in ([mode] if mode else []) + plan.lines:
         _emit(line)
     if plan.grouped:
         return _run_split(config, profile, adapter, plan.selections, plan.works, options)
@@ -290,10 +360,18 @@ def _run_split(config, profile, adapter, selections, works, options):
 
 def cmd_check(config, project, kind, args):
     options, narrowing = _parse_run_args(args)
-    profile, adapter, selection, since = _resolve(config, project, kind, options, narrowing)
+    try:
+        profile, adapter, selection, since = _resolve(config, project, kind, options, narrowing)
+    except NothingToMutate as exc:
+        # The profile is valid; a run now would have nothing to mutate.
+        _emit("kind %s of %s is valid; a run now has nothing to mutate: %s; --full mutates everything"
+              % (kind, project, exc))
+        return 0
     plan = _plan(config, profile, adapter, selection, options, narrowing, since)
     _emit("profile %s: kind %s is valid (adapter %s, image %s, selection: %s)"
           % (profile.file, kind, adapter.name, profile.image, adapter.describe_selection(selection) or "default"))
+    if _mode_line(since):
+        _emit(_mode_line(since))
     for line in plan.lines:
         _emit(line)
     if plan.grouped:

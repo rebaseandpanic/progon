@@ -49,3 +49,12 @@ class ProgonError(Exception):
 
 class UsageError(Exception):
     """A wrong command line, reported before any work starts."""
+
+
+class NothingToMutate(Exception):
+    """A mutation run aimed at a change that holds nothing the tool mutates: its verdict, before any VM is asked.
+
+    The message says why (no changed line since the fork point, none in the tool's source files); the command line
+    prints it under `NOT GREEN (nothing to mutate)` with the hint `--full`, and exits 1: never a green run of 0
+    mutants, and not a usage error.
+    """

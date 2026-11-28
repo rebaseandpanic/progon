@@ -26,6 +26,10 @@ A `{a..b}` span in a pattern is Stryker.NET's own: character offsets into the fi
 A target `file.cs:first-last` names lines instead; progon turns it into the `{a..b}` of those lines
 (`character_span`) before anything is sent.
 
+`--full --baseline` keeps Stryker.NET's baseline report between runs (`--with-baseline`, see `baseline_lines` and
+`prune_baseline_report`): the run's git repository makes every file differ from the base, so every mutant gets the
+kept status of a mutant with the same source text and mutator, or is tested.
+
 `--split` divides the `--mutate` globs the caller names, or with `--since` the
 changed source files; exclusions (`!...`) go to every part. The files Stryker.NET
 mutates by default follow from the project analysis, so a split without targets
@@ -38,11 +42,16 @@ from pathlib import Path
 
 from .. import since as since_module
 from .. import targets as targets_module
-from ..errors import UsageError
+from ..errors import NothingToMutate, UsageError
 from .base import quote, resource_text
-from .mutation import MutationAdapter, initial_failure, read_report_or_none, read_stream
+from .mutation import MutationAdapter, initial_failure, prune_json, prune_mte_report, read_report_or_none, read_stream
 
 REPORT = "stryker/reports/mutation-report.json"
+# The baseline of a full run with --baseline (Stryker.NET's --with-baseline, disk provider): the state file progon
+# keeps, and where Stryker.NET 5 loads and saves it, `<--output>/baseline/<current branch>/stryker-report.json`.
+BASELINE_STATE = "stryker-net-baseline.json"
+BASELINE_BRANCH = "progon"
+BASELINE_ROOT = "progon-baseline-root"  # the tag of an empty root commit: every file differs from it
 STREAM = "stream.log"
 SOURCE_EXTENSIONS = (".cs", ".fs")
 BUILD_DIRS = {"obj", "bin"}
@@ -132,8 +141,8 @@ class StrykerNetAdapter(MutationAdapter):
 
     def apply_since(self, selection, since, profile):
         if not self.changed_sources(since, profile):
-            raise UsageError("%s: no changed %s source lines since %s (obj/ and bin/ left out)"
-                             % (self.name, "/".join(SOURCE_EXTENSIONS), since["ref"]))
+            raise NothingToMutate("%s: no changed %s source lines since %s (obj/ and bin/ left out)"
+                                  % (self.name, "/".join(SOURCE_EXTENSIONS), since["ref"]))
         if profile.options["since_paths"] and not selection["targets"]:
             selection["targets"] = sorted(self.changed_sources(since, profile))  # only the product's own files
         selection["since"] = {"ref": since["ref"], "base": since["base"], "needs_patch": True}
@@ -151,6 +160,12 @@ class StrykerNetAdapter(MutationAdapter):
         return {"DOTNET_CLI_HOME": ctx.scratch_dir + "/dotnet", "DOTNET_CLI_TELEMETRY_OPTOUT": "1",
                 "DOTNET_NOLOGO": "1", "DOTNET_SKIP_FIRST_TIME_EXPERIENCE": "1"}
 
+    def state_files(self, profile):
+        return [BASELINE_STATE]
+
+    def prune_state(self, name, path):
+        return prune_json(path, prune_baseline_report) if name == BASELINE_STATE else 0
+
     def test_fragment(self, profile, selection, ctx):
         from .mutation import workers
         output = ctx.report_dir + "/stryker"
@@ -158,7 +173,17 @@ class StrykerNetAdapter(MutationAdapter):
                                                    "--reporter", "progress", "--log-to-file", "--output", output,
                                                    "--skip-version-check"]
         lines = ['mkdir -p "%s"' % output]
-        if selection.get("since"):
+        saved = []
+        if ctx.state_dir:
+            lines += baseline_lines(ctx.repo_dir, output, ctx.state_dir + "/" + BASELINE_STATE,
+                                    ctx.report_dir + "/" + STREAM, ctx.exit_file)
+            # Stryker.NET 5.1.0 refuses a baseline without a project version ("Project version cannot be empty when
+            # baseline is enabled"); the stored report is named after the current branch, which is the same name.
+            argv += ["--with-baseline:%s" % BASELINE_ROOT, "--version", BASELINE_BRANCH]
+            stored = "%s/baseline/%s/stryker-report.json" % (output, BASELINE_BRANCH)
+            saved = ["if [ -f %s ]; then cp %s %s; fi" % (quote([stored]), quote([stored]),
+                                                          quote([ctx.state_dir + "/" + BASELINE_STATE]))]
+        elif selection.get("since"):
             argv.append("--since:%s" % since_module.BASE_TAG)
         if selection.get("config_file"):
             argv += ["--config-file", selection["config_file"]]
@@ -181,7 +206,7 @@ class StrykerNetAdapter(MutationAdapter):
             "{ %s 2>&1; printf '%%s\\n' \"$?\" > \"%s\"; } | progon_progress > \"%s/%s\""
             % (quote(argv), ctx.exit_file, ctx.report_dir, STREAM),
             "kill \"$progon_monitor\" 2>/dev/null",
-        ]
+        ] + saved
         return "\n".join(lines)
 
     def collect(self, report_dir, options, selection):
@@ -196,6 +221,57 @@ class StrykerNetAdapter(MutationAdapter):
         if note:
             result["notes"] = [note]
         return tests, [], result
+
+
+def prune_baseline_report(document):
+    """The kept Stryker.NET baseline report, as its baseline filter can use it: only Killed and Timeout results, and
+    the files keyed by their path relative to the report's `projectRoot`.
+
+    Stryker.NET 5.1.0 writes the report's files under their full path (`JsonReport`: `FullPath`) and its baseline
+    filter looks a file up by its path relative to the project under test (`BaselineMutantFilter`: `RelativePath`,
+    `CsharpProjectComponentsBuilder`), which `projectRoot` is; so a report it saved never matches a file on the next
+    run. A key outside `projectRoot` (another project of a solution) is left as it is: it matches nothing, and those
+    mutants are tested again.
+    """
+    dropped = prune_mte_report(document)
+    root = document.get("projectRoot")
+    files = document.get("files")
+    if isinstance(root, str) and root and isinstance(files, dict):
+        prefix = root.rstrip("/") + "/"
+        document["files"] = {key[len(prefix):] if key.startswith(prefix) else key: value
+                             for key, value in files.items()}
+    return dropped
+
+
+def baseline_lines(repo_dir, output, state_file, stream, exit_file):
+    """Shell lines before Stryker.NET in a run with its baseline: the git repository `--with-baseline` asks, and the
+    kept baseline report where Stryker.NET loads it.
+
+    `--with-baseline:<ref>` turns on Stryker.NET's since filter, which runs before the baseline filter and ignores
+    every mutant of a file that did not change since `<ref>` (Stryker.NET 5.1.0, `MutantFilter` order). So `<ref>`
+    is BASELINE_ROOT, an empty root commit: every file of the tree, committed on the branch BASELINE_BRANCH (whose
+    name names the stored report), differs from it, every mutant stays pending, and the baseline filter then gives a
+    mutant the status the kept report has for a mutant of the same source text and mutator. A failure ends the
+    fragment with exit 1 and git's message in the stream.
+    """
+    git = "git -C %s" % quote([repo_dir])
+    log = ">> %s 2>&1" % quote([stream])
+    fail = "{ printf 'progon: the git repository and the baseline for --with-baseline could not be prepared\\n' %s; " \
+           "printf '1\\n' > %s; exit 0; }" % (log, quote([exit_file]))
+    stored = "%s/baseline/%s" % (output, BASELINE_BRANCH)
+    return [
+        "if ! command -v git >/dev/null 2>&1; then printf 'progon: --baseline with Stryker.NET needs git in the "
+        "image\\n' %s; printf '1\\n' > %s; exit 0; fi" % (log, quote([exit_file])),
+        "%s init -q %s && %s symbolic-ref HEAD refs/heads/%s %s || %s" % (git, log, git, BASELINE_BRANCH, log, fail),
+        "%s config user.name progon %s && %s config user.email progon@localhost %s && %s config commit.gpgsign false %s"
+        " || %s" % (git, log, git, log, git, log, fail),
+        'progon_root=$(%s commit-tree "$(%s mktree < /dev/null)" -m "progon: empty root" 2>> %s) && '
+        '%s tag -f %s "$progon_root" %s || %s' % (git, git, quote([stream]), git, BASELINE_ROOT, log, fail),
+        "%s add -A %s && %s commit -q --no-verify -m 'progon: the tree of the run' %s || %s" % (git, log, git, log,
+                                                                                               fail),
+        "mkdir -p %s && if [ -f %s ]; then cp %s %s/stryker-report.json; fi || %s"
+        % (quote([stored]), quote([state_file]), quote([state_file]), quote([stored]), fail),
+    ]
 
 
 CHARACTER_SPAN_RE = re.compile(r"(?:\{\d+\.\.\d+\})+$")

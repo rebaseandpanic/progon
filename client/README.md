@@ -8,9 +8,11 @@ context on failures, not on raw logs.
 progon <project> <kind> [options] [narrowing...]   # e.g. progon api integ -run TestSearch ./internal/search/
 progon <project> <kind> --background               # return at once with a run id
 progon <project> <kind> --baseline-without fix.patch  # also run the selection with the patch reverted
-progon <project> mutation --since origin/main       # a mutation kind, aimed at the change
-progon <project> mutation --split 4                 # the targets in 4 runs, each its own request, as one group
-progon <project> mutation --since origin/main --split auto   # the diff, in as many runs as the time limit needs
+progon <project> mutation                          # a mutation kind: the diff to the main branch
+progon <project> mutation --since v1.2.0            # the diff since another base
+progon <project> mutation --full [--baseline]       # everything; --baseline reuses earlier Killed/Timeout results
+progon <project> mutation --split 4 <targets...>    # the targets in 4 runs, each its own request, as one group
+progon <project> mutation --split auto              # the diff, in as many runs as the time limit needs
 progon show <run> [<test> | --failed | --infra | --skipped [<suite>] | --survived [<file>] [--new] |
                    --timeouts [<file>] | --errors [<file>]] [--json] [-- <value>]   # a value that starts with -
 progon show <group> [--failed | --survived [<file>] | --timeouts [<file>] | --errors [<file>]] [--json] [-- <value>]
@@ -147,8 +149,9 @@ this one command, never with a polling loop of the agent's own.
 only matches files the tool does not mutate, a mutmut name of a module that does not exist) fails at
 once, with the files that look like what was meant, in `progon <project> <kind>` and in
 `progon check`, which contacts no VM. Paths are read in both forms, `src/Auth/X.cs` and `Auth/X.cs`
-(relative to the repository or to `workdir`); a `.go` file stands for its package. `--since` with
-no changed source file fails at once too. When a run measures no mutant anyway, the summary
+(relative to the repository or to `workdir`); a `.go` file stands for its package. A diff run (the
+default without targets, or `--since`) with no changed source file stops at once with `NOT GREEN
+(nothing to mutate)` and the hint `--full`, exit 1, before any VM. When a run measures no mutant anyway, the summary
 says why (0 mutants generated, or how many were not covered, ignored, did not compile). Before
 a run starts, progon compares its estimate (the same speed as `--split auto`) with
 `timeout_seconds` and warns when it will not fit.
@@ -179,7 +182,7 @@ when a run is not green or `--keep` is given; they are never printed by default.
 | Code | Meaning |
 |---|---|
 | 0 | green: tests ran and none failed |
-| 1 | a negative verdict of the run and nothing else: tests failed, no test was executed, no mutant was measured, tests were left incomplete, or a baseline was not confirmed |
+| 1 | a negative verdict of the run and nothing else: tests failed, no test was executed, no mutant was measured, tests were left incomplete, a baseline was not confirmed, or a diff mutation run had nothing to mutate (no run is made) |
 | 2 | infrastructure failed: server, quota, image, fixture, preparation, baseline revert, collection, a release of the grant that did not finish (stage `release`, the run directory is kept), a broker refusal with `broker_refusal = "fail"` (reason `broker refused <code> <status>: <message>`), a runner that did not finish its script (killed in a stage or between two), any container of the request (runner, fixture, one the tests started) that was OOM-killed, a run with the broker that would be green but whose diagnostics could not be read after the release, a mutation tool whose exit is unknown, or that exited non-zero with mutants it never ran, and no failed test to say why (a failed initial test run is exit 1); or the run was cancelled (verdict `CANCELLED`); or an unexpected error in progon itself (`progon: internal error: <type>: <message>`, the traceback with `PROGON_TRACEBACK=1`) |
 | 3 | timeout: the whole run, or a test binary hit the per-test timeout |
 | 64 | usage or configuration error, found before a grant is requested (`progon check` contacts no VM; a run whose local checks passed may first ask the VMs for a newer client, and an installed package a VM refuses stops here, [docs/configuration.md](docs/configuration.md#updating-progon)); also a run's verdict `CONFIGURATION ERROR`: stage `config` (`client_outdated` from a VM, no `ssh` on PATH, the netrc file gone) |

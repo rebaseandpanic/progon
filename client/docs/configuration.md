@@ -242,7 +242,7 @@ update.
 
 - `<home>/hosts/` — the record of each VM that did not answer (see "Unreachable VMs").
 - `<home>/state/<project>/<kind>/` — the incremental state of mutation tools,
-  kept between runs (see ["Incremental state"](profiles.md#incremental-state));
+  kept between `--full --baseline` runs (see ["Incremental state"](profiles.md#incremental-state));
   a part of a split run keeps its own under `parts/<key>/`, keyed by its selection.
 - `<home>/runs/<run-id>/` — one directory per run, see `progon/store.py`.
   A green run keeps only `plan.json`, `state.json` (with its `state.lock`),

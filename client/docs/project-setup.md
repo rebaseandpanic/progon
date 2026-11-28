@@ -197,15 +197,15 @@ from each other), so DB-backed tests run under the tool too; with one shared dat
 (Go: `GOFLAGS = "-p=1"` too). Each `--split` part gets its own fixtures. StrykerJS with Vitest: `vitest: { pool:
 'forks' }` in the Stryker config runs the tests as Vitest does (its default is `threads`). Stryker.NET runs on VSTest
 unless the profile passes `--test-runner mtp` or its `stryker-config.json` sets `"test-runner": "mtp"` (needed for
-TUnit, which has no VSTest adapter; Stryker.NET keeps no incremental state, a
-faster run is `--since`; on MTP, after one test times out during per-test coverage capture or starts a child
+TUnit, which has no VSTest adapter; on MTP, after one test times out during per-test coverage capture or starts a child
 process that loads the mutated assembly, Stryker.NET marks the later tests Dubious and their mutants end as Timeout:
 [stryker-net issue 3871](https://github.com/stryker-mutator/stryker-net/issues/3871)).
 mutmut with `--since` selects the mutants of the changed functions and methods (`options.since_granularity =
 "file"`: of the changed files), never lines; give no targets with it. Cosmic Ray reads the project's
 `cosmic-ray.toml` (`options.config`; targets are module paths that replace `module-path`), tests one mutant at a
-time (divide with `--split`), filters `--since` by line with `cr-filter-git` (git in the image) and keeps its
-session between runs (reused only while no file, file mode, link, setting, `$PROGON_ENV` value or tool version changed):
+time (divide with `--split`), filters the diff by line with `cr-filter-git` (git in the image) and, in a
+`--full --baseline` run, reuses the kept session's Killed results only while no file, file mode, link, setting,
+`$PROGON_ENV` value or tool version changed:
 
 ```toml
 [kind.mutation]
@@ -257,7 +257,12 @@ connect to `1.1.1.1:443` must fail. Real tokens and real endpoints never go into
   (.NET; xUnit v3 on MTP: `-- --filter-class Ns.FooTests`), Python node ids (pytest, `tests/test_a.py::test_x`),
   test names (unittest-discover, `tests.test_a.TestA`) or files (unittest-files), files (JS), Robot
   `-- --test 'Login*' tests/` (after `--`);
-- mutation: `--since origin/main` (only changed lines; a moved file counts only its edited lines; with `--split`
+- mutation: `progon api mutation` mutates the diff to the main branch (the fork point of `options.since`, else
+  `origin/HEAD`, `main`, `master`; working tree included; said before the run); `--since REF` another base;
+  targets mutate exactly the targets; `--full` everything. A diff with nothing to mutate is `NOT GREEN (nothing to
+  mutate)`, exit 1, no VM; `--full --baseline` (or `options.baseline = true` with `--full`) reuses the tool's
+  kept Killed/Timeout results of earlier full runs (gomutants, StrykerJS, Stryker.NET, Cosmic Ray; survivors are
+  always tested again), no other run keeps state. In the diff a moved file counts only its edited lines; with `--split`
   and no named targets the parts come from the diff, StrykerJS always takes the diff's ranges; what `prepare` rewrites is on both sides of the diff, not part of the change;
   gomutants, Stryker.NET and Cosmic Ray need git in the image, and a change that does not revert on the snapshot fails at
   stage `since`),
@@ -267,7 +272,8 @@ connect to `1.1.1.1:443` must fail. Real tokens and real endpoints never go into
   paths, and a run whose patterns Stryker.NET's mutate filter matches with no file says so); part of a file:
   `X.cs:347-367` names lines (StrykerJS, Stryker.NET and gomutants; for Stryker.NET progon turns it into the span,
   gomutants runs the file's package with `--changed-since` a base that differs on those lines, git needed in the
-  image; other targets of that run, e.g. `./other`, select all their lines; `--since` keeps the changed ones),
+  image; other targets of that run, e.g. `./other`, select all their lines; `--since` with targets keeps the
+  changed ones),
   `X.cs{a..b}` is Stryker.NET's own span in characters, not lines; a run
   estimated beyond `timeout_seconds` is warned about before it starts;
 - `--baseline-without fix.patch` — the same tests again with a patch reverted (relative to the snapshot root;

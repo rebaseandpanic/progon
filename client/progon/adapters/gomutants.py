@@ -5,9 +5,10 @@
 the tool needs Go 1.26 or newer in the project. `--since REF` maps to
 `--changed-since`, on a throwaway git repository rebuilt in the runner.
 
-The incremental cache (`--cache <file>`) is kept between runs as state: gomutants
-skips mutants whose source package and covering tests are byte-identical to
-the cached run. Without kept state (`incremental = false`) it is `--cache=off`.
+A full run with `--baseline` keeps the incremental cache (`--cache <file>`) between runs as state:
+gomutants skips mutants whose source package and covering tests are byte-identical to the cached run.
+Before a run the client drops every cached outcome other than KILLED and TIMED OUT (`prune_state`), so
+survivors are tested again. Any other run is `--cache=off`.
 
 gomutants keys report files by base name (`calc.go`); the mutant id starts
 with the module-relative path (`calc/calc.go:Clamp:...`), which is used instead.
@@ -34,10 +35,10 @@ from pathlib import Path
 
 from .. import since as since_module
 from .. import targets as targets_module
-from ..errors import UsageError
+from ..errors import NothingToMutate, UsageError
 from .base import quote, resource_text
 from .go import GoAdapter
-from .mutation import MutationAdapter, initial_failure, read_report_or_none, read_stream, string_option
+from .mutation import MutationAdapter, initial_failure, prune_json, read_report_or_none, read_stream, string_option
 
 BINARY = "/work/.progon/go/bin/gomutants"
 REPORT = "mutation.json"
@@ -77,8 +78,8 @@ class GomutantsAdapter(MutationAdapter):
         prefix = targets_module.workdir_prefix(profile)
         changed = {name[len(prefix):]: 1 for name in since["changes"] if name.startswith(prefix)}
         if not go_packages(changed, lambda _: 1):
-            raise UsageError("gomutants: no changed Go source lines since %s under workdir %s (test files, "
-                             "testdata, vendor and other files are not mutated)" % (since["ref"], profile.workdir))
+            raise NothingToMutate("gomutants: no changed Go source lines since %s under workdir %s (test files, "
+                                  "testdata, vendor and other files are not mutated)" % (since["ref"], profile.workdir))
         if profile.options["since_paths"] and selection["targets"] == profile.selection["default"]:
             # since_paths: only the packages of the product's own directories, not every package with a change.
             selection["targets"] = [_pattern(d) for d in sorted(go_packages(changed, lambda _: 1))]
@@ -148,6 +149,9 @@ class GomutantsAdapter(MutationAdapter):
     def state_files(self, profile):
         return [CACHE]
 
+    def prune_state(self, name, path):
+        return prune_json(path, _prune_cache) if name == CACHE else 0
+
     def test_fragment(self, profile, selection, ctx):
         from .mutation import workers
         cache = ctx.state_dir + "/" + CACHE if ctx.state_dir else "off"
@@ -178,6 +182,22 @@ class GomutantsAdapter(MutationAdapter):
         if selection.get("lines"):
             result["notes"] = [lines_note(selection)]
         return tests, [], result
+
+
+# Cache entries (`entries[].status`) a later run may reuse: the mutant was detected. gomutants also reuses LIVED,
+# NOT VIABLE and EQUIVALENT (its cache.canReuse); those are tested again.
+REUSED_CACHE_STATUSES = ("KILLED", "TIMED OUT")
+
+
+def _prune_cache(document):
+    """Drop the gomutants cache entries whose status is not in REUSED_CACHE_STATUSES; the rest of the file (its
+    schema and tool version, the memoized coverage) is kept as it is."""
+    entries = document.get("entries")
+    if not isinstance(entries, list):
+        return 0
+    kept = [e for e in entries if isinstance(e, dict) and e.get("status") in REUSED_CACHE_STATUSES]
+    document["entries"] = kept
+    return len(entries) - len(kept)
 
 
 GO_FAIL_RE = re.compile(r"--- FAIL: (\S+)")
@@ -227,8 +247,8 @@ def _changed_lines_only(selection, since):
         if kept:
             lines[name] = targets_module.merge_ranges(kept)
     if not lines:
-        raise UsageError("gomutants: none of the selected lines changed since the fork point %s of %s; there is "
-                         "nothing to mutate" % (since["base"][:12], since["ref"]))
+        raise NothingToMutate("gomutants: none of the selected lines changed since the fork point %s of %s"
+                              % (since["base"][:12], since["ref"]))
     units = {t: [n for n in names if n in lines] for t, names in selection["line_units"].items()}
     targets = [t for t in selection["targets"] if units.get(t)]
     return dict(selection, lines=lines, targets=targets, line_units={t: units[t] for t in targets},

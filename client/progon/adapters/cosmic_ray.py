@@ -46,7 +46,7 @@ from pathlib import Path
 from .. import model
 from .. import since as since_module
 from .. import targets as targets_module
-from ..errors import UsageError
+from ..errors import NothingToMutate, UsageError
 from .base import quote, resource_text
 from .mutation import MutationAdapter, initial_failure, string_option
 
@@ -118,9 +118,9 @@ class CosmicRayAdapter(MutationAdapter):
         changed = sorted(name[len(prefix):] for name in since["changes"]
                          if name.startswith(prefix) and name[len(prefix):] in modules)
         if not changed:
-            raise UsageError("cosmic-ray: no changed or added lines since %s in the modules Cosmic Ray mutates (%s); "
-                             "cr-filter-git keeps only mutations on such lines, so lines that were only removed select "
-                             "nothing" % (since["ref"], self._module_text(selection, profile)))
+            raise NothingToMutate("cosmic-ray: no changed or added lines since %s in the modules Cosmic Ray mutates "
+                                  "(%s); cr-filter-git keeps only mutations on such lines, so lines that were only "
+                                  "removed select nothing" % (since["ref"], self._module_text(selection, profile)))
         unreadable = [name for name in changed if any(c in name for c in UNFILTERABLE)]
         if unreadable:
             raise UsageError("cosmic-ray: cr-filter-git cannot read the changed module path(s) %s: it takes `git diff` "
@@ -208,7 +208,7 @@ class CosmicRayAdapter(MutationAdapter):
         (see the module docstring). Notes in `selection`: `workdir_prefix`, which makes the module paths of the report
         repository-relative."""
         selection["workdir_prefix"] = targets_module.workdir_prefix(profile)
-        if not profile.incremental:
+        if not selection.get("baseline"):
             return {}
         fixtures = [{k: v for k, v in sorted(vars(f).items())} for f in profile.fixture]
         settings = {"image": profile.image, "install": profile.options["install"], "prepare": profile.prepare,

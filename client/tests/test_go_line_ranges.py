@@ -12,7 +12,7 @@ from pathlib import Path
 from progon import since
 from progon.adapters.base import Adapter
 from progon.adapters.gomutants import GomutantsAdapter
-from progon.errors import UsageError
+from progon.errors import NothingToMutate, UsageError
 from progon.script import SCRIPT_DIR, SINCE_PATCH, STAGE_FAILED_EXIT, Paths, generate, test_context
 from progon.snapshot import build_snapshot
 
@@ -117,7 +117,7 @@ class GoLineSelectionTest(unittest.TestCase):
     def test_since_without_a_changed_selected_line_is_refused(self):
         selection = self.selection(["calc/calc.go:3-5"])
         since_ = {"ref": "main", "base": "abc123", "changes": {"calc/calc.go": [[8, 9]]}}
-        with self.assertRaises(UsageError):
+        with self.assertRaises(NothingToMutate):
             self.adapter.apply_since(selection, since_, Profile())
 
     def test_split_units_are_packages_weighed_by_their_selected_lines_and_each_part_keeps_its_lines(self):

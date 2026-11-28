@@ -10,7 +10,7 @@ from progon.adapters.gomutants import GomutantsAdapter
 from progon.adapters.mutmut import MutmutAdapter
 from progon.adapters.stryker_js import StrykerJsAdapter
 from progon.adapters.stryker_net import StrykerNetAdapter
-from progon.errors import UsageError
+from progon.errors import NothingToMutate, UsageError
 
 
 class Profile:
@@ -206,10 +206,10 @@ class SinceWithoutSourcesTest(unittest.TestCase):
                          [("src/App/Auth/X.cs", 7)])
 
     def test_since_with_no_source_change_is_refused(self):
-        with self.assertRaises(UsageError):
+        with self.assertRaises(NothingToMutate):
             StrykerNetAdapter().apply_since({"targets": []}, dict(self.CHANGES, changes={"README.md": [[1, 1]]}),
                                             Profile("src/App"))
-        with self.assertRaises(UsageError):
+        with self.assertRaises(NothingToMutate):
             GomutantsAdapter().apply_since({"targets": ["./..."]}, dict(self.CHANGES, changes={"a_test.go": [[1, 1]]}),
                                            Profile())
 

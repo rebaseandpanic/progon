@@ -85,7 +85,7 @@ def prepare(config, profile, adapter, selection, run_options, run_id=None, group
             history_bundle(Path(profile.sources[0]["repo"]), tooling / HISTORY_BUNDLE, secret)
         for name, data in adapter.snapshot_extras(profile, selection, src).items():
             (tooling / name).write_bytes(data)
-        state_files = state.files(adapter, profile)
+        state_files = state.files(adapter, profile, selection)
         state_dir = state.directory(config.home, profile.project, profile.kind)
         sources = [state_dir]
         if group is not None:
@@ -94,6 +94,7 @@ def prepare(config, profile, adapter, selection, run_options, run_id=None, group
             state_dir = sources[0]
         restored = []
         restored_from = None
+        dropped = 0
         if state_files and not run_options.get("fresh"):
             # The kept state is uploaded with the sources, under the same limit; the copy stops once it is exceeded.
             room = max(profile.max_snapshot_mib * 1024 * 1024 - snapshot_meta["bytes"], 0)
@@ -106,6 +107,12 @@ def prepare(config, profile, adapter, selection, run_options, run_id=None, group
                                   % (snapshot_meta["bytes"], exc.args[0], ", ".join(str(s) for s in sources),
                                      profile.max_snapshot_mib)) from None
             restored_from = state.describe_origins(origins) if origins else None
+            for name in restored:
+                # Only Killed and Timeout results are reused: a survivor is tested again, as a strengthened test must
+                # be able to kill it.
+                dropped += adapter.prune_state(name, tooling / state.SNAPSHOT_DIR / name.rstrip("/"))
+            # A kept file the adapter could not read is not sent (prune_state removed it): it was not restored.
+            restored = [n for n in restored if (tooling / state.SNAPSHOT_DIR / n.rstrip("/")).exists()]
         text = script.generate(profile, adapter, selection, run_id, adapter.name, baseline_patch=baseline_patch)
         entry = tooling / script.SCRIPT_NAME
         entry.write_text(text)
@@ -131,7 +138,7 @@ def prepare(config, profile, adapter, selection, run_options, run_id=None, group
             "background": bool(run_options.get("background")),
             "baseline": bool(baseline_patch),
             "state": {"files": state_files, "dir": str(state_dir), "restored": restored,
-                      "restored_from": restored_from, "fresh": bool(run_options.get("fresh"))},
+                      "restored_from": restored_from, "dropped": dropped, "fresh": bool(run_options.get("fresh"))},
             "snapshot": snapshot_meta,
             "created": time.time(),
         }
@@ -220,8 +227,10 @@ def supervise(config, run_dir, emit, transport=None, clock=time):
     terminate = {"requested": False}
     kept = plan.get("state") or {}
     if kept.get("restored"):
-        emit("incremental state: reusing %s (--fresh ignores it)"
-             % (kept.get("restored_from") or "%s from %s" % (", ".join(kept["restored"]), kept["dir"])))
+        emit("incremental state: reusing %s (--fresh ignores it)%s"
+             % (kept.get("restored_from") or "%s from %s" % (", ".join(kept["restored"]), kept["dir"]),
+                "; %d kept result(s) other than Killed and Timeout dropped, they are tested again" % kept["dropped"]
+                if kept.get("dropped") else ""))
 
     def on_signal(signum, frame):
         terminate["requested"] = True
@@ -1004,7 +1013,7 @@ def _keep_state(report, run_dir, plan, results_whole=False):
     kept = plan.get("state") or {}
     if not kept.get("files"):
         return
-    report["meta"]["state"] = {"restored": kept["restored"], "saved": []}
+    report["meta"]["state"] = {"restored": kept["restored"], "dropped": kept.get("dropped", 0), "saved": []}
     results = Path(run_dir) / "results"
     finished = _read_stages(results).get("test", {}).get("status") == "done"
     produced = report.get("mutation") is not None or bool(report["results"]["tests"])

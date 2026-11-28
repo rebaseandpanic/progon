@@ -10,11 +10,11 @@ patterns; `--since REF` turns the changed line ranges of source files into
 `--mutate` before it starts Stryker): it gets the config file, `--concurrency`, `--reporters`, `--incremental`
 and `--mutate` as StrykerJS would, and must run Stryker with them and write the report where `report` says.
 
-The incremental file is kept between runs as state: with it, StrykerJS
+A full run with `--baseline` keeps the incremental file between runs as state: with it, StrykerJS
 (`--incremental --incrementalFile <file>`) re-tests only mutants whose code or
 covering tests changed. StrykerJS keeps a survivor's verdict when only the tests
-changed, so progon drops the kept Survived and NoCoverage results before the run
-(stryker_js_drop_survivors.js) and they are tested again. `force` passes `--force`,
+changed, so the client drops every kept result other than Killed and Timeout before the run
+(`prune_state`) and those mutants are tested again. `force` passes `--force`,
 which runs every mutant and rewrites the file.
 
 `--split` divides the `--mutate` patterns the caller names, or the
@@ -28,9 +28,10 @@ import fnmatch
 from pathlib import Path
 
 from .. import targets as targets_module
-from ..errors import UsageError
+from ..errors import NothingToMutate, UsageError
 from .base import quote, resource_text
-from .mutation import MutationAdapter, initial_failure, read_report_or_none, read_stream, string_option
+from .mutation import (MutationAdapter, initial_failure, prune_json, prune_mte_report, read_report_or_none, read_stream,
+                       string_option)
 
 REPORT = "mutation.json"
 STREAM = "stream.log"
@@ -80,7 +81,7 @@ class StrykerJsAdapter(MutationAdapter):
                 continue
             entries += ["%s:%d-%d" % (path[len(prefix):], first, last) for first, last in ranges]
         if not entries:
-            raise UsageError("stryker-js: no changed source lines since %s" % since["ref"])
+            raise NothingToMutate("stryker-js: no changed source lines since %s (test files left out)" % since["ref"])
         selection["targets"] = entries
         selection["since"] = {"ref": since["ref"], "base": since["base"]}
         return selection
@@ -99,6 +100,9 @@ class StrykerJsAdapter(MutationAdapter):
     def state_files(self, profile):
         return [INCREMENTAL]
 
+    def prune_state(self, name, path):
+        return prune_json(path, prune_mte_report) if name == INCREMENTAL else 0
+
     def test_fragment(self, profile, selection, ctx):
         from .mutation import workers
         argv = list(profile.options["command"])
@@ -113,13 +117,6 @@ class StrykerJsAdapter(MutationAdapter):
             argv += ["--mutate", ",".join(selection["targets"])]
         argv += profile.options["args"]
         lines = ['mkdir -p "%s"' % ctx.report_dir]
-        if ctx.state_dir and not profile.options["force"]:
-            # The kept survivors are tested again (see stryker_js_drop_survivors.js); node is there in a JS image.
-            state_file = ctx.state_dir + "/" + INCREMENTAL
-            lines += ['cat > "$W/drop_survivors.js" <<\'PROGON_JS_EOF\'',
-                      resource_text("stryker_js_drop_survivors.js").rstrip("\n"), "PROGON_JS_EOF"]
-            lines.append("if [ -f %s ]; then node \"$W/drop_survivors.js\" %s || true; fi"
-                         % (quote([state_file]), quote([state_file])))
         return "\n".join(lines + [
             "{ %s 2>&1; printf '%%s\\n' \"$?\" > \"%s\"; } | progon_progress > \"%s/%s\""
             % (quote(argv), ctx.exit_file, ctx.report_dir, STREAM),

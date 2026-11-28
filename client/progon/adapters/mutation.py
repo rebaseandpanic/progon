@@ -62,6 +62,39 @@ def parse_mte(path, file_of=None):
     return mutants
 
 
+# The results of a kept run a later run may reuse: a mutant the tests detected. Every other outcome (Survived,
+# NoCoverage, an error) is tested again.
+REUSED_STATUSES = ("Killed", "Timeout")
+
+
+def prune_json(path, prune):
+    """Rewrite the kept JSON file `path` with `prune(document)` (which returns how many results it dropped); returns
+    that count. A file that is not JSON is removed, so the tool starts without it rather than read it its own way."""
+    path = Path(path)
+    try:
+        text = path.read_text(encoding="utf-8")
+        document = json.loads(text)
+    except (OSError, ValueError):
+        path.unlink(missing_ok=True)
+        return 0
+    dropped = prune(document) if isinstance(document, dict) else 0
+    if document != json.loads(text):  # `prune` may also rewrite what it keeps (Stryker.NET's file keys)
+        path.write_text(json.dumps(document), encoding="utf-8")
+    return dropped
+
+
+def prune_mte_report(document):
+    """Drop every mutant of a mutation-testing-elements report whose status is not in REUSED_STATUSES."""
+    dropped = 0
+    for entry in (document.get("files") or {}).values():
+        if not isinstance(entry, dict) or not isinstance(entry.get("mutants"), list):
+            continue
+        kept = [m for m in entry["mutants"] if isinstance(m, dict) and m.get("status") in REUSED_STATUSES]
+        dropped += len(entry["mutants"]) - len(kept)
+        entry["mutants"] = kept
+    return dropped
+
+
 def workers(profile):
     """Parallel workers that fit the grant: CPUs, and memory per worker."""
     explicit = profile.options.get("workers")
@@ -79,12 +112,13 @@ class MutationAdapter(Adapter):
     default_worker_memory_mib = 512
 
     def validate_options(self, options, fail):
-        allowed = {"workers", "worker_memory_mib", "install", "args", "since_paths"} | set(self.extra_options)
+        allowed = {"workers", "worker_memory_mib", "install", "args", "since_paths", "since", "baseline"} | set(
+            self.extra_options)
         for key in options:
             if key not in allowed:
                 fail(key, "unknown option (known: %s)" % ", ".join(sorted(allowed)))
         result = {"workers": None, "worker_memory_mib": self.default_worker_memory_mib,
-                  "install": self.default_install, "args": [], "since_paths": []}
+                  "install": self.default_install, "args": [], "since_paths": [], "since": None, "baseline": False}
         for key in ("workers", "worker_memory_mib"):
             if key in options:
                 value = options[key]
@@ -106,6 +140,16 @@ class MutationAdapter(Adapter):
                                                        and ".." not in p.split("/") for p in paths)):
                 fail("since_paths", "must be a list of directories or globs inside the tree, e.g. [\"src/\"]")
             result["since_paths"] = list(paths)
+        if "since" in options:
+            ref = options["since"]
+            if not isinstance(ref, str) or not ref.strip() or ref.startswith("-"):
+                fail("since", "must be a git ref, e.g. \"origin/main\": the base of the diff a run without targets "
+                              "mutates")
+            result["since"] = options["since"]
+        if "baseline" in options:
+            if not isinstance(options["baseline"], bool):
+                fail("baseline", "must be true or false")
+            result["baseline"] = options["baseline"]
         for key, (checker, default) in self.extra_options.items():
             result[key] = checker(options[key], fail, key) if key in options else default
         return result
@@ -148,7 +192,8 @@ class MutationAdapter(Adapter):
         if explicit:
             return [(target, 1) for target in _unique(t for t in selection["targets"] if not self.shared_target(t))]
         if since is not None:
-            raise UsageError("%s: --split with --since needs explicit targets" % self.name)
+            raise UsageError("%s: --split of a diff run (--since, or no targets and no --full) needs explicit targets; "
+                             "--full --split divides everything" % self.name)
         return self.enumerate_units(selection, profile, files)
 
     def enumerate_units(self, selection, profile, files):

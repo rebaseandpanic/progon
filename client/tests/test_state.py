@@ -68,10 +68,12 @@ class PrepareTest(unittest.TestCase):
         kept.mkdir(parents=True)
         (kept / "gomutants-cache.json").write_bytes(CACHE)
 
-    def prepare(self, kind, **options):
+    def prepare(self, kind, baseline=True, **options):
+        """A full run with --baseline (the one kind of run that uses state), or with baseline=False any other."""
         profile = load_profile(self.profile_file, kind)
         adapter = GomutantsAdapter()
-        run_dir = prepare(self.config, profile, adapter, adapter.parse_narrowing([], profile), options)
+        selection = dict(adapter.parse_narrowing([], profile), **({"baseline": True} if baseline else {}))
+        run_dir = prepare(self.config, profile, adapter, selection, options)
         return run_dir, (run_dir / "src" / script.SCRIPT_DIR / state.SNAPSHOT_DIR / "gomutants-cache.json")
 
     def test_kept_state_goes_into_the_snapshot(self):
@@ -86,8 +88,8 @@ class PrepareTest(unittest.TestCase):
         plan = store.read_json(run_dir / "plan.json")
         self.assertEqual((plan["state"]["files"], plan["state"]["restored"]), (["gomutants-cache.json"], []))
 
-    def test_profile_without_incremental_keeps_no_state(self):
-        run_dir, placed = self.prepare("plain")
+    def test_a_run_without_baseline_keeps_no_state(self):
+        run_dir, placed = self.prepare("mutation", baseline=False)
         self.assertFalse(placed.exists())
         self.assertEqual(store.read_json(run_dir / "plan.json")["state"]["files"], [])
 
@@ -306,7 +308,8 @@ class DirectoryStateTest(unittest.TestCase):
     def prepare(self, **options):
         profile = load_profile(self.profile_file, "mutation")
         adapter = DirectoryStateAdapter()
-        run_dir = prepare(self.config, profile, adapter, adapter.parse_narrowing([], profile), options)
+        run_dir = prepare(self.config, profile, adapter, dict(adapter.parse_narrowing([], profile), baseline=True),
+                          options)
         return run_dir, run_dir / "src" / script.SCRIPT_DIR / state.SNAPSHOT_DIR
 
     def refused(self, stage="config"):
@@ -464,13 +467,13 @@ class DirectoryStateTest(unittest.TestCase):
             with self.subTest(good):
                 adapter = DirectoryStateAdapter()
                 adapter.state_files = lambda p, names=good: names
-                self.assertEqual(state.files(adapter, profile), good)
+                self.assertEqual(state.files(adapter, profile, {"baseline": True}), good)
         for bad in ("a/b", "a/b/", "/", "./", "../", "", "a//"):
             with self.subTest(bad):
                 adapter = DirectoryStateAdapter()
                 adapter.state_files = lambda p, name=bad: [name]
                 with self.assertRaises(ValueError):
-                    state.files(adapter, profile)
+                    state.files(adapter, profile, {"baseline": True})
 
 
 class KeepDirectoryStateTest(unittest.TestCase):
@@ -613,7 +616,7 @@ class KeepStateTest(unittest.TestCase):
         report = self.report("done", with_report=True)
         _keep_state(report, self.run_dir, self.plan, True)
         self.assertEqual((self.kept / "gomutants-cache.json").read_bytes(), b"cache rewritten by this run\n")
-        self.assertEqual(report["meta"]["state"], {"restored": ["gomutants-cache.json"],
+        self.assertEqual(report["meta"]["state"], {"restored": ["gomutants-cache.json"], "dropped": 0,
                                                    "saved": ["gomutants-cache.json"]})
 
     def test_run_without_a_report_keeps_the_earlier_state(self):
@@ -674,37 +677,6 @@ class AdapterStateTest(unittest.TestCase):
         argv = command(adapter.test_fragment(profile, selection, self.ctx(None)), "npx")
         self.assertNotIn("--incremental", argv)
         self.assertNotIn("--incrementalFile", argv)
-
-    def test_stryker_js_drops_the_kept_survivors_before_a_run_that_reuses_state(self):
-        adapter = StrykerJsAdapter()
-        options = {"command": ["npx", "--no-install", "stryker", "run"], "config": None,
-                   "report": "reports/mutation/mutation.json", "force": False}
-        kept = adapter.test_fragment(Profile(options), {"targets": [], "since": None}, self.ctx(self.STATE))
-        self.assertIn('node "$W/drop_survivors.js" %s/stryker-incremental.json' % self.STATE, kept)
-        self.assertLess(kept.index("drop_survivors.js"), kept.index("npx"))
-        for label, fragment in (
-                ("no state", adapter.test_fragment(Profile(options), {"targets": [], "since": None}, self.ctx(None))),
-                ("force", adapter.test_fragment(Profile(dict(options, force=True)), {"targets": [], "since": None},
-                                                self.ctx(self.STATE)))):
-            with self.subTest(label):
-                self.assertNotIn("drop_survivors", fragment)
-
-    @unittest.skipUnless(shutil.which("node"), "needs node")
-    def test_the_filter_drops_survived_and_uncovered_mutants_and_keeps_the_rest(self):
-        import json
-        import subprocess
-        import tempfile
-        from importlib import resources
-        path = Path(tempfile.mkdtemp()) / "inc.json"
-        path.write_text(json.dumps({"files": {"a.js": {"mutants": [
-            {"id": "1", "status": "Survived"}, {"id": "2", "status": "Killed"}, {"id": "3", "status": "NoCoverage"},
-            {"id": "4", "status": "Timeout"}]}}}))
-        script_file = Path(tempfile.mkdtemp()) / "drop.js"
-        script_file.write_text(resources.files("progon.adapters").joinpath("stryker_js_drop_survivors.js").read_text())
-        out = subprocess.run(["node", str(script_file), str(path)], capture_output=True, text=True, check=True).stdout
-        self.assertIn("2 surviving mutant(s)", out)
-        kept = json.loads(path.read_text())["files"]["a.js"]["mutants"]
-        self.assertEqual([m["id"] for m in kept], ["2", "4"])
 
 
 if __name__ == "__main__":

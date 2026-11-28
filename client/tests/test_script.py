@@ -51,6 +51,9 @@ esac
 """
 
 
+
+BASELINE = {"baseline": True}  # a full run with --baseline: the one kind of run that uses state
+
 class FakeAdapter(Adapter):
     name = "fake"
 
@@ -179,8 +182,8 @@ class ScriptTest(unittest.TestCase):
                            scratch=str(self.root / "scratch"))
         (self.root / "repo" / "sub").mkdir(parents=True)
 
-    def run_script(self, profile, adapter):
-        text = generate(profile, adapter, {}, "demo-unit-20260101-000000-abcd", "fake", paths=self.paths)
+    def run_script(self, profile, adapter, selection=None):
+        text = generate(profile, adapter, selection or {}, "demo-unit-20260101-000000-abcd", "fake", paths=self.paths)
         path = self.root / "run.sh"
         path.write_text(text)
         result = subprocess.run(["sh", str(path)], capture_output=True, text=True, timeout=60)
@@ -497,7 +500,7 @@ class ScriptTest(unittest.TestCase):
         kept = self.root / "repo" / ".progon-run" / "state"
         kept.mkdir(parents=True)
         (kept / "tool-state.txt").write_text("from the last run")
-        code, _ = self.run_script(Profile(), StatefulAdapter())
+        code, _ = self.run_script(Profile(), StatefulAdapter(), BASELINE)
         self.assertEqual(code, 0)
         self.assertEqual((self.root / "results/fake/seen.txt").read_text(), "from the last run")
         self.assertEqual((self.root / "results/progon/state/tool-state.txt").read_text(), "new")
@@ -506,7 +509,7 @@ class ScriptTest(unittest.TestCase):
         kept = self.root / "repo" / ".progon-run" / "state" / "tool.out" / "log"
         kept.mkdir(parents=True)
         (kept / "1.log").write_text("from the last run")
-        code, _ = self.run_script(Profile(), DirectoryStateAdapter())
+        code, _ = self.run_script(Profile(), DirectoryStateAdapter(), BASELINE)
         self.assertEqual(code, 0)
         self.assertEqual((self.root / "results/fake/seen.txt").read_text(), "from the last run")
         exported = self.root / "results/progon/state/tool.out/log"
@@ -518,7 +521,7 @@ class ScriptTest(unittest.TestCase):
             def test_fragment(self, profile, selection, ctx):
                 return (super().test_fragment(profile, selection, ctx) + '\nln -s /etc/passwd "%s/tool.out/link"'
                         % ctx.state_dir + "\nprintf x > \"%s/tool.out/log/line\nbreak\"" % ctx.state_dir)
-        code, _ = self.run_script(Profile(), Linking())
+        code, _ = self.run_script(Profile(), Linking(), BASELINE)
         self.assertEqual(code, 0)
         manifest = self.root / "results/progon/state-manifest"
         self.assertEqual(sorted((manifest / "tool.out.txt").read_bytes().split(b"\0")),
@@ -527,15 +530,14 @@ class ScriptTest(unittest.TestCase):
         self.assertEqual((manifest / "tool.out.err").read_text(), "")
 
     def test_without_kept_state_the_tool_starts_empty(self):
-        code, _ = self.run_script(Profile(), StatefulAdapter())
+        code, _ = self.run_script(Profile(), StatefulAdapter(), BASELINE)
         self.assertEqual(code, 0)
         self.assertEqual((self.root / "results/fake/seen.txt").read_text(), "missing")
         self.assertEqual((self.root / "results/progon/state/tool-state.txt").read_text(), "new")
 
-    def test_incremental_off_gives_the_tool_no_state_directory(self):
-        profile = Profile()
-        profile.incremental = False
-        code, _ = self.run_script(profile, StatefulAdapter())
+    def test_a_run_that_does_not_reuse_state_gives_the_tool_no_state_directory(self):
+        # Only a full run with --baseline (selection["baseline"], set by the command line) uses state.
+        code, _ = self.run_script(Profile(), StatefulAdapter(), {"targets": []})
         self.assertEqual(code, 0)
         self.assertEqual((self.root / "results/fake/seen.txt").read_text(), "none")
         self.assertFalse((self.root / "results/progon/state").exists())
@@ -670,6 +672,96 @@ class ScriptTest(unittest.TestCase):
         self.assertEqual((code, stages[-1]), (STAGE_FAILED_EXIT, ["fixture", "fail", "1"]))
         self.assertEqual(log[-1], "fixture pg not ready after 3 s")
         self.assertLess(elapsed, 10)  # not after the 30 s inspect
+
+
+# A stand-in for Stryker.NET at the process boundary: what it sees of the git repository and the kept baseline, and a
+# new baseline report it writes where Stryker.NET 5 saves it (`<--output>/baseline/<branch>/stryker-report.json`).
+FAKE_STRYKER = r"""#!/bin/sh
+out=; prev=
+for a in "$@"; do [ "$prev" = --output ] && out=$a; prev=$a; done
+seen="$out/../seen"; mkdir -p "$seen"
+pwd > "$seen/cwd"
+printf '%s\n' "$@" > "$seen/argv"
+git rev-parse --abbrev-ref HEAD > "$seen/branch" 2>&1
+(cd "$(git rev-parse --show-toplevel)" && git diff --name-only progon-baseline-root) > "$seen/diff" 2>&1
+cat "$out/baseline/progon/stryker-report.json" > "$seen/kept" 2>/dev/null || printf none > "$seen/kept"
+mkdir -p "$out/baseline/progon"
+printf '{"files": {"new": {"mutants": []}}}' > "$out/baseline/progon/stryker-report.json"
+"""
+
+
+class NetProfile(Profile):
+    memory_mib = 2048
+
+    def __init__(self, tool):
+        self.options = {"command": [str(tool)], "config_since": "keep", "args": [], "workers": 1,
+                        "worker_memory_mib": 1024, "install": ""}
+
+
+@unittest.skipUnless(shutil.which("git") and shutil.which("awk"), "needs git and awk")
+class StrykerNetBaselineScriptTest(ScriptTest):
+    """A `--full --baseline` Stryker.NET run: the generated script, run by sh, with git and a stand-in tool."""
+
+    def setUp(self):
+        super().setUp()
+        from progon.adapters.stryker_net import StrykerNetAdapter
+        self.adapter = StrykerNetAdapter()
+        self.tool = self.root / "fake-stryker"
+        self.tool.write_text(FAKE_STRYKER)
+        self.tool.chmod(0o755)
+        (self.root / "repo" / "sub" / "Changed.cs").write_text("class Changed {}\n")
+        (self.root / "repo" / "sub" / "Unchanged.cs").write_text("class Unchanged {}\n")
+        self.seen = self.root / "results" / "stryker-net" / "seen"
+
+    def run_net(self, kept=None, env=None):
+        state = self.root / "repo" / ".progon-run" / "state"
+        if kept is not None:
+            state.mkdir(parents=True)
+            (state / "stryker-net-baseline.json").write_text(kept)
+        text = generate(NetProfile(self.tool), self.adapter, dict(BASELINE, targets=[]),
+                        "demo-mutation-20260101-000000-abcd", "stryker-net", paths=self.paths)
+        path = self.root / "run.sh"
+        path.write_text(text)
+        return subprocess.run(["sh", str(path)], capture_output=True, text=True, timeout=60,
+                              env=dict(os.environ, **(env or {})))
+
+    def test_the_tool_sees_every_file_changed_since_the_base_and_the_kept_report_and_its_new_report_is_kept(self):
+        self.run_net(kept='{"files": {"kept": {"mutants": []}}}')
+        self.assertEqual((self.seen / "cwd").read_text().strip(), str(self.root / "repo" / "sub"))
+        argv = (self.seen / "argv").read_text().splitlines()
+        self.assertIn("--with-baseline:progon-baseline-root", argv)
+        self.assertEqual(argv[argv.index("--version") + 1], "progon")  # Stryker.NET refuses a baseline without it
+        self.assertEqual((self.seen / "branch").read_text().strip(), "progon")
+        # The base is an empty root: the unchanged file differs from it as much as the changed one, so Stryker.NET's
+        # since filter, which runs before its baseline filter, ignores neither.
+        diff = (self.seen / "diff").read_text().split()
+        self.assertIn("sub/Changed.cs", diff)
+        self.assertIn("sub/Unchanged.cs", diff)
+        self.assertEqual((self.seen / "kept").read_text(), '{"files": {"kept": {"mutants": []}}}')
+        exported = self.root / "results" / "progon" / "state" / "stryker-net-baseline.json"
+        self.assertEqual(exported.read_text(), '{"files": {"new": {"mutants": []}}}')
+
+    def test_without_a_kept_report_the_tool_finds_none_and_its_report_is_kept(self):
+        self.run_net()
+        self.assertEqual((self.seen / "kept").read_text(), "none")
+        exported = self.root / "results" / "progon" / "state" / "stryker-net-baseline.json"
+        self.assertEqual(exported.read_text(), '{"files": {"new": {"mutants": []}}}')
+
+    def test_without_git_in_the_image_the_run_fails_and_the_tool_does_not_start(self):
+        bin_dir = self.root / "bin"
+        bin_dir.mkdir()
+        for directory in os.environ["PATH"].split(os.pathsep):
+            if not os.path.isdir(directory):
+                continue
+            for name in os.listdir(directory):
+                target = bin_dir / name
+                if name != "git" and not target.exists() and os.access(os.path.join(directory, name), os.X_OK):
+                    target.symlink_to(os.path.join(directory, name))
+        self.run_net(env={"PATH": str(bin_dir)})
+        self.assertFalse(self.seen.exists())
+        self.assertEqual((self.root / "results" / "progon" / "test-exit").read_text().strip(), "1")
+        self.assertIn("needs git in the image",
+                      (self.root / "results" / "stryker-net" / "stream.log").read_text())
 
 
 if __name__ == "__main__":

@@ -26,7 +26,7 @@ from pathlib import Path
 from progon.adapters import cosmic_ray_run
 from progon.adapters.base import TestContext
 from progon.adapters.cosmic_ray import CosmicRayAdapter, initial_failures, parse_dump, python_glob_match
-from progon.errors import ProgonError, UsageError
+from progon.errors import NothingToMutate, ProgonError, UsageError
 from progon.profile import load_profile
 
 FIXTURES = Path(__file__).parent / "fixtures" / "mutation"
@@ -438,7 +438,7 @@ class SelectionTest(unittest.TestCase):
 
     def test_since_without_a_changed_module_is_refused(self):
         since = {"ref": "main", "base": "abc", "changes": {"tests/test_core.py": [[1, 2]]}}
-        with self.assertRaises(UsageError):
+        with self.assertRaises(NothingToMutate):
             CosmicRayAdapter().apply_since({"targets": [], "since": None}, since, self.profile())
 
     def test_a_missing_config_is_refused(self):

@@ -185,7 +185,7 @@ HEAD and whether it was dirty.
 | `buildkit_cpu`, `buildkit_memory_mib` | number, int | 1, 1024 | with `buildkit = true`: the daemon's CPUs and memory (memory ≥ 256), added to the request's budget; every RUN step of a build runs within them |
 | `nuget_cache` | bool | false | start from a copy of the progon-server shared NuGet cache (.NET); the VM's operator fills it, a run's restored packages never go back into it |
 | `pids_limit` | int | progon-server default (2048) | runner PID limit, 32..2048 (the server default is 2048: 4 mutation workers plus a browser need far more than 512; `spawn ps EAGAIN` in a log means this limit) |
-| `incremental` | bool | true | keep the tool's incremental state between runs, for adapters that have one (see "Incremental state"); false runs the tool without it |
+| `incremental` | bool | true | allows a `--full --baseline` run (or `options.baseline = true`) to keep and reuse the tool's results, for adapters that have them (see "Incremental state"); false refuses `--baseline` and ignores `options.baseline`. Other runs never use state |
 | `options` | table | `{}` | adapter options |
 | `selection` | table | `{}` | default selection and allowed narrowing (adapter-specific) |
 | `[[kind.<name>.fixture]]` | array of tables | `[]` | fixture services |
@@ -390,8 +390,8 @@ machine github.com
 
 `--cpu`, `--memory-mib`, `--timeout`, `--test-timeout` change one run within
 `[limits]`. `--keep`, `--background`, `--fresh` (see "Incremental state"), `--quota-wait S`,
-`--profile FILE` and `--baseline-without PATCH` are run options; mutation kinds also take `--since REF` and
-`--split N|auto` (below). Any other `--...` before `--` is refused, so an argument of
+`--profile FILE` and `--baseline-without PATCH` are run options; mutation kinds also take `--since REF`, `--full`,
+`--baseline` (see "Mutation adapters") and `--split N|auto` (below). Any other `--...` before `--` is refused, so an argument of
 the tool that starts with `--` goes after `--` (`progon api unit -- --filter-class Ns.FooTests`). The rest is
 narrowing, interpreted by the adapter and limited by its `selection.allow` where the adapter has one (shell and
 mutation adapters take targets only).
@@ -685,13 +685,33 @@ Common `[kind.X.options]`:
 | `worker_memory_mib` | per adapter (512–1024) | memory one worker needs, for the default above |
 | `install` | per adapter | shell command in preparation that installs the tool; `""` when the image has it |
 | `args` | `[]` | extra tool arguments |
-| `since_paths` | `[]` | with `--since`: only the changes under these directories or globs (`["src/"]`, `["packages/*/src/**"]`, relative to the repository or `workdir`) are mutated, so docs, tests, configs and tooling of the repository are not targets, and `--split` divides only the product's own files. A change set with nothing under them fails at once |
+| `since_paths` | `[]` | in a diff run (the default, or `--since`): only the changes under these directories or globs (`["src/"]`, `["packages/*/src/**"]`, relative to the repository or `workdir`) are mutated, so docs, tests, configs and tooling of the repository are not targets, and `--split` divides only the product's own files. A change set with nothing under them is "nothing to mutate" (below) |
+| `since` | unset | the base of the diff a run without targets mutates (a branch, tag or commit, e.g. `"origin/develop"`); unset: the first of `origin/HEAD` (as the branch it points to), `main`, `master` that exists. One that is not a commit is a usage error, never replaced by another |
+| `baseline` | `false` | `true`: every `--full` run reuses and keeps the tool's results, as `--baseline` does (see "Incremental state"); no effect on other runs |
 
 A mutation kind takes the run keys of any kind: `[[kind.X.fixture]]`, `prepare` and `env` work as in a test
 kind, so the tests the tool runs reach a database the same way the integration kind's do (a fixture, migrations
 in `prepare`, `TEST_DATABASE_URL` in `env`). The fixtures are started before the tool's install and the
 profile's `prepare`, and live until the run ends; every mutant's tests use the same fixtures, so tests that share
 a database need `workers = 1` (and for Go, `-p=1` in `GOFLAGS`).
+
+What a mutation run mutates:
+
+| Command | Mutates |
+|---|---|
+| `progon <p> <kind>` (no targets, no `--since`, no `--full`) | the diff to the main branch: the lines changed since the fork point of `options.since`, else of `origin/HEAD`, `main` or `master`, working tree included, as `--since` does |
+| `progon <p> <kind> --since REF` | the lines changed since the fork point of REF |
+| `progon <p> <kind> <targets...>` | exactly the targets, the whole of them (no diff); with `--since REF` the targets' changed lines |
+| `progon <p> <kind> --full` | everything: the profile's `selection.default`, or what the tool mutates by its own configuration |
+
+Before a diff run starts it says so: `mutation: the diff since the fork point <commit> of <ref> (the default;
+--full mutates everything)`. A tool without a line diff keeps its granularity (mutmut: changed functions or
+files). A diff with nothing the tool mutates (no changed line; only docs, tests or other files the tool does not
+mutate; nothing under `since_paths`) is not run: `progon <p> <kind>: NOT GREEN (nothing to mutate)`, the reason, and
+`hint: progon <p> <kind> --full mutates everything`, exit 1, no VM contacted and no run made; `progon check` prints
+the same reason and exits 0. The implicit diff needs one `[[source]]` at `dest = "."` and a fork point in the local
+history (a shallow clone without it is a usage error: `git fetch --unshallow`, `--since REF` or `--full`).
+`--full` with `--since` is a usage error; `--full`, `--since` and `--baseline` on a test kind too.
 
 Narrowing arguments are the tool's targets (below). `--since REF` limits the
 run to lines changed since the fork point of REF (`git merge-base REF HEAD`,
@@ -715,14 +735,14 @@ touched it too, and then the change is its base version against its prepared one
 |---|---|---|---|---|
 | `gomutants` | `go install github.com/gomutants/gomutants@<version>` | package patterns, default `./...`; `file.go:first-last` lines (below) | `--changed-since` on a git repository rebuilt in the runner (needs git in the image) | `version` (default `v0.7.3`; needs Go 1.26+) |
 | `stryker-js` | `npm ci --no-audit --no-fund` | `--mutate` patterns (JS/TS files, and `.html`, `.htm`, `.vue`, `.svelte` for their inline scripts) | changed source lines as `--mutate file:a-b` (test files left out) | `command` (default `["npx", "--no-install", "stryker", "run"]`; a project wrapper, e.g. `["node", "scripts/mutation-diff.mjs"]`, gets the config file, `--concurrency`, `--reporters`, `--incremental` and `--mutate` as Stryker would), `config` (config file), `report` (default `reports/mutation/mutation.json`, the path the config writes), `force` (`--force`: test every mutant and rewrite the incremental file) |
-| `stryker-net` | `dotnet tool restore` (a pinned tool manifest) | `--mutate` globs | `--since:` on a rebuilt git repository; incremental: no (see the notes) | `command` (default `["dotnet", "stryker"]`), `config_since` (`"off"`: a run without `--since` uses the project's `stryker-config.json` with `since.enabled` turned off, the rest of the config (unit filter, exclusions) unchanged. Without it a config that has `since.enabled = true` fails the run: no git repository outside `--since`. The config must be plain JSON, no comments) |
+| `stryker-net` | `dotnet tool restore` (a pinned tool manifest) | `--mutate` globs | `--since:` on a rebuilt git repository; `--full --baseline`: `--with-baseline` (see "Incremental state") | `command` (default `["dotnet", "stryker"]`), `config_since` (`"off"`: a run without `--since` uses the project's `stryker-config.json` with `since.enabled` turned off, the rest of the config (unit filter, exclusions) unchanged. Without it a config that has `since.enabled = true` fails the run: no git repository outside `--since`. The config must be plain JSON, no comments) |
 | `mutmut` | `pip install --user mutmut==3.8.1` | mutant name patterns, e.g. `pkg.mod.x_func*` | the mutants of the changed functions and methods as name patterns (below); no targets with it | `python`, `wrapper` (a command that launches mutmut under the end-of-run fence, see "The mutmut wrapper"), `since_granularity` (`"function"`, default, or `"file"`) |
 | `cosmic-ray` | `pip install --user cosmic-ray==8.9.0` | module paths relative to `workdir` (a `.py` file or a directory), which replace the config's `module-path` | `cr-filter-git` against the base of the change, on a git repository rebuilt in the runner (needs git in the image): only mutations on changed lines | `config` (default `cosmic-ray.toml`, the project's Cosmic Ray configuration, relative to `workdir`), `python` (default `"python3"`, the interpreter with Cosmic Ray, for progon's helper); `workers` is refused (below) |
 
 Notes per tool:
 - gomutants: progress from `-v`; its report keys files by base name, progon takes the
-  path from the mutant id. Its incremental cache is kept between runs (below); with
-  `incremental = false` it is `--cache=off`. Live progress counts only the mutants
+  path from the mutant id. A `--full --baseline` run keeps its incremental cache (below); every other run is
+  `--cache=off`. Live progress counts only the mutants
   tested in this run, not the outcomes taken from the cache.
 - gomutants, `file.go:first-last` (lines, 1-based, inclusive; several = several targets): gomutants has
   no filter by line, only `--changed-since`, which keeps a mutant when git reports its start line as added
@@ -738,9 +758,6 @@ Notes per tool:
   test that passes under `vitest` and fails in the initial test run may depend on its process (observed: a test
   that sets `process.env.TZ` at run time got UTC offset 0 under `threads`). Set `vitest: { pool: 'forks' }` in
   the Stryker config to run the tests as Vitest does.
-- Stryker.NET keeps no incremental state (incremental: no): its baseline (`--with-baseline`) reuses a stored
-  verdict for any mutant with the same code and mutator, also after its covering test changed, so a strengthened
-  test would still see the old survivor. A faster run is `--since`.
 - Stryker.NET: runs in `workdir` (the test project). It prints no progress to a
   non-terminal; progon reads its `--log-to-file` log, so live progress shows done/total
   without survivors. `--mutate` patterns (targets, and with `--since` and `since_paths` the
@@ -817,16 +834,33 @@ Notes per tool:
 
 ### Incremental state
 
+Only a full run that asks for it uses a tool's kept results: `--full --baseline`, or `--full` with
+`options.baseline = true`. Every other run, the diff by default, `--since` and targets, runs the tool without
+state: nothing is restored and nothing is kept. `--baseline` with targets, `--since`, without `--full`, for a tool
+that keeps no results (mutmut), or in a kind with `incremental = false` is a usage error (exit 64).
+
 Every run starts in a fresh container, so a tool's own incremental file would be
 lost with it. For adapters that declare one, progon keeps it in
-`<home>/state/<project>/<kind>/` and gives it to the next run of the same project
+`<home>/state/<project>/<kind>/` and gives it to the next `--baseline` run of the same project
 and kind, so that run re-tests only what changed:
 
 | Adapter | Kept file | Tool option | What the tool reuses |
 |---|---|---|---|
 | `gomutants` | `gomutants-cache.json` | `--cache <file>` | outcomes of mutants whose package source and covering tests are byte-identical to the cached run (`Cache: N mutant outcomes reused`) |
 | `cosmic-ray` | `cosmic-ray-session.sqlite`, `cosmic-ray-files.json` | the session file of `cosmic-ray init` / `exec` | Killed results (timeouts included) of the same mutation (module, operator and its arguments, occurrence, position), only when no file of the prepared tree, no file mode and no setting changed (below) |
-| `stryker-js` | `stryker-incremental.json` | `--incremental --incrementalFile <file>` | results of mutants whose code and covering tests did not change (`N of M mutant result(s) are reused`); progon first drops the kept `Survived` and `NoCoverage` results so they are tested again (below) |
+| `stryker-js` | `stryker-incremental.json` | `--incremental --incrementalFile <file>` | results of mutants whose code and covering tests did not change (`N of M mutant result(s) are reused`) |
+| `stryker-net` | `stryker-net-baseline.json` | `--with-baseline` (disk provider, `<output>/baseline/progon/stryker-report.json`) | the status of a mutant with the same source text and mutator as one of the kept report, **also when a test that covers it changed** (below) |
+
+**Only Killed and Timeout results are reused.** Before the kept file goes into the snapshot, the client removes
+every other result from the run's copy (Survived, NoCoverage, errors, and gomutants' `LIVED`, `NOT VIABLE`,
+`EQUIVALENT`), so those mutants are always tested again: strengthening a test is the usual answer to a survivor, and
+a tool may keep a survivor's verdict when only the tests changed (seen with StrykerJS; Stryker.NET does it by
+design). The line before the run says how many were dropped (`incremental state: reusing ...; N kept result(s)
+other than Killed and Timeout dropped, they are tested again`). A kept file that is not valid JSON is not sent:
+the tool starts without it. The honest limit: a reused Killed result is the tool's own match (Stryker.NET: same
+source text and mutator; StrykerJS and gomutants: same code and covering tests), so a test that was weakened or
+removed may leave a mutant `Killed` that it no longer kills; a `--full` run without `--baseline` measures
+everything again.
 
 - The file goes into the snapshot (`.progon-run/state/`), the runner copies it to
   `/work/results/progon/state/` before the test stage, and the tool reads and
@@ -858,28 +892,36 @@ and kind, so that run re-tests only what changed:
   (`run.netrc_file`) under any name stops the run (exit 64). It is kept again only after a run whose test stage finished
   with a report; a run without one (the tool failed, the run was cancelled or
   timed out) leaves the earlier state.
-- `--fresh` runs without the kept state; what that run writes is kept for the
+- `--full --baseline --fresh` runs without the kept state; what that run writes is kept for the
   next one. `incremental = false` in the profile turns the mechanism off for the kind.
 - A run that reuses state says so before it starts
   (`incremental state: reusing <file> from <dir> (--fresh ignores it)`), and
   `report.json` records it in `meta.state`.
-- What counts as unchanged is the tool's own decision.
-- Runs of one project and kind share the state; a narrowed run records what it ran.
-- Each part of a `--split` run keeps its own state, in
+- What counts as unchanged is the tool's own decision. progon controls only the state it keeps and sends: a
+  project whose own tool configuration turns incremental mode on (StrykerJS `incremental: true` with an
+  `incrementalFile` in the repository) gets what that configuration does.
+- Runs of one project and kind share the state.
+- Each part of a `--full --baseline --split` run keeps its own state, in
   `<home>/state/<project>/<kind>/parts/<key of the part's selection>/`, so the
   parts do not overwrite each other's files. The same split of the same targets
   gives the same parts, so a repeated split reuses each part's state. A part with
   no state of its own yet starts from the project's unsplit state, if there is one, entry by entry: a part that kept one file but not a directory gets the directory from the unsplit state.
 
-StrykerJS can keep a survivor's verdict when only the tests changed (seen on a module-level mutant: the new
-killing test left it `Survived` in the incremental run, a fresh run reported it `Killed`). Strengthening a test is
-the usual answer to a survivor, so before each run that uses the kept file progon removes its `Survived` and
-`NoCoverage` mutants (the `node` of the image does this;
-the run's log says `progon: N surviving mutant(s) of the kept state are tested again`). Killed results are kept: a
-killing test that was removed is still noticed by Stryker. `--fresh` and `force = true` test everything.
+Stryker.NET (checked with 5.1.0): `--with-baseline:<ref>` turns on its since filter, which runs before the baseline
+filter and ignores every mutant of a file that did not change since `<ref>`. So progon makes the git repository it
+asks in the runner (git is needed in the image; without it the run fails, not a silent full run): an empty root
+commit tagged `progon-baseline-root` as `<ref>`, and the tree as `prepare` left it on the branch `progon`, which
+names the stored report, with `--version progon` (Stryker.NET 5.1.0 refuses a baseline without a project version).
+Every file then differs from `<ref>`, every mutant is pending, and the baseline filter gives a mutant the kept
+report's status for the same source text and mutator. Stryker.NET 5.1.0 saves the report keyed by each file's full
+path but looks a file up by its path relative to the project under test (the report's `projectRoot`), so a report
+it saved itself never matches; the client re-keys the kept report relative to `projectRoot` when it drops the
+non-Killed results. A file outside `projectRoot` (another project of a solution) matches nothing and is tested
+again. `git_history` is not needed. A project config with `since` enabled conflicts with `--with-baseline`
+(Stryker.NET refuses both): set `config_since = "off"`.
 
 Cosmic Ray's `init` always starts a session over (new job ids, every result cleared) and `exec` performs only the
-work items without a result. So each run initializes a new session and progon copies into it, before the run, the
+work items without a result. So each `--baseline` run initializes a new session and progon copies into it, before the run, the
 Killed results of the kept one for the same mutation, only when the run that measured them had the same
 fingerprint: the sha256 and mode of every file of the tree as `prepare` left it (in the runner, before the
 baseline), the text of every link (a link that leads out of the tree reuses nothing: it cannot be compared), the
@@ -887,10 +929,11 @@ run's settings (`image`, `install`, `prepare`, `env`, `workdir`, `config`, `args
 `prepare` exported through `$PROGON_ENV`, the Cosmic Ray and Python versions; `cosmic-ray-files.json` holds it, as
 digests only (no setting or environment value is written into it). Any change at all, also of a
 module other than the mutated one (it may be what kills a mutant), a test or data, reuses nothing: the reuse is for
-repeating a run over the same tree (other targets, `--since`, after a timeout or cancel of another run). Survivors
+repeating a full run over the same tree (after a timeout or cancel). Survivors
 and all other outcomes are always tested again. The stream says what was reused (`progon: N killed mutant
 result(s) of the kept state reused`) or what changed, and the summary how many. A run whose baseline fails, or
-cannot start the test command, leaves the kept state as it was.
+cannot start the test command, leaves the kept state as it was. Cosmic Ray's own `cosmic-ray baseline` (the tests
+without a mutation) runs in every run, with or without `--baseline`.
 
 mutmut keeps no state between runs. Its state (the `mutants/` directory with a
 `.meta` file per source file and `mutmut-stats.json`) is not safe to reuse:
@@ -907,15 +950,15 @@ part, each its own grant with the kind's full budget (`cpu`, `memory_mib`,
 
 1. the targets the caller names, when there are any (StrykerJS with `--since`: the changed ranges replace
    named targets; Stryker.NET keeps the named targets and their `--since:`);
-2. otherwise, with `--since`, what the change selects;
-3. otherwise, units the adapter lists from the snapshot, when it can do so without
+2. otherwise, in a diff run (the default, or `--since`), what the change selects;
+3. otherwise (`--full`), units the adapter lists from the snapshot, when it can do so without
    running the tool.
 
 Parts are balanced by a weight per unit (source lines, or changed lines with
 `--since`; 1 for each named target): the heaviest unit goes to the lightest part.
 The same selection always gives the same parts. Fewer units than N is a usage error.
 
-| Adapter | Named targets | `--since` | No targets |
+| Adapter | Named targets | A diff run (default, `--since`) | `--full` |
 |---|---|---|---|
 | `gomutants` | the package patterns; ranged targets of one package are one unit, weighed by their selected lines, and each part keeps its own lines | packages with changed lines in non-test `.go` files; every part keeps `--changed-since` | packages under `workdir` that the selection's patterns (`./...`, `./dir/...`, `./dir`) match: directories with non-test `.go` files, without `testdata`, `vendor`, directories starting with `.` or `_`, and nested modules |
 | `stryker-js` | the `--mutate` patterns; `!` exclusions go to every part | the `file:first-last` ranges | refused: the config's `mutate` set is not known without StrykerJS |

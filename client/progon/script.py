@@ -143,7 +143,7 @@ def fixture_container(run_id, fixture):
 
 def generate(profile, adapter, selection, run_id, report_dir, baseline_patch=None, paths=None):
     paths = paths or Paths()
-    state_files = state.files(adapter, profile)
+    state_files = state.files(adapter, profile, selection)
     state_dir = paths.results + "/" + state.RESULTS_DIR if state_files else None
     ctx = test_context(profile, report_dir, paths, state_dir=state_dir)
     lines = [

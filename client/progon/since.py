@@ -84,6 +84,39 @@ def _git(repo, *args, ok=(0,)):
     return result.stdout
 
 
+# Where a mutation run without targets, --since and --full looks for the main branch, after `options.since`.
+DEFAULT_REFS = ("origin/HEAD", "main", "master")
+
+
+def _is_commit(repo, ref):
+    return subprocess.run(["git", "-C", str(repo), "rev-parse", "--verify", "-q", ref + "^{commit}"],
+                          capture_output=True, check=False).returncode == 0
+
+
+def default_ref(profile):
+    """The ref a mutation run without targets, `--since` and `--full` takes the diff to: `options.since` of the
+    profile, else the first of DEFAULT_REFS that is a commit (`origin/HEAD` named as the branch it points to)."""
+    if len(profile.sources) != 1 or profile.sources[0]["dest"] != ".":
+        raise UsageError("a mutation run without targets is the diff to the main branch, which needs a profile with "
+                         "one [[source]] at dest \".\"; run with --full, or name targets")
+    repo = profile.sources[0]["repo"]
+    configured = profile.options.get("since")
+    if configured:
+        if not _is_commit(repo, configured):
+            raise UsageError("options.since: %s is not a commit in %s" % (configured, repo))
+        return configured
+    for ref in DEFAULT_REFS:
+        if _is_commit(repo, ref):
+            if ref == "origin/HEAD":
+                named = subprocess.run(["git", "-C", str(repo), "rev-parse", "--abbrev-ref", ref], capture_output=True,
+                                       check=False).stdout.decode(errors="replace").strip()
+                return named if named and named != ref and _is_commit(repo, named) else ref
+            return ref
+    raise UsageError("a mutation run without targets is the diff to the main branch, and %s has none of %s; set "
+                     "options.since of the kind, run with --since REF, or with --full to mutate everything"
+                     % (repo, ", ".join(DEFAULT_REFS)))
+
+
 def compute(profile, ref, secret=None):
     """Return {"ref", "base", "changes", "patch"} for a single-source profile.
 
@@ -94,11 +127,15 @@ def compute(profile, ref, secret=None):
         raise UsageError("--since needs a profile with one [[source]] at dest \".\"")
     source = profile.sources[0]
     repo = source["repo"]
-    verify = subprocess.run(["git", "-C", str(repo), "rev-parse", "--verify", "-q", ref + "^{commit}"],
-                            capture_output=True, check=False)
-    if verify.returncode != 0:
+    if not _is_commit(repo, ref):
         raise UsageError("--since: %s is not a commit in %s" % (ref, repo))
-    base = _git(repo, "merge-base", ref, "HEAD").decode().strip()
+    fork = subprocess.run(["git", "-C", str(repo), "merge-base", ref, "HEAD"], capture_output=True, check=False)
+    if fork.returncode != 0:
+        # No common ancestor in the local history: a shallow clone, or unrelated histories. An empty diff here would
+        # be a false "nothing to mutate", and the whole tree a false diff.
+        raise UsageError("%s and HEAD have no common ancestor in %s (a shallow clone? `git fetch --unshallow`); "
+                         "name another base with --since REF, or run with --full" % (ref, repo))
+    base = fork.stdout.decode().strip()
     in_snapshot = set(n for n in list_files(repo) if not excluded(n, source["exclude"]))
     # --no-renames: a moved file's old path is part of the change too, so the base keeps the file there.
     tracked = [n for n in _git(repo, "diff", "--relative", "--no-renames", "--name-only", "-z", base).decode(

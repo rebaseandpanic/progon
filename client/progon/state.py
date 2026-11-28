@@ -1,11 +1,15 @@
 """Incremental state of a tool, kept between runs per (project, kind).
 
 Each run starts in a fresh container, so a tool's own incremental file (the
-StrykerJS incremental report, the gomutants cache) would be lost. An adapter
+StrykerJS incremental report, the gomutants cache) would be lost. Only a full
+run that asks for it (`--full --baseline`, or `options.baseline = true` with
+`--full`) uses state; every other run has none. An adapter
 declares the files that hold that state (`Adapter.state_files`); progon keeps
 them in `<home>/state/<project>/<kind>/`, puts them into the snapshot of the
 next run, and the runner script copies them into `/work/results/progon/state/`
-before the test stage, where the adapter points the tool at them. The tool
+before the test stage, where the adapter points the tool at them. Before that, in the snapshot,
+the adapter drops every kept result other than Killed and Timeout (`Adapter.prune_state`), so those
+mutants are tested again. The tool
 updates them in place; they are exported with the results and kept again after
 a run that produced a report.
 
@@ -54,10 +58,11 @@ class TooLarge(Exception):
     """The kept state is larger than the bytes the snapshot has left for it; `args[0]` the bytes copied so far."""
 
 
-def files(adapter, profile):
-    """The state files of this run: none when the adapter has none or the profile sets `incremental = false`."""
+def files(adapter, profile, selection):
+    """The state files of this run: only for a run that reuses the tool's results (`selection["baseline"]`: a full
+    run with `--baseline` or `options.baseline`, decided by the command line), when the adapter has any."""
     names = list(adapter.state_files(profile))
-    if not names or not profile.incremental:
+    if not names or not selection.get("baseline"):
         return []
     for name in names:
         plain = _plain(name)

@@ -46,7 +46,7 @@ from pathlib import Path
 
 from .. import model
 from .. import targets as targets_module
-from ..errors import ProgonError, UsageError
+from ..errors import NothingToMutate, ProgonError, UsageError
 from .base import FENCE_FINALIZE, quote, resource_text, wrapper_option
 from .mutation import MutationAdapter, initial_failure, read_stream, string_option
 
@@ -134,8 +134,8 @@ class MutmutAdapter(MutationAdapter):
                 if key in in_base or any(a <= last and first <= b for a, b in changed):
                     patterns.append("%s.%s__mutmut_*" % (module, key))
         if not patterns:
-            raise UsageError("mutmut: no changed function or method since %s under workdir %s (mutmut mutates only "
-                             "functions and methods of .py files)" % (since["ref"], profile.workdir))
+            raise NothingToMutate("mutmut: no changed function or method since %s under workdir %s (mutmut mutates "
+                                  "only functions and methods of .py files)" % (since["ref"], profile.workdir))
         selection["targets"] = patterns
         selection["since"] = {"ref": since["ref"], "base": since["base"],
                               "granularity": profile.options["since_granularity"], "notes": notes}

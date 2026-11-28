@@ -31,7 +31,8 @@ live polling, the summary, `progon show`, exit codes. The result model is
 | `snapshot_extras(profile, selection, src)` | after the snapshot is complete, before the script; optional | `{name: bytes}` added to `/work/repo/.progon-run/`; may note in `selection` what the fragment needs; raise `UsageError` when a file cannot be made |
 | `environment(profile, ctx)` | script generation | extra environment for every stage |
 | `preparation(profile, ctx)` | script generation | shell commands before the profile's own `prepare` |
-| `state_files(profile)` | run preparation, script generation | the entries that hold the tool's incremental state between runs: plain file names, or plain directory names ending in `/` (`mutants.out/`); `[]` (default) for none |
+| `state_files(profile)` | run preparation, script generation | the entries that hold the tool's incremental state between `--full --baseline` runs: plain file names, or plain directory names ending in `/` (`mutants.out/`); `[]` (default) for none |
+| `prune_state(name, path)` | run preparation, on the run's copy of a restored entry | drop every kept result other than Killed and Timeout, so those mutants are tested again; returns how many were dropped (`mutation.prune_json`, `prune_mte_report` for a mutation-testing-elements file); default 0 |
 | `test_fragment(profile, selection, ctx)` | script generation | shell that runs the tests in `ctx.workdir`, writes reports to `ctx.report_dir` and the native exit code to `ctx.exit_file` |
 | `finalize_fragment(profile)` | script generation; optional | shell lines of a `finalize` stage after the test stage (the fenced wrapper's checks, `base.FENCE_FINALIZE`); default none |
 | `progress_awk()` | script generation | an awk program for live progress, or `None` |
@@ -58,14 +59,14 @@ Rules:
   ends it at once: what it hands on is files (`ctx.exit_file`, reports), never shell
   variables, and its `exit` ends only the subshell.
 - `collect` reads only files. It never contacts a VM and never runs the tool.
-- Incremental state: when `state_files` names files and the profile keeps state
-  (`incremental` is not `false`), `ctx.state_dir` (`/work/results/progon/state`)
-  is set and holds the files as the last run left them; on the first run and with
+- Incremental state: when `state_files` names files and the run reuses state (a
+  `--full --baseline` run: `selection["baseline"]`, decided by the command line),
+  `ctx.state_dir` (`/work/results/progon/state`)
+  is set and holds the files as the last such run left them, after `prune_state`; on the first run and with
   `--fresh` it is empty, and the tool writes the state for the next run there. The
   fragment points the tool at them there and the tool rewrites them. A directory entry
-  `name/` is `ctx.state_dir/name`, kept and restored as a whole tree. `ctx.state_dir`
-  is None only without state files or with `incremental = false`: the fragment then
-  runs the tool without incremental state. The core only copies these files
+  `name/` is `ctx.state_dir/name`, kept and restored as a whole tree. In every other run
+  `ctx.state_dir` is None: the fragment then runs the tool without incremental state. The core only copies these files
   (`progon/state.py`); see ["Incremental state"](profiles.md#incremental-state).
 - Counts are never taken from console totals. A run that executed nothing is not green;
   the core enforces this from the records `collect` returns.
@@ -286,7 +287,7 @@ before its tests is read from its first traceback header or frame line (the file
 ## Mutation adapters
 
 Derive from `MutationAdapter` (`progon/adapters/mutation.py`): it provides the
-`workers`, `worker_memory_mib`, `install`, `args` and `since_paths` options (see
+`workers`, `worker_memory_mib`, `install`, `args`, `since_paths`, `since` and `baseline` options (see
 [Mutation adapters](profiles.md#mutation-adapters)) and target narrowing.
 `collect` returns `(tests, [], {"tool": name, "mutants": [...]})`, where
 `tests` are the tests that failed in the tool's own initial (unmutated) test run,
@@ -297,7 +298,8 @@ of the tests fail). The mutation part is `None` when the tool wrote no report. A
 tool that writes a mutation-testing-elements report is read with `parse_mte`;
 `gomutants.py` and `stryker_js.py` are the shortest examples.
 
-For `--since`, `apply_since` receives `{"ref", "base", "changes", "deletions"}`
+For a diff run (a run without targets, `--since` and `--full`, or `--since REF`), `apply_since` receives
+`{"ref", "base", "changes", "deletions", "implicit"}`
 (`deletions`: per file, the new-side lines after which lines were only removed,
 0 before the first line): either turn `changes` (line ranges) into the tool's own targets, or set
 `selection["since"] = {"ref", "base", "needs_patch": True, ...}`. With
@@ -305,7 +307,8 @@ For `--since`, `apply_since` receives `{"ref", "base", "changes", "deletions"}`
 script gets the stage `since` before the fixtures and `since-repo` after
 `preparation`: the snapshot at `/work/repo` becomes a git repository whose tag
 `progon-since-base` (`since.BASE_TAG`) is the base of the change, and the
-fragment runs in `ctx.workdir` inside it.
+fragment runs in `ctx.workdir` inside it. A change with nothing the tool mutates raises
+`errors.NothingToMutate` (the verdict `NOT GREEN (nothing to mutate)`, exit 1, before any VM), not `UsageError`.
 
 For `--split`, `split_units` returns the targets the caller named (without those
 `shared_target` marks, such as `!` exclusions, which `part_selection` adds to every
