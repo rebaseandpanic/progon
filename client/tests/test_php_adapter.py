@@ -558,15 +558,17 @@ class ProgressTest(unittest.TestCase):
         counts = live.parse_counts((directory / "counts.tsv").read_text())
         failures = live.parse_failures((directory / "failures.tsv").read_text()) \
             if (directory / "failures.tsv").exists() else []
+        total = live.parse_total((directory / "total.tsv").read_text()) if (directory / "total.tsv").exists() else None
         return {"passed": sum(r[1] for r in counts), "failed": sum(r[2] for r in counts),
-                "skipped": sum(r[3] for r in counts)}, failures, {r[0]: r for r in counts}
+                "skipped": sum(r[3] for r in counts), "total": total}, failures, {r[0]: r for r in counts}
 
     def test_phpunit(self):
         data = (FIXTURES / "phpunit-full" / "console.log").read_bytes()
         counts, failures, suites = self.run_filter(data)
         # risky (a testFailed without details) passes; incomplete and a skipped class are testIgnored: skipped live;
         # a hook's error is a testFailed of its class
-        self.assertEqual(counts, {"passed": 11, "failed": 7, "skipped": 4})
+        # the total the tool announced, done when every test ended
+        self.assertEqual(counts, {"passed": 11, "failed": 7, "skipped": 4, "total": 22})
         self.assertIn(("Sample\\Tests\\Unit\\TraitTest", "testHalfInATrait"), failures)
         self.assertIn(("Sample\\Tests\\Unit\\HooksTest", "Sample\\Tests\\Unit\\HooksTest"), failures)
         self.assertEqual(suites["Sample\\Tests\\Other\\WordsTest"][1:4], (2, 0, 0))  # its two tests
@@ -574,14 +576,14 @@ class ProgressTest(unittest.TestCase):
         # mid-run: up to the data set five, the tests before it in the class's order; the class still open
         cut = data[:data.index(b"\n", data.index(b"testFinished name='testHalves with data set \"five\"'")) + 1]
         counts, _, suites = self.run_filter(cut)
-        self.assertEqual(counts, {"passed": 4, "failed": 3, "skipped": 2})
+        self.assertEqual(counts, {"passed": 4, "failed": 3, "skipped": 2, "total": 22})
         self.assertFalse(suites["Sample\\Tests\\Unit\\CalcTest"][4])  # still open
 
     def test_pest(self):
         counts, failures, _ = self.run_filter((FIXTURES / "pest-full" / "console.log").read_bytes())
         # Pest's risky test is a testIgnored with PHPUnit's risky message: it passes; todo and incomplete end as a plain
         # testFinished: they pass live, the report says what they are
-        self.assertEqual(counts, {"passed": 9, "failed": 6, "skipped": 4})
+        self.assertEqual(counts, {"passed": 9, "failed": 6, "skipped": 4, "total": 19})
         self.assertEqual(sorted(name for _, name in failures), sorted(r[1] for r in PEST_FULL if r[2] == "failed"))
 
     def test_a_quote_in_a_name(self):
@@ -591,7 +593,14 @@ class ProgressTest(unittest.TestCase):
             lines += ["##teamcity[testStarted name='%s' locationHint='pest_qn://t.php::%s' flowId='1']" % (name, name),
                       "##teamcity[testFinished name='%s' duration='0' flowId='1']" % name]
         counts, _, _ = self.run_filter(("\n".join(lines) + "\n").encode())
-        self.assertEqual(counts["passed"], 2)
+        self.assertEqual((counts["passed"], counts["total"]), (2, None))  # no testCount: no total
+
+    def test_the_total_of_a_narrowed_run_and_of_one_php_stopped(self):
+        for case, expected in (("phpunit-hooks", (2, 1, 0, 3)), ("phpunit-skipped-class", (0, 0, 1, 1)),
+                               ("pest-filter", (1, 1, 1, 3)), ("phpunit-fatal", (1, 1, 1, 5))):
+            with self.subTest(case=case):
+                counts, _, _ = self.run_filter((FIXTURES / case / "console.log").read_bytes())
+                self.assertEqual((counts["passed"], counts["failed"], counts["skipped"], counts["total"]), expected)
 
 
 if __name__ == "__main__":

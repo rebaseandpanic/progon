@@ -751,7 +751,8 @@ path:line`. A PHP fatal error stops PHP without a report: the console's TeamCity
 and the test PHP stopped in fails with the error at its own frame (else, in a bootstrap, a failed test `(fatal)` where
 the error is).
 
-Live progress counts the TeamCity messages (`--teamcity`): a test by its first outcome, a risky test (PHPUnit's
+Live progress counts the TeamCity messages (`--teamcity`), with the total the tool announces (`testCount`: `tests:
+<done>/<total> done`): a test by its first outcome, a risky test (PHPUnit's
 `testFailed` without details, Pest's `testIgnored` with the risky message) as passed, a PHPUnit incomplete test or
 skipped class as skipped, a Pest todo or incomplete test as passed (the report says what they are); a suite is named
 with PHP's `\` live, with dots in the report.

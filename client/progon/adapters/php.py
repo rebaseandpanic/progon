@@ -221,7 +221,11 @@ class PhpAdapter(Adapter):
         # A risky test (PHPUnit: a testFailed without details; Pest: a testIgnored with PHPUnit's risky message) passes
         # live, unless the project fails risky tests, which the report says.
         risky = "' message='This test did not perform any assertions'"
+        # the total: the tests the run will run, as the tool counts them before the first (data sets each one)
+        count = junit.ProgressRule(r"^##teamcity\[testCount count='[0-9]+'", "total",
+                                   head=r"##teamcity\[testCount count='", tail="' .*")
         return junit.progress_program([
+            count,
             rule("testSuiteStarted", "suite-start"), rule("testSuiteFinished", "suite-end"),
             rule("testFailed", "pass", r".*' message='[^']*' details=''"), rule("testFailed", "fail"),
             rule("testIgnored", "pass", ".*" + risky), rule("testIgnored", "skip"), rule("testFinished", "pass")],
