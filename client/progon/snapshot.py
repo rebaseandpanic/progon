@@ -398,6 +398,15 @@ def build_snapshot(sources, target, max_mib, secret=None):
             total_files += count
             repos.append({"path": str(repo), "dest": source["dest"], "head": state["head"], "dirty": state["dirty"],
                           "files": count})
+    # Each link stays inside its own source; the sources together must keep it inside the snapshot too (a link of
+    # one through a link of another), before anything reads the snapshot
+    try:
+        out = links.outside(target)
+    except links.Changed as exc:
+        raise ProgonError("snapshot", "%s changed while the snapshot was checked: %s" % (target, exc)) from None
+    if out is not None:
+        raise ProgonError("config", "the symlink %s -> %s of the snapshot points outside it through a link of "
+                          "another source; give the sources destinations that do not meet so" % out)
     return {"repositories": repos, "files": total_files, "bytes": total_bytes}
 
 

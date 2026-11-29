@@ -85,6 +85,40 @@ class UploadTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual((self.workdir / "repo" / "sub" / "a").read_bytes(), b"x")
 
+    def test_a_link_met_again_after_a_missing_component_and_dotdot_is_followed(self):
+        for via in ("missing", "file"):
+            with self.subTest(via=via):
+                entries = [("sub", "dir", None), ("sub/file", "file", b"f"), ("sub/up", "symlink", ".."),
+                           ("escape", "symlink", "sub/%s/../up/../outside.txt" % via)]
+                code, document, _ = self.upload(make_tar(entries))
+                self.assertEqual((code, document["error"]["code"]), (2, "unsafe_archive"))
+                self.assertEqual(document["error"]["details"]["entry"], "escape")
+                self.assertFalse((self.workdir / "repo").exists())
+
+    def test_the_links_of_a_tree_deeper_than_the_recursion_limit_and_path_max_are_checked(self):
+        # the check walks without recursion and reads by descriptors: a depth Python's limit and PATH_MAX allow not
+        from progon_server.errors import ProgonError
+        from tests.test_release import DEEP, make_deep_tree, remove_deep_tree
+        top = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: remove_deep_tree(top))
+        make_deep_tree(top)
+        fd = os.open(top, os.O_RDONLY | os.O_DIRECTORY)
+        for _ in range(DEEP):
+            child = os.open("dd", os.O_RDONLY | os.O_DIRECTORY, dir_fd=fd)
+            os.close(fd)
+            fd = child
+        try:
+            os.symlink("leaf", "inside", dir_fd=fd)
+            os.symlink("../" * 1000, "up", dir_fd=fd)  # inside: 1000 of the 1500 levels up
+            runs._check_links(top)  # no RecursionError, no ENAMETOOLONG
+            # out through up: its 501 more `..` climb above the top (each text under PATH_MAX)
+            os.symlink("up/" + "../" * (DEEP - 1000 + 1) + "x", "out", dir_fd=fd)
+        finally:
+            os.close(fd)
+        with self.assertRaises(ProgonError) as caught:
+            runs._check_links(top)
+        self.assertEqual(caught.exception.code, "unsafe_archive")
+
     def test_sources_over_the_disk_budget_are_refused(self):
         code, document, _ = self.upload(make_tar([("big.bin", "file", b"\0" * (2 * MIB))]))
         self.assertEqual((code, document["error"]["code"]), (4, "upload_too_large"))

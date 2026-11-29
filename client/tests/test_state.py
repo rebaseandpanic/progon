@@ -386,6 +386,18 @@ class DirectoryStateTest(unittest.TestCase):
         kept_file.symlink_to(self.directory / "no-such-file")  # dangling: refused too, not passed over
         self.assertIn(str(kept_file), self.refused("snapshot"))
 
+    def test_a_kept_state_directory_that_is_a_link_is_refused_for_its_files_too(self):
+        elsewhere = self.directory / "elsewhere"
+        elsewhere.mkdir()
+        (elsewhere / "cache.json").write_bytes(b"not kept by progon")
+        moved = self.directory / "kept-moved"
+        os.rename(self.kept, moved)
+        self.kept.symlink_to(elsewhere, target_is_directory=True)
+        with self.assertRaises(ProgonError) as caught:
+            state.restore(self.kept, ["cache.json"], self.directory / "target")
+        self.assertIn(str(self.kept), caught.exception.reason)
+        self.assertFalse((self.directory / "target" / "cache.json").exists())
+
     def test_a_link_in_place_of_the_kept_generation_is_refused(self):
         current = generation(self.kept)
         moved = self.directory / "moved"

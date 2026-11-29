@@ -225,6 +225,39 @@ class SnapshotTest(unittest.TestCase):
         self.assertEqual((caught.exception.stage, caught.exception.exit_code), ("config", 64))
         self.assertIn("out -> here/../outside.txt", str(caught.exception))
 
+    def test_a_link_met_again_after_a_missing_component_and_dotdot_is_followed(self):
+        # sub/missing does not exist (sub/file is no directory): their `..` comes back to sub, where the link up -> ..
+        # is: escape leads above the root, whatever the run makes of missing (a directory: it does lead out there)
+        (self.directory / "outside.txt").write_text("o")
+        for via in ("missing", "file"):
+            with self.subTest(via=via):
+                shutil.rmtree(self.directory / "one", ignore_errors=True)
+                shutil.rmtree(self.directory / "snap", ignore_errors=True)
+                repo = self.link_repo({"sub/up": "..", "escape": "sub/%s/../up/../outside.txt" % via},
+                                      files={"a.txt": "a", "sub/file": "f"})
+                with self.assertRaises(ProgonError) as caught:
+                    self.snapshot(repo)
+                self.assertEqual((caught.exception.stage, caught.exception.exit_code), ("config", 64))
+                self.assertIn("escape -> sub/%s/../up/../outside.txt" % via, str(caught.exception))
+        # inside the same way, kept: sub/missing/../up/a.txt is a.txt of the root once the run makes sub/missing
+        shutil.rmtree(self.directory / "one")
+        shutil.rmtree(self.directory / "snap", ignore_errors=True)
+        repo = self.link_repo({"sub/up": "..", "back": "sub/missing/../up/a.txt"}, files={"a.txt": "a"})
+        self.snapshot(repo)
+        self.assertEqual(os.readlink(self.directory / "snap" / "back"), "sub/missing/../up/a.txt")
+
+    def test_sources_inside_on_their_own_that_lead_out_together_are_refused(self):
+        # hop/sub/up -> .. is inside the second source; relay -> hop/sub/up/../../../outside.txt is inside the first
+        # by its text and its own tree; in the snapshot hop/sub/up/.. is hop, so relay leads above the snapshot
+        first = self.link_repo({"relay": "hop/sub/up/../../../outside.txt"})
+        second = self.make_repo("second", {"sub/keep": "k"})
+        os.symlink("..", second / "sub" / "up")
+        with self.assertRaises(ProgonError) as caught:
+            build_snapshot([{"repo": first, "dest": ".", "exclude": []}, {"repo": second, "dest": "hop",
+                                                                           "exclude": []}], self.directory / "snap", 10)
+        self.assertEqual((caught.exception.stage, caught.exception.exit_code), ("config", 64))
+        self.assertIn("relay -> hop/sub/up/../../../outside.txt", str(caught.exception))
+
     def test_a_source_from_a_subdirectory_is_its_own_boundary(self):
         repo = self.make_repo("mono", {"app/a.txt": "a", "shared/s.txt": "s"})
         os.symlink("../shared/s.txt", repo / "app" / "shared-link")

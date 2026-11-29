@@ -113,7 +113,8 @@ class SinceTest(unittest.TestCase):
         result = since.compute(Profile(self.repo), base)
         links = since._patch_links(result["patch"])
         self.assertEqual({n: links[n] for n in ("dir-link", "file-link", "dangling")},
-                         {"dir-link": "sub", "file-link": "a.txt", "dangling": "no/such/file"})
+                         {n: since._blob_id(self.repo, text) for n, text in (
+                             ("dir-link", "sub"), ("file-link", "a.txt"), ("dangling", "no/such/file"))})
         for name in ("dir-link", "file-link", "dangling"):
             self.assertEqual(result["changes"][name], [[1, 1]], name)
 
@@ -141,6 +142,57 @@ class SinceTest(unittest.TestCase):
         self.assertEqual(listed, {"gone-link": "120000", "moved-link": "120000"})
         self.assertEqual(git(tree, "cat-file", "blob", since.BASE_TAG + ":moved-link"), "a.txt")
         self.assertEqual(git(tree, "cat-file", "blob", since.BASE_TAG + ":gone-link"), "a.txt")
+
+    def test_links_whose_texts_hold_line_breaks_go_as_they_are_on_both_sides(self):
+        base = self.commit_links({"multi": "a\nb\nc", "ends": "x"})
+        self.relink("multi", "a\nB\nc\n")  # one line of three changed, and a line break at the end
+        self.relink("ends", "y\n")
+        os.symlink("n\n", self.repo / "new-ends")
+        result = since.compute(Profile(self.repo), base)  # stable: nothing to refuse
+        for name in ("multi", "ends", "new-ends"):
+            self.assertEqual(result["changes"][name], [[1, 1]], name)
+        code, stages, tree = self.run_runner(ref=base)
+        self.assertEqual(code, 0, stages)
+        self.assertEqual({n: os.readlink(tree / n) for n in ("multi", "ends", "new-ends")},
+                         {"multi": "a\nB\nc\n", "ends": "y\n", "new-ends": "n\n"})
+        self.assertEqual(git(tree, "cat-file", "blob", since.BASE_TAG + ":multi"), "a\nb\nc")
+        self.assertEqual(git(tree, "cat-file", "blob", since.BASE_TAG + ":ends"), "x")
+
+    def test_a_directory_the_base_has_where_the_working_tree_has_a_link_is_a_directory_there(self):
+        # sub/ with sub/u -> .. at the base; esc -> sub/u/../.. leads above the root there (sub/u/.. is the root);
+        # the working tree has a new link sub -> other in sub/'s place, and the reverted patch makes sub/ again
+        base = self.commit_links({"sub/u": "..", "esc": "sub/u/../.."}, files=["other/x"])
+        shutil.rmtree(self.repo / "sub")
+        os.symlink("other", self.repo / "sub")
+        with self.assertRaises(ProgonError) as caught:
+            since.compute(Profile(self.repo), base)
+        self.assertEqual((caught.exception.stage, caught.exception.exit_code), ("config", 64))
+        self.assertIn("esc -> sub/u/../..", str(caught.exception))
+
+    def test_a_change_of_more_new_files_than_one_argument_list_holds(self):
+        # git's argument list is held to 128 KiB (the least Linux allows: a quarter of a 512 KiB stack); 1000 new
+        # names of 150 bytes are past it in one call
+        import resource
+        base = self.commit_links({})
+        many = self.repo / "many"
+        many.mkdir()
+        count = 1000
+        for number in range(count):
+            (many / ("%04d-" % number + "n" * 140)).write_text("x\n")
+        real = subprocess.run
+
+        def small_stack():
+            resource.setrlimit(resource.RLIMIT_STACK, (512 * 1024, 512 * 1024))
+
+        def run(argv, *args, **kwargs):
+            if argv and argv[0] == "git":
+                kwargs.setdefault("preexec_fn", small_stack)
+            return real(argv, *args, **kwargs)
+        from unittest import mock
+        with mock.patch.object(since.subprocess, "run", run):
+            result = since.compute(Profile(self.repo), base)
+        self.assertEqual(sum(1 for name in result["changes"] if name.startswith("many/")), count)
+        self.assertEqual(result["patch"].count(b"diff --git a/many/"), count)
 
     def test_a_chain_at_the_base_that_leaves_the_tree_is_refused_one_inside_is_not(self):
         # here -> . at the base, so out -> here/../x climbs above the root there; in the working tree here -> sub

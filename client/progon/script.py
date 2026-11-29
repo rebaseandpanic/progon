@@ -346,32 +346,38 @@ def _state_lines(names, paths, state_dir):
 
 
 def _state_check_lines(names, paths, state_dir):
-    """After the tool: list every path of each state directory (state.MANIFEST_DIR), so that the client keeps a tree
-    only when all of it arrived with the results."""
+    """After the tool: list every path of each state directory and note what each state file is
+    (state.MANIFEST_DIR), so that the client keeps an entry only when all of it arrived with the results.
+
+    The results tree is the tool's to write: the manifest's directory is made by a `mkdir` of its own (never one
+    that follows a link put at its name), below a `progon/` that is no link; when anything is in the way there is no
+    manifest, and the client keeps nothing of this run."""
     directories = [name.rstrip("/") for name in names if state.is_directory(name)]
     files = [name for name in names if not state.is_directory(name)]
     if not directories and not files:
         return []
+    progon = paths.results + "/progon"
     manifest = paths.results + "/" + state.MANIFEST_DIR
-    lines = ["mkdir -p %s" % q(manifest)]
+    lines = ["if [ -d %s ] && [ ! -L %s ] && mkdir %s 2>/dev/null; then" % (q(progon), q(progon), q(manifest))]
     for name in files:
         # what the run left at the state file (state.FILE_TYPES), so a link the export leaves out is told, not lost
         path, note = q(state_dir + "/" + name), q(manifest + "/" + name + ".txt")
-        lines.append("if [ -L %s ]; then echo link; elif [ -f %s ]; then echo file; elif [ -e %s ]; then echo other; "
-                     "fi > %s" % (path, path, path, note))
+        lines.append("  if [ -L %s ]; then echo link; elif [ -f %s ]; then echo file; elif [ -e %s ]; then echo "
+                     "other; fi > %s" % (path, path, path, note))
     for plain in directories:
         listing, errors = q(manifest + "/" + plain + ".txt"), q(manifest + "/" + plain + ".err")
         lines += [
-            "if [ -d %s ]; then" % q(state_dir + "/" + plain),
-            "  if command -v find >/dev/null 2>&1; then",
+            "  if [ -d %s ]; then" % q(state_dir + "/" + plain),
+            "    if command -v find >/dev/null 2>&1; then",
             # NUL after each path (POSIX printf `\\0`): a name may hold a line break.
-            "    (cd %s && find %s -exec printf '%%s\\0' {} +) > %s 2> %s || printf '%%s\\n' 'find failed' >> %s"
+            "      (cd %s && find %s -exec printf '%%s\\0' {} +) > %s 2> %s || printf '%%s\\n' 'find failed' >> %s"
             % (q(state_dir), q(plain), listing, errors, errors),
-            "  else",
-            "    : > %s; printf '%%s\\n' 'the image has no find' > %s" % (listing, errors),
+            "    else",
+            "      : > %s; printf '%%s\\n' 'the image has no find' > %s" % (listing, errors),
+            "    fi",
             "  fi",
-            "fi",
         ]
+    lines.append("fi")
     return lines
 
 

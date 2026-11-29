@@ -87,6 +87,25 @@ def _git(repo, *args, ok=(0,), env=None):
     return result.stdout
 
 
+# The bytes of path names one git call takes: a change of many files is given in several calls, never past the
+# system's limit of an argument list.
+NAMES_PER_CALL_BYTES = 64 * 1024
+
+
+def _chunks(names):
+    """`names` in runs whose encoded length stays under NAMES_PER_CALL_BYTES (one name alone may be longer)."""
+    chunk, size = [], 0
+    for name in names:
+        length = len(os.fsencode(name)) + 1
+        if chunk and size + length > NAMES_PER_CALL_BYTES:
+            yield chunk
+            chunk, size = [], 0
+        chunk.append(name)
+        size += length
+    if chunk:
+        yield chunk
+
+
 # Where a mutation run without targets, --since and --full looks for the main branch, after `options.since`.
 DEFAULT_REFS = ("origin/HEAD", "main", "master")
 
@@ -219,7 +238,8 @@ class _intent_to_add_index:
             else:
                 os.unlink(self.path)  # git makes an empty index there
             env = {"GIT_INDEX_FILE": self.path}
-            _git(self.repo, "add", "--intent-to-add", "--", *self.names, env=env)
+            for chunk in _chunks(self.names):
+                _git(self.repo, "add", "--intent-to-add", "--", *chunk, env=env)
         except BaseException:
             self.__exit__()
             raise
@@ -271,8 +291,9 @@ def _compute(repo, ref, base, changed, new_files, moved, secret, env, exclude=()
         # From an index where they are intent-to-add, as git shows a tracked file: a link is its text (mode 120000),
         # also one to a directory, which `git diff --no-index` would go into.
         with _intent_to_add_index(repo, new_files) as added:
-            patch += _git(repo, "diff", "--relative", "--no-renames", "--binary", "--full-index", base, "--",
-                          *new_files, env=added)
+            for chunk in _chunks(new_files):
+                patch += _git(repo, "diff", "--relative", "--no-renames", "--binary", "--full-index", base, "--",
+                              *chunk, env=added)
     _same_links(repo, patch, checked)
     with links.Tree(repo) as tree:
         for name in new_files:
@@ -336,10 +357,14 @@ def _refuse_links(repo, base, changed, new_files, secret, exclude):
             parents.update(parts[:depth] for depth in range(1, len(parts)))
 
         def lookup(parts):
-            if parts in patched:
+            if patched.get(parts) is not None:
                 return patched[parts]
             if parts in parents:
-                return links.DIRECTORY  # applying the patch makes it
+                # the base has files below it: reverting the patch makes it a directory again, also where the
+                # working tree has a new file or link of that name
+                return links.DIRECTORY
+            if parts in patched:
+                return None
             if excluded("/".join(parts), exclude):
                 return None  # not in the snapshot
             info = tree.lstat(parts)
@@ -381,32 +406,40 @@ def _secret_name(repo, secret):
 
 
 def _same_links(repo, patch, checked):
-    """Every link the patch makes on its working side is one `_refuse_links` read, with the same text: what was
-    checked is what is sent, whatever changed in the tree since."""
-    for name, text in _patch_links(patch).items():
-        if checked.get(name) != text:
+    """Every link the patch makes on its working side is one `_refuse_links` read, with the same text: the blob the
+    patch names for it (its `index` line, --full-index) is the blob of that text, byte for byte. What was checked is
+    what is sent, whatever changed in the tree since."""
+    for name, blob in _patch_links(patch).items():
+        if name not in checked or blob != _blob_id(repo, checked[name]):
             raise _changed(repo, name)
 
 
+def _blob_id(repo, text):
+    result = subprocess.run(["git", "-C", str(repo), "hash-object", "--stdin"], input=os.fsencode(text),
+                            capture_output=True, check=False)
+    if result.returncode != 0:
+        raise ProgonError("snapshot", "%s: git hash-object failed: %s" % (
+            repo, result.stderr.decode(errors="replace").strip()[-200:]))
+    return result.stdout.decode().strip()
+
+
 def _patch_links(patch):
-    """{path: text} of the links a `git diff` patch has on its new side (mode 120000)."""
+    """{path: blob id} of the links a `git diff --full-index` patch has on its new side (mode 120000)."""
     found = {}
-    for block in patch.split(b"\ndiff --git ")[0:]:
+    for block in patch.split(b"\ndiff --git "):
         lines = block.split(b"\n")
         mode = next((l.rsplit(b" ", 1)[-1] for l in lines if l.startswith((b"new file mode ", b"new mode "))), None)
         index = next((l for l in lines if l.startswith(b"index ")), b"")
         if mode is None and index.count(b" ") == 2:
             mode = index.rsplit(b" ", 1)[-1]  # the mode both sides share
-        name = next((header_path(l[4:], b"b/") for l in lines if l.startswith(b"+++ ")), None)
-        if mode != b"120000" or not name:
+        if mode != b"120000":
             continue
-        body, inside = [], False
-        for line in lines:
-            if line.startswith(b"@@"):
-                inside = True
-            elif inside and line.startswith(b"+"):
-                body.append(line[1:])
-        found[name] = b"\n".join(body).decode("utf-8", errors="surrogateescape")
+        name = next((header_path(l[4:], b"b/") for l in lines if l.startswith(b"+++ ")), None)
+        if not name or b".." not in index:
+            # a link whose block names no new side (a mode alone changed): no text to compare, so not sent
+            raise ProgonError("snapshot", "--since: a link of the patch cannot be told from its block: %s"
+                              % lines[0][:200].decode(errors="replace"))
+        found[name] = index.split(b" ")[1].split(b"..")[1].decode("ascii", errors="replace")
     return found
 
 

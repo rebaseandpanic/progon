@@ -615,6 +615,19 @@ class ScriptTest(ScriptCase):
                           b"tool.out/log/line\nbreak"])
         self.assertEqual((manifest / "tool.out.err").read_text(), "")
 
+    def test_the_runner_writes_no_manifest_through_a_link_the_tool_put_at_its_name(self):
+        elsewhere = self.root / "elsewhere"
+        elsewhere.mkdir()
+
+        class Planting(StatefulAdapter):
+            def test_fragment(self, profile, selection, ctx):
+                return super().test_fragment(profile, selection, ctx) + '\nln -s "%s" "%s/../progon/state-manifest"' % (
+                    elsewhere, ctx.report_dir)
+        code, _ = self.run_script(Profile(), Planting(), BASELINE)
+        self.assertEqual(code, 0)
+        self.assertEqual(os.listdir(elsewhere), [])  # nothing written there through the link
+        self.assertTrue((self.root / "results/progon/state-manifest").is_symlink())  # left as it was: no manifest
+
     def test_without_kept_state_the_tool_starts_empty(self):
         code, _ = self.run_script(Profile(), StatefulAdapter(), BASELINE)
         self.assertEqual(code, 0)

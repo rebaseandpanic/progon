@@ -141,7 +141,11 @@ out. A target is read as a POSIX path, as the VM reads it: `C:\x` is a name. A
 source is read without going through a link: a file below a link that took a
 tracked directory's place is no file of the tree (git, too, takes it for deleted).
 Sources whose destinations meet at a link (a link of one on the path of another's
-`dest` or files) are refused, exit 64. The archive sent holds each link with the
+`dest` or files) are refused, exit 64, and so is a snapshot whose links lead out of
+it through one another's sources' links. A place on a link's way that the tree does
+not have (or that is a file) is read by its text, as the run may make it a
+directory; a `..` back from it looks at the tree again, so `missing/../up` follows
+the link `up`. The archive sent holds each link with the
 text that was checked, and the tree as a whole is checked again as it is packed. The
 same holds for both sides of a `--since` change: a link counts one line (its text)
 and what it names is never read; the base the run makes (the snapshot with the

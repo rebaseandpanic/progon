@@ -158,8 +158,10 @@ def restore(source, names, target, secret=None, max_bytes=None):
     """Copy the kept entries that exist from `source` to `target`; returns the names copied.
 
     They go into the snapshot, so each file is copied through `snapshot.copy_checked`: never the `secret` file. A
-    kept file named by the adapter is opened as its target; a kept directory is its current generation, walked
-    without following links, and an entry that is not a directory or a regular file stops the run. More than
+    kept file named by the adapter is read from `source` opened as a directory without following a link, and a link
+    in the file's place, or anything else that is no regular file, stops the run; a kept directory is its current
+    generation, walked without following links, and an entry that is not a directory or a regular file stops the
+    run. More than
     `max_bytes` in all raises TooLarge as soon as it is exceeded.
     """
     from .snapshot import TooLarge as FileTooLarge, copy_checked
@@ -191,9 +193,17 @@ def restore(source, names, target, secret=None, max_bytes=None):
                 os.close(lock)
         else:
             path = Path(source) / name
-            if not stat.S_ISREG(os.lstat(path).st_mode):
-                _refuse(path)  # a link is not followed: kept state holds no links
-            copy(path, Path(target) / name, "is the kept state file %s" % path)
+            folder = _open_directory(source)  # the state directory itself is no link either
+            try:
+                try:
+                    mode = os.stat(name, dir_fd=folder, follow_symlinks=False).st_mode
+                except FileNotFoundError:
+                    continue
+                if not stat.S_ISREG(mode):
+                    _refuse(path)  # a link is not followed: kept state holds no links
+                copy(name, Path(target) / name, "is the kept state file %s" % path, dir_fd=folder)
+            finally:
+                os.close(folder)
         copied.append(name)
     return copied
 

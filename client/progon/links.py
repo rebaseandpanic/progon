@@ -39,14 +39,15 @@ def resolve(name, text, lookup):
 
     `lookup(parts)` tells what the tree has at `parts`: ("link", text), DIRECTORY, OTHER (anything else), or None
     (nothing). Past a component that is no directory (nothing there, or a file) the rest is read by its text: the
-    run may make that place, and a `..` then goes up from it.
+    run may make that place a directory, and a `..` then goes up from it, back to where the tree is looked at again
+    (a link already there is followed: `missing/../up` is `up`, whatever `up` names).
     """
     current = list(PurePosixPath(name).parts[:-1])
     if not text or PurePosixPath(text).is_absolute():
         return None
     pending = list(PurePosixPath(text).parts)
     hops = 0
-    beyond = False  # past a component that is no directory
+    beyond = None  # the depth of the first component on the way that is no directory, while the way is below it
     while pending:
         part = pending.pop(0)
         if part in ("", "."):
@@ -55,9 +56,11 @@ def resolve(name, text, lookup):
             if not current:
                 return None
             current.pop()
+            if beyond is not None and len(current) < beyond:
+                beyond = None  # back where the tree is: look again
             continue
         current.append(part)
-        if beyond:
+        if beyond is not None:
             continue
         kind = lookup(tuple(current))
         if kind == DIRECTORY:
@@ -69,7 +72,7 @@ def resolve(name, text, lookup):
             current.pop()
             pending = list(PurePosixPath(kind[1]).parts) + pending
             continue
-        beyond = True
+        beyond = len(current)
     return tuple(current)
 
 
@@ -166,18 +169,19 @@ class Tree:
         return resolve(name, text, self._fresh_lookup)
 
     def _fresh_lookup(self, parts):
-        opened = []
+        # one directory open at a time: a deep way does not run out of descriptors (which never passes for missing)
+        fd = os.dup(self.root)
         try:
-            fd = self.root
             for part in parts[:-1]:
                 try:
-                    fd = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=fd)
+                    child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=fd)
                 except OSError as exc:
                     if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.ELOOP):
                         # `resolve` asks only below directories it has met: one that is gone changed meanwhile
                         raise Changed("/".join(parts)) from None
                     raise
-                opened.append(fd)
+                os.close(fd)
+                fd = child
             try:
                 info = os.stat(parts[-1], dir_fd=fd, follow_symlinks=False)
             except FileNotFoundError:
@@ -189,5 +193,29 @@ class Tree:
                     raise Changed("/".join(parts)) from None
             return DIRECTORY if stat.S_ISDIR(info.st_mode) else OTHER
         finally:
-            for fd in opened:
-                os.close(fd)
+            os.close(fd)
+
+def outside(root):
+    """The first link of the tree `root` that leaves it, by its text or through any link on the way, as
+    (path, text); None when every link stays inside. The tree is walked without following a link and without
+    recursion, in sorted order."""
+    with Tree(root) as tree:
+        pending = [()]
+        while pending:
+            parts = pending.pop()
+            fd = tree.directory(parts)
+            if fd is None:
+                raise Changed("/".join(parts) or ".")
+            subdirectories = []
+            for name in sorted(os.listdir(fd)):
+                path = parts + (name,)
+                info = os.stat(name, dir_fd=tree.directory(parts), follow_symlinks=False)
+                if stat.S_ISDIR(info.st_mode):
+                    subdirectories.append(path)
+                elif stat.S_ISLNK(info.st_mode):
+                    relative = "/".join(path)
+                    text = tree.readlink(path)
+                    if not text_inside(relative, text) or tree.resolve(relative, text) is None:
+                        return relative, text
+            pending.extend(reversed(subdirectories))
+    return None

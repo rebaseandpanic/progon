@@ -328,24 +328,59 @@ MAX_LINK_HOPS = 40  # as Linux follows at most (ELOOP)
 def _check_links(top):
     """Every symlink of the unpacked tree `top` must resolve inside it through every link on the way, as the
     system resolves it (a `..` after a link goes up from where that link led): each link's own text is checked as
-    its member arrives, a chain only in the whole tree. `top` is the server's private staging directory."""
-    for base, dirs, files in os.walk(top):
-        for name in dirs + files:
-            path = Path(base) / name
-            if path.is_symlink() and _resolve_link(top, path.relative_to(top).parts, os.readlink(path)) is None:
-                raise ProgonError("unsafe_archive", "symlink points outside the sources",
-                                  {"entry": path.relative_to(top).as_posix()[:200]})
+    its member arrives, a chain only in the whole tree. `top` is the server's private staging directory; it is
+    walked without following a link and without recursion (tree.walk), at any depth."""
+
+    def visit(fd, relative):
+        subdirectories = []
+        for name in sorted(os.listdir(fd)):
+            info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+            if stat.S_ISDIR(info.st_mode):
+                subdirectories.append(name)
+            elif stat.S_ISLNK(info.st_mode):
+                parts = (relative / name).parts
+                if _resolve_link(top, parts, os.readlink(name, dir_fd=fd)) is None:
+                    raise ProgonError("unsafe_archive", "symlink points outside the sources",
+                                      {"entry": "/".join(parts)[:200]})
+        return subdirectories
+    tree.walk(top, visit)
+
+
+def _lookup(top, parts):
+    """What the staging tree `top` has at `parts`: ("link", text), "dir", "other" or None; read from `top` by
+    descriptors, one directory open at a time, never following a link. The directories on the way are ones
+    `_resolve_link` met as such: one that cannot be opened now refuses the archive, never passes for missing."""
+    fd = os.open(top, tree.O_DIR)
+    try:
+        for part in parts[:-1]:
+            try:
+                child = os.open(part, tree.O_DIR, dir_fd=fd)
+            except OSError as exc:
+                raise ProgonError("unsafe_archive", "the sources could not be checked: %s" % (exc.strerror or exc),
+                                  {"entry": "/".join(parts)[:200]}) from None
+            os.close(fd)
+            fd = child
+        try:
+            info = os.stat(parts[-1], dir_fd=fd, follow_symlinks=False)
+        except FileNotFoundError:
+            return None
+        if stat.S_ISLNK(info.st_mode):
+            return ("link", os.readlink(parts[-1], dir_fd=fd))
+        return "dir" if stat.S_ISDIR(info.st_mode) else "other"
+    finally:
+        os.close(fd)
 
 
 def _resolve_link(top, parts, text):
     """The parts below `top` the link at `parts` with `text` resolves to; None when it leaves `top` at any step or
-    does not end. Past a component that is no directory the rest is read by its text."""
+    does not end. Past a component that is no directory the rest is read by its text, until a `..` goes back above
+    it: the tree is looked at again from there."""
     current = list(parts[:-1])
     pending = list(PurePosixPath(text).parts)
     if not text or PurePosixPath(text).is_absolute():
         return None
     hops = 0
-    beyond = False
+    beyond = None
     while pending:
         part = pending.pop(0)
         if part in ("", "."):
@@ -354,25 +389,21 @@ def _resolve_link(top, parts, text):
             if not current:
                 return None
             current.pop()
+            if beyond is not None and len(current) < beyond:
+                beyond = None
             continue
         current.append(part)
-        if beyond:
+        if beyond is not None:
             continue
-        path = top.joinpath(*current)
-        try:
-            info = os.lstat(path)
-        except FileNotFoundError:
-            beyond = True
-            continue
-        if stat.S_ISLNK(info.st_mode):
+        kind = _lookup(top, current)
+        if isinstance(kind, tuple):
             hops += 1
-            target = os.readlink(path)
-            if hops > MAX_LINK_HOPS or not target or PurePosixPath(target).is_absolute():
+            if hops > MAX_LINK_HOPS or not kind[1] or PurePosixPath(kind[1]).is_absolute():
                 return None
             current.pop()
-            pending = list(PurePosixPath(target).parts) + pending
-        elif not stat.S_ISDIR(info.st_mode):
-            beyond = True
+            pending = list(PurePosixPath(kind[1]).parts) + pending
+        elif kind != "dir":
+            beyond = len(current)
     return tuple(current)
 
 
