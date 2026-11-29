@@ -4,7 +4,7 @@
       "/usr/bin/node",
       "/work/repo/node_modules/.bin/playwright",
       "test",
-      "--reporter=list,json",
+      "--reporter=list,json,/work/results/js/js_playwright_progress.cjs",
       "--pass-with-no-tests"
     ],
     "configFile": "/work/repo/playwright.config.js",
@@ -139,6 +139,9 @@
       ],
       [
         "json"
+      ],
+      [
+        "/work/results/js/js_playwright_progress.cjs"
       ]
     ],
     "reportSlowTests": {
@@ -193,7 +196,7 @@
                   "stdout": [],
                   "stderr": [],
                   "retry": 0,
-                  "startTime": "2026-11-29T06:48:44.892Z",
+                  "startTime": "2026-11-29T08:04:37.210Z",
                   "annotations": [],
                   "attachments": [
                     {
@@ -225,7 +228,7 @@
                   "stdout": [],
                   "stderr": [],
                   "retry": 1,
-                  "startTime": "2026-11-29T06:48:45.147Z",
+                  "startTime": "2026-11-29T08:04:37.458Z",
                   "annotations": [],
                   "attachments": [
                     {
@@ -267,7 +270,7 @@
                   "stdout": [],
                   "stderr": [],
                   "retry": 0,
-                  "startTime": "2026-11-29T06:48:56.610Z",
+                  "startTime": "2026-11-29T08:04:48.764Z",
                   "annotations": [],
                   "attachments": [
                     {
@@ -299,7 +302,7 @@
                   "stdout": [],
                   "stderr": [],
                   "retry": 1,
-                  "startTime": "2026-11-29T06:48:56.852Z",
+                  "startTime": "2026-11-29T08:04:49.004Z",
                   "annotations": [],
                   "attachments": [
                     {
@@ -352,7 +355,7 @@
                   "stdout": [],
                   "stderr": [],
                   "retry": 0,
-                  "startTime": "2026-11-29T06:48:45.404Z",
+                  "startTime": "2026-11-29T08:04:37.714Z",
                   "annotations": [],
                   "attachments": [
                     {
@@ -384,7 +387,7 @@
                   "stdout": [],
                   "stderr": [],
                   "retry": 1,
-                  "startTime": "2026-11-29T06:48:45.679Z",
+                  "startTime": "2026-11-29T08:04:37.969Z",
                   "annotations": [],
                   "attachments": [
                     {
@@ -426,7 +429,7 @@
                   "stdout": [],
                   "stderr": [],
                   "retry": 0,
-                  "startTime": "2026-11-29T06:48:57.087Z",
+                  "startTime": "2026-11-29T08:04:49.240Z",
                   "annotations": [],
                   "attachments": [
                     {
@@ -458,7 +461,7 @@
                   "stdout": [],
                   "stderr": [],
                   "retry": 1,
-                  "startTime": "2026-11-29T06:48:57.323Z",
+                  "startTime": "2026-11-29T08:04:49.485Z",
                   "annotations": [],
                   "attachments": [
                     {
@@ -508,12 +511,12 @@
                   "workerIndex": 4,
                   "parallelIndex": 0,
                   "status": "skipped",
-                  "duration": 2,
+                  "duration": 1,
                   "errors": [],
                   "stdout": [],
                   "stderr": [],
                   "retry": 0,
-                  "startTime": "2026-11-29T06:48:45.949Z",
+                  "startTime": "2026-11-29T08:04:38.219Z",
                   "annotations": [
                     {
                       "type": "skip",
@@ -556,7 +559,7 @@
                   "stdout": [],
                   "stderr": [],
                   "retry": 0,
-                  "startTime": "2026-11-29T06:48:57.568Z",
+                  "startTime": "2026-11-29T08:04:49.734Z",
                   "annotations": [
                     {
                       "type": "skip",
@@ -619,7 +622,7 @@
                   "stdout": [],
                   "stderr": [],
                   "retry": 0,
-                  "startTime": "2026-11-29T06:48:45.976Z",
+                  "startTime": "2026-11-29T08:04:38.245Z",
                   "annotations": [],
                   "attachments": [
                     {
@@ -643,12 +646,12 @@
                   "workerIndex": 5,
                   "parallelIndex": 0,
                   "status": "passed",
-                  "duration": 23,
+                  "duration": 20,
                   "errors": [],
                   "stdout": [],
                   "stderr": [],
                   "retry": 1,
-                  "startTime": "2026-11-29T06:48:46.250Z",
+                  "startTime": "2026-11-29T08:04:38.502Z",
                   "annotations": [],
                   "attachments": []
                 }
@@ -666,7 +669,7 @@
                   "workerIndex": 22,
                   "parallelIndex": 0,
                   "status": "failed",
-                  "duration": 21,
+                  "duration": 22,
                   "error": {
                     "message": "Error: e2e-flaky\n\n\u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoBe\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // Object.is equality\u001b[22m\n\nExpected: \u001b[32m\"ready\"\u001b[39m\nReceived: \u001b[31m\"not yet\"\u001b[39m",
                     "stack": "Error: e2e-flaky\n\n\u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoBe\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // Object.is equality\u001b[22m\n\nExpected: \u001b[32m\"ready\"\u001b[39m\nReceived: \u001b[31m\"not yet\"\u001b[39m\n    at /work/repo/tests/app.spec.js:22:29",
@@ -690,7 +693,7 @@
                   "stdout": [],
                   "stderr": [],
                   "retry": 0,
-                  "startTime": "2026-11-29T06:48:57.590Z",
+                  "startTime": "2026-11-29T08:04:49.757Z",
                   "annotations": [],
                   "attachments": [
                     {
@@ -719,7 +722,7 @@
                   "stdout": [],
                   "stderr": [],
                   "retry": 1,
-                  "startTime": "2026-11-29T06:48:57.838Z",
+                  "startTime": "2026-11-29T08:04:50.010Z",
                   "annotations": [],
                   "attachments": []
                 }
@@ -762,7 +765,7 @@
                   "stdout": [],
                   "stderr": [],
                   "retry": 0,
-                  "startTime": "2026-11-29T06:48:46.297Z",
+                  "startTime": "2026-11-29T08:04:38.542Z",
                   "annotations": [
                     {
                       "type": "fixme",
@@ -803,7 +806,7 @@
                   "stdout": [],
                   "stderr": [],
                   "retry": 0,
-                  "startTime": "2026-11-29T06:48:57.878Z",
+                  "startTime": "2026-11-29T08:04:50.050Z",
                   "annotations": [
                     {
                       "type": "fixme",
@@ -854,7 +857,7 @@
                   "stdout": [],
                   "stderr": [],
                   "retry": 0,
-                  "startTime": "2026-11-29T06:48:46.297Z",
+                  "startTime": "2026-11-29T08:04:38.542Z",
                   "annotations": [],
                   "attachments": [
                     {
@@ -886,7 +889,7 @@
                   "stdout": [],
                   "stderr": [],
                   "retry": 1,
-                  "startTime": "2026-11-29T06:48:46.560Z",
+                  "startTime": "2026-11-29T08:04:38.792Z",
                   "annotations": [],
                   "attachments": [
                     {
@@ -928,7 +931,7 @@
                   "stdout": [],
                   "stderr": [],
                   "retry": 0,
-                  "startTime": "2026-11-29T06:48:57.879Z",
+                  "startTime": "2026-11-29T08:04:50.050Z",
                   "annotations": [],
                   "attachments": [
                     {
@@ -960,7 +963,7 @@
                   "stdout": [],
                   "stderr": [],
                   "retry": 1,
-                  "startTime": "2026-11-29T06:48:58.103Z",
+                  "startTime": "2026-11-29T08:04:50.268Z",
                   "annotations": [],
                   "attachments": [
                     {
@@ -1033,7 +1036,7 @@
                   "stdout": [],
                   "stderr": [],
                   "retry": 0,
-                  "startTime": "2026-11-29T06:48:48.427Z",
+                  "startTime": "2026-11-29T08:04:40.564Z",
                   "annotations": [
                     {
                       "type": "fail",
@@ -1104,7 +1107,7 @@
                   "stdout": [],
                   "stderr": [],
                   "retry": 0,
-                  "startTime": "2026-11-29T06:48:59.792Z",
+                  "startTime": "2026-11-29T08:04:51.955Z",
                   "annotations": [
                     {
                       "type": "fail",
@@ -1167,7 +1170,7 @@
                   "stdout": [],
                   "stderr": [],
                   "retry": 0,
-                  "startTime": "2026-11-29T06:48:48.455Z",
+                  "startTime": "2026-11-29T08:04:40.593Z",
                   "annotations": [
                     {
                       "type": "fail",
@@ -1195,7 +1198,7 @@
                   "stdout": [],
                   "stderr": [],
                   "retry": 1,
-                  "startTime": "2026-11-29T06:48:48.668Z",
+                  "startTime": "2026-11-29T08:04:40.819Z",
                   "annotations": [
                     {
                       "type": "fail",
@@ -1242,7 +1245,7 @@
                   "stdout": [],
                   "stderr": [],
                   "retry": 0,
-                  "startTime": "2026-11-29T06:48:59.820Z",
+                  "startTime": "2026-11-29T08:04:51.983Z",
                   "annotations": [
                     {
                       "type": "fail",
@@ -1270,7 +1273,7 @@
                   "stdout": [],
                   "stderr": [],
                   "retry": 1,
-                  "startTime": "2026-11-29T06:49:00.040Z",
+                  "startTime": "2026-11-29T08:04:52.197Z",
                   "annotations": [
                     {
                       "type": "fail",
@@ -1327,7 +1330,7 @@
                   "stdout": [],
                   "stderr": [],
                   "retry": 0,
-                  "startTime": "2026-11-29T06:48:48.909Z",
+                  "startTime": "2026-11-29T08:04:41.061Z",
                   "annotations": [],
                   "attachments": [
                     {
@@ -1346,7 +1349,7 @@
                   "workerIndex": 16,
                   "parallelIndex": 0,
                   "status": "timedOut",
-                  "duration": 1000,
+                  "duration": 1001,
                   "error": {
                     "message": "\u001b[31mTest timeout of 1000ms exceeded.\u001b[39m",
                     "stack": "\u001b[31mTest timeout of 1000ms exceeded.\u001b[39m"
@@ -1359,7 +1362,7 @@
                   "stdout": [],
                   "stderr": [],
                   "retry": 1,
-                  "startTime": "2026-11-29T06:48:50.140Z",
+                  "startTime": "2026-11-29T08:04:42.292Z",
                   "annotations": [],
                   "attachments": [
                     {
@@ -1388,7 +1391,7 @@
                   "workerIndex": 33,
                   "parallelIndex": 0,
                   "status": "timedOut",
-                  "duration": 1001,
+                  "duration": 1002,
                   "error": {
                     "message": "\u001b[31mTest timeout of 1000ms exceeded.\u001b[39m",
                     "stack": "\u001b[31mTest timeout of 1000ms exceeded.\u001b[39m"
@@ -1401,7 +1404,7 @@
                   "stdout": [],
                   "stderr": [],
                   "retry": 0,
-                  "startTime": "2026-11-29T06:49:00.286Z",
+                  "startTime": "2026-11-29T08:04:52.439Z",
                   "annotations": [],
                   "attachments": [
                     {
@@ -1433,7 +1436,7 @@
                   "stdout": [],
                   "stderr": [],
                   "retry": 1,
-                  "startTime": "2026-11-29T06:49:01.519Z",
+                  "startTime": "2026-11-29T08:04:53.678Z",
                   "annotations": [],
                   "attachments": [
                     {
@@ -1478,7 +1481,7 @@
                   "stdout": [],
                   "stderr": [],
                   "retry": 0,
-                  "startTime": "2026-11-29T06:48:51.373Z",
+                  "startTime": "2026-11-29T08:04:43.531Z",
                   "annotations": [],
                   "attachments": []
                 }
@@ -1501,7 +1504,7 @@
                   "stdout": [],
                   "stderr": [],
                   "retry": 0,
-                  "startTime": "2026-11-29T06:49:02.752Z",
+                  "startTime": "2026-11-29T08:04:54.914Z",
                   "annotations": [],
                   "attachments": []
                 }
@@ -1551,7 +1554,7 @@
                       "stdout": [],
                       "stderr": [],
                       "retry": 0,
-                      "startTime": "2026-11-29T06:48:46.861Z",
+                      "startTime": "2026-11-29T08:04:39.082Z",
                       "annotations": [],
                       "attachments": [
                         {
@@ -1583,7 +1586,7 @@
                       "stdout": [],
                       "stderr": [],
                       "retry": 1,
-                      "startTime": "2026-11-29T06:48:47.170Z",
+                      "startTime": "2026-11-29T08:04:39.356Z",
                       "annotations": [],
                       "attachments": [
                         {
@@ -1625,7 +1628,7 @@
                       "stdout": [],
                       "stderr": [],
                       "retry": 0,
-                      "startTime": "2026-11-29T06:48:58.346Z",
+                      "startTime": "2026-11-29T08:04:50.511Z",
                       "annotations": [],
                       "attachments": [
                         {
@@ -1657,7 +1660,7 @@
                       "stdout": [],
                       "stderr": [],
                       "retry": 1,
-                      "startTime": "2026-11-29T06:48:58.584Z",
+                      "startTime": "2026-11-29T08:04:50.752Z",
                       "annotations": [],
                       "attachments": [
                         {
@@ -1729,7 +1732,7 @@
                       "stdout": [],
                       "stderr": [],
                       "retry": 0,
-                      "startTime": "2026-11-29T06:48:47.453Z",
+                      "startTime": "2026-11-29T08:04:39.598Z",
                       "annotations": [],
                       "attachments": [
                         {
@@ -1777,7 +1780,7 @@
                       "stdout": [],
                       "stderr": [],
                       "retry": 1,
-                      "startTime": "2026-11-29T06:48:47.698Z",
+                      "startTime": "2026-11-29T08:04:39.846Z",
                       "annotations": [],
                       "attachments": [
                         {
@@ -1811,7 +1814,7 @@
                       "workerIndex": 27,
                       "parallelIndex": 0,
                       "status": "failed",
-                      "duration": 1,
+                      "duration": 2,
                       "error": {
                         "message": "Error: e2e-hook",
                         "stack": "Error: e2e-hook\n    at /work/repo/tests/app.spec.js:42:11",
@@ -1835,7 +1838,7 @@
                       "stdout": [],
                       "stderr": [],
                       "retry": 0,
-                      "startTime": "2026-11-29T06:48:58.829Z",
+                      "startTime": "2026-11-29T08:04:50.998Z",
                       "annotations": [],
                       "attachments": [
                         {
@@ -1883,7 +1886,7 @@
                       "stdout": [],
                       "stderr": [],
                       "retry": 1,
-                      "startTime": "2026-11-29T06:48:59.073Z",
+                      "startTime": "2026-11-29T08:04:51.240Z",
                       "annotations": [],
                       "attachments": [
                         {
@@ -1952,7 +1955,7 @@
                       "stdout": [],
                       "stderr": [],
                       "retry": 0,
-                      "startTime": "2026-11-29T06:48:47.946Z",
+                      "startTime": "2026-11-29T08:04:40.086Z",
                       "annotations": [],
                       "attachments": [
                         {
@@ -2000,7 +2003,7 @@
                       "stdout": [],
                       "stderr": [],
                       "retry": 1,
-                      "startTime": "2026-11-29T06:48:48.186Z",
+                      "startTime": "2026-11-29T08:04:40.321Z",
                       "annotations": [],
                       "attachments": [
                         {
@@ -2058,7 +2061,7 @@
                       "stdout": [],
                       "stderr": [],
                       "retry": 0,
-                      "startTime": "2026-11-29T06:48:59.312Z",
+                      "startTime": "2026-11-29T08:04:51.477Z",
                       "annotations": [],
                       "attachments": [
                         {
@@ -2106,7 +2109,7 @@
                       "stdout": [],
                       "stderr": [],
                       "retry": 1,
-                      "startTime": "2026-11-29T06:48:59.554Z",
+                      "startTime": "2026-11-29T08:04:51.716Z",
                       "annotations": [],
                       "attachments": [
                         {
@@ -2142,8 +2145,8 @@
   ],
   "errors": [],
   "stats": {
-    "startTime": "2026-11-29T06:48:44.532Z",
-    "duration": 23262.573,
+    "startTime": "2026-11-29T08:04:36.871Z",
+    "duration": 23084.742,
     "expected": 4,
     "skipped": 4,
     "unexpected": 16,

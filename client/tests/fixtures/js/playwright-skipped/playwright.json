@@ -4,7 +4,7 @@
       "/usr/bin/node",
       "/work/repo/node_modules/.bin/playwright",
       "test",
-      "--reporter=list,json",
+      "--reporter=list,json,/work/results/js/js_playwright_progress.cjs",
       "--pass-with-no-tests",
       "--grep",
       "skipped|fixme"
@@ -141,6 +141,9 @@
       ],
       [
         "json"
+      ],
+      [
+        "/work/results/js/js_playwright_progress.cjs"
       ]
     ],
     "reportSlowTests": {
@@ -197,7 +200,7 @@
                   "stdout": [],
                   "stderr": [],
                   "retry": 0,
-                  "startTime": "2026-11-29T06:48:43.010Z",
+                  "startTime": "2026-11-29T08:04:24.147Z",
                   "annotations": [
                     {
                       "type": "skip",
@@ -240,7 +243,7 @@
                   "stdout": [],
                   "stderr": [],
                   "retry": 0,
-                  "startTime": "2026-11-29T06:48:43.257Z",
+                  "startTime": "2026-11-29T08:04:24.386Z",
                   "annotations": [
                     {
                       "type": "skip",
@@ -293,7 +296,7 @@
                   "stdout": [],
                   "stderr": [],
                   "retry": 0,
-                  "startTime": "2026-11-29T06:48:43.027Z",
+                  "startTime": "2026-11-29T08:04:24.165Z",
                   "annotations": [
                     {
                       "type": "fixme",
@@ -334,7 +337,7 @@
                   "stdout": [],
                   "stderr": [],
                   "retry": 0,
-                  "startTime": "2026-11-29T06:48:43.275Z",
+                  "startTime": "2026-11-29T08:04:24.404Z",
                   "annotations": [
                     {
                       "type": "fixme",
@@ -361,8 +364,8 @@
   ],
   "errors": [],
   "stats": {
-    "startTime": "2026-11-29T06:48:42.651Z",
-    "duration": 633.52,
+    "startTime": "2026-11-29T08:04:23.805Z",
+    "duration": 611.192,
     "expected": 0,
     "skipped": 4,
     "unexpected": 0,

@@ -121,9 +121,16 @@ class NarrowingTest(unittest.TestCase):
                              # a flag where a value is due: refused, not taken for the value
                              ("playwright", ["--grep", "--project", "chromium"]), ("node", ["--test-name-pattern", "-x"]),
                              # one --grep (a regular expression joins alternatives)
-                             ("playwright", ["--grep", "a", "--grep", "b"]), ("vitest", ["-t", "a", "-t", "b"])):
+                             ("playwright", ["--grep", "a", "--grep", "b"])):
             with self.subTest(runner=runner, args=args), self.assertRaises(UsageError):
                 JsAdapter().parse_narrowing(args, profile(runner))
+
+    def test_vitest_and_jest_narrowings_as_before(self):
+        # the last -t counts, and its value is the next argument whatever it is
+        for runner in ("vitest", "jest"):
+            with self.subTest(runner=runner):
+                self.assertEqual(JsAdapter().parse_narrowing(["-t", "old", "-t", "new"], profile(runner))["pattern"], "new")
+                self.assertEqual(JsAdapter().parse_narrowing(["-t", "-prefix"], profile(runner))["pattern"], "-prefix")
 
     def test_what_the_profile_allows(self):
         with self.assertRaises(UsageError):
@@ -200,6 +207,8 @@ class NodeTest(unittest.TestCase):
         broken = sorted((t["suite"][0], t.get("line"), t["rawStatus"], t["status"]) for t in tests if t["name"] == "(file)")
         self.assertEqual(broken, [("broken/missing.js", None, "file-failed", model.FAILED),
                                   ("broken/syntax.js", 3, "file-failed", model.FAILED)])
+        syntax = next(t for t in tests if t["suite"] == ["broken/syntax.js"])
+        self.assertTrue(syntax["message"].startswith("SyntaxError"), syntax["message"])  # the load error's own type
         missing = next(t for t in tests if t["suite"] == ["broken/missing.js"])
         self.assertIn("e2e-missing", missing["message"])  # the module it imports, as Node names it
         self.assertEqual(outcomes([t for t in tests if t["suite"] == [C]]), collections.Counter(CALC))
@@ -214,31 +223,83 @@ class NodeTest(unittest.TestCase):
         from progon.adapters import js
         stack = ("AssertionError: see /work/repo/test/a.test.js:999 for why\n"
                  "    at check (file:///work/repo/test/my%20suite.test.js:12:5)\n"
+                 "    at fail (/work/repo/test/(group)/a.test.cjs:8:4)\n"
                  "    at /work/repo/node_modules/x/index.js:3:1\n")
-        # a frame's file URL decoded; a path the message mentions is no frame
-        self.assertEqual(js.node_frames(stack), [("test/my suite.test.js", 12), ("node_modules/x/index.js", 3)])
-        failure = types.SimpleNamespace(file="test/other.test.js", text=stack)
-        self.assertEqual(js._node_place(failure), ("test/my suite.test.js", 12))  # the first frame outside dependencies
+        # a frame's file URL decoded, a path with parentheses whole; a path the message mentions is no frame
+        self.assertEqual(js.node_frames(stack), [("test/my suite.test.js", 12), ("test/(group)/a.test.cjs", 8),
+                                                 ("node_modules/x/index.js", 3)])
+        # the test's own file, else the file it runs in, else the first frame outside dependencies
+        self.assertEqual(js._node_place(stack, "test/(group)/a.test.cjs", "x"), ("test/(group)/a.test.cjs", 8))
+        self.assertEqual(js._node_place(stack, "lib/h.js", "test/my suite.test.js"), ("test/my suite.test.js", 12))
+        self.assertEqual(js._node_place(stack, "lib/h.js", "lib/g.js"), ("test/my suite.test.js", 12))
 
-    def test_a_file_entry_in_a_subdirectory_workdir_is_no_test(self):
-        # Node names a file's entry from its own directory: in a workdir `app`, the suite has the prefix
-        directory = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, directory)
-        (directory / "node-junit.xml").write_text(
-            '<testsuites><testcase name="test/a.test.js" time="0.1" classname="test" file="/work/repo/app/test/a.test.js"/>'
-            '<testcase name="test/a.test.js" time="0.1" classname="test" file="/work/repo/app/test/b.test.js"/></testsuites>')
-        (directory / "stream.log").write_text("PROGON-NODE file-pass test/a.test.js\n")
-        tests, stages, _ = JsAdapter().collect(directory, {"runner": "node"}, {"workdir": "app/"})
-        # the first is the file's entry; the second, a test of b.test.js that is named like a's path, stays
-        self.assertEqual([(t["suite"][0], t["name"]) for t in tests], [("app/test/b.test.js", "test/a.test.js")])
+    SHAPES = "shapes/"
+
+    def test_shapes_of_tests_each_once_by_its_process_and_id(self):
+        # client/tests/samples/js-node/shapes: tests named for their own file, describes with and without tests, a
+        # file's own after hook, a subtest a helper registers, nesting, a path with parentheses, a name with a dash
+        tests, stages = collect_all("node-shapes")
+        sh = lambda name: self.SHAPES + name
+        self.assertEqual(outcomes(tests), collections.Counter([
+            (sh("selfname.spec.js"), "shapes/selfname.spec.js", K), (sh("selfname.spec.js"), "second", P),
+            (sh("selfpass.spec.js"), "shapes/selfpass.spec.js", P),
+            (sh("empty.spec.js"), "emptyfail", F),
+            (sh("fileafter.spec.js"), "adds", P), (sh("fileafter.spec.js"), "(file)", F),
+            (sh("helper.spec.js"), "parent > from helper", F),
+            (sh("deep.spec.js"), "outer > middle > inner", P),
+            (sh("(group)/paren.spec.js"), "fails in group", F),
+            (sh("dash.spec.js"), "-x lead", P), (sh("dash.spec.js"), "plain", P)]))
         self.assertEqual(stages, [])
+        failed = {t["name"]: t for t in tests if t["status"] == model.FAILED}
+        self.assertEqual({n: (t["filePath"], t["line"]) for n, t in failed.items()}, {
+            "emptyfail": ("shapes/empty.spec.js", 5), "(file)": ("shapes/fileafter.spec.js", 5),
+            "parent > from helper": ("shapes/register.js", 2), "fails in group": ("shapes/(group)/paren.spec.js", 4)})
+        for name, marker in (("emptyfail", "e2e-emptyfail"), ("(file)", "e2e-after"),
+                             ("parent > from helper", "e2e-helper"), ("fails in group", "e2e-paren")):
+            self.assertTrue(has_marker(failed[name]["message"], marker), failed[name]["message"])
+        self.assertIn("a hook of the file failed", failed["(file)"]["message"])
 
-    def test_a_report_that_names_no_file_is_a_failed_stage(self):
+    def test_a_pattern_with_a_leading_dash_and_a_subdirectory(self):
+        tests, stages = collect_all("node-dash")
+        self.assertEqual((outcomes(tests), stages), (collections.Counter([("shapes/dash.spec.js", "-x lead", P)]), []))
+        # workdir ./app: the suite is the path from the repository root, Node's entry for the file no test
+        tests, stages = collect_all("node-subdir")
+        self.assertEqual((outcomes(tests), stages), (collections.Counter([("app/checks/c.spec.js", "in app", P)]), []))
+        tests, stages = collect_all("node-subdir-nomatch")
+        self.assertEqual((tests, stages), ([], []))
+        self.assertEqual(verdict(report(tests))[1], "NOT GREEN (no test executed)")
+
+    def test_a_file_that_exits_before_its_tests_is_a_failed_stage(self):
+        tests, stages = collect_all("node-exits")
+        self.assertEqual(outcomes(tests), collections.Counter([("shapes/selfpass.spec.js", "shapes/selfpass.spec.js", P)]))
+        self.assertEqual([(s["name"], s["status"]) for s in stages], [("test", "fail")])
+        self.assertIn("shapes/exit.spec.js ended without saying what it ran", stages[0]["reason"])
+        self.assertEqual(verdict(report(tests, stages))[1], "INFRASTRUCTURE FAILURE")
+
+    def records_without(self, fixture, drop):
         directory = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, directory)
-        (directory / "node-junit.xml").write_text('<testsuites><testcase name="adds" time="0.1" classname="test"/></testsuites>')
-        _, stages, _ = JsAdapter().collect(directory, {"runner": "node"}, {})
+        shutil.copy(FIXTURES / fixture / "stream.log", directory / "stream.log")
+        lines = (FIXTURES / fixture / "node-records.jsonl").read_text().splitlines()
+        if drop is not None:
+            (directory / "node-records.jsonl").write_text("".join(l + "\n" for l in lines if not drop(l)))
+        tests, stages, _ = JsAdapter().collect(directory, {"runner": "node"}, {})
+        return tests, stages
+
+    def test_records_that_do_not_answer_for_the_run_are_a_failed_stage(self):
+        # the real records of a selection nothing matched: three files whose processes passed, no test
+        cases = (("no records", None), ("no end of the run", lambda l: '"kind":"summary"' in l),
+                 ("a file without its summary", lambda l: '"kind":"file-summary"' in l and "calc" in l))
+        for case, drop in cases:
+            with self.subTest(case=case):
+                tests, stages = self.records_without("node-nomatch", drop)
+                self.assertEqual([(s["name"], s["status"]) for s in stages], [("test", "fail")])
+                self.assertNotEqual(verdict(report(tests, stages))[1], "GREEN")
+        # a test record lost: fewer tests than the file's process said it ran
+        tests, stages = self.records_without("node", lambda l: '"name":"adds"' in l)
         self.assertEqual([(s["name"], s["status"]) for s in stages], [("test", "fail")])
+        self.assertIn("recorded", stages[0]["reason"])
+
 
 
 A = "tests/app.spec.js"
@@ -379,6 +440,41 @@ class PlaywrightTest(unittest.TestCase):
         self.assertTrue(problems[0].startswith("the browser did not start"))
 
 
+class PlaywrightRunsTest(unittest.TestCase):
+    """Real runs of the Playwright sample's added kinds (e2e/.progon/js-playwright.toml)."""
+
+    def test_an_error_in_a_browser_starts_words_from_a_test_is_its_own(self):
+        # "launch words" is marked to fail and throws "browserType.launch: inconsistent response": expected failures
+        tests, stages = collect_all("playwright-launchtext")
+        self.assertEqual(outcomes(tests), collections.Counter([
+            ("tests/launchtext.spec.js [chromium]", "launch words", P), ("tests/launchtext.spec.js [narrow]", "launch words", P)]))
+        self.assertEqual(stages, [])
+        self.assertFalse([t for t in tests if (t.get("extra") or {}).get("browserStart")])
+        self.assertEqual(verdict(report(tests, stages))[1], "GREEN")
+
+    def test_the_profiles_project_next_to_a_file_and_line(self):
+        tests, stages = collect_all("playwright-projectargs")
+        self.assertEqual((outcomes(tests), stages), (collections.Counter([(CH, "shows the heading", P)]), []))
+
+    def test_repeated_tests_each_count(self):
+        tests, _ = collect_all("playwright-repeat")
+        self.assertEqual(outcomes(tests), collections.Counter([(CH, "shows the heading", P)] * 2
+                                                              + [(NA, "shows the heading", P)] * 2))
+
+
+class NodeOptionsTest(unittest.TestCase):
+    def test_files_must_run_in_processes_of_their_own(self):
+        for args in (["--test-isolation=none"], ["--test-isolation", "none"]):
+            with self.subTest(args=args):
+                problems = []
+                JsAdapter().validate_options({"runner": "node", "args": args}, lambda k, m: problems.append((k, m)))
+                self.assertEqual([k for k, _ in problems], ["args"])
+        problems = []
+        JsAdapter().validate_options({"runner": "node", "args": ["--test-isolation=process"]},
+                                     lambda k, m: problems.append(k))
+        self.assertEqual(problems, [])
+
+
 class FragmentTest(unittest.TestCase):
     """The runner's fragment, run by sh in a project tree with stand-ins for npx and node, which record each argument
     on a line of its own and the environment they were given; the Playwright stand-in writes a JSON report naming
@@ -386,8 +482,8 @@ class FragmentTest(unittest.TestCase):
 
     TOOL = """#!/bin/sh
 { printf 'call %s\\n' "$(basename "$0")"; for a in "$@"; do printf 'arg %s\\n' "$a"; done
-  printf 'json %s\\nforce %s\\nnocolor %s\\ncache %s\\n' "${PLAYWRIGHT_JSON_OUTPUT_NAME:-}" "${FORCE_COLOR:-}" \\
-    "${NO_COLOR:-}" "${npm_config_cache:-}"; } >> "$PROGON_TOOL_LOG"
+  printf 'json %s\\nforce %s\\nnocolor %s\\ncache %s\\nrecords %s\\n' "${PLAYWRIGHT_JSON_OUTPUT_NAME:-}" \\
+    "${FORCE_COLOR:-}" "${NO_COLOR:-}" "${npm_config_cache:-}" "${PROGON_NODE_RECORDS:-}"; } >> "$PROGON_TOOL_LOG"
 case "$1" in *js_attachments.js) exec "$PROGON_REAL_NODE" "$@";; esac
 if [ -n "${PLAYWRIGHT_JSON_OUTPUT_NAME:-}" ]; then
   mkdir -p test-results/t-chromium out/elsewhere
@@ -440,15 +536,15 @@ exit 1
             ("jest", {"files": ["src/a.test.js"], "pattern": "x"}, "npx",
              ["--no-install", "jest", "--ci", "--verbose", "--json", "--outputFile=%(r)s/jest.json", "-t", "x", "--bail",
               "src/a.test.js"]),
-            ("node", {"files": ["test/a b.test.js"], "pattern": "add s", "patterns": ["add s", "x"]}, "node",
+            ("node", {"files": ["test/a b.test.js"], "pattern": "add s", "patterns": ["add s", "-x"]}, "node",
              ["--enable-source-maps", "--test", "--test-reporter=%(r)s/js_node_progress.mjs",
-              "--test-reporter-destination=stdout", "--test-reporter=junit",
-              "--test-reporter-destination=%(r)s/node-junit.xml", "--test-name-pattern", "add s",
-              "--test-name-pattern", "x", "--bail", "test/a b.test.js"]),
-            # the files before --project, which takes every argument after it that is no flag
+              "--test-reporter-destination=stdout", "--test-name-pattern=add s", "--test-name-pattern=-x", "--bail",
+              "test/a b.test.js"]),
+            # the files first: a --project (the profile's, here in its args, or the narrowing's) takes every argument
+            # after it that is no flag
             ("playwright", {"files": ["tests/a.spec.js:3"], "pattern": "t i", "projects": ["chromium"]}, "npx",
-             ["--no-install", "playwright", "test", "--reporter=list,json", "--pass-with-no-tests", "--bail",
-              "tests/a.spec.js:3", "--grep", "t i", "--project", "chromium"]),
+             ["--no-install", "playwright", "test", "--reporter=list,json,%(r)s/js_playwright_progress.cjs",
+              "--pass-with-no-tests", "tests/a.spec.js:3", "--bail", "--grep", "t i", "--project", "chromium"]),
         )
         for runner, selection, tool, argv in cases:
             with self.subTest(runner=runner):
@@ -462,8 +558,10 @@ exit 1
                 self.assertEqual(run.env["nocolor"], "" if runner in ("node", "playwright") else "1")
                 if runner == "node":
                     self.assertTrue((run.report / "js_node_progress.mjs").is_file())
+                    self.assertEqual(run.env["records"], "%s/node-records.jsonl" % run.report)
                 if runner == "playwright":
                     self.assertEqual(run.env["json"], "%s/playwright.json" % run.report)
+                    self.assertTrue((run.report / "js_playwright_progress.cjs").is_file())
 
     @unittest.skipUnless(shutil.which("node"), "node is not installed in this environment")
     def test_playwright_attachments_of_failed_attempts_copied_wherever_they_were(self):
@@ -484,7 +582,8 @@ class JsProgressTest(unittest.TestCase):
         script = "\n".join(["set -u", "P=%s" % directory, "W=%s" % directory]
                            + _progress_function(JsAdapter()) + ["progon_progress"])
         data = (FIXTURES / runner / "stream.log").read_bytes()
-        result = subprocess.run(["sh", "-c", script], input=data, capture_output=True, check=True)
+        result = subprocess.run(["sh", "-c", script], input=data, capture_output=True, check=True,
+                                env=dict(os.environ, PROGON_JS_RUNNER=runner))
         self.assertEqual(result.stdout, data)
         counts = sorted(tuple(l.split("\t")) for l in (directory / "counts.tsv").read_text().splitlines())
         failures = sorted((directory / "failures.tsv").read_text().splitlines())
@@ -501,8 +600,8 @@ class JsProgressTest(unittest.TestCase):
         self.assertEqual(counts, [("src/math.test.js", "1", "1", "1", "-")])
         self.assertEqual(failures, ["src/math.test.js\tis wrong on purpose"])
 
-    def run_prefix(self, fixture, until=None):
-        """The filter over a real console as far as the first line holding `until`: what `progon status` shows
+    def run_prefix(self, fixture, until=None, nth=1):
+        """The filter over a real console as far as the `nth` line holding `until`: what `progon status` shows
         then."""
         directory = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, directory)
@@ -510,9 +609,10 @@ class JsProgressTest(unittest.TestCase):
                            + _progress_function(JsAdapter()) + ["progon_progress"])
         lines = (FIXTURES / fixture / "stream.log").read_text().splitlines(True)
         if until is not None:
-            lines = lines[:next(i for i, l in enumerate(lines) if until in l) + 1]
+            lines = lines[:[i for i, l in enumerate(lines) if until in l][nth - 1] + 1]
         data = "".join(lines).encode()
-        result = subprocess.run(["sh", "-c", script], input=data, capture_output=True, check=True)
+        result = subprocess.run(["sh", "-c", script], input=data, capture_output=True, check=True,
+                                env=dict(os.environ, PROGON_JS_RUNNER=fixture.split("-")[0]))
         self.assertEqual(result.stdout, data)
         counts = {l.split("\t")[0]: l.split("\t")[1:4] for l in (directory / "counts.tsv").read_text().splitlines()}
         failures_file = directory / "failures.tsv"
@@ -539,35 +639,46 @@ class JsProgressTest(unittest.TestCase):
         self.assertIn("broken/syntax.js\t(file)", failures)
 
     def test_playwright_per_test_and_project_a_retry_replacing_the_failure(self):
-        counts, failures = self.run_prefix("playwright", until="[chromium] \u203a tests/app.spec.js:19:1 \u203a is flaky (")
+        counts, failures = self.run_prefix("playwright", until="[chromium]\tis flaky")
         self.assertIn(CH + "\tis flaky", failures)  # its first attempt failed
-        counts, failures = self.run_prefix("playwright", until="[chromium] \u203a tests/app.spec.js:19:1 \u203a is flaky (retry #1)")
+        counts, failures = self.run_prefix("playwright", until="[chromium]\tis flaky", nth=2)
         self.assertNotIn(CH + "\tis flaky", failures)  # its retry passed
-        counts, failures = self.run_prefix("playwright", until="[narrow] \u203a tests/app.spec.js:27:1 \u203a fits wide (retry #1)")
+        counts, failures = self.run_prefix("playwright", until="[narrow]\tfits wide", nth=2)
         self.assertIn(NA + "\tfits wide", failures)  # failed on both attempts
         self.assertNotIn(CH + "\tfits wide", failures)
         counts, failures = self.run_prefix("playwright")
         self.assertEqual(counts, {CH: ["6", "5", "2"], NA: ["5", "6", "2"]})
+        # test.fail(): a failure as expected is a pass, a pass is a failure, as in the report
+        for project in (CH, NA):
+            self.assertIn(project + "\tpasses unexpectedly", failures)
+            self.assertNotIn(project + "\tfails as expected", failures)
 
-    def run_lines(self, text):
+    def test_playwright_repeated_tests_are_tests_of_their_own(self):
+        # --repeat-each=2: "shows the heading" twice in each project, each copy its own test id
+        counts, failures = self.run_prefix("playwright-repeat")
+        self.assertEqual((counts, failures), ({CH: ["2", "0", "0"], NA: ["2", "0", "0"]}, []))
+
+    def run_lines(self, text, runner):
         directory = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, directory)
         script = "\n".join(["set -u", "P=%s" % directory, "W=%s" % directory]
                            + _progress_function(JsAdapter()) + ["progon_progress"])
-        subprocess.run(["sh", "-c", script], input=text.encode(), capture_output=True, check=True)
+        subprocess.run(["sh", "-c", script], input=text.encode(), capture_output=True, check=True,
+                       env=dict(os.environ, PROGON_JS_RUNNER=runner))
         counts = sorted(tuple(l.split("\t")) for l in (directory / "counts.tsv").read_text().splitlines())
         failures_file = directory / "failures.tsv"
         return counts, sorted(failures_file.read_text().splitlines()) if failures_file.exists() else []
 
     def test_a_jest_or_vitest_name_with_a_playwright_separator_stays_theirs(self):
-        counts, _ = self.run_lines("PASS src/user.test.js\n  \u2713 user \u203a profile (1 ms)\n")
-        self.assertEqual(counts, [("src/user.test.js", "1", "0", "0", "-")])
+        counts, _ = self.run_lines("PASS src/user.test.js\n  \u2713 user \u203a profile (1 ms)\n"
+                                   "  \u2713 1 [c] \u203a tests/foo.spec.js:3:1 \u203a label (1 ms)\n"
+                                   "PROGON-PW fail\tid\ttests/a.spec.js [c]\tx\n", "jest")
+        self.assertEqual(counts, [("src/user.test.js", "2", "0", "0", "-")])
 
-    def test_playwright_a_long_attempt_and_its_retry_are_one_test(self):
-        counts, failures = self.run_lines(
-            "  \u2718  1 [c] \u203a tests/a.spec.js:3:1 \u203a slow (1.0m)\n"
-            "  \u2713  2 [c] \u203a tests/a.spec.js:3:1 \u203a slow (retry #1) (2.0s)\n")
-        self.assertEqual((counts, failures), ([("tests/a.spec.js [c]", "1", "0", "0", "-")], []))
+    def test_playwrights_own_list_lines_and_output_are_not_read(self):
+        counts, failures = self.run_lines("  \u2718  1 [c] \u203a tests/a.spec.js:3:1 \u203a slow (1.0m)\n"
+                                          "  \u2713 a test's own output\n", "playwright")
+        self.assertEqual((counts, failures), ([], []))
 
     def live(self):
         """A running filter, fed line by line (one runner's console, as in a run): feed(line) returns once the filter
@@ -599,10 +710,10 @@ class JsProgressTest(unittest.TestCase):
 
     def test_playwright_files_are_written_before_the_end_of_the_console(self):
         directory, feed = self.live()
-        feed("  \u2718  1 [c] \u203a tests/a.spec.js:3:1 \u203a y (5ms)")
+        feed("PROGON-PW fail\tid-1\ttests/a.spec.js [c]\ty")
         feed("noise")
         self.assertEqual((directory / "failures.tsv").read_text(), "tests/a.spec.js [c]\ty\n")
-        feed("  \u2713  2 [c] \u203a tests/a.spec.js:3:1 \u203a y (retry #1) (5ms)")
+        feed("PROGON-PW pass\tid-1\ttests/a.spec.js [c]\ty")
         feed("noise")
         self.assertEqual((directory / "counts.tsv").read_text(), "tests/a.spec.js [c]\t1\t0\t0\t-\n")
         self.assertEqual((directory / "failures.tsv").read_text(), "")

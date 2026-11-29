@@ -2,8 +2,12 @@
 Running 4 tests using 1 worker
 
   -  1 [chromium] › tests/app.spec.js:15:1 › is skipped
+PROGON-PW skip	a510cc93a867214a2ea0-4487114d023854781b1d	tests/app.spec.js [chromium]	is skipped
   -  2 [chromium] › tests/app.spec.js:25:6 › is fixme
+PROGON-PW skip	a510cc93a867214a2ea0-a771905631a91449bf57	tests/app.spec.js [chromium]	is fixme
   -  3 [narrow] › tests/app.spec.js:15:1 › is skipped
+PROGON-PW skip	a510cc93a867214a2ea0-304d9d71fe2a183501fa	tests/app.spec.js [narrow]	is skipped
   -  4 [narrow] › tests/app.spec.js:25:6 › is fixme
+PROGON-PW skip	a510cc93a867214a2ea0-ca503cc2e01425c1bad3	tests/app.spec.js [narrow]	is fixme
 
   4 skipped

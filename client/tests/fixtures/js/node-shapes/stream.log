@@ -1,0 +1,23 @@
+PROGON-NODE fail shapes/(group)/paren.spec.js	fails in group
+  > Error: e2e-paren
+PROGON-NODE pass shapes/dash.spec.js	-x lead
+PROGON-NODE pass shapes/dash.spec.js	plain
+PROGON-NODE pass shapes/deep.spec.js	outer > middle > inner
+PROGON-NODE fail shapes/empty.spec.js	emptyfail	testCodeFailure	5
+  > Error: e2e-emptyfail
+PROGON-NODE pass shapes/fileafter.spec.js	adds
+PROGON-NODE fail shapes/fileafter.spec.js	(file)	hookFailed	5
+  > Error: e2e-after
+PROGON-NODE fail shapes/helper.spec.js	parent > from helper
+  > Error: e2e-helper
+PROGON-NODE skip shapes/selfname.spec.js	shapes/selfname.spec.js
+PROGON-NODE pass shapes/selfname.spec.js	second
+PROGON-NODE pass shapes/selfpass.spec.js	shapes/selfpass.spec.js
+# tests 11
+# suites 4
+# pass 6
+# fail 4
+# cancelled 0
+# skipped 1
+# todo 0
+# duration_ms 276.781112

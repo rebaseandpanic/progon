@@ -1,0 +1,9 @@
+{"kind":"test","entry":"/work/repo/test/calc.test.js","id":5,"reason":"later","parent":null,"file":"/work/repo/test/calc.test.js","name":"todo passes","type":"test","children":0,"outcome":"todo","failureType":"","message":"","note":"","stack":"","line":21}
+{"kind":"test","entry":"/work/repo/test/calc.test.js","id":6,"reason":"later too","parent":null,"file":"/work/repo/test/calc.test.js","name":"todo fails","type":"test","children":0,"outcome":"todo","failureType":"testCodeFailure","message":"AssertionError: e2e-todo\n\n1 !== 2\n","note":"e2e-todo\n\n1 !== 2\n","stack":"AssertionError [ERR_ASSERTION]: e2e-todo\n\n1 !== 2\n\n    at TestContext.<anonymous> (file:///work/repo/test/calc.test.js:26:10)\n    at Test.runInAsyncScope (node:async_hooks:226:14)\n    at Test.run (node:internal/test_runner/test:1402:25)\n    at Test.processPendingSubtests (node:internal/test_runner/test:974:18)\n    at Test.postRun (node:internal/test_runner/test:1542:19)\n    at Test.run (node:internal/test_runner/test:1467:12)\n    at async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3)","line":26}
+{"kind":"file-summary","entry":"/work/repo/test/calc.test.js","counts":{"tests":2,"failed":0,"passed":0,"cancelled":0,"skipped":0,"todo":2,"topLevel":2,"suites":0}}
+{"kind":"entry","file":"/work/repo/test/calc.test.js","passed":true}
+{"kind":"file-summary","entry":"/work/repo/test/strings.test.ts","counts":{"tests":0,"failed":0,"passed":0,"cancelled":0,"skipped":0,"todo":0,"topLevel":0,"suites":0}}
+{"kind":"entry","file":"/work/repo/test/strings.test.ts","passed":true}
+{"kind":"file-summary","entry":"/work/repo/test/with space.test.js","counts":{"tests":0,"failed":0,"passed":0,"cancelled":0,"skipped":0,"todo":0,"topLevel":0,"suites":0}}
+{"kind":"entry","file":"/work/repo/test/with space.test.js","passed":true}
+{"kind":"summary","counts":{"tests":4,"failed":0,"passed":2,"cancelled":0,"skipped":0,"todo":2,"topLevel":4,"suites":0},"success":true}

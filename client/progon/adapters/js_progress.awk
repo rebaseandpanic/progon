@@ -1,5 +1,5 @@
-# Live progress filter for vitest `--reporter=verbose`, jest `--verbose`, the Node test runner through progon's
-# reporter (js_node_progress.mjs) and Playwright's `list` reporter.
+# Live progress filter for vitest `--reporter=verbose`, jest `--verbose`, and the Node test runner and Playwright
+# through progon's reporters (js_node_progress.mjs, js_playwright_progress.cjs).
 #
 # Copies every input line to stdout unchanged (flushed per line) and keeps
 # counts.tsv / failures.tsv under P (with SUFFIX before ".tsv"). No runner
@@ -9,9 +9,12 @@
 # node:   progon's reporter (js_node_progress.mjs), in the order tests finish: `PROGON-NODE pass|fail|skip|todo
 #         <file>\t<name>[\t<hook>\t<line>]`; the suite is <file>; a todo counts as passed, as in the report;
 #         `PROGON-NODE file-fail <file>` is a file that did not load (`file-pass`, a file whose entry ran: no test).
-# playwright: `✓|✘|-  N [<project>] › <file>:L:C › <describe> › <test>[ (retry #N)] (<duration>)`; the suite is
-#         `<file> [<project>]`; a retry's outcome replaces the earlier one (a test that passed on its retry leaves
-#         the failures).
+# playwright: progon's reporter (js_playwright_progress.cjs): `PROGON-PW pass|fail|skip\t<test id>\t<file>
+#         [<project>]\t<name>`, one line per attempt, pass or fail against what the test expects (test.fail());
+#         a later attempt of an id replaces the earlier one (a test that passed on its retry leaves the failures).
+#         Playwright's own `list` lines are not read.
+# PROGON_JS_RUNNER (the fragment sets it) names the runner: only its lines are read, so a test's name or output
+# that looks like another runner's line counts nothing.
 
 function writecounts(    i, s) {
 	for (i = 1; i <= ns; i++) {
@@ -45,10 +48,10 @@ function record(s, mark, name) {
 	writecounts()
 }
 
-# The outcome of a test that may run again (Playwright's retries): the last one counts.
-function outcome(s, name, kind,    k, was, i) {
+# The outcome of a test that may run again (Playwright's retries, by test id): the last one counts.
+function outcome(s, id, name, kind,    k, was, i) {
 	suite(s)
-	k = s SUBSEP name
+	k = id
 	was = ""
 	if (k in state) {
 		was = state[k]
@@ -81,6 +84,7 @@ BEGIN {
 	ff = P "/failures" SUFFIX ".tsv"
 	ns = 0
 	jestfile = "tests"
+	runner = ENVIRON["PROGON_JS_RUNNER"]  # the runner whose lines are read; any, when unset
 	printf "" > cf
 	close(cf)
 }
@@ -88,6 +92,14 @@ BEGIN {
 {
 	print
 	fflush()
+	if (runner != "" && runner != "node" && runner != "playwright") {
+		# vitest or jest: their own lines only
+		if ($0 ~ /^PROGON-(NODE|PW) /)
+			next
+	} else if (runner == "playwright" && $0 !~ /^PROGON-PW /)
+		next
+	else if (runner == "node" && $0 !~ /^PROGON-NODE /)
+		next
 	if ($0 ~ /^PROGON-NODE file-(pass|fail) /) {
 		# a file Node ran as an entry of its own: a test only when it failed (the file did not load)
 		if ($0 ~ /^PROGON-NODE file-fail /)
@@ -109,50 +121,17 @@ BEGIN {
 		record(file, kind == "todo" ? "pass" : kind, name)
 		next
 	}
-	line = $0
-	sub(/^[ \t]+/, "", line)
-	mark = ""
-	if (index(line, " \342\200\272 ") > 0) {
-		# Playwright's list line: ✓, ✘ or - , the test's number, then [project] › file:line:column › titles; a Jest or
-		# Vitest name with a › in it has no number and no file:line:column there
-		head = substr(line, index(line, " ") + 1)
-		if (head ~ /^ *[0-9]+ +/) {
-			head2 = head
-			sub(/^ *[0-9]+ +/, "", head2)
-			if (substr(head2, 1, 1) == "[" && index(head2, "] \342\200\272 ") > 0)
-				head2 = substr(head2, index(head2, "] \342\200\272 ") + length("] \342\200\272 "))
-			j = index(head2, " \342\200\272 ")
-			if (j > 0 && substr(head2, 1, j - 1) ~ /:[0-9]+:[0-9]+$/) {
-				if (index(line, "\342\234\223 ") == 1)
-					mark = "pass"
-				else if (index(line, "\342\234\230 ") == 1)
-					mark = "fail"
-				else if (line ~ /^- +[0-9]+ /)
-					mark = "skip"
-			}
-		}
-	}
-	if (mark != "") {
-		# offsets from index() and length(), never byte counts: gawk in a UTF-8 locale counts characters
-		sep = " \342\200\272 "
-		rest = substr(line, index(line, " ") + 1)
-		sub(/^ *[0-9]+ +/, "", rest)
-		project = ""
-		if (substr(rest, 1, 1) == "[" && index(rest, "]" sep) > 0) {
-			project = substr(rest, 1, index(rest, "]" sep))
-			rest = substr(rest, length(project) + length(sep) + 1)
-		}
-		i = index(rest, sep)
-		file = substr(rest, 1, i - 1)
-		sub(/:[0-9]+:[0-9]+$/, "", file)
-		name = substr(rest, i + length(sep))
-		sub(/ \([0-9.]+(ms|s|m|h)\)$/, "", name)  # Playwright's duration: 82ms, 5.1s, 1.0m, 1.0h
-		sub(/ \(retry #[0-9]+\)$/, "", name)
-		while ((i = index(name, sep)) > 0)
-			name = substr(name, 1, i - 1) " > " substr(name, i + length(sep))
-		outcome(project == "" ? file : file " " project, name, mark)
+	if ($0 ~ /^PROGON-PW (pass|fail|skip)\t/) {
+		# Playwright, through progon's reporter: one line per attempt, by test id (a later attempt replaces it)
+		n = split(substr($0, 11), f, "\t")
+		if (n >= 4)
+			outcome(f[3], f[2], f[4], f[1])
 		next
 	}
+	if (runner == "node" || runner == "playwright")
+		next
+	line = $0
+	sub(/^[ \t]+/, "", line)
 	if (line ~ /^(PASS|FAIL) /) {
 		jestfile = substr(line, 6)
 		sub(/ .*/, "", jestfile)

@@ -1,0 +1,9 @@
+
+Running 2 tests using 1 worker
+
+  ✘  1 [chromium] › tests/launchtext.spec.js:3:1 › launch words (1ms)
+PROGON-PW pass	caca302868fe8c3e4404-0ddf5095da464c419e2c	tests/launchtext.spec.js [chromium]	launch words
+  ✘  2 [narrow] › tests/launchtext.spec.js:3:1 › launch words (1ms)
+PROGON-PW pass	caca302868fe8c3e4404-7feccebc8059240e0ba1	tests/launchtext.spec.js [narrow]	launch words
+
+  2 passed (648ms)

@@ -9,4 +9,4 @@ PROGON-NODE file-pass test/with space.test.js
 # cancelled 0
 # skipped 0
 # todo 2
-# duration_ms 129.478293
+# duration_ms 144.617839

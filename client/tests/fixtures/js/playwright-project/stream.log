@@ -1,25 +1,44 @@
 
 Running 13 tests using 1 worker
 
-  ✓   1 [chromium] › tests/app.spec.js:5:1 › shows the heading (112ms)
+  ✓   1 [chromium] › tests/app.spec.js:5:1 › shows the heading (91ms)
+PROGON-PW pass	a510cc93a867214a2ea0-0b7e9b02e2441bedc613	tests/app.spec.js [chromium]	shows the heading
   ✘   2 [chromium] › tests/app.spec.js:10:1 › has another title (1.1s)
+PROGON-PW fail	a510cc93a867214a2ea0-f066b1b7f8f20fd8bde6	tests/app.spec.js [chromium]	has another title
   ✘   3 [chromium] › tests/app.spec.js:10:1 › has another title (retry #1) (1.1s)
+PROGON-PW fail	a510cc93a867214a2ea0-f066b1b7f8f20fd8bde6	tests/app.spec.js [chromium]	has another title
   -   4 [chromium] › tests/app.spec.js:15:1 › is skipped
-  ✘   5 [chromium] › tests/app.spec.js:19:1 › is flaky (31ms)
-  ✓   6 [chromium] › tests/app.spec.js:19:1 › is flaky (retry #1) (16ms)
+PROGON-PW skip	a510cc93a867214a2ea0-4487114d023854781b1d	tests/app.spec.js [chromium]	is skipped
+  ✘   5 [chromium] › tests/app.spec.js:19:1 › is flaky (22ms)
+PROGON-PW fail	a510cc93a867214a2ea0-06d6d0b3bfdfb0c76bfd	tests/app.spec.js [chromium]	is flaky
+  ✓   6 [chromium] › tests/app.spec.js:19:1 › is flaky (retry #1) (15ms)
+PROGON-PW pass	a510cc93a867214a2ea0-06d6d0b3bfdfb0c76bfd	tests/app.spec.js [chromium]	is flaky
   -   7 [chromium] › tests/app.spec.js:25:6 › is fixme
-  ✓   8 [chromium] › tests/app.spec.js:27:1 › fits wide (60ms)
-  ✓   9 [chromium] › tests/app.spec.js:33:3 › group › clicks the button (114ms)
+PROGON-PW skip	a510cc93a867214a2ea0-a771905631a91449bf57	tests/app.spec.js [chromium]	is fixme
+  ✓   8 [chromium] › tests/app.spec.js:27:1 › fits wide (54ms)
+PROGON-PW pass	a510cc93a867214a2ea0-eb8d7cf5ff305dbf5237	tests/app.spec.js [chromium]	fits wide
+  ✓   9 [chromium] › tests/app.spec.js:33:3 › group › clicks the button (109ms)
+PROGON-PW pass	a510cc93a867214a2ea0-2df4677dd355e88fad9d	tests/app.spec.js [chromium]	group > clicks the button
   ✘  10 [chromium] › tests/app.spec.js:45:3 › hooked › first (0ms)
+PROGON-PW fail	a510cc93a867214a2ea0-42b961efb82ad049456f	tests/app.spec.js [chromium]	hooked > first
   ✘  11 [chromium] › tests/app.spec.js:45:3 › hooked › first (retry #1) (1ms)
+PROGON-PW fail	a510cc93a867214a2ea0-42b961efb82ad049456f	tests/app.spec.js [chromium]	hooked > first
   ✘  12 [chromium] › tests/app.spec.js:47:3 › hooked › second (1ms)
+PROGON-PW fail	a510cc93a867214a2ea0-49dce300c28db8e3ab47	tests/app.spec.js [chromium]	hooked > second
   ✘  13 [chromium] › tests/app.spec.js:47:3 › hooked › second (retry #1) (1ms)
-  ✘  14 [chromium] › tests/app.spec.js:51:1 › fails as expected (4ms)
+PROGON-PW fail	a510cc93a867214a2ea0-49dce300c28db8e3ab47	tests/app.spec.js [chromium]	hooked > second
+  ✘  14 [chromium] › tests/app.spec.js:51:1 › fails as expected (3ms)
+PROGON-PW pass	a510cc93a867214a2ea0-8aa89ad0b6aa1e02ade0	tests/app.spec.js [chromium]	fails as expected
   ✓  15 [chromium] › tests/app.spec.js:57:1 › passes unexpectedly (0ms)
+PROGON-PW fail	a510cc93a867214a2ea0-619dc660d4769bdf71ef	tests/app.spec.js [chromium]	passes unexpectedly
   ✓  16 [chromium] › tests/app.spec.js:57:1 › passes unexpectedly (retry #1) (2ms)
+PROGON-PW fail	a510cc93a867214a2ea0-619dc660d4769bdf71ef	tests/app.spec.js [chromium]	passes unexpectedly
   ✘  17 [chromium] › tests/app.spec.js:63:1 › times out (1.0s)
+PROGON-PW fail	a510cc93a867214a2ea0-59c18dab22a4b1477683	tests/app.spec.js [chromium]	times out
   ✘  18 [chromium] › tests/app.spec.js:63:1 › times out (retry #1) (1.0s)
+PROGON-PW fail	a510cc93a867214a2ea0-59c18dab22a4b1477683	tests/app.spec.js [chromium]	times out
   ✓  19 [chromium] › tests/app.spec.js:69:1 › waits (5.0s)
+PROGON-PW pass	a510cc93a867214a2ea0-285f3a623f40a0462c35	tests/app.spec.js [chromium]	waits
 
 
   1) [chromium] › tests/app.spec.js:10:1 › has another title ───────────────────────────────────────
@@ -34,7 +53,7 @@ Running 13 tests using 1 worker
 
     Call log:
       - e2e-title with timeout 1000ms
-        11 × locator resolved to <html>…</html>
+        12 × locator resolved to <html>…</html>
            - unexpected value "Sample"
 
 
@@ -281,4 +300,4 @@ Running 13 tests using 1 worker
   1 flaky
     [chromium] › tests/app.spec.js:19:1 › is flaky ─────────────────────────────────────────────────
   2 skipped
-  5 passed (12.8s)
+  5 passed (12.5s)

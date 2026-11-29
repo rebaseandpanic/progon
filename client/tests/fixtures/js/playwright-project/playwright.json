@@ -4,7 +4,7 @@
       "/usr/bin/node",
       "/work/repo/node_modules/.bin/playwright",
       "test",
-      "--reporter=list,json",
+      "--reporter=list,json,/work/results/js/js_playwright_progress.cjs",
       "--pass-with-no-tests",
       "--project",
       "chromium"
@@ -104,6 +104,9 @@
       ],
       [
         "json"
+      ],
+      [
+        "/work/results/js/js_playwright_progress.cjs"
       ]
     ],
     "reportSlowTests": {
@@ -145,12 +148,12 @@
                   "workerIndex": 0,
                   "parallelIndex": 0,
                   "status": "passed",
-                  "duration": 112,
+                  "duration": 91,
                   "errors": [],
                   "stdout": [],
                   "stderr": [],
                   "retry": 0,
-                  "startTime": "2026-11-29T06:48:42.629Z",
+                  "startTime": "2026-11-29T08:03:53.561Z",
                   "annotations": [],
                   "attachments": []
                 }
@@ -179,10 +182,10 @@
                   "workerIndex": 0,
                   "parallelIndex": 0,
                   "status": "failed",
-                  "duration": 1067,
+                  "duration": 1058,
                   "error": {
-                    "message": "Error: e2e-title\n\n\u001b[2mexpect(\u001b[22m\u001b[31mpage\u001b[39m\u001b[2m).\u001b[22mtoHaveTitle\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m)\u001b[22m failed\n\nExpected: \u001b[32m\"\u001b[7mNot the tit\u001b[27mle\"\u001b[39m\nReceived: \u001b[31m\"\u001b[7mSamp\u001b[27mle\"\u001b[39m\nTimeout:  1000ms\n\nCall log:\n\u001b[2m  - e2e-title with timeout 1000ms\u001b[22m\n\u001b[2m    11 × locator resolved to <html>…</html>\u001b[22m\n\u001b[2m       - unexpected value \"Sample\"\u001b[22m\n",
-                    "stack": "Error: e2e-title\n\n\u001b[2mexpect(\u001b[22m\u001b[31mpage\u001b[39m\u001b[2m).\u001b[22mtoHaveTitle\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m)\u001b[22m failed\n\nExpected: \u001b[32m\"\u001b[7mNot the tit\u001b[27mle\"\u001b[39m\nReceived: \u001b[31m\"\u001b[7mSamp\u001b[27mle\"\u001b[39m\nTimeout:  1000ms\n\nCall log:\n\u001b[2m  - e2e-title with timeout 1000ms\u001b[22m\n\u001b[2m    11 × locator resolved to <html>…</html>\u001b[22m\n\u001b[2m       - unexpected value \"Sample\"\u001b[22m\n\n    at /work/repo/tests/app.spec.js:12:35",
+                    "message": "Error: e2e-title\n\n\u001b[2mexpect(\u001b[22m\u001b[31mpage\u001b[39m\u001b[2m).\u001b[22mtoHaveTitle\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m)\u001b[22m failed\n\nExpected: \u001b[32m\"\u001b[7mNot the tit\u001b[27mle\"\u001b[39m\nReceived: \u001b[31m\"\u001b[7mSamp\u001b[27mle\"\u001b[39m\nTimeout:  1000ms\n\nCall log:\n\u001b[2m  - e2e-title with timeout 1000ms\u001b[22m\n\u001b[2m    12 × locator resolved to <html>…</html>\u001b[22m\n\u001b[2m       - unexpected value \"Sample\"\u001b[22m\n",
+                    "stack": "Error: e2e-title\n\n\u001b[2mexpect(\u001b[22m\u001b[31mpage\u001b[39m\u001b[2m).\u001b[22mtoHaveTitle\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m)\u001b[22m failed\n\nExpected: \u001b[32m\"\u001b[7mNot the tit\u001b[27mle\"\u001b[39m\nReceived: \u001b[31m\"\u001b[7mSamp\u001b[27mle\"\u001b[39m\nTimeout:  1000ms\n\nCall log:\n\u001b[2m  - e2e-title with timeout 1000ms\u001b[22m\n\u001b[2m    12 × locator resolved to <html>…</html>\u001b[22m\n\u001b[2m       - unexpected value \"Sample\"\u001b[22m\n\n    at /work/repo/tests/app.spec.js:12:35",
                     "location": {
                       "file": "/work/repo/tests/app.spec.js",
                       "column": 35,
@@ -197,13 +200,13 @@
                         "column": 35,
                         "line": 12
                       },
-                      "message": "Error: e2e-title\n\n\u001b[2mexpect(\u001b[22m\u001b[31mpage\u001b[39m\u001b[2m).\u001b[22mtoHaveTitle\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m)\u001b[22m failed\n\nExpected: \u001b[32m\"\u001b[7mNot the tit\u001b[27mle\"\u001b[39m\nReceived: \u001b[31m\"\u001b[7mSamp\u001b[27mle\"\u001b[39m\nTimeout:  1000ms\n\nCall log:\n\u001b[2m  - e2e-title with timeout 1000ms\u001b[22m\n\u001b[2m    11 × locator resolved to <html>…</html>\u001b[22m\n\u001b[2m       - unexpected value \"Sample\"\u001b[22m\n\n\n  10 | test(\"has another title\", async ({ page }) => {\n  11 |   await page.goto(\"/\");\n> 12 |   await expect(page, \"e2e-title\").toHaveTitle(\"Not the title\", { timeout: 1000 });\n     |                                   ^\n  13 | });\n  14 |\n  15 | test(\"is skipped\", async () => {\n    at /work/repo/tests/app.spec.js:12:35"
+                      "message": "Error: e2e-title\n\n\u001b[2mexpect(\u001b[22m\u001b[31mpage\u001b[39m\u001b[2m).\u001b[22mtoHaveTitle\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m)\u001b[22m failed\n\nExpected: \u001b[32m\"\u001b[7mNot the tit\u001b[27mle\"\u001b[39m\nReceived: \u001b[31m\"\u001b[7mSamp\u001b[27mle\"\u001b[39m\nTimeout:  1000ms\n\nCall log:\n\u001b[2m  - e2e-title with timeout 1000ms\u001b[22m\n\u001b[2m    12 × locator resolved to <html>…</html>\u001b[22m\n\u001b[2m       - unexpected value \"Sample\"\u001b[22m\n\n\n  10 | test(\"has another title\", async ({ page }) => {\n  11 |   await page.goto(\"/\");\n> 12 |   await expect(page, \"e2e-title\").toHaveTitle(\"Not the title\", { timeout: 1000 });\n     |                                   ^\n  13 | });\n  14 |\n  15 | test(\"is skipped\", async () => {\n    at /work/repo/tests/app.spec.js:12:35"
                     }
                   ],
                   "stdout": [],
                   "stderr": [],
                   "retry": 0,
-                  "startTime": "2026-11-29T06:48:42.793Z",
+                  "startTime": "2026-11-29T08:03:53.695Z",
                   "annotations": [],
                   "attachments": [
                     {
@@ -232,7 +235,7 @@
                   "workerIndex": 1,
                   "parallelIndex": 0,
                   "status": "failed",
-                  "duration": 1100,
+                  "duration": 1087,
                   "error": {
                     "message": "Error: e2e-title\n\n\u001b[2mexpect(\u001b[22m\u001b[31mpage\u001b[39m\u001b[2m).\u001b[22mtoHaveTitle\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m)\u001b[22m failed\n\nExpected: \u001b[32m\"\u001b[7mNot the tit\u001b[27mle\"\u001b[39m\nReceived: \u001b[31m\"\u001b[7mSamp\u001b[27mle\"\u001b[39m\nTimeout:  1000ms\n\nCall log:\n\u001b[2m  - e2e-title with timeout 1000ms\u001b[22m\n\u001b[2m    11 × locator resolved to <html>…</html>\u001b[22m\n\u001b[2m       - unexpected value \"Sample\"\u001b[22m\n",
                     "stack": "Error: e2e-title\n\n\u001b[2mexpect(\u001b[22m\u001b[31mpage\u001b[39m\u001b[2m).\u001b[22mtoHaveTitle\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m)\u001b[22m failed\n\nExpected: \u001b[32m\"\u001b[7mNot the tit\u001b[27mle\"\u001b[39m\nReceived: \u001b[31m\"\u001b[7mSamp\u001b[27mle\"\u001b[39m\nTimeout:  1000ms\n\nCall log:\n\u001b[2m  - e2e-title with timeout 1000ms\u001b[22m\n\u001b[2m    11 × locator resolved to <html>…</html>\u001b[22m\n\u001b[2m       - unexpected value \"Sample\"\u001b[22m\n\n    at /work/repo/tests/app.spec.js:12:35",
@@ -256,7 +259,7 @@
                   "stdout": [],
                   "stderr": [],
                   "retry": 1,
-                  "startTime": "2026-11-29T06:48:44.117Z",
+                  "startTime": "2026-11-29T08:03:55.008Z",
                   "annotations": [],
                   "attachments": [
                     {
@@ -321,7 +324,7 @@
                   "stdout": [],
                   "stderr": [],
                   "retry": 0,
-                  "startTime": "2026-11-29T06:48:45.587Z",
+                  "startTime": "2026-11-29T08:03:56.361Z",
                   "annotations": [
                     {
                       "type": "skip",
@@ -360,7 +363,7 @@
                   "workerIndex": 2,
                   "parallelIndex": 0,
                   "status": "failed",
-                  "duration": 31,
+                  "duration": 22,
                   "error": {
                     "message": "Error: e2e-flaky\n\n\u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoBe\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // Object.is equality\u001b[22m\n\nExpected: \u001b[32m\"ready\"\u001b[39m\nReceived: \u001b[31m\"not yet\"\u001b[39m",
                     "stack": "Error: e2e-flaky\n\n\u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoBe\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // Object.is equality\u001b[22m\n\nExpected: \u001b[32m\"ready\"\u001b[39m\nReceived: \u001b[31m\"not yet\"\u001b[39m\n    at /work/repo/tests/app.spec.js:22:29",
@@ -384,7 +387,7 @@
                   "stdout": [],
                   "stderr": [],
                   "retry": 0,
-                  "startTime": "2026-11-29T06:48:45.605Z",
+                  "startTime": "2026-11-29T08:03:56.377Z",
                   "annotations": [],
                   "attachments": [
                     {
@@ -408,12 +411,12 @@
                   "workerIndex": 3,
                   "parallelIndex": 0,
                   "status": "passed",
-                  "duration": 16,
+                  "duration": 15,
                   "errors": [],
                   "stdout": [],
                   "stderr": [],
                   "retry": 1,
-                  "startTime": "2026-11-29T06:48:45.913Z",
+                  "startTime": "2026-11-29T08:03:56.619Z",
                   "annotations": [],
                   "attachments": []
                 }
@@ -456,7 +459,7 @@
                   "stdout": [],
                   "stderr": [],
                   "retry": 0,
-                  "startTime": "2026-11-29T06:48:45.944Z",
+                  "startTime": "2026-11-29T08:03:56.649Z",
                   "annotations": [
                     {
                       "type": "fixme",
@@ -494,12 +497,12 @@
                   "workerIndex": 3,
                   "parallelIndex": 0,
                   "status": "passed",
-                  "duration": 60,
+                  "duration": 54,
                   "errors": [],
                   "stdout": [],
                   "stderr": [],
                   "retry": 0,
-                  "startTime": "2026-11-29T06:48:45.944Z",
+                  "startTime": "2026-11-29T08:03:56.649Z",
                   "annotations": [],
                   "attachments": []
                 }
@@ -537,7 +540,7 @@
                   "workerIndex": 7,
                   "parallelIndex": 0,
                   "status": "failed",
-                  "duration": 4,
+                  "duration": 3,
                   "error": {
                     "message": "Error: e2e-expected\n\n\u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoBe\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // Object.is equality\u001b[22m\n\nExpected: \u001b[32m2\u001b[39m\nReceived: \u001b[31m1\u001b[39m",
                     "stack": "Error: e2e-expected\n\n\u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoBe\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // Object.is equality\u001b[22m\n\nExpected: \u001b[32m2\u001b[39m\nReceived: \u001b[31m1\u001b[39m\n    at /work/repo/tests/app.spec.js:53:29",
@@ -561,7 +564,7 @@
                   "stdout": [],
                   "stderr": [],
                   "retry": 0,
-                  "startTime": "2026-11-29T06:48:47.144Z",
+                  "startTime": "2026-11-29T08:03:57.790Z",
                   "annotations": [
                     {
                       "type": "fail",
@@ -624,7 +627,7 @@
                   "stdout": [],
                   "stderr": [],
                   "retry": 0,
-                  "startTime": "2026-11-29T06:48:47.163Z",
+                  "startTime": "2026-11-29T08:03:57.809Z",
                   "annotations": [
                     {
                       "type": "fail",
@@ -652,7 +655,7 @@
                   "stdout": [],
                   "stderr": [],
                   "retry": 1,
-                  "startTime": "2026-11-29T06:48:47.382Z",
+                  "startTime": "2026-11-29T08:03:58.022Z",
                   "annotations": [
                     {
                       "type": "fail",
@@ -696,7 +699,7 @@
                   "workerIndex": 9,
                   "parallelIndex": 0,
                   "status": "timedOut",
-                  "duration": 1002,
+                  "duration": 1003,
                   "error": {
                     "message": "\u001b[31mTest timeout of 1000ms exceeded.\u001b[39m",
                     "stack": "\u001b[31mTest timeout of 1000ms exceeded.\u001b[39m"
@@ -709,7 +712,7 @@
                   "stdout": [],
                   "stderr": [],
                   "retry": 0,
-                  "startTime": "2026-11-29T06:48:47.605Z",
+                  "startTime": "2026-11-29T08:03:58.244Z",
                   "annotations": [],
                   "attachments": [
                     {
@@ -741,7 +744,7 @@
                   "stdout": [],
                   "stderr": [],
                   "retry": 1,
-                  "startTime": "2026-11-29T06:48:48.830Z",
+                  "startTime": "2026-11-29T08:03:59.487Z",
                   "annotations": [],
                   "attachments": [
                     {
@@ -781,12 +784,12 @@
                   "workerIndex": 11,
                   "parallelIndex": 0,
                   "status": "passed",
-                  "duration": 5002,
+                  "duration": 5006,
                   "errors": [],
                   "stdout": [],
                   "stderr": [],
                   "retry": 0,
-                  "startTime": "2026-11-29T06:48:50.052Z",
+                  "startTime": "2026-11-29T08:04:00.719Z",
                   "annotations": [],
                   "attachments": []
                 }
@@ -823,12 +826,12 @@
                       "workerIndex": 3,
                       "parallelIndex": 0,
                       "status": "passed",
-                      "duration": 114,
+                      "duration": 109,
                       "errors": [],
                       "stdout": [],
                       "stderr": [],
                       "retry": 0,
-                      "startTime": "2026-11-29T06:48:46.050Z",
+                      "startTime": "2026-11-29T08:03:56.737Z",
                       "annotations": [],
                       "attachments": []
                     }
@@ -889,7 +892,7 @@
                       "stdout": [],
                       "stderr": [],
                       "retry": 0,
-                      "startTime": "2026-11-29T06:48:46.171Z",
+                      "startTime": "2026-11-29T08:03:56.851Z",
                       "annotations": [],
                       "attachments": [
                         {
@@ -937,7 +940,7 @@
                       "stdout": [],
                       "stderr": [],
                       "retry": 1,
-                      "startTime": "2026-11-29T06:48:46.431Z",
+                      "startTime": "2026-11-29T08:03:57.108Z",
                       "annotations": [],
                       "attachments": [
                         {
@@ -1006,7 +1009,7 @@
                       "stdout": [],
                       "stderr": [],
                       "retry": 0,
-                      "startTime": "2026-11-29T06:48:46.668Z",
+                      "startTime": "2026-11-29T08:03:57.338Z",
                       "annotations": [],
                       "attachments": [
                         {
@@ -1054,7 +1057,7 @@
                       "stdout": [],
                       "stderr": [],
                       "retry": 1,
-                      "startTime": "2026-11-29T06:48:46.907Z",
+                      "startTime": "2026-11-29T08:03:57.566Z",
                       "annotations": [],
                       "attachments": [
                         {
@@ -1090,8 +1093,8 @@
   ],
   "errors": [],
   "stats": {
-    "startTime": "2026-11-29T06:48:42.256Z",
-    "duration": 12826.196,
+    "startTime": "2026-11-29T08:03:53.236Z",
+    "duration": 12516.145,
     "expected": 5,
     "skipped": 2,
     "unexpected": 5,

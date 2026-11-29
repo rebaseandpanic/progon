@@ -12,7 +12,6 @@ import json
 import posixpath
 import re
 import urllib.parse
-import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from .. import model
@@ -24,25 +23,24 @@ STREAM_FILE = "stream.log"
 RUNNERS = ("vitest", "jest", "node", "playwright")
 NARROWING = {"vitest": ("-t", "--testNamePattern"), "jest": ("-t", "--testNamePattern"),
              "node": ("--test-name-pattern",), "playwright": ("--grep", "-g")}
-NODE_JUNIT = "node-junit.xml"
+NODE_RECORDS = "node-records.jsonl"
 PLAYWRIGHT_JSON = "playwright.json"
 ATTACHMENTS = "attachments"
 ATTACHMENTS_TABLE = "attachments.tsv"
 ATTACHMENTS_SCRIPT = "js_attachments.js"
 NODE_REPORTER = "js_node_progress.mjs"
+PLAYWRIGHT_REPORTER = "js_playwright_progress.cjs"
 REPO_PREFIX = "/work/repo/"
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 # a place in the snapshot in Node's output: a stack frame `at fn (file:///work/repo/test/a.test.js:12:5)` (or without
 # `file://`), the head of a load error `file:///work/repo/broken/a.js:3`
 # a frame of a Node stack, `at fn (file:///work/repo/test/my%20suite.test.js:12:5)` or `at /work/repo/a.js:3:1`, and the
 # head of a load error, `file:///work/repo/broken/a.js:3`: the place as a path from the repository root
-NODE_FRAME_RE = re.compile(r"^\s*at (?:.*\()?((?:file://)?/[^()]+?):(\d+):\d+\)?\s*$")
+NODE_FRAME_RE = re.compile(r"^\s*at (?:.*? \()?((?:file://)?/.+?):(\d+):\d+\)?\s*$")
 NODE_LOAD_RE = re.compile(r"^\s*((?:file://)?/work/repo/.+?):(\d+)\s*$")
-NODE_CAUSE_RE = re.compile(r"^\s*cause: (.+)$", re.MULTILINE)
 NODE_ERROR_RE = re.compile(r"^\s*(\w*Error\b.*)$")
 # Playwright's own error when a browser does not start (the first line of an attempt's error)
 BROWSER_START_RE = re.compile(r"^(?:\w*Error: )?browserType\.launch(?:Persistent(?:Context)?)?:")
-NODE_SUITE_FAIL = "PROGON-NODE fail "
 PLAYWRIGHT_STATUSES = {"passed": model.PASSED, "failed": model.FAILED, "timedOut": model.FAILED,
                        "skipped": model.SKIPPED, "interrupted": model.OTHER}
 LOCATION_RES = (
@@ -50,6 +48,16 @@ LOCATION_RES = (
     re.compile(r"at .*?\((?:/work/repo/)?([^()\s]+?):(\d+):\d+\)"),    # V8 frame: at fn (/work/repo/src/a.test.ts:12:5)
 )
 OUTPUT_TAIL_LINES = 50
+
+
+def _not_from_the_tests(error):
+    """Whether an error of an attempt comes from Playwright itself, not from the tests' code: no location and no
+    frame of the project in its stack (a browser that did not start fails its fixture so; an error a test throws, with
+    the same words, has its place in the spec)."""
+    if error.get("location"):
+        return False
+    stack = _clean(error.get("stack") or "")
+    return not any("node_modules/" not in f for f, _ in node_frames(stack))
 
 
 def _location(text):
@@ -84,6 +92,13 @@ class JsAdapter(Adapter):
             if not isinstance(args, list) or not all(isinstance(a, str) and a for a in args):
                 fail("args", "must be a list of runner arguments")
             result["args"] = list(args)
+            if runner == "node":
+                for index, arg in enumerate(args):
+                    value = arg.split("=", 1)[1] if arg.startswith("--test-isolation=") else (
+                        args[index + 1] if arg == "--test-isolation" and index + 1 < len(args) else None)
+                    if value is not None and value != "process":
+                        # the tests' records are told apart by the process of their file
+                        fail("args", "--test-isolation=%s: progon needs each file in a process of its own" % value)
         return result
 
     def validate_selection(self, selection, fail):
@@ -100,10 +115,12 @@ class JsAdapter(Adapter):
         return {"default": list(default), "allow": list(allow)}
 
     def parse_narrowing(self, args, profile):
-        """Files (playwright also `file:line`), test name patterns in the runner's own flag (vitest and jest `-t`, one;
-        node `--test-name-pattern`, repeatable: a test runs when it matches any; playwright `--grep`, one), playwright's
-        `--project` (repeatable). A flag's value is the next argument unless that is a flag too (`--grep=-x` gives a
+        """Files (playwright also `file:line`), test name patterns in the runner's own flag (vitest and jest `-t`: the
+        last one counts, its value the next argument whatever it is, as before; node `--test-name-pattern`,
+        repeatable: a test runs when it matches any; playwright `--grep`, one), playwright's `--project` (repeatable).
+        For node and playwright a flag's value is the next argument unless that is a flag too (`--grep=-x` gives a
         value that starts with a dash)."""
+        legacy = profile.options["runner"] in ("vitest", "jest")
         runner = profile.options["runner"]
         files = []
         patterns = []
@@ -117,14 +134,16 @@ class JsAdapter(Adapter):
                 check_allowed(kind, profile.selection["allow"], "js")
                 if value is None:
                     index += 1
-                    if index >= len(args) or args[index].startswith("-"):
+                    if index >= len(args) or (args[index].startswith("-") and not legacy):
                         raise UsageError("js: %s needs a value (`%s=VALUE` for one that starts with a dash)"
                                          % (name, name))
                     value = args[index]
-                if not value:
+                if not value and not legacy:
                     raise UsageError("js: %s needs a value" % name)
                 if kind == "--project":
                     projects.append(value)
+                elif legacy:
+                    patterns = [value]
                 else:
                     if patterns and runner != "node":
                         raise UsageError("js: one %s for %s (a regular expression: join them with |)"
@@ -163,22 +182,26 @@ class JsAdapter(Adapter):
         report = ctx.report_dir
         runner = profile.options["runner"]
         if runner == "node":
-            # progon's reporter on stdout (one line per finished test with its file, for the live progress), JUnit
-            # into the report directory; source maps: a loader's (--import tsx) failure places are the TypeScript
-            # file's lines
+            # progon's reporter: its records of every test into the report directory, the tests the run's report
+            # is made of, and one line per finished test on stdout, for the live progress; source maps: a loader's
+            # (--import tsx) failure places are the TypeScript file's lines
             reporter = "%s/%s" % (report, NODE_REPORTER)
             argv = ["node", "--enable-source-maps", "--test", "--test-reporter=%s" % reporter,
-                    "--test-reporter-destination=stdout", "--test-reporter=junit",
-                    "--test-reporter-destination=%s/%s" % (report, NODE_JUNIT)]
+                    "--test-reporter-destination=stdout"]
             for pattern in selection.get("patterns") or ([selection["pattern"]] if selection.get("pattern") else []):
-                argv += ["--test-name-pattern", pattern]
+                argv.append("--test-name-pattern=%s" % pattern)  # one argument: a value may start with a dash
             argv += profile.options["args"] + selection["files"]
             return "\n".join(['mkdir -p "%s"' % report, "cat > \"%s\" <<'PROGON_JS_EOF'" % reporter,
-                              resource_text(NODE_REPORTER).rstrip("\n"), "PROGON_JS_EOF", self._run(argv, ctx)])
+                              resource_text(NODE_REPORTER).rstrip("\n"), "PROGON_JS_EOF",
+                              'export PROGON_NODE_RECORDS="%s/%s"' % (report, NODE_RECORDS), self._run(argv, ctx)])
         if runner == "playwright":
-            argv = ["npx", "--no-install", "playwright", "test", "--reporter=list,json", "--pass-with-no-tests"]
-            # the files before --project: it takes every argument after it that is no flag
-            argv += profile.options["args"] + selection["files"]
+            # list for people, json for the report, progon's for the live progress (each attempt by test id)
+            reporter = "%s/%s" % (report, PLAYWRIGHT_REPORTER)
+            argv = ["npx", "--no-install", "playwright", "test", "--reporter=list,json,%s" % reporter,
+                    "--pass-with-no-tests"]
+            # the files first: a --project (the profile's or the narrowing's) takes every argument after it that is
+            # no flag
+            argv += selection["files"] + profile.options["args"]
             if selection["pattern"]:
                 argv += ["--grep", selection["pattern"]]
             argv += [p for project in selection.get("projects", []) for p in ("--project", project)]
@@ -186,6 +209,8 @@ class JsAdapter(Adapter):
             # go with the run's results: the JSON report names them
             script = "%s/%s" % (report, ATTACHMENTS_SCRIPT)
             return "\n".join([
+                'mkdir -p "%s"' % report, "cat > \"%s\" <<'PROGON_JS_EOF'" % reporter,
+                resource_text(PLAYWRIGHT_REPORTER).rstrip("\n"), "PROGON_JS_EOF",
                 self._run(argv, ctx, env="PLAYWRIGHT_JSON_OUTPUT_NAME=%s" % quote(["%s/%s" % (report, PLAYWRIGHT_JSON)])),
                 "cat > \"%s\" <<'PROGON_JS_EOF'" % script, resource_text(ATTACHMENTS_SCRIPT).rstrip("\n"), "PROGON_JS_EOF",
                 'if [ -f "%s/%s" ]; then node "%s" "%s/%s" "%s/%s" "%s/%s" || :; fi' % (
@@ -203,8 +228,11 @@ class JsAdapter(Adapter):
 
     def _run(self, argv, ctx, env=""):
         report = ctx.report_dir
+        runner = "node" if argv[0] == "node" else argv[2]
         return "\n".join([
             'mkdir -p "%s"' % report,
+            # the live progress reads this runner's lines only
+            "export PROGON_JS_RUNNER=%s" % quote([runner]),
             "{ %s%s 2>&1; printf '%%s\\n' \"$?\" > \"%s\"; } | progon_progress > \"%s/%s\""
             % (env + " " if env else "", quote(argv), ctx.exit_file, report, STREAM_FILE),
         ])
@@ -216,11 +244,8 @@ class JsAdapter(Adapter):
         report_dir = Path(report_dir)
         stream = report_dir / STREAM_FILE
         if options["runner"] == "node":
-            path = report_dir / NODE_JUNIT
-            if not path.is_file():
-                return [], [], None
             text = stream.read_text(errors="replace") if stream.is_file() else ""
-            tests, problems = parse_node(path, text, selection.get("workdir", ""))
+            tests, problems = parse_node(report_dir / NODE_RECORDS, text)
             return tests, [model.new_stage("test", "fail", p, stream) for p in problems], None
         if options["runner"] == "playwright":
             path = report_dir / PLAYWRIGHT_JSON
@@ -297,102 +322,150 @@ def node_frames(text):
     return frames
 
 
-def _node_place(failure):
-    """A `locate` hook: the frame of the failing test's own file in the stack, else the first frame inside the
+def _node_place(stack, file, entry):
+    """The frame of the test's own file in its stack, else of the file it runs in, else the first inside the
     snapshot that is not a dependency's."""
-    # the cause's frames first: Node's own wrapper of a subtest's failure has a stack of its own, at the subtest's call
-    text = failure.text or ""
-    frames = node_frames(text.split("cause:", 1)[1]) + node_frames(text) if "cause:" in text else node_frames(text)
-    own = [f for f in frames if f[0] == failure.file]
-    if own:
-        return own[0]
+    frames = node_frames(stack)
+    for wanted in (file, entry):
+        own = [f for f in frames if f[0] == wanted]
+        if own:
+            return own[0]
     others = [f for f in frames if "node_modules/" not in f[0]]
-    return others[0] if others else None
+    return others[0] if others else (None, None)
 
 
-def _suite_paths(path):
-    """[(the describe and parent test names around a case, whether it names its file)] of a Node JUnit report, in the
-    document's order: the nested `<testsuite>` names, outermost first."""
-    paths = []
-
-    def walk(element, names):
-        for child in element:
-            tag = child.tag.rsplit("}", 1)[-1]
-            if tag == "testsuite":
-                walk(child, names + [child.get("name") or ""])
-            elif tag == "testcase":
-                paths.append((names, child.get("file") is not None))
-    walk(ET.parse(path).getroot(), [])
-    return paths
+NODE_OUTCOMES = {"pass": model.PASSED, "todo": model.PASSED, "skip": model.SKIPPED, "fail": model.FAILED}
 
 
-def _node_console(console):
-    """What progon's reporter wrote: the files Node ran as entries of their own (file -> "pass"/"fail"), and the
-    describes or parent tests that failed by themselves [(file, path, hook, line, message lines)]."""
-    files, own = {}, []
-    lines = console.splitlines()
-    for index, line in enumerate(lines):
-        if line.startswith("PROGON-NODE file-"):
-            outcome, _, file = line[len("PROGON-NODE file-"):].partition(" ")
-            files[file] = outcome
-        elif line.startswith(NODE_SUITE_FAIL) and line.count("\t") == 3:
-            file, name, hook, number = line[len(NODE_SUITE_FAIL):].split("\t")
-            message = []
-            for after in lines[index + 1:]:
-                if not after.startswith("  > "):
-                    break
-                message.append(after[4:])
-            own.append((file, name, hook, int(number) if number.isdigit() else None, message))
-    return files, own
-
-
-def parse_node(path, console, workdir=""):
-    """(tests, problems) of a Node test runner JUnit report and progon's reporter's console.
-
-    The suite is the test's file (from the repository root), the name its describe and parent test names and its own.
-    A file Node ran as an entry of its own (the reporter tells which) is no test: passed, nothing in it matched the
-    selection; failed, it did not load: `(file)`, with the error and place its console shows. A describe or parent test
-    that failed by itself (an `after` or `before` hook that threw) is a failure of its own, at its hook's line. A report
-    that names no file of its tests (a Node whose JUnit reporter writes no `file`) is a problem: its suites would be
-    guesses."""
-    files, own = _node_console(console)
-    tests, problems = [], []
-    cases = junit.parse_file(path, suite_from="file", locate=_node_place)
-    paths = _suite_paths(path)
-    if len(paths) != len(cases):
-        paths = [([], True)] * len(cases)
-    if not all(named for _, named in paths):
-        problems.append("the Node test runner's JUnit report names no file of its tests: progon needs a Node whose "
-                        "JUnit reporter writes the `file` attribute (Node 26 does)")
-    for test, (names, _) in zip(cases, paths):
-        name = test["name"]
-        if not names and name in files and test["suite"][0] == workdir + name:
-            if test["status"] == model.FAILED:
-                tests.append(_node_file_failure(test["suite"][0], name, console, test))
+def _read_records(path):
+    records = []
+    if not Path(path).is_file():
+        return None
+    for line in Path(path).read_text(errors="replace").splitlines():
+        try:
+            value = json.loads(line)
+        except ValueError:
             continue
-        if test["status"] == model.FAILED and "'hookFailed'" in (test.get("trace") or ""):
-            # Node names the hook ("failed running beforeEach hook"); the hook's own error is the cause
-            cause = NODE_CAUSE_RE.search(test["trace"])
-            if cause:
-                test["message"] = "%s: %s" % (test.get("message") or "a hook failed", cause.group(1).strip())
-        if names:
-            test["name"] = " > ".join(names + [name])
-        tests.append(test)
-    for file, name, hook, line, message in own:
-        suite = workdir + file
-        text = "\n".join(message)
-        tests.append(model.new_test(name, model.FAILED, [suite], message="%s: %s" % (
-            "a hook of it failed" if hook in ("-", "") else hook, message[0] if message else "failed"),
-            trace=text or None, filePath=suite, line=line, rawStatus=hook if hook not in ("-", "") else "failed",
-            extra={"ownFailure": True}))
+        if isinstance(value, dict) and isinstance(value.get("kind"), str):
+            records.append(value)
+    return records
+
+
+def _node_message(record):
+    message = record.get("message") or ""
+    note = record.get("note") or ""
+    if note and note not in message and record.get("failureType") == "hookFailed":
+        return "%s: %s" % (note, message) if message else note
+    return message or note or "failed"
+
+
+def parse_node(path, console):
+    """(tests, problems) of the records progon's reporter wrote (js_node_progress.mjs), and its console for a file
+    that did not load.
+
+    The suite is the file a test runs in (from the repository root), the name its describe and parent test names
+    and its own. A describe or a parent test is no test of its own (its subtests are; an empty one is nothing) unless
+    it failed by itself (a hook of it threw, or its body did): then it is one failure, at its own line. A file's own
+    failure (a top-level `after` that threw) is `(file)`; so is a file that did not load (its error from the console).
+    The run answers for what it ran only when the reporter recorded its end, each file whose process passed said what
+    it ran, and as many tests and describes as it said: otherwise that is a problem."""
+    records = _read_records(path)
+    if records is None:
+        return [], ["progon's reporter wrote no records of the Node test runner's run"]
+    problems = []
+    if not any(r["kind"] == "summary" for r in records):
+        problems.append("progon's reporter recorded no end of the Node test runner's run: the run, or its records, "
+                        "were cut short")
+    nodes = {}
+    for r in records:
+        if r["kind"] == "test" and isinstance(r.get("entry"), str):
+            nodes[(r["entry"], r.get("id"))] = r
+    summaries = {r.get("entry"): r.get("counts") or {} for r in records if r["kind"] == "file-summary"}
+    entries = {}
+    for r in records:
+        if r["kind"] == "entry" and isinstance(r.get("file"), str):
+            entries[r["file"]] = bool(r.get("passed"))
+    for entry, passed in sorted(entries.items()):
+        shown = _snapshot_path(entry) or entry
+        if entry not in summaries:
+            if passed:
+                problems.append("the Node test runner's process for %s ended without saying what it ran (did it exit "
+                                "before its tests?)" % shown)
+            continue
+        counts = summaries[entry]
+        mine = [n for (e, _), n in nodes.items() if e == entry]
+        got = (sum(1 for n in mine if n.get("type") != "suite"), sum(1 for n in mine if n.get("type") == "suite"))
+        if got != (counts.get("tests"), counts.get("suites")):
+            problems.append("progon's reporter recorded %d tests and %d describes of %s, the Node test runner ran %s "
+                            "and %s" % (got[0], got[1], shown, counts.get("tests"), counts.get("suites")))
+    for entry in sorted({e for e, _ in nodes} - set(entries)):
+        problems.append("the Node test runner ran tests of %s outside a process of its own (progon needs process "
+                        "isolation)" % (_snapshot_path(entry) or entry))
+
+    def names(node):
+        parts = [node.get("name") or ""]
+        parent = node.get("parent")
+        seen = set()
+        while parent and (node["entry"], parent) in nodes and parent not in seen:
+            seen.add(parent)
+            up = nodes[(node["entry"], parent)]
+            parts.insert(0, up.get("name") or "")
+            parent = up.get("parent")
+        return " > ".join(parts)
+
+    tests = []
+    ran = set()
+    for node in nodes.values():
+        entry = node["entry"]
+        suite = _snapshot_path(entry) or entry
+        ran.add(entry)
+        file = _snapshot_path(node.get("file") or "") or suite
+        container = node.get("type") == "suite" or (node.get("children") or 0) > 0
+        status = NODE_OUTCOMES.get(node.get("outcome"), model.FAILED)
+        if container:
+            if status != model.FAILED or node.get("failureType") == "subtestsFailed":
+                continue
+            place = _node_place(node.get("stack"), file, suite)
+            tests.append(model.new_test(names(node), model.FAILED, [suite], message=_node_message(node),
+                                        trace=node.get("stack") or None, filePath=place[0] or file,
+                                        line=place[1] if place[0] else node.get("line"),
+                                        rawStatus=node.get("failureType") or "failed", extra={"ownFailure": True}))
+            continue
+        fields = {"rawStatus": node.get("outcome")}
+        if status == model.SKIPPED or node.get("outcome") == "todo":
+            fields["message"] = node.get("reason") or None
+        if status == model.FAILED:
+            place = _node_place(node.get("stack"), file, suite)
+            fields.update(message=_node_message(node), trace=node.get("stack") or None,
+                          filePath=place[0] or file, line=place[1] if place[0] else node.get("line"))
+        tests.append(model.new_test(names(node), status, [suite], **fields))
+    for r in records:
+        if r["kind"] == "own" and isinstance(r.get("entry"), str):
+            suite = _snapshot_path(r["entry"]) or r["entry"]
+            place = _node_place(r.get("stack"), _snapshot_path(r.get("file") or "") or suite, suite)
+            tests.append(model.new_test("(file)", model.FAILED, [suite],
+                                        message="a hook of the file failed: %s" % _node_message(r),
+                                        trace=r.get("stack") or None, filePath=place[0] or suite,
+                                        line=place[1] if place[0] else r.get("line"),
+                                        rawStatus=r.get("failureType") or "failed", extra={"ownFailure": True}))
+    for entry, passed in sorted(entries.items()):
+        if not passed and entry not in ran and entry not in summaries:
+            suite = _snapshot_path(entry) or entry
+            tests.append(_node_file_failure(suite, console))
     return tests, problems
 
 
-def _node_file_failure(suite, file, console, case):
+def _node_file_failure(suite, console):
     """`(file)`: the error Node printed for a file it could not load (the output before progon's reporter names the
-    file), at the line of that file its error names, else unknown."""
+    file, relative to the directory the tests run in), at the line of that file its error names, else unknown."""
     lines = console.splitlines()
-    entry = next((i for i, l in enumerate(lines) if l == "PROGON-NODE file-fail %s" % file), len(lines))
+
+    def names_it(line):
+        if not line.startswith("PROGON-NODE file-fail "):
+            return False
+        shown = line[len("PROGON-NODE file-fail "):]
+        return suite == shown or suite.endswith("/" + shown)
+    entry = next((i for i, l in enumerate(lines) if names_it(l)), len(lines))
     block = []
     for line in reversed(lines[:entry]):
         if line.startswith("PROGON-NODE ") or line.startswith("  > "):
@@ -407,8 +480,8 @@ def _node_file_failure(suite, file, console, case):
             break
     if line is None:
         line = next((n for f, n in node_frames("\n".join(block)) if f == suite), None)
-    return model.new_test("(file)", model.FAILED, [suite], case.get("duration") or 0,
-                          message=message or case.get("message") or "the file did not load",
+    return model.new_test("(file)", model.FAILED, [suite],
+                          message=message or "the file did not load",
                           trace="\n".join(block).strip() or None, filePath=suite, line=line,
                           rawStatus="file-failed")
 
@@ -498,7 +571,7 @@ def _playwright_test(file, titles, spec, test, attachments):
     for result in results:
         for error in result.get("errors") or ([result["error"]] if result.get("error") else []):
             first = next((l.strip() for l in _clean(error.get("message") or "").splitlines() if l.strip()), "")
-            if BROWSER_START_RE.match(first):
+            if BROWSER_START_RE.match(first) and _not_from_the_tests(error):
                 extra["browserStart"] = first
                 break
         if "browserStart" in extra:

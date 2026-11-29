@@ -1,0 +1,4 @@
+{"kind":"test","entry":"/work/repo/app/checks/c.spec.js","id":1,"reason":"","parent":null,"file":"/work/repo/app/checks/c.spec.js","name":"in app","type":"test","children":0,"outcome":"pass","failureType":"","message":"","note":"","stack":"","line":3}
+{"kind":"file-summary","entry":"/work/repo/app/checks/c.spec.js","counts":{"tests":1,"failed":0,"passed":1,"cancelled":0,"skipped":0,"todo":0,"topLevel":1,"suites":0}}
+{"kind":"entry","file":"/work/repo/app/checks/c.spec.js","passed":true}
+{"kind":"summary","counts":{"tests":1,"failed":0,"passed":1,"cancelled":0,"skipped":0,"todo":0,"topLevel":1,"suites":0},"success":true}

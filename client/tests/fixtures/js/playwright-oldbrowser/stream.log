@@ -2,49 +2,93 @@
 Running 26 tests using 1 worker
 
   ✘   1 [chromium] › tests/app.spec.js:5:1 › shows the heading (1ms)
+PROGON-PW fail	a510cc93a867214a2ea0-0b7e9b02e2441bedc613	tests/app.spec.js [chromium]	shows the heading
   ✘   2 [chromium] › tests/app.spec.js:5:1 › shows the heading (retry #1) (1ms)
+PROGON-PW fail	a510cc93a867214a2ea0-0b7e9b02e2441bedc613	tests/app.spec.js [chromium]	shows the heading
   ✘   3 [chromium] › tests/app.spec.js:10:1 › has another title (1ms)
+PROGON-PW fail	a510cc93a867214a2ea0-f066b1b7f8f20fd8bde6	tests/app.spec.js [chromium]	has another title
   ✘   4 [chromium] › tests/app.spec.js:10:1 › has another title (retry #1) (1ms)
+PROGON-PW fail	a510cc93a867214a2ea0-f066b1b7f8f20fd8bde6	tests/app.spec.js [chromium]	has another title
   -   5 [chromium] › tests/app.spec.js:15:1 › is skipped
+PROGON-PW skip	a510cc93a867214a2ea0-4487114d023854781b1d	tests/app.spec.js [chromium]	is skipped
   ✘   6 [chromium] › tests/app.spec.js:19:1 › is flaky (24ms)
-  ✓   7 [chromium] › tests/app.spec.js:19:1 › is flaky (retry #1) (23ms)
+PROGON-PW fail	a510cc93a867214a2ea0-06d6d0b3bfdfb0c76bfd	tests/app.spec.js [chromium]	is flaky
+  ✓   7 [chromium] › tests/app.spec.js:19:1 › is flaky (retry #1) (20ms)
+PROGON-PW pass	a510cc93a867214a2ea0-06d6d0b3bfdfb0c76bfd	tests/app.spec.js [chromium]	is flaky
   -   8 [chromium] › tests/app.spec.js:25:6 › is fixme
+PROGON-PW skip	a510cc93a867214a2ea0-a771905631a91449bf57	tests/app.spec.js [chromium]	is fixme
   ✘   9 [chromium] › tests/app.spec.js:27:1 › fits wide (0ms)
+PROGON-PW fail	a510cc93a867214a2ea0-eb8d7cf5ff305dbf5237	tests/app.spec.js [chromium]	fits wide
   ✘  10 [chromium] › tests/app.spec.js:27:1 › fits wide (retry #1) (1ms)
+PROGON-PW fail	a510cc93a867214a2ea0-eb8d7cf5ff305dbf5237	tests/app.spec.js [chromium]	fits wide
   ✘  11 [chromium] › tests/app.spec.js:33:3 › group › clicks the button (1ms)
+PROGON-PW fail	a510cc93a867214a2ea0-2df4677dd355e88fad9d	tests/app.spec.js [chromium]	group > clicks the button
   ✘  12 [chromium] › tests/app.spec.js:33:3 › group › clicks the button (retry #1) (1ms)
+PROGON-PW fail	a510cc93a867214a2ea0-2df4677dd355e88fad9d	tests/app.spec.js [chromium]	group > clicks the button
   ✘  13 [chromium] › tests/app.spec.js:45:3 › hooked › first (1ms)
+PROGON-PW fail	a510cc93a867214a2ea0-42b961efb82ad049456f	tests/app.spec.js [chromium]	hooked > first
   ✘  14 [chromium] › tests/app.spec.js:45:3 › hooked › first (retry #1) (1ms)
+PROGON-PW fail	a510cc93a867214a2ea0-42b961efb82ad049456f	tests/app.spec.js [chromium]	hooked > first
   ✘  15 [chromium] › tests/app.spec.js:47:3 › hooked › second (1ms)
+PROGON-PW fail	a510cc93a867214a2ea0-49dce300c28db8e3ab47	tests/app.spec.js [chromium]	hooked > second
   ✘  16 [chromium] › tests/app.spec.js:47:3 › hooked › second (retry #1) (1ms)
+PROGON-PW fail	a510cc93a867214a2ea0-49dce300c28db8e3ab47	tests/app.spec.js [chromium]	hooked > second
   ✘  17 [chromium] › tests/app.spec.js:51:1 › fails as expected (4ms)
+PROGON-PW pass	a510cc93a867214a2ea0-8aa89ad0b6aa1e02ade0	tests/app.spec.js [chromium]	fails as expected
   ✓  18 [chromium] › tests/app.spec.js:57:1 › passes unexpectedly (0ms)
+PROGON-PW fail	a510cc93a867214a2ea0-619dc660d4769bdf71ef	tests/app.spec.js [chromium]	passes unexpectedly
   ✓  19 [chromium] › tests/app.spec.js:57:1 › passes unexpectedly (retry #1) (3ms)
+PROGON-PW fail	a510cc93a867214a2ea0-619dc660d4769bdf71ef	tests/app.spec.js [chromium]	passes unexpectedly
   ✘  20 [chromium] › tests/app.spec.js:63:1 › times out (1.0s)
+PROGON-PW fail	a510cc93a867214a2ea0-59c18dab22a4b1477683	tests/app.spec.js [chromium]	times out
   ✘  21 [chromium] › tests/app.spec.js:63:1 › times out (retry #1) (1.0s)
+PROGON-PW fail	a510cc93a867214a2ea0-59c18dab22a4b1477683	tests/app.spec.js [chromium]	times out
   ✓  22 [chromium] › tests/app.spec.js:69:1 › waits (5.0s)
+PROGON-PW pass	a510cc93a867214a2ea0-285f3a623f40a0462c35	tests/app.spec.js [chromium]	waits
   ✘  23 [narrow] › tests/app.spec.js:5:1 › shows the heading (1ms)
+PROGON-PW fail	a510cc93a867214a2ea0-e08cdf7d68ffd12149d2	tests/app.spec.js [narrow]	shows the heading
   ✘  24 [narrow] › tests/app.spec.js:5:1 › shows the heading (retry #1) (1ms)
+PROGON-PW fail	a510cc93a867214a2ea0-e08cdf7d68ffd12149d2	tests/app.spec.js [narrow]	shows the heading
   ✘  25 [narrow] › tests/app.spec.js:10:1 › has another title (1ms)
+PROGON-PW fail	a510cc93a867214a2ea0-7021297c205da3ef9304	tests/app.spec.js [narrow]	has another title
   ✘  26 [narrow] › tests/app.spec.js:10:1 › has another title (retry #1) (1ms)
+PROGON-PW fail	a510cc93a867214a2ea0-7021297c205da3ef9304	tests/app.spec.js [narrow]	has another title
   -  27 [narrow] › tests/app.spec.js:15:1 › is skipped
-  ✘  28 [narrow] › tests/app.spec.js:19:1 › is flaky (21ms)
+PROGON-PW skip	a510cc93a867214a2ea0-304d9d71fe2a183501fa	tests/app.spec.js [narrow]	is skipped
+  ✘  28 [narrow] › tests/app.spec.js:19:1 › is flaky (22ms)
+PROGON-PW fail	a510cc93a867214a2ea0-0e72e9e266e373f60938	tests/app.spec.js [narrow]	is flaky
   ✓  29 [narrow] › tests/app.spec.js:19:1 › is flaky (retry #1) (20ms)
+PROGON-PW pass	a510cc93a867214a2ea0-0e72e9e266e373f60938	tests/app.spec.js [narrow]	is flaky
   -  30 [narrow] › tests/app.spec.js:25:6 › is fixme
+PROGON-PW skip	a510cc93a867214a2ea0-ca503cc2e01425c1bad3	tests/app.spec.js [narrow]	is fixme
   ✘  31 [narrow] › tests/app.spec.js:27:1 › fits wide (0ms)
+PROGON-PW fail	a510cc93a867214a2ea0-d166019d8b5e5565bb50	tests/app.spec.js [narrow]	fits wide
   ✘  32 [narrow] › tests/app.spec.js:27:1 › fits wide (retry #1) (1ms)
+PROGON-PW fail	a510cc93a867214a2ea0-d166019d8b5e5565bb50	tests/app.spec.js [narrow]	fits wide
   ✘  33 [narrow] › tests/app.spec.js:33:3 › group › clicks the button (1ms)
+PROGON-PW fail	a510cc93a867214a2ea0-c07a8970f3fc98acb937	tests/app.spec.js [narrow]	group > clicks the button
   ✘  34 [narrow] › tests/app.spec.js:33:3 › group › clicks the button (retry #1) (1ms)
-  ✘  35 [narrow] › tests/app.spec.js:45:3 › hooked › first (1ms)
+PROGON-PW fail	a510cc93a867214a2ea0-c07a8970f3fc98acb937	tests/app.spec.js [narrow]	group > clicks the button
+  ✘  35 [narrow] › tests/app.spec.js:45:3 › hooked › first (2ms)
+PROGON-PW fail	a510cc93a867214a2ea0-ebdbd7e23b8b2a2b2c9a	tests/app.spec.js [narrow]	hooked > first
   ✘  36 [narrow] › tests/app.spec.js:45:3 › hooked › first (retry #1) (1ms)
+PROGON-PW fail	a510cc93a867214a2ea0-ebdbd7e23b8b2a2b2c9a	tests/app.spec.js [narrow]	hooked > first
   ✘  37 [narrow] › tests/app.spec.js:47:3 › hooked › second (1ms)
+PROGON-PW fail	a510cc93a867214a2ea0-bd7c857884f9a1300a3c	tests/app.spec.js [narrow]	hooked > second
   ✘  38 [narrow] › tests/app.spec.js:47:3 › hooked › second (retry #1) (1ms)
+PROGON-PW fail	a510cc93a867214a2ea0-bd7c857884f9a1300a3c	tests/app.spec.js [narrow]	hooked > second
   ✘  39 [narrow] › tests/app.spec.js:51:1 › fails as expected (4ms)
+PROGON-PW pass	a510cc93a867214a2ea0-db8f0dc69aa985b5628b	tests/app.spec.js [narrow]	fails as expected
   ✓  40 [narrow] › tests/app.spec.js:57:1 › passes unexpectedly (0ms)
+PROGON-PW fail	a510cc93a867214a2ea0-acbe48a4d99e3b1b5b71	tests/app.spec.js [narrow]	passes unexpectedly
   ✓  41 [narrow] › tests/app.spec.js:57:1 › passes unexpectedly (retry #1) (3ms)
+PROGON-PW fail	a510cc93a867214a2ea0-acbe48a4d99e3b1b5b71	tests/app.spec.js [narrow]	passes unexpectedly
   ✘  42 [narrow] › tests/app.spec.js:63:1 › times out (1.0s)
+PROGON-PW fail	a510cc93a867214a2ea0-34d32080739e9511f227	tests/app.spec.js [narrow]	times out
   ✘  43 [narrow] › tests/app.spec.js:63:1 › times out (retry #1) (1.0s)
+PROGON-PW fail	a510cc93a867214a2ea0-34d32080739e9511f227	tests/app.spec.js [narrow]	times out
   ✓  44 [narrow] › tests/app.spec.js:69:1 › waits (5.0s)
+PROGON-PW pass	a510cc93a867214a2ea0-afce43a3c168c04833bb	tests/app.spec.js [narrow]	waits
 
 
   1) [chromium] › tests/app.spec.js:5:1 › shows the heading ────────────────────────────────────────
@@ -764,4 +808,4 @@ Running 26 tests using 1 worker
     [chromium] › tests/app.spec.js:19:1 › is flaky ─────────────────────────────────────────────────
     [narrow] › tests/app.spec.js:19:1 › is flaky ───────────────────────────────────────────────────
   4 skipped
-  4 passed (23.3s)
+  4 passed (23.1s)

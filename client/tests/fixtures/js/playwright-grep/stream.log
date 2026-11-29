@@ -1,7 +1,9 @@
 
 Running 2 tests using 1 worker
 
-  ✓  1 [chromium] › tests/app.spec.js:5:1 › shows the heading (129ms)
-  ✓  2 [narrow] › tests/app.spec.js:5:1 › shows the heading (99ms)
+  ✓  1 [chromium] › tests/app.spec.js:5:1 › shows the heading (95ms)
+PROGON-PW pass	a510cc93a867214a2ea0-0b7e9b02e2441bedc613	tests/app.spec.js [chromium]	shows the heading
+  ✓  2 [narrow] › tests/app.spec.js:5:1 › shows the heading (88ms)
+PROGON-PW pass	a510cc93a867214a2ea0-e08cdf7d68ffd12149d2	tests/app.spec.js [narrow]	shows the heading
 
-  2 passed (1.1s)
+  2 passed (940ms)

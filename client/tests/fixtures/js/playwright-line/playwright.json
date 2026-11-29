@@ -4,7 +4,7 @@
       "/usr/bin/node",
       "/work/repo/node_modules/.bin/playwright",
       "test",
-      "--reporter=list,json",
+      "--reporter=list,json,/work/results/js/js_playwright_progress.cjs",
       "--pass-with-no-tests",
       "tests/app.spec.js:5",
       "--project",
@@ -105,6 +105,9 @@
       ],
       [
         "json"
+      ],
+      [
+        "/work/results/js/js_playwright_progress.cjs"
       ]
     ],
     "reportSlowTests": {
@@ -146,12 +149,12 @@
                   "workerIndex": 0,
                   "parallelIndex": 0,
                   "status": "passed",
-                  "duration": 134,
+                  "duration": 138,
                   "errors": [],
                   "stdout": [],
                   "stderr": [],
                   "retry": 0,
-                  "startTime": "2026-11-29T06:48:42.460Z",
+                  "startTime": "2026-11-29T08:04:21.793Z",
                   "annotations": [],
                   "attachments": []
                 }
@@ -169,8 +172,8 @@
   ],
   "errors": [],
   "stats": {
-    "startTime": "2026-11-29T06:48:42.093Z",
-    "duration": 597.81,
+    "startTime": "2026-11-29T08:04:21.432Z",
+    "duration": 611.573,
     "expected": 1,
     "skipped": 0,
     "unexpected": 0,
