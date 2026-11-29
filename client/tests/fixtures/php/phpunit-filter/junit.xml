@@ -1,17 +1,17 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <testsuites>
-  <testsuite name="/work/repo/phpunit.xml" tests="3" assertions="2" errors="0" failures="1" skipped="1" time="0.000856">
-    <testsuite name="unit" tests="3" assertions="2" errors="0" failures="1" skipped="1" time="0.000856">
-      <testsuite name="Sample\Tests\Unit\CalcTest" file="/work/repo/tests/Unit/CalcTest.php" tests="3" assertions="2" errors="0" failures="1" skipped="1" time="0.000856">
-        <testsuite name="Sample\Tests\Unit\CalcTest::testDoubles" tests="3" assertions="2" errors="0" failures="1" skipped="1" time="0.000856">
-          <testcase name="testDoubles with data set #0" file="/work/repo/tests/Unit/CalcTest.php" line="67" class="Sample\Tests\Unit\CalcTest" classname="Sample.Tests.Unit.CalcTest" assertions="1" time="0.000314"/>
-          <testcase name="testDoubles with data set #1" file="/work/repo/tests/Unit/CalcTest.php" line="67" class="Sample\Tests\Unit\CalcTest" classname="Sample.Tests.Unit.CalcTest" assertions="1" time="0.000355">
+  <testsuite name="/work/repo/phpunit.xml" tests="3" assertions="2" errors="0" failures="1" skipped="1" time="0.000609">
+    <testsuite name="unit" tests="3" assertions="2" errors="0" failures="1" skipped="1" time="0.000609">
+      <testsuite name="Sample\Tests\Unit\CalcTest" file="/work/repo/tests/Unit/CalcTest.php" tests="3" assertions="2" errors="0" failures="1" skipped="1" time="0.000609">
+        <testsuite name="Sample\Tests\Unit\CalcTest::testDoubles" tests="3" assertions="2" errors="0" failures="1" skipped="1" time="0.000609">
+          <testcase name="testDoubles with data set #0" file="/work/repo/tests/Unit/CalcTest.php" line="67" class="Sample\Tests\Unit\CalcTest" classname="Sample.Tests.Unit.CalcTest" assertions="1" time="0.000207"/>
+          <testcase name="testDoubles with data set #1" file="/work/repo/tests/Unit/CalcTest.php" line="67" class="Sample\Tests\Unit\CalcTest" classname="Sample.Tests.Unit.CalcTest" assertions="1" time="0.000249">
             <failure type="PHPUnit\Framework\ExpectationFailedException">Sample\Tests\Unit\CalcTest::testDoubles with data set #1
 Failed asserting that 4 is identical to 5.
 
 /work/repo/tests/Unit/CalcTest.php:72</failure>
           </testcase>
-          <testcase name="testDoubles with data set #2" file="/work/repo/tests/Unit/CalcTest.php" line="67" class="Sample\Tests\Unit\CalcTest" classname="Sample.Tests.Unit.CalcTest" assertions="0" time="0.000187">
+          <testcase name="testDoubles with data set #2" file="/work/repo/tests/Unit/CalcTest.php" line="67" class="Sample\Tests\Unit\CalcTest" classname="Sample.Tests.Unit.CalcTest" assertions="0" time="0.000152">
             <skipped/>
           </testcase>
         </testsuite>

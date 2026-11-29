@@ -9,7 +9,7 @@ Data Provider Method Finished for P\Tests\Unit\CalcTest::__pest_evaluable_it_hal
 Data Provider Method Called (P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles_dataset for test method P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles)
 Data Provider Method Finished for P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles:
 - P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles_dataset
-Test Suite Loaded (15 tests)
+Test Suite Loaded (19 tests)
 Test Runner Started
 Test Suite Sorted
 Test Suite Filtered (1 test)

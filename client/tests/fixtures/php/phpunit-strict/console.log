@@ -3,74 +3,86 @@ PHPUnit 13.4.8 by Sebastian Bergmann and contributors.
 Runtime:       PHP 8.6.0
 Configuration: /work/repo/phpunit.xml
 
-##teamcity[testCount count='18' flowId='115']
-##teamcity[testSuiteStarted name='/work/repo/phpunit.xml' flowId='115']
-##teamcity[testSuiteStarted name='unit' flowId='115']
-##teamcity[testSuiteStarted name='Sample\Tests\Unit\CalcTest' locationHint='php_qn:///work/repo/tests/Unit/CalcTest.php::\Sample\Tests\Unit\CalcTest' flowId='115']
-##teamcity[testStarted name='testAdds' locationHint='php_qn:///work/repo/tests/Unit/CalcTest.php::\Sample\Tests\Unit\CalcTest::testAdds' flowId='115']
-##teamcity[testFinished name='testAdds' duration='1' flowId='115']
-##teamcity[testStarted name='testAddsWrong' locationHint='php_qn:///work/repo/tests/Unit/CalcTest.php::\Sample\Tests\Unit\CalcTest::testAddsWrong' flowId='115']
-##teamcity[testFailed name='testAddsWrong' message='Failed asserting that 4 is identical to 5.' details='/work/repo/tests/Unit/CalcTest.php:21|n' duration='1' flowId='115']
-##teamcity[testFinished name='testAddsWrong' duration='1' flowId='115']
-##teamcity[testStarted name='testHalfOfANegativeThrows' locationHint='php_qn:///work/repo/tests/Unit/CalcTest.php::\Sample\Tests\Unit\CalcTest::testHalfOfANegativeThrows' flowId='115']
-##teamcity[testFailed name='testHalfOfANegativeThrows' message='InvalidArgumentException: negative: -2' details='/work/repo/src/Calc.php:17|n/work/repo/tests/Unit/CalcTest.php:26|n' duration='0' flowId='115']
-##teamcity[testFinished name='testHalfOfANegativeThrows' duration='0' flowId='115']
-##teamcity[testStarted name='testSkipped' locationHint='php_qn:///work/repo/tests/Unit/CalcTest.php::\Sample\Tests\Unit\CalcTest::testSkipped' flowId='115']
-##teamcity[testIgnored name='testSkipped' message='not today' duration='0' flowId='115']
-##teamcity[testFinished name='testSkipped' duration='0' flowId='115']
-##teamcity[testStarted name='testIncomplete' locationHint='php_qn:///work/repo/tests/Unit/CalcTest.php::\Sample\Tests\Unit\CalcTest::testIncomplete' flowId='115']
-##teamcity[testIgnored name='testIncomplete' message='half written' details='/work/repo/tests/Unit/CalcTest.php:36|n' duration='0' flowId='115']
-##teamcity[testFinished name='testIncomplete' duration='0' flowId='115']
-##teamcity[testStarted name='testWithoutAssertion' locationHint='php_qn:///work/repo/tests/Unit/CalcTest.php::\Sample\Tests\Unit\CalcTest::testWithoutAssertion' flowId='115']
-##teamcity[testFailed name='testWithoutAssertion' message='This test did not perform any assertions' details='' duration='0' flowId='115']
-##teamcity[testFinished name='testWithoutAssertion' duration='0' flowId='115']
-##teamcity[testStarted name='testDeprecated' locationHint='php_qn:///work/repo/tests/Unit/CalcTest.php::\Sample\Tests\Unit\CalcTest::testDeprecated' flowId='115']
-##teamcity[testFinished name='testDeprecated' duration='0' flowId='115']
-##teamcity[testSuiteStarted name='testHalves' locationHint='php_qn:///work/repo/tests/Unit/CalcTest.php::\Sample\Tests\Unit\CalcTest::testHalves' flowId='115']
-##teamcity[testStarted name='testHalves with data set "four"' locationHint='php_qn:///work/repo/tests/Unit/CalcTest.php::\Sample\Tests\Unit\CalcTest::testHalves with data set "four"' flowId='115']
-##teamcity[testFinished name='testHalves with data set "four"' duration='0' flowId='115']
-##teamcity[testStarted name='testHalves with data set "five"' locationHint='php_qn:///work/repo/tests/Unit/CalcTest.php::\Sample\Tests\Unit\CalcTest::testHalves with data set "five"' flowId='115']
-##teamcity[testFailed name='testHalves with data set "five"' message='Failed asserting that 2 is identical to 3.' details='/work/repo/tests/Unit/CalcTest.php:52|n' duration='0' flowId='115']
-##teamcity[testFinished name='testHalves with data set "five"' duration='1' flowId='115']
-##teamcity[testStarted name='testHalves with data set "six"' locationHint='php_qn:///work/repo/tests/Unit/CalcTest.php::\Sample\Tests\Unit\CalcTest::testHalves with data set "six"' flowId='115']
-##teamcity[testFinished name='testHalves with data set "six"' duration='0' flowId='115']
-##teamcity[testSuiteFinished name='testHalves' flowId='115']
-##teamcity[testStarted name='testSlowGroup' locationHint='php_qn:///work/repo/tests/Unit/CalcTest.php::\Sample\Tests\Unit\CalcTest::testSlowGroup' flowId='115']
-##teamcity[testFinished name='testSlowGroup' duration='0' flowId='115']
-##teamcity[testSuiteStarted name='testDoubles' locationHint='php_qn:///work/repo/tests/Unit/CalcTest.php::\Sample\Tests\Unit\CalcTest::testDoubles' flowId='115']
-##teamcity[testStarted name='testDoubles with data set #0' locationHint='php_qn:///work/repo/tests/Unit/CalcTest.php::\Sample\Tests\Unit\CalcTest::testDoubles with data set #0' flowId='115']
-##teamcity[testFinished name='testDoubles with data set #0' duration='0' flowId='115']
-##teamcity[testStarted name='testDoubles with data set #1' locationHint='php_qn:///work/repo/tests/Unit/CalcTest.php::\Sample\Tests\Unit\CalcTest::testDoubles with data set #1' flowId='115']
-##teamcity[testFailed name='testDoubles with data set #1' message='Failed asserting that 4 is identical to 5.' details='/work/repo/tests/Unit/CalcTest.php:72|n' duration='0' flowId='115']
-##teamcity[testFinished name='testDoubles with data set #1' duration='0' flowId='115']
-##teamcity[testStarted name='testDoubles with data set #2' locationHint='php_qn:///work/repo/tests/Unit/CalcTest.php::\Sample\Tests\Unit\CalcTest::testDoubles with data set #2' flowId='115']
-##teamcity[testIgnored name='testDoubles with data set #2' message='three is skipped' duration='0' flowId='115']
-##teamcity[testFinished name='testDoubles with data set #2' duration='0' flowId='115']
-##teamcity[testSuiteFinished name='testDoubles' flowId='115']
-##teamcity[testStarted name='testWarns' locationHint='php_qn:///work/repo/tests/Unit/CalcTest.php::\Sample\Tests\Unit\CalcTest::testWarns' flowId='115']
-##teamcity[testFinished name='testWarns' duration='0' flowId='115']
-##teamcity[testSuiteFinished name='Sample\Tests\Unit\CalcTest' flowId='115']
-##teamcity[testSuiteStarted name='Sample\Tests\Unit\SetUpTest' locationHint='php_qn:///work/repo/tests/Unit/SetUpTest.php::\Sample\Tests\Unit\SetUpTest' flowId='115']
-##teamcity[testStarted name='testNeverRuns' locationHint='php_qn:///work/repo/tests/Unit/SetUpTest.php::\Sample\Tests\Unit\SetUpTest::testNeverRuns' flowId='115']
-##teamcity[testFailed name='testNeverRuns' message='InvalidArgumentException: negative: -1' details='/work/repo/src/Calc.php:17|n/work/repo/tests/Unit/SetUpTest.php:14|n' duration='0' flowId='115']
-##teamcity[testFinished name='testNeverRuns' duration='0' flowId='115']
-##teamcity[testSuiteFinished name='Sample\Tests\Unit\SetUpTest' flowId='115']
-##teamcity[testSuiteStarted name='Sample\Tests\Unit\TraitTest' locationHint='php_qn:///work/repo/tests/Unit/TraitTest.php::\Sample\Tests\Unit\TraitTest' flowId='115']
-##teamcity[testStarted name='testHalfInATrait' locationHint='php_qn:///work/repo/tests/Unit/TraitTest.php::\Sample\Tests\Unit\TraitTest::testHalfInATrait' flowId='115']
-##teamcity[testFailed name='testHalfInATrait' message='Failed asserting that 4 is identical to 5.' details='/work/repo/tests/Support/AssertsHalves.php:14|n/work/repo/tests/Unit/TraitTest.php:16|n' duration='0' flowId='115']
-##teamcity[testFinished name='testHalfInATrait' duration='0' flowId='115']
-##teamcity[testSuiteFinished name='Sample\Tests\Unit\TraitTest' flowId='115']
-##teamcity[testSuiteFinished name='unit' flowId='115']
-##teamcity[testSuiteStarted name='other' flowId='115']
-##teamcity[testSuiteStarted name='Sample\Tests\Other\WordsTest' locationHint='php_qn:///work/repo/tests/Other/WordsTest.php::\Sample\Tests\Other\WordsTest' flowId='115']
-##teamcity[testStarted name='testShort' locationHint='php_qn:///work/repo/tests/Other/WordsTest.php::\Sample\Tests\Other\WordsTest::testShort' flowId='115']
-##teamcity[testFinished name='testShort' duration='0' flowId='115']
-##teamcity[testSuiteFinished name='Sample\Tests\Other\WordsTest' flowId='115']
-##teamcity[testSuiteFinished name='other' flowId='115']
-##teamcity[testSuiteFinished name='/work/repo/phpunit.xml' flowId='115']
-Time: 00:00.008, Memory: 20.00 MB
+##teamcity[testCount count='22' flowId='122']
+##teamcity[testSuiteStarted name='/work/repo/phpunit.xml' flowId='122']
+##teamcity[testSuiteStarted name='unit' flowId='122']
+##teamcity[testSuiteStarted name='Sample\Tests\Unit\CalcTest' locationHint='php_qn:///work/repo/tests/Unit/CalcTest.php::\Sample\Tests\Unit\CalcTest' flowId='122']
+##teamcity[testStarted name='testAdds' locationHint='php_qn:///work/repo/tests/Unit/CalcTest.php::\Sample\Tests\Unit\CalcTest::testAdds' flowId='122']
+##teamcity[testFinished name='testAdds' duration='0' flowId='122']
+##teamcity[testStarted name='testAddsWrong' locationHint='php_qn:///work/repo/tests/Unit/CalcTest.php::\Sample\Tests\Unit\CalcTest::testAddsWrong' flowId='122']
+##teamcity[testFailed name='testAddsWrong' message='Failed asserting that 4 is identical to 5.' details='/work/repo/tests/Unit/CalcTest.php:21|n' duration='0' flowId='122']
+##teamcity[testFinished name='testAddsWrong' duration='0' flowId='122']
+##teamcity[testStarted name='testHalfOfANegativeThrows' locationHint='php_qn:///work/repo/tests/Unit/CalcTest.php::\Sample\Tests\Unit\CalcTest::testHalfOfANegativeThrows' flowId='122']
+##teamcity[testFailed name='testHalfOfANegativeThrows' message='InvalidArgumentException: negative: -2' details='/work/repo/src/Calc.php:17|n/work/repo/tests/Unit/CalcTest.php:26|n' duration='0' flowId='122']
+##teamcity[testFinished name='testHalfOfANegativeThrows' duration='0' flowId='122']
+##teamcity[testStarted name='testSkipped' locationHint='php_qn:///work/repo/tests/Unit/CalcTest.php::\Sample\Tests\Unit\CalcTest::testSkipped' flowId='122']
+##teamcity[testIgnored name='testSkipped' message='not today' duration='0' flowId='122']
+##teamcity[testFinished name='testSkipped' duration='0' flowId='122']
+##teamcity[testStarted name='testIncomplete' locationHint='php_qn:///work/repo/tests/Unit/CalcTest.php::\Sample\Tests\Unit\CalcTest::testIncomplete' flowId='122']
+##teamcity[testIgnored name='testIncomplete' message='half written' details='/work/repo/tests/Unit/CalcTest.php:36|n' duration='0' flowId='122']
+##teamcity[testFinished name='testIncomplete' duration='0' flowId='122']
+##teamcity[testStarted name='testWithoutAssertion' locationHint='php_qn:///work/repo/tests/Unit/CalcTest.php::\Sample\Tests\Unit\CalcTest::testWithoutAssertion' flowId='122']
+##teamcity[testFailed name='testWithoutAssertion' message='This test did not perform any assertions' details='' duration='0' flowId='122']
+##teamcity[testFinished name='testWithoutAssertion' duration='0' flowId='122']
+##teamcity[testStarted name='testDeprecated' locationHint='php_qn:///work/repo/tests/Unit/CalcTest.php::\Sample\Tests\Unit\CalcTest::testDeprecated' flowId='122']
+##teamcity[testFinished name='testDeprecated' duration='0' flowId='122']
+##teamcity[testSuiteStarted name='testHalves' locationHint='php_qn:///work/repo/tests/Unit/CalcTest.php::\Sample\Tests\Unit\CalcTest::testHalves' flowId='122']
+##teamcity[testStarted name='testHalves with data set "four"' locationHint='php_qn:///work/repo/tests/Unit/CalcTest.php::\Sample\Tests\Unit\CalcTest::testHalves with data set "four"' flowId='122']
+##teamcity[testFinished name='testHalves with data set "four"' duration='0' flowId='122']
+##teamcity[testStarted name='testHalves with data set "five"' locationHint='php_qn:///work/repo/tests/Unit/CalcTest.php::\Sample\Tests\Unit\CalcTest::testHalves with data set "five"' flowId='122']
+##teamcity[testFailed name='testHalves with data set "five"' message='Failed asserting that 2 is identical to 3.' details='/work/repo/tests/Unit/CalcTest.php:52|n' duration='0' flowId='122']
+##teamcity[testFinished name='testHalves with data set "five"' duration='0' flowId='122']
+##teamcity[testStarted name='testHalves with data set "six"' locationHint='php_qn:///work/repo/tests/Unit/CalcTest.php::\Sample\Tests\Unit\CalcTest::testHalves with data set "six"' flowId='122']
+##teamcity[testFinished name='testHalves with data set "six"' duration='0' flowId='122']
+##teamcity[testSuiteFinished name='testHalves' flowId='122']
+##teamcity[testStarted name='testSlowGroup' locationHint='php_qn:///work/repo/tests/Unit/CalcTest.php::\Sample\Tests\Unit\CalcTest::testSlowGroup' flowId='122']
+##teamcity[testFinished name='testSlowGroup' duration='0' flowId='122']
+##teamcity[testSuiteStarted name='testDoubles' locationHint='php_qn:///work/repo/tests/Unit/CalcTest.php::\Sample\Tests\Unit\CalcTest::testDoubles' flowId='122']
+##teamcity[testStarted name='testDoubles with data set #0' locationHint='php_qn:///work/repo/tests/Unit/CalcTest.php::\Sample\Tests\Unit\CalcTest::testDoubles with data set #0' flowId='122']
+##teamcity[testFinished name='testDoubles with data set #0' duration='0' flowId='122']
+##teamcity[testStarted name='testDoubles with data set #1' locationHint='php_qn:///work/repo/tests/Unit/CalcTest.php::\Sample\Tests\Unit\CalcTest::testDoubles with data set #1' flowId='122']
+##teamcity[testFailed name='testDoubles with data set #1' message='Failed asserting that 4 is identical to 5.' details='/work/repo/tests/Unit/CalcTest.php:72|n' duration='0' flowId='122']
+##teamcity[testFinished name='testDoubles with data set #1' duration='0' flowId='122']
+##teamcity[testStarted name='testDoubles with data set #2' locationHint='php_qn:///work/repo/tests/Unit/CalcTest.php::\Sample\Tests\Unit\CalcTest::testDoubles with data set #2' flowId='122']
+##teamcity[testIgnored name='testDoubles with data set #2' message='three is skipped' duration='0' flowId='122']
+##teamcity[testFinished name='testDoubles with data set #2' duration='0' flowId='122']
+##teamcity[testSuiteFinished name='testDoubles' flowId='122']
+##teamcity[testStarted name='testWarns' locationHint='php_qn:///work/repo/tests/Unit/CalcTest.php::\Sample\Tests\Unit\CalcTest::testWarns' flowId='122']
+##teamcity[testFinished name='testWarns' duration='0' flowId='122']
+##teamcity[testStarted name='testNotices' locationHint='php_qn:///work/repo/tests/Unit/CalcTest.php::\Sample\Tests\Unit\CalcTest::testNotices' flowId='122']
+##teamcity[testFinished name='testNotices' duration='0' flowId='122']
+##teamcity[testSuiteFinished name='Sample\Tests\Unit\CalcTest' flowId='122']
+##teamcity[testSuiteStarted name='Sample\Tests\Unit\HooksTest' locationHint='php_qn:///work/repo/tests/Unit/HooksTest.php::\Sample\Tests\Unit\HooksTest' flowId='122']
+##teamcity[testStarted name='Sample\Tests\Unit\HooksTest' flowId='122']
+##teamcity[testFailed name='Sample\Tests\Unit\HooksTest' message='InvalidArgumentException: negative: -3' details='/work/repo/src/Calc.php:17|n/work/repo/tests/Unit/HooksTest.php:15|n' duration='0' flowId='122']
+##teamcity[testFinished name='Sample\Tests\Unit\HooksTest' duration='0' flowId='122']
+##teamcity[testSuiteFinished name='Sample\Tests\Unit\HooksTest' flowId='122']
+##teamcity[testSuiteStarted name='Sample\Tests\Unit\SetUpTest' locationHint='php_qn:///work/repo/tests/Unit/SetUpTest.php::\Sample\Tests\Unit\SetUpTest' flowId='122']
+##teamcity[testStarted name='testNeverRuns' locationHint='php_qn:///work/repo/tests/Unit/SetUpTest.php::\Sample\Tests\Unit\SetUpTest::testNeverRuns' flowId='122']
+##teamcity[testFailed name='testNeverRuns' message='InvalidArgumentException: negative: -1' details='/work/repo/src/Calc.php:17|n/work/repo/tests/Unit/SetUpTest.php:14|n' duration='0' flowId='122']
+##teamcity[testFinished name='testNeverRuns' duration='0' flowId='122']
+##teamcity[testSuiteFinished name='Sample\Tests\Unit\SetUpTest' flowId='122']
+##teamcity[testSuiteStarted name='Sample\Tests\Unit\SkippedClassTest' locationHint='php_qn:///work/repo/tests/Unit/SkippedClassTest.php::\Sample\Tests\Unit\SkippedClassTest' flowId='122']
+##teamcity[testIgnored name='Sample\Tests\Unit\SkippedClassTest' message='class not ready' duration='0' flowId='122']
+##teamcity[testSuiteFinished name='Sample\Tests\Unit\SkippedClassTest' message='class not ready' duration='0' flowId='122']
+##teamcity[testSuiteStarted name='Sample\Tests\Unit\TraitTest' locationHint='php_qn:///work/repo/tests/Unit/TraitTest.php::\Sample\Tests\Unit\TraitTest' flowId='122']
+##teamcity[testStarted name='testHalfInATrait' locationHint='php_qn:///work/repo/tests/Unit/TraitTest.php::\Sample\Tests\Unit\TraitTest::testHalfInATrait' flowId='122']
+##teamcity[testFailed name='testHalfInATrait' message='Failed asserting that 4 is identical to 5.' details='/work/repo/tests/Support/AssertsHalves.php:14|n/work/repo/tests/Unit/TraitTest.php:16|n' duration='0' flowId='122']
+##teamcity[testFinished name='testHalfInATrait' duration='0' flowId='122']
+##teamcity[testSuiteFinished name='Sample\Tests\Unit\TraitTest' flowId='122']
+##teamcity[testSuiteFinished name='unit' flowId='122']
+##teamcity[testSuiteStarted name='other' flowId='122']
+##teamcity[testSuiteStarted name='Sample\Tests\Other\WordsTest' locationHint='php_qn:///work/repo/tests/Other/WordsTest.php::\Sample\Tests\Other\WordsTest' flowId='122']
+##teamcity[testStarted name='testShort' locationHint='php_qn:///work/repo/tests/Other/WordsTest.php::\Sample\Tests\Other\WordsTest::testShort' flowId='122']
+##teamcity[testFinished name='testShort' duration='0' flowId='122']
+##teamcity[testStarted name='testLong' locationHint='php_qn:///work/repo/tests/Other/WordsTest.php::\Sample\Tests\Other\WordsTest::testLong' flowId='122']
+##teamcity[testFinished name='testLong' duration='0' flowId='122']
+##teamcity[testSuiteFinished name='Sample\Tests\Other\WordsTest' flowId='122']
+##teamcity[testSuiteFinished name='other' flowId='122']
+##teamcity[testSuiteFinished name='/work/repo/phpunit.xml' flowId='122']
+Time: 00:00.005, Memory: 20.00 MB
 
-There were 2 errors:
+There were 3 errors:
 
 1) Sample\Tests\Unit\CalcTest::testHalfOfANegativeThrows
 InvalidArgumentException: negative: -2
@@ -78,7 +90,13 @@ InvalidArgumentException: negative: -2
 /work/repo/src/Calc.php:17
 /work/repo/tests/Unit/CalcTest.php:26
 
-2) Sample\Tests\Unit\SetUpTest::testNeverRuns
+2) Sample\Tests\Unit\HooksTest
+InvalidArgumentException: negative: -3
+
+/work/repo/src/Calc.php:17
+/work/repo/tests/Unit/HooksTest.php:15
+
+3) Sample\Tests\Unit\SetUpTest::testNeverRuns
 InvalidArgumentException: negative: -1
 
 /work/repo/src/Calc.php:17
@@ -132,6 +150,18 @@ Triggered by:
 
 --
 
+1 test triggered 1 notice:
+
+1) /work/repo/src/Calc.php:36
+chatty() talks
+
+Triggered by:
+
+* Sample\Tests\Unit\CalcTest::testNotices
+  /work/repo/tests/Unit/CalcTest.php:85
+
+--
+
 1 test triggered 1 deprecation:
 
 1) /work/repo/src/Calc.php:24
@@ -143,4 +173,4 @@ Triggered by:
   /work/repo/tests/Unit/CalcTest.php:44
 
 ERRORS!
-Tests: 18, Assertions: 12, Errors: 2, Failures: 4, Warnings: 1, Deprecations: 1, Skipped: 2, Incomplete: 1, Risky: 1.
+Tests: 22, Assertions: 14, Errors: 3, Failures: 4, Warnings: 1, Deprecations: 1, Notices: 1, Skipped: 3, Incomplete: 1, Risky: 1.

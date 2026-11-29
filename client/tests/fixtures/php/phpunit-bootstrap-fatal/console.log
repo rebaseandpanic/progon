@@ -1,0 +1,10 @@
+
+Fatal error: Cannot redeclare class Sample\Calc (previously declared in /work/repo/src/Calc.php:7) in /work/repo/src/Calc.php on line 7
+Stack trace:
+#0 /work/repo/tests/bootstrap.php(5): require()
+#1 /work/repo/vendor/phpunit/phpunit/src/TextUI/Configuration/BootstrapLoader.php(68): include_once('/work/repo/test...')
+#2 /work/repo/vendor/phpunit/phpunit/src/TextUI/Configuration/BootstrapLoader.php(43): PHPUnit\TextUI\Configuration\BootstrapLoader->load('/work/repo/test...')
+#3 /work/repo/vendor/phpunit/phpunit/src/TextUI/Application.php(173): PHPUnit\TextUI\Configuration\BootstrapLoader->handle(Object(PHPUnit\TextUI\Configuration\Configuration))
+#4 /work/repo/vendor/phpunit/phpunit/phpunit(104): PHPUnit\TextUI\Application->run(Array)
+#5 /work/repo/vendor/bin/phpunit(122): include('/work/repo/vend...')
+#6 {main}

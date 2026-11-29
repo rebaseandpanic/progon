@@ -89,6 +89,8 @@ rows = [
     "php-phpunit unit -- --filter testSkipped",
     "php-phpunit strict",
     "php-phpunit configured",
+    "php-phpunit unit -- --exclude-group slow",
+    "php-phpunit strict -- --filter testWithoutAssertion",
     "python-files calc",
     "python-files unit",
     "python-pytest unit",

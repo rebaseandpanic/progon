@@ -34,7 +34,7 @@ declarative profile, and each test stack or mutation tool is an adapter:
 
 | Kind | Adapters |
 |---|---|
-| tests | `go` (go test -json), `dotnet` (TRX; VSTest or Microsoft.Testing.Platform), `python` (unittest, pytest), `robot` (Robot Framework output.xml), `js` (vitest, jest) |
+| tests | `go` (go test -json), `dotnet` (TRX; VSTest or Microsoft.Testing.Platform), `python` (unittest, pytest), `robot` (Robot Framework output.xml), `js` (vitest, jest), `php` (PHPUnit, Pest) |
 | mutation | `gomutants`, `stryker-js`, `stryker-net`, `mutmut`, `cosmic-ray` (mutation-testing-elements model) |
 
 ## Install

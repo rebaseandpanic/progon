@@ -132,11 +132,17 @@ PHP (PHPUnit; `runner = "pest"` for Pest; narrowing `tests/Unit -- --filter test
 in preparation; php:latest needs ext-mbstring for PHPUnit):
 
 ```toml
-[kind.unit]
+schema = 1
+root = ".."
+[defaults]
 adapter = "php"
 image = "php:latest"
 image_setup = ["apt-get update && apt-get install -y --no-install-recommends unzip git libonig-dev && docker-php-ext-install mbstring"]
 network = "grant"
+[kind.unit]
+# Pest:
+# [kind.unit.options]
+# runner = "pest"
 ```
 
 JS/TS (vitest; `runner = "jest"` for jest):

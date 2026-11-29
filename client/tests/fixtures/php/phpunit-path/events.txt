@@ -2,18 +2,22 @@ PHPUnit Started (PHPUnit 13.4.8 using PHP 8.6.0 (cli) on Linux)
 Test Runner Configured
 Bootstrap Finished (/work/repo/vendor/autoload.php)
 Event Facade Sealed
-Test Suite Loaded (1 test)
+Test Suite Loaded (2 tests)
 Test Runner Started
 Test Suite Sorted
-Test Runner Execution Started (1 test)
-Test Suite Started (CLI Arguments, 1 test)
-Test Suite Started (Sample\Tests\Other\WordsTest, 1 test)
+Test Runner Execution Started (2 tests)
+Test Suite Started (CLI Arguments, 2 tests)
+Test Suite Started (Sample\Tests\Other\WordsTest, 2 tests)
 Test Preparation Started (Sample\Tests\Other\WordsTest::testShort)
 Test Prepared (Sample\Tests\Other\WordsTest::testShort)
 Test Passed (Sample\Tests\Other\WordsTest::testShort)
 Test Finished (Sample\Tests\Other\WordsTest::testShort)
-Test Suite Finished (Sample\Tests\Other\WordsTest, 1 test)
-Test Suite Finished (CLI Arguments, 1 test)
+Test Preparation Started (Sample\Tests\Other\WordsTest::testLong)
+Test Prepared (Sample\Tests\Other\WordsTest::testLong)
+Test Passed (Sample\Tests\Other\WordsTest::testLong)
+Test Finished (Sample\Tests\Other\WordsTest::testLong)
+Test Suite Finished (Sample\Tests\Other\WordsTest, 2 tests)
+Test Suite Finished (CLI Arguments, 2 tests)
 Test Runner Execution Finished
 Test Runner Finished
 PHPUnit Finished (Shell Exit Code: 0)

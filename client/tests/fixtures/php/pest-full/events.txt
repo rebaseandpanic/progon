@@ -9,12 +9,12 @@ Data Provider Method Finished for P\Tests\Unit\CalcTest::__pest_evaluable_it_hal
 Data Provider Method Called (P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles_dataset for test method P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles)
 Data Provider Method Finished for P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles:
 - P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles_dataset
-Test Suite Loaded (15 tests)
+Test Suite Loaded (19 tests)
 Test Runner Started
 Test Suite Sorted
-Test Runner Execution Started (15 tests)
-Test Suite Started (/work/repo/phpunit.xml, 15 tests)
-Test Suite Started (unit, 15 tests)
+Test Runner Execution Started (19 tests)
+Test Suite Started (/work/repo/phpunit.xml, 19 tests)
+Test Suite Started (unit, 19 tests)
 Test Suite Started (P\Tests\Unit\CalcTest, 13 tests)
 Before First Test Method Called (P\Tests\Unit\CalcTest::setUpBeforeClass)
 Before First Test Method Finished:
@@ -180,7 +180,7 @@ After Last Test Method Called (P\Tests\Unit\CalcTest::tearDownAfterClass)
 After Last Test Method Finished:
 - P\Tests\Unit\CalcTest::tearDownAfterClass
 Test Suite Finished (P\Tests\Unit\CalcTest, 13 tests)
-Test Suite Started (P\Tests\Unit\WordsTest, 2 tests)
+Test Suite Started (P\Tests\Unit\WordsTest, 6 tests)
 Before First Test Method Called (P\Tests\Unit\WordsTest::setUpBeforeClass)
 Before First Test Method Finished:
 - P\Tests\Unit\WordsTest::setUpBeforeClass
@@ -208,12 +208,60 @@ After Test Method Called (P\Tests\Unit\WordsTest::tearDown)
 After Test Method Finished:
 - P\Tests\Unit\WordsTest::tearDown
 Test Finished (P\Tests\Unit\WordsTest::__pest_evaluable_it_knows_a_long_word)
+Test Preparation Started (P\Tests\Unit\WordsTest::__pest_evaluable_has__cache)
+Before Test Method Called (P\Tests\Unit\WordsTest::setUp)
+Before Test Method Finished:
+- P\Tests\Unit\WordsTest::setUp
+Test Prepared (P\Tests\Unit\WordsTest::__pest_evaluable_has__cache)
+Test Skipped (P\Tests\Unit\WordsTest::__pest_evaluable_has__cache)
+cache unavailable
+After Test Method Called (P\Tests\Unit\WordsTest::tearDown)
+After Test Method Finished:
+- P\Tests\Unit\WordsTest::tearDown
+Test Finished (P\Tests\Unit\WordsTest::__pest_evaluable_has__cache)
+Test Preparation Started (P\Tests\Unit\WordsTest::__pest_evaluable_🔑_key)
+Before Test Method Called (P\Tests\Unit\WordsTest::setUp)
+Before Test Method Finished:
+- P\Tests\Unit\WordsTest::setUp
+Test Prepared (P\Tests\Unit\WordsTest::__pest_evaluable_🔑_key)
+Test Skipped (P\Tests\Unit\WordsTest::__pest_evaluable_🔑_key)
+no key
+After Test Method Called (P\Tests\Unit\WordsTest::tearDown)
+After Test Method Finished:
+- P\Tests\Unit\WordsTest::tearDown
+Test Finished (P\Tests\Unit\WordsTest::__pest_evaluable_🔑_key)
+Test Preparation Started (P\Tests\Unit\WordsTest::__pest_evaluable_no_assertion)
+Before Test Method Called (P\Tests\Unit\WordsTest::setUp)
+Before Test Method Finished:
+- P\Tests\Unit\WordsTest::setUp
+Test Prepared (P\Tests\Unit\WordsTest::__pest_evaluable_no_assertion)
+Post Condition Method Called (P\Tests\Unit\WordsTest::__MarkTestIncompleteIfSnapshotHaveChanged)
+Post Condition Method Finished:
+- P\Tests\Unit\WordsTest::__MarkTestIncompleteIfSnapshotHaveChanged
+After Test Method Called (P\Tests\Unit\WordsTest::tearDown)
+After Test Method Finished:
+- P\Tests\Unit\WordsTest::tearDown
+Test Passed (P\Tests\Unit\WordsTest::__pest_evaluable_no_assertion)
+Test Considered Risky (P\Tests\Unit\WordsTest::__pest_evaluable_no_assertion)
+This test did not perform any assertions
+Test Finished (P\Tests\Unit\WordsTest::__pest_evaluable_no_assertion)
+Test Preparation Started (P\Tests\Unit\WordsTest::__pest_evaluable_later)
+Before Test Method Called (P\Tests\Unit\WordsTest::setUp)
+Before Test Method Finished:
+- P\Tests\Unit\WordsTest::setUp
+Test Prepared (P\Tests\Unit\WordsTest::__pest_evaluable_later)
+Test Marked Incomplete (P\Tests\Unit\WordsTest::__pest_evaluable_later)
+not yet
+After Test Method Called (P\Tests\Unit\WordsTest::tearDown)
+After Test Method Finished:
+- P\Tests\Unit\WordsTest::tearDown
+Test Finished (P\Tests\Unit\WordsTest::__pest_evaluable_later)
 After Last Test Method Called (P\Tests\Unit\WordsTest::tearDownAfterClass)
 After Last Test Method Finished:
 - P\Tests\Unit\WordsTest::tearDownAfterClass
-Test Suite Finished (P\Tests\Unit\WordsTest, 2 tests)
-Test Suite Finished (unit, 15 tests)
-Test Suite Finished (/work/repo/phpunit.xml, 15 tests)
+Test Suite Finished (P\Tests\Unit\WordsTest, 6 tests)
+Test Suite Finished (unit, 19 tests)
+Test Suite Finished (/work/repo/phpunit.xml, 19 tests)
 Test Runner Execution Finished
 Test Runner Finished
 PHPUnit Finished (Shell Exit Code: 2)

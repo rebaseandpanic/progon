@@ -12,4 +12,9 @@ final class WordsTest extends TestCase
     {
         $this->assertTrue(strlen('ab') < 4);
     }
+
+    public function testLong(): void
+    {
+        $this->assertGreaterThan(3, strlen('abcdef'));
+    }
 }

@@ -1,0 +1,267 @@
+Test Runner Configured
+PHPUnit Started (PHPUnit 13.4.7 using PHP 8.6.0 (cli) on Linux)
+Test Runner Configured
+Bootstrap Finished (/work/repo/php app/vendor/autoload.php)
+Event Facade Sealed
+Data Provider Method Called (P\Tests\Unit\CalcTest::__pest_evaluable_it_halves_dataset for test method P\Tests\Unit\CalcTest::__pest_evaluable_it_halves)
+Data Provider Method Finished for P\Tests\Unit\CalcTest::__pest_evaluable_it_halves:
+- P\Tests\Unit\CalcTest::__pest_evaluable_it_halves_dataset
+Data Provider Method Called (P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles_dataset for test method P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles)
+Data Provider Method Finished for P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles:
+- P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles_dataset
+Test Suite Loaded (19 tests)
+Test Runner Started
+Test Suite Sorted
+Test Runner Execution Started (19 tests)
+Test Suite Started (/work/repo/php app/phpunit.xml, 19 tests)
+Test Suite Started (unit, 19 tests)
+Test Suite Started (P\Tests\Unit\CalcTest, 13 tests)
+Before First Test Method Called (P\Tests\Unit\CalcTest::setUpBeforeClass)
+Before First Test Method Finished:
+- P\Tests\Unit\CalcTest::setUpBeforeClass
+Test Preparation Started (P\Tests\Unit\CalcTest::__pest_evaluable_adds)
+Before Test Method Called (P\Tests\Unit\CalcTest::setUp)
+Before Test Method Finished:
+- P\Tests\Unit\CalcTest::setUp
+Test Prepared (P\Tests\Unit\CalcTest::__pest_evaluable_adds)
+Post Condition Method Called (P\Tests\Unit\CalcTest::__MarkTestIncompleteIfSnapshotHaveChanged)
+Post Condition Method Finished:
+- P\Tests\Unit\CalcTest::__MarkTestIncompleteIfSnapshotHaveChanged
+After Test Method Called (P\Tests\Unit\CalcTest::tearDown)
+After Test Method Finished:
+- P\Tests\Unit\CalcTest::tearDown
+Test Passed (P\Tests\Unit\CalcTest::__pest_evaluable_adds)
+Test Finished (P\Tests\Unit\CalcTest::__pest_evaluable_adds)
+Test Preparation Started (P\Tests\Unit\CalcTest::__pest_evaluable_it_adds_wrong)
+Before Test Method Called (P\Tests\Unit\CalcTest::setUp)
+Before Test Method Finished:
+- P\Tests\Unit\CalcTest::setUp
+Test Prepared (P\Tests\Unit\CalcTest::__pest_evaluable_it_adds_wrong)
+Test Failed (P\Tests\Unit\CalcTest::__pest_evaluable_it_adds_wrong)
+Failed asserting that 4 is identical to 5.
+After Test Method Called (P\Tests\Unit\CalcTest::tearDown)
+After Test Method Finished:
+- P\Tests\Unit\CalcTest::tearDown
+Test Finished (P\Tests\Unit\CalcTest::__pest_evaluable_it_adds_wrong)
+Test Preparation Started (P\Tests\Unit\CalcTest::__pest_evaluable_it_throws_on_a_negative_half)
+Before Test Method Called (P\Tests\Unit\CalcTest::setUp)
+Before Test Method Finished:
+- P\Tests\Unit\CalcTest::setUp
+Test Prepared (P\Tests\Unit\CalcTest::__pest_evaluable_it_throws_on_a_negative_half)
+Test Errored (P\Tests\Unit\CalcTest::__pest_evaluable_it_throws_on_a_negative_half)
+negative: -2
+After Test Method Called (P\Tests\Unit\CalcTest::tearDown)
+After Test Method Finished:
+- P\Tests\Unit\CalcTest::tearDown
+Test Finished (P\Tests\Unit\CalcTest::__pest_evaluable_it_throws_on_a_negative_half)
+Test Preparation Started (P\Tests\Unit\CalcTest::__pest_evaluable_skipped)
+Before Test Method Called (P\Tests\Unit\CalcTest::setUp)
+Before Test Method Finished:
+- P\Tests\Unit\CalcTest::setUp
+Test Prepared (P\Tests\Unit\CalcTest::__pest_evaluable_skipped)
+Test Skipped (P\Tests\Unit\CalcTest::__pest_evaluable_skipped)
+not today
+After Test Method Called (P\Tests\Unit\CalcTest::tearDown)
+After Test Method Finished:
+- P\Tests\Unit\CalcTest::tearDown
+Test Finished (P\Tests\Unit\CalcTest::__pest_evaluable_skipped)
+Test Preparation Started (P\Tests\Unit\CalcTest::__pest_evaluable_todo)
+Before Test Method Called (P\Tests\Unit\CalcTest::setUp)
+Before Test Method Finished:
+- P\Tests\Unit\CalcTest::setUp
+Test Prepared (P\Tests\Unit\CalcTest::__pest_evaluable_todo)
+Test Skipped (P\Tests\Unit\CalcTest::__pest_evaluable_todo)
+__TODO__
+After Test Method Called (P\Tests\Unit\CalcTest::tearDown)
+After Test Method Finished:
+- P\Tests\Unit\CalcTest::tearDown
+Test Finished (P\Tests\Unit\CalcTest::__pest_evaluable_todo)
+Test Suite for Test Method with Data Provider Started (P\Tests\Unit\CalcTest::__pest_evaluable_it_halves, 3 data sets)
+Test Preparation Started (P\Tests\Unit\CalcTest::__pest_evaluable_it_halves#dataset "four")
+Before Test Method Called (P\Tests\Unit\CalcTest::setUp)
+Before Test Method Finished:
+- P\Tests\Unit\CalcTest::setUp
+Test Prepared (P\Tests\Unit\CalcTest::__pest_evaluable_it_halves#dataset "four")
+Post Condition Method Called (P\Tests\Unit\CalcTest::__MarkTestIncompleteIfSnapshotHaveChanged)
+Post Condition Method Finished:
+- P\Tests\Unit\CalcTest::__MarkTestIncompleteIfSnapshotHaveChanged
+After Test Method Called (P\Tests\Unit\CalcTest::tearDown)
+After Test Method Finished:
+- P\Tests\Unit\CalcTest::tearDown
+Test Passed (P\Tests\Unit\CalcTest::__pest_evaluable_it_halves#dataset "four")
+Test Finished (P\Tests\Unit\CalcTest::__pest_evaluable_it_halves#dataset "four")
+Test Preparation Started (P\Tests\Unit\CalcTest::__pest_evaluable_it_halves#dataset "five")
+Before Test Method Called (P\Tests\Unit\CalcTest::setUp)
+Before Test Method Finished:
+- P\Tests\Unit\CalcTest::setUp
+Test Prepared (P\Tests\Unit\CalcTest::__pest_evaluable_it_halves#dataset "five")
+Test Failed (P\Tests\Unit\CalcTest::__pest_evaluable_it_halves#dataset "five")
+Failed asserting that 2 is identical to 3.
+After Test Method Called (P\Tests\Unit\CalcTest::tearDown)
+After Test Method Finished:
+- P\Tests\Unit\CalcTest::tearDown
+Test Finished (P\Tests\Unit\CalcTest::__pest_evaluable_it_halves#dataset "five")
+Test Preparation Started (P\Tests\Unit\CalcTest::__pest_evaluable_it_halves#dataset "six")
+Before Test Method Called (P\Tests\Unit\CalcTest::setUp)
+Before Test Method Finished:
+- P\Tests\Unit\CalcTest::setUp
+Test Prepared (P\Tests\Unit\CalcTest::__pest_evaluable_it_halves#dataset "six")
+Post Condition Method Called (P\Tests\Unit\CalcTest::__MarkTestIncompleteIfSnapshotHaveChanged)
+Post Condition Method Finished:
+- P\Tests\Unit\CalcTest::__MarkTestIncompleteIfSnapshotHaveChanged
+After Test Method Called (P\Tests\Unit\CalcTest::tearDown)
+After Test Method Finished:
+- P\Tests\Unit\CalcTest::tearDown
+Test Passed (P\Tests\Unit\CalcTest::__pest_evaluable_it_halves#dataset "six")
+Test Finished (P\Tests\Unit\CalcTest::__pest_evaluable_it_halves#dataset "six")
+Test Suite for Test Method with Data Provider Finished (P\Tests\Unit\CalcTest::__pest_evaluable_it_halves, 3 data sets)
+Test Preparation Started (P\Tests\Unit\CalcTest::__pest_evaluable_slow_group)
+Before Test Method Called (P\Tests\Unit\CalcTest::setUp)
+Before Test Method Finished:
+- P\Tests\Unit\CalcTest::setUp
+Test Prepared (P\Tests\Unit\CalcTest::__pest_evaluable_slow_group)
+Post Condition Method Called (P\Tests\Unit\CalcTest::__MarkTestIncompleteIfSnapshotHaveChanged)
+Post Condition Method Finished:
+- P\Tests\Unit\CalcTest::__MarkTestIncompleteIfSnapshotHaveChanged
+After Test Method Called (P\Tests\Unit\CalcTest::tearDown)
+After Test Method Finished:
+- P\Tests\Unit\CalcTest::tearDown
+Test Passed (P\Tests\Unit\CalcTest::__pest_evaluable_slow_group)
+Test Finished (P\Tests\Unit\CalcTest::__pest_evaluable_slow_group)
+Test Suite for Test Method with Data Provider Started (P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles, 3 data sets)
+Test Preparation Started (P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles#(1, 2))
+Before Test Method Called (P\Tests\Unit\CalcTest::setUp)
+Before Test Method Finished:
+- P\Tests\Unit\CalcTest::setUp
+Test Prepared (P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles#(1, 2))
+Post Condition Method Called (P\Tests\Unit\CalcTest::__MarkTestIncompleteIfSnapshotHaveChanged)
+Post Condition Method Finished:
+- P\Tests\Unit\CalcTest::__MarkTestIncompleteIfSnapshotHaveChanged
+After Test Method Called (P\Tests\Unit\CalcTest::tearDown)
+After Test Method Finished:
+- P\Tests\Unit\CalcTest::tearDown
+Test Passed (P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles#(1, 2))
+Test Finished (P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles#(1, 2))
+Test Preparation Started (P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles#(2, 5))
+Before Test Method Called (P\Tests\Unit\CalcTest::setUp)
+Before Test Method Finished:
+- P\Tests\Unit\CalcTest::setUp
+Test Prepared (P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles#(2, 5))
+Test Failed (P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles#(2, 5))
+Failed asserting that 4 is identical to 5.
+After Test Method Called (P\Tests\Unit\CalcTest::tearDown)
+After Test Method Finished:
+- P\Tests\Unit\CalcTest::tearDown
+Test Finished (P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles#(2, 5))
+Test Preparation Started (P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles#(3, 6))
+Before Test Method Called (P\Tests\Unit\CalcTest::setUp)
+Before Test Method Finished:
+- P\Tests\Unit\CalcTest::setUp
+Test Prepared (P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles#(3, 6))
+Test Skipped (P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles#(3, 6))
+three is skipped
+After Test Method Called (P\Tests\Unit\CalcTest::tearDown)
+After Test Method Finished:
+- P\Tests\Unit\CalcTest::tearDown
+Test Finished (P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles#(3, 6))
+Test Suite for Test Method with Data Provider Finished (P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles, 3 data sets)
+Test Preparation Started (P\Tests\Unit\CalcTest::__pest_evaluable_half_through_a_helper)
+Before Test Method Called (P\Tests\Unit\CalcTest::setUp)
+Before Test Method Finished:
+- P\Tests\Unit\CalcTest::setUp
+Test Prepared (P\Tests\Unit\CalcTest::__pest_evaluable_half_through_a_helper)
+Test Failed (P\Tests\Unit\CalcTest::__pest_evaluable_half_through_a_helper)
+Failed asserting that 4 is identical to 5.
+After Test Method Called (P\Tests\Unit\CalcTest::tearDown)
+After Test Method Finished:
+- P\Tests\Unit\CalcTest::tearDown
+Test Finished (P\Tests\Unit\CalcTest::__pest_evaluable_half_through_a_helper)
+After Last Test Method Called (P\Tests\Unit\CalcTest::tearDownAfterClass)
+After Last Test Method Finished:
+- P\Tests\Unit\CalcTest::tearDownAfterClass
+Test Suite Finished (P\Tests\Unit\CalcTest, 13 tests)
+Test Suite Started (P\Tests\Unit\WordsTest, 6 tests)
+Before First Test Method Called (P\Tests\Unit\WordsTest::setUpBeforeClass)
+Before First Test Method Finished:
+- P\Tests\Unit\WordsTest::setUpBeforeClass
+Test Preparation Started (P\Tests\Unit\WordsTest::__pest_evaluable_a_short_word)
+Before Test Method Called (P\Tests\Unit\WordsTest::setUp)
+Before Test Method Finished:
+- P\Tests\Unit\WordsTest::setUp
+Test Prepared (P\Tests\Unit\WordsTest::__pest_evaluable_a_short_word)
+Post Condition Method Called (P\Tests\Unit\WordsTest::__MarkTestIncompleteIfSnapshotHaveChanged)
+Post Condition Method Finished:
+- P\Tests\Unit\WordsTest::__MarkTestIncompleteIfSnapshotHaveChanged
+After Test Method Called (P\Tests\Unit\WordsTest::tearDown)
+After Test Method Finished:
+- P\Tests\Unit\WordsTest::tearDown
+Test Passed (P\Tests\Unit\WordsTest::__pest_evaluable_a_short_word)
+Test Finished (P\Tests\Unit\WordsTest::__pest_evaluable_a_short_word)
+Test Preparation Started (P\Tests\Unit\WordsTest::__pest_evaluable_it_knows_a_long_word)
+Before Test Method Called (P\Tests\Unit\WordsTest::setUp)
+Before Test Method Finished:
+- P\Tests\Unit\WordsTest::setUp
+Test Prepared (P\Tests\Unit\WordsTest::__pest_evaluable_it_knows_a_long_word)
+Test Failed (P\Tests\Unit\WordsTest::__pest_evaluable_it_knows_a_long_word)
+Failed asserting that 6 is less than 4.
+After Test Method Called (P\Tests\Unit\WordsTest::tearDown)
+After Test Method Finished:
+- P\Tests\Unit\WordsTest::tearDown
+Test Finished (P\Tests\Unit\WordsTest::__pest_evaluable_it_knows_a_long_word)
+Test Preparation Started (P\Tests\Unit\WordsTest::__pest_evaluable_has__cache)
+Before Test Method Called (P\Tests\Unit\WordsTest::setUp)
+Before Test Method Finished:
+- P\Tests\Unit\WordsTest::setUp
+Test Prepared (P\Tests\Unit\WordsTest::__pest_evaluable_has__cache)
+Test Skipped (P\Tests\Unit\WordsTest::__pest_evaluable_has__cache)
+cache unavailable
+After Test Method Called (P\Tests\Unit\WordsTest::tearDown)
+After Test Method Finished:
+- P\Tests\Unit\WordsTest::tearDown
+Test Finished (P\Tests\Unit\WordsTest::__pest_evaluable_has__cache)
+Test Preparation Started (P\Tests\Unit\WordsTest::__pest_evaluable_🔑_key)
+Before Test Method Called (P\Tests\Unit\WordsTest::setUp)
+Before Test Method Finished:
+- P\Tests\Unit\WordsTest::setUp
+Test Prepared (P\Tests\Unit\WordsTest::__pest_evaluable_🔑_key)
+Test Skipped (P\Tests\Unit\WordsTest::__pest_evaluable_🔑_key)
+no key
+After Test Method Called (P\Tests\Unit\WordsTest::tearDown)
+After Test Method Finished:
+- P\Tests\Unit\WordsTest::tearDown
+Test Finished (P\Tests\Unit\WordsTest::__pest_evaluable_🔑_key)
+Test Preparation Started (P\Tests\Unit\WordsTest::__pest_evaluable_no_assertion)
+Before Test Method Called (P\Tests\Unit\WordsTest::setUp)
+Before Test Method Finished:
+- P\Tests\Unit\WordsTest::setUp
+Test Prepared (P\Tests\Unit\WordsTest::__pest_evaluable_no_assertion)
+Post Condition Method Called (P\Tests\Unit\WordsTest::__MarkTestIncompleteIfSnapshotHaveChanged)
+Post Condition Method Finished:
+- P\Tests\Unit\WordsTest::__MarkTestIncompleteIfSnapshotHaveChanged
+After Test Method Called (P\Tests\Unit\WordsTest::tearDown)
+After Test Method Finished:
+- P\Tests\Unit\WordsTest::tearDown
+Test Passed (P\Tests\Unit\WordsTest::__pest_evaluable_no_assertion)
+Test Considered Risky (P\Tests\Unit\WordsTest::__pest_evaluable_no_assertion)
+This test did not perform any assertions
+Test Finished (P\Tests\Unit\WordsTest::__pest_evaluable_no_assertion)
+Test Preparation Started (P\Tests\Unit\WordsTest::__pest_evaluable_later)
+Before Test Method Called (P\Tests\Unit\WordsTest::setUp)
+Before Test Method Finished:
+- P\Tests\Unit\WordsTest::setUp
+Test Prepared (P\Tests\Unit\WordsTest::__pest_evaluable_later)
+Test Marked Incomplete (P\Tests\Unit\WordsTest::__pest_evaluable_later)
+not yet
+After Test Method Called (P\Tests\Unit\WordsTest::tearDown)
+After Test Method Finished:
+- P\Tests\Unit\WordsTest::tearDown
+Test Finished (P\Tests\Unit\WordsTest::__pest_evaluable_later)
+After Last Test Method Called (P\Tests\Unit\WordsTest::tearDownAfterClass)
+After Last Test Method Finished:
+- P\Tests\Unit\WordsTest::tearDownAfterClass
+Test Suite Finished (P\Tests\Unit\WordsTest, 6 tests)
+Test Suite Finished (unit, 19 tests)
+Test Suite Finished (/work/repo/php app/phpunit.xml, 19 tests)
+Test Runner Execution Finished
+Test Runner Finished
+PHPUnit Finished (Shell Exit Code: 2)

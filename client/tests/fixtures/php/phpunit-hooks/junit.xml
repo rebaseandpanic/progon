@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites>
+  <testsuite name="CLI Arguments" tests="2" assertions="2" errors="0" failures="0" skipped="0" time="0.000205">
+    <testsuite name="Sample\Tests\Unit\HooksTest" file="/work/repo/tests/Unit/HooksTest.php" tests="0" assertions="0" errors="0" failures="0" skipped="0" time="0.000000"/>
+    <testsuite name="Sample\Tests\Other\WordsTest" file="/work/repo/tests/Other/WordsTest.php" tests="2" assertions="2" errors="0" failures="0" skipped="0" time="0.000205">
+      <testcase name="testShort" file="/work/repo/tests/Other/WordsTest.php" line="11" class="Sample\Tests\Other\WordsTest" classname="Sample.Tests.Other.WordsTest" assertions="1" time="0.000126"/>
+      <testcase name="testLong" file="/work/repo/tests/Other/WordsTest.php" line="16" class="Sample\Tests\Other\WordsTest" classname="Sample.Tests.Other.WordsTest" assertions="1" time="0.000079"/>
+    </testsuite>
+  </testsuite>
+</testsuites>

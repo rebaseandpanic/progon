@@ -5,7 +5,7 @@ Event Facade Sealed
 Data Provider Method Called (Sample\Tests\Unit\CalcTest::halves for test method Sample\Tests\Unit\CalcTest::testHalves)
 Data Provider Method Finished for Sample\Tests\Unit\CalcTest::testHalves:
 - Sample\Tests\Unit\CalcTest::halves
-Test Suite Loaded (16 tests)
+Test Suite Loaded (20 tests)
 Test Runner Started
 Test Suite Sorted
 Test Suite Filtered (1 test)

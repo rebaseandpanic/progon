@@ -1,0 +1,30 @@
+PHPUnit Started (PHPUnit 13.4.8 using PHP 8.6.0 (cli) on Linux)
+Test Runner Configured
+Bootstrap Finished (/work/repo/vendor/autoload.php)
+Event Facade Sealed
+Test Suite Loaded (3 tests)
+Test Runner Started
+Test Suite Sorted
+Test Runner Execution Started (3 tests)
+Test Suite Started (CLI Arguments, 3 tests)
+Test Suite Started (Sample\Tests\Unit\HooksTest, 1 test)
+Before First Test Method Called (Sample\Tests\Unit\HooksTest::setUpBeforeClass)
+Before First Test Method Errored (Sample\Tests\Unit\HooksTest::setUpBeforeClass)
+negative: -3
+Before First Test Method Finished:
+- Sample\Tests\Unit\HooksTest::setUpBeforeClass
+Test Suite Finished (Sample\Tests\Unit\HooksTest, 1 test)
+Test Suite Started (Sample\Tests\Other\WordsTest, 2 tests)
+Test Preparation Started (Sample\Tests\Other\WordsTest::testShort)
+Test Prepared (Sample\Tests\Other\WordsTest::testShort)
+Test Passed (Sample\Tests\Other\WordsTest::testShort)
+Test Finished (Sample\Tests\Other\WordsTest::testShort)
+Test Preparation Started (Sample\Tests\Other\WordsTest::testLong)
+Test Prepared (Sample\Tests\Other\WordsTest::testLong)
+Test Passed (Sample\Tests\Other\WordsTest::testLong)
+Test Finished (Sample\Tests\Other\WordsTest::testLong)
+Test Suite Finished (Sample\Tests\Other\WordsTest, 2 tests)
+Test Suite Finished (CLI Arguments, 3 tests)
+Test Runner Execution Finished
+Test Runner Finished
+PHPUnit Finished (Shell Exit Code: 2)

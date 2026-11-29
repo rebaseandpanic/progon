@@ -1,15 +1,15 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <testsuites>
-  <testsuite name="/work/repo/phpunit.xml" tests="3" assertions="2" errors="0" failures="1" skipped="1" time="0.005124">
-    <testsuite name="unit" tests="3" assertions="2" errors="0" failures="1" skipped="1" time="0.005124">
-      <testsuite name="Tests\Unit\CalcTest" file="tests/Unit/CalcTest.php" tests="3" assertions="2" errors="0" failures="1" skipped="1" time="0.005124">
-        <testsuite name="it doubles" tests="3" assertions="2" errors="0" failures="1" skipped="1" time="0.005124">
-          <testcase name="it doubles with data set &quot;(1, 2)&quot;" file="tests/Unit/CalcTest.php::it doubles with data set &quot;(1, 2)&quot;" class="Tests\Unit\CalcTest" classname="Tests.Unit.CalcTest" assertions="1" time="0.002472"/>
-          <testcase name="it doubles with data set &quot;(2, 5)&quot;" file="tests/Unit/CalcTest.php::it doubles with data set &quot;(2, 5)&quot;" class="Tests\Unit\CalcTest" classname="Tests.Unit.CalcTest" assertions="1" time="0.002273">
+  <testsuite name="/work/repo/phpunit.xml" tests="3" assertions="2" errors="0" failures="1" skipped="1" time="0.005681">
+    <testsuite name="unit" tests="3" assertions="2" errors="0" failures="1" skipped="1" time="0.005681">
+      <testsuite name="Tests\Unit\CalcTest" file="tests/Unit/CalcTest.php" tests="3" assertions="2" errors="0" failures="1" skipped="1" time="0.005681">
+        <testsuite name="it doubles" tests="3" assertions="2" errors="0" failures="1" skipped="1" time="0.005681">
+          <testcase name="it doubles with data set &quot;(1, 2)&quot;" file="tests/Unit/CalcTest.php::it doubles with data set &quot;(1, 2)&quot;" class="Tests\Unit\CalcTest" classname="Tests.Unit.CalcTest" assertions="1" time="0.002995"/>
+          <testcase name="it doubles with data set &quot;(2, 5)&quot;" file="tests/Unit/CalcTest.php::it doubles with data set &quot;(2, 5)&quot;" class="Tests\Unit\CalcTest" classname="Tests.Unit.CalcTest" assertions="1" time="0.002359">
             <failure type="PHPUnit\Framework\ExpectationFailedException">it doubles with data set "(2, 5)"Failed asserting that 4 is identical to 5.
 at tests/Unit/CalcTest.php:35</failure>
           </testcase>
-          <testcase name="it doubles with data set &quot;(3, 6)&quot;" file="tests/Unit/CalcTest.php::it doubles with data set &quot;(3, 6)&quot;" class="Tests\Unit\CalcTest" classname="Tests.Unit.CalcTest" assertions="0" time="0.000380">
+          <testcase name="it doubles with data set &quot;(3, 6)&quot;" file="tests/Unit/CalcTest.php::it doubles with data set &quot;(3, 6)&quot;" class="Tests\Unit\CalcTest" classname="Tests.Unit.CalcTest" assertions="0" time="0.000326">
             <skipped/>
           </testcase>
         </testsuite>

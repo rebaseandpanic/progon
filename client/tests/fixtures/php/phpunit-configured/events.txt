@@ -8,13 +8,13 @@ Data Provider Method Finished for Sample\Tests\Unit\CalcTest::testHalves:
 Data Provider Method Called (Sample\Tests\Unit\CalcTest::doubles for test method Sample\Tests\Unit\CalcTest::testDoubles)
 Data Provider Method Finished for Sample\Tests\Unit\CalcTest::testDoubles:
 - Sample\Tests\Unit\CalcTest::doubles
-Test Suite Loaded (18 tests)
+Test Suite Loaded (22 tests)
 Test Runner Started
 Test Suite Sorted
-Test Runner Execution Started (18 tests)
-Test Suite Started (/work/repo/strict.xml, 18 tests)
-Test Suite Started (unit, 17 tests)
-Test Suite Started (Sample\Tests\Unit\CalcTest, 15 tests)
+Test Runner Execution Started (22 tests)
+Test Suite Started (/work/repo/strict.xml, 22 tests)
+Test Suite Started (unit, 20 tests)
+Test Suite Started (Sample\Tests\Unit\CalcTest, 16 tests)
 Test Preparation Started (Sample\Tests\Unit\CalcTest::testAdds)
 Test Prepared (Sample\Tests\Unit\CalcTest::testAdds)
 Test Passed (Sample\Tests\Unit\CalcTest::testAdds)
@@ -92,7 +92,20 @@ Test Triggered Warning (Sample\Tests\Unit\CalcTest::testWarns) in /work/repo/src
 loud() is noisy
 Test Passed (Sample\Tests\Unit\CalcTest::testWarns)
 Test Finished (Sample\Tests\Unit\CalcTest::testWarns)
-Test Suite Finished (Sample\Tests\Unit\CalcTest, 15 tests)
+Test Preparation Started (Sample\Tests\Unit\CalcTest::testNotices)
+Test Prepared (Sample\Tests\Unit\CalcTest::testNotices)
+Test Triggered Notice (Sample\Tests\Unit\CalcTest::testNotices) in /work/repo/src/Calc.php:36
+chatty() talks
+Test Passed (Sample\Tests\Unit\CalcTest::testNotices)
+Test Finished (Sample\Tests\Unit\CalcTest::testNotices)
+Test Suite Finished (Sample\Tests\Unit\CalcTest, 16 tests)
+Test Suite Started (Sample\Tests\Unit\HooksTest, 1 test)
+Before First Test Method Called (Sample\Tests\Unit\HooksTest::setUpBeforeClass)
+Before First Test Method Errored (Sample\Tests\Unit\HooksTest::setUpBeforeClass)
+negative: -3
+Before First Test Method Finished:
+- Sample\Tests\Unit\HooksTest::setUpBeforeClass
+Test Suite Finished (Sample\Tests\Unit\HooksTest, 1 test)
 Test Suite Started (Sample\Tests\Unit\SetUpTest, 1 test)
 Test Preparation Started (Sample\Tests\Unit\SetUpTest::testNeverRuns)
 Before Test Method Called (Sample\Tests\Unit\SetUpTest::setUp)
@@ -105,6 +118,9 @@ negative: -1
 Test Errored (Sample\Tests\Unit\SetUpTest::testNeverRuns)
 negative: -1
 Test Suite Finished (Sample\Tests\Unit\SetUpTest, 1 test)
+Test Suite Started (Sample\Tests\Unit\SkippedClassTest, 1 test)
+Before First Test Method Called (Sample\Tests\Unit\SkippedClassTest::setUpBeforeClass)
+Test Suite Skipped (Sample\Tests\Unit\SkippedClassTest, class not ready)
 Test Suite Started (Sample\Tests\Unit\TraitTest, 1 test)
 Test Preparation Started (Sample\Tests\Unit\TraitTest::testHalfInATrait)
 Test Prepared (Sample\Tests\Unit\TraitTest::testHalfInATrait)
@@ -112,16 +128,20 @@ Test Failed (Sample\Tests\Unit\TraitTest::testHalfInATrait)
 Failed asserting that 4 is identical to 5.
 Test Finished (Sample\Tests\Unit\TraitTest::testHalfInATrait)
 Test Suite Finished (Sample\Tests\Unit\TraitTest, 1 test)
-Test Suite Finished (unit, 17 tests)
-Test Suite Started (other, 1 test)
-Test Suite Started (Sample\Tests\Other\WordsTest, 1 test)
+Test Suite Finished (unit, 20 tests)
+Test Suite Started (other, 2 tests)
+Test Suite Started (Sample\Tests\Other\WordsTest, 2 tests)
 Test Preparation Started (Sample\Tests\Other\WordsTest::testShort)
 Test Prepared (Sample\Tests\Other\WordsTest::testShort)
 Test Passed (Sample\Tests\Other\WordsTest::testShort)
 Test Finished (Sample\Tests\Other\WordsTest::testShort)
-Test Suite Finished (Sample\Tests\Other\WordsTest, 1 test)
-Test Suite Finished (other, 1 test)
-Test Suite Finished (/work/repo/strict.xml, 18 tests)
+Test Preparation Started (Sample\Tests\Other\WordsTest::testLong)
+Test Prepared (Sample\Tests\Other\WordsTest::testLong)
+Test Passed (Sample\Tests\Other\WordsTest::testLong)
+Test Finished (Sample\Tests\Other\WordsTest::testLong)
+Test Suite Finished (Sample\Tests\Other\WordsTest, 2 tests)
+Test Suite Finished (other, 2 tests)
+Test Suite Finished (/work/repo/strict.xml, 22 tests)
 Test Runner Execution Finished
 Test Runner Finished
 PHPUnit Finished (Shell Exit Code: 2)

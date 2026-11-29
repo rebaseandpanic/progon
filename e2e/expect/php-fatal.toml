@@ -1,4 +1,4 @@
-# A PHPUnit test that stops PHP (client/tests/samples/php-fatal): AddsTest passes; FatalTest declares Sample\Calc a second
+# A PHPUnit test that stops PHP (client/tests/samples/php-fatal): AddsTest passes; BeforeTest's testFails fails (14), testSkips is skipped; FatalTest declares Sample\Calc a second
 # time, a PHP fatal error at line 15 (no JUnit report is written); ZLastTest never runs. The test PHP stopped in fails at
 # its own line, never an infrastructure failure.
 project = "php-fatal"
@@ -8,8 +8,8 @@ kind = "unit"
 verdict = "FAILED"
 exit = 1
 passed = 1
-failed = 1
-skipped = 0
+failed = 2
+skipped = 1
 versions = ["php", "composer", "phpunit"]
 [[row.failure]]
 name = 'testDeclaresTheClassTwice'
@@ -17,3 +17,12 @@ suite = 'Sample.Tests.FatalTest'
 file = 'tests/FatalTest.php'
 line = 15
 message = 'PHP Fatal error: Cannot redeclare class'
+[[row.failure]]
+name = 'testFails'
+suite = 'Sample.Tests.BeforeTest'
+file = 'tests/BeforeTest.php'
+line = 14
+message = 'Failed asserting that 2 is identical to 1.'
+[[row.skip]]
+name = 'testSkips'
+reason = 'skipped before the fatal error'

@@ -1,0 +1,13 @@
+
+  [41;1m ParseError [49;22m
+
+[39;1m  Unclosed '(' on line 3[39;22m
+
+  at [32mtests/Pest.php[39m:[32m4[39m
+      1▕ <?php
+      2▕ 
+      3▕ function broken(
+  ➜   4▕
+
+
+

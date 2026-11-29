@@ -1,0 +1,30 @@
+PHPUnit Started (PHPUnit 13.4.8 using PHP 8.6.0 (cli) on Linux)
+Test Runner Configured
+Bootstrap Finished (/work/repo/vendor/autoload.php)
+Event Facade Sealed
+Data Provider Method Called (Sample\Tests\Unit\CalcTest::halves for test method Sample\Tests\Unit\CalcTest::testHalves)
+Data Provider Method Finished for Sample\Tests\Unit\CalcTest::testHalves:
+- Sample\Tests\Unit\CalcTest::halves
+Data Provider Method Called (Sample\Tests\Unit\CalcTest::doubles for test method Sample\Tests\Unit\CalcTest::testDoubles)
+Data Provider Method Finished for Sample\Tests\Unit\CalcTest::testDoubles:
+- Sample\Tests\Unit\CalcTest::doubles
+Test Suite Loaded (22 tests)
+Test Runner Started
+Test Suite Sorted
+Test Suite Filtered (1 test)
+Test Runner Execution Started (1 test)
+Test Suite Started (/work/repo/phpunit.xml, 1 test)
+Test Suite Started (unit, 1 test)
+Test Suite Started (Sample\Tests\Unit\CalcTest, 1 test)
+Test Preparation Started (Sample\Tests\Unit\CalcTest::testNotices)
+Test Prepared (Sample\Tests\Unit\CalcTest::testNotices)
+Test Triggered Notice (Sample\Tests\Unit\CalcTest::testNotices) in /work/repo/src/Calc.php:36
+chatty() talks
+Test Passed (Sample\Tests\Unit\CalcTest::testNotices)
+Test Finished (Sample\Tests\Unit\CalcTest::testNotices)
+Test Suite Finished (Sample\Tests\Unit\CalcTest, 1 test)
+Test Suite Finished (unit, 1 test)
+Test Suite Finished (/work/repo/phpunit.xml, 1 test)
+Test Runner Execution Finished
+Test Runner Finished
+PHPUnit Finished (Shell Exit Code: 1)

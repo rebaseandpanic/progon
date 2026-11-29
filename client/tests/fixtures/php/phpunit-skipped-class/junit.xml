@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites>
+  <testsuite name="/work/repo/phpunit.xml" tests="1" assertions="0" errors="0" failures="0" skipped="1" time="0.000000">
+    <testsuite name="unit" tests="1" assertions="0" errors="0" failures="0" skipped="1" time="0.000000">
+      <testsuite name="Sample\Tests\Unit\SkippedClassTest" file="/work/repo/tests/Unit/SkippedClassTest.php" tests="1" assertions="0" errors="0" failures="0" skipped="1" time="0.000000"/>
+    </testsuite>
+  </testsuite>
+</testsuites>

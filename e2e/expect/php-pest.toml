@@ -5,16 +5,18 @@
 #   (2, 5) fails (35), (3, 6) skips itself ("three is skipped"); test('half through a helper') fails in the tests' helper
 #   (tests/Pest.php:8).
 # - Unit/WordsTest.php: test('a short word') passes, it('knows a long word') fails (8).
-# Whole run: 6 passed, 6 failed, 3 skipped.
+# - Unit/WordsTest.php also: test('has_cache') and test('🔑 key') skipped with their reasons (Pest's method names double `_`
+#   and keep the emoji), test('no assertion') risky (passes, the issue listed), test('later') incomplete.
+# Whole run: 7 passed, 6 failed, 5 skipped, 1 incomplete.
 project = "php-pest"
 
 [[row]]
 kind = "unit"
 verdict = "FAILED"
 exit = 1
-passed = 6
+passed = 7
 failed = 6
-skipped = 3
+skipped = 5
 versions = ["php", "composer", "pest"]
 [[row.failure]]
 name = 'it adds wrong'
@@ -61,6 +63,12 @@ reason = 'todo'
 [[row.skip]]
 name = 'it doubles with data set "(3, 6)"'
 reason = 'three is skipped'
+[[row.skip]]
+name = 'has_cache'
+reason = 'cache unavailable'
+[[row.skip]]
+name = '🔑 key'
+reason = 'no key'
 
 [[row]]
 kind = "unit"
@@ -99,9 +107,9 @@ args = ['tests/Unit/WordsTest.php']
 selection = 'tests/Unit/WordsTest.php'
 verdict = "FAILED"
 exit = 1
-passed = 1
+passed = 2
 failed = 1
-skipped = 0
+skipped = 2
 versions = ["php", "composer", "pest"]
 [[row.failure]]
 name = 'it knows a long word'
@@ -109,6 +117,12 @@ suite = 'Tests.Unit.WordsTest'
 file = 'tests/Unit/WordsTest.php'
 line = 8
 message = 'Failed asserting that 6 is less than 4.'
+[[row.skip]]
+name = 'has_cache'
+reason = 'cache unavailable'
+[[row.skip]]
+name = '🔑 key'
+reason = 'no key'
 
 [[row]]
 kind = "unit"

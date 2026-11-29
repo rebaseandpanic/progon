@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites>
+  <testsuite name="/work/repo/phpunit.xml" tests="1" assertions="1" errors="0" failures="0" skipped="0" time="0.002159">
+    <testsuite name="unit" tests="1" assertions="1" errors="0" failures="0" skipped="0" time="0.002159">
+      <testsuite name="Tests\Unit\WordsTest" file="tests/Unit/WordsTest.php" tests="1" assertions="1" errors="0" failures="0" skipped="0" time="0.002159">
+        <testcase name="a short word" file="tests/Unit/WordsTest.php::a short word" class="Tests\Unit\WordsTest" classname="Tests.Unit.WordsTest" assertions="1" time="0.002159"/>
+      </testsuite>
+    </testsuite>
+  </testsuite>
+</testsuites>

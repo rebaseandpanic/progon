@@ -81,4 +81,9 @@ final class CalcTest extends TestCase
     {
         $this->assertSame(1, Calc::loud(1));
     }
+
+    public function testNotices(): void
+    {
+        $this->assertSame(1, Calc::chatty(1));
+    }
 }

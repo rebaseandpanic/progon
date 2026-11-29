@@ -30,4 +30,10 @@ final class Calc
         trigger_error('loud() is noisy', E_USER_WARNING);
         return $v;
     }
+
+    public static function chatty(int $v): int
+    {
+        trigger_error('chatty() talks', E_USER_NOTICE);
+        return $v;
+    }
 }

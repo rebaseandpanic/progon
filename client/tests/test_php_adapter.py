@@ -1,10 +1,11 @@
 """The PHP adapter (PHPUnit, Pest) over real runs of tests/samples/php-phpunit, php-pest, php-broken and php-fatal.
 
 The fixtures (tests/fixtures/php/<case>/) are the report directories of runs through progon (`results/php/` of kept
-runs): PHP 8.6.0, Composer 2.11.3, PHPUnit 13.4.8, Pest 5.3.7, the image php:latest with ext-mbstring. Two come from
-copies of the PHPUnit sample made for the run: in `php app/` (workdir with a space) and with an attribute its
-phpunit.xml does not allow (a PHPUnit warning of the run). The expected results below are the samples' design, read off
-their sources.
+runs): PHP 8.6.0, Composer 2.11.3, PHPUnit 13.4.8, Pest 5.3.7, the image php:latest with ext-mbstring. Some come from
+copies of the samples made for the run: in `php app/` (workdir with a space), with an attribute phpunit.xml does not
+allow (a PHPUnit warning of the run), Pest's tests/Pest.php that does not parse, a bootstrap that stops PHP. The
+expected results below are the samples' design, read off their sources; the failOn policy is PHPUnit 13.4.8's
+(TextUI/Configuration/Merger.php, TextUI/ShellExitCodeCalculator.php).
 """
 
 import collections
@@ -16,7 +17,7 @@ import unittest
 from pathlib import Path
 
 from progon import live
-from progon.adapters.php import PhpAdapter, fail_on
+from progon.adapters.php import PhpAdapter, failing_policy, parse_events, pest_evaluable
 from progon.errors import UsageError
 from progon.script import Paths, test_context
 
@@ -24,19 +25,15 @@ FIXTURES = Path(__file__).parent / "fixtures" / "php"
 SAMPLES = Path(__file__).parent / "samples"
 CALC = "Sample.Tests.Unit.CalcTest"
 U = "tests/Unit/CalcTest.php"
-PU_SRC = "src/Calc.php"
-
-
-def risky(**more):
-    return {"issues": [{"kind": "risky", "message": "This test did not perform any assertions"}], **more}
-
+SRC = "src/Calc.php"
+ASSERT_4_5 = "Failed asserting that 4 is identical to 5."
 
 # (suite, name, status, rawStatus, file, line, message) of a whole PHPUnit run of the sample: its design. A passed
 # test's line is its method's (PHPUnit's report gives it); a failure's the assertion's, or the test's line that called
-# into src/ (an exception there), or the trait's assertion, or setUp()'s call.
+# into src/ (an exception there), or the trait's assertion, or setUp()'s call, or setUpBeforeClass()'s.
 PHPUNIT_FULL = [
     (CALC, "testAdds", "passed", "passed", U, 14, None),
-    (CALC, "testAddsWrong", "failed", "failure", U, 21, "Failed asserting that 4 is identical to 5."),
+    (CALC, "testAddsWrong", "failed", "failure", U, 21, ASSERT_4_5),
     (CALC, "testHalfOfANegativeThrows", "failed", "error", U, 26, "InvalidArgumentException: negative: -2"),
     (CALC, "testSkipped", "skipped", "skipped", U, 29, "not today"),
     (CALC, "testIncomplete", "other", "incomplete", U, 34, "half written"),
@@ -47,27 +44,38 @@ PHPUNIT_FULL = [
     (CALC, 'testHalves with data set "six"', "passed", "passed", U, 50, None),
     (CALC, "testSlowGroup", "passed", "passed", U, 61, None),
     (CALC, "testDoubles with data set #0", "passed", "passed", U, 67, None),
-    (CALC, "testDoubles with data set #1", "failed", "failure", U, 72, "Failed asserting that 4 is identical to 5."),
+    (CALC, "testDoubles with data set #1", "failed", "failure", U, 72, ASSERT_4_5),
     (CALC, "testDoubles with data set #2", "skipped", "skipped", U, 67, "three is skipped"),
     (CALC, "testWarns", "passed", "passed", U, 80, None),
+    (CALC, "testNotices", "passed", "passed", U, 85, None),
     ("Sample.Tests.Unit.SetUpTest", "testNeverRuns", "failed", "error", "tests/Unit/SetUpTest.php", 14,
      "InvalidArgumentException: negative: -1"),
     ("Sample.Tests.Unit.TraitTest", "testHalfInATrait", "failed", "failure", "tests/Support/AssertsHalves.php", 14,
-     "Failed asserting that 4 is identical to 5."),
+     ASSERT_4_5),
+    # setUpBeforeClass() throws: the class's test never runs; the report has no case for it, the hook fails
+    ("Sample.Tests.Unit.HooksTest", "(setUpBeforeClass)", "failed", "error", "tests/Unit/HooksTest.php", 15,
+     "InvalidArgumentException: negative: -3"),
+    # setUpBeforeClass() skips the class: its reason
+    ("Sample.Tests.Unit.SkippedClassTest", "(skipped class)", "skipped", None, None, None, "class not ready"),
     ("Sample.Tests.Other.WordsTest", "testShort", "passed", "passed", "tests/Other/WordsTest.php", 11, None),
+    ("Sample.Tests.Other.WordsTest", "testLong", "passed", "passed", "tests/Other/WordsTest.php", 16, None),
 ]
-# The issues the full run records, each on its own test.
+# The issues the full run records, each on its own test, with where it was triggered and how.
 PHPUNIT_ISSUES = {
     "testWithoutAssertion": [{"kind": "risky", "message": "This test did not perform any assertions"}],
-    "testDeprecated": [{"kind": "deprecation", "message": "old() is deprecated", "file": PU_SRC, "line": 24}],
-    "testWarns": [{"kind": "warning", "message": "loud() is noisy", "file": PU_SRC, "line": 30}],
+    "testDeprecated": [{"kind": "deprecation", "message": "old() is deprecated", "file": SRC, "line": 24,
+                        "trigger": "self"}],
+    "testWarns": [{"kind": "warning", "message": "loud() is noisy", "file": SRC, "line": 30}],
+    "testNotices": [{"kind": "notice", "message": "chatty() talks", "file": SRC, "line": 36}],
 }
 PCALC = "Tests.Unit.CalcTest"
+PWORDS = "Tests.Unit.WordsTest"
 P = "tests/Unit/CalcTest.php"
+W = "tests/Unit/WordsTest.php"
 # A whole Pest run: Pest's report has no line for a test; a failure's place is its `at` line in the tests' tree.
 PEST_FULL = [
     (PCALC, "adds", "passed", "passed", P, None, None),
-    (PCALC, "it adds wrong", "failed", "failure", P, 10, "Failed asserting that 4 is identical to 5."),
+    (PCALC, "it adds wrong", "failed", "failure", P, 10, ASSERT_4_5),
     (PCALC, "it throws on a negative half", "failed", "error", P, 14, "InvalidArgumentException: negative: -2"),
     (PCALC, "skipped", "skipped", "skipped", P, None, "not today"),
     (PCALC, "todo", "skipped", "todo", P, None, "todo"),
@@ -77,13 +85,16 @@ PEST_FULL = [
     (PCALC, 'it halves with data set "dataset "six""', "passed", "passed", P, None, None),
     (PCALC, "slow group", "passed", "passed", P, None, None),
     (PCALC, 'it doubles with data set "(1, 2)"', "passed", "passed", P, None, None),
-    (PCALC, 'it doubles with data set "(2, 5)"', "failed", "failure", P, 35, "Failed asserting that 4 is identical to 5."),
+    (PCALC, 'it doubles with data set "(2, 5)"', "failed", "failure", P, 35, ASSERT_4_5),
     (PCALC, 'it doubles with data set "(3, 6)"', "skipped", "skipped", P, None, "three is skipped"),
-    (PCALC, "half through a helper", "failed", "failure", "tests/Pest.php", 8,
-     "Failed asserting that 4 is identical to 5."),  # the helper's line in tests/Pest.php
-    ("Tests.Unit.WordsTest", "a short word", "passed", "passed", "tests/Unit/WordsTest.php", None, None),
-    ("Tests.Unit.WordsTest", "it knows a long word", "failed", "failure", "tests/Unit/WordsTest.php", 8,
-     "Failed asserting that 6 is less than 4."),
+    (PCALC, "half through a helper", "failed", "failure", "tests/Pest.php", 8, ASSERT_4_5),  # the helper's line
+    (PWORDS, "a short word", "passed", "passed", W, None, None),
+    (PWORDS, "it knows a long word", "failed", "failure", W, 8, "Failed asserting that 6 is less than 4."),
+    # Pest's method names double `_` and keep bytes above 0x7f: the reasons are the tests' own
+    (PWORDS, "has_cache", "skipped", "skipped", W, None, "cache unavailable"),
+    (PWORDS, "🔑 key", "skipped", "skipped", W, None, "no key"),
+    (PWORDS, "no assertion", "passed", "passed", W, None, None),
+    (PWORDS, "later", "other", "incomplete", W, None, "not yet"),
 ]
 
 
@@ -108,19 +119,11 @@ def records(tests):
                                 t.get("line"), t.get("message")) for t in tests)
 
 
-def collect(case, sample="php-phpunit", workdir=".", directory=None, **given):
-    """The adapter's records of a kept run, with the selection the snapshot of `sample` gives (its configuration's
-    failOn settings, workdir) as in a run."""
+def collect(case, workdir=".", directory=None, **given):
+    """The adapter's records of a kept run, with the selection its snapshot gives (workdir)."""
     profile = Profile(workdir=workdir, **given)
     selection = PhpAdapter().parse_narrowing([], profile)
-    src = SAMPLES / sample
-    if workdir != ".":  # the sample as the run's copy had it: below workdir
-        root = Path(tempfile.mkdtemp())
-        shutil.copytree(src, root / workdir)
-        src = root
-    PhpAdapter().snapshot_extras(profile, selection, src)
-    if workdir != ".":
-        shutil.rmtree(src)
+    selection["workdir"] = workdir
     return PhpAdapter().collect(directory or FIXTURES / case, profile.options, selection)
 
 
@@ -128,21 +131,17 @@ def failed_stages(stages):
     return [s["name"] for s in stages if s["status"] == "fail"]
 
 
-def strict(rows, **reasons):
-    """`rows` where the tests named in `reasons` failed with the issue (`category: message`), keeping their place."""
-    out = []
-    for suite, name, status, raw, path, line, message in rows:
-        if name in reasons:
-            category, text = reasons[name]
-            out.append((suite, name, "failed", category, path, line, "%s: %s" % (category, text)))
-        else:
-            out.append((suite, name, status, raw, path, line, message))
-    return out
+def with_failure(rows, name, category, text):
+    """`rows` where the test `name` failed with its issue, keeping its place."""
+    return [(s, n, "failed", category, f, ln, "%s: %s" % (category, text)) if n == name else (s, n, st, r, f, ln, m)
+            for s, n, st, r, f, ln, m in rows]
 
 
-RISKY = ("risky", "This test did not perform any assertions")
-DEPRECATION = ("deprecation", "old() is deprecated (src/Calc.php:24)")
-WARNING = ("warning", "loud() is noisy (src/Calc.php:30)")
+def copy_of(test, case):
+    directory = Path(tempfile.mkdtemp())
+    test.addCleanup(shutil.rmtree, directory)
+    shutil.copytree(FIXTURES / case, directory, dirs_exist_ok=True)
+    return directory
 
 
 class CollectPhpunitTest(unittest.TestCase):
@@ -150,39 +149,61 @@ class CollectPhpunitTest(unittest.TestCase):
         tests, stages, mutation = collect("phpunit-full")
         self.assertEqual(records(tests), collections.Counter(PHPUNIT_FULL))
         self.assertEqual((stages, mutation), ([], None))
-        issues = {t["name"]: (t.get("extra") or {}).get("issues") for t in tests if (t.get("extra") or {}).get("issues")}
+        issues = {t["name"]: t["extra"]["issues"] for t in tests if (t.get("extra") or {}).get("issues")}
         self.assertEqual(issues, PHPUNIT_ISSUES)
 
     def test_a_workdir_with_a_space(self):
         tests, _, _ = collect("phpunit-workdir-with-space", workdir="php app")
         self.assertEqual(records(tests), collections.Counter(
-            (s, n, st, r, "php app/" + f, ln, m) for s, n, st, r, f, ln, m in PHPUNIT_FULL))
+            (s, n, st, r, "php app/" + f if f else None, ln, m) for s, n, st, r, f, ln, m in PHPUNIT_FULL))
         deprecated = next(t for t in tests if t["name"] == "testDeprecated")
         self.assertEqual(deprecated["extra"]["issues"][0]["file"], "php app/src/Calc.php")
 
-    def test_issues_fail_their_test_as_the_project_says(self):
-        cases = {
-            # --fail-on-risky --fail-on-deprecation --fail-on-warning
-            ("phpunit-strict", "strict"): strict(PHPUNIT_FULL, testWithoutAssertion=RISKY, testDeprecated=DEPRECATION,
-                                                 testWarns=WARNING),
-            # --fail-on-all-issues: the skipped and incomplete tests too, with their reasons
-            ("phpunit-all", "all"): strict(PHPUNIT_FULL, testWithoutAssertion=RISKY, testDeprecated=DEPRECATION,
-                                           testWarns=WARNING, testSkipped=("skipped", "not today"),
-                                           testIncomplete=("incomplete", "half written"),
-                                           **{"testDoubles with data set #2": ("skipped", "three is skipped")}),
-            # --configuration strict.xml: failOnRisky and failOnWarning in the file
-            ("phpunit-configured", "configured"): strict(PHPUNIT_FULL, testWithoutAssertion=RISKY, testWarns=WARNING),
-            # the same file, --do-not-fail-on-risky over it
-            ("phpunit-configured-off", "configured-off"): strict(PHPUNIT_FULL, testWarns=WARNING),
-        }
-        args = {"strict": ["--fail-on-risky", "--fail-on-deprecation", "--fail-on-warning"],
-                "all": ["--fail-on-all-issues"], "configured": ["--configuration", "strict.xml"],
-                "configured-off": ["--configuration", "strict.xml", "--do-not-fail-on-risky"]}
-        for (case, kind), expected in cases.items():
+    def test_issues_beside_a_failure_do_not_fail_their_test(self):
+        # strict flags, --fail-on-all-issues, strict.xml: PHPUnit exits 2 for the sample's errors, whatever its issues;
+        # which issues it counted progon cannot tell, so they stay listed and the report is the tool's
+        for case, args in (("phpunit-strict", ["--fail-on-risky", "--fail-on-deprecation", "--fail-on-warning",
+                                               "--fail-on-notice"]),
+                           ("phpunit-all", ["--fail-on-all-issues"]),
+                           ("phpunit-configured", ["--configuration", "strict.xml"])):
             with self.subTest(case=case):
-                tests, stages, _ = collect(case, args=args[kind])
-                self.assertEqual(records(tests), collections.Counter(expected))
+                tests, stages, _ = collect(case, args=args)
+                self.assertEqual(records(tests), collections.Counter(PHPUNIT_FULL))
                 self.assertEqual(stages, [])
+        # the same with a failure of its own beside: the risky test stays passed, its issue listed
+        tests, _, _ = collect("phpunit-strict-risky-and-failure", args=["--fail-on-risky"])
+        by_name = {t["name"]: t for t in tests}
+        self.assertEqual((by_name["testWithoutAssertion"]["status"], by_name["testAddsWrong"]["status"]),
+                         ("passed", "failed"))
+
+    def test_an_issue_that_is_all_a_failed_run_has_fails_its_test(self):
+        by_name = {row[1]: row for row in PHPUNIT_FULL}
+        cases = [("phpunit-strict-risky-alone", ["--fail-on-risky"], "testWithoutAssertion", "risky",
+                  "This test did not perform any assertions"),
+                 ("phpunit-strict-notice-alone", ["--fail-on-notice"], "testNotices", "notice",
+                  "chatty() talks (src/Calc.php:36)")]
+        for case, args, name, category, text in cases:
+            with self.subTest(case=case):
+                tests, stages, _ = collect(case, args=args)
+                self.assertEqual(records(tests), collections.Counter(with_failure([by_name[name]], name, category,
+                                                                                  text)))
+                self.assertEqual(stages, [])
+        # without the flag, PHPUnit passes it: the issue is listed
+        tests, stages, _ = collect("phpunit-unit-risky-alone")
+        self.assertEqual(([t["status"] for t in tests], stages), (["passed"], []))
+        self.assertEqual(tests[0]["extra"]["issues"][0]["kind"], "risky")
+        # a class skipped in setUpBeforeClass with --fail-on-all-issues: the skip explains the exit
+        tests, _, _ = collect("phpunit-skipped-class", args=["--fail-on-all-issues"])
+        self.assertEqual([(t["name"], t["status"], t["rawStatus"]) for t in tests],
+                         [("(skipped class)", "failed", "skipped")])
+
+    def test_an_exit_nothing_explains_is_a_failed_stage(self):
+        # the risky run as PHPUnit passed it, its exit made 1: no failed test, no issue its settings fail on
+        directory = copy_of(self, "phpunit-unit-risky-alone")
+        (directory / "php-exit.txt").write_text("1\n")
+        tests, stages, _ = collect(None, directory=directory)
+        self.assertEqual(failed_stages(stages), ["php"])
+        self.assertEqual([t["status"] for t in tests], ["passed"])
 
     def test_narrowed_runs(self):
         by_name = {row[1]: row for row in PHPUNIT_FULL}
@@ -192,7 +213,8 @@ class CollectPhpunitTest(unittest.TestCase):
             "phpunit-dataset": ['testHalves with data set "five"'],  # --filter testHalves@five
             "phpunit-group": ["testSlowGroup"],
             "phpunit-exclude": [row[1] for row in PHPUNIT_FULL if row[1] != "testSlowGroup"],
-            "phpunit-suite": ["testShort"], "phpunit-path": ["testShort"],
+            "phpunit-suite": ["testShort", "testLong"], "phpunit-path": ["testShort", "testLong"],
+            "phpunit-hooks": ["(setUpBeforeClass)", "testShort", "testLong"],  # tests/Unit/HooksTest.php tests/Other
             "phpunit-skiponly": ["testSkipped"],  # skipped alone: no test executed, the reason kept
             "phpunit-none": [],
         }
@@ -203,33 +225,39 @@ class CollectPhpunitTest(unittest.TestCase):
                 self.assertEqual(stages, [])
 
     def test_a_file_that_does_not_parse_is_a_failure_at_its_place(self):
-        tests, stages, _ = collect("phpunit-parse-error", sample="php-broken")
-        self.assertEqual(records(tests), collections.Counter(
-            [("php", "(load)", "failed", "load", "tests/BrokenTest.php", 14, 'syntax error, unexpected token "}"')]))
+        tests, stages, _ = collect("phpunit-parse-error")
+        self.assertEqual([(t["name"], t["status"], t["rawStatus"], t["filePath"], t["line"]) for t in tests],
+                         [("(load)", "failed", "load", "tests/BrokenTest.php", 14)])
+        self.assertIn("syntax error", tests[0]["message"])
         self.assertEqual(stages, [])
 
-    def test_a_fatal_error_fails_the_test_php_stopped_in(self):
-        # the report is empty: the console's TeamCity messages say what ran; ZLastTest never did
-        tests, stages, _ = collect("phpunit-fatal", sample="php-fatal")
-        self.assertEqual([(t["suite"][0], t["name"], t["status"], t.get("rawStatus"), t.get("filePath"), t.get("line"))
-                          for t in tests],
-                         [("Sample.Tests.AddsTest", "testAdds", "passed", None, "tests/AddsTest.php", None),
-                          ("Sample.Tests.FatalTest", "testDeclaresTheClassTwice", "failed", "fatal",
-                           "tests/FatalTest.php", 15)])
-        self.assertTrue(tests[1]["message"].startswith("PHP Fatal error: Cannot redeclare class Sample\\Calc"))
+    def test_a_fatal_error(self):
+        # in a test, after a failed and a skipped test: the console's TeamCity messages say what ran; ZLastTest never
+        tests, stages, _ = collect("phpunit-fatal")
+        self.assertEqual([(t["suite"][0], t["name"], t["status"], t.get("filePath"), t.get("line")) for t in tests],
+                         [("Sample.Tests.AddsTest", "testAdds", "passed", "tests/AddsTest.php", None),
+                          ("Sample.Tests.BeforeTest", "testFails", "failed", "tests/BeforeTest.php", 14),
+                          ("Sample.Tests.BeforeTest", "testSkips", "skipped", "tests/BeforeTest.php", None),
+                          ("Sample.Tests.FatalTest", "testDeclaresTheClassTwice", "failed", "tests/FatalTest.php",
+                           15)])
+        self.assertEqual(tests[2]["message"], "skipped before the fatal error")
+        self.assertIn("Cannot redeclare class Sample\\Calc", tests[3]["message"])
+        self.assertEqual(stages, [])
+        # in the bootstrap, before any test: a failed test (fatal) where the error is
+        tests, stages, _ = collect("phpunit-bootstrap-fatal")
+        self.assertEqual([(t["name"], t["rawStatus"], t["filePath"], t["line"]) for t in tests],
+                         [("(fatal)", "fatal", SRC, 7)])
         self.assertEqual(stages, [])
 
     def test_a_report_cut_by_a_fatal_error_and_one_that_is_not_xml(self):
-        directory = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, directory)
-        shutil.copytree(FIXTURES / "phpunit-fatal", directory, dirs_exist_ok=True)
+        directory = copy_of(self, "phpunit-fatal")
         (directory / "junit.xml").write_text('<?xml version="1.0"?>\n<testsuites>\n  <testsuite name="fatal"')
-        tests, stages, _ = collect(None, sample="php-fatal", directory=directory)
+        tests, stages, _ = collect(None, directory=directory)
         self.assertEqual(stages, [])
-        self.assertEqual([t.get("rawStatus") for t in tests if t["status"] == "failed"], ["fatal"])
+        self.assertEqual([t.get("rawStatus") for t in tests if t["status"] == "failed"][-1], "fatal")
         # the same cut report without a fatal error: the collection failed, not a run
         (directory / "console.log").write_text((FIXTURES / "phpunit-full" / "console.log").read_text())
-        _, stages, _ = collect(None, sample="php-fatal", directory=directory)
+        _, stages, _ = collect(None, directory=directory)
         self.assertEqual(failed_stages(stages), ["collection"])
 
     def test_a_phpunit_warning_of_the_run(self):
@@ -237,79 +265,114 @@ class CollectPhpunitTest(unittest.TestCase):
         tests, _, _ = collect("phpunit-runner-warning")
         failed = [t for t in tests if t["status"] == "failed"]
         self.assertEqual([(t["name"], t["rawStatus"]) for t in failed], [("(phpunit)", "phpunit-warning")])
-        self.assertIn("did not pass validation", failed[0]["message"])
-        self.assertEqual([t["name"] for t in tests if t["status"] == "passed"], ["testAdds"])
-        tests, _, _ = collect("phpunit-runner-warning-lenient", args=["--do-not-fail-on-phpunit-warning"])
+        self.assertIn("noSuchAttribute", failed[0]["message"])  # the whole diagnostic, its line and attribute too
+        tests, stages, _ = collect("phpunit-runner-warning-lenient", args=["--do-not-fail-on-phpunit-warning"])
         self.assertEqual([(t["name"], t["status"]) for t in tests], [("testAdds", "passed")])
-
-    def test_the_tool_decides_whether_an_issue_fails(self):
-        # the same reports with the tool's exit 0 (Pest passes a run PHPUnit's settings would fail): the issues are
-        # listed, nothing fails for them
-        for case, args in (("phpunit-strict", ["--fail-on-risky", "--fail-on-deprecation", "--fail-on-warning"]),
-                           ("phpunit-runner-warning", [])):
-            with self.subTest(case=case):
-                directory = Path(tempfile.mkdtemp())
-                self.addCleanup(shutil.rmtree, directory)
-                shutil.copytree(FIXTURES / case, directory, dirs_exist_ok=True)
-                (directory / "php-exit.txt").write_text("0\n")
-                tests, _, _ = collect(None, directory=directory, args=args)
-                self.assertFalse([t for t in tests if t.get("rawStatus") in ("risky", "deprecation", "warning",
-                                                                               "phpunit-warning")])
-        tests, _, _ = collect("phpunit-strict", args=["--fail-on-risky"])  # exit 1: the project's settings apply
-        self.assertEqual([t["name"] for t in tests if t.get("rawStatus") == "risky"], ["testWithoutAssertion"])
+        self.assertEqual([(s["name"], s["status"]) for s in stages], [("phpunit-issues", "ok")])
+        self.assertIn("noSuchAttribute", stages[0]["reason"])  # listed though it fails nothing
 
     def test_no_runner_in_vendor_is_a_failed_stage(self):
         tests, stages, _ = collect("phpunit-bare", install="")
         self.assertEqual((tests, failed_stages(stages)), ([], ["php"]))
-        self.assertIn("vendor/bin/phpunit is not there", stages[0]["reason"])
+        self.assertTrue(stages[0]["log"].endswith("console.log"))
 
 
 class CollectPestTest(unittest.TestCase):
     def test_a_whole_run_of_the_sample(self):
-        tests, stages, _ = collect("pest-full", sample="php-pest", runner="pest")
+        tests, stages, _ = collect("pest-full", runner="pest")
         self.assertEqual(records(tests), collections.Counter(PEST_FULL))
         self.assertEqual(stages, [])
+        risky = next(t for t in tests if t["name"] == "no assertion")
+        self.assertEqual(risky["extra"]["issues"][0]["kind"], "risky")
+
+    def test_a_workdir_with_a_space(self):
+        tests, _, _ = collect("pest-workdir-with-space", workdir="php app", runner="pest")
+        self.assertEqual(records(tests), collections.Counter(
+            (s, n, st, r, "php app/" + f if f else None, ln, m) for s, n, st, r, f, ln, m in PEST_FULL))
 
     def test_narrowed_runs(self):
         by_name = {row[1]: row for row in PEST_FULL}
         cases = {"pest-filter": [r[1] for r in PEST_FULL if r[1].startswith("it doubles")],
-                 "pest-group": ["slow group"], "pest-path": ["a short word", "it knows a long word"], "pest-none": []}
+                 "pest-group": ["slow group"], "pest-path": [r[1] for r in PEST_FULL if r[0] == PWORDS],
+                 "pest-none": []}
         for case, names in cases.items():
             with self.subTest(case=case):
-                tests, stages, _ = collect(case, sample="php-pest", runner="pest")
+                tests, stages, _ = collect(case, runner="pest")
                 self.assertEqual(records(tests), collections.Counter(by_name[n] for n in names))
                 self.assertEqual(stages, [])
 
+    def test_a_bootstrap_that_does_not_parse(self):
+        # tests/Pest.php: Pest loads it before PHPUnit runs; Collision says the error and `at tests/Pest.php:4`
+        tests, stages, _ = collect("pest-bootstrap-parse-error", runner="pest")
+        self.assertEqual([(t["name"], t["status"], t["rawStatus"], t["filePath"], t["line"]) for t in tests],
+                         [("(load)", "failed", "load", "tests/Pest.php", 4)])
+        self.assertTrue(tests[0]["message"].startswith("ParseError"))
+        self.assertEqual(stages, [])
 
-class FailOnTest(unittest.TestCase):
-    def categories(self, files, args=()):
-        src = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, src)
-        for name, text in files.items():
-            (src / name).parent.mkdir(parents=True, exist_ok=True)
-            (src / name).write_text(text)
-        return fail_on(Profile(args=list(args)), src)
+    def test_a_phpunit_warning_of_the_run(self):
+        tests, _, _ = collect("pest-runner-warning", runner="pest")
+        self.assertEqual(sorted((t["name"], t["status"]) for t in tests),
+                         [("(phpunit)", "failed"), ("a short word", "passed")])
 
-    def test_the_configuration_and_the_flags(self):
-        def config(attributes):
-            return "<phpunit %s/>" % attributes
-        cases = [({}, (), {"phpunit-warning"}),  # PHPUnit's default
-                 ({"phpunit.xml.dist": config('failOnRisky="true"')}, (), {"phpunit-warning", "risky"}),
-                 # phpunit.xml before phpunit.xml.dist
-                 ({"phpunit.xml": config('failOnWarning="true"'), "phpunit.xml.dist": config('failOnRisky="true"')}, (),
-                  {"phpunit-warning", "warning"}),
-                 ({"ci/strict.xml": config('failOnNotice="true"')}, ("--configuration", "ci/strict.xml"),
-                  {"phpunit-warning", "notice"}),
-                 ({"ci/phpunit.xml": config('failOnSkipped="true"')}, ("-c", "ci"), {"phpunit-warning", "skipped"}),
-                 ({"phpunit.xml": config('failOnPhpunitWarning="false"')}, (), set()),
-                 ({"phpunit.xml": config('failOnAllIssues="true"')}, ("--do-not-fail-on-skipped",),
-                  {"deprecation", "phpunit-deprecation", "warning", "phpunit-warning", "notice", "risky",
-                   "incomplete"}),
-                 ({}, ("--fail-on-deprecation", "--do-not-fail-on-phpunit-warning"), {"deprecation"}),
-                 ({"phpunit.xml": "<phpunit"}, (), {"phpunit-warning"})]  # PHPUnit says what is wrong with it
-        for files, args, expected in cases:
-            with self.subTest(files=files, args=args):
-                self.assertEqual(self.categories(files, args), expected)
+    def test_the_names_pest_gives_its_methods(self):
+        # Pest 5's Str::evaluable: `_` doubled, a space `_`, bytes above 0x7f kept, any other byte `_`
+        self.assertEqual(pest_evaluable("has_cache"), "__pest_evaluable_has__cache")
+        self.assertEqual(pest_evaluable("🔑 key"), "__pest_evaluable_🔑_key")
+        self.assertEqual(pest_evaluable("it adds wrong"), "__pest_evaluable_it_adds_wrong")
+        self.assertEqual(pest_evaluable("it's (x)"), "__pest_evaluable_it_s__x_")
+
+
+class PolicyTest(unittest.TestCase):
+    """failOn settings as PHPUnit 13.4.8 computes them: the command line's --fail-on-X when given, else the XML's
+    failOnX (false; failOnPhpunitWarning true); failOnAllIssues turns all on; --do-not-fail-on-X turns its own off,
+    last, in either order on the command line; a deprecation by its trigger."""
+
+    def on(self, config, args=()):
+        return {k for k, v in failing_policy(config, list(args)).items() if v}
+
+    def test_the_settings(self):
+        every = {"deprecation", "self-deprecation", "direct-deprecation", "indirect-deprecation",
+                 "phpunit-deprecation", "phpunit-notice", "phpunit-warning", "incomplete", "notice", "risky",
+                 "skipped", "warning"}
+        cases = [(None, (), {"phpunit-warning"}),
+                 ('<phpunit failOnRisky="true"/>', (), {"phpunit-warning", "risky"}),
+                 ('<phpunit failOnPhpunitWarning="false"/>', (), set()),
+                 # an XML false does not turn failOnAllIssues' setting off: only the command line does
+                 ('<phpunit failOnAllIssues="true" failOnRisky="false"/>', (), every),
+                 ('<phpunit failOnAllIssues="true"/>', ("--do-not-fail-on-risky",), every - {"risky"}),
+                 (None, ("--do-not-fail-on-risky", "--fail-on-all-issues"), every - {"risky"}),
+                 (None, ("--fail-on-all-issues", "--do-not-fail-on-risky"), every - {"risky"}),
+                 # deprecations: the general setting gives every trigger; each trigger its own
+                 ('<phpunit failOnSelfDeprecation="true" failOnDirectDeprecation="true"/>', (),
+                  {"phpunit-warning", "self-deprecation", "direct-deprecation"}),
+                 (None, ("--fail-on-deprecation", "--do-not-fail-on-indirect-deprecation"),
+                  {"phpunit-warning", "deprecation", "self-deprecation", "direct-deprecation"}),
+                 (None, ("--fail-on-phpunit-notice", "--fail-on-notice"), {"phpunit-warning", "phpunit-notice",
+                                                                           "notice"}),
+                 ("<phpunit", (), {"phpunit-warning"})]  # PHPUnit says what is wrong with it
+        for config, args, expected in cases:
+            with self.subTest(config=config, args=args):
+                self.assertEqual(self.on(config, args), expected)
+
+    def test_the_issues_of_the_event_log(self):
+        log = ("Test Triggered Deprecation (A\\T::a, issue triggered by test code calling into third-party code) in "
+               "/work/repo/vendor/x/X.php:3\nold\nTest Passed (A\\T::a)\n"
+               "Test Triggered Deprecation (A\\T::b, issue triggered by third-party code calling into third-party "
+               "code, ignored by baseline) in /work/repo/vendor/x/X.php:4\nolder\nover two lines\n"
+               "Test Triggered PHPUnit Notice (A\\T::c)\na notice of PHPUnit's\n"
+               "Test Triggered Deprecation (A\\T::d, unknown if issue was triggered in first-party code or third-party "
+               "code) in /work/repo/src/Y.php:5\nwho knows\n")
+        events = parse_events(log)["tests"]
+        self.assertEqual([(i["category"], i["trigger"], i["ignored"], i["message"]) for i in
+                          events["A\\T::a"] + events["A\\T::b"] + events["A\\T::c"] + events["A\\T::d"]],
+                         [("deprecation", "direct", None, "old"),
+                          ("deprecation", "indirect", "ignored by baseline", "older\nover two lines"),
+                          ("phpunit-notice", None, None, "a notice of PHPUnit's"),
+                          ("deprecation", "unknown", None, "who knows")])
+        runner = parse_events((FIXTURES / "phpunit-runner-warning" / "events.txt").read_text())["runner"]
+        self.assertEqual(runner[0][0], "phpunit-warning")
+        self.assertIn("Line 5:", runner[0][1])  # every line of the message, up to its closing parenthesis
+        self.assertFalse(runner[0][1].endswith(")"))
 
 
 class OptionsAndNarrowingTest(unittest.TestCase):
@@ -322,7 +385,6 @@ class OptionsAndNarrowingTest(unittest.TestCase):
     def test_options(self):
         options = Profile().options
         self.assertEqual((options["runner"], options["args"]), ("phpunit", []))
-        self.assertIn("composer install", options["install"])
         for given, key in (({"runner": "codeception"}, "runner"), ({"args": ["--log-junit", "x"]}, "args"),
                            ({"args": ["--teamcity"]}, "args"), ({"args": "--stop-on-failure"}, "args"),
                            ({"install": 1}, "install"), ({"retries": 2}, "retries")):
@@ -339,9 +401,11 @@ class OptionsAndNarrowingTest(unittest.TestCase):
                                     "unit", "tests/My Dir"], Profile()),
                          {"flags": ["--filter", "test Adds", "--group", "slow", "--exclude-group", "db", "--testsuite",
                                     "unit"], "paths": ["tests/My Dir"]})
+        self.assertEqual(narrowing(["--filter=-x"], Profile())["flags"], ["--filter", "-x"])  # a value with its `-`
         self.assertEqual(narrowing([], Profile(selection={"default": ["--group", "fast"]}))["flags"],
                          ["--group", "fast"])
-        for args in (["--filter"], ["--colors"], ["/abs/path"], ["../up"]):
+        for args in (["--filter"], ["--filter", "--group", "slow"], ["--filter="], ["--colors"], ["/abs/path"],
+                     ["../up"]):
             with self.subTest(args=args), self.assertRaises(UsageError):
                 narrowing(args, Profile())
         with self.assertRaises(UsageError):
@@ -356,12 +420,9 @@ class OptionsAndNarrowingTest(unittest.TestCase):
                          ("/work/.progon/composer", "/work/.progon/composer/cache"))
 
 
-# A stand-in runner: records its argv (one argument per line), writes the report files and exits as the case asks.
+# A stand-in runner: records its argv (one argument per line) and exits as the case asks.
 FAKE_RUNNER = r"""#!/bin/sh
 for a in "$@"; do printf '%s\n' "$a" >> "$FAKE_LOG"; done
-junit=; while [ $# -gt 0 ]; do case "$1" in --log-junit) junit=$2; shift ;; esac; shift; done
-if [ -n "${FAKE_JUNIT+x}" ]; then printf '%s' "$FAKE_JUNIT" > "$junit"; fi
-echo "##teamcity[testCount count='1' flowId='1']"
 echo "${FAKE_OUTPUT:-}"
 exit "${FAKE_EXIT:-0}"
 """
@@ -369,11 +430,14 @@ exit "${FAKE_EXIT:-0}"
 
 @unittest.skipUnless(shutil.which("sh") and shutil.which("awk"), "needs sh and awk")
 class FragmentTest(unittest.TestCase):
-    def run_fragment(self, selection, profile=None, runner=True, **env):
+    def run_fragment(self, selection, profile=None, runner=True, configs=None, **env):
         root = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, root)
         for name in ("work/repo/vendor/bin", "results/progon", "W", "P"):
             (root / name).mkdir(parents=True)
+        for name, text in (configs or {}).items():
+            (root / "work" / "repo" / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / "work" / "repo" / name).write_text(text)
         profile = profile or Profile()
         if runner:
             binary = root / "work" / "repo" / "vendor" / "bin" / profile.options["runner"]
@@ -394,67 +458,94 @@ class FragmentTest(unittest.TestCase):
         return calls, Path(ctx.exit_file).read_text().strip(), Path(ctx.report_dir)
 
     def test_the_runner_gets_the_selection_as_given(self):
-        selection = PhpAdapter().parse_narrowing(["--filter", "it's \"short\" $W", "--group=slow", "tests/My Dir"],
-                                                 Profile())
+        selection = PhpAdapter().parse_narrowing(["--filter", "it's \"short\" $W", "--group=slow", "--exclude-group",
+                                                  "db", "tests/My Dir"], Profile())
         calls, exit_code, report = self.run_fragment(selection, Profile(args=["--stop-on-defect"]),
                                                      FAKE_OUTPUT="the runner's own line")
         self.assertEqual(calls[:5], ["--log-junit", str(report / "junit.xml"), "--log-events-text",
                                      str(report / "events.txt"), "--teamcity"])
         self.assertEqual(calls[5:], ["--stop-on-defect", "--filter", "it's \"short\" $W", "--group", "slow",
-                                     "tests/My Dir"])
+                                     "--exclude-group", "db", "tests/My Dir"])
         self.assertEqual(exit_code, "0")
-        self.assertIn("the runner's own line", (report / "console.log").read_text())  # the console, through the filter
+        self.assertIn("the runner's own line", (report / "console.log").read_text())
         calls, _, _ = self.run_fragment({"flags": [], "paths": []}, Profile(runner="pest"))
         self.assertEqual(calls[4], "--teamcity")  # vendor/bin/pest, the same way
 
-    def test_exits(self):
-        empty = '<?xml version="1.0" encoding="UTF-8"?>\n<testsuites/>\n'
-        cases = [({"FAKE_EXIT": "1", "FAKE_JUNIT": empty}, "0"),  # no test selected (PHPUnit, Pest): no test executed
-                 ({"FAKE_EXIT": "0", "FAKE_JUNIT": empty}, "0"),
-                 ({"FAKE_EXIT": "1", "FAKE_JUNIT": ""}, "1"),  # a crash leaves an empty file: not a selection
-                 ({"FAKE_EXIT": "1"}, "1"),  # no report at all
-                 ({"FAKE_EXIT": "1", "FAKE_JUNIT": "<testsuites><testsuite><testcase name='a'/>"}, "1"),
-                 ({"FAKE_EXIT": "2"}, "2"), ({"FAKE_EXIT": "255", "FAKE_JUNIT": ""}, "255")]
-        for env, expected in cases:
-            with self.subTest(env=env):
-                self.assertEqual(self.run_fragment({"flags": [], "paths": []}, **env)[1], expected)
+    def test_the_exit_is_collects_to_judge(self):
+        # the runner gets 0 for any exit of the tool (collect explains it or fails the php stage), 2 without a runner;
+        # the tool's own exit is kept
+        for code in ("0", "1", "2", "255"):
+            with self.subTest(code=code):
+                _, exit_code, report = self.run_fragment({"flags": [], "paths": []}, FAKE_EXIT=code)
+                self.assertEqual(((report / "php-exit.txt").read_text().strip(), exit_code), (code, "0"))
         calls, exit_code, report = self.run_fragment({"flags": [], "paths": []}, runner=False)
         self.assertIsNone(calls)
         self.assertEqual((exit_code, (report / "php-exit.txt").read_text().strip()), ("2", "missing"))
         self.assertIn("vendor/bin/phpunit is not there", (report / "console.log").read_text())
 
+    def test_the_configuration_the_run_reads_is_kept(self):
+        # PHPUnit's XmlConfigurationFileFinder: phpunit.xml, phpunit.dist.xml, phpunit.xml.dist in that order; a
+        # --configuration file or directory; --no-configuration none
+        none = {"flags": [], "paths": []}
+        cases = [({"phpunit.dist.xml": "<a/>", "phpunit.xml.dist": "<b/>"}, [], "<a/>"),
+                 ({"phpunit.xml": "<x/>", "phpunit.dist.xml": "<a/>"}, [], "<x/>"),
+                 ({"ci/strict.xml": "<s/>", "phpunit.xml": "<x/>"}, ["--configuration=ci/strict.xml"], "<s/>"),
+                 ({"ci/phpunit.xml.dist": "<d/>"}, ["-c", "ci"], "<d/>"),
+                 ({"phpunit.xml": "<x/>"}, ["--no-configuration"], None)]
+        for configs, args, expected in cases:
+            with self.subTest(configs=configs, args=args):
+                _, _, report = self.run_fragment(none, Profile(args=args), configs=configs)
+                copy = report / "phpunit-config.xml"
+                self.assertEqual(copy.read_text() if copy.exists() else None, expected)
+
 
 @unittest.skipUnless(shutil.which("sh"), "needs sh")
 class InstallTest(unittest.TestCase):
+    def install(self, present, curl_exit="0", phar_runs=True):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root)
+        fake = "#!/bin/sh\necho \"$0 $*\" >> \"$FAKE_LOG\"\n"
+        (root / "bin").mkdir()
+        if present:
+            (root / "bin" / "composer").write_text(fake)
+            (root / "bin" / "composer").chmod(0o755)
+        # curl -fsSL -o FILE URL: the fetched composer is the stand-in above, or an HTTP error (curl -f exits 22)
+        (root / "bin" / "curl").write_text("#!/bin/sh\necho curl >> \"$FAKE_LOG\"\n[ %s = 0 ] || exit %s\n"
+                                           "printf '%%s' '%s' > \"$3\"\n" % (curl_exit, curl_exit,
+                                                                             fake.replace("'", "'\\''")))
+        # php FILE --version: a PHAR that runs, or the body of an error page that does not
+        (root / "bin" / "php").write_text("#!/bin/sh\nexit %d\n" % (0 if phar_runs else 255))
+        for name in ("curl", "php"):
+            (root / "bin" / name).chmod(0o755)
+        command = PhpAdapter().preparation(Profile(), None)[0]
+        env = dict(os.environ, PATH="%s:/usr/bin:/bin" % (root / "bin"), COMPOSER_HOME=str(root / "home"),
+                   FAKE_LOG=str(root / "calls"))
+        result = subprocess.run(["sh", "-c", command], capture_output=True, text=True, timeout=30, env=env)
+        calls = (root / "calls").read_text().splitlines() if (root / "calls").exists() else []
+        return result.returncode, calls, root
+
     def test_composer_is_fetched_when_missing_and_installs(self):
         for present in (True, False):
             with self.subTest(present=present):
-                root = Path(tempfile.mkdtemp())
-                self.addCleanup(shutil.rmtree, root)
-                fake = "#!/bin/sh\necho \"$0 $*\" >> \"$FAKE_LOG\"\n"
-                (root / "bin").mkdir()
-                if present:
-                    (root / "bin" / "composer").write_text(fake)
-                    (root / "bin" / "composer").chmod(0o755)
-                # curl -sS -o FILE URL: the fetched composer is the stand-in above
-                (root / "bin" / "curl").write_text("#!/bin/sh\necho curl >> \"$FAKE_LOG\"\nprintf '%%s' '%s' > \"$3\"\n"
-                                                   % fake.replace("'", "'\\''"))
-                (root / "bin" / "curl").chmod(0o755)
-                command = PhpAdapter().preparation(Profile(), None)[0]
-                env = dict(os.environ, PATH="%s:/usr/bin:/bin" % (root / "bin"), COMPOSER_HOME=str(root / "home"),
-                           FAKE_LOG=str(root / "calls"))
-                result = subprocess.run(["sh", "-c", command], capture_output=True, text=True, timeout=30, env=env)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                calls = (root / "calls").read_text().splitlines()
+                code, calls, root = self.install(present)
+                self.assertEqual(code, 0)
                 self.assertEqual("curl" in calls, not present)
                 installer = str(root / "bin" / "composer") if present else str(root / "home" / "bin" / "composer")
                 self.assertIn("%s install --no-interaction --no-progress" % installer, calls)
         self.assertEqual(PhpAdapter().preparation(Profile(install=""), None), [])
 
+    def test_a_download_that_fails_stops_the_preparation(self):
+        for curl_exit, phar_runs in (("22", True), ("0", False)):  # an HTTP error; a file that is not Composer
+            with self.subTest(curl_exit=curl_exit, phar_runs=phar_runs):
+                code, calls, root = self.install(False, curl_exit, phar_runs)
+                self.assertNotEqual(code, 0)
+                self.assertFalse(any(" install " in c for c in calls))
+                self.assertFalse((root / "home" / "bin" / "composer").exists())
+
 
 @unittest.skipUnless(shutil.which("awk"), "needs awk")
 class ProgressTest(unittest.TestCase):
-    """The live progress filter over the real TeamCity consoles: each test once, by its first outcome."""
+    """The live progress filter over the real TeamCity consoles: each test once, by its first outcome, in its suite."""
 
     def run_filter(self, data):
         directory = Path(tempfile.mkdtemp())
@@ -468,23 +559,39 @@ class ProgressTest(unittest.TestCase):
         failures = live.parse_failures((directory / "failures.tsv").read_text()) \
             if (directory / "failures.tsv").exists() else []
         return {"passed": sum(r[1] for r in counts), "failed": sum(r[2] for r in counts),
-                "skipped": sum(r[3] for r in counts)}, [name for _, name in failures]
+                "skipped": sum(r[3] for r in counts)}, failures, {r[0]: r for r in counts}
 
     def test_phpunit(self):
         data = (FIXTURES / "phpunit-full" / "console.log").read_bytes()
-        counts, failures = self.run_filter(data)
-        # risky (a testFailed without details) passes; incomplete is a testIgnored: skipped live, `other` in the report
-        self.assertEqual(counts, {"passed": 9, "failed": 6, "skipped": 3})
-        self.assertEqual(sorted(failures), sorted(r[1] for r in PHPUNIT_FULL if r[2] == "failed"))
-        # mid-run: up to the data set five, the tests before it in the class's order
+        counts, failures, suites = self.run_filter(data)
+        # risky (a testFailed without details) passes; incomplete and a skipped class are testIgnored: skipped live;
+        # a hook's error is a testFailed of its class
+        self.assertEqual(counts, {"passed": 11, "failed": 7, "skipped": 4})
+        self.assertIn(("Sample\\Tests\\Unit\\TraitTest", "testHalfInATrait"), failures)
+        self.assertIn(("Sample\\Tests\\Unit\\HooksTest", "Sample\\Tests\\Unit\\HooksTest"), failures)
+        self.assertEqual(suites["Sample\\Tests\\Other\\WordsTest"][1:4], (2, 0, 0))  # its two tests
+        self.assertTrue(suites["Sample\\Tests\\Other\\WordsTest"][4])  # its suite closed
+        # mid-run: up to the data set five, the tests before it in the class's order; the class still open
         cut = data[:data.index(b"\n", data.index(b"testFinished name='testHalves with data set \"five\"'")) + 1]
-        self.assertEqual(self.run_filter(cut)[0], {"passed": 4, "failed": 3, "skipped": 2})
+        counts, _, suites = self.run_filter(cut)
+        self.assertEqual(counts, {"passed": 4, "failed": 3, "skipped": 2})
+        self.assertFalse(suites["Sample\\Tests\\Unit\\CalcTest"][4])  # still open
 
     def test_pest(self):
-        counts, failures = self.run_filter((FIXTURES / "pest-full" / "console.log").read_bytes())
-        # todo ends as a plain testFinished: it passes live, the report says todo
-        self.assertEqual(counts, {"passed": 7, "failed": 6, "skipped": 2})
-        self.assertEqual(sorted(failures), sorted(r[1] for r in PEST_FULL if r[2] == "failed"))
+        counts, failures, _ = self.run_filter((FIXTURES / "pest-full" / "console.log").read_bytes())
+        # Pest's risky test is a testIgnored with PHPUnit's risky message: it passes; todo and incomplete end as a plain
+        # testFinished: they pass live, the report says what they are
+        self.assertEqual(counts, {"passed": 9, "failed": 6, "skipped": 4})
+        self.assertEqual(sorted(name for _, name in failures), sorted(r[1] for r in PEST_FULL if r[2] == "failed"))
+
+    def test_a_quote_in_a_name(self):
+        # TeamCity writes a quote as |': two names with the same start are two tests
+        lines = ["##teamcity[testSuiteStarted name='T' locationHint='pest_qn://t.php' flowId='1']"]
+        for name in ("handles users|' settings", "handles users|' permissions"):
+            lines += ["##teamcity[testStarted name='%s' locationHint='pest_qn://t.php::%s' flowId='1']" % (name, name),
+                      "##teamcity[testFinished name='%s' duration='0' flowId='1']" % name]
+        counts, _, _ = self.run_filter(("\n".join(lines) + "\n").encode())
+        self.assertEqual(counts["passed"], 2)
 
 
 if __name__ == "__main__":

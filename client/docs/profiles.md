@@ -709,24 +709,36 @@ docker-php-ext-install mbstring"]`. Downloading packages needs `network = "grant
 |---|---|---|
 | `runner` | `"phpunit"` | `phpunit` or `pest` (`vendor/bin/<runner>`; none there fails the `php` stage) |
 | `args` | `[]` | runner arguments for every run (`["--configuration", "ci.xml"]`, `["--fail-on-risky"]`); `--log-junit`, `--log-events-text`, `--teamcity`, `--colors`, `--no-output`, `--list-*` are progon's |
-| `install` | `composer install --no-interaction --no-progress` (fetching `composer.phar` if needed) | shell run in preparation (`""` for none); with `PATH` holding `$COMPOSER_HOME/bin` |
+| `install` | `composer install --no-interaction --no-progress` (fetching the latest `composer.phar` if the image has no `composer`: an HTTP error, or a file that does not run as Composer, fails the preparation) | shell run in preparation (`""` for none); with `PATH` holding `$COMPOSER_HOME/bin` |
 
 `[kind.X.selection]`: `default` (narrowing arguments, default none), `allow` (default all of `"--filter"`, `"--group"`,
 `"--exclude-group"`, `"--testsuite"`, `"paths"`). Narrowing: `progon <project> <kind> tests/Unit -- --filter
-'testHalves@five' --group slow`; paths are test files or directories relative to `workdir`.
+'testHalves@five' --group slow`; paths are test files or directories relative to `workdir`; a flag needs a value that
+is not empty, one that starts with `-` as `--filter=-value`.
 
 Results come from the JUnit report (`--log-junit`): a suite per test class (`Sample.Tests.Unit.CalcTest`; Pest's
 `Tests.Unit.CalcTest`), a data set a test of its own (`testHalves with data set "five"`, `with data set #1`; Pest's
 `it halves with data set "dataset "five""`, `(2, 5)`), `rawStatus` `failure` (an assertion) or `error` (an exception).
 PHPUnit's event log (`--log-events-text`) adds what the report leaves out: the reason of a skipped test, an incomplete
-test (status `other`, `rawStatus` `incomplete`: not green, client/docs/model.md), Pest's todo (skipped, `todo`), and
-each test's issues (`extra.issues`: risky, deprecation, warning, notice, with where they were triggered). An issue
-fails its test as the project's settings say, when the tool failed the run (its exit is not 0): the `failOn*`
-attributes of its configuration (the `--configuration` of `args`, else `phpunit.xml`, else `phpunit.xml.dist`),
-`--fail-on-*`/`--fail-on-all-issues`/`--do-not-fail-on-*` in `args`, PHPUnit's own default (a PHPUnit warning fails);
-the failed test's message is `risky: ...`, its `rawStatus` the category. When the tool passed the run (Pest does on what
-PHPUnit's settings would fail), every issue is listed and fails nothing. A run-level issue that is all a failed run
-has to show for its exit (a PHPUnit warning that the configuration does not validate) is a failed test `(phpunit)`.
+test (status `other`, `rawStatus` `incomplete`: not green, client/docs/model.md), Pest's todo (skipped, `todo`; Pest's
+test names matched as Pest names its methods), each test's issues (`extra.issues`: risky, deprecation with its
+`trigger` self/direct/indirect/unknown, warning, notice, PHPUnit's own deprecation, notice and warning, with where
+they were triggered and an `ignored` mark: suppressed, by the test, by a filter, by the baseline), a class whose
+`setUpBeforeClass()`/`tearDownAfterClass()` errored (a failed test `(setUpBeforeClass)`, its message and place) or
+skipped it (a skipped test `(skipped class)` with the reason), and the run's own issues, listed whole (a stage
+`phpunit-issues` that did not fail).
+
+The tool's exit is judged from these: a failed test explains it; a selection of none (exit 1, an empty report) is no
+test executed. An issue fails its test only when it is all a failed run (exit 1) has, nothing else failed: the
+settings PHPUnit 13.4.8 fails on are computed as PHPUnit does (Merger, ShellExitCodeCalculator) from the
+configuration the run read (`--configuration`/`-c` a file or a directory, else phpunit.xml, phpunit.dist.xml,
+phpunit.xml.dist in workdir; none with `--no-configuration`; copied when the tool starts, after the preparation) and the
+args: each setting is `--fail-on-X` when given, else the XML's `failOnX` (false; `failOnPhpunitWarning` true);
+`failOnAllIssues` turns all on; `--do-not-fail-on-X` turns its own off, last; a deprecation by its trigger; an
+ignored issue never fails. Its message is `risky: ...`, its `rawStatus` the category; a run-level issue the settings
+fail on is a failed test `(phpunit)` with the whole message. Beside a failed test (exit 1 or 2), which issues PHPUnit
+counted is not known: they stay listed and fail no test. An exit nothing explains fails the `php` stage. Not followed:
+PHPUnit's issue filter by `<source>` (restrictDeprecations, ignoreSuppressionOf...): such an issue counts as listed.
 
 Places: a failure's place is the first `path:line` of its trace in the tests' own tree (the top directory of the test's
 file: an assertion in a trait or a helper of the tests is placed there, an exception thrown in `src/` where the test or
@@ -734,11 +746,15 @@ its `setUp()` called it), else the first one in the snapshot, never `vendor/`; a
 `at path:line` too). The message is the first line after the test's name (Pest writes them together). A selection
 that matches nothing (PHPUnit's "No tests executed!", Pest's empty run: exit 1 with an empty `<testsuites/>`, or 0) is
 "no test executed". A test file that does not parse stops PHPUnit before any test (exit 255): a failed test `(load)`
-at the error's `Location`. A PHP fatal error stops PHP without a report: the console's TeamCity messages give the tests
-that ended, and the test PHP stopped in fails with the error at its own frame (else a failed test `(fatal)`).
+at the error's `Location`; Pest's bootstrap (tests/Pest.php) that does not parse: `(load)` at Collision's `at
+path:line`. A PHP fatal error stops PHP without a report: the console's TeamCity messages give the tests that ended,
+and the test PHP stopped in fails with the error at its own frame (else, in a bootstrap, a failed test `(fatal)` where
+the error is).
 
-Live progress counts the TeamCity messages (`--teamcity`): a test by its first outcome, a risky test (a `testFailed`
-without details) as passed, an incomplete one as skipped, a Pest todo as passed (the report says what they are).
+Live progress counts the TeamCity messages (`--teamcity`): a test by its first outcome, a risky test (PHPUnit's
+`testFailed` without details, Pest's `testIgnored` with the risky message) as passed, a PHPUnit incomplete test or
+skipped class as skipped, a Pest todo or incomplete test as passed (the report says what they are); a suite is named
+with PHP's `\` live, with dots in the report.
 
 ## JS/TS adapter keys
 
