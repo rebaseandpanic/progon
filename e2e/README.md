@@ -67,8 +67,9 @@ another status or replaced by a twin of its place is a mismatch whatever the too
 
 Latest versions: an npm, pip or Go tool is installed at its latest release; a NuGet package the profile adds is the
 latest the project's target framework takes (`dotnet add package`), and the Stryker.NET project's floating versions
-have their versions resolved from the feed on every run (`--no-http-cache --force-evaluate`), not from NuGet's
-HTTP cache; the package of that version may come from the packages cache.
+have their versions resolved from the feed on every run: those rows run without the packages cache
+(`nuget_cache = false`, whose packages NuGet would take for a floating version they satisfy) and restore with
+`--no-http-cache --force-evaluate`.
 
 ## Expectations
 
