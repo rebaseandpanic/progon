@@ -6,7 +6,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
-### Unreleased
+### 0.9.2 - 2026-11-29
 
 - Fixed: a failed subtest of a unittest test with a docstring is named by its test's id, with its message in brackets and its parameters, and belongs to its test, in both unittest modes (before, it was named by the docstring's first line, in suite `.` in discover mode); a subtest of `subTest("msg")` belongs to its test too (before, `[msg]` stayed in its test's name); so `--baseline-without` finds it among the tests that fail without the patch. The baseline holds only when such a test exists: failures without the patch that no test of the main run answers for are named, and the baseline does not hold (before, "holds ... (0 test(s) fail without it)") (progon-68)
 - Changed: unittest's tests and subtests are named from the outcomes progon's runner records (`test.id()`), the verbose text only where a run did not record them all; a baseline that would match tests the text names only by where their lines stand says `CANNOT TELL` (`BASELINE NOT CONFIRMED (cannot tell)`) instead of holding or not (progon-68)
