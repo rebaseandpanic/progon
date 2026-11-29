@@ -105,6 +105,10 @@ class CompareTest(unittest.TestCase):
         summary = "progon demo unit: NOT GREEN (no test executed) (pkg/a_test.py, vm1, 3s)\n"
         self.assertEqual(check.summary_label(summary), "NOT GREEN (no test executed)")
         self.assertEqual(check.summary_label("progon demo unit: FAILED (vm2, 70s)\n"), "FAILED")
+        self.assertEqual(check.summary_label("progon demo mutation: GREEN (--since HEAD: 1 range(s) in 1 file(s), vm1, 2s)"),
+                         "GREEN")
+        self.assertEqual(check.summary_label("progon demo mutation: NOT GREEN (no mutant measured) (a(s), vm1, 2s)"),
+                         "NOT GREEN (no mutant measured)")
 
     def test_the_message_is_looked_for_on_its_first_line_only(self):
         expected = row(failure=[{"name": "TestBad", "message": "more"}])  # on the second line only

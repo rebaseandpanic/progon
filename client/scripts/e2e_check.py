@@ -33,7 +33,7 @@ PROGON = CLIENT / "bin" / "progon"
 QUOTA_WAIT = 3600
 VERSION_MARK = "e2e-version:"
 STARTED = re.compile(r"^started (\S+) in the background$")
-SUMMARY_LABEL = re.compile(r"^progon \S+ \S+: (.+) \([^()]*\)$")
+SUMMARY_HEAD = re.compile(r"^progon \S+ \S+: (.+)$")
 STATUSES = ("Killed", "Survived", "NoCoverage", "CompileError", "RuntimeError", "Timeout", "Ignored", "Pending")
 
 TOP_KEYS = {"project", "source", "workspace", "row"}
@@ -191,8 +191,13 @@ def first_line(text):
 
 def summary_label(summary):
     """The verdict on the summary's first line, `progon <project> <kind>: <LABEL> (...)`; None when not there."""
-    match = SUMMARY_LABEL.match(first_line(summary))
-    return match.group(1) if match else None
+    match = SUMMARY_HEAD.match(first_line(summary))
+    if not match:
+        return None
+    rest = match.group(1)  # `<LABEL> (<selection>, <vm>, <seconds>)`; the selection may hold parentheses itself
+    if rest.startswith("NOT GREEN (") and ")" in rest:
+        return rest[:rest.index(")") + 1]  # the one label with parentheses of its own
+    return rest.split(" (", 1)[0]
 
 
 def _matches(test, wanted):
