@@ -22,14 +22,21 @@
 # stops the walk, nothing changed); `drain --status` every --poll seconds until no grant has a run under way or about
 # to start (`running`, `offered`; a finished one, `exited` with its results not fetched yet, keeps only files under
 # runs/ and is not waited for), printing those grants on the first poll and again only when their ids or states
-# change; an answer that arrives after --wait does not count, except the first one. Then install.sh with the VM's
-# SERVER_TOML and both pyz; `hello` must name the versions of these pyz and `status` must answer; then
-# `undrain --owner`. At most one VM is drained by a walk at a time. Past --wait the walk lifts its drain, the VM is
-# skipped and the walk goes on; INT or TERM while it waits lifts its drain too and ends the walk (a second signal
-# does not cut the undrain short; a script started in the background without job control may ignore INT: send
-# TERM). On any other failure after the drain the walk stops, that VM stays drained by the walk, and the script
-# prints its token for --resume and the undrain command. Needs ssh, scp and python3 3.11+ locally; the ssh
-# environment (agent socket) is the caller's.
+# change; an empty answer counts only when it arrives within --wait (with --wait 0: the first answer after the
+# drain, the check of a VM already empty). Then install.sh with the VM's SERVER_TOML and both pyz; `hello` must name
+# the versions of these pyz and `status` must answer; then `undrain --owner`. At most one VM is drained by a walk at
+# a time. Past --wait the walk lifts its drain, the VM is skipped and the walk goes on; INT or TERM while it waits
+# lifts its drain too and ends the walk (neither a second signal nor Ctrl+C to the process group cuts the undrain
+# short; a script started in the background without job control may ignore INT: send TERM). INT or TERM from the
+# install on lets the step under way end, then stops the walk with that VM drained. On any other failure after the
+# drain the walk stops, that VM stays drained by the walk, and the script prints its token for --resume and the
+# undrain command. Needs ssh, scp and python3 3.11+ locally; the ssh environment (agent socket) is the caller's.
+#
+# While a walk runs, do not lift its drain with `undrain --force` and do not start a second walk with its
+# --resume token: the walk checks that its VM is empty and then installs, and between that check and the end of the
+# install nothing on the VM holds the install back from new grants but the drain itself. A lifted drain, or a second
+# walk that finishes and undrains first, admits new grants while files are replaced. A server-side lock of the
+# install, taken with the drain's owner and held to its checks, is planned to close that window.
 # Exit: 0 every VM updated, 1 a VM skipped, or stopped (a VM may stay drained by the walk), 2 usage.
 set -eu
 
@@ -230,7 +237,7 @@ for grant in document.get("grants") or []:
 }
 
 now() {
-    python3 -c 'import time; print(int(time.monotonic()))'  # one clock for the host, unaffected by clock changes
+    python3 -c 'import time; print(int(time.monotonic() * 1000))'  # milliseconds, one clock unaffected by clock changes
 }
 
 # ssh_host HOST: HOST as ssh takes it: an IPv6 address bare (`user@[2001:db8::10]` -> `user@2001:db8::10`);
@@ -275,6 +282,15 @@ stop() {
     exit 1
 }
 
+# unsure HOST WHY: the drain request failed with no answer: whether the server wrote it is not known.
+unsure() {
+    echo "rollout stopped at $1: $2" >&2
+    echo "the drain may or may not have been written: when \`drain --status\` on $1 names owner $token, resume with" \
+        "--resume $token (listing $1 first) or lift it: ssh $(ssh_host "$1") $server undrain --owner $token --protocol 1;" \
+        "otherwise nothing changed on it" >&2
+    exit 1
+}
+
 # lifted HOST WHY: the drain of this walk is gone or not its own; the walk stops and leaves the drain state as it is.
 lifted() {
     echo "rollout stopped at $1: $2; its drain state is left as it is" >&2
@@ -285,7 +301,9 @@ lifted() {
 # Returns 0 lifted, 1 the undrain failed (HOST may stay drained by this walk), 2 the drain is not this walk's (another
 # owner's: refused and left; or none any more: someone lifted it).
 release() {
-    if released=$(remote "$1" undrain --owner "$token"); then
+    # INT and TERM ignored in the ssh of the undrain (an ignored signal stays ignored across exec): Ctrl+C reaches the
+    # whole process group, and must not stop the undrain half way; the walk notes the signal itself.
+    if released=$(trap '' INT TERM; remote "$1" undrain --owner "$token"); then
         [ "$(printf '%s\n' "$released" | field was_draining)" = true ] || return 2
         return 0
     fi
@@ -359,12 +377,12 @@ while [ $# -gt 0 ]; do
     fi
     resumed=0
 
-    deadline=$(( $(now) + wait_seconds ))  # the drain's own gc pass counts too
+    deadline=$(( $(now) + wait_seconds * 1000 ))  # in ms; the drain's own gc pass counts too
     trap interrupted INT TERM
     if ! answer=$(remote "$host" drain --reason "'rolling update'" --owner "$token"); then
         [ "$(printf '%s\n' "$answer" | code)" = drain_owned ] \
             && before "$host" "another drain holds it since the check: $answer"
-        stop "$host" "drain failed, it may or may not be drained: $answer"
+        unsure "$host" "drain failed: $answer"
     fi
     ours "$answer" || stop "$host" "drain failed: $answer"
     echo "$host: drained"
@@ -379,10 +397,13 @@ while [ $# -gt 0 ]; do
         grants=$(printf '%s\n' "$answer" | busy) || stop "$host" "drain --status failed: $answer"
         waiting=$(printf '%s\n' "$grants" | grep -c '^  ' || :)
         other=$(printf '%s\n' "$grants" | sed -n 's/^other //p')
-        left=$(( deadline - $(now) ))
+        left=$(( deadline - $(now) ))  # ms
         if [ "$waiting" -eq 0 ]; then
-            # an empty VM counts when the answer came within --wait; the first answer always does (--wait 0)
-            [ "$polls" -eq 1 ] || [ "$left" -ge 0 ] && break
+            # an empty VM counts when the answer came within --wait; with --wait 0, the first answer after the drain
+            # is the check of a VM that is already empty
+            if [ "$left" -ge 0 ] || { [ "$wait_seconds" -eq 0 ] && [ "$polls" -eq 1 ]; }; then
+                break
+            fi
             expired=1
             break
         fi
@@ -396,8 +417,10 @@ while [ $# -gt 0 ]; do
             expired=1
             break
         fi
-        # in the background, so that INT or TERM ends the wait at once; off the output, which it must not hold open
-        sleep "$(( left < poll_seconds ? left : poll_seconds ))" </dev/null >/dev/null 2>&1 &
+        # whole seconds, never past the deadline; in the background, so that INT or TERM ends the wait at once; off the
+        # output, which it must not hold open
+        nap=$(( left / 1000 ))
+        sleep "$(( nap < poll_seconds ? nap : poll_seconds ))" </dev/null >/dev/null 2>&1 &
         sleeper=$!
         wait "$sleeper" || :
         sleeper=
@@ -418,29 +441,38 @@ while [ $# -gt 0 ]; do
         skipped="$skipped $host"
         continue
     fi
-    trap - INT TERM
+    # From here the VM stays drained by the walk on any stop: INT or TERM lets the step under way end (install.sh
+    # is not cut short when only this script gets the signal), then the walk stops with how to go on.
+    signalled=0
+    trap 'signalled=1' INT TERM
     if [ "$other" -gt 0 ]; then
         echo "$host: no run under way ($other finished grant(s) not waited for: their files stay)"
     else
         echo "$host: no live grant"
     fi
 
-    sh "$scripts/install.sh" "$host" "$root" "$server_toml" "$client_pyz" "$server_pyz" \
-        || stop "$host" "install.sh failed"
+    installed=0
+    sh "$scripts/install.sh" "$host" "$root" "$server_toml" "$client_pyz" "$server_pyz" && installed=1
+    [ "$signalled" = 0 ] || stop "$host" "interrupted during the install (install.sh $(
+        [ "$installed" = 1 ] && echo "ended" || echo "failed or was stopped"); nothing checked)"
+    [ "$installed" = 1 ] || stop "$host" "install.sh failed"
 
     answer=$(remote "$host" hello) || stop "$host" "hello failed: $answer"
     found="$(printf '%s\n' "$answer" | field server_version) $(printf '%s\n' "$answer" | field client_version)"
     [ "$found" = "$expected" ] || stop "$host" "hello names $found, expected $expected"
     answer=$(remote "$host" status --owner progon-rollout) || stop "$host" "status failed: $answer"
     [ "$(printf '%s\n' "$answer" | field ok)" = true ] || stop "$host" "status failed: $answer"
+    [ "$signalled" = 0 ] || stop "$host" "interrupted after the install; the checks passed, it is not undrained"
 
     outcome=0
     release "$host" || outcome=$?
+    trap - INT TERM
     case "$outcome" in
         0) echo "$host: updated to $expected, undrained" ;;
         2) lifted "$host" "installed, but its drain was not this walk's any more when it was to be lifted" ;;
         *) stop "$host" "installed, but the undrain failed" ;;
     esac
+    [ "$signalled" = 0 ] || { echo "rollout interrupted after $host was updated and undrained" >&2; exit 1; }
 done
 if [ -n "$skipped" ]; then
     echo "rollout done except the skipped VM(s):$skipped (not updated; none of them is drained by this walk)" >&2

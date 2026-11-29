@@ -259,18 +259,30 @@ token. While the walk's drain holds, nobody but the walk (or `undrain --force`) 
 during the install.
 
 `--wait` (default 3600) counts on the monotonic clock from the drain, which runs a gc pass; no sleep goes past it,
-a remote call under way is not cut short, and an empty answer that arrives after `--wait` does not count (only
-the first answer after the drain always does: `--wait 0` installs a VM that is already empty). When a VM is not
+a remote call under way is not cut short, and an empty answer counts only when it arrives within `--wait`; with
+`--wait 0` the first answer after the drain is the check of a VM that is already empty, and installs it when it
+is. Whether a running grant can end within `--wait` is decided once, before the drain, by its
+`lease_remaining_seconds`. When a VM is not
 empty within `--wait`, the script lifts its drain, names the VM as skipped and goes on with the next one. INT or
 TERM while it waits for a VM's grants lifts its drain the same way and ends the walk; a second signal does not cut
-that undrain short. A script started in the background by a shell without job control ignores INT: stop it with
-TERM. A skipped or interrupted VM is not updated, and the script exits 1. When the walk's drain is gone or another
+that undrain short, nor does Ctrl+C, which reaches the undrain's ssh too (it runs with INT and TERM ignored). A
+script started in the background by a shell without job control ignores INT: stop it with TERM. INT or TERM from
+the install on lets the step under way end (`install.sh` is not cut short when only the script gets the signal),
+then stops the walk with that VM drained by it, as below. A skipped or interrupted VM is not updated, and the script exits 1. When the walk's drain is gone or another
 owner's when the script looks at it or lifts it (someone used `undrain --force`, or drained it after that), the
 walk stops and leaves the drain state as it is. When any other step after the drain fails (`install.sh`, `hello`,
 `status`, the undrain), the script stops (exit 1): that VM stays drained by the walk, the VMs after it are not
 touched, and the script prints the token for `--resume TOKEN` (listing that VM first) and the
 `undrain --owner TOKEN` command. A failure before its drain says so and prints no undrain command: nothing of the
-walk is to be lifted there.
+walk is to be lifted there. A drain request that fails without an answer may or may not have been written: the
+script says so, and names the token to look for in `drain --status`.
+
+While a walk runs, do not lift its drain with `undrain --force` and do not start a second walk with the same
+`--resume TOKEN`. The walk installs after a `drain --status` that shows its drain and no grant with a run under
+way; from that answer to the end of the install nothing but the drain keeps new grants away. A drain lifted with
+`--force`, or a second walk with the same token that finishes first and undrains, lets clients start runs while
+the pyz and `server.toml` are replaced. A server-side lock of the install, taken with the drain's owner and held
+until the checks after it, is planned to close that window.
 Drain, admission bookkeeping and the preparation lock belong to
 one root: a second root on the same VM (a staging one) has its own, but shares the
 host's capacity and Docker daemon, so for maintenance of the whole VM drain every root.
