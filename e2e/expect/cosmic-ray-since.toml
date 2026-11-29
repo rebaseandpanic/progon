@@ -25,3 +25,22 @@ Survived = { min = 1 }
 CompileError = { max = 0 }
 RuntimeError = { max = 0 }
 Pending = { max = 0 }
+
+# The default diff (no arguments): the fork point of main, which is the base commit, so the change is the changed line
+# of the working tree, the same as --since HEAD.
+[[row]]
+kind = "mutation"
+verdict = "GREEN"
+exit = 0
+versions = ["Python", "cosmic-ray", "pytest"]
+selection = "calc/core.py --since main"
+scope = ["calc/core.py:10"]
+survived_lines = ["calc/core.py:10"]
+survived_allowed = ["calc/core.py:10"]
+absent_lines = ["calc/core.py:2", "calc/core.py:12", "calc/core.py:19", "calc/core.py:30"]
+[row.statuses]
+Killed = { min = 1 }
+Survived = { min = 1 }
+CompileError = { max = 0 }
+RuntimeError = { max = 0 }
+Pending = { max = 0 }

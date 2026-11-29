@@ -39,4 +39,20 @@ CompileError = { max = 0 }
 RuntimeError = { max = 0 }
 Pending = { max = 0 }
 
-# --full and the default diff: their rows are added here when those options land.
+# --full: what the project's stryker.config.mjs mutates, src/**/*.js without the tests: numbers.js only, as the first row (the default diff: e2e/expect/stryker-js-since.toml).
+[[row]]
+kind = "mutation"
+args = ["--full"]
+verdict = "GREEN"
+exit = 0
+versions = ["node", "@stryker-mutator/core", "@stryker-mutator/vitest-runner", "vitest"]
+scope = ["src/numbers.js"]
+killed_lines = ["src/numbers.js:2"]
+survived_lines = ["src/numbers.js:12"]
+survived_allowed = ["src/numbers.js:2", "src/numbers.js:5", "src/numbers.js:12", "src/numbers.js:15", "src/numbers.js:18"]
+[row.statuses]
+Killed = { min = 1 }
+Survived = { min = 1 }
+CompileError = { max = 0 }
+RuntimeError = { max = 0 }
+Pending = { max = 0 }

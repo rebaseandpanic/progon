@@ -25,3 +25,22 @@ Survived = { min = 1 }
 CompileError = { max = 0 }
 RuntimeError = { max = 0 }
 Pending = { max = 0 }
+
+# The default diff (no arguments): the fork point of main, which is the base commit, so the change is the changed line
+# of the working tree, the same as --since HEAD.
+[[row]]
+kind = "mutation"
+verdict = "GREEN"
+exit = 0
+versions = ["node", "@stryker-mutator/core", "@stryker-mutator/vitest-runner", "vitest"]
+selection = "--since main: 1 range(s) in 1 file(s)"
+scope = ["src/numbers.js:12"]
+survived_lines = ["src/numbers.js:12"]
+survived_allowed = ["src/numbers.js:12"]
+absent_lines = ["src/numbers.js:2", "src/numbers.js:15"]
+[row.statuses]
+Killed = { min = 1 }
+Survived = { min = 1 }
+CompileError = { max = 0 }
+RuntimeError = { max = 0 }
+Pending = { max = 0 }

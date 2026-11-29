@@ -96,13 +96,14 @@ Written from the tests' design, before the project's first run, never copied fro
 | `stages` | `{ <stage> = "ok", "fail" or "absent" }`: how a stage must have ended, or that it never started |
 | `known` | `{ reason, mismatches, evidence }`: a defect of progon already filed that this row shows. Each mismatch it names, word for word, is printed apart (`KNOWN`) and fails nothing; any other mismatch fails, and so does a named one that is not seen any more (the defect is gone or changed: the expectation must say so). `evidence`: a part of a failed stage's reason or log tail that must be there, so another failure with the same consequences is not taken for the known one |
 
-`[workspace]` (`copy`, `file`, `line`, `text`): the row runs on a copy of `copy` committed as a git base, with one
-line replaced after it, so `--since HEAD` selects exactly that change. `[source]` (`url`, `commit`): an external
+`[workspace]` (`copy`, `file`, `line`, `text`): the row runs on a copy of `copy` committed as a git base on `main`,
+with one line replaced after it, so `--since HEAD` and the default diff select exactly that change. `[source]` (`url`, `commit`): an external
 repository, cloned into `e2e/.work/<name>` at that commit: its code is pinned, its test tools and the toolchain image
 are the latest.
 
 Where a mode records no line, no skip reason or no message of its own (a shell script judged by its exit code, TAP's
 skip, Jest's and xUnit's assertions, which take no message, Jest's skip), the expectation does not ask for it.
 
-Rows for `--full` and the default diff have a marked place at the end of each mutation expectation, to be filled
-when those options land.
+Every mutation tool has a `--full` row on its project (the whole of what the tool mutates there) and a row without
+arguments, the default diff, on its `-since` workspace: the base is committed on `main`, so the fork point of main is
+the base and the diff is the changed line, as with `--since HEAD`.

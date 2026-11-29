@@ -34,3 +34,31 @@ mismatches = [
     "killed_lines: no Killed mutant on calc/core.py:11",
     "mutmut places: calc.core.x_sign Killed mutants the tool gives no place, reported at line 0 of the file its name makes",
 ]
+
+# The default diff (no arguments): the fork point of main, which is the base commit, so the change is the changed line
+# of the working tree, the same as --since HEAD.
+[[row]]
+kind = "mutation"
+verdict = "GREEN"
+exit = 0
+versions = ["Python", "mutmut", "pytest"]
+functions = { "calc.core.x_clamp" = "calc/core.py:1-6", "calc.core.x_sign" = "calc/core.py:9-14", "calc.core.xǁMeterǁ__init__" = "calc/core.py:18-19", "calc.core.xǁMeterǁover" = "calc/core.py:21-22" }
+selection = "--since main: 1 function pattern(s)"
+scope_names = ["calc.core.x_sign__mutmut_*"]
+killed_names = ["calc.core.x_sign__mutmut_*"]
+killed_lines = ["calc/core.py:11"]
+survived_lines = ["calc/core.py:10"]
+survived_allowed = ["calc/core.py:10", "calc/core.py:12", "calc/core.py:14"]
+absent_lines = ["calc/core.py:2", "calc/core.py:4", "calc/core.py:22"]
+[row.statuses]
+Killed = { min = 1 }
+Survived = { min = 1 }
+CompileError = { max = 0 }
+RuntimeError = { max = 0 }
+Pending = { max = 0 }
+[row.known]
+reason = "killed mutmut mutants are reported without a place (line 0)"
+mismatches = [
+    "killed_lines: no Killed mutant on calc/core.py:11",
+    "mutmut places: calc.core.x_sign Killed mutants the tool gives no place, reported at line 0 of the file its name makes",
+]

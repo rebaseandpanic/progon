@@ -944,14 +944,15 @@ def prepare_source(project, source):
 
 
 def prepare_workspace(project, workspace):
-    """A git repository in e2e/.work/<project>: the files of `copy` committed as its base, then line `line` of
-    `file` replaced by `text` in the working tree: the one change a `--since HEAD` row selects."""
+    """A git repository in e2e/.work/<project>: the files of `copy` committed as its base on `main`, then line `line`
+    of `file` replaced by `text` in the working tree: the one change a `--since HEAD` row and a row without arguments
+    (the diff since the fork point of main, the base) select."""
     target = E2E / ".work" / project
     if target.exists():
         shutil.rmtree(target)
     shutil.copytree(REPO / workspace["copy"], target, ignore=shutil.ignore_patterns("__pycache__", "node_modules",
                                                                                      "bin", "obj"))
-    _git("-C", str(target), "init", "--quiet")
+    _git("-C", str(target), "init", "--quiet", "--initial-branch=main")  # the base of a row's default diff
     _git("-C", str(target), "add", "-A")
     _git("-C", str(target), "-c", "user.name=e2e", "-c", "user.email=e2e@example.com", "commit", "--quiet", "-m",
          "base")

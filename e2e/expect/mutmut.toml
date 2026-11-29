@@ -6,6 +6,7 @@ project = "mutmut"
 
 [[row]]
 kind = "mutation"
+args = ["--full"]
 verdict = "GREEN"
 exit = 0
 versions = ["Python", "mutmut", "pytest"]
@@ -55,4 +56,4 @@ mismatches = [
     "mutmut places: calc.core.x_sign Killed mutants the tool gives no place, reported at line 0 of the file its name makes",
 ]
 
-# --full and the default diff: their rows are added here when those options land.
+# --full: the first row (a mutation run without arguments is the default diff, e2e/expect/mutmut-since.toml).

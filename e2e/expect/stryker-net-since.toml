@@ -1,5 +1,6 @@
 # --since HEAD on a copy of e2e/projects/stryker-net committed as the base, with line 20 of Calc/Numbers.cs changed after it (a comment added
-# to the `v > 0` line of sign). Only mutants of the change are run. Stryker.NET selects changed files whole: Numbers.cs is run, Words.cs, unchanged, is not.
+# to the `v > 0` line of sign). Only mutants of the change are run: without named targets progon gives Stryker.NET the changed lines
+# as character spans, so only line 20 of Numbers.cs has mutants that run; Words.cs, unchanged, has none.
 project = "stryker-net-since"
 
 [workspace]
@@ -14,10 +15,31 @@ args = ["--since", "HEAD"]
 verdict = "GREEN"
 exit = 0
 versions = ["dotnet", "dotnet-stryker", "xunit", "xunit.runner.visualstudio", "Microsoft.NET.Test.Sdk"]
-selection = "--since HEAD"
-scope = ["Calc/Numbers.cs"]
+selection = "--since HEAD: 1 range(s) in 1 file(s)"
+scope = ["Calc/Numbers.cs:20"]
 survived_lines = ["Calc/Numbers.cs:20"]
-survived_allowed = ["Calc/Numbers.cs:7", "Calc/Numbers.cs:11", "Calc/Numbers.cs:20", "Calc/Numbers.cs:24", "Calc/Numbers.cs:28"]
+survived_allowed = ["Calc/Numbers.cs:20"]
+absent_lines = ["Calc/Numbers.cs:7", "Calc/Numbers.cs:11", "Calc/Numbers.cs:24", "Calc/Numbers.cs:28"]
+absent_files = ["Calc/Words.cs"]
+[row.statuses]
+Killed = { min = 1 }
+Survived = { min = 1 }
+CompileError = { max = 0 }
+RuntimeError = { max = 0 }
+Pending = { max = 0 }
+
+# The default diff (no arguments): the fork point of main, which is the base commit, so the change is the changed line
+# of the working tree, the same as --since HEAD.
+[[row]]
+kind = "mutation"
+verdict = "GREEN"
+exit = 0
+versions = ["dotnet", "dotnet-stryker", "xunit", "xunit.runner.visualstudio", "Microsoft.NET.Test.Sdk"]
+selection = "--since main: 1 range(s) in 1 file(s)"
+scope = ["Calc/Numbers.cs:20"]
+survived_lines = ["Calc/Numbers.cs:20"]
+survived_allowed = ["Calc/Numbers.cs:20"]
+absent_lines = ["Calc/Numbers.cs:7", "Calc/Numbers.cs:11", "Calc/Numbers.cs:24", "Calc/Numbers.cs:28"]
 absent_files = ["Calc/Words.cs"]
 [row.statuses]
 Killed = { min = 1 }

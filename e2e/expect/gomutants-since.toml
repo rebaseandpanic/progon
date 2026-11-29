@@ -25,3 +25,22 @@ Survived = { min = 1 }
 CompileError = { max = 0 }
 RuntimeError = { max = 0 }
 Pending = { max = 0 }
+
+# The default diff (no arguments): the fork point of main, which is the base commit, so the change is the changed line
+# of the working tree, the same as --since HEAD.
+[[row]]
+kind = "mutation"
+verdict = "GREEN"
+exit = 0
+versions = ["go", "gomutants"]
+selection = "./... --since main"
+scope = ["calc/calc.go:16"]
+survived_lines = ["calc/calc.go:16"]
+survived_allowed = ["calc/calc.go:16"]
+absent_lines = ["calc/calc.go:5", "calc/calc.go:19", "calc/calc.go:22", "calc/calc.go:27"]
+[row.statuses]
+Killed = { min = 1 }
+Survived = { min = 1 }
+CompileError = { max = 0 }
+RuntimeError = { max = 0 }
+Pending = { max = 0 }
