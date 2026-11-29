@@ -9,6 +9,7 @@ A break on a new version is a finding: the adapter is fixed, not the version pin
 ```sh
 e2e/run.sh                         # the whole set
 e2e/run.sh go shell                # some projects (the names of e2e/expect/*.toml)
+e2e/run.sh --each-vm               # the whole set on each configured VM alone, one VM after the other
 PROGON_VM_ROOT=/srv/progon-staging e2e/run.sh   # another root of the same VMs, e.g. a staging server
 ```
 
@@ -16,13 +17,15 @@ It runs the checkout's client (`client/bin/progon`) with the usual configuration
 the VMs, the root (`vm.root`, or `PROGON_VM_ROOT`), the owner. Each row starts in the background with its own
 profile file (`--profile e2e/.progon/<name>.toml`, never a search) and `--keep`, all rows are waited for with one
 `progon wait`, and the set prints a table `project · kind · expected · got · versions`, each row's mismatches and
-its run id. Exit 0: every row matches and every configured VM ran a row of the whole set; 1: a mismatch; 2: the
-set cannot run (below). The summaries of all runs are in `e2e/.work/wait.log`.
+its run id. Exit 0: every row matches (or only known mismatches remain, below) and every configured VM ran a row of
+the whole set; 1: another mismatch; 2: the set cannot run (below). `--each-vm` runs the whole set once per VM with
+only that VM in `PROGON_VM_HOSTS` and exits with the worst result. The summaries of all runs are in `e2e/.work/wait.log`.
 
 ## When it runs
 
-Before every release (RELEASING.md, step 2) and when an adapter, the runner script or the protocol client
-changes; not per commit: a whole run takes as long as its slowest mutation row and the VMs' capacity allows.
+Before every release (RELEASING.md, step 2: a client release runs the set once over the pool, a server release
+runs it with `--each-vm` on a staging root of every VM) and when an adapter, the runner script or the protocol
+client changes; not per commit: a whole run takes as long as its slowest mutation row and the VMs' capacity allows.
 
 ## Layout
 
@@ -54,8 +57,9 @@ Written from the tests' design, before the project's first run, never copied fro
 | `versions` | the tools whose `e2e-version:` line the run must print, each with a version |
 | `statuses` | bounds per mutant status: `Killed = { min = 1 }`, `CompileError = { max = 0 }` |
 | `killed_lines`, `survived_lines` | `file:line` where at least one mutant must be killed (or time out) / survive |
-| `survived_allowed` | the only lines where a survivor may be: those the tests leave untested by design |
-| `absent_lines` | lines with no mutant at all: outside the targets or the `--since` change |
+| `survived_allowed` | the only lines where an undetected mutant (Survived or NoCoverage) may be: those the tests leave untested by design |
+| `absent_lines` | lines with no mutant that was run (a mutant the tool left out, `Ignored`, is not one): outside the targets or the `--since` change |
+| `known` | `{ reason, mismatch }`: a defect of progon already filed that this row shows; a mismatch that starts with one of `mismatch` is printed apart (`KNOWN`) and fails nothing, any other mismatch of the row does. The expectation itself stays what the design says; `known` goes when the defect is fixed (the set says when it is not seen any more) |
 
 `[workspace]` (`copy`, `file`, `line`, `text`): the row runs on a copy of `copy` committed as a git base, with one
 line replaced after it, so `--since HEAD` selects exactly that change. `[source]` (`url`, `commit`): an external

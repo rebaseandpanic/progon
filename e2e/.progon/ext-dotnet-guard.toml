@@ -14,3 +14,10 @@ prepare = ['echo "e2e-version: dotnet $(dotnet --version)"']
 
 [kind.unit.options]
 project = "test/GuardClauses.UnitTests/GuardClauses.UnitTests.csproj"
+
+# The same tests on the SDK they target (its own runtime, no roll-forward).
+[kind.sdk8]
+image = "mcr.microsoft.com/dotnet/sdk:8.0"
+env = { DOTNET_ROLL_FORWARD = "Disable" }
+[kind.sdk8.options]
+project = "test/GuardClauses.UnitTests/GuardClauses.UnitTests.csproj"

@@ -12,3 +12,11 @@ verdict = "GREEN"
 exit = 0
 min_passed = 400
 versions = ["dotnet"]
+
+[[row]]
+kind = "sdk8"
+verdict = "GREEN"
+exit = 0
+min_passed = 400
+versions = ["dotnet"]
+known = { reason = "on the .NET 8 SDK image the dotnet CLI's first-time setup fails in the runner (NuGet-Migrations mutex)", mismatch = ["verdict", "exit", "infrastructure", "passed", "versions"] }

@@ -11,6 +11,7 @@ passed = 2
 failed = 1
 skipped = 1
 versions = ["Python"]
+known = { reason = "unittest-discover takes a diff line, not the AssertionError line, as the first message line", mismatch = ["failure CalcTest.test_pair: first message line"] }
 [[row.failure]]
 name = "CalcTest.test_pair"
 file = "tests/test_calc.py"

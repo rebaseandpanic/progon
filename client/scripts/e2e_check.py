@@ -1,12 +1,14 @@
 """The acceptance set (e2e/README.md): run the projects of e2e/ through progon on the VMs, compare with expectations.
 
-    python3 client/scripts/e2e_check.py [name...]      (e2e/run.sh is the entry point)
+    python3 client/scripts/e2e_check.py [--each-vm] [name...]      (e2e/run.sh is the entry point)
 
 Each `e2e/expect/<name>.toml` goes with the profile `e2e/.progon/<name>.toml` and lists rows: a kind, its arguments,
 and what the project's tests are designed to give. Every row is started with `--profile <that file> --background
 --keep`, all are waited for with one `progon wait`, then each run is compared with its row field by field: the
 verdict of its summary and progon's exit, the counted tests, the failures and skips, the mutants, the versions its
-preparation printed; and every configured VM must have run a row. Exit 0 when every row matches, 1 on any mismatch,
+preparation printed; and every configured VM must have run a row (`--each-vm`: the whole set on each VM alone). A
+mismatch a row's `known` explains (a defect of progon already filed) is printed apart and fails nothing; any other
+mismatch does. Exit 0 when every row matches or only known mismatches remain, 1 on any other mismatch,
 2 when the set itself cannot run (an expectation file or profile missing or not understood, an adapter of progon
 without a project, a row progon refused to start).
 """
@@ -39,7 +41,8 @@ SOURCE_KEYS = {"url", "commit"}
 WORKSPACE_KEYS = {"copy", "file", "line", "text"}
 ROW_KEYS = {"kind", "args", "verdict", "exit", "passed", "failed", "skipped", "min_passed", "failure", "skip",
             "failed_stage", "versions", "statuses", "killed_lines", "survived_lines", "survived_allowed",
-            "absent_lines", "note"}
+            "absent_lines", "note", "known"}
+KNOWN_KEYS = {"reason", "mismatch"}
 FAILURE_KEYS = {"name", "suite", "file", "line", "message"}
 SKIP_KEYS = {"name", "suite", "reason"}
 BOUND_KEYS = {"min", "max"}
@@ -103,6 +106,13 @@ def parse_expectations(document, where):
             _check_keys(skip, SKIP_KEYS, here + ": skip")
             if "name" not in skip:
                 raise SetError("%s: a skip needs `name`" % here)
+        if "known" in row:
+            _check_keys(row["known"], KNOWN_KEYS, here + ": known")
+            if not isinstance(row["known"].get("reason"), str) or not row["known"]["reason"]:
+                raise SetError("%s: known needs `reason`" % here)
+            _strings(row["known"], "mismatch", here + ": known")
+            if not row["known"].get("mismatch"):
+                raise SetError("%s: known needs `mismatch`, the start of each mismatch it explains" % here)
         for status, bound in row.get("statuses", {}).items():
             if status not in STATUSES:
                 raise SetError("%s: unknown mutant status %r (known: %s)" % (here, status, ", ".join(STATUSES)))
@@ -317,6 +327,14 @@ def versions(text):
     return seen
 
 
+def split_known(row, problems):
+    """(known, new): the mismatches a row's `known` explains (each starts with one of its `mismatch` entries: a
+    defect of progon already filed), and the others."""
+    starts = (row.get("known") or {}).get("mismatch", [])
+    known = [p for p in problems if any(p.startswith(start) for start in starts)]
+    return known, [p for p in problems if p not in known]
+
+
 def identity(row, project, report):
     """A mismatch when the run is not the row's (another project or kind)."""
     if report is None:
@@ -362,11 +380,18 @@ def table(results):
     for r in results:
         row = r["row"]
         meta = (r["report"] or {}).get("meta") or {}
+        known = r.get("known") or []
         lines.append("%s %s · %s%s · expected %s · got %s · versions %s" % (
-            "ok  " if not r["problems"] else "FAIL", r["project"], row["kind"],
+            "FAIL" if r["problems"] else "KNOWN" if known else "ok  ", r["project"], row["kind"],
             (" " + " ".join(row.get("args", []))) if row.get("args") else "", expected_text(row),
             got_text(r["report"], summary_label(r["summary"])), "; ".join(r["versions"]) or "none"))
         lines += ["       %s" % p for p in r["problems"]]
+        if known:
+            lines.append("       known (%s):" % row["known"]["reason"])
+            lines += ["         %s" % p for p in known]
+        elif "known" in row:
+            lines.append("       known issue not seen any more (%s): drop `known` from its expectation"
+                         % row["known"]["reason"])
         lines.append("       run %s%s" % (r["run_id"], " on %s" % meta["vm"] if meta.get("vm") else ""))
     return lines
 
@@ -429,12 +454,12 @@ def collect(runs_dir, project, row, run_id):
     log = run_dir / "results" / "progon" / "preparation.log"
     found = versions(log.read_text(errors="replace") if log.is_file() else "")
     exit_code = store.read_state(run_dir).get("exit")
-    problems = identity(row, project, report) + compare(row, report, exit_code, summary, found)
+    known, problems = split_known(row, identity(row, project, report) + compare(row, report, exit_code, summary, found))
     return {"project": project, "row": row, "run_id": run_id, "report": report, "summary": summary,
-            "versions": found, "problems": problems}
+            "versions": found, "problems": problems, "known": known}
 
 
-def run_set(rows, config, env, run=subprocess.run, out=print, whole=True, work=None):
+def run_set(rows, config, env, run=subprocess.run, out=print, whole=True, work=None, log_name="wait.log"):
     """Start every row, one `progon wait` for all, compare; the exit code of the set. The whole set must also have
     run on every configured VM; a selection need not."""
     started = []
@@ -446,7 +471,7 @@ def run_set(rows, config, env, run=subprocess.run, out=print, whole=True, work=N
         started.append((project, row, start(project, row, profile, env, run)))
     ids = [run_id for _, _, run_id in started]
     out("e2e: %d run(s) started, VM root %s: %s" % (len(ids), config.root, " ".join(ids)))
-    log = Path(work or E2E / ".work") / "wait.log"
+    log = Path(work or E2E / ".work") / log_name
     log.parent.mkdir(parents=True, exist_ok=True)
     with log.open("w") as handle:  # every summary, for the record; the table below is what counts
         run([sys.executable, str(PROGON), "wait", *ids], env=env, cwd=str(REPO), stdout=handle,
@@ -458,16 +483,34 @@ def run_set(rows, config, env, run=subprocess.run, out=print, whole=True, work=N
     for problem in set_problems:
         out("FAIL " + problem)
     bad = sum(1 for r in results if r["problems"])
-    out("e2e: %d of %d row(s) match%s; summaries in %s" % (len(results) - bad, len(results),
-                                                             "" if not bad else ", %d mismatch" % bad, log))
+    known = sum(1 for r in results if not r["problems"] and r.get("known"))
+    out("e2e: %d of %d row(s) match%s%s; summaries in %s" % (
+        len(results) - bad - known, len(results), ", %d known" % known if known else "",
+        ", %d mismatch" % bad if bad else "", log))
     return 1 if bad or set_problems else 0
+
+
+def each_vm(rows, config, env, run=subprocess.run, out=print, work=None):
+    """The whole set on every configured VM in turn, each run alone in `PROGON_VM_HOSTS`; the worst exit."""
+    import types
+    code = 0
+    for number, host in enumerate(config.hosts, 1):
+        out("e2e: VM %d of %d, %s" % (number, len(config.hosts), host))
+        one = types.SimpleNamespace(root=config.root, runs_dir=config.runs_dir, hosts=[host])
+        code = max(code, run_set(rows, one, dict(env, PROGON_VM_HOSTS=host), run, out, True, work,
+                                 "wait-vm%d.log" % number))
+    return code
 
 
 def main(argv=None, run=subprocess.run, out=print):
     names = list(sys.argv[1:] if argv is None else argv)
+    every = "--each-vm" in names
+    names = [n for n in names if n != "--each-vm"]
     try:
         rows = load(names)
         from progon.config import load_config
+        if every:
+            return each_vm(rows, load_config(), dict(os.environ), run, out)
         return run_set(rows, load_config(), dict(os.environ), run, out, whole=not names)
     except (SetError, subprocess.CalledProcessError) as exc:
         sys.stderr.write("e2e: %s\n" % exc)

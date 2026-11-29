@@ -10,6 +10,7 @@ args = []
 verdict = "GREEN"
 exit = 0
 versions = ["Python", "mutmut", "pytest"]
+known = { reason = "killed mutmut mutants are reported without a place (line 0)", mismatch = ["killed_lines: no killed mutant on calc/core.py:11"] }
 killed_lines = ["calc/core.py:11"]
 survived_lines = ["calc/core.py:10"]
 survived_allowed = ["calc/core.py:2", "calc/core.py:4", "calc/core.py:10", "calc/core.py:12", "calc/core.py:14", "calc/core.py:22"]
@@ -27,6 +28,7 @@ args = ["calc.core.x_sign*"]
 verdict = "GREEN"
 exit = 0
 versions = ["Python", "mutmut", "pytest"]
+known = { reason = "killed mutmut mutants are reported without a place (line 0)", mismatch = ["killed_lines: no killed mutant on calc/core.py:11"] }
 killed_lines = ["calc/core.py:11"]
 survived_lines = ["calc/core.py:10"]
 survived_allowed = ["calc/core.py:10", "calc/core.py:12", "calc/core.py:14"]

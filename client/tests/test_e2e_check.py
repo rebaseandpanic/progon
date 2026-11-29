@@ -261,6 +261,8 @@ class ExpectationsTest(unittest.TestCase):
             "an unknown status": '[[row]]\nkind = "unit"\nverdict = "GREEN"\nexit = 0\nversions = ["go"]\n'
                                  '[row.statuses]\nKiled = { min = 1 }\n',
             "no rows": '',
+            "a known without its mismatches": '[[row]]\nkind = "unit"\nverdict = "GREEN"\nexit = 0\nversions = ["go"]\n'
+                                             'known = { reason = "x" }\n',
         }
         for case, rows in cases.items():
             with self.subTest(case):
@@ -348,6 +350,38 @@ class RunSetTest(unittest.TestCase):
         self.calls.clear()
         code, _ = self.run_set(self.rows(row()), ["started r1 in the background\n"], whole=False)
         self.assertEqual(code, 0)
+
+    def test_a_known_mismatch_is_shown_apart_and_fails_nothing_another_does(self):
+        known = {"reason": "a filed defect", "mismatch": ["failure TestBad: line"]}
+        self.finished("r1", report(MIXED, vm="vm1"), "FAILED", 1)
+        self.finished("r2", report(MIXED, vm="vm2"), "FAILED", 1)
+        explained = row(failure=[{"name": "TestBad", "line": 99}], known=known)
+        code, lines = self.run_set(self.rows(explained, row()),
+                                   ["started r1 in the background\n", "started r2 in the background\n"])
+        self.assertEqual(code, 0, lines)
+        self.assertTrue(lines[1].startswith("KNOWN demo"), lines)
+        self.calls.clear()
+        another = row(failure=[{"name": "TestBad", "line": 99}], failed=2, known=known)  # failed: not explained
+        code, lines = self.run_set(self.rows(another, row()),
+                                   ["started r1 in the background\n", "started r2 in the background\n"])
+        self.assertEqual(code, 1)
+        self.assertTrue(lines[1].startswith("FAIL demo"), lines)
+
+    def test_each_vm_runs_the_whole_set_on_each_vm_alone(self):
+        self.finished("r1", report(MIXED, vm="vm1"), "FAILED", 1)
+        self.finished("r2", report(MIXED, vm="vm1"), "FAILED", 1)
+        environments = []
+
+        def run(argv, **kwargs):
+            if "wait" not in argv:
+                environments.append(kwargs["env"].get("PROGON_VM_HOSTS"))
+            return self.run_fake(outputs)(argv, **kwargs)
+
+        outputs = ["started r1 in the background\n", "started r2 in the background\n"]
+        lines = []
+        code = check.each_vm(self.rows(row()), self.config, {}, run, lines.append, self.root)
+        self.assertEqual((code, environments), (0, ["u@h1", "u@h2"]))
+        self.assertFalse(any("ran no row" in line for line in lines))
 
     def test_a_row_progon_does_not_start_stops_the_set(self):
         with self.assertRaises(check.SetError):
