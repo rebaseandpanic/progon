@@ -14,6 +14,8 @@ DEFAULTS = {
     "activation_seconds": 900,
     "lease_grace_seconds": 600,
     "retention_days": 7,
+    # how often a floating image tag is checked with its registry (protocol §5); 0: on every `image`
+    "image_check_seconds": 3600,
 }
 
 
@@ -34,6 +36,7 @@ class Config:
     runner_uid: int
     runner_gid: int
     logs_max_bytes: int
+    image_check_seconds: int = 3600
     # Optional: the image of the per-grant BuildKit daemon (protocol §6). Absent: runner specs with `buildkit` are refused.
     buildkit_image: str | None = None
     # The whole parsed document: other components (broker, gateway) read their own keys.
@@ -85,6 +88,7 @@ def parse(document, path="server.toml"):
         runner_uid=_integer(document, "runner_uid", path, minimum=0),
         runner_gid=_integer(document, "runner_gid", path, minimum=0),
         logs_max_bytes=_integer(document, "logs_max_bytes", path, minimum=4096),
+        image_check_seconds=_integer(document, "image_check_seconds", path, minimum=0),
         buildkit_image=_string(document, "buildkit_image", path) if "buildkit_image" in document else None,
         raw=document,
     )

@@ -48,6 +48,7 @@ the per-grant Docker broker. Code cites the sections as `protocol §N`. Installi
                              kept the record from saying so (grants recorded with `open_file`)
   state/preparation.lock     image preparation flock
   state/preparations/<job>.json  one file per image preparation job (§5)
+  state/image-checks/<sha256>.json  the last registry check of a floating image tag (§5)
   state/uploads/<gid>/       0700: where `upload` unpacks the sources before publishing them as repo/, and the
                              replaced tree before it is removed; never mounted into a container; removed at cleanup
   runs/<gid>/                workdir, mounted at /work in the run container
@@ -71,7 +72,8 @@ disk and Docker daemon without seeing each other's grants.
 `reserve.disk_mib` (integers ≥ 0), `activation_seconds` (≥ 1, default 900),
 `lease_grace_seconds` (≥ 0, default 600), `retention_days` (≥ 0, default 7),
 `reclaim_image` (non-empty string), `runner_uid`, `runner_gid` (integers ≥ 0),
-`logs_max_bytes` (≥ 4096). The three defaults are the only ones; any other missing or
+`logs_max_bytes` (≥ 4096), `image_check_seconds` (≥ 0, default 3600: how often a floating image tag is checked
+with its registry, §5; 0 on every `image`). The four defaults are the only ones; any other missing or
 invalid key → `config_invalid` (exit 12, `details{path, key}`); a missing, unreadable or
 non-TOML file → `config_invalid` with `details{path}` only. One optional key:
 `buildkit_image`, the pinned rootless BuildKit image of the per-grant daemon (§6, e.g.
@@ -102,7 +104,7 @@ Transport: `ssh -o BatchMode=yes <host> python3 <root>/bin/progon-server.pyz <co
 | `hello` | — | `server_version, protocol, client_version, client_path` | no lock, does not read `server.toml`; `client_version` null as above |
 | `status` | `--owner O` | `room{cpu, memory_mib, disk_mib}, capacity{cpu, memory_mib, disk_mib}, active_grants (count), own[{grant_id, project, task, state, request_key_hash, cpu, memory_mib, disk_mib, created_at, activation_deadline, lease_deadline}], draining` | a snapshot without any lock: grant files are read as written (atomically), around a 1 s CPU sample; `capacity` is the static capacity (total minus reserves); `own` lists the caller's live grants only (`lease_deadline` null before start); `draining`: `null`, or `{reason, since}` while the root is drained |
 | `acquire` | `--owner --request-key --project --task --cpu --memory-mib --disk-mib` | `grant_id, token, workdir, activation_deadline, replayed` | owner, project, task 1..N printable characters, request key ≤ 256. A grant record that cannot be read (only damage from outside: records are replaced atomically) refuses every acquire, and `status`, with `state_corrupt` (exit 12, `details{grant_id, path, reason}`): admission cannot count what that grant holds, so the root takes no grant until the operator repairs or removes the file; clients take the other VMs. Idempotent per (owner, request_key): a replay with the same project, task and budget returns the live grant with `replayed: true` and a new token, and the previous token stops working, so the caller keeps the token of the latest reply; a replay with other values → `idempotency_conflict` (exit 4); a replay of a released or expired grant → `grant_released` / `grant_expired` (exit 4). A drained root refuses a new grant with `draining` exit 10, `details{reason, since, retryable: true}`, but still answers a replay. Refusal `insufficient_capacity` exit 10 with `details{kind, retryable, resources, room, capacity, requested, holders[≤8]{grant_id, task, cpu, memory_mib}}`, `kind` as below |
-| `image` | cred, `--image REF` [`--setup` [`--network none\|grant`, default `none`], stdin `{"run": [shell commands]}`] | `image_id, pulled (bool)`; with `--setup` also `image_tag, built: true` | before `start` only; pull if absent, preparation contract (§5); refreshes activation. Without `--setup` an image already in the daemon is answered at once (`pulled: false`) without the flock, admission or a job record, so a run whose image is cached never waits for another grant's pull or build. With `--setup` the base image always goes through the flock (a cached base is a job too), then the runner image is built: `REF` plus the commands, each run by `sh -c` as root, under the same flock, with the network of `--network` (`grant`: the default bridge). Its CPU and memory are the grant's, minus 1 CPU and 512 MiB of headroom when what is left still builds. The image is the grant's own `pg-<first 12 of the grant id>/build:<job>` (removed with the grant, §6); the client names it as `image` in `start`. stdin is read up to 128 KiB: malformed JSON or no `run` → `invalid_arguments` (exit 2) before anything runs; after the base is ready, a `run` that is not 1..32 non-empty strings of 65536 characters in all → `invalid_setup` (exit 2) |
+| `image` | cred, `--image REF` [`--setup` [`--network none\|grant`, default `none`], stdin `{"run": [shell commands]}`] | `image_id, pulled (bool), refreshed (bool), repo_digest (string or null), checked_at (string or null)`, `check_failed` (a pull reason, §5) when the registry could not be asked; with `--setup` also `image_tag, built: true` | before `start` only; pull if absent, and a floating tag checked with its registry (§5); refreshes activation. `image_id` is the image the run should start (the client names it as `image` in `start`, so a tag another grant's check moves meanwhile does not change the run's image); `repo_digest` its registry digest (`name@sha256:...`, null for an image built or loaded on the VM); `refreshed`: the check found a newer image; `checked_at`: the last successful check (null for a pinned reference); `check_failed`: the registry could not be asked and the image the VM had is used. Without `--setup` an image already in the daemon and checked within `image_check_seconds` (or pinned) is answered at once (`pulled: false`) without the flock, admission or a job record, so a run whose image is cached never waits for another grant's pull or build. With `--setup` the runner image is built from the pulled image by its id, and the digests are the base's. With `--setup` the base image always goes through the flock (a cached base is a job too), then the runner image is built: `REF` plus the commands, each run by `sh -c` as root, under the same flock, with the network of `--network` (`grant`: the default bridge). Its CPU and memory are the grant's, minus 1 CPU and 512 MiB of headroom when what is left still builds. The image is the grant's own `pg-<first 12 of the grant id>/build:<job>` (removed with the grant, §6); the client names it as `image` in `start`. stdin is read up to 128 KiB: malformed JSON or no `run` → `invalid_arguments` (exit 2) before anything runs; after the base is ready, a `run` that is not 1..32 non-empty strings of 65536 characters in all → `invalid_setup` (exit 2) |
 | `upload` | cred, stdin tar.gz | `files, bytes` | before `start` only: refused (`grant_started`) once the run container is recorded, also after a start interrupted before `docker start`, and the sources are then left as they are; the archive is unpacked into `state/uploads/<gid>/` (never mounted into a container, so a run container that a concurrent `start` creates does not reach it) and published as `repo/` by a rename under the grant lock, which `start` holds while it creates the run container; `state/` and `runs/` of the root must be one filesystem (`unsafe_path` otherwise); safe extract into `repo/` (no absolute paths, no `..`, no links out, size cap from disk budget); creates `results/`, `home/`; refreshes activation |
 | `secret` | cred, `--kind netrc`, stdin ≤64 KiB | `kind` | before `start` only; mounted read-only as `$HOME/.netrc`; refreshes activation |
 | `start` | cred, stdin JSON runner spec (≤ 1 MiB) | `container_id, started_at, lease_deadline, replayed` | spec below; idempotent: the same spec again → the same container, `replayed: true`; another spec → `idempotency_conflict` (exit 4) |
@@ -224,10 +226,24 @@ root only, and measures the filesystem of the root only. No server queue: the cl
   terminal result is stored. A request waits up to 900 s for the flock (less when its
   grant closes meanwhile); `preparation-clear` waits 45 s; then `preparation_busy`
   (exit 10). One exception: the `image` command without
-  `--setup` answers an image already in the daemon without the flock and without a job
-  (nothing is pulled; a job record would only make the image one of the grant's, and the
-  runner image is shown to the broker through the run spec and the run container). A broker
-  pull keeps the record, so the run sees the image it pulled.
+  `--setup` answers an image already in the daemon and checked within the interval (below)
+  without the flock and without a job (nothing is pulled; a job record would only make the
+  image one of the grant's, and the runner image is shown to the broker through the run spec
+  and the run container). A broker pull keeps the record, so the run sees the image it pulled.
+- A floating reference (a tag: `rust:latest`, `python:3.12`; any reference without a digest) is
+  checked with its registry at most every `image_check_seconds` (§2), by the `image` command and a
+  broker pull alike: a `docker pull` under the flock (it compares the manifest digest with the
+  registry's and downloads only what changed). A reference pinned by digest (`name@sha256:<64>`,
+  a config digest `sha256:<64>`) is never checked. The last check of each reference is
+  `state/image-checks/<sha256 of the reference>.json` (`reference, checked_at, checked_epoch,
+  repo_digest`, and `failed_at, failed_epoch, failure` after a failed one), written atomically;
+  a record that cannot be read counts as no check. Under the flock the check is looked at again,
+  so grants waiting on one tag pull it once. A check that fails while the daemon has the image
+  (looked at again after the failed pull) is no check: the image is used as it is, the reply
+  says `check_failed` (the pull's reason: `registry_unreachable`, `registry_auth_denied`,
+  `registry_rate_limited`, ...), the job's record `check_failed`, and the next preparation of the
+  reference asks the registry again. Without the image a failed pull fails as before
+  (`image_pull_failed`). The grant's `image_ready` event names `digest=` and `check_failed=`.
 - Under the flock, before a job is published: recovery (below), then one pending job per
   root (`preparation_pending`), then the disk floor: the root's filesystem must have
   5 GiB plus the grant's disk budget free, else `insufficient_disk` (exit 10,

@@ -26,7 +26,7 @@ from .config import read_netrc
 from .errors import EXIT_GREEN, ProgonError
 from .live import ProgressPrinter, broker_snapshot, live_state, parse_stages, snapshot
 from .snapshot import HISTORY_BUNDLE, build_snapshot, copy_checked, history_bundle, secret_of
-from .summary import summary_lines, verdict
+from .summary import image_line, summary_lines, verdict
 
 SERVER_DIR = "server"
 CALLS_LOG = "server/calls.log"
@@ -276,10 +276,25 @@ def supervise(config, run_dir, emit, transport=None, clock=time):
     return code
 
 
+_IMAGE_ID = re.compile(r"sha256:[0-9a-f]{64}")
+
+
+def image_meta(reference, reply):
+    """`report.json`'s meta.image of an `image` reply (protocol §3): the reference, the image the run uses (`id`; a
+    setup build's base), its registry digest, when the server last checked the tag with its registry, whether that
+    check found a newer image (`refreshed`), and `check_failed` (why the registry could not be asked: the run used
+    the image the VM had). A server before these fields answers only the id."""
+    meta = {"reference": reference, "id": reply.get("image_id"), "digest": reply.get("repo_digest"),
+            "checked_at": reply.get("checked_at"), "refreshed": bool(reply.get("refreshed"))}
+    if reply.get("check_failed"):
+        meta["check_failed"] = reply["check_failed"]
+    return meta
+
+
 def new_outcome():
     """What the server side of a run came to; `_finalize` turns it into stages."""
     return {"vm": None, "grant_id": None, "cleanup": None, "run_state": None, "error": None, "refusal": None,
-            "container_exit": None, "oom_killed": False, "notes": [],
+            "container_exit": None, "oom_killed": False, "notes": [], "image": None,
             # OOM-killed containers any diagnostics read saw, {name: exit code}: a later read may no longer list them.
             "oom_containers": {}, "broker": False, "diagnostics_error": None,
             # A diagnostics read said the server dropped container records: an OOM kill may be among them.
@@ -454,12 +469,17 @@ def _run_grant(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, 
         if spec["prepare_image"]:
             reply = grant.image(runner["image"], setup=spec.get("image_setup"), network=runner["network"],
                                 interrupt=interrupted)
+            outcome["image"] = image_meta(runner["image"], reply)
             if spec.get("image_setup"):
                 runner = dict(runner, image=reply["image_tag"])
                 log("image %s + %d setup command(s): built as %s" % (spec["runner"]["image"], len(spec["image_setup"]),
                                                                      reply["image_tag"]))
             else:
-                log("image %s: %s" % (runner["image"], "pulled" if reply.get("pulled") else "present"))
+                if _IMAGE_ID.fullmatch(str(reply.get("image_id") or "")):
+                    # the image the server answered, by its id: the tag may move before the run starts
+                    runner = dict(runner, image=reply["image_id"])
+                log("image %s: %s" % (spec["runner"]["image"], "pulled" if reply.get("pulled") else "present"))
+            log(image_line(outcome["image"]))
         stage = "quota"
         with tempfile.TemporaryFile() as tar:
             archive.pack(run_dir / "src", tar)
@@ -722,6 +742,8 @@ def _finalize(report, run_dir, plan, adapter, outcome, cancelled, activity=None,
     """
     if outcome and outcome.get("notes"):
         report["meta"]["vm_notes"] = list(outcome["notes"])
+    if outcome and outcome.get("image"):
+        report["meta"]["image"] = dict(outcome["image"])
     _finalize_results(report, run_dir, plan, adapter, outcome, cancelled, activity)
     cleanup = report["meta"].get("cleanup") or ""
     if cleanup.startswith(RELEASE_FAILED):

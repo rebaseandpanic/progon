@@ -109,6 +109,20 @@ def _failure_kind(stage):
     return "configuration error" if stage["name"] in CONFIGURATION_STAGES else "infrastructure failure"
 
 
+def image_line(image):
+    """The summary's line of the image a run used: `image: rust:latest sha256:0123456789ab` (its registry digest, else
+    `id sha256:...`), with `, updated` or `, registry not checked (<reason>): the VM's image`."""
+    if image.get("digest"):
+        text = "image: %s %s" % (image["reference"], image["digest"].rsplit("@", 1)[-1][:19])
+    else:  # a server that names no registry digest, or an image with none: its id
+        text = "image: %s id %s" % (image["reference"], (image.get("id") or "?")[:19])
+    if image.get("check_failed"):
+        text += ", registry not checked (%s): the VM's image" % image["check_failed"]
+    elif image.get("refreshed"):
+        text += ", updated"
+    return text
+
+
 def summary_lines(report):
     meta = report["meta"]
     code, label = verdict(report)
@@ -127,6 +141,8 @@ def summary_lines(report):
     # VMs the choice skipped as unreachable, or that gave no reply to acquire: one line each.
     lines += meta.get("vm_notes") or []
     lines += ["WARNING: " + warning for warning in meta.get("warnings") or []]
+    if meta.get("image"):
+        lines.append(image_line(meta["image"]))
 
     tests = report["results"]["tests"]
     suites, overall = model.totals(tests)

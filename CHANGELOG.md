@@ -12,24 +12,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### 0.11.2 - 2026-11-29
 
-- Fixed: progon's unittest runner runs on Python 2.7 and 3.6 again: since 0.9.2 it called `time.time_ns` (Python 3.7), and a unittest run on an older Python ended before its tests; it uses nothing newer than those versions now; e2e runs both unittest modes on Python 2.7 and 3.6 (progon-71)
-
-### 0.11.1 - 2026-11-29
-
-0.11.0 was tagged but never published: two tests failed in its release run (the fix below). 0.11.1 ships everything listed under 0.11.0. (progon-31.10)
-
-- Fixed: the php adapter's tests of Composer's installation run with only their own stand-ins on PATH: on a machine with its own `composer` (a CI runner), it answered instead of them and the tests failed (progon-31.10)
-
-### 0.11.0 - 2026-11-29
-
-- Added: the `php` adapter: PHPUnit (the default) or Pest (`runner = "pest"`) from the project's `vendor/bin`, with `composer install` in preparation (Composer's caches in the grant's working directory): results from the JUnit report, skip and incomplete reasons, Pest's todo and each test's issues (risky, deprecations, warnings, notices) from PHPUnit's event log, issues failing their test, when they are all a failed run has, as PHPUnit 13.4.8 computes its settings (the configuration the run read, `failOnAllIssues`, `--do-not-fail-on-*`, deprecations by trigger, ignored issues), a run-level PHPUnit warning as a `(phpunit)` failure with its whole message, a class's errored or skipping `setUpBeforeClass()`, Pest's bootstrap that does not parse as `(load)`, places from the trace in the tests' own tree (a trait's or a helper's assertion, the test's call into `src/`), data sets as tests of their own, narrowing by `--filter`, `--group`, `--exclude-group`, `--testsuite` and paths, a selection that matches nothing as no test executed, a test file that does not parse as a `(load)` failure at its place, a PHP fatal error failing the test PHP stopped in, live progress from TeamCity messages; live progress with the total of tests PHPUnit and Pest announce; a green run needs every report whole (the exit recorded, the event log ending with PHPUnit Finished and that exit, the JUnit report holding every test that ended), a stopOn setting that ends a run early with no failed test is not green; the event log with telemetry, its events told apart whatever their messages hold; the configuration's failOn/stopOn/<source> settings read when the tool starts, never the whole file; suppressed issues as <source> counts them, <source> filters progon does not follow explain no exit; setUpBeforeClass failures and tearDownAfterClass errors; a PHPUnit class Pest runs; Composer's installer checked against its published SHA-384 (progon-31.10)
-
-### 0.10.0 - 2026-11-29
-
-- Added: the Node test runner (`runner = "node"`) and Playwright Test (`runner = "playwright"`) in the `js` adapter: results from progon's reporter of the Node test runner and Playwright's JSON report, live progress per test (reporters of progon's for Node and Playwright, a retry's outcome replacing the earlier one), a failure's place at its assertion or hook, skip and todo reasons, a file that does not load as `(file)` next to the others, TypeScript by type stripping or the project's loader with source maps, Playwright's retries as flaky passes or one failure with the attempts, one result per test and project, narrowing in each runner's terms (files, `--test-name-pattern`; files and `file:line`, `--grep`, `--project`), a selection matching nothing "no test executed" (in the live progress too), a describe whose hook failed and a test marked to fail that passed as failures, a web server or a browser that does not start failing the run (Playwright's own launch error, not a mention of it), the traces and screenshots of failed attempts in the run's results and in `progon show --failed` (progon-31.12)
-- Changed: the Node test runner's tests come from records progon's reporter writes (each test by its file's process and id, Node's end of each file and of the run), not from its JUnit report: a run whose records do not answer for what ran (a file that exits before its tests, a record lost) fails; a test named like its file, an empty describe, a file's own `after` hook, a helper's subtest, a `workdir` below the root and a path with parentheses are read right; `--test-isolation` other than `process` is refused; Playwright's live progress comes from a reporter of progon's (outcome against `test.fail()`, `repeatEach` copies apart), a launch error's words from a test are its own failure, the narrowing's files come before the profile's `--project`; Vitest and Jest take `-t` as before (progon-31.12)
-- Fixed: the Node test runner's records answer for a run only whole (the reporter's count of each kind, Node's own count of tests and files, no unreadable or doubled record; a Node without `entryFile` is said); a Playwright browser that did not start in a fixture of the project's is the browser not starting; a test failed then skipped on its retry is a failure; `--grep` reaches Playwright as one argument (progon-31.12)
-- Fixed: a run whose adapter names why the tool failed (a failed test stage from its output; a failed stage of another step does not) shows that stage alone; before, "test command exited N without a failing test in its report" came next to it (progon-31.12)
+- Added: the run's image in `report.json` (`meta.image`: reference, id, registry digest, when its tag was last checked, `refreshed`, `check_failed`) and an `image:` line in the summary; a run starts from the image id the server answered, not from the tag, which another grant's check may move meanwhile (progon-66)
 
 ### 0.9.2 - 2026-11-29
 
@@ -134,6 +117,10 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - Live status, details on request (`progon show`), `progon check` before any VM is used, and self-update from the VMs. (progon-22)
 
 ## Server
+
+### Unreleased
+
+- Added: a floating image tag (`rust:latest`, any reference without a digest) is checked with its registry at most every `image_check_seconds` (a new optional `server.toml` key, default 3600, 0 on every `image`) and pulled again when the registry has a newer image; a reference pinned by digest is never checked; the `image` reply names `repo_digest`, `checked_at`, `refreshed` and `check_failed` (the registry could not be asked: the VM's image is used, and said so); with `--setup` the runner image is built from the pulled image by its id; before, an image in the daemon was never pulled again and runs went on an outdated image (progon-66)
 
 ### 0.6.0 - 2026-11-29
 

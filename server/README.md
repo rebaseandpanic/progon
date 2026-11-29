@@ -34,6 +34,10 @@ verification, a second VM and upgrades: [docs/install.md](docs/install.md).
 the server pulls them (`linux/amd64`, the host's registry credentials) when they
 are absent (protocol §3, §6).
 
+A run's image given by a tag (`rust:latest`) is checked with its registry at most every `image_check_seconds`
+(`server.toml`, default 3600) and pulled again when the registry has a newer one; a reference pinned by digest
+never. The last check of each tag is `state/image-checks/` (protocol §5).
+
 ## Maintenance: drain a VM
 
 Work that needs a VM without runs (a Docker or kernel upgrade, a `daemon.json` change) drains it first. On the VM,

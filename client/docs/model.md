@@ -43,7 +43,11 @@ A small, complete example (a Go mutation run with a fixture):
 (the files a `--since` change touched), `vm_notes` (the summary lines about
 skipped or silent VMs), `warnings` (lines the summary prints as `WARNING: ...`, a split's group summary as
 `WARNING: part <N>: ...`),
-`ignored_tests` (how many tests the profile's test policy ignored), `state` and
+`ignored_tests` (how many tests the profile's test policy ignored), `image` (the image the run used: `reference`, the
+profile's; `id`, the image the server answered, which the run started from; `digest`, its registry digest
+`name@sha256:...`, null for an image without one or from a server before digests; `checked_at`, when the server last
+checked the tag with its registry; `refreshed`, that check found a newer image; `check_failed`, why the registry could
+not be asked: the run used the image the VM had; the summary's `image:` line says the same), `state` and
 `broker` (below). `mutation` is `null` for a test
 run or when the tool wrote no report; `baseline` is `null` without
 `--baseline-without`, else `{holds, line, fail_to_pass, without: {passed, failed,

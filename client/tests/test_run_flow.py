@@ -230,6 +230,45 @@ class RunFlowTest(RunFlowCase):
         self.assertEqual(fake.commands()[-2:], ["release", "diagnostics"])  # the final diagnostics follow the release
         self.assertNotIn("wait", fake.commands())
 
+    def test_the_run_starts_from_the_image_the_server_answered_and_reports_its_digest(self):
+        from progon.summary import summary_lines
+        image = "sha256:" + "a" * 64
+        cases = [  # (reply, digest in report.json, what the summary's image line holds)
+            (ok(image_id=image, pulled=True, refreshed=True, repo_digest="golang@sha256:" + "b" * 64,
+                checked_at="2026-11-29T10:00:00+00:00"), "golang@sha256:" + "b" * 64, ["sha256:bbbbbbbbbbbb", "updated"]),
+            (ok(image_id=image, pulled=False, refreshed=False, repo_digest="golang@sha256:" + "b" * 64,
+                checked_at="2026-11-29T10:00:00+00:00"), "golang@sha256:" + "b" * 64, ["sha256:bbbbbbbbbbbb"]),
+            # the registry could not be asked: the VM's image ran, and its digest is the one shown
+            (ok(image_id=image, pulled=False, refreshed=False, repo_digest="golang@sha256:" + "c" * 64,
+                checked_at="2026-11-28T10:00:00+00:00", check_failed="registry_unreachable"),
+             "golang@sha256:" + "c" * 64, ["sha256:cccccccccccc", "registry_unreachable"])]
+        for reply, digest, shown in cases:
+            with self.subTest(reply=reply):
+                replies = default_replies()
+                replies["image"] = reply
+                fake = FakeServer(self.clock, replies)
+                code, report = self.run_with(fake)
+                self.assertEqual(code, EXIT_GREEN)
+                # the run's image is the one the server answered, by its id, not the tag another grant may move
+                self.assertEqual(json.loads(fake.stdin["start"])["image"], image)
+                meta = report["meta"]["image"]
+                self.assertEqual((meta["reference"], meta["id"], meta["digest"], meta["refreshed"]),
+                                 ("golang:1.24", image, digest, reply[1] and json.loads(reply[1])["refreshed"]))
+                self.assertEqual(meta.get("check_failed"), json.loads(reply[1]).get("check_failed"))
+                line = [l for l in summary_lines(report)[0] if l.startswith("image: ")]
+                self.assertEqual(len(line), 1)
+                for part in shown:
+                    self.assertIn(part, line[0])
+                self.assertEqual("updated" in line[0], bool(meta["refreshed"]))
+
+    def test_a_server_before_digests_keeps_the_tag_and_names_the_id(self):
+        from progon.summary import summary_lines
+        fake = FakeServer(self.clock, default_replies())  # image_id only, and not a full id
+        code, report = self.run_with(fake)
+        self.assertEqual(json.loads(fake.stdin["start"])["image"], "golang:1.24")
+        self.assertEqual((report["meta"]["image"]["digest"], report["meta"]["image"]["id"]), (None, "sha256:1"))
+        self.assertIn("image: golang:1.24 id sha256:1", summary_lines(report)[0])
+
     def test_a_build_reply_without_its_image_tag_fails_the_image_stage_and_releases(self):
         replies = default_replies()
         replies["image"] = ok(image_id="sha256:1")  # a build must name the image it made

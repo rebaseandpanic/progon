@@ -24,6 +24,8 @@ def image_id(char):
 
 def make_root(cpu=2.0, memory_mib=2048, disk_mib=1024, state="running", containers=(), spec=None, run_container=None):
     root = Path(tempfile.mkdtemp(prefix="progon-broker-test-")).resolve()
+    from tests.support import SERVER_TOML
+    (root / "server.toml").write_text(SERVER_TOML)  # image_check_seconds: the default, 3600
     (root / "state" / "grants").mkdir(parents=True)
     for name in ("repo", "results", "home"):
         (root / "runs" / GID / name).mkdir(parents=True)
@@ -385,6 +387,9 @@ class FakeNative:
         self.free_bytes = free_bytes
         self.pull_exit = 0
         self.pull_stderr = b""
+        # The registry: {reference: digest char} of what a pull of the reference gets now (`sha256:<char * 64>` its
+        # manifest digest, `image_id(char)` its id); a reference not in it is up to date, or new as `c`.
+        self.registry = {}
         self.pulls = []
         self.builds = []
         self.loads = []  # the archives the daemon received
@@ -397,9 +402,9 @@ class FakeNative:
             return self.docker._image(reference)
         return self.images.get(reference)
 
-    def _store(self, reference, char):
+    def _store(self, reference, char, digests=None):
         image = {"Id": image_id(char), "Os": "linux", "Architecture": "amd64", "RepoTags": [reference],
-                 "Config": {}}
+                 "Config": {}, "RepoDigests": list(digests or [])}
         if self.docker is not None:
             self.docker.images[reference] = image
         else:
@@ -409,7 +414,11 @@ class FakeNative:
         self.pulls.append((reference, platform))
         if self.during_native:
             self.during_native()
-        if self.pull_exit == 0:
+        if self.pull_exit == 0 and reference in self.registry:
+            char = self.registry[reference]
+            name = reference.rsplit(":", 1)[0] if ":" in reference.rsplit("/", 1)[-1] else reference
+            self._store(reference, char, ["%s@sha256:%s" % (name, char * 64)])
+        elif self.pull_exit == 0 and self.image_inspect(reference) is None:
             self._store(reference, "c")
         return FakeProcess(self.pull_exit, self.pull_stderr)
 

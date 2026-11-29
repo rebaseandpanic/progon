@@ -100,6 +100,11 @@ lease_grace_seconds = 600
 # at release. Default 7.
 retention_days = 7
 
+# Seconds (>= 0) between two checks of a floating image tag (rust:latest) with its
+# registry: an image older than that is pulled again before a run uses it. A reference
+# pinned by digest is never checked. 0: on every run. Default 3600.
+image_check_seconds = 3600
+
 # Optional: the rootless BuildKit image for runs with `buildkit = true`. Without it
 # such a run is refused with buildkit_unavailable. Pulled when absent. Pin a tag.
 # buildkit_image = "moby/buildkit:v0.35.1-rootless"

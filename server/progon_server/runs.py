@@ -369,17 +369,26 @@ def image(ctx, gid, token, ref, setup=None, network="none"):
         snapshot = json.loads(json.dumps(grant))
     # A cached image without setup is answered without the preparation flock; a setup build takes the flock
     # anyway, and its base keeps the pull record as before.
-    result = ctx.preparation.pull(ctx.root, snapshot, ref, record_cache_hit=setup is not None)
+    result = ctx.preparation.pull(ctx.root, snapshot, ref, record_cache_hit=setup is not None,
+                                  check_seconds=ctx.config.image_check_seconds)
     built = None
     if setup is not None:
-        built = ctx.preparation.derive(ctx.root, snapshot, ref, setup, network)
+        # from the image the pull answered, by its id: another grant's check may move the tag meanwhile
+        built = ctx.preparation.derive(ctx.root, snapshot, result["image_id"], setup, network)
     with grants.locked_grant(ctx, gid) as grant:
         if grants.is_terminal(grant):
             raise grants.terminal_error(grant)
         grants.refresh_activation(ctx, grant)
-        grants.record(ctx, grant, "image_ready", "%s pulled=%s%s" % (
-            ref, bool(result.get("pulled")), " built=%s" % built["image_tag"] if built else ""))
-    reply = {"image_id": result["image_id"], "pulled": bool(result["pulled"])}
+        grants.record(ctx, grant, "image_ready", "%s pulled=%s digest=%s%s%s" % (
+            ref, bool(result.get("pulled")), result.get("repo_digest") or "none",
+            " check_failed=%s" % result["check_failed"] if result.get("check_failed") else "",
+            " built=%s" % built["image_tag"] if built else ""))
+    # the image's registry digest and its check (protocol §3): what the run ran on, said
+    reply = {"image_id": result["image_id"], "pulled": bool(result["pulled"]),
+             "refreshed": bool(result.get("refreshed")), "repo_digest": result.get("repo_digest"),
+             "checked_at": result.get("checked_at")}
+    if result.get("check_failed"):
+        reply["check_failed"] = result["check_failed"]
     if built:
         reply.update(image_id=built["image_id"], image_tag=built["image_tag"], built=True)
     return reply

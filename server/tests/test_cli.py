@@ -13,7 +13,77 @@ from unittest import mock
 import progon_server
 from progon_server import cli, preparation
 from tests.broker_fakes import FakeNative, image_id
+from tests.test_preparation import checked
 from tests.support import Site
+
+
+class ImageCheckTest(unittest.TestCase):
+    """`image_check_seconds` of server.toml, applied by the `image` command (protocol §2, §3, §5)."""
+
+    def site(self, seconds):
+        from tests.support import SERVER_TOML
+        toml = SERVER_TOML.replace("logs_max_bytes = 4096\n", "logs_max_bytes = 4096\nimage_check_seconds = %d\n"
+                                   % seconds)
+        site = Site(self, toml=toml)
+        native = FakeNative()
+        native._store("rust:latest", "1", ["rust@sha256:" + "1" * 64])
+        native.registry["rust:latest"] = "1"
+        site.preparation = SimpleNamespace(pull=functools.partial(preparation.pull, native=native),
+                                           derive=functools.partial(preparation.derive, native=native),
+                                           pending=preparation.pending)
+        return site, native, site.grant()
+
+    def image(self, site, grant):
+        code, document, _ = site.call("image", *site.cred(grant), "--image", "rust:latest")
+        self.assertEqual(code, 0, document)
+        return document
+
+    def test_the_interval_of_server_toml(self):
+        import time
+        site, native, grant = self.site(60)
+        checked(site.root, "rust:latest", epoch=time.time() - 50)  # within 60 s: not asked
+        self.image(site, grant)
+        self.assertEqual(native.pulls, [])
+        checked(site.root, "rust:latest", epoch=time.time() - 61)  # past it: asked, and the tag moved
+        native.registry["rust:latest"] = "2"
+        document = self.image(site, grant)
+        self.assertEqual(len(native.pulls), 1)
+        self.assertEqual((document["image_id"], document["repo_digest"], document["refreshed"]),
+                         (image_id("2"), "rust@sha256:" + "2" * 64, True))
+        self.assertIsInstance(document["checked_at"], str)
+        events = [e for e in site.call("diagnostics", *site.cred(grant))[1]["events"] if e["kind"] == "image_ready"]
+        self.assertIn("digest=rust@sha256:" + "2" * 64, events[-1]["message"])
+
+    def test_0_checks_on_every_image(self):
+        site, native, grant = self.site(0)
+        self.image(site, grant)
+        document = self.image(site, grant)
+        self.assertEqual((len(native.pulls), document["refreshed"]), (2, False))
+
+    def test_a_check_that_failed_is_in_the_reply_and_the_event(self):
+        site, native, grant = self.site(0)
+        native.pull_exit, native.pull_stderr = 1, b"dial tcp: lookup registry-1.docker.io: no such host"
+        document = self.image(site, grant)
+        self.assertEqual((document["image_id"], document["repo_digest"], document["check_failed"]),
+                         (image_id("1"), "rust@sha256:" + "1" * 64, "registry_unreachable"))
+        events = [e for e in site.call("diagnostics", *site.cred(grant))[1]["events"] if e["kind"] == "image_ready"]
+        self.assertIn("check_failed=registry_unreachable", events[-1]["message"])
+
+    def test_the_key_is_checked(self):
+        from progon_server import config
+        from progon_server.errors import ProgonError
+        from tests.support import SERVER_TOML
+        for value in ("-1", "1.5", '"60"', "true"):
+            with self.subTest(value=value), self.assertRaises(ProgonError) as caught:
+                config.parse(tomllib_loads(SERVER_TOML.replace("logs_max_bytes = 4096\n", "logs_max_bytes = 4096\n"
+                                                               "image_check_seconds = %s\n" % value)))
+            self.assertEqual(caught.exception.code, "config_invalid")
+        self.assertEqual(config.parse(tomllib_loads(SERVER_TOML)).image_check_seconds, 3600)
+
+
+def tomllib_loads(text):
+    import tomllib
+    return tomllib.loads(text)
 
 
 class CliTest(unittest.TestCase):
@@ -100,7 +170,7 @@ class CliTest(unittest.TestCase):
                 self.exit_code = 12
                 self.details = {"image": "missing:1"}
 
-        def failing_pull(root, grant, image, record_cache_hit=True):
+        def failing_pull(root, grant, image, record_cache_hit=True, check_seconds=None):
             raise ComponentError()
 
         self.site.preparation.pull = failing_pull
@@ -117,8 +187,9 @@ class CliTest(unittest.TestCase):
                                            "--network", "grant", stdin=stdin)
         self.assertEqual(code, 0)
         self.assertEqual((document["built"], document["image_tag"].split("/")[1].split(":")[0]), (True, "build"))
+        # built from the image the pull answered, by its id: the tag may move meanwhile
         self.assertEqual(self.site.preparation.derived,
-                         [(grant["grant_id"], "node:22", ["apt-get install -y qpdf"], "grant")])
+                         [(grant["grant_id"], "sha256:" + "c" * 64, ["apt-get install -y qpdf"], "grant")])
 
     def test_image_of_a_cached_image_answers_while_another_preparation_holds_the_flock(self):
         native = FakeNative()
@@ -127,6 +198,7 @@ class CliTest(unittest.TestCase):
             pull=functools.partial(preparation.pull, native=native, wait_seconds=0.3),
             derive=functools.partial(preparation.derive, native=native), pending=preparation.pending)
         grant = self.site.grant()
+        checked(self.site.root, "node:22")  # checked with its registry within the interval
         (self.site.root / "state").mkdir(exist_ok=True)
         fd = os.open(preparation.lock_path(self.site.root), os.O_RDWR | os.O_CREAT, 0o600)
         self.addCleanup(os.close, fd)
