@@ -236,7 +236,7 @@ message = "e2e-tsx"
 
 # shapes (each test's design is in its source under client/tests/samples/js-node/shapes): passed: selfname's
 # "second", selfpass's "shapes/selfpass.spec.js" (named for its file), fileafter's "adds", deep's "outer > middle >
-# inner", dash's "-x lead" and "plain"; skipped: selfname's "shapes/selfname.spec.js" (named for its file); failed:
+# inner", dash's "-x lead" and "plain", unicode's "line<U+2028>separated"; skipped: selfname's "shapes/selfname.spec.js" (named for its file); failed:
 # empty's describe "emptyfail" by its own body (once; "empty" has no test and is nothing), fileafter's top-level after
 # hook as "(file)", helper's "parent > from helper" (the helper's line), paren's "fails in group" in a path with
 # parentheses
@@ -244,7 +244,7 @@ message = "e2e-tsx"
 kind = "shapes"
 verdict = "FAILED"
 exit = 1
-passed = 6
+passed = 7
 failed = 4
 skipped = 1
 versions = ["node"]
@@ -274,7 +274,7 @@ name = "shapes/selfname.spec.js"
 # a pattern that starts with a dash reaches Node whole: dash's "-x lead" only
 [[row]]
 kind = "shapes"
-args = ["--", "shapes/dash.spec.js", "--test-name-pattern=^-x"]
+args = ["--", "shapes/dash.spec.js", "--test-name-pattern=-x"]
 verdict = "GREEN"
 exit = 0
 passed = 1

@@ -267,3 +267,53 @@ passed = 4
 failed = 0
 skipped = 0
 versions = ["node", "playwright"]
+
+# ownlaunch.spec.js: a worker fixture of its own calls chromium.launch() on the older image, for "own launch", marked to
+# fail: the browser does not start, so the test never ran; not a pass of an expected failure
+[[row]]
+kind = "ownlaunch"
+verdict = "INFRASTRUCTURE FAILURE"
+exit = 2
+failed_stages = ["test"]
+stage_reason = "the browser did not start"
+versions = ["node", "playwright"]
+
+# skipretry.spec.js: "skipped on its retry" fails, then skips itself on its retry, in each project: two failures
+[[row]]
+kind = "skipretry"
+verdict = "FAILED"
+exit = 1
+passed = 0
+failed = 2
+skipped = 0
+versions = ["node", "playwright"]
+[[row.failure]]
+name = "skipped on its retry"
+file = "tests/skipretry.spec.js"
+line = 5
+message = "e2e-skipretry"
+[[row.failure]]
+name = "skipped on its retry"
+file = "tests/skipretry.spec.js"
+line = 5
+message = "e2e-skipretry"
+
+# half.spec.js twice per project: the first copy fails on both attempts, the second passes
+[[row]]
+kind = "repeathalf"
+verdict = "FAILED"
+exit = 1
+passed = 2
+failed = 2
+skipped = 0
+versions = ["node", "playwright"]
+[[row.failure]]
+name = "half"
+file = "tests/half.spec.js"
+line = 4
+message = "e2e-half"
+[[row.failure]]
+name = "half"
+file = "tests/half.spec.js"
+line = 4
+message = "e2e-half"

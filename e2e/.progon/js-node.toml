@@ -46,7 +46,8 @@ runner = "node"
 install = ""
 [kind.shapes.selection]
 default = ["shapes/selfname.spec.js", "shapes/selfpass.spec.js", "shapes/empty.spec.js", "shapes/fileafter.spec.js",
-           "shapes/helper.spec.js", "shapes/deep.spec.js", "shapes/(group)/paren.spec.js", "shapes/dash.spec.js"]
+           "shapes/helper.spec.js", "shapes/deep.spec.js", "shapes/(group)/paren.spec.js", "shapes/dash.spec.js",
+           "shapes/unicode.spec.js"]
 
 # a file that exits before its tests, next to one that passes
 [kind.exits.options]

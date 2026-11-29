@@ -72,3 +72,45 @@ default = ["tests/launchtext.spec.js"]
 runner = "playwright"
 install = "npm install --no-audit --no-fund"
 args = ["--repeat-each=2"]
+
+# a fixture of the project's own launches the browser for a test marked to fail, on an image whose browsers are
+# not the package's: the browser does not start
+[kind.ownlaunch]
+image = "mcr.microsoft.com/playwright:v1.64.0-noble"
+prepare = [
+    '''v=$(node --version) && echo "e2e-version: node $v"''',
+    '''v=$(npx --no-install playwright --version | awk '{print $2}') && [ -n "$v" ] && echo "e2e-version: playwright $v"''',
+    '''printf 'const base = require("@playwright/test");\nconst test = base.test.extend({\n  browser: [async ({}, use) => {\n    const browser = await base.chromium.launch();\n    await use(browser);\n    await browser.close();\n  }, { scope: "worker" }],\n});\n\ntest.fail("own launch", async ({ browser }) => {\n  await browser.newPage();\n});\n' > tests/ownlaunch.spec.js''',
+]
+[kind.ownlaunch.options]
+runner = "playwright"
+install = "npm install --no-audit --no-fund"
+[kind.ownlaunch.selection]
+default = ["tests/ownlaunch.spec.js"]
+
+# a test that fails, then skips itself on its retry: no attempt passed
+[kind.skipretry]
+prepare = [
+    '''v=$(node --version) && echo "e2e-version: node $v"''',
+    '''v=$(npx --no-install playwright --version | awk '{print $2}') && [ -n "$v" ] && echo "e2e-version: playwright $v"''',
+    '''printf 'const { test } = require("@playwright/test");\n\ntest("skipped on its retry", async ({}, testInfo) => {\n  test.skip(testInfo.retry > 0, "skipped on its retry");\n  throw new Error("e2e-skipretry");\n});\n' > tests/skipretry.spec.js''',
+]
+[kind.skipretry.options]
+runner = "playwright"
+install = "npm install --no-audit --no-fund"
+[kind.skipretry.selection]
+default = ["tests/skipretry.spec.js"]
+
+# each test twice (repeatEach), the first copy failing (on both its attempts), the second passing
+[kind.repeathalf]
+prepare = [
+    '''v=$(node --version) && echo "e2e-version: node $v"''',
+    '''v=$(npx --no-install playwright --version | awk '{print $2}') && [ -n "$v" ] && echo "e2e-version: playwright $v"''',
+    '''printf 'const { test } = require("@playwright/test");\n\ntest("half", async ({}, testInfo) => {\n  if (testInfo.repeatEachIndex === 0) throw new Error("e2e-half");\n});\n' > tests/half.spec.js''',
+]
+[kind.repeathalf.options]
+runner = "playwright"
+install = "npm install --no-audit --no-fund"
+args = ["--repeat-each=2"]
+[kind.repeathalf.selection]
+default = ["tests/half.spec.js"]
