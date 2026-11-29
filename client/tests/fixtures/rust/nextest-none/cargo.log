@@ -10,7 +10,18 @@ warning: unused dependency `calc`
 help: consider removing the dependency on `calc`
 help: to still use for development builds, move to `dev-dependencies`
 warning: `words` (manifest) generated 1 warning
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.31s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.44s
+warning: unused dependency `calc`
+ --> crates/words/Cargo.toml:7:1
+  |
+7 | calc = { path = "../calc" }
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = note: `cargo::unused_dependencies` is set to `warn` by default
+help: consider removing the dependency on `calc`
+help: to still use for development builds, move to `dev-dependencies`
+warning: `words` (manifest) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.00s
 warning: unused dependency `calc`
  --> crates/words/Cargo.toml:7:1
   |
@@ -23,10 +34,10 @@ help: to still use for development builds, move to `dev-dependencies`
 warning: `words` (manifest) generated 1 warning
     Finished `test` profile [unoptimized + debuginfo] target(s) in 0.00s
 ────────────
- Nextest run ID 3f8df863-e66a-4dc7-91dc-72ea779a1d8d with nextest profile: progon
-    Starting 0 tests across 4 binaries (23 tests skipped)
+ Nextest run ID a253d557-4d32-4fba-b574-14a21dbe7f54 with nextest profile: progon
+    Starting 0 tests across 5 binaries (25 tests skipped)
 ────────────
-     Summary [   0.000s] 0 tests run: 0 passed, 23 skipped
+     Summary [   0.000s] 0 tests run: 0 passed, 25 skipped
 error: no tests to run
 progon: cargo test --doc
     Finished `test` profile [unoptimized + debuginfo] target(s) in 0.00s

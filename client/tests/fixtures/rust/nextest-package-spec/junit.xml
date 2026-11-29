@@ -1,8 +1,30 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<testsuites name="nextest-run" tests="6" skipped="0" failures="4" errors="0" uuid="ab14da73-e1fd-4671-b1c1-7bfa544dbf80" timestamp="2026-11-29T05:49:05.282+00:00" time="0.009">
+<testsuites name="nextest-run" tests="7" skipped="0" failures="5" errors="0" uuid="2009b265-6e27-4077-8a67-d66011d2439a" timestamp="2026-11-29T06:43:42.336+00:00" time="0.014">
     <testsuite name="words" tests="3" skipped="0" errors="0" failures="2">
-        <testcase name="tests::length_is_positive" classname="words" timestamp="2026-11-29T05:49:05.282+00:00" time="0.003">
-            <failure message="thread &apos;tests::length_is_positive&apos; (333) panicked at crates/calc/src/checks.rs:6:9" type="test failure with exit code 101">thread &apos;tests::length_is_positive&apos; (333) panicked at crates/calc/src/checks.rs:6:9:
+        <testcase name="tests::shared_name" classname="words" timestamp="2026-11-29T06:43:42.336+00:00" time="0.003">
+            <failure message="thread &apos;tests::shared_name&apos; (327) panicked at crates/words/src/lib.rs:24:9" type="test failure with exit code 101">thread &apos;tests::shared_name&apos; (327) panicked at crates/words/src/lib.rs:24:9:
+shared-name-marker
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace</failure>
+            <system-out>
+running 1 test
+test tests::shared_name ... FAILED
+
+failures:
+
+failures:
+    tests::shared_name
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
+
+</system-out>
+            <system-err>
+thread &apos;tests::shared_name&apos; (327) panicked at crates/words/src/lib.rs:24:9:
+shared-name-marker
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+</system-err>
+        </testcase>
+        <testcase name="tests::length_is_positive" classname="words" timestamp="2026-11-29T06:43:42.336+00:00" time="0.003">
+            <failure message="thread &apos;tests::length_is_positive&apos; (328) panicked at crates/calc/src/checks.rs:6:9" type="test failure with exit code 101">thread &apos;tests::length_is_positive&apos; (328) panicked at crates/calc/src/checks.rs:6:9:
 not positive: 0
 note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace</failure>
             <system-out>
@@ -18,39 +40,17 @@ test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; 
 
 </system-out>
             <system-err>
-thread &apos;tests::length_is_positive&apos; (333) panicked at crates/calc/src/checks.rs:6:9:
+thread &apos;tests::length_is_positive&apos; (328) panicked at crates/calc/src/checks.rs:6:9:
 not positive: 0
 note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 </system-err>
         </testcase>
-        <testcase name="tests::shared_name" classname="words" timestamp="2026-11-29T05:49:05.282+00:00" time="0.003">
-            <failure message="thread &apos;tests::shared_name&apos; (334) panicked at crates/words/src/lib.rs:24:9" type="test failure with exit code 101">thread &apos;tests::shared_name&apos; (334) panicked at crates/words/src/lib.rs:24:9:
-shared-name-marker
-note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace</failure>
-            <system-out>
-running 1 test
-test tests::shared_name ... FAILED
-
-failures:
-
-failures:
-    tests::shared_name
-
-test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
-
-</system-out>
-            <system-err>
-thread &apos;tests::shared_name&apos; (334) panicked at crates/words/src/lib.rs:24:9:
-shared-name-marker
-note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
-</system-err>
-        </testcase>
-        <testcase name="tests::short" classname="words" timestamp="2026-11-29T05:49:05.285+00:00" time="0.003"/>
+        <testcase name="tests::short" classname="words" timestamp="2026-11-29T06:43:42.340+00:00" time="0.003"/>
     </testsuite>
-    <testsuite name="words::api" tests="2" skipped="0" errors="0" failures="1">
-        <testcase name="long_is_not_short" classname="words::api" timestamp="2026-11-29T05:49:05.285+00:00" time="0.003"/>
-        <testcase name="six_letters_are_short" classname="words::api" timestamp="2026-11-29T05:49:05.288+00:00" time="0.003">
-            <failure message="thread &apos;six_letters_are_short&apos; (341) panicked at crates/words/tests/api.rs:10:5" type="test failure with exit code 101">thread &apos;six_letters_are_short&apos; (341) panicked at crates/words/tests/api.rs:10:5:
+    <testsuite name="words::api" tests="3" skipped="0" errors="0" failures="2">
+        <testcase name="long_is_not_short" classname="words::api" timestamp="2026-11-29T06:43:42.340+00:00" time="0.003"/>
+        <testcase name="six_letters_are_short" classname="words::api" timestamp="2026-11-29T06:43:42.343+00:00" time="0.003">
+            <failure message="thread &apos;six_letters_are_short&apos; (335) panicked at crates/words/tests/api.rs:10:5" type="test failure with exit code 101">thread &apos;six_letters_are_short&apos; (335) panicked at crates/words/tests/api.rs:10:5:
 abcdef should be short
 note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace</failure>
             <system-out>
@@ -62,19 +62,45 @@ failures:
 failures:
     six_letters_are_short
 
-test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
 
 </system-out>
             <system-err>
-thread &apos;six_letters_are_short&apos; (341) panicked at crates/words/tests/api.rs:10:5:
+thread &apos;six_letters_are_short&apos; (335) panicked at crates/words/tests/api.rs:10:5:
 abcdef should be short
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+</system-err>
+        </testcase>
+        <testcase name="works" classname="words::api" timestamp="2026-11-29T06:43:42.343+00:00" time="0.003">
+            <failure message="thread &apos;works&apos; (336) panicked at crates/words/tests/api.rs:16:5" type="test failure with exit code 101">thread &apos;works&apos; (336) panicked at crates/words/tests/api.rs:16:5:
+assertion `left == right` failed: words-api-marker
+  left: true
+ right: false
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace</failure>
+            <system-out>
+running 1 test
+test works ... FAILED
+
+failures:
+
+failures:
+    works
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
+
+</system-out>
+            <system-err>
+thread &apos;works&apos; (336) panicked at crates/words/tests/api.rs:16:5:
+assertion `left == right` failed: words-api-marker
+  left: true
+ right: false
 note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 </system-err>
         </testcase>
     </testsuite>
     <testsuite name="words::bin/words" tests="1" skipped="0" errors="0" failures="1">
-        <testcase name="tests::shared_name" classname="words::bin/words" timestamp="2026-11-29T05:49:05.288+00:00" time="0.003">
-            <failure message="thread &apos;tests::shared_name&apos; (342) panicked at crates/words/src/main.rs:12:9" type="test failure with exit code 101">thread &apos;tests::shared_name&apos; (342) panicked at crates/words/src/main.rs:12:9:
+        <testcase name="tests::shared_name" classname="words::bin/words" timestamp="2026-11-29T06:43:42.346+00:00" time="0.003">
+            <failure message="thread &apos;tests::shared_name&apos; (338) panicked at crates/words/src/main.rs:12:9" type="test failure with exit code 101">thread &apos;tests::shared_name&apos; (338) panicked at crates/words/src/main.rs:12:9:
 bin-shared-name-marker
 note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace</failure>
             <system-out>
@@ -90,7 +116,7 @@ test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; 
 
 </system-out>
             <system-err>
-thread &apos;tests::shared_name&apos; (342) panicked at crates/words/src/main.rs:12:9:
+thread &apos;tests::shared_name&apos; (338) panicked at crates/words/src/main.rs:12:9:
 bin-shared-name-marker
 note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 </system-err>

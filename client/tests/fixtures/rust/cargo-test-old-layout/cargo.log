@@ -1,12 +1,13 @@
      Locking 2 packages to latest compatible versions
    Compiling calc v0.1.0 (/work/repo/crates/calc)
    Compiling words v0.1.0 (/work/repo/crates/words)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.60s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.66s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.00s
      Running unittests src/lib.rs (/work/.progon/target/debug/deps/calc-621dee0b62cd7cfd)
 
 running 17 tests
-test tests::adds ... ok
 test tests::adds_wrong ... FAILED
+test tests::adds ... ok
 test tests::always_fails ... FAILED
 test tests::async_panics ... FAILED
 test tests::explodes ... FAILED
@@ -16,10 +17,10 @@ test tests::ignored_with_reason ... ignored, needs a network
 test tests::ignored_without_reason ... ignored
 test tests::macro_made ... FAILED
 test tests::mentions_a_place ... FAILED
-test tests::shared_name ... ok
 test tests::returns_err ... FAILED
-test tests::should_panic_fails - should panic ... FAILED
+test tests::shared_name ... ok
 test tests::should_panic_passes - should panic ... ok
+test tests::should_panic_fails - should panic ... FAILED
 test tests::strict_flaky ... FAILED
 test tests::times_out ... ok
 
@@ -86,23 +87,44 @@ failures:
 test result: FAILED. 4 passed; 11 failed; 2 ignored; 0 measured; 0 filtered out; finished in 5.00s
 
 error: test failed, to rerun pass `-p calc --lib`
-     Running unittests src/lib.rs (/work/.progon/target/debug/deps/words-8928acc466334c50)
+     Running tests/api.rs (/work/.progon/target/debug/deps/api-c5fd274bebc50f1e)
 
-running 3 tests
-test tests::shared_name ... FAILED
-test tests::length_is_positive ... FAILED
-test tests::short ... ok
+running 1 test
+test works ... FAILED
 
 failures:
 
----- tests::shared_name stdout ----
-thread 'tests::shared_name' panicked at crates/words/src/lib.rs:24:9:
-shared-name-marker
+---- works stdout ----
+thread 'works' panicked at crates/calc/tests/api.rs:5:5:
+assertion `left == right` failed: calc-api-marker
+  left: 2
+ right: 3
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    works
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p calc --test api`
+     Running unittests src/lib.rs (/work/.progon/target/debug/deps/words-8928acc466334c50)
+
+running 3 tests
+test tests::length_is_positive ... FAILED
+test tests::shared_name ... FAILED
+test tests::short ... ok
+
+failures:
 
 ---- tests::length_is_positive stdout ----
 thread 'tests::length_is_positive' panicked at crates/calc/src/checks.rs:6:9:
 not positive: 0
 note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- tests::shared_name stdout ----
+thread 'tests::shared_name' panicked at crates/words/src/lib.rs:24:9:
+shared-name-marker
 
 
 failures:
@@ -133,9 +155,10 @@ test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; 
 error: test failed, to rerun pass `-p words --bin words`
      Running tests/api.rs (/work/.progon/target/debug/deps/api-2438894ff0312648)
 
-running 2 tests
+running 3 tests
 test long_is_not_short ... ok
 test six_letters_are_short ... FAILED
+test works ... FAILED
 
 failures:
 
@@ -144,18 +167,25 @@ thread 'six_letters_are_short' panicked at crates/words/tests/api.rs:10:5:
 abcdef should be short
 note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 
+---- works stdout ----
+thread 'works' panicked at crates/words/tests/api.rs:16:5:
+assertion `left == right` failed: words-api-marker
+  left: true
+ right: false
+
 
 failures:
     six_letters_are_short
+    works
 
-test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
 error: test failed, to rerun pass `-p words --test api`
    Doc-tests calc
 
 running 2 tests
-test crates/calc/src/lib.rs - add (line 7) ... ok
 test crates/calc/src/lib.rs - half (line 16) ... FAILED
+test crates/calc/src/lib.rs - add (line 7) ... ok
 
 failures:
 
@@ -184,8 +214,9 @@ test crates/words/src/lib.rs - is_short (line 5) ... ok
 
 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
 
-error: 5 targets failed:
+error: 6 targets failed:
     `-p calc --lib`
+    `-p calc --test api`
     `-p words --lib`
     `-p words --bin words`
     `-p words --test api`

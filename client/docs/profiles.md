@@ -623,13 +623,18 @@ configuration's `term.quiet` would print a dot per test. Downloading crates need
 | `install` | nextest: the latest cargo-nextest binary when `cargo nextest` is not there or older than 0.9.131; cargo-test: `""` | shell run in preparation (`""` for none); with `PATH` holding `$CARGO_HOME/bin` |
 | `doctests` | `true` | nextest: run `cargo test --doc` after nextest; cargo-test: `false` adds `--tests` (no doctests) |
 | `args` | `[]` | cargo arguments for every step (`["--all-features"]`, `["--manifest-path", "rust/Cargo.toml"]`); a target selection (`--lib`, `--tests`, ...) leaves the doctests out, as cargo does; progon's own flags (`--profile`/`-P`, `--tool-config-file`, `--color`, `--message-format`, `--no-tests`, `--status-level`, `--no-fail-fast`, `--doc`, `--format`, `-q`, `--`, ...), the narrowing (`-p`, `-E`, `--run-ignored`) and nextest's own flags are refused |
-| `nextest_args` | `[]` | `cargo nextest run` arguments (`["--retries", "2"]`, `["--config-file", "ci/nextest.toml"]`); nextest only |
+| `nextest_args` | `[]` | `cargo nextest run` arguments (`["--retries", "2"]`, `["--config-file", "ci/nextest.toml"]`); nextest only; cargo's flags (`--manifest-path`, `--features`, a target selection, ...) are refused (they go in `args`), so are `--stress-count`/`--stress-duration` (a stress run is not one run's report); with `--partition`, the first partition runs the doctests, the others none |
 
 `[kind.X.selection]`: `default` (narrowing arguments, default none: the whole workspace), `allow` (default all of
 `"filters"`, `"-p"`, `"-E"`, `"--run-ignored"`). Narrowing: `progon <project> <kind> -p words -E 'test(short) &
 package(words)' adds` and, after `--`, `-- --run-ignored only|all` (`ignored-only` is `only`). Positional arguments
 are test name filters (substrings; cargo test takes one), `-p`/`--package` package specs (`words`, `words@0.1.0`),
 `-E`/`--filterset` a nextest filterset (nextest only).
+
+Every run builds first: `cargo test --no-run --message-format json` with the same cargo arguments and packages. Its
+JSON names each test binary's package and target (the suites) and each compiler error's package: a build that fails
+is a `(build)` failure per package with its own first error and place, nothing else runs; one that fails without a
+package's error (a dependency it cannot get) fails the `build` stage.
 
 nextest: progon runs `cargo nextest run --profile progon --tool-config-file progon:<file>`; its own file sets only
 `[profile.progon.junit]`: the report in progon's scratch directory, `flaky-fail-status = "failure"`. The project's
@@ -639,17 +644,20 @@ overrides). A project whose configuration defines `[profile.progon]` itself is r
 0.9.131 or newer is needed; an older one, or none (`install = ""`), fails the `nextest` stage. The report has a suite
 per test binary as nextest names it (`calc`, `words::api`, `words::bin/words`); a retried test that passed is flaky
 with its attempts, one that failed every try failed with its attempts, one that passed a retry but is failed by
-`flaky-result = "fail"` failed, flaky, with its attempts. nextest's summary line is checked against the report: fewer
-tests or failures there (a per-test `junit` override of the project) fail the collection. The ignored tests of a run
+`flaky-result = "fail"` failed, flaky, with its attempts. nextest's summary line is checked against the report: no summary line, fewer tests or
+failures in the report (a per-test `junit` override of the project), or exit 100 without a failed test fail the
+collection: a run whose steps are not all shown to have reported is never green. The ignored tests of a run
 come from `cargo nextest list --run-ignored only` with the run's selection: an ignored test the narrowing leaves out is
 not the run's; their message is `ignored` (nextest gives no `#[ignore = "..."]` reason). Doctests (nextest does not run
 them) come from `cargo test --doc` with the same cargo arguments, packages, name filter and `--run-ignored`, in suites
-`<crate> (doctests)`; a filterset that only names packages (`package(calc) | package(words)`, `all()`) takes those
-packages' doctests, any other leaves them out (said in the verdict line: `(no doctests: a filterset)`); a package
-without a library has none. Each step is judged by its own exit and log: 4 (no test selected) is "no test executed",
-101 a build failure (a `(build)` failure per package), any other exit a failed `nextest` or `doctests` stage with the
-tool's error and its log (94: a filterset nextest cannot parse); a run that exits 0 or 100 without its tests in a JUnit
-report fails its collection.
+`<crate> (doctests)`; a filterset that only names packages (`package(calc) | package(words)`, `+` and `or` too, in
+parentheses or not; `all()`) takes those packages' doctests (with `-p`, the packages both select; without what
+`--exclude` of `args` leaves out), any other leaves them out (said in the verdict line: `(no doctests: a filterset)`);
+the doctests do not follow nextest's `default-filter` (said too); a package without a library has none. Each step is
+judged by its own exit and log: 4 (no test selected) is "no test executed"; any other exit than 0 and 100 a failed
+`nextest` stage with nextest's error and its log (94: a filterset nextest cannot parse); the doctests' 101 is their
+failed doctests only when cargo says nothing else, any other exit, an error of cargo's besides, exit 0 without a test
+result, or no exit of a planned step a failed `doctests` stage, the failed doctests kept.
 
 cargo test: libtest's human output is read (its JSON, `--format json`, needs `-Z unstable-options`, a nightly
 toolchain): `test NAME ... ok|FAILED|ignored, <reason>`, a failure's `---- NAME stdout ----` section; the tests read are
@@ -668,8 +676,9 @@ returns `Err` has no panic: its message is `Error: ...` and it has no place; nor
 that did not compile, with its own first compiler error (`error[E0308]: ...`, the one in its directory) and its `-->`
 place.
 
-Live progress counts tests per binary as nextest or libtest prints them (a test nextest stops, `TIMEOUT`, or a signal
-kills, `SIGABRT`, is a failure), with the total they announce (`Starting 15 tests`, libtest's `running N tests`) and the
+Live progress counts tests per binary as nextest or libtest prints them (every end nextest 0.9.152 prints: `PASS`,
+`LEAK`, `TIMEOUT-PASS` pass; `FAIL`, `FAIL + LEAK`, `XFAIL`, `LEAK-FAIL`, `TIMEOUT`, a signal's `SIGSEGV` fail; `TRY n`
+with the short form is a try), with the total they announce (`Starting 15 tests`, libtest's `running N tests`) and the
 ignored tests the run skips; a retried test counts by its last try (one failed by `flaky-result = "fail"` counts as
 passed until the report).
 

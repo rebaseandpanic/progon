@@ -11,11 +11,12 @@
 #   and ignored_without_reason are ignored.
 # - words: short passes; shared_name (the same name as calc's) fails at 24; length_is_positive fails in calc's helper
 #   (checks.rs:6); the words binary's own tests::shared_name fails at main.rs:12, a test of its own; the integration test
-#   api: long_is_not_short passes, six_letters_are_short fails at 10.
+#   api: long_is_not_short passes, six_letters_are_short fails at 10, works fails at 16 (words-api-marker).
+# - calc's integration test, also named api: works fails at 5 (calc-api-marker): another test than words::api's.
 # - doctests (cargo test --doc after nextest, part of cargo test): add and is_short pass, half fails; its place is the
 #   doctest's fence, line 16.
 # The words binary's failure is listed before the library's: a suite is matched as a part of the report's.
-# nextest and cargo test: 8 passed, 16 failed, 2 skipped (the two differ in flaky and times_out).
+# nextest and cargo test: 8 passed, 18 failed, 2 skipped (the two differ in flaky and times_out).
 project = "rust"
 
 [[row]]
@@ -23,7 +24,7 @@ kind = "unit"
 verdict = "FAILED"
 exit = 1
 passed = 8
-failed = 16
+failed = 18
 skipped = 2
 versions = ["rustc", "cargo-nextest"]
 [[row.test]]
@@ -139,6 +140,18 @@ reason = "ignored"
 [[row.skip]]
 name = "tests::ignored_without_reason"
 reason = "ignored"
+[[row.failure]]
+name = 'works'
+suite = 'calc::api'
+file = 'crates/calc/tests/api.rs'
+line = 5
+message = 'calc-api-marker'
+[[row.failure]]
+name = 'works'
+suite = 'words::api'
+file = 'crates/words/tests/api.rs'
+line = 16
+message = 'words-api-marker'
 
 [[row]]
 kind = "unit"
@@ -164,7 +177,7 @@ selection = '-p words'
 verdict = "FAILED"
 exit = 1
 passed = 3
-failed = 4
+failed = 5
 skipped = 0
 versions = ["rustc", "cargo-nextest"]
 [[row.failure]]
@@ -191,6 +204,12 @@ suite = 'words::api'
 file = 'crates/words/tests/api.rs'
 line = 10
 message = 'abcdef should be short'
+[[row.failure]]
+name = 'works'
+suite = 'words::api'
+file = 'crates/words/tests/api.rs'
+line = 16
+message = 'words-api-marker'
 
 [[row]]
 kind = "unit"
@@ -222,7 +241,7 @@ selection = '-E package(calc)'
 verdict = "FAILED"
 exit = 1
 passed = 5
-failed = 12
+failed = 13
 skipped = 2
 versions = ["rustc", "cargo-nextest"]
 [[row.failure]]
@@ -299,6 +318,12 @@ reason = "ignored"
 [[row.skip]]
 name = "tests::ignored_without_reason"
 reason = "ignored"
+[[row.failure]]
+name = 'works'
+suite = 'calc::api'
+file = 'crates/calc/tests/api.rs'
+line = 5
+message = 'calc-api-marker'
 
 [[row]]
 kind = "unit"
@@ -341,7 +366,7 @@ kind = "libtest"
 verdict = "FAILED"
 exit = 1
 passed = 8
-failed = 16
+failed = 18
 skipped = 2
 versions = ["rustc"]
 [[row.failure]]
@@ -444,6 +469,18 @@ reason = "needs a network"
 [[row.skip]]
 name = "tests::ignored_without_reason"
 reason = "ignored"
+[[row.failure]]
+name = 'works'
+suite = 'calc::api'
+file = 'crates/calc/tests/api.rs'
+line = 5
+message = 'calc-api-marker'
+[[row.failure]]
+name = 'works'
+suite = 'words::api'
+file = 'crates/words/tests/api.rs'
+line = 16
+message = 'words-api-marker'
 
 [[row]]
 kind = "libtest"
@@ -452,7 +489,7 @@ selection = '-p words'
 verdict = "FAILED"
 exit = 1
 passed = 3
-failed = 4
+failed = 5
 skipped = 0
 versions = ["rustc"]
 [[row.failure]]
@@ -479,3 +516,42 @@ suite = 'words::api'
 file = 'crates/words/tests/api.rs'
 line = 10
 message = 'abcdef should be short'
+[[row.failure]]
+name = 'works'
+suite = 'words::api'
+file = 'crates/words/tests/api.rs'
+line = 16
+message = 'words-api-marker'
+
+[[row]]
+kind = "unit"
+args = ['is_short']
+selection = 'is_short'
+verdict = "GREEN"
+exit = 0
+passed = 1
+failed = 0
+skipped = 0
+versions = ["rustc", "cargo-nextest"]
+note = "a name only words' doctest has: nextest selects none (exit 4), the doctest passes"
+
+[[row]]
+kind = "unit"
+args = ['-E', 'bad(']
+selection = '-E bad( (no doctests: a filterset)'
+verdict = "INFRASTRUCTURE FAILURE"
+exit = 2
+failed_stages = ["nextest", "test"]
+stage_reason = "exited 94"
+versions = ["rustc", "cargo-nextest"]
+
+[[row]]
+kind = "libtest"
+args = ['no_such_test']
+selection = 'no_such_test'
+verdict = "NOT GREEN (no test executed)"
+exit = 1
+passed = 0
+failed = 0
+skipped = 0
+versions = ["rustc"]

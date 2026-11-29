@@ -1,0 +1,12 @@
+   Compiling tool v0.1.0 (/work/repo)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.11s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.00s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.00s
+────────────
+ Nextest run ID 158ac029-860b-4756-bf3a-abda3ecd2e5b with nextest profile: progon
+    Starting 1 test across 1 binary
+        PASS [   0.003s] tool::bin/tool tests::doubles
+────────────
+     Summary [   0.003s] 1 test run: 1 passed, 0 skipped
+progon: cargo test --doc
+error: no library targets found in package `tool`

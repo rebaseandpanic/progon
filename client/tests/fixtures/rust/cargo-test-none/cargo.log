@@ -10,12 +10,29 @@ warning: unused dependency `calc`
 help: consider removing the dependency on `calc`
 help: to still use for development builds, move to `dev-dependencies`
 warning: `words` (manifest) generated 1 warning
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.31s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.43s
+warning: unused dependency `calc`
+ --> crates/words/Cargo.toml:7:1
+  |
+7 | calc = { path = "../calc" }
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = note: `cargo::unused_dependencies` is set to `warn` by default
+help: consider removing the dependency on `calc`
+help: to still use for development builds, move to `dev-dependencies`
+warning: `words` (manifest) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.00s
      Running unittests src/lib.rs (/work/.progon/target/debug/build/calc/3da80b5b22b66972/out/calc-3da80b5b22b66972)
 
 running 0 tests
 
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 17 filtered out; finished in 0.00s
+
+     Running tests/api.rs (/work/.progon/target/debug/build/calc/66bb4d4bcaba54a9/out/api-66bb4d4bcaba54a9)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
 
      Running unittests src/lib.rs (/work/.progon/target/debug/build/words/21ff0c65662df1d5/out/words-21ff0c65662df1d5)
 
@@ -33,7 +50,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; fini
 
 running 0 tests
 
-test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
 
    Doc-tests calc
 

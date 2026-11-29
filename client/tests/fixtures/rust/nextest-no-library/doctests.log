@@ -1,0 +1,2 @@
+progon: cargo test --doc
+error: no library targets found in package `tool`

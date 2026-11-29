@@ -1,9 +1,10 @@
-progon: cargo-nextest is missing: needs 0.9.131 or newer
-progon: cargo test --doc
      Locking 2 packages to latest compatible versions
    Compiling calc v0.1.0 (/work/repo/crates/calc)
    Compiling words v0.1.0 (/work/repo/crates/words)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.08s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.65s
+progon: cargo-nextest is missing: needs 0.9.131 or newer
+progon: cargo test --doc
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.00s
    Doc-tests calc
 
 running 2 tests
@@ -27,7 +28,7 @@ note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 failures:
     crates/calc/src/lib.rs - half (line 16)
 
-test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
 
 error: doctest failed, to rerun pass `-p calc --doc`
    Doc-tests words

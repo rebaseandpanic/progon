@@ -3,8 +3,8 @@ progon: cargo test --doc
    Doc-tests calc
 
 running 2 tests
-test crates/calc/src/lib.rs - add (line 7) ... ok
 test crates/calc/src/lib.rs - half (line 16) ... FAILED
+test crates/calc/src/lib.rs - add (line 7) ... ok
 
 failures:
 
@@ -13,7 +13,7 @@ Test executable failed (exit status: 101).
 
 stderr:
 
-thread 'main' (498) panicked at crates/calc/src/lib.rs:5:1:
+thread 'main' (553) panicked at crates/calc/src/lib.rs:5:1:
 assertion `left == right` failed
   left: 2
  right: 3
@@ -32,7 +32,7 @@ error: doctest failed, to rerun pass `-p calc --doc`
 running 1 test
 test crates/words/src/lib.rs - is_short (line 5) ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
 
 error: 1 target failed:
     `-p calc --doc`
