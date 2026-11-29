@@ -312,8 +312,10 @@ fragment runs in `ctx.workdir` inside it. A change with nothing the tool mutates
 
 For `--split`, `split_units` returns the targets the caller named (without those
 `shared_target` marks, such as `!` exclusions, which `part_selection` adds to every
-part), also with `--since`. Without named targets it refuses `--since`, and
-otherwise calls `enumerate_units`. Override `enumerate_units` when the tool's
+part), also with `--since`. Without named targets the base refuses a diff run (the
+default without targets, and `--since`), and otherwise (`--full`) calls `enumerate_units`;
+the shipped adapters override it and divide the changed units of a diff run (see
+`gomutants.py`, `stryker_js.py`), and an adapter that cannot list them without the tool keeps refusing. Override `enumerate_units` when the tool's
 default units can be listed from the snapshot's files (`files` maps snapshot paths
 to local paths; see `gomutants.py`), and `split_units` when `--since` selects units
 (see `stryker_js.py`). Never guess what the tool would select: refuse instead.

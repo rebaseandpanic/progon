@@ -15,7 +15,8 @@ A full run with `--baseline` keeps the incremental file between runs as state: w
 covering tests changed. StrykerJS keeps a survivor's verdict when only the tests
 changed, so the client drops every kept result other than Killed and Timeout before the run
 (`prune_state`) and those mutants are tested again. `force` passes `--force`,
-which runs every mutant and rewrites the file.
+which runs every mutant and rewrites the file. Any other run gets `--incrementalFile` of a new file in the
+scratch directory, so a project config with `incremental: true` reuses nothing either.
 
 `--split` divides the `--mutate` patterns the caller names, or the
 `file:first-last` entries of `--since`, weighted by their line count. The
@@ -36,6 +37,7 @@ from .mutation import (MutationAdapter, initial_failure, prune_json, prune_mte_r
 REPORT = "mutation.json"
 STREAM = "stream.log"
 INCREMENTAL = "stryker-incremental.json"
+ISOLATED_INCREMENTAL = "stryker-incremental-unused.json"  # under the scratch directory, outside the snapshot
 # StrykerJS also mutates the scripts inside HTML, Vue and Svelte files (its instrumenter parses them).
 SOURCE_EXTENSIONS = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts", ".html", ".htm", ".vue", ".svelte")
 TEST_PATTERNS = ("*.test.*", "*.spec.*", "*/__tests__/*", "*/test/*", "*.d.ts")
@@ -109,14 +111,23 @@ class StrykerJsAdapter(MutationAdapter):
         if profile.options["config"]:
             argv.append(profile.options["config"])
         argv += ["--concurrency", workers(profile), "--reporters", "json,progress-append-only"]
+        isolated = None
         if ctx.state_dir:
             argv += ["--incremental", "--incrementalFile", ctx.state_dir + "/" + INCREMENTAL]
+        else:
+            # Not a --full --baseline run: no earlier result may be reused, also when the project's own config sets
+            # `incremental: true` (StrykerJS has no option that turns it off, and its config beats its defaults).
+            # The incremental file is then one this run starts without and leaves behind, never the project's.
+            isolated = ctx.scratch_dir + "/" + ISOLATED_INCREMENTAL
+            argv += ["--incrementalFile", isolated]
         if profile.options["force"]:
             argv.append("--force")
         if selection["targets"]:
             argv += ["--mutate", ",".join(selection["targets"])]
         argv += profile.options["args"]
         lines = ['mkdir -p "%s"' % ctx.report_dir]
+        if isolated:
+            lines.append("rm -f %s" % quote([isolated]))
         return "\n".join(lines + [
             "{ %s 2>&1; printf '%%s\\n' \"$?\" > \"%s\"; } | progon_progress > \"%s/%s\""
             % (quote(argv), ctx.exit_file, ctx.report_dir, STREAM),

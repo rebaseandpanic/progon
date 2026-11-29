@@ -4,6 +4,7 @@ The core treats a state file as opaque bytes, so the files here are plain
 bytes; the mutation report is the real gomutants report of tests/samples/go-mutation.
 """
 
+import json
 import os
 import shlex
 import shutil
@@ -24,7 +25,16 @@ from progon.profile import load_profile
 from progon.snapshot import refuse_secret, secret_of
 
 FIXTURES = Path(__file__).parent / "fixtures" / "mutation"
-CACHE = b'{"opaque": "gomutants cache of an earlier run"}\n'
+
+def _killed_cache():
+    """A real gomutants cache (fixtures/mutation/state) with only its KILLED outcomes: what the client sends of it
+    unchanged (nothing to drop), so the bytes that reach the snapshot are these."""
+    document = json.loads((FIXTURES / "state" / "gomutants-cache.json").read_text())
+    document["entries"] = [e for e in document["entries"] if e["status"] == "KILLED"]
+    return json.dumps(document).encode()
+
+
+CACHE = _killed_cache()
 
 PROFILE = """
 schema = 1
@@ -674,9 +684,15 @@ class AdapterStateTest(unittest.TestCase):
         index = argv.index("--incrementalFile")
         self.assertIn("--incremental", argv)
         self.assertEqual(argv[index + 1], self.STATE + "/stryker-incremental.json")
-        argv = command(adapter.test_fragment(profile, selection, self.ctx(None)), "npx")
+        fragment = adapter.test_fragment(profile, selection, self.ctx(None))
+        argv = command(fragment, "npx")
         self.assertNotIn("--incremental", argv)
-        self.assertNotIn("--incrementalFile", argv)
+        # A project config with `incremental: true` would read its own file: StrykerJS is given a new one in the
+        # scratch directory instead, removed before the tool starts, never under the snapshot or the state.
+        isolated = argv[argv.index("--incrementalFile") + 1]
+        self.assertTrue(isolated.startswith(script.Paths().scratch + "/"), isolated)
+        self.assertIn("rm -f %s" % isolated, fragment)
+        self.assertLess(fragment.index("rm -f %s" % isolated), fragment.index("npx"))
 
 
 if __name__ == "__main__":

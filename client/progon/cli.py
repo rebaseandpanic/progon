@@ -160,6 +160,9 @@ def _resolve(config, project, kind, options, narrowing):
         if sends_patch(selection):
             refuse_secret_in_patch(profile, since, secret)  # exactly the patch that goes into the snapshot
         options["since_patch"] = since["patch"]
+    if adapter.kind == "mutation":
+        # What decides the run's mutants, for an adapter that must keep a tool's own config from changing it.
+        selection["mode"] = "targets" if narrowing else "diff" if since is not None else "full"
     if _baseline(profile, adapter, options, narrowing):
         selection["baseline"] = True  # the tool's kept state is reused and kept (progon.state)
     return profile, adapter, selection, since
@@ -183,11 +186,16 @@ def _since(profile, adapter, options, narrowing, secret):
     paths = profile.options.get("since_paths")
     if paths:
         from .targets import filter_changes
-        since = dict(since, changes=filter_changes(since["changes"], profile, paths),
-                     deletions=filter_changes(since.get("deletions", {}), profile, paths))
-        if not since["changes"] and not since["deletions"]:
+        kept = set(filter_changes(since["changes"], profile, paths)) | set(
+            filter_changes(since.get("deletions", {}), profile, paths))
+        if not kept:
             raise NothingToMutate("no changed lines since the fork point %s of %s under since_paths (%s)"
                                   % (since["base"][:12], ref, ", ".join(paths)))
+        # Every product of the change set from the same files: the patch a tool asks git for (gomutants
+        # --changed-since), the removed lines (mutmut), the line ranges; a moved file keeps its old path.
+        moved = {old for name in kept for old, _, _ in since.get("removed", {}).get(name, [])}
+        since = since_module.compute(profile, ref, secret, only=kept | moved)
+        since["implicit"] = implicit
     if not since["changes"] and not since.get("deletions"):
         raise NothingToMutate("no changed lines since the fork point %s of %s in the files of the snapshot"
                               % (since["base"][:12], ref))
@@ -195,12 +203,18 @@ def _since(profile, adapter, options, narrowing, secret):
 
 
 def _check_mode_flags(profile, adapter, options, narrowing):
-    """Refuse the mode flags that do not fit the run: `--since`, `--full` and `--baseline` are for mutation kinds;
+    """Refuse the mode flags that do not fit the run: `--since`, `--full`, `--baseline` and `--split` are for mutation
+    kinds, `--split` takes at least 2 parts;
     `--full` and `--since` exclude each other; `--baseline` needs `--full`, no targets, an adapter that keeps state
     and a kind without `incremental = false`."""
     for flag in ("since", "full", "baseline"):
         if options.get(flag) and adapter.kind != "mutation":
             raise UsageError("--%s applies to mutation adapters; %s is a test adapter" % (flag, adapter.name))
+    split = options.get("split")
+    if split is not None and adapter.kind != "mutation":
+        raise UsageError("--split applies to mutation adapters; %s is a test adapter" % adapter.name)
+    if split is not None and split != "auto" and split < 2:
+        raise UsageError("--split needs at least 2 parts")
     if options.get("full") and options.get("since"):
         raise UsageError("--full mutates everything and --since REF the lines changed since REF: give one of them")
     if options.get("baseline"):

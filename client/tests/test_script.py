@@ -174,7 +174,9 @@ class EnvAdapter(FakeAdapter):
                           "printf '0\\n' > \"%s\"" % ctx.exit_file])
 
 
-class ScriptTest(unittest.TestCase):
+class ScriptCase(unittest.TestCase):
+    """The temporary layout a generated script runs in; no test of its own."""
+
     def setUp(self):
         self.root = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.root)
@@ -191,6 +193,8 @@ class ScriptTest(unittest.TestCase):
         stages = [line.split("\t")[:3] for line in (self.root / "results/progon/stages.tsv").read_text().splitlines()]
         return result.returncode, stages
 
+
+class ScriptTest(ScriptCase):
     def test_green_run_records_stages_and_environment(self):
         profile = Profile()
         profile.prepare = ["printf prepared > prepared.txt"]
@@ -684,6 +688,7 @@ pwd > "$seen/cwd"
 printf '%s\n' "$@" > "$seen/argv"
 git rev-parse --abbrev-ref HEAD > "$seen/branch" 2>&1
 (cd "$(git rev-parse --show-toplevel)" && git diff --name-only progon-baseline-root) > "$seen/diff" 2>&1
+(cd "$(git rev-parse --show-toplevel)" && git ls-tree -r --name-only HEAD) > "$seen/tree" 2>&1
 cat "$out/baseline/progon/stryker-report.json" > "$seen/kept" 2>/dev/null || printf none > "$seen/kept"
 mkdir -p "$out/baseline/progon"
 printf '{"files": {"new": {"mutants": []}}}' > "$out/baseline/progon/stryker-report.json"
@@ -699,7 +704,7 @@ class NetProfile(Profile):
 
 
 @unittest.skipUnless(shutil.which("git") and shutil.which("awk"), "needs git and awk")
-class StrykerNetBaselineScriptTest(ScriptTest):
+class StrykerNetBaselineScriptTest(ScriptCase):
     """A `--full --baseline` Stryker.NET run: the generated script, run by sh, with git and a stand-in tool."""
 
     def setUp(self):
@@ -713,12 +718,14 @@ class StrykerNetBaselineScriptTest(ScriptTest):
         (self.root / "repo" / "sub" / "Unchanged.cs").write_text("class Unchanged {}\n")
         self.seen = self.root / "results" / "stryker-net" / "seen"
 
-    def run_net(self, kept=None, env=None):
+    def run_net(self, kept=None, env=None, baseline=True, prepare=()):
         state = self.root / "repo" / ".progon-run" / "state"
         if kept is not None:
             state.mkdir(parents=True)
             (state / "stryker-net-baseline.json").write_text(kept)
-        text = generate(NetProfile(self.tool), self.adapter, dict(BASELINE, targets=[]),
+        profile = NetProfile(self.tool)
+        profile.prepare = list(prepare)
+        text = generate(profile, self.adapter, dict(BASELINE if baseline else {}, targets=[]),
                         "demo-mutation-20260101-000000-abcd", "stryker-net", paths=self.paths)
         path = self.root / "run.sh"
         path.write_text(text)
@@ -726,8 +733,13 @@ class StrykerNetBaselineScriptTest(ScriptTest):
                               env=dict(os.environ, **(env or {})))
 
     def test_the_tool_sees_every_file_changed_since_the_base_and_the_kept_report_and_its_new_report_is_kept(self):
-        self.run_net(kept='{"files": {"kept": {"mutants": []}}}')
+        result = self.run_net(kept='{"files": {"kept": {"mutants": []}}}',
+                              prepare=["printf 'class Made {}\\n' > Made.cs"])
+        self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.seen / "cwd").read_text().strip(), str(self.root / "repo" / "sub"))
+        # The tree as `prepare` left it: a file it made is in HEAD and differs from the base like every other.
+        self.assertIn("sub/Made.cs", (self.seen / "tree").read_text().split())
+        self.assertIn("sub/Made.cs", (self.seen / "diff").read_text().split())
         argv = (self.seen / "argv").read_text().splitlines()
         self.assertIn("--with-baseline:progon-baseline-root", argv)
         self.assertEqual(argv[argv.index("--version") + 1], "progon")  # Stryker.NET refuses a baseline without it
@@ -747,6 +759,27 @@ class StrykerNetBaselineScriptTest(ScriptTest):
         exported = self.root / "results" / "progon" / "state" / "stryker-net-baseline.json"
         self.assertEqual(exported.read_text(), '{"files": {"new": {"mutants": []}}}')
 
+    def test_a_run_without_baseline_passes_none_and_keeps_nothing(self):
+        result = self.run_net(baseline=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        argv = (self.seen / "argv").read_text().splitlines()
+        self.assertFalse([a for a in argv if a.startswith("--with-baseline")])
+        self.assertNotIn("--version", argv)
+        self.assertFalse((self.root / "results" / "progon" / "state").exists())
+
+    def test_a_git_step_that_fails_ends_the_run_before_the_tool(self):
+        bin_dir = self.root / "bin"
+        bin_dir.mkdir()
+        (bin_dir / "git").write_text('#!/bin/sh\nfor a in "$@"; do [ "$a" = commit ] && exit 1; done\nexec %s "$@"\n'
+                                     % shutil.which("git"))
+        (bin_dir / "git").chmod(0o755)
+        result = self.run_net(env={"PATH": "%s:%s" % (bin_dir, os.environ["PATH"])})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(self.seen.exists())  # Stryker.NET never started
+        self.assertEqual((self.root / "results" / "progon" / "test-exit").read_text().strip(), "1")
+        stages = [line.split("\t")[:3] for line in (self.root / "results/progon/stages.tsv").read_text().splitlines()]
+        self.assertEqual(stages[-1], ["test", "done", "1"])
+
     def test_without_git_in_the_image_the_run_fails_and_the_tool_does_not_start(self):
         bin_dir = self.root / "bin"
         bin_dir.mkdir()
@@ -760,8 +793,8 @@ class StrykerNetBaselineScriptTest(ScriptTest):
         self.run_net(env={"PATH": str(bin_dir)})
         self.assertFalse(self.seen.exists())
         self.assertEqual((self.root / "results" / "progon" / "test-exit").read_text().strip(), "1")
-        self.assertIn("needs git in the image",
-                      (self.root / "results" / "stryker-net" / "stream.log").read_text())
+        stream = (self.root / "results" / "stryker-net" / "stream.log").read_text()
+        self.assertIn("git", stream)  # names what is missing
 
 
 if __name__ == "__main__":

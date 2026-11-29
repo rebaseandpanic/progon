@@ -117,8 +117,10 @@ def default_ref(profile):
                      % (repo, ", ".join(DEFAULT_REFS)))
 
 
-def compute(profile, ref, secret=None):
+def compute(profile, ref, secret=None, only=None):
     """Return {"ref", "base", "changes", "patch"} for a single-source profile.
+
+    `only`: a set of paths the change set is limited to (`since_paths`), in every product, the patch included.
 
     A changed or new file that is `secret` (snapshot.Secret) is refused for every adapter; what else the patch
     carries is checked by `refuse_secret_in_patch` where the patch is sent (a tool with `needs_patch`).
@@ -144,6 +146,9 @@ def compute(profile, ref, secret=None):
         errors="surrogateescape").split("\0") if n]
     changed = sorted(n for n in tracked if n in in_snapshot or not (repo / n).exists() and not excluded(n, source["exclude"]))
     new_files = sorted(n for n in untracked if n in in_snapshot)
+    if only is not None:
+        changed = [n for n in changed if n in only]
+        new_files = [n for n in new_files if n in only]
 
     if secret is not None:
         _refuse_secret_files(repo, changed + new_files, secret)

@@ -136,7 +136,7 @@ summary of about ten lines when green. The exit code is the verdict:
 | Exit | Meaning | Next |
 |---|---|---|
 | 0 | green | done |
-| 1 | tests failed, none ran, tests incomplete, no mutant measured, or a baseline not confirmed | `progon show <run> --failed` (assertion, stack, last output per test) |
+| 1 | tests failed, none ran, tests incomplete, no mutant measured, or a baseline not confirmed; or `NOT GREEN (nothing to mutate)`: a diff mutation run had nothing to mutate and no run was made | `progon show <run> --failed` (assertion, stack, last output per test); for nothing to mutate there is no run: `--full` mutates everything |
 | 2 | infrastructure or cancelled: `infrastructure failure: stage=<stage> reason=<...>` (or `cancelled: ...`), with `log=<path>` when the stage has a log | `progon show <run> --infra`; table below |
 | 3 | timeout | raise `timeout_seconds` in the profile, or narrow the run |
 | 64 | usage or configuration: no run started (a run whose local checks passed may have asked the VMs `hello`; an installed package a VM refuses stops here with its upgrade command), or a run's verdict `CONFIGURATION ERROR` (stage `config`: a VM refuses this client's protocol, no `ssh`) | the message names the key or the command |
@@ -198,7 +198,7 @@ Tests run on the test VMs through progon, never on this machine. Builds and lint
 - Long runs: `--background`, then `progon status <run>` / `progon wait <run>`. Do not poll logs.
 - Several runs: each with `--background`, then one `progon wait <run> <run>...` (or `--all`), as one background
   command; never a `pgrep`/`sleep` loop.
-- Exit 0 green, 1 failed (`progon show <run> --failed`), 2 infrastructure (`progon show <run> --infra`).
+- Exit 0 green, 1 failed (`progon show <run> --failed`; `NOT GREEN (nothing to mutate)` has no run to show), 2 infrastructure (`progon show <run> --infra`).
 - Tests may start containers (Testcontainers, compose) in kinds with `broker = true`.
 - Mutation: `progon <project> mutation` mutates the diff to the main branch; `--full` everything, targets exactly
   the targets; `NOT GREEN (nothing to mutate)` means the diff holds no code the tool mutates.

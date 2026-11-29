@@ -701,7 +701,7 @@ What a mutation run mutates:
 |---|---|
 | `progon <p> <kind>` (no targets, no `--since`, no `--full`) | the diff to the main branch: the lines changed since the fork point of `options.since`, else of `origin/HEAD`, `main` or `master`, working tree included, as `--since` does |
 | `progon <p> <kind> --since REF` | the lines changed since the fork point of REF |
-| `progon <p> <kind> <targets...>` | exactly the targets, the whole of them (no diff); with `--since REF` the targets' changed lines |
+| `progon <p> <kind> <targets...>` | exactly the targets, the whole of them (no diff); `--since REF` with targets: per adapter (gomutants the targets' changed lines, Stryker.NET its own `--since:` over the targets, StrykerJS the changed ranges instead of the targets, mutmut refuses targets) |
 | `progon <p> <kind> --full` | everything: the profile's `selection.default`, or what the tool mutates by its own configuration |
 
 Before a diff run starts it says so: `mutation: the diff since the fork point <commit> of <ref> (the default;
@@ -734,8 +734,8 @@ touched it too, and then the change is its base version against its prepared one
 | Adapter | Install default | Targets | `--since` | Own keys |
 |---|---|---|---|---|
 | `gomutants` | `go install github.com/gomutants/gomutants@<version>` | package patterns, default `./...`; `file.go:first-last` lines (below) | `--changed-since` on a git repository rebuilt in the runner (needs git in the image) | `version` (default `v0.7.3`; needs Go 1.26+) |
-| `stryker-js` | `npm ci --no-audit --no-fund` | `--mutate` patterns (JS/TS files, and `.html`, `.htm`, `.vue`, `.svelte` for their inline scripts) | changed source lines as `--mutate file:a-b` (test files left out) | `command` (default `["npx", "--no-install", "stryker", "run"]`; a project wrapper, e.g. `["node", "scripts/mutation-diff.mjs"]`, gets the config file, `--concurrency`, `--reporters`, `--incremental` and `--mutate` as Stryker would), `config` (config file), `report` (default `reports/mutation/mutation.json`, the path the config writes), `force` (`--force`: test every mutant and rewrite the incremental file) |
-| `stryker-net` | `dotnet tool restore` (a pinned tool manifest) | `--mutate` globs | `--since:` on a rebuilt git repository; `--full --baseline`: `--with-baseline` (see "Incremental state") | `command` (default `["dotnet", "stryker"]`), `config_since` (`"off"`: a run without `--since` uses the project's `stryker-config.json` with `since.enabled` turned off, the rest of the config (unit filter, exclusions) unchanged. Without it a config that has `since.enabled = true` fails the run: no git repository outside `--since`. The config must be plain JSON, no comments) |
+| `stryker-js` | `npm ci --no-audit --no-fund` | `--mutate` patterns (JS/TS files, and `.html`, `.htm`, `.vue`, `.svelte` for their inline scripts) | changed source lines as `--mutate file:a-b` (test files left out) | `command` (default `["npx", "--no-install", "stryker", "run"]`; a project wrapper, e.g. `["node", "scripts/mutation-diff.mjs"]`, gets the config file, `--concurrency`, `--reporters`, `--incrementalFile` (with `--incremental` only in a `--full --baseline` run) and `--mutate` as Stryker would), `config` (config file), `report` (default `reports/mutation/mutation.json`, the path the config writes), `force` (`--force`: test every mutant and rewrite the incremental file) |
+| `stryker-net` | `dotnet tool restore` (a pinned tool manifest) | `--mutate` globs | a diff run without targets: `--mutate` spans of the changed lines (below); with targets: `--since:` on a rebuilt git repository; `--full --baseline`: `--with-baseline` (see "Incremental state") | `command` (default `["dotnet", "stryker"]`), `config_since` (`"off"`: a run of named targets without `--since` also uses the project's `stryker-config.json` with `since.enabled` turned off, the rest of the config (unit filter, exclusions) unchanged; a diff run without targets and a `--full` run always do, and leave out the config's `baseline` too. The config must then be plain JSON, no comments) |
 | `mutmut` | `pip install --user mutmut==3.8.1` | mutant name patterns, e.g. `pkg.mod.x_func*` | the mutants of the changed functions and methods as name patterns (below); no targets with it | `python`, `wrapper` (a command that launches mutmut under the end-of-run fence, see "The mutmut wrapper"), `since_granularity` (`"function"`, default, or `"file"`) |
 | `cosmic-ray` | `pip install --user cosmic-ray==8.9.0` | module paths relative to `workdir` (a `.py` file or a directory), which replace the config's `module-path` | `cr-filter-git` against the base of the change, on a git repository rebuilt in the runner (needs git in the image): only mutations on changed lines | `config` (default `cosmic-ray.toml`, the project's Cosmic Ray configuration, relative to `workdir`), `python` (default `"python3"`, the interpreter with Cosmic Ray, for progon's helper); `workers` is refused (below) |
 
@@ -766,9 +766,20 @@ Notes per tool:
   directory of the project it mutates, which it resolves itself (test project references,
   `project`, a solution), so a repository- or workdir-relative path matches only when the
   project happens to sit there. A target is anchored where progon found it (the workdir, or
-  the directory above it that holds the file). `--since` takes the changed `.cs`/`.fs` files
-  of the whole snapshot (not `obj/`, `bin/`; narrowed by `since_paths`), since the project
-  under test is next to the test project. Stryker.NET applies the mutate filter only after
+  the directory above it that holds the file). A diff run without targets (the default, or
+  `--since REF`) takes the changed lines of the `.cs`/`.fs` files of the whole snapshot (not
+  `obj/`, `bin/`, nor the test project: `workdir` when its project file lies directly in it; narrowed by `since_paths`), since the project
+  under test is next to the test project, and hands each file over with the `{a..b}` spans of its
+  changed lines (as `file.cs:first-last` targets are, below): Stryker.NET keeps only the mutants
+  that lie entirely inside a span, so an unchanged function of a changed file, an unchanged file,
+  and a changed test `.csproj` add nothing (Stryker.NET's own `--since` mutates every mutant of a
+  changed file, and all of them when a non-C# file of the test project changed); a mutant whose
+  node reaches past the changed lines (a removed block around them) is not kept, and lines that
+  were only removed select nothing. With named targets, `--since` stays Stryker.NET's
+  `--since:` against the base (file granularity). In a diff run without targets and in a `--full`
+  run the project's `stryker-config.json` has its own `since` turned off and its `baseline` left
+  out, so they neither narrow nor widen what progon chose nor reuse results without `--baseline`.
+  Stryker.NET applies the mutate filter only after
   the build, the initial test run, mutating and compiling the whole project and capturing
   coverage; when the patterns name files but the filter removes every mutant (`0 total
   mutants will be tested`), the summary says so: the patterns matched no source file of
@@ -857,10 +868,12 @@ every other result from the run's copy (Survived, NoCoverage, errors, and gomuta
 a tool may keep a survivor's verdict when only the tests changed (seen with StrykerJS; Stryker.NET does it by
 design). The line before the run says how many were dropped (`incremental state: reusing ...; N kept result(s)
 other than Killed and Timeout dropped, they are tested again`). A kept file that is not valid JSON is not sent:
-the tool starts without it. The honest limit: a reused Killed result is the tool's own match (Stryker.NET: same
-source text and mutator; StrykerJS and gomutants: same code and covering tests), so a test that was weakened or
-removed may leave a mutant `Killed` that it no longer kills; a `--full` run without `--baseline` measures
-everything again.
+the tool starts without it. The honest limit: a reused Killed result is the tool's own match. Stryker.NET matches
+by source text and mutator only, so a test that was weakened or removed leaves a mutant `Killed` that it no longer
+kills. gomutants matches the mutated file, the rest of its package and the files of its covering tests; a change
+in another package that the code calls is outside those hashes, so a Killed outcome is reused across it. StrykerJS
+re-tests a mutant whose code or covering tests changed. A `--full` run without `--baseline` measures everything
+again.
 
 - The file goes into the snapshot (`.progon-run/state/`), the runner copies it to
   `/work/results/progon/state/` before the test stage, and the tool reads and
@@ -897,9 +910,10 @@ everything again.
 - A run that reuses state says so before it starts
   (`incremental state: reusing <file> from <dir> (--fresh ignores it)`), and
   `report.json` records it in `meta.state`.
-- What counts as unchanged is the tool's own decision. progon controls only the state it keeps and sends: a
-  project whose own tool configuration turns incremental mode on (StrykerJS `incremental: true` with an
-  `incrementalFile` in the repository) gets what that configuration does.
+- What counts as unchanged is the tool's own decision. A run that does not use state is kept from the project's
+  own: StrykerJS gets `--incrementalFile` of a new file in the run's scratch directory (it has no option that turns
+  a config's `incremental: true` off), so a config with `incremental: true` and an `incrementalFile` in the
+  repository reuses nothing and its file is not rewritten; Stryker.NET's config has its `baseline` left out (above).
 - Runs of one project and kind share the state.
 - Each part of a `--full --baseline --split` run keeps its own state, in
   `<home>/state/<project>/<kind>/parts/<key of the part's selection>/`, so the
@@ -917,8 +931,8 @@ report's status for the same source text and mutator. Stryker.NET 5.1.0 saves th
 path but looks a file up by its path relative to the project under test (the report's `projectRoot`), so a report
 it saved itself never matches; the client re-keys the kept report relative to `projectRoot` when it drops the
 non-Killed results. A file outside `projectRoot` (another project of a solution) matches nothing and is tested
-again. `git_history` is not needed. A project config with `since` enabled conflicts with `--with-baseline`
-(Stryker.NET refuses both): set `config_since = "off"`.
+again. `git_history` is not needed. The project config's own `since` and `baseline` are turned off for the run
+(it conflicts with `--with-baseline` otherwise).
 
 Cosmic Ray's `init` always starts a session over (new job ids, every result cleared) and `exec` performs only the
 work items without a result. So each `--baseline` run initializes a new session and progon copies into it, before the run, the
@@ -962,7 +976,7 @@ The same selection always gives the same parts. Fewer units than N is a usage er
 |---|---|---|---|
 | `gomutants` | the package patterns; ranged targets of one package are one unit, weighed by their selected lines, and each part keeps its own lines | packages with changed lines in non-test `.go` files; every part keeps `--changed-since` | packages under `workdir` that the selection's patterns (`./...`, `./dir/...`, `./dir`) match: directories with non-test `.go` files, without `testdata`, `vendor`, directories starting with `.` or `_`, and nested modules |
 | `stryker-js` | the `--mutate` patterns; `!` exclusions go to every part | the `file:first-last` ranges | refused: the config's `mutate` set is not known without StrykerJS |
-| `stryker-net` | the `--mutate` globs (a `file.cs:3-9` or `{a..b}` target is one unit); `!` exclusions go to every part | the changed `.cs`/`.fs` files of the whole snapshot (not `obj`, `bin`; narrowed by `since_paths`), weighted by changed lines; every part keeps `--since:` | refused: the mutated files follow from the project analysis |
+| `stryker-net` | the `--mutate` globs (a `file.cs:3-9` or `{a..b}` target is one unit); `!` exclusions go to every part | without targets: each changed source file of the product with the spans of its changed lines (not `obj`, `bin`, the test project in `workdir`; narrowed by `since_paths`), weighted by changed lines | refused: the mutated files follow from the project analysis |
 | `mutmut` | the mutant name patterns | the name patterns of the changed functions | refused: what is mutated follows from mutmut's configuration |
 | `cosmic-ray` | the modules of the named paths, each once (a directory is its modules), weighted by non-blank lines | the changed `.py` files of the modules, weighted by changed lines; every part keeps `cr-filter-git` | the `.py` files of the config's `module-path` (`**/*.py`, names starting with `.` left out) less `excluded-modules`, weighted by their non-blank lines; empty files are no unit |
 

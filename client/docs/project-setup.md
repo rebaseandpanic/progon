@@ -261,8 +261,8 @@ connect to `1.1.1.1:443` must fail. Real tokens and real endpoints never go into
   `origin/HEAD`, `main`, `master`; working tree included; said before the run); `--since REF` another base;
   targets mutate exactly the targets; `--full` everything. A diff with nothing to mutate is `NOT GREEN (nothing to
   mutate)`, exit 1, no VM; `--full --baseline` (or `options.baseline = true` with `--full`) reuses the tool's
-  kept Killed/Timeout results of earlier full runs (gomutants, StrykerJS, Stryker.NET, Cosmic Ray; survivors are
-  always tested again), no other run keeps state. In the diff a moved file counts only its edited lines; with `--split`
+  kept results of earlier full runs: Killed and Timeout for gomutants, StrykerJS and Stryker.NET, Killed for
+  Cosmic Ray (its stream says how many); survivors are always tested again), no other run keeps state. In the diff a moved file counts only its edited lines; with `--split`
   and no named targets the parts come from the diff, StrykerJS always takes the diff's ranges; what `prepare` rewrites is on both sides of the diff, not part of the change;
   gomutants, Stryker.NET and Cosmic Ray need git in the image, and a change that does not revert on the snapshot fails at
   stage `since`),

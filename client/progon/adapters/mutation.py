@@ -68,26 +68,34 @@ REUSED_STATUSES = ("Killed", "Timeout")
 
 
 def prune_json(path, prune):
-    """Rewrite the kept JSON file `path` with `prune(document)` (which returns how many results it dropped); returns
-    that count. A file that is not JSON is removed, so the tool starts without it rather than read it its own way."""
+    """Rewrite the run's copy `path` of a kept JSON file with `prune(document)` (which returns how many results it
+    dropped, and raises ValueError for a shape it does not know); returns that count. A copy that is not JSON, or not
+    of the shape `prune` knows, is removed, so the tool starts without it rather than reuse what was not checked."""
     path = Path(path)
     try:
         text = path.read_text(encoding="utf-8")
         document = json.loads(text)
+        if not isinstance(document, dict):
+            raise ValueError("not a JSON object")
+        dropped = prune(document)
     except (OSError, ValueError):
         path.unlink(missing_ok=True)
         return 0
-    dropped = prune(document) if isinstance(document, dict) else 0
     if document != json.loads(text):  # `prune` may also rewrite what it keeps (Stryker.NET's file keys)
         path.write_text(json.dumps(document), encoding="utf-8")
     return dropped
 
 
 def prune_mte_report(document):
-    """Drop every mutant of a mutation-testing-elements report whose status is not in REUSED_STATUSES."""
+    """Drop every mutant of a mutation-testing-elements report whose status is not in REUSED_STATUSES. ValueError for
+    a document that is not such a report (`files` not an object of files with a list of mutants)."""
+    files = document.get("files")
+    if not isinstance(files, dict) or not all(isinstance(entry, dict) and isinstance(entry.get("mutants", []), list)
+                                              for entry in files.values()):
+        raise ValueError("not a mutation-testing-elements report")
     dropped = 0
-    for entry in (document.get("files") or {}).values():
-        if not isinstance(entry, dict) or not isinstance(entry.get("mutants"), list):
+    for entry in files.values():
+        if "mutants" not in entry:
             continue
         kept = [m for m in entry["mutants"] if isinstance(m, dict) and m.get("status") in REUSED_STATUSES]
         dropped += len(entry["mutants"]) - len(kept)

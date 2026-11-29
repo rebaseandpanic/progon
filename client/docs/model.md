@@ -52,7 +52,8 @@ skipped}, tests_without}` (only `holds` and `line` when the baseline did not run
 `meta.state` is present for a `--full --baseline` run of an adapter with incremental state (see
 [profiles.md](profiles.md#incremental-state)): the files given to this run from an
 earlier one (`restored`), how many kept results other than Killed and Timeout were dropped from them before the run
-(`dropped`), and the files kept from it (`saved`); `refused` lists the entries not kept and why (a state directory that did not arrive whole, a failed collection).
+(`dropped`: the client's count, for gomutants, StrykerJS and Stryker.NET; Cosmic Ray carries only Killed results
+over in the runner and says how many in its stream), and the files kept from it (`saved`); `refused` lists the entries not kept and why (a state directory that did not arrive whole, a failed collection).
 
 `meta.broker` is a digest of the grant diagnostics progon reads with the
 server's `diagnostics` once it has released the grant, when the release has

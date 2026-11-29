@@ -77,9 +77,15 @@ class GomutantsAdapter(MutationAdapter):
     def apply_since(self, selection, since, profile):
         prefix = targets_module.workdir_prefix(profile)
         changed = {name[len(prefix):]: 1 for name in since["changes"] if name.startswith(prefix)}
-        if not go_packages(changed, lambda _: 1):
+        packages = go_packages(changed, lambda _: 1)
+        if not packages:
             raise NothingToMutate("gomutants: no changed Go source lines since %s under workdir %s (test files, "
                                   "testdata, vendor and other files are not mutated)" % (since["ref"], profile.workdir))
+        if not selection.get("lines") and not any(_pattern_matches(target, directory) for target in selection["targets"]
+                                                  for directory in packages):
+            raise NothingToMutate("gomutants: no changed Go package since %s in %s (changed: %s)"
+                                  % (since["ref"], " ".join(selection["targets"]),
+                                     ", ".join(_pattern(d) for d in sorted(packages))))
         if profile.options["since_paths"] and selection["targets"] == profile.selection["default"]:
             # since_paths: only the packages of the product's own directories, not every package with a change.
             selection["targets"] = [_pattern(d) for d in sorted(go_packages(changed, lambda _: 1))]
@@ -191,10 +197,10 @@ REUSED_CACHE_STATUSES = ("KILLED", "TIMED OUT")
 
 def _prune_cache(document):
     """Drop the gomutants cache entries whose status is not in REUSED_CACHE_STATUSES; the rest of the file (its
-    schema and tool version, the memoized coverage) is kept as it is."""
+    schema and tool version, the memoized coverage) is kept as it is. ValueError without a list of entries."""
     entries = document.get("entries")
     if not isinstance(entries, list):
-        return 0
+        raise ValueError("not a gomutants cache")
     kept = [e for e in entries if isinstance(e, dict) and e.get("status") in REUSED_CACHE_STATUSES]
     document["entries"] = kept
     return len(entries) - len(kept)
@@ -314,6 +320,20 @@ def go_packages(files, weigh):
             continue
         packages[directory] = packages.get(directory, 0) + max(1, weigh(value))
     return packages
+
+
+def _pattern_matches(target, directory):
+    """Whether the package pattern `target` (as `./...`, `./dir/...`, `./dir` or `.`, relative to workdir) takes the
+    package in `directory`; True for a pattern of another form, which only the go tool resolves."""
+    if target == "./..." or target == "...":
+        return True
+    if target.startswith("./") and target.endswith("/..."):
+        root = posixpath.normpath(target[2:-4])
+        return directory == root or directory.startswith(root + "/")
+    if target == "." or (target.startswith("./") and "..." not in target):
+        clean = posixpath.normpath(target)
+        return directory == ("" if clean == "." else clean)
+    return True
 
 
 def _pattern(directory):

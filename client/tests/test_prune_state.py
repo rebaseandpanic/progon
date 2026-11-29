@@ -1,4 +1,4 @@
-"""Kept tool state reuses only Killed and Timeout results (progon-46).
+"""Kept tool state reuses only Killed and Timeout results.
 
 The fixtures in fixtures/mutation/state/ are the state files real `--full --baseline` runs of the samples kept
 (gomutants v0.7.4 on go-mutation, StrykerJS 10.1.1 on js-stryker, Stryker.NET 5.1.0 on dotnet-mutation, each with a
@@ -109,6 +109,20 @@ class MteStateTest(PruneCase):
                 path.write_text('{"files": {"cut off')
                 self.assertEqual(adapter.prune_state(name, path), 0)
                 self.assertFalse(path.exists())
+
+    def test_json_of_another_shape_is_not_sent(self):
+        shapes = {"stryker-incremental.json": (b'{"files": [{}]}', b'[]', b'{"files": {"a.js": {"mutants": {}}}}'),
+                  "stryker-net-baseline.json": (b'{"files": [{}]}', b'"text"'),
+                  "gomutants-cache.json": (b'{"entries": {"a": 1}}', b'[{}]', b'{"schema_version": 12}')}
+        adapters = {"stryker-incremental.json": StrykerJsAdapter(), "stryker-net-baseline.json": StrykerNetAdapter(),
+                    "gomutants-cache.json": GomutantsAdapter()}
+        for name, contents in shapes.items():
+            for data in contents:
+                with self.subTest(file=name, data=data):
+                    path = self.directory / name
+                    path.write_bytes(data)
+                    self.assertEqual(adapters[name].prune_state(name, path), 0)
+                    self.assertFalse(path.exists())
 
     def test_a_file_with_nothing_to_drop_or_rekey_is_not_rewritten(self):
         for adapter, name, *_, keys in self.CASES:

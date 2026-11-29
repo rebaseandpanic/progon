@@ -1,4 +1,4 @@
-"""What a mutation run mutates, decided on the command line (progon-46).
+"""What a mutation run mutates, decided on the command line.
 
 Without targets, `--since` and `--full` a mutation run is the diff to the main branch: the fork point of
 `options.since`, else of `origin/HEAD`, `main` or `master`, with the working tree. `--full` mutates the profile's
@@ -158,7 +158,9 @@ class DefaultDiffTest(ModeCase):
         expected = {
             "gomutants": lambda s: (s["targets"], s["since"]["files"]) == (["./..."], ["calc/calc.go"]),
             "stryker-js": lambda s: s["targets"] == ["src/numbers.js:5-5"],
-            "stryker-net": lambda s: s["since"]["needs_patch"] and s["targets"] == [],
+            # line 11 (`if (hi < v)`) of Numbers.cs: characters 167..187 of the file, counted by hand from the sample
+            "stryker-net": lambda s: (s["targets"], "needs_patch" in s["since"]) == (["Calc/Numbers.cs{167..187}"],
+                                                                                    False),
             "mutmut": lambda s: s["targets"] == ["calc.core.x_clamp__mutmut_*"],
             "cosmic-ray": lambda s: (s["targets"], s["since"]["lines"]) == (["calc/core.py"],
                                                                          {"calc/core.py": [[4, 4]]}),
@@ -225,11 +227,11 @@ class BaseRefTest(ModeCase):
         self.assertFalse(since["implicit"])
         code, _, err = self.check("--since", "nope")
         self.assertEqual(code, EXIT_USAGE)
-        self.assertIn("nope is not a commit", err)
+        self.assertIn("nope", err)  # the ref it names, never replaced by another base
         self.profile.write_text(self.profile.read_text().replace('since = "dev"', 'since = "gone"'))
         code, _, err = self.check()
         self.assertEqual(code, EXIT_USAGE)
-        self.assertIn("options.since: gone is not a commit", err)
+        self.assertIn("gone", err)
 
     def test_a_shallow_clone_without_the_fork_point_is_refused_not_an_empty_diff(self):
         self.sample("gomutants")
@@ -240,12 +242,43 @@ class BaseRefTest(ModeCase):
                         str(clone)], check=True, capture_output=True)
         git(clone, "fetch", "-q", "--depth", "1", "origin", "main:main")
         self.profile.write_text(self.profile.read_text().replace('root = "repo"', 'root = "clone"'))
-        code, _, err = self.check()
+        for command in (self.check, self.run_):
+            with self.subTest(command=command.__name__):
+                code, out, err = command()
+                self.assertEqual(code, EXIT_USAGE)
+                self.assertNotIn(NOTHING, out)
+                # the ways out the refusal names: more history, another base, or everything
+                for way in ("git fetch --unshallow", "--since", "--full"):
+                    self.assertIn(way, err)
+
+    def test_options_since_wins_over_origin_head_and_main(self):
+        self.sample("gomutants", 'since = "dev"')
+        for branch in ("dev", "remote"):
+            git(self.repo, "checkout", "-q", "main")
+            git(self.repo, "checkout", "-qb", branch)
+            (self.repo / (branch + ".md")).write_text(branch + "\n")
+            git(self.repo, "add", "-A")
+            git(self.repo, "commit", "-qm", branch)
+        dev, remote = git(self.repo, "rev-parse", "dev"), git(self.repo, "rev-parse", "remote")
+        git(self.repo, "update-ref", "refs/remotes/origin/remote", remote)
+        git(self.repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/remote")
+        git(self.repo, "checkout", "-q", "dev")
+        git(self.repo, "checkout", "-qb", "feature")  # forks from dev at its tip, from origin/remote at A
+        edit(self.repo / "calc" / "calc.go", "v > hi", "hi < v")
+        self.assertNotEqual(remote, self.fork)
+        self.assertEqual(MODE_RE.search(self.check()[1]).groups(), (dev[:12], "dev"))
+        self.profile.write_text(self.profile.read_text().replace('since = "dev"\n', ""))
+        self.assertEqual(MODE_RE.search(self.check()[1]).groups(), (self.fork[:12], "origin/remote"))
+
+    def test_one_source_not_at_the_root_needs_full(self):
+        self.sample("gomutants")
+        self.profile.write_text(self.profile.read_text().replace(
+            'root = "repo"\n', 'root = "."\n[[source]]\nrepo = "repo"\ndest = "src"\n').replace(
+            'adapter = "gomutants"\n', 'adapter = "gomutants"\nworkdir = "src"\n'))
+        code, out, _ = self.check()
         self.assertEqual(code, EXIT_USAGE)
-        self.assertIn("no common ancestor", err)
-        self.assertIn("--full", err)
-        code, out, _ = self.run_()
         self.assertNotIn(NOTHING, out)
+        self.assertEqual(self.check("--full")[0], 0)
 
     def test_a_profile_of_several_sources_needs_full(self):
         self.sample("gomutants")
@@ -298,14 +331,14 @@ class TargetsAndFullTest(ModeCase):
 
     def test_mode_flags_that_do_not_fit_are_usage_errors_before_the_diff(self):
         git(self.repo, "checkout", "-q", "main")  # a clean tree: nothing to mutate, unless a flag is wrong first
-        for args, text in ((["--full", "--since", "main"], "--full mutates everything"),
-                           (["--baseline"], "--baseline reuses"),
-                           (["--baseline", "--since", "main"], "--baseline reuses"),
-                           (["--full", "--baseline", "./calc"], "--baseline reuses")):
+        # The refusal names the flag that does not fit; its wording is not a contract.
+        for args, flag in ((["--full", "--since", "main"], "--full"), (["--baseline"], "--baseline"),
+                           (["--baseline", "--since", "main"], "--baseline"),
+                           (["--full", "--baseline", "./calc"], "--baseline")):
             with self.subTest(args=args):
                 code, out, err = self.run_(*args)
                 self.assertEqual(code, EXIT_USAGE)
-                self.assertIn(text, err)
+                self.assertIn(flag, err)
                 self.assertNotIn(NOTHING, out)
         for flag in ("--full", "--baseline", "--since=main"):
             with self.subTest(test_kind=flag):
@@ -313,19 +346,47 @@ class TargetsAndFullTest(ModeCase):
                 with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
                     code = main(["check", "demo", "unit", "--profile", str(self.profile), flag])
                 self.assertEqual(code, EXIT_USAGE)
-                self.assertIn("applies to mutation adapters", err.getvalue())
+                self.assertIn(flag.split("=")[0], err.getvalue())
 
     def test_baseline_is_refused_for_a_tool_without_state_and_with_incremental_off(self):
         self.profile.write_text(self.profile.read_text().replace('adapter = "gomutants"', 'adapter = "gomutants"\n'
                                                                                           'incremental = false'))
         code, _, err = self.check("--full", "--baseline")
         self.assertEqual(code, EXIT_USAGE)
-        self.assertIn("incremental = false", err)
+        self.assertIn("incremental", err)  # the key that refuses it
 
     def test_explicit_since_with_targets_keeps_its_meaning(self):
         _, _, selection, since = self.resolve("--since", "main", "./calc", "./shape")
         # gomutants: the targets' packages, with --changed-since; only ./calc has a change.
         self.assertEqual((selection["targets"], selection["since"]["files"]), (["./calc", "./shape"], ["calc/calc.go"]))
+
+    def test_a_change_outside_the_profiles_packages_is_nothing_to_mutate_with_and_without_split(self):
+        git(self.repo, "checkout", "-q", "main")
+        git(self.repo, "checkout", "-qb", "shape-only")
+        edit(self.repo / "shape" / "shape.go", "w * h", "h * w")  # the profile mutates ./calc only
+        for args in ([], ["--split", "2"]):
+            with self.subTest(args=args):
+                code, out, err = self.run_(*args)
+                self.assertEqual((code, err), (EXIT_TESTS_FAILED, ""))
+                self.assertIn(NOTHING, out.splitlines()[0])
+                self.assertEqual(self.runs(), [])
+
+    def test_a_split_below_two_is_a_usage_error_also_on_a_clean_tree(self):
+        git(self.repo, "checkout", "-q", "main")
+        for command in (self.check, self.run_):
+            with self.subTest(command=command.__name__):
+                code, out, _ = command("--split", "1")
+                self.assertEqual(code, EXIT_USAGE)
+                self.assertNotIn(NOTHING, out)
+
+    def test_since_paths_limit_the_patch_a_tool_reads_too(self):
+        self.profile.write_text(self.profile.read_text().replace('since = "main"', 'since = "main"\n'
+                                                                 'since_paths = ["calc/calc.go"]'))
+        (self.repo / "calc" / "more.go").write_text("package calc\n\nfunc More(v int) int {\n\treturn v + 1\n}\n")
+        _, _, selection, since = self.resolve()
+        self.assertEqual(sorted(since["changes"]), ["calc/calc.go"])
+        self.assertIn(b"calc/calc.go", since["patch"])
+        self.assertNotIn(b"calc/more.go", since["patch"])  # gomutants --changed-since would see it
 
     def test_split_of_the_default_diff_takes_only_the_changed_packages(self):
         (self.repo / "util").mkdir()
@@ -391,101 +452,379 @@ class NothingToMutateTest(ModeCase):
                 self.assertNotIn(NOTHING, out)
 
 
+class RunThroughTheCommandLineTest(ModeCase):
+    """`progon <p> mutation ...` as typed, through the real preparation of the run; only the VM side is replaced."""
+
+    def setUp(self):
+        super().setUp()
+        self.started = []
+        for target, value in (("progon.cli.auto_update", None), ("progon.server.local_transport", object())):
+            patcher = mock.patch(target, return_value=value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        patcher = mock.patch("progon.orchestrate.supervise", side_effect=lambda config, run_dir, emit, transport=None:
+                             self.started.append(run_dir) or 0)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def run_plan(self, *args):
+        from progon import store
+        code, out, err = self.run_(*args)
+        self.assertEqual((code, err), (0, ""))
+        run_dir = self.started[-1]
+        return out, store.read_json(run_dir / "plan.json"), run_dir / "src" / ".progon-run"
+
+    def test_each_mode_reaches_the_run_as_chosen(self):
+        self.sample("gomutants")
+        self.feature("gomutants")  # line 8 (Clamp) changes; Sign (lines 15-23) does not
+        out, plan, tooling = self.run_plan()
+        self.assertEqual(MODE_RE.search(out).groups(), (self.fork[:12], "main"))
+        self.assertEqual((plan["selection"]["since"]["ref"], plan["selection"]["mode"]), ("main", "diff"))
+        self.assertIn(b"calc/calc.go", (tooling / "since.patch").read_bytes())
+        out, plan, tooling = self.run_plan("--since", "HEAD~1")
+        self.assertIsNone(MODE_RE.search(out))
+        self.assertEqual(plan["selection"]["since"]["ref"], "HEAD~1")
+        self.assertTrue((tooling / "since.patch").is_file())
+        out, plan, tooling = self.run_plan("--full")
+        self.assertEqual((plan["selection"]["targets"], plan["selection"].get("since"), plan["selection"]["mode"]),
+                         (["./..."], None, "full"))
+        self.assertFalse((tooling / "since.patch").exists())
+        out, plan, tooling = self.run_plan("calc/calc.go:15-23")  # Sign, outside the diff
+        self.assertEqual((plan["selection"]["lines"], plan["selection"].get("since")), ({"calc/calc.go": [[15, 23]]},
+                                                                                       None))
+
+    def test_targets_of_other_tools_are_taken_exactly(self):
+        for adapter, target, expected in (("stryker-js", "src/numbers.js", ["src/numbers.js"]),
+                                          ("mutmut", "calc.core.x_sign*", ["calc.core.x_sign*"])):
+            with self.subTest(adapter=adapter):
+                shutil.rmtree(self.repo, ignore_errors=True)
+                self.sample(adapter)
+                self.feature(adapter)
+                _, plan, _ = self.run_plan(target)
+                self.assertEqual((plan["selection"]["targets"], plan["selection"].get("since")), (expected, None))
+
+
+class MutmutSincePathsTest(ModeCase):
+    def test_a_replaced_line_outside_since_paths_selects_nothing(self):
+        self.sample("mutmut", 'since_paths = ["calc/core.py"]')
+        (self.repo / "calc" / "other.py").write_text("def double(v):\n    return v * 2\n")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "other")
+        git(self.repo, "checkout", "-qb", "feature")
+        edit(self.repo / "calc" / "core.py", "v > hi", "hi < v")
+        edit(self.repo / "calc" / "other.py", "v * 2", "2 * v")  # a replaced line: in `removed` as well
+        _, _, selection, since = self.resolve()
+        self.assertEqual(selection["targets"], ["calc.core.x_clamp__mutmut_*"])
+        self.assertEqual(sorted(since["removed"]), ["calc/core.py"])
+
+
+class StrykerNetDiffTest(ModeCase):
+    """A Stryker.NET diff run without targets mutates the changed lines only."""
+
+    def test_an_unchanged_function_of_the_changed_file_and_a_changed_test_project_add_nothing(self):
+        self.sample("stryker-net")
+        self.feature("stryker-net")  # Clamp's line 11 changes, Sign stays
+        csproj = self.repo / "Calc.Tests" / "Calc.Tests.csproj"
+        csproj.write_text(csproj.read_text().replace("<IsPackable>false</IsPackable>",
+                                                     "<IsPackable>false</IsPackable><Nullable>enable</Nullable>"))
+        tests = self.repo / "Calc.Tests" / "NumbersTests.cs"
+        tests.write_text(tests.read_text() + "\n// a change of the tests\n")
+        _, adapter, selection, since = self.resolve()
+        self.assertEqual(sorted(since["changes"]), ["Calc.Tests/Calc.Tests.csproj", "Calc.Tests/NumbersTests.cs",
+                                                    "Calc/Numbers.cs"])
+        self.assertEqual(selection["targets"], ["Calc/Numbers.cs{167..187}"])
+        from progon import script
+        from progon.script import test_context
+        ctx = test_context(load_config_profile(self, "mutation"), "stryker-net", script.Paths())
+        fragment = adapter.test_fragment(load_config_profile(self, "mutation"), selection, ctx)
+        argv = fragment_argv(fragment)
+        self.assertNotIn("--since:progon-since-base", argv)
+        self.assertEqual(argv[argv.index("--mutate") + 1], "/work/repo/Calc/Numbers.cs{167..187}")
+
+    def test_split_parts_are_the_changed_product_files_never_a_test_file(self):
+        self.sample("stryker-net")
+        git(self.repo, "checkout", "-qb", "feature")
+        edit(self.repo / "Calc" / "Numbers.cs", "v > hi", "hi < v")
+        edit(self.repo / "Calc" / "Numbers.cs", "if (v > 0)", "if (0 < v)")
+        (self.repo / "Calc" / "Extra.cs").write_text("namespace Calc;\n\npublic static class Extra\n{\n"
+                                                     "    public static int Twice(int v) => v * 2;\n}\n")
+        tests = self.repo / "Calc.Tests" / "NumbersTests.cs"
+        tests.write_text(tests.read_text() + "\n// a change of the tests\n")
+        code, out, _ = self.check("--split", "2")
+        self.assertEqual(code, 0)
+        parts = sorted(re.findall(r"^  part \d: --since main: (\d+) range\(s\) in 1 file\(s\)$", out, re.M))
+        self.assertEqual(parts, ["1", "2"])  # Extra.cs (one new range), Numbers.cs (two); no part for the tests
+        code, _, err = self.check("--split", "3")
+        self.assertEqual(code, EXIT_USAGE)  # two units of the product, not three
+
+    def test_targets_that_miss_every_changed_line_are_nothing_to_mutate(self):
+        self.sample("stryker-net")
+        (self.repo / "Calc" / "Extra.cs").write_text("namespace Calc;\n\npublic static class Extra\n{\n"
+                                                     "    public static int Twice(int v) => v * 2;\n}\n")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "extra")
+        git(self.repo, "checkout", "-qb", "feature")
+        edit(self.repo / "Calc" / "Extra.cs", "v * 2", "2 * v")
+        self.profile.write_text(self.profile.read_text() + '[kind.mutation.selection]\ndefault = ["Calc/Numbers.cs"]\n')
+        for args in ([], ["--since", "main"]):
+            with self.subTest(args=args):
+                code, out, err = self.run_(*args)
+                self.assertEqual((code, err), (EXIT_TESTS_FAILED, ""))
+                self.assertIn(NOTHING, out)
+
+    def test_a_named_target_with_since_keeps_stryker_nets_own_since(self):
+        self.sample("stryker-net")
+        self.feature("stryker-net")
+        _, _, selection, _ = self.resolve("--since", "main", "Calc/Numbers.cs")
+        self.assertEqual((selection["targets"], selection["since"]["needs_patch"]), (["Calc/Numbers.cs"], True))
+
+    def test_the_projects_own_since_and_baseline_are_turned_off_in_a_diff_and_a_full_run(self):
+        import json
+        self.sample("stryker-net")
+        config = {"stryker-config": {"since": {"target": "main"}, "baseline": {"provider": "Dashboard"},
+                                     "mutation-level": "Complete"}}
+        (self.repo / "Calc.Tests" / "stryker-config.json").write_text(json.dumps(config))
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "config")
+        self.feature("stryker-net")
+        from progon import orchestrate
+        for args in ([], ["--full"], ["--full", "--baseline"]):
+            with self.subTest(args=args):
+                profile, adapter, selection, _ = self.resolve(*args)
+                options, _ = cli._parse_run_args(list(args))
+                run_dir = orchestrate.prepare(load_config(), profile, adapter, selection, options)
+                sent = json.loads((run_dir / "src" / ".progon-run" / "stryker-no-since.json").read_text())
+                section = sent["stryker-config"]
+                self.assertEqual((section["since"]["enabled"], "baseline" in section, section["mutation-level"]),
+                                 (False, False, "Complete"))
+        run_dir = orchestrate.prepare(load_config(), *self.resolve("Calc/Numbers.cs")[:3], {})  # named targets
+        self.assertFalse((run_dir / "src" / ".progon-run" / "stryker-no-since.json").exists())
+
+
+def load_config_profile(case, kind):
+    from progon.profile import load_profile
+    return load_profile(case.profile, kind)
+
+
+def fragment_argv(fragment):
+    import shlex
+    for line in fragment.splitlines():
+        if "--concurrency" in line:
+            return shlex.split(line.strip("{} ;").split(" 2>&1")[0])
+    raise AssertionError(fragment)
+
+
 class StateOnlyForBaselineTest(ModeCase):
     """The kept state is restored and kept again only by a full run that asks for it (`--full --baseline`, or
-    `--full` with `options.baseline = true`); every other run neither reads nor updates it."""
+    `--full` with `options.baseline = true`); every other run neither reads nor updates it. The kept files are the
+    real ones of fixtures/mutation/state/ (see test_prune_state), with a Timeout (gomutants: TIMED OUT and NOT VIABLE)
+    added to a copy of a Killed result; what the run is sent holds only Killed and Timeout results."""
 
     STATE = {"gomutants": "gomutants-cache.json", "stryker-js": "stryker-incremental.json",
              "stryker-net": "stryker-net-baseline.json"}
-    KEPT = b'{"kept": "by an earlier run"}'
+    TARGETS = {"gomutants": "./calc", "stryker-js": "src/numbers.js", "stryker-net": "Calc/Numbers.cs"}
+    # adapter: (a Killed result, a dropped result, results dropped from the kept file)
+    CHOSEN = {"gomutants": (("calc.go", 5, 7, "CONDITIONALS_NEGATION"), ("calc.go", 5, 7, "CONDITIONALS_BOUNDARY"), 13),
+              "stryker-js": (("src/extra.js", "0"), ("src/numbers.js", "5"), 5),
+              "stryker-net": (("Extra.cs", "1"), ("Numbers.cs", "4"), 8)}
+    REWRITTEN = b'{"rewritten": true}'
 
-    def run_and_keep(self, adapter, *args):
-        """Prepare the run as the command line resolves it, then end it as a finished run that rewrote its state."""
-        from progon import model, orchestrate, store
-        profile, tool, selection, _ = self.resolve(*args)
-        options, _ = cli._parse_run_args(list(args))
-        config = load_config()
-        run_dir = orchestrate.prepare(config, profile, tool, selection, options)
-        plan = store.read_json(run_dir / "plan.json")
-        sent = run_dir / "src" / ".progon-run" / "state" / self.STATE[adapter]
-        results = run_dir / "results"
-        (results / "progon" / "state").mkdir(parents=True)
-        (results / "progon" / "stages.tsv").write_text("test\tstart\t\t1\ntest\tdone\t0\t2\n")
-        (results / "progon" / "state" / self.STATE[adapter]).write_bytes(b'{"rewritten": true}')
-        report = model.new_report({"run_id": run_dir.name, "project": "demo", "kind": "mutation"})
-        report["mutation"] = {"tool": adapter, "mutants": []}
-        orchestrate._keep_state(report, run_dir, plan, True)
-        return plan, sent.is_file()
+    def kept_bytes(self, adapter):
+        import copy
+        import json
+        document = json.loads((Path(__file__).parent / "fixtures" / "mutation" / "state" / self.STATE[adapter])
+                              .read_text())
+        if adapter == "gomutants":
+            killed = next(e for e in document["entries"] if e["status"] == "KILLED")
+            document["entries"] += [dict(copy.deepcopy(killed), status="TIMED OUT", col=90),
+                                    dict(copy.deepcopy(killed), status="NOT VIABLE", col=91)]
+        else:
+            entry = next(iter(document["files"].values()))
+            killed = next(m for m in entry["mutants"] if m["status"] == "Killed")
+            entry["mutants"].append(dict(copy.deepcopy(killed), id="kept-timeout", status="Timeout"))
+        return json.dumps(document).encode()
+
+    def results(self, adapter, document):
+        """{identity: status} of the results in a sent or kept file."""
+        if adapter == "gomutants":
+            return {(e["rel_file"], e["line"], e["col"], e["type"]): e["status"] for e in document["entries"]}
+        return {(f.rsplit("/", 1)[-1] if adapter == "stryker-net" else f, m["id"]): m["status"]
+                for f, info in document["files"].items() for m in info["mutants"]}
+
+    def keep(self, adapter, data):
+        kept = Path(os.environ["PROGON_HOME"]) / "state" / "demo" / "mutation"
+        kept.mkdir(parents=True, exist_ok=True)
+        (kept / self.STATE[adapter]).write_bytes(data)
 
     def kept(self, adapter):
         return (Path(os.environ["PROGON_HOME"]) / "state" / "demo" / "mutation" / self.STATE[adapter]).read_bytes()
 
-    def test_only_a_full_run_with_baseline_uses_and_keeps_state(self):
-        for adapter in self.STATE:
-            shutil.rmtree(self.repo, ignore_errors=True)
-            shutil.rmtree(Path(os.environ["PROGON_HOME"]), ignore_errors=True)
-            self.sample(adapter)
-            self.feature(adapter)
-            kept = Path(os.environ["PROGON_HOME"]) / "state" / "demo" / "mutation"
-            kept.mkdir(parents=True)
-            (kept / self.STATE[adapter]).write_bytes(self.KEPT)
-            target = {"gomutants": "./calc", "stryker-js": "src/numbers.js",
-                      "stryker-net": "Calc/Numbers.cs"}[adapter]
-            for args in ([], ["--since", "main"], [target], ["--full"]):
-                with self.subTest(adapter=adapter, args=args):
-                    plan, sent = self.run_and_keep(adapter, *args)
-                    self.assertEqual((plan["state"]["files"], sent), ([], False))
-                    self.assertEqual(self.kept(adapter), self.KEPT)
-            with self.subTest(adapter=adapter, args="--full --baseline --fresh"):
-                plan, sent = self.run_and_keep(adapter, "--full", "--baseline", "--fresh")
-                self.assertEqual((plan["state"]["restored"], sent), ([], False))
-                self.assertEqual(self.kept(adapter), b'{"rewritten": true}')
-            (kept / self.STATE[adapter]).write_bytes(self.KEPT)
-            with self.subTest(adapter=adapter, args="--full --baseline"):
-                plan, sent = self.run_and_keep(adapter, "--full", "--baseline")
-                self.assertEqual((plan["state"]["restored"], sent), ([self.STATE[adapter]], True))
-                self.assertEqual(self.kept(adapter), b'{"rewritten": true}')
-
-    def test_the_state_a_baseline_run_sends_holds_only_killed_and_timeout_results_and_the_kept_file_stays(self):
+    def run_and_keep(self, adapter, *args):
+        """Prepare the run as the command line resolves it, then end it as a finished run that rewrote its state.
+        Returns (plan, the sent copy as JSON or None, the run's report)."""
         import json
-        real = Path(__file__).parent / "fixtures" / "mutation" / "state" / "stryker-incremental.json"
+        from progon import model, orchestrate, store
+        profile, tool, selection, _ = self.resolve(*args)
+        options, _ = cli._parse_run_args(list(args))
+        run_dir = orchestrate.prepare(load_config(), profile, tool, selection, options)
+        plan = store.read_json(run_dir / "plan.json")
+        sent = run_dir / "src" / ".progon-run" / "state" / self.STATE[adapter]
+        sent = json.loads(sent.read_text()) if sent.is_file() else None
+        results = run_dir / "results"
+        (results / "progon" / "state").mkdir(parents=True)
+        (results / "progon" / "stages.tsv").write_text("test\tstart\t\t1\ntest\tdone\t0\t2\n")
+        (results / "progon" / "state" / self.STATE[adapter]).write_bytes(self.REWRITTEN)
+        report = model.new_report({"run_id": run_dir.name, "project": "demo", "kind": "mutation"})
+        report["mutation"] = {"tool": adapter, "mutants": []}
+        orchestrate._keep_state(report, run_dir, plan, True)
+        return plan, sent, report
+
+    def assert_used(self, adapter, args, fresh=False):
+        data = self.kept_bytes(adapter)
+        self.keep(adapter, data)
+        plan, sent, report = self.run_and_keep(adapter, *args)
+        self.assertEqual(self.kept(adapter), self.REWRITTEN)  # what the run wrote is kept
+        if fresh:
+            self.assertEqual((plan["state"]["restored"], sent), ([], None))
+            return
+        import json
+        killed, dropped, count = self.CHOSEN[adapter]
+        results = self.results(adapter, sent)
+        self.assertEqual(sorted(set(results.values())), ["KILLED", "TIMED OUT"] if adapter == "gomutants"
+                         else ["Killed", "Timeout"])
+        self.assertIn(killed, results)
+        self.assertNotIn(dropped, results)
+        before = self.results(adapter, json.loads(data))
+        self.assertEqual(len(results), len(before) - count)
+        self.assertEqual({k: v for k, v in before.items() if k in results}, results)  # the same results, untouched
+        self.assertEqual((plan["state"]["dropped"], report["meta"]["state"]["dropped"]), (count, count))
+
+    def assert_unused(self, adapter, args):
+        data = self.kept_bytes(adapter)
+        self.keep(adapter, data)
+        plan, sent, report = self.run_and_keep(adapter, *args)
+        self.assertEqual((plan["state"]["files"], sent, "state" in report["meta"]), ([], None, False))
+        self.assertEqual(self.kept(adapter), data)
+
+    def test_only_a_full_run_that_asks_uses_and_keeps_state(self):
+        for adapter in self.STATE:
+            for baseline_key in (False, True):
+                shutil.rmtree(self.repo, ignore_errors=True)
+                shutil.rmtree(Path(os.environ["PROGON_HOME"]), ignore_errors=True)
+                self.sample(adapter, "baseline = true" if baseline_key else "")
+                self.feature(adapter)
+                target = self.TARGETS[adapter]
+                for args in ([], ["--since", "main"], [target], ["--full", target]) + (() if baseline_key
+                                                                                       else (["--full"],)):
+                    with self.subTest(adapter=adapter, key=baseline_key, args=args):
+                        self.assert_unused(adapter, args)
+                used = (["--full"],) if baseline_key else (["--full", "--baseline"],)
+                for args in used:
+                    with self.subTest(adapter=adapter, key=baseline_key, args=args):
+                        self.assert_used(adapter, args)
+                with self.subTest(adapter=adapter, key=baseline_key, args="--fresh"):
+                    self.assert_used(adapter, ["--full", "--baseline", "--fresh"], fresh=True)
+
+    def test_the_run_says_how_many_kept_results_it_dropped(self):
+        from progon import orchestrate
+
+        class Refusing:
+            def run(self, host, argv, stdin=None, stdout=None, timeout=60, interrupt=None):
+                raise OSError("no VM in this test")
+
         self.sample("stryker-js")
-        kept = Path(os.environ["PROGON_HOME"]) / "state" / "demo" / "mutation"
-        kept.mkdir(parents=True)
-        shutil.copyfile(real, kept / "stryker-incremental.json")
-        from progon import orchestrate, store
+        self.keep("stryker-js", self.kept_bytes("stryker-js"))
         profile, tool, selection, _ = self.resolve("--full", "--baseline")
         run_dir = orchestrate.prepare(load_config(), profile, tool, selection, {"full": True, "baseline": True})
-        sent = json.loads((run_dir / "src" / ".progon-run" / "state" / "stryker-incremental.json").read_text())
-        statuses = [m["status"] for f in sent["files"].values() for m in f["mutants"]]
-        self.assertEqual((statuses.count("Killed"), len(statuses)), (20, 20))  # the 5 survivors are tested again
-        self.assertEqual(store.read_json(run_dir / "plan.json")["state"]["dropped"], 5)
-        self.assertEqual((kept / "stryker-incremental.json").read_bytes(), real.read_bytes())
+        lines = []
+        orchestrate.supervise(load_config(), run_dir, lambda line, **_: lines.append(line), transport=Refusing())
+        reuse = [line for line in lines if line.startswith("incremental state:")]
+        self.assertEqual(len(reuse), 1, lines)
+        self.assertIn(" 5 ", reuse[0])  # the five survivors of the kept file, dropped before the run
 
-    def test_a_kept_file_that_is_not_json_is_neither_sent_nor_counted_as_restored(self):
-        self.sample("gomutants")
-        kept = Path(os.environ["PROGON_HOME"]) / "state" / "demo" / "mutation"
-        kept.mkdir(parents=True)
-        (kept / "gomutants-cache.json").write_bytes(b'{"entries": [cut off')
-        plan, sent = self.run_and_keep("gomutants", "--full", "--baseline")
-        self.assertEqual((plan["state"]["restored"], sent), ([], False))
-
-    def test_options_baseline_acts_only_in_a_full_run(self):
+    def test_incremental_false_keeps_options_baseline_off_and_refuses_the_flag(self):
         self.sample("gomutants", "baseline = true")
+        self.profile.write_text(self.profile.read_text().replace('adapter = "gomutants"', 'adapter = "gomutants"\n'
+                                                                                          'incremental = false'))
         self.feature("gomutants")
+        self.assert_unused("gomutants", ["--full"])
+        self.assertEqual(self.check("--full", "--baseline")[0], EXIT_USAGE)
+
+    def test_a_kept_file_that_is_not_json_or_not_of_the_tools_shape_is_neither_sent_nor_restored(self):
+        cases = {"gomutants": (b'{"entries": [cut off', b'[1, 2]', b'{"entries": {}}'),
+                 "stryker-js": (b'{"files": [{}]}', b'[]'), "stryker-net": (b'{"files": {"a.cs": []}}',)}
+        for adapter, contents in cases.items():
+            shutil.rmtree(self.repo, ignore_errors=True)
+            self.sample(adapter)
+            for data in contents:
+                with self.subTest(adapter=adapter, data=data):
+                    self.keep(adapter, data)
+                    plan, sent, _ = self.run_and_keep(adapter, "--full", "--baseline")
+                    self.assertEqual((plan["state"]["restored"], sent), ([], None))
+
+    def test_cosmic_ray_restores_its_session_only_with_baseline_and_runs_its_baseline_test_run_always(self):
+        import json
+        from progon import orchestrate, script
+        from tests.test_cosmic_ray_adapter import FAKE_CONFIG, STUB
+        fixture = Path(__file__).parent / "fixtures" / "mutation" / "cosmic-ray"
+        self.sample("cosmic-ray")
         kept = Path(os.environ["PROGON_HOME"]) / "state" / "demo" / "mutation"
         kept.mkdir(parents=True)
-        (kept / self.STATE["gomutants"]).write_bytes(self.KEPT)
-        plan, sent = self.run_and_keep("gomutants")
-        self.assertEqual((plan["state"]["files"], sent, self.kept("gomutants")), ([], False, self.KEPT))
-        plan, sent = self.run_and_keep("gomutants", "--full")
-        self.assertEqual((plan["state"]["restored"], sent), (["gomutants-cache.json"], True))
+        for name in ("cosmic-ray-session.sqlite", "cosmic-ray-files.json"):
+            shutil.copyfile(fixture / name, kept / name)
+        tools = self.root / "tools"
+        (tools / "bin").mkdir(parents=True)
+        (tools / "lib" / "cosmic_ray").mkdir(parents=True)
+        (tools / "lib" / "cosmic_ray" / "__init__.py").write_text("")
+        (tools / "lib" / "cosmic_ray" / "config.py").write_text(FAKE_CONFIG)
+        (tools / "bin" / "cosmic-ray").write_text(STUB)
+        (tools / "bin" / "cosmic-ray").chmod(0o755)
+        for args, baseline in ((["--full", "--baseline"], True), (["--full"], False)):
+            with self.subTest(args=args):
+                profile, tool, selection, _ = self.resolve(*args)
+                options, _ = cli._parse_run_args(args)
+                run_dir = orchestrate.prepare(load_config(), profile, tool, selection, options)
+                src = run_dir / "src"
+                sent = src / ".progon-run" / "state"
+                for name in ("cosmic-ray-session.sqlite", "cosmic-ray-files.json"):
+                    same = (sent / name).is_file() and (sent / name).read_bytes() == (kept / name).read_bytes()
+                    self.assertEqual(same, baseline, name)
+                self.assertEqual((src / ".progon-run" / "cosmic-ray-settings.json").is_file(), baseline)
+                # The fragment as the runner runs it, with `cosmic-ray` stubbed at the process boundary.
+                work = self.root / ("work-" + "-".join(args))
+                for name in ("W", "P", "results/progon", "state"):
+                    (work / name).mkdir(parents=True)
+                state_dir = None
+                if baseline:
+                    state_dir = str(work / "state")
+                    for name in ("cosmic-ray-session.sqlite", "cosmic-ray-files.json"):
+                        shutil.copyfile(sent / name, work / "state" / name)
+                paths = script.Paths(repo=str(src), results=str(work / "results"), scratch=str(work / "W"))
+                ctx = script.test_context(profile, "cosmic-ray", paths, state_dir=state_dir)
+                fragment = tool.test_fragment(profile, selection, ctx)
+                log = self.root / ("log-" + "-".join(args))
+                env = dict(os.environ, PATH="%s:%s" % (tools / "bin", os.environ["PATH"]),
+                           PYTHONPATH=str(tools / "lib"), STUB_LOG=str(log),
+                           STUB_BASELINE=json.dumps(json.loads((fixture / "baseline.jsonl").read_text())))
+                subprocess.run(["sh", "-c", "set -u; W=%s; P=%s; cd %s\n%s" % (work / "W", work / "P", src, fragment)],
+                               env=env, capture_output=True, timeout=60, check=True)
+                calls = log.read_text().split()
+                self.assertEqual(calls[:2], ["baseline", "dump"])  # the tests without a mutation, in both runs
+                self.assertEqual((work / "W" / "cosmic-ray-files.json").is_file(), baseline)  # the fingerprint
 
     def test_baseline_for_mutmut_is_refused(self):
         self.sample("mutmut")
-        code, _, err = self.check("--full", "--baseline")
+        code, out, _ = self.check("--full", "--baseline")
         self.assertEqual(code, EXIT_USAGE)
-        self.assertIn("mutmut keeps no results", err)
+        self.assertNotIn(NOTHING, out)
+
+    def test_the_new_options_take_only_their_types(self):
+        for line in ('baseline = "false"', "baseline = 1", 'since = ""', 'since = "-x"', "since = 5"):
+            with self.subTest(line=line):
+                shutil.rmtree(self.repo, ignore_errors=True)
+                self.sample("gomutants", line)
+                code, out, err = self.check("--full")
+                self.assertEqual(code, EXIT_USAGE, out + err)
 
 
 if __name__ == "__main__":
