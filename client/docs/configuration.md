@@ -249,7 +249,8 @@ update.
   drops the debt when the VM answers, released or no longer there; one stderr line per debt says what it did. A
   debt whose VM does not answer is kept, whatever the time, until it does. A sweep starts no release past about
   a minute (none with less than 15 s left, none longer than what is left); what is left waits for the next command,
-  the debts tried longest ago first; a cancel stops it.
+  the debts tried longest ago first (the minute counts from the sweep's start: reading `vm.env_script` comes
+  before it). A cancel stops it, the release on its way too, and a run cancelled during its sweep asks for no grant.
   A client that dies between the acquire's answer and the first write of the debt leaves none: that grant expires
   at its activation deadline on the VM.
 - `<home>/state/<project>/<kind>/` — the incremental state of mutation tools,
