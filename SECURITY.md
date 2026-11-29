@@ -62,6 +62,10 @@ trusted users, not a determined attacker with a shell on the VM.
   directory: absolute paths, `..`, devices and other special files are
   refused, symlinks must point inside the sources, the number of entries and
   the total size are limited (`server/progon_server/runs.py`, `_extract_repo`).
+  The client sends a source's symlink only when it points inside that source by
+  its text and as it resolves on the client's machine, and never one that names
+  `run.netrc_file` under any of its names (`client/progon/snapshot.py`,
+  `check_link`): a link cannot carry a credential or a file outside the tree.
 - **Grant tokens.** The server stores only the SHA-256 of a grant's token and
   compares it in constant time (`server/progon_server/grants.py`). The client
   keeps a grant's token in that grant's release debt, `<home>/grants/<grant_id>.json`

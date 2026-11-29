@@ -98,12 +98,167 @@ class SnapshotTest(unittest.TestCase):
             build_snapshot([{"repo": repo, "dest": ".", "exclude": []}], self.directory / "snap", 1)
         self.assertEqual(caught.exception.stage, "snapshot")
 
-    def test_symlink_is_refused(self):
-        repo = self.make_repo("one", {"a.txt": "a"})
-        os.symlink("a.txt", repo / "link")
-        git(repo, "add", "link")
-        with self.assertRaises(ProgonError):
-            build_snapshot([{"repo": repo, "dest": ".", "exclude": []}], self.directory / "snap", 10)
+    def link_repo(self, links, files=None, ignore=""):
+        repo = self.make_repo("one", files or {"a.txt": "a", "vendor/bin/tool": "#!/bin/sh\n", "src/m.txt": "m"},
+                              ignore=ignore)
+        for name, target in links.items():
+            (repo / name).parent.mkdir(parents=True, exist_ok=True)
+            os.symlink(target, repo / name)
+        git(repo, "add", "-A")
+        git(repo, "commit", "-qm", "links", "--allow-empty")
+        return repo
+
+    def snapshot(self, repo, secret=None, exclude=()):
+        return build_snapshot([{"repo": repo, "dest": ".", "exclude": list(exclude)}], self.directory / "snap", 10,
+                              secret)
+
+    def test_a_link_inside_the_tree_is_kept_as_a_link(self):
+        repo = self.link_repo({"tools/tool": "../vendor/bin/tool", "lib": "src", "same": "./a.txt"})
+        meta = self.snapshot(repo)
+        snap = self.directory / "snap"
+        for name, target in (("tools/tool", "../vendor/bin/tool"), ("lib", "src"), ("same", "./a.txt")):
+            with self.subTest(link=name):
+                self.assertTrue((snap / name).is_symlink())
+                self.assertEqual(os.readlink(snap / name), target)
+        self.assertEqual((snap / "lib" / "m.txt").read_text(), "m")  # it works in the copy as in the tree
+        self.assertEqual(meta["files"], 6)  # three files and three links: none left out
+
+    def test_a_link_pointing_outside_the_tree_is_refused_with_its_name(self):
+        outside = self.directory / "outside.txt"
+        outside.write_text("o")
+        for name, target in (("abs", str(outside)), ("up", "../outside.txt"), ("deep/up", "../../outside.txt"),
+                             ("down-up", "src/../../outside.txt")):
+            with self.subTest(link=name):
+                shutil.rmtree(self.directory / "one", ignore_errors=True)
+                shutil.rmtree(self.directory / "snap", ignore_errors=True)
+                repo = self.link_repo({name: target})
+                with self.assertRaises(ProgonError) as caught:
+                    self.snapshot(repo)
+                self.assertEqual((caught.exception.stage, caught.exception.exit_code), ("config", 64))
+                self.assertIn("%s -> %s" % (name, target), str(caught.exception))
+                self.assertIn("points outside the source tree", str(caught.exception))
+                self.assertFalse((self.directory / "snap" / name).exists())
+
+    def test_a_link_to_the_secret_is_refused_inside_or_outside(self):
+        from progon.snapshot import Secret, refuse_secret
+        repo = self.link_repo({}, ignore="netrc\n")
+        (repo / "netrc").write_text("machine x login me password p\n")  # ignored: not in the snapshot itself
+        os.symlink("netrc", repo / "creds")
+        git(repo, "add", "creds")
+        git(repo, "commit", "-qm", "creds")
+        secret = Secret(str(repo / "netrc"), "run.netrc_file")
+        for check in (lambda: refuse_secret([{"repo": repo, "dest": ".", "exclude": []}], secret),
+                      lambda: self.snapshot(repo, secret)):
+            with self.assertRaises(ProgonError) as caught:
+                check()
+            self.assertEqual(caught.exception.stage, "config")
+            self.assertIn("symlink creds", str(caught.exception))
+            self.assertIn("run.netrc_file", str(caught.exception))
+        # a link out of the tree to it is refused as outside the tree, before what it names is looked at
+        repo2 = self.directory / "two"
+        repo2.mkdir()
+        git(repo2, "init", "-q")
+        os.symlink("../one/netrc", repo2 / "creds")
+        git(repo2, "add", "-A")
+        git(repo2, "commit", "-qm", "creds")
+        with self.assertRaises(ProgonError) as caught:
+            refuse_secret([{"repo": repo2, "dest": ".", "exclude": []}], secret)
+        self.assertIn("points outside the source tree", str(caught.exception))
+
+    def test_untracked_dangling_and_excluded_links(self):
+        repo = self.link_repo({})
+        os.symlink("vendor/bin/tool", repo / "untracked-link")  # untracked, not ignored: in the snapshot
+        os.symlink("no/such/file", repo / "dangling")
+        os.symlink("/etc/passwd", repo / "excluded-link")
+        self.snapshot(repo, exclude=["excluded-link"])
+        snap = self.directory / "snap"
+        self.assertEqual(os.readlink(snap / "untracked-link"), "vendor/bin/tool")
+        self.assertEqual(os.readlink(snap / "dangling"), "no/such/file")  # as git checks it out
+        self.assertFalse(os.path.lexists(snap / "excluded-link"))
+
+    def test_the_archive_sends_inner_links_and_refuses_others(self):
+        import io
+        import tarfile
+        from progon import archive
+        repo = self.link_repo({"tools/tool": "../vendor/bin/tool", "lib": "src"})
+        self.snapshot(repo)
+        buffer = io.BytesIO()
+        archive.pack(self.directory / "snap", buffer)
+        buffer.seek(0)
+        with tarfile.open(fileobj=buffer, mode="r:gz") as tar:
+            links = {m.name: m.linkname for m in tar.getmembers() if m.issym()}
+        self.assertEqual(links, {"tools/tool": "../vendor/bin/tool", "lib": "src"})
+        os.symlink("../../escape", self.directory / "snap" / "tools" / "bad")  # a tree made around the snapshot
+        with self.assertRaises(archive.ArchiveError):
+            archive.pack(self.directory / "snap", io.BytesIO())
+
+
+class LinkBoundaryTest(SnapshotTest):
+    def test_several_sources_each_with_its_own_links(self):
+        first = self.make_repo("first", {"src/a.txt": "a"})
+        os.symlink("src/a.txt", first / "alias")
+        git(first, "add", "-A")
+        git(first, "commit", "-qm", "link")
+        second = self.make_repo("second", {"b.txt": "b"})
+        build_snapshot([{"repo": first, "dest": ".", "exclude": []}, {"repo": second, "dest": "lib/second",
+                                                                       "exclude": []}], self.directory / "snap", 10)
+        snap = self.directory / "snap"
+        self.assertEqual(os.readlink(snap / "alias"), "src/a.txt")
+        self.assertEqual((snap / "alias").read_text(), "a")
+        self.assertEqual((snap / "lib" / "second" / "b.txt").read_text(), "b")
+
+    def test_a_chain_of_links_inside_and_one_that_resolves_outside(self):
+        repo = self.link_repo({"lib": "src", "via": "lib/m.txt"})  # a link to a file through a link to a directory
+        self.snapshot(repo)
+        self.assertEqual((self.directory / "snap" / "via").read_text(), "m")
+        # here: "here" names the root itself, so "here/../outside.txt" climbs above it, though its text does not
+        shutil.rmtree(self.directory / "one")
+        shutil.rmtree(self.directory / "snap")
+        (self.directory / "outside.txt").write_text("o")
+        repo = self.link_repo({"here": ".", "out": "here/../outside.txt"})
+        with self.assertRaises(ProgonError) as caught:
+            self.snapshot(repo)
+        self.assertEqual(caught.exception.exit_code, 64)
+        self.assertIn("out -> here/../outside.txt", str(caught.exception))
+
+    def test_a_source_from_a_subdirectory_is_its_own_boundary(self):
+        repo = self.make_repo("mono", {"app/a.txt": "a", "shared/s.txt": "s"})
+        os.symlink("../shared/s.txt", repo / "app" / "shared-link")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-qm", "link")
+        with self.assertRaises(ProgonError) as caught:
+            build_snapshot([{"repo": repo / "app", "dest": ".", "exclude": []}], self.directory / "snap", 10)
+        self.assertIn("shared-link -> ../shared/s.txt", str(caught.exception))
+
+    def test_a_link_to_another_name_of_the_secret_is_refused(self):
+        from progon.snapshot import Secret
+        netrc = self.directory / "netrc"
+        netrc.write_text("machine x login me password p\n")
+        repo = self.link_repo({}, ignore="alias\n")
+        os.link(netrc, repo / "alias")  # the same file under an ignored name of the tree
+        os.symlink("alias", repo / "creds")
+        git(repo, "add", "creds")
+        git(repo, "commit", "-qm", "creds")
+        with self.assertRaises(ProgonError) as caught:
+            self.snapshot(repo, Secret(str(netrc), "run.netrc_file"), exclude=[])
+        self.assertIn("symlink creds", str(caught.exception))
+
+    def test_links_count_toward_the_size_limit(self):
+        repo = self.link_repo({"long": "a" * 200}, files={"big.txt": "x" * (1024 * 1024 - 100)})
+        with self.assertRaises(ProgonError) as caught:
+            self.snapshot(repo)
+        self.assertIn("snapshot.max_mib", str(caught.exception))
+        self.assertIn("long", str(caught.exception))
+
+    def snapshot(self, repo, secret=None, exclude=()):
+        return build_snapshot([{"repo": repo, "dest": ".", "exclude": list(exclude)}], self.directory / "snap", 1,
+                              secret)
+
+    def test_a_windows_form_is_a_name_like_any_other(self):
+        # POSIX reads `C:\\x` as one relative name, as the server does: kept as a link
+        repo = self.link_repo({"win": "C:\\tools\\x"})
+        self.snapshot(repo)
+        self.assertEqual(os.readlink(self.directory / "snap" / "win"), "C:\\tools\\x")
 
 
 if __name__ == "__main__":

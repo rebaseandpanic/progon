@@ -33,7 +33,7 @@ import subprocess
 from shlex import quote as q
 
 from .errors import ProgonError, UsageError
-from .snapshot import excluded, list_files
+from .snapshot import check_link, excluded, link_inside, list_files
 from .targets import text_lines
 
 FULL_HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
@@ -229,6 +229,7 @@ class _intent_to_add_index:
 
 
 def _compute(repo, ref, base, changed, new_files, moved, secret, env):
+    _refuse_links(repo, base, changed + new_files, secret)
     if secret is not None:
         _refuse_secret_files(repo, changed + new_files, secret)
     patch = b""
@@ -268,13 +269,36 @@ def _compute(repo, ref, base, changed, new_files, moved, secret, env):
         patch += _git(repo, "diff", "--binary", "--full-index", "--no-index", "--", "/dev/null", name, ok=(0, 1))
         if name in moved and (moved[name][1] or name in hunked):
             continue  # its edited lines came with its rename (none for a file moved as it was, or only removed)
-        # A new file, or a moved one git shows no lines of (a file it takes for binary): the whole file.
-        with open(repo / name, "rb") as handle:
-            lines = line_count(handle.read())
+        # A new file, or a moved one git shows no lines of (a file it takes for binary): the whole file. A symlink's
+        # one line is its text, as git shows it: what it names is never read.
+        if os.path.islink(repo / name):
+            lines = 1
+        else:
+            with open(repo / name, "rb") as handle:
+                lines = line_count(handle.read())
         changes[name] = [[1, lines]]
     renames.update((new, old) for new, (old, _) in moved.items())
     return {"ref": ref, "base": base, "changes": changes, "deletions": deletions, "removed": removed, "patch": patch,
             "changed": changed, "files": changed + new_files, "renames": renames}
+
+
+def _refuse_links(repo, base, names, secret):
+    """The snapshot's rule for the links of the change set, on both of its sides, before anything is selected or
+    sent: a link of the working tree points inside the tree and not at `secret` (snapshot.check_link); the base side
+    of a changed path that was a link there (the patch makes it again in the run) points inside the tree too."""
+    for name in names:
+        if os.path.islink(repo / name):
+            check_link(repo, name, secret)
+    listed = _git(repo, "ls-tree", "-z", base, "--", *names).decode(errors="surrogateescape") if names else ""
+    for entry in listed.split("\0"):
+        if not entry.startswith("120000 "):
+            continue
+        meta, _, name = entry.partition("\t")
+        text = _git(repo, "cat-file", "blob", meta.split()[2]).decode(errors="surrogateescape")
+        if not link_inside(name, text):
+            raise ProgonError("config", "%s: the symlink %s -> %s at the base %s of --since points outside the source "
+                              "tree, which the run does not have; make it relative and inside the tree"
+                              % (repo, name, text, base[:12]))
 
 
 def _refuse_secret_files(repo, names, secret):
@@ -287,6 +311,8 @@ def _refuse_secret_files(repo, names, secret):
             continue  # deleted: only its base side is in the patch
         if stat.S_ISREG(info.st_mode) and secret.matches(info):
             secret.refuse("is the changed file %s of %s (--since sends its patch)" % (name, repo))
+        if stat.S_ISLNK(info.st_mode):
+            check_link(repo, name, secret)  # the snapshot's own rule: inside the tree, not at the secret
 
 
 def sends_patch(selection):

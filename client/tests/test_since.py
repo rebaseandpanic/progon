@@ -72,6 +72,40 @@ class SinceTest(unittest.TestCase):
         git(self.repo, "checkout", "-q", "work")
         git(self.repo, "stash", "pop", "-q")
 
+    def test_a_link_outside_on_either_side_is_refused_before_anything_is_selected(self):
+        os.symlink("../outside", self.repo / "was-out")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "an outside link at the base")
+        base = git(self.repo, "rev-parse", "HEAD").strip()
+        os.unlink(self.repo / "was-out")  # gone from the working tree; the base side would make it again
+        with self.assertRaises(ProgonError) as caught:
+            since.compute(Profile(self.repo), base)
+        self.assertEqual((caught.exception.stage, caught.exception.exit_code), ("config", 64))
+        self.assertIn("was-out -> ../outside", str(caught.exception))
+        git(self.repo, "rm", "-q", "--cached", "was-out")
+        git(self.repo, "commit", "-qm", "gone")
+        base = git(self.repo, "rev-parse", "HEAD").strip()
+        os.symlink("/etc/hostname", self.repo / "now-out")  # new, untracked, no netrc configured
+        with self.assertRaises(ProgonError) as caught:
+            since.compute(Profile(self.repo), base)
+        self.assertIn("now-out -> /etc/hostname", str(caught.exception))
+
+    def test_a_link_changed_or_new_goes_as_a_link_and_what_it_names_is_never_read(self):
+        os.symlink("a.txt", self.repo / "old-link")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "link")
+        base = git(self.repo, "rev-parse", "HEAD").strip()
+        os.unlink(self.repo / "old-link")
+        os.symlink("b.txt", self.repo / "old-link")  # retargeted
+        os.mkfifo(self.repo / "pipe")  # reading it would block: a new link to it must not be read
+        os.symlink("pipe", self.repo / "new-link")
+        (self.repo / ".gitignore").write_text("pipe\n")
+        result = since.compute(Profile(self.repo, exclude=[".gitignore"]), base)
+        self.assertIn(b"new file mode 120000", result["patch"])
+        self.assertIn(b"+pipe", result["patch"])
+        self.assertIn(b"+b.txt", result["patch"])
+        self.assertEqual(result["changes"]["new-link"], [[1, 1]])
+
     def test_changes_since_the_fork_point(self):
         result = since.compute(Profile(self.repo), "main")
         self.assertEqual(result["base"], git(self.repo, "merge-base", "main", "HEAD").strip())

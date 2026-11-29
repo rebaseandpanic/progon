@@ -14,7 +14,8 @@ class ArchiveError(Exception):
 
 
 def pack(src, output):
-    """Write the tree `src` (directories and regular files only) as tar.gz to the binary file `output`."""
+    """Write the tree `src` (directories, regular files and symlinks inside it) as tar.gz to the binary file
+    `output`."""
     src = Path(src)
     with tarfile.open(fileobj=output, mode="w:gz") as tar:
         for directory, dirs, files in os.walk(src):
@@ -22,9 +23,15 @@ def pack(src, output):
             base = Path(directory)
             for name in dirs + sorted(files):
                 path = base / name
-                if path.is_symlink() or not (path.is_dir() or path.is_file()):
-                    raise ArchiveError("%s: only directories and regular files can be sent" % path.relative_to(src))
-                info = tar.gettarinfo(str(path), arcname=path.relative_to(src).as_posix())
+                relative = path.relative_to(src).as_posix()
+                if path.is_symlink():
+                    # a link inside the tree (the snapshot keeps the tree's own); the server makes it again
+                    from .snapshot import link_inside
+                    if not link_inside(relative, os.readlink(path)):
+                        raise ArchiveError("%s: a symlink can only point inside the tree" % relative)
+                elif not (path.is_dir() or path.is_file()):
+                    raise ArchiveError("%s: only directories, regular files and inner symlinks can be sent" % relative)
+                info = tar.gettarinfo(str(path), arcname=relative)
                 info.uid = info.gid = 0
                 info.uname = info.gname = ""
                 if info.isfile():

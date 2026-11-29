@@ -10,6 +10,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 - Fixed: a VM the network kept from answering (a connection reset or refused, as sshd's MaxStartups does when many runs start at once) no longer ends a quota wait at once with `no_server_reachable`: it is asked again, or probed after its backoff, until a VM grants or the wait ends; an acquire it did not answer is asked again on it (progon-79)
 - Changed: the e2e set runs at most 12 rows at once, a second apart (`e2e/run.sh --parallel N`) (progon-79)
+- Changed: a source's symlink is taken into the snapshot as a link when it points inside its source (by its text and as it resolves through every link on the way), instead of failing the run; one that points outside or at `run.netrc_file` is refused with its name and text, exit 64; the same for both sides of a `--since` change, whose link counts one line and is never read through; kept tool state that cannot be saved (a link in it) is a warning in the summary (progon-67)
 
 ### 0.12.0 - 2026-11-29
 

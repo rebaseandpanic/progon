@@ -38,7 +38,7 @@ Run progon from the repository root. progon reads one config file, not a merge: 
 ## Templates
 
 `root = ".."` makes the repository the snapshot (tracked and untracked, not
-ignored files; `.git`, `.netrc`, submodule contents and symlinks are not taken: see "`[[source]]`" in
+ignored files; `.git`, `.netrc` and submodule contents are not taken, symlinks are taken as links when they point inside the tree, refused (exit 64) otherwise: see "`[[source]]`" in
 `progon help profiles`). The VM pulls the image when it does not have it yet, and an image given by a tag (`rust:latest`) is checked with its registry at most every `image_check_seconds` of the VM's `server.toml` (server/docs/install.md) and pulled again when the registry has a newer one; one pinned by digest (`name@sha256:...`) never;
 the run starts from the image the VM answered, named in the summary's `image:` line (when the
 registry cannot be asked, the image the VM has, and the line says `registry not checked`)
