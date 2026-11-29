@@ -74,4 +74,4 @@ PROGON-NODE pass test/calc.test.js	slow
 # cancelled 0
 # skipped 2
 # todo 2
-# duration_ms 15123.11909
+# duration_ms 15125.016153

@@ -1,0 +1,376 @@
+{
+  "config": {
+    "argv": [
+      "/usr/bin/node",
+      "/work/repo/node_modules/.bin/playwright",
+      "test",
+      "--reporter=list,json,/work/results/js/js_playwright_progress.cjs",
+      "--pass-with-no-tests",
+      "tests/skipretry.spec.js"
+    ],
+    "configFile": "/work/repo/playwright.config.js",
+    "rootDir": "/work/repo/tests",
+    "failOnFlakyTests": false,
+    "forbidOnly": false,
+    "fullyParallel": false,
+    "globalSetup": null,
+    "globalTeardown": null,
+    "globalTimeout": 0,
+    "grep": {},
+    "grepInvert": null,
+    "maxFailures": 0,
+    "metadata": {
+      "actualWorkers": 1
+    },
+    "preserveOutput": "always",
+    "projects": [
+      {
+        "outputDir": "/work/repo/test-results",
+        "repeatEach": 1,
+        "retries": 1,
+        "metadata": {
+          "actualWorkers": 1
+        },
+        "id": "chromium",
+        "name": "chromium",
+        "testDir": "/work/repo/tests",
+        "testIgnore": [],
+        "testMatch": [
+          "**/*.@(spec|test).?(c|m)[jt]s?(x)"
+        ],
+        "timeout": 30000
+      },
+      {
+        "outputDir": "/work/repo/test-results",
+        "repeatEach": 1,
+        "retries": 1,
+        "metadata": {
+          "actualWorkers": 1
+        },
+        "id": "narrow",
+        "name": "narrow",
+        "testDir": "/work/repo/tests",
+        "testIgnore": [],
+        "testMatch": [
+          "**/*.@(spec|test).?(c|m)[jt]s?(x)"
+        ],
+        "timeout": 30000
+      }
+    ],
+    "filteredProjects": [
+      {
+        "grep": {},
+        "grepInvert": null,
+        "outputDir": "/work/repo/test-results",
+        "repeatEach": 1,
+        "retries": 1,
+        "metadata": {
+          "actualWorkers": 1
+        },
+        "name": "chromium",
+        "testDir": "/work/repo/tests",
+        "snapshotDir": "/work/repo/tests",
+        "testIgnore": [],
+        "testMatch": "**/*.@(spec|test).?(c|m)[jt]s?(x)",
+        "timeout": 30000,
+        "use": {
+          "baseURL": "http://127.0.0.1:4173",
+          "trace": "retain-on-failure",
+          "screenshot": "only-on-failure",
+          "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Safari/537.36",
+          "viewport": {
+            "width": 1280,
+            "height": 720
+          },
+          "screen": {
+            "width": 1920,
+            "height": 1080
+          },
+          "deviceScaleFactor": 1,
+          "isMobile": false,
+          "hasTouch": false,
+          "defaultBrowserType": "chromium"
+        },
+        "dependencies": [],
+        "ignoreSnapshots": false,
+        "__projectId": "chromium"
+      },
+      {
+        "grep": {},
+        "grepInvert": null,
+        "outputDir": "/work/repo/test-results",
+        "repeatEach": 1,
+        "retries": 1,
+        "metadata": {
+          "actualWorkers": 1
+        },
+        "name": "narrow",
+        "testDir": "/work/repo/tests",
+        "snapshotDir": "/work/repo/tests",
+        "testIgnore": [],
+        "testMatch": "**/*.@(spec|test).?(c|m)[jt]s?(x)",
+        "timeout": 30000,
+        "use": {
+          "baseURL": "http://127.0.0.1:4173",
+          "trace": "retain-on-failure",
+          "screenshot": "only-on-failure",
+          "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Safari/537.36",
+          "viewport": {
+            "width": 400,
+            "height": 800
+          },
+          "screen": {
+            "width": 1920,
+            "height": 1080
+          },
+          "deviceScaleFactor": 1,
+          "isMobile": false,
+          "hasTouch": false,
+          "defaultBrowserType": "chromium"
+        },
+        "dependencies": [],
+        "ignoreSnapshots": false,
+        "__projectId": "narrow"
+      }
+    ],
+    "quiet": false,
+    "reporter": [
+      [
+        "list"
+      ],
+      [
+        "json"
+      ],
+      [
+        "/work/results/js/js_playwright_progress.cjs"
+      ]
+    ],
+    "reportSlowTests": {
+      "max": 5,
+      "threshold": 300000
+    },
+    "shard": null,
+    "tags": [],
+    "updateSnapshots": "default",
+    "updateSourceMethod": "patch",
+    "version": "1.65.1",
+    "workers": 1,
+    "webServer": {
+      "command": "node server.js",
+      "url": "http://127.0.0.1:4173",
+      "reuseExistingServer": false
+    }
+  },
+  "suites": [
+    {
+      "title": "skipretry.spec.js",
+      "file": "skipretry.spec.js",
+      "column": 0,
+      "line": 0,
+      "specs": [
+        {
+          "title": "skipped on its retry",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 30000,
+              "annotations": [
+                {
+                  "type": "skip",
+                  "description": "skipped on its retry",
+                  "location": {
+                    "file": "/work/repo/tests/skipretry.spec.js",
+                    "line": 4,
+                    "column": 8
+                  }
+                }
+              ],
+              "expectedStatus": "skipped",
+              "projectId": "chromium",
+              "projectName": "chromium",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "failed",
+                  "duration": 1,
+                  "error": {
+                    "message": "Error: e2e-skipretry",
+                    "stack": "Error: e2e-skipretry\n    at /work/repo/tests/skipretry.spec.js:5:9",
+                    "location": {
+                      "file": "/work/repo/tests/skipretry.spec.js",
+                      "column": 9,
+                      "line": 5
+                    },
+                    "snippet": "  3 | test(\"skipped on its retry\", async ({}, testInfo) => {\n  4 |   test.skip(testInfo.retry > 0, \"skipped on its retry\");\n> 5 |   throw new Error(\"e2e-skipretry\");\n    |         ^\n  6 | });\n  7 |"
+                  },
+                  "errors": [
+                    {
+                      "location": {
+                        "file": "/work/repo/tests/skipretry.spec.js",
+                        "column": 9,
+                        "line": 5
+                      },
+                      "message": "Error: e2e-skipretry\n\n  3 | test(\"skipped on its retry\", async ({}, testInfo) => {\n  4 |   test.skip(testInfo.retry > 0, \"skipped on its retry\");\n> 5 |   throw new Error(\"e2e-skipretry\");\n    |         ^\n  6 | });\n  7 |\n    at /work/repo/tests/skipretry.spec.js:5:9"
+                    }
+                  ],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-11-29T08:45:21.830Z",
+                  "annotations": [],
+                  "attachments": [
+                    {
+                      "name": "error-context",
+                      "contentType": "text/markdown",
+                      "path": "/work/repo/test-results/skipretry-skipped-on-its-retry-chromium/error-context.md"
+                    },
+                    {
+                      "name": "trace",
+                      "contentType": "application/zip",
+                      "path": "/work/repo/test-results/skipretry-skipped-on-its-retry-chromium/trace.zip"
+                    }
+                  ],
+                  "errorLocation": {
+                    "file": "/work/repo/tests/skipretry.spec.js",
+                    "column": 9,
+                    "line": 5
+                  }
+                },
+                {
+                  "workerIndex": 1,
+                  "parallelIndex": 0,
+                  "status": "skipped",
+                  "duration": 1,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 1,
+                  "startTime": "2026-11-29T08:45:22.094Z",
+                  "annotations": [
+                    {
+                      "type": "skip",
+                      "description": "skipped on its retry",
+                      "location": {
+                        "file": "/work/repo/tests/skipretry.spec.js",
+                        "line": 4,
+                        "column": 8
+                      }
+                    }
+                  ],
+                  "attachments": []
+                }
+              ],
+              "status": "flaky"
+            },
+            {
+              "timeout": 30000,
+              "annotations": [
+                {
+                  "type": "skip",
+                  "description": "skipped on its retry",
+                  "location": {
+                    "file": "/work/repo/tests/skipretry.spec.js",
+                    "line": 4,
+                    "column": 8
+                  }
+                }
+              ],
+              "expectedStatus": "skipped",
+              "projectId": "narrow",
+              "projectName": "narrow",
+              "results": [
+                {
+                  "workerIndex": 2,
+                  "parallelIndex": 0,
+                  "status": "failed",
+                  "duration": 1,
+                  "error": {
+                    "message": "Error: e2e-skipretry",
+                    "stack": "Error: e2e-skipretry\n    at /work/repo/tests/skipretry.spec.js:5:9",
+                    "location": {
+                      "file": "/work/repo/tests/skipretry.spec.js",
+                      "column": 9,
+                      "line": 5
+                    },
+                    "snippet": "  3 | test(\"skipped on its retry\", async ({}, testInfo) => {\n  4 |   test.skip(testInfo.retry > 0, \"skipped on its retry\");\n> 5 |   throw new Error(\"e2e-skipretry\");\n    |         ^\n  6 | });\n  7 |"
+                  },
+                  "errors": [
+                    {
+                      "location": {
+                        "file": "/work/repo/tests/skipretry.spec.js",
+                        "column": 9,
+                        "line": 5
+                      },
+                      "message": "Error: e2e-skipretry\n\n  3 | test(\"skipped on its retry\", async ({}, testInfo) => {\n  4 |   test.skip(testInfo.retry > 0, \"skipped on its retry\");\n> 5 |   throw new Error(\"e2e-skipretry\");\n    |         ^\n  6 | });\n  7 |\n    at /work/repo/tests/skipretry.spec.js:5:9"
+                    }
+                  ],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-11-29T08:45:22.337Z",
+                  "annotations": [],
+                  "attachments": [
+                    {
+                      "name": "error-context",
+                      "contentType": "text/markdown",
+                      "path": "/work/repo/test-results/skipretry-skipped-on-its-retry-narrow/error-context.md"
+                    },
+                    {
+                      "name": "trace",
+                      "contentType": "application/zip",
+                      "path": "/work/repo/test-results/skipretry-skipped-on-its-retry-narrow/trace.zip"
+                    }
+                  ],
+                  "errorLocation": {
+                    "file": "/work/repo/tests/skipretry.spec.js",
+                    "column": 9,
+                    "line": 5
+                  }
+                },
+                {
+                  "workerIndex": 3,
+                  "parallelIndex": 0,
+                  "status": "skipped",
+                  "duration": 1,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 1,
+                  "startTime": "2026-11-29T08:45:22.590Z",
+                  "annotations": [
+                    {
+                      "type": "skip",
+                      "description": "skipped on its retry",
+                      "location": {
+                        "file": "/work/repo/tests/skipretry.spec.js",
+                        "line": 4,
+                        "column": 8
+                      }
+                    }
+                  ],
+                  "attachments": []
+                }
+              ],
+              "status": "flaky"
+            }
+          ],
+          "id": "a5f4f0d88f70e42fd299-96d0c623141c6277a1d1",
+          "file": "skipretry.spec.js",
+          "line": 3,
+          "column": 1
+        }
+      ]
+    }
+  ],
+  "errors": [],
+  "stats": {
+    "startTime": "2026-11-29T08:45:21.480Z",
+    "duration": 1137.229,
+    "expected": 0,
+    "skipped": 0,
+    "unexpected": 0,
+    "flaky": 2
+  }
+}

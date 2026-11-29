@@ -8,7 +8,8 @@
 //   {"kind": "own", "entry", "file", "failureType", "message", "stack", "line"}
 //                                     a file's own failure (its top-level `after` threw): it belongs to no test
 //   {"kind": "file-summary", "entry", "counts"}   a file's process ended and said what it ran
-//   {"kind": "summary", "counts", "success"}    the run ended
+//   {"kind": "summary", "counts", "success", "records": how many of each kind came before it, "node": its version}
+//                                     the run ended
 // Node tells its own entries apart: only theirs have no `entryFile`. Recording never changes the run: once a record
 // cannot be written, no more are, and the run has no "summary" record.
 //
@@ -29,10 +30,13 @@ let broken = !RECORDS;
 const known = new Map(); // entry + testId -> { name, parentId, children }
 const ran = new Set(); // the entries a test of which finished
 
+const written = { test: 0, entry: 0, own: 0, "file-summary": 0 }; // the records of each kind written so far
+
 function record(value) {
   if (broken) return;
   try {
     fs.appendFileSync(RECORDS, JSON.stringify(value) + "\n");
+    if (value.kind in written) written[value.kind] += 1;
   } catch {
     broken = true;
   }
@@ -167,7 +171,8 @@ export default async function* progonReporter(source) {
       case "test:summary":
         if (data.file !== undefined) record({ kind: "file-summary", entry: local(data.entryFile || data.file),
                                               counts: data.counts });
-        else record({ kind: "summary", counts: data.counts, success: data.success });
+        else record({ kind: "summary", counts: data.counts, success: data.success, records: { ...written },
+                      node: process.version });
         break;
       case "test:stdout":
       case "test:stderr":

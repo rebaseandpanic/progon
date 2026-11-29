@@ -59,6 +59,8 @@ function outcome(s, id, name, kind,    k, was, i) {
 		else if (was == "skip") skip[s]--
 		else fail[s]--
 	}
+	if (kind == "skip" && was == "fail")
+		kind = "fail"  # skipped on its retry: no attempt passed, its failure stays
 	state[k] = kind
 	if (kind == "pass") pass[s]++
 	else if (kind == "skip") skip[s]++

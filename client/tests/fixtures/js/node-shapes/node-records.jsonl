@@ -29,4 +29,7 @@
 {"kind":"test","entry":"/work/repo/shapes/selfpass.spec.js","id":1,"reason":"","parent":null,"file":"/work/repo/shapes/selfpass.spec.js","name":"shapes/selfpass.spec.js","type":"test","children":0,"outcome":"pass","failureType":"","message":"","note":"","stack":"","line":3}
 {"kind":"file-summary","entry":"/work/repo/shapes/selfpass.spec.js","counts":{"tests":1,"failed":0,"passed":1,"cancelled":0,"skipped":0,"todo":0,"topLevel":1,"suites":0}}
 {"kind":"entry","file":"/work/repo/shapes/selfpass.spec.js","passed":true}
-{"kind":"summary","counts":{"tests":11,"failed":4,"passed":6,"cancelled":0,"skipped":1,"todo":0,"topLevel":12,"suites":4},"success":false}
+{"kind":"test","entry":"/work/repo/shapes/unicode.spec.js","id":1,"reason":"","parent":null,"file":"/work/repo/shapes/unicode.spec.js","name":"line separated","type":"test","children":0,"outcome":"pass","failureType":"","message":"","note":"","stack":"","line":3}
+{"kind":"file-summary","entry":"/work/repo/shapes/unicode.spec.js","counts":{"tests":1,"failed":0,"passed":1,"cancelled":0,"skipped":0,"todo":0,"topLevel":1,"suites":0}}
+{"kind":"entry","file":"/work/repo/shapes/unicode.spec.js","passed":true}
+{"kind":"summary","counts":{"tests":12,"failed":4,"passed":7,"cancelled":0,"skipped":1,"todo":0,"topLevel":13,"suites":4},"success":false,"records":{"test":15,"entry":9,"own":1,"file-summary":9},"node":"v26.13.1"}

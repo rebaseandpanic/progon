@@ -248,7 +248,8 @@ class NodeTest(unittest.TestCase):
             (sh("helper.spec.js"), "parent > from helper", F),
             (sh("deep.spec.js"), "outer > middle > inner", P),
             (sh("(group)/paren.spec.js"), "fails in group", F),
-            (sh("dash.spec.js"), "-x lead", P), (sh("dash.spec.js"), "plain", P)]))
+            (sh("dash.spec.js"), "-x lead", P), (sh("dash.spec.js"), "plain", P),
+            (sh("unicode.spec.js"), "line\u2028separated", P)]))  # a record holding U+2028 is one record
         self.assertEqual(stages, [])
         failed = {t["name"]: t for t in tests if t["status"] == model.FAILED}
         self.assertEqual({n: (t["filePath"], t["line"]) for n, t in failed.items()}, {
@@ -257,7 +258,7 @@ class NodeTest(unittest.TestCase):
         for name, marker in (("emptyfail", "e2e-emptyfail"), ("(file)", "e2e-after"),
                              ("parent > from helper", "e2e-helper"), ("fails in group", "e2e-paren")):
             self.assertTrue(has_marker(failed[name]["message"], marker), failed[name]["message"])
-        self.assertIn("a hook of the file failed", failed["(file)"]["message"])
+        self.assertEqual(failed["(file)"]["rawStatus"], "hookFailed")
 
     def test_a_pattern_with_a_leading_dash_and_a_subdirectory(self):
         tests, stages = collect_all("node-dash")
@@ -285,6 +286,38 @@ class NodeTest(unittest.TestCase):
             (directory / "node-records.jsonl").write_text("".join(l + "\n" for l in lines if not drop(l)))
         tests, stages, _ = JsAdapter().collect(directory, {"runner": "node"}, {})
         return tests, stages
+
+    def test_a_lost_or_unreadable_record_of_a_file_is_a_failed_stage(self):
+        # node-exits: exit.spec.js's only record is Node's entry for it; selfpass's test passes
+        first = (FIXTURES / "node-exits" / "node-records.jsonl").read_text().splitlines()[0]
+        for case, drop in (("lost", lambda l: l == first), ("unreadable", None)):
+            with self.subTest(case=case):
+                if drop is None:
+                    directory = Path(tempfile.mkdtemp())
+                    self.addCleanup(shutil.rmtree, directory)
+                    shutil.copy(FIXTURES / "node-exits" / "stream.log", directory / "stream.log")
+                    lines = (FIXTURES / "node-exits" / "node-records.jsonl").read_text().splitlines()
+                    (directory / "node-records.jsonl").write_text("".join(
+                        (l[:-5] if l == first else l) + "\n" for l in lines))
+                    tests, stages, _ = JsAdapter().collect(directory, {"runner": "node"}, {})
+                else:
+                    tests, stages = self.records_without("node-exits", drop)
+                self.assertEqual(outcomes(tests), collections.Counter([("shapes/selfpass.spec.js",
+                                                                        "shapes/selfpass.spec.js", P)]))
+                self.assertEqual([(s["name"], s["status"]) for s in stages], [("test", "fail")])
+                self.assertEqual(verdict(report(tests, stages))[1], "INFRASTRUCTURE FAILURE")
+        # node-shapes: the record of fileafter's own after hook lost
+        tests, stages = self.records_without("node-shapes", lambda l: '"kind":"own"' in l)
+        self.assertEqual([(s["name"], s["status"]) for s in stages], [("test", "fail")])
+        # a Node whose events carry no entryFile: its tests look like entries of their files
+        tests, stages = self.records_without("node-nomatch", None)
+        lines = (FIXTURES / "node-nomatch" / "node-records.jsonl").read_text().splitlines()
+        entry = next(l for l in lines if '"kind":"entry"' in l)
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        (directory / "node-records.jsonl").write_text("".join(l + "\n" for l in [entry] + lines))
+        _, stages, _ = JsAdapter().collect(directory, {"runner": "node"}, {})
+        self.assertIn("entryFile", " ".join(s["reason"] for s in stages))
 
     def test_records_that_do_not_answer_for_the_run_are_a_failed_stage(self):
         # the real records of a selection nothing matched: three files whose processes passed, no test
@@ -337,7 +370,7 @@ class PlaywrightTest(unittest.TestCase):
                                          (CH, "passes unexpectedly", F, "unexpected-pass"),
                                          (NA, "passes unexpectedly", F, "unexpected-pass")]))
         unexpected = next(t for t in tests if t["name"] == "passes unexpectedly")
-        self.assertIn("marked to fail", unexpected["message"])
+        self.assertEqual(unexpected["rawStatus"], "unexpected-pass")
 
     def test_each_failure_at_its_assertion_or_hook_with_its_own_marker(self):
         tests, _ = collect_all("playwright")
@@ -449,8 +482,21 @@ class PlaywrightRunsTest(unittest.TestCase):
         self.assertEqual(outcomes(tests), collections.Counter([
             ("tests/launchtext.spec.js [chromium]", "launch words", P), ("tests/launchtext.spec.js [narrow]", "launch words", P)]))
         self.assertEqual(stages, [])
-        self.assertFalse([t for t in tests if (t.get("extra") or {}).get("browserStart")])
         self.assertEqual(verdict(report(tests, stages))[1], "GREEN")
+
+    def test_a_browser_that_did_not_start_in_a_fixture_of_the_projects(self):
+        # a worker fixture of its own launches chromium on the older image for "own launch", marked to fail
+        tests, stages = collect_all("playwright-ownlaunch")
+        self.assertEqual([(s["name"], s["status"]) for s in stages], [("test", "fail")])
+        self.assertIn("the browser did not start", stages[0]["reason"])
+        self.assertEqual(verdict(report(tests, stages))[1], "INFRASTRUCTURE FAILURE")
+
+    def test_a_failure_skipped_on_its_retry_stays_a_failure(self):
+        tests, _ = collect_all("playwright-skipretry")
+        sp = "tests/skipretry.spec.js"
+        self.assertEqual(outcomes(tests), collections.Counter([(sp + " [chromium]", "skipped on its retry", F),
+                                                              (sp + " [narrow]", "skipped on its retry", F)]))
+        self.assertTrue(all(has_marker(t["message"], "e2e-skipretry") and t["line"] == 5 for t in tests))
 
     def test_the_profiles_project_next_to_a_file_and_line(self):
         tests, stages = collect_all("playwright-projectargs")
@@ -544,7 +590,7 @@ exit 1
             # after it that is no flag
             ("playwright", {"files": ["tests/a.spec.js:3"], "pattern": "t i", "projects": ["chromium"]}, "npx",
              ["--no-install", "playwright", "test", "--reporter=list,json,%(r)s/js_playwright_progress.cjs",
-              "--pass-with-no-tests", "tests/a.spec.js:3", "--bail", "--grep", "t i", "--project", "chromium"]),
+              "--pass-with-no-tests", "tests/a.spec.js:3", "--bail", "--grep=t i", "--project", "chromium"]),
         )
         for runner, selection, tool, argv in cases:
             with self.subTest(runner=runner):
@@ -652,6 +698,15 @@ class JsProgressTest(unittest.TestCase):
         for project in (CH, NA):
             self.assertIn(project + "\tpasses unexpectedly", failures)
             self.assertNotIn(project + "\tfails as expected", failures)
+
+    def test_playwright_a_failure_skipped_on_retry_and_copies_of_different_outcomes(self):
+        counts, failures = self.run_prefix("playwright-skipretry")
+        sp = "tests/skipretry.spec.js"
+        self.assertEqual(counts, {sp + " [chromium]": ["0", "1", "0"], sp + " [narrow]": ["0", "1", "0"]})
+        counts, failures = self.run_prefix("playwright-repeathalf")
+        hp = "tests/half.spec.js"
+        self.assertEqual(counts, {hp + " [chromium]": ["1", "1", "0"], hp + " [narrow]": ["1", "1", "0"]})
+        self.assertEqual(failures, [hp + " [chromium]\thalf", hp + " [narrow]\thalf"])
 
     def test_playwright_repeated_tests_are_tests_of_their_own(self):
         # --repeat-each=2: "shows the heading" twice in each project, each copy its own test id

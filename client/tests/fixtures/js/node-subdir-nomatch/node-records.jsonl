@@ -1,3 +1,3 @@
 {"kind":"file-summary","entry":"/work/repo/app/checks/c.spec.js","counts":{"tests":0,"failed":0,"passed":0,"cancelled":0,"skipped":0,"todo":0,"topLevel":0,"suites":0}}
 {"kind":"entry","file":"/work/repo/app/checks/c.spec.js","passed":true}
-{"kind":"summary","counts":{"tests":1,"failed":0,"passed":1,"cancelled":0,"skipped":0,"todo":0,"topLevel":1,"suites":0},"success":true}
+{"kind":"summary","counts":{"tests":1,"failed":0,"passed":1,"cancelled":0,"skipped":0,"todo":0,"topLevel":1,"suites":0},"success":true,"records":{"test":0,"entry":1,"own":0,"file-summary":1},"node":"v26.13.1"}

@@ -1,0 +1,109 @@
+
+Running 4 tests using 1 worker
+
+  ✘  1 [chromium] › tests/half.spec.js:3:1 › half (1ms)
+PROGON-PW fail	627051c60b6d3d482fa5-29ba671c88296d53abe7	tests/half.spec.js [chromium]	half
+  ✘  2 [chromium] › tests/half.spec.js:3:1 › half (retry #1) (1ms)
+PROGON-PW fail	627051c60b6d3d482fa5-29ba671c88296d53abe7	tests/half.spec.js [chromium]	half
+  ✓  3 [chromium] › tests/half.spec.js:3:1 › half (1ms)
+PROGON-PW pass	627051c60b6d3d482fa5-2f1b91a7970fd75a4703	tests/half.spec.js [chromium]	half
+  ✘  4 [narrow] › tests/half.spec.js:3:1 › half (1ms)
+PROGON-PW fail	627051c60b6d3d482fa5-777cd6d7616badde4e2c	tests/half.spec.js [narrow]	half
+  ✘  5 [narrow] › tests/half.spec.js:3:1 › half (retry #1) (2ms)
+PROGON-PW fail	627051c60b6d3d482fa5-777cd6d7616badde4e2c	tests/half.spec.js [narrow]	half
+  ✓  6 [narrow] › tests/half.spec.js:3:1 › half (1ms)
+PROGON-PW pass	627051c60b6d3d482fa5-a3069fdaa616be214412	tests/half.spec.js [narrow]	half
+
+
+  1) [chromium] › tests/half.spec.js:3:1 › half ────────────────────────────────────────────────────
+
+    Error: e2e-half
+
+      2 |
+      3 | test("half", async ({}, testInfo) => {
+    > 4 |   if (testInfo.repeatEachIndex === 0) throw new Error("e2e-half");
+        |                                             ^
+      5 | });
+      6 |
+        at /work/repo/tests/half.spec.js:4:45
+
+    Error Context: test-results/half-half-chromium/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/half-half-chromium/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/half-half-chromium/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Retry #1 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: e2e-half
+
+      2 |
+      3 | test("half", async ({}, testInfo) => {
+    > 4 |   if (testInfo.repeatEachIndex === 0) throw new Error("e2e-half");
+        |                                             ^
+      5 | });
+      6 |
+        at /work/repo/tests/half.spec.js:4:45
+
+    Error Context: test-results/half-half-chromium-retry1/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/half-half-chromium-retry1/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/half-half-chromium-retry1/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  2) [narrow] › tests/half.spec.js:3:1 › half ──────────────────────────────────────────────────────
+
+    Error: e2e-half
+
+      2 |
+      3 | test("half", async ({}, testInfo) => {
+    > 4 |   if (testInfo.repeatEachIndex === 0) throw new Error("e2e-half");
+        |                                             ^
+      5 | });
+      6 |
+        at /work/repo/tests/half.spec.js:4:45
+
+    Error Context: test-results/half-half-narrow/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/half-half-narrow/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/half-half-narrow/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Retry #1 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: e2e-half
+
+      2 |
+      3 | test("half", async ({}, testInfo) => {
+    > 4 |   if (testInfo.repeatEachIndex === 0) throw new Error("e2e-half");
+        |                                             ^
+      5 | });
+      6 |
+        at /work/repo/tests/half.spec.js:4:45
+
+    Error Context: test-results/half-half-narrow-retry1/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/half-half-narrow-retry1/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/half-half-narrow-retry1/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  2 failed
+    [chromium] › tests/half.spec.js:3:1 › half ─────────────────────────────────────────────────────
+    [narrow] › tests/half.spec.js:3:1 › half ───────────────────────────────────────────────────────
+  2 passed (1.8s)

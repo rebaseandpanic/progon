@@ -2,4 +2,4 @@
 {"kind":"test","entry":"/work/repo/shapes/selfpass.spec.js","id":1,"reason":"","parent":null,"file":"/work/repo/shapes/selfpass.spec.js","name":"shapes/selfpass.spec.js","type":"test","children":0,"outcome":"pass","failureType":"","message":"","note":"","stack":"","line":3}
 {"kind":"file-summary","entry":"/work/repo/shapes/selfpass.spec.js","counts":{"tests":1,"failed":0,"passed":1,"cancelled":0,"skipped":0,"todo":0,"topLevel":1,"suites":0}}
 {"kind":"entry","file":"/work/repo/shapes/selfpass.spec.js","passed":true}
-{"kind":"summary","counts":{"tests":2,"failed":0,"passed":2,"cancelled":0,"skipped":0,"todo":0,"topLevel":2,"suites":0},"success":true}
+{"kind":"summary","counts":{"tests":2,"failed":0,"passed":2,"cancelled":0,"skipped":0,"todo":0,"topLevel":2,"suites":0},"success":true,"records":{"test":1,"entry":2,"own":0,"file-summary":1},"node":"v26.13.1"}

@@ -1,0 +1,453 @@
+{
+  "config": {
+    "argv": [
+      "/usr/bin/node",
+      "/work/repo/node_modules/.bin/playwright",
+      "test",
+      "--reporter=list,json,/work/results/js/js_playwright_progress.cjs",
+      "--pass-with-no-tests",
+      "tests/half.spec.js",
+      "--repeat-each=2"
+    ],
+    "configFile": "/work/repo/playwright.config.js",
+    "rootDir": "/work/repo/tests",
+    "failOnFlakyTests": false,
+    "forbidOnly": false,
+    "fullyParallel": false,
+    "globalSetup": null,
+    "globalTeardown": null,
+    "globalTimeout": 0,
+    "grep": {},
+    "grepInvert": null,
+    "maxFailures": 0,
+    "metadata": {
+      "actualWorkers": 1
+    },
+    "preserveOutput": "always",
+    "projects": [
+      {
+        "outputDir": "/work/repo/test-results",
+        "repeatEach": 2,
+        "retries": 1,
+        "metadata": {
+          "actualWorkers": 1
+        },
+        "id": "chromium",
+        "name": "chromium",
+        "testDir": "/work/repo/tests",
+        "testIgnore": [],
+        "testMatch": [
+          "**/*.@(spec|test).?(c|m)[jt]s?(x)"
+        ],
+        "timeout": 30000
+      },
+      {
+        "outputDir": "/work/repo/test-results",
+        "repeatEach": 2,
+        "retries": 1,
+        "metadata": {
+          "actualWorkers": 1
+        },
+        "id": "narrow",
+        "name": "narrow",
+        "testDir": "/work/repo/tests",
+        "testIgnore": [],
+        "testMatch": [
+          "**/*.@(spec|test).?(c|m)[jt]s?(x)"
+        ],
+        "timeout": 30000
+      }
+    ],
+    "filteredProjects": [
+      {
+        "grep": {},
+        "grepInvert": null,
+        "outputDir": "/work/repo/test-results",
+        "repeatEach": 2,
+        "retries": 1,
+        "metadata": {
+          "actualWorkers": 1
+        },
+        "name": "chromium",
+        "testDir": "/work/repo/tests",
+        "snapshotDir": "/work/repo/tests",
+        "testIgnore": [],
+        "testMatch": "**/*.@(spec|test).?(c|m)[jt]s?(x)",
+        "timeout": 30000,
+        "use": {
+          "baseURL": "http://127.0.0.1:4173",
+          "trace": "retain-on-failure",
+          "screenshot": "only-on-failure",
+          "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Safari/537.36",
+          "viewport": {
+            "width": 1280,
+            "height": 720
+          },
+          "screen": {
+            "width": 1920,
+            "height": 1080
+          },
+          "deviceScaleFactor": 1,
+          "isMobile": false,
+          "hasTouch": false,
+          "defaultBrowserType": "chromium"
+        },
+        "dependencies": [],
+        "ignoreSnapshots": false,
+        "__projectId": "chromium"
+      },
+      {
+        "grep": {},
+        "grepInvert": null,
+        "outputDir": "/work/repo/test-results",
+        "repeatEach": 2,
+        "retries": 1,
+        "metadata": {
+          "actualWorkers": 1
+        },
+        "name": "narrow",
+        "testDir": "/work/repo/tests",
+        "snapshotDir": "/work/repo/tests",
+        "testIgnore": [],
+        "testMatch": "**/*.@(spec|test).?(c|m)[jt]s?(x)",
+        "timeout": 30000,
+        "use": {
+          "baseURL": "http://127.0.0.1:4173",
+          "trace": "retain-on-failure",
+          "screenshot": "only-on-failure",
+          "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Safari/537.36",
+          "viewport": {
+            "width": 400,
+            "height": 800
+          },
+          "screen": {
+            "width": 1920,
+            "height": 1080
+          },
+          "deviceScaleFactor": 1,
+          "isMobile": false,
+          "hasTouch": false,
+          "defaultBrowserType": "chromium"
+        },
+        "dependencies": [],
+        "ignoreSnapshots": false,
+        "__projectId": "narrow"
+      }
+    ],
+    "quiet": false,
+    "reporter": [
+      [
+        "list"
+      ],
+      [
+        "json"
+      ],
+      [
+        "/work/results/js/js_playwright_progress.cjs"
+      ]
+    ],
+    "reportSlowTests": {
+      "max": 5,
+      "threshold": 300000
+    },
+    "shard": null,
+    "tags": [],
+    "updateSnapshots": "default",
+    "updateSourceMethod": "patch",
+    "version": "1.65.1",
+    "workers": 1,
+    "webServer": {
+      "command": "node server.js",
+      "url": "http://127.0.0.1:4173",
+      "reuseExistingServer": false
+    }
+  },
+  "suites": [
+    {
+      "title": "half.spec.js",
+      "file": "half.spec.js",
+      "column": 0,
+      "line": 0,
+      "specs": [
+        {
+          "title": "half",
+          "ok": false,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 30000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "chromium",
+              "projectName": "chromium",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "failed",
+                  "duration": 1,
+                  "error": {
+                    "message": "Error: e2e-half",
+                    "stack": "Error: e2e-half\n    at /work/repo/tests/half.spec.js:4:45",
+                    "location": {
+                      "file": "/work/repo/tests/half.spec.js",
+                      "column": 45,
+                      "line": 4
+                    },
+                    "snippet": "  2 |\n  3 | test(\"half\", async ({}, testInfo) => {\n> 4 |   if (testInfo.repeatEachIndex === 0) throw new Error(\"e2e-half\");\n    |                                             ^\n  5 | });\n  6 |"
+                  },
+                  "errors": [
+                    {
+                      "location": {
+                        "file": "/work/repo/tests/half.spec.js",
+                        "column": 45,
+                        "line": 4
+                      },
+                      "message": "Error: e2e-half\n\n  2 |\n  3 | test(\"half\", async ({}, testInfo) => {\n> 4 |   if (testInfo.repeatEachIndex === 0) throw new Error(\"e2e-half\");\n    |                                             ^\n  5 | });\n  6 |\n    at /work/repo/tests/half.spec.js:4:45"
+                    }
+                  ],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-11-29T08:45:35.727Z",
+                  "annotations": [],
+                  "attachments": [
+                    {
+                      "name": "error-context",
+                      "contentType": "text/markdown",
+                      "path": "/work/repo/test-results/half-half-chromium/error-context.md"
+                    },
+                    {
+                      "name": "trace",
+                      "contentType": "application/zip",
+                      "path": "/work/repo/test-results/half-half-chromium/trace.zip"
+                    }
+                  ],
+                  "errorLocation": {
+                    "file": "/work/repo/tests/half.spec.js",
+                    "column": 45,
+                    "line": 4
+                  }
+                },
+                {
+                  "workerIndex": 1,
+                  "parallelIndex": 0,
+                  "status": "failed",
+                  "duration": 1,
+                  "error": {
+                    "message": "Error: e2e-half",
+                    "stack": "Error: e2e-half\n    at /work/repo/tests/half.spec.js:4:45",
+                    "location": {
+                      "file": "/work/repo/tests/half.spec.js",
+                      "column": 45,
+                      "line": 4
+                    },
+                    "snippet": "  2 |\n  3 | test(\"half\", async ({}, testInfo) => {\n> 4 |   if (testInfo.repeatEachIndex === 0) throw new Error(\"e2e-half\");\n    |                                             ^\n  5 | });\n  6 |"
+                  },
+                  "errors": [
+                    {
+                      "location": {
+                        "file": "/work/repo/tests/half.spec.js",
+                        "column": 45,
+                        "line": 4
+                      },
+                      "message": "Error: e2e-half\n\n  2 |\n  3 | test(\"half\", async ({}, testInfo) => {\n> 4 |   if (testInfo.repeatEachIndex === 0) throw new Error(\"e2e-half\");\n    |                                             ^\n  5 | });\n  6 |\n    at /work/repo/tests/half.spec.js:4:45"
+                    }
+                  ],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 1,
+                  "startTime": "2026-11-29T08:45:36.012Z",
+                  "annotations": [],
+                  "attachments": [
+                    {
+                      "name": "error-context",
+                      "contentType": "text/markdown",
+                      "path": "/work/repo/test-results/half-half-chromium-retry1/error-context.md"
+                    },
+                    {
+                      "name": "trace",
+                      "contentType": "application/zip",
+                      "path": "/work/repo/test-results/half-half-chromium-retry1/trace.zip"
+                    }
+                  ],
+                  "errorLocation": {
+                    "file": "/work/repo/tests/half.spec.js",
+                    "column": 45,
+                    "line": 4
+                  }
+                }
+              ],
+              "status": "unexpected"
+            },
+            {
+              "timeout": 30000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "chromium",
+              "projectName": "chromium",
+              "results": [
+                {
+                  "workerIndex": 2,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 1,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-11-29T08:45:36.290Z",
+                  "annotations": [],
+                  "attachments": []
+                }
+              ],
+              "status": "expected"
+            },
+            {
+              "timeout": 30000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "narrow",
+              "projectName": "narrow",
+              "results": [
+                {
+                  "workerIndex": 3,
+                  "parallelIndex": 0,
+                  "status": "failed",
+                  "duration": 1,
+                  "error": {
+                    "message": "Error: e2e-half",
+                    "stack": "Error: e2e-half\n    at /work/repo/tests/half.spec.js:4:45",
+                    "location": {
+                      "file": "/work/repo/tests/half.spec.js",
+                      "column": 45,
+                      "line": 4
+                    },
+                    "snippet": "  2 |\n  3 | test(\"half\", async ({}, testInfo) => {\n> 4 |   if (testInfo.repeatEachIndex === 0) throw new Error(\"e2e-half\");\n    |                                             ^\n  5 | });\n  6 |"
+                  },
+                  "errors": [
+                    {
+                      "location": {
+                        "file": "/work/repo/tests/half.spec.js",
+                        "column": 45,
+                        "line": 4
+                      },
+                      "message": "Error: e2e-half\n\n  2 |\n  3 | test(\"half\", async ({}, testInfo) => {\n> 4 |   if (testInfo.repeatEachIndex === 0) throw new Error(\"e2e-half\");\n    |                                             ^\n  5 | });\n  6 |\n    at /work/repo/tests/half.spec.js:4:45"
+                    }
+                  ],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-11-29T08:45:36.546Z",
+                  "annotations": [],
+                  "attachments": [
+                    {
+                      "name": "error-context",
+                      "contentType": "text/markdown",
+                      "path": "/work/repo/test-results/half-half-narrow/error-context.md"
+                    },
+                    {
+                      "name": "trace",
+                      "contentType": "application/zip",
+                      "path": "/work/repo/test-results/half-half-narrow/trace.zip"
+                    }
+                  ],
+                  "errorLocation": {
+                    "file": "/work/repo/tests/half.spec.js",
+                    "column": 45,
+                    "line": 4
+                  }
+                },
+                {
+                  "workerIndex": 4,
+                  "parallelIndex": 0,
+                  "status": "failed",
+                  "duration": 2,
+                  "error": {
+                    "message": "Error: e2e-half",
+                    "stack": "Error: e2e-half\n    at /work/repo/tests/half.spec.js:4:45",
+                    "location": {
+                      "file": "/work/repo/tests/half.spec.js",
+                      "column": 45,
+                      "line": 4
+                    },
+                    "snippet": "  2 |\n  3 | test(\"half\", async ({}, testInfo) => {\n> 4 |   if (testInfo.repeatEachIndex === 0) throw new Error(\"e2e-half\");\n    |                                             ^\n  5 | });\n  6 |"
+                  },
+                  "errors": [
+                    {
+                      "location": {
+                        "file": "/work/repo/tests/half.spec.js",
+                        "column": 45,
+                        "line": 4
+                      },
+                      "message": "Error: e2e-half\n\n  2 |\n  3 | test(\"half\", async ({}, testInfo) => {\n> 4 |   if (testInfo.repeatEachIndex === 0) throw new Error(\"e2e-half\");\n    |                                             ^\n  5 | });\n  6 |\n    at /work/repo/tests/half.spec.js:4:45"
+                    }
+                  ],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 1,
+                  "startTime": "2026-11-29T08:45:36.832Z",
+                  "annotations": [],
+                  "attachments": [
+                    {
+                      "name": "error-context",
+                      "contentType": "text/markdown",
+                      "path": "/work/repo/test-results/half-half-narrow-retry1/error-context.md"
+                    },
+                    {
+                      "name": "trace",
+                      "contentType": "application/zip",
+                      "path": "/work/repo/test-results/half-half-narrow-retry1/trace.zip"
+                    }
+                  ],
+                  "errorLocation": {
+                    "file": "/work/repo/tests/half.spec.js",
+                    "column": 45,
+                    "line": 4
+                  }
+                }
+              ],
+              "status": "unexpected"
+            },
+            {
+              "timeout": 30000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "narrow",
+              "projectName": "narrow",
+              "results": [
+                {
+                  "workerIndex": 5,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 1,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-11-29T08:45:37.131Z",
+                  "annotations": [],
+                  "attachments": []
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "627051c60b6d3d482fa5-29ba671c88296d53abe7",
+          "file": "half.spec.js",
+          "line": 3,
+          "column": 1
+        }
+      ]
+    }
+  ],
+  "errors": [],
+  "stats": {
+    "startTime": "2026-11-29T08:45:35.358Z",
+    "duration": 1805.292,
+    "expected": 2,
+    "skipped": 0,
+    "unexpected": 2,
+    "flaky": 0
+  }
+}

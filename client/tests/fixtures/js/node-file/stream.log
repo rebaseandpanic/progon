@@ -9,4 +9,4 @@ PROGON-NODE fail test/strings.test.ts	shout fails
 # cancelled 0
 # skipped 0
 # todo 0
-# duration_ms 77.069633
+# duration_ms 68.643761

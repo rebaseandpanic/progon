@@ -699,7 +699,7 @@ passed until the report).
 
 | Key | Default | Meaning |
 |---|---|---|
-| `runner` | `"vitest"` | `vitest` (verbose + JUnit reporters), `jest` (`--verbose --json`), `node` (`node --test`: progon's reporter on the console, the JUnit reporter into the results) or `playwright` (`playwright test`: the `list` and JSON reporters) |
+| `runner` | `"vitest"` | `vitest` (verbose + JUnit reporters), `jest` (`--verbose --json`), `node` (`node --test`: progon's reporter, its records into the results, the report's tests; its lines on the console, the live progress) or `playwright` (`playwright test`: the `list` reporter for people, the JSON report, progon's reporter for the live progress) |
 | `install` | `"npm ci --no-audit --no-fund"` | dependency installation in preparation; `""` skips it (a Node test runner project without dependencies). The npm cache lives under `/work/.progon/npm`; installing needs `network = "grant"` |
 | `args` | `[]` | extra runner arguments (`["--import", "tsx"]` for a TypeScript loader under `node`) |
 
@@ -736,7 +736,13 @@ process passed said what it ran (a file that calls `process.exit()` before its t
 describes were recorded as each file's process ran: otherwise the run fails (a failed `test` stage). A
 `--test-name-pattern` reaches Node as one argument (`--test-name-pattern=-x`). TypeScript: Node's own type stripping
 (`.ts` files), or the project's loader in `args` (`--import tsx`): with source maps the places are the TypeScript
-file's lines. Node has no retry within one run.
+file's lines. Node has no retry within one run. The records answer for the run only when they are whole: the
+reporter's end of the run says how many records of each kind it wrote and Node's own count of the run (its tests,
+and the entries of files that ran none) matches them; an unreadable or doubled record, a Node whose test events carry
+no `entryFile` (checked with 26.13.1), or any other gap fails the run. The live progress of Node is in the order
+tests finish. The live progress reads only the lines of the run's runner (Node's and Playwright's from progon's
+reporters); in a Vitest or Jest run, output of the tests that looks like their own lines (a `PASS` line and a `✓`)
+is counted live too, never in the report.
 
 **Playwright Test** (`runner = "playwright"`): the image is the Playwright image of the project's `@playwright/test`
 version, `mcr.microsoft.com/playwright:v<version>-noble` (its browsers and their system libraries are in it; a
@@ -749,7 +755,7 @@ that passed on a retry is a pass, `flaky`, with its attempts; one that failed on
 attempts (a timeout, `timedOut`, too); its place is the failed assertion's (or the hook's) location. A test marked to
 fail (`test.fail()`) is a pass when it fails (`expected-failed`) and a failure when it passes (`unexpected-pass`). A skip keeps its reason, `fixme` is skipped with
 the reason `fixme`. The config's `webServer` starts inside the run container; when it does not start, no test runs and
-the run fails. The files and `file:line` of the narrowing come before the profile's `args` and every `--project`. The live progress comes from a reporter of progon's: each attempt, pass or fail against what the test expects, by test id (each `repeatEach` copy is a test). The attachments of failed attempts (traces, screenshots), wherever the config's `outputDir` puts them,
+the run fails. The files and `file:line` of the narrowing come before the profile's `args` and every `--project`. The live progress comes from a reporter of progon's: each attempt, pass or fail against what the test expects, by test id (each `repeatEach` copy is a test). A test that failed and was skipped on its retry (`test.skip` on `testInfo.retry`), which Playwright counts flaky, is a failure: no attempt of it passed. A browser that did not start is told also from a fixture of the project's that launches one, by Playwright's own diagnosis (`Executable doesn't exist`, missing dependencies). `--grep` reaches Playwright as one argument (`--grep=-x`). The traces of a test marked to fail that passed are not copied (its attempts passed). The sample's `@playwright/test` and image are a pair kept to the newest release by hand. The attachments of failed attempts (traces, screenshots), wherever the config's `outputDir` puts them,
 are copied into the run's results and named by `progon show <run> --failed` (`attachments:`, local paths; a group's
 part's under that part's run), never in the summary; a flaky test's failed attempt's are in the results too, and
 `progon show <run> <test>` names them.

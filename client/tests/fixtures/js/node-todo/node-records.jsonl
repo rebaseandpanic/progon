@@ -6,4 +6,4 @@
 {"kind":"entry","file":"/work/repo/test/strings.test.ts","passed":true}
 {"kind":"file-summary","entry":"/work/repo/test/with space.test.js","counts":{"tests":0,"failed":0,"passed":0,"cancelled":0,"skipped":0,"todo":0,"topLevel":0,"suites":0}}
 {"kind":"entry","file":"/work/repo/test/with space.test.js","passed":true}
-{"kind":"summary","counts":{"tests":4,"failed":0,"passed":2,"cancelled":0,"skipped":0,"todo":2,"topLevel":4,"suites":0},"success":true}
+{"kind":"summary","counts":{"tests":4,"failed":0,"passed":2,"cancelled":0,"skipped":0,"todo":2,"topLevel":4,"suites":0},"success":true,"records":{"test":2,"entry":3,"own":0,"file-summary":3},"node":"v26.13.1"}

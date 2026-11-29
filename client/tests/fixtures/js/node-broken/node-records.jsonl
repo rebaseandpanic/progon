@@ -22,4 +22,4 @@
 {"kind":"test","entry":"/work/repo/test/calc.test.js","id":18,"reason":"","parent":null,"file":"/work/repo/test/calc.test.js","name":"slow","type":"test","children":0,"outcome":"pass","failureType":"","message":"","note":"","stack":"","line":70}
 {"kind":"file-summary","entry":"/work/repo/test/calc.test.js","counts":{"tests":17,"failed":8,"passed":5,"cancelled":0,"skipped":2,"todo":2,"topLevel":12,"suites":3}}
 {"kind":"entry","file":"/work/repo/test/calc.test.js","passed":false}
-{"kind":"summary","counts":{"tests":19,"failed":10,"passed":5,"cancelled":0,"skipped":2,"todo":2,"topLevel":14,"suites":3},"success":false}
+{"kind":"summary","counts":{"tests":19,"failed":10,"passed":5,"cancelled":0,"skipped":2,"todo":2,"topLevel":14,"suites":3},"success":false,"records":{"test":20,"entry":3,"own":0,"file-summary":1},"node":"v26.13.1"}

@@ -1,0 +1,60 @@
+
+Running 2 tests using 1 worker
+
+  ✘  1 [chromium] › tests/skipretry.spec.js:3:1 › skipped on its retry (1ms)
+PROGON-PW fail	a5f4f0d88f70e42fd299-96d0c623141c6277a1d1	tests/skipretry.spec.js [chromium]	skipped on its retry
+  -  2 [chromium] › tests/skipretry.spec.js:3:1 › skipped on its retry (retry #1)
+PROGON-PW skip	a5f4f0d88f70e42fd299-96d0c623141c6277a1d1	tests/skipretry.spec.js [chromium]	skipped on its retry
+  ✘  3 [narrow] › tests/skipretry.spec.js:3:1 › skipped on its retry (1ms)
+PROGON-PW fail	a5f4f0d88f70e42fd299-f7ba0a682784a3e45660	tests/skipretry.spec.js [narrow]	skipped on its retry
+  -  4 [narrow] › tests/skipretry.spec.js:3:1 › skipped on its retry (retry #1)
+PROGON-PW skip	a5f4f0d88f70e42fd299-f7ba0a682784a3e45660	tests/skipretry.spec.js [narrow]	skipped on its retry
+
+
+  1) [chromium] › tests/skipretry.spec.js:3:1 › skipped on its retry ───────────────────────────────
+
+    Error: e2e-skipretry
+
+      3 | test("skipped on its retry", async ({}, testInfo) => {
+      4 |   test.skip(testInfo.retry > 0, "skipped on its retry");
+    > 5 |   throw new Error("e2e-skipretry");
+        |         ^
+      6 | });
+      7 |
+        at /work/repo/tests/skipretry.spec.js:5:9
+
+    Error Context: test-results/skipretry-skipped-on-its-retry-chromium/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/skipretry-skipped-on-its-retry-chromium/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/skipretry-skipped-on-its-retry-chromium/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  2) [narrow] › tests/skipretry.spec.js:3:1 › skipped on its retry ─────────────────────────────────
+
+    Error: e2e-skipretry
+
+      3 | test("skipped on its retry", async ({}, testInfo) => {
+      4 |   test.skip(testInfo.retry > 0, "skipped on its retry");
+    > 5 |   throw new Error("e2e-skipretry");
+        |         ^
+      6 | });
+      7 |
+        at /work/repo/tests/skipretry.spec.js:5:9
+
+    Error Context: test-results/skipretry-skipped-on-its-retry-narrow/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/skipretry-skipped-on-its-retry-narrow/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/skipretry-skipped-on-its-retry-narrow/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  2 flaky
+    [chromium] › tests/skipretry.spec.js:3:1 › skipped on its retry ────────────────────────────────
+    [narrow] › tests/skipretry.spec.js:3:1 › skipped on its retry ──────────────────────────────────

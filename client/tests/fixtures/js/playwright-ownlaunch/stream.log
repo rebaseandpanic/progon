@@ -1,0 +1,9 @@
+
+Running 2 tests using 1 worker
+
+  ✘  1 [chromium] › tests/ownlaunch.spec.js:10:6 › own launch (1ms)
+PROGON-PW pass	5e0feca86dd4056ce3b3-83c3dfbfc604c05cac61	tests/ownlaunch.spec.js [chromium]	own launch
+  ✘  2 [narrow] › tests/ownlaunch.spec.js:10:6 › own launch (1ms)
+PROGON-PW pass	5e0feca86dd4056ce3b3-a7cf969674c2e850bccd	tests/ownlaunch.spec.js [narrow]	own launch
+
+  2 passed (690ms)
