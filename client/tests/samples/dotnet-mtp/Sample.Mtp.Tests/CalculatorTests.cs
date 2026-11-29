@@ -23,7 +23,7 @@ public class CalculatorTests
     [Theory]
     [InlineData(2, 1, 2)]
     [InlineData(4, 2, 3)]
-    public void DivideTheory(int a, int b, int expected) => Assert.True(Calculator.Divide(a, b) == expected, "e2e-divide");
+    public void DivideTheory(int a, int b, int expected) => Assert.True(Calculator.Divide(a, b) == expected, "e2e-theory");
 
     [Fact]
     public void Throws() => Calculator.Divide(1, 0);

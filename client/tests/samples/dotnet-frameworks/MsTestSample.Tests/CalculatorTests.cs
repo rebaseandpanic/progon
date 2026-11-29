@@ -23,7 +23,7 @@ public class CalculatorTests
     [TestMethod]
     [DataRow(2, 1, 2)]
     [DataRow(4, 2, 3)]
-    public void DivideTheory(int a, int b, int expected) => Assert.AreEqual(expected, Calculator.Divide(a, b), "e2e-divide");
+    public void DivideTheory(int a, int b, int expected) => Assert.AreEqual(expected, Calculator.Divide(a, b), "e2e-theory");
 
     [TestMethod]
     public void Throws() => Calculator.Divide(1, 0);

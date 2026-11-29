@@ -20,7 +20,7 @@ detail = "e2e-add"
 name = "DivideTheory*4*2*3*"
 file = "TUnitSample.Tests/CalculatorTests.cs"
 line = 25
-detail = "e2e-divide"
+detail = "e2e-theory"
 [[row.failure]]
 name = "Throws"
 file = "TUnitSample.Tests/CalculatorTests.cs"
@@ -47,7 +47,7 @@ message = "e2e-add"
 name = "DivideTheory*4*2*3*"
 file = "NUnitMtpSample.Tests/CalculatorTests.cs"
 line = 24
-message = "e2e-divide"
+message = "e2e-theory"
 [[row.failure]]
 name = "Throws"
 file = "NUnitMtpSample.Tests/CalculatorTests.cs"

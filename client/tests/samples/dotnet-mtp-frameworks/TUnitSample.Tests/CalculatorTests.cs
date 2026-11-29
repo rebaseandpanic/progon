@@ -22,7 +22,7 @@ public class CalculatorTests
     [Test]
     [Arguments(2, 1, 2)]
     [Arguments(4, 2, 3)]
-    public async Task DivideTheory(int a, int b, int expected) => await Assert.That(Calculator.Divide(a, b)).IsEqualTo(expected).Because("e2e-divide");
+    public async Task DivideTheory(int a, int b, int expected) => await Assert.That(Calculator.Divide(a, b)).IsEqualTo(expected).Because("e2e-theory");
 
     [Test]
     public void Throws() => Calculator.Divide(1, 0);

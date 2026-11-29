@@ -19,7 +19,7 @@ message = "e2e-add"
 name = "DivideTheory*4*2*3*"
 file = "Sample.Mtp.Tests/CalculatorTests.cs"
 line = 26
-message = "e2e-divide"
+message = "e2e-theory"
 [[row.failure]]
 name = "Throws"
 file = "Sample.Mtp.Tests/CalculatorTests.cs"

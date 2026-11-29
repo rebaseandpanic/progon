@@ -14,6 +14,7 @@ args = ["--since", "HEAD"]
 verdict = "GREEN"
 exit = 0
 versions = ["Python", "mutmut", "pytest"]
+functions = { "calc.core.x_clamp" = "calc/core.py:1-6", "calc.core.x_sign" = "calc/core.py:9-14", "calc.core.xǁMeterǁ__init__" = "calc/core.py:18-19", "calc.core.xǁMeterǁover" = "calc/core.py:21-22" }
 selection = "--since HEAD: 1 function pattern(s)"
 scope_names = ["calc.core.x_sign__mutmut_*"]
 killed_names = ["calc.core.x_sign__mutmut_*"]

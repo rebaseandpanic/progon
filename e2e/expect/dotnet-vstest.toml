@@ -1,6 +1,6 @@
 # .NET on VSTest, client/tests/samples/dotnet-frameworks: in each project AddPasses, DivideTheory(2, 1, 2) and
 # GreeterTests.Greets pass; AddFails fails at its assertion with the test's own text "e2e-add"; DivideTheory(4, 2, 3)
-# fails at its assertion with "e2e-divide" (its name holds 4, 2 and 3 as each framework writes them); Throws fails in
+# fails at its assertion with "e2e-theory" (its name holds 4, 2 and 3 as each framework writes them); Throws fails in
 # Calculator.Divide (the first frame in the snapshot, line 8, or 9 in the xUnit project), which throws
 # DivideByZeroException("e2e-divide-by-zero"); Skipped skips ("not today"). NUnit and xUnit (Assert.True's message)
 # put the test's text on the message's first line; MSTest puts its own first ("Assertion failed. ...", "Test method
@@ -24,7 +24,7 @@ message = "e2e-add"
 name = "DivideTheory*4*2*3*"
 file = "NUnitSample.Tests/CalculatorTests.cs"
 line = 24
-message = "e2e-divide"
+message = "e2e-theory"
 [[row.failure]]
 name = "Throws"
 file = "NUnitSample.Tests/CalculatorTests.cs"
@@ -51,7 +51,7 @@ detail = "e2e-add"
 name = "DivideTheory*4*2*3*"
 file = "MsTestSample.Tests/CalculatorTests.cs"
 line = 26
-detail = "e2e-divide"
+detail = "e2e-theory"
 [[row.failure]]
 name = "Throws"
 file = "MsTestSample.Tests/CalculatorTests.cs"
@@ -78,7 +78,7 @@ message = "e2e-add"
 name = "DivideTheory*4*2*3*"
 file = "XunitV3Sample.Tests/CalculatorTests.cs"
 line = 26
-message = "e2e-divide"
+message = "e2e-theory"
 [[row.failure]]
 name = "Throws"
 file = "XunitV3Sample.Tests/CalculatorTests.cs"

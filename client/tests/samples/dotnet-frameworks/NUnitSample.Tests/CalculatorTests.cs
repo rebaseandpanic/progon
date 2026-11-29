@@ -21,7 +21,7 @@ public class CalculatorTests
 
     [TestCase(2, 1, 2)]
     [TestCase(4, 2, 3)]
-    public void DivideTheory(int a, int b, int expected) => Assert.That(Calculator.Divide(a, b), Is.EqualTo(expected), "e2e-divide");
+    public void DivideTheory(int a, int b, int expected) => Assert.That(Calculator.Divide(a, b), Is.EqualTo(expected), "e2e-theory");
 
     [Test]
     public void Throws() => Calculator.Divide(1, 0);
