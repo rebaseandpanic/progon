@@ -1,0 +1,23 @@
+# e2e: unittest with --baseline-without, e2e/projects/python-baseline: tests with a docstring whose subtests fail
+# without the fix (fix.patch reverted), in both unittest modes.
+schema = 1
+root = "../.."
+
+[[source]]
+repo = "e2e/projects/python-baseline"
+
+[defaults]
+adapter = "python"
+image = "python:latest"
+prepare = [
+    '''v=$(python3 -c 'import platform; print(platform.python_version())') && echo "e2e-version: Python $v"''',
+]
+
+[kind.unit.options]
+mode = "unittest-discover"
+start = "."
+pattern = "test_*.py"
+
+[kind.files.options]
+mode = "unittest-files"
+pattern = "test_*.py"

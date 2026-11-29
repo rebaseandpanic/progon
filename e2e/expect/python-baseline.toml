@@ -1,0 +1,28 @@
+# unittest with --baseline-without over e2e/projects/python-baseline (each test's design is in its source): with the
+# fix, test_marked_pages, test_noisy_pages and test_plain pass; without it (fix.patch reverted) the subtest [b] of
+# test_marked_pages and of test_noisy_pages fail (both tests have a docstring, test_noisy_pages writes to stderr
+# first). Each failing subtest is its test's, so both are FAIL_TO_PASS and the baseline holds: GREEN (a baseline that
+# does not hold is "BASELINE NOT CONFIRMED").
+project = "python-baseline"
+
+[[row]]
+kind = "unit"
+args = ["--baseline-without", "e2e/projects/python-baseline/fix.patch", "--", "test_page_review.PageReview.test_marked_pages", "test_page_review.PageReview.test_noisy_pages", "test_page_review.PageReview.test_plain"]
+selection = "test_page_review.PageReview.test_marked_pages test_page_review.PageReview.test_noisy_pages test_page_review.PageReview.test_plain"
+verdict = "GREEN"
+exit = 0
+passed = 3
+failed = 0
+skipped = 0
+versions = ["Python"]
+
+[[row]]
+kind = "files"
+args = ["--baseline-without", "e2e/projects/python-baseline/fix.patch"]
+selection = ""  # every test_*.py file: the patch is no selection
+verdict = "GREEN"
+exit = 0
+passed = 3
+failed = 0
+skipped = 0
+versions = ["Python"]

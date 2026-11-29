@@ -47,7 +47,10 @@ skipped or silent VMs), `warnings` (lines the summary prints as `WARNING: ...`, 
 `broker` (below). `mutation` is `null` for a test
 run or when the tool wrote no report; `baseline` is `null` without
 `--baseline-without`, else `{holds, line, fail_to_pass, without: {passed, failed,
-skipped}, tests_without}` (only `holds` and `line` when the baseline did not run).
+skipped}, tests_without}` (only `holds` and `line` when the baseline did not run). It holds when the run is green
+with the patch, red without it, and `fail_to_pass` (the tests that passed with the patch and fail without it; a failed
+subtest stands for its test) is not empty: failures without the patch that no test of the main run answers for are
+named in `line`, which says it does not hold.
 
 `meta.state` is present for a `--full --baseline` run of an adapter with incremental state (see
 [profiles.md](profiles.md#incremental-state)): the files given to this run from an

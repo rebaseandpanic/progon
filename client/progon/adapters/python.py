@@ -39,6 +39,9 @@ OPEN_RE = re.compile(r"^(?P<desc>\S.*?) \.\.\. ?(?P<noise>.*)$")
 BARE_RESULT_RE = re.compile(r"^(?P<result>ok|FAIL|ERROR|skipped(?: (?P<reason>.*))?|expected failure|unexpected success)$")
 # A test with a docstring is printed as two lines: `test_x (mod.Class.test_x)`, then `First docstring line ... ok`.
 HEADER_RE = re.compile(r"^\S+ \([\w.]+\)$")
+# So is a subtest of such a test, its header indented: `  test_x (mod.Class.test_x) [b] (i=2)`, then the docstring's
+# first line with the result, not indented.
+SUB_HEADER_RE = re.compile(r"^\s+(\S+ \([\w.]+\)(?: .*)?)$")
 DOTTED_RE = re.compile(r"\([\w.]+\)")
 DETAIL_RE = re.compile(r"^(?P<kind>FAIL|ERROR|UNEXPECTED SUCCESS): (?P<desc>.+)$")
 RAN_RE = re.compile(r"^Ran (\d+) tests? in ")
@@ -433,6 +436,13 @@ def _file_failure_fields(lines):
     return "\n".join([text[-1]] + text[:-1]), "\n".join(lines).strip(), None, None
 
 
+def _parent_name(desc):
+    """The short name of the test a subtest's description belongs to: `test_x (pkg.mod.Class.test_x) [b] (i=2)` →
+    `Class.test_x` (a subtest's message in brackets and its parameters are its own)."""
+    match = re.match(r"^(\S+ \([\w.]+\))", desc)
+    return _short_name(match.group(1)) if match else desc.split(" (", 1)[0]
+
+
 def _module_of(desc):
     """`test_x (pkg.mod.Class.test_x)` → `pkg.mod`, or None."""
     match = re.match(r"^\S+ \(([\w.]+)\)", desc)
@@ -518,6 +528,8 @@ def parse_stream(text, by_module=False, facts=None):
         results = []  # (description, result, skip reason)
         open_desc = None
         header = None
+        sub_header = None  # the indented header of a subtest of a test with a docstring
+        sub_open = None  # such a subtest whose result follows its output
         ran = None
         sub_parents = set()
         top_level = 0
@@ -527,13 +539,18 @@ def parse_stream(text, by_module=False, facts=None):
             bare = None if match else (BARE_RESULT_RE.match(stripped) if open_desc is not None
                                        and not line.startswith(" ") else None)
             if match or bare:
+                indented = line.startswith(" ")
                 if match:
                     desc = match.group("desc")
-                    if header is not None and not line.startswith(" ") and not DOTTED_RE.search(desc):
+                    if sub_header is not None and not indented and not DOTTED_RE.search(desc):
+                        desc, indented = sub_header, True  # a subtest's docstring line: the result is the subtest's
+                    elif header is not None and not indented and not DOTTED_RE.search(desc):
                         desc = header
+                elif sub_open is not None:
+                    desc, match, indented = sub_open, bare, True
                 else:
                     desc, match = open_desc, bare
-                indented = line.startswith(" ")
+                sub_header = sub_open = None
                 if indented and open_desc is not None:
                     sub_parents.add(open_desc)  # the parent gets no result line of its own
                 results.append((desc, match.group("result"), match.group("reason"), indented))
@@ -543,6 +560,9 @@ def parse_stream(text, by_module=False, facts=None):
                     open_desc = None
                 continue
             opened = OPEN_RE.match(line)
+            if opened and sub_header is not None and not DOTTED_RE.search(opened.group("desc")):
+                sub_open, sub_header = sub_header, None  # the subtest's output follows its docstring line
+                continue
             if opened:
                 desc = opened.group("desc")
                 if header is not None and not DOTTED_RE.search(desc):
@@ -552,6 +572,10 @@ def parse_stream(text, by_module=False, facts=None):
                 continue
             if HEADER_RE.match(line):
                 header = line
+                continue
+            sub = SUB_HEADER_RE.match(line)
+            if sub and " ... " not in line and open_desc is not None and DOTTED_RE.search(sub.group(1)):
+                sub_header = sub.group(1)
                 continue
             if RAN_RE.match(line):
                 ran = int(RAN_RE.match(line).group(1))
@@ -582,7 +606,7 @@ def parse_stream(text, by_module=False, facts=None):
             suite = (_module_of(desc) or file) if by_module else file
             tests.append(model.new_test(name, status, [suite], message=message, trace=trace, filePath=file_path,
                                         line=line_no, rawStatus=result.split(" ", 1)[0],
-                                        extra={"subtestOf": name.split(" (", 1)[0]} if indented else None))
+                                        extra={"subtestOf": _parent_name(desc)} if indented else None))
         output_tail = "\n".join([l for l in lines if l.strip()][-OUTPUT_TAIL_LINES:])
         lost = (ran - top_level - len(sub_parents)) if ran is not None else 0
         if lost > 0:

@@ -25,7 +25,9 @@ def compare(adapter, results, plan, runner_stages, tests_with):
     fail_to_pass = sorted(passed_with & failed_without)
     green_with = with_totals["failed"] == 0 and with_totals["passed"] > 0
     red_without = without_totals["failed"] > 0
-    holds = green_with and red_without
+    # it holds when tests that pass with the patch fail without it: a failure without it that no test of the main run
+    # answers for (named another way, or a test the main run did not have) shows the two runs apart, not a hold
+    holds = green_with and red_without and bool(fail_to_pass)
     if holds:
         line = "baseline: holds — green with the patch, red without it (%d test(s) fail without it)" % len(fail_to_pass)
     else:
@@ -34,6 +36,10 @@ def compare(adapter, results, plan, runner_stages, tests_with):
             parts.append("not green with the patch")
         if not red_without:
             parts.append("still green without the patch (%d passed)" % without_totals["passed"])
+        elif not fail_to_pass:
+            unmatched = sorted(failed_without - passed_with)
+            parts.append("red without the patch, but no test that passed with it failed without it (%d failed "
+                         "without it: %s)" % (without_totals["failed"], ", ".join("%s %s" % k for k in unmatched[:3])))
         line = "baseline: DOES NOT HOLD — " + ", ".join(parts)
     return {"holds": holds, "line": line, "fail_to_pass": ["%s %s" % k for k in fail_to_pass],
             "without": {"passed": without_totals["passed"], "failed": without_totals["failed"],

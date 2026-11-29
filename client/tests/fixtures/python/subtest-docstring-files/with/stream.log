@@ -1,0 +1,14 @@
+PROGON-FILE test_page_review.py
+test_marked_pages (__main__.PageReview.test_marked_pages)
+A mark reads only the pages at their marked revision. ... ok
+test_noisy_pages (__main__.PageReview.test_noisy_pages)
+Noisy pages are read too. ... e2e-noise
+ok
+test_plain (__main__.PageReview.test_plain) ... ok
+
+----------------------------------------------------------------------
+Ran 3 tests in 0.000s
+
+OK
+
+PROGON-EXIT 0

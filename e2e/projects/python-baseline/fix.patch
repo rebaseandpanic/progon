@@ -1,0 +1,8 @@
+diff --git b/pages/review.py a/pages/review.py
+index 5635831..da757a4 100644
+--- b/pages/review.py
++++ a/pages/review.py
+@@ -1,2 +1,2 @@
+ def readable(name):
+-    return name in ("a",)
++    return name in ("a", "b")

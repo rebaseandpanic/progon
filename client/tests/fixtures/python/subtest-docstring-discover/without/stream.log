@@ -1,0 +1,38 @@
+PROGON-FILE .
+test_marked_pages (test_page_review.PageReview.test_marked_pages)
+A mark reads only the pages at their marked revision. ... 
+  test_marked_pages (test_page_review.PageReview.test_marked_pages) [b]
+A mark reads only the pages at their marked revision. ... FAIL
+test_noisy_pages (test_page_review.PageReview.test_noisy_pages)
+Noisy pages are read too. ... e2e-noise
+
+  test_noisy_pages (test_page_review.PageReview.test_noisy_pages) [b]
+Noisy pages are read too. ... FAIL
+test_plain (test_page_review.PageReview.test_plain) ... ok
+
+======================================================================
+FAIL: test_marked_pages (test_page_review.PageReview.test_marked_pages) [b]
+A mark reads only the pages at their marked revision.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/work/repo/test_page_review.py", line 12, in test_marked_pages
+    self.assertTrue(review.readable(name), "e2e-sub " + name)
+    ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: False is not true : e2e-sub b
+
+======================================================================
+FAIL: test_noisy_pages (test_page_review.PageReview.test_noisy_pages) [b]
+Noisy pages are read too.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/work/repo/test_page_review.py", line 19, in test_noisy_pages
+    self.assertTrue(review.readable(name), "e2e-noisy " + name)
+    ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: False is not true : e2e-noisy b
+
+----------------------------------------------------------------------
+Ran 3 tests in 0.001s
+
+FAILED (failures=2)
+
+PROGON-EXIT 1
