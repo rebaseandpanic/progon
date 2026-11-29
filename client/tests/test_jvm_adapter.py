@@ -246,9 +246,45 @@ class OutcomesTest(unittest.TestCase):
         tests, stages, _ = collect_all("maven-noxml")
         self.assertFalse([t for t in tests if t.get("filePath") == TWIN])
         reasons = [s["reason"] for s in stages]
-        self.assertTrue(any(r.startswith("the JUnit reports hold") for r in reasons), reasons)
+        self.assertTrue(any("the JUnit reports hold" in r for r in reasons), reasons)
         self.assertTrue(any("module twin" in r for r in reasons), reasons)
         self.assertEqual(verdict(report(tests, stages))[1], "INFRASTRUCTURE FAILURE")
+
+    def copied(self, fixture, change=None, extra=None):
+        """A copy of a fixture, its console changed by `change`, files of `extra` ({name: text}) added."""
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root)
+        shutil.copytree(FIXTURES / fixture, root / fixture)
+        if change is not None:
+            stream = root / fixture / "stream.log"
+            stream.write_text(change(stream.read_text()))
+        for name, text in (extra or {}).items():
+            (root / fixture / name).write_text(text)
+        return root / fixture
+
+    def test_a_maven_console_quieted_or_sent_elsewhere_is_no_pass(self):
+        # twin's Surefire writes no XML (its CalcTest#adds fails), core's passes: the console is what tells twin ran
+        build = "maven"
+        selection = dict(selection_of("jvm-maven", build), tests=["CalcTest#adds"])
+        quiet = lambda text: "".join(l + "\n" for l in text.splitlines() if not l.startswith("[INFO]"))
+        for case, change in (("-q", quiet), ("log file", lambda text: "")):
+            with self.subTest(case=case):
+                tests, stages, _ = JvmAdapter().collect(self.copied("maven-noxml-narrow", change), {}, selection)
+                self.assertEqual(len(stages), 1)
+                self.assertIn("does not show the end of its build", stages[0]["reason"])
+                self.assertEqual(verdict(report(tests, stages))[1], "INFRASTRUCTURE FAILURE")
+        tests, stages, _ = JvmAdapter().collect(FIXTURES / "maven-noxml-narrow", {}, selection)
+        self.assertNotIn("does not show the end", " ".join(s["reason"] for s in stages))
+
+    def test_a_compilation_of_a_project_with_a_directory_of_its_own(self):
+        # :kt's projectDir modules/kt: its compiler's line is the (build) failure of its task's module
+        moved = self.copied("gradle-ktbroken", lambda text: text.replace("/work/repo/kt/", "/work/repo/modules/kt/"),
+                            {"jvm-projects.tsv": ":\t\n:kt\tmodules/kt\n"})
+        tests, stages, _ = JvmAdapter().collect(moved, {}, selection_of("jvm-gradle", "gradle"))
+        self.assertEqual([(t["suite"][0], t["filePath"]) for t in tests],
+                         [("modules/kt", "modules/kt/src/test/kotlin/sample/kt/Broken.kt")])
+        self.assertEqual(stages, [])
+        self.assertEqual(verdict(report(tests, stages))[1], "FAILED")
 
     def test_a_task_the_build_ran_for_a_narrowed_one_does_not_answer_the_selection(self):
         # twin's test task depends on libs/deep's: deep's pass is no match of a pattern twin has not
@@ -429,6 +465,7 @@ class CompletenessTest(unittest.TestCase):
 
     def test_gradle_tests_the_listener_saw_with_no_report(self):
         console = jvm.Console()
+        console.maven_end = True  # the end of the build on the console
         console.gradle = {(":a:test", "p.A"): [("SUCCESS", "E1", "x()")], (":b:test", "p.B"): [("FAILURE", "E1", "y()")]}
         files = [("./a/build/test-results/test/TEST-p.A.xml", ":a:test", [model.new_test("x()", model.PASSED, ["p.A"])])]
         problems = jvm.gradle_completeness(files, console, [(":a:test", "a", False, ""), (":b:test", "b", False, "")],
@@ -439,6 +476,7 @@ class CompletenessTest(unittest.TestCase):
 
     def test_maven_fewer_cases_or_failures_than_the_plugins_reported(self):
         console = jvm.Console()
+        console.maven_end = True  # the end of the build on the console
         console.maven_classes = [("a", "p.A", 2, 0), ("b", "p.B", 1, 1)]
         console.maven_totals = (3, 1)
         tests = [model.new_test("x", model.PASSED, ["p.A"]), model.new_test("y", model.PASSED, ["p.A"])]
@@ -457,6 +495,7 @@ class CompletenessTest(unittest.TestCase):
     def test_maven_a_class_in_the_reports_of_another_module_is_not_its_module_s(self):
         # one class name in two modules; twin's report missing: core's report does not answer for twin's class
         console = jvm.Console()
+        console.maven_end = True  # the end of the build on the console
         console.maven_classes = [("core", "sample.CalcTest", 1, 0), ("twin", "sample.CalcTest", 1, 1)]
         console.maven_totals = (2, 1)
         files = [("core", [model.new_test("adds", model.PASSED, ["sample.CalcTest"])])]
@@ -492,6 +531,16 @@ class CompletenessTest(unittest.TestCase):
                          [("skippedOnRetry()", model.FAILED, 2, 19)])
         self.assertTrue(has_marker(tests[0]["message"], "e2e-skipretry"))
         self.assertEqual(stages, [])
+
+
+class SharedReportsTest(unittest.TestCase):
+    def test_a_report_in_a_directory_two_tasks_share_is_neither_s(self):
+        tasks = [(":a:test", "a", False, "reports"), (":b:test", "b", False, "reports"),
+                 (":c:test", "c", False, "c/build/test-results/test")]
+        sources = jvm.Sources([], "", tasks)
+        self.assertIsNone(sources.task_of("reports/TEST-sample.CalcTest.xml"))
+        self.assertIsNone(sources.module_of("reports/TEST-sample.CalcTest.xml"))
+        self.assertEqual(sources.task_of("c/build/test-results/test/TEST-x.xml"), ":c:test")
 
 
 class ConsoleTest(unittest.TestCase):
@@ -691,8 +740,6 @@ class OptionsTest(unittest.TestCase):
         for given, key in (({"build": "ant"}, "build"), ({"wrapper": "yes"}, "wrapper"), ({"tasks": []}, "tasks"),
                            ({"goals": "test"}, "goals"), ({"args": [""]}, "args"), ({"failsafe": True}, "failsafe"),
                            # what hides the console progon checks the reports against
-                           ({"args": ["-q"]}, "args"), ({"args": ["--quiet"]}, "args"), ({"args": ["-l", "x"]}, "args"),
-                           ({"args": ["--log-file=x"]}, "args"),
                            ({"other": 1}, "other")):
             with self.subTest(given=given):
                 self.assertIn(key, self.options(**given)[1])
@@ -739,9 +786,27 @@ class OptionsTest(unittest.TestCase):
         JvmAdapter().snapshot_extras(types.SimpleNamespace(workdir="."), selection, root)
         self.assertEqual(selection["maven_modules"], {"parent": "", "twin-tests": "twin"})
         (root / ".mvn").mkdir()
+        # a comment that names -q is a comment (Maven 3.9.3 and later)
+        (root / ".mvn" / "maven.config").write_text("-B\n# -q is disabled for this project\n")
+        JvmAdapter().snapshot_extras(types.SimpleNamespace(workdir="."), {"build": "maven"}, root)
         (root / ".mvn" / "maven.config").write_text("-B\n--quiet\n")
         with self.assertRaises(UsageError):
             JvmAdapter().snapshot_extras(types.SimpleNamespace(workdir="."), {"build": "maven"}, root)
+        (root / ".mvn" / "maven.config").write_text("-B\n")
+
+    def test_quiet_flags_are_maven_s_only(self):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root)
+        (root / "pom.xml").write_text("<project><artifactId>a</artifactId></project>")
+        for options in ({"args": ["-q"]}, {"args": ["--quiet"]}, {"args": ["-l", "x"]}, {"args": ["--log-file=x"]},
+                        {"goals": ["-q", "verify"]}):
+            with self.subTest(options=options), self.assertRaises(UsageError):
+                JvmAdapter().snapshot_extras(types.SimpleNamespace(workdir=".", options=dict(
+                    {"args": [], "goals": ["test"]}, **options)), {"build": "maven"}, root)
+        # Gradle's --quiet keeps the listener's lines: accepted
+        checked = JvmAdapter().validate_options({"build": "gradle", "args": ["--quiet"]}, lambda key, message: self.fail(message))
+        self.assertEqual(checked["args"], ["--quiet"])
+        JvmAdapter().snapshot_extras(types.SimpleNamespace(workdir=".", options=checked), {"build": "gradle"}, root)
 
     def test_the_build_of_a_source_put_elsewhere_or_left_out(self):
         service = self.tree(["pom.xml", "src/main/java/A.java"])

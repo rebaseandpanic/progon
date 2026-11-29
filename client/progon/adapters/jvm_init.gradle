@@ -10,6 +10,9 @@
 // - Each test task that runs writes one line into $PROGON_TASKS_FILE when it starts:
 //   <task path> TAB <its project's directory> TAB <1 when it has --tests patterns, else 0> TAB <its JUnit XML
 //   directory> (the directories from the root project's)
+// - Each project, as Gradle configures it, writes one line into $PROGON_PROJECTS_FILE:
+//   <project path> TAB <its directory> (from the root project's; a project's own projectDir, not its path's layout).
+//   A build whose configuration comes from Gradle's configuration cache writes none.
 // - A task with --tests patterns (the ones Gradle bound to it, abbreviations resolved) does not fail when they match
 //   none of its tests: the run is then "no test executed" when no task had one. Every other task keeps the project's
 //   own policy.
@@ -80,8 +83,15 @@ class ProgonTaskStart implements Action<Task> {
 }
 
 def progonTasksFile = System.getenv("PROGON_TASKS_FILE") ?: ""
+def progonProjectsFile = System.getenv("PROGON_PROJECTS_FILE") ?: ""
 
 gradle.allprojects { project ->
+    if (progonProjectsFile) {
+        String directory = project.rootProject.projectDir.toPath().relativize(project.projectDir.toPath()).toString()
+        synchronized (ProgonTaskStart) {
+            new File(progonProjectsFile).append(project.path + "\t" + directory.replace(File.separator, "/") + "\n")
+        }
+    }
     project.tasks.withType(Test).configureEach { Test task ->
         task.reports.junitXml.required = true
         task.addTestListener(new ProgonTestLines(task.path))

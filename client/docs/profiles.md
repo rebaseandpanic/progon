@@ -858,7 +858,7 @@ are every JUnit XML file (`TEST-*.xml`) the run wrote, wherever the build puts i
 | `wrapper` | `"auto"` | `"auto"`: the project's `./gradlew` / `./mvnw` when it has one (run through `sh`: an executable bit lost in a checkout does not matter), else the image's `gradle` / `mvn`; `true` the wrapper (missing, the run fails), `false` the image's tool. The console's first line names the one the run used (`progon: build tool ./gradlew`) |
 | `tasks` | `["test"]` | Gradle tasks (`["test", "integrationTest"]`); narrowing task paths replace them |
 | `goals` | `["test"]` | Maven goals or phases (`["verify"]` runs Failsafe too; its reports are read with Surefire's) |
-| `args` | `[]` | extra arguments of the build tool; Maven's `-q`/`--quiet` and `-l`/`--log-file` are refused (in `.mvn/maven.config` too): they hide the console progon checks the reports against |
+| `args` | `[]` | extra arguments of the build tool; Maven's `-q`/`--quiet` and `-l`/`--log-file` are refused for a Maven build (in `goals` and `.mvn/maven.config` too, a `#` comment line there aside): they hide the console progon checks the reports against; Gradle's `--quiet` keeps it and is taken |
 
 `[kind.X.selection]`: `allow` (`"tests"`, `"modules"`; both by default).
 Narrowing in the build's own terms; an empty pattern or module list is refused (it would select everything):
@@ -899,7 +899,10 @@ How it runs:
   one failure with its attempts (test-retry reruns a
   whole parameterized method or factory: each of its tests has its attempts). A report the project merged itself
   (its own `reports.junitXml.mergeReruns`) is read as it is when each merged case is the attempts of one test; Gradle
-  merges by display name, so cases of two tests of one name are a failed stage (the run is no verdict of them). Maven: Surefire's and
+  merges by display name, so cases of two tests of one name are a failed stage (the run is no verdict of them), and
+  so are merged cases whose attempts progon cannot match to the listener's executions one by one (retries of several
+  tests interleaved; a failure whose last attempt was skipped, which Gradle merges into a skip): the run is not
+  green, though the test's own failure is not shown. Maven: Surefire's and
   Failsafe's own retries (`flakyFailure`, `rerunFailure`); every other case is a result of its own, a Spock data-driven
   feature that Surefire writes as a passed case on each run of it (its first run, the rerun of a failed iteration)
   among them.
@@ -910,7 +913,11 @@ How it runs:
   module's `target/` may be any module's) or a module whose reports hold fewer cases than its executions ran, and a
   narrowed Gradle run whose narrowed tasks ran no test while a task the build ran for them did: each is a failed stage,
   so such a run is never green. A Gradle report's task is the one whose JUnit XML directory
-  (`reports.junitXml.outputLocation`, which the task reports when it starts) holds it. A test task Gradle finds
+  (`reports.junitXml.outputLocation`, which the task reports when it starts) holds it; a directory several tasks share
+  is no one task's: its reports' failures keep their stack's place (no module's file is taken for them), and the tasks'
+  tests are missing from their reports, a failed stage. A Maven run answers for its executions only when its console
+  shows the end of the build (`[INFO] Total time:`) or the error that stopped it: a log quieted or sent elsewhere (a log
+  level or `org.slf4j.simpleLogger.logFile` in `.mvn/jvm.config`, `MAVEN_OPTS` or the profile) is a failed stage. A test task Gradle finds
   UP-TO-DATE or FROM-CACHE does not run and writes no new report: progon removes the default report directories so
   that their tasks run; a task that writes into a directory of its own with its outputs committed to the repository
   may stay UP-TO-DATE, its report then not this run's.
@@ -919,7 +926,9 @@ How it runs:
   that does not exist) is an infrastructure failure with the log's tail.
 - A step that failed for another reason than its own tests (a test task's failing tests that the listener saw fail; a
   Maven module whose classes had failures) or its own module's compilation (the module's exact directory: a Gradle
-  project's, a Maven artifactId's from the poms) (a dependency that cannot be
+  project's own `projectDir`, as the init script records it while Gradle configures the build, else its path's
+  default layout when the configuration came from the configuration cache; a Maven artifactId's from the poms; two
+  compilations of one module, or two executions of one Maven module, are told apart by their module only) (a dependency that cannot be
   resolved, a module that failed to compile without a compiler's line, a test JVM that crashed or timed out, a filter of
   the project's own that matches nothing) is a failed stage, named by its step (`task :libs:deep:test: ...`, `Maven goal
   test on project twin: ...`, `Surefire on core: ...`) with the build's own words, next to the other modules' test

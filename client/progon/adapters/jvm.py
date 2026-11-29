@@ -43,6 +43,7 @@ START_MARK = "jvm-start"
 BEFORE = "jvm-before.txt"  # the reports in the tree before the build: `cksum` lines
 PREPARE_FAILED = "jvm-prepare-failed.txt"  # what the runner could not do before the build (clear, list the reports)
 TASKS_FILE = "jvm-tasks.tsv"  # the Gradle test tasks that ran: path, project directory, narrowed (1/0)
+PROJECTS_FILE = "jvm-projects.tsv"  # the Gradle projects: path, directory
 GRADLE_MARKERS = ("settings.gradle.kts", "settings.gradle", "build.gradle.kts", "build.gradle")
 PROGRESS_AWK = "jvm_progress.awk"
 SOURCE_EXTENSIONS = (".java", ".kt", ".groovy", ".scala")
@@ -64,6 +65,7 @@ COMPILE_STEP_RE = re.compile(r"(?:^|:)(?:test)?[cC]ompile\w*$")  # compileTestJa
 # The failures Surefire and Failsafe only log when Maven ignores test failures.
 MAVEN_LOGGED_RE = re.compile(r"^(?:\[ERROR\] )?(There was a timeout in the fork|There (?:is|are) \d+ flakes? and "
                              r"failOnFlakeCount is set to \d+\.)")
+MAVEN_HELP_RE = re.compile(r" -> \[Help \d+\]$")
 MAVEN_EXECUTION_RE = re.compile(r"^\[INFO\] --- (surefire|failsafe):\S+ \(([^)]*)\) @ (\S+) ---$")
 MAVEN_CLASS_RE = re.compile(r"Tests run: (\d+), Failures: (\d+), Errors: (\d+), Skipped: (\d+).* -- in (\S+)$")
 MAVEN_TOTAL_RE = re.compile(r"^\[(?:INFO|WARNING|ERROR)\] Tests run: (\d+), Failures: (\d+), Errors: (\d+), "
@@ -143,10 +145,6 @@ class JvmAdapter(Adapter):
                     fail(key, "must be a list of %s" % {"tasks": "Gradle tasks", "goals": "Maven goals and phases",
                                                         "args": "arguments of the build tool"}[key])
                 result[key] = list(value)
-        quiet = [a for a in result["args"] if a in MAVEN_QUIET or a.startswith(("--log-file=", "-l="))]
-        if quiet:
-            fail("args", "%s hides the console progon checks the reports against (each class Surefire and Failsafe "
-                         "ran); leave it out" % quiet[0])
         return result
 
     def validate_selection(self, selection, fail):
@@ -284,13 +282,21 @@ class JvmAdapter(Adapter):
         selection["sources"] = sources
         selection["source_prefix"] = prefix
         if selection.get("build") == "maven":
+            # Maven's own flags that hide its console (Gradle's --quiet keeps the listener's lines: it is Gradle's)
+            options = getattr(profile, "options", None) or {}
+            quiet = _maven_quiet(list(options.get("args") or []) + list(options.get("goals") or []))
+            if quiet:
+                raise UsageError("jvm: %s in the profile's args or goals hides the console progon checks the reports "
+                                 "against (each class Surefire and Failsafe ran); leave it out" % quiet)
             config = base / ".mvn" / "maven.config"
             if config.is_file():
-                words = config.read_text(errors="replace").split()
-                quiet = [w for w in words if w in MAVEN_QUIET or w.startswith(("--log-file=", "-l="))]
+                # one or more arguments per line; a line starting with # is a comment (Maven 3.9.3 and later)
+                words = [w for line in config.read_text(errors="replace").splitlines()
+                         if not line.strip().startswith("#") for w in line.split()]
+                quiet = _maven_quiet(words)
                 if quiet:
                     raise UsageError("jvm: .mvn/maven.config has %s, which hides the console progon checks the "
-                                     "reports against (each class Surefire and Failsafe ran)" % quiet[0])
+                                     "reports against (each class Surefire and Failsafe ran)" % quiet)
             selection["maven_modules"] = _maven_modules(base)
         return {}
 
@@ -312,7 +318,8 @@ class JvmAdapter(Adapter):
             for task, own in tasks:
                 patterns = selection["tests"] + own
                 argv += [task] + [p for t in patterns for p in ("--tests", t)]
-            env = "PROGON_TASKS_FILE=%s " % quote(["%s/%s" % (report, TASKS_FILE)])
+            env = "PROGON_TASKS_FILE=%s PROGON_PROJECTS_FILE=%s " % (quote(["%s/%s" % (report, TASKS_FILE)]),
+                                                                    quote(["%s/%s" % (report, PROJECTS_FILE)]))
             setup = ["cat > \"%s\" <<'PROGON_GRADLE_EOF'" % init, resource_text(INIT_SCRIPT).rstrip("\n"),
                      "PROGON_GRADLE_EOF"]
         else:
@@ -393,10 +400,23 @@ class JvmAdapter(Adapter):
             tests = [t for _, cases in per_file for t in cases]
             stages += maven_completeness(tests, console, [(sources.module_of(path), cases) for path, cases in per_file],
                                          selection.get("maven_modules"))
+        if build == "gradle":
+            # a failed task's module is its project's own directory (a projectDir of its own), where Gradle said it
+            projects = _read_projects(report_dir / PROJECTS_FILE)
+            for kind, step, _ in console.steps:
+                if kind == "gradle" and step:
+                    project = step["name"].rsplit(":", 1)[0] or ":"
+                    if project in projects:
+                        step["module"] = projects[project]
         tests += console.builds
         stages += console.stages(any(t["status"] == model.FAILED for t in tests if model.is_counted(t)),
                                  selection.get("maven_modules"))
-        return tests, [model.new_stage("test", "fail", reason[:STAGE_REASON_MAX], stream) for reason in stages], None
+        return tests, ([model.new_stage("test", "fail", "; ".join(stages)[:STAGE_REASON_MAX], stream)]
+                       if stages else []), None
+
+
+def _maven_quiet(words):
+    return next((w for w in words if w in MAVEN_QUIET or w.startswith(("--log-file=", "-l="))), None)
 
 
 def _items(name, value):
@@ -423,6 +443,17 @@ def _maven_modules(base):
         if artifact:
             modules.setdefault(artifact.strip(), Path(root).relative_to(base).as_posix().strip(".").strip("/"))
     return modules
+
+
+def _read_projects(path):
+    """{Gradle project path: its directory from the root project's ("." for the root)} the init script wrote."""
+    projects = {}
+    if Path(path).is_file():
+        for line in Path(path).read_text(errors="replace").splitlines():
+            parts = line.split("\t")
+            if len(parts) == 2 and parts[0].startswith(":"):
+                projects[parts[0]] = parts[1] or "."
+    return projects
 
 
 def _read_tasks(path):
@@ -465,7 +496,11 @@ class Sources:
         path = _relative(report_path)
         found = [(len(xml), task) for task, _, _, xml in self.tasks if xml and path.startswith(xml + "/")]
         if found:
-            return max(found)[1]
+            longest = max(length for length, _ in found)
+            owners = sorted({task for length, task in found if length == longest})
+            # a directory several tasks write into: the report may be either's, so it is no one's (its failures keep
+            # their stack's place, and the tasks' listener lines find it missing)
+            return owners[0] if len(owners) == 1 else None
         best = None
         for task, directory, _, _ in self.tasks:
             head = directory + "/" if directory else ""
@@ -630,6 +665,10 @@ def maven_completeness(tests, console, files=None, modules=None):
     Failures: F, Errors: E") of all their executions (a report disabled, overwritten by another execution, or written
     outside the tree)."""
     problems = []
+    if not console.maven_end and not console.maven_fatal:
+        problems.append("Maven's console does not show the end of its build (\"Total time\"): its log was quieted "
+                        "or sent elsewhere (a log level or log file in .mvn/jvm.config, MAVEN_OPTS or the profile), "
+                        "or the build was cut short; progon cannot tell that every execution reported")
     modules = modules or {}
     files = files if files is not None else [(None, tests)]
     by_dir = {}
@@ -679,6 +718,8 @@ class Console:
         self.maven_classes = []   # (module, class, tests run, failures and errors) of each class's first summary in
         #                           its execution
         self.maven_totals = (0, 0)  # tests run and failures + errors of the plugins' "Results:" totals
+        self.maven_end = False    # Maven's "[INFO] Total time:": its console was not quieted or sent elsewhere
+        self.maven_fatal = False  # an error that stopped Maven ("... -> [Help 1]"): the build failed, visibly
 
     def executions(self, task):
         return {name: runs for (t, name), runs in self.gradle.items() if t == task}
@@ -803,6 +844,11 @@ def read_console(stream):
                 execution_number += 1
                 results = False
                 continue
+            if text.startswith("[INFO] Total time:"):
+                console.maven_end = True
+                continue
+            if text.startswith("[ERROR]") and MAVEN_HELP_RE.search(text):
+                console.maven_fatal = True
             if text == "[INFO] Results:":
                 results = True
                 continue
