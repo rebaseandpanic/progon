@@ -269,6 +269,40 @@ skipped = 2
 versions = ["maven"]
 failed_stages = ["test"]
 stage_reason = "Surefire on core"
+[[row.failure]]
+name = "addFails"
+file = "core/src/test/java/sample/CalcTest.java"
+line = 21
+message = "e2e-add"
+[[row.failure]]
+name = "positive(int)[2]"
+file = "core/src/test/java/sample/CalcTest.java"
+line = 43
+message = "e2e-param"
+[[row.failure]]
+name = "innerFails"
+suite = "Inner"
+file = "core/src/test/java/sample/CalcTest.java"
+line = 50
+message = "e2e-inner"
+[[row.failure]]
+name = "adds"
+file = "twin/src/test/java/sample/CalcTest.java"
+line = 12
+message = "e2e-twin-adds"
+[[row.failure]]
+name = "twinFails"
+file = "twin/src/test/java/sample/CalcTest.java"
+line = 17
+message = "e2e-twin"
+[[row.failure]]
+name = "add fails"
+file = "spock/src/test/groovy/sample/spock/CalcSpec.groovy"
+line = 14
+[[row.failure]]
+name = "doubles 3"
+file = "spock/src/test/groovy/sample/spock/CalcSpec.groovy"
+line = 25
 
 # twin's test JVM exits in its second class (alphabetical: CalcTest, then CrashTest): twin's two failures and core's
 # and spock's results stay, the crash fails the run
@@ -282,6 +316,40 @@ skipped = 2
 versions = ["maven"]
 failed_stages = ["test"]
 stage_reason = "Maven goal test on project twin"
+[[row.failure]]
+name = "addFails"
+file = "core/src/test/java/sample/CalcTest.java"
+line = 21
+message = "e2e-add"
+[[row.failure]]
+name = "positive(int)[2]"
+file = "core/src/test/java/sample/CalcTest.java"
+line = 43
+message = "e2e-param"
+[[row.failure]]
+name = "innerFails"
+suite = "Inner"
+file = "core/src/test/java/sample/CalcTest.java"
+line = 50
+message = "e2e-inner"
+[[row.failure]]
+name = "adds"
+file = "twin/src/test/java/sample/CalcTest.java"
+line = 12
+message = "e2e-twin-adds"
+[[row.failure]]
+name = "twinFails"
+file = "twin/src/test/java/sample/CalcTest.java"
+line = 17
+message = "e2e-twin"
+[[row.failure]]
+name = "add fails"
+file = "spock/src/test/groovy/sample/spock/CalcSpec.groovy"
+line = 14
+[[row.failure]]
+name = "doubles 3"
+file = "spock/src/test/groovy/sample/spock/CalcSpec.groovy"
+line = 25
 
 # twin's Surefire writes no XML: its two failures are in no report, and the reports alone would be green for it
 [[row]]
@@ -342,3 +410,18 @@ passed = 2
 failed = 0
 skipped = 0
 versions = ["maven"]
+
+# twin's Surefire writes no XML, and the run selects CalcTest#adds, which passes in core and fails in twin: twin's one
+# failure is in no report, and core's pass alone would be green
+[[row]]
+kind = "noxml"
+args = ["--", "-Dtest=CalcTest#adds"]
+selection = "-Dtest=CalcTest#adds"
+verdict = "INFRASTRUCTURE FAILURE"
+exit = 2
+passed = 1
+failed = 0
+skipped = 0
+versions = ["maven"]
+failed_stages = ["test"]
+stage_reason = "twin"

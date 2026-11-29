@@ -371,3 +371,47 @@ name = "pair"
 file = "sample/SameNameTest.java"
 line = 15
 message = "e2e-pair"
+
+# The identity scenario, the project merging its reports by display name (mergeReruns) and ignoring its failures: the
+# reports cannot answer for the four tests the listener saw, so the run is no verdict of them, never green
+[[row]]
+kind = "mergeruns"
+args = ["--", ":core:test", "--tests", "sample.SameNameTest"]
+selection = ":core:test --tests sample.SameNameTest"
+verdict = "INFRASTRUCTURE FAILURE"
+exit = 2
+versions = ["gradle", "junit-jupiter", "kotest"]
+stable = true
+failed_stages = ["test"]
+stage_reason = "task :core:test"
+
+# skippedOnRetry fails (e2e-skipretry, line 19), and its retry is skipped by an assumption: one failure, two attempts
+[[row]]
+kind = "skipretry"
+args = ["--", ":core:test", "--tests", "sample.SkipOnRetryTest"]
+selection = ":core:test --tests sample.SkipOnRetryTest"
+verdict = "FAILED"
+exit = 1
+passed = 0
+failed = 1
+skipped = 0
+versions = ["gradle", "junit-jupiter", "kotest"]
+stable = true
+[[row.failure]]
+name = "skippedOnRetry()"
+file = "sample/SkipOnRetryTest.java"
+line = 19
+message = "e2e-skipretry"
+
+# An abbreviated project path (:co is core) narrowed to a method core has not: no test executed
+[[row]]
+kind = "unit"
+args = ["--", ":co:test", "--tests", "sample.CalcTest.missing"]
+selection = ":co:test --tests sample.CalcTest.missing"
+verdict = "NOT GREEN (no test executed)"
+exit = 1
+passed = 0
+failed = 0
+skipped = 0
+versions = ["gradle", "junit-jupiter", "kotest"]
+stable = true

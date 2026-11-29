@@ -3,7 +3,8 @@
 Real projects for every adapter and mutation tool, run through progon on the VMs with one command and compared
 with what their tests are designed to give. Fixtures in `client/tests/fixtures/` prove that an adapter reads a
 recorded report; this set proves that it still works with the tools as they are today: it uses the **latest**
-versions of the test libraries and mutation tools, never pinned ones, and every run prints the versions it used.
+versions of the test libraries and mutation tools, never pinned ones (an external project pinned by commit keeps the versions its sources
+resolve, checked exactly), and every run prints the versions it used.
 A break on a new version is a finding: the adapter is fixed, not the version pinned.
 
 ```sh

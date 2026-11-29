@@ -101,3 +101,30 @@ prepare = [
     '''v=$(gradle --no-daemon -q :kt:dependencyInsight --dependency io.kotest:kotest-runner-junit5-jvm --configuration testRuntimeClasspath | sed -n '1s/^io.kotest:kotest-runner-junit5-jvm:\([^ ]*\).*/\1/p') && [ -n "$v" ] && echo "e2e-version: kotest $v"''',
     '''printf 'package sample;\n\nimport static org.junit.jupiter.api.Assertions.assertTrue;\n\nimport java.util.List;\nimport org.junit.jupiter.api.DynamicTest;\nimport org.junit.jupiter.api.TestFactory;\n\nclass SameNameTest {\n    @TestFactory\n    List<DynamicTest> sameNames() {\n        return List.of(\n            DynamicTest.dynamicTest("same", () -> assertTrue(true)),\n            DynamicTest.dynamicTest("same", () -> assertTrue(true)),\n            DynamicTest.dynamicTest("pair", () -> assertTrue(false, "e2e-pair")),\n            DynamicTest.dynamicTest("pair", () -> assertTrue(true)));\n    }\n}\n' > core/src/test/java/sample/SameNameTest.java''',
 ]
+
+# the identity scenario with the project's own reports.junitXml.mergeReruns and ignoreFailures: Gradle merges the
+# executions of one display name into one case, the failing pair with the passing one; the reports cannot tell the
+# four tests apart, and the build does not fail on its tests
+[kind.mergeruns]
+prepare = [
+    '''v=$(java -version 2>&1 | sed -n '1s/.*version "\([^"]*\)".*/\1/p') && [ -n "$v" ] && echo "e2e-version: java $v"''',
+    '''v=$(gradle --no-daemon --version | awk '/^Gradle /{print $2}') && [ -n "$v" ] && echo "e2e-version: gradle $v"''',
+    '''sed -i 's/junit-bom:[0-9][^"]*"/junit-bom:+"/; s/kotest-\([a-z-]*\):[0-9][^"]*"/kotest-\1:+"/' core/build.gradle.kts twin/build.gradle.kts libs/deep/build.gradle.kts kt/build.gradle.kts''',
+    '''for f in core/build.gradle.kts twin/build.gradle.kts libs/deep/build.gradle.kts kt/build.gradle.kts; do printf '\nconfigurations.all { resolutionStrategy.componentSelection.all { if (Regex("[-.](M|RC|CR|alpha|beta|ea|SNAPSHOT)([-.]?[0-9]+)*$", RegexOption.IGNORE_CASE).containsMatchIn(candidate.version)) reject("not a stable release") } }\n' >> "$f"; done''',
+    '''v=$(gradle --no-daemon -q :core:dependencyInsight --dependency org.junit.jupiter:junit-jupiter-api --configuration testRuntimeClasspath | sed -n '1s/^org.junit.jupiter:junit-jupiter-api:\([^ ]*\).*/\1/p') && [ -n "$v" ] && echo "e2e-version: junit-jupiter $v"''',
+    '''v=$(gradle --no-daemon -q :kt:dependencyInsight --dependency io.kotest:kotest-runner-junit5-jvm --configuration testRuntimeClasspath | sed -n '1s/^io.kotest:kotest-runner-junit5-jvm:\([^ ]*\).*/\1/p') && [ -n "$v" ] && echo "e2e-version: kotest $v"''',
+    '''printf 'package sample;\n\nimport static org.junit.jupiter.api.Assertions.assertTrue;\n\nimport java.util.List;\nimport org.junit.jupiter.api.DynamicTest;\nimport org.junit.jupiter.api.TestFactory;\n\nclass SameNameTest {\n    @TestFactory\n    List<DynamicTest> sameNames() {\n        return List.of(\n            DynamicTest.dynamicTest("same", () -> assertTrue(true)),\n            DynamicTest.dynamicTest("same", () -> assertTrue(true)),\n            DynamicTest.dynamicTest("pair", () -> assertTrue(false, "e2e-pair")),\n            DynamicTest.dynamicTest("pair", () -> assertTrue(true)));\n    }\n}\n' > core/src/test/java/sample/SameNameTest.java''',
+    '''printf '\ntasks.test { reports.junitXml.mergeReruns.set(true); ignoreFailures = true }\n' >> core/build.gradle.kts''',
+]
+
+# a test that fails, then is skipped on its retry (an assumption): its failure stays
+[kind.skipretry]
+prepare = [
+    '''v=$(java -version 2>&1 | sed -n '1s/.*version "\([^"]*\)".*/\1/p') && [ -n "$v" ] && echo "e2e-version: java $v"''',
+    '''v=$(gradle --no-daemon --version | awk '/^Gradle /{print $2}') && [ -n "$v" ] && echo "e2e-version: gradle $v"''',
+    '''sed -i 's/junit-bom:[0-9][^"]*"/junit-bom:+"/; s/kotest-\([a-z-]*\):[0-9][^"]*"/kotest-\1:+"/' core/build.gradle.kts twin/build.gradle.kts libs/deep/build.gradle.kts kt/build.gradle.kts''',
+    '''for f in core/build.gradle.kts twin/build.gradle.kts libs/deep/build.gradle.kts kt/build.gradle.kts; do printf '\nconfigurations.all { resolutionStrategy.componentSelection.all { if (Regex("[-.](M|RC|CR|alpha|beta|ea|SNAPSHOT)([-.]?[0-9]+)*$", RegexOption.IGNORE_CASE).containsMatchIn(candidate.version)) reject("not a stable release") } }\n' >> "$f"; done''',
+    '''v=$(gradle --no-daemon -q :core:dependencyInsight --dependency org.junit.jupiter:junit-jupiter-api --configuration testRuntimeClasspath | sed -n '1s/^org.junit.jupiter:junit-jupiter-api:\([^ ]*\).*/\1/p') && [ -n "$v" ] && echo "e2e-version: junit-jupiter $v"''',
+    '''v=$(gradle --no-daemon -q :kt:dependencyInsight --dependency io.kotest:kotest-runner-junit5-jvm --configuration testRuntimeClasspath | sed -n '1s/^io.kotest:kotest-runner-junit5-jvm:\([^ ]*\).*/\1/p') && [ -n "$v" ] && echo "e2e-version: kotest $v"''',
+    '''printf 'package sample;\n\nimport static org.junit.jupiter.api.Assertions.fail;\n\nimport java.nio.file.Files;\nimport java.nio.file.Path;\nimport org.junit.jupiter.api.Assumptions;\nimport org.junit.jupiter.api.Test;\n\nclass SkipOnRetryTest {\n    @Test\n    void skippedOnRetry() throws Exception {\n        Path marker = Path.of("build", "skip-on-retry");\n        if (Files.exists(marker)) {\n            Assumptions.assumeTrue(false, "skipped on its retry");\n        }\n        Files.createDirectories(marker.getParent());\n        Files.createFile(marker);\n        fail("e2e-skipretry");\n    }\n}\n' > core/src/test/java/sample/SkipOnRetryTest.java''',
+]
