@@ -249,6 +249,8 @@ update.
   longer has it; one stderr line says what it did. A debt whose VM does not answer is kept until the grant has
   surely expired (its lease or activation deadline, plus an hour), then dropped. A sweep takes at most a minute;
   what is left waits for the next command.
+  A client that dies between the acquire's answer and the first write of the debt leaves none: that grant expires
+  at its activation deadline on the VM.
 - `<home>/state/<project>/<kind>/` — the incremental state of mutation tools,
   kept between `--full --baseline` runs (see ["Incremental state"](profiles.md#incremental-state));
   a part of a split run keeps its own under `parts/<key>/`, keyed by its selection.
