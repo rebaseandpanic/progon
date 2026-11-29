@@ -6,7 +6,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
-### Unreleased
+### 0.8.0 - 2026-11-29
 
 - Fixed: every measured mutmut mutant has its source file and line, not only the survivors: killed, timed-out and untested mutants were at line 0, and a method's mutant without a place pointed at a file made of its name (`calc/core/xǁMeterǁ__init____mutmut_1.py`); the runner reads each mutant's file and line from mutmut's own per-file data (the line from the diff, in one process, with a mutmut that keeps no spans), finds a method in its own class and a nested function in its function, and names any mutant whose line cannot be told in a note instead of showing it at line 0 (progon-58)
 - Changed: a mutation run without targets, `--since` and `--full` mutates the diff to the main branch: the fork point of `options.since`, else of `origin/HEAD` (as the branch it points to), `main` or `master`, working tree included, as `--since` does; it says so before it starts (`mutation: the diff since the fork point <commit> of <ref> ...`). Named targets mutate exactly the targets, `--since REF` overrides the base, and the new `--full` mutates everything (the profile's targets). The implicit diff needs one `[[source]]` at `dest = "."` and the fork point in the local history: a shallow clone without it, or a base that does not exist, is a usage error naming `--full`, never another base (progon-46)
