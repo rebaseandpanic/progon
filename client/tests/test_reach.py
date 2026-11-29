@@ -202,10 +202,44 @@ class BlockingTransport(FakeTransport):
         return super().run(host, argv, stdin, stdout, timeout, interrupt)
 
 
+class RecordingMemory(HostMemory):
+    """HostMemory that tells when it has recorded a host's outcome (`failed`, `answered`): a probe acquire does not
+    wait for records it when it ends, in its own thread; a test waits for that, not for a time."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.recorded = []
+        self.changed = threading.Condition()
+
+    def failed(self, host, started, error):
+        result = super().failed(host, started, error)
+        self._note(host, "failed")
+        return result
+
+    def answered(self, host):
+        result = super().answered(host)
+        self._note(host, "answered")
+        return result
+
+    def _note(self, host, kind):
+        with self.changed:
+            self.recorded.append((host, kind))
+            self.changed.notify_all()
+
+    def wait_for(self, host, kind):
+        """Until `host`'s outcome `kind` is recorded; a hang guard, never what the test asserts."""
+        with self.changed:
+            self.changed.wait_for(lambda: (host, kind) in self.recorded, timeout=HANG_GUARD_SECONDS)
+        return (host, kind) in self.recorded
+
+
+HANG_GUARD_SECONDS = 600
+
+
 class ChoiceTest(MemoryCase):
     def servers(self, transport, count=2):
-        memory = self.memory()
-        return [Server(transport, "h%d" % n, ROOT, "vm%d" % n, memory=memory) for n in range(1, count + 1)]
+        self.recorder = RecordingMemory(self.home, now=self.now, rand=lambda low, high: 1.0)
+        return [Server(transport, "h%d" % n, ROOT, "vm%d" % n, memory=self.recorder) for n in range(1, count + 1)]
 
     def test_a_backed_off_host_is_not_asked_and_the_choice_names_it(self):
         self.memory().failed("h2", self.now(), "timeout")
@@ -233,13 +267,19 @@ class ChoiceTest(MemoryCase):
         for host in ("h1", "h2"):
             self.memory().failed(host, self.now(), "timeout")
         self.now.value += 1
+        # h2's probe is held until acquire has chosen h1: its failure comes after, as on a loaded machine
         transport = BlockingTransport({("h1", "status"): status(8, 16384), ("h2", "status"): TIMED_OUT,
-                                       ("h1", "acquire"): ok(grant_id="g", token="t")}, ())
-        chosen, _ = acquire(self.servers(transport), REQUEST)
+                                       ("h1", "acquire"): ok(grant_id="g", token="t")}, ("h2",))
+        try:
+            chosen, _ = acquire(self.servers(transport), REQUEST)
+        finally:
+            transport.release.set()
         self.assertEqual(chosen.label, "vm1")
         self.assertEqual((transport.timeouts[("h1", "status")], transport.timeouts[("h2", "status")]),
                          (server.PROBE_SECONDS, server.PROBE_SECONDS))
         self.assertIsNone(self.memory().state("h1"))
+        # h2's probe ends in its own thread, maybe after acquire chose h1: its failure is recorded then
+        self.assertTrue(self.recorder.wait_for("h2", "failed"))
         self.assertEqual(self.memory().state("h2")["failures"], 2)  # a new attempt that failed again
 
     def test_a_due_probe_does_not_hold_up_a_vm_that_fits(self):
@@ -256,10 +296,7 @@ class ChoiceTest(MemoryCase):
         finally:
             transport.release.set()
         # The probe ends in the background and its answer clears the record.
-        for _ in range(100):
-            if self.memory().state("h2") is None:
-                break
-            threading.Event().wait(0.05)
+        self.assertTrue(self.recorder.wait_for("h2", "answered"))
         self.assertIsNone(self.memory().state("h2"))
 
     def test_a_due_probe_is_waited_for_when_no_other_vm_fits(self):
