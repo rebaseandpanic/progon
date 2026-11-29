@@ -7,11 +7,15 @@ Modes (`[kind.X.options] mode`):
 - `unittest-discover`: `python3 -m unittest discover -s <start> -p <pattern> -v`;
   with narrowing arguments, `python3 -m unittest -v <names or files>` instead.
 - `pytest`: `python3 -m pytest -v --junit-xml=...`, parsed from JUnit XML.
+Both unittest modes run through progon's runner (python_unittest_runner.py), which runs them as those commands do
+and records each failure's exception before unittest formats it.
 
 A file counts only if it ran at least one test that was not skipped; a file
 that crashed before its tests ran is a failure of its own.
 """
 
+import json
+import posixpath
 import re
 from pathlib import Path
 
@@ -139,12 +143,17 @@ class PythonAdapter(Adapter):
             lines.append("{ %s 2>&1; printf '%%s\\n' \"$?\" > \"%s\"; } | progon_progress > \"%s/%s\""
                          % (quote(argv), ctx.exit_file, report, STREAM_FILE))
             return "\n".join(lines)
+        # unittest runs under progon's runner (python_unittest_runner.py): the same run and output, and each failure's
+        # exception as unittest holds it, before it is formatted, in unittest-facts.jsonl
+        runner = "%s/%s" % (report, UNITTEST_RUNNER)
+        lines += ["cat > \"%s\" <<'PROGON_PY_EOF'" % runner, resource_text(UNITTEST_RUNNER).rstrip("\n"),
+                  "PROGON_PY_EOF", 'export PROGON_UNITTEST_FACTS="%s/%s"' % (report, FACTS_FILE)]
         if options["mode"] == "unittest-discover":
             if selection["paths"]:
                 # Narrowed: unittest takes modules, classes, test ids or file paths directly.
-                argv = [options["python"], "-m", "unittest", "-v"] + options["args"] + selection["paths"]
+                argv = [options["python"], runner, "-v"] + options["args"] + selection["paths"]
             else:
-                argv = [options["python"], "-m", "unittest", "discover", "-s", options["start"], "-p",
+                argv = [options["python"], runner, "discover", "-s", options["start"], "-p",
                         options["pattern"], "-v"] + options["args"]
             lines.append("{ printf '%s%%s\\n' %s; %s 2>&1; rc=$?; printf '\\n%s%%s\\n' \"$rc\";"
                          " printf '%%s\\n' \"$rc\" > \"%s\"; } | progon_progress > \"%s/%s\""
@@ -163,9 +172,10 @@ class PythonAdapter(Adapter):
             lines.append("find %s -type f -name %s | LC_ALL=C sort > %s"
                          % (quote([options["start"]]), quote([options["pattern"]]), quote([files_list])))
         # stdin of the loop is the file list: the tests must not read it.
-        run = _with_timeout([options["python"], '"$f"'] + options["args"], profile.test_timeout_seconds, raw_index=1,
-                            stdin_null=True)
-        lines.append("{ all=0; while IFS= read -r f; do printf '%s%%s\\n' \"$f\"; %s 2>&1; rc=$?;"
+        run = _with_timeout([options["python"], runner, "--file", '"$f"'] + options["args"], profile.test_timeout_seconds,
+                            raw_index=3, stdin_null=True)
+        lines.append("{ all=0; while IFS= read -r f; do printf '%s%%s\\n' \"$f\"; PROGON_UNITTEST_FILE=\"$f\";"
+                     " export PROGON_UNITTEST_FILE; %s 2>&1; rc=$?;"
                      " printf '\\n%s%%s\\n' \"$rc\"; if [ \"$rc\" -ne 0 ]; then all=1; fi; done < %s;"
                      " printf '%%s\\n' \"$all\" > \"%s\"; } | progon_progress > \"%s/%s\""
                      % (FILE_MARK, run, EXIT_MARK, quote([files_list]), ctx.exit_file, report, STREAM_FILE))
@@ -182,7 +192,8 @@ class PythonAdapter(Adapter):
             return tests, [], None
         stream = report_dir / STREAM_FILE
         text = stream.read_text(errors="replace") if stream.is_file() else ""
-        return parse_stream(text, by_module=options["mode"] == "unittest-discover"), [], None
+        return (parse_stream(text, by_module=options["mode"] == "unittest-discover",
+                             facts=read_facts(report_dir / FACTS_FILE)), [], None)
 
 
 def _with_timeout(argv, seconds, raw_index=None, stdin_null=False):
@@ -305,6 +316,8 @@ def _traceback(body):
             match = FRAME_RE.match(view(body[index]))
             if match:
                 frames.append((match.group(1), int(match.group(2))))
+            elif not frames and body[index].strip():
+                break  # indented, but no frame before it: an exception printed without frames (a group's `| `)
             index += 1
         start = index
         following = None
@@ -317,7 +330,7 @@ def _traceback(body):
                 break
             cursor += 1
         end = len(body) if following is None else cursor - 1
-        exception = [view(body[start]).rstrip()] if start < len(body) else []
+        exception = [MARGIN_RE.sub("", body[start], count=1).strip()] if start < len(body) else []
         exception += [line.rstrip() for line in body[start + 1:end]]
         while exception and not exception[-1].strip():
             exception.pop()
@@ -365,8 +378,38 @@ def _module_of(desc):
     return ".".join(parts[:-2]) if len(parts) > 2 else None
 
 
-def parse_stream(text, by_module=False):
-    """unittest verbose stream → tests. With `by_module` (discover mode) the suite is each test's module."""
+UNITTEST_RUNNER = "python_unittest_runner.py"
+REPO_PREFIX = "/work/repo/"
+FACTS_FILE = "unittest-facts.jsonl"
+
+
+def read_facts(path):
+    """{(file, short name): (message, place)} of the failures progon's unittest runner recorded; {} without them."""
+    facts = {}
+    if not Path(path).is_file():
+        return facts
+    for line in Path(path).read_text(errors="replace").splitlines():
+        try:
+            fact = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(fact, dict) or not isinstance(fact.get("test"), str):
+            continue
+        place = (None, None)
+        for frame in fact.get("frames") or []:  # the deepest frame in the repository
+            path_, number = frame[0], frame[1]
+            if path_.startswith(REPO_PREFIX):
+                path_ = path_[len(REPO_PREFIX):]
+            if not path_.startswith("/"):
+                place = (posixpath.normpath(path_), number)
+        facts.setdefault((fact.get("file") or "", _short_name(fact["test"])), (fact.get("message") or None, place))
+    return facts
+
+
+def parse_stream(text, by_module=False, facts=None):
+    """unittest verbose stream → tests. With `by_module` (discover mode) the suite is each test's module. `facts`
+    (read_facts): a failure's message and place as unittest held them, where progon's runner recorded them; the
+    text of the report is read for the others."""
     tests = []
     for file, lines, exit_code in _split_blocks(text):
         first_index = len(tests)
@@ -427,6 +470,9 @@ def parse_stream(text, by_module=False):
                 status = model.FAILED
                 kind, body = details.get(name, (None, []))
                 message, trace, file_path, line_no = _failure_fields(body)
+                fact = (facts or {}).get((file, name)) or (facts or {}).get(("", name))
+                if fact is not None:
+                    message, (file_path, line_no) = fact
                 if result == "unexpected success":
                     message = "unexpected success"
             if status != model.SKIPPED:

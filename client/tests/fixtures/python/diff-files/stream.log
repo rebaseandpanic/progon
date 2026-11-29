@@ -1,12 +1,19 @@
 PROGON-FILE tests/broken_import_test.py
 Traceback (most recent call last):
-  File "/work/repo/tests/broken_import_test.py", line 2, in <module>
+  File "/work/results/python/python_unittest_runner.py", line 58, in <module>
+    runpy.run_path(path, run_name="__main__")
+    ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<frozen runpy>", line 292, in run_path
+  File "<frozen runpy>", line 97, in _run_module_code
+  File "<frozen runpy>", line 87, in _run_code
+  File "tests/broken_import_test.py", line 2, in <module>
     import e2e_no_such_module  # noqa: F401
     ^^^^^^^^^^^^^^^^^^^^^^^^^
 ModuleNotFoundError: No module named 'e2e_no_such_module'
 
 PROGON-EXIT 1
 PROGON-FILE tests/diff_test.py
+test_cause_with_traceback (__main__.DiffTest.test_cause_with_traceback) ... FAIL
 test_chained (__main__.DiffTest.test_chained) ... FAIL
 test_error (__main__.DiffTest.test_error) ... ERROR
 test_group (__main__.DiffTest.test_group) ... ERROR
@@ -16,7 +23,7 @@ test_nested_chain (__main__.DiffTest.test_nested_chain) ... FAIL
 test_passes (__main__.DiffTest.test_passes) ... ok
 test_plain (__main__.DiffTest.test_plain) ... FAIL
 test_printed_chain (__main__.DiffTest.test_printed_chain) ... Traceback (most recent call last):
-  File "/work/repo/tests/diff_test.py", line 54, in test_printed_chain
+  File "tests/diff_test.py", line 54, in test_printed_chain
     int("e2e-printed-cause")
     ~~~^^^^^^^^^^^^^^^^^^^^^
 ValueError: invalid literal for int() with base 10: 'e2e-printed-cause'
@@ -24,7 +31,7 @@ ValueError: invalid literal for int() with base 10: 'e2e-printed-cause'
 The above exception was the direct cause of the following exception:
 
 Traceback (most recent call last):
-  File "/work/repo/tests/diff_test.py", line 56, in test_printed_chain
+  File "tests/diff_test.py", line 56, in test_printed_chain
     raise RuntimeError("e2e-printed") from exc
 RuntimeError: e2e-printed
 FAIL
@@ -35,7 +42,7 @@ test_tuple (__main__.DiffTest.test_tuple) ... FAIL
 ERROR: test_error (__main__.DiffTest.test_error)
 ----------------------------------------------------------------------
 Traceback (most recent call last):
-  File "/work/repo/tests/diff_test.py", line 19, in test_error
+  File "tests/diff_test.py", line 19, in test_error
     {}["missing"]
     ~~^^^^^^^^^^^
 KeyError: 'missing'
@@ -44,7 +51,7 @@ KeyError: 'missing'
 ERROR: test_group (__main__.DiffTest.test_group)
 ----------------------------------------------------------------------
   + Exception Group Traceback (most recent call last):
-  |   File "/work/repo/tests/diff_test.py", line 38, in test_group
+  |   File "tests/diff_test.py", line 38, in test_group
   |     raise ExceptionGroup("e2e-group", [KeyError("e2e-member")])
   | ExceptionGroup: e2e-group (1 sub-exception)
   +-+---------------- 1 ----------------
@@ -52,10 +59,40 @@ ERROR: test_group (__main__.DiffTest.test_group)
     +------------------------------------
 
 ======================================================================
+FAIL: test_cause_with_traceback (__main__.DiffTest.test_cause_with_traceback)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "tests/diff_test.py", line 65, in test_cause_with_traceback
+    int("e2e-inner-cause")
+    ~~~^^^^^^^^^^^^^^^^^^^
+ValueError: invalid literal for int() with base 10: 'e2e-inner-cause'
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "tests/diff_test.py", line 67, in test_cause_with_traceback
+    raise RuntimeError("e2e-cause-text\n" + traceback.format_exc())
+RuntimeError: e2e-cause-text
+Traceback (most recent call last):
+  File "tests/diff_test.py", line 65, in test_cause_with_traceback
+    int("e2e-inner-cause")
+    ~~~^^^^^^^^^^^^^^^^^^^
+ValueError: invalid literal for int() with base 10: 'e2e-inner-cause'
+
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "tests/diff_test.py", line 69, in test_cause_with_traceback
+    self.fail("e2e-outer-after-cause")
+    ~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: e2e-outer-after-cause
+
+======================================================================
 FAIL: test_chained (__main__.DiffTest.test_chained)
 ----------------------------------------------------------------------
 Traceback (most recent call last):
-  File "/work/repo/tests/diff_test.py", line 33, in test_chained
+  File "tests/diff_test.py", line 33, in test_chained
     {}["e2e-cause"]
     ~~^^^^^^^^^^^^^
 KeyError: 'e2e-cause'
@@ -63,7 +100,7 @@ KeyError: 'e2e-cause'
 The above exception was the direct cause of the following exception:
 
 Traceback (most recent call last):
-  File "/work/repo/tests/diff_test.py", line 35, in test_chained
+  File "tests/diff_test.py", line 35, in test_chained
     raise AssertionError("e2e-effect") from exc
 AssertionError: e2e-effect
 
@@ -71,7 +108,7 @@ AssertionError: e2e-effect
 FAIL: test_list (__main__.DiffTest.test_list)
 ----------------------------------------------------------------------
 Traceback (most recent call last):
-  File "/work/repo/tests/diff_test.py", line 13, in test_list
+  File "tests/diff_test.py", line 13, in test_list
     self.assertEqual([1, 2, 3], [1, 2, 4])
     ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^
 AssertionError: Lists differ: [1, 2, 3] != [1, 2, 4]
@@ -91,7 +128,7 @@ First differing element 2:
 FAIL: test_nested (__main__.DiffTest.test_nested)
 ----------------------------------------------------------------------
 Traceback (most recent call last):
-  File "/work/repo/tests/diff_test.py", line 27, in test_nested
+  File "tests/diff_test.py", line 27, in test_nested
     int("e2e-inner")
     ~~~^^^^^^^^^^^^^
 ValueError: invalid literal for int() with base 10: 'e2e-inner'
@@ -99,12 +136,12 @@ ValueError: invalid literal for int() with base 10: 'e2e-inner'
 During handling of the above exception, another exception occurred:
 
 Traceback (most recent call last):
-  File "/work/repo/tests/diff_test.py", line 29, in test_nested
+  File "tests/diff_test.py", line 29, in test_nested
     self.fail("e2e-outer\n" + traceback.format_exc())
     ~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 AssertionError: e2e-outer
 Traceback (most recent call last):
-  File "/work/repo/tests/diff_test.py", line 27, in test_nested
+  File "tests/diff_test.py", line 27, in test_nested
     int("e2e-inner")
     ~~~^^^^^^^^^^^^^
 ValueError: invalid literal for int() with base 10: 'e2e-inner'
@@ -114,7 +151,7 @@ ValueError: invalid literal for int() with base 10: 'e2e-inner'
 FAIL: test_nested_chain (__main__.DiffTest.test_nested_chain)
 ----------------------------------------------------------------------
 Traceback (most recent call last):
-  File "/work/repo/tests/diff_test.py", line 44, in test_nested_chain
+  File "tests/diff_test.py", line 44, in test_nested_chain
     int("e2e-cause")
     ~~~^^^^^^^^^^^^^
 ValueError: invalid literal for int() with base 10: 'e2e-cause'
@@ -122,19 +159,19 @@ ValueError: invalid literal for int() with base 10: 'e2e-cause'
 The above exception was the direct cause of the following exception:
 
 Traceback (most recent call last):
-  File "/work/repo/tests/diff_test.py", line 46, in test_nested_chain
+  File "tests/diff_test.py", line 46, in test_nested_chain
     raise RuntimeError("e2e-wrapped") from exc
 RuntimeError: e2e-wrapped
 
 During handling of the above exception, another exception occurred:
 
 Traceback (most recent call last):
-  File "/work/repo/tests/diff_test.py", line 48, in test_nested_chain
+  File "tests/diff_test.py", line 48, in test_nested_chain
     self.fail("e2e-outer-chain\n" + traceback.format_exc())
     ~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 AssertionError: e2e-outer-chain
 Traceback (most recent call last):
-  File "/work/repo/tests/diff_test.py", line 44, in test_nested_chain
+  File "tests/diff_test.py", line 44, in test_nested_chain
     int("e2e-cause")
     ~~~^^^^^^^^^^^^^
 ValueError: invalid literal for int() with base 10: 'e2e-cause'
@@ -142,7 +179,7 @@ ValueError: invalid literal for int() with base 10: 'e2e-cause'
 The above exception was the direct cause of the following exception:
 
 Traceback (most recent call last):
-  File "/work/repo/tests/diff_test.py", line 46, in test_nested_chain
+  File "tests/diff_test.py", line 46, in test_nested_chain
     raise RuntimeError("e2e-wrapped") from exc
 RuntimeError: e2e-wrapped
 
@@ -151,7 +188,7 @@ RuntimeError: e2e-wrapped
 FAIL: test_plain (__main__.DiffTest.test_plain)
 ----------------------------------------------------------------------
 Traceback (most recent call last):
-  File "/work/repo/tests/diff_test.py", line 16, in test_plain
+  File "tests/diff_test.py", line 16, in test_plain
     self.assertTrue(1 > 2, "one is not above two")
     ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 AssertionError: False is not true : one is not above two
@@ -160,7 +197,7 @@ AssertionError: False is not true : one is not above two
 FAIL: test_printed_chain (__main__.DiffTest.test_printed_chain)
 ----------------------------------------------------------------------
 Traceback (most recent call last):
-  File "/work/repo/tests/diff_test.py", line 59, in test_printed_chain
+  File "tests/diff_test.py", line 59, in test_printed_chain
     self.assertEqual("e2e-after-print", "other")
     ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 AssertionError: 'e2e-after-print' != 'other'
@@ -172,7 +209,7 @@ AssertionError: 'e2e-after-print' != 'other'
 FAIL: test_string (__main__.DiffTest.test_string)
 ----------------------------------------------------------------------
 Traceback (most recent call last):
-  File "/work/repo/tests/diff_test.py", line 10, in test_string
+  File "tests/diff_test.py", line 10, in test_string
     self.assertEqual("first line\nsecond line\n", "first line\nsecond lime\n")
     ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 AssertionError: 'first line\nsecond line\n' != 'first line\nsecond lime\n'
@@ -187,7 +224,7 @@ AssertionError: 'first line\nsecond line\n' != 'first line\nsecond lime\n'
 FAIL: test_tuple (__main__.DiffTest.test_tuple)
 ----------------------------------------------------------------------
 Traceback (most recent call last):
-  File "/work/repo/tests/diff_test.py", line 7, in test_tuple
+  File "tests/diff_test.py", line 7, in test_tuple
     self.assertEqual(("e2e-pair", 2 + 2), ("e2e-pair", 5))
     ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 AssertionError: Tuples differ: ('e2e-pair', 4) != ('e2e-pair', 5)
@@ -204,14 +241,23 @@ First differing element 1:
 
 
 ----------------------------------------------------------------------
-Ran 11 tests in 0.003s
+Ran 12 tests in 0.005s
 
-FAILED (failures=8, errors=2)
+FAILED (failures=9, errors=2)
 
 PROGON-EXIT 1
 PROGON-FILE tests/frameless_test.py
 test_frameless (__main__.FramelessTest.test_frameless) ... FAIL
 test_frameless_chain (__main__.FramelessTest.test_frameless_chain) ... FAIL
+test_frameless_group (__main__.FramelessTest.test_frameless_group) ... ERROR
+
+======================================================================
+ERROR: test_frameless_group (__main__.FramelessTest.test_frameless_group)
+----------------------------------------------------------------------
+  | ExceptionGroup: e2e-frameless-group (1 sub-exception)
+  +-+---------------- 1 ----------------
+    | KeyError: 'e2e-group-member'
+    +------------------------------------
 
 ======================================================================
 FAIL: test_frameless (__main__.FramelessTest.test_frameless)
@@ -234,15 +280,21 @@ The above exception was the direct cause of the following exception:
 AssertionError: e2e-last
 
 ----------------------------------------------------------------------
-Ran 2 tests in 0.000s
+Ran 3 tests in 0.001s
 
-FAILED (failures=2)
+FAILED (failures=2, errors=1)
 
 PROGON-EXIT 1
 PROGON-FILE tests/print_then_broken_test.py
 e2e preparing the module
 Traceback (most recent call last):
-  File "/work/repo/tests/print_then_broken_test.py", line 3, in <module>
+  File "/work/results/python/python_unittest_runner.py", line 58, in <module>
+    runpy.run_path(path, run_name="__main__")
+    ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<frozen runpy>", line 292, in run_path
+  File "<frozen runpy>", line 97, in _run_module_code
+  File "<frozen runpy>", line 87, in _run_code
+  File "tests/print_then_broken_test.py", line 3, in <module>
     import e2e_missing_after_print  # noqa: E402,F401
     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 ModuleNotFoundError: No module named 'e2e_missing_after_print'

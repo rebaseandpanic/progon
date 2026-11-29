@@ -1,6 +1,12 @@
 PROGON-FILE tests/broken_import_test.py
 Traceback (most recent call last):
-  File "/work/repo/tests/broken_import_test.py", line 2, in <module>
+  File "/work/results/python/python_unittest_runner.py", line 58, in <module>
+    runpy.run_path(path, run_name="__main__")
+    ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<frozen runpy>", line 292, in run_path
+  File "<frozen runpy>", line 97, in _run_module_code
+  File "<frozen runpy>", line 87, in _run_code
+  File "tests/broken_import_test.py", line 2, in <module>
     import e2e_no_such_module  # noqa: F401
     ^^^^^^^^^^^^^^^^^^^^^^^^^
 ModuleNotFoundError: No module named 'e2e_no_such_module'
@@ -23,7 +29,13 @@ PROGON-EXIT 2
 PROGON-FILE tests/print_then_broken_test.py
 e2e preparing the module
 Traceback (most recent call last):
-  File "/work/repo/tests/print_then_broken_test.py", line 3, in <module>
+  File "/work/results/python/python_unittest_runner.py", line 58, in <module>
+    runpy.run_path(path, run_name="__main__")
+    ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<frozen runpy>", line 292, in run_path
+  File "<frozen runpy>", line 97, in _run_module_code
+  File "<frozen runpy>", line 87, in _run_code
+  File "tests/print_then_broken_test.py", line 3, in <module>
     import e2e_missing_after_print  # noqa: E402,F401
     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 ModuleNotFoundError: No module named 'e2e_missing_after_print'

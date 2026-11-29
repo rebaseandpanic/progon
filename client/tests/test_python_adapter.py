@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 
 from progon import model
-from progon.adapters.python import PythonAdapter, parse_stream
+from progon.adapters.python import FACTS_FILE, PythonAdapter, parse_stream, read_facts
 from progon.errors import UsageError
 from progon.script import _progress_function
 
@@ -212,6 +212,8 @@ class DiffMessageTest(unittest.TestCase):
         "DiffTest.test_printed_chain": ("AssertionError", "e2e-after-print", ("tests/diff_test.py", 59)),
         "FramelessTest.test_frameless": ("AssertionError", "e2e-frameless", (None, None)),
         "FramelessTest.test_frameless_chain": ("AssertionError", "e2e-last", (None, None)),
+        "DiffTest.test_cause_with_traceback": ("AssertionError", "e2e-outer-after-cause", ("tests/diff_test.py", 69)),
+        "FramelessTest.test_frameless_group": ("ExceptionGroup", "e2e-frameless-group", (None, None)),
     }
     IMPORTS = {  # the modules that cannot be imported, as each mode reports them: (name, first line, place)
         True: [("_FailedTest.broken_import_test", "ImportError: Failed to import test module: broken_import_test",
@@ -225,8 +227,11 @@ class DiffMessageTest(unittest.TestCase):
     }
     MODES = (("diff-discover", True), ("diff-files", False), ("diff-buffered", True))
 
-    def failed(self, name, discover):
-        tests = parse_stream((FIXTURES / name / "stream.log").read_text(), by_module=discover)
+    def failed(self, name, discover, facts=True):
+        """The failures as the adapter reads them: with the facts progon's unittest runner recorded, or (facts=False)
+        from the report's text alone, as for a file that runs its tests with a runner of its own."""
+        tests = parse_stream((FIXTURES / name / "stream.log").read_text(), by_module=discover,
+                             facts=read_facts(FIXTURES / name / FACTS_FILE) if facts else None)
         return [t for t in tests if t["status"] == model.FAILED]
 
     def test_the_first_line_is_the_exception_in_every_mode(self):
@@ -262,8 +267,25 @@ class DiffMessageTest(unittest.TestCase):
             self.assertNotIn("e2e-cause", failed["DiffTest.test_chained"])
 
     def test_output_captured_under_the_traceback_stays_below_its_exception(self):
-        failed = {t["name"]: t["message"] for t in self.failed("diff-buffered", True)}
-        self.assertIn("e2e-printed", failed["DiffTest.test_printed_chain"])
+        failed = {t["name"]: t for t in self.failed("diff-buffered", True)}
+        self.assertTrue(failed["DiffTest.test_printed_chain"]["message"].startswith("AssertionError:"))
+        self.assertIn("e2e-printed", failed["DiffTest.test_printed_chain"]["trace"])  # the whole report, as printed
+
+    def test_from_the_text_alone_where_the_runner_is_not_progons(self):
+        failed = {t["name"]: t for t in self.failed("diff-discover", True, facts=False)}
+        for test in ("DiffTest.test_tuple", "DiffTest.test_nested_chain", "DiffTest.test_chained",
+                     "FramelessTest.test_frameless_chain", "FramelessTest.test_frameless_group"):
+            kind, value, place = self.FIRST_LINES[test]
+            with self.subTest(test=test):
+                first = failed[test]["message"].splitlines()[0]
+                self.assertTrue(first.startswith(kind + ":") and value in first, first)
+                self.assertEqual((failed[test].get("filePath"), failed[test].get("line")), place)
+        with self.subTest("a cause whose message holds a traceback: the documented reading, nothing lost"):
+            # the text cannot tell the cause's embedded traceback from the chain: the cause is read, and the
+            # failure's own exception line stays in the message (client/docs/adapters.md)
+            message = failed["DiffTest.test_cause_with_traceback"]["message"]
+            self.assertTrue(message.startswith("RuntimeError: e2e-cause-text"), message.splitlines()[0])
+            self.assertIn("AssertionError: e2e-outer-after-cause", message)
 
     def test_a_file_unittest_refuses_to_run_says_why_first(self):
         failed = self.failed("diff-badarg", False)

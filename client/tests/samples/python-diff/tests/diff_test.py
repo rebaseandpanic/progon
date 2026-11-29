@@ -58,6 +58,16 @@ class DiffTest(unittest.TestCase):
             traceback.print_exc(file=__import__("sys").stdout)
         self.assertEqual("e2e-after-print", "other")
 
+    def test_cause_with_traceback(self):
+        import traceback
+        try:
+            try:
+                int("e2e-inner-cause")
+            except ValueError:
+                raise RuntimeError("e2e-cause-text\n" + traceback.format_exc())
+        except RuntimeError:
+            self.fail("e2e-outer-after-cause")
+
 
 if __name__ == "__main__":
     unittest.main()

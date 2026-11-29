@@ -256,7 +256,14 @@ awk filter through the generated shell function.
 
 ## The Python adapter: a unittest failure's message (`progon/adapters/python.py`)
 
-unittest prints a failure as text, and the adapter reads it back (`_traceback`): from the left, a section is a
+unittest runs under progon's runner (`python_unittest_runner.py`, written next to the results): the same run and
+output as `python -m unittest` or `python FILE`, with a result that also writes each failure's exception as unittest
+holds it, before formatting it, to `unittest-facts.jsonl`: its own lines (`traceback.format_exception_only`, an
+exception group's members below its line) and the frames unittest shows. The adapter takes a failure's message and
+place from there. A file whose tests run with a runner of their own (passed to `unittest.main`) writes none, and
+for its failures, and for a file that fails before its tests, the adapter reads the text.
+
+The text is read back (`_traceback`): from the left, a section is a
 traceback header (or none, for an exception CPython prints without frames), its frames (the indented lines after
 it), its exception line and that exception's message. A chain line between empty lines (`raise ... from`, an
 exception raised while handling another) starts the next section; the last section read is the failure: its
@@ -265,7 +272,10 @@ traceback, captured output), and the place is its deepest frame in the repositor
 traceback header (a `traceback.format_exc()` in it) or the output `-b` captured (`Stdout:`, `Stderr:` after an
 empty line), the rest is that message, whatever chains it holds. The text cannot tell one case apart: a message
 that holds a whole chain without a header before it (a chain line between empty lines in the message's own text)
-is read as unittest's chain, and its last exception is taken for the failure, with its frames. A file that fails
+is read as unittest's chain, and its last exception is taken for the failure, with its frames; and a cause whose
+own message holds a traceback stops the reading there: the cause is taken for the failure, and the failure's own
+exception line stays in the message, not lost. An exception printed without frames (also an exception group, whose
+lines have a `| ` margin) is its section's exception line. A file that fails
 before its tests is read from its first traceback header or frame line (the file may print before it); without one
 (unittest refusing its arguments), the output's last line, which says why, comes first.
 
