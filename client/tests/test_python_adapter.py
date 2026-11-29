@@ -191,3 +191,34 @@ class PythonProgressTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DiffMessageTest(unittest.TestCase):
+    """A failure's message starts with its exception line, a diff unittest prints after it stays below it. Real
+    output of tests/samples/python-diff (tests/diff_test.py) in both unittest modes; each test is written to fail
+    with a value of its own on that line."""
+
+    FIRST_LINES = {  # test: (exception type, a value the test itself puts on the line), and its assertion line
+        "DiffTest.test_tuple": ("AssertionError", "e2e-pair", 7),
+        "DiffTest.test_string": ("AssertionError", "second lime", 10),
+        "DiffTest.test_list": ("AssertionError", "[1, 2, 4]", 13),
+        "DiffTest.test_plain": ("AssertionError", "one is not above two", 16),
+        "DiffTest.test_error": ("KeyError", "missing", 19),
+    }
+
+    def test_the_first_line_is_the_exception_in_both_modes(self):
+        for name, discover in (("diff-discover", True), ("diff-files", False)):
+            tests = parse_stream((FIXTURES / name / "stream.log").read_text(), by_module=discover)
+            failed = {t["name"]: t for t in tests if t["status"] == model.FAILED}
+            self.assertEqual(sorted(failed), sorted(self.FIRST_LINES))
+            for test, (kind, value, line) in self.FIRST_LINES.items():
+                with self.subTest(mode=name, test=test):
+                    first = failed[test]["message"].splitlines()[0]
+                    self.assertTrue(first.startswith(kind + ":"), first)
+                    self.assertIn(value, first)
+                    self.assertEqual((failed[test]["filePath"], failed[test]["line"]), ("tests/diff_test.py", line))
+
+    def test_the_diff_stays_in_the_message(self):
+        tests = parse_stream((FIXTURES / "diff-discover" / "stream.log").read_text(), by_module=True)
+        tuple_test = next(t for t in tests if t["name"] == "DiffTest.test_tuple")
+        self.assertIn("+ ('e2e-pair', 5)", tuple_test["message"].splitlines())

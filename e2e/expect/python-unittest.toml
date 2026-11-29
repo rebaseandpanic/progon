@@ -11,11 +11,6 @@ passed = 2
 failed = 1
 skipped = 1
 versions = ["Python"]
-[row.known]
-reason = "unittest takes a diff line, not the AssertionError line, as the first message line"
-mismatches = [
-    "failure CalcTest.test_pair: first message line expected to contain 'e2e-pair', got '?              ^'",
-]
 [[row.failure]]
 name = "CalcTest.test_pair"
 file = "tests/test_calc.py"

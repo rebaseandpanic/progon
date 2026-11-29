@@ -254,10 +254,31 @@ def _details(lines):
     return details
 
 
+def _exception_lines(body):
+    """The exception a traceback ends with, its first line first: the lines after the last frame's indented source
+    and marker lines. An assertion's diff (`- (...)`, `?  ^`) follows its `AssertionError: ...` line and stays below
+    it. Without a frame, the last non-empty line."""
+    last = None
+    for index, entry in enumerate(body):
+        if FRAME_RE.match(entry):
+            last = index
+    if last is None:
+        found = next((l.strip() for l in reversed(body) if l.strip()), None)
+        return [found] if found else []
+    index = last + 1
+    while index < len(body) and (body[index].startswith((" ", "\t")) or not body[index].strip()):
+        index += 1
+    lines = [l.rstrip() for l in body[index:]]
+    while lines and not lines[-1].strip():
+        lines.pop()
+    return lines
+
+
 def _failure_fields(body):
     while body and not body[-1].strip():
         body = body[:-1]
-    message = next((l.strip() for l in reversed(body) if l.strip()), None)
+    exception = _exception_lines(body)
+    message = "\n".join(exception) if exception else None
     file_path = line = None
     for entry in body:
         match = FRAME_RE.match(entry)

@@ -1,0 +1,87 @@
+PROGON-FILE tests
+test_error (diff_test.DiffTest.test_error) ... ERROR
+test_list (diff_test.DiffTest.test_list) ... FAIL
+test_passes (diff_test.DiffTest.test_passes) ... ok
+test_plain (diff_test.DiffTest.test_plain) ... FAIL
+test_string (diff_test.DiffTest.test_string) ... FAIL
+test_tuple (diff_test.DiffTest.test_tuple) ... FAIL
+
+======================================================================
+ERROR: test_error (diff_test.DiffTest.test_error)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/work/repo/tests/diff_test.py", line 19, in test_error
+    {}["missing"]
+    ~~^^^^^^^^^^^
+KeyError: 'missing'
+
+======================================================================
+FAIL: test_list (diff_test.DiffTest.test_list)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/work/repo/tests/diff_test.py", line 13, in test_list
+    self.assertEqual([1, 2, 3], [1, 2, 4])
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Lists differ: [1, 2, 3] != [1, 2, 4]
+
+First differing element 2:
+3
+4
+
+- [1, 2, 3]
+?        ^
+
++ [1, 2, 4]
+?        ^
+
+
+======================================================================
+FAIL: test_plain (diff_test.DiffTest.test_plain)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/work/repo/tests/diff_test.py", line 16, in test_plain
+    self.assertTrue(1 > 2, "one is not above two")
+    ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: False is not true : one is not above two
+
+======================================================================
+FAIL: test_string (diff_test.DiffTest.test_string)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/work/repo/tests/diff_test.py", line 10, in test_string
+    self.assertEqual("first line\nsecond line\n", "first line\nsecond lime\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'first line\nsecond line\n' != 'first line\nsecond lime\n'
+  first line
+- second line
+?          ^
++ second lime
+?          ^
+
+
+======================================================================
+FAIL: test_tuple (diff_test.DiffTest.test_tuple)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/work/repo/tests/diff_test.py", line 7, in test_tuple
+    self.assertEqual(("e2e-pair", 2 + 2), ("e2e-pair", 5))
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Tuples differ: ('e2e-pair', 4) != ('e2e-pair', 5)
+
+First differing element 1:
+4
+5
+
+- ('e2e-pair', 4)
+?              ^
+
++ ('e2e-pair', 5)
+?              ^
+
+
+----------------------------------------------------------------------
+Ran 6 tests in 0.001s
+
+FAILED (failures=4, errors=1)
+
+PROGON-EXIT 1
