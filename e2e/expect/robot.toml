@@ -6,6 +6,7 @@ project = "robot"
 [[row]]
 kind = "unit"
 args = ["--", "--exclude", "hang"]
+selection = "--exclude hang tests"
 verdict = "FAILED"
 exit = 1
 passed = 2

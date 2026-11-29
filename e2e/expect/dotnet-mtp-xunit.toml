@@ -1,5 +1,5 @@
 # xUnit v3 on MTP, client/tests/samples/dotnet-mtp (Sample.Mtp.Tests), HangsForever left out by its trait: as the
-# xUnit project of dotnet-vstest (Assert.Equal takes no message; Calculator.Divide is at line 9).
+# xUnit project of dotnet-vstest (Calculator.Divide is at line 9).
 project = "dotnet-mtp-xunit"
 
 [[row]]
@@ -14,15 +14,17 @@ versions = ["dotnet", "xunit.v3.mtp-v2", "Microsoft.Testing.Extensions.HangDump"
 name = "AddFails"
 file = "Sample.Mtp.Tests/CalculatorTests.cs"
 line = 18
+message = "e2e-add"
 [[row.failure]]
 name = "DivideTheory*4*2*3*"
 file = "Sample.Mtp.Tests/CalculatorTests.cs"
 line = 26
+message = "e2e-divide"
 [[row.failure]]
 name = "Throws"
 file = "Sample.Mtp.Tests/CalculatorTests.cs"
 line = 9
-message = "divide by zero"
+message = "e2e-divide-by-zero"
 [[row.skip]]
 name = "Skipped"
 reason = "not today"

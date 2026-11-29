@@ -23,6 +23,7 @@ reason = "not today"
 [[row]]
 kind = "unit"
 args = ["-k", "no_such_test"]
+selection = "pt -k no_such_test"
 verdict = "NOT GREEN (no test executed)"
 exit = 1
 passed = 0

@@ -1,11 +1,10 @@
 # .NET on VSTest, client/tests/samples/dotnet-frameworks: in each project AddPasses, DivideTheory(2, 1, 2) and
-# GreeterTests.Greets pass; AddFails fails at its assertion, with the message "e2e-add" on the first line where the
-# framework puts it there (NUnit; MSTest's first line is its own "Assertion failed. ...", the test's message comes after
-# it); DivideTheory(4, 2, 3) fails at its assertion (its name holds 4, 2 and 3 as each framework writes them); Throws
-# fails in Calculator.Divide (the first frame in the snapshot, line 8, or 9 in the xUnit project) with .NET's
-# DivideByZeroException, "Attempted to divide by zero.", on its first message line (MSTest's first line is its own
-# "Test method ... threw exception:", the exception below it); Skipped skips ("not today"). xUnit's Assert.Equal takes no message, and
-# its first line is the framework's own text: no marker is expected there.
+# GreeterTests.Greets pass; AddFails fails at its assertion with the test's own text "e2e-add"; DivideTheory(4, 2, 3)
+# fails at its assertion with "e2e-divide" (its name holds 4, 2 and 3 as each framework writes them); Throws fails in
+# Calculator.Divide (the first frame in the snapshot, line 8, or 9 in the xUnit project), which throws
+# DivideByZeroException("e2e-divide-by-zero"); Skipped skips ("not today"). NUnit and xUnit (Assert.True's message)
+# put the test's text on the message's first line; MSTest puts its own first ("Assertion failed. ...", "Test method
+# ... threw exception:"), the test's text below it.
 project = "dotnet-vstest"
 
 [[row]]
@@ -25,11 +24,12 @@ message = "e2e-add"
 name = "DivideTheory*4*2*3*"
 file = "NUnitSample.Tests/CalculatorTests.cs"
 line = 24
+message = "e2e-divide"
 [[row.failure]]
 name = "Throws"
 file = "NUnitSample.Tests/CalculatorTests.cs"
 line = 8
-message = "divide by zero"
+message = "e2e-divide-by-zero"
 [[row.skip]]
 name = "Skipped"
 reason = "not today"
@@ -46,15 +46,17 @@ versions = ["dotnet", "MSTest"]
 name = "AddFails"
 file = "MsTestSample.Tests/CalculatorTests.cs"
 line = 18
+detail = "e2e-add"
 [[row.failure]]
 name = "DivideTheory*4*2*3*"
 file = "MsTestSample.Tests/CalculatorTests.cs"
 line = 26
+detail = "e2e-divide"
 [[row.failure]]
 name = "Throws"
 file = "MsTestSample.Tests/CalculatorTests.cs"
 line = 8
-message = "threw exception"
+detail = "e2e-divide-by-zero"
 [[row.skip]]
 name = "Skipped"
 reason = "not today"
@@ -71,15 +73,17 @@ versions = ["dotnet", "xunit.v3.mtp-off", "xunit.runner.visualstudio", "Microsof
 name = "AddFails"
 file = "XunitV3Sample.Tests/CalculatorTests.cs"
 line = 18
+message = "e2e-add"
 [[row.failure]]
 name = "DivideTheory*4*2*3*"
 file = "XunitV3Sample.Tests/CalculatorTests.cs"
 line = 26
+message = "e2e-divide"
 [[row.failure]]
 name = "Throws"
 file = "XunitV3Sample.Tests/CalculatorTests.cs"
 line = 9
-message = "divide by zero"
+message = "e2e-divide-by-zero"
 [[row.skip]]
 name = "Skipped"
 reason = "not today"

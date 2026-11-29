@@ -1,5 +1,5 @@
 # --since HEAD on a copy of client/tests/samples/python-mutation committed as the base, with line 10 of calc/core.py changed after it (a comment added
-# to the `v > 0` line of sign). Only mutants of the change are run. mutmut selects whole functions: the other lines of sign may have mutants; clamp and Meter may not.
+# to the `v > 0` line of sign). Only mutants of the change are run. mutmut selects whole functions: the other lines of sign may have mutants; clamp and Meter may not; `return 1` (line 11) is killed.
 project = "mutmut-since"
 
 [workspace]
@@ -16,6 +16,8 @@ exit = 0
 versions = ["Python", "mutmut", "pytest"]
 selection = "--since HEAD: 1 function pattern(s)"
 scope_names = ["calc.core.x_sign__mutmut_*"]
+killed_names = ["calc.core.x_sign__mutmut_*"]
+killed_lines = ["calc/core.py:11"]
 survived_lines = ["calc/core.py:10"]
 survived_allowed = ["calc/core.py:10", "calc/core.py:12", "calc/core.py:14"]
 absent_lines = ["calc/core.py:2", "calc/core.py:4", "calc/core.py:22"]
@@ -25,3 +27,9 @@ Survived = { min = 1 }
 CompileError = { max = 0 }
 RuntimeError = { max = 0 }
 Pending = { max = 0 }
+[row.known]
+reason = "killed mutmut mutants are reported without a place (line 0)"
+mismatches = [
+    "killed_lines: no Killed mutant on calc/core.py:11",
+    "mutmut places: calc.core.x_sign Killed mutants the tool gives no place, reported at line 0 of the file its name makes",
+]

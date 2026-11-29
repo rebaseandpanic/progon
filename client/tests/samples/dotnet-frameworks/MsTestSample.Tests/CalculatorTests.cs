@@ -5,7 +5,7 @@ namespace MsTestSample.Tests;
 public static class Calculator
 {
     public static int Add(int a, int b) => a + b;
-    public static int Divide(int a, int b) => a / b;
+    public static int Divide(int a, int b) => b == 0 ? throw new System.DivideByZeroException("e2e-divide-by-zero") : a / b;
 }
 
 [TestClass]
@@ -23,7 +23,7 @@ public class CalculatorTests
     [TestMethod]
     [DataRow(2, 1, 2)]
     [DataRow(4, 2, 3)]
-    public void DivideTheory(int a, int b, int expected) => Assert.AreEqual(expected, Calculator.Divide(a, b));
+    public void DivideTheory(int a, int b, int expected) => Assert.AreEqual(expected, Calculator.Divide(a, b), "e2e-divide");
 
     [TestMethod]
     public void Throws() => Calculator.Divide(1, 0);
