@@ -2,8 +2,9 @@
 
 `unit/stream.log` is the unittest-files stream over `pkg/` with a 15 s per-file
 timeout; `pytest/junit.xml` and `pytest/stream.log` come from `pytest -v` over
-`pt/` (pytest 8.3). Line numbers are those of the sample files. `pytest-none/` and `pytest-usage-error/` are the
-report directories of runs through progon (pytest 9.2.0, python:latest): `pt -k no_such_test`, and `--no-such-flag`.
+`pt/` (pytest 8.3). Line numbers are those of the sample files. `pytest-*/` are the report directories of runs through
+progon (pytest 9.2.0, python:latest): `pt -k no_such_test`, a directory without tests, `--no-such-flag`, and copies
+of the sample with a conftest.py that ends the run with exit 5 (pytest.exit before the tests, or in sessionfinish).
 """
 
 import json
@@ -150,18 +151,16 @@ class PytestTest(unittest.TestCase):
         self.assertEqual(skipped["message"], "pt/test_sample.py:13: not today")
 
 
-# A stand-in for python: as `python3 -m pytest`, it writes its JUnit report (FAKE_JUNIT, unless unset) where
-# --junit-xml says, prints a line and exits FAKE_EXIT.
+# A stand-in for python: as `python3 -m pytest`, it prints a line and exits FAKE_EXIT.
 FAKE_PYTHON = r"""#!/bin/sh
-for a in "$@"; do case "$a" in --junit-xml=*) junit="${a#--junit-xml=}" ;; esac; done
-if [ -n "${FAKE_JUNIT+x}" ]; then printf '%s' "$FAKE_JUNIT" > "$junit"; fi
 echo "collecting ... collected 4 items / 4 deselected / 0 selected"
 exit "$FAKE_EXIT"
 """
 
 
 class PytestExitTest(unittest.TestCase):
-    """pytest's exit 5 (no tests collected) is no test executed; any other exit without a failed test stays the run's."""
+    """pytest's exit 5 (no tests collected) is no test executed only when pytest's report and output show a selection
+    of none that ended normally; otherwise, and for any other exit without a failed test, the run fails."""
 
     class Profile:
         options = {"mode": "pytest", "python": "", "args": [], "timeout_plugin": False}
@@ -170,18 +169,11 @@ class PytestExitTest(unittest.TestCase):
         test_timeout_seconds = 60
         cpu = 2
 
-    @unittest.skipUnless(shutil.which("sh") and shutil.which("grep"), "needs sh and grep")
-    def test_the_exit_the_run_reports(self):
-        empty = (FIXTURES / "pytest-none" / "junit.xml").read_text()  # pytest 9.2's report of a selection of none
-        one = (FIXTURES / "pytest" / "junit.xml").read_text()
-        cases = [({"FAKE_EXIT": "5", "FAKE_JUNIT": empty}, "0"),
-                 ({"FAKE_EXIT": "5", "FAKE_JUNIT": one}, "5"),  # a report with tests: not a selection of none
-                 ({"FAKE_EXIT": "5"}, "5"),  # no report
-                 ({"FAKE_EXIT": "4", "FAKE_JUNIT": empty}, "4"),  # a usage error
-                 ({"FAKE_EXIT": "2", "FAKE_JUNIT": empty}, "2"),  # interrupted (a collection error)
-                 ({"FAKE_EXIT": "1", "FAKE_JUNIT": one}, "1"), ({"FAKE_EXIT": "0", "FAKE_JUNIT": one}, "0")]
-        for env, expected in cases:
-            with self.subTest(env=env):
+    @unittest.skipUnless(shutil.which("sh"), "needs sh")
+    def test_the_exit_the_runner_gets(self):
+        # 5 goes to the runner as 0, and `collect` judges it from the report; pytest's own exit is kept
+        for code, expected in (("5", "0"), ("4", "4"), ("2", "2"), ("1", "1"), ("0", "0")):
+            with self.subTest(code=code):
                 root = Path(tempfile.mkdtemp())
                 self.addCleanup(shutil.rmtree, root)
                 (root / "bin").mkdir()
@@ -193,21 +185,56 @@ class PytestExitTest(unittest.TestCase):
                                                             scratch=str(root / "W")))
                 (root / "results" / "progon").mkdir(parents=True)
                 (root / "results" / "python").mkdir(parents=True)
-                (root / "results" / "python" / "junit.xml").write_text(one)  # an earlier run's: never this run's
-                fragment = PythonAdapter().test_fragment(profile, {"paths": ["pt"], "keyword": "no_such_test"}, ctx)
+                (root / "results" / "python" / "junit.xml").write_text("stale")  # an earlier run's: removed
+                fragment = PythonAdapter().test_fragment(profile, {"paths": ["pt"], "keyword": None}, ctx)
                 result = subprocess.run(["sh", "-c", "progon_progress() { cat; }\n" + fragment], capture_output=True,
-                                        text=True, timeout=30, env=dict(os.environ, **env))
+                                        text=True, timeout=30, env=dict(os.environ, FAKE_EXIT=code))
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(Path(ctx.exit_file).read_text().strip(), expected)
-                self.assertEqual((root / "results" / "python" / "pytest-exit.txt").read_text().strip(),
-                                 env["FAKE_EXIT"])  # pytest's own exit, kept
+                self.assertEqual((root / "results" / "python" / "pytest-exit.txt").read_text().strip(), code)
+                self.assertFalse((root / "results" / "python" / "junit.xml").exists())
 
-    def test_the_reports_of_the_real_runs(self):
-        self.assertEqual(PythonAdapter().collect(FIXTURES / "pytest-none", {"mode": "pytest"}, {})[:2], ([], []))
-        self.assertEqual((FIXTURES / "pytest-none" / "pytest-exit.txt").read_text().strip(), "5")
-        # a usage error leaves no report: no test, and the runner's rule makes the exit an infrastructure failure
-        self.assertEqual(PythonAdapter().collect(FIXTURES / "pytest-usage-error", {"mode": "pytest"}, {})[:2],
-                         ([], []))
+    def collect(self, case, directory=None):
+        return PythonAdapter().collect(directory or FIXTURES / case, {"mode": "pytest"}, {})
+
+    def test_a_selection_of_none(self):
+        # real runs: `-k no_such_test` (4 deselected / 0 selected) and a directory without tests (0 items)
+        for case in ("pytest-none", "pytest-no-files"):
+            with self.subTest(case=case):
+                self.assertEqual((FIXTURES / case / "pytest-exit.txt").read_text().strip(), "5")
+                self.assertEqual(self.collect(case)[:2], ([], []))
+
+    def test_an_exit_5_that_is_not_a_selection_of_none(self):
+        # real runs: a plugin's pytest.exit(returncode=5) before the tests, and one that sets 5 after a passed test
+        tests, stages, _ = self.collect("pytest-plugin-exit5")
+        self.assertEqual((tests, [s["name"] for s in stages]), ([], ["pytest"]))
+        self.assertIn("stopped", stages[0]["reason"])
+        tests, stages, _ = self.collect("pytest-sessionfinish-exit5")
+        self.assertEqual(([t["status"] for t in tests], [s["name"] for s in stages]), (["passed"], ["pytest"]))
+        # the report of none, but not one that can be read, or none at all, or an output that ends without a summary
+        for change in ("unreadable", "absent", "no summary"):
+            with self.subTest(change=change):
+                directory = Path(tempfile.mkdtemp())
+                self.addCleanup(shutil.rmtree, directory)
+                shutil.copytree(FIXTURES / "pytest-none", directory, dirs_exist_ok=True)
+                if change == "unreadable":
+                    # the JUnit layer refuses it: the runner's collection stage fails with that
+                    (directory / "junit.xml").write_text("<testsuites")
+                    with self.assertRaises(ValueError):
+                        self.collect(None, directory)
+                    continue
+                if change == "absent":
+                    (directory / "junit.xml").unlink()
+                else:
+                    stream = (directory / "stream.log").read_text()
+                    (directory / "stream.log").write_text("".join(l for l in stream.splitlines(True)
+                                                                  if "deselected in" not in l))
+                self.assertEqual([s["name"] for s in self.collect(None, directory)[1]], ["pytest"])
+
+    def test_other_exits_are_not_judged_here(self):
+        # a usage error (exit 4) leaves no report: no test, and the runner's rule makes the exit a failed run
+        self.assertEqual(self.collect("pytest-usage-error")[:2], ([], []))
+        self.assertEqual(self.collect("pytest")[1], [])
 
 
 class NarrowingTest(unittest.TestCase):

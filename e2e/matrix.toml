@@ -37,6 +37,7 @@ rows = [
     "python-files unit",
     "python-pytest unit",
     "python-pytest unit -k no_such_test",
+    "python-pytest-exit unit",
     "python-unittest unit",
     "robot unit -- --exclude hang",
     "shell exit",

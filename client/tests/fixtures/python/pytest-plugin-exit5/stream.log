@@ -1,0 +1,8 @@
+============================= test session starts ==============================
+platform linux -- Python 3.15.2, pytest-9.2.0, pluggy-1.7.0 -- /usr/local/bin/python3
+rootdir: /work/repo
+collecting ... collected 4 items / 3 deselected / 1 selected
+
+-------------- generated xml file: /work/results/python/junit.xml --------------
+============================ 3 deselected in 0.10s =============================
+!!!!!!!!! _pytest.outcomes.Exit: preflight aborted with tests selected !!!!!!!!!

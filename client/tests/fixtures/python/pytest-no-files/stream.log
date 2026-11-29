@@ -1,0 +1,7 @@
+============================= test session starts ==============================
+platform linux -- Python 3.15.2, pytest-9.2.0, pluggy-1.7.0 -- /usr/local/bin/python3
+rootdir: /work/repo
+collecting ... collected 0 items
+
+-------------- generated xml file: /work/results/python/junit.xml --------------
+============================ no tests ran in 0.05s =============================

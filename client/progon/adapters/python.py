@@ -143,14 +143,13 @@ class PythonAdapter(Adapter):
                 argv += ["-k", selection["keyword"]]
             argv += options["args"] + selection["paths"]
             raw = quote([report + "/" + PYTEST_EXIT_FILE])
-            junit_file = quote([report + "/junit.xml"])
-            lines += ["rm -f %s %s" % (raw, junit_file),"{ %s 2>&1; printf '%%s\\n' \"$?\" > %s; } | progon_progress > \"%s/%s\""
+            lines += ["rm -f %s %s" % (raw, quote([report + "/junit.xml"])),
+                      "{ %s 2>&1; printf '%%s\\n' \"$?\" > %s; } | progon_progress > \"%s/%s\""
                       % (quote(argv), raw, report, STREAM_FILE),
-                      'c=$(cat %s 2>/dev/null)' % raw,
-                      # pytest's exit 5 is "no tests collected" (none matched the selection): no test executed, not a
-                      # failure of the command, when its report holds no test; any other exit stays the run's
-                      "if [ \"$c\" = %d ] && [ -f %s ] && ! grep -q '<testcase' %s; then c=0; fi"
-                      % (PYTEST_NO_TESTS, junit_file, junit_file),
+                      # pytest's exit 5 is "no tests collected": `collect` decides from pytest's own report and
+                      # output whether the selection matched none (no test executed) or the run was cut (a failed
+                      # stage); any other exit stays the run's
+                      'c=$(cat %s 2>/dev/null); if [ "$c" = %d ]; then c=0; fi' % (raw, PYTEST_NO_TESTS),
                       "printf '%%s\\n' \"${c:-1}\" > %s" % quote([ctx.exit_file])]
             return "\n".join(lines)
         # unittest runs under progon's runner (python_unittest_runner.py): the same run and output, and each failure's
@@ -199,11 +198,47 @@ class PythonAdapter(Adapter):
         if options["mode"] == "pytest":
             tests = junit.parse_dir(report_dir, "junit.xml", suite_from="classname",
                                     location_from=_pytest_location)
+            exit_path = report_dir / PYTEST_EXIT_FILE
+            if exit_path.is_file() and exit_path.read_text().strip() == str(PYTEST_NO_TESTS):
+                why = _not_an_empty_selection(report_dir, tests)
+                if why:
+                    return tests, [model.new_stage("pytest", "fail", "pytest exited %d (no tests collected), but %s"
+                                                   % (PYTEST_NO_TESTS, why), report_dir / STREAM_FILE)], None
             return tests, [], None
         stream = report_dir / STREAM_FILE
         text = stream.read_text(errors="replace") if stream.is_file() else ""
         return (parse_stream(text, by_module=options["mode"] == "unittest-discover",
                              facts=read_facts(report_dir / FACTS_FILE)), [], None)
+
+
+# pytest's lines of a selection that matched none, ended normally: the collection (`collected 4 items / 4 deselected
+# / 0 selected`, `collected 0 items`) and the summary (`==== 4 deselected in 0.07s ====`, `==== no tests ran in ...`)
+COLLECTED_NONE_RE = re.compile(r"^collect(?:ing \.\.\. |ed )(?:collected )?(?:0 items\b|\d+ items? / \d+ deselected / 0 selected)")
+NONE_RAN_RE = re.compile(r"^=+ (?:no tests ran|\d+ deselected) in [\d.]+s")
+
+
+def _not_an_empty_selection(report_dir, tests):
+    """Why pytest's exit 5 is not a selection that matched none, or None: a report with tests, or none that can be
+    read, or an output that does not show a collection of none ended normally (a plugin's `pytest.exit` stops it with
+    `!!!`)."""
+    import xml.etree.ElementTree as ET
+    if tests:
+        return "its report holds %d test(s)" % len(tests)
+    path = Path(report_dir) / "junit.xml"
+    try:
+        root = ET.parse(path).getroot()
+    except (OSError, ET.ParseError) as exc:
+        return "its JUnit report cannot be read (%s)" % exc
+    suites = [root] if root.tag == "testsuite" else list(root.iter("testsuite"))
+    if not suites or any(s.get("tests") != "0" for s in suites) or any(True for _ in root.iter("testcase")):
+        return "its JUnit report does not say zero tests"
+    stream = Path(report_dir) / STREAM_FILE
+    lines = stream.read_text(errors="replace").splitlines() if stream.is_file() else []
+    if any(line.startswith("!!!") for line in lines):
+        return "the run was stopped (%s)" % next(l for l in lines if l.startswith("!!!")).strip("! ")
+    if not any(COLLECTED_NONE_RE.match(line) for line in lines) or not any(NONE_RAN_RE.match(line) for line in lines):
+        return "its output does not show a collection of no test that ended normally"
+    return None
 
 
 def _with_timeout(argv, seconds, raw_index=None, stdin_null=False):

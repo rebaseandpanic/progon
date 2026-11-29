@@ -1,0 +1,11 @@
+# pytest's exit 5 from a plugin (client/tests/samples/python-pytest-exit/conftest.py: `pytest.exit(..., returncode=5)`
+# once a test is selected): the run was stopped, not a selection of none. An infrastructure failure, never NOT GREEN.
+project = "python-pytest-exit"
+
+[[row]]
+kind = "unit"
+verdict = "INFRASTRUCTURE FAILURE"
+exit = 2
+failed_stages = ["pytest"]
+stage_reason = "the run was stopped"
+versions = ["Python", "pytest"]

@@ -1,0 +1,21 @@
+# e2e: pytest over client/tests/samples/python-pytest-exit, whose plugin stops the run with exit 5, with the latest pytest.
+schema = 1
+root = "../.."
+
+[[source]]
+repo = "client/tests/samples/python-pytest-exit"
+
+[defaults]
+adapter = "python"
+image = "python:latest"
+network = "grant"
+prepare = [
+    '''python3 -m pip install --user --quiet --disable-pip-version-check --upgrade pytest''',
+    '''v=$(python3 -c 'import platform; print(platform.python_version())') && echo "e2e-version: Python $v"''',
+    '''v=$(python3 -c 'import importlib.metadata as m; print(m.version("pytest"))') && echo "e2e-version: pytest $v"''',
+]
+
+[kind.unit.options]
+mode = "pytest"
+[kind.unit.selection]
+default = ["tests"]
