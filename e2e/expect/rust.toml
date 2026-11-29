@@ -1,0 +1,290 @@
+# Rust over client/tests/samples/rust-workspace, a workspace of calc and words (default-members: calc alone; progon runs
+# the whole workspace unless narrowed). The design (read off the sources):
+# - calc: adds and shared_name pass; adds_wrong (assert_eq!, 68), explodes (panic!, 73), always_fails (panic!, 108,
+#   retried once by the sample's .config/nextest.toml), macro_made (the block given to the macro, 112) and async_panics
+#   (after an await, 119) fail at their lines; helper_panics fails in the helper (checks.rs:6); returns_err returns an
+#   Err (no panic: no place, the message names the marker); flaky fails its first attempt and passes its retry under
+#   nextest, fails under cargo test (no retries, 102); ignored_with_reason is ignored ("needs a network": cargo test
+#   prints it, nextest's report only says it is ignored).
+# - words: short passes; shared_name (the same name as calc's) fails at 24; length_is_positive fails in calc's helper
+#   (checks.rs:6); its integration test api: long_is_not_short passes, six_letters_are_short fails at 10.
+# - doctests (cargo test --doc after nextest, part of cargo test): add and is_short pass, half fails; its place is the
+#   doctest's fence, line 16.
+# nextest: 7 passed, 11 failed, 1 skipped. cargo test: 6 passed, 12 failed, 1 skipped; the integration test's suite is
+# words::api in both.
+project = "rust"
+
+[[row]]
+kind = "unit"
+verdict = "FAILED"
+exit = 1
+passed = 7
+failed = 11
+skipped = 1
+versions = ["rustc", "cargo-nextest"]
+[[row.failure]]
+name = 'tests::adds_wrong'
+suite = 'calc'
+file = 'crates/calc/src/lib.rs'
+line = 68
+message = 'assertion `left == right` failed'
+[[row.failure]]
+name = 'tests::explodes'
+suite = 'calc'
+file = 'crates/calc/src/lib.rs'
+line = 73
+message = 'calc exploded'
+[[row.failure]]
+name = 'tests::helper_panics'
+suite = 'calc'
+file = 'crates/calc/src/checks.rs'
+line = 6
+message = 'not positive: -1'
+[[row.failure]]
+name = 'tests::returns_err'
+suite = 'calc'
+message = 'returns-err-marker'
+[[row.failure]]
+name = 'tests::always_fails'
+suite = 'calc'
+file = 'crates/calc/src/lib.rs'
+line = 108
+message = 'fails on every attempt'
+[[row.failure]]
+name = 'tests::macro_made'
+suite = 'calc'
+file = 'crates/calc/src/lib.rs'
+line = 112
+message = "from the macro's block"
+[[row.failure]]
+name = 'tests::async_panics'
+suite = 'calc'
+file = 'crates/calc/src/lib.rs'
+line = 119
+message = 'after await: 1'
+[[row.failure]]
+name = 'tests::shared_name'
+suite = 'words'
+file = 'crates/words/src/lib.rs'
+line = 24
+message = 'shared-name-marker'
+[[row.failure]]
+name = 'tests::length_is_positive'
+suite = 'words'
+file = 'crates/calc/src/checks.rs'
+line = 6
+message = 'not positive: 0'
+[[row.failure]]
+name = 'six_letters_are_short'
+suite = 'words::api'
+file = 'crates/words/tests/api.rs'
+line = 10
+message = 'abcdef should be short'
+[[row.failure]]
+name = 'crates/calc/src/lib.rs - half (line 16)'
+suite = 'calc (doctests)'
+file = 'crates/calc/src/lib.rs'
+line = 16
+message = 'assertion `left == right` failed'
+[[row.skip]]
+name = "tests::ignored_with_reason"
+reason = "ignored"
+
+[[row]]
+kind = "unit"
+args = ["adds"]
+selection = "adds"
+verdict = "FAILED"
+exit = 1
+passed = 1
+failed = 1
+skipped = 0
+versions = ["rustc", "cargo-nextest"]
+[[row.failure]]
+name = 'tests::adds_wrong'
+suite = 'calc'
+file = 'crates/calc/src/lib.rs'
+line = 68
+message = 'assertion `left == right` failed'
+
+[[row]]
+kind = "unit"
+args = ["-p", "words"]
+selection = "-p words"
+verdict = "FAILED"
+exit = 1
+passed = 3
+failed = 3
+skipped = 0
+versions = ["rustc", "cargo-nextest"]
+[[row.failure]]
+name = 'tests::shared_name'
+suite = 'words'
+file = 'crates/words/src/lib.rs'
+line = 24
+message = 'shared-name-marker'
+[[row.failure]]
+name = 'tests::length_is_positive'
+suite = 'words'
+file = 'crates/calc/src/checks.rs'
+line = 6
+message = 'not positive: 0'
+[[row.failure]]
+name = 'six_letters_are_short'
+suite = 'words::api'
+file = 'crates/words/tests/api.rs'
+line = 10
+message = 'abcdef should be short'
+
+[[row]]
+kind = "unit"
+args = ["-E", "test(shared_name) & package(words)"]
+selection = "-E test(shared_name) & package(words)"
+verdict = "FAILED"
+exit = 1
+passed = 0
+failed = 1
+skipped = 0
+versions = ["rustc", "cargo-nextest"]
+[[row.failure]]
+name = 'tests::shared_name'
+suite = 'words'
+file = 'crates/words/src/lib.rs'
+line = 24
+message = 'shared-name-marker'
+
+[[row]]
+kind = "unit"
+args = ["-E", "test(no_such_test)"]
+selection = "-E test(no_such_test)"
+verdict = "NOT GREEN (no test executed)"
+exit = 1
+passed = 0
+failed = 0
+skipped = 0
+versions = ["rustc", "cargo-nextest"]
+
+[[row]]
+kind = "unit"
+args = ["ignored_with_reason"]
+selection = "ignored_with_reason"
+verdict = "NOT GREEN (no test executed)"
+exit = 1
+passed = 0
+failed = 0
+skipped = 1
+versions = ["rustc", "cargo-nextest"]
+[[row.skip]]
+name = "tests::ignored_with_reason"
+reason = "ignored"
+
+[[row]]
+kind = "libtest"
+verdict = "FAILED"
+exit = 1
+passed = 6
+failed = 12
+skipped = 1
+versions = ["rustc"]
+[[row.failure]]
+name = 'tests::adds_wrong'
+suite = 'calc'
+file = 'crates/calc/src/lib.rs'
+line = 68
+message = 'assertion `left == right` failed'
+[[row.failure]]
+name = 'tests::explodes'
+suite = 'calc'
+file = 'crates/calc/src/lib.rs'
+line = 73
+message = 'calc exploded'
+[[row.failure]]
+name = 'tests::helper_panics'
+suite = 'calc'
+file = 'crates/calc/src/checks.rs'
+line = 6
+message = 'not positive: -1'
+[[row.failure]]
+name = 'tests::returns_err'
+suite = 'calc'
+message = 'returns-err-marker'
+[[row.failure]]
+name = 'tests::always_fails'
+suite = 'calc'
+file = 'crates/calc/src/lib.rs'
+line = 108
+message = 'fails on every attempt'
+[[row.failure]]
+name = 'tests::macro_made'
+suite = 'calc'
+file = 'crates/calc/src/lib.rs'
+line = 112
+message = "from the macro's block"
+[[row.failure]]
+name = 'tests::async_panics'
+suite = 'calc'
+file = 'crates/calc/src/lib.rs'
+line = 119
+message = 'after await: 1'
+[[row.failure]]
+name = 'tests::shared_name'
+suite = 'words'
+file = 'crates/words/src/lib.rs'
+line = 24
+message = 'shared-name-marker'
+[[row.failure]]
+name = 'tests::length_is_positive'
+suite = 'words'
+file = 'crates/calc/src/checks.rs'
+line = 6
+message = 'not positive: 0'
+[[row.failure]]
+name = 'six_letters_are_short'
+suite = 'words::api'
+file = 'crates/words/tests/api.rs'
+line = 10
+message = 'abcdef should be short'
+[[row.failure]]
+name = 'crates/calc/src/lib.rs - half (line 16)'
+suite = 'calc (doctests)'
+file = 'crates/calc/src/lib.rs'
+line = 16
+message = 'assertion `left == right` failed'
+[[row.failure]]
+name = 'tests::flaky'
+suite = 'calc'
+file = 'crates/calc/src/lib.rs'
+line = 102
+message = 'first attempt fails'
+[[row.skip]]
+name = "tests::ignored_with_reason"
+reason = "needs a network"
+
+[[row]]
+kind = "libtest"
+args = ["-p", "words"]
+selection = "-p words"
+verdict = "FAILED"
+exit = 1
+passed = 3
+failed = 3
+skipped = 0
+versions = ["rustc"]
+[[row.failure]]
+name = 'tests::shared_name'
+suite = 'words'
+file = 'crates/words/src/lib.rs'
+line = 24
+message = 'shared-name-marker'
+[[row.failure]]
+name = 'tests::length_is_positive'
+suite = 'words'
+file = 'crates/calc/src/checks.rs'
+line = 6
+message = 'not positive: 0'
+[[row.failure]]
+name = 'six_letters_are_short'
+suite = 'words::api'
+file = 'crates/words/tests/api.rs'
+line = 10
+message = 'abcdef should be short'

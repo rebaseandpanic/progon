@@ -1,0 +1,87 @@
+   Compiling calc v0.1.0 (/work/repo/crates/calc)
+   Compiling words v0.1.0 (/work/repo/crates/words)
+warning: unused dependency `calc`
+ --> crates/words/Cargo.toml:7:1
+  |
+7 | calc = { path = "../calc" }
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = note: `cargo::unused_dependencies` is set to `warn` by default
+help: consider removing the dependency on `calc`
+help: to still use for development builds, move to `dev-dependencies`
+warning: `words` (manifest) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.17s
+────────────
+ Nextest run ID 5fe5e8c9-99d7-4fe3-a911-fabb80c15755 with nextest profile: progon
+    Starting 5 tests across 2 binaries
+        FAIL [   0.003s] words tests::shared_name
+  stdout ───
+
+    running 1 test
+    test tests::shared_name ... FAILED
+
+    failures:
+
+    failures:
+        tests::shared_name
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'tests::shared_name' (204) panicked at crates/words/src/lib.rs:24:9:
+    shared-name-marker
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] words tests::length_is_positive
+  stdout ───
+
+    running 1 test
+    test tests::length_is_positive ... FAILED
+
+    failures:
+
+    failures:
+        tests::length_is_positive
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'tests::length_is_positive' (205) panicked at crates/calc/src/checks.rs:6:9:
+    not positive: 0
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        PASS [   0.003s] words::api long_is_not_short
+        PASS [   0.003s] words tests::short
+        FAIL [   0.004s] words::api six_letters_are_short
+  stdout ───
+
+    running 1 test
+    test six_letters_are_short ... FAILED
+
+    failures:
+
+    failures:
+        six_letters_are_short
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'six_letters_are_short' (211) panicked at crates/words/tests/api.rs:10:5:
+    abcdef should be short
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+────────────
+     Summary [   0.011s] 5 tests run: 2 passed, 3 failed, 0 skipped
+error: test run failed
+progon: cargo test --doc
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.00s
+   Doc-tests words
+
+running 1 test
+test crates/words/src/lib.rs - is_short (line 5) ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+

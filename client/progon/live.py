@@ -10,7 +10,7 @@ import re
 import time
 
 from . import diagnostics
-from .adapters.base import COUNTS_FILE, FAILURES_FILE, MUTANTS_FILE, SURVIVORS_FILE
+from .adapters.base import COUNTS_FILE, FAILURES_FILE, MUTANTS_FILE, SURVIVORS_FILE, TOTAL_FILE
 from .server import EXIT_CREDENTIAL, EXIT_STATE, EXIT_USAGE, ServerError
 
 PHASE_FILE = "progon/phase.txt"
@@ -26,6 +26,7 @@ def live_files():
     for suffix in SUFFIXES:
         files.append(COUNTS_FILE.replace(".tsv", suffix + ".tsv"))
         files.append(FAILURES_FILE.replace(".tsv", suffix + ".tsv"))
+        files.append(TOTAL_FILE.replace(".tsv", suffix + ".tsv"))
     return files
 
 
@@ -84,6 +85,12 @@ def parse_stages(text):
     return rows
 
 
+def parse_total(text):
+    """total.tsv → the number of tests the tool said it will run, or None (absent, partial or not a number)."""
+    lines = [line for line in (text or "").split("\n")[:-1] if line.strip()]  # only a line the filter finished
+    return int(lines[-1]) if lines and lines[-1].strip().isdigit() else None
+
+
 def parse_failures(text):
     rows = []
     for line in (text or "").splitlines():
@@ -130,6 +137,9 @@ def live_state(files, now_text):
     if rows:
         state["tests"] = {"done": sum(r[1] + r[2] + r[3] for r in rows), "failed": sum(r[2] for r in rows),
                           "skipped": sum(r[3] for r in rows)}
+        total = parse_total(files.get(TOTAL_FILE))
+        if total is not None:
+            state["tests"]["total"] = total
     mutants = parse_mutants(files.get(MUTANTS_FILE))
     if mutants:
         state["mutants"] = {"done": mutants[0], "total": mutants[1], "survived": mutants[2]}
@@ -178,7 +188,9 @@ def status_text(state):
     if state.get("activity"):
         parts.append(state["activity"])
     if state.get("tests"):
-        parts.append("tests: %(done)d done, %(failed)d failed, %(skipped)d skipped" % state["tests"])
+        tests = state["tests"]
+        done = "%d/%d" % (tests["done"], tests["total"]) if tests.get("total") is not None else "%d" % tests["done"]
+        parts.append("tests: %s done, %d failed, %d skipped" % (done, tests["failed"], tests["skipped"]))
     if state.get("mutants"):
         m = state["mutants"]
         parts.append("mutants: %s/%s" % (m["done"], m["total"] if m["total"] is not None else "?")
@@ -295,11 +307,13 @@ class ProgressPrinter:
             failed = sum(r[2] for r in rows)
             skipped = sum(r[3] for r in rows)
             finished = sum(1 for r in rows if r[4])
-            totals = (done, failed, skipped, finished, len(rows))
+            total = parse_total(files.get(TOTAL_FILE.replace(".tsv", suffix + ".tsv")))
+            totals = (done, failed, skipped, finished, len(rows), total)
             if totals != self.last_totals.get(suffix) and now - self.last_totals_print.get(suffix, -1e9) >= self.interval:
                 self.last_totals[suffix] = totals
                 self.last_totals_print[suffix] = now
-                text = "%stests: %d done, %d failed" % (label, done, failed)
+                text = "%stests: %s done, %d failed" % (label, "%d/%d" % (done, total) if total is not None else done,
+                                                       failed)
                 if skipped:
                     text += ", %d skipped" % skipped
                 if any(r[4] is None for r in rows):

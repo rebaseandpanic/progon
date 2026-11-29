@@ -40,7 +40,7 @@ JUNIT_TABLE = "junit.tsv"
 JUNIT_FAILED = "junit-failed.txt"  # the matching files that could not be copied
 
 SKIPPED_STATUSES = ("disabled", "notrun", "skipped", "ignored")
-PANIC_HEADER_RE = re.compile(r"^thread '.*' panicked at ")
+PANIC_HEADER_RE = re.compile(r"^thread '.*'(?: \(\d+\))? panicked at ")  # Rust 1.89+ adds the thread's id
 RUST_NOTE_RE = re.compile(r"^note: run with `RUST_BACKTRACE=")
 # `path/to/file.ext:LINE` (optionally `:COLUMN`), relative or under /work/repo/: never a path outside the snapshot.
 PATH_LINE_RE = re.compile(r"(?<![\w/.-])((?:/work/repo/)?(?![/.])[\w./-]*\w\.[A-Za-z]\w*):(\d+)(?::\d+)?")
@@ -313,12 +313,16 @@ class ProgressRule:
     """One kind of console line, for `progress_program`.
 
     `pattern` (a POSIX ERE) selects the line; `kind` is what it reports: `pass`, `fail` or `skip` (a test finished),
-    `suite-start` or `suite-end` (a suite begins or ends: a stack of current suites). The name is the line with the
+    `suite-start` or `suite-end` (a suite begins or ends: a stack of current suites), `total` (the line, `head` and
+    `tail` removed, is a number of tests the tool says it will run: added to the total of `total.tsv`), `attempt`
+    (a try of a test that failed and may be retried: the test fails only if no later try passes, which a `pass` of the
+    same name shows, before a `settle` line or the end of the stream), `settle` (the tries are over: the failed tries
+    still pending count as failures). The name is the line with the
     ERE `head` removed from its start and `tail` from its end. Its suite: with `separator`, the text before the first
     `separator` in the name (the rest is the name); else the current suite, or the program's default suite.
     """
 
-    KINDS = ("pass", "fail", "skip", "suite-start", "suite-end")
+    KINDS = ("pass", "fail", "skip", "suite-start", "suite-end", "total", "attempt", "settle")
 
     def __init__(self, pattern, kind, head="", tail="", separator=None):
         if kind not in self.KINDS:
@@ -371,6 +375,14 @@ function record(s, name, kind,    key) {
 	writecounts()
 }
 
+function settle(    key, parts) {
+	for (key in pending) {
+		split(key, parts, SUBSEP)
+		record(parts[1], parts[2], "fail")
+		delete pending[key]
+	}
+}
+
 function strip(text, head, tail) {
 	if (head != "")
 		sub(head, "", text)
@@ -382,6 +394,8 @@ function strip(text, head, tail) {
 BEGIN {
 	cf = P "/counts" SUFFIX ".tsv"
 	ff = P "/failures" SUFFIX ".tsv"
+	tf = P "/total" SUFFIX ".tsv"
+	total = 0
 	ns = 0
 	depth = 0
 	printf "" > cf
@@ -406,7 +420,12 @@ def progress_program(rules, default_suite="tests"):
                                        _awk_string(rule.tail + "$" if rule.tail else ""))
         body.append("\tif (line ~ %s) {" % _awk_string(rule.pattern))
         body.append("\t\tname = %s" % name)
-        if rule.kind == "suite-start":
+        if rule.kind == "settle":
+            body += ["\t\tsettle()", "\t\tnext", "\t}"]
+            continue
+        if rule.kind == "total":
+            body += ["\t\ttotal += name + 0", "\t\tprintf \"%d\\n\", total > tf", "\t\tclose(tf)"]
+        elif rule.kind == "suite-start":
             body += ["\t\tstack[++depth] = name", "\t\tsuite(name)", "\t\twritecounts()"]
         elif rule.kind == "suite-end":
             body += ["\t\tif (depth > 0) {", "\t\t\tdone[stack[depth]] = 1", "\t\t\tdepth--", "\t\t}",
@@ -422,6 +441,9 @@ def progress_program(rules, default_suite="tests"):
                          "\t\t\ts = %s" % _awk_string(default_suite)]
             else:
                 body.append("\t\ts = depth > 0 ? stack[depth] : %s" % _awk_string(default_suite))
-            body.append("\t\trecord(s, name, %s)" % _awk_string(rule.kind))
+            if rule.kind == "attempt":
+                body.append("\t\tif (!((s SUBSEP name) in counted)) pending[s SUBSEP name] = 1")
+            else:
+                body += ["\t\tdelete pending[s SUBSEP name]", "\t\trecord(s, name, %s)" % _awk_string(rule.kind)]
         body += ["\t\tnext", "\t}"]
-    return PROGRESS_HEAD + "\n".join(body) + "\n}\n\nEND {\n\twritecounts()\n}\n"
+    return PROGRESS_HEAD + "\n".join(body) + "\n}\n\nEND {\n\tsettle()\n\twritecounts()\n}\n"

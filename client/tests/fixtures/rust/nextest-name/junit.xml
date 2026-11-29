@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="nextest-run" tests="3" skipped="1" failures="1" errors="0" uuid="4654726d-2f35-4c09-8247-7d68aee6429c" timestamp="2026-11-29T05:09:50.894+00:00" time="0.004">
+    <testsuite name="calc" tests="3" skipped="1" errors="0" failures="1">
+        <testcase name="tests::ignored_with_reason" classname="calc" time="0.000">
+            <skipped message="Skipped: test does not match the run-ignored option"/>
+        </testcase>
+        <testcase name="tests::adds" classname="calc" timestamp="2026-11-29T05:09:50.894+00:00" time="0.003"/>
+        <testcase name="tests::adds_wrong" classname="calc" timestamp="2026-11-29T05:09:50.894+00:00" time="0.003">
+            <failure message="thread &apos;tests::adds_wrong&apos; (266) panicked at crates/calc/src/lib.rs:68:9" type="test failure with exit code 101">thread &apos;tests::adds_wrong&apos; (266) panicked at crates/calc/src/lib.rs:68:9:
+assertion `left == right` failed
+  left: 4
+ right: 5
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace</failure>
+            <system-out>
+running 1 test
+test tests::adds_wrong ... FAILED
+
+failures:
+
+failures:
+    tests::adds_wrong
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.00s
+
+</system-out>
+            <system-err>
+thread &apos;tests::adds_wrong&apos; (266) panicked at crates/calc/src/lib.rs:68:9:
+assertion `left == right` failed
+  left: 4
+ right: 5
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+</system-err>
+        </testcase>
+    </testsuite>
+</testsuites>

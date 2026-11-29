@@ -58,6 +58,8 @@ FENCE_FINALIZE = (
 # The live-progress files every progress filter writes, relative to /work/results.
 COUNTS_FILE = "progon/counts.tsv"
 FAILURES_FILE = "progon/failures.tsv"
+# Optional: how many tests the tool said it will run (a number, rewritten as the count grows), for `done/total`.
+TOTAL_FILE = "progon/total.tsv"
 MUTANTS_FILE = "progon/mutants.tsv"
 # Survivors known while a mutation run is going: `file<TAB>line<TAB>mutator<TAB>replacement`, appended.
 SURVIVORS_FILE = "progon/survivors.tsv"

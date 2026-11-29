@@ -1,0 +1,5 @@
+[workspace]
+members = ["crates/calc", "crates/words"]
+# cargo's own default is calc alone; progon runs the whole workspace unless narrowed.
+default-members = ["crates/calc"]
+resolver = "2"

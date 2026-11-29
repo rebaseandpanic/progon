@@ -84,7 +84,10 @@ A test adapter's filter also:
   `suite<TAB>passed<TAB>failed<TAB>skipped<TAB>finished`, where finished is `1`, `0`
   or `-` when the tool does not report it;
 - appends `suite<TAB>test` to `P "/failures" SUFFIX ".tsv"` at once when a test fails
-  (`close()` the file after each write).
+  (`close()` the file after each write);
+- optionally rewrites `P "/total" SUFFIX ".tsv"`: one line, the number of tests the tool
+  said it will run (it may grow, a tool that announces each binary's count); `progon
+  status` and the live lines then show `tests: <done>/<total> done`.
 
 A mutation adapter's filter writes instead:
 - `P "/mutants.tsv"`, rewritten: `done<TAB>total<TAB>survived`, where `done` is an
@@ -168,13 +171,16 @@ the console. `progress_program(rules, default_suite)` builds the awk filter of "
 progress" from `ProgressRule(pattern, kind, head, tail, separator)`s, first matching
 rule wins: `pattern` is a POSIX ERE that selects a line; `kind` is `pass`, `fail` or
 `skip`, or `suite-start`/`suite-end` for a tool that announces suites (a stack: tests
-belong to the innermost; a closed suite is finished); the name is the line without the
-ERE `head` at its start and `tail` at its end; with `separator`, the text before its
-first occurrence is the suite. A test is counted once by suite and name, by the first
-line that matches, so a recap of failures at the end is not counted again: the rules
-must therefore match only a test's final outcome, never an intermediate attempt (for
-nextest, a line with the `(n/m)` counter, not `TRY 1 FAIL ... (───)`). A tool that prints
-no line telling a final outcome from an attempt gets no per-test rules: its live progress
+belong to the innermost; a closed suite is finished), `total` for a line that says how
+many tests will run (its number is added to `total.tsv`), `attempt` for a failed try the
+tool may retry and `settle` for the line after which no try follows; the name is the line
+without the ERE `head` at its start and `tail` at its end; with `separator`, the text
+before its first occurrence is the suite. A test is counted once by suite and name, by the
+first line that matches, so a recap of failures at the end is not counted again. A failed
+try (`attempt`) is pending: a later `pass` of the same test clears it, and what is still
+pending at a `settle` line or at the end of the stream counts as a failure (nextest's `TRY
+1 FAIL` and `TRY 2 PASS`, then `Summary`). A tool that prints no line telling a final
+outcome from an attempt and no line after its last try gets no per-test rules: its live progress
 stays per script or per suite. For example, cargo-nextest's
 `PASS [   0.003s] (1/5) sample tests::adds` with a rule that removes everything up to
 the `(n/m) ` counter and `separator = " "`, PHPUnit's `--teamcity` messages with

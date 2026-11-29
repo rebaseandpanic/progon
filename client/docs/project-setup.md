@@ -116,6 +116,16 @@ prepare = ["python3 -m pip install --user robotframework==7.5.1"]
 default = ["tests"]
 ```
 
+Rust (cargo-nextest, and `cargo test --doc` for doctests; `runner = "cargo-test"` for plain `cargo test`; narrowing
+`-p words -E 'test(short)' adds`, `-- --run-ignored only`; the whole workspace unless narrowed to packages):
+
+```toml
+[kind.unit]
+adapter = "rust"
+image = "rust:latest"
+network = "grant"
+```
+
 JS/TS (vitest; `runner = "jest"` for jest):
 
 ```toml

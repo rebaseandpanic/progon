@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="nextest-run" tests="1" skipped="1" failures="0" errors="0" uuid="6add3cc0-433f-43aa-ab93-1631412dd138" timestamp="2026-11-29T05:09:53.656+00:00" time="0.000">
+    <testsuite name="calc" tests="1" skipped="1" errors="0" failures="0">
+        <testcase name="tests::ignored_with_reason" classname="calc" time="0.000">
+            <skipped message="Skipped: test does not match the run-ignored option"/>
+        </testcase>
+    </testsuite>
+</testsuites>

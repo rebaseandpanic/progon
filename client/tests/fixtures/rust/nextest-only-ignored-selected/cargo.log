@@ -1,0 +1,33 @@
+   Compiling calc v0.1.0 (/work/repo/crates/calc)
+   Compiling words v0.1.0 (/work/repo/crates/words)
+warning: unused dependency `calc`
+ --> crates/words/Cargo.toml:7:1
+  |
+7 | calc = { path = "../calc" }
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = note: `cargo::unused_dependencies` is set to `warn` by default
+help: consider removing the dependency on `calc`
+help: to still use for development builds, move to `dev-dependencies`
+warning: `words` (manifest) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.27s
+────────────
+ Nextest run ID a5c2f776-e042-41bc-868b-cc5e0ee05c61 with nextest profile: progon
+    Starting 0 tests across 3 binaries (16 tests skipped)
+────────────
+     Summary [   0.000s] 0 tests run: 0 passed, 16 skipped
+error: no tests to run
+progon: cargo test --doc
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.00s
+   Doc-tests calc
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
+
+   Doc-tests words
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+

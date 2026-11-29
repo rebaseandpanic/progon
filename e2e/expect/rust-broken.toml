@@ -1,0 +1,33 @@
+# A Rust crate that does not compile (client/tests/samples/rust-broken): line 5 assigns a string to an i32, E0308. Both
+# runners report one failure, (build), at that line, never an infrastructure failure.
+project = "rust-broken"
+
+[[row]]
+kind = "unit"
+verdict = "FAILED"
+exit = 1
+passed = 0
+failed = 1
+skipped = 0
+versions = ["rustc", "cargo-nextest"]
+[[row.failure]]
+name = "(build)"
+suite = "broken"
+file = "src/lib.rs"
+line = 5
+message = "E0308"
+
+[[row]]
+kind = "libtest"
+verdict = "FAILED"
+exit = 1
+passed = 0
+failed = 1
+skipped = 0
+versions = ["rustc"]
+[[row.failure]]
+name = "(build)"
+suite = "broken"
+file = "src/lib.rs"
+line = 5
+message = "E0308"

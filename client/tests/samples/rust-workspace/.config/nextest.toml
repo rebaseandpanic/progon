@@ -1,0 +1,5 @@
+# The sample's own nextest configuration: two tests are retried once. `flaky` fails on its first attempt only;
+# `always_fails` fails on both.
+[[profile.default.overrides]]
+filter = "test(flaky) | test(always_fails)"
+retries = 1

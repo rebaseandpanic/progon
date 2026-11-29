@@ -1,0 +1,22 @@
+# e2e: a Rust crate that does not compile, client/tests/samples/rust-broken.
+schema = 1
+root = "../.."
+
+[[source]]
+repo = "client/tests/samples/rust-broken"
+
+[defaults]
+adapter = "rust"
+image = "rust:latest"
+network = "grant"
+prepare = [
+    '''v=$(rustc --version | awk '{print $2}') && echo "e2e-version: rustc $v"''',
+    # cargo-nextest where the kind runs it (the adapter installs it then); a cargo test kind has none
+    '''if PATH="$CARGO_HOME/bin:$PATH" cargo nextest --version >/dev/null 2>&1; then v=$(PATH="$CARGO_HOME/bin:$PATH" cargo nextest --version | awk 'NR == 1 {print $2}') && echo "e2e-version: cargo-nextest $v"; fi''',
+]
+
+[kind.unit]
+
+[kind.libtest]
+[kind.libtest.options]
+runner = "cargo-test"

@@ -6,6 +6,12 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
+### Unreleased
+
+- Added: the `rust` adapter: cargo-nextest (the default; its JUnit report through a profile of progon's own, the project's `.config/nextest.toml` untouched, doctests with `cargo test --doc` after it) or `cargo test` (`runner = "cargo-test"`, libtest's output): failure places from the panic, from the repository root, the assertion and its values as the message, retries with their attempts, ignored tests, a build that fails as a `(build)` failure at the compiler's error, narrowing by name filters, packages (`-p`), filtersets (`-E`) and `--run-ignored`, a selection that matches nothing as no test executed, the whole workspace unless narrowed, caches in the grant's working directory (progon-31.8)
+- Added: live progress may carry a total of tests (`total.tsv`): `progon status` and the live lines show `tests: <done>/<total> done`; the shared progress filter counts a retried test by its last try (`attempt`, `settle` rules) (progon-31.8)
+- Fixed: a Rust panic header with the thread's id (`thread 'x' (290) panicked at`, Rust 1.89+) is no longer the message of a failure read from JUnit (progon-31.8)
+
 ### 0.8.0 - 2026-11-29
 
 - Fixed: every measured mutmut mutant has its source file and line, not only the survivors: killed, timed-out and untested mutants were at line 0, and a method's mutant without a place pointed at a file made of its name (`calc/core/xǁMeterǁ__init____mutmut_1.py`); the runner reads each mutant's file and line from mutmut's own per-file data (the line from the diff, in one process, with a mutmut that keeps no spans), finds a method in its own class and a nested function in its function, and names any mutant whose line cannot be told in a note instead of showing it at line 0 (progon-58)
