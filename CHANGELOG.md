@@ -6,7 +6,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
-### Unreleased
+### 0.11.2 - 2026-11-29
 
 - Fixed: progon's unittest runner runs on Python 2.7 and 3.6 again: since 0.9.2 it called `time.time_ns` (Python 3.7), and a unittest run on an older Python ended before its tests; it uses nothing newer than those versions now; e2e runs both unittest modes on Python 2.7 and 3.6 (progon-71)
 
