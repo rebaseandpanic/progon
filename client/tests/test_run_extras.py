@@ -203,6 +203,9 @@ class StrykerNetSinceConfigTest(unittest.TestCase):
         with_since = adapter.snapshot_extras(profile_, {"targets": [], "since": {"ref": "main"}}, root)
         self.assertFalse(json.loads(with_since["stryker-no-since.json"])["stryker-config"]["since"]["enabled"])
         keep, profile_keep = self.adapter_and_profile("keep")
+        # the default, keep: a run with --since turns the config's since off all the same (progon decides)
+        with_since = keep.snapshot_extras(profile_keep, {"targets": ["X.cs"], "since": {"ref": "main"}}, root)
+        self.assertFalse(json.loads(with_since["stryker-no-since.json"])["stryker-config"]["since"]["enabled"])
         self.assertEqual(keep.snapshot_extras(profile_keep, {"targets": [], "since": None}, root), {})
         self.assertNotIn("--config-file", keep.test_fragment(profile_keep, {"targets": [], "since": None}, ctx))
 

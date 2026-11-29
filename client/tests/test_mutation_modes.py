@@ -845,6 +845,33 @@ class StrykerNetDiffTest(ModeCase):
                 self.assertEqual([argv[i + 1] for i, a in enumerate(argv) if a == "--mutate"],
                                  ["/work/repo/" + t for t in kept])
 
+    def test_named_target_globs_and_ranges_with_since_measure_what_they_name(self):
+        from progon import script
+        from progon.script import test_context
+        self.sample("stryker-net")
+        (self.repo / "Calc" / "Words.cs").write_text("namespace Calc;\n\npublic static class Words\n{\n"
+                                                     "    public static int Len(string s) => s.Length;\n}\n")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "words")
+        git(self.repo, "checkout", "-qb", "feature")
+        # both files change; in Numbers.cs one condition over two lines (11 and 12)
+        edit(self.repo / "Calc" / "Numbers.cs", "        if (v > hi)\n        {", "        if (v > hi\n            && lo <= hi)\n        {")
+        edit(self.repo / "Calc" / "Words.cs", "s.Length", "s.Length + 0")
+        git(self.repo, "commit", "-qam", "feature change")
+
+        def mutate(*targets):
+            profile, adapter, selection, _ = self.resolve("--since", "main", *targets)
+            ctx = test_context(load_config_profile(self, "mutation"), "stryker-net", script.Paths())
+            argv = fragment_argv(adapter.test_fragment(profile, selection, ctx))
+            return [argv[i + 1] for i, a in enumerate(argv) if a == "--mutate"]
+        # DotNet.Glob's [!W] is a negated class: Numbers.cs, never Words.cs
+        self.assertEqual([m.split("{")[0] for m in mutate("Calc/[!W]*.cs")], ["/work/repo/Calc/Numbers.cs"])
+        self.assertEqual([m.split("{")[0] for m in mutate("Calc/[W]*.cs")], ["/work/repo/Calc/Words.cs"])
+        # two ranged targets that touch: each its own --mutate, so the condition across both lines is in neither
+        two = mutate("Calc/Numbers.cs:11-11", "Calc/Numbers.cs:12-12")
+        self.assertEqual(len(two), 2)
+        self.assertTrue(all(m.count("{") == 1 for m in two))
+
     def test_the_projects_own_since_and_baseline_are_turned_off_in_a_diff_and_a_full_run(self):
         import json
         self.sample("stryker-net")

@@ -19,7 +19,7 @@ Four products:
   line after which they were (0 before the first line), as git's hunk `+N,0`
   says; a deletion has no line of its own in `changes`;
 - `patch`: a binary git patch base → working tree. Tools that need git history
-  (gomutants `--changed-since`, Stryker.NET `--since`) set `needs_patch`, and the
+  (gomutants `--changed-since`) set `needs_patch`, and the
   runner script rebuilds a throwaway repository around the snapshot in two stages:
   `since` (before `preparation`) reverts the patch on the snapshot as it came, and
   `since-repo` (after it) commits the base, tagged BASE_TAG, and the change on top,

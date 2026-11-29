@@ -343,8 +343,7 @@ connect to `1.1.1.1:443` must fail. Real tokens and real endpoints never go into
   and no named targets the parts come from the diff, StrykerJS always takes the diff's ranges; Stryker.NET gets the
   changed lines as character spans (within the profile's targets and the config's `mutate`), and a file `prepare`
   rewrites stops such a run; for gomutants and Cosmic Ray what `prepare` rewrites is on both sides of the diff, not
-  part of the change; gomutants and Cosmic Ray need git in the image (Stryker.NET only for named targets with
-  `--since` and for `--baseline`), and a change that does not revert on the snapshot fails at stage `since`.
+  part of the change; gomutants and Cosmic Ray need git in the image (Stryker.NET only for `--baseline`), and a change that does not revert on the snapshot fails at stage `since`.
   StrykerJS's incremental options are progon's: `--incremental` or `--incrementalFile` in `options.args` or
   `options.command` is refused; for Stryker.NET `--since` and `--with-baseline` there always, `--config-file`/`--test-project` in `options.command` (they belong in `options.args`), `--mutate` in a diff
   or target run, and a YAML `stryker-config` in any run;

@@ -341,7 +341,9 @@ class StrykerNetLineRangeTest(unittest.TestCase):
         profile.options["since_paths"] = ["src/"]
         with mock.patch("progon.adapters.stryker_net._local_files", return_value=self.files):  # the snapshot's files
             after = adapter.apply_since(dict(selection, mode="targets"), since, profile)  # named on the command line
-        self.assertEqual(after["targets"], ["src/App/Auth/X.cs{0..3}{6..9}", "!src/App/Auth/Y.cs{3..8}"])
+        # each ranged target its own --mutate: Stryker.NET joins touching spans of one pattern
+        self.assertEqual(after["targets"], ["src/App/Auth/X.cs{0..3}", "src/App/Auth/X.cs{6..9}",
+                                            "!src/App/Auth/Y.cs{3..8}"])
 
 
 if __name__ == "__main__":

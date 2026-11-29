@@ -348,7 +348,7 @@ class StrykerNetAdapter(MutationAdapter):
         projects = _project_counts(local)
         links, unknown = _compile_links(local)
         tests = test_project_dirs(profile, local)
-        targets, weights, sums, forms_of = [], {}, {}, {}
+        targets, weights, sums, forms_of, target_forms = [], {}, {}, {}, {}
         for path, ranges in sorted(sources.items()):
             forms = _path_forms(path, projects, links, tests, unknown)
             if not _takes(profile_patterns, (path,), (path,)) or not any(
@@ -360,29 +360,35 @@ class StrykerNetAdapter(MutationAdapter):
             except (KeyError, OSError, ValueError) as exc:
                 raise UsageError("%s: the changed lines of %s cannot be told to Stryker.NET as character spans (%s); "
                                  "name the file as a target, or run with --full" % (self.name, path, exc)) from None
-            allowed = _covered_out(_cut(allowed, profile_patterns, (path,)), profile_patterns, (path,))
-            # The config's mutate, per path form: each with its own names, so one project's include allows only that
-            # project's form.
-            # One path string two projects know the file by (a parent's `<Compile Include="Plugin/X.cs">` of a file in
-            # its subproject) gets the spans of both: Stryker.NET takes a mutant any --mutate pattern keeps.
-            kept_by_form = {}
-            for form, names in forms:
-                if _takes(config_mutate, names, names):
-                    kept = _covered_out(_cut(allowed, config_mutate, names), config_mutate, names)
-                    if kept:
-                        kept_by_form.setdefault(form, set()).update(kept)
-            per_form = {form: "".join("{%d..%d}" % span for span in sorted(kept))
-                        for form, kept in kept_by_form.items()}
-            if not per_form:
-                continue
-            union = sorted({_span_numbers("{" + piece) for spans in per_form.values()
-                            for piece in spans.split("{")[1:]})
-            target = path + "".join("{%d..%d}" % span for span in union)
-            targets.append(target)
-            weights[target] = sum(last - first + 1 for first, last in ranges)
-            sums[path] = "%d %d" % posix_cksum(data)  # the very bytes the spans were counted on
-            if list(per_form) != [path]:
-                forms_of[path] = per_form
+            # Each ranged include its own --mutate: Stryker.NET joins the spans of one pattern that touch, so the spans
+            # of two includes in one pattern would take a mutant that crosses from one into the other
+            for group in _cut_groups(allowed, profile_patterns, (path,)):
+                group = _covered_out(group, profile_patterns, (path,))
+                # The config's mutate, per path form: each with its own names, so one project's include allows only
+                # that project's form.
+                # One path string two projects know the file by (a parent's `<Compile Include="Plugin/X.cs">` of a file
+                # in its subproject) gets the spans of both: Stryker.NET takes a mutant any --mutate pattern keeps.
+                kept_by_form = {}
+                for form, names in forms:
+                    if _takes(config_mutate, names, names):
+                        kept = _covered_out(_cut(group, config_mutate, names), config_mutate, names)
+                        if kept:
+                            kept_by_form.setdefault(form, set()).update(kept)
+                per_form = {form: "".join("{%d..%d}" % span for span in sorted(kept))
+                            for form, kept in kept_by_form.items()}
+                if not per_form:
+                    continue
+                union = sorted({_span_numbers("{" + piece) for spans in per_form.values()
+                                for piece in spans.split("{")[1:]})
+                target = path + "".join("{%d..%d}" % span for span in union)
+                if target in weights:
+                    continue
+                targets.append(target)
+                weights[target] = sum(last - first + 1 for first, last in ranges)
+                sums[path] = "%d %d" % posix_cksum(data)  # the very bytes the spans were counted on
+                if list(per_form) != [path]:
+                    forms_of.setdefault(path, {}).update(per_form)  # the forms of the file (its exclusions use them)
+                    target_forms[target] = per_form  # this --mutate's own spans in each form
         if not targets and named:
             raise NothingToMutate("%s: none of the targets %s holds a changed source line since %s (changed: %s)"
                                   % (self.name, " ".join(t for t in profile_patterns if not t.startswith("!")),
@@ -396,6 +402,7 @@ class StrykerNetAdapter(MutationAdapter):
                               "passthrough": [p for p in config_mutate if p.startswith("!")]}
         if forms_of:
             selection["since"]["forms"] = forms_of
+            selection["since"]["target_forms"] = target_forms
         if unknown:
             selection["since"]["notes"] = ["stryker-net: not every compile item can be told (%s%s): the changed files "
                                            "are given in the form of every project, and Stryker.NET keeps those its "
@@ -418,7 +425,8 @@ class StrykerNetAdapter(MutationAdapter):
         if since.get("spans"):
             files = [t for t in selection["targets"] if not t.startswith("!")]
             count = sum(len(CHARACTER_SPAN_RE.search(t).group(0).split("}{")) for t in files)
-            return "--since %s: %d range(s) in %d file(s)" % (since["ref"], count, len(files))
+            # a file has one --mutate per ranged target that takes it: files are counted once
+            return "--since %s: %d range(s) in %d file(s)" % (since["ref"], count, len({_target_path(t) for t in files}))
         return super().describe_selection(selection)
 
     def shared_target(self, target):
@@ -473,7 +481,8 @@ class StrykerNetAdapter(MutationAdapter):
                 continue
             # A file of a diff run: its path matched literally, with the spans of each form Stryker.NET may know it by.
             path = _target_path(target)
-            for form, spans in (forms_of.get(path) or {path: target[len(path):]}).items():
+            target_forms = (selection.get("since") or {}).get("target_forms") or {}
+            for form, spans in (target_forms.get(target) or forms_of.get(path) or {path: target[len(path):]}).items():
                 argv += ["--mutate", absolute_pattern(_glob_literal(form) + spans, ctx.repo_dir)]
         for pattern in (selection.get("since") or {}).get("passthrough") or []:
             argv += ["--mutate", pattern]  # the config's exclusions, which a command-line --mutate would drop
@@ -761,7 +770,10 @@ def _glob_regex(pattern):
             index = close + 1
         elif char == "[" and "]" in pattern[index:]:
             close = pattern.index("]", index)
-            out.append(pattern[index:close + 1])
+            body = pattern[index + 1:close]
+            negated = body.startswith("!")  # DotNet.Glob's negation, `[!W]`; a regex's is `^`
+            body = body[1:] if negated else body
+            out.append("[%s%s]" % ("^" if negated else "", body.replace("\\", "\\\\").replace("^", "\\^")))
             index = close + 1
         else:
             out.append(re.escape(char))
@@ -803,6 +815,21 @@ def _cut(spans, patterns, names):
         allowed = [s for p in matching for s in _pattern_spans(p)]
         spans = sorted({(max(a, c), min(b, d)) for a, b in spans for c, d in allowed if max(a, c) < min(b, d)})
     return spans
+
+
+def _cut_groups(spans, patterns, names):
+    """`_cut`, one group per include when every include matching the file is ranged (each its own --mutate), else the
+    one group `_cut` gives."""
+    matching = [p for p in patterns if not p.startswith("!") and any(glob_matches(p, n) for n in names)]
+    if len(matching) < 2 or not all(CHARACTER_SPAN_RE.search(p) for p in matching):
+        cut = _cut(spans, patterns, names)
+        return [cut] if cut else []
+    groups = []
+    for pattern in matching:
+        cut = _cut(spans, [pattern], names)
+        if cut and cut not in groups:
+            groups.append(cut)
+    return groups
 
 
 def _covered_out(spans, patterns, names):
