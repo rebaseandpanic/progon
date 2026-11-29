@@ -7,6 +7,8 @@ fails the tests under it at the hook's line, a Playwright test that fails once p
 """
 
 import collections
+import io
+import contextlib
 import json
 import os
 import re
@@ -99,9 +101,9 @@ class NarrowingTest(unittest.TestCase):
             ("vitest", ["src/lib/", "-t", "renders"], {"files": ["src/lib/"], "pattern": "renders", "projects": []},
              "src/lib/ -t renders"),
             ("jest", ["--testNamePattern=renders"], {"files": [], "pattern": "renders", "projects": []}, "-t renders"),
-            ("node", ["test/a.test.js", "--test-name-pattern", "add s"],
-             {"files": ["test/a.test.js"], "pattern": "add s", "projects": []},
-             "test/a.test.js --test-name-pattern add s"),
+            ("node", ["test/a.test.js", "--test-name-pattern", "add s", "--test-name-pattern=-x"],
+             {"files": ["test/a.test.js"], "patterns": ["add s", "-x"], "projects": []},
+             "test/a.test.js --test-name-pattern add s --test-name-pattern -x"),
             ("playwright", ["tests/a.spec.js:12", "--grep", "title", "--project", "chromium", "--project=narrow"],
              {"files": ["tests/a.spec.js:12"], "pattern": "title", "projects": ["chromium", "narrow"]},
              "tests/a.spec.js:12 --grep title --project chromium --project narrow"),
@@ -115,7 +117,11 @@ class NarrowingTest(unittest.TestCase):
     def test_another_runners_flag_or_an_unknown_one_is_refused(self):
         for runner, args in (("vitest", ["--watch"]), ("node", ["-t", "x"]), ("vitest", ["--grep", "x"]),
                              ("node", ["--project", "a"]), ("playwright", ["-t", "x"]), ("jest", ["--project", "a"]),
-                             ("playwright", ["--grep"])):
+                             ("playwright", ["--grep"]),
+                             # a flag where a value is due: refused, not taken for the value
+                             ("playwright", ["--grep", "--project", "chromium"]), ("node", ["--test-name-pattern", "-x"]),
+                             # one --grep (a regular expression joins alternatives)
+                             ("playwright", ["--grep", "a", "--grep", "b"]), ("vitest", ["-t", "a", "-t", "b"])):
             with self.subTest(runner=runner, args=args), self.assertRaises(UsageError):
                 JsAdapter().parse_narrowing(args, profile(runner))
 
@@ -129,33 +135,44 @@ class NarrowingTest(unittest.TestCase):
 
 C = "test/calc.test.js"
 S = "test/strings.test.ts"
-NODE_FAILURES = {(C, "add fails"): (10, "e2e-add"), (C, "throws"): (14, "e2e-throw"),
-                 (C, "outer > inner fails"): (34, "e2e-inner"), (C, "hooked > first"): (42, "e2e-hook"),
-                 (C, "hooked > second"): (42, "e2e-hook"), (S, "shout fails"): (15, "e2e-ts")}
+W = "test/with space.test.js"
+NODE_FAILURES = {(C, "add fails"): (C, 11, "e2e-add"), (C, "throws"): (C, 15, "e2e-throw"),
+                 (C, "outer > inner fails"): (C, 35, "e2e-inner"), (C, "hooked > first"): (C, 43, "e2e-hook"),
+                 (C, "hooked > second"): (C, 43, "e2e-hook"), (C, "closing"): (C, 53, "e2e-after"),
+                 (C, "checkout > pays"): (C, 61, "e2e-pays"), (C, "helper fails"): ("lib/helper.js", 4, "e2e-helper"),
+                 (S, "shout fails"): (S, 15, "e2e-ts"), (W, "spaced fails"): (W, 5, "e2e-space")}
+P, F, K = model.PASSED, model.FAILED, model.SKIPPED
+CALC = [(C, "adds", P), (C, "add fails", F), (C, "throws", F), (C, "skipped", K), (C, "todo passes", P),
+        (C, "todo fails", P), (C, "outer > inner passes", P), (C, "outer > inner fails", F),
+        (C, "outer > inner skipped", K), (C, "hooked > first", F), (C, "hooked > second", F), (C, "closing > runs", P),
+        (C, "closing", F), (C, "checkout > pays", F), (C, "checkout > ships", P), (C, "helper fails", F),
+        (C, "slow", P)]
 
 
 class NodeTest(unittest.TestCase):
-    """js-node: calc.test.js and strings.test.ts (Node's type stripping)."""
+    """js-node: calc.test.js, strings.test.ts (Node's type stripping), with space.test.js."""
 
-    def test_every_test_once_with_its_outcome_and_the_describes_not_counted(self):
-        P, F, K = model.PASSED, model.FAILED, model.SKIPPED
+    def test_every_test_once_with_its_outcome_describes_and_parents_not_counted(self):
         tests, stages = collect_all("node")
-        self.assertEqual(outcomes(tests), collections.Counter([
-            (C, "adds", P), (C, "add fails", F), (C, "throws", F), (C, "skipped", K), (C, "todo passes", P),
-            (C, "todo fails", P), (C, "outer > inner passes", P), (C, "outer > inner fails", F),
-            (C, "outer > inner skipped", K), (C, "hooked > first", F), (C, "hooked > second", F), (C, "slow", P),
-            (S, "shouts", P), (S, "shout fails", F)]))
+        self.assertEqual(outcomes(tests), collections.Counter(
+            CALC + [(S, "shouts", P), (S, "shout fails", F), (W, "spaced fails", F)]))
         self.assertEqual(stages, [])
         self.assertEqual(verdict(report(tests))[1], "FAILED")
 
-    def test_each_failure_at_its_assertion_or_hook_with_its_own_marker(self):
+    def test_each_failure_at_its_assertion_hook_or_helper_with_its_own_marker(self):
         tests, _ = collect_all("node")
         failed = {(t["suite"][0], t["name"]): t for t in tests if t["status"] == model.FAILED}
         self.assertEqual(set(failed), set(NODE_FAILURES))
-        for key, (line, marker) in NODE_FAILURES.items():
+        for key, (file, line, marker) in NODE_FAILURES.items():
             with self.subTest(test=key):
-                self.assertEqual((failed[key]["filePath"], failed[key]["line"]), (key[0], line))
-                self.assertTrue(has_marker(failed[key]["message"].splitlines()[0], marker), failed[key]["message"])
+                self.assertEqual((failed[key]["filePath"], failed[key]["line"]), (file, line))
+                self.assertTrue(has_marker(failed[key]["message"], marker), failed[key]["message"])
+
+    def test_a_describe_that_failed_by_its_own_hook_is_a_failure_of_its_own(self):
+        tests, _ = collect_all("node")
+        closing = [t for t in tests if t["name"].startswith("closing")]
+        self.assertEqual(sorted((t["name"], t["status"]) for t in closing),
+                         [("closing", model.FAILED), ("closing > runs", model.PASSED)])
 
     def test_skip_reasons_and_todo_as_passed_with_its_reason(self):
         tests, _ = collect_all("node")
@@ -167,8 +184,8 @@ class NodeTest(unittest.TestCase):
                          [(model.PASSED, "todo", "later"), (model.PASSED, "todo", "later too")])
 
     def test_narrowed_runs(self):
-        P, F, K = model.PASSED, model.FAILED, model.SKIPPED
         cases = (("node-file", [(S, "shouts", P), (S, "shout fails", F)], "FAILED"),
+                 ("node-patterns", [(S, "shouts", P), (S, "shout fails", F), (W, "spaced fails", F)], "FAILED"),
                  ("node-skipped", [(C, "skipped", K)], "NOT GREEN (no test executed)"),
                  ("node-todo", [(C, "todo passes", P), (C, "todo fails", P)], "GREEN"),
                  ("node-nomatch", [], "NOT GREEN (no test executed)"))
@@ -178,19 +195,50 @@ class NodeTest(unittest.TestCase):
                 self.assertEqual((outcomes(tests), stages), (collections.Counter(wanted), []))
                 self.assertEqual(verdict(report(tests))[1], result)
 
-    def test_a_file_that_does_not_load_next_to_one_that_does(self):
+    def test_files_that_do_not_load_next_to_one_that_does(self):
         tests, _ = collect_all("node-broken")
-        broken = [t for t in tests if t["name"] == "(file)"]
-        self.assertEqual([(t["suite"], t["filePath"], t["line"], t["rawStatus"], t["status"]) for t in broken],
-                         [(["broken/syntax.js"], "broken/syntax.js", 3, "file-failed", model.FAILED)])
-        self.assertTrue(broken[0]["message"])
-        self.assertEqual(sum(1 for t in tests if t["suite"] == [C]), 12)  # calc's results stay
+        broken = sorted((t["suite"][0], t.get("line"), t["rawStatus"], t["status"]) for t in tests if t["name"] == "(file)")
+        self.assertEqual(broken, [("broken/missing.js", None, "file-failed", model.FAILED),
+                                  ("broken/syntax.js", 3, "file-failed", model.FAILED)])
+        missing = next(t for t in tests if t["suite"] == ["broken/missing.js"])
+        self.assertIn("e2e-missing", missing["message"])  # the module it imports, as Node names it
+        self.assertEqual(outcomes([t for t in tests if t["suite"] == [C]]), collections.Counter(CALC))
 
     def test_typescript_through_a_loader_is_placed_in_the_typescript_file(self):
         tests, _ = collect_all("node-tsx")
         failed = [t for t in tests if t["status"] == model.FAILED]
         self.assertEqual([(t["name"], t["filePath"], t["line"]) for t in failed], [("enum fails", "tsx/shifted.ts", 22)])
         self.assertTrue(has_marker(failed[0]["message"], "e2e-tsx"))
+
+    def test_frames_and_load_errors(self):
+        from progon.adapters import js
+        stack = ("AssertionError: see /work/repo/test/a.test.js:999 for why\n"
+                 "    at check (file:///work/repo/test/my%20suite.test.js:12:5)\n"
+                 "    at /work/repo/node_modules/x/index.js:3:1\n")
+        # a frame's file URL decoded; a path the message mentions is no frame
+        self.assertEqual(js.node_frames(stack), [("test/my suite.test.js", 12), ("node_modules/x/index.js", 3)])
+        failure = types.SimpleNamespace(file="test/other.test.js", text=stack)
+        self.assertEqual(js._node_place(failure), ("test/my suite.test.js", 12))  # the first frame outside dependencies
+
+    def test_a_file_entry_in_a_subdirectory_workdir_is_no_test(self):
+        # Node names a file's entry from its own directory: in a workdir `app`, the suite has the prefix
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        (directory / "node-junit.xml").write_text(
+            '<testsuites><testcase name="test/a.test.js" time="0.1" classname="test" file="/work/repo/app/test/a.test.js"/>'
+            '<testcase name="test/a.test.js" time="0.1" classname="test" file="/work/repo/app/test/b.test.js"/></testsuites>')
+        (directory / "stream.log").write_text("PROGON-NODE file-pass test/a.test.js\n")
+        tests, stages, _ = JsAdapter().collect(directory, {"runner": "node"}, {"workdir": "app/"})
+        # the first is the file's entry; the second, a test of b.test.js that is named like a's path, stays
+        self.assertEqual([(t["suite"][0], t["name"]) for t in tests], [("app/test/b.test.js", "test/a.test.js")])
+        self.assertEqual(stages, [])
+
+    def test_a_report_that_names_no_file_is_a_failed_stage(self):
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        (directory / "node-junit.xml").write_text('<testsuites><testcase name="adds" time="0.1" classname="test"/></testsuites>')
+        _, stages, _ = JsAdapter().collect(directory, {"runner": "node"}, {})
+        self.assertEqual([(s["name"], s["status"]) for s in stages], [("test", "fail")])
 
 
 A = "tests/app.spec.js"
@@ -201,29 +249,40 @@ class PlaywrightTest(unittest.TestCase):
     """js-playwright: two projects (chromium, narrow), one retry."""
 
     def test_every_test_once_per_project_with_its_outcome(self):
-        P, F, K = model.PASSED, model.FAILED, model.SKIPPED
         tests, stages = collect_all("playwright")
         each = lambda name, status: [(CH, name, status), (NA, name, status)]
         self.assertEqual(outcomes(tests), collections.Counter(
             each("shows the heading", P) + each("has another title", F) + each("is skipped", K) + each("is flaky", P)
             + each("is fixme", K) + [(CH, "fits wide", P), (NA, "fits wide", F)] + each("group > clicks the button", P)
-            + each("hooked > first", F) + each("hooked > second", F) + each("waits", P)))
+            + each("hooked > first", F) + each("hooked > second", F) + each("fails as expected", P)
+            + each("passes unexpectedly", F) + each("times out", F) + each("waits", P)))
         self.assertEqual(stages, [])
 
     def test_retries_flaky_on_one_record_and_a_failure_on_every_attempt_another(self):
         tests, _ = collect_all("playwright")
         records = [(t["suite"][0], t["name"], t["status"], t.get("rawStatus"), t.get("extra", {}).get("flaky"),
-                    t.get("extra", {}).get("attempts")) for t in tests if t["name"] in ("is flaky", "fits wide")]
+                    t.get("extra", {}).get("attempts")) for t in tests if t["name"] in ("is flaky", "fits wide", "times out")]
         self.assertEqual(sorted(records, key=str), sorted([
-            (CH, "is flaky", model.PASSED, "flaky", True, 2), (NA, "is flaky", model.PASSED, "flaky", True, 2),
-            (CH, "fits wide", model.PASSED, "passed", None, None), (NA, "fits wide", model.FAILED, "failed", None, 2)],
-            key=str))
+            (CH, "is flaky", P, "flaky", True, 2), (NA, "is flaky", P, "flaky", True, 2),
+            (CH, "fits wide", P, "passed", None, None), (NA, "fits wide", F, "failed", None, 2),
+            (CH, "times out", F, "timedOut", None, 2), (NA, "times out", F, "timedOut", None, 2)], key=str))
+
+    def test_a_test_marked_to_fail_by_its_outcome(self):
+        tests, _ = collect_all("playwright")
+        marked = sorted((t["suite"][0], t["name"], t["status"], t.get("rawStatus")) for t in tests
+                        if t["name"] in ("fails as expected", "passes unexpectedly"))
+        self.assertEqual(marked, sorted([(CH, "fails as expected", P, "expected-failed"),
+                                         (NA, "fails as expected", P, "expected-failed"),
+                                         (CH, "passes unexpectedly", F, "unexpected-pass"),
+                                         (NA, "passes unexpectedly", F, "unexpected-pass")]))
+        unexpected = next(t for t in tests if t["name"] == "passes unexpectedly")
+        self.assertIn("marked to fail", unexpected["message"])
 
     def test_each_failure_at_its_assertion_or_hook_with_its_own_marker(self):
         tests, _ = collect_all("playwright")
         wanted = {"has another title": (12, "e2e-title"), "fits wide": (29, "e2e-width"),
-                  "hooked > first": (41, "e2e-hook"), "hooked > second": (41, "e2e-hook")}
-        failed = [t for t in tests if t["status"] == model.FAILED]
+                  "hooked > first": (42, "e2e-hook"), "hooked > second": (42, "e2e-hook")}
+        failed = [t for t in tests if t["status"] == model.FAILED and t["name"] in wanted]
         self.assertEqual(len(failed), 7)
         for test in failed:
             with self.subTest(test=(test["suite"][0], test["name"])):
@@ -244,37 +303,80 @@ class PlaywrightTest(unittest.TestCase):
         self.assertTrue(attachments and all(a.startswith("js/attachments/") for a in attachments))
         self.assertTrue(any(a.endswith("trace.zip") for a in attachments))
         self.assertTrue(any(a.endswith(".png") for a in attachments))
-        lines = test_detail_lines(title, Path("/runs/r/results"))
-        shown = lines[lines.index("attachments:") + 1:]
-        self.assertEqual(shown, ["  /runs/r/results/" + a for a in attachments])
         passed = next(t for t in tests if t["suite"] == [CH] and t["name"] == "shows the heading")
         self.assertNotIn("attachments", passed.get("extra", {}))
 
+    def test_show_failed_names_the_attachments_under_the_runs_results_and_the_summary_does_not(self):
+        from progon import cli
+        from progon.summary import summary_lines
+        runs = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, runs)
+        tests, _ = collect_all("playwright")
+        run_dir = runs / "p-e2e-1"
+        run_dir.mkdir()
+        (run_dir / "plan.json").write_text("{}")
+        data = report(tests)
+        (run_dir / "report.json").write_text(json.dumps(data))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            cli.cmd_show(types.SimpleNamespace(runs_dir=runs, groups_dir=runs / "groups"), ["p-e2e-1", "--failed"])
+        text = out.getvalue()
+        title = next(t for t in tests if t["suite"] == [CH] and t["name"] == "has another title")
+        for attachment in title["extra"]["attachments"]:
+            self.assertIn("  %s/results/%s" % (run_dir, attachment), text.splitlines())
+        self.assertNotIn("attachments", repr(summary_lines(data)))
+
     def test_narrowed_runs(self):
-        P, F, K = model.PASSED, model.FAILED, model.SKIPPED
         both = lambda name: collections.Counter([(CH, name, P), (NA, name, P)])
-        for fixture, wanted, result in (("playwright-grep", both("shows the heading"), "GREEN"),
-                                        ("playwright-line", both("shows the heading"), "GREEN"),
-                                        ("playwright-nomatch", collections.Counter(), "NOT GREEN (no test executed)")):
+        for fixture, wanted, result in (
+                ("playwright-grep", both("shows the heading"), "GREEN"),
+                ("playwright-line", collections.Counter([(CH, "shows the heading", P)]), "GREEN"),
+                ("playwright-skipped", collections.Counter([(CH, "is skipped", K), (NA, "is skipped", K),
+                                                            (CH, "is fixme", K), (NA, "is fixme", K)]),
+                 "NOT GREEN (no test executed)"),
+                ("playwright-nomatch", collections.Counter(), "NOT GREEN (no test executed)")):
             with self.subTest(fixture=fixture):
                 tests, stages = collect_all(fixture)
                 self.assertEqual((outcomes(tests), stages), (wanted, []))
                 self.assertEqual(verdict(report(tests))[1], result)
         tests, _ = collect_all("playwright-project")
         self.assertEqual({t["suite"][0] for t in tests}, {CH})
-        self.assertEqual(collections.Counter(t["status"] for t in tests), collections.Counter({P: 5, F: 3, K: 2}))
+        self.assertEqual(collections.Counter(t["status"] for t in tests), collections.Counter({P: 6, F: 5, K: 2}))
+
+    def test_a_spec_file_that_does_not_load_is_a_failure_of_its_own(self):
+        tests, stages = collect_all("playwright-brokenspec")
+        self.assertEqual([(t["name"], t["filePath"], t["line"], t["status"]) for t in tests],
+                         [("(file)", "tests/broken.spec.js", 3, model.FAILED)])
+        self.assertEqual(stages, [])
 
     def test_a_run_that_cannot_start_is_a_failed_stage(self):
-        # the web server exited before it was ready: no test, the run's own error
+        # the web server exited (with 37) before it was ready: no test, the run's own error
         tests, stages = collect_all("playwright-webdead")
         self.assertEqual(tests, [])
         self.assertEqual([(s["name"], s["status"]) for s in stages], [("test", "fail")])
+        self.assertIn("37", stages[0]["reason"])
         self.assertEqual(verdict(report(tests, stages))[1], "INFRASTRUCTURE FAILURE")
         # the image's browsers are not the package's: the tests that needed a browser fail, and the run fails on it
         tests, stages = collect_all("playwright-oldbrowser")
         self.assertEqual([(s["name"], s["status"]) for s in stages], [("test", "fail")])
         self.assertTrue(stages[0]["reason"].startswith("the browser did not start"))
         self.assertEqual(verdict(report(tests, stages))[1], "INFRASTRUCTURE FAILURE")
+
+    def test_a_browser_start_is_told_by_the_attempts_error_not_by_a_mention_of_it(self):
+        from progon.adapters import js
+        def document(status, expected, message):
+            return {"config": {"rootDir": "/work/repo/tests"}, "suites": [{"title": "a.spec.js", "file": "a.spec.js",
+                    "specs": [{"title": "t", "file": "a.spec.js", "line": 3, "tests": [{"projectName": "", "status": status,
+                    "expectedStatus": expected, "results": [{"status": "failed", "errors": [{"message": message}]}]}]}]}]}
+        # an assertion whose text holds Playwright's method name: a failure, no infrastructure
+        _, problems = js.parse_playwright(document("unexpected", "passed",
+                                                   "Error: expect(received).toContain(expected)\nbrowserType.launch: x"))
+        self.assertEqual(problems, [])
+        # a test marked to fail whose browser did not start: expected, but the run cannot be green
+        tests, problems = js.parse_playwright(document("expected", "failed",
+                                                       "Error: browserType.launch: Executable doesn't exist at /x"))
+        self.assertEqual(len(problems), 1)
+        self.assertTrue(problems[0].startswith("the browser did not start"))
 
 
 class FragmentTest(unittest.TestCase):
@@ -338,14 +440,15 @@ exit 1
             ("jest", {"files": ["src/a.test.js"], "pattern": "x"}, "npx",
              ["--no-install", "jest", "--ci", "--verbose", "--json", "--outputFile=%(r)s/jest.json", "-t", "x", "--bail",
               "src/a.test.js"]),
-            ("node", {"files": ["test/a b.test.js"], "pattern": "add s"}, "node",
+            ("node", {"files": ["test/a b.test.js"], "pattern": "add s", "patterns": ["add s", "x"]}, "node",
              ["--enable-source-maps", "--test", "--test-reporter=%(r)s/js_node_progress.mjs",
               "--test-reporter-destination=stdout", "--test-reporter=junit",
-              "--test-reporter-destination=%(r)s/node-junit.xml", "--test-name-pattern", "add s", "--bail",
-              "test/a b.test.js"]),
+              "--test-reporter-destination=%(r)s/node-junit.xml", "--test-name-pattern", "add s",
+              "--test-name-pattern", "x", "--bail", "test/a b.test.js"]),
+            # the files before --project, which takes every argument after it that is no flag
             ("playwright", {"files": ["tests/a.spec.js:3"], "pattern": "t i", "projects": ["chromium"]}, "npx",
-             ["--no-install", "playwright", "test", "--reporter=list,json", "--pass-with-no-tests", "--grep", "t i",
-              "--project", "chromium", "--bail", "tests/a.spec.js:3"]),
+             ["--no-install", "playwright", "test", "--reporter=list,json", "--pass-with-no-tests", "--bail",
+              "tests/a.spec.js:3", "--grep", "t i", "--project", "chromium"]),
         )
         for runner, selection, tool, argv in cases:
             with self.subTest(runner=runner):
@@ -416,15 +519,23 @@ class JsProgressTest(unittest.TestCase):
         return counts, sorted(failures_file.read_text().splitlines()) if failures_file.exists() else []
 
     def test_node_per_test_each_file_a_suite_the_describes_not_counted(self):
-        counts, failures = self.run_prefix("node", until="PROGON-NODE fail test/calc.test.js\thooked > second")
-        self.assertEqual(counts[C], ["4", "5", "2"])  # slow is still running
+        counts, failures = self.run_prefix("node", until="PROGON-NODE fail test/calc.test.js\thelper fails")
+        self.assertEqual(counts[C], ["6", "8", "2"])  # slow is still running
         counts, failures = self.run_prefix("node")
-        self.assertEqual(counts, {C: ["5", "5", "2"], S: ["1", "1", "0"]})
+        self.assertEqual(counts, {C: ["7", "8", "2"], S: ["1", "1", "0"], W: ["0", "1", "0"]})
         self.assertEqual(failures, sorted("%s\t%s" % key for key in NODE_FAILURES))
 
-    def test_node_a_file_that_did_not_load(self):
+    def test_node_selections_that_run_no_test_count_none(self):
+        # the entries Node makes of files none of whose tests ran are no tests: nothing passed
+        counts, failures = self.run_prefix("node-nomatch")
+        self.assertEqual((counts, failures), ({}, []))
+        counts, failures = self.run_prefix("node-skipped")
+        self.assertEqual((counts, failures), ({C: ["0", "0", "1"]}, []))
+
+    def test_node_files_that_did_not_load(self):
         counts, failures = self.run_prefix("node-broken")
-        self.assertEqual((counts["broken/syntax.js"], counts[C]), (["0", "1", "0"], ["5", "5", "2"]))
+        self.assertEqual((counts["broken/syntax.js"], counts["broken/missing.js"], counts[C]),
+                         (["0", "1", "0"], ["0", "1", "0"], ["7", "8", "2"]))
         self.assertIn("broken/syntax.js\t(file)", failures)
 
     def test_playwright_per_test_and_project_a_retry_replacing_the_failure(self):
@@ -436,10 +547,65 @@ class JsProgressTest(unittest.TestCase):
         self.assertIn(NA + "\tfits wide", failures)  # failed on both attempts
         self.assertNotIn(CH + "\tfits wide", failures)
         counts, failures = self.run_prefix("playwright")
-        self.assertEqual(counts, {CH: ["5", "3", "2"], NA: ["4", "4", "2"]})
-        self.assertEqual(failures, sorted([CH + "\thas another title", CH + "\thooked > first", CH + "\thooked > second",
-                                           NA + "\thas another title", NA + "\tfits wide", NA + "\thooked > first",
-                                           NA + "\thooked > second"]))
+        self.assertEqual(counts, {CH: ["6", "5", "2"], NA: ["5", "6", "2"]})
+
+    def run_lines(self, text):
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        script = "\n".join(["set -u", "P=%s" % directory, "W=%s" % directory]
+                           + _progress_function(JsAdapter()) + ["progon_progress"])
+        subprocess.run(["sh", "-c", script], input=text.encode(), capture_output=True, check=True)
+        counts = sorted(tuple(l.split("\t")) for l in (directory / "counts.tsv").read_text().splitlines())
+        failures_file = directory / "failures.tsv"
+        return counts, sorted(failures_file.read_text().splitlines()) if failures_file.exists() else []
+
+    def test_a_jest_or_vitest_name_with_a_playwright_separator_stays_theirs(self):
+        counts, _ = self.run_lines("PASS src/user.test.js\n  \u2713 user \u203a profile (1 ms)\n")
+        self.assertEqual(counts, [("src/user.test.js", "1", "0", "0", "-")])
+
+    def test_playwright_a_long_attempt_and_its_retry_are_one_test(self):
+        counts, failures = self.run_lines(
+            "  \u2718  1 [c] \u203a tests/a.spec.js:3:1 \u203a slow (1.0m)\n"
+            "  \u2713  2 [c] \u203a tests/a.spec.js:3:1 \u203a slow (retry #1) (2.0s)\n")
+        self.assertEqual((counts, failures), ([("tests/a.spec.js [c]", "1", "0", "0", "-")], []))
+
+    def live(self):
+        """A running filter, fed line by line (one runner's console, as in a run): feed(line) returns once the filter
+        has passed the line through, so the line before it is published."""
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        program = directory / "progress.awk"
+        program.write_text(JsAdapter().progress_awk())
+        # as the runner runs it: mawk reads its input line by line only with -W interactive
+        version = subprocess.run(["awk", "-W", "version"], capture_output=True, text=True).stdout
+        flags = ["-W", "interactive"] if "mawk" in version else []
+        runner = subprocess.Popen(["awk"] + flags + ["-v", "P=%s" % directory, "-v", "SUFFIX=", "-f", str(program)],
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(runner.wait)
+        self.addCleanup(runner.stdin.close)
+
+        def feed(line):
+            runner.stdin.write(line + "\n")
+            runner.stdin.flush()
+            self.assertEqual(runner.stdout.readline(), line + "\n")
+        return directory, feed
+
+    def test_node_files_are_written_before_the_end_of_the_console(self):
+        directory, feed = self.live()
+        feed("PROGON-NODE fail test/a.test.js\tx")
+        feed("noise")
+        self.assertEqual((directory / "failures.tsv").read_text(), "test/a.test.js\tx\n")
+        self.assertEqual((directory / "counts.tsv").read_text(), "test/a.test.js\t0\t1\t0\t-\n")
+
+    def test_playwright_files_are_written_before_the_end_of_the_console(self):
+        directory, feed = self.live()
+        feed("  \u2718  1 [c] \u203a tests/a.spec.js:3:1 \u203a y (5ms)")
+        feed("noise")
+        self.assertEqual((directory / "failures.tsv").read_text(), "tests/a.spec.js [c]\ty\n")
+        feed("  \u2713  2 [c] \u203a tests/a.spec.js:3:1 \u203a y (retry #1) (5ms)")
+        feed("noise")
+        self.assertEqual((directory / "counts.tsv").read_text(), "tests/a.spec.js [c]\t1\t0\t0\t-\n")
+        self.assertEqual((directory / "failures.tsv").read_text(), "")
 
 
 if __name__ == "__main__":

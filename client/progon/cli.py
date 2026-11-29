@@ -692,7 +692,8 @@ def _show_group(config, group_dir, selector, as_json):
                 _emit("part %d: FAIL %s %s" % (test["part"], test["suite"], test["test"]))
                 continue
             _emit("part %d:" % test["part"])
-            for line in test_detail_lines(test):
+            part_dir = next((p.run_dir for p in parts if p.number == test["part"]), None)
+            for line in test_detail_lines(test, part_dir / "results" if part_dir else None):
                 _emit(line)
             _emit("")
         if not tests and not stages:

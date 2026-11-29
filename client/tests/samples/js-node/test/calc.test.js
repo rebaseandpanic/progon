@@ -1,6 +1,7 @@
 // The Node test runner sample: each test's outcome is its design (client/tests/test_js_adapter.py reads the runs).
-import { beforeEach, describe, test } from "node:test";
+import { after, beforeEach, describe, test } from "node:test";
 import assert from "node:assert/strict";
+import { later } from "../lib/helper.js";
 
 test("adds", () => {
   assert.equal(1 + 2, 3);
@@ -46,6 +47,24 @@ describe("hooked", () => {
 
   test("second", () => {});
 });
+
+describe("closing", () => {
+  after(() => {
+    throw new Error("e2e-after");
+  });
+
+  test("runs", () => {});
+});
+
+test("checkout", async (t) => {
+  await t.test("pays", () => {
+    assert.equal(1, 2, "e2e-pays");
+  });
+  await t.test("ships", () => {});
+});
+
+// fails where the test's own file is in no frame of the stack: in lib/helper.js
+test("helper fails", () => later());
 
 // long enough to watch the run's live status
 test("slow", async () => {

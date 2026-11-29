@@ -148,6 +148,18 @@ class FinalizeTest(unittest.TestCase):
         self.assertEqual(self.failures(report), [("test", "the web server did not start")])
         self.assertEqual(verdict(report)[0], EXIT_INFRASTRUCTURE)
 
+    def test_a_failed_stage_of_another_step_leaves_the_exit_unexplained(self):
+        self.summary(container_exit=1)
+        self.stages(("test", "start", "", "1"), ("test", "done", "1", "4"))
+        self.passing_go_report()
+
+        class Adapter(GoAdapter):
+            def collect(self, report_dir, options, selection):
+                return [], [model.new_stage("collection", "fail", "a report could not be read")], None
+        report = model.new_report({"run_id": "demo-unit-1", "project": "demo", "kind": "unit", "seconds": None})
+        _finalize(report, self.run_dir, PLAN, Adapter(), self.outcome, False, None, None)
+        self.assertEqual([name for name, _ in self.failures(report)], ["collection", "test"])
+
     def passing_go_report(self):
         go = self.run_dir / "results" / "go"
         shutil.rmtree(go, ignore_errors=True)

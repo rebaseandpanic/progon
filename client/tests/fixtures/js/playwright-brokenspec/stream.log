@@ -1,0 +1,10 @@
+SyntaxError: /work/repo/tests/broken.spec.js: Unexpected token (3:39)
+
+   at broken.spec.js:3
+
+  1 | const { test } = require("@playwright/test");
+  2 |
+> 3 | test("broken", async () => { const x = ; });
+    |                                        ^
+  4 |
+

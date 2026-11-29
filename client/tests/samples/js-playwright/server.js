@@ -13,5 +13,6 @@ http.createServer((request, response) => {
     return;
   }
   response.writeHead(200, { "content-type": "text/html" });
-  response.end("<!doctype html><title>Sample</title><h1>Hello</h1><button>Go</button>");
+  response.end("<!doctype html><title>Sample</title><h1>Hello</h1>" +
+    "<button onclick=\"document.querySelector('h1').textContent = 'Clicked'\">Go</button>");
 }).listen(4173, "127.0.0.1");

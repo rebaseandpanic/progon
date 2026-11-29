@@ -705,9 +705,11 @@ passed until the report).
 
 `[kind.X.selection]`: `default` (file filters), `allow` (`"files"`, `"-t"` — a test name pattern in the runner's own
 flag —, `"--project"`).
-Narrowing, in each runner's own terms: vitest and jest `progon <project> <kind> -- src/lib/ -t 'renders'`; node
-`-- test/a.test.js --test-name-pattern 'adds'`; playwright `-- tests/a.spec.ts:12 --grep 'title' --project chromium`
-(files or `file:line`, `--grep`, `--project`, repeatable). Another runner's flag is refused. A selection that matches no
+Narrowing, in each runner's own terms: vitest and jest `progon <project> <kind> -- src/lib/ -t 'renders'` (one
+pattern); node `-- test/a.test.js --test-name-pattern 'adds'` (repeatable: a test runs when it matches any); playwright
+`-- tests/a.spec.ts:12 --grep 'title' --project chromium` (files or `file:line`, one `--grep`, `--project` repeatable;
+progon writes the files before the projects). Another runner's flag is refused, and so is a flag where a value is due
+(`--grep=-x` for a value that starts with a dash). A selection that matches no
 test is "no test executed" (playwright runs with `--pass-with-no-tests`, so that is no failure of the run).
 
 The runner's own per-test timeout applies (vitest, jest and Playwright have one in their
@@ -716,25 +718,34 @@ does not list skipped tests, so live progress counts them only at the end.
 
 **Node test runner** (`runner = "node"`): `node --enable-source-maps --test` with progon's reporter on the console (one
 line per finished test with its file: the live progress) and the JUnit reporter into the run's results (the report).
-The suite of a test is its file, its name its describe (or parent test) and its own; a describe is no test. A failure's
-place is the frame of the test's own file in its stack (a hook that threw: the hook's line), its message the
-assertion's (Node's "failed running beforeEach hook" with the hook's error after it). A todo test counts as passed
+The suite of a test is its file, its name its describes and parent tests and its own (`outer > inner > test`); a
+describe or a test with subtests is no test, its subtests are, unless it failed by itself: an `after` or `before` hook
+of it that threw is a failure named for it, at the hook's line. A failure's place is the frame of the test's own file
+in its error's stack (a `beforeEach` hook that threw: the hook's line), else the first frame inside the snapshot (a
+helper of another file); a frame's `file:` URL is decoded (a path with a space), a path the message mentions is no
+frame. Its message is the assertion's (Node's "failed running beforeEach hook" with the hook's error after it). The
+live progress follows the order tests finish in (files run in parallel). A todo test counts as passed
 whatever its body did (its reason is the message), so a selection of todo tests alone is green; a skip keeps its
-reason. A file that does not load is `(file)` in that file's suite, at the line its error names, next to the other
-files' results. TypeScript: Node's own type stripping (`.ts` files), or the project's loader in `args` (`--import
+reason. A file that does not load is `(file)` in that file's suite, at the line its error names (none for a module it
+imports that is not there), next to the other files' results; a file none of whose tests ran (nothing matched the
+selection) is no test. The suite needs the `file` attribute of Node's JUnit reporter (Node 26 writes it): a report
+without it fails the run. TypeScript: Node's own type stripping (`.ts` files), or the project's loader in `args` (`--import
 tsx`): with source maps the places are the TypeScript file's lines. Node has no retry within one run.
 
 **Playwright Test** (`runner = "playwright"`): the image is the Playwright image of the project's `@playwright/test`
 version, `mcr.microsoft.com/playwright:v<version>-noble` (its browsers and their system libraries are in it; a
 different version's browsers do not start: the tests that need one fail and the run fails with "the browser did not
-start"); `network = "grant"` for `npm ci`, `memory_mib` 3072 or more. One test per spec and project: its suite is its
+start", told by Playwright's own launch error on an attempt's first line, whatever the test's outcome; the image's
+`latest` tag is not the newest version's image, so name the version); `network = "grant"` for `npm ci`, `memory_mib` 3072 or more. One test per spec and project: its suite is its
 file with the project in brackets (`tests/app.spec.ts [chromium]`), its name its describe titles and its own. A test
 that passed on a retry is a pass, `flaky`, with its attempts; one that failed on every attempt is one failure with its
-attempts; its place is the failed assertion's (or the hook's) location. A skip keeps its reason, `fixme` is skipped with
+attempts (a timeout, `timedOut`, too); its place is the failed assertion's (or the hook's) location. A test marked to
+fail (`test.fail()`) is a pass when it fails (`expected-failed`) and a failure when it passes (`unexpected-pass`). A skip keeps its reason, `fixme` is skipped with
 the reason `fixme`. The config's `webServer` starts inside the run container; when it does not start, no test runs and
 the run fails. The attachments of failed attempts (traces, screenshots), wherever the config's `outputDir` puts them,
-are copied into the run's results and named by `progon show <run> --failed` (`attachments:`, local paths), never in the
-summary.
+are copied into the run's results and named by `progon show <run> --failed` (`attachments:`, local paths; a group's
+part's under that part's run), never in the summary; a flaky test's failed attempt's are in the results too, and
+`progon show <run> <test>` names them.
 
 ## Shell adapter
 

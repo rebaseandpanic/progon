@@ -32,7 +32,8 @@ test("fits wide", async ({ page }) => {
 test.describe("group", () => {
   test("clicks the button", async ({ page }) => {
     await page.goto("/");
-    await expect(page.getByRole("button", { name: "Go" })).toBeVisible();
+    await page.getByRole("button", { name: "Go" }).click();
+    await expect(page.locator("h1")).toHaveText("Clicked");
   });
 });
 
@@ -44,6 +45,24 @@ test.describe("hooked", () => {
   test("first", async () => {});
 
   test("second", async () => {});
+});
+
+// marked to fail, and failing: as expected, a pass
+test("fails as expected", async () => {
+  test.fail();
+  expect(1, "e2e-expected").toBe(2);
+});
+
+// marked to fail, and passing: unexpected, a failure
+test("passes unexpectedly", async () => {
+  test.fail();
+  expect(1).toBe(1);
+});
+
+// longer than its own timeout: a failure on each attempt
+test("times out", async () => {
+  test.setTimeout(1000);
+  await new Promise((resolve) => setTimeout(resolve, 3000));
 });
 
 // long enough to watch the run's live status

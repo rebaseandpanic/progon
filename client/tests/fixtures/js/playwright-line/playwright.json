@@ -6,7 +6,9 @@
       "test",
       "--reporter=list,json",
       "--pass-with-no-tests",
-      "tests/app.spec.js:5"
+      "tests/app.spec.js:5",
+      "--project",
+      "chromium"
     ],
     "configFile": "/work/repo/playwright.config.js",
     "rootDir": "/work/repo/tests",
@@ -94,43 +96,6 @@
         "dependencies": [],
         "ignoreSnapshots": false,
         "__projectId": "chromium"
-      },
-      {
-        "grep": {},
-        "grepInvert": null,
-        "outputDir": "/work/repo/test-results",
-        "repeatEach": 1,
-        "retries": 1,
-        "metadata": {
-          "actualWorkers": 1
-        },
-        "name": "narrow",
-        "testDir": "/work/repo/tests",
-        "snapshotDir": "/work/repo/tests",
-        "testIgnore": [],
-        "testMatch": "**/*.@(spec|test).?(c|m)[jt]s?(x)",
-        "timeout": 30000,
-        "use": {
-          "baseURL": "http://127.0.0.1:4173",
-          "trace": "retain-on-failure",
-          "screenshot": "only-on-failure",
-          "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.8154.6 Safari/537.36",
-          "viewport": {
-            "width": 400,
-            "height": 800
-          },
-          "screen": {
-            "width": 1920,
-            "height": 1080
-          },
-          "deviceScaleFactor": 1,
-          "isMobile": false,
-          "hasTouch": false,
-          "defaultBrowserType": "chromium"
-        },
-        "dependencies": [],
-        "ignoreSnapshots": false,
-        "__projectId": "narrow"
       }
     ],
     "quiet": false,
@@ -181,35 +146,12 @@
                   "workerIndex": 0,
                   "parallelIndex": 0,
                   "status": "passed",
-                  "duration": 102,
+                  "duration": 134,
                   "errors": [],
                   "stdout": [],
                   "stderr": [],
                   "retry": 0,
-                  "startTime": "2026-11-29T05:50:27.691Z",
-                  "annotations": [],
-                  "attachments": []
-                }
-              ],
-              "status": "expected"
-            },
-            {
-              "timeout": 30000,
-              "annotations": [],
-              "expectedStatus": "passed",
-              "projectId": "narrow",
-              "projectName": "narrow",
-              "results": [
-                {
-                  "workerIndex": 1,
-                  "parallelIndex": 0,
-                  "status": "passed",
-                  "duration": 110,
-                  "errors": [],
-                  "stdout": [],
-                  "stderr": [],
-                  "retry": 0,
-                  "startTime": "2026-11-29T05:50:28.103Z",
+                  "startTime": "2026-11-29T06:48:42.460Z",
                   "annotations": [],
                   "attachments": []
                 }
@@ -227,9 +169,9 @@
   ],
   "errors": [],
   "stats": {
-    "startTime": "2026-11-29T05:50:27.298Z",
-    "duration": 995.8790000000001,
-    "expected": 2,
+    "startTime": "2026-11-29T06:48:42.093Z",
+    "duration": 597.81,
+    "expected": 1,
     "skipped": 0,
     "unexpected": 0,
     "flaky": 0

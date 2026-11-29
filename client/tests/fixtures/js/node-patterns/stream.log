@@ -1,0 +1,16 @@
+PROGON-NODE file-pass test/calc.test.js
+PROGON-NODE pass test/strings.test.ts	shouts
+PROGON-NODE fail test/strings.test.ts	shout fails
+  > e2e-ts
+  > 'HI' !== 'hi'
+PROGON-NODE fail test/with space.test.js	spaced fails
+  > e2e-space
+  > 1 !== 2
+# tests 4
+# suites 0
+# pass 2
+# fail 2
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 141.046961

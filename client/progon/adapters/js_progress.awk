@@ -1,14 +1,14 @@
-# Live progress filter for vitest `--reporter=verbose`, jest `--verbose`, the Node test runner's TAP and
-# Playwright's `list` reporter.
+# Live progress filter for vitest `--reporter=verbose`, jest `--verbose`, the Node test runner through progon's
+# reporter (js_node_progress.mjs) and Playwright's `list` reporter.
 #
 # Copies every input line to stdout unchanged (flushed per line) and keeps
 # counts.tsv / failures.tsv under P (with SUFFIX before ".tsv"). No runner
 # reports when a file finishes, so the finished column is "-".
 # vitest: ` ✓|×|↓ <file> > <describe> > <test> <duration>` — the suite is <file>.
 # jest:   `PASS|FAIL <file>` starts a file, then `✓|✕|○ <test> (<duration>)` lines.
-# node:   progon's reporter (js_node_progress.mjs): `PROGON-NODE pass|fail|skip|todo <file>\t<name>`; the suite is
-#         <file>; a todo counts as passed, as in the report; an entry named for its file is the file that did not
-#         load.
+# node:   progon's reporter (js_node_progress.mjs), in the order tests finish: `PROGON-NODE pass|fail|skip|todo
+#         <file>\t<name>[\t<hook>\t<line>]`; the suite is <file>; a todo counts as passed, as in the report;
+#         `PROGON-NODE file-fail <file>` is a file that did not load (`file-pass`, a file whose entry ran: no test).
 # playwright: `✓|✘|-  N [<project>] › <file>:L:C › <describe> › <test>[ (retry #N)] (<duration>)`; the suite is
 #         `<file> [<project>]`; a retry's outcome replaces the earlier one (a test that passed on its retry leaves
 #         the failures).
@@ -88,29 +88,49 @@ BEGIN {
 {
 	print
 	fflush()
+	if ($0 ~ /^PROGON-NODE file-(pass|fail) /) {
+		# a file Node ran as an entry of its own: a test only when it failed (the file did not load)
+		if ($0 ~ /^PROGON-NODE file-fail /)
+			record(substr($0, length("PROGON-NODE file-fail ") + 1), "fail", "(file)")
+		next
+	}
 	if ($0 ~ /^PROGON-NODE (pass|fail|skip|todo) /) {
-		# the Node test runner, through progon's reporter: a todo counts as passed, as in the report; a file's own
-		# entry is the file that did not load
+		# the Node test runner, through progon's reporter: a todo counts as passed, as in the report; a describe that
+		# failed by itself carries its hook and line after its name
 		kind = substr($0, 13)
 		sub(/ .*/, "", kind)
 		rest = substr($0, 13 + length(kind) + 1)
 		i = index(rest, "\t")
 		file = substr(rest, 1, i - 1)
 		name = substr(rest, i + 1)
-		record(file, kind == "todo" ? "pass" : kind, name == file ? "(file)" : name)
+		i = index(name, "\t")
+		if (i > 0)
+			name = substr(name, 1, i - 1)
+		record(file, kind == "todo" ? "pass" : kind, name)
 		next
 	}
 	line = $0
 	sub(/^[ \t]+/, "", line)
 	mark = ""
 	if (index(line, " \342\200\272 ") > 0) {
-		# Playwright's list line: ✓, ✘ or - , the test's number, then its path
-		if (index(line, "\342\234\223 ") == 1)
-			mark = "pass"
-		else if (index(line, "\342\234\230 ") == 1)
-			mark = "fail"
-		else if (line ~ /^- +[0-9]+ /)
-			mark = "skip"
+		# Playwright's list line: ✓, ✘ or - , the test's number, then [project] › file:line:column › titles; a Jest or
+		# Vitest name with a › in it has no number and no file:line:column there
+		head = substr(line, index(line, " ") + 1)
+		if (head ~ /^ *[0-9]+ +/) {
+			head2 = head
+			sub(/^ *[0-9]+ +/, "", head2)
+			if (substr(head2, 1, 1) == "[" && index(head2, "] \342\200\272 ") > 0)
+				head2 = substr(head2, index(head2, "] \342\200\272 ") + length("] \342\200\272 "))
+			j = index(head2, " \342\200\272 ")
+			if (j > 0 && substr(head2, 1, j - 1) ~ /:[0-9]+:[0-9]+$/) {
+				if (index(line, "\342\234\223 ") == 1)
+					mark = "pass"
+				else if (index(line, "\342\234\230 ") == 1)
+					mark = "fail"
+				else if (line ~ /^- +[0-9]+ /)
+					mark = "skip"
+			}
+		}
 	}
 	if (mark != "") {
 		# offsets from index() and length(), never byte counts: gawk in a UTF-8 locale counts characters
@@ -126,7 +146,7 @@ BEGIN {
 		file = substr(rest, 1, i - 1)
 		sub(/:[0-9]+:[0-9]+$/, "", file)
 		name = substr(rest, i + length(sep))
-		sub(/ \([0-9.]+m?s\)$/, "", name)
+		sub(/ \([0-9.]+(ms|s|m|h)\)$/, "", name)  # Playwright's duration: 82ms, 5.1s, 1.0m, 1.0h
 		sub(/ \(retry #[0-9]+\)$/, "", name)
 		while ((i = index(name, sep)) > 0)
 			name = substr(name, 1, i - 1) " > " substr(name, i + length(sep))

@@ -145,12 +145,12 @@
                   "workerIndex": 0,
                   "parallelIndex": 0,
                   "status": "passed",
-                  "duration": 113,
+                  "duration": 112,
                   "errors": [],
                   "stdout": [],
                   "stderr": [],
                   "retry": 0,
-                  "startTime": "2026-11-29T05:50:55.452Z",
+                  "startTime": "2026-11-29T06:48:42.629Z",
                   "annotations": [],
                   "attachments": []
                 }
@@ -179,7 +179,7 @@
                   "workerIndex": 0,
                   "parallelIndex": 0,
                   "status": "failed",
-                  "duration": 1070,
+                  "duration": 1067,
                   "error": {
                     "message": "Error: e2e-title\n\n\u001b[2mexpect(\u001b[22m\u001b[31mpage\u001b[39m\u001b[2m).\u001b[22mtoHaveTitle\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m)\u001b[22m failed\n\nExpected: \u001b[32m\"\u001b[7mNot the tit\u001b[27mle\"\u001b[39m\nReceived: \u001b[31m\"\u001b[7mSamp\u001b[27mle\"\u001b[39m\nTimeout:  1000ms\n\nCall log:\n\u001b[2m  - e2e-title with timeout 1000ms\u001b[22m\n\u001b[2m    11 × locator resolved to <html>…</html>\u001b[22m\n\u001b[2m       - unexpected value \"Sample\"\u001b[22m\n",
                     "stack": "Error: e2e-title\n\n\u001b[2mexpect(\u001b[22m\u001b[31mpage\u001b[39m\u001b[2m).\u001b[22mtoHaveTitle\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m)\u001b[22m failed\n\nExpected: \u001b[32m\"\u001b[7mNot the tit\u001b[27mle\"\u001b[39m\nReceived: \u001b[31m\"\u001b[7mSamp\u001b[27mle\"\u001b[39m\nTimeout:  1000ms\n\nCall log:\n\u001b[2m  - e2e-title with timeout 1000ms\u001b[22m\n\u001b[2m    11 × locator resolved to <html>…</html>\u001b[22m\n\u001b[2m       - unexpected value \"Sample\"\u001b[22m\n\n    at /work/repo/tests/app.spec.js:12:35",
@@ -203,7 +203,7 @@
                   "stdout": [],
                   "stderr": [],
                   "retry": 0,
-                  "startTime": "2026-11-29T05:50:55.613Z",
+                  "startTime": "2026-11-29T06:48:42.793Z",
                   "annotations": [],
                   "attachments": [
                     {
@@ -232,7 +232,7 @@
                   "workerIndex": 1,
                   "parallelIndex": 0,
                   "status": "failed",
-                  "duration": 1099,
+                  "duration": 1100,
                   "error": {
                     "message": "Error: e2e-title\n\n\u001b[2mexpect(\u001b[22m\u001b[31mpage\u001b[39m\u001b[2m).\u001b[22mtoHaveTitle\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m)\u001b[22m failed\n\nExpected: \u001b[32m\"\u001b[7mNot the tit\u001b[27mle\"\u001b[39m\nReceived: \u001b[31m\"\u001b[7mSamp\u001b[27mle\"\u001b[39m\nTimeout:  1000ms\n\nCall log:\n\u001b[2m  - e2e-title with timeout 1000ms\u001b[22m\n\u001b[2m    11 × locator resolved to <html>…</html>\u001b[22m\n\u001b[2m       - unexpected value \"Sample\"\u001b[22m\n",
                     "stack": "Error: e2e-title\n\n\u001b[2mexpect(\u001b[22m\u001b[31mpage\u001b[39m\u001b[2m).\u001b[22mtoHaveTitle\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m)\u001b[22m failed\n\nExpected: \u001b[32m\"\u001b[7mNot the tit\u001b[27mle\"\u001b[39m\nReceived: \u001b[31m\"\u001b[7mSamp\u001b[27mle\"\u001b[39m\nTimeout:  1000ms\n\nCall log:\n\u001b[2m  - e2e-title with timeout 1000ms\u001b[22m\n\u001b[2m    11 × locator resolved to <html>…</html>\u001b[22m\n\u001b[2m       - unexpected value \"Sample\"\u001b[22m\n\n    at /work/repo/tests/app.spec.js:12:35",
@@ -256,7 +256,7 @@
                   "stdout": [],
                   "stderr": [],
                   "retry": 1,
-                  "startTime": "2026-11-29T05:50:56.969Z",
+                  "startTime": "2026-11-29T06:48:44.117Z",
                   "annotations": [],
                   "attachments": [
                     {
@@ -321,7 +321,7 @@
                   "stdout": [],
                   "stderr": [],
                   "retry": 0,
-                  "startTime": "2026-11-29T05:50:58.380Z",
+                  "startTime": "2026-11-29T06:48:45.587Z",
                   "annotations": [
                     {
                       "type": "skip",
@@ -360,7 +360,7 @@
                   "workerIndex": 2,
                   "parallelIndex": 0,
                   "status": "failed",
-                  "duration": 23,
+                  "duration": 31,
                   "error": {
                     "message": "Error: e2e-flaky\n\n\u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoBe\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // Object.is equality\u001b[22m\n\nExpected: \u001b[32m\"ready\"\u001b[39m\nReceived: \u001b[31m\"not yet\"\u001b[39m",
                     "stack": "Error: e2e-flaky\n\n\u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoBe\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // Object.is equality\u001b[22m\n\nExpected: \u001b[32m\"ready\"\u001b[39m\nReceived: \u001b[31m\"not yet\"\u001b[39m\n    at /work/repo/tests/app.spec.js:22:29",
@@ -384,7 +384,7 @@
                   "stdout": [],
                   "stderr": [],
                   "retry": 0,
-                  "startTime": "2026-11-29T05:50:58.394Z",
+                  "startTime": "2026-11-29T06:48:45.605Z",
                   "annotations": [],
                   "attachments": [
                     {
@@ -408,12 +408,12 @@
                   "workerIndex": 3,
                   "parallelIndex": 0,
                   "status": "passed",
-                  "duration": 15,
+                  "duration": 16,
                   "errors": [],
                   "stdout": [],
                   "stderr": [],
                   "retry": 1,
-                  "startTime": "2026-11-29T05:50:58.651Z",
+                  "startTime": "2026-11-29T06:48:45.913Z",
                   "annotations": [],
                   "attachments": []
                 }
@@ -456,7 +456,7 @@
                   "stdout": [],
                   "stderr": [],
                   "retry": 0,
-                  "startTime": "2026-11-29T05:50:58.680Z",
+                  "startTime": "2026-11-29T06:48:45.944Z",
                   "annotations": [
                     {
                       "type": "fixme",
@@ -494,12 +494,12 @@
                   "workerIndex": 3,
                   "parallelIndex": 0,
                   "status": "passed",
-                  "duration": 73,
+                  "duration": 60,
                   "errors": [],
                   "stdout": [],
                   "stderr": [],
                   "retry": 0,
-                  "startTime": "2026-11-29T05:50:58.680Z",
+                  "startTime": "2026-11-29T06:48:45.944Z",
                   "annotations": [],
                   "attachments": []
                 }
@@ -510,6 +510,259 @@
           "id": "a510cc93a867214a2ea0-eb8d7cf5ff305dbf5237",
           "file": "app.spec.js",
           "line": 27,
+          "column": 1
+        },
+        {
+          "title": "fails as expected",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 30000,
+              "annotations": [
+                {
+                  "type": "fail",
+                  "location": {
+                    "file": "/work/repo/tests/app.spec.js",
+                    "line": 52,
+                    "column": 8
+                  }
+                }
+              ],
+              "expectedStatus": "failed",
+              "projectId": "chromium",
+              "projectName": "chromium",
+              "results": [
+                {
+                  "workerIndex": 7,
+                  "parallelIndex": 0,
+                  "status": "failed",
+                  "duration": 4,
+                  "error": {
+                    "message": "Error: e2e-expected\n\n\u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoBe\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // Object.is equality\u001b[22m\n\nExpected: \u001b[32m2\u001b[39m\nReceived: \u001b[31m1\u001b[39m",
+                    "stack": "Error: e2e-expected\n\n\u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoBe\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // Object.is equality\u001b[22m\n\nExpected: \u001b[32m2\u001b[39m\nReceived: \u001b[31m1\u001b[39m\n    at /work/repo/tests/app.spec.js:53:29",
+                    "location": {
+                      "file": "/work/repo/tests/app.spec.js",
+                      "column": 29,
+                      "line": 53
+                    },
+                    "snippet": "  51 | test(\"fails as expected\", async () => {\n  52 |   test.fail();\n> 53 |   expect(1, \"e2e-expected\").toBe(2);\n     |                             ^\n  54 | });\n  55 |\n  56 | // marked to fail, and passing: unexpected, a failure"
+                  },
+                  "errors": [
+                    {
+                      "location": {
+                        "file": "/work/repo/tests/app.spec.js",
+                        "column": 29,
+                        "line": 53
+                      },
+                      "message": "Error: e2e-expected\n\n\u001b[2mexpect(\u001b[22m\u001b[31mreceived\u001b[39m\u001b[2m).\u001b[22mtoBe\u001b[2m(\u001b[22m\u001b[32mexpected\u001b[39m\u001b[2m) // Object.is equality\u001b[22m\n\nExpected: \u001b[32m2\u001b[39m\nReceived: \u001b[31m1\u001b[39m\n\n  51 | test(\"fails as expected\", async () => {\n  52 |   test.fail();\n> 53 |   expect(1, \"e2e-expected\").toBe(2);\n     |                             ^\n  54 | });\n  55 |\n  56 | // marked to fail, and passing: unexpected, a failure\n    at /work/repo/tests/app.spec.js:53:29"
+                    }
+                  ],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-11-29T06:48:47.144Z",
+                  "annotations": [
+                    {
+                      "type": "fail",
+                      "location": {
+                        "file": "/work/repo/tests/app.spec.js",
+                        "line": 52,
+                        "column": 8
+                      }
+                    }
+                  ],
+                  "attachments": [
+                    {
+                      "name": "error-context",
+                      "contentType": "text/markdown",
+                      "path": "/work/repo/test-results/app-fails-as-expected-chromium/error-context.md"
+                    }
+                  ],
+                  "errorLocation": {
+                    "file": "/work/repo/tests/app.spec.js",
+                    "column": 29,
+                    "line": 53
+                  }
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "a510cc93a867214a2ea0-8aa89ad0b6aa1e02ade0",
+          "file": "app.spec.js",
+          "line": 51,
+          "column": 1
+        },
+        {
+          "title": "passes unexpectedly",
+          "ok": false,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 30000,
+              "annotations": [
+                {
+                  "type": "fail",
+                  "location": {
+                    "file": "/work/repo/tests/app.spec.js",
+                    "line": 58,
+                    "column": 8
+                  }
+                }
+              ],
+              "expectedStatus": "failed",
+              "projectId": "chromium",
+              "projectName": "chromium",
+              "results": [
+                {
+                  "workerIndex": 7,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 0,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-11-29T06:48:47.163Z",
+                  "annotations": [
+                    {
+                      "type": "fail",
+                      "location": {
+                        "file": "/work/repo/tests/app.spec.js",
+                        "line": 58,
+                        "column": 8
+                      }
+                    }
+                  ],
+                  "attachments": [
+                    {
+                      "name": "trace",
+                      "contentType": "application/zip",
+                      "path": "/work/repo/test-results/app-passes-unexpectedly-chromium/trace.zip"
+                    }
+                  ]
+                },
+                {
+                  "workerIndex": 8,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 2,
+                  "errors": [],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 1,
+                  "startTime": "2026-11-29T06:48:47.382Z",
+                  "annotations": [
+                    {
+                      "type": "fail",
+                      "location": {
+                        "file": "/work/repo/tests/app.spec.js",
+                        "line": 58,
+                        "column": 8
+                      }
+                    }
+                  ],
+                  "attachments": [
+                    {
+                      "name": "trace",
+                      "contentType": "application/zip",
+                      "path": "/work/repo/test-results/app-passes-unexpectedly-chromium-retry1/trace.zip"
+                    }
+                  ]
+                }
+              ],
+              "status": "unexpected"
+            }
+          ],
+          "id": "a510cc93a867214a2ea0-619dc660d4769bdf71ef",
+          "file": "app.spec.js",
+          "line": 57,
+          "column": 1
+        },
+        {
+          "title": "times out",
+          "ok": false,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 1000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "chromium",
+              "projectName": "chromium",
+              "results": [
+                {
+                  "workerIndex": 9,
+                  "parallelIndex": 0,
+                  "status": "timedOut",
+                  "duration": 1002,
+                  "error": {
+                    "message": "\u001b[31mTest timeout of 1000ms exceeded.\u001b[39m",
+                    "stack": "\u001b[31mTest timeout of 1000ms exceeded.\u001b[39m"
+                  },
+                  "errors": [
+                    {
+                      "message": "\u001b[31mTest timeout of 1000ms exceeded.\u001b[39m"
+                    }
+                  ],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-11-29T06:48:47.605Z",
+                  "annotations": [],
+                  "attachments": [
+                    {
+                      "name": "error-context",
+                      "contentType": "text/markdown",
+                      "path": "/work/repo/test-results/app-times-out-chromium/error-context.md"
+                    },
+                    {
+                      "name": "trace",
+                      "contentType": "application/zip",
+                      "path": "/work/repo/test-results/app-times-out-chromium/trace.zip"
+                    }
+                  ]
+                },
+                {
+                  "workerIndex": 10,
+                  "parallelIndex": 0,
+                  "status": "timedOut",
+                  "duration": 1001,
+                  "error": {
+                    "message": "\u001b[31mTest timeout of 1000ms exceeded.\u001b[39m",
+                    "stack": "\u001b[31mTest timeout of 1000ms exceeded.\u001b[39m"
+                  },
+                  "errors": [
+                    {
+                      "message": "\u001b[31mTest timeout of 1000ms exceeded.\u001b[39m"
+                    }
+                  ],
+                  "stdout": [],
+                  "stderr": [],
+                  "retry": 1,
+                  "startTime": "2026-11-29T06:48:48.830Z",
+                  "annotations": [],
+                  "attachments": [
+                    {
+                      "name": "error-context",
+                      "contentType": "text/markdown",
+                      "path": "/work/repo/test-results/app-times-out-chromium-retry1/error-context.md"
+                    },
+                    {
+                      "name": "trace",
+                      "contentType": "application/zip",
+                      "path": "/work/repo/test-results/app-times-out-chromium-retry1/trace.zip"
+                    }
+                  ]
+                }
+              ],
+              "status": "unexpected"
+            }
+          ],
+          "id": "a510cc93a867214a2ea0-59c18dab22a4b1477683",
+          "file": "app.spec.js",
+          "line": 63,
           "column": 1
         },
         {
@@ -525,15 +778,15 @@
               "projectName": "chromium",
               "results": [
                 {
-                  "workerIndex": 7,
+                  "workerIndex": 11,
                   "parallelIndex": 0,
                   "status": "passed",
-                  "duration": 5005,
+                  "duration": 5002,
                   "errors": [],
                   "stdout": [],
                   "stderr": [],
                   "retry": 0,
-                  "startTime": "2026-11-29T05:50:59.876Z",
+                  "startTime": "2026-11-29T06:48:50.052Z",
                   "annotations": [],
                   "attachments": []
                 }
@@ -543,7 +796,7 @@
           ],
           "id": "a510cc93a867214a2ea0-285f3a623f40a0462c35",
           "file": "app.spec.js",
-          "line": 50,
+          "line": 69,
           "column": 1
         }
       ],
@@ -570,12 +823,12 @@
                       "workerIndex": 3,
                       "parallelIndex": 0,
                       "status": "passed",
-                      "duration": 74,
+                      "duration": 114,
                       "errors": [],
                       "stdout": [],
                       "stderr": [],
                       "retry": 0,
-                      "startTime": "2026-11-29T05:50:58.789Z",
+                      "startTime": "2026-11-29T06:48:46.050Z",
                       "annotations": [],
                       "attachments": []
                     }
@@ -593,7 +846,7 @@
         {
           "title": "hooked",
           "file": "app.spec.js",
-          "line": 39,
+          "line": 40,
           "column": 6,
           "specs": [
             {
@@ -615,28 +868,28 @@
                       "duration": 0,
                       "error": {
                         "message": "Error: e2e-hook",
-                        "stack": "Error: e2e-hook\n    at /work/repo/tests/app.spec.js:41:11",
+                        "stack": "Error: e2e-hook\n    at /work/repo/tests/app.spec.js:42:11",
                         "location": {
                           "file": "/work/repo/tests/app.spec.js",
                           "column": 11,
-                          "line": 41
+                          "line": 42
                         },
-                        "snippet": "  39 | test.describe(\"hooked\", () => {\n  40 |   test.beforeEach(async () => {\n> 41 |     throw new Error(\"e2e-hook\");\n     |           ^\n  42 |   });\n  43 |\n  44 |   test(\"first\", async () => {});"
+                        "snippet": "  40 | test.describe(\"hooked\", () => {\n  41 |   test.beforeEach(async () => {\n> 42 |     throw new Error(\"e2e-hook\");\n     |           ^\n  43 |   });\n  44 |\n  45 |   test(\"first\", async () => {});"
                       },
                       "errors": [
                         {
                           "location": {
                             "file": "/work/repo/tests/app.spec.js",
                             "column": 11,
-                            "line": 41
+                            "line": 42
                           },
-                          "message": "Error: e2e-hook\n\n  39 | test.describe(\"hooked\", () => {\n  40 |   test.beforeEach(async () => {\n> 41 |     throw new Error(\"e2e-hook\");\n     |           ^\n  42 |   });\n  43 |\n  44 |   test(\"first\", async () => {});\n    at /work/repo/tests/app.spec.js:41:11"
+                          "message": "Error: e2e-hook\n\n  40 | test.describe(\"hooked\", () => {\n  41 |   test.beforeEach(async () => {\n> 42 |     throw new Error(\"e2e-hook\");\n     |           ^\n  43 |   });\n  44 |\n  45 |   test(\"first\", async () => {});\n    at /work/repo/tests/app.spec.js:42:11"
                         }
                       ],
                       "stdout": [],
                       "stderr": [],
                       "retry": 0,
-                      "startTime": "2026-11-29T05:50:58.870Z",
+                      "startTime": "2026-11-29T06:48:46.171Z",
                       "annotations": [],
                       "attachments": [
                         {
@@ -653,7 +906,7 @@
                       "errorLocation": {
                         "file": "/work/repo/tests/app.spec.js",
                         "column": 11,
-                        "line": 41
+                        "line": 42
                       }
                     },
                     {
@@ -663,28 +916,28 @@
                       "duration": 1,
                       "error": {
                         "message": "Error: e2e-hook",
-                        "stack": "Error: e2e-hook\n    at /work/repo/tests/app.spec.js:41:11",
+                        "stack": "Error: e2e-hook\n    at /work/repo/tests/app.spec.js:42:11",
                         "location": {
                           "file": "/work/repo/tests/app.spec.js",
                           "column": 11,
-                          "line": 41
+                          "line": 42
                         },
-                        "snippet": "  39 | test.describe(\"hooked\", () => {\n  40 |   test.beforeEach(async () => {\n> 41 |     throw new Error(\"e2e-hook\");\n     |           ^\n  42 |   });\n  43 |\n  44 |   test(\"first\", async () => {});"
+                        "snippet": "  40 | test.describe(\"hooked\", () => {\n  41 |   test.beforeEach(async () => {\n> 42 |     throw new Error(\"e2e-hook\");\n     |           ^\n  43 |   });\n  44 |\n  45 |   test(\"first\", async () => {});"
                       },
                       "errors": [
                         {
                           "location": {
                             "file": "/work/repo/tests/app.spec.js",
                             "column": 11,
-                            "line": 41
+                            "line": 42
                           },
-                          "message": "Error: e2e-hook\n\n  39 | test.describe(\"hooked\", () => {\n  40 |   test.beforeEach(async () => {\n> 41 |     throw new Error(\"e2e-hook\");\n     |           ^\n  42 |   });\n  43 |\n  44 |   test(\"first\", async () => {});\n    at /work/repo/tests/app.spec.js:41:11"
+                          "message": "Error: e2e-hook\n\n  40 | test.describe(\"hooked\", () => {\n  41 |   test.beforeEach(async () => {\n> 42 |     throw new Error(\"e2e-hook\");\n     |           ^\n  43 |   });\n  44 |\n  45 |   test(\"first\", async () => {});\n    at /work/repo/tests/app.spec.js:42:11"
                         }
                       ],
                       "stdout": [],
                       "stderr": [],
                       "retry": 1,
-                      "startTime": "2026-11-29T05:50:59.137Z",
+                      "startTime": "2026-11-29T06:48:46.431Z",
                       "annotations": [],
                       "attachments": [
                         {
@@ -701,7 +954,7 @@
                       "errorLocation": {
                         "file": "/work/repo/tests/app.spec.js",
                         "column": 11,
-                        "line": 41
+                        "line": 42
                       }
                     }
                   ],
@@ -710,7 +963,7 @@
               ],
               "id": "a510cc93a867214a2ea0-42b961efb82ad049456f",
               "file": "app.spec.js",
-              "line": 44,
+              "line": 45,
               "column": 3
             },
             {
@@ -732,28 +985,28 @@
                       "duration": 1,
                       "error": {
                         "message": "Error: e2e-hook",
-                        "stack": "Error: e2e-hook\n    at /work/repo/tests/app.spec.js:41:11",
+                        "stack": "Error: e2e-hook\n    at /work/repo/tests/app.spec.js:42:11",
                         "location": {
                           "file": "/work/repo/tests/app.spec.js",
                           "column": 11,
-                          "line": 41
+                          "line": 42
                         },
-                        "snippet": "  39 | test.describe(\"hooked\", () => {\n  40 |   test.beforeEach(async () => {\n> 41 |     throw new Error(\"e2e-hook\");\n     |           ^\n  42 |   });\n  43 |\n  44 |   test(\"first\", async () => {});"
+                        "snippet": "  40 | test.describe(\"hooked\", () => {\n  41 |   test.beforeEach(async () => {\n> 42 |     throw new Error(\"e2e-hook\");\n     |           ^\n  43 |   });\n  44 |\n  45 |   test(\"first\", async () => {});"
                       },
                       "errors": [
                         {
                           "location": {
                             "file": "/work/repo/tests/app.spec.js",
                             "column": 11,
-                            "line": 41
+                            "line": 42
                           },
-                          "message": "Error: e2e-hook\n\n  39 | test.describe(\"hooked\", () => {\n  40 |   test.beforeEach(async () => {\n> 41 |     throw new Error(\"e2e-hook\");\n     |           ^\n  42 |   });\n  43 |\n  44 |   test(\"first\", async () => {});\n    at /work/repo/tests/app.spec.js:41:11"
+                          "message": "Error: e2e-hook\n\n  40 | test.describe(\"hooked\", () => {\n  41 |   test.beforeEach(async () => {\n> 42 |     throw new Error(\"e2e-hook\");\n     |           ^\n  43 |   });\n  44 |\n  45 |   test(\"first\", async () => {});\n    at /work/repo/tests/app.spec.js:42:11"
                         }
                       ],
                       "stdout": [],
                       "stderr": [],
                       "retry": 0,
-                      "startTime": "2026-11-29T05:50:59.385Z",
+                      "startTime": "2026-11-29T06:48:46.668Z",
                       "annotations": [],
                       "attachments": [
                         {
@@ -770,7 +1023,7 @@
                       "errorLocation": {
                         "file": "/work/repo/tests/app.spec.js",
                         "column": 11,
-                        "line": 41
+                        "line": 42
                       }
                     },
                     {
@@ -780,28 +1033,28 @@
                       "duration": 1,
                       "error": {
                         "message": "Error: e2e-hook",
-                        "stack": "Error: e2e-hook\n    at /work/repo/tests/app.spec.js:41:11",
+                        "stack": "Error: e2e-hook\n    at /work/repo/tests/app.spec.js:42:11",
                         "location": {
                           "file": "/work/repo/tests/app.spec.js",
                           "column": 11,
-                          "line": 41
+                          "line": 42
                         },
-                        "snippet": "  39 | test.describe(\"hooked\", () => {\n  40 |   test.beforeEach(async () => {\n> 41 |     throw new Error(\"e2e-hook\");\n     |           ^\n  42 |   });\n  43 |\n  44 |   test(\"first\", async () => {});"
+                        "snippet": "  40 | test.describe(\"hooked\", () => {\n  41 |   test.beforeEach(async () => {\n> 42 |     throw new Error(\"e2e-hook\");\n     |           ^\n  43 |   });\n  44 |\n  45 |   test(\"first\", async () => {});"
                       },
                       "errors": [
                         {
                           "location": {
                             "file": "/work/repo/tests/app.spec.js",
                             "column": 11,
-                            "line": 41
+                            "line": 42
                           },
-                          "message": "Error: e2e-hook\n\n  39 | test.describe(\"hooked\", () => {\n  40 |   test.beforeEach(async () => {\n> 41 |     throw new Error(\"e2e-hook\");\n     |           ^\n  42 |   });\n  43 |\n  44 |   test(\"first\", async () => {});\n    at /work/repo/tests/app.spec.js:41:11"
+                          "message": "Error: e2e-hook\n\n  40 | test.describe(\"hooked\", () => {\n  41 |   test.beforeEach(async () => {\n> 42 |     throw new Error(\"e2e-hook\");\n     |           ^\n  43 |   });\n  44 |\n  45 |   test(\"first\", async () => {});\n    at /work/repo/tests/app.spec.js:42:11"
                         }
                       ],
                       "stdout": [],
                       "stderr": [],
                       "retry": 1,
-                      "startTime": "2026-11-29T05:50:59.633Z",
+                      "startTime": "2026-11-29T06:48:46.907Z",
                       "annotations": [],
                       "attachments": [
                         {
@@ -818,7 +1071,7 @@
                       "errorLocation": {
                         "file": "/work/repo/tests/app.spec.js",
                         "column": 11,
-                        "line": 41
+                        "line": 42
                       }
                     }
                   ],
@@ -827,7 +1080,7 @@
               ],
               "id": "a510cc93a867214a2ea0-49dce300c28db8e3ab47",
               "file": "app.spec.js",
-              "line": 46,
+              "line": 47,
               "column": 3
             }
           ]
@@ -837,11 +1090,11 @@
   ],
   "errors": [],
   "stats": {
-    "startTime": "2026-11-29T05:50:55.087Z",
-    "duration": 9819.455999999998,
-    "expected": 4,
+    "startTime": "2026-11-29T06:48:42.256Z",
+    "duration": 12826.196,
+    "expected": 5,
     "skipped": 2,
-    "unexpected": 3,
+    "unexpected": 5,
     "flaky": 1
   }
 }

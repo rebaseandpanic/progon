@@ -26,6 +26,16 @@
 /work/repo/test-results/app-fits-wide-narrow/trace.zip	test-results/app-fits-wide-narrow/trace.zip
 /work/repo/test-results/app-fits-wide-narrow-retry1/error-context.md	test-results/app-fits-wide-narrow-retry1/error-context.md
 /work/repo/test-results/app-fits-wide-narrow-retry1/trace.zip	test-results/app-fits-wide-narrow-retry1/trace.zip
+/work/repo/test-results/app-fails-as-expected-chromium/error-context.md	test-results/app-fails-as-expected-chromium/error-context.md
+/work/repo/test-results/app-fails-as-expected-narrow/error-context.md	test-results/app-fails-as-expected-narrow/error-context.md
+/work/repo/test-results/app-times-out-chromium/error-context.md	test-results/app-times-out-chromium/error-context.md
+/work/repo/test-results/app-times-out-chromium/trace.zip	test-results/app-times-out-chromium/trace.zip
+/work/repo/test-results/app-times-out-chromium-retry1/error-context.md	test-results/app-times-out-chromium-retry1/error-context.md
+/work/repo/test-results/app-times-out-chromium-retry1/trace.zip	test-results/app-times-out-chromium-retry1/trace.zip
+/work/repo/test-results/app-times-out-narrow/error-context.md	test-results/app-times-out-narrow/error-context.md
+/work/repo/test-results/app-times-out-narrow/trace.zip	test-results/app-times-out-narrow/trace.zip
+/work/repo/test-results/app-times-out-narrow-retry1/error-context.md	test-results/app-times-out-narrow-retry1/error-context.md
+/work/repo/test-results/app-times-out-narrow-retry1/trace.zip	test-results/app-times-out-narrow-retry1/trace.zip
 /work/repo/test-results/app-group-clicks-the-button-chromium/error-context.md	test-results/app-group-clicks-the-button-chromium/error-context.md
 /work/repo/test-results/app-group-clicks-the-button-chromium/trace.zip	test-results/app-group-clicks-the-button-chromium/trace.zip
 /work/repo/test-results/app-group-clicks-the-button-chromium-retry1/error-context.md	test-results/app-group-clicks-the-button-chromium-retry1/error-context.md

@@ -1,12 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <testsuites>
-	<testcase name="broken/syntax.js" time="0.021668" classname="test" file="/work/repo/broken/syntax.js" failure="test failed">
+	<testcase name="broken/missing.js" time="0.024136" classname="test" file="/work/repo/broken/missing.js" failure="test failed">
 		<failure type="testCodeFailure" message="test failed">
 [Error: test failed] { code: 'ERR_TEST_FAILURE', failureType: 'testCodeFailure', cause: 'test failed', exitCode: 1, signal: null }
 		</failure>
 	</testcase>
-	<testcase name="adds" time="0.000494" classname="test" file="/work/repo/test/calc.test.js"/>
-	<testcase name="add fails" time="0.000536" classname="test" file="/work/repo/test/calc.test.js" failure="e2e-add&#10;&#10;3 !== 4&#10;">
+	<testcase name="broken/syntax.js" time="0.021574" classname="test" file="/work/repo/broken/syntax.js" failure="test failed">
+		<failure type="testCodeFailure" message="test failed">
+[Error: test failed] { code: 'ERR_TEST_FAILURE', failureType: 'testCodeFailure', cause: 'test failed', exitCode: 1, signal: null }
+		</failure>
+	</testcase>
+	<testcase name="adds" time="0.000542" classname="test" file="/work/repo/test/calc.test.js"/>
+	<testcase name="add fails" time="0.000571" classname="test" file="/work/repo/test/calc.test.js" failure="e2e-add&#10;&#10;3 !== 4&#10;">
 		<failure type="testCodeFailure" message="e2e-add&#10;&#10;3 !== 4">
 [Error [ERR_TEST_FAILURE]: e2e-add
 
@@ -18,7 +23,7 @@
   
   3 !== 4
   
-      at TestContext.&lt;anonymous> (file:///work/repo/test/calc.test.js:10:10)
+      at TestContext.&lt;anonymous> (file:///work/repo/test/calc.test.js:11:10)
       at Test.runInAsyncScope (node:async_hooks:226:14)
       at Test.run (node:internal/test_runner/test:1402:25)
       at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
@@ -35,13 +40,13 @@
 }
 		</failure>
 	</testcase>
-	<testcase name="throws" time="0.000071" classname="test" file="/work/repo/test/calc.test.js" failure="e2e-throw">
+	<testcase name="throws" time="0.000078" classname="test" file="/work/repo/test/calc.test.js" failure="e2e-throw">
 		<failure type="testCodeFailure" message="e2e-throw">
 [Error [ERR_TEST_FAILURE]: e2e-throw] {
   code: 'ERR_TEST_FAILURE',
   failureType: 'testCodeFailure',
   cause: TypeError [Error]: e2e-throw
-      at TestContext.&lt;anonymous> (file:///work/repo/test/calc.test.js:14:9)
+      at TestContext.&lt;anonymous> (file:///work/repo/test/calc.test.js:15:9)
       at Test.runInAsyncScope (node:async_hooks:226:14)
       at Test.run (node:internal/test_runner/test:1402:25)
       at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
@@ -51,13 +56,13 @@
 }
 		</failure>
 	</testcase>
-	<testcase name="skipped" time="0.000060" classname="test" file="/work/repo/test/calc.test.js">
+	<testcase name="skipped" time="0.000066" classname="test" file="/work/repo/test/calc.test.js">
 		<skipped type="skipped" message="not today"/>
 	</testcase>
-	<testcase name="todo passes" time="0.000096" classname="test" file="/work/repo/test/calc.test.js">
+	<testcase name="todo passes" time="0.000111" classname="test" file="/work/repo/test/calc.test.js">
 		<skipped type="todo" message="later"/>
 	</testcase>
-	<testcase name="todo fails" time="0.000113" classname="test" file="/work/repo/test/calc.test.js" failure="e2e-todo&#10;&#10;1 !== 2&#10;">
+	<testcase name="todo fails" time="0.000152" classname="test" file="/work/repo/test/calc.test.js" failure="e2e-todo&#10;&#10;1 !== 2&#10;">
 		<skipped type="todo" message="later too"/>
 		<failure type="testCodeFailure" message="e2e-todo&#10;&#10;1 !== 2">
 [Error [ERR_TEST_FAILURE]: e2e-todo
@@ -70,7 +75,7 @@
   
   1 !== 2
   
-      at TestContext.&lt;anonymous> (file:///work/repo/test/calc.test.js:25:10)
+      at TestContext.&lt;anonymous> (file:///work/repo/test/calc.test.js:26:10)
       at Test.runInAsyncScope (node:async_hooks:226:14)
       at Test.run (node:internal/test_runner/test:1402:25)
       at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
@@ -87,9 +92,9 @@
 }
 		</failure>
 	</testcase>
-	<testsuite name="outer" time="0.000596" disabled="0" errors="0" tests="3" failures="1" skipped="1" timestamp="2026-11-29T05:57:48.539Z" hostname="8c109d9e82bd">
-		<testcase name="inner passes" time="0.000108" classname="outer" file="/work/repo/test/calc.test.js"/>
-		<testcase name="inner fails" time="0.000153" classname="outer" file="/work/repo/test/calc.test.js" failure="e2e-inner&#10;&#10;'a' !== 'b'&#10;">
+	<testsuite name="outer" time="0.000679" disabled="0" errors="0" tests="3" failures="1" skipped="1" timestamp="2026-11-29T06:50:05.530Z" hostname="acd68fa3f549">
+		<testcase name="inner passes" time="0.000138" classname="outer" file="/work/repo/test/calc.test.js"/>
+		<testcase name="inner fails" time="0.000208" classname="outer" file="/work/repo/test/calc.test.js" failure="e2e-inner&#10;&#10;'a' !== 'b'&#10;">
 			<failure type="testCodeFailure" message="e2e-inner&#10;&#10;'a' !== 'b'">
 Error [ERR_TEST_FAILURE]: e2e-inner
 
@@ -102,7 +107,7 @@ Error [ERR_TEST_FAILURE]: e2e-inner
   
   'a' !== 'b'
   
-      at TestContext.&lt;anonymous> (file:///work/repo/test/calc.test.js:34:12)
+      at TestContext.&lt;anonymous> (file:///work/repo/test/calc.test.js:35:12)
       at Test.runInAsyncScope (node:async_hooks:226:14)
       at Test.run (node:internal/test_runner/test:1402:25)
       at Suite.processPendingSubtests (node:internal/test_runner/test:974:18)
@@ -121,19 +126,19 @@ Error [ERR_TEST_FAILURE]: e2e-inner
 }
 			</failure>
 		</testcase>
-		<testcase name="inner skipped" time="0.000085" classname="outer" file="/work/repo/test/calc.test.js">
+		<testcase name="inner skipped" time="0.000075" classname="outer" file="/work/repo/test/calc.test.js">
 			<skipped type="skipped" message="not now"/>
 		</testcase>
 	</testsuite>
-	<testsuite name="hooked" time="0.000397" disabled="0" errors="0" tests="2" failures="2" skipped="0" timestamp="2026-11-29T05:57:48.540Z" hostname="8c109d9e82bd">
-		<testcase name="first" time="0.000211" classname="hooked" file="/work/repo/test/calc.test.js" failure="failed running beforeEach hook">
+	<testsuite name="hooked" time="0.000426" disabled="0" errors="0" tests="2" failures="2" skipped="0" timestamp="2026-11-29T06:50:05.533Z" hostname="acd68fa3f549">
+		<testcase name="first" time="0.000224" classname="hooked" file="/work/repo/test/calc.test.js" failure="failed running beforeEach hook">
 			<failure type="hookFailed" message="failed running beforeEach hook">
 Error [ERR_TEST_FAILURE]: failed running beforeEach hook
     at async Promise.all (index 0) {
   code: 'ERR_TEST_FAILURE',
   failureType: 'hookFailed',
   cause: Error: e2e-hook
-      at TestContext.&lt;anonymous> (file:///work/repo/test/calc.test.js:42:11)
+      at TestContext.&lt;anonymous> (file:///work/repo/test/calc.test.js:43:11)
       at TestHook.runInAsyncScope (node:async_hooks:226:14)
       at TestHook.run (node:internal/test_runner/test:1402:25)
       at TestHook.run (node:internal/test_runner/test:1757:18)
@@ -146,13 +151,13 @@ Error [ERR_TEST_FAILURE]: failed running beforeEach hook
 }
 			</failure>
 		</testcase>
-		<testcase name="second" time="0.000070" classname="hooked" file="/work/repo/test/calc.test.js" failure="failed running beforeEach hook">
+		<testcase name="second" time="0.000072" classname="hooked" file="/work/repo/test/calc.test.js" failure="failed running beforeEach hook">
 			<failure type="hookFailed" message="failed running beforeEach hook">
 [Error [ERR_TEST_FAILURE]: failed running beforeEach hook] {
   code: 'ERR_TEST_FAILURE',
   failureType: 'hookFailed',
   cause: Error: e2e-hook
-      at TestContext.&lt;anonymous> (file:///work/repo/test/calc.test.js:42:11)
+      at TestContext.&lt;anonymous> (file:///work/repo/test/calc.test.js:43:11)
       at TestHook.runInAsyncScope (node:async_hooks:226:14)
       at TestHook.run (node:internal/test_runner/test:1402:25)
       at TestHook.run (node:internal/test_runner/test:1757:18)
@@ -166,13 +171,64 @@ Error [ERR_TEST_FAILURE]: failed running beforeEach hook
 			</failure>
 		</testcase>
 	</testsuite>
-	<testcase name="slow" time="15.015694" classname="test" file="/work/repo/test/calc.test.js"/>
-	<!-- tests 13 -->
-	<!-- suites 2 -->
-	<!-- pass 3 -->
-	<!-- fail 6 -->
+	<testsuite name="closing" time="0.000729" disabled="0" errors="0" tests="1" failures="0" skipped="0" timestamp="2026-11-29T06:50:05.535Z" hostname="acd68fa3f549">
+		<testcase name="runs" time="0.000068" classname="closing" file="/work/repo/test/calc.test.js"/>
+	</testsuite>
+	<testsuite name="checkout" time="0.000418" disabled="0" errors="0" tests="2" failures="1" skipped="0" timestamp="2026-11-29T06:50:05.535Z" hostname="acd68fa3f549">
+		<testcase name="pays" time="0.000121" classname="checkout" file="/work/repo/test/calc.test.js" failure="e2e-pays&#10;&#10;1 !== 2&#10;">
+			<failure type="testCodeFailure" message="e2e-pays&#10;&#10;1 !== 2">
+Error [ERR_TEST_FAILURE]: e2e-pays
+
+1 !== 2
+
+    at TestContext.&lt;anonymous> (file:///work/repo/test/calc.test.js:60:11)
+    at Test.runInAsyncScope (node:async_hooks:226:14) {
+  code: 'ERR_TEST_FAILURE',
+  failureType: 'testCodeFailure',
+  cause: AssertionError [ERR_ASSERTION]: e2e-pays
+  
+  1 !== 2
+  
+      at TestContext.&lt;anonymous> (file:///work/repo/test/calc.test.js:61:12)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.start (node:internal/test_runner/test:1262:17)
+      at TestContext.test (node:internal/test_runner/test:400:20)
+      at TestContext.&lt;anonymous> (file:///work/repo/test/calc.test.js:60:11)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Suite.postRun (node:internal/test_runner/test:1542:19) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 1,
+    expected: 2,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+}
+			</failure>
+		</testcase>
+		<testcase name="ships" time="0.000056" classname="checkout" file="/work/repo/test/calc.test.js"/>
+	</testsuite>
+	<testcase name="helper fails" time="0.009599" classname="test" file="/work/repo/test/calc.test.js" failure="e2e-helper">
+		<failure type="testCodeFailure" message="e2e-helper">
+[Error [ERR_TEST_FAILURE]: e2e-helper] {
+  code: 'ERR_TEST_FAILURE',
+  failureType: 'testCodeFailure',
+  cause: Error: e2e-helper
+      at Immediate.&lt;anonymous> (file:///work/repo/lib/helper.js:4:31)
+      at process.processImmediate (node:internal/timers:574:21)
+}
+		</failure>
+	</testcase>
+	<testcase name="slow" time="15.011326" classname="test" file="/work/repo/test/calc.test.js"/>
+	<!-- tests 19 -->
+	<!-- suites 3 -->
+	<!-- pass 5 -->
+	<!-- fail 10 -->
 	<!-- cancelled 0 -->
 	<!-- skipped 2 -->
 	<!-- todo 2 -->
-	<!-- duration_ms 15075.836024 -->
+	<!-- duration_ms 15109.169803 -->
 </testsuites>

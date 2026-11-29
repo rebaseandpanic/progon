@@ -864,10 +864,12 @@ def _finalize_results(report, run_dir, plan, adapter, outcome, cancelled, activi
                                          % (test_exit, pending, _error_line(log) or "no output"))[:REASON_MAX], log))
         else:
             counted_failures = [t for t in tests if model.is_counted(t) and t["status"] == model.FAILED]
+            explained = any(s["status"] == "fail" and s["name"] == "test" for s in extra_stages)
             if (test_exit not in ("0", None) and not counted_failures and runner_stages["test"]["status"] == "done"
-                    and not _failed(stages)):
+                    and not explained):
                 # An empty exit file is no usable exit either: the report alone does not make the run green. A failed
-                # stage the adapter found in the tool's output (a web server that did not start) says why already.
+                # test stage the adapter found in the tool's output (a web server that did not start) says why
+                # already; a failed stage of another step does not.
                 stages.append(model.new_stage("test", "fail", "test command exited %s without a failing test in its "
                                               "report" % (test_exit or "with no code (an empty exit file)"), log))
         if plan.get("baseline"):
