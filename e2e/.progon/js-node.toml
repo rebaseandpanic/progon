@@ -22,7 +22,7 @@ install = ""
 runner = "node"
 install = ""
 [kind.withbroken.selection]
-default = ["test/calc.test.js", "broken/syntax.js"]
+default = ["test/calc.test.js", "broken/syntax.js", "broken/missing.js"]
 
 # TypeScript Node cannot only strip (an enum), through the project's own loader: the latest tsx
 [kind.tsx]

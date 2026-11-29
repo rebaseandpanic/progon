@@ -2,16 +2,18 @@
 # chromium and narrow (400 px wide), one attempt and one retry: shows the heading passes; has another title fails
 # (e2e-title, line 12) on both attempts; is skipped skips ("not today"); is flaky fails on the first call of each
 # project and passes on its retry (a pass); is fixme skips (fixme); fits wide passes in chromium and fails in narrow
-# (e2e-width, 29); group > clicks the button passes; hooked's beforeEach throws (e2e-hook, 41), so hooked > first and
-# second fail there; waits passes after 5 s. The suite of a test is its file and its project.
+# (e2e-width, 29); group > clicks the button passes (the click changes the heading); hooked's beforeEach throws
+# (e2e-hook, 42), so hooked > first and second fail there; fails as expected (test.fail) passes; passes unexpectedly
+# (test.fail, line 57) fails; times out (line 63) fails on each attempt; waits passes after 5 s. The suite of a test is
+# its file and its project.
 project = "js-playwright"
 
 [[row]]
 kind = "e2e"
 verdict = "FAILED"
 exit = 1
-passed = 9
-failed = 7
+passed = 11
+failed = 11
 skipped = 4
 versions = ["node", "playwright", "chromium"]
 [[row.failure]]
@@ -36,26 +38,46 @@ message = "e2e-width"
 name = "hooked > first"
 suite = "[chromium]"
 file = "tests/app.spec.js"
-line = 41
+line = 42
 message = "e2e-hook"
 [[row.failure]]
 name = "hooked > first"
 suite = "[narrow]"
 file = "tests/app.spec.js"
-line = 41
+line = 42
 message = "e2e-hook"
 [[row.failure]]
 name = "hooked > second"
 suite = "[chromium]"
 file = "tests/app.spec.js"
-line = 41
+line = 42
 message = "e2e-hook"
 [[row.failure]]
 name = "hooked > second"
 suite = "[narrow]"
 file = "tests/app.spec.js"
-line = 41
+line = 42
 message = "e2e-hook"
+[[row.failure]]
+name = "passes unexpectedly"
+suite = "[chromium]"
+file = "tests/app.spec.js"
+line = 57
+[[row.failure]]
+name = "passes unexpectedly"
+suite = "[narrow]"
+file = "tests/app.spec.js"
+line = 57
+[[row.failure]]
+name = "times out"
+suite = "[chromium]"
+file = "tests/app.spec.js"
+line = 63
+[[row.failure]]
+name = "times out"
+suite = "[narrow]"
+file = "tests/app.spec.js"
+line = 63
 [[row.skip]]
 name = "is skipped"
 suite = "[chromium]"
@@ -99,8 +121,8 @@ kind = "e2e"
 args = ["--", "--project", "chromium"]
 verdict = "FAILED"
 exit = 1
-passed = 5
-failed = 3
+passed = 6
+failed = 5
 skipped = 2
 versions = ["node", "playwright", "chromium"]
 [[row.failure]]
@@ -113,14 +135,62 @@ message = "e2e-title"
 name = "hooked > first"
 suite = "[chromium]"
 file = "tests/app.spec.js"
-line = 41
+line = 42
 message = "e2e-hook"
 [[row.failure]]
 name = "hooked > second"
 suite = "[chromium]"
 file = "tests/app.spec.js"
-line = 41
+line = 42
 message = "e2e-hook"
+[[row.failure]]
+name = "passes unexpectedly"
+suite = "[chromium]"
+file = "tests/app.spec.js"
+line = 57
+[[row.failure]]
+name = "times out"
+suite = "[chromium]"
+file = "tests/app.spec.js"
+line = 63
+
+# a line and a project together: the heading in chromium
+[[row]]
+kind = "e2e"
+args = ["--", "tests/app.spec.js:5", "--project", "chromium"]
+verdict = "GREEN"
+exit = 0
+passed = 1
+failed = 0
+skipped = 0
+versions = ["node", "playwright", "chromium"]
+
+# only the skipped tests: no test executed
+[[row]]
+kind = "e2e"
+args = ["--", "--grep", "skipped|fixme"]
+verdict = "NOT GREEN (no test executed)"
+exit = 1
+passed = 0
+failed = 0
+skipped = 4
+versions = ["node", "playwright", "chromium"]
+[[row.skip]]
+name = "is skipped"
+suite = "[chromium]"
+reason = "not today"
+[[row.skip]]
+name = "is skipped"
+suite = "[narrow]"
+reason = "not today"
+[[row.skip]]
+name = "is fixme"
+suite = "[chromium]"
+reason = "fixme"
+[[row.skip]]
+name = "is fixme"
+suite = "[narrow]"
+reason = "fixme"
 
 [[row]]
 kind = "e2e"
@@ -132,13 +202,14 @@ failed = 0
 skipped = 0
 versions = ["node", "playwright", "chromium"]
 
-# the web server exits before it is ready: no test runs, the run fails
+# the web server exits with 37 before it is ready: no test runs, the run fails
 [[row]]
 kind = "webdead"
 verdict = "INFRASTRUCTURE FAILURE"
 exit = 2
 versions = ["node", "playwright"]
 failed_stages = ["test"]
+stage_reason = "37"
 
 # the image's browsers are older than the package's: the browser does not start
 [[row]]
@@ -148,3 +219,18 @@ exit = 2
 versions = ["node", "playwright"]
 failed_stages = ["test"]
 stage_reason = "the browser did not start"
+
+# a spec file with a syntax error on line 3: it is a failure of its own
+[[row]]
+kind = "brokenspec"
+args = ["--", "tests/broken.spec.js"]
+verdict = "FAILED"
+exit = 1
+passed = 0
+failed = 1
+skipped = 0
+versions = ["node", "playwright"]
+[[row.failure]]
+name = "(file)"
+file = "tests/broken.spec.js"
+line = 3

@@ -1,52 +1,72 @@
 # The Node test runner over client/tests/samples/js-node (each test's design is in its source):
-# test/calc.test.js: adds passes; add fails (e2e-add, line 10), throws (e2e-throw, 14) and outer > inner fails
-#   (e2e-inner, 34) fail; hooked's beforeEach throws (e2e-hook, 42), so hooked > first and second fail there; skipped
-#   ("not today") and outer > inner skipped ("not now") skip; the todo tests count as passed whatever their bodies do
-#   (todo passes, todo fails); slow passes after 15 s; outer and hooked are describes, not tests.
-# test/strings.test.ts (Node's type stripping): shouts passes, shout fails (e2e-ts, 15) fails.
-# broken/syntax.js does not load (a syntax error on line 3); tsx/shifted.ts needs the loader (an enum): enum passes,
-#   enum fails (e2e-tsx, 22, the TypeScript file's line).
-# The name of a test is its describe path and its own name, its suite its file.
+# test/calc.test.js: adds passes; add fails (e2e-add, line 11), throws (e2e-throw, 15) and outer > inner fails
+#   (e2e-inner, 35) fail; hooked's beforeEach throws (e2e-hook, 43), so hooked > first and second fail there (Node's own
+#   first line names the hook, the hook's error follows); closing > runs passes and closing's after throws (e2e-after,
+#   53): closing fails by itself; checkout's subtest pays fails (e2e-pays, 61), ships passes; helper fails in
+#   lib/helper.js (e2e-helper, 4), the test's own file in no frame; skipped ("not today") and outer > inner skipped
+#   ("not now") skip; the todo tests count as passed whatever their bodies do; slow passes after 15 s; outer, hooked,
+#   closing and checkout are no tests of their own (closing's hook failure aside).
+# test/strings.test.ts (Node's type stripping): shouts passes, shout fails (e2e-ts, 15). test/with space.test.js:
+#   spaced fails (e2e-space, 5).
+# broken/syntax.js does not load (a syntax error on line 3), broken/missing.js neither (a module it imports is not
+#   there, e2e-missing in its name; Node gives no line); tsx/shifted.ts needs the loader: enum fails (e2e-tsx, 22).
 project = "js-node"
 
 [[row]]
 kind = "unit"
 verdict = "FAILED"
 exit = 1
-passed = 6
-failed = 6
+passed = 8
+failed = 10
 skipped = 2
 versions = ["node"]
 [[row.failure]]
 name = "add fails"
 file = "test/calc.test.js"
-line = 10
+line = 11
 message = "e2e-add"
 [[row.failure]]
 name = "throws"
 file = "test/calc.test.js"
-line = 14
+line = 15
 message = "e2e-throw"
 [[row.failure]]
 name = "outer > inner fails"
 file = "test/calc.test.js"
-line = 34
+line = 35
 message = "e2e-inner"
 [[row.failure]]
 name = "hooked > first"
 file = "test/calc.test.js"
-line = 42
-message = "e2e-hook"
+line = 43
 [[row.failure]]
 name = "hooked > second"
 file = "test/calc.test.js"
-line = 42
-message = "e2e-hook"
+line = 43
+[[row.failure]]
+name = "closing"
+file = "test/calc.test.js"
+line = 53
+[[row.failure]]
+name = "checkout > pays"
+file = "test/calc.test.js"
+line = 61
+message = "e2e-pays"
+[[row.failure]]
+name = "helper fails"
+file = "lib/helper.js"
+line = 4
+message = "e2e-helper"
 [[row.failure]]
 name = "shout fails"
 file = "test/strings.test.ts"
 line = 15
 message = "e2e-ts"
+[[row.failure]]
+name = "spaced fails"
+file = "test/with space.test.js"
+line = 5
+message = "e2e-space"
 [[row.skip]]
 name = "skipped"
 reason = "not today"
@@ -84,6 +104,27 @@ file = "test/strings.test.ts"
 line = 15
 message = "e2e-ts"
 
+# two patterns: a test that matches either runs
+[[row]]
+kind = "unit"
+args = ["--", "--test-name-pattern", "shout", "--test-name-pattern", "spaced"]
+verdict = "FAILED"
+exit = 1
+passed = 1
+failed = 2
+skipped = 0
+versions = ["node"]
+[[row.failure]]
+name = "shout fails"
+file = "test/strings.test.ts"
+line = 15
+message = "e2e-ts"
+[[row.failure]]
+name = "spaced fails"
+file = "test/with space.test.js"
+line = 5
+message = "e2e-space"
+
 # only a skipped test: no test executed
 [[row]]
 kind = "unit"
@@ -116,45 +157,62 @@ failed = 0
 skipped = 0
 versions = ["node"]
 
-# calc's results and the file that did not load, at its line
+# calc's results and the two files that did not load
 [[row]]
 kind = "withbroken"
 verdict = "FAILED"
 exit = 1
-passed = 5
-failed = 6
+passed = 7
+failed = 10
 skipped = 2
 versions = ["node"]
 [[row.failure]]
 name = "add fails"
 file = "test/calc.test.js"
-line = 10
+line = 11
 message = "e2e-add"
 [[row.failure]]
 name = "throws"
 file = "test/calc.test.js"
-line = 14
+line = 15
 message = "e2e-throw"
 [[row.failure]]
 name = "outer > inner fails"
 file = "test/calc.test.js"
-line = 34
+line = 35
 message = "e2e-inner"
 [[row.failure]]
 name = "hooked > first"
 file = "test/calc.test.js"
-line = 42
-message = "e2e-hook"
+line = 43
 [[row.failure]]
 name = "hooked > second"
 file = "test/calc.test.js"
-line = 42
-message = "e2e-hook"
+line = 43
+[[row.failure]]
+name = "closing"
+file = "test/calc.test.js"
+line = 53
+[[row.failure]]
+name = "checkout > pays"
+file = "test/calc.test.js"
+line = 61
+message = "e2e-pays"
+[[row.failure]]
+name = "helper fails"
+file = "lib/helper.js"
+line = 4
+message = "e2e-helper"
 [[row.failure]]
 name = "(file)"
 suite = "broken/syntax.js"
 file = "broken/syntax.js"
 line = 3
+[[row.failure]]
+name = "(file)"
+suite = "broken/missing.js"
+file = "broken/missing.js"
+message = "e2e-missing"
 [[row.skip]]
 name = "skipped"
 reason = "not today"

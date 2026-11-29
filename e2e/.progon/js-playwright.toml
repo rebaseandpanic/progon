@@ -1,5 +1,7 @@
 # e2e: Playwright Test, client/tests/samples/js-playwright (a local web app started by the config's webServer, two
-# projects), with the latest @playwright/test (the sample's package.json) in the Playwright image of the same version.
+# projects), with the latest @playwright/test (the sample's package.json) in the Playwright image of the same version: the
+# image's `latest` tag is no use for following releases (on 2026-11-29 it is not the image of the newest version, whose
+# browsers 1.65.1 wants); a new release is the two values raised together.
 # The browser's version is the one the launched browser reports.
 schema = 1
 root = "../.."
@@ -32,5 +34,16 @@ args = ["--config", "playwright.webdead.config.js"]
 [kind.oldbrowser]
 image = "mcr.microsoft.com/playwright:v1.64.0-noble"
 [kind.oldbrowser.options]
+runner = "playwright"
+install = "npm install --no-audit --no-fund"
+
+# a spec file that does not load (a syntax error on line 3)
+[kind.brokenspec]
+prepare = [
+    '''v=$(node --version) && echo "e2e-version: node $v"''',
+    '''v=$(npx --no-install playwright --version | awk '{print $2}') && [ -n "$v" ] && echo "e2e-version: playwright $v"''',
+    '''printf 'const { test } = require("@playwright/test");\n\ntest("broken", async () => { const x = ; });\n' > tests/broken.spec.js''',
+]
+[kind.brokenspec.options]
 runner = "playwright"
 install = "npm install --no-audit --no-fund"

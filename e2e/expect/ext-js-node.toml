@@ -1,6 +1,5 @@
 # External: fastify/fastify-cookie (`c8 --100 node --test`: 48 `test(` in test/cookie.test.js, 9 in
-# test/signer.test.js). Its own code at the pinned commit, the latest Node image. The lower bound is below the number
-# of tests in the pinned source.
+# test/signer.test.js). Its own code at the pinned commit, the latest Node image. 57 tests: 48 and 9.
 project = "ext-js-node"
 
 [source]
@@ -12,7 +11,9 @@ kind = "unit"
 verdict = "GREEN"
 exit = 0
 versions = ["node"]
-min_passed = 50
+passed = 57
+failed = 0
+skipped = 0
 
 # one file: its 9 tests
 [[row]]

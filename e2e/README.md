@@ -67,7 +67,9 @@ mutation-testing-elements JSON, gomutants' JSON, mutmut's results, Cosmic Ray's 
 place (line and column) and status, or its name and status for mutmut, so a mutant lost, doubled, moved, given
 another status or replaced by a twin of its place is a mismatch whatever the tool's version and operators.
 
-Latest versions: an npm, pip or Go tool is installed at its latest release; a NuGet package the profile adds is the
+Latest versions: an npm, pip or Go tool is installed at its latest release (Playwright's sample names its latest
+@playwright/test and the Playwright image of that version together, raised together on a release: the image's `latest`
+tag does not follow the releases; an external project keeps the version its lock file names, in the image of it); a NuGet package the profile adds is the
 latest the project's target framework takes (`dotnet add package`), and the Stryker.NET project's floating versions
 have their versions resolved from the feed on every run: those rows run without the packages cache
 (`nuget_cache = false`, whose packages NuGet would take for a floating version they satisfy) and restore with
