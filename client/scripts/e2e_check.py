@@ -61,7 +61,8 @@ WORKSPACE_KEYS = {"copy", "file", "line", "text"}
 ROW_KEYS = {"kind", "args", "verdict", "exit", "passed", "failed", "skipped", "min_passed", "failure", "skip",
             "failed_stages", "stage_reason", "versions", "statuses", "killed_lines", "timeout_lines",
             "survived_lines", "survived_allowed", "absent_lines", "absent_files", "known", "note", "selection",
-            "scope", "scope_names", "killed_names", "stages", "functions", "suite_min_passed", "test"}
+            "scope", "scope_names", "killed_names", "stages", "functions", "suite_min_passed", "test", "baseline"}
+BASELINE_KEYS = {"holds", "fail_to_pass", "failed_without"}
 STAGE_STATES = ("ok", "fail", "absent")
 FAILURE_KEYS = {"name", "suite", "file", "line", "message", "detail"}
 SKIP_KEYS = {"name", "suite", "reason"}
@@ -126,6 +127,8 @@ def parse_expectations(document, where):
         for key in ("args", "versions", "killed_lines", "timeout_lines", "survived_lines", "survived_allowed",
                     "absent_lines", "absent_files", "failed_stages", "scope", "scope_names", "killed_names"):
             _strings(row, key, here)
+        if "baseline" in row:
+            _check_keys(row["baseline"], BASELINE_KEYS, here + ": baseline")
         if "selection" in row and not isinstance(row["selection"], str):
             raise SetError("%s: `selection` must be a string" % here)
         for function, where in row.get("functions", {}).items():
@@ -403,9 +406,31 @@ def compare(row, report, exit_code, summary, found_versions):
             problems.append("skip %s: reason expected to contain %r, got %r"
                             % (wanted["name"], wanted["reason"], first_line(test.get("message"))))
     problems += _compare_mutants(row, report)
+    problems += _compare_baseline(row, report)
     for tool in row.get("versions", []):
         if not _has_version(tool, found_versions):
             problems.append("versions: the run printed no version of %s" % tool)
+    return problems
+
+
+def _compare_baseline(row, report):
+    """The baseline (--baseline-without) a row wants: whether it holds, its FAIL_TO_PASS set exactly (`suite name`),
+    how many tests failed without the patch."""
+    wanted = row.get("baseline")
+    if not wanted:
+        return []
+    got = report.get("baseline")
+    if not got:
+        return ["baseline: the report has none"]
+    problems = []
+    if "holds" in wanted and bool(got.get("holds")) != wanted["holds"]:
+        problems.append("baseline: expected holds = %s, got %s (%s)" % (wanted["holds"], got.get("holds"), got.get("line")))
+    if "fail_to_pass" in wanted and sorted(got.get("fail_to_pass") or []) != sorted(wanted["fail_to_pass"]):
+        problems.append("baseline: fail_to_pass expected %s, got %s" % (sorted(wanted["fail_to_pass"]),
+                                                                       sorted(got.get("fail_to_pass") or [])))
+    if "failed_without" in wanted and (got.get("without") or {}).get("failed") != wanted["failed_without"]:
+        problems.append("baseline: expected %d failed without the patch, got %s" % (
+            wanted["failed_without"], (got.get("without") or {}).get("failed")))
     return problems
 
 

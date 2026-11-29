@@ -34,7 +34,7 @@ rows = [
     "mutmut-since mutation --since HEAD",
     "mutmut-since mutation",
     "python-baseline files --baseline-without e2e/projects/python-baseline/fix.patch",
-    "python-baseline unit --baseline-without e2e/projects/python-baseline/fix.patch -- test_page_review.PageReview.test_marked_pages test_page_review.PageReview.test_noisy_pages test_page_review.PageReview.test_plain",
+    "python-baseline unit --baseline-without e2e/projects/python-baseline/fix.patch -- test_page_review.PageReview test_page_review.SharedDoc",
     "python-files calc",
     "python-files unit",
     "python-pytest unit",

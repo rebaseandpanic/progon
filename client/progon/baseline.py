@@ -38,8 +38,11 @@ def compare(adapter, results, plan, runner_stages, tests_with):
             parts.append("still green without the patch (%d passed)" % without_totals["passed"])
         elif not fail_to_pass:
             unmatched = sorted(failed_without - passed_with)
+            shown = ", ".join("%s %s" % k for k in unmatched[:3])
+            if len(unmatched) > 3:
+                shown += " and %d more (all in tests_without)" % (len(unmatched) - 3)
             parts.append("red without the patch, but no test that passed with it failed without it (%d failed "
-                         "without it: %s)" % (without_totals["failed"], ", ".join("%s %s" % k for k in unmatched[:3])))
+                         "without it: %s)" % (without_totals["failed"], shown))
         line = "baseline: DOES NOT HOLD — " + ", ".join(parts)
     return {"holds": holds, "line": line, "fail_to_pass": ["%s %s" % k for k in fail_to_pass],
             "without": {"passed": without_totals["passed"], "failed": without_totals["failed"],

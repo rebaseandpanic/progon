@@ -1,13 +1,22 @@
-PROGON-FILE test_page_review.py
+PROGON-FILE ./test_page_review.py
 test_marked_pages (__main__.PageReview.test_marked_pages)
 A mark reads only the pages at their marked revision. ... ok
 test_noisy_pages (__main__.PageReview.test_noisy_pages)
 Noisy pages are read too. ... e2e-noise
 ok
 test_plain (__main__.PageReview.test_plain) ... ok
+test_dots (__main__.SharedDoc.test_dots)
+Reads rows. ... ok
+test_loud (__main__.SharedDoc.test_loud)
+Loud pages are read too. ... e2e-loud
+ok
+test_shared_a (__main__.SharedDoc.test_shared_a)
+Reads rows (v2). ... ok
+test_shared_b (__main__.SharedDoc.test_shared_b)
+Reads rows (v2). ... ok
 
 ----------------------------------------------------------------------
-Ran 3 tests in 0.000s
+Ran 7 tests in 0.000s
 
 OK
 

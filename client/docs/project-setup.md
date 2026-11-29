@@ -296,7 +296,8 @@ connect to `1.1.1.1:443` must fail. Real tokens and real endpoints never go into
   estimated beyond `timeout_seconds` is warned about before it starts;
 - `--baseline-without fix.patch` — the same tests again with a patch reverted (relative to the snapshot root;
   `git apply -R`, or `patch -R -p1` without git in the image), to show a test was red before a fix; not with
-  `--split`;
+  `--split`; it holds when tests that pass with the patch fail without it (a failed subtest stands for its test),
+  never on failures no test of the main run answers for;
 - `progon list`, `progon cancel <run>`, `progon update`, `progon version`; a new run updates a progon.pyz
   older than the VMs' by itself first (`progon updated <old> -> <new>`; off with `PROGON_NO_AUTO_UPDATE=1`,
   which prints the `progon update` hint instead).

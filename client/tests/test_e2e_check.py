@@ -281,6 +281,20 @@ class CompareTest(unittest.TestCase):
     def test_no_report_is_a_mismatch(self):
         self.assertEqual(check.compare(row(), None, None, "", []), ["no report: the run left no report.json (exit None)"])
 
+    def test_the_baseline_a_row_wants(self):
+        data = report(MIXED)
+        wanted = row(baseline={"holds": True, "failed_without": 2, "fail_to_pass": ["s TestOk"]})
+        self.assertEqual(compare(wanted, data)[-1:], ["baseline: the report has none"])
+        data["baseline"] = {"holds": True, "line": "baseline: holds", "fail_to_pass": ["s TestOk"],
+                            "without": {"passed": 0, "failed": 2, "skipped": 0}}
+        self.assertNotIn("baseline", " ".join(compare(wanted, data)))
+        data["baseline"] = {"holds": False, "line": "baseline: DOES NOT HOLD", "fail_to_pass": [],
+                            "without": {"passed": 0, "failed": 1, "skipped": 0}}
+        self.assertEqual([p for p in compare(wanted, data) if p.startswith("baseline")], [
+            "baseline: expected holds = True, got False (baseline: DOES NOT HOLD)",
+            "baseline: fail_to_pass expected ['s TestOk'], got []",
+            "baseline: expected 2 failed without the patch, got 1"])
+
     def test_a_version_is_a_number_printed_for_the_tool(self):
         expected = row(versions=["node", "stryker", "vitest"])
         self.assertTrue(check._has_version("go", ["go go1.27.4"]) and check._has_version("dash", ["dash 0.5.12-2"]))

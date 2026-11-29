@@ -42,6 +42,7 @@ HEADER_RE = re.compile(r"^\S+ \([\w.]+\)$")
 # So is a subtest of such a test, its header indented: `  test_x (mod.Class.test_x) [b] (i=2)`, then the docstring's
 # first line with the result, not indented.
 SUB_HEADER_RE = re.compile(r"^\s+(\S+ \([\w.]+\)(?: .*)?)$")
+OPEN_END_RE = re.compile(r" \.\.\. ?$")  # a line whose result is still to come
 DOTTED_RE = re.compile(r"\([\w.]+\)")
 DETAIL_RE = re.compile(r"^(?P<kind>FAIL|ERROR|UNEXPECTED SUCCESS): (?P<desc>.+)$")
 RAN_RE = re.compile(r"^Ran (\d+) tests? in ")
@@ -542,9 +543,11 @@ def parse_stream(text, by_module=False, facts=None):
                 indented = line.startswith(" ")
                 if match:
                     desc = match.group("desc")
-                    if sub_header is not None and not indented and not DOTTED_RE.search(desc):
+                    # the line after a header without its result is that test's docstring line, whatever it holds
+                    # (a docstring may hold parentheses: "Reads rows (v2).")
+                    if sub_header is not None and not indented:
                         desc, indented = sub_header, True  # a subtest's docstring line: the result is the subtest's
-                    elif header is not None and not indented and not DOTTED_RE.search(desc):
+                    elif header is not None and not indented:
                         desc = header
                 elif sub_open is not None:
                     desc, match, indented = sub_open, bare, True
@@ -560,12 +563,12 @@ def parse_stream(text, by_module=False, facts=None):
                     open_desc = None
                 continue
             opened = OPEN_RE.match(line)
-            if opened and sub_header is not None and not DOTTED_RE.search(opened.group("desc")):
+            if opened and sub_header is not None:
                 sub_open, sub_header = sub_header, None  # the subtest's output follows its docstring line
                 continue
             if opened:
                 desc = opened.group("desc")
-                if header is not None and not DOTTED_RE.search(desc):
+                if header is not None:
                     desc = header
                 open_desc = desc
                 header = None
@@ -574,7 +577,8 @@ def parse_stream(text, by_module=False, facts=None):
                 header = line
                 continue
             sub = SUB_HEADER_RE.match(line)
-            if sub and " ... " not in line and open_desc is not None and DOTTED_RE.search(sub.group(1)):
+            if sub and open_desc is not None and not OPEN_END_RE.search(line) and _test_id(sub.group(1)):
+                # an indented id without its result (its message and parameters may hold " ... " too)
                 sub_header = sub.group(1)
                 continue
             if RAN_RE.match(line):

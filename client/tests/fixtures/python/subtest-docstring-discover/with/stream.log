@@ -5,9 +5,18 @@ test_noisy_pages (test_page_review.PageReview.test_noisy_pages)
 Noisy pages are read too. ... e2e-noise
 ok
 test_plain (test_page_review.PageReview.test_plain) ... ok
+test_dots (test_page_review.SharedDoc.test_dots)
+Reads rows. ... ok
+test_loud (test_page_review.SharedDoc.test_loud)
+Loud pages are read too. ... e2e-loud
+ok
+test_shared_a (test_page_review.SharedDoc.test_shared_a)
+Reads rows (v2). ... ok
+test_shared_b (test_page_review.SharedDoc.test_shared_b)
+Reads rows (v2). ... ok
 
 ----------------------------------------------------------------------
-Ran 3 tests in 0.000s
+Ran 7 tests in 0.000s
 
 OK
 

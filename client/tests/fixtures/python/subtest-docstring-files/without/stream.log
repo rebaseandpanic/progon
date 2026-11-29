@@ -1,4 +1,4 @@
-PROGON-FILE test_page_review.py
+PROGON-FILE ./test_page_review.py
 test_marked_pages (__main__.PageReview.test_marked_pages)
 A mark reads only the pages at their marked revision. ... 
   test_marked_pages (__main__.PageReview.test_marked_pages) [b]
@@ -9,13 +9,26 @@ Noisy pages are read too. ... e2e-noise
   test_noisy_pages (__main__.PageReview.test_noisy_pages) [b]
 Noisy pages are read too. ... FAIL
 test_plain (__main__.PageReview.test_plain) ... ok
+test_dots (__main__.SharedDoc.test_dots)
+Reads rows. ... 
+  test_dots (__main__.SharedDoc.test_dots) [reading ... retry] (item=2)
+Reads rows. ... FAIL
+test_loud (__main__.SharedDoc.test_loud)
+Loud pages are read too. ... e2e-loud
+FAIL
+test_shared_a (__main__.SharedDoc.test_shared_a)
+Reads rows (v2). ... 
+  test_shared_a (__main__.SharedDoc.test_shared_a) [b]
+Reads rows (v2). ... FAIL
+test_shared_b (__main__.SharedDoc.test_shared_b)
+Reads rows (v2). ... ok
 
 ======================================================================
 FAIL: test_marked_pages (__main__.PageReview.test_marked_pages) [b]
 A mark reads only the pages at their marked revision.
 ----------------------------------------------------------------------
 Traceback (most recent call last):
-  File "test_page_review.py", line 12, in test_marked_pages
+  File "./test_page_review.py", line 12, in test_marked_pages
     self.assertTrue(review.readable(name), "e2e-sub " + name)
     ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 AssertionError: False is not true : e2e-sub b
@@ -25,14 +38,44 @@ FAIL: test_noisy_pages (__main__.PageReview.test_noisy_pages) [b]
 Noisy pages are read too.
 ----------------------------------------------------------------------
 Traceback (most recent call last):
-  File "test_page_review.py", line 19, in test_noisy_pages
+  File "./test_page_review.py", line 19, in test_noisy_pages
     self.assertTrue(review.readable(name), "e2e-noisy " + name)
     ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 AssertionError: False is not true : e2e-noisy b
 
+======================================================================
+FAIL: test_dots (__main__.SharedDoc.test_dots) [reading ... retry] (item=2)
+Reads rows.
 ----------------------------------------------------------------------
-Ran 3 tests in 0.001s
+Traceback (most recent call last):
+  File "./test_page_review.py", line 40, in test_dots
+    self.assertTrue(review.readable("b"), "e2e-dots")
+    ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: False is not true : e2e-dots
 
-FAILED (failures=2)
+======================================================================
+FAIL: test_loud (__main__.SharedDoc.test_loud)
+Loud pages are read too.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "./test_page_review.py", line 45, in test_loud
+    self.assertTrue(review.readable("b"), "e2e-loud")
+    ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: False is not true : e2e-loud
+
+======================================================================
+FAIL: test_shared_a (__main__.SharedDoc.test_shared_a) [b]
+Reads rows (v2).
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "./test_page_review.py", line 31, in test_shared_a
+    self.assertTrue(review.readable(name), "e2e-shared " + name)
+    ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: False is not true : e2e-shared b
+
+----------------------------------------------------------------------
+Ran 7 tests in 0.002s
+
+FAILED (failures=5)
 
 PROGON-EXIT 1

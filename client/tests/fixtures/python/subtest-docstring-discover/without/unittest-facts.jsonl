@@ -1,2 +1,5 @@
 {"file": "", "id": "test_page_review.PageReview.test_marked_pages [b]", "message": "AssertionError: False is not true : e2e-sub b", "frames": [["/work/repo/test_page_review.py", 12]]}
 {"file": "", "id": "test_page_review.PageReview.test_noisy_pages [b]", "message": "AssertionError: False is not true : e2e-noisy b", "frames": [["/work/repo/test_page_review.py", 19]]}
+{"file": "", "id": "test_page_review.SharedDoc.test_dots [reading ... retry] (item=2)", "message": "AssertionError: False is not true : e2e-dots", "frames": [["/work/repo/test_page_review.py", 40]]}
+{"file": "", "id": "test_page_review.SharedDoc.test_loud", "message": "AssertionError: False is not true : e2e-loud", "frames": [["/work/repo/test_page_review.py", 45]]}
+{"file": "", "id": "test_page_review.SharedDoc.test_shared_a [b]", "message": "AssertionError: False is not true : e2e-shared b", "frames": [["/work/repo/test_page_review.py", 31]]}

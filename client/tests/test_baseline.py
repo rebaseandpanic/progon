@@ -52,10 +52,17 @@ class FailToPassTest(unittest.TestCase):
 
 class DocstringSubtestTest(unittest.TestCase):
     """Real runs of e2e/projects/python-baseline (--baseline-without fix.patch) in both unittest modes: with the fix
-    test_marked_pages, test_noisy_pages and test_plain pass; without it the subtest [b] of the first two fails (both
-    have a docstring; test_noisy_pages writes to stderr before its subtest's result)."""
+    every test passes; without it these fail, all tests with a docstring: the subtest [b] of PageReview.test_marked_pages
+    and of test_noisy_pages (stderr before it), the subtest [b] of SharedDoc.test_shared_a (whose docstring "Reads rows
+    (v2)." test_shared_b, which passes, has too), the subtest [reading ... retry] (item=2) of SharedDoc.test_dots, and
+    SharedDoc.test_loud (stderr between its docstring line and its result)."""
 
     MODES = (("discover", True, "test_page_review"), ("files", False, "test_page_review.py"))
+    FAILED = [("PageReview.test_marked_pages [b]", "PageReview.test_marked_pages", 12, "e2e-sub b"),
+              ("PageReview.test_noisy_pages [b]", "PageReview.test_noisy_pages", 19, "e2e-noisy b"),
+              ("SharedDoc.test_dots [reading ... retry] (item=2)", "SharedDoc.test_dots", 40, "e2e-dots"),
+              ("SharedDoc.test_loud", None, 45, "e2e-loud"),
+              ("SharedDoc.test_shared_a [b]", "SharedDoc.test_shared_a", 31, "e2e-shared b")]
 
     def runs(self, mode, discover, facts=True):
         directory = FIXTURES / ("subtest-docstring-" + mode)
@@ -64,31 +71,32 @@ class DocstringSubtestTest(unittest.TestCase):
                                facts=read_facts(directory / "without" / FACTS_FILE) if facts else None)
         return with_patch, without
 
-    def test_a_subtest_of_a_test_with_a_docstring_is_named_by_its_test_in_both_modes(self):
+    def test_each_test_and_subtest_is_named_by_its_id_whatever_its_docstring_holds(self):
         for mode, discover, suite in self.MODES:
             for facts in (True, False):  # the facts progon's runner recorded, or the report's text alone
                 with self.subTest(mode=mode, facts=facts):
-                    _, without = self.runs(mode, discover, facts)
-                    failed = sorted((t["suite"][0], t["name"], t["extra"]["subtestOf"], t["filePath"], t["line"])
+                    with_patch, without = self.runs(mode, discover, facts)
+                    failed = sorted((t["name"], (t.get("extra") or {}).get("subtestOf"), t["line"], t["suite"][0])
                                     for t in without if t["status"] == model.FAILED)
-                    self.assertEqual(failed, [
-                        (suite, "PageReview.test_marked_pages [b]", "PageReview.test_marked_pages", "test_page_review.py", 12),
-                        (suite, "PageReview.test_noisy_pages [b]", "PageReview.test_noisy_pages", "test_page_review.py", 19)])
+                    self.assertEqual(failed, [(n, of, line, suite) for n, of, line, _ in self.FAILED])
                     messages = {t["name"]: t["message"] for t in without if t["status"] == model.FAILED}
-                    self.assertIn("e2e-sub b", messages["PageReview.test_marked_pages [b]"])
-                    self.assertIn("e2e-noisy b", messages["PageReview.test_noisy_pages [b]"])
-                    # no test is named by its docstring
-                    self.assertFalse([t for t in without if "pages" in t["name"].split(".")[0].lower()])
+                    for name, _, _, marker in self.FAILED:
+                        self.assertIn(marker, messages[name])
+                    # with the patch: seven tests, by their ids, the two of one docstring apart
+                    self.assertEqual(sorted(t["name"] for t in with_patch), [
+                        "PageReview.test_marked_pages", "PageReview.test_noisy_pages", "PageReview.test_plain",
+                        "SharedDoc.test_dots", "SharedDoc.test_loud", "SharedDoc.test_shared_a",
+                        "SharedDoc.test_shared_b"])
 
-    def test_the_baseline_holds_with_both_tests_fail_to_pass(self):
+    def test_the_baseline_holds_with_the_tests_that_fail_without_the_patch(self):
         for mode, discover, suite in self.MODES:
             with self.subTest(mode=mode):
                 with_patch, without = self.runs(mode, discover)
                 result = FailToPassTest.compare(self, with_patch, without)
                 self.assertTrue(result["holds"], result["line"])
-                self.assertEqual(result["fail_to_pass"], ["%s PageReview.test_marked_pages" % suite,
-                                                          "%s PageReview.test_noisy_pages" % suite])
-                self.assertEqual(result["without"]["failed"], 2)
+                self.assertEqual(result["fail_to_pass"], sorted("%s %s" % (suite, of or name)
+                                                                for name, of, _, _ in self.FAILED))
+                self.assertEqual(result["without"]["failed"], 5)
 
     def test_failures_without_the_patch_that_no_test_with_it_answers_for_do_not_hold(self):
         result = FailToPassTest.compare(self, [passed("C.test_a")], [failed("Some docstring line")])
@@ -96,6 +104,9 @@ class DocstringSubtestTest(unittest.TestCase):
         self.assertEqual(result["fail_to_pass"], [])
         self.assertIn("DOES NOT HOLD", result["line"])
         self.assertIn("tests.m Some docstring line", result["line"])
+        # four or more: three named, the count of the others, and where all of them are
+        result = FailToPassTest.compare(self, [passed("C.test_a")], [failed("C.x%d" % i) for i in range(5)])
+        self.assertIn("tests.m C.x0, tests.m C.x1, tests.m C.x2 and 2 more (all in tests_without)", result["line"])
 
 
 if __name__ == "__main__":

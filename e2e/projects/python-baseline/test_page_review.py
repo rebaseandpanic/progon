@@ -22,5 +22,28 @@ class PageReview(unittest.TestCase):
         self.assertTrue(review.readable("a"))
 
 
+
+class SharedDoc(unittest.TestCase):
+    def test_shared_a(self):
+        """Reads rows (v2)."""
+        for name in ("b",):
+            with self.subTest(name):
+                self.assertTrue(review.readable(name), "e2e-shared " + name)
+
+    def test_shared_b(self):
+        """Reads rows (v2)."""
+        self.assertTrue(review.readable("a"))
+
+    def test_dots(self):
+        """Reads rows."""
+        with self.subTest("reading ... retry", item=2):
+            self.assertTrue(review.readable("b"), "e2e-dots")
+
+    def test_loud(self):
+        """Loud pages are read too."""
+        print("e2e-loud", file=sys.stderr)
+        self.assertTrue(review.readable("b"), "e2e-loud")
+
+
 if __name__ == "__main__":
     unittest.main()
