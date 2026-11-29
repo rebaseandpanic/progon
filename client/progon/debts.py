@@ -87,15 +87,18 @@ class Hold:
 
     def __init__(self, base, record, fd, now):
         self.base, self.record, self.fd, self.now = base, record, fd, now
+        self.grant = None
+        self.closed = False
 
     @property
     def path(self):
         return _record_path(self.base, self.record["grant_id"])
 
     @classmethod
-    def open(cls, home, srv, grant, run_id="", owner="", now=time.time):
+    def open(cls, home, srv, grant, run_id="", owner="", now=None):
         """The debt of a grant just acquired, locked and written; None when it cannot be (a full disk): the run goes
         on as it would without it."""
+        now = now or (lambda: time.time())  # looked up at each call: a test's clock moves it
         fd = None
         try:
             base = directory(home)
@@ -115,6 +118,7 @@ class Hold:
                 os.close(fd)
             return None
         hold = cls(base, record, fd, now)
+        hold.grant = grant
         grant.observer = hold.observe
         grant.debt = hold
         return hold
@@ -122,12 +126,16 @@ class Hold:
     def starting(self, timeout_seconds):
         """Before `start`: a start whose answer is lost may still have set a lease, so the debt lasts at least the
         run's timeout from now (the margin covers the VM's lease grace)."""
+        if self.closed:
+            return
         self.record["floor"] = int(self.now()) + int(timeout_seconds)
         self._save()
 
     def observe(self, command, reply):
         """After a command of the grant answered: the VM's deadline moves (a start sets the lease; any other call
         before it renews the activation deadline)."""
+        if self.closed:
+            return  # settled or owed: a later call of the grant (its diagnostics after the release) writes nothing
         lease = _epoch(reply.get("lease_deadline")) if command == "start" else None
         if lease:
             self.record["lease"] = lease
@@ -158,6 +166,10 @@ class Hold:
         return self.record
 
     def _unlock(self):
+        self.closed = True
+        if self.grant is not None:
+            self.grant.observer = None
+            self.grant.debt = None
         if self.fd is not None:
             try:
                 os.close(self.fd)  # closing the lock file's fd drops the lock

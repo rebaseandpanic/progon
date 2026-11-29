@@ -72,6 +72,21 @@ class ReleaseDebtTest(DebtCase):
         code, _ = self.run_with(FakeServer(self.clock, replies_with()))
         self.assertEqual((code, self.debt_files()), (EXIT_GREEN, []))
 
+    def test_a_call_after_the_release_writes_no_debt_back(self):
+        # the final diagnostics follow the release: a settled debt stays gone, lock file and record; here start got
+        # no answer, so the grant has no lease and a later call would move its activation-based expiry
+        fake = FakeServer(self.clock, replies_with(start=SSH_DOWN))
+        ticks = iter(range(1_800_000_000, 1_800_000_000 + 10_000, 7))  # each reading a few seconds on
+        with mock.patch.object(debts.time, "time", lambda: next(ticks)):
+            code, _ = self.run_with(fake)
+        self.assertEqual(code, EXIT_INFRASTRUCTURE)
+        self.assertEqual(fake.commands()[-2:], ["release", "diagnostics"])
+        self.assertEqual(sorted(p.name for p in debts.directory(self.home).iterdir()), [])
+        # and an owed one is not rewritten either
+        fake = FakeServer(self.clock, replies_with(release=SSH_DOWN))
+        self.run_with(fake)
+        self.assertEqual(sorted(p.name for p in debts.directory(self.home).iterdir()), ["g-1.json", "g-1.lock"])
+
     def test_a_later_command_releases_it_with_the_stored_token(self):
         self.run_with(FakeServer(self.clock, replies_with(release=SSH_DOWN)))
         later = FakeServer(self.clock, {"status": self.own("g-1"), "release": ok(state="released")})
