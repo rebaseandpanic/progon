@@ -329,17 +329,19 @@ class StrykerNetLineRangeTest(unittest.TestCase):
         self.assertIn("lines cannot be counted", self.refused(["Auth/X.cs", "!Auth/Missing.cs:1-1"]))
         self.assertIn("no file of the snapshot matches", self.refused(["Auth/Missing.cs:1-1"]))
 
-    def test_a_ranged_target_is_one_unit_of_a_split_and_stays_with_since(self):
+    def test_a_ranged_target_is_one_unit_of_a_split_and_with_since_cuts_the_changed_lines(self):
+        from unittest import mock
         adapter = StrykerNetAdapter()
         selection, _ = self.check(["Auth/X.cs:1-1", "Auth/X.cs:3-3", "!Auth/Y.cs:2-2"])
         units = adapter.split_units(selection, Profile("src/App"), True, None, self.files)
         self.assertEqual([t for t, _ in units], ["src/App/Auth/X.cs{0..3}", "src/App/Auth/X.cs{6..9}"])
+        # lines 1-3 changed: the targets' lines 1 and 3 of them, as character spans of the changed file
         since = {"ref": "main", "base": "abc", "changes": {"src/App/Auth/X.cs": [[1, 3]]}}
-        profile = Profile("src/App")
+        profile = Profile(".")  # Stryker.NET runs in a test project; src/App is the product
         profile.options["since_paths"] = ["src/"]
-        after = adapter.apply_since(dict(selection, mode="targets"), since, profile)  # named on the command line
-        self.assertEqual(after["targets"], ["src/App/Auth/X.cs{0..3}", "src/App/Auth/X.cs{6..9}",
-                                            "!src/App/Auth/Y.cs{3..8}"])
+        with mock.patch("progon.adapters.stryker_net._local_files", return_value=self.files):  # the snapshot's files
+            after = adapter.apply_since(dict(selection, mode="targets"), since, profile)  # named on the command line
+        self.assertEqual(after["targets"], ["src/App/Auth/X.cs{0..3}{6..9}", "!src/App/Auth/Y.cs{3..8}"])
 
 
 if __name__ == "__main__":

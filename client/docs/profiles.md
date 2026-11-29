@@ -1062,7 +1062,7 @@ touched it too, and then the change is its base version against its prepared one
 |---|---|---|---|---|
 | `gomutants` | `go install github.com/gomutants/gomutants@<version>` | package patterns, default `./...`; `file.go:first-last` lines (below) | `--changed-since` on a git repository rebuilt in the runner (needs git in the image) | `version` (default `v0.7.3`; needs Go 1.26+) |
 | `stryker-js` | `npm ci --no-audit --no-fund` | `--mutate` patterns (JS/TS files, and `.html`, `.htm`, `.vue`, `.svelte` for their inline scripts) | changed source lines as `--mutate file:a-b` (test files left out) | `command` (default `["npx", "--no-install", "stryker", "run"]`; a project wrapper, e.g. `["node", "scripts/mutation-diff.mjs"]`, gets the config file, `--concurrency`, `--reporters`, `--incrementalFile` (with `--incremental` only in a `--full --baseline` run) and `--mutate` as Stryker would; `--incremental` and `--incrementalFile` in `args` or `command` are refused, they are progon's), `config` (config file), `report` (default `reports/mutation/mutation.json`, the path the config writes), `force` (`--force`: test every mutant and rewrite the incremental file) |
-| `stryker-net` | `dotnet tool restore` (a pinned tool manifest) | `--mutate` globs | a diff run without targets: `--mutate` spans of the changed lines (below); with targets: `--since:` on a rebuilt git repository; `--full --baseline`: `--with-baseline` (see "Incremental state") | `command` (default `["dotnet", "stryker"]`), `config_since` (`"off"`: a run of named targets without `--since` also uses the project's `stryker-config.json` with `since.enabled` turned off, the rest of the config (unit filter, exclusions) unchanged; a diff run without targets and a `--full` run always do; every run leaves out the config's `baseline` unless it is `--full --baseline`. The config is read as JSON, comments allowed; a YAML config is refused. `--mutate`/`-m` in `args` or `command` is refused in a diff run and a run of named targets, `--since` and `--with-baseline` there always, `--config-file`/`--test-project` in `command` always: they belong in `args`) |
+| `stryker-net` | `dotnet tool restore` (a pinned tool manifest) | `--mutate` globs | a diff run, with or without targets: `--mutate` spans of the changed lines (below; never Stryker.NET's own `--since`); `--full --baseline`: `--with-baseline` (see "Incremental state") | `command` (default `["dotnet", "stryker"]`), `config_since` (`"off"`: a run of named targets without `--since` also uses the project's `stryker-config.json` with `since.enabled` turned off, the rest of the config (unit filter, exclusions) unchanged; a diff run without targets and a `--full` run always do; every run leaves out the config's `baseline` unless it is `--full --baseline`. The config is read as JSON, comments allowed; a YAML config is refused. `--mutate`/`-m` in `args` or `command` is refused in a diff run and a run of named targets, `--since` and `--with-baseline` there always, `--config-file`/`--test-project` in `command` always: they belong in `args`) |
 | `mutmut` | `pip install --user mutmut==3.8.1` | mutant name patterns, e.g. `pkg.mod.x_func*` | the mutants of the changed functions and methods as name patterns (below); no targets with it | `python`, `wrapper` (a command that launches mutmut under the end-of-run fence, see "The mutmut wrapper"), `since_granularity` (`"function"`, default, or `"file"`) |
 | `cosmic-ray` | `pip install --user cosmic-ray==8.9.0` | module paths relative to `workdir` (a `.py` file or a directory), which replace the config's `module-path` | `cr-filter-git` against the base of the change, on a git repository rebuilt in the runner (needs git in the image): only mutations on changed lines | `config` (default `cosmic-ray.toml`, the project's Cosmic Ray configuration, relative to `workdir`), `python` (default `"python3"`, the interpreter with Cosmic Ray, for progon's helper); `workers` is refused (below) |
 
@@ -1133,10 +1133,11 @@ Notes per tool:
   bytes: the snapshot must hold those very files, and a part's file that `prepare` rewrites stops that
   part before Stryker.NET starts (exit 1, the file named); each part checks only its own files. A
   changed file whose character offsets cannot be read (not valid text) is a usage error.
-  With named targets, `--since` stays Stryker.NET's `--since:` against the base (file granularity, git
-  in the image); `bin/` and `obj/` are ignored in progon's repository of the change, so the build output Stryker.NET
-  makes is no change of the test project to it (which would turn its `--since` off: "Non-CSharp files in test
-  project were changed") in a project without a `.gitignore` for them. What decides the run's files is progon's in a diff run and a run of named targets:
+  With named targets and `--since REF` the same: the changed lines within the targets (a target's own lines
+  cut them), the config's `mutate` aside (a command-line `--mutate` replaces it). Stryker.NET's own `--since`
+  is never used: it reads a git diff of the tree it builds in, where build output (`bin/`, `obj/`, a
+  `BaseIntermediateOutputPath` elsewhere, `TestResults`) is a change, which turns its filter off ("Non-CSharp
+  files in test project were changed") and mutates every file of the targets. What decides the run's files is progon's in a diff run and a run of named targets:
   `--mutate`/`-m` in `options.args` or `options.command` is refused there (`--full` takes it), and
   `--since` and `--with-baseline` are refused in them always (`--since REF` on progon's command line,
   `--full --baseline`); `--config-file` and `--test-project` belong in `options.args`, where progon reads
@@ -1340,7 +1341,7 @@ part, each its own grant with the kind's full budget (`cpu`, `memory_mib`,
 (see [Split mutation runs](../README.md#output-contract) in the client README). The units are:
 
 1. the targets the caller names, when there are any (StrykerJS with `--since`: the changed ranges replace
-   named targets; Stryker.NET keeps the named targets and their `--since:`);
+   named targets; Stryker.NET with `--since`: the spans of the changed lines within them);
 2. otherwise, in a diff run (the default, or `--since`), what the change selects;
 3. otherwise (`--full`), units the adapter lists from the snapshot, when it can do so without
    running the tool.

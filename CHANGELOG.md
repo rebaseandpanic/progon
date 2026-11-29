@@ -15,6 +15,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 - Added: the run's image in `report.json` (`meta.image`: reference, id, registry digest, when its tag was last checked, `refreshed`, `check_failed`) and an `image:` line in the summary; a run starts from the image id the server answered, not from the tag, which another grant's check may move meanwhile (progon-66)
 
 - Fixed: a Stryker.NET run of named targets with `--since REF` in a project without a `.gitignore` for `bin/` and `obj/` mutated every file of its targets, the unchanged ones too: the build output Stryker.NET makes was a change of the test project to its `--since` ("Non-CSharp files in test project were changed"); progon's repository of the change now ignores `bin/` and `obj/`. A diff run without targets was not affected (progon hands it the changed lines) (progon-54)
+- Fixed: a Stryker.NET run of named targets with `--since REF` (or the default diff) mutates the changed lines within its targets, as a diff run without targets does: it used Stryker.NET's own `--since`, which takes build output (`bin/`, `obj/`, another `BaseIntermediateOutputPath`, `TestResults`) for a change of the test project and then mutated every file of the targets, the unchanged ones too; progon no longer passes `--since:` to Stryker.NET (progon-54)
 
 ### 0.11.1 - 2026-11-29
 

@@ -812,47 +812,38 @@ class StrykerNetDiffTest(ModeCase):
                 self.assertEqual((code, err), (EXIT_TESTS_FAILED, ""))
                 self.assertIn(NOTHING, out)
 
-    def test_a_named_target_with_since_keeps_stryker_nets_own_since(self):
+    def test_named_targets_with_since_take_the_changed_lines_within_them_never_strykers_since(self):
+        # Stryker.NET's own --since reads a git diff of the tree it builds in, where build output (bin/, obj/, a
+        # BaseIntermediateOutputPath elsewhere, TestResults) is a change: progon gives named targets the changed
+        # lines, as a diff run without targets, and never --since:
         self.sample("stryker-net")
-        self.feature("stryker-net")
-        _, _, selection, _ = self.resolve("--since", "main", "Calc/Numbers.cs")
-        self.assertEqual((selection["targets"], selection["since"]["needs_patch"]), (["Calc/Numbers.cs"], True))
-
-    @unittest.skipUnless(shutil.which("git") and shutil.which("sh"), "needs git and sh")
-    def test_the_build_output_stryker_net_makes_is_no_change_of_the_test_project(self):
-        # Stryker.NET builds after progon's repository of the change is made: a project without a .gitignore for bin/
-        # and obj/ must not show them to Stryker.NET's --since as changed files of its test project (it then
-        # mutates every file it is given, not the changed ones)
-        runner = self.root / "runner"
-        repo = runner / "repo"
-        (repo / "Calc.Tests").mkdir(parents=True)
-        (repo / "Calc.Tests" / "Tests.cs").write_text("// tracked\n")
-        git(repo, "init", "-q")
-        git(repo, "add", "-A")
-        git(repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "base")
-        fake = runner / "stryker"
-        fake.write_text('#!/bin/sh\nmkdir -p "$REPO/Calc.Tests/bin/Debug" "$REPO/Calc.Tests/obj"\n'
-                        'touch "$REPO/Calc.Tests/bin/Debug/Calc.Tests.dll" "$REPO/Calc.Tests/obj/project.assets.json" '
-                        '"$REPO/Calc.Tests/Added.cs"\n'
-                        'git -C "$REPO" status --porcelain --untracked-files=all > "$OUT"\n')
-        fake.chmod(0o755)
-        self.sample("stryker-net", options='command = ["%s"]' % fake)
-        self.feature("stryker-net")
-        profile, adapter, selection, _ = self.resolve("--since", "main", "Calc/Numbers.cs")
+        (self.repo / "Calc" / "Extra.cs").write_text("namespace Calc;\n\npublic static class Extra\n{\n"
+                                                     "    public static int Twice(int v) => v * 2;\n}\n")
+        for name in ("Calc.Tests/bin/Debug/Calc.Tests.dll", "Calc/obj/project.assets.json",
+                     "artifacts/obj/Calc/project.assets.json"):  # build output the project committed
+            (self.repo / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / name).write_text("built\n")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "extra and build output")
+        self.feature("stryker-net")  # Numbers.cs line 11 changes; Extra.cs stays
+        for name in ("Calc.Tests/bin/Debug/Calc.Tests.dll", "artifacts/obj/Calc/project.assets.json",
+                     "Calc.Tests/TestResults/run.trx", "out/Calc.dll"):  # build output changed or added since
+            (self.repo / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / name).write_text("built again\n")
         from progon import script
         from progon.script import test_context
-        for name in ("results", "W", "P"):
-            (runner / name).mkdir()
-        ctx = test_context(profile, "stryker-net", script.Paths(repo=str(repo), results=str(runner / "results"),
-                                                                scratch=str(runner / "W")))
-        Path(ctx.report_dir).mkdir(parents=True, exist_ok=True)
-        text = "\n".join(["set -u", "W=%s" % (runner / "W"), "P=%s" % (runner / "P"), "progon_progress() { cat; }",
-                          "cd %s" % repo, adapter.test_fragment(profile, selection, ctx)])
-        result = subprocess.run(["sh", "-c", text], capture_output=True, text=True, timeout=60,
-                                env=dict(os.environ, REPO=str(repo), OUT=str(runner / "status")))
-        self.assertEqual(result.returncode, 0, result.stderr)
-        # the build output is ignored there; a file the change adds is not
-        self.assertEqual((runner / "status").read_text().splitlines(), ["?? Calc.Tests/Added.cs"])
+        for targets, kept in ((["Calc/Numbers.cs", "Calc/Extra.cs"], ["Calc/Numbers.cs{167..187}"]),
+                              (["Calc/*.cs"], ["Calc/Numbers.cs{167..187}"]),
+                              (["Calc/Numbers.cs:9-12"], ["Calc/Numbers.cs{167..187}"])):  # within the target's lines
+            with self.subTest(targets=targets):
+                profile, adapter, selection, _ = self.resolve("--since", "main", *targets)
+                self.assertEqual(selection["targets"], kept)
+                self.assertNotIn("needs_patch", selection["since"])
+                ctx = test_context(load_config_profile(self, "mutation"), "stryker-net", script.Paths())
+                argv = fragment_argv(adapter.test_fragment(profile, selection, ctx))
+                self.assertFalse([a for a in argv if a.startswith("--since")])
+                self.assertEqual([argv[i + 1] for i, a in enumerate(argv) if a == "--mutate"],
+                                 ["/work/repo/" + t for t in kept])
 
     def test_the_projects_own_since_and_baseline_are_turned_off_in_a_diff_and_a_full_run(self):
         import json
@@ -934,10 +925,11 @@ class StrykerNetScopeTest(ModeCase):
         self.assertEqual(code, EXIT_TESTS_FAILED)  # no changed line inside 12-14
         self.assertIn(NOTHING, out)
 
-    def test_a_named_target_keeps_stryker_nets_own_since(self):
+    def test_a_named_target_with_since_gets_the_changed_lines_not_stryker_nets_since(self):
         self.change("Numbers.cs")
         _, _, selection, _ = self.resolve("--since", "main", "Calc/Numbers.cs")
-        self.assertEqual((selection["targets"], selection["since"]["needs_patch"]), (["Calc/Numbers.cs"], True))
+        self.assertEqual((selection["targets"], "needs_patch" in selection["since"]),
+                         (["Calc/Numbers.cs{167..187}"], False))
 
     def test_the_configs_mutate_exclusions_stay(self):
         import json
@@ -1122,7 +1114,8 @@ class StrykerNetScopeTest(ModeCase):
         self.link("Shared")
         self.assertEqual(self.resolve()[2]["targets"], ["Shared/Numbers.cs{167..187}"])
         self.assertEqual(self.resolve("--since", "main")[2]["targets"], ["Shared/Numbers.cs{167..187}"])
-        self.assertEqual(self.resolve("--since", "main", "Shared/Numbers.cs")[2]["targets"], ["Shared/Numbers.cs"])
+        self.assertEqual(self.resolve("--since", "main", "Shared/Numbers.cs")[2]["targets"],
+                         ["Shared/Numbers.cs{167..187}"])
         # Stryker.NET knows the linked file by the compiling project's path joined with `../`: the span goes in that
         # form, the form of the project that includes it (not of every project).
         self.assertEqual(self.mutate_argv(), ["/work/repo/Calc/../Shared/Numbers.cs{167..187}"])

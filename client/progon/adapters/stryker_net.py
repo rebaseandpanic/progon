@@ -12,8 +12,8 @@ tested and each finished test run with the mutant ids it covered, so a small
 monitor in the runner turns that file into the progress counter. Survivors
 are not known before the report, so live progress shows done/total only.
 A diff run without targets (the default, or `--since REF`) names each changed source file of the product with the
-`{a..b}` spans of its changed lines (`apply_since`); with named targets `--since REF` maps to `--since:<base>` on a
-throwaway git repository, where bin/ and obj/ are ignored (the build output Stryker.NET makes is no change).
+`{a..b}` spans of its changed lines (`apply_since`); with named targets `--since REF` the same, within the targets.
+Stryker.NET's own `--since` is never used.
 
 `--mutate` patterns are handed over as absolute container paths (`/work/repo/src/Auth/X.cs`). Stryker.NET
 matches a pattern against a source file's full path and against its path relative to the directory of the
@@ -43,7 +43,6 @@ import posixpath
 import re
 from pathlib import Path
 
-from .. import since as since_module
 from .. import targets as targets_module
 from ..errors import NothingToMutate, UsageError
 from .base import quote, resource_text
@@ -268,7 +267,8 @@ class StrykerNetAdapter(MutationAdapter):
         if name is None:
             return {}
         managed = selection.get("mode") in ("diff", "full")
-        keep_since = not managed and (profile.options["config_since"] != "off" or bool(selection.get("since")))
+        # with --since progon decides the mutants (changed lines) for named targets too
+        keep_since = not managed and not selection.get("since") and profile.options["config_since"] != "off"
         section, content = read_project_config(name, path, text=True)
         if keep_since and "baseline" not in section:
             return {}  # nothing to change
@@ -328,24 +328,21 @@ class StrykerNetAdapter(MutationAdapter):
         when that project is not known, from any project of the sources) take the files, and their ranged includes
         cut the spans to where both allow. Exclusions go to Stryker.NET as they are, with the spans (a command-line
         `--mutate` replaces the config's list, so progon passes the config's exclusions too): a candidate or a span
-        is dropped beforehand only when an exclusion certainly covers it whole. Named targets with `--since REF`:
-        Stryker.NET's own `--since:` (files)."""
+        is dropped beforehand only when an exclusion certainly covers it whole. Named targets with `--since REF` are
+        the same: the targets take the files and cut the spans (the config's mutate does not: a command-line
+        --mutate replaces it). Stryker.NET's own --since is never used: it reads a git diff of the tree it builds in,
+        where build output (bin/, obj/, a BaseIntermediateOutputPath elsewhere, TestResults) is a change to it."""
         sources = self.changed_sources(since, profile)
         if not sources:
             raise NothingToMutate("%s: no changed or added %s source lines that may be the product's since %s (obj/, "
                                   "bin/ and the test projects left out)"
                                   % (self.name, "/".join(SOURCE_EXTENSIONS), since["ref"]))
-        if selection.get("mode") == "targets":
-            includes = [CHARACTER_SPAN_RE.sub("", t) for t in selection["targets"] if not t.startswith("!")]
-            if includes and not any(glob_matches(pattern, path) for pattern in includes for path in sources):
-                raise NothingToMutate("%s: none of the targets %s holds a changed source line since %s (changed: %s)"
-                                      % (self.name, " ".join(includes), since["ref"], ", ".join(sorted(sources))))
-            selection["since"] = {"ref": since["ref"], "base": since["base"], "needs_patch": True}
-            return selection
+        named = selection.get("mode") == "targets"
         local = _local_files(profile)
         name, path = project_config(profile, local)
         config_mutate = []
-        if name is not None:
+        # Named targets are the run's --mutate, which replaces the config's list (Stryker.NET): they alone take files
+        if name is not None and not named:
             config_mutate = [p for p in read_project_config(name, path).get("mutate") or [] if isinstance(p, str)]
         profile_patterns = list(selection["targets"])
         projects = _project_counts(local)
@@ -386,6 +383,10 @@ class StrykerNetAdapter(MutationAdapter):
             sums[path] = "%d %d" % posix_cksum(data)  # the very bytes the spans were counted on
             if list(per_form) != [path]:
                 forms_of[path] = per_form
+        if not targets and named:
+            raise NothingToMutate("%s: none of the targets %s holds a changed source line since %s (changed: %s)"
+                                  % (self.name, " ".join(t for t in profile_patterns if not t.startswith("!")),
+                                     since["ref"], ", ".join(sorted(sources))))
         if not targets:
             raise NothingToMutate("%s: none of the changed source lines since %s is in what the profile's "
                                   "selection.default and the config's mutate take (changed: %s)"
@@ -450,14 +451,6 @@ class StrykerNetAdapter(MutationAdapter):
             stored = "%s/baseline/%s/stryker-report.json" % (output, BASELINE_BRANCH)
             saved = ["if [ -f %s ]; then cp %s %s; fi" % (quote([stored]), quote([stored]),
                                                           quote([ctx.state_dir + "/" + BASELINE_STATE]))]
-        elif (selection.get("since") or {}).get("needs_patch"):
-            argv.append("--since:%s" % since_module.BASE_TAG)  # named targets with --since
-            # Stryker.NET builds the projects itself, after progon's repository of the change was made: their bin/ and
-            # obj/ are new untracked files of the test project, which Stryker.NET's --since takes for a change of it
-            # ("Non-CSharp files in test project were changed") and then mutates every file it is given. A project
-            # without a .gitignore for them gets them ignored in that throwaway repository; tracked files stay.
-            lines.append("mkdir -p %s && printf '%%s\\n' 'bin/' 'obj/' >> %s" % (
-                quote([ctx.repo_dir + "/.git/info"]), quote([ctx.repo_dir + "/.git/info/exclude"])))
         args = list(profile.options["args"])
         if selection.get("config_file"):
             argv += ["--config-file", selection["config_file"]]

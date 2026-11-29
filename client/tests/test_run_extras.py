@@ -187,7 +187,7 @@ class StrykerNetSinceConfigTest(unittest.TestCase):
         with self.assertRaises(UsageError):
             without_since("{ not json", "c")
 
-    def test_the_derived_config_is_made_only_for_a_run_without_since_and_reaches_stryker(self):
+    def test_the_derived_config_turns_the_configs_since_off_and_reaches_stryker(self):
         adapter, profile_ = self.adapter_and_profile("off")
         root = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, root)
@@ -199,7 +199,9 @@ class StrykerNetSinceConfigTest(unittest.TestCase):
         ctx = type("C", (), {"report_dir": "/r", "exit_file": "/e", "scratch_dir": "/s", "state_dir": None})()
         text = adapter.test_fragment(profile_, selection, ctx)
         self.assertIn("--config-file /work/repo/.progon-run/stryker-no-since.json", text)
-        self.assertEqual(adapter.snapshot_extras(profile_, {"targets": [], "since": {"ref": "main"}}, root), {})
+        # with --since progon decides the mutants: the config's own since is off then too
+        with_since = adapter.snapshot_extras(profile_, {"targets": [], "since": {"ref": "main"}}, root)
+        self.assertFalse(json.loads(with_since["stryker-no-since.json"])["stryker-config"]["since"]["enabled"])
         keep, profile_keep = self.adapter_and_profile("keep")
         self.assertEqual(keep.snapshot_extras(profile_keep, {"targets": [], "since": None}, root), {})
         self.assertNotIn("--config-file", keep.test_fragment(profile_keep, {"targets": [], "since": None}, ctx))
