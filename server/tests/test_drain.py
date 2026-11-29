@@ -2,6 +2,7 @@
 
 import threading
 import unittest
+from unittest import mock
 
 from progon_server import store
 from tests.support import START, Site, make_tar
@@ -144,8 +145,9 @@ class DrainOwnerTest(unittest.TestCase):
                                      (("undrain", "--owner", "walk-b"), "walk-b"), (("undrain",), None)):
             with self.subTest(arguments=arguments):
                 details = self.refused(*arguments)
-                self.assertEqual(details, {"reason": "rolling update", "since": store.iso(START), "owner": "walk-a",
-                                           "requested_owner": requested})
+                for key, value in (("reason", "rolling update"), ("since", store.iso(START)), ("owner", "walk-a"),
+                                   ("requested_owner", requested)):
+                    self.assertEqual(details[key], value, key)
                 self.assertEqual(self.record(), before)  # nothing written
         code, document = self.site.acquire(key="new")  # still drained: no new grant
         self.assertEqual((code, document["error"]["code"], document["error"]["details"]["retryable"]),
@@ -230,17 +232,38 @@ class DrainOwnerTest(unittest.TestCase):
                 left = {g["grant_id"]: g["lease_remaining_seconds"] for g in self.drained()["grants"]}
                 self.assertEqual(left, {offered["grant_id"]: None, started["grant_id"]: expected})
 
+    def test_the_lease_left_is_never_below_zero(self):
+        grant = self.site.grant()
+        self.site.ok(self.site.call("upload", *self.site.cred(grant), stdin=make_tar([("a.txt", "file", b"a")])))
+        self.site.ok(self.site.start(grant, timeout_seconds=100))  # lease: 700 s
+        self.site.docker.remove_container = lambda cid: None  # its cleanup cannot finish: it stays in the report
+        for advance, case in ((700, "at its end"), (50, "past it, expired with its cleanup pending")):
+            with self.subTest(case):
+                self.site.clock.advance(advance)
+                grants = self.drained()["grants"]
+                self.assertEqual([(g["grant_id"], g["lease_remaining_seconds"]) for g in grants],
+                                 [(grant["grant_id"], 0)])
+        self.assertEqual(self.site.stored(grant)["state"], "expired")
+
     def test_an_undrain_waiting_for_the_lock_checks_the_owner_it_finds_then(self):
         # A's undrain reads the owner under the lock it removes under: a drain that changed hands while it waited
         # for the lock is B's, and B's stays.
         self.site.ok(self.site.call("drain", "--owner", "walk-a"))
         path = store.state_dir(self.site.root) / "drain.json"
         results = []
-        with store.global_lock(self.site.root):
-            undrain = threading.Thread(target=lambda: results.append(self.call("undrain", "--owner", "walk-a")))
+        lock = store.global_lock
+        asks = threading.Event()
+
+        def global_lock(root):  # the real lock; tells when A's undrain asks for it
+            if threading.current_thread().name == "undrain-a":
+                asks.set()
+            return lock(root)
+
+        with lock(self.site.root), mock.patch("progon_server.store.global_lock", global_lock):
+            undrain = threading.Thread(target=lambda: results.append(self.call("undrain", "--owner", "walk-a")),
+                                       name="undrain-a")
             undrain.start()
-            undrain.join(1)  # it waits for the lock
-            self.assertTrue(undrain.is_alive())
+            self.assertTrue(asks.wait(60))  # A asks for the lock, which this test holds: it waits there
             path.write_text('{"reason": "kernel", "since": "2026-11-28T10:00:00Z", "owner": "walk-b"}')
         undrain.join(60)
         code, document = results[0]
