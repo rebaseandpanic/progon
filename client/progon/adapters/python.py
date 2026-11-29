@@ -211,10 +211,21 @@ class PythonAdapter(Adapter):
                              facts=read_facts(report_dir / FACTS_FILE)), [], None)
 
 
-# pytest's lines of a selection that matched none, ended normally: the collection (`collected 4 items / 4 deselected
-# / 0 selected`, `collected 0 items`) and the summary (`==== 4 deselected in 0.07s ====`, `==== no tests ran in ...`)
-COLLECTED_NONE_RE = re.compile(r"^collect(?:ing \.\.\. |ed )(?:collected )?(?:0 items\b|\d+ items? / \d+ deselected / 0 selected)")
-NONE_RAN_RE = re.compile(r"^=+ (?:no tests ran|\d+ deselected) in [\d.]+s")
+# pytest's summary line, framed by `=` or (-q) not: `==== 4 deselected, 1 warning in 0.05s ====`, `no tests ran in
+# 0.01s`; a run of none has no count of a test that ran in it
+PYTEST_SUMMARY_RE = re.compile(r"^(?:=+ )?(?P<counts>.+?) in [\d.]+s(?: \(\d+:\d\d:\d\d\))?(?: =+)?$")
+PYTEST_COUNT_RE = re.compile(r"^(?:no tests ran|\d+ (?:passed|failed|errors?|skipped|deselected|xfailed|xpassed|"
+                              r"warnings?|rerun|reruns|subtests? passed|subtests? failed))$")
+PYTEST_RAN_RE = re.compile(r"^([1-9]\d*) (?:passed|failed|errors?|skipped|xfailed|xpassed|rerun|reruns)$")
+
+
+def _ran_none(line):
+    """Whether `line` is pytest's summary of a run in which no test ran."""
+    match = PYTEST_SUMMARY_RE.match(line.strip())
+    if not match:
+        return False
+    counts = [part.strip() for part in match.group("counts").split(",")]
+    return all(PYTEST_COUNT_RE.match(c) for c in counts) and not any(PYTEST_RAN_RE.match(c) for c in counts)
 
 
 def _not_an_empty_selection(report_dir, tests):
@@ -236,8 +247,8 @@ def _not_an_empty_selection(report_dir, tests):
     lines = stream.read_text(errors="replace").splitlines() if stream.is_file() else []
     if any(line.startswith("!!!") for line in lines):
         return "the run was stopped (%s)" % next(l for l in lines if l.startswith("!!!")).strip("! ")
-    if not any(COLLECTED_NONE_RE.match(line) for line in lines) or not any(NONE_RAN_RE.match(line) for line in lines):
-        return "its output does not show a collection of no test that ended normally"
+    if not any(_ran_none(line) for line in lines):
+        return "its output has no summary line of a run in which no test ran"
     return None
 
 

@@ -1,0 +1,13 @@
+============================= test session starts ==============================
+platform linux -- Python 3.15.2, pytest-9.2.0, pluggy-1.7.0 -- /usr/local/bin/python3
+rootdir: /work/repo
+collecting ... collected 5 items / 5 deselected / 0 selected
+
+=============================== warnings summary ===============================
+pt/test_marked.py:4
+  /work/repo/pt/test_marked.py:4: PytestUnknownMarkWarning: Unknown pytest.mark.slow - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
+    @pytest.mark.slow  # not registered: pytest warns at collection
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+-------------- generated xml file: /work/results/python/junit.xml --------------
+======================= 5 deselected, 1 warning in 0.05s =======================

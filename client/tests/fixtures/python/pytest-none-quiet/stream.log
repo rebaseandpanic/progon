@@ -1,0 +1,8 @@
+
+=============================== warnings summary ===============================
+pt/test_marked.py:4
+  /work/repo/pt/test_marked.py:4: PytestUnknownMarkWarning: Unknown pytest.mark.slow - is this a typo?  You can register custom marks to avoid this warning - for details, see https://docs.pytest.org/en/stable/how-to/mark.html
+    @pytest.mark.slow  # not registered: pytest warns at collection
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+5 deselected, 1 warning in 0.00s

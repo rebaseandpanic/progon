@@ -3,7 +3,8 @@
 `unit/stream.log` is the unittest-files stream over `pkg/` with a 15 s per-file
 timeout; `pytest/junit.xml` and `pytest/stream.log` come from `pytest -v` over
 `pt/` (pytest 8.3). Line numbers are those of the sample files. `pytest-*/` are the report directories of runs through
-progon (pytest 9.2.0, python:latest): `pt -k no_such_test`, a directory without tests, `--no-such-flag`, and copies
+progon (pytest 9.2.0, python:latest): `pt -k no_such_test` (also with a warning at collection, and with -qq), a directory without
+tests, `--no-such-flag`, and copies
 of the sample with a conftest.py that ends the run with exit 5 (pytest.exit before the tests, or in sessionfinish).
 """
 
@@ -198,8 +199,9 @@ class PytestExitTest(unittest.TestCase):
         return PythonAdapter().collect(directory or FIXTURES / case, {"mode": "pytest"}, {})
 
     def test_a_selection_of_none(self):
-        # real runs: `-k no_such_test` (4 deselected / 0 selected) and a directory without tests (0 items)
-        for case in ("pytest-none", "pytest-no-files"):
+        # real runs: `-k no_such_test` (4 deselected / 0 selected), a directory without tests (0 items), a selection of
+        # none with a warning at collection (an unregistered mark), and the same with -qq (no frame, no collection line)
+        for case in ("pytest-none", "pytest-no-files", "pytest-none-warning", "pytest-none-quiet"):
             with self.subTest(case=case):
                 self.assertEqual((FIXTURES / case / "pytest-exit.txt").read_text().strip(), "5")
                 self.assertEqual(self.collect(case)[:2], ([], []))
@@ -230,6 +232,21 @@ class PytestExitTest(unittest.TestCase):
                     (directory / "stream.log").write_text("".join(l for l in stream.splitlines(True)
                                                                   if "deselected in" not in l))
                 self.assertEqual([s["name"] for s in self.collect(None, directory)[1]], ["pytest"])
+
+    def test_the_summary_lines_of_a_run_of_none(self):
+        # pytest's summary line, in its forms (its terminal reporter: counts joined by `, `, ` in <seconds>s`, framed by
+        # `=` unless quiet): none of a test that ran
+        from progon.adapters.python import _ran_none
+        for line in ("==== 4 deselected in 0.07s ====", "==== 4 deselected, 1 warning in 0.05s ====",
+                     "==== no tests ran in 0.01s ====", "==== no tests ran, 2 warnings in 0.01s ====",
+                     "4 deselected, 1 warning in 0.00s", "==== 3 deselected in 61.20s (0:01:01) ===="):
+            with self.subTest(line=line):
+                self.assertTrue(_ran_none(line))
+        for line in ("==== 1 passed, 3 deselected in 0.01s ====", "==== 1 xfailed, 2 deselected in 0.1s ====",
+                     "==== 1 xpassed in 0.1s ====", "==== 1 error in 0.1s ====", "==== 1 skipped in 0.1s ====",
+                     "collecting ... collected 4 items / 4 deselected / 0 selected", "==== 4 deselected, a story ===="):
+            with self.subTest(line=line):
+                self.assertFalse(_ran_none(line))
 
     def test_other_exits_are_not_judged_here(self):
         # a usage error (exit 4) leaves no report: no test, and the runner's rule makes the exit a failed run
