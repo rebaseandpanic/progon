@@ -24,6 +24,10 @@ def pack(src, output):
     tree as a whole is what the server gets.
     """
     from . import links
+    if not os.path.isdir(src):
+        # no tree: an archive of nothing, as before links were walked this way (os.walk of a missing directory)
+        tarfile.open(fileobj=output, mode="w:gz").close()
+        return
     with tarfile.open(fileobj=output, mode="w:gz") as tar, links.Tree(src) as tree:
 
         def member(relative, info, kind):
