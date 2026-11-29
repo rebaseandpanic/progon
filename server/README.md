@@ -26,7 +26,8 @@ is not already a progon-server root. `scripts/rollout.sh ROOT HOST SERVER_TOML
 [HOST SERVER_TOML]...` updates a pool of VMs one at a time: drain with an owner token of its own, wait until
 empty, install, check, undrain with that token. A VM with a running lease longer than `--wait` is skipped without a
 drain; past `--wait`, or on INT/TERM while it waits, the walk lifts its own drain and skips the VM (exit 1); any
-other failure leaves that VM drained by the walk and prints its token for `--resume`. Host requirements, a commented `server.toml`,
+other failure after the walk drained a VM leaves that VM drained by the walk and prints its token for `--resume`;
+a failure before that (the pool check, §7 of docs/install.md) changes nothing. Host requirements, a commented `server.toml`,
 verification, a second VM and upgrades: [docs/install.md](docs/install.md).
 
 `reclaim_image` and `buildkit_image` are tags on the host that anyone may remove:
@@ -47,7 +48,8 @@ python3 R/bin/progon-server.pyz undrain --protocol 1
 
 From `drain` on, new grants are refused with `draining` (retryable): clients take the other VM, or wait in their
 quota wait while every VM is drained or full, and show `vmN: draining (<reason>)`. Grants that exist run to their
-end. `drain --status` runs a gc pass and prints `live_grants` (with `grants`: id, task, state, deadline) and
+end. `drain --status` runs a gc pass and prints `live_grants` (with `grants`: id, task, state, deadline and
+`lease_remaining_seconds`, the lease left by the VM's clock) and
 `empty`; a grant's lease bounds the wait. `empty: true` means no grant of that root holds a container, network,
 volume or workdir. A VM with two roots (production and staging) is empty when both say so. The drain survives
 restarts (`state/drain.json`); `status` shows it as `draining`. Leave no VM drained: `undrain` is the last step.

@@ -14,6 +14,7 @@ the drain was written, and then that grant is one `drain --status` counts.
 
 import contextlib
 import json
+import math
 
 from . import store
 from .errors import ProgonError
@@ -126,7 +127,8 @@ def report(ctx):
         "cleanup_pending": bool(g.get("cleanup_pending")),
         "deadline": g.get("lease_deadline") or g.get("activation_deadline"),
         # seconds until the lease ends, by this VM's clock: a started grant's run ends by then at the latest
-        "lease_remaining_seconds": (max(0, int(store.epoch(g["lease_deadline"]) - now))
+        # rounded up, so that "more than N s left" compares the same in whole seconds
+        "lease_remaining_seconds": (max(0, math.ceil(store.epoch(g["lease_deadline"]) - now))
                                     if g.get("lease_deadline") else None),
     } for g in remaining]
     return {"draining": state is not None, "reason": state["reason"] if state else None,
