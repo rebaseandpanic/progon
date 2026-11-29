@@ -23,3 +23,32 @@ prepare = [
 
 [kind.mutation.options]
 install = "dotnet new tool-manifest --force && dotnet tool install dotnet-stryker"
+
+# the same mutation run on the .NET 8 SDK, the projects retargeted to net8.0 for it
+[kind.mutation8]
+image = "mcr.microsoft.com/dotnet/sdk:8.0"
+prepare = [
+    '''sed -i 's|<TargetFramework>net10.0</TargetFramework>|<TargetFramework>net8.0</TargetFramework>|' ../Calc/Calc.csproj Calc.Tests.csproj''',
+    '''v=$(dotnet --version) && echo "e2e-version: dotnet $v"''',
+    # the floating versions resolved (SDK 8 names the switch --no-cache) from the feed now: not from NuGet's HTTP cache, every dependency evaluated again
+    '''dotnet restore --no-cache --force-evaluate >/dev/null && dotnet list package | awk '$1 == ">" {print "e2e-version: " $2 " " $NF}'''',
+    '''v=$(dotnet tool list --local | awk '$1 == "dotnet-stryker" {print $2}') && [ -n "$v" ] && echo "e2e-version: dotnet-stryker $v"''',
+]
+[kind.mutation8.options]
+# dotnet-stryker 5 ships its tool for net10.0 only; 4.16.0 is the newest for net8.0, which these SDKs run
+install = "dotnet new tool-manifest --force && dotnet tool install dotnet-stryker --version 4.16.0"
+
+# the same mutation run on the .NET 9 SDK, the projects retargeted to net9.0 for it
+[kind.mutation9]
+image = "mcr.microsoft.com/dotnet/sdk:9.0"
+env = { DOTNET_ROLL_FORWARD = "Major" }  # the tool is net8.0: on the 9 runtime
+prepare = [
+    '''sed -i 's|<TargetFramework>net10.0</TargetFramework>|<TargetFramework>net9.0</TargetFramework>|' ../Calc/Calc.csproj Calc.Tests.csproj''',
+    '''v=$(dotnet --version) && echo "e2e-version: dotnet $v"''',
+    # the floating versions resolved from the feed now: not from NuGet's HTTP cache, every dependency evaluated again
+    '''dotnet restore --no-http-cache --force-evaluate >/dev/null && dotnet list package | awk '$1 == ">" {print "e2e-version: " $2 " " $NF}'''',
+    '''v=$(dotnet tool list --local | awk '$1 == "dotnet-stryker" {print $2}') && [ -n "$v" ] && echo "e2e-version: dotnet-stryker $v"''',
+]
+[kind.mutation9.options]
+# dotnet-stryker 5 ships its tool for net10.0 only; 4.16.0 is the newest for net8.0, which these SDKs run
+install = "dotnet new tool-manifest --force && dotnet tool install dotnet-stryker --version 4.16.0"

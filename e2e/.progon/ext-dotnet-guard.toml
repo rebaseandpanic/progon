@@ -23,6 +23,13 @@ project = "test/GuardClauses.UnitTests/GuardClauses.UnitTests.csproj"
 # A compatibility check: the same tests on the SDK they target (its own runtime, no roll-forward).
 [kind.sdk8]
 image = "mcr.microsoft.com/dotnet/sdk:8.0"
-env = { DOTNET_ROLL_FORWARD = "Disable" }
+env = { DOTNET_ROLL_FORWARD = "LatestPatch" }  # its own major runtime, the image's patch of it
 [kind.sdk8.options]
+project = "test/GuardClauses.UnitTests/GuardClauses.UnitTests.csproj"
+
+# and on the .NET 9 SDK, its runtime rolled forward to
+[kind.sdk9]
+image = "mcr.microsoft.com/dotnet/sdk:9.0"
+env = { DOTNET_ROLL_FORWARD = "Major" }
+[kind.sdk9.options]
 project = "test/GuardClauses.UnitTests/GuardClauses.UnitTests.csproj"

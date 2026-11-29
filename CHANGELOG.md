@@ -20,6 +20,8 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 - Fixed: a gomutants target that names a file of the module's root package without `./` (`main.go`, `main.go:3-9`) is that file: its line range was refused, and the file alone went to the tool as an import path, which measured no mutant (progon-55)
 - Fixed: a gomutants target ending in `.go` is what the go tool takes it for: a file when that path from workdir is a regular file (`main.go`, `main.go:3-9` of the root package: its line range was refused, and the file alone went to the tool as an import path, which measured no mutant), a package when it is a directory (`./codec.go`), else an import path (`example.com/m/x.go`, even when a path from the repository root names a file); a file the go tool leaves out of every package (`_generated.go`) is refused instead of mutating its directory's package (progon-55)
 
+- Fixed: every stage has `XDG_RUNTIME_DIR` (a directory of the run's own, mode 0700) unless the image or the profile names one: the run's uid has no passwd entry in most images, and the .NET 8 SDK's named mutexes look the user's runtime directory up through it, so its first `dotnet` command failed with `NuGet-Migrations` (progon-59)
+
 ### 0.11.1 - 2026-11-29
 
 0.11.0 was tagged but never published: two tests failed in its release run (the fix below). 0.11.1 ships everything listed under 0.11.0. (progon-31.10)

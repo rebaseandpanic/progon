@@ -20,16 +20,10 @@ verdict = "GREEN"
 exit = 0
 versions = ["dotnet", "xunit", "xunit.runner.visualstudio", "Microsoft.NET.Test.Sdk"]
 min_passed = 400
-[row.known]
-reason = "on the .NET 8 SDK image the dotnet CLI's first-time setup fails in the runner (NuGet-Migrations mutex)"
-mismatches = [
-    "verdict: expected GREEN, got INFRASTRUCTURE FAILURE",
-    "exit: expected 0, got 2",
-    "failed stages: expected none, got preparation",
-    "passed: expected at least 400, got 0",
-    "versions: the run printed no version of dotnet",
-    "versions: the run printed no version of xunit",
-    "versions: the run printed no version of xunit.runner.visualstudio",
-    "versions: the run printed no version of Microsoft.NET.Test.Sdk",
-]
-evidence = "NuGet-Migrations"
+
+[[row]]
+kind = "sdk9"
+verdict = "GREEN"
+exit = 0
+versions = ["dotnet", "xunit", "xunit.runner.visualstudio", "Microsoft.NET.Test.Sdk"]
+min_passed = 400

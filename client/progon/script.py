@@ -215,6 +215,14 @@ def generate(profile, adapter, selection, run_id, report_dir, baseline_patch=Non
     env.update(profile.env)
     for name in sorted(env):
         lines.append("export %s=%s" % (name, q(env[name])))
+    lines += [
+        # A runtime directory of the user's own, unless the image or the profile names one: the runner's uid has no
+        # passwd entry in most images, and a tool that finds its runtime directory through it fails (.NET 8's named
+        # mutexes, NuGet-Migrations at a first dotnet command). Without the directory the run goes on as before.
+        'if [ -z "${XDG_RUNTIME_DIR:-}" ] && mkdir -p -m 700 "$W/runtime" 2>/dev/null; then',
+        '  XDG_RUNTIME_DIR="$W/runtime"; export XDG_RUNTIME_DIR',
+        "fi",
+    ]
     lines += ["export PROGON_RUN_ID=%s" % q(run_id), 'cd %s || exit %d' % (q(ctx.workdir), STAGE_FAILED_EXIT)]
     if getattr(profile, "netrc", False):
         lines += _netrc_lines(getattr(adapter, "go_modules", False))

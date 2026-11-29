@@ -197,11 +197,11 @@ class ScriptCase(unittest.TestCase):
                            scratch=str(self.root / "scratch"))
         (self.root / "repo" / "sub").mkdir(parents=True)
 
-    def run_script(self, profile, adapter, selection=None):
+    def run_script(self, profile, adapter, selection=None, env=None):
         text = generate(profile, adapter, selection or {}, "demo-unit-20260101-000000-abcd", "fake", paths=self.paths)
         path = self.root / "run.sh"
         path.write_text(text)
-        result = subprocess.run(["sh", str(path)], capture_output=True, text=True, timeout=HANG_GUARD_SECONDS)
+        result = subprocess.run(["sh", str(path)], capture_output=True, text=True, timeout=HANG_GUARD_SECONDS, env=env)
         self.stderr = result.stderr
         stages = [line.split("\t")[:3] for line in (self.root / "results/progon/stages.tsv").read_text().splitlines()]
         return result.returncode, stages
@@ -219,6 +219,37 @@ class ScriptTest(ScriptCase):
         seen = (self.root / "results/fake/seen.txt").read_text().strip()
         self.assertEqual(seen, "%s/fake|it's quoted|%s/repo/sub" % (self.paths.scratch, self.root))
         self.assertEqual((self.root / "results/progon/phase.txt").read_text(), "done\n")
+
+    def runtime_dir_seen(self, profile_env=None, outer=None, block=False):
+        """What a prepare step sees of XDG_RUNTIME_DIR, and its mode, for a run without one in its environment unless
+        `outer` gives it, with `profile_env` in the profile's env."""
+        import os
+        profile = Profile()
+        profile.env = dict(profile.env, **(profile_env or {}))
+        profile.prepare = ['printf "%s" "${XDG_RUNTIME_DIR:-unset}" > xdg.txt',
+                           'if [ -d "${XDG_RUNTIME_DIR:-/nonexistent}" ]; then stat -c %a "$XDG_RUNTIME_DIR"; fi > mode.txt']
+        env = {k: v for k, v in os.environ.items() if k != "XDG_RUNTIME_DIR"}
+        env.update(outer or {})
+        if block:
+            Path(self.paths.scratch).mkdir(parents=True)
+            (Path(self.paths.scratch) / "runtime").write_text("a file in its place")
+        code, _ = self.run_script(profile, FakeAdapter(0), env=env)
+        self.assertEqual(code, 0)
+        sub = self.root / "repo" / "sub"
+        return (sub / "xdg.txt").read_text(), (sub / "mode.txt").read_text().strip()
+
+    def test_a_run_has_a_runtime_directory_of_its_own_unless_one_is_named(self):
+        # the runner's uid has no passwd entry in most images: a tool that finds its runtime directory through it
+        # (the .NET 8 SDK's named mutexes) gets this one
+        self.assertEqual(self.runtime_dir_seen(), ("%s/runtime" % self.paths.scratch, "700"))
+        self.assertEqual(self.runtime_dir_seen(profile_env={"XDG_RUNTIME_DIR": "/profile/xdg"}), ("/profile/xdg", ""))
+
+    def test_an_image_s_runtime_directory_stays_and_one_that_cannot_be_made_is_none(self):
+        self.assertEqual(self.runtime_dir_seen(outer={"XDG_RUNTIME_DIR": "/image/xdg"}), ("/image/xdg", ""))
+        shutil.rmtree(self.root / "repo" / "sub")
+        (self.root / "repo" / "sub").mkdir()
+        shutil.rmtree(self.paths.scratch, ignore_errors=True)
+        self.assertEqual(self.runtime_dir_seen(block=True), ("unset", ""))
 
     def run_with_fixture(self, mode, ready_timeout, prepare=(), networks=None, extra_env=None, ready=("pg_isready",)):
         bin_dir = self.root / "bin"
