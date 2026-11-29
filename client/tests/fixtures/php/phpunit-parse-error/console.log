@@ -1,0 +1,18 @@
+
+
+An error occurred inside PHPUnit.
+
+Message:  syntax error, unexpected token "}"
+Location: /work/repo/tests/BrokenTest.php:14
+
+#0 /work/repo/vendor/phpunit/phpunit/src/Runner/TestSuiteLoader.php(56): PHPUnit\Runner\TestSuiteLoader->loadSuiteClassFile('/work/repo/test...')
+#1 /work/repo/vendor/phpunit/phpunit/src/Framework/TestSuite.php(275): PHPUnit\Runner\TestSuiteLoader->load('/work/repo/test...')
+#2 /work/repo/vendor/phpunit/phpunit/src/TextUI/Configuration/Xml/TestSuiteMapper.php(129): PHPUnit\Framework\TestSuite->addTestFile('/work/repo/test...', Array, 1, 1)
+#3 /work/repo/vendor/phpunit/phpunit/src/Runner/TestIndex/NullTestFileSkipper.php(43): PHPUnit\TextUI\XmlConfiguration\TestSuiteMapper::{closure:PHPUnit\TextUI\XmlConfiguration\TestSuiteMapper::map():127}()
+#4 /work/repo/vendor/phpunit/phpunit/src/TextUI/Configuration/Xml/TestSuiteMapper.php(125): PHPUnit\Runner\TestIndex\NullTestFileSkipper->record('/work/repo/test...', Object(Closure))
+#5 /work/repo/vendor/phpunit/phpunit/src/TextUI/Configuration/TestSuiteBuilder.php(139): PHPUnit\TextUI\XmlConfiguration\TestSuiteMapper->map('/work/repo/phpu...', Object(PHPUnit\TextUI\Configuration\TestSuiteCollection), Array, Array, 1, 1)
+#6 /work/repo/vendor/phpunit/phpunit/src/TextUI/Application.php(472): PHPUnit\TextUI\Configuration\TestSuiteBuilder->build(Object(PHPUnit\TextUI\Configuration\Configuration))
+#7 /work/repo/vendor/phpunit/phpunit/src/TextUI/Application.php(235): PHPUnit\TextUI\Application->buildTestSuite(Object(PHPUnit\TextUI\Configuration\Configuration), Object(PHPUnit\TextUI\CliArguments\Configuration))
+#8 /work/repo/vendor/phpunit/phpunit/phpunit(104): PHPUnit\TextUI\Application->run(Array)
+#9 /work/repo/vendor/bin/phpunit(122): include('/work/repo/vend...')
+#10 {main}

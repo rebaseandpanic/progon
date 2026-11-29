@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites>
+  <testsuite name="Tests\Unit\WordsTest" file="tests/Unit/WordsTest.php" tests="2" assertions="2" errors="0" failures="1" skipped="0" time="0.007902">
+    <testcase name="a short word" file="tests/Unit/WordsTest.php::a short word" class="Tests\Unit\WordsTest" classname="Tests.Unit.WordsTest" assertions="1" time="0.003524"/>
+    <testcase name="it knows a long word" file="tests/Unit/WordsTest.php::it knows a long word" class="Tests\Unit\WordsTest" classname="Tests.Unit.WordsTest" assertions="1" time="0.004378">
+      <failure type="PHPUnit\Framework\ExpectationFailedException">it knows a long wordFailed asserting that 6 is less than 4.
+at tests/Unit/WordsTest.php:8</failure>
+    </testcase>
+  </testsuite>
+</testsuites>

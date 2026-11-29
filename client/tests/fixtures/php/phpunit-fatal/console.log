@@ -1,0 +1,36 @@
+PHPUnit 13.4.8 by Sebastian Bergmann and contributors.
+
+Runtime:       PHP 8.6.0
+Configuration: /work/repo/phpunit.xml
+
+##teamcity[testCount count='3' flowId='112']
+##teamcity[testSuiteStarted name='/work/repo/phpunit.xml' flowId='112']
+##teamcity[testSuiteStarted name='fatal' flowId='112']
+##teamcity[testSuiteStarted name='Sample\Tests\AddsTest' locationHint='php_qn:///work/repo/tests/AddsTest.php::\Sample\Tests\AddsTest' flowId='112']
+##teamcity[testStarted name='testAdds' locationHint='php_qn:///work/repo/tests/AddsTest.php::\Sample\Tests\AddsTest::testAdds' flowId='112']
+##teamcity[testFinished name='testAdds' duration='0' flowId='112']
+##teamcity[testSuiteFinished name='Sample\Tests\AddsTest' flowId='112']
+##teamcity[testSuiteStarted name='Sample\Tests\FatalTest' locationHint='php_qn:///work/repo/tests/FatalTest.php::\Sample\Tests\FatalTest' flowId='112']
+##teamcity[testStarted name='testDeclaresTheClassTwice' locationHint='php_qn:///work/repo/tests/FatalTest.php::\Sample\Tests\FatalTest::testDeclaresTheClassTwice' flowId='112']
+
+Fatal error: Cannot redeclare class Sample\Calc (previously declared in /work/repo/src/Calc.php:7) in /work/repo/src/Calc.php on line 7
+Stack trace:
+#0 /work/repo/tests/FatalTest.php(15): require()
+#1 /work/repo/vendor/phpunit/phpunit/src/Framework/TestCase.php(1137): Sample\Tests\FatalTest->testDeclaresTheClassTwice()
+#2 /work/repo/vendor/phpunit/phpunit/src/Framework/TestCase.php(1495): PHPUnit\Framework\TestCase->invokeTestMethod('testDeclaresThe...', Array)
+#3 /work/repo/vendor/phpunit/phpunit/src/Framework/TestCase.php(399): PHPUnit\Framework\TestCase->runTest()
+#4 /work/repo/vendor/phpunit/phpunit/src/Framework/TestRunner/TestRunner.php(161): PHPUnit\Framework\TestCase->runLifecycle()
+#5 /work/repo/vendor/phpunit/phpunit/src/Framework/TestRunner/TestRunner.php(88): PHPUnit\Framework\TestRunner\TestRunner->runInProcess(Object(Sample\Tests\FatalTest))
+#6 /work/repo/vendor/phpunit/phpunit/src/Framework/TestCase.php(290): PHPUnit\Framework\TestRunner\TestRunner->run(Object(Sample\Tests\FatalTest))
+#7 /work/repo/vendor/phpunit/phpunit/src/Framework/TestSuite.php(654): PHPUnit\Framework\TestCase->run()
+#8 /work/repo/vendor/phpunit/phpunit/src/Framework/TestSuite.php(430): PHPUnit\Framework\TestSuite->runTests(NULL, Object(PHPUnit\Event\DispatchingEmitter))
+#9 /work/repo/vendor/phpunit/phpunit/src/Framework/TestSuite.php(654): PHPUnit\Framework\TestSuite->run()
+#10 /work/repo/vendor/phpunit/phpunit/src/Framework/TestSuite.php(430): PHPUnit\Framework\TestSuite->runTests(NULL, Object(PHPUnit\Event\DispatchingEmitter))
+#11 /work/repo/vendor/phpunit/phpunit/src/Framework/TestSuite.php(654): PHPUnit\Framework\TestSuite->run()
+#12 /work/repo/vendor/phpunit/phpunit/src/Framework/TestSuite.php(430): PHPUnit\Framework\TestSuite->runTests(NULL, Object(PHPUnit\Event\DispatchingEmitter))
+#13 /work/repo/vendor/phpunit/phpunit/src/TextUI/TestRunner.php(72): PHPUnit\Framework\TestSuite->run()
+#14 /work/repo/vendor/phpunit/phpunit/src/TextUI/Application.php(283): PHPUnit\TextUI\TestRunner->run(Object(PHPUnit\TextUI\Configuration\Configuration), Object(PHPUnit\Runner\TestRunHistory\DefaultTestRunHistory), Object(PHPUnit\Framework\TestSuite))
+#15 /work/repo/vendor/phpunit/phpunit/phpunit(104): PHPUnit\TextUI\Application->run(Array)
+#16 /work/repo/vendor/bin/phpunit(122): include('/work/repo/vend...')
+#17 {main}
+Fatal error: Premature end of PHP process when running Sample\Tests\FatalTest::testDeclaresTheClassTwice.

@@ -1,0 +1,21 @@
+# e2e: a PHPUnit test file that does not parse, client/tests/samples/php-broken.
+schema = 1
+root = "../.."
+
+[[source]]
+repo = "client/tests/samples/php-broken"
+
+[defaults]
+adapter = "php"
+image = "php:latest"
+image_setup = ["apt-get update && apt-get install -y --no-install-recommends unzip git libonig-dev && docker-php-ext-install mbstring"]
+network = "grant"
+prepare = [
+    '''v=$(php -r 'echo PHP_VERSION;') && echo "e2e-version: php $v"''',
+    '''v=$(PATH="$COMPOSER_HOME/bin:$PATH" composer --version 2>/dev/null | awk '{print $3}') && echo "e2e-version: composer $v"''',
+    '''v=$(vendor/bin/phpunit --version | awk 'NR == 1 {print $2}') && echo "e2e-version: phpunit $v"''',
+]
+
+[kind.unit]
+[kind.unit.options]
+runner = "phpunit"

@@ -1,0 +1,20 @@
+# e2e, external: github.com/doctrine/inflector at a pinned commit (e2e/expect/ext-php-inflector.toml): its own code, the
+# latest PHP and Composer, PHPUnit raised to the latest (its composer.json allows ^12.2; no lock file).
+schema = 1
+root = "../.work/ext-php-inflector"
+
+[defaults]
+adapter = "php"
+image = "php:latest"
+image_setup = ["apt-get update && apt-get install -y --no-install-recommends unzip git libonig-dev && docker-php-ext-install mbstring"]
+network = "grant"
+prepare = [
+    '''PATH="$COMPOSER_HOME/bin:$PATH" composer require --dev --no-interaction --no-progress -W 'phpunit/phpunit:^13' ''',
+    '''v=$(php -r 'echo PHP_VERSION;') && echo "e2e-version: php $v"''',
+    '''v=$(PATH="$COMPOSER_HOME/bin:$PATH" composer --version 2>/dev/null | awk '{print $3}') && echo "e2e-version: composer $v"''',
+    '''v=$(vendor/bin/phpunit --version | awk 'NR == 1 {print $2}') && echo "e2e-version: phpunit $v"''',
+]
+
+[kind.unit]
+[kind.unit.options]
+runner = "phpunit"

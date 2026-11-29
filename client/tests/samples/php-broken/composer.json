@@ -1,0 +1,14 @@
+{
+    "name": "progon/php-broken-sample",
+    "description": "progon's sample whose test file does not parse",
+    "type": "project",
+    "license": "MIT",
+    "require-dev": {
+        "phpunit/phpunit": "*"
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Broken\\Tests\\": "tests/"
+        }
+    }
+}

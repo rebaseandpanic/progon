@@ -1,0 +1,15 @@
+{
+    "name": "progon/php-fatal-sample",
+    "description": "progon's PHPUnit sample: a test that stops PHP with a fatal error",
+    "type": "project",
+    "license": "MIT",
+    "require-dev": {
+        "phpunit/phpunit": "*"
+    },
+    "autoload": {
+        "psr-4": {"Sample\\": "src/"}
+    },
+    "autoload-dev": {
+        "psr-4": {"Sample\\Tests\\": "tests/"}
+    }
+}

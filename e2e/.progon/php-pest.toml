@@ -1,0 +1,21 @@
+# e2e: PHP with Pest (the latest Pest), client/tests/samples/php-pest.
+schema = 1
+root = "../.."
+
+[[source]]
+repo = "client/tests/samples/php-pest"
+
+[defaults]
+adapter = "php"
+image = "php:latest"
+image_setup = ["apt-get update && apt-get install -y --no-install-recommends unzip git libonig-dev && docker-php-ext-install mbstring"]
+network = "grant"
+prepare = [
+    '''v=$(php -r 'echo PHP_VERSION;') && echo "e2e-version: php $v"''',
+    '''v=$(PATH="$COMPOSER_HOME/bin:$PATH" composer --version 2>/dev/null | awk '{print $3}') && echo "e2e-version: composer $v"''',
+    '''v=$(vendor/bin/pest --version | sed 's/\x1b\[[0-9;]*m//g' | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1) && echo "e2e-version: pest $v"''',
+]
+
+[kind.unit]
+[kind.unit.options]
+runner = "pest"

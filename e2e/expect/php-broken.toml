@@ -1,0 +1,19 @@
+# A PHPUnit test file that does not parse (client/tests/samples/php-broken/tests/BrokenTest.php: no `;` before the `}` of
+# line 14): PHPUnit stops before any test (an error inside PHPUnit). One failure, (load), at that place, never an
+# infrastructure failure.
+project = "php-broken"
+
+[[row]]
+kind = "unit"
+verdict = "FAILED"
+exit = 1
+passed = 0
+failed = 1
+skipped = 0
+versions = ["php", "composer", "phpunit"]
+[[row.failure]]
+name = '(load)'
+suite = 'php'
+file = 'tests/BrokenTest.php'
+line = 14
+message = 'syntax error'

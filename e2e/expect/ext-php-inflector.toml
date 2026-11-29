@@ -1,0 +1,16 @@
+# External: github.com/doctrine/inflector (the pinned commit), `phpunit` with its own phpunit.xml.dist (failOnRisky,
+# failOnWarning, the group performance left out; 43 `public function test...` in its tests, data providers add cases).
+# Its own code at the pinned commit, the latest PHP, Composer and PHPUnit. The lower bound is below the test methods of
+# the pinned source.
+project = "ext-php-inflector"
+
+[source]
+url = "https://github.com/doctrine/inflector"
+commit = "bf4ac6e67f83a9d63f2bf57eeef2060ba7c6ef7f"
+
+[[row]]
+kind = "unit"
+verdict = "GREEN"
+exit = 0
+versions = ["php", "composer", "phpunit"]
+min_passed = 30

@@ -1,0 +1,33 @@
+PHPUnit 13.4.8 by Sebastian Bergmann and contributors.
+
+Runtime:       PHP 8.6.0
+Configuration: /work/repo/phpunit.xml
+
+##teamcity[testCount count='3' flowId='114']
+##teamcity[testSuiteStarted name='/work/repo/phpunit.xml' flowId='114']
+##teamcity[testSuiteStarted name='unit' flowId='114']
+##teamcity[testSuiteStarted name='Sample\Tests\Unit\CalcTest' locationHint='php_qn:///work/repo/tests/Unit/CalcTest.php::\Sample\Tests\Unit\CalcTest' flowId='114']
+##teamcity[testSuiteStarted name='testDoubles' locationHint='php_qn:///work/repo/tests/Unit/CalcTest.php::\Sample\Tests\Unit\CalcTest::testDoubles' flowId='114']
+##teamcity[testStarted name='testDoubles with data set #0' locationHint='php_qn:///work/repo/tests/Unit/CalcTest.php::\Sample\Tests\Unit\CalcTest::testDoubles with data set #0' flowId='114']
+##teamcity[testFinished name='testDoubles with data set #0' duration='0' flowId='114']
+##teamcity[testStarted name='testDoubles with data set #1' locationHint='php_qn:///work/repo/tests/Unit/CalcTest.php::\Sample\Tests\Unit\CalcTest::testDoubles with data set #1' flowId='114']
+##teamcity[testFailed name='testDoubles with data set #1' message='Failed asserting that 4 is identical to 5.' details='/work/repo/tests/Unit/CalcTest.php:72|n' duration='0' flowId='114']
+##teamcity[testFinished name='testDoubles with data set #1' duration='0' flowId='114']
+##teamcity[testStarted name='testDoubles with data set #2' locationHint='php_qn:///work/repo/tests/Unit/CalcTest.php::\Sample\Tests\Unit\CalcTest::testDoubles with data set #2' flowId='114']
+##teamcity[testIgnored name='testDoubles with data set #2' message='three is skipped' duration='0' flowId='114']
+##teamcity[testFinished name='testDoubles with data set #2' duration='0' flowId='114']
+##teamcity[testSuiteFinished name='testDoubles' flowId='114']
+##teamcity[testSuiteFinished name='Sample\Tests\Unit\CalcTest' flowId='114']
+##teamcity[testSuiteFinished name='unit' flowId='114']
+##teamcity[testSuiteFinished name='/work/repo/phpunit.xml' flowId='114']
+Time: 00:00.002, Memory: 20.00 MB
+
+There was 1 failure:
+
+1) Sample\Tests\Unit\CalcTest::testDoubles#1 with data (2, 5)
+Failed asserting that 4 is identical to 5.
+
+/work/repo/tests/Unit/CalcTest.php:72
+
+FAILURES!
+Tests: 3, Assertions: 2, Failures: 1, Skipped: 1.

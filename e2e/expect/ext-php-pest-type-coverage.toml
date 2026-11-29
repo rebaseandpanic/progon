@@ -1,0 +1,15 @@
+# External: github.com/pestphp/pest-plugin-type-coverage (the pinned commit), `pest` with its own phpunit.xml (failOnRisky,
+# failOnWarning; 14 `test(`/`it(` in its tests). Its own code at the pinned commit, the latest PHP, Composer and Pest. The
+# lower bound is below the tests of the pinned source.
+project = "ext-php-pest-type-coverage"
+
+[source]
+url = "https://github.com/pestphp/pest-plugin-type-coverage"
+commit = "8a77bd0ab3f826f3a276f809da5e2a9df3d690d6"
+
+[[row]]
+kind = "unit"
+verdict = "GREEN"
+exit = 0
+versions = ["php", "composer", "pest"]
+min_passed = 10

@@ -128,6 +128,17 @@ image_setup = ["rustup update stable --no-self-update && rustup default stable"]
 network = "grant"
 ```
 
+PHP (PHPUnit; `runner = "pest"` for Pest; narrowing `tests/Unit -- --filter testAdds --group slow`; `composer install`
+in preparation; php:latest needs ext-mbstring for PHPUnit):
+
+```toml
+[kind.unit]
+adapter = "php"
+image = "php:latest"
+image_setup = ["apt-get update && apt-get install -y --no-install-recommends unzip git libonig-dev && docker-php-ext-install mbstring"]
+network = "grant"
+```
+
 JS/TS (vitest; `runner = "jest"` for jest):
 
 ```toml

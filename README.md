@@ -144,7 +144,7 @@ Every key and option: [client/docs/profiles.md](client/docs/profiles.md).
 | Anything else | ✅ shell adapter: exit code, TAP or JUnit XML (the reports of Gradle, Maven Surefire, cargo-nextest, PHPUnit, CTest and the Node test runner are read with their retries, todo and disabled tests) | — |
 | JVM (Java, Kotlin) | 🗓 Gradle, Maven (JUnit 5/6, Kotest, Spock) | 🗓 PIT |
 | Rust | ✅ cargo-nextest (with `cargo test --doc` for doctests), `cargo test` | 🗓 cargo-mutants (diff) |
-| PHP | 🗓 PHPUnit, Pest | 🗓 Infection (diff) |
+| PHP | ✅ PHPUnit, Pest | 🗓 Infection (diff) |
 | Ruby | 🗓 RSpec, Minitest | |
 | Scala | 🗓 sbt, Mill | 🗓 Stryker4s |
 | Dart / Flutter | 🗓 `dart test`, `flutter test` | |

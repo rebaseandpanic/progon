@@ -164,7 +164,8 @@ path alone.
 
 What the JUnit file does not say stays unknown: nextest leaves `#[ignore]` tests out of
 the file by default (with `report-skipped = "ignored"` it writes them, without their `#[ignore = "..."]` reason, and
-also those a narrowing leaves out; the Rust adapter takes them from `cargo nextest list` instead), Gradle and PHPUnit write a bare `<skipped/>` without the reason (PHPUnit's
+also those a narrowing leaves out; the Rust adapter takes them from `cargo nextest list` instead), Gradle and PHPUnit write a bare `<skipped/>` without the reason (the PHP adapter reads it from PHPUnit's
+event log; PHPUnit's
 TeamCity stream has it), CTest's message is the verdict word (`Failed`, `Timeout`) with
 the test's output in `extra.output`.
 

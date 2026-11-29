@@ -1,0 +1,19 @@
+PHPUnit Started (PHPUnit 13.4.8 using PHP 8.6.0 (cli) on Linux)
+Test Runner Configured
+Bootstrap Finished (/work/repo/vendor/autoload.php)
+Event Facade Sealed
+Test Suite Loaded (3 tests)
+Test Runner Started
+Test Suite Sorted
+Test Runner Execution Started (3 tests)
+Test Suite Started (/work/repo/phpunit.xml, 3 tests)
+Test Suite Started (fatal, 3 tests)
+Test Suite Started (Sample\Tests\AddsTest, 1 test)
+Test Preparation Started (Sample\Tests\AddsTest::testAdds)
+Test Prepared (Sample\Tests\AddsTest::testAdds)
+Test Passed (Sample\Tests\AddsTest::testAdds)
+Test Finished (Sample\Tests\AddsTest::testAdds)
+Test Suite Finished (Sample\Tests\AddsTest, 1 test)
+Test Suite Started (Sample\Tests\FatalTest, 1 test)
+Test Preparation Started (Sample\Tests\FatalTest::testDeclaresTheClassTwice)
+Test Prepared (Sample\Tests\FatalTest::testDeclaresTheClassTwice)

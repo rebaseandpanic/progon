@@ -1,0 +1,12 @@
+##teamcity[testSuiteStarted name='Tests\Unit\WordsTest' locationHint='pest_qn://tests/Unit/WordsTest.php' flowId='179']
+##teamcity[testCount count='2' flowId='179']
+##teamcity[testStarted name='a short word' locationHint='pest_qn://tests/Unit/WordsTest.php::a short word' flowId='179']
+##teamcity[testFinished name='a short word' duration='2' flowId='179']
+##teamcity[testStarted name='it knows a long word' locationHint='pest_qn://tests/Unit/WordsTest.php::it knows a long word' flowId='179']
+##teamcity[testFailed name='it knows a long word' message='Failed asserting that 6 is less than 4.' details='at tests/Unit/WordsTest.php:8' flowId='179']
+##teamcity[testFinished name='it knows a long word' duration='4' flowId='179']
+##teamcity[testSuiteFinished name='Tests\Unit\WordsTest' flowId='179']
+
+  [90mTests:[39m    [31;1m1 failed[39;22m[90m,[39m[39m [39m[32;1m1 passed[39;22m[90m (2 assertions)[39m
+  [90mDuration:[39m [39m0.05s[39m
+

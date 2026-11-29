@@ -1,0 +1,15 @@
+{
+    "name": "progon/php-phpunit-sample",
+    "description": "progon's PHPUnit sample: each test's outcome is part of the design",
+    "type": "project",
+    "license": "MIT",
+    "require-dev": {
+        "phpunit/phpunit": "*"
+    },
+    "autoload": {
+        "psr-4": {"Sample\\": "src/"}
+    },
+    "autoload-dev": {
+        "psr-4": {"Sample\\Tests\\": "tests/"}
+    }
+}

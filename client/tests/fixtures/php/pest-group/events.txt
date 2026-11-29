@@ -1,0 +1,44 @@
+Test Runner Configured
+PHPUnit Started (PHPUnit 13.4.7 using PHP 8.6.0 (cli) on Linux)
+Test Runner Configured
+Bootstrap Finished (/work/repo/vendor/autoload.php)
+Event Facade Sealed
+Data Provider Method Called (P\Tests\Unit\CalcTest::__pest_evaluable_it_halves_dataset for test method P\Tests\Unit\CalcTest::__pest_evaluable_it_halves)
+Data Provider Method Finished for P\Tests\Unit\CalcTest::__pest_evaluable_it_halves:
+- P\Tests\Unit\CalcTest::__pest_evaluable_it_halves_dataset
+Data Provider Method Called (P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles_dataset for test method P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles)
+Data Provider Method Finished for P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles:
+- P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles_dataset
+Test Suite Loaded (15 tests)
+Test Runner Started
+Test Suite Sorted
+Test Suite Filtered (1 test)
+Test Runner Execution Started (1 test)
+Test Suite Started (/work/repo/phpunit.xml, 1 test)
+Test Suite Started (unit, 1 test)
+Test Suite Started (P\Tests\Unit\CalcTest, 1 test)
+Before First Test Method Called (P\Tests\Unit\CalcTest::setUpBeforeClass)
+Before First Test Method Finished:
+- P\Tests\Unit\CalcTest::setUpBeforeClass
+Test Preparation Started (P\Tests\Unit\CalcTest::__pest_evaluable_slow_group)
+Before Test Method Called (P\Tests\Unit\CalcTest::setUp)
+Before Test Method Finished:
+- P\Tests\Unit\CalcTest::setUp
+Test Prepared (P\Tests\Unit\CalcTest::__pest_evaluable_slow_group)
+Post Condition Method Called (P\Tests\Unit\CalcTest::__MarkTestIncompleteIfSnapshotHaveChanged)
+Post Condition Method Finished:
+- P\Tests\Unit\CalcTest::__MarkTestIncompleteIfSnapshotHaveChanged
+After Test Method Called (P\Tests\Unit\CalcTest::tearDown)
+After Test Method Finished:
+- P\Tests\Unit\CalcTest::tearDown
+Test Passed (P\Tests\Unit\CalcTest::__pest_evaluable_slow_group)
+Test Finished (P\Tests\Unit\CalcTest::__pest_evaluable_slow_group)
+After Last Test Method Called (P\Tests\Unit\CalcTest::tearDownAfterClass)
+After Last Test Method Finished:
+- P\Tests\Unit\CalcTest::tearDownAfterClass
+Test Suite Finished (P\Tests\Unit\CalcTest, 1 test)
+Test Suite Finished (unit, 1 test)
+Test Suite Finished (/work/repo/phpunit.xml, 1 test)
+Test Runner Execution Finished
+Test Runner Finished
+PHPUnit Finished (Shell Exit Code: 0)

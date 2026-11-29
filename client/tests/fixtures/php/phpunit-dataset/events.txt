@@ -1,0 +1,28 @@
+PHPUnit Started (PHPUnit 13.4.8 using PHP 8.6.0 (cli) on Linux)
+Test Runner Configured
+Bootstrap Finished (/work/repo/vendor/autoload.php)
+Event Facade Sealed
+Data Provider Method Called (Sample\Tests\Unit\CalcTest::halves for test method Sample\Tests\Unit\CalcTest::testHalves)
+Data Provider Method Finished for Sample\Tests\Unit\CalcTest::testHalves:
+- Sample\Tests\Unit\CalcTest::halves
+Test Suite Loaded (16 tests)
+Test Runner Started
+Test Suite Sorted
+Test Suite Filtered (1 test)
+Test Runner Execution Started (1 test)
+Test Suite Started (/work/repo/phpunit.xml, 1 test)
+Test Suite Started (unit, 1 test)
+Test Suite Started (Sample\Tests\Unit\CalcTest, 1 test)
+Test Suite for Test Method with Data Provider Started (Sample\Tests\Unit\CalcTest::testHalves, 1 data set)
+Test Preparation Started (Sample\Tests\Unit\CalcTest::testHalves#five)
+Test Prepared (Sample\Tests\Unit\CalcTest::testHalves#five)
+Test Failed (Sample\Tests\Unit\CalcTest::testHalves#five)
+Failed asserting that 2 is identical to 3.
+Test Finished (Sample\Tests\Unit\CalcTest::testHalves#five)
+Test Suite for Test Method with Data Provider Finished (Sample\Tests\Unit\CalcTest::testHalves, 1 data set)
+Test Suite Finished (Sample\Tests\Unit\CalcTest, 1 test)
+Test Suite Finished (unit, 1 test)
+Test Suite Finished (/work/repo/phpunit.xml, 1 test)
+Test Runner Execution Finished
+Test Runner Finished
+PHPUnit Finished (Shell Exit Code: 1)

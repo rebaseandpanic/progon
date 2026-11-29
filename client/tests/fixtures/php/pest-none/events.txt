@@ -1,0 +1,19 @@
+Test Runner Configured
+PHPUnit Started (PHPUnit 13.4.7 using PHP 8.6.0 (cli) on Linux)
+Test Runner Configured
+Bootstrap Finished (/work/repo/vendor/autoload.php)
+Event Facade Sealed
+Data Provider Method Called (P\Tests\Unit\CalcTest::__pest_evaluable_it_halves_dataset for test method P\Tests\Unit\CalcTest::__pest_evaluable_it_halves)
+Data Provider Method Finished for P\Tests\Unit\CalcTest::__pest_evaluable_it_halves:
+- P\Tests\Unit\CalcTest::__pest_evaluable_it_halves_dataset
+Data Provider Method Called (P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles_dataset for test method P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles)
+Data Provider Method Finished for P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles:
+- P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles_dataset
+Test Suite Loaded (15 tests)
+Test Runner Started
+Test Suite Sorted
+Test Suite Filtered (0 tests)
+Test Runner Execution Started (0 tests)
+Test Runner Execution Finished
+Test Runner Finished
+PHPUnit Finished (Shell Exit Code: 1)

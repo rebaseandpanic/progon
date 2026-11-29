@@ -1,0 +1,4 @@
+PHPUnit Started (PHPUnit 13.4.8 using PHP 8.6.0 (cli) on Linux)
+Test Runner Configured
+Bootstrap Finished (/work/repo/vendor/autoload.php)
+Event Facade Sealed

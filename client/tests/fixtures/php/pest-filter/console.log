@@ -1,0 +1,21 @@
+##teamcity[testSuiteStarted name='/work/repo/phpunit.xml' locationHint='pest_qn://tests/Unit/CalcTest.php' flowId='177']
+##teamcity[testCount count='3' flowId='177']
+##teamcity[testSuiteStarted name='unit' locationHint='pest_qn://tests/Unit/CalcTest.php' flowId='177']
+##teamcity[testSuiteStarted name='Tests\Unit\CalcTest' locationHint='pest_qn://tests/Unit/CalcTest.php' flowId='177']
+##teamcity[testSuiteStarted name='it doubles' locationHint='pest_qn://tests/Unit/CalcTest.php::it doubles' flowId='177']
+##teamcity[testStarted name='it doubles with data set "(1, 2)"' locationHint='pest_qn://tests/Unit/CalcTest.php::it doubles with data set "(1, 2)"' flowId='177']
+##teamcity[testFinished name='it doubles with data set "(1, 2)"' duration='1' flowId='177']
+##teamcity[testStarted name='it doubles with data set "(2, 5)"' locationHint='pest_qn://tests/Unit/CalcTest.php::it doubles with data set "(2, 5)"' flowId='177']
+##teamcity[testFailed name='it doubles with data set "(2, 5)"' message='Failed asserting that 4 is identical to 5.' details='at tests/Unit/CalcTest.php:35' flowId='177']
+##teamcity[testFinished name='it doubles with data set "(2, 5)"' duration='2' flowId='177']
+##teamcity[testStarted name='it doubles with data set "(3, 6)"' locationHint='pest_qn://tests/Unit/CalcTest.php::it doubles with data set "(3, 6)"' flowId='177']
+##teamcity[testIgnored name='it doubles with data set "(3, 6)"' message='This test was ignored.' details='' flowId='177']
+##teamcity[testFinished name='it doubles with data set "(3, 6)"' duration='0' flowId='177']
+##teamcity[testSuiteFinished name='it doubles' flowId='177']
+##teamcity[testSuiteFinished name='Tests\Unit\CalcTest' flowId='177']
+##teamcity[testSuiteFinished name='unit' flowId='177']
+##teamcity[testSuiteFinished name='/work/repo/phpunit.xml' flowId='177']
+
+  [90mTests:[39m    [31;1m1 failed[39;22m[90m,[39m[39m [39m[33;1m1 skipped[39;22m[90m,[39m[39m [39m[32;1m1 passed[39;22m[90m (2 assertions)[39m
+  [90mDuration:[39m [39m0.04s[39m
+

@@ -1,0 +1,122 @@
+# Pest over client/tests/samples/php-pest. The design (read off the sources):
+# - Unit/CalcTest.php: test('adds') and test('slow group') (group slow) pass; it('adds wrong') fails (10); it('throws on a
+#   negative half') calls into src/ that throws (14); test('skipped') is skipped ("not today"); test('todo') is a todo
+#   (skipped, "todo"); it('halves') with named data sets: five fails (24); it('doubles') with a list: (1, 2) passes,
+#   (2, 5) fails (35), (3, 6) skips itself ("three is skipped"); test('half through a helper') fails in the tests' helper
+#   (tests/Pest.php:8).
+# - Unit/WordsTest.php: test('a short word') passes, it('knows a long word') fails (8).
+# Whole run: 6 passed, 6 failed, 3 skipped.
+project = "php-pest"
+
+[[row]]
+kind = "unit"
+verdict = "FAILED"
+exit = 1
+passed = 6
+failed = 6
+skipped = 3
+versions = ["php", "composer", "pest"]
+[[row.failure]]
+name = 'it adds wrong'
+suite = 'Tests.Unit.CalcTest'
+file = 'tests/Unit/CalcTest.php'
+line = 10
+message = 'Failed asserting that 4 is identical to 5.'
+[[row.failure]]
+name = 'it throws on a negative half'
+suite = 'Tests.Unit.CalcTest'
+file = 'tests/Unit/CalcTest.php'
+line = 14
+message = 'InvalidArgumentException: negative: -2'
+[[row.failure]]
+name = 'it halves with data set "dataset "five""'
+suite = 'Tests.Unit.CalcTest'
+file = 'tests/Unit/CalcTest.php'
+line = 24
+message = 'Failed asserting that 2 is identical to 3.'
+[[row.failure]]
+name = 'it doubles with data set "(2, 5)"'
+suite = 'Tests.Unit.CalcTest'
+file = 'tests/Unit/CalcTest.php'
+line = 35
+message = 'Failed asserting that 4 is identical to 5.'
+[[row.failure]]
+name = 'half through a helper'
+suite = 'Tests.Unit.CalcTest'
+file = 'tests/Pest.php'
+line = 8
+message = 'Failed asserting that 4 is identical to 5.'
+[[row.failure]]
+name = 'it knows a long word'
+suite = 'Tests.Unit.WordsTest'
+file = 'tests/Unit/WordsTest.php'
+line = 8
+message = 'Failed asserting that 6 is less than 4.'
+[[row.skip]]
+name = 'skipped'
+reason = 'not today'
+[[row.skip]]
+name = 'todo'
+reason = 'todo'
+[[row.skip]]
+name = 'it doubles with data set "(3, 6)"'
+reason = 'three is skipped'
+
+[[row]]
+kind = "unit"
+args = ['--', '--filter', 'doubles']
+selection = '--filter doubles'
+verdict = "FAILED"
+exit = 1
+passed = 1
+failed = 1
+skipped = 1
+versions = ["php", "composer", "pest"]
+[[row.failure]]
+name = 'it doubles with data set "(2, 5)"'
+suite = 'Tests.Unit.CalcTest'
+file = 'tests/Unit/CalcTest.php'
+line = 35
+message = 'Failed asserting that 4 is identical to 5.'
+[[row.skip]]
+name = 'it doubles with data set "(3, 6)"'
+reason = 'three is skipped'
+
+[[row]]
+kind = "unit"
+args = ['--', '--group', 'slow']
+selection = '--group slow'
+verdict = "GREEN"
+exit = 0
+passed = 1
+failed = 0
+skipped = 0
+versions = ["php", "composer", "pest"]
+
+[[row]]
+kind = "unit"
+args = ['tests/Unit/WordsTest.php']
+selection = 'tests/Unit/WordsTest.php'
+verdict = "FAILED"
+exit = 1
+passed = 1
+failed = 1
+skipped = 0
+versions = ["php", "composer", "pest"]
+[[row.failure]]
+name = 'it knows a long word'
+suite = 'Tests.Unit.WordsTest'
+file = 'tests/Unit/WordsTest.php'
+line = 8
+message = 'Failed asserting that 6 is less than 4.'
+
+[[row]]
+kind = "unit"
+args = ['--', '--filter', 'no_such_test']
+selection = '--filter no_such_test'
+verdict = "NOT GREEN (no test executed)"
+exit = 1
+passed = 0
+failed = 0
+skipped = 0
+versions = ["php", "composer", "pest"]

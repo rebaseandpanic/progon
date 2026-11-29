@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites>
+  <testsuite name="/work/repo/phpunit.xml" tests="18" assertions="12" errors="2" failures="4" skipped="3" time="0.005097">
+    <testsuite name="unit" tests="17" assertions="11" errors="2" failures="4" skipped="3" time="0.004984">
+      <testsuite name="Sample\Tests\Unit\CalcTest" file="/work/repo/tests/Unit/CalcTest.php" tests="15" assertions="10" errors="1" failures="3" skipped="3" time="0.004609">
+        <testcase name="testAdds" file="/work/repo/tests/Unit/CalcTest.php" line="14" class="Sample\Tests\Unit\CalcTest" classname="Sample.Tests.Unit.CalcTest" assertions="1" time="0.000577"/>
+        <testcase name="testAddsWrong" file="/work/repo/tests/Unit/CalcTest.php" line="19" class="Sample\Tests\Unit\CalcTest" classname="Sample.Tests.Unit.CalcTest" assertions="1" time="0.000967">
+          <failure type="PHPUnit\Framework\ExpectationFailedException">Sample\Tests\Unit\CalcTest::testAddsWrong
+Failed asserting that 4 is identical to 5.
+
+/work/repo/tests/Unit/CalcTest.php:21</failure>
+        </testcase>
+        <testcase name="testHalfOfANegativeThrows" file="/work/repo/tests/Unit/CalcTest.php" line="24" class="Sample\Tests\Unit\CalcTest" classname="Sample.Tests.Unit.CalcTest" assertions="0" time="0.000288">
+          <error type="InvalidArgumentException">Sample\Tests\Unit\CalcTest::testHalfOfANegativeThrows
+InvalidArgumentException: negative: -2
+
+/work/repo/src/Calc.php:17
+/work/repo/tests/Unit/CalcTest.php:26</error>
+        </testcase>
+        <testcase name="testSkipped" file="/work/repo/tests/Unit/CalcTest.php" line="29" class="Sample\Tests\Unit\CalcTest" classname="Sample.Tests.Unit.CalcTest" assertions="0" time="0.000144">
+          <skipped/>
+        </testcase>
+        <testcase name="testIncomplete" file="/work/repo/tests/Unit/CalcTest.php" line="34" class="Sample\Tests\Unit\CalcTest" classname="Sample.Tests.Unit.CalcTest" assertions="0" time="0.000181">
+          <skipped/>
+        </testcase>
+        <testcase name="testWithoutAssertion" file="/work/repo/tests/Unit/CalcTest.php" line="39" class="Sample\Tests\Unit\CalcTest" classname="Sample.Tests.Unit.CalcTest" assertions="0" time="0.000132"/>
+        <testcase name="testDeprecated" file="/work/repo/tests/Unit/CalcTest.php" line="44" class="Sample\Tests\Unit\CalcTest" classname="Sample.Tests.Unit.CalcTest" assertions="1" time="0.000244"/>
+        <testsuite name="Sample\Tests\Unit\CalcTest::testHalves" tests="3" assertions="3" errors="0" failures="1" skipped="0" time="0.000903">
+          <testcase name="testHalves with data set &quot;four&quot;" file="/work/repo/tests/Unit/CalcTest.php" line="50" class="Sample\Tests\Unit\CalcTest" classname="Sample.Tests.Unit.CalcTest" assertions="1" time="0.000274"/>
+          <testcase name="testHalves with data set &quot;five&quot;" file="/work/repo/tests/Unit/CalcTest.php" line="50" class="Sample\Tests\Unit\CalcTest" classname="Sample.Tests.Unit.CalcTest" assertions="1" time="0.000515">
+            <failure type="PHPUnit\Framework\ExpectationFailedException">Sample\Tests\Unit\CalcTest::testHalves with data set "five"
+Failed asserting that 2 is identical to 3.
+
+/work/repo/tests/Unit/CalcTest.php:52</failure>
+          </testcase>
+          <testcase name="testHalves with data set &quot;six&quot;" file="/work/repo/tests/Unit/CalcTest.php" line="50" class="Sample\Tests\Unit\CalcTest" classname="Sample.Tests.Unit.CalcTest" assertions="1" time="0.000113"/>
+        </testsuite>
+        <testcase name="testSlowGroup" file="/work/repo/tests/Unit/CalcTest.php" line="61" class="Sample\Tests\Unit\CalcTest" classname="Sample.Tests.Unit.CalcTest" assertions="1" time="0.000292"/>
+        <testsuite name="Sample\Tests\Unit\CalcTest::testDoubles" tests="3" assertions="2" errors="0" failures="1" skipped="1" time="0.000732">
+          <testcase name="testDoubles with data set #0" file="/work/repo/tests/Unit/CalcTest.php" line="67" class="Sample\Tests\Unit\CalcTest" classname="Sample.Tests.Unit.CalcTest" assertions="1" time="0.000189"/>
+          <testcase name="testDoubles with data set #1" file="/work/repo/tests/Unit/CalcTest.php" line="67" class="Sample\Tests\Unit\CalcTest" classname="Sample.Tests.Unit.CalcTest" assertions="1" time="0.000358">
+            <failure type="PHPUnit\Framework\ExpectationFailedException">Sample\Tests\Unit\CalcTest::testDoubles with data set #1
+Failed asserting that 4 is identical to 5.
+
+/work/repo/tests/Unit/CalcTest.php:72</failure>
+          </testcase>
+          <testcase name="testDoubles with data set #2" file="/work/repo/tests/Unit/CalcTest.php" line="67" class="Sample\Tests\Unit\CalcTest" classname="Sample.Tests.Unit.CalcTest" assertions="0" time="0.000185">
+            <skipped/>
+          </testcase>
+        </testsuite>
+        <testcase name="testWarns" file="/work/repo/tests/Unit/CalcTest.php" line="80" class="Sample\Tests\Unit\CalcTest" classname="Sample.Tests.Unit.CalcTest" assertions="1" time="0.000149"/>
+      </testsuite>
+      <testsuite name="Sample\Tests\Unit\SetUpTest" file="/work/repo/tests/Unit/SetUpTest.php" tests="1" assertions="0" errors="1" failures="0" skipped="0" time="0.000000">
+        <testcase name="testNeverRuns" file="/work/repo/tests/Unit/SetUpTest.php" line="17" class="Sample\Tests\Unit\SetUpTest" classname="Sample.Tests.Unit.SetUpTest" assertions="0" time="0.000000">
+          <error type="InvalidArgumentException">Sample\Tests\Unit\SetUpTest::testNeverRuns
+InvalidArgumentException: negative: -1
+
+/work/repo/src/Calc.php:17
+/work/repo/tests/Unit/SetUpTest.php:14</error>
+        </testcase>
+      </testsuite>
+      <testsuite name="Sample\Tests\Unit\TraitTest" file="/work/repo/tests/Unit/TraitTest.php" tests="1" assertions="1" errors="0" failures="1" skipped="0" time="0.000375">
+        <testcase name="testHalfInATrait" file="/work/repo/tests/Unit/TraitTest.php" line="14" class="Sample\Tests\Unit\TraitTest" classname="Sample.Tests.Unit.TraitTest" assertions="1" time="0.000375">
+          <failure type="PHPUnit\Framework\ExpectationFailedException">Sample\Tests\Unit\TraitTest::testHalfInATrait
+Failed asserting that 4 is identical to 5.
+
+/work/repo/tests/Support/AssertsHalves.php:14
+/work/repo/tests/Unit/TraitTest.php:16</failure>
+        </testcase>
+      </testsuite>
+    </testsuite>
+    <testsuite name="other" tests="1" assertions="1" errors="0" failures="0" skipped="0" time="0.000113">
+      <testsuite name="Sample\Tests\Other\WordsTest" file="/work/repo/tests/Other/WordsTest.php" tests="1" assertions="1" errors="0" failures="0" skipped="0" time="0.000113">
+        <testcase name="testShort" file="/work/repo/tests/Other/WordsTest.php" line="11" class="Sample\Tests\Other\WordsTest" classname="Sample.Tests.Other.WordsTest" assertions="1" time="0.000113"/>
+      </testsuite>
+    </testsuite>
+  </testsuite>
+</testsuites>

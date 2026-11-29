@@ -1,0 +1,291 @@
+# PHPUnit over client/tests/samples/php-phpunit. The design (read off the sources):
+# - CalcTest: testAdds, testSlowGroup (group slow) pass; testAddsWrong fails its assertion (21); testHalfOfANegativeThrows
+#   calls into src/ that throws (an error, placed at the test's call, 26); testSkipped is skipped ("not today");
+#   testIncomplete is incomplete ("half written": not passed, failed or skipped); testWithoutAssertion is risky and
+#   testDeprecated triggers a deprecation in src/ (both pass, the issue listed); testHalves' named data sets: four and six
+#   pass, five fails (52); testDoubles' list: #0 passes, #1 fails (72), #2 skips itself ("three is skipped"); testWarns
+#   triggers a warning in src/ and passes.
+# - SetUpTest: setUp() calls into src/ that throws: testNeverRuns fails at setUp's line (14).
+# - TraitTest: the assertion of a trait of the tests (tests/Support/AssertsHalves.php:14) fails.
+# - Other/WordsTest (test suite "other"): testShort passes.
+# Whole run: 9 passed, 6 failed, 2 skipped, 1 incomplete. strict (--fail-on-risky, --fail-on-deprecation,
+# --fail-on-warning): the three issue tests fail too; configured (strict.xml: failOnRisky, failOnWarning): two.
+project = "php-phpunit"
+
+[[row]]
+kind = "unit"
+verdict = "FAILED"
+exit = 1
+passed = 9
+failed = 6
+skipped = 2
+versions = ["php", "composer", "phpunit"]
+[[row.failure]]
+name = 'testAddsWrong'
+suite = 'Sample.Tests.Unit.CalcTest'
+file = 'tests/Unit/CalcTest.php'
+line = 21
+message = 'Failed asserting that 4 is identical to 5.'
+[[row.failure]]
+name = 'testHalfOfANegativeThrows'
+suite = 'Sample.Tests.Unit.CalcTest'
+file = 'tests/Unit/CalcTest.php'
+line = 26
+message = 'InvalidArgumentException: negative: -2'
+[[row.failure]]
+name = 'testHalves with data set "five"'
+suite = 'Sample.Tests.Unit.CalcTest'
+file = 'tests/Unit/CalcTest.php'
+line = 52
+message = 'Failed asserting that 2 is identical to 3.'
+[[row.failure]]
+name = 'testDoubles with data set #1'
+suite = 'Sample.Tests.Unit.CalcTest'
+file = 'tests/Unit/CalcTest.php'
+line = 72
+message = 'Failed asserting that 4 is identical to 5.'
+[[row.failure]]
+name = 'testNeverRuns'
+suite = 'Sample.Tests.Unit.SetUpTest'
+file = 'tests/Unit/SetUpTest.php'
+line = 14
+message = 'InvalidArgumentException: negative: -1'
+[[row.failure]]
+name = 'testHalfInATrait'
+suite = 'Sample.Tests.Unit.TraitTest'
+file = 'tests/Support/AssertsHalves.php'
+line = 14
+message = 'Failed asserting that 4 is identical to 5.'
+[[row.skip]]
+name = 'testSkipped'
+reason = 'not today'
+[[row.skip]]
+name = 'testDoubles with data set #2'
+reason = 'three is skipped'
+
+[[row]]
+kind = "unit"
+args = ['--', '--filter', 'testDoubles']
+selection = '--filter testDoubles'
+verdict = "FAILED"
+exit = 1
+passed = 1
+failed = 1
+skipped = 1
+versions = ["php", "composer", "phpunit"]
+[[row.failure]]
+name = 'testDoubles with data set #1'
+suite = 'Sample.Tests.Unit.CalcTest'
+file = 'tests/Unit/CalcTest.php'
+line = 72
+message = 'Failed asserting that 4 is identical to 5.'
+[[row.skip]]
+name = 'testDoubles with data set #2'
+reason = 'three is skipped'
+
+[[row]]
+kind = "unit"
+args = ['--', '--filter', 'testHalves@five']
+selection = '--filter testHalves@five'
+verdict = "FAILED"
+exit = 1
+passed = 0
+failed = 1
+skipped = 0
+versions = ["php", "composer", "phpunit"]
+[[row.failure]]
+name = 'testHalves with data set "five"'
+suite = 'Sample.Tests.Unit.CalcTest'
+file = 'tests/Unit/CalcTest.php'
+line = 52
+message = 'Failed asserting that 2 is identical to 3.'
+
+[[row]]
+kind = "unit"
+args = ['--', '--group', 'slow']
+selection = '--group slow'
+verdict = "GREEN"
+exit = 0
+passed = 1
+failed = 0
+skipped = 0
+versions = ["php", "composer", "phpunit"]
+
+[[row]]
+kind = "unit"
+args = ['--', '--testsuite', 'other']
+selection = '--testsuite other'
+verdict = "GREEN"
+exit = 0
+passed = 1
+failed = 0
+skipped = 0
+versions = ["php", "composer", "phpunit"]
+
+[[row]]
+kind = "unit"
+args = ['tests/Other']
+selection = 'tests/Other'
+verdict = "GREEN"
+exit = 0
+passed = 1
+failed = 0
+skipped = 0
+versions = ["php", "composer", "phpunit"]
+
+[[row]]
+kind = "unit"
+args = ['--', '--filter', 'no_such_test']
+selection = '--filter no_such_test'
+verdict = "NOT GREEN (no test executed)"
+exit = 1
+passed = 0
+failed = 0
+skipped = 0
+versions = ["php", "composer", "phpunit"]
+
+[[row]]
+kind = "unit"
+args = ['--', '--filter', 'testSkipped']
+selection = '--filter testSkipped'
+verdict = "NOT GREEN (no test executed)"
+exit = 1
+passed = 0
+failed = 0
+skipped = 1
+versions = ["php", "composer", "phpunit"]
+[[row.skip]]
+name = 'testSkipped'
+reason = 'not today'
+
+[[row]]
+kind = "strict"
+verdict = "FAILED"
+exit = 1
+passed = 6
+failed = 9
+skipped = 2
+versions = ["php", "composer", "phpunit"]
+[[row.failure]]
+name = 'testAddsWrong'
+suite = 'Sample.Tests.Unit.CalcTest'
+file = 'tests/Unit/CalcTest.php'
+line = 21
+message = 'Failed asserting that 4 is identical to 5.'
+[[row.failure]]
+name = 'testHalfOfANegativeThrows'
+suite = 'Sample.Tests.Unit.CalcTest'
+file = 'tests/Unit/CalcTest.php'
+line = 26
+message = 'InvalidArgumentException: negative: -2'
+[[row.failure]]
+name = 'testHalves with data set "five"'
+suite = 'Sample.Tests.Unit.CalcTest'
+file = 'tests/Unit/CalcTest.php'
+line = 52
+message = 'Failed asserting that 2 is identical to 3.'
+[[row.failure]]
+name = 'testDoubles with data set #1'
+suite = 'Sample.Tests.Unit.CalcTest'
+file = 'tests/Unit/CalcTest.php'
+line = 72
+message = 'Failed asserting that 4 is identical to 5.'
+[[row.failure]]
+name = 'testNeverRuns'
+suite = 'Sample.Tests.Unit.SetUpTest'
+file = 'tests/Unit/SetUpTest.php'
+line = 14
+message = 'InvalidArgumentException: negative: -1'
+[[row.failure]]
+name = 'testHalfInATrait'
+suite = 'Sample.Tests.Unit.TraitTest'
+file = 'tests/Support/AssertsHalves.php'
+line = 14
+message = 'Failed asserting that 4 is identical to 5.'
+[[row.failure]]
+name = 'testWithoutAssertion'
+suite = 'Sample.Tests.Unit.CalcTest'
+file = 'tests/Unit/CalcTest.php'
+line = 39
+message = 'risky: This test did not perform any assertions'
+[[row.failure]]
+name = 'testDeprecated'
+suite = 'Sample.Tests.Unit.CalcTest'
+file = 'tests/Unit/CalcTest.php'
+line = 44
+message = 'deprecation: old() is deprecated'
+[[row.failure]]
+name = 'testWarns'
+suite = 'Sample.Tests.Unit.CalcTest'
+file = 'tests/Unit/CalcTest.php'
+line = 80
+message = 'warning: loud() is noisy'
+[[row.skip]]
+name = 'testSkipped'
+reason = 'not today'
+[[row.skip]]
+name = 'testDoubles with data set #2'
+reason = 'three is skipped'
+
+[[row]]
+kind = "configured"
+verdict = "FAILED"
+exit = 1
+passed = 7
+failed = 8
+skipped = 2
+versions = ["php", "composer", "phpunit"]
+[[row.failure]]
+name = 'testAddsWrong'
+suite = 'Sample.Tests.Unit.CalcTest'
+file = 'tests/Unit/CalcTest.php'
+line = 21
+message = 'Failed asserting that 4 is identical to 5.'
+[[row.failure]]
+name = 'testHalfOfANegativeThrows'
+suite = 'Sample.Tests.Unit.CalcTest'
+file = 'tests/Unit/CalcTest.php'
+line = 26
+message = 'InvalidArgumentException: negative: -2'
+[[row.failure]]
+name = 'testHalves with data set "five"'
+suite = 'Sample.Tests.Unit.CalcTest'
+file = 'tests/Unit/CalcTest.php'
+line = 52
+message = 'Failed asserting that 2 is identical to 3.'
+[[row.failure]]
+name = 'testDoubles with data set #1'
+suite = 'Sample.Tests.Unit.CalcTest'
+file = 'tests/Unit/CalcTest.php'
+line = 72
+message = 'Failed asserting that 4 is identical to 5.'
+[[row.failure]]
+name = 'testNeverRuns'
+suite = 'Sample.Tests.Unit.SetUpTest'
+file = 'tests/Unit/SetUpTest.php'
+line = 14
+message = 'InvalidArgumentException: negative: -1'
+[[row.failure]]
+name = 'testHalfInATrait'
+suite = 'Sample.Tests.Unit.TraitTest'
+file = 'tests/Support/AssertsHalves.php'
+line = 14
+message = 'Failed asserting that 4 is identical to 5.'
+[[row.failure]]
+name = 'testWithoutAssertion'
+suite = 'Sample.Tests.Unit.CalcTest'
+file = 'tests/Unit/CalcTest.php'
+line = 39
+message = 'risky: This test did not perform any assertions'
+[[row.failure]]
+name = 'testWarns'
+suite = 'Sample.Tests.Unit.CalcTest'
+file = 'tests/Unit/CalcTest.php'
+line = 80
+message = 'warning: loud() is noisy'
+[[row.skip]]
+name = 'testSkipped'
+reason = 'not today'
+[[row.skip]]
+name = 'testDoubles with data set #2'
+reason = 'three is skipped'

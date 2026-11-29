@@ -1,0 +1,15 @@
+{
+    "name": "progon/php-pest-sample",
+    "description": "progon's Pest sample: each test's outcome is part of the design",
+    "type": "project",
+    "license": "MIT",
+    "require-dev": {
+        "pestphp/pest": "*"
+    },
+    "autoload": {
+        "psr-4": {"Sample\\": "src/"}
+    },
+    "config": {
+        "allow-plugins": {"pestphp/pest-plugin": true}
+    }
+}

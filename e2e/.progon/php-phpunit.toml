@@ -1,0 +1,32 @@
+# e2e: PHP with PHPUnit (the latest PHP, Composer and PHPUnit), client/tests/samples/php-phpunit. php:latest
+# lacks ext-mbstring, which PHPUnit needs: the image is built with it.
+schema = 1
+root = "../.."
+
+[[source]]
+repo = "client/tests/samples/php-phpunit"
+
+[defaults]
+adapter = "php"
+image = "php:latest"
+image_setup = ["apt-get update && apt-get install -y --no-install-recommends unzip git libonig-dev && docker-php-ext-install mbstring"]
+network = "grant"
+prepare = [
+    '''v=$(php -r 'echo PHP_VERSION;') && echo "e2e-version: php $v"''',
+    '''v=$(PATH="$COMPOSER_HOME/bin:$PATH" composer --version 2>/dev/null | awk '{print $3}') && echo "e2e-version: composer $v"''',
+    '''v=$(vendor/bin/phpunit --version | awk 'NR == 1 {print $2}') && echo "e2e-version: phpunit $v"''',
+]
+
+[kind.unit]
+[kind.unit.options]
+runner = "phpunit"
+
+[kind.strict]
+[kind.strict.options]
+runner = "phpunit"
+args = ["--fail-on-risky", "--fail-on-deprecation", "--fail-on-warning"]
+
+[kind.configured]
+[kind.configured.options]
+runner = "phpunit"
+args = ["--configuration", "strict.xml"]
