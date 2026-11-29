@@ -174,8 +174,12 @@ progon wait --all                           # every run of this machine still go
 
 Do not write your own polling loop (`pgrep`, `sleep` cycles): a `pgrep -f` loop
 can match itself and never end. An agent whose shell wakes it when a background
-command exits (Claude Code) runs that one `progon wait <run1> <run2>` as its
-background command.
+command exits (Claude Code) runs that one wait as its background command:
+
+```sh
+# background command: wakes the agent when every run named has ended
+progon wait <run1> <run2>
+```
 Each command's arguments: `progon <command> --help` or `progon help <command>`.
 Output contract and every `show` view: [`client/README.md`](../README.md#output-contract)
 in the progon repository (it is not a `progon help` topic).

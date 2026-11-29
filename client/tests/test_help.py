@@ -191,22 +191,27 @@ class CommandHelpTest(unittest.TestCase):
         code, out, _ = run_main(["check", "demo", "unit", "--", "-k", "--help"])
         self.assertEqual(code, 0, out)
         self.assertIn("-k --help)", out)  # the selection: the keyword goes to pytest
-        (self.root / "--help").write_text((self.root / "demo.toml").read_text())
         self.addCleanup(os.chdir, os.getcwd())
         os.chdir(self.root)
-        # A profile file named --help is the value of --profile in every form; the profile loader gets that file.
-        from progon import profile as profiles
+        # A profile file named --help is the value of --profile in every form: it is read, and its own error (it is not
+        # TOML) is what the command reports, before any VM.
+        (self.root / "--help").write_text("[kind\n")
         for argv in (["check", "demo", "unit", "--profile", "--help"], ["check", "demo", "unit", "--profile=", "--help"],
-                     ["demo", "unit", "--profile", "--help"]):
-            with self.subTest(argv=argv), mock.patch("progon.profile.load_profile",
-                                                     wraps=profiles.load_profile) as loader:
+                     ["check", "demo", "unit", "--profile=--help"], ["demo", "unit", "--profile", "--help"]):
+            with self.subTest(argv=argv):
                 code, out, _ = run_main(argv)
-                self.assertEqual(code, EXIT_USAGE)  # it is a profile of the project `--help`, not `demo`
-                self.assertIn("--help", [Path(c.args[0]).name for c in loader.call_args_list])
-                self.assertFalse(out.startswith(SYNOPSES["check"]))
-        code, out, _ = run_main(["check", "demo", "unit", "--profile=--help"])
-        self.assertEqual(code, EXIT_USAGE)
-        self.assertNotIn("Run options", out)
+                self.assertEqual(code, EXIT_USAGE)
+                self.assertTrue(out.startswith("configuration error: stage=profile"), out)
+                self.assertIn(str(self.root / "--help"), out)
+        # Another profile, named with `--profile= FILE`, is the one checked: its image says so.
+        other = self.root / "other"
+        other.mkdir()
+        (other / "demo.toml").write_text((self.root / "demo.toml").read_text().replace("python:3.13", "python:3.13-other")
+                                         .replace('root = "repo"', 'root = "../repo"'))
+        code, out, _ = run_main(["check", "demo", "unit", "--profile=", str(other / "demo.toml"), "--", "-k", "--help"])
+        self.assertEqual(code, 0, out)
+        self.assertIn("image python:3.13-other", out)
+        self.assertIn("-k --help)", out)
         with mock.patch("progon.profile.load_profile") as loader, mock.patch("progon.cli.auto_update") as update:
             for argv in (["check", "demo", "unit", "--profile"], ["demo", "unit", "--profile"]):
                 self.assertEqual(run_main(argv)[0], EXIT_USAGE)  # no value: no profile read, no VM asked
@@ -224,16 +229,20 @@ class CommandHelpTest(unittest.TestCase):
         prepared = []
 
         def prepare(config, profile, adapter, selection, options):
-            prepared.append(selection)
+            prepared.append((profile.image, selection["keyword"]))
             raise UsageError("stopped before the VMs")
 
+        other = self.root / "other"
+        other.mkdir()
+        (other / "demo.toml").write_text((self.root / "demo.toml").read_text().replace("python:3.13", "python:3.13-other")
+                                         .replace('root = "repo"', 'root = "../repo"'))
         with mock.patch("progon.cli.auto_update"), mock.patch("progon.server.local_transport"), \
                 mock.patch("progon.orchestrate.prepare", side_effect=prepare):
             for argv in (["demo", "unit", "--", "-k", "--help"], ["demo", "unit", "-k", "-h"],
-                         ["demo", "unit", "--profile=", str(self.root / "demo.toml"), "--", "-k", "--help"]):
+                         ["demo", "unit", "--profile=", str(other / "demo.toml"), "--", "-k", "--help"]):
                 code, _, _ = run_main(argv)
                 self.assertEqual(code, EXIT_USAGE)
-        self.assertEqual([s["keyword"] for s in prepared], ["--help", "-h", "--help"])
+        self.assertEqual(prepared, [("python:3.13", "--help"), ("python:3.13", "-h"), ("python:3.13-other", "--help")])
 
     def show_report(self):
         run_dir = self.root / "home" / "runs" / "20261128-101010-aaaa"
@@ -266,6 +275,12 @@ class CommandHelpTest(unittest.TestCase):
                     self.assertIn(word, out)
                 for word in hidden:
                     self.assertNotIn(word, out)
+
+    def test_show_json_keeps_a_filter_value_that_follows_it(self):
+        self.show_report()
+        code, out, _ = run_main(["show", "last", "--skipped", "--json", "-h"])  # --json in between: -h stays the filter
+        self.assertEqual(code, 0, out)
+        self.assertEqual(sorted(t["name"] for t in json.loads(out)["tests"]), ["TestA", "TestD"])
 
     def test_show_help_in_an_options_place_with_json(self):
         self.show_report()
@@ -321,6 +336,12 @@ class PyzHelpTest(unittest.TestCase):
         self.assertIn(["--all"], waits)
         self.assertIn(["<group>"], waits)
         self.assertTrue(any(c.endswith("--background") for c in commands), commands)
+        # the one background command an agent that is woken by its end runs: a `progon wait` of several runs, under
+        # a comment that names it so
+        lines = [line.strip() for line in shell_lines(result.stdout)]
+        background = [following.split()[2:] for line, following in zip(lines, lines[1:])
+                      if line.startswith("#") and "background command" in line and following.startswith("progon wait ")]
+        self.assertTrue(any(len(ids) >= 2 and not any(i.startswith("-") for i in ids) for ids in background), lines)
         for command in commands:
             self.assertNotRegex(command, r"(?<![\w-])(pgrep|sleep)(?![\w-])")  # also `(sleep 15)`, `;sleep`
 

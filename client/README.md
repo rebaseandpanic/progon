@@ -13,7 +13,7 @@ progon <project> mutation --split 4                 # the targets in 4 runs, eac
 progon <project> mutation --since origin/main --split auto   # the diff, in as many runs as the time limit needs
 progon show <run> [<test> | --failed | --infra | --skipped [<suite>] | --survived [<file>] [--new] |
                    --timeouts [<file>] | --errors [<file>]] [--json] [-- <value>]   # a value that starts with -
-progon show <group> [--failed | --survived [<file>] | --timeouts [<file>] | --errors [<file>]] [--json]
+progon show <group> [--failed | --survived [<file>] | --timeouts [<file>] | --errors [<file>]] [--json] [-- <value>]
 progon status <run|group>     progon wait <run|group>... | --all     progon cancel <run|group>
 progon list [--limit N]                            # newest first: id, kind, verdict, seconds, VM
 progon check <project> <kind> [narrowing...]       # validate the profile, no VM contact

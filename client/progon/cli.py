@@ -5,6 +5,7 @@
     progon show <run> [<test> | --failed | --infra | --skipped [<suite>] | --survived [<file>] [--new] |
                       --timeouts [<file>] | --errors [<file>]] [--json] [-- <value>]
     progon show <group> [--failed | --survived [<file>] | --timeouts [<file>] | --errors [<file>]] [--json]
+                        [-- <value>]
     progon status <run|group> [--json]
     progon wait <run|group>... | --all
     progon cancel <run|group>
@@ -1267,6 +1268,7 @@ def _show_asks_help(args):
     """Whether `show` arguments ask for help: `--help` before `--`, or `-h` before `--` in an option's place; right
     after a view that takes a value (`--skipped -h`) `-h` is that value."""
     options = args[:args.index("--")] if "--" in args else args
+    options = [word for word in options if word != "--json"]  # an option of its own: it changes no other's place
     for index, word in enumerate(options):
         if word == "--help" or (word == "-h" and (index == 0 or options[index - 1] not in SHOW_VALUE_VIEWS)):
             return True
