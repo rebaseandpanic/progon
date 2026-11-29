@@ -17,21 +17,28 @@ class DockerError(Exception):
         self.message = message
 
 
-# Methods a broken connection to the daemon may send again: they change nothing.
+# Methods sent once more when the daemon could not be reached: they change nothing. Only then: a request that may
+# have reached the daemon is not sent again, whatever its method.
 IDEMPOTENT_METHODS = ("GET", "HEAD")
 
 
 class DaemonTransportError(OSError):
-    """The connection to the daemon broke before its answer (not an HTTP error status): `error` the transport
-    exception, `retried` whether an idempotent request was sent a second time first. An OSError, so callers that
-    take any transport failure of the daemon (the relay, the OOM watch) still do."""
+    """The connection to the daemon failed (not an HTTP error status). `error` the transport exception; `sent`
+    whether the request may have reached the daemon (False: the connection was never made, nothing was sent);
+    `retried` whether an idempotent request was tried a second time first. An OSError, so callers that take any
+    transport failure of the daemon (the relay, the OOM watch) still do."""
 
-    def __init__(self, method, path, error, retried=False):
+    def __init__(self, method, path, error, sent, retried=False):
         super().__init__(f"{method} {path}: {type(error).__name__}")
         self.method = method
         self.path = path
         self.error = error
+        self.sent = sent
         self.retried = retried
+
+
+class NoAnswer(ConnectionError):
+    """The daemon closed the connection without a byte of an answer."""
 
 
 def transport_failure(error):
@@ -84,34 +91,44 @@ class DockerClient:
         self.timeout = timeout
 
     def call(self, method, path, body=None, *, raw=None, content_type="application/json", timeout=None):
-        """One request; returns (status, decoded body). JSON bodies are encoded from `body`. A broken connection is
-        DaemonTransportError, after one more attempt for an idempotent method; a timeout stays the OSError it is."""
-        try:
-            return self._call(method, path, body, raw, content_type, timeout)
-        except (OSError, http.client.HTTPException) as error:
-            if not transport_failure(error):
-                raise
-            if method not in IDEMPOTENT_METHODS:
-                raise DaemonTransportError(method, path, error) from error
-        try:
-            return self._call(method, path, body, raw, content_type, timeout)
-        except (OSError, http.client.HTTPException) as error:
-            if not transport_failure(error):
-                raise
-            raise DaemonTransportError(method, path, error, retried=True) from error
+        """One request; returns (status, decoded body). JSON bodies are encoded from `body`. A failed connection is
+        DaemonTransportError; an idempotent method whose connection could not be made is tried once more. A timeout
+        stays the OSError it is."""
+        attempts = 2 if method in IDEMPOTENT_METHODS else 1
+        for attempt in range(attempts):
+            try:
+                return self._call(method, path, body, raw, content_type, timeout)
+            except DaemonTransportError as error:
+                if error.sent or attempt + 1 == attempts:
+                    error.retried = attempt > 0
+                    raise
 
     def _call(self, method, path, body, raw, content_type, timeout):
         connection = _UnixConnection(self.socket_path, timeout or self.timeout)
         try:
-            data = raw if raw is not None else (None if body is None else json.dumps(body).encode())
-            headers = {"Connection": "close"}
-            if data is not None:
-                headers["Content-Type"] = content_type
-            connection.request(method, path, body=data, headers=headers)
-            response = connection.getresponse()
-            return response.status, _decode(response.read())
+            connection.connect()
+        except OSError as error:
+            connection.close()
+            if not transport_failure(error):
+                raise
+            raise DaemonTransportError(method, path, error, sent=False) from error
+        try:
+            return self._exchange(connection, method, path, body, raw, content_type)
+        except (OSError, http.client.HTTPException) as error:
+            if not transport_failure(error):
+                raise
+            raise DaemonTransportError(method, path, error, sent=True) from error
         finally:
             connection.close()
+
+    def _exchange(self, connection, method, path, body, raw, content_type):
+        data = raw if raw is not None else (None if body is None else json.dumps(body).encode())
+        headers = {"Connection": "close"}
+        if data is not None:
+            headers["Content-Type"] = content_type
+        connection.request(method, path, body=data, headers=headers)
+        response = connection.getresponse()
+        return response.status, _decode(response.read())
 
     def json(self, method, path, body=None, **kwargs):
         """Like call(), but an HTTP error status raises DockerError."""
@@ -132,13 +149,20 @@ class DockerClient:
         """Start a request whose response is read incrementally (build output)."""
         connection = _UnixConnection(self.socket_path, timeout)
         try:
+            connection.connect()
+        except OSError as error:
+            connection.close()
+            if transport_failure(error):
+                raise DaemonTransportError(method, path, error, sent=False) from error
+            raise
+        try:
             connection.request(method, path, body=raw,
                                headers={"Content-Type": content_type, "Connection": "close"})
             return connection, connection.getresponse()
         except (OSError, http.client.HTTPException) as error:
             connection.close()
             if transport_failure(error):
-                raise DaemonTransportError(method, path, error) from error
+                raise DaemonTransportError(method, path, error, sent=True) from error
             raise
 
     def connect(self, timeout=60):

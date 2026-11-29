@@ -148,7 +148,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ### Unreleased
 
-- Fixed: a run's client that closed its socket before the broker's answer (a test harness tearing down) got the broker to record a `broker_refusal` 503 "Request not completed (BrokenPipeError)", which `broker_refusal = "fail"` ended the run with; it is now a `broker_client_gone` event, no refusal, as is a request the client left unfinished. A broken connection to the Docker daemon is named as such: a `GET` or `HEAD` is sent once more, anything else is refused 503 with the daemon's side named, since its effect is not known. (progon-80)
+- Fixed: a run's client that closed its socket before the broker's answer (a test harness tearing down) got the broker to record a `broker_refusal` 503 "Request not completed (BrokenPipeError)", which `broker_refusal = "fail"` ended the run with; it is now a `broker_client_gone` event, no refusal, as is a request the client left unfinished, unless the daemon had failed the request (500 or above: that stays a `docker_api_error` refusal). A build whose client goes away goes on to its end. A failed connection to the Docker daemon is refused 503 with `details.side = "daemon"`: a `GET` or `HEAD` whose connection could not be made is tried once more, a request that may have reached the daemon is never sent again, and a relayed request the daemon closes without an answer is refused instead of ending in silence. (progon-80)
 
 ### 0.7.1 - 2026-11-29
 

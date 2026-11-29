@@ -349,14 +349,20 @@ error's class (`image_pull_failed` and `image_build_failed`: 503) and the messag
 `<METHOD> <route>: <message>`. A request line that is not HTTP/1.x is refused 400 `invalid_request`, its first
 64 characters named in the message, escaped.
 
-A broken connection is told by its side. The run's client going away (it closed its socket before the whole
-request arrived or before the answer was written, as a test harness tearing down does) is no refusal: the request
-is done at the daemon or not, and nobody is left to answer; it is a `broker_client_gone` event (code
-`client_disconnected`, no HTTP status, the stage in `message`), not in `refusal_digest.groups`. A relayed stream the
-client leaves ends without an event. The connection to the daemon breaking before its answer (not a timeout): a
-`GET` or `HEAD` is sent once more; still broken, or any other method, it is refused 503 `broker_error` "the
-connection to the Docker daemon broke (<error>)", with "again after one retry" when it was retried, since the effect
-of a request with one is not known.
+A broken connection is told by its side. The run's client going away (it closed its socket, reset it or fell silent
+for 30 s before the whole request arrived or before the answer was written, as a test harness tearing down does) is
+no refusal: the request is done at the daemon or not, and nobody is left to answer; it is a `broker_client_gone`
+event (code `client_disconnected`, no HTTP status, the stage in `message`), not in `refusal_digest.groups`. When the
+daemon had failed the request (an answer of 500 or above) it is also the `broker_refusal` `docker_api_error` with
+the daemon's status: the run would have seen it. A build whose client goes away while it writes its output goes on
+to its end; its outcome is recorded as without a client (a failed build stays `image_build_failed`). A relayed
+stream the client leaves ends without an event. The connection to the daemon (code `broker_error`, 503, `details`
+`{side: "daemon", error, sent, retried}`): a request whose connection could not be made (nothing was sent,
+`sent: false`) is tried once more when it is a `GET` or `HEAD`, by the broker's own calls and by the relay alike; a
+request that may have reached the daemon (its sending failed, or the daemon closed or reset the connection before a
+byte of the answer, `sent: true`) is never sent again, whatever its method, and its effect is not known. Once a
+relayed answer or a stream (pull, build, load) has begun, its failure can no longer be a status: a relay ends, a
+stream ends with its last JSON line.
 
 The broker serves the Docker API over HTTP/1.1 only. A connection that opens with the HTTP/2 preface (h2c with prior
 knowledge: a gRPC client of the Docker socket, such as Docker Compose 5.8 asking the engine's jobs API when a stack

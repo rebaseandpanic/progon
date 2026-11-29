@@ -777,6 +777,7 @@ class DiagnosticsTest(unittest.TestCase):
         groups = {(g["error_code"], g["http_status"]): g["count"] for g in document["refusal_digest"]["groups"]}
         self.assertEqual(groups, {("invalid_spec", None): 1, ("docker_api_error", 409): 1})
         self.assertIn("broker_http2", [event["kind"] for event in document["events"]])
+        self.assertIn("broker_client_gone", [event["kind"] for event in document["events"]])
         self.assertEqual((document["oom_killed_total"], document["last_oom_container"]), (0, None))
 
     def test_container_states_are_live_during_the_run_and_recorded_after_release(self):
