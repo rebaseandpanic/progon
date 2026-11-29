@@ -399,7 +399,9 @@ mutation adapters take targets only).
 `--baseline-without PATCH`: after the test stage the runner reverts PATCH on the snapshot (`git apply -R` from
 the snapshot root when the image has git, else `patch -R -p1`, so the patch is relative to the snapshot root
 and must revert cleanly) and runs the same selection again; the baseline holds when the run is green with
-the patch and red without it (`BASELINE NOT CONFIRMED`, exit 1, otherwise). Not with `--split`.
+the patch, red without it, and some test that passed with the patch fails without it (`fail_to_pass`; a failed
+subtest stands for its test): failures without the patch that no test of the main run answers for are named, and
+the baseline does not hold (`BASELINE NOT CONFIRMED`, exit 1, otherwise). Not with `--split`.
 
 ## Go adapter keys
 
