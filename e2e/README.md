@@ -88,7 +88,9 @@ Written from the tests' design, before the project's first run, never copied fro
 | `[[row.failure]]` | `name` (a `*` stands for any text: `DivideTheory*4*2*3*` is the case with those values, however a framework writes it; a number is whole, not the 4 of 14, 40, -4 or 4.5), `suite` (a part of it), `file` (the path from the repository root, exactly), `line`, `message`: a marker the test itself puts on the first line of its failure message. Each entry takes a failed test of its own; a failed test no entry takes is a mismatch; `detail`: a marker the test puts in its message where the framework puts its own text first |
 | `[[row.skip]]` | `name`, `reason` (a part of the skip reason, where the tool records one) |
 | `failed_stages`, `stage_reason` | exactly the stages that must fail (none when not given), and a part of the reason or log tail one of them must show |
-| `versions` | the tools whose `e2e-version:` line the run must print, each with a version number |
+| `versions` | the tools whose `e2e-version:` line the run must print, each with a version number; `tool VERSION` wants that version exactly (a pinned project's own: its wrapper, its dependency) |
+| `stable` | `true`: no version the run printed is a pre-release (a milestone, a release candidate, an early access build, a snapshot): the row raises its tools to their latest stable releases |
+| `console` | lines the test step's console (`results/<adapter>/stream.log`) must hold, each whole: what the test step itself did (the build tool it ran), not what the preparation printed |
 | `statuses` | bounds per mutant status: `Killed = { min = 1 }`, `CompileError = { max = 0 }` |
 | `killed_lines`, `timeout_lines`, `survived_lines` | `file:line` where at least one mutant must be Killed, time out, survive |
 | `survived_allowed` | the only lines where an undetected mutant (Survived or NoCoverage) may be: those the tests leave untested by design |

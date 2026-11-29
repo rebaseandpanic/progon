@@ -136,7 +136,6 @@ name = "(build)"
 suite = "twin"
 file = "twin/src/test/java/sample/Broken.java"
 line = 5
-message = "cannot find symbol"
 [[row.skip]]
 name = "skipped()"
 [[row.skip]]
@@ -150,7 +149,7 @@ passed = 0
 failed = 0
 skipped = 0
 failed_stages = ["test"]
-stage_reason = "project 'nope' not found"
+stage_reason = "nope"
 
 # Two tasks, each with its own pattern: core's adds runs; twin has no addFails (core's name), so nothing of twin's
 [[row]]
@@ -204,7 +203,7 @@ failed = 7
 skipped = 2
 versions = ["gradle"]
 failed_stages = ["test"]
-stage_reason = "No tests found for given includes: [sample.deep.Gone]"
+stage_reason = "task :libs:deep:test"
 [[row.failure]]
 name = "addFails()"
 file = "core/src/test/java/sample/CalcTest.java"
@@ -256,7 +255,8 @@ failed = 0
 skipped = 0
 versions = ["gradle"]
 
-# The configuration cache on and every deprecation warning an error: the same results as the plain run
+# The configuration cache on and every deprecation warning an error: the same results as the plain run, flaky() a
+# pass only through the init script's listener (its lines tell the retry's attempts apart)
 [[row]]
 kind = "strict"
 verdict = "FAILED"
@@ -265,7 +265,6 @@ passed = 7
 failed = 8
 skipped = 2
 versions = ["gradle"]
-console = ["Configuration cache entry stored."]
 [[row.failure]]
 name = "addFails()"
 file = "core/src/test/java/sample/CalcTest.java"
@@ -307,3 +306,68 @@ name = "nested fails"
 file = "kt/src/test/kotlin/sample/kt/CalcSpec.kt"
 line = 24
 message = "e2e-kotest-nested"
+
+# The same, narrowed: the narrowed task's action runs under the configuration cache too
+[[row]]
+kind = "strict"
+args = ["--", ":twin:test", "--tests", "sample.CalcTest.addFails"]
+selection = ":twin:test --tests sample.CalcTest.addFails"
+verdict = "NOT GREEN (no test executed)"
+exit = 1
+passed = 0
+failed = 0
+skipped = 0
+versions = ["gradle", "junit-jupiter", "kotest"]
+stable = true
+
+# twin's test task depends on libs/deep's (the project narrows deep to deepPasses), which the build runs unnarrowed
+# by progon: a pattern twin has not is no "no test executed" turned green by deep's pass, but a run that cannot answer
+# its selection
+[[row]]
+kind = "depends"
+args = ["--", ":twin:test", "--tests", "sample.CalcTest.absent"]
+selection = ":twin:test --tests sample.CalcTest.absent"
+verdict = "INFRASTRUCTURE FAILURE"
+exit = 2
+versions = ["gradle", "junit-jupiter", "kotest"]
+stable = true
+failed_stages = ["test"]
+stage_reason = "the narrowed task(s) :twin:test ran no test"
+
+# The same with a test twin has: its result, and deep's pass that the build ran
+[[row]]
+kind = "depends"
+args = ["--", ":twin:test", "--tests", "sample.CalcTest.adds"]
+selection = ":twin:test --tests sample.CalcTest.adds"
+verdict = "FAILED"
+exit = 1
+passed = 1
+failed = 1
+skipped = 0
+versions = ["gradle", "junit-jupiter", "kotest"]
+stable = true
+[[row.failure]]
+name = "adds()"
+file = "twin/src/test/java/sample/CalcTest.java"
+line = 12
+message = "e2e-twin-adds"
+
+# Two dynamic tests named "same" that pass and two named "pair", the first failing at line 15 (e2e-pair): four tests,
+# whatever the names; the factory runs again on its retry, so each has two attempts, the failing one failing both.
+# The class is the prepare step's, not in the snapshot progon indexed: its place is the frame's package path.
+[[row]]
+kind = "identity"
+args = ["--", ":core:test", "--tests", "sample.SameNameTest"]
+selection = ":core:test --tests sample.SameNameTest"
+verdict = "FAILED"
+exit = 1
+passed = 3
+failed = 1
+skipped = 0
+versions = ["gradle", "junit-jupiter", "kotest"]
+stable = true
+[[row.failure]]
+name = "pair"
+file = "sample/SameNameTest.java"
+line = 15
+message = "e2e-pair"

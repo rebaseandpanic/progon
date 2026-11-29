@@ -1,6 +1,7 @@
 # e2e: the jvm adapter on Maven, client/tests/samples/jvm-maven (modules core, twin, spock). Maven and the JDK are
 # the image's; JUnit, Spock and Groovy are raised to their latest releases (versions:use-latest-releases) before the
-# run. Every version printed is the one the run resolved.
+# run, in every kind. The local repository is the run's own for every mvn (MAVEN_ARGS), so the versions printed are
+# the ones the tests resolve.
 schema = 1
 root = "../.."
 
@@ -20,6 +21,7 @@ prepare = [
     '''mvn -B -q versions:use-latest-releases -DgenerateBackupPoms=false -DprocessDependencyManagement=true -Dincludes=org.junit:junit-bom,org.spockframework:spock-core,org.apache.groovy:groovy''',
     '''v=$(mvn -B dependency:list -pl core -DincludeArtifactIds=junit-jupiter-api | sed -n 's/.*org.junit.jupiter:junit-jupiter-api:jar:\([^:]*\):.*/\1/p' | head -1) && [ -n "$v" ] && echo "e2e-version: junit-jupiter $v"''',
     '''v=$(mvn -B dependency:list -pl spock -DincludeArtifactIds=spock-core | sed -n 's/.*org.spockframework:spock-core:jar:\([^:]*\):.*/\1/p' | head -1) && [ -n "$v" ] && echo "e2e-version: spock $v"''',
+    '''v=$(mvn -B dependency:list -pl spock -DincludeArtifactIds=groovy | sed -n 's/.*org.apache.groovy:groovy:jar:\([^:]*\):.*/\1/p' | head -1) && [ -n "$v" ] && echo "e2e-version: groovy $v"''',
 ]
 
 [kind.unit]
@@ -29,31 +31,59 @@ goals = ["verify"]
 
 [kind.partial]
 prepare = [
+    '''v=$(java -version 2>&1 | sed -n '1s/.*version "\([^"]*\)".*/\1/p') && [ -n "$v" ] && echo "e2e-version: java $v"''',
     '''v=$(mvn -v | awk '/^Apache Maven /{print $3}') && [ -n "$v" ] && echo "e2e-version: maven $v"''',
+    '''mvn -B -q versions:use-latest-releases -DgenerateBackupPoms=false -DprocessDependencyManagement=true -Dincludes=org.junit:junit-bom,org.spockframework:spock-core,org.apache.groovy:groovy''',
+    '''v=$(mvn -B dependency:list -pl core -DincludeArtifactIds=junit-jupiter-api | sed -n 's/.*org.junit.jupiter:junit-jupiter-api:jar:\([^:]*\):.*/\1/p' | head -1) && [ -n "$v" ] && echo "e2e-version: junit-jupiter $v"''',
+    '''v=$(mvn -B dependency:list -pl spock -DincludeArtifactIds=spock-core | sed -n 's/.*org.spockframework:spock-core:jar:\([^:]*\):.*/\1/p' | head -1) && [ -n "$v" ] && echo "e2e-version: spock $v"''',
+    '''v=$(mvn -B dependency:list -pl spock -DincludeArtifactIds=groovy | sed -n 's/.*org.apache.groovy:groovy:jar:\([^:]*\):.*/\1/p' | head -1) && [ -n "$v" ] && echo "e2e-version: groovy $v"''',
     '''printf 'package sample;\n\nclass Broken {\n    void call() {\n        undefinedCall();\n    }\n}\n' > twin/src/test/java/sample/Broken.java''',
 ]
 
 [kind.confbad.options]
 args = ["-pl", "nope"]
 
-# spock's test sources do not compile (Groovy): narrowed to that module, the build failure is the run's only failure
+# spock's test sources do not compile (Groovy, an unexpected token on line 4): narrowed to that module, the build
+# failure is the run's only failure
 [kind.groovybroken]
 prepare = [
+    '''v=$(java -version 2>&1 | sed -n '1s/.*version "\([^"]*\)".*/\1/p') && [ -n "$v" ] && echo "e2e-version: java $v"''',
     '''v=$(mvn -v | awk '/^Apache Maven /{print $3}') && [ -n "$v" ] && echo "e2e-version: maven $v"''',
-    '''printf 'package sample.spock\n\nclass Broken {\n    int call() {\n        int x = \n    }\n}\n' > spock/src/test/groovy/sample/spock/Broken.groovy''',
+    '''mvn -B -q versions:use-latest-releases -DgenerateBackupPoms=false -DprocessDependencyManagement=true -Dincludes=org.junit:junit-bom,org.spockframework:spock-core,org.apache.groovy:groovy''',
+    '''v=$(mvn -B dependency:list -pl core -DincludeArtifactIds=junit-jupiter-api | sed -n 's/.*org.junit.jupiter:junit-jupiter-api:jar:\([^:]*\):.*/\1/p' | head -1) && [ -n "$v" ] && echo "e2e-version: junit-jupiter $v"''',
+    '''v=$(mvn -B dependency:list -pl spock -DincludeArtifactIds=spock-core | sed -n 's/.*org.spockframework:spock-core:jar:\([^:]*\):.*/\1/p' | head -1) && [ -n "$v" ] && echo "e2e-version: spock $v"''',
+    '''v=$(mvn -B dependency:list -pl spock -DincludeArtifactIds=groovy | sed -n 's/.*org.apache.groovy:groovy:jar:\([^:]*\):.*/\1/p' | head -1) && [ -n "$v" ] && echo "e2e-version: groovy $v"''',
+    '''printf 'package sample.spock\n\nclass Broken {\n    int call() { return ) }\n}\n' > spock/src/test/groovy/sample/spock/Broken.groovy''',
 ]
 
 # a flaky test is one too many for the project (failOnFlakeCount): Maven only logs it, progon fails the run on it
 [kind.flakes]
-prepare = [
-    '''v=$(mvn -v | awk '/^Apache Maven /{print $3}') && [ -n "$v" ] && echo "e2e-version: maven $v"''',
-]
 [kind.flakes.options]
 args = ["-Dsurefire.failOnFlakeCount=1"]
 
-# twin's test JVM exits in the middle of its tests: the other modules' results stay, the crash fails the run
+# twin's test JVM exits in its second class (alphabetical order: CalcTest, then CrashTest): the results before it stay,
+# the crash fails the run
 [kind.crash]
 prepare = [
+    '''v=$(java -version 2>&1 | sed -n '1s/.*version "\([^"]*\)".*/\1/p') && [ -n "$v" ] && echo "e2e-version: java $v"''',
     '''v=$(mvn -v | awk '/^Apache Maven /{print $3}') && [ -n "$v" ] && echo "e2e-version: maven $v"''',
+    '''mvn -B -q versions:use-latest-releases -DgenerateBackupPoms=false -DprocessDependencyManagement=true -Dincludes=org.junit:junit-bom,org.spockframework:spock-core,org.apache.groovy:groovy''',
+    '''v=$(mvn -B dependency:list -pl core -DincludeArtifactIds=junit-jupiter-api | sed -n 's/.*org.junit.jupiter:junit-jupiter-api:jar:\([^:]*\):.*/\1/p' | head -1) && [ -n "$v" ] && echo "e2e-version: junit-jupiter $v"''',
+    '''v=$(mvn -B dependency:list -pl spock -DincludeArtifactIds=spock-core | sed -n 's/.*org.spockframework:spock-core:jar:\([^:]*\):.*/\1/p' | head -1) && [ -n "$v" ] && echo "e2e-version: spock $v"''',
+    '''v=$(mvn -B dependency:list -pl spock -DincludeArtifactIds=groovy | sed -n 's/.*org.apache.groovy:groovy:jar:\([^:]*\):.*/\1/p' | head -1) && [ -n "$v" ] && echo "e2e-version: groovy $v"''',
     '''printf 'package sample;\n\nimport org.junit.jupiter.api.Test;\n\nclass CrashTest {\n    @Test\n    void exits() {\n        System.exit(3);\n    }\n}\n' > twin/src/test/java/sample/CrashTest.java''',
+]
+[kind.crash.options]
+args = ["-Dsurefire.runOrder=alphabetical"]
+
+# twin's Surefire writes no XML report: its failed tests are in no report, which progon must not take for a pass
+[kind.noxml]
+prepare = [
+    '''v=$(java -version 2>&1 | sed -n '1s/.*version "\([^"]*\)".*/\1/p') && [ -n "$v" ] && echo "e2e-version: java $v"''',
+    '''v=$(mvn -v | awk '/^Apache Maven /{print $3}') && [ -n "$v" ] && echo "e2e-version: maven $v"''',
+    '''mvn -B -q versions:use-latest-releases -DgenerateBackupPoms=false -DprocessDependencyManagement=true -Dincludes=org.junit:junit-bom,org.spockframework:spock-core,org.apache.groovy:groovy''',
+    '''v=$(mvn -B dependency:list -pl core -DincludeArtifactIds=junit-jupiter-api | sed -n 's/.*org.junit.jupiter:junit-jupiter-api:jar:\([^:]*\):.*/\1/p' | head -1) && [ -n "$v" ] && echo "e2e-version: junit-jupiter $v"''',
+    '''v=$(mvn -B dependency:list -pl spock -DincludeArtifactIds=spock-core | sed -n 's/.*org.spockframework:spock-core:jar:\([^:]*\):.*/\1/p' | head -1) && [ -n "$v" ] && echo "e2e-version: spock $v"''',
+    '''v=$(mvn -B dependency:list -pl spock -DincludeArtifactIds=groovy | sed -n 's/.*org.apache.groovy:groovy:jar:\([^:]*\):.*/\1/p' | head -1) && [ -n "$v" ] && echo "e2e-version: groovy $v"''',
+    '''sed -i 's|</project>|  <build><plugins><plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-surefire-plugin</artifactId><configuration><statelessTestsetReporter implementation="org.apache.maven.plugin.surefire.extensions.junit5.JUnit5Xml30StatelessReporter"><disable>true</disable></statelessTestsetReporter></configuration></plugin></plugins></build>\n</project>|' twin/pom.xml''',
 ]

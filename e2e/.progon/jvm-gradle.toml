@@ -2,6 +2,8 @@
 # JDK are the image's; JUnit and Kotest are raised to their latest stable releases (`+`, pre-releases
 # rejected) before the run; the
 # Kotlin and test-retry plugins stay at the versions the sample names (a plugins block takes no dynamic version).
+# Every kind raises them the same way; the versions are read from the run's own Gradle user home (GRADLE_USER_HOME,
+# which the test step uses too), so they are the ones the tests resolve.
 # Every version printed is the one the run resolved.
 schema = 1
 root = "../.."
@@ -20,9 +22,7 @@ prepare = [
     '''v=$(java -version 2>&1 | sed -n '1s/.*version "\([^"]*\)".*/\1/p') && [ -n "$v" ] && echo "e2e-version: java $v"''',
     '''v=$(gradle --no-daemon --version | awk '/^Gradle /{print $2}') && [ -n "$v" ] && echo "e2e-version: gradle $v"''',
     '''sed -i 's/junit-bom:[0-9][^"]*"/junit-bom:+"/; s/kotest-\([a-z-]*\):[0-9][^"]*"/kotest-\1:+"/' core/build.gradle.kts twin/build.gradle.kts libs/deep/build.gradle.kts kt/build.gradle.kts''',
-    # `+` takes the highest version, a milestone or a release candidate too: the
-    # latest stable one is wanted
-    '''for f in core/build.gradle.kts twin/build.gradle.kts libs/deep/build.gradle.kts kt/build.gradle.kts; do printf '\nconfigurations.all { resolutionStrategy.componentSelection.all { if (Regex("-(M|RC|alpha|beta)[0-9]*$", RegexOption.IGNORE_CASE).containsMatchIn(candidate.version)) reject("not a stable release") } }\n' >> "$f"; done''',
+    '''for f in core/build.gradle.kts twin/build.gradle.kts libs/deep/build.gradle.kts kt/build.gradle.kts; do printf '\nconfigurations.all { resolutionStrategy.componentSelection.all { if (Regex("[-.](M|RC|CR|alpha|beta|ea|SNAPSHOT)([-.]?[0-9]+)*$", RegexOption.IGNORE_CASE).containsMatchIn(candidate.version)) reject("not a stable release") } }\n' >> "$f"; done''',
     '''v=$(gradle --no-daemon -q :core:dependencyInsight --dependency org.junit.jupiter:junit-jupiter-api --configuration testRuntimeClasspath | sed -n '1s/^org.junit.jupiter:junit-jupiter-api:\([^ ]*\).*/\1/p') && [ -n "$v" ] && echo "e2e-version: junit-jupiter $v"''',
     '''v=$(gradle --no-daemon -q :kt:dependencyInsight --dependency io.kotest:kotest-runner-junit5-jvm --configuration testRuntimeClasspath | sed -n '1s/^io.kotest:kotest-runner-junit5-jvm:\([^ ]*\).*/\1/p') && [ -n "$v" ] && echo "e2e-version: kotest $v"''',
 ]
@@ -32,7 +32,12 @@ prepare = [
 # twin's test sources do not compile: core, libs/deep and kt still run
 [kind.partial]
 prepare = [
+    '''v=$(java -version 2>&1 | sed -n '1s/.*version "\([^"]*\)".*/\1/p') && [ -n "$v" ] && echo "e2e-version: java $v"''',
     '''v=$(gradle --no-daemon --version | awk '/^Gradle /{print $2}') && [ -n "$v" ] && echo "e2e-version: gradle $v"''',
+    '''sed -i 's/junit-bom:[0-9][^"]*"/junit-bom:+"/; s/kotest-\([a-z-]*\):[0-9][^"]*"/kotest-\1:+"/' core/build.gradle.kts twin/build.gradle.kts libs/deep/build.gradle.kts kt/build.gradle.kts''',
+    '''for f in core/build.gradle.kts twin/build.gradle.kts libs/deep/build.gradle.kts kt/build.gradle.kts; do printf '\nconfigurations.all { resolutionStrategy.componentSelection.all { if (Regex("[-.](M|RC|CR|alpha|beta|ea|SNAPSHOT)([-.]?[0-9]+)*$", RegexOption.IGNORE_CASE).containsMatchIn(candidate.version)) reject("not a stable release") } }\n' >> "$f"; done''',
+    '''v=$(gradle --no-daemon -q :core:dependencyInsight --dependency org.junit.jupiter:junit-jupiter-api --configuration testRuntimeClasspath | sed -n '1s/^org.junit.jupiter:junit-jupiter-api:\([^ ]*\).*/\1/p') && [ -n "$v" ] && echo "e2e-version: junit-jupiter $v"''',
+    '''v=$(gradle --no-daemon -q :kt:dependencyInsight --dependency io.kotest:kotest-runner-junit5-jvm --configuration testRuntimeClasspath | sed -n '1s/^io.kotest:kotest-runner-junit5-jvm:\([^ ]*\).*/\1/p') && [ -n "$v" ] && echo "e2e-version: kotest $v"''',
     '''printf 'package sample;\n\nclass Broken {\n    void call() {\n        undefinedCall();\n    }\n}\n' > twin/src/test/java/sample/Broken.java''',
 ]
 
@@ -43,7 +48,12 @@ tasks = [":nope:test"]
 # kt's test sources do not compile (Kotlin): narrowed to that module, the build failure is the run's only failure
 [kind.ktbroken]
 prepare = [
+    '''v=$(java -version 2>&1 | sed -n '1s/.*version "\([^"]*\)".*/\1/p') && [ -n "$v" ] && echo "e2e-version: java $v"''',
     '''v=$(gradle --no-daemon --version | awk '/^Gradle /{print $2}') && [ -n "$v" ] && echo "e2e-version: gradle $v"''',
+    '''sed -i 's/junit-bom:[0-9][^"]*"/junit-bom:+"/; s/kotest-\([a-z-]*\):[0-9][^"]*"/kotest-\1:+"/' core/build.gradle.kts twin/build.gradle.kts libs/deep/build.gradle.kts kt/build.gradle.kts''',
+    '''for f in core/build.gradle.kts twin/build.gradle.kts libs/deep/build.gradle.kts kt/build.gradle.kts; do printf '\nconfigurations.all { resolutionStrategy.componentSelection.all { if (Regex("[-.](M|RC|CR|alpha|beta|ea|SNAPSHOT)([-.]?[0-9]+)*$", RegexOption.IGNORE_CASE).containsMatchIn(candidate.version)) reject("not a stable release") } }\n' >> "$f"; done''',
+    '''v=$(gradle --no-daemon -q :core:dependencyInsight --dependency org.junit.jupiter:junit-jupiter-api --configuration testRuntimeClasspath | sed -n '1s/^org.junit.jupiter:junit-jupiter-api:\([^ ]*\).*/\1/p') && [ -n "$v" ] && echo "e2e-version: junit-jupiter $v"''',
+    '''v=$(gradle --no-daemon -q :kt:dependencyInsight --dependency io.kotest:kotest-runner-junit5-jvm --configuration testRuntimeClasspath | sed -n '1s/^io.kotest:kotest-runner-junit5-jvm:\([^ ]*\).*/\1/p') && [ -n "$v" ] && echo "e2e-version: kotest $v"''',
     '''printf 'package sample.kt\n\nclass Broken {\n    fun call(): Int = undefinedCall()\n}\n' > kt/src/test/kotlin/sample/kt/Broken.kt''',
 ]
 
@@ -51,14 +61,43 @@ prepare = [
 # the evaluation): progon keeps that policy where it did not narrow, and lets the task it narrowed match nothing
 [kind.stalefilter]
 prepare = [
+    '''v=$(java -version 2>&1 | sed -n '1s/.*version "\([^"]*\)".*/\1/p') && [ -n "$v" ] && echo "e2e-version: java $v"''',
     '''v=$(gradle --no-daemon --version | awk '/^Gradle /{print $2}') && [ -n "$v" ] && echo "e2e-version: gradle $v"''',
+    '''sed -i 's/junit-bom:[0-9][^"]*"/junit-bom:+"/; s/kotest-\([a-z-]*\):[0-9][^"]*"/kotest-\1:+"/' core/build.gradle.kts twin/build.gradle.kts libs/deep/build.gradle.kts kt/build.gradle.kts''',
+    '''for f in core/build.gradle.kts twin/build.gradle.kts libs/deep/build.gradle.kts kt/build.gradle.kts; do printf '\nconfigurations.all { resolutionStrategy.componentSelection.all { if (Regex("[-.](M|RC|CR|alpha|beta|ea|SNAPSHOT)([-.]?[0-9]+)*$", RegexOption.IGNORE_CASE).containsMatchIn(candidate.version)) reject("not a stable release") } }\n' >> "$f"; done''',
+    '''v=$(gradle --no-daemon -q :core:dependencyInsight --dependency org.junit.jupiter:junit-jupiter-api --configuration testRuntimeClasspath | sed -n '1s/^org.junit.jupiter:junit-jupiter-api:\([^ ]*\).*/\1/p') && [ -n "$v" ] && echo "e2e-version: junit-jupiter $v"''',
+    '''v=$(gradle --no-daemon -q :kt:dependencyInsight --dependency io.kotest:kotest-runner-junit5-jvm --configuration testRuntimeClasspath | sed -n '1s/^io.kotest:kotest-runner-junit5-jvm:\([^ ]*\).*/\1/p') && [ -n "$v" ] && echo "e2e-version: kotest $v"''',
     '''printf '\ntasks.test { filter { includeTestsMatching("sample.deep.Gone"); isFailOnNoMatchingTests = true } }\nafterEvaluate { tasks.test { filter.isFailOnNoMatchingTests = true } }\n' >> libs/deep/build.gradle.kts''',
 ]
 
 # the configuration cache on and every deprecation warning an error: progon's init script works the same
 [kind.strict]
-prepare = [
-    '''v=$(gradle --no-daemon --version | awk '/^Gradle /{print $2}') && [ -n "$v" ] && echo "e2e-version: gradle $v"''',
-]
 [kind.strict.options]
 args = ["--configuration-cache", "--warning-mode", "fail"]
+
+# twin's test task depends on libs/deep's, narrowed by the project to its passing test: the build runs that one
+# whatever progon narrows
+[kind.depends]
+prepare = [
+    '''v=$(java -version 2>&1 | sed -n '1s/.*version "\([^"]*\)".*/\1/p') && [ -n "$v" ] && echo "e2e-version: java $v"''',
+    '''v=$(gradle --no-daemon --version | awk '/^Gradle /{print $2}') && [ -n "$v" ] && echo "e2e-version: gradle $v"''',
+    '''sed -i 's/junit-bom:[0-9][^"]*"/junit-bom:+"/; s/kotest-\([a-z-]*\):[0-9][^"]*"/kotest-\1:+"/' core/build.gradle.kts twin/build.gradle.kts libs/deep/build.gradle.kts kt/build.gradle.kts''',
+    '''for f in core/build.gradle.kts twin/build.gradle.kts libs/deep/build.gradle.kts kt/build.gradle.kts; do printf '\nconfigurations.all { resolutionStrategy.componentSelection.all { if (Regex("[-.](M|RC|CR|alpha|beta|ea|SNAPSHOT)([-.]?[0-9]+)*$", RegexOption.IGNORE_CASE).containsMatchIn(candidate.version)) reject("not a stable release") } }\n' >> "$f"; done''',
+    '''v=$(gradle --no-daemon -q :core:dependencyInsight --dependency org.junit.jupiter:junit-jupiter-api --configuration testRuntimeClasspath | sed -n '1s/^org.junit.jupiter:junit-jupiter-api:\([^ ]*\).*/\1/p') && [ -n "$v" ] && echo "e2e-version: junit-jupiter $v"''',
+    '''v=$(gradle --no-daemon -q :kt:dependencyInsight --dependency io.kotest:kotest-runner-junit5-jvm --configuration testRuntimeClasspath | sed -n '1s/^io.kotest:kotest-runner-junit5-jvm:\([^ ]*\).*/\1/p') && [ -n "$v" ] && echo "e2e-version: kotest $v"''',
+    '''printf '\ntasks.test { dependsOn(":libs:deep:test") }\n' >> twin/build.gradle.kts''',
+    '''printf '\ntasks.test { filter { includeTestsMatching("*deepPasses") } }\n' >> libs/deep/build.gradle.kts''',
+]
+
+# two dynamic tests of one display name that pass, and two of another, one failing: four tests, the failing one
+# retried (core's test-retry runs the whole factory again)
+[kind.identity]
+prepare = [
+    '''v=$(java -version 2>&1 | sed -n '1s/.*version "\([^"]*\)".*/\1/p') && [ -n "$v" ] && echo "e2e-version: java $v"''',
+    '''v=$(gradle --no-daemon --version | awk '/^Gradle /{print $2}') && [ -n "$v" ] && echo "e2e-version: gradle $v"''',
+    '''sed -i 's/junit-bom:[0-9][^"]*"/junit-bom:+"/; s/kotest-\([a-z-]*\):[0-9][^"]*"/kotest-\1:+"/' core/build.gradle.kts twin/build.gradle.kts libs/deep/build.gradle.kts kt/build.gradle.kts''',
+    '''for f in core/build.gradle.kts twin/build.gradle.kts libs/deep/build.gradle.kts kt/build.gradle.kts; do printf '\nconfigurations.all { resolutionStrategy.componentSelection.all { if (Regex("[-.](M|RC|CR|alpha|beta|ea|SNAPSHOT)([-.]?[0-9]+)*$", RegexOption.IGNORE_CASE).containsMatchIn(candidate.version)) reject("not a stable release") } }\n' >> "$f"; done''',
+    '''v=$(gradle --no-daemon -q :core:dependencyInsight --dependency org.junit.jupiter:junit-jupiter-api --configuration testRuntimeClasspath | sed -n '1s/^org.junit.jupiter:junit-jupiter-api:\([^ ]*\).*/\1/p') && [ -n "$v" ] && echo "e2e-version: junit-jupiter $v"''',
+    '''v=$(gradle --no-daemon -q :kt:dependencyInsight --dependency io.kotest:kotest-runner-junit5-jvm --configuration testRuntimeClasspath | sed -n '1s/^io.kotest:kotest-runner-junit5-jvm:\([^ ]*\).*/\1/p') && [ -n "$v" ] && echo "e2e-version: kotest $v"''',
+    '''printf 'package sample;\n\nimport static org.junit.jupiter.api.Assertions.assertTrue;\n\nimport java.util.List;\nimport org.junit.jupiter.api.DynamicTest;\nimport org.junit.jupiter.api.TestFactory;\n\nclass SameNameTest {\n    @TestFactory\n    List<DynamicTest> sameNames() {\n        return List.of(\n            DynamicTest.dynamicTest("same", () -> assertTrue(true)),\n            DynamicTest.dynamicTest("same", () -> assertTrue(true)),\n            DynamicTest.dynamicTest("pair", () -> assertTrue(false, "e2e-pair")),\n            DynamicTest.dynamicTest("pair", () -> assertTrue(true)));\n    }\n}\n' > core/src/test/java/sample/SameNameTest.java''',
+]

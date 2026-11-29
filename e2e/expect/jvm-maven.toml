@@ -7,17 +7,20 @@
 # twin: a class of core's name: adds (e2e-twin-adds, 12) and twinFails (e2e-twin, 17) fail, placed in twin's file.
 # spock: adds two numbers and doubles 2 pass, add fails (14) and doubles 3 (25) fail (Spock's first line is its own
 #   "Condition not satisfied:", the test's message comes after it), skipped skips ("not this week"); Surefire also writes
-#   the data-driven feature "doubles #value" itself, a pass, once per run of the class: one result.
+#   the data-driven feature "doubles #value" itself as a passed case on each run of the feature: its first run and the
+#   rerun of its failed iteration, two cases (progon keeps every case Surefire writes as a result: only Surefire tells
+#   a retry, by flakyFailure and rerunFailure).
+# app: usesCore passes; app needs core (a reactor dependency): -pl app -am tests core too.
 project = "jvm-maven"
 
 [[row]]
 kind = "unit"
 verdict = "FAILED"
 exit = 1
-passed = 7
+passed = 9
 failed = 7
 skipped = 2
-versions = ["java", "maven", "junit-jupiter", "spock"]
+versions = ["java", "maven", "junit-jupiter", "spock", "groovy"]
 stable = true
 console = ["progon: build tool mvn"]
 [[row.failure]]
@@ -69,10 +72,10 @@ reason = "not this week"
 kind = "verify"
 verdict = "FAILED"
 exit = 1
-passed = 8
+passed = 10
 failed = 8
 skipped = 2
-versions = ["java", "maven", "junit-jupiter", "spock"]
+versions = ["java", "maven", "junit-jupiter", "spock", "groovy"]
 stable = true
 console = ["progon: build tool mvn"]
 [[row.failure]]
@@ -134,7 +137,7 @@ exit = 0
 passed = 1
 failed = 0
 skipped = 0
-versions = ["java", "maven", "junit-jupiter", "spock"]
+versions = ["java", "maven", "junit-jupiter", "spock", "groovy"]
 stable = true
 console = ["progon: build tool mvn"]
 
@@ -147,7 +150,7 @@ exit = 1
 passed = 0
 failed = 0
 skipped = 0
-versions = ["java", "maven", "junit-jupiter", "spock"]
+versions = ["java", "maven", "junit-jupiter", "spock", "groovy"]
 stable = true
 console = ["progon: build tool mvn"]
 
@@ -155,7 +158,7 @@ console = ["progon: build tool mvn"]
 kind = "partial"
 verdict = "FAILED"
 exit = 1
-passed = 7
+passed = 9
 failed = 6
 skipped = 2
 versions = ["maven"]
@@ -190,7 +193,6 @@ name = "(build)"
 suite = "twin"
 file = "twin/src/test/java/sample/Broken.java"
 line = 5
-message = "cannot find symbol"
 [[row.skip]]
 name = "skipped"
 suite = "sample.CalcTest"
@@ -208,7 +210,7 @@ passed = 0
 failed = 0
 skipped = 0
 failed_stages = ["test"]
-stage_reason = "Could not find the selected project in the reactor: nope"
+stage_reason = "nope"
 
 # A unit test that is not there, with Failsafe in the goals: no integration test runs in its place
 [[row]]
@@ -254,28 +256,89 @@ versions = ["maven"]
 name = "(build)"
 suite = "spock"
 file = "spock/src/test/groovy/sample/spock/Broken.groovy"
-line = 6
+line = 4
 
 # One flaky test over the project's failOnFlakeCount: Maven only logs it, the run fails on it with the other results
 [[row]]
 kind = "flakes"
 verdict = "INFRASTRUCTURE FAILURE"
 exit = 2
-passed = 7
+passed = 9
 failed = 7
 skipped = 2
 versions = ["maven"]
 failed_stages = ["test"]
-stage_reason = "There is 1 flake and failOnFlakeCount is set to 1."
+stage_reason = "Surefire on core"
 
-# twin's test JVM exits in the middle of its tests: core's and spock's results stay, the crash fails the run
+# twin's test JVM exits in its second class (alphabetical: CalcTest, then CrashTest): twin's two failures and core's
+# and spock's results stay, the crash fails the run
 [[row]]
 kind = "crash"
 verdict = "INFRASTRUCTURE FAILURE"
 exit = 2
-passed = 7
-failed = 5
+passed = 9
+failed = 7
 skipped = 2
 versions = ["maven"]
 failed_stages = ["test"]
-stage_reason = "The forked VM terminated without properly saying goodbye"
+stage_reason = "Maven goal test on project twin"
+
+# twin's Surefire writes no XML: its two failures are in no report, and the reports alone would be green for it
+[[row]]
+kind = "noxml"
+verdict = "INFRASTRUCTURE FAILURE"
+exit = 2
+passed = 9
+failed = 5
+skipped = 2
+versions = ["maven", "junit-jupiter", "spock", "groovy"]
+stable = true
+failed_stages = ["test"]
+stage_reason = "the JUnit reports hold"
+
+# An integration test that is not there: no unit test runs in its place
+[[row]]
+kind = "verify"
+args = ["--", "-Dit.test=AbsentIT"]
+selection = "-Dit.test=AbsentIT"
+verdict = "NOT GREEN (no test executed)"
+exit = 1
+passed = 0
+failed = 0
+skipped = 0
+versions = ["maven"]
+
+# A unit test and an integration test: CalcTest#adds passes in core and fails in twin (e2e-twin-adds), and
+# integrationFails fails
+[[row]]
+kind = "verify"
+args = ["--", "-Dtest=CalcTest#adds", "-Dit.test=CalcIT#integrationFails"]
+selection = "-Dtest=CalcTest#adds -Dit.test=CalcIT#integrationFails"
+verdict = "FAILED"
+exit = 1
+passed = 1
+failed = 2
+skipped = 0
+versions = ["maven"]
+[[row.failure]]
+name = "adds"
+file = "twin/src/test/java/sample/CalcTest.java"
+line = 12
+message = "e2e-twin-adds"
+[[row.failure]]
+name = "integrationFails"
+file = "core/src/test/java/sample/CalcIT.java"
+line = 16
+message = "e2e-it"
+
+# app with the module it needs (-am): core's CalcTest#adds and app's AppTest pass (twin is not in the reactor)
+[[row]]
+kind = "unit"
+args = ["--", "-pl", "app", "-am", "-Dtest=CalcTest#adds,AppTest"]
+selection = "-Dtest=CalcTest#adds,AppTest -pl app -am"
+verdict = "GREEN"
+exit = 0
+passed = 2
+failed = 0
+skipped = 0
+versions = ["maven"]
