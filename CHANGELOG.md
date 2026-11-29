@@ -6,6 +6,10 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
+### Unreleased
+
+- Added: the acceptance set, `e2e/run.sh` (e2e/README.md): a real project for every adapter and mutation tool (the client's samples and projects of its own, plus pinned external repositories), run through progon on the VMs with the latest tool versions, each run printing the versions it used, and compared with expectations written from the tests' design: verdict and exit, counters, failures with file, line and the first message line, skips with reason, mutants by status and place, `--since` on a known change; one table, exit 1 on any mismatch, and no run at all while an adapter has no project (progon-50)
+
 ### 0.7.0 - 2026-11-29
 
 - Added: `progon <command> --help` (or `-h`) and `progon help <command>` print that command's arguments for `show`, `status`, `wait`, `cancel`, `list`, `check`, `update` and `version`, before any configuration is read; `progon <project> <kind> --help` prints the run usage (after `--` it stays the test tool's); a reference that starts with `-` is refused as an option, never looked up as a run id (`progon wait --help` said "no run or group matches '--help'"); in `show` `-h` is help in an option's place, `--json` aside (`show <run> --skipped -h` and `show <run> --skipped --json -h` filter by `-h`), and after `--` nothing is read as a view (`show <run> --skipped -- --slow`, `show <run> -- --failed` for a test so named); `show --help` shows the views of a run and of a group apart; `--profile= F` and `--profile F` both take `F` as the profile, also when it is `--help`; `progon help wait`, `progon help start` and the runbook show waiting for several runs with one `progon wait <run> <run>...` instead of a polling loop (progon-28)

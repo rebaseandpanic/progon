@@ -2,7 +2,9 @@
 
 Unit tests cover parsing and orchestration logic with real tool output. A
 change to the runner script, the progon-server protocol client or an adapter's commands is
-verified with a real run of a sample project.
+verified with a real run of a sample project. The acceptance set ([e2e/README.md](../../e2e/README.md),
+`e2e/run.sh`) runs most of the samples below, with the latest tool versions, and compares them with their
+expectations in one command; the steps here are for what it does not cover.
 
 1. Configure progon (see [configuration.md](configuration.md)).
 2. From `client/`, put a sample under git in a scratch directory:

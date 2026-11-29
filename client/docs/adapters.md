@@ -265,3 +265,6 @@ to local paths; see `gomutants.py`), and `split_units` when `--since` selects un
 3. Tests for `collect`, the narrowing and the awk filter against those fixtures.
 4. A section in [profiles.md](profiles.md) with the options, selection and
    narrowing, and its terse form in [project-setup.md](project-setup.md).
+5. Its project in the acceptance set ([e2e/README.md](../../e2e/README.md)): a profile `e2e/.progon/<name>.toml`
+   that uses the tool's latest version and prints it, and `e2e/expect/<name>.toml` with the outcomes its tests are
+   designed to give, written before the first run. `e2e/run.sh` refuses to run while an adapter has no project.

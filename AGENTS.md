@@ -78,6 +78,7 @@ separately and released with tags `client-vX.Y.Z` and `server-vX.Y.Z`.
   | `client/docs/model.md` | verdicts and the normalized `report.json` |
   | `client/docs/adapters.md` | the adapter contract |
   | `client/docs/verification.md` | checking a change on real VMs |
+  | `e2e/README.md` | the acceptance set: its projects, expectations and `e2e/run.sh` |
   | `server/docs/install.md` | installing progon-server on a VM |
   | `server/docs/protocol.md` | protocol 1 between client and server |
   | `AGENTS.md` | this file: layout, rules, build, tests |
@@ -117,7 +118,7 @@ where `.progon/` is found:
 | unit (client) | enabled | stdlib unittest over the core and the adapters, with real tool output as fixtures | `progon client unit` | `progon client unit tests.test_go_adapter` (modules, classes or test ids) | `client/tests/` |
 | unit (server) | enabled | stdlib unittest of `progon_server` through its command line, with Docker, broker and preparation replaced by doubles | `progon server unit` | `progon server unit tests.test_runs` | `server/tests/` |
 | integration | not provided | — | — | — | — |
-| e2e | not provided | a real run on a VM is a manual verification (`client/docs/verification.md`, `server/docs/install.md` §5) | — | — | — |
+| e2e | enabled | the acceptance set: a real project per adapter and mutation tool, the latest tool versions, run through progon on the VMs and compared with expectations; before every release and when an adapter, the runner script or the protocol client changes, not per commit (`e2e/README.md`) | `e2e/run.sh` (`PROGON_VM_ROOT=<root>` for another root) | `e2e/run.sh <name>...` | `e2e/` |
 | smoke (image contract) | not provided | no image is shipped | — | — | — |
 | mutation | enabled for the client | mutmut 3.8.1, once at the end of a body of work | `progon client mutation "progon.<module>.<function>*"` | — | `.progon/client.toml` (`kind.mutation`), `client/setup.cfg` |
 | checks that read code | not provided | — | — | — | — |

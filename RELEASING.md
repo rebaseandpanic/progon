@@ -55,7 +55,9 @@ together.**
    needed), the entry has a subsection `#### Upgrade notes` (one level below
    the version heading, because versions are `###` here). A protocol change
    bumps both halves and adds both entries in the same commit.
-2. **Verify the release commit on real VMs** before it is tagged, as
+2. **Verify the release commit on real VMs** before it is tagged: run the acceptance set,
+   `e2e/run.sh` ([e2e/README.md](e2e/README.md)), which must end with exit 0 (a mismatch is fixed in the adapter, or
+   in the expectation when the expectation was wrong, with the reason), and what the change needs beyond it as
    [client/docs/verification.md](client/docs/verification.md) describes; for
    the server, build it from that commit and install it on a VM first
    ([server/docs/install.md](server/docs/install.md) §4, §5). A problem found

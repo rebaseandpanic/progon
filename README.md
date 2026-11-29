@@ -199,6 +199,7 @@ so a client needs one address.
 | [client/docs/model.md](client/docs/model.md) | tools | verdicts and the normalized `report.json` |
 | [client/docs/adapters.md](client/docs/adapters.md) | contributors | adding a test stack or mutation tool |
 | [client/docs/verification.md](client/docs/verification.md) | contributors | checking a change on real VMs |
+| [e2e/README.md](e2e/README.md) | contributors, maintainers | the acceptance set: a real project per adapter, run on the VMs with `e2e/run.sh` |
 | [server/docs/install.md](server/docs/install.md) | operators | installing progon-server on a VM |
 | [server/docs/protocol.md](server/docs/protocol.md) | contributors | protocol 1 between client and server |
 | [AGENTS.md](AGENTS.md) | contributors | layout, rules, build and tests of this repository |
