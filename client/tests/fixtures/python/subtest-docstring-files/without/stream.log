@@ -1,4 +1,20 @@
 PROGON-FILE ./test_page_review.py
+refresh (cache.v2)
+test_other (__main__.Diagnostics.test_other) ... ok
+test_plain (__main__.Diagnostics.test_plain) ... FAIL
+test_multiline_label (__main__.Labels.test_multiline_label)
+Reads rows (v2). ... 
+  test_multiline_label (__main__.Labels.test_multiline_label) [reading
+retry ... after backoff]
+Reads rows (v2). ... FAIL
+test_param (__main__.Labels.test_param)
+Reads rows. ... 
+  test_param (__main__.Labels.test_param) (s='a ... b')
+Reads rows. ... FAIL
+test_skipped_label (__main__.Labels.test_skipped_label)
+Reads rows (v2). ... 
+  test_skipped_label (__main__.Labels.test_skipped_label) [reading ... skipped rows]
+Reads rows (v2). ... FAIL
 test_marked_pages (__main__.PageReview.test_marked_pages)
 A mark reads only the pages at their marked revision. ... 
   test_marked_pages (__main__.PageReview.test_marked_pages) [b]
@@ -22,6 +38,46 @@ Reads rows (v2). ...
 Reads rows (v2). ... FAIL
 test_shared_b (__main__.SharedDoc.test_shared_b)
 Reads rows (v2). ... ok
+
+======================================================================
+FAIL: test_plain (__main__.Diagnostics.test_plain)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "./test_page_review.py", line 55, in test_plain
+    self.assertTrue(review.readable("b"), "e2e-diag")
+    ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: False is not true : e2e-diag
+
+======================================================================
+FAIL: test_multiline_label (__main__.Labels.test_multiline_label) [reading
+retry ... after backoff]
+Reads rows (v2).
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "./test_page_review.py", line 70, in test_multiline_label
+    self.assertTrue(review.readable("b"), "e2e-multiline")
+    ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: False is not true : e2e-multiline
+
+======================================================================
+FAIL: test_param (__main__.Labels.test_param) (s='a ... b')
+Reads rows.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "./test_page_review.py", line 75, in test_param
+    self.assertTrue(review.readable("b"), "e2e-param")
+    ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: False is not true : e2e-param
+
+======================================================================
+FAIL: test_skipped_label (__main__.Labels.test_skipped_label) [reading ... skipped rows]
+Reads rows (v2).
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "./test_page_review.py", line 65, in test_skipped_label
+    self.assertTrue(review.readable("b"), "e2e-skiplabel")
+    ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: False is not true : e2e-skiplabel
 
 ======================================================================
 FAIL: test_marked_pages (__main__.PageReview.test_marked_pages) [b]
@@ -74,8 +130,8 @@ Traceback (most recent call last):
 AssertionError: False is not true : e2e-shared b
 
 ----------------------------------------------------------------------
-Ran 7 tests in 0.002s
+Ran 12 tests in 0.003s
 
-FAILED (failures=5)
+FAILED (failures=9)
 
 PROGON-EXIT 1

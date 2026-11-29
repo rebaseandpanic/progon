@@ -446,6 +446,7 @@ class UnittestRunnerTest(unittest.TestCase):
                 for marker in ("Ran 2 tests", "ERROR: test_a_raises", "FAIL: test_b_runs", "FAILED (failures=1, errors=1)"):
                     self.assertIn(marker, run.stderr)
         facts = [json.loads(line) for line in (root / "facts.jsonl").read_text().splitlines()]
+        facts = [f for f in facts if f["kind"] == "outcome" and f["outcome"] in ("fail", "error")]
         self.assertEqual([f["message"].splitlines()[0] for f in facts],
                          ["agg_test.Aggregate: e2e-aggregate", "AssertionError: 1 != 2 : e2e-second"])
 
@@ -473,10 +474,55 @@ class UnittestRunnerTest(unittest.TestCase):
                     self.assertIn("e2e-%s-%d" % (module, value),
                                   failed[("%s_test" % module, "TestAPI.test_values (value=%d)" % value)])
         for fact in map(json.loads, facts.read_text().splitlines()):
+            if fact["kind"] != "outcome":
+                continue
             with self.subTest(fact=fact["id"]):
                 self.assertTrue(all(Path(frame[0]).is_absolute() for frame in fact["frames"]), fact["frames"])
                 self.assertTrue(any(frame[0] == str(root / "src" / "tests" / fact["id"].split(".")[0]) + ".py"
                                     for frame in fact["frames"]), fact["frames"])
+
+    def test_each_outcome_is_recorded_and_a_run_says_how_many(self):
+        root = self.project({"o_test.py": (
+            "import unittest\n"
+            "class T(unittest.TestCase):\n"
+            "    def test_ok(self):\n"
+            "        pass\n"
+            "    @unittest.skip('e2e-why')\n"
+            "    def test_skip(self):\n"
+            "        pass\n"
+            "    @unittest.expectedFailure\n"
+            "    def test_xfail(self):\n"
+            "        self.fail()\n"
+            "    @unittest.expectedFailure\n"
+            "    def test_xpass(self):\n"
+            "        pass\n"
+            "    def test_error(self):\n"
+            "        raise KeyError('e2e')\n"
+            "    def test_subs(self):\n"
+            "        for i in (1, 2):\n"
+            "            with self.subTest(i=i):\n"
+            "                self.assertEqual(i, 1)\n")})
+        facts = root / "facts.jsonl"
+        run = self.run_runner(root, ["discover", "-p", "*_test.py", "-v"], facts)
+        self.assertEqual(run.returncode, 1, run.stderr)
+        records = [json.loads(line) for line in facts.read_text().splitlines()]
+        outcomes = sorted((r["id"], r["outcome"], r["parent"], r["reason"]) for r in records if r["kind"] == "outcome")
+        self.assertEqual(outcomes, [
+            ("o_test.T.test_error", "error", None, None), ("o_test.T.test_ok", "pass", None, None),
+            ("o_test.T.test_skip", "skip", None, "e2e-why"), ("o_test.T.test_subs (i=2)", "fail", "o_test.T.test_subs", None),
+            ("o_test.T.test_xfail", "xfail", None, None), ("o_test.T.test_xpass", "xpass", None, None)])
+        done = [r for r in records if r["kind"] == "done"]
+        self.assertEqual([(d["records"], d["testsRun"]) for d in done], [(6, 6)])
+        stream = "PROGON-FILE .\n" + run.stderr + "\nPROGON-EXIT 1\n"
+        tests = {t["name"]: t for t in parse_stream(stream, by_module=True, facts=read_facts(facts))}
+        self.assertEqual({n: (t["status"], t["rawStatus"]) for n, t in tests.items()}, {
+            "T.test_ok": (model.PASSED, "ok"), "T.test_skip": (model.SKIPPED, "skipped"),
+            "T.test_xfail": (model.PASSED, "expected"), "T.test_xpass": (model.FAILED, "unexpected"),
+            "T.test_error": (model.FAILED, "ERROR"), "T.test_subs (i=2)": (model.FAILED, "FAIL")})
+        self.assertEqual(tests["T.test_subs (i=2)"]["extra"], {"subtestOf": "T.test_subs"})
+        self.assertEqual(tests["T.test_skip"]["message"], "e2e-why")
+        self.assertEqual(tests["T.test_xpass"]["message"], "unexpected success")
+        self.assertIn("KeyError: 'e2e'", tests["T.test_error"]["message"])
 
     def test_a_place_is_from_the_snapshots_root_with_a_workdir_too(self):
         root = self.project({"facts.jsonl": json.dumps(

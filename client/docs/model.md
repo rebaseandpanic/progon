@@ -50,7 +50,9 @@ run or when the tool wrote no report; `baseline` is `null` without
 skipped}, tests_without}` (only `holds` and `line` when the baseline did not run). It holds when the run is green
 with the patch, red without it, and `fail_to_pass` (the tests that passed with the patch and fail without it; a failed
 subtest stands for its test) is not empty: failures without the patch that no test of the main run answers for are
-named in `line`, which says it does not hold.
+named in `line`, which says it does not hold. When either run has a test named only by where its line stands
+(`extra.unsure`: unittest's text read without the runner's records), the two runs cannot be matched surely:
+`undecided` is true, `holds` false, `fail_to_pass` empty, and `line` says `CANNOT TELL` and names those tests.
 
 `meta.state` is present for a `--full --baseline` run of an adapter with incremental state (see
 [profiles.md](profiles.md#incremental-state)): the files given to this run from an
@@ -110,6 +112,7 @@ Test records follow [CTRF](https://ctrf.io) test objects. Every record has
 | `extra.output` | the last output lines of the test (Go: up to 50, without a goroutine dump) |
 | `extra.parent`, `extra.hasChildren`, `extra.descendantFailed` | the subtest tree (Go) |
 | `extra.subtestOf` | the test a Python `subTest` belongs to |
+| `extra.unsure` | a unittest test read from the text, named only by where its line stands |
 | `extra.attempts`, `extra.flaky` | how many times a retried test ran, and whether it passed after a failed attempt (JUnit `flakyFailure`/`rerunFailure`: Surefire, nextest) |
 
 **Counting.** A test with subtests is a container: only its leaves count. It
@@ -226,7 +229,8 @@ In this order, the first that applies:
 5. a mutation run without a measured mutant (Killed, Survived or Timeout):
    `NOT GREEN (no mutant measured)` (1);
 6. incomplete tests (`other`): `NOT GREEN (incomplete tests)` (1);
-7. a baseline that does not hold: `BASELINE NOT CONFIRMED` (1);
+7. a baseline that does not hold: `BASELINE NOT CONFIRMED` (1); one that cannot tell:
+   `BASELINE NOT CONFIRMED (cannot tell)` (1);
 8. otherwise `GREEN` (0).
 
 A test run whose test command exited non-zero, or left an empty exit file,

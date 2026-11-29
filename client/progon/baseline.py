@@ -23,6 +23,17 @@ def compare(adapter, results, plan, runner_stages, tests_with):
     passed_with = {_key(t) for t in tests_with if model.is_counted(t) and t["status"] == model.PASSED}
     failed_without = {_key(t) for t in tests_without if model.is_counted(t) and t["status"] == model.FAILED}
     fail_to_pass = sorted(passed_with & failed_without)
+    unsure = sorted({"%s %s" % _key(t) for t in list(tests_with) + list(tests_without)
+                     if model.is_counted(t) and (t.get("extra") or {}).get("unsure")})
+    totals = {"passed": without_totals["passed"], "failed": without_totals["failed"],
+              "skipped": without_totals["skipped"]}
+    if unsure:
+        # a test named by where its line stands may be another test's: no match of the two runs is sure
+        shown = ", ".join(unsure[:3]) + (" and %d more" % (len(unsure) - 3) if len(unsure) > 3 else "")
+        return {"holds": False, "undecided": True,
+                "line": "baseline: CANNOT TELL — the text of unittest names %d test(s) only by where their lines "
+                        "stand (%s): progon's runner recorded no outcomes for them" % (len(unsure), shown),
+                "fail_to_pass": [], "without": totals, "tests_without": tests_without}
     green_with = with_totals["failed"] == 0 and with_totals["passed"] > 0
     red_without = without_totals["failed"] > 0
     # it holds when tests that pass with the patch fail without it: a failure without it that no test of the main run
@@ -45,9 +56,7 @@ def compare(adapter, results, plan, runner_stages, tests_with):
                          "without it: %s)" % (without_totals["failed"], shown))
         line = "baseline: DOES NOT HOLD — " + ", ".join(parts)
     return {"holds": holds, "line": line, "fail_to_pass": ["%s %s" % k for k in fail_to_pass],
-            "without": {"passed": without_totals["passed"], "failed": without_totals["failed"],
-                        "skipped": without_totals["skipped"]},
-            "tests_without": tests_without}
+            "without": totals, "tests_without": tests_without}
 
 
 def _key(test):

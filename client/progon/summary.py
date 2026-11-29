@@ -52,7 +52,7 @@ def verdict(report):
     if overall["other"]:
         return EXIT_TESTS_FAILED, "NOT GREEN (incomplete tests)"
     if baseline is not None and not baseline["holds"]:
-        return EXIT_TESTS_FAILED, "BASELINE NOT CONFIRMED"
+        return EXIT_TESTS_FAILED, "BASELINE NOT CONFIRMED" + (" (cannot tell)" if baseline.get("undecided") else "")
     return EXIT_GREEN, "GREEN"
 
 

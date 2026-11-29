@@ -401,7 +401,8 @@ the snapshot root when the image has git, else `patch -R -p1`, so the patch is r
 and must revert cleanly) and runs the same selection again; the baseline holds when the run is green with
 the patch, red without it, and some test that passed with the patch fails without it (`fail_to_pass`; a failed
 subtest stands for its test): failures without the patch that no test of the main run answers for are named, and
-the baseline does not hold (`BASELINE NOT CONFIRMED`, exit 1, otherwise). Not with `--split`.
+the baseline does not hold (`BASELINE NOT CONFIRMED`, exit 1, otherwise); unittest tests read from the text
+without the runner's records and named only by where their lines stand make it `CANNOT TELL`. Not with `--split`.
 
 ## Go adapter keys
 
@@ -564,7 +565,7 @@ scenario) on VSTest; xUnit v3, MSTest, NUnit and TUnit in MTP mode; MSTest and T
 
 | Key | Default | Meaning |
 |---|---|---|
-| `mode` | `"unittest-files"` | `unittest-files`: each matching file runs on its own (`python3 <file> -v`, the file calls `unittest.main()`); `unittest-discover`: `python3 -m unittest discover` (narrowed: `python3 -m unittest -v <names>`; a test with a docstring is named by its id, so is a subtest of it (its id, its message in brackets and its parameters, its test the one it belongs to), in both unittest modes, a test that writes to stderr is still read, and a run where unittest's `Ran N` exceeds the tests read fails as `(unparsed tests)` instead of staying green); `pytest`: `python3 -m pytest -v` with a JUnit report (pytest's exit 5, no tests collected, is "no test executed" when its JUnit report says zero tests and pytest's summary line counts no test that ran (`4 deselected in 0.07s`, `4 deselected, 1 warning in ...`, `no tests ran in ...`, framed or, quiet, not) and nothing stopped it (`!!!`); a run a plugin stopped with 5, or one whose report holds tests, fails the `pytest` stage; any other exit without a failed test fails the run). Both unittest modes run through progon's runner, the same run and output, which also records each failure's exception before unittest formats it (client/docs/adapters.md) |
+| `mode` | `"unittest-files"` | `unittest-files`: each matching file runs on its own (`python3 <file> -v`, the file calls `unittest.main()`); `unittest-discover`: `python3 -m unittest discover` (narrowed: `python3 -m unittest -v <names>`; each test and subtest is named by its id from the runner's records (a subtest: its message in brackets and its parameters, its test the one it belongs to), whatever the text shows, in both unittest modes; without them the text is read, and a test that writes to stderr is still read, and a run where unittest's `Ran N` exceeds the tests read fails as `(unparsed tests)` instead of staying green); `pytest`: `python3 -m pytest -v` with a JUnit report (pytest's exit 5, no tests collected, is "no test executed" when its JUnit report says zero tests and pytest's summary line counts no test that ran (`4 deselected in 0.07s`, `4 deselected, 1 warning in ...`, `no tests ran in ...`, framed or, quiet, not) and nothing stopped it (`!!!`); a run a plugin stopped with 5, or one whose report holds tests, fails the `pytest` stage; any other exit without a failed test fails the run). Both unittest modes run through progon's runner, the same run and output, which also records each outcome and each failure's exception as unittest holds them (client/docs/adapters.md) |
 | `start` | `"."` | directory searched for test files (files and discover modes) |
 | `pattern` | `"*_test.py"` (files), `"test*.py"` (discover) | file name pattern |
 | `python` | `"python3"` | interpreter |

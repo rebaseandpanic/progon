@@ -45,5 +45,34 @@ class SharedDoc(unittest.TestCase):
         self.assertTrue(review.readable("b"), "e2e-loud")
 
 
+
+class Diagnostics(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        print("refresh (cache.v2)", file=sys.stderr)  # a line that looks like a test's header
+
+    def test_plain(self):
+        self.assertTrue(review.readable("b"), "e2e-diag")
+
+    def test_other(self):
+        self.assertTrue(review.readable("a"))
+
+
+class Labels(unittest.TestCase):
+    def test_skipped_label(self):
+        """Reads rows (v2)."""
+        with self.subTest("reading ... skipped rows"):
+            self.assertTrue(review.readable("b"), "e2e-skiplabel")
+
+    def test_multiline_label(self):
+        """Reads rows (v2)."""
+        with self.subTest("reading\nretry ... after backoff"):
+            self.assertTrue(review.readable("b"), "e2e-multiline")
+
+    def test_param(self):
+        """Reads rows."""
+        with self.subTest(s="a ... b"):
+            self.assertTrue(review.readable("b"), "e2e-param")
+
 if __name__ == "__main__":
     unittest.main()

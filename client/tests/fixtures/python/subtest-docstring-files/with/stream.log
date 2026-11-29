@@ -1,4 +1,13 @@
 PROGON-FILE ./test_page_review.py
+refresh (cache.v2)
+test_other (__main__.Diagnostics.test_other) ... ok
+test_plain (__main__.Diagnostics.test_plain) ... ok
+test_multiline_label (__main__.Labels.test_multiline_label)
+Reads rows (v2). ... ok
+test_param (__main__.Labels.test_param)
+Reads rows. ... ok
+test_skipped_label (__main__.Labels.test_skipped_label)
+Reads rows (v2). ... ok
 test_marked_pages (__main__.PageReview.test_marked_pages)
 A mark reads only the pages at their marked revision. ... ok
 test_noisy_pages (__main__.PageReview.test_noisy_pages)
@@ -16,7 +25,7 @@ test_shared_b (__main__.SharedDoc.test_shared_b)
 Reads rows (v2). ... ok
 
 ----------------------------------------------------------------------
-Ran 7 tests in 0.000s
+Ran 12 tests in 0.001s
 
 OK
 

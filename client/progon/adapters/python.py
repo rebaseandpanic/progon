@@ -31,12 +31,12 @@ FILE_MARK = "PROGON-FILE "
 EXIT_MARK = "PROGON-EXIT "
 SEPARATOR = "=" * 70
 DASHES = "-" * 70
-RESULT_RE = re.compile(r"^(?P<desc>\S.*?) \.\.\. (?P<result>ok|FAIL|ERROR|skipped(?: (?P<reason>.*))?|expected failure|unexpected success)$")
+RESULT_RE = re.compile(r"^(?P<desc>\S.*?) \.\.\. (?P<result>ok|FAIL|ERROR|skipped (?P<reason>'.*'|\".*\")|expected failure|unexpected success)$")
 # A test whose result line is still open: it is running, or its subtests follow.
 # Output of the test body (stderr, prints) may follow the dots on the same line.
 OPEN_RE = re.compile(r"^(?P<desc>\S.*?) \.\.\. ?(?P<noise>.*)$")
 # The result alone on a line: the test wrote to the stream between its name and its result.
-BARE_RESULT_RE = re.compile(r"^(?P<result>ok|FAIL|ERROR|skipped(?: (?P<reason>.*))?|expected failure|unexpected success)$")
+BARE_RESULT_RE = re.compile(r"^(?P<result>ok|FAIL|ERROR|skipped (?P<reason>'.*'|\".*\")|expected failure|unexpected success)$")
 # A test with a docstring is printed as two lines: `test_x (mod.Class.test_x)`, then `First docstring line ... ok`.
 HEADER_RE = re.compile(r"^\S+ \([\w.]+\)$")
 # So is a subtest of such a test, its header indented: `  test_x (mod.Class.test_x) [b] (i=2)`, then the docstring's
@@ -458,29 +458,122 @@ REPO_PREFIX = "/work/repo/"
 FACTS_FILE = "unittest-facts.jsonl"
 
 
+class Facts(dict):
+    """{(file, test id): [(message, place), ...]}: the failures progon's unittest runner recorded, in the order it
+    recorded them (a test with subtests fails once per failing subtest, each with its own id). `outcomes`: {file:
+    [outcome record, ...]} for each file ("" in discover mode) all of whose runs recorded every outcome."""
+
+    def __init__(self):
+        super().__init__()
+        self.outcomes = {}
+
+
+def _fact_place(frames):
+    place = (None, None)
+    for frame in frames or []:  # the deepest frame in the repository
+        if not (isinstance(frame, list) and len(frame) == 2 and isinstance(frame[0], str)):
+            continue
+        path_, number = frame
+        if path_.startswith(REPO_PREFIX):
+            place = (posixpath.normpath(path_[len(REPO_PREFIX):]), number)
+    return place
+
+
+def _fact_file(record):
+    return posixpath.normpath(record["file"]) if record.get("file") else ""
+
+
 def read_facts(path):
-    """{(file, test id): [(message, place), ...]} of the failures progon's unittest runner recorded, in the order it
-    recorded them (a test with subtests fails once per failing subtest, each with its own id); {} without them."""
-    facts = {}
+    """The records of progon's unittest runner (python_unittest_runner.py) → Facts; empty without them."""
+    facts = Facts()
     if not Path(path).is_file():
         return facts
+    runs = {}  # (file, run) → [outcomes, done]
     for line in Path(path).read_text(errors="replace").splitlines():
         try:
-            fact = json.loads(line)
+            record = json.loads(line)
         except ValueError:
             continue
-        if not isinstance(fact, dict) or not isinstance(fact.get("id"), str):
+        if not isinstance(record, dict) or not isinstance(record.get("file", ""), str):
             continue
-        place = (None, None)
-        for frame in fact.get("frames") or []:  # the deepest frame in the repository
-            if not (isinstance(frame, list) and len(frame) == 2 and isinstance(frame[0], str)):
+        kind = record.get("kind")
+        if kind == "done":
+            runs.setdefault((_fact_file(record), record.get("run")), [[], None])[1] = record
+            continue
+        if not isinstance(record.get("id"), str):
+            continue
+        if kind == "outcome":
+            if record.get("outcome") not in OUTCOMES or not isinstance(record.get("desc"), str):
                 continue
-            path_, number = frame
-            if path_.startswith(REPO_PREFIX):
-                place = (posixpath.normpath(path_[len(REPO_PREFIX):]), number)
-        key = (posixpath.normpath(fact.get("file")) if fact.get("file") else "", fact["id"])
-        facts.setdefault(key, []).append((fact.get("message") or None, place))
+            runs.setdefault((_fact_file(record), record.get("run")), [[], None])[0].append(record)
+            if record["outcome"] not in ("fail", "error"):
+                continue
+        key = (_fact_file(record), record["id"])
+        facts.setdefault(key, []).append((record.get("message") or None, _fact_place(record.get("frames"))))
+    complete = {}
+    for (file, _), (outcomes, done) in runs.items():
+        whole = done is not None and done.get("records") == len(outcomes) and isinstance(done.get("testsRun"), int)
+        if file in complete and complete[file] is None:
+            continue
+        if not whole:
+            complete[file] = None  # a run of this file without all its outcomes: its text is read
+            continue
+        entry = complete.setdefault(file, [[], 0])
+        entry[0].extend(outcomes)
+        entry[1] += done["testsRun"]
+    facts.outcomes = {file: entry for file, entry in complete.items() if entry is not None}
     return facts
+
+
+# the runner's outcome → (status, unittest's result word, as the text has it)
+OUTCOMES = {"pass": (model.PASSED, "ok"), "xfail": (model.PASSED, "expected"), "skip": (model.SKIPPED, "skipped"),
+            "fail": (model.FAILED, "FAIL"), "error": (model.FAILED, "ERROR"), "xpass": (model.FAILED, "unexpected")}
+
+
+def _id_short(test_id):
+    """`pkg.mod.Class.test_x` → `Class.test_x`; a class or module fixture's (`setUpClass (pkg.mod.Class)`) as the text
+    names it."""
+    if " (" in test_id:
+        return _short_name(test_id)
+    parts = test_id.split(".")
+    return ".".join(parts[-2:])
+
+
+def _id_module(test_id):
+    if " (" in test_id:
+        return _module_of(test_id)
+    parts = test_id.split(".")
+    return ".".join(parts[:-2]) if len(parts) > 2 else None
+
+
+def _from_outcomes(records, file, by_module, details):
+    """The tests of a file's complete outcome records: each named by its id (a subtest by its test's and what unittest
+    adds to it: its message in brackets, its parameters), whatever the text shows."""
+    tests = []
+    for record in records:
+        parent = record.get("parent") if isinstance(record.get("parent"), str) else None
+        own = record["id"]
+        base = parent or own
+        name = _id_short(base) + (own[len(base):] if parent and own.startswith(parent) else
+                                  (" " + own if parent else ""))
+        name = name.replace("\n", "\\n")
+        status, raw = OUTCOMES[record["outcome"]]
+        message = trace = file_path = line_no = None
+        if status == model.SKIPPED:
+            message = record.get("reason") or None
+        elif status == model.FAILED:
+            _, body = details.get(_detail_key(record["desc"]), (None, []))
+            _, trace, file_path, line_no = _failure_fields(body)
+            if record["outcome"] == "xpass":
+                message = "unexpected success"
+            else:
+                message = _with_capture(record.get("message"), body)
+                file_path, line_no = _fact_place(record.get("frames"))
+        suite = (_id_module(base) or file) if by_module else file
+        tests.append(model.new_test(name, status, [suite], message=message, trace=trace, filePath=file_path,
+                                    line=line_no, rawStatus=raw,
+                                    extra={"subtestOf": _id_short(parent)} if parent else None))
+    return tests
 
 
 def _test_id(desc):
@@ -521,13 +614,23 @@ def _with_capture(message, body):
 def parse_stream(text, by_module=False, facts=None):
     """unittest verbose stream → tests. With `by_module` (discover mode) the suite is each test's module. `facts`
     (read_facts): a failure's message and place as unittest held them, where progon's runner recorded them; the
-    text of the report is read for the others."""
+    text of the report is read for the others. A file whose runs recorded every outcome (facts.outcomes) has its tests
+    from them; any other's are read from the text, and a test the text names only by where its line stands (a
+    docstring line, a result after output, a name that is no test id) is marked `extra.unsure`."""
     tests = []
     for file, lines, exit_code in _split_blocks(text):
         first_index = len(tests)
         details = _details(lines)
-        results = []  # (description, result, skip reason)
+        recorded = getattr(facts, "outcomes", {}).get("" if by_module else posixpath.normpath(file))
+        if recorded is not None:
+            from_records = _from_outcomes(recorded[0], file, by_module, details)
+            tests += from_records
+            _block_end(tests, first_index, file, lines, exit_code, ran=recorded[1], running=None, lost=0,
+                       executed=sum(1 for t in from_records if t["status"] != model.SKIPPED))
+            continue
+        results = []  # (description, result, skip reason, indented, named by its own id)
         open_desc = None
+        open_sure = False
         header = None
         sub_header = None  # the indented header of a subtest of a test with a docstring
         sub_open = None  # such a subtest whose result follows its output
@@ -543,20 +646,22 @@ def parse_stream(text, by_module=False, facts=None):
                 indented = line.startswith(" ")
                 if match:
                     desc = match.group("desc")
+                    sure = _test_id(desc) is not None
                     # the line after a header without its result is that test's docstring line, whatever it holds
-                    # (a docstring may hold parentheses: "Reads rows (v2).")
-                    if sub_header is not None and not indented:
+                    # (a docstring may hold parentheses: "Reads rows (v2)."); a line naming a test by its id is its own
+                    if sub_header is not None and not indented and not sure:
                         desc, indented = sub_header, True  # a subtest's docstring line: the result is the subtest's
-                    elif header is not None and not indented:
+                    elif header is not None and not indented and not sure:
                         desc = header
                 elif sub_open is not None:
-                    desc, match, indented = sub_open, bare, True
+                    desc, match, indented, sure = sub_open, bare, True, False
                 else:
-                    desc, match = open_desc, bare
+                    desc, match, sure = open_desc, bare, False
                 sub_header = sub_open = None
                 if indented and open_desc is not None:
                     sub_parents.add(open_desc)  # the parent gets no result line of its own
-                results.append((desc, match.group("result"), match.group("reason"), indented))
+                results.append((desc, match.group("result"), match.group("reason"), indented,
+                                sure and _test_id(desc) is not None))
                 header = None
                 if not indented:
                     top_level += 1
@@ -568,7 +673,7 @@ def parse_stream(text, by_module=False, facts=None):
                 continue
             if opened:
                 desc = opened.group("desc")
-                if header is not None:
+                if header is not None and _test_id(desc) is None:
                     desc = header
                 open_desc = desc
                 header = None
@@ -587,7 +692,7 @@ def parse_stream(text, by_module=False, facts=None):
                 header = None
         running = open_desc if ran is None else None
         executed = 0
-        for desc, result, reason, indented in results:
+        for desc, result, reason, indented, sure in results:
             name = _short_name(desc)
             message = trace = file_path = line_no = None
             if result in ("ok", "expected failure"):
@@ -608,35 +713,43 @@ def parse_stream(text, by_module=False, facts=None):
             if status != model.SKIPPED:
                 executed += 1
             suite = (_module_of(desc) or file) if by_module else file
+            extra = {"subtestOf": _parent_name(desc)} if indented else {}
+            if not sure:
+                extra["unsure"] = True  # named by where its line stands, not by its id
             tests.append(model.new_test(name, status, [suite], message=message, trace=trace, filePath=file_path,
-                                        line=line_no, rawStatus=result.split(" ", 1)[0],
-                                        extra={"subtestOf": _parent_name(desc)} if indented else None))
-        output_tail = "\n".join([l for l in lines if l.strip()][-OUTPUT_TAIL_LINES:])
-        lost = (ran - top_level - len(sub_parents)) if ran is not None else 0
-        if lost > 0:
-            tests.append(model.new_test("(unparsed tests)", model.FAILED, [file],
-                                        message="unittest ran %d tests, progon read the result of %d: %d lost (the "
-                                        "output of tests mixes into the result lines; run with args = [\"-b\"])"
-                                        % (ran, ran - lost, lost), rawStatus="count-mismatch",
-                                        extra={"output": output_tail}))
-        failed_here = any(t["status"] == model.FAILED for t in tests[first_index:])
-        if exit_code == 124:
-            name = _short_name(running) if running else "(file)"
-            tests.append(model.new_test(name, model.FAILED, [file],
-                                        message="the file exceeded the per-file timeout%s"
-                                        % (" while this test was running" if running else ""),
-                                        rawStatus="timeout", extra={"output": output_tail}))
-        elif running is not None and exit_code is None:
-            tests.append(model.new_test(_short_name(running), model.OTHER, [file], rawStatus="incomplete"))
-        elif ran is None and exit_code not in (0, None):
-            message, trace, file_path, line_no = _file_failure_fields(lines)
-            tests.append(model.new_test("(file)", model.FAILED, [file], message=message, trace=trace,
-                                        filePath=file_path, line=line_no, rawStatus="file-failed",
-                                        extra={"output": output_tail}))
-        elif exit_code not in (0, None) and not failed_here:
-            tests.append(model.new_test("(file)", model.FAILED, [file], message="exit %d without a failed test"
-                                        % exit_code, rawStatus="file-failed", extra={"output": output_tail}))
-        elif executed == 0:
-            tests.append(model.new_test("(file)", model.SKIPPED, [file], message="no test executed in this file",
-                                        rawStatus="no-tests"))
+                                        line=line_no, rawStatus=result.split(" ", 1)[0], extra=extra or None))
+        _block_end(tests, first_index, file, lines, exit_code, ran=ran, running=running, executed=executed,
+                   lost=(ran - top_level - len(sub_parents)) if ran is not None else 0)
     return tests
+
+
+def _block_end(tests, first_index, file, lines, exit_code, ran, running, executed, lost):
+    """What a file's tests do not say: lost results, a timeout, a test still running, a file that failed by itself
+    or ran no test."""
+    output_tail = "\n".join([l for l in lines if l.strip()][-OUTPUT_TAIL_LINES:])
+    if lost > 0:
+        tests.append(model.new_test("(unparsed tests)", model.FAILED, [file],
+                                    message="unittest ran %d tests, progon read the result of %d: %d lost (the "
+                                    "output of tests mixes into the result lines; run with args = [\"-b\"])"
+                                    % (ran, ran - lost, lost), rawStatus="count-mismatch",
+                                    extra={"output": output_tail}))
+    failed_here = any(t["status"] == model.FAILED for t in tests[first_index:])
+    if exit_code == 124:
+        name = _short_name(running) if running else "(file)"
+        tests.append(model.new_test(name, model.FAILED, [file],
+                                    message="the file exceeded the per-file timeout%s"
+                                    % (" while this test was running" if running else ""),
+                                    rawStatus="timeout", extra={"output": output_tail}))
+    elif running is not None and exit_code is None:
+        tests.append(model.new_test(_short_name(running), model.OTHER, [file], rawStatus="incomplete"))
+    elif ran is None and exit_code not in (0, None):
+        message, trace, file_path, line_no = _file_failure_fields(lines)
+        tests.append(model.new_test("(file)", model.FAILED, [file], message=message, trace=trace,
+                                    filePath=file_path, line=line_no, rawStatus="file-failed",
+                                    extra={"output": output_tail}))
+    elif exit_code not in (0, None) and not failed_here:
+        tests.append(model.new_test("(file)", model.FAILED, [file], message="exit %d without a failed test"
+                                    % exit_code, rawStatus="file-failed", extra={"output": output_tail}))
+    elif executed == 0:
+        tests.append(model.new_test("(file)", model.SKIPPED, [file], message="no test executed in this file",
+                                    rawStatus="no-tests"))

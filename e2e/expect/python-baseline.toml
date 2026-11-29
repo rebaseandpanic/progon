@@ -3,21 +3,24 @@
 # PageReview.test_marked_pages's subtest [b]; PageReview.test_noisy_pages's subtest [b] (stderr before its result);
 # SharedDoc.test_shared_a's subtest [b] (its docstring "Reads rows (v2)." is SharedDoc.test_shared_b's too, which
 # passes either way); SharedDoc.test_dots's subtest [reading ... retry] (item=2); SharedDoc.test_loud (stderr between
-# its docstring line and its result). Each failing subtest is its test's, so those five are FAIL_TO_PASS and the
-# baseline holds: GREEN (a baseline that does not hold is "BASELINE NOT CONFIRMED").
+# its docstring line and its result); Diagnostics.test_plain (its class's setUpClass prints "refresh (cache.v2)" to
+# stderr in both runs; Diagnostics.test_other passes either way); the subtests of Labels.test_skipped_label
+# [reading ... skipped rows], test_multiline_label (a message over two lines) and test_param (s='a ... b'), all three
+# with a docstring. Each failing subtest is its test's, so those nine are FAIL_TO_PASS and the baseline holds: GREEN
+# (a baseline that does not hold is "BASELINE NOT CONFIRMED"). With the patch 12 tests pass.
 project = "python-baseline"
 
 [[row]]
 kind = "unit"
-args = ["--baseline-without", "e2e/projects/python-baseline/fix.patch", "--", "test_page_review.PageReview", "test_page_review.SharedDoc"]
-selection = "test_page_review.PageReview test_page_review.SharedDoc"
+args = ["--baseline-without", "e2e/projects/python-baseline/fix.patch", "--", "test_page_review.PageReview", "test_page_review.SharedDoc", "test_page_review.Diagnostics", "test_page_review.Labels"]
+selection = "test_page_review.PageReview test_page_review.SharedDoc test_page_review.Diagnostics test_page_review.Labels"
 verdict = "GREEN"
 exit = 0
-passed = 7
+passed = 12
 failed = 0
 skipped = 0
 versions = ["Python"]
-baseline = { holds = true, failed_without = 5, fail_to_pass = ["test_page_review PageReview.test_marked_pages", "test_page_review PageReview.test_noisy_pages", "test_page_review SharedDoc.test_shared_a", "test_page_review SharedDoc.test_dots", "test_page_review SharedDoc.test_loud"] }
+baseline = { holds = true, failed_without = 9, fail_to_pass = ["test_page_review PageReview.test_marked_pages", "test_page_review PageReview.test_noisy_pages", "test_page_review SharedDoc.test_shared_a", "test_page_review SharedDoc.test_dots", "test_page_review SharedDoc.test_loud", "test_page_review Diagnostics.test_plain", "test_page_review Labels.test_skipped_label", "test_page_review Labels.test_multiline_label", "test_page_review Labels.test_param"] }
 
 [[row]]
 kind = "files"
@@ -25,8 +28,8 @@ args = ["--baseline-without", "e2e/projects/python-baseline/fix.patch"]
 selection = ""  # every test_*.py file: the patch is no selection
 verdict = "GREEN"
 exit = 0
-passed = 7
+passed = 12
 failed = 0
 skipped = 0
 versions = ["Python"]
-baseline = { holds = true, failed_without = 5, fail_to_pass = ["test_page_review.py PageReview.test_marked_pages", "test_page_review.py PageReview.test_noisy_pages", "test_page_review.py SharedDoc.test_shared_a", "test_page_review.py SharedDoc.test_dots", "test_page_review.py SharedDoc.test_loud"] }
+baseline = { holds = true, failed_without = 9, fail_to_pass = ["test_page_review.py PageReview.test_marked_pages", "test_page_review.py PageReview.test_noisy_pages", "test_page_review.py SharedDoc.test_shared_a", "test_page_review.py SharedDoc.test_dots", "test_page_review.py SharedDoc.test_loud", "test_page_review.py Diagnostics.test_plain", "test_page_review.py Labels.test_skipped_label", "test_page_review.py Labels.test_multiline_label", "test_page_review.py Labels.test_param"] }

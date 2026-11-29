@@ -266,17 +266,25 @@ stream of `tests/samples/go-edge`; the expected outcomes follow from what each
 sample package is written to do. `tests/test_go_progress_awk.py` runs the real
 awk filter through the generated shell function.
 
-## The Python adapter: a unittest failure's message (`progon/adapters/python.py`)
+## The Python adapter: unittest's outcomes and a failure's message (`progon/adapters/python.py`)
 
 unittest runs under progon's runner (`python_unittest_runner.py`, written next to the results): the same run and
-output as `python -m unittest` or `python FILE`, with a result that also writes each failure's exception as unittest
-holds it, before formatting it, to `unittest-facts.jsonl`: the test's id, its own lines
+output as `python -m unittest` or `python FILE`, with a result that also writes to `unittest-facts.jsonl` the outcome
+of each test, and of each subtest that does not pass, as unittest holds it: its id (`test.id()`; a subtest's with its
+message in brackets and its parameters), its test's id for a subtest, the outcome (pass, fail, error, skip, expected
+failure, unexpected success), a skip's reason, and for a failure the exception's own lines
 (`traceback.format_exception_only`, an exception group's members below its line) and the frames unittest shows, with
-their absolute paths (a place is from the snapshot's root, also with a `workdir`). Recording a fact never changes
-the run: one that cannot be made or written is left out. The adapter takes a failure's message and place from the
-fact of that test, by its id and in order (each failing subtest has its own id), with -b's captured output below it
-as the text shows it; a failure without a fact that is surely its own is read from the text. A file whose tests run with a runner of their own (passed to `unittest.main`) writes none, and
-for its failures, and for a file that fails before its tests, the adapter reads the text.
+their absolute paths (a place is from the snapshot's root, also with a `workdir`). Each run ends with a record of how
+many outcomes it wrote and how many tests it ran. Recording never changes the run: once a record cannot be made or
+written, the run writes no more and has no end record.
+
+A file (in discover mode, the run) whose runs all wrote every outcome has its tests from those records: named by
+their ids whatever the text shows (a docstring line, a subtest message with ` ... `, a message over two lines, output
+that looks like a test's header), a failure's message and place from its record, with -b's captured output below it
+as the text shows it. Any other file (a run cut short, a record lost, a file whose tests run with a runner of their own
+passed to `unittest.main`, a file that fails before its tests) is read from the text; a test the text names only by
+where its line stands (a docstring line, a result after output, a name that is no test id) is marked `extra.unsure`,
+and a baseline with such a test on either side cannot tell (see [model.md](model.md)).
 
 The text is read back (`_traceback`): from the left, a section is a
 traceback header (or none, for an exception CPython prints without frames), its frames (the indented lines after
