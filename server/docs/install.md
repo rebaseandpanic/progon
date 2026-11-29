@@ -259,16 +259,20 @@ token. While the walk's drain holds, nobody but the walk (or `undrain --force`) 
 during the install.
 
 `--wait` (default 3600) counts on the monotonic clock from the drain, which runs a gc pass; no sleep goes past it,
-a remote call under way is not cut short, and an empty answer counts only when it arrives within `--wait`; with
-`--wait 0` the first answer after the drain is the check of a VM that is already empty, and installs it when it
-is. Whether a running grant can end within `--wait` is decided once, before the drain, by its
+a remote call under way is not cut short, and an empty answer counts only when it arrives within `--wait` (its
+time is taken as its ssh ends); with `--wait 0` the first answer after the drain is the check of a VM that is
+already empty, and installs it when it is. No poll is made in the last second of `--wait`: its answer would come
+too late to count, so the VM is skipped then. Whether a running grant can end within `--wait` is decided once, before the drain, by its
 `lease_remaining_seconds`. When a VM is not
 empty within `--wait`, the script lifts its drain, names the VM as skipped and goes on with the next one. INT or
 TERM while it waits for a VM's grants lifts its drain the same way and ends the walk; a second signal does not cut
 that undrain short, nor does Ctrl+C, which reaches the undrain's ssh too (it runs with INT and TERM ignored). A
 script started in the background by a shell without job control ignores INT: stop it with TERM. INT or TERM from
 the install on lets the step under way end (`install.sh` is not cut short when only the script gets the signal),
-then stops the walk with that VM drained by it, as below. A skipped or interrupted VM is not updated, and the script exits 1. When the walk's drain is gone or another
+then stops the walk with that VM drained by it, as below. A skipped VM, and one interrupted while the walk waits
+for its grants, is not updated and not drained by the walk; one interrupted from the install on stays drained by
+the walk, its files may already be the new ones (`install.sh` may have ended) and its versions are not checked:
+go on with `--resume TOKEN`. Either way the script exits 1. When the walk's drain is gone or another
 owner's when the script looks at it or lifts it (someone used `undrain --force`, or drained it after that), the
 walk stops and leaves the drain state as it is. When any other step after the drain fails (`install.sh`, `hello`,
 `status`, the undrain), the script stops (exit 1): that VM stays drained by the walk, the VMs after it are not

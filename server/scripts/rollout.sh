@@ -23,7 +23,7 @@
 # to start (`running`, `offered`; a finished one, `exited` with its results not fetched yet, keeps only files under
 # runs/ and is not waited for), printing those grants on the first poll and again only when their ids or states
 # change; an empty answer counts only when it arrives within --wait (with --wait 0: the first answer after the
-# drain, the check of a VM already empty). Then install.sh with the VM's SERVER_TOML and both pyz; `hello` must name
+# drain, the check of a VM already empty; no poll is made in the last second of --wait). Then install.sh with the VM's SERVER_TOML and both pyz; `hello` must name
 # the versions of these pyz and `status` must answer; then `undrain --owner`. At most one VM is drained by a walk at
 # a time. Past --wait the walk lifts its drain, the VM is skipped and the walk goes on; INT or TERM while it waits
 # lifts its drain too and ends the walk (neither a second signal nor Ctrl+C to the process group cuts the undrain
@@ -391,13 +391,17 @@ while [ $# -gt 0 ]; do
     expired=0
     polls=0
     while :; do
-        answer=$(remote "$host" drain --status) || stop "$host" "drain --status failed: $answer"
+        # the time the answer arrived, taken as the ssh ends, before the answer is read: its first line
+        polled=$(answer=$(remote "$host" drain --status) || { printf '%s\n' "$answer"; exit 1; }
+                 now; printf '%s\n' "$answer") || stop "$host" "drain --status failed: $polled"
+        arrived=$(printf '%s\n' "$polled" | sed -n 1p)
+        answer=$(printf '%s\n' "$polled" | sed 1d)
         polls=$((polls + 1))
         ours "$answer" || lifted "$host" "the drain of this walk is gone (lifted with --force); nothing installed"
         grants=$(printf '%s\n' "$answer" | busy) || stop "$host" "drain --status failed: $answer"
         waiting=$(printf '%s\n' "$grants" | grep -c '^  ' || :)
         other=$(printf '%s\n' "$grants" | sed -n 's/^other //p')
-        left=$(( deadline - $(now) ))  # ms
+        left=$(( deadline - arrived ))  # ms
         if [ "$waiting" -eq 0 ]; then
             # an empty VM counts when the answer came within --wait; with --wait 0, the first answer after the drain
             # is the check of a VM that is already empty
@@ -405,6 +409,7 @@ while [ $# -gt 0 ]; do
                 break
             fi
             expired=1
+            why="no answer within ${wait_seconds} s showed it empty (it was empty $(( -left )) ms after)"
             break
         fi
         awaited=$(printf '%s\n' "$grants" | sed -n 's/^set //p')
@@ -413,13 +418,15 @@ while [ $# -gt 0 ]; do
             printf '%s\n' "$grants" | grep '^  '
             shown=$awaited
         fi
-        if [ "$left" -le 0 ]; then
+        if [ "$left" -lt 1000 ]; then
+            # no poll in the last second of --wait: its answer would come too late to count
             expired=1
+            why="grants with a run remain after ${wait_seconds} s (listed above)"
             break
         fi
-        # whole seconds, never past the deadline; in the background, so that INT or TERM ends the wait at once; off the
-        # output, which it must not hold open
-        nap=$(( left / 1000 ))
+        # whole seconds, never past the deadline and a second left for the next poll's answer; in the background, so
+        # that INT or TERM ends the wait at once; off the output, which it must not hold open
+        nap=$(( left / 1000 - 1 ))
         sleep "$(( nap < poll_seconds ? nap : poll_seconds ))" </dev/null >/dev/null 2>&1 &
         sleeper=$!
         wait "$sleeper" || :
@@ -428,7 +435,7 @@ while [ $# -gt 0 ]; do
     if [ "$expired" = 1 ]; then
         signalled=0
         trap 'signalled=1' INT TERM  # a signal now ends the walk after the undrain, never in the middle of it
-        echo "$host: skipped: grants with a run remain after ${wait_seconds} s (listed above)" >&2
+        echo "$host: skipped: $why" >&2
         outcome=0
         release "$host" || outcome=$?
         trap - INT TERM
@@ -451,15 +458,18 @@ while [ $# -gt 0 ]; do
         echo "$host: no live grant"
     fi
 
+    [ "$signalled" = 0 ] || stop "$host" "interrupted before the install; nothing installed"
     installed=0
     sh "$scripts/install.sh" "$host" "$root" "$server_toml" "$client_pyz" "$server_pyz" && installed=1
     [ "$signalled" = 0 ] || stop "$host" "interrupted during the install (install.sh $(
-        [ "$installed" = 1 ] && echo "ended" || echo "failed or was stopped"); nothing checked)"
+        [ "$installed" = 1 ] && echo "ended: the new files may be in place" || echo "failed or was stopped");
+        nothing checked)"
     [ "$installed" = 1 ] || stop "$host" "install.sh failed"
 
     answer=$(remote "$host" hello) || stop "$host" "hello failed: $answer"
     found="$(printf '%s\n' "$answer" | field server_version) $(printf '%s\n' "$answer" | field client_version)"
     [ "$found" = "$expected" ] || stop "$host" "hello names $found, expected $expected"
+    [ "$signalled" = 0 ] || stop "$host" "interrupted after the install and hello; status not checked, not undrained"
     answer=$(remote "$host" status --owner progon-rollout) || stop "$host" "status failed: $answer"
     [ "$(printf '%s\n' "$answer" | field ok)" = true ] || stop "$host" "status failed: $answer"
     [ "$signalled" = 0 ] || stop "$host" "interrupted after the install; the checks passed, it is not undrained"
