@@ -1,6 +1,6 @@
 PROGON-FILE tests/broken_import_test.py
 Traceback (most recent call last):
-  File "/work/results/python/python_unittest_runner.py", line 58, in <module>
+  File "/work/results/python/python_unittest_runner.py", line 71, in <module>
     runpy.run_path(path, run_name="__main__")
     ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^
   File "<frozen runpy>", line 292, in run_path
@@ -288,7 +288,7 @@ PROGON-EXIT 1
 PROGON-FILE tests/print_then_broken_test.py
 e2e preparing the module
 Traceback (most recent call last):
-  File "/work/results/python/python_unittest_runner.py", line 58, in <module>
+  File "/work/results/python/python_unittest_runner.py", line 71, in <module>
     runpy.run_path(path, run_name="__main__")
     ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^
   File "<frozen runpy>", line 292, in run_path

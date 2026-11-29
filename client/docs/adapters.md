@@ -259,9 +259,12 @@ awk filter through the generated shell function.
 
 unittest runs under progon's runner (`python_unittest_runner.py`, written next to the results): the same run and
 output as `python -m unittest` or `python FILE`, with a result that also writes each failure's exception as unittest
-holds it, before formatting it, to `unittest-facts.jsonl`: its own lines (`traceback.format_exception_only`, an
-exception group's members below its line) and the frames unittest shows. The adapter takes a failure's message and
-place from there. A file whose tests run with a runner of their own (passed to `unittest.main`) writes none, and
+holds it, before formatting it, to `unittest-facts.jsonl`: the test's id, its own lines
+(`traceback.format_exception_only`, an exception group's members below its line) and the frames unittest shows, with
+their absolute paths (a place is from the snapshot's root, also with a `workdir`). Recording a fact never changes
+the run: one that cannot be made or written is left out. The adapter takes a failure's message and place from the
+fact of that test, by its id and in order (each failing subtest has its own id), with -b's captured output below it
+as the text shows it; a failure without a fact that is surely its own is read from the text. A file whose tests run with a runner of their own (passed to `unittest.main`) writes none, and
 for its failures, and for a file that fails before its tests, the adapter reads the text.
 
 The text is read back (`_traceback`): from the left, a section is a

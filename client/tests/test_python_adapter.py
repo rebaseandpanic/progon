@@ -5,8 +5,10 @@ timeout; `pytest/junit.xml` and `pytest/stream.log` come from `pytest -v` over
 `pt/` (pytest 8.3). Line numbers are those of the sample files.
 """
 
+import json
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -269,6 +271,7 @@ class DiffMessageTest(unittest.TestCase):
     def test_output_captured_under_the_traceback_stays_below_its_exception(self):
         failed = {t["name"]: t for t in self.failed("diff-buffered", True)}
         self.assertTrue(failed["DiffTest.test_printed_chain"]["message"].startswith("AssertionError:"))
+        self.assertIn("e2e-printed", failed["DiffTest.test_printed_chain"]["message"])  # below the exception line
         self.assertIn("e2e-printed", failed["DiffTest.test_printed_chain"]["trace"])  # the whole report, as printed
 
     def test_from_the_text_alone_where_the_runner_is_not_progons(self):
@@ -288,12 +291,97 @@ class DiffMessageTest(unittest.TestCase):
             self.assertIn("AssertionError: e2e-outer-after-cause", message)
 
     def test_a_file_unittest_refuses_to_run_says_why_first(self):
-        failed = self.failed("diff-badarg", False)
-        refused = [t for t in failed if t.get("filePath") is None]
-        self.assertEqual(len(refused), 2)  # diff_test.py and frameless_test.py; the two others fail at import
-        for test in refused:
-            with self.subTest(file=test["suite"]):
-                self.assertIn("unrecognized arguments: --e2e-no-such-option", test["message"].splitlines()[0])
+        failed = {t["suite"][0]: t for t in self.failed("diff-badarg", False)}
+        for file in ("tests/diff_test.py", "tests/frameless_test.py"):
+            with self.subTest(file=file):
+                first = failed[file]["message"].splitlines()[0]
+                self.assertIn("--e2e-no-such-option", first)
+                self.assertIsNone(failed[file].get("filePath"))
+
+
+class UnittestRunnerTest(unittest.TestCase):
+    """progon's unittest runner (adapters/python_unittest_runner.py), run as the runner runs it, on small projects of
+    its own: its facts never change the run, and each is the failing test's own."""
+
+    RUNNER = Path(__file__).resolve().parent.parent / "progon" / "adapters" / "python_unittest_runner.py"
+
+    def project(self, files):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root)
+        for name, text in files.items():
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_text(text)
+        return root
+
+    def run_runner(self, root, args, facts, cwd=None, file=""):
+        import os
+        env = dict(os.environ, PROGON_UNITTEST_FACTS=str(facts), PROGON_UNITTEST_FILE=file)
+        return subprocess.run([sys.executable, str(self.RUNNER)] + args, cwd=str(cwd or root), env=env,
+                              capture_output=True, text=True)
+
+    AGGREGATE = (
+        "import unittest\n"
+        "class Aggregate(Exception):\n"
+        "    exceptions = 3  # a count, not a group's members\n"
+        "class T(unittest.TestCase):\n"
+        "    def test_a_raises(self):\n"
+        "        raise Aggregate('e2e-aggregate')\n"
+        "    def test_b_runs(self):\n"
+        "        self.assertEqual(1, 2, 'e2e-second')\n")
+
+    def test_a_fact_that_cannot_be_written_or_made_does_not_change_the_run(self):
+        root = self.project({"agg_test.py": self.AGGREGATE})
+        plain = subprocess.run([sys.executable, "-m", "unittest", "discover", "-p", "*_test.py", "-v"], cwd=str(root),
+                               capture_output=True, text=True)
+        for case, facts in (("unwritable", root), ("written", root / "facts.jsonl")):
+            with self.subTest(case):
+                run = self.run_runner(root, ["discover", "-p", "*_test.py", "-v"], facts)
+                self.assertEqual(run.returncode, plain.returncode)
+                for marker in ("Ran 2 tests", "ERROR: test_a_raises", "FAIL: test_b_runs", "FAILED (failures=1, errors=1)"):
+                    self.assertIn(marker, run.stderr)
+        facts = [json.loads(line) for line in (root / "facts.jsonl").read_text().splitlines()]
+        self.assertEqual([f["message"].splitlines()[0] for f in facts],
+                         ["agg_test.Aggregate: e2e-aggregate", "AssertionError: 1 != 2 : e2e-second"])
+
+    def test_each_fact_is_its_tests_and_its_frames_absolute(self):
+        same = ("import unittest\n"
+                "class TestAPI(unittest.TestCase):\n"
+                "    def test_create(self):\n"
+                "        \"\"\"A docstring, on the report's next line.\"\"\"\n"
+                "        self.fail('e2e-%s')\n"
+                "    def test_values(self):\n"
+                "        for value in (1, 2):\n"
+                "            with self.subTest(value=value):\n"
+                "                self.assertEqual(value, 0, 'e2e-%s-%%d' %% value)\n")
+        root = self.project({"src/tests/one_test.py": same % ("one", "one"), "src/tests/two_test.py": same % ("two", "two")})
+        facts = root / "facts.jsonl"
+        run = self.run_runner(root, ["discover", "-s", "tests", "-p", "*_test.py", "-v"], facts, cwd=root / "src")
+        self.assertEqual(run.returncode, 1, run.stderr)
+        stream = "PROGON-FILE tests\n" + run.stderr + "\nPROGON-EXIT 1\n"
+        tests = parse_stream(stream, by_module=True, facts=read_facts(facts))
+        failed = {(t["suite"][0], t["name"]): t["message"].splitlines()[0] for t in tests if t["status"] == model.FAILED}
+        for module in ("one", "two"):
+            with self.subTest(module=module):
+                self.assertIn("e2e-%s" % module, failed[("%s_test" % module, "TestAPI.test_create")])
+                for value in (1, 2):
+                    self.assertIn("e2e-%s-%d" % (module, value),
+                                  failed[("%s_test" % module, "TestAPI.test_values (value=%d)" % value)])
+        for fact in map(json.loads, facts.read_text().splitlines()):
+            with self.subTest(fact=fact["id"]):
+                self.assertTrue(all(Path(frame[0]).is_absolute() for frame in fact["frames"]), fact["frames"])
+                self.assertTrue(any(frame[0] == str(root / "src" / "tests" / fact["id"].split(".")[0]) + ".py"
+                                    for frame in fact["frames"]), fact["frames"])
+
+    def test_a_place_is_from_the_snapshots_root_with_a_workdir_too(self):
+        root = self.project({"facts.jsonl": json.dumps(
+            {"file": "tests/a_test.py", "id": "__main__.T.test_x", "message": "AssertionError: e2e",
+             "frames": [["/work/repo/src/tests/a_test.py", 9]]}) + "\n"})
+        stream = ("PROGON-FILE ./tests/a_test.py\ntest_x (__main__.T.test_x) ... FAIL\n\n" + "=" * 70 +
+                  "\nFAIL: test_x (__main__.T.test_x)\n" + "-" * 70 + "\nTraceback (most recent call last):\n"
+                  '  File "tests/a_test.py", line 9, in test_x\n    self.fail("e2e")\nAssertionError: e2e\n\n'
+                  + "-" * 70 + "\nRan 1 test in 0.001s\n\nFAILED (failures=1)\n\nPROGON-EXIT 1\n")
+        test = next(t for t in parse_stream(stream, facts=read_facts(root / "facts.jsonl")) if t["name"] == "T.test_x")
+        self.assertEqual((test["filePath"], test["line"]), ("src/tests/a_test.py", 9))
 
 
 if __name__ == "__main__":

@@ -244,21 +244,29 @@ def _short_name(desc):
     return dotted + rest
 
 
+def _detail_key(desc):
+    """A failure section's key: the test's id (unique across modules and subtests), else its short name."""
+    return _test_id(desc) or _short_name(desc)
+
+
 def _details(lines):
-    """FAIL/ERROR sections → {short name: (kind, traceback lines)}."""
+    """FAIL/ERROR sections → {test id (or short name): (kind, traceback lines)}; a test with a docstring has its
+    first line under the header."""
     details = {}
     index = 0
     while index < len(lines):
         if lines[index] == SEPARATOR and index + 2 < len(lines):
             match = DETAIL_RE.match(lines[index + 1])
-            if match and lines[index + 2] == DASHES:
+            dashes = index + 2 if lines[index + 2] == DASHES else (
+                index + 3 if index + 3 < len(lines) and lines[index + 3] == DASHES else None)
+            if match and dashes is not None:
                 body = []
-                cursor = index + 3
+                cursor = dashes + 1
                 while cursor < len(lines) and lines[cursor] not in (SEPARATOR,) and not (
                         lines[cursor] == DASHES and cursor + 1 < len(lines) and RAN_RE.match(lines[cursor + 1])):
                     body.append(lines[cursor])
                     cursor += 1
-                details.setdefault(_short_name(match.group("desc")), (match.group("kind"), body))
+                details.setdefault(_detail_key(match.group("desc")), (match.group("kind"), body))
                 index = cursor
                 continue
         index += 1
@@ -384,7 +392,8 @@ FACTS_FILE = "unittest-facts.jsonl"
 
 
 def read_facts(path):
-    """{(file, short name): (message, place)} of the failures progon's unittest runner recorded; {} without them."""
+    """{(file, test id): [(message, place), ...]} of the failures progon's unittest runner recorded, in the order it
+    recorded them (a test with subtests fails once per failing subtest, each with its own id); {} without them."""
     facts = {}
     if not Path(path).is_file():
         return facts
@@ -393,17 +402,53 @@ def read_facts(path):
             fact = json.loads(line)
         except ValueError:
             continue
-        if not isinstance(fact, dict) or not isinstance(fact.get("test"), str):
+        if not isinstance(fact, dict) or not isinstance(fact.get("id"), str):
             continue
         place = (None, None)
         for frame in fact.get("frames") or []:  # the deepest frame in the repository
-            path_, number = frame[0], frame[1]
+            if not (isinstance(frame, list) and len(frame) == 2 and isinstance(frame[0], str)):
+                continue
+            path_, number = frame
             if path_.startswith(REPO_PREFIX):
-                path_ = path_[len(REPO_PREFIX):]
-            if not path_.startswith("/"):
-                place = (posixpath.normpath(path_), number)
-        facts.setdefault((fact.get("file") or "", _short_name(fact["test"])), (fact.get("message") or None, place))
+                place = (posixpath.normpath(path_[len(REPO_PREFIX):]), number)
+        key = (posixpath.normpath(fact.get("file")) if fact.get("file") else "", fact["id"])
+        facts.setdefault(key, []).append((fact.get("message") or None, place))
     return facts
+
+
+def _test_id(desc):
+    """The id unittest gives the test a description names: `test_x (pkg.mod.Class.test_x) (value=2)` →
+    `pkg.mod.Class.test_x (value=2)` (before Python 3.11 the parentheses hold `pkg.mod.Class`); None for another."""
+    match = re.match(r"^(\S+) \(([\w.]+)\)(.*)$", desc.split("\n", 1)[0])
+    if not match:
+        return None
+    method, dotted, rest = match.groups()
+    return (dotted if dotted.endswith("." + method) else dotted + "." + method) + rest
+
+
+def _take_fact(facts, file, desc):
+    """The next recorded fact of this test (its id, in its file in files mode), or None: no fact, or none that is
+    surely this test's, and the text is read."""
+    test_id = _test_id(desc)
+    if not facts or test_id is None:
+        return None
+    for key in ((posixpath.normpath(file) if file else "", test_id), ("", test_id)):
+        if facts.get(key):
+            return facts[key].pop(0)
+    return None
+
+
+def _with_capture(message, body):
+    """The fact's message, with the output -b captured below the exception in the text, when the text has it."""
+    lines = [line.rstrip() for line in body]
+    first = (message or "").split("\n", 1)[0]
+    after = max((i for i, line in enumerate(lines) if line == first), default=None)
+    if after is None:
+        return message
+    for index in range(after + 1, len(lines)):
+        if lines[index] in CAPTURE_LINES and not lines[index - 1].strip():
+            return "\n".join([message] + lines[index - 1:]).rstrip()
+    return message
 
 
 def parse_stream(text, by_module=False, facts=None):
@@ -468,11 +513,12 @@ def parse_stream(text, by_module=False, facts=None):
                 message = (reason or "").strip("'\"") or None
             else:
                 status = model.FAILED
-                kind, body = details.get(name, (None, []))
+                kind, body = details.get(_detail_key(desc), details.get(name, (None, [])))
                 message, trace, file_path, line_no = _failure_fields(body)
-                fact = (facts or {}).get((file, name)) or (facts or {}).get(("", name))
+                fact = _take_fact(facts, file, desc)
                 if fact is not None:
-                    message, (file_path, line_no) = fact
+                    # the exception as unittest held it; what the text shows below it (-b's captured output) stays
+                    message, (file_path, line_no) = _with_capture(fact[0], body), fact[1]
                 if result == "unexpected success":
                     message = "unexpected success"
             if status != model.SKIPPED:
