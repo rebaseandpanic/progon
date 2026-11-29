@@ -13,7 +13,7 @@ monitor in the runner turns that file into the progress counter. Survivors
 are not known before the report, so live progress shows done/total only.
 A diff run without targets (the default, or `--since REF`) names each changed source file of the product with the
 `{a..b}` spans of its changed lines (`apply_since`); with named targets `--since REF` maps to `--since:<base>` on a
-throwaway git repository.
+throwaway git repository, where bin/ and obj/ are ignored (the build output Stryker.NET makes is no change).
 
 `--mutate` patterns are handed over as absolute container paths (`/work/repo/src/Auth/X.cs`). Stryker.NET
 matches a pattern against a source file's full path and against its path relative to the directory of the
@@ -452,6 +452,12 @@ class StrykerNetAdapter(MutationAdapter):
                                                           quote([ctx.state_dir + "/" + BASELINE_STATE]))]
         elif (selection.get("since") or {}).get("needs_patch"):
             argv.append("--since:%s" % since_module.BASE_TAG)  # named targets with --since
+            # Stryker.NET builds the projects itself, after progon's repository of the change was made: their bin/ and
+            # obj/ are new untracked files of the test project, which Stryker.NET's --since takes for a change of it
+            # ("Non-CSharp files in test project were changed") and then mutates every file it is given. A project
+            # without a .gitignore for them gets them ignored in that throwaway repository; tracked files stay.
+            lines.append("mkdir -p %s && printf '%%s\\n' 'bin/' 'obj/' >> %s" % (
+                quote([ctx.repo_dir + "/.git/info"]), quote([ctx.repo_dir + "/.git/info/exclude"])))
         args = list(profile.options["args"])
         if selection.get("config_file"):
             argv += ["--config-file", selection["config_file"]]

@@ -818,6 +818,42 @@ class StrykerNetDiffTest(ModeCase):
         _, _, selection, _ = self.resolve("--since", "main", "Calc/Numbers.cs")
         self.assertEqual((selection["targets"], selection["since"]["needs_patch"]), (["Calc/Numbers.cs"], True))
 
+    @unittest.skipUnless(shutil.which("git") and shutil.which("sh"), "needs git and sh")
+    def test_the_build_output_stryker_net_makes_is_no_change_of_the_test_project(self):
+        # Stryker.NET builds after progon's repository of the change is made: a project without a .gitignore for bin/
+        # and obj/ must not show them to Stryker.NET's --since as changed files of its test project (it then
+        # mutates every file it is given, not the changed ones)
+        runner = self.root / "runner"
+        repo = runner / "repo"
+        (repo / "Calc.Tests").mkdir(parents=True)
+        (repo / "Calc.Tests" / "Tests.cs").write_text("// tracked\n")
+        git(repo, "init", "-q")
+        git(repo, "add", "-A")
+        git(repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "base")
+        fake = runner / "stryker"
+        fake.write_text('#!/bin/sh\nmkdir -p "$REPO/Calc.Tests/bin/Debug" "$REPO/Calc.Tests/obj"\n'
+                        'touch "$REPO/Calc.Tests/bin/Debug/Calc.Tests.dll" "$REPO/Calc.Tests/obj/project.assets.json" '
+                        '"$REPO/Calc.Tests/Added.cs"\n'
+                        'git -C "$REPO" status --porcelain --untracked-files=all > "$OUT"\n')
+        fake.chmod(0o755)
+        self.sample("stryker-net", options='command = ["%s"]' % fake)
+        self.feature("stryker-net")
+        profile, adapter, selection, _ = self.resolve("--since", "main", "Calc/Numbers.cs")
+        from progon import script
+        from progon.script import test_context
+        for name in ("results", "W", "P"):
+            (runner / name).mkdir()
+        ctx = test_context(profile, "stryker-net", script.Paths(repo=str(repo), results=str(runner / "results"),
+                                                                scratch=str(runner / "W")))
+        Path(ctx.report_dir).mkdir(parents=True, exist_ok=True)
+        text = "\n".join(["set -u", "W=%s" % (runner / "W"), "P=%s" % (runner / "P"), "progon_progress() { cat; }",
+                          "cd %s" % repo, adapter.test_fragment(profile, selection, ctx)])
+        result = subprocess.run(["sh", "-c", text], capture_output=True, text=True, timeout=60,
+                                env=dict(os.environ, REPO=str(repo), OUT=str(runner / "status")))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        # the build output is ignored there; a file the change adds is not
+        self.assertEqual((runner / "status").read_text().splitlines(), ["?? Calc.Tests/Added.cs"])
+
     def test_the_projects_own_since_and_baseline_are_turned_off_in_a_diff_and_a_full_run(self):
         import json
         self.sample("stryker-net")

@@ -1134,7 +1134,9 @@ Notes per tool:
   part before Stryker.NET starts (exit 1, the file named); each part checks only its own files. A
   changed file whose character offsets cannot be read (not valid text) is a usage error.
   With named targets, `--since` stays Stryker.NET's `--since:` against the base (file granularity, git
-  in the image). What decides the run's files is progon's in a diff run and a run of named targets:
+  in the image); `bin/` and `obj/` are ignored in progon's repository of the change, so the build output Stryker.NET
+  makes is no change of the test project to it (which would turn its `--since` off: "Non-CSharp files in test
+  project were changed") in a project without a `.gitignore` for them. What decides the run's files is progon's in a diff run and a run of named targets:
   `--mutate`/`-m` in `options.args` or `options.command` is refused there (`--full` takes it), and
   `--since` and `--with-baseline` are refused in them always (`--since REF` on progon's command line,
   `--full --baseline`); `--config-file` and `--test-project` belong in `options.args`, where progon reads
