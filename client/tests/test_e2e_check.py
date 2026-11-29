@@ -141,6 +141,17 @@ class CompareTest(unittest.TestCase):
         self.assertIn("failures not expected: TestBad (b)",
                       compare(row(failure=[{"name": "TestBad", "suite": "a"}]), report(twins), summary=""))
 
+    def test_a_detail_is_anywhere_in_the_message(self):
+        self.assertEqual(compare(row(failure=[{"name": "TestBad", "detail": "more"}]), report(MIXED)), [])
+        self.assertTrue(compare(row(failure=[{"name": "TestBad", "detail": "less"}]), report(MIXED))[0]
+                        .startswith("failure TestBad: message expected to contain"))
+
+    def test_a_number_in_a_name_pattern_is_a_whole_number(self):
+        fourteen = test("DivideTheory(a: 14, b: 2, expected: 3)", model.FAILED)
+        four = test("DivideTheory(a: 4, b: 2, expected: 3)", model.FAILED)
+        self.assertFalse(check._matches(fourteen, {"name": "DivideTheory*4*2*3*"}))
+        self.assertTrue(check._matches(four, {"name": "DivideTheory*4*2*3*"}))
+
     def test_a_name_pattern_holds_the_values_of_the_case(self):
         cases = [test("DivideTheory(a: 6, b: 2, expected: 3)", model.FAILED), test("DivideTheory(4,2,3)", model.FAILED)]
         pairs, left = check._assign([{"name": "DivideTheory*4*2*3*"}], cases)
@@ -200,9 +211,17 @@ class CompareTest(unittest.TestCase):
         line = "progon demo mutation: GREEN (vm1, 3s)\nmutation: score 50.0%, 1 killed, 2 survived, 0 timeout\n"
         problems = compare(row(verdict="GREEN", exit=0), report(mutants=mutants), exit_code=0, summary=line)
         self.assertEqual([p.split(":")[0] for p in problems], ["summary mutation"])
-        problems = compare(row(verdict="GREEN", exit=0), report(mutants=mutants), exit_code=0,
-                           summary="progon demo mutation: GREEN (vm1, 3s)\n")
-        self.assertEqual([p.split(":")[0] for p in problems], ["summary"])
+        head = "progon demo mutation: GREEN (vm1, 3s)\n"
+        for case, summary in (("no line", head),
+                               ("not run, while mutants were measured",
+                                head + "mutation: not run, tests failed in the tool's initial test run\n"),
+                               ("another score", head + mutation_line(mutants).replace("score ", "score 9") + "\n"),
+                               ("the line twice", head + (mutation_line(mutants) + "\n") * 2)):
+            with self.subTest(case):
+                problems = compare(row(verdict="GREEN", exit=0), report(mutants=mutants), exit_code=0, summary=summary)
+                self.assertEqual([p.split(":")[0] for p in problems], ["summary mutation"])
+        self.assertEqual(compare(row(verdict="GREEN", exit=0), report(mutants=mutants), exit_code=0,
+                                 summary=head + mutation_line(mutants) + "\n"), [])
 
     def test_no_report_is_a_mismatch(self):
         self.assertEqual(check.compare(row(), None, None, "", []), ["no report: the run left no report.json (exit None)"])
@@ -283,16 +302,6 @@ class MutantsTest(unittest.TestCase):
         self.assertEqual(self.problems(self.expected(scope_names=["m.x_a__mutmut_*"]), named),
                          ["scope: mutants outside m.x_a__mutmut_*: m.x_b__mutmut_1 Survived"])
 
-    def test_a_mutmut_mutant_is_placed_in_its_function(self):
-        functions = {"m.x_a": "m.py:3-6"}
-        placed = [mutant("Killed", 4, file="m.py", ident="m.x_a__mutmut_1")]
-        self.assertEqual(self.problems(self.expected(functions=functions), placed + self.MUTANTS), [])
-        for wrong, text in ((dict(placed[0], location={"start": {"line": 0}}), "Killed at m.py:0"),
-                            (dict(placed[0], file="w.py", location={"start": {"line": 10}}), "Killed at w.py:10")):
-            with self.subTest(text):
-                self.assertEqual(self.problems(self.expected(functions=functions), [wrong] + self.MUTANTS),
-                                 ["places: mutants of m.x_a outside m.py:3-6: %s" % text])
-
     def test_a_mutant_the_tool_left_out_is_not_on_an_absent_line_or_file(self):
         expected = self.expected(absent_lines=["calc.go:7"], absent_files=["other.go"])
         left_out = [mutant("Ignored", 7), mutant("Ignored", 2, file="calc/other.go")]
@@ -310,6 +319,11 @@ class NativeReportTest(unittest.TestCase):
         path = self.results / relative
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
+
+    def located(self, mutants):
+        """mutmut's own places (`mutmut show`), as the runner keeps them: here, where the report puts each mutant."""
+        self.write("mutmut/located.json", json.dumps({m["id"]: {"file": m["file"], "line": m["location"]["start"]["line"]}
+                                                      for m in mutants}))
 
     def tools(self):
         """(adapter, the tool's report written, the report's mutants as progon would give them)."""
@@ -365,6 +379,8 @@ class NativeReportTest(unittest.TestCase):
             with self.subTest(adapter=adapter):
                 shutil.rmtree(self.results)
                 self.write(relative, text)
+                if adapter == "mutmut":
+                    self.located(mutants)
                 self.assertEqual(check.compare_native(adapter, report(mutants=mutants), self.results), [])
                 lost = check.compare_native(adapter, report(mutants=mutants[:1]), self.results)
                 self.assertEqual([p.split(":")[0] for p in lost], ["mutants not in the report as the tool reported them"])
@@ -388,6 +404,7 @@ class NativeReportTest(unittest.TestCase):
                                          "    m.x_b__mutmut_1: not checked\n")
         ran = [mutant("Killed", 0, file="m.py", ident="m.x_a__mutmut_1"),
                mutant("Pending", 0, file="m.py", ident="m.x_a__mutmut_2")]
+        self.located(ran)
         self.assertEqual(check.compare_native("mutmut", self.targeted(ran, ["m.x_a*"]), self.results), [])
         # a not-checked mutant of the targets is the run's: the report must keep it
         self.assertEqual([p.split(":")[0] for p in check.compare_native("mutmut", self.targeted(ran[:1], ["m.x_a*"]),
@@ -398,6 +415,7 @@ class NativeReportTest(unittest.TestCase):
         self.write("mutmut/results.txt", "    m.x_a__mutmut_1: killed\n    m.x_b__mutmut_1: killed\n")
         ran = [mutant("Killed", 0, file="m.py", ident="m.x_a__mutmut_1"),
                mutant("Killed", 0, file="m.py", ident="m.x_b__mutmut_1")]
+        self.located(ran)
         self.assertEqual(check.compare_native("mutmut", self.targeted(ran, ["m.x_a*"]), self.results),
                          ["mutants: run outside the run's targets m.x_a*: m.x_b__mutmut_1"])
 
@@ -436,11 +454,42 @@ class NativeReportTest(unittest.TestCase):
                                          "    m.x_a__mutmut_3: a status of a newer mutmut\n")
         mutants = [mutant("RuntimeError", 0, ident="m.x_a__mutmut_1"), mutant("Timeout", 0, ident="m.x_a__mutmut_2"),
                    mutant("Pending", 0, ident="m.x_a__mutmut_3")]
+        self.located(mutants)
         self.assertEqual(check.compare_native("mutmut", report(mutants=mutants), self.results), [])
+
+    def test_mutmut_places_are_required(self):
+        self.write("mutmut/results.txt", "    m.x_a__mutmut_1: survived\n")
+        self.assertEqual(check.compare_native("mutmut", report(mutants=[mutant("Survived", 4, file="m.py",
+                                                                               ident="m.x_a__mutmut_1")]), self.results),
+                         ["mutmut places: the tool's own places (located.json) are not in the run's results"])
+
+    def test_mutmut_places_are_the_tools_own(self):
+        self.write("mutmut/results.txt", "    m.x_a__mutmut_1: survived\n    m.x_a__mutmut_2: killed\n"
+                                         "    m.x_a__mutmut_3: killed\n")
+        self.write("mutmut/located.json", json.dumps({"m.x_a__mutmut_1": {"file": "m.py", "line": 4}}))
+        placed = mutant("Survived", 4, file="m.py", ident="m.x_a__mutmut_1")
+        lost = [mutant("Killed", 0, file="m.py", ident="m.x_a__mutmut_2"),
+                mutant("Killed", 0, file="m.py", ident="m.x_a__mutmut_3")]
+        known = "mutmut places: m.x_a Killed mutants the tool gives no place, reported at line 0 of the file its name makes"
+        self.assertEqual(check.compare_native("mutmut", report(mutants=[placed] + lost), self.results), [known])
+        # renumbered by another mutmut: the same text
+        self.write("mutmut/results.txt", "    m.x_a__mutmut_1: survived\n    m.x_a__mutmut_7: killed\n")
+        self.assertEqual(check.compare_native("mutmut", report(mutants=[placed, dict(lost[0], id="m.x_a__mutmut_7")]),
+                                              self.results), [known])
+        self.write("mutmut/results.txt", "    m.x_a__mutmut_1: survived\n    m.x_a__mutmut_2: killed\n"
+                                         "    m.x_a__mutmut_3: killed\n")
+        # one of them given another place, the others still at line 0; a placed mutant moved
+        moved = dict(lost[1], location={"start": {"line": 14}})
+        self.assertEqual(check.compare_native("mutmut", report(mutants=[placed, lost[0], moved]), self.results),
+                         [known, "mutmut places: m.x_a Killed mutants the tool gives no place, reported at m.py:14"])
+        survivor = dict(placed, location={"start": {"line": 6}})
+        self.assertEqual(check.compare_native("mutmut", report(mutants=[survivor] + lost), self.results),
+                         ["mutmut places: m.x_a__mutmut_1 Survived at m.py:6, the tool places it at m.py:4", known])
 
     def test_killed_names_are_the_tools_own(self):
         self.write("mutmut/results.txt", "    m.x_a__mutmut_1: survived\n")
         mutants = [mutant("Killed", 0, ident="m.x_a__mutmut_1")]  # progon says killed, the tool does not
+        self.located(mutants)
         problems = check.compare_native("mutmut", report(mutants=mutants), self.results,
                                         row(killed_names=["m.x_a__mutmut_*"]))
         self.assertIn("killed_names: the tool reports no Killed mutant m.x_a__mutmut_*", problems)
@@ -678,6 +727,24 @@ class SetTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertTrue(any("report.json cannot be read" in line for line in lines), lines)
         self.assertTrue(any(line.startswith("ok   demo") for line in lines), lines)  # the other row is in the table
+
+    def test_run_files_of_another_shape_are_their_rows_mismatch(self):
+        for name, text in (("report.json", "[]"), ("state.json", "[]"), ("report.json", None)):
+            with self.subTest(file=name, text=text):
+                for run_dir in self.runs.iterdir():
+                    shutil.rmtree(run_dir)
+                self.calls.clear()
+                self.finished("r1", report(MIXED, vm="vm1", run_id="r1"), 1)
+                self.finished("r2", report(MIXED, vm="vm2", run_id="r2"), 1)
+                if text is None:  # a report whose stages are not a list
+                    data = json.loads((self.runs / "r1" / "report.json").read_text())
+                    data["stages"] = None
+                    text = json.dumps(data)
+                (self.runs / "r1" / name).write_text(text)
+                code, lines = self.run_set([row(failed=1), row(failed=1)], self.started("r1", "r2"))
+                self.assertEqual(code, 1)
+                self.assertTrue(any("%s cannot be read" % name in line for line in lines), lines)
+                self.assertTrue(any(line.startswith("ok   demo") for line in lines), lines)
 
     def test_one_run_id_for_two_rows_or_a_row_not_started_stops_the_set(self):
         with self.assertRaises(check.SetError):
