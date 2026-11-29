@@ -289,6 +289,59 @@ class FloatingTagTest(unittest.TestCase):
         self.assertEqual(len(self.native.pulls), 2)  # the check found D1: it does not answer for D2
         self.assertEqual((result["image_id"], result["repo_digest"]), (image_id("2"), self.D2))
 
+    def test_a_failure_while_the_clock_was_back_keeps_the_check_stale_after(self):
+        self.pull()  # success at T
+        self.time -= 10  # the clock set back: a check, and it fails
+        self.native.pull_exit, self.native.pull_stderr = 1, b"dial tcp: i/o timeout"
+        self.assertEqual(self.pull()["check_failed"], "registry_unreachable")
+        self.time += 11  # T+1: within the interval of the success, but a failure came after it
+        self.native.pull_exit, self.native.pull_stderr = 0, b""
+        pulls = len(self.native.pulls)
+        self.assertNotIn("check_failed", self.pull())
+        self.assertEqual(len(self.native.pulls), pulls + 1)
+
+    def test_the_names_of_one_tag_share_their_check(self):
+        self.pull()  # rust:latest checked: D1
+        for name in ("docker.io/library/rust:latest", "index.docker.io/library/rust:latest", "rust"):
+            with self.subTest(name=name):
+                self.native._store(name, "1", [self.D1])
+                pulls = len(self.native.pulls)
+                result = self.pull(name)
+                self.assertEqual((len(self.native.pulls), result["repo_digest"]), (pulls, self.D1))
+
+    def test_a_stored_digest_the_image_no_longer_holds_is_not_answered(self):
+        self.pull()  # D1 checked, with its manifest
+        # the same image, another manifest only now (D1's digest reference removed, another index of it pulled)
+        self.native._store(self.REF, "1", ["rust@sha256:" + "3" * 64])
+        self.time += 10
+        self.assertEqual(self.pull()["repo_digest"], "rust@sha256:" + "3" * 64)
+
+    def test_a_first_check_that_finds_another_manifest_of_the_image_is_newer(self):
+        self.native.registry[self.REF] = ("1", "3")  # no check yet; the registry's index is another
+        result = self.pull()
+        self.assertEqual(self.facts(result), (image_id("1"), "rust@sha256:" + "3" * 64, True, None))
+
+    def test_a_digest_the_pull_reported_that_the_image_does_not_hold(self):
+        # the pull reports the index; the image holds the platform's manifest: that one digest of the repository
+        self.native.registry[self.REF] = ("2", "2")
+        self.native.after_pull = lambda: self.native.images[self.REF].update(RepoDigests=["rust@sha256:" + "5" * 64])
+        self.assertEqual(self.pull()["repo_digest"], "rust@sha256:" + "5" * 64)
+
+    def test_a_stale_image_of_another_platform_is_pulled_again_for_amd64(self):
+        self.native.images[self.REF] = {"Id": image_id("9"), "Os": "linux", "Architecture": "arm64",
+                                        "RepoTags": [self.REF], "RepoDigests": []}
+        self.native.registry[self.REF] = "2"
+        result = self.pull()
+        self.assertEqual((result["image_id"], len(self.native.pulls)), (image_id("2"), 1))
+
+    def test_a_failed_pull_names_no_check_time_of_another_image(self):
+        self.pull()  # D1 checked
+        self.native._store(self.REF, "2", [self.D2])  # the tag on D2 now, by another way
+        self.native.pull_exit, self.native.pull_stderr = 1, b"dial tcp: i/o timeout"
+        result = self.pull(check_seconds=0)
+        self.assertEqual((result["image_id"], result["checked_at"], result["check_failed"]),
+                         (image_id("2"), None, "registry_unreachable"))
+
     def test_two_grants_waiting_on_one_stale_tag_pull_it_once(self):
         import threading
         other = write_grant(self.root, disk_mib=1024, gid="f" * 32)

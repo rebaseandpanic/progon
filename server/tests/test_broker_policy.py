@@ -1247,6 +1247,23 @@ class ImageEndpointsTest(PolicyCase):
         events = json.loads((self.root / "state" / "grants" / f"{GID}.json").read_text())["events"]
         self.assertEqual((events[-1]["kind"], events[-1]["code"]), ("image_check_failed", "registry_rate_limited"))
 
+    def test_a_container_gets_the_image_the_grants_pull_answered_though_another_grant_moved_the_tag(self):
+        self.docker.add_image("redis:7", "6")["RepoDigests"] = ["redis@sha256:" + "6" * 64]
+        self.native.registry["redis:7"] = ("6", "6")
+        self.stream("/images/create?fromImage=redis&tag=7")  # this grant's pull: redis:7 is image 6
+        # another grant's check moves redis:7 to image 8 before this grant creates its container
+        self.docker.images["<untagged>"] = self.docker.images["redis:7"]
+        self.docker.add_image("redis:7", "8")
+        self.assertEqual(self.create({"Image": "redis:7"}, name="cache").status, 201)
+        self.assertEqual(self.docker.last_create()["Image"], image_id("6"))
+        # a pull that fell back to the image the VM had: the same
+        self.native.pull_exit, self.native.pull_stderr = 1, b"dial tcp: i/o timeout"
+        self.stream("/images/create?fromImage=redis&tag=7")
+        self.docker.images["<untagged-8>"] = self.docker.images["redis:7"]
+        self.docker.add_image("redis:7", "9")
+        self.assertEqual(self.create({"Image": "redis:7"}, name="cache2").status, 201)
+        self.assertEqual(self.docker.last_create()["Image"], image_id("8"))
+
     def test_a_container_gets_the_image_the_broker_checked_though_its_tag_moves(self):
         self.docker.add_image("redis:7", "6")
         self.stream("/images/create?fromImage=redis&tag=7")
@@ -1254,8 +1271,8 @@ class ImageEndpointsTest(PolicyCase):
         from progon_server.broker import policy
         resolve = policy._Session.resolve_image
 
-        def moved(session, ref):  # another grant's check moves the tag right after this one looked at it
-            found = resolve(session, ref)
+        def moved(session, ref, **kwargs):  # another grant's check moves the tag right after this one looked at it
+            found = resolve(session, ref, **kwargs)
             self.docker.images["<untagged>"] = self.docker.images["redis:7"]  # Docker keeps the image by its id
             self.docker.add_image("redis:7", "8")
             return found

@@ -174,6 +174,17 @@ def image_aliases(root, gid):
     return aliases
 
 
+def pulled_images(root, gid):
+    """The image each reference the grant pulled answered (its canonical name -> image id), the last pull of it
+    winning: the broker creates a container of the image its pull said, though another grant's check moved the tag."""
+    pulled = {}
+    for job in sorted(grant_jobs(root, gid), key=lambda job: job.get("finished_at") or ""):
+        if job.get("kind") == "pull" and job.get("state") == "succeeded" and job.get("image_id") and job.get(
+                "reference"):
+            pulled[canonical_reference(job["reference"])] = job["image_id"]
+    return pulled
+
+
 def tag_names(root, gid):
     """Grant-local tag -> every name the run gave it (untagged ones too), from the grant's succeeded jobs."""
     names = {}
@@ -679,9 +690,28 @@ def is_pinned(reference):
     return "@sha256:" in reference or imageid.is_digest_ref(reference)
 
 
+_HUB_PREFIXES = ("docker.io/", "index.docker.io/", "registry-1.docker.io/")
+
+
+def canonical_reference(reference):
+    """The name Docker gives a reference (distribution's normalize): Docker Hub's prefixes and `library/` of an
+    official image off, `:latest` for a bare name. `rust`, `rust:latest`, `docker.io/library/rust:latest` are one."""
+    name, digest = (reference.split("@", 1) + [""])[:2]
+    for prefix in _HUB_PREFIXES:
+        if name.startswith(prefix):
+            name = name[len(prefix):]
+            break
+    if name.startswith("library/") and name.count("/") == 1:
+        name = name[len("library/"):]
+    if not digest and ":" not in name.rsplit("/", 1)[-1]:
+        name += ":latest"
+    return name + ("@" + digest if digest else "")
+
+
 def _check_path(root, reference):
     import hashlib
-    return Path(root) / "state" / "image-checks" / (hashlib.sha256(reference.encode()).hexdigest() + ".json")
+    key = canonical_reference(reference)
+    return Path(root) / "state" / "image-checks" / (hashlib.sha256(key.encode()).hexdigest() + ".json")
 
 
 def _read_check(root, reference):
@@ -690,7 +720,8 @@ def _read_check(root, reference):
         record = json.loads(_check_path(root, reference).read_text())
     except (OSError, ValueError):
         return {}
-    if not isinstance(record, dict) or record.get("reference") != reference:
+    if not isinstance(record, dict) or canonical_reference(str(record.get("reference"))) != canonical_reference(
+            reference):
         return {}
     return record
 
@@ -709,9 +740,8 @@ def _check_is_fresh(record, check_seconds, now, image_id):
         return False
     if image_id is None or record.get("image_id") != image_id:
         return False
-    failed = record.get("failed_epoch")
-    if isinstance(failed, (int, float)) and not isinstance(failed, bool) and failed >= last:
-        return False
+    if _failed(record):
+        return False  # a check failed since the last success (a success writes the record anew, without it)
     return 0 <= now - last < check_seconds  # a clock set back makes it stale too
 
 
@@ -724,9 +754,11 @@ def _repository(reference):
 
 def _same_repository(a, b):
     def canonical(name):
-        if name.startswith("docker.io/"):
-            name = name[len("docker.io/"):]
-        if name.startswith("library/"):
+        for prefix in _HUB_PREFIXES:
+            if name.startswith(prefix):
+                name = name[len(prefix):]
+                break
+        if name.startswith("library/") and name.count("/") == 1:
             name = name[len("library/"):]
         return name
     return canonical(a) == canonical(b)
@@ -735,14 +767,15 @@ def _same_repository(a, b):
 def repo_digest(image_object, reference, manifest=None):
     """The registry digest (`name@sha256:...`) of the image the reference names: `manifest` (the digest the pull
     reported) when the image holds it for the reference's repository; else the image's one digest of that
-    repository. None when it has none (built or loaded here), several (the daemon cannot say which manifest), or only
+    repository (a pull of an index reports the index, the image may hold the platform's manifest). None when it has none (built or loaded here), several (the daemon cannot say which manifest), or only
     another repository's."""
     name = _repository(reference)
     digests = [d for d in (image_object or {}).get("RepoDigests") or [] if isinstance(d, str) and "@" in d
                and _same_repository(d.split("@", 1)[0], name)]
     if manifest:
         found = [d for d in digests if d.split("@", 1)[1] == manifest]
-        return found[0] if found else None
+        if found:
+            return found[0]
     return digests[0] if len(digests) == 1 else None
 
 
@@ -757,11 +790,9 @@ def _pull_manifest(stdout):
 
 
 def _failed(record):
-    """The failure of the reference's last check, when it came after the last successful one."""
-    failed, checked = record.get("failed_epoch"), record.get("checked_epoch")
-    if not isinstance(failed, (int, float)) or isinstance(failed, bool):
-        return None
-    if isinstance(checked, (int, float)) and not isinstance(checked, bool) and checked > failed:
+    """The failure of the reference's last check: a success writes the record anew, without one, so its presence
+    is the last attempt's outcome whatever the clocks said."""
+    if record.get("failure") is None and record.get("failed_epoch") is None:
         return None
     return record.get("failure") or "unclassified"
 
@@ -783,9 +814,11 @@ def _cached(root, grant, native, reference):
         image_object = native.image_inspect(reference)
     except Exception:
         return None
-    if image_object is None:
+    if not isinstance(image_object, dict):
         return None
-    return {"image_id": _checked_identity(image_object), "pulled": False, "object": image_object}
+    # its id as the daemon says; the platform is checked once the image is known to be the run's (a stale image of
+    # another platform is pulled again for linux/amd64 first)
+    return {"image_id": image_object.get("Id"), "pulled": False, "object": image_object}
 
 
 def _wait_pull(process, timeout):
@@ -832,7 +865,8 @@ def pull(root, grant, image, *, native=None, wait_seconds=REQUEST_WAIT_SECONDS, 
         cached = _cached(root, grant, native, reference)
         record = {} if pinned else _read_check(root, reference)
         if cached is not None and (pinned or _check_is_fresh(record, interval, clock(), cached["image_id"])):
-            return _reply(cached["image_id"], False, False, _digest_of(cached["object"], reference, pinned, record),
+            return _reply(_checked_identity(cached["object"]), False, False,
+                          _digest_of(cached["object"], reference, pinned, record),
                           None if pinned else record.get("checked_at"))
     with preparation_lock(root, grant, wait_seconds):
         _admit(root, grant, native)
@@ -841,6 +875,7 @@ def pull(root, grant, image, *, native=None, wait_seconds=REQUEST_WAIT_SECONDS, 
         try:
             image_object = native.image_inspect(reference)
             previous = image_object.get("Id") if isinstance(image_object, dict) else None
+            before_object = image_object
             record = {} if pinned else _read_check(root, reference)
             # another grant may have checked it while this one waited for the flock
             if image_object is not None and (pinned or _check_is_fresh(record, interval, clock(), previous)):
@@ -866,9 +901,9 @@ def pull(root, grant, image, *, native=None, wait_seconds=REQUEST_WAIT_SECONDS, 
                 else:
                     digest = repo_digest(image_object, reference, _pull_manifest(stdout))
                     # newer: another image, or another manifest of the same one
+                    before = _digest_of(before_object, reference, False, record) if before_object else None
                     refreshed = previous is not None and (previous != image_id or bool(
-                        record.get("image_id") == previous and record.get("repo_digest") and digest
-                        and record["repo_digest"] != digest))
+                        before and digest and before != digest))
                     record = {"reference": reference, "image_id": image_id, "checked_at": utc_now(),
                               "checked_epoch": clock(), "repo_digest": digest}
                     _write_check(root, record)
@@ -903,7 +938,7 @@ def pull(root, grant, image, *, native=None, wait_seconds=REQUEST_WAIT_SECONDS, 
             job.update(state="succeeded", image_id=image_id, cache_hit=True, check_failed=reason,
                        native_exit=exit_code)
             reply = _reply(image_id, False, False, _digest_of(kept, reference, pinned, record),
-                           None if pinned else record.get("checked_at"))
+                           None if pinned or record.get("image_id") != image_id else record.get("checked_at"))
             reply["check_failed"] = reason
             return reply
         except PreparationError as error:
@@ -927,8 +962,11 @@ def _digest_of(image_object, reference, pinned, record):
     if pinned and "@" in reference:
         return reference
     identity = image_object.get("Id") if isinstance(image_object, dict) else None
-    if not pinned and record.get("image_id") == identity and record.get("repo_digest"):
-        return record["repo_digest"]
+    stored = record.get("repo_digest") if not pinned and record.get("image_id") == identity else None
+    held = [d for d in (image_object or {}).get("RepoDigests") or [] if isinstance(d, str) and "@" in d
+            and _same_repository(d.split("@", 1)[0], _repository(reference))]
+    if stored and any(d.split("@", 1)[1] == stored.split("@", 1)[-1] for d in held):
+        return stored  # the check's manifest, while the image still holds it
     return repo_digest(image_object, reference)
 
 

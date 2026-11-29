@@ -548,11 +548,18 @@ class _Session:
                 ids.add(image["Id"])
         return ids
 
-    def resolve_image(self, ref):
-        """(actual reference, image object) for a visible image, else not_found like the daemon."""
+    def resolve_image(self, ref, as_pulled=False):
+        """(actual reference, image object) for a visible image, else not_found like the daemon. `as_pulled`: a tag
+        the grant pulled is the image its pull answered (a container's image), not where the tag points now."""
         if not isinstance(ref, str) or not ref or ref.startswith("-") or len(ref) > 512:
             raise _refuse("invalid_image", "Image reference required")
-        actual = preparation.image_aliases(self.root, self.grant.gid).get(ref, ref)
+        aliases = preparation.image_aliases(self.root, self.grant.gid)
+        actual = aliases.get(ref, ref)
+        if as_pulled and ref not in aliases and not imageid.is_digest_ref(ref) and "@" not in ref:
+            # a tag the grant pulled is the image its pull answered, while the daemon still has it
+            pulled = preparation.pulled_images(self.root, self.grant.gid).get(preparation.canonical_reference(ref))
+            if pulled and self.docker.get_or_none(f"/images/{quote(pulled)}/json") is not None:
+                actual = pulled
         image = self.docker.get_or_none(f"/images/{quote(actual)}/json")
         if image is None and imageid.is_digest_ref(actual):
             # A config digest of a daemon that names images by manifest digest (containerd image store).
@@ -1270,7 +1277,7 @@ def _container_create(session):
     session.check_budget(cpu, memory)
 
     try:
-        _, image = session.resolve_image(body.get("Image", ""))
+        _, image = session.resolve_image(body.get("Image", ""), as_pulled=True)
     except BrokerError as error:
         error.image_missing = True
         raise

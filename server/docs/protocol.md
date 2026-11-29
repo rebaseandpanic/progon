@@ -235,12 +235,15 @@ root only, and measures the filesystem of the root only. No server queue: the cl
   broker pull alike: a `docker pull` under the flock (it compares the manifest digest with the
   registry's and downloads only what changed). A reference pinned by digest (`name@sha256:<64>`,
   a config digest `sha256:<64>`) is never checked. The last check of each reference is
-  `state/image-checks/<sha256 of the reference>.json` (`reference, checked_at, checked_epoch,
-  repo_digest`, and `failed_at, failed_epoch, failure` after a failed one), written atomically;
+  `state/image-checks/<sha256 of the reference as Docker names it>.json` (`rust`, `rust:latest`,
+  `docker.io/library/rust:latest` share one: Docker Hub's prefixes and `library/` off, `:latest` for a
+  bare name; `reference, image_id, checked_at, checked_epoch, repo_digest`, and `failed_at, failed_epoch,
+  failure` after a failed one: a success writes the record anew without them), written atomically;
   a record that cannot be read counts as no check. A successful check is bound to the image it found
   (`image_id`): the record answers only while the daemon has that image under the reference, so a
   tag moved meanwhile (by another name of it, `docker.io/library/rust:latest`) is checked again;
-  a failure after the last success makes it stale too. Under the flock the check is looked at again,
+  a failure after the last success makes it stale too, whatever the clocks said. A stored digest answers
+  only while the image still holds it. Under the flock the check is looked at again,
   so grants waiting on one tag pull it once. The reply is one snapshot: `image_id` and
   `repo_digest` are of one image; the digest is the manifest the pull reported (`Digest:`), when the
   image holds it for the reference's repository, else the image's one digest of that repository, else
@@ -256,7 +259,12 @@ root only, and measures the filesystem of the root only. No server queue: the cl
   `check_failed=`. A broker pull says it in its stream: `Digest:` the registry digest, and with
   `check_failed` the status `Using the image this VM has ... (check_failed: <reason>)` instead of
   `Image is up to date`, and a grant event `image_check_failed`. A container the broker creates gets
-  the image it checked by its id (`Image` of the create body), not the reference.
+  the image it checked by its id (`Image` of the create body), not the reference; a tag the grant
+  pulled is the image that pull answered (its job's `image_id`, the grant's last pull of the tag),
+  while the daemon has it, though another grant's check moved the tag meanwhile (`docker save` and
+  inspect keep the tag's own meaning). A pull stopped at its deadline leaves the daemon's own pull
+  running maybe: it may move the tag after the reply; the run, started from the id it was answered,
+  is not moved, a later `image` checks again.
 - Under the flock, before a job is published: recovery (below), then one pending job per
   root (`preparation_pending`), then the disk floor: the root's filesystem must have
   5 GiB plus the grant's disk budget free, else `insufficient_disk` (exit 10,
