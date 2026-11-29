@@ -22,7 +22,7 @@ class AbsentObjectTest(unittest.TestCase):
             return getattr(Docker(), method)("x")
 
     def test_every_kind_the_daemon_words_as_absent_is_none(self):
-        # Wordings of docker 29 / 26: the volume one is lower case (that left a release cleanup_pending, progon-13).
+        # Wordings of docker 29 / 26: the volume one is lower case (that left a release cleanup_pending).
         for method, stderr in (("inspect_volume", b"Error response from daemon: get x: no such volume"),
                                ("inspect_container", b"Error response from daemon: No such container: x"),
                                ("inspect_network", b"Error response from daemon: network x not found"),

@@ -650,7 +650,7 @@ class MountPolicyTest(PolicyCase):
                     self.assertNotIn(PREFIX + "bind-", shown)
 
     def test_inspect_gives_bind_mounts_the_types_docker_gives_them(self):
-        # progon-57: a bind of HostConfig.Mounts without ReadOnly came back as `"ReadOnly": null`, which strict
+        # A bind of HostConfig.Mounts without ReadOnly came back as `"ReadOnly": null`, which strict
         # clients refuse (Docker.DotNet: "The JSON value could not be converted to System.Boolean"). Docker leaves
         # a false ReadOnly out (`omitempty`) and gives every MountPoint a string Mode and Propagation and a bool RW.
         self.runner()

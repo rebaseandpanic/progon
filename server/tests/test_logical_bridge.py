@@ -34,7 +34,7 @@ class LogicalBridgeTest(unittest.TestCase):
         networks = {PREFIX + "net": {"NetworkID": self.grant_net, "IPAddress": "10.211.0.4", "Gateway": "10.211.0.1"}}
         for view, shown in self.shown_networks(networks).items():
             with self.subTest(view):
-                self.assertEqual(set(shown), {"net"})  # a `range` over the networks yields one address (progon-12)
+                self.assertEqual(set(shown), {"net"})  # a `range` over the networks yields one address
                 self.assertEqual(shown["net"]["IPAddress"], "10.211.0.4")
 
     def test_endpoint_on_another_network_is_not_relabelled(self):

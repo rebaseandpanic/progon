@@ -580,7 +580,7 @@ class _Session:
         """The networks of a container as the daemon has them, under the names the caller knows (the grant's
         prefix is dropped). One endpoint is one entry: a `range` over the networks yields each address once.
         `/networks/bridge` and `--network bridge` still reach the grant's default network; it is not listed
-        a second time as `bridge` in a container's networks (progon-12). An endpoint's `DNSNames` leave out
+        a second time as `bridge` in a container's networks. An endpoint's `DNSNames` leave out
         the container's daemon name (`daemon_name`, the prefixed one): the names the caller gave (its
         container name is an alias on its own networks, see `logical_alias`) stay."""
         if not isinstance(networks, dict):
@@ -635,7 +635,7 @@ class _Session:
                     source = sources.get(_clean_target(target), bases[mount["Source"]])
                     mount.clear()
                     # As the daemon encodes a `mount.Mount`: ReadOnly is `omitempty`, left out when false (a null
-                    # breaks strict clients, progon-57).
+                    # breaks strict clients).
                     mount.update(Type="bind", Source=source, Target=target, **({"ReadOnly": True} if read_only else {}),
                                  BindOptions={"Propagation": "rprivate"})
             if isinstance(host.get("Binds"), list):
