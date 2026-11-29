@@ -5,8 +5,10 @@
 #   skips (TAP's skip reason is not kept); a point's place is its script.
 # junit: the report the script writes: test_adds passes, test_subtracts fails at calc/test_calc.py:12 ("expected 1,
 #   got 2"), test_divides skips ("not today").
-# broken: a preparation that exits 3 saying "failing on purpose": only that stage fails, no test runs, exit 2.
-# late: the script passes and leaves a JUnit report nobody may read: the collection after the tests fails, exit 2.
+# broken: a preparation that prints "preparing, then failing on purpose" and exits 3: only that stage fails (its reason
+#   is progon's "exit 3: " and the output's last line), the test stage never starts, no test counts, exit 2.
+# late: the script passes and leaves a JUnit report nobody may read: the test stage ends ok, then the collection fails
+#   because the runner could not copy reports/junit.xml; no test counts, exit 2.
 project = "shell"
 
 [[row]]
@@ -63,11 +65,17 @@ passed = 0
 failed = 0
 skipped = 0
 failed_stages = ["preparation"]
-stage_reason = "failing on purpose"
+stage_reason = "exit 3: preparing, then failing on purpose"
+stages = { preparation = "fail", test = "absent" }
 
 [[row]]
 kind = "late"
 verdict = "INFRASTRUCTURE FAILURE"
 exit = 2
+passed = 0
+failed = 0
+skipped = 0
 versions = ["dash"]
 failed_stages = ["collection"]
+stage_reason = "JUnit file(s) the runner could not copy: reports/junit.xml"
+stages = { test = "ok", collection = "fail" }

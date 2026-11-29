@@ -1,8 +1,10 @@
 # .NET on VSTest, client/tests/samples/dotnet-frameworks: in each project AddPasses, DivideTheory(2, 1, 2) and
 # GreeterTests.Greets pass; AddFails fails at its assertion, with the message "e2e-add" on the first line where the
 # framework puts it there (NUnit; MSTest's first line is its own "Assertion failed. ...", the test's message comes after
-# it); DivideTheory(4, 2, 3) fails at its assertion; Throws fails in Calculator.Divide (the first frame in the
-# snapshot, line 8, or 9 in the xUnit project); Skipped skips ("not today"). xUnit's Assert.Equal takes no message, and
+# it); DivideTheory(4, 2, 3) fails at its assertion (its name holds 4, 2 and 3 as each framework writes them); Throws
+# fails in Calculator.Divide (the first frame in the snapshot, line 8, or 9 in the xUnit project) with .NET's
+# DivideByZeroException, "Attempted to divide by zero.", on its first message line (MSTest's first line is its own
+# "Test method ... threw exception:", the exception below it); Skipped skips ("not today"). xUnit's Assert.Equal takes no message, and
 # its first line is the framework's own text: no marker is expected there.
 project = "dotnet-vstest"
 
@@ -20,13 +22,14 @@ file = "NUnitSample.Tests/CalculatorTests.cs"
 line = 17
 message = "e2e-add"
 [[row.failure]]
-name = "DivideTheory*"
+name = "DivideTheory*4*2*3*"
 file = "NUnitSample.Tests/CalculatorTests.cs"
 line = 24
 [[row.failure]]
 name = "Throws"
 file = "NUnitSample.Tests/CalculatorTests.cs"
 line = 8
+message = "divide by zero"
 [[row.skip]]
 name = "Skipped"
 reason = "not today"
@@ -44,13 +47,14 @@ name = "AddFails"
 file = "MsTestSample.Tests/CalculatorTests.cs"
 line = 18
 [[row.failure]]
-name = "DivideTheory*"
+name = "DivideTheory*4*2*3*"
 file = "MsTestSample.Tests/CalculatorTests.cs"
 line = 26
 [[row.failure]]
 name = "Throws"
 file = "MsTestSample.Tests/CalculatorTests.cs"
 line = 8
+message = "threw exception"
 [[row.skip]]
 name = "Skipped"
 reason = "not today"
@@ -68,13 +72,14 @@ name = "AddFails"
 file = "XunitV3Sample.Tests/CalculatorTests.cs"
 line = 18
 [[row.failure]]
-name = "DivideTheory*"
+name = "DivideTheory*4*2*3*"
 file = "XunitV3Sample.Tests/CalculatorTests.cs"
 line = 26
 [[row.failure]]
 name = "Throws"
 file = "XunitV3Sample.Tests/CalculatorTests.cs"
 line = 9
+message = "divide by zero"
 [[row.skip]]
 name = "Skipped"
 reason = "not today"

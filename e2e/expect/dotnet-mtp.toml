@@ -15,13 +15,14 @@ name = "AddFails"
 file = "TUnitSample.Tests/CalculatorTests.cs"
 line = 17
 [[row.failure]]
-name = "DivideTheory*"
+name = "DivideTheory*4*2*3*"
 file = "TUnitSample.Tests/CalculatorTests.cs"
 line = 25
 [[row.failure]]
 name = "Throws"
 file = "TUnitSample.Tests/CalculatorTests.cs"
 line = 8
+message = "divide by zero"
 [[row.skip]]
 name = "Skipped"
 reason = "not today"
@@ -40,13 +41,14 @@ file = "NUnitMtpSample.Tests/CalculatorTests.cs"
 line = 17
 message = "e2e-add"
 [[row.failure]]
-name = "DivideTheory*"
+name = "DivideTheory*4*2*3*"
 file = "NUnitMtpSample.Tests/CalculatorTests.cs"
 line = 24
 [[row.failure]]
 name = "Throws"
 file = "NUnitMtpSample.Tests/CalculatorTests.cs"
 line = 8
+message = "divide by zero"
 [[row.skip]]
 name = "Skipped"
 reason = "not today"

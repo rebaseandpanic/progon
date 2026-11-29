@@ -17,14 +17,17 @@ versions = ["Python"]
 name = "CalcTest.test_add_wrong"
 file = "pkg/calc_test.py"
 line = 13
+message = "AssertionError: 4 != 5"
 [[row.failure]]
 name = "CalcTest.test_error"
 file = "pkg/calc_test.py"
 line = 16
+message = "KeyError: 'missing'"
 [[row.failure]]
 name = "CalcTest.test_subtests (value=2)"
 file = "pkg/calc_test.py"
 line = 25
+message = "AssertionError: 2 not less than 2"
 [[row.skip]]
 name = "CalcTest.test_skipped"
 reason = "not today"

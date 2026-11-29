@@ -1,6 +1,6 @@
 # Jest, client/tests/samples/js-jest: "add > adds" passes; "add > is wrong on purpose" fails at src/math.test.js:9 (Jest's
-# expect takes no message: no marker); src/broken.test.js does not load (a missing module): a `(file)` failure at its
-# line 1; "add > is skipped" skips (Jest records no reason).
+# expect takes no message: its first line names the matcher, toBe); src/broken.test.js does not load: a `(file)` failure
+# at its line 1 whose first line names the missing module; "add > is skipped" skips (Jest records no reason).
 project = "js-jest"
 
 [[row]]
@@ -15,9 +15,11 @@ versions = ["node", "jest"]
 name = "add > is wrong on purpose"
 file = "src/math.test.js"
 line = 9
+message = "toBe"
 [[row.failure]]
 name = "(file)"
 file = "src/broken.test.js"
 line = 1
+message = "module-that-does-not-exist"
 [[row.skip]]
 name = "add > is skipped"

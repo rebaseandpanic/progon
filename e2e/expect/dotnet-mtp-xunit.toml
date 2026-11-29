@@ -15,13 +15,14 @@ name = "AddFails"
 file = "Sample.Mtp.Tests/CalculatorTests.cs"
 line = 18
 [[row.failure]]
-name = "DivideTheory*"
+name = "DivideTheory*4*2*3*"
 file = "Sample.Mtp.Tests/CalculatorTests.cs"
 line = 26
 [[row.failure]]
 name = "Throws"
 file = "Sample.Mtp.Tests/CalculatorTests.cs"
 line = 9
+message = "divide by zero"
 [[row.skip]]
 name = "Skipped"
 reason = "not today"

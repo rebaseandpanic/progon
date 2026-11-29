@@ -9,6 +9,7 @@ network = "grant"
 prepare = [
     '''v=$(node --version) && echo "e2e-version: node $v"''',
     '''v=$(node -p 'require("./node_modules/vitest/package.json").version') && echo "e2e-version: vitest $v"''',
+    '''v=$(node -p 'require("./node_modules/vite/package.json").version') && echo "e2e-version: vite $v"''',
 ]
 
 [kind.unit.options]

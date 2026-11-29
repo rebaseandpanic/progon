@@ -10,5 +10,5 @@ commit = "80c0146afb11ebd86183a579ec469f3abd976695"
 kind = "unit"
 verdict = "GREEN"
 exit = 0
-versions = ["node", "vitest"]
+versions = ["node", "vitest", "vite"]
 min_passed = 20

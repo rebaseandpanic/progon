@@ -9,6 +9,8 @@ args = ["src/numbers.js"]
 verdict = "GREEN"
 exit = 0
 versions = ["node", "@stryker-mutator/core", "@stryker-mutator/vitest-runner", "vitest"]
+selection = "src/numbers.js"
+scope = ["src/numbers.js"]
 killed_lines = ["src/numbers.js:2"]
 survived_lines = ["src/numbers.js:12"]
 survived_allowed = ["src/numbers.js:2", "src/numbers.js:5", "src/numbers.js:12", "src/numbers.js:15", "src/numbers.js:18"]
@@ -25,8 +27,10 @@ args = ["src/numbers.js:11-19"]
 verdict = "GREEN"
 exit = 0
 versions = ["node", "@stryker-mutator/core", "@stryker-mutator/vitest-runner", "vitest"]
+selection = "src/numbers.js:11-19"
+scope = ["src/numbers.js:11-19"]
 survived_lines = ["src/numbers.js:12"]
-survived_allowed = ["src/numbers.js:2", "src/numbers.js:5", "src/numbers.js:12", "src/numbers.js:15", "src/numbers.js:18"]
+survived_allowed = ["src/numbers.js:12", "src/numbers.js:15", "src/numbers.js:18"]
 absent_lines = ["src/numbers.js:2", "src/numbers.js:5"]
 [row.statuses]
 Killed = { min = 1 }
@@ -34,11 +38,5 @@ Survived = { min = 1 }
 CompileError = { max = 0 }
 RuntimeError = { max = 0 }
 Pending = { max = 0 }
-[row.known]
-reason = "the incremental state of a run of the whole file brings its other mutants into a run of a line range"
-mismatches = [
-    "absent_lines: a mutant on src/numbers.js:2, outside what the run selects",
-    "absent_lines: a mutant on src/numbers.js:5, outside what the run selects",
-]
 
 # --full and the default diff: their rows are added here when those options land.

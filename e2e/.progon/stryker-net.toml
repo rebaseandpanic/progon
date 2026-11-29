@@ -16,7 +16,8 @@ timeout_seconds = 3600
 workdir = "Calc.Tests"
 prepare = [
     '''v=$(dotnet --version) && echo "e2e-version: dotnet $v"''',
-    '''dotnet restore >/dev/null && dotnet list package | awk '$1 == ">" {print "e2e-version: " $2 " " $NF}'''',
+    # the floating versions resolved from the feed now: not from NuGet's HTTP cache, every dependency evaluated again
+    '''dotnet restore --no-http-cache --force-evaluate >/dev/null && dotnet list package | awk '$1 == ">" {print "e2e-version: " $2 " " $NF}'''',
     '''v=$(dotnet tool list --local | awk '$1 == "dotnet-stryker" {print $2}') && [ -n "$v" ] && echo "e2e-version: dotnet-stryker $v"''',
 ]
 

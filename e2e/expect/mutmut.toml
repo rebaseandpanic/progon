@@ -9,6 +9,8 @@ kind = "mutation"
 verdict = "GREEN"
 exit = 0
 versions = ["Python", "mutmut", "pytest"]
+killed_names = ["calc.core.x_sign__mutmut_*"]
+functions = { "calc.core.x_clamp" = "calc/core.py:1-6", "calc.core.x_sign" = "calc/core.py:9-14", "calc.core.xǁMeterǁ__init__" = "calc/core.py:18-19", "calc.core.xǁMeterǁover" = "calc/core.py:21-22" }
 killed_lines = ["calc/core.py:11"]
 survived_lines = ["calc/core.py:10"]
 survived_allowed = ["calc/core.py:2", "calc/core.py:4", "calc/core.py:10", "calc/core.py:12", "calc/core.py:14", "calc/core.py:22"]
@@ -22,6 +24,8 @@ Pending = { max = 0 }
 reason = "killed mutmut mutants are reported without a place (line 0)"
 mismatches = [
     "killed_lines: no Killed mutant on calc/core.py:11",
+    "places: mutants of calc.core.x_sign outside calc/core.py:9-14: Killed at calc/core.py:0",
+    "places: mutants of calc.core.xǁMeterǁ__init__ outside calc/core.py:18-19: Killed at calc/core/xǁMeterǁ__init____mutmut_1.py:0",
 ]
 
 [[row]]
@@ -30,6 +34,10 @@ args = ["calc.core.x_sign*"]
 verdict = "GREEN"
 exit = 0
 versions = ["Python", "mutmut", "pytest"]
+selection = "calc.core.x_sign*"
+scope_names = ["calc.core.x_sign__mutmut_*"]
+killed_names = ["calc.core.x_sign__mutmut_*"]
+functions = { "calc.core.x_clamp" = "calc/core.py:1-6", "calc.core.x_sign" = "calc/core.py:9-14", "calc.core.xǁMeterǁ__init__" = "calc/core.py:18-19", "calc.core.xǁMeterǁover" = "calc/core.py:21-22" }
 killed_lines = ["calc/core.py:11"]
 survived_lines = ["calc/core.py:10"]
 survived_allowed = ["calc/core.py:10", "calc/core.py:12", "calc/core.py:14"]
@@ -44,6 +52,7 @@ Pending = { max = 0 }
 reason = "killed mutmut mutants are reported without a place (line 0)"
 mismatches = [
     "killed_lines: no Killed mutant on calc/core.py:11",
+    "places: mutants of calc.core.x_sign outside calc/core.py:9-14: Killed at calc/core.py:0",
 ]
 
 # --full and the default diff: their rows are added here when those options land.
