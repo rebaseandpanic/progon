@@ -1024,6 +1024,25 @@ class StrykerNetScopeTest(ModeCase):
         self.assertEqual(self.resolve()[2]["targets"], ["Shared/Numbers.cs{167..187}"])
         self.assertEqual(self.resolve("--since", "main")[2]["targets"], ["Shared/Numbers.cs{167..187}"])
         self.assertEqual(self.resolve("--since", "main", "Shared/Numbers.cs")[2]["targets"], ["Shared/Numbers.cs"])
+        # Stryker.NET knows the linked file by its project's path joined with `../`: the span goes in that form too.
+        from progon import script
+        profile, tool, selection, _ = self.resolve()
+        argv = fragment_argv(tool.test_fragment(profile, selection, script.test_context(
+            profile, "stryker-net", script.Paths(repo="/work/repo", results="/out", scratch="/w"))))
+        mutate = [argv[i + 1] for i, a in enumerate(argv) if a == "--mutate"]
+        self.assertEqual(mutate, ["/work/repo/Shared/Numbers.cs{167..187}",
+                                  "/work/repo/Calc.Tests/../Shared/Numbers.cs{167..187}",
+                                  "/work/repo/Calc/../Shared/Numbers.cs{167..187}"])
+        # ... and its mutants are reported under the file's own path.
+        import json
+        report = self.root / "report" / "stryker" / "reports"
+        report.mkdir(parents=True)
+        (report / "mutation-report.json").write_text(json.dumps({"schemaVersion": "1", "files": {
+            "/work/repo/Calc/../Shared/Numbers.cs": {"language": "cs", "source": "", "mutants": [
+                {"id": "1", "mutatorName": "Equality", "status": "Killed", "location": {"start": {"line": 11,
+                                                                                                "column": 13}}}]}}}))
+        _, _, collected = tool.collect(self.root / "report", profile.options, selection)
+        self.assertEqual([m["file"] for m in collected["mutants"]], ["Shared/Numbers.cs"])
         # The config's mutate, from the compiling project (`../Shared/...` from Calc) or the full path.
         for mutate, taken in ((["../Shared/*.cs"], True), (["/work/repo/Shared/*.cs"], True), (["Calc/*.cs"], False),
                               (["**/*.cs", "!/work/repo/Shared/Numbers.cs"], False)):
@@ -1047,11 +1066,11 @@ class StrykerNetScopeTest(ModeCase):
         self.assertIn(NOTHING, self.run_()[1])
 
     def test_test_project_and_config_file_belong_in_args(self):
+        text = self.profile.read_text()  # each case starts from it, also after a failed one
+        self.addCleanup(self.profile.write_text, text)
         for value in ('"--config-file", "custom.json"', '"-f:custom.json"', '"--test-project=X.csproj"',
                       '"-tp", "X.csproj"'):
             with self.subTest(value=value):
-                text = self.profile.read_text()
-                self.addCleanup(self.profile.write_text, text)
                 self.profile.write_text(text.replace("[kind.mutation.options]\n",
                                                      '[kind.mutation.options]\ncommand = ["dotnet", "stryker", %s]\n'
                                                      % value))

@@ -779,7 +779,9 @@ Notes per tool:
   project may compile a file outside its directory with `<Compile Include="../Shared/X.cs">`, two
   projects may share a directory): every changed `.cs`/`.fs` file outside obj/ and bin/ is a candidate,
   except a file that certainly is a test project's (the nearest project file of its directory is the only
-  one there and is a test project), and Stryker.NET mutates the candidates its project compiles. The test
+  one there and is a test project), and Stryker.NET mutates the candidates its project compiles (a file
+  outside every project directory gets its spans also in the form Stryker.NET 5.1.0 knows a linked file
+  by, `/work/repo/<project dir>/../<path>`, and its mutants are reported under its own path). The test
   projects are the args' `--test-project` (which replace the config's list, as in Stryker.NET), else the
   config's `test-projects`, else `workdir` when its project file lies directly in it. The profile's
   `selection.default` and the `mutate` of the project config limit the diff: only the files their

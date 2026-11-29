@@ -347,9 +347,10 @@ class StrykerNetAdapter(MutationAdapter):
             config_mutate = [p for p in read_project_config(name, path).get("mutate") or [] if isinstance(p, str)]
         profile_patterns = list(selection["targets"])
         projects = _project_counts(local)
-        targets, weights, sums = [], {}, {}
+        targets, weights, sums, aliases = [], {}, {}, {}
         for path, ranges in sorted(sources.items()):
             certain, possible = _config_names(path, projects)
+            linked = _linked_paths(path, projects)
             scopes = [(profile_patterns, (path,), (path,)), (config_mutate, certain, possible)]
             if not all(_takes(patterns, sure, maybe) for patterns, sure, maybe in scopes):
                 continue  # out of scope: its lines are never read (a file that is not text may lie there)
@@ -367,6 +368,8 @@ class StrykerNetAdapter(MutationAdapter):
             targets.append(target)
             weights[target] = sum(last - first + 1 for first, last in ranges)
             sums[path] = "%d %d" % posix_cksum(data)  # the very bytes the spans were counted on
+            if linked:
+                aliases[path] = linked
         if not targets:
             raise NothingToMutate("%s: none of the changed source lines since %s is in what the profile's "
                                   "selection.default and the config's mutate take (changed: %s)"
@@ -374,6 +377,8 @@ class StrykerNetAdapter(MutationAdapter):
         selection["targets"] = targets + [p for p in profile_patterns if p.startswith("!")]
         selection["since"] = {"ref": since["ref"], "base": since["base"], "spans": weights, "span_sums": sums,
                               "passthrough": [p for p in config_mutate if p.startswith("!")]}
+        if aliases:
+            selection["since"]["aliases"] = aliases
         return selection
 
     def split_units(self, selection, profile, explicit, since, files):
@@ -430,8 +435,12 @@ class StrykerNetAdapter(MutationAdapter):
         if selection.get("config_file"):
             argv += ["--config-file", selection["config_file"]]
             args = config_file_argument(args)[1]  # progon's copy of that config, not the original
+        aliases = (selection.get("since") or {}).get("aliases") or {}
         for target in selection["targets"]:
             argv += ["--mutate", absolute_pattern(target, ctx.repo_dir)]
+            path, spans = (target.split("{", 1) + [""])[:2]
+            for alias in aliases.get(path, []):  # the path Stryker.NET knows a linked file by
+                argv += ["--mutate", absolute_pattern(alias + ("{" + spans if spans else ""), ctx.repo_dir)]
         for pattern in (selection.get("since") or {}).get("passthrough") or []:
             argv += ["--mutate", pattern]  # the config's exclusions, which a command-line --mutate would drop
         argv += args
@@ -465,7 +474,8 @@ class StrykerNetAdapter(MutationAdapter):
         return "\n".join(lines)
 
     def collect(self, report_dir, options, selection):
-        mutants = read_report_or_none(Path(report_dir) / REPORT)
+        # A linked file is keyed by its project's path joined with `../` (`/work/repo/Calc/../Shared/X.cs`).
+        mutants = read_report_or_none(Path(report_dir) / REPORT, lambda key, mutant: posixpath.normpath(key))
         logs = sorted((Path(report_dir) / "stryker" / "logs").glob("log-*.txt"))
         # The trace log has the initial run's output; the console says when Stryker.NET stopped over it.
         tests = initial_failures("\n".join(read_stream(path) for path in logs + [Path(report_dir) / STREAM]))
@@ -543,7 +553,17 @@ def _config_names(path, projects):
     if owner is not None and projects[owner] == 1:
         relative = path[len(owner) + 1:] if owner else path
         return (full, relative), (full, relative)
-    return (full,), (full,) + tuple(sorted({posixpath.relpath(path, d or ".") for d in projects}))
+    linked = tuple("/work/repo/" + alias for alias in _linked_paths(path, projects))
+    return (full,), (full,) + linked + tuple(sorted({posixpath.relpath(path, d or ".") for d in projects}))
+
+
+def _linked_paths(path, projects):
+    """The paths Stryker.NET may know a file outside every project directory by: a project compiles it through
+    `<Compile Include="../Shared/X.cs">`, and Stryker.NET's full path of it is the project directory joined with that
+    relative path, not normalized (`Calc/../Shared/X.cs`). One per project directory; none for a file inside one."""
+    if _owner(path, projects) is not None:
+        return []
+    return sorted(d + "/" + posixpath.relpath(path, d) for d in projects if d)
 
 
 def _part_sums(selection):
