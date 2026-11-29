@@ -2,8 +2,9 @@
 
     progon <project> <kind> [options] [narrowing...]
     progon <project> <kind> --split N|auto [options] [targets...]   # mutation kinds: N runs, one group
-    progon show <run|group> [<test> | --failed | --infra | --skipped [<suite>] | --survived [<file>] [--new] |
-                            --timeouts [<file>] | --errors [<file>]] [--json]
+    progon show <run> [<test> | --failed | --infra | --skipped [<suite>] | --survived [<file>] [--new] |
+                      --timeouts [<file>] | --errors [<file>]] [--json] [-- <value>]
+    progon show <group> [--failed | --survived [<file>] | --timeouts [<file>] | --errors [<file>]] [--json]
     progon status <run|group> [--json]
     progon wait <run|group>... | --all
     progon cancel <run|group>
@@ -300,12 +301,47 @@ def cmd_check(config, project, kind, args):
     return 0
 
 
+SHOW_VIEWS = ("--failed", "--infra", "--skipped", "--survived", "--new", "--timeouts", "--errors")
+# The views that take one value after them: a filter, which may also come after `--`.
+SHOW_VALUE_VIEWS = ("--skipped", "--survived", "--timeouts", "--errors")
+
+
+class _Selector:
+    """What follows the id in `show`: the views asked for (`--failed`, ...: only before `--`) and the values (a test
+    name, a filter: the other words, and every word after `--`, also one that starts with "-")."""
+
+    def __init__(self, views, values):
+        self.views = list(views)
+        self.values = list(values)
+
+    @classmethod
+    def parse(cls, words):
+        head, tail = (words[:words.index("--")], words[words.index("--") + 1:]) if "--" in words else (words, [])
+        unknown = [w for w in head if w.startswith("--") and w not in SHOW_VIEWS]
+        if unknown:
+            raise UsageError("show: unknown option %s (a value that starts with \"-\" goes after `--`)" % unknown[0])
+        return cls([w for w in head if w in SHOW_VIEWS], [w for w in head if w not in SHOW_VIEWS] + tail)
+
+    def only(self, view):
+        """Whether exactly `view` is asked for, without a value."""
+        return self.views == [view] and not self.values
+
+    def one_value(self, view, allowed=()):
+        """The one value of `view` (None without one); a usage error for other views or more values."""
+        if [v for v in self.views if v != view and v not in allowed] or len(self.values) > 1:
+            raise UsageError("show: %s takes at most one filter%s" % (view, " and " + ", ".join(allowed) if allowed else ""))
+        return self.values[0] if self.values else None
+
+    def __bool__(self):
+        return bool(self.views or self.values)
+
+
 def _show_running(run_dir, selector, as_json):
     """`show --failed` / `--survived` while the run is going: what the last live snapshot holds."""
     from .summary import live_survivor_line
     path = run_dir / "live-state.json"
     state = store.read_json(path) if path.is_file() else {}
-    if selector == ["--infra"]:
+    if selector.only("--infra"):
         from .live import status_text
         run_state = store.read_state(run_dir)
         if as_json:
@@ -317,7 +353,7 @@ def _show_running(run_dir, selector, as_json):
         if state:
             _emit(status_text(state))
         return 0
-    key = "survivors" if "--survived" in selector else "failures" if selector == ["--failed"] else None
+    key = "survivors" if "--survived" in selector.views else "failures" if selector.only("--failed") else None
     if key is None:
         raise UsageError("run %s is still running: only --failed, --infra and --survived are available until it ends"
                          % run_dir.name)
@@ -341,10 +377,7 @@ def _show_running(run_dir, selector, as_json):
 
 
 def _survived_args(selector):
-    rest = [a for a in selector if a not in ("--survived", "--new")]
-    if len(rest) > 1 or any(a.startswith("--") for a in rest):
-        raise UsageError("show: --survived takes at most one file filter and --new")
-    return (rest[0] if rest else None), "--new" in selector
+    return selector.one_value("--survived", ("--new",)), "--new" in selector.views
 
 
 def _show_survivors(config, run_dir, report, selector, as_json):
@@ -373,13 +406,10 @@ def _show_survivors(config, run_dir, report, selector, as_json):
 
 def _show_timeouts(mutants, selector, as_json):
     from .summary import timeout_lines, timeouts_of
-    rest = [a for a in selector if a != "--timeouts"]
-    if len(rest) > 1 or any(a.startswith("--") for a in rest):
-        raise UsageError("show: --timeouts takes at most one file filter")
+    file_filter = selector.one_value("--timeouts")
     if mutants is None:
         _emit("no mutation results")
         return 0
-    file_filter = rest[0] if rest else None
     if as_json:
         _emit(json.dumps(timeouts_of(mutants, file_filter), indent=1, ensure_ascii=False))
         return 0
@@ -390,13 +420,10 @@ def _show_timeouts(mutants, selector, as_json):
 
 def _show_errors(mutants, selector, as_json):
     from .summary import error_lines, errors_of
-    rest = [a for a in selector if a != "--errors"]
-    if len(rest) > 1 or any(a.startswith("--") for a in rest):
-        raise UsageError("show: --errors takes at most one file filter")
+    file_filter = selector.one_value("--errors")
     if mutants is None:
         _emit("no mutation results")
         return 0
-    file_filter = rest[0] if rest else None
     if as_json:
         _emit(json.dumps(errors_of(mutants, file_filter), indent=1, ensure_ascii=False))
         return 0
@@ -407,10 +434,9 @@ def _show_errors(mutants, selector, as_json):
 
 def _show_skipped(report, selector, as_json):
     from .summary import skip_reason, skipped_lines, skipped_of
-    rest = [a for a in selector if a != "--skipped"]
-    if len(rest) > 1 or any(a.startswith("--") for a in rest):
-        raise UsageError("show: --skipped takes at most one suite filter")
-    suite_filter = rest[0] if rest else None
+    if not isinstance(selector, _Selector):
+        selector = _Selector.parse(selector)
+    suite_filter = selector.one_value("--skipped")
     if as_json:
         tests = [dict(t, reason=skip_reason(t)) for t in skipped_of(report, suite_filter)]
         _emit(json.dumps({"tests": tests}, indent=1, ensure_ascii=False))
@@ -437,27 +463,29 @@ def _resolve_ref(config, ref):
 
 def cmd_show(config, args):
     from .summary import find_tests, survivor_lines, test_detail_lines
-    head, tail = (args[:args.index("--")], args[args.index("--") + 1:]) if "--" in args else (args, [])
+    head = args[:args.index("--")] if "--" in args else args
     as_json = "--json" in head
-    rest = [a for a in head if a != "--json"] + tail  # after `--`: values, e.g. a filter that starts with "-"
-    if not rest:
+    if "--json" in head:
+        args = list(args)
+        args.remove("--json")
+    if not args or args[0] == "--":
         raise UsageError("show needs a run id (or `last`)")
-    kind, run_dir = _resolve_ref(config, rest[0])
-    selector = rest[1:]
+    kind, run_dir = _resolve_ref(config, args[0])
+    selector = _Selector.parse(args[1:])
     if kind == "group":
         return _show_group(config, run_dir, selector, as_json)
     if not (run_dir / "report.json").is_file() and store.read_state(run_dir).get("status") in ("running", "starting"):
         return _show_running(run_dir, selector, as_json)
     report = _load_report(run_dir)
-    if "--survived" in selector:
+    if "--survived" in selector.views:
         return _show_survivors(config, run_dir, report, selector, as_json)
-    if "--skipped" in selector:
+    if "--skipped" in selector.views:
         return _show_skipped(report, selector, as_json)
-    if "--timeouts" in selector:
+    if "--timeouts" in selector.views:
         return _show_timeouts((report.get("mutation") or {}).get("mutants"), selector, as_json)
-    if "--errors" in selector:
+    if "--errors" in selector.views:
         return _show_errors((report.get("mutation") or {}).get("mutants"), selector, as_json)
-    if selector == ["--infra"]:
+    if selector.only("--infra"):
         from .summary import infra_lines
         if as_json:
             meta = report["meta"]
@@ -468,7 +496,7 @@ def cmd_show(config, args):
         for line in infra_lines(report):
             _emit(line)
         return 0
-    if selector == ["--failed"]:
+    if selector.only("--failed"):
         tests = [t for t in report["results"]["tests"] if t["status"] == model.FAILED and model.is_counted(t)]
         stages = [s for s in report["stages"] if s["status"] == "fail"]
         if as_json:
@@ -484,12 +512,13 @@ def cmd_show(config, args):
         if not tests and not stages:
             _emit("no failures")
         return 0
-    if len(selector) == 1 and not selector[0].startswith("--"):
-        tests = find_tests(report, selector[0])
+    if not selector.views and len(selector.values) == 1:
+        name = selector.values[0]
+        tests = find_tests(report, name)
         if not tests:
-            raise UsageError("no test matches %r in run %s" % (selector[0], run_dir.name))
+            raise UsageError("no test matches %r in run %s" % (name, run_dir.name))
         if len(tests) > 20 and not as_json:
-            raise UsageError("%d tests match %r; be more specific" % (len(tests), selector[0]))
+            raise UsageError("%d tests match %r; be more specific" % (len(tests), name))
         if as_json:
             _emit(json.dumps(tests, indent=1))
             return 0
@@ -514,7 +543,7 @@ def _show_group(config, group_dir, selector, as_json):
     info = group.load(group_dir)
     parts = group.parts_of(config, info)
     running = [p for p in parts if not p.done]
-    if "--survived" in selector:
+    if "--survived" in selector.views:
         file_filter, only_new = _survived_args(selector)
         if only_new:
             raise UsageError("--new compares one run with its previous run; give a part's run id")
@@ -544,15 +573,15 @@ def _show_group(config, group_dir, selector, as_json):
         if not rows:
             _emit("no survivors")
         return 0
-    if "--timeouts" in selector:
+    if "--timeouts" in selector.views:
         mutants = [m for p in parts if (p.report or {}).get("mutation") for m in p.report["mutation"]["mutants"]]
         return _show_timeouts(mutants if any((p.report or {}).get("mutation") for p in parts) else None, selector,
                               as_json)
-    if "--errors" in selector:
+    if "--errors" in selector.views:
         mutants = [m for p in parts if (p.report or {}).get("mutation") for m in p.report["mutation"]["mutants"]]
         return _show_errors(mutants if any((p.report or {}).get("mutation") for p in parts) else None, selector,
                             as_json)
-    if selector == ["--failed"]:
+    if selector.only("--failed"):
         tests, stages = group.failures(parts)
         if as_json:
             _emit(json.dumps({"group_id": info["group_id"], "parts": group.part_rows(parts), "tests": tests,
@@ -1227,13 +1256,21 @@ def _asks_help(argv):
         if command == "check":
             return help_topics.COMMAND_HELP[command] if rest[:1] == ["-h"] or _run_asks_help(rest) else None
         if command == "show":
-            # the flag in an option's place, alone or after the id; later it is a filter's value (--skipped -h)
-            options = rest[:rest.index("--")] if "--" in rest else rest
-            return help_topics.COMMAND_HELP[command] if any(a in HELP_FLAGS for a in options[:2]) else None
+            return help_topics.COMMAND_HELP[command] if _show_asks_help(rest) else None
         return help_topics.COMMAND_HELP[command] if any(arg in HELP_FLAGS for arg in rest) else None
     if command in COMMANDS:
         return None
     return USAGE if _run_asks_help(rest) else None
+
+
+def _show_asks_help(args):
+    """Whether `show` arguments ask for help: `--help` before `--`, or `-h` before `--` in an option's place; right
+    after a view that takes a value (`--skipped -h`) `-h` is that value."""
+    options = args[:args.index("--")] if "--" in args else args
+    for index, word in enumerate(options):
+        if word == "--help" or (word == "-h" and (index == 0 or options[index - 1] not in SHOW_VALUE_VIEWS)):
+            return True
+    return False
 
 
 def _run_asks_help(args):

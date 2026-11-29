@@ -11,8 +11,9 @@ progon <project> <kind> --baseline-without fix.patch  # also run the selection w
 progon <project> mutation --since origin/main       # a mutation kind, aimed at the change
 progon <project> mutation --split 4                 # the targets in 4 runs, each its own request, as one group
 progon <project> mutation --since origin/main --split auto   # the diff, in as many runs as the time limit needs
-progon show <run|group> [<test> | --failed | --infra | --skipped [<suite>] | --survived [<file>] [--new] |
-                         --timeouts [<file>] | --errors [<file>]] [--json]
+progon show <run> [<test> | --failed | --infra | --skipped [<suite>] | --survived [<file>] [--new] |
+                   --timeouts [<file>] | --errors [<file>]] [--json] [-- <value>]   # a value that starts with -
+progon show <group> [--failed | --survived [<file>] | --timeouts [<file>] | --errors [<file>]] [--json]
 progon status <run|group>     progon wait <run|group>... | --all     progon cancel <run|group>
 progon list [--limit N]                            # newest first: id, kind, verdict, seconds, VM
 progon check <project> <kind> [narrowing...]       # validate the profile, no VM contact

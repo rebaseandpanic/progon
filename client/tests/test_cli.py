@@ -72,7 +72,7 @@ class ShowSkippedTest(unittest.TestCase):
                          "1 skipped test(s) in 1 suite(s)\npkg/b TestB  no reason recorded\n")
 
     def test_one_filter_at_most(self):
-        for selector in (["--skipped", "a", "b"], ["--skipped", "--new"]):
+        for selector in (["--skipped", "a", "b"], ["--skipped", "--new"], ["--skipped", "--bogus"]):
             with self.assertRaises(UsageError):
                 _show_skipped(self.report(), selector, False)
 

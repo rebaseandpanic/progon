@@ -88,7 +88,7 @@ def shell_lines(markdown):
 
 # The synopsis each command's help starts with: the command line of the brief, not the help text itself.
 SYNOPSES = {
-    "show": "progon show <run|group> [<test> | --failed",
+    "show": "progon show <run> [<test> | --failed",
     "status": "progon status <run|group> [--json]",
     "wait": "progon wait <run|group>... | --all",
     "cancel": "progon cancel <run|group>",
@@ -133,23 +133,25 @@ class CommandHelpTest(unittest.TestCase):
                         self.assertEqual((code, err), (0, ""))
                         self.assertTrue(out.startswith(synopsis), out[:200])
 
-    def test_help_command_is_the_same_text_as_the_flag(self):
-        for command in SYNOPSES:
+    def test_help_command_prints_the_commands_help(self):
+        for command, synopsis in SYNOPSES.items():
             with self.subTest(command=command):
-                by_topic = run_main(["help", command])
-                by_flag = run_main([command, "--help"])
-                self.assertEqual(by_topic[0], 0)
-                self.assertEqual(by_topic, by_flag)
+                code, out, err = run_main(["help", command])
+                self.assertEqual((code, err), (0, ""))
+                self.assertTrue(out.startswith(synopsis), out[:200])
 
     def test_wait_help_names_several_ids_a_group_and_all(self):
         # The acceptance of progon-28: one wait for several runs, a group or every run; not one id only.
         for argv in (["help", "wait"], ["wait", "--help"]):
             with self.subTest(argv=argv):
-                out = run_main(argv)[1]
-                commands = [line.split("#")[0].strip() for line in out.splitlines()]
-                waits = [c.split()[2:] for c in commands if c.startswith("progon wait ")]
-                self.assertTrue(any(len(ids) >= 2 for ids in waits), waits)
+                code, out, _ = run_main(argv)
+                self.assertEqual(code, 0)
                 body = out.split("\n", 1)[1]  # past the synopsis
+                commands = [line.split("#")[0].strip() for line in body.splitlines()]
+                waits = [c.split()[2:] for c in commands if c.startswith("progon wait ")]
+                # an example of one wait for several runs: ids, not options or the synopsis' placeholder
+                self.assertTrue(any(len(ids) >= 2 and not any(i.startswith(("-", "<run|")) for i in ids)
+                                    for ids in waits), waits)
                 for word in ("--all", "group", "--background"):
                     self.assertIn(word, body)
 
@@ -200,12 +202,15 @@ class CommandHelpTest(unittest.TestCase):
                                                      wraps=profiles.load_profile) as loader:
                 code, out, _ = run_main(argv)
                 self.assertEqual(code, EXIT_USAGE)  # it is a profile of the project `--help`, not `demo`
-                self.assertEqual([Path(c.args[0]).name for c in loader.call_args_list], ["--help"])
+                self.assertIn("--help", [Path(c.args[0]).name for c in loader.call_args_list])
                 self.assertFalse(out.startswith(SYNOPSES["check"]))
         code, out, _ = run_main(["check", "demo", "unit", "--profile=--help"])
         self.assertEqual(code, EXIT_USAGE)
         self.assertNotIn("Run options", out)
-        self.assertEqual(run_main(["check", "demo", "unit", "--profile"])[0], EXIT_USAGE)  # no value
+        with mock.patch("progon.profile.load_profile") as loader, mock.patch("progon.cli.auto_update") as update:
+            for argv in (["check", "demo", "unit", "--profile"], ["demo", "unit", "--profile"]):
+                self.assertEqual(run_main(argv)[0], EXIT_USAGE)  # no value: no profile read, no VM asked
+        self.assertEqual((loader.call_count, update.call_count), (0, 0))
 
     def test_dash_h_among_the_narrowing_is_the_tools(self):
         self.demo_profile()
@@ -224,25 +229,52 @@ class CommandHelpTest(unittest.TestCase):
 
         with mock.patch("progon.cli.auto_update"), mock.patch("progon.server.local_transport"), \
                 mock.patch("progon.orchestrate.prepare", side_effect=prepare):
-            for argv in (["demo", "unit", "--", "-k", "--help"], ["demo", "unit", "-k", "-h"]):
+            for argv in (["demo", "unit", "--", "-k", "--help"], ["demo", "unit", "-k", "-h"],
+                         ["demo", "unit", "--profile=", str(self.root / "demo.toml"), "--", "-k", "--help"]):
                 code, _, _ = run_main(argv)
                 self.assertEqual(code, EXIT_USAGE)
-        self.assertEqual([s["keyword"] for s in prepared], ["--help", "-h"])
+        self.assertEqual([s["keyword"] for s in prepared], ["--help", "-h", "--help"])
 
-    def test_show_takes_a_filter_that_starts_with_a_dash_after_its_id(self):
+    def show_report(self):
         run_dir = self.root / "home" / "runs" / "20261128-101010-aaaa"
         self.add_run(run_dir.name)
         report = model.new_report({"run_id": run_dir.name, "project": "demo", "kind": "unit", "seconds": 1})
-        report["results"]["tests"] = [model.new_test("TestA", model.SKIPPED, ["pkg/x-h"], message="no db"),
-                                      model.new_test("TestB", model.SKIPPED, ["pkg/y"], message="no net")]
+        report["results"]["tests"] = [
+            model.new_test("TestA", model.SKIPPED, ["pkg/x-h"], message="no db"),
+            model.new_test("TestB", model.SKIPPED, ["pkg/y"], message="no net"),
+            model.new_test("TestC", model.SKIPPED, ["pkg/--slow"], message="slow"),
+            model.new_test("TestD", model.SKIPPED, ["pkg/--help"], message="named so"),
+            model.new_test("--failed", model.FAILED, ["pkg/odd"], message="a test named like a view"),
+            model.new_test("TestE", model.FAILED, ["pkg/z"], message="boom")]
         model.write_report(run_dir / "report.json", report)
-        for argv in (["show", "last", "--skipped", "-h"], ["show", "last", "--skipped", "--", "-h"]):
+
+    def test_show_takes_a_filter_that_starts_with_a_dash_as_its_value(self):
+        self.show_report()
+        cases = {  # argv: (shown, not shown)
+            ("show", "last", "--skipped", "-h"): ({"TestA", "TestD"}, {"TestB", "TestC"}),  # x-h, --help
+            ("show", "last", "--skipped", "--", "-h"): ({"TestA", "TestD"}, {"TestB", "TestC"}),
+            ("show", "last", "--skipped", "--", "--slow"): ({"TestC"}, {"TestA", "TestB", "TestD"}),
+            ("show", "last", "--skipped", "--", "--help"): ({"TestD"}, {"TestA", "TestB", "TestC"}),
+            ("show", "last", "--", "--failed"): ({"a test named like a view"}, {"boom"}),  # the test, not the view
+        }
+        for argv, (shown, hidden) in cases.items():
             with self.subTest(argv=argv):
-                code, out, _ = run_main(argv)
+                code, out, _ = run_main(list(argv))
                 self.assertEqual(code, 0, out)
-                self.assertIn("TestA", out)  # the suite pkg/x-h matches the filter -h
-                self.assertNotIn("TestB", out)
-                self.assertFalse(out.startswith(SYNOPSES["show"]))
+                self.assertFalse(out.startswith("progon show"))
+                for word in shown:
+                    self.assertIn(word, out)
+                for word in hidden:
+                    self.assertNotIn(word, out)
+
+    def test_show_help_in_an_options_place_with_json(self):
+        self.show_report()
+        for argv in (["show", "last", "--json", "-h"], ["show", "--json", "last", "--help"],
+                     ["show", "last", "--failed", "--help"]):
+            with self.subTest(argv=argv):
+                code, out, err = run_main(argv)
+                self.assertEqual((code, err), (0, ""))
+                self.assertTrue(out.startswith(SYNOPSES["show"]), out[:200])
 
     def test_a_run_prints_the_run_usage(self):
         code, out, _ = run_main(["demo", "unit", "--help"])

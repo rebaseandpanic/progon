@@ -25,10 +25,11 @@ FILES = tuple(name for name, _ in TOPICS.values())
 # `<run>` is a run id, a unique prefix of one, or `last`; `<group>` the id of a split run. An id never starts with "-".
 COMMAND_HELP = {
     "show": """\
-progon show <run|group> [<test> | --failed | --infra | --skipped [<suite>] | --survived [<file>] [--new] |
-                         --timeouts [<file>] | --errors [<file>]] [--json]
+progon show <run> [<test> | --failed | --infra | --skipped [<suite>] | --survived [<file>] [--new] |
+                   --timeouts [<file>] | --errors [<file>]] [--json] [-- <value>]
+progon show <group> [--failed | --survived [<file>] | --timeouts [<file>] | --errors [<file>]] [--json] [-- <value>]
 
-Details of a run or a group; without a view, its summary.
+Details of a run or of a group (--split); without a view, its summary.
   <test>                 every test whose name contains it: status, assertion, stack, last output
   --failed               the failed tests and stages (while running: the failures so far)
   --infra                where it ran, cleanup, each failed stage with the end of its log, broker refusals
@@ -37,8 +38,8 @@ Details of a run or a group; without a view, its summary.
   --timeouts [<file>]    the mutants that timed out
   --errors [<file>]      the mutants the tool could not measure, with its error text
   --json                 the view (or the whole report) as JSON
-A group (--split) has its summary, --failed, --survived [<file>], --timeouts and --errors; the other views take a
-part's run id. A filter that starts with "-" goes after `--`: progon show <run> --skipped -- -h""",
+A group's other views take a part's run id. A test name or a filter that starts with "-" goes after `--`, where
+nothing is read as a view: progon show <run> --skipped -- --slow, progon show <run> -- --failed""",
     "status": """\
 progon status <run|group> [--json]
 
