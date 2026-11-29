@@ -488,9 +488,13 @@ class CompletenessTest(unittest.TestCase):
         problems = jvm.gradle_completeness([("./build/TEST-p.C.xml", ":test", cases)], console, tasks, False)
         self.assertEqual(len(problems), 1)
         self.assertIn("p.C", problems[0])
-        # a skipped test the listener saw counts as one
+        # a skipped test the listener saw counts as one, also when the report names it by its display name
         console.gradle[(":test", "p.C")][-1] = ("SKIPPED", "E1", "g(String, double)")
         self.assertEqual(jvm.gradle_completeness([("./build/TEST-p.C.xml", ":test", cases)], console, tasks, False), [])
+        named = [model.new_test("adds one", model.PASSED, ["p.D"]), model.new_test("is skipped twice", model.SKIPPED,
+                                                                                    ["p.D"])]
+        console.gradle = {(":test", "p.D"): [("SUCCESS", "E1", "addsOne()"), ("SKIPPED", "E1", "isSkippedTwice()")]}
+        self.assertEqual(jvm.gradle_completeness([("./build/TEST-p.D.xml", ":test", named)], console, tasks, False), [])
 
     def test_maven_fewer_cases_or_failures_than_the_plugins_reported(self):
         console = jvm.Console()
