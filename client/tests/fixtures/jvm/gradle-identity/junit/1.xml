@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="sample.SameNameTest" tests="8" skipped="0" failures="2" errors="0" timestamp="2026-11-29T06:18:55.324Z" hostname="99262544b70e" time="0.621">
+  <properties/>
+  <testcase name="same" classname="sample.SameNameTest" time="0.005"/>
+  <testcase name="same" classname="sample.SameNameTest" time="0.0"/>
+  <testcase name="pair" classname="sample.SameNameTest" time="0.007">
+    <failure message="org.opentest4j.AssertionFailedError: e2e-pair ==&gt; expected: &lt;true&gt; but was: &lt;false&gt;" type="org.opentest4j.AssertionFailedError">org.opentest4j.AssertionFailedError: e2e-pair ==&gt; expected: &lt;true&gt; but was: &lt;false&gt;
+	at org.junit.jupiter.api.Assertions.assertTrue(Assertions.java:232)
+	at sample.SameNameTest.lambda$sameNames$2(SameNameTest.java:15)
+</failure>
+  </testcase>
+  <testcase name="pair" classname="sample.SameNameTest" time="0.0"/>
+  <testcase name="same" classname="sample.SameNameTest" time="0.004"/>
+  <testcase name="same" classname="sample.SameNameTest" time="0.0"/>
+  <testcase name="pair" classname="sample.SameNameTest" time="0.004">
+    <failure message="org.opentest4j.AssertionFailedError: e2e-pair ==&gt; expected: &lt;true&gt; but was: &lt;false&gt;" type="org.opentest4j.AssertionFailedError">org.opentest4j.AssertionFailedError: e2e-pair ==&gt; expected: &lt;true&gt; but was: &lt;false&gt;
+	at org.junit.jupiter.api.Assertions.assertTrue(Assertions.java:232)
+	at sample.SameNameTest.lambda$sameNames$2(SameNameTest.java:15)
+</failure>
+  </testcase>
+  <testcase name="pair" classname="sample.SameNameTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

@@ -1,0 +1,24 @@
+progon: build tool gradle
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/9.9.2/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+> Task :twin:compileJava NO-SOURCE
+> Task :twin:processResources NO-SOURCE
+> Task :twin:classes UP-TO-DATE
+> Task :twin:compileTestJava
+> Task :twin:processTestResources NO-SOURCE
+> Task :twin:testClasses
+> Task :libs:deep:compileJava NO-SOURCE
+> Task :libs:deep:processResources NO-SOURCE
+> Task :libs:deep:classes UP-TO-DATE
+> Task :libs:deep:compileTestJava
+> Task :libs:deep:processTestResources NO-SOURCE
+> Task :libs:deep:testClasses
+
+> Task :libs:deep:test
+PROGON-TEST SUCCESS :libs:deep:test Gradle_Test_Executor_1 sample.deep.DeepTest > deepPasses()
+
+> Task :twin:test
+
+BUILD SUCCESSFUL in 13s
+4 actionable tasks: 4 executed
+Consider enabling configuration cache to speed up this build: https://docs.gradle.org/9.9.2/userguide/configuration_cache_enabling.html

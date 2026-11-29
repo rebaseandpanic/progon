@@ -1,17 +1,17 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="sample.CalcTest$Inner" tests="2" skipped="0" failures="2" errors="0" timestamp="2026-11-29T05:30:20.401Z" hostname="700a52923fcf" time="20.57">
+<testsuite name="sample.CalcTest$Inner" tests="2" skipped="0" failures="2" errors="0" timestamp="2026-11-29T06:17:59.094Z" hostname="5e690f0d25e0" time="20.622">
   <properties/>
+  <testcase name="innerFails()" classname="sample.CalcTest$Inner" time="0.002">
+    <failure message="org.opentest4j.AssertionFailedError: e2e-inner ==&gt; expected: &lt;3&gt; but was: &lt;2&gt;" type="org.opentest4j.AssertionFailedError">org.opentest4j.AssertionFailedError: e2e-inner ==&gt; expected: &lt;3&gt; but was: &lt;2&gt;
+	at org.junit.jupiter.api.Assertions.assertEquals(Assertions.java:601)
+	at sample.CalcTest$Inner.innerFails(CalcTest.java:55)
+</failure>
+  </testcase>
   <testcase name="innerFails()" classname="sample.CalcTest$Inner" time="0.001">
     <failure message="org.opentest4j.AssertionFailedError: e2e-inner ==&gt; expected: &lt;3&gt; but was: &lt;2&gt;" type="org.opentest4j.AssertionFailedError">org.opentest4j.AssertionFailedError: e2e-inner ==&gt; expected: &lt;3&gt; but was: &lt;2&gt;
 	at org.junit.jupiter.api.Assertions.assertEquals(Assertions.java:601)
 	at sample.CalcTest$Inner.innerFails(CalcTest.java:55)
 </failure>
-    <rerunFailure message="org.opentest4j.AssertionFailedError: e2e-inner ==&gt; expected: &lt;3&gt; but was: &lt;2&gt;" type="org.opentest4j.AssertionFailedError">
-      <stackTrace>org.opentest4j.AssertionFailedError: e2e-inner ==&gt; expected: &lt;3&gt; but was: &lt;2&gt;
-	at org.junit.jupiter.api.Assertions.assertEquals(Assertions.java:601)
-	at sample.CalcTest$Inner.innerFails(CalcTest.java:55)
-</stackTrace>
-    </rerunFailure>
   </testcase>
   <system-out><![CDATA[]]></system-out>
   <system-err><![CDATA[]]></system-err>

@@ -9,38 +9,38 @@ Daemon will be stopped at the end of the build
 > Task :core:testClasses
 
 > Task :core:test
-PROGON-TEST FAILURE :core:test sample.CalcTest > addFails()
+PROGON-TEST FAILURE :core:test Gradle_Test_Executor_1 sample.CalcTest > addFails()
 
 CalcTest > addFails() FAILED
     org.opentest4j.AssertionFailedError at CalcTest.java:21
-PROGON-TEST SUCCESS :core:test sample.CalcTest > adds()
-PROGON-TEST FAILURE :core:test sample.CalcTest > flaky()
+PROGON-TEST SUCCESS :core:test Gradle_Test_Executor_1 sample.CalcTest > adds()
+PROGON-TEST FAILURE :core:test Gradle_Test_Executor_1 sample.CalcTest > flaky()
 
 CalcTest > flaky() FAILED
     org.opentest4j.AssertionFailedError at CalcTest.java:36
-PROGON-TEST SUCCESS :core:test sample.CalcTest > modeFromTheBuild()
-PROGON-TEST SUCCESS :core:test sample.CalcTest > positive(int)[1]
-PROGON-TEST FAILURE :core:test sample.CalcTest > positive(int)[2]
+PROGON-TEST SUCCESS :core:test Gradle_Test_Executor_1 sample.CalcTest > modeFromTheBuild()
+PROGON-TEST SUCCESS :core:test Gradle_Test_Executor_1 sample.CalcTest > positive(int)[1]
+PROGON-TEST FAILURE :core:test Gradle_Test_Executor_1 sample.CalcTest > positive(int)[2]
 
 CalcTest > positive(int) > [2] 2 FAILED
     org.opentest4j.AssertionFailedError at CalcTest.java:43
-PROGON-TEST SKIPPED :core:test sample.CalcTest > skipped()
-PROGON-TEST FAILURE :core:test sample.CalcTest$Inner > innerFails()
+PROGON-TEST SKIPPED :core:test Gradle_Test_Executor_1 sample.CalcTest > skipped()
+PROGON-TEST FAILURE :core:test Gradle_Test_Executor_1 sample.CalcTest$Inner > innerFails()
 
 CalcTest > Inner > innerFails() FAILED
     org.opentest4j.AssertionFailedError at CalcTest.java:55
-PROGON-TEST SUCCESS :core:test sample.SlowTest > slow()
-PROGON-TEST FAILURE :core:test sample.CalcTest > addFails()
+PROGON-TEST SUCCESS :core:test Gradle_Test_Executor_1 sample.SlowTest > slow()
+PROGON-TEST FAILURE :core:test Gradle_Test_Executor_2 sample.CalcTest > addFails()
 
 CalcTest > addFails() FAILED
     org.opentest4j.AssertionFailedError at CalcTest.java:21
-PROGON-TEST SUCCESS :core:test sample.CalcTest > flaky()
-PROGON-TEST SUCCESS :core:test sample.CalcTest > positive(int)[1]
-PROGON-TEST FAILURE :core:test sample.CalcTest > positive(int)[2]
+PROGON-TEST SUCCESS :core:test Gradle_Test_Executor_2 sample.CalcTest > flaky()
+PROGON-TEST SUCCESS :core:test Gradle_Test_Executor_2 sample.CalcTest > positive(int)[1]
+PROGON-TEST FAILURE :core:test Gradle_Test_Executor_2 sample.CalcTest > positive(int)[2]
 
 CalcTest > positive(int) > [2] 2 FAILED
     org.opentest4j.AssertionFailedError at CalcTest.java:43
-PROGON-TEST FAILURE :core:test sample.CalcTest$Inner > innerFails()
+PROGON-TEST FAILURE :core:test Gradle_Test_Executor_2 sample.CalcTest$Inner > innerFails()
 
 CalcTest > Inner > innerFails() FAILED
     org.opentest4j.AssertionFailedError at CalcTest.java:55
@@ -63,11 +63,11 @@ CalcTest > Inner > innerFails() FAILED
 > Task :twin:testClasses
 
 > Task :twin:test FAILED
-PROGON-TEST FAILURE :twin:test sample.CalcTest > twinFails()
+PROGON-TEST FAILURE :twin:test Gradle_Test_Executor_3 sample.CalcTest > twinFails()
 
 CalcTest > twinFails() FAILED
     org.opentest4j.AssertionFailedError at CalcTest.java:17
-PROGON-TEST FAILURE :twin:test sample.CalcTest > adds()
+PROGON-TEST FAILURE :twin:test Gradle_Test_Executor_3 sample.CalcTest > adds()
 
 CalcTest > adds() FAILED
     org.opentest4j.AssertionFailedError at CalcTest.java:12
@@ -86,13 +86,13 @@ CalcTest > adds() FAILED
 > Task :kt:testClasses UP-TO-DATE
 
 > Task :kt:test FAILED
-PROGON-TEST SUCCESS :kt:test sample.kt.CalcSpec > adds
-PROGON-TEST FAILURE :kt:test sample.kt.CalcSpec > add fails
+PROGON-TEST SUCCESS :kt:test Gradle_Test_Executor_4 sample.kt.CalcSpec > adds
+PROGON-TEST FAILURE :kt:test Gradle_Test_Executor_4 sample.kt.CalcSpec > add fails
 
 CalcSpec > add fails FAILED
     org.opentest4j.AssertionFailedError at CalcSpec.kt:14
-PROGON-TEST SKIPPED :kt:test sample.kt.CalcSpec > skipped
-PROGON-TEST FAILURE :kt:test sample.kt.CalcSpec > nested fails
+PROGON-TEST SKIPPED :kt:test Gradle_Test_Executor_4 sample.kt.CalcSpec > skipped
+PROGON-TEST FAILURE :kt:test Gradle_Test_Executor_4 sample.kt.CalcSpec > nested fails
 
 CalcSpec > nested > nested fails FAILED
     org.opentest4j.AssertionFailedError at CalcSpec.kt:24
@@ -141,5 +141,5 @@ Execution failed for task ':kt:test'.
 > Run with --scan to get full insights from a Build Scan (powered by Develocity).
 ==============================================================================
 
-BUILD FAILED in 56s
+BUILD FAILED in 48s
 10 actionable tasks: 10 executed

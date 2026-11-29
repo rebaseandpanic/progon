@@ -877,41 +877,56 @@ A selection that matches no test is "no test executed", never green.
 
 How it runs:
 - Gradle: `--no-daemon --console=plain --continue --init-script <progon's>`: every module's tests run although one
-  fails; the init script, written outside the project, changes no file of it. Every test task writes its JUnit report.
-  A task that retries (the test-retry plugin's `retry.maxRetries` above 0) merges a test's retries into its one case
-  (`reports.junitXml.mergeReruns`, as a convention the project's own setting overrides); without retries, cases of one
-  name stay apart. A task progon narrowed may match no test (`filter.failOnNoMatchingTests = false`, set when the task
-  starts, so after the project's own setting); every other task keeps the project's policy, and a filter of the
-  project's own that matches nothing fails its run as the project wants. Each finished test prints one line for the
-  live progress (a `TestListener` class: no closure, as the configuration cache wants; Gradle 6.8 or later). The
-  project's own test configuration (filters, system properties, retry plugins) stays as it is. `GRADLE_USER_HOME` is in
-  the run's scratch directory.
-- Maven: `-B -fae -Dmaven.test.failure.ignore=true`, `-Dsurefire.failIfNoSpecifiedTests=false` and Failsafe's
-  alike, with the local repository (`-Dmaven.repo.local`) and `MAVEN_USER_HOME` in the run's scratch directory: a failed
-  test stops neither the build's later phases (Failsafe) nor the other modules; the verdict comes from the reports.
-  What Maven then only logs is read from the console and fails the run: a fork's timeout, more flaky tests than the
-  project's `failOnFlakeCount`.
-- A test retried by the build (Gradle's test-retry plugin, Surefire's `rerunFailingTestsCount`) that passed on a retry
-  is a pass, `flaky`, with its attempts; one that failed on every attempt is one failure. In a report with a retried
-  test, passed cases of one class and name are one result (test-retry reruns a whole parameterized method, passed
-  iterations included); elsewhere every case is a result of its own. Surefire writes a Spock data-driven feature
-  itself as a case: it counts as a passed test.
+  fails; the init script, written outside the project, changes no file of it. Every test task writes its JUnit report,
+  every execution of a test a case of its own (progon sets no `reports.junitXml.mergeReruns`). Each finished execution
+  prints one line with its task, its test executor (a test-retry retry runs in a new one) and Gradle's own name of the
+  test (a method, or a method and its index: one per test in an executor, where two dynamic tests may share a display
+  name); each test task that runs writes its path, its project's directory and whether it has `--tests` patterns into
+  the run's results (a `TestListener` and an action class: no closure, as the configuration cache wants; Gradle 6.8 or
+  later). A task with patterns (the ones Gradle bound to it, abbreviated paths resolved) may match no test
+  (`filter.failOnNoMatchingTests = false`, set when the task starts, after the project's own setting); every other task
+  keeps the project's policy, and a filter of the project's own that matches nothing fails its run as the project
+  wants. The project's own test configuration (filters, system properties, retry plugins) stays as it is.
+  `GRADLE_USER_HOME` is in the run's scratch directory.
+- Maven: `-B -fae -Dmaven.test.failure.ignore=true`, with the local repository (`-Dmaven.repo.local`, and `MAVEN_ARGS`
+  for every other mvn of the run, a prepare step's) and `MAVEN_USER_HOME` in the run's scratch directory: a failed test
+  stops neither the build's later phases (Failsafe) nor the other modules; the verdict comes from the reports.
+  `-Dsurefire.failIfNoSpecifiedTests=false` (Failsafe's alike) only with progon's narrowing of that plugin: a selection
+  of the project's own keeps its policy. What Maven then only logs is read from the console and fails the run: a fork's
+  timeout, more flaky tests than the project's `failOnFlakeCount`.
+- Gradle: the executions of one test in different executors are its attempts; a test that passed on a retry is a pass,
+  `flaky`, with its attempts; one that failed on its last attempt is one failure with its attempts (test-retry reruns a
+  whole parameterized method or factory: each of its tests has its attempts). Cases that do not line up with the
+  listener's executions (a report the project merged itself) stay as the report has them. Maven: Surefire's and
+  Failsafe's own retries (`flakyFailure`, `rerunFailure`); every other case is a result of its own, a Spock data-driven
+  feature that Surefire writes as a passed case on each run of it (its first run, the rerun of a failed iteration)
+  among them.
+- The reports must answer for what ran: a test the Gradle listener saw with no case of its own in the reports (a report
+  disabled or written outside the project), a class Surefire or Failsafe summed up with no report, fewer cases or
+  failures in the reports than the plugins' totals (a report disabled, or overwritten by another execution), and a
+  narrowed Gradle run whose narrowed tasks ran no test while a task the build ran for them did: each is a failed stage,
+  so such a run is never green.
 - A test source the compiler rejects is a `(build)` failure at the place it names (javac, kotlinc, groovyc), the
   module's suite; the modules that built keep their results. A build that fails before its tests (a task or module
   that does not exist) is an infrastructure failure with the log's tail.
-- A step that failed for another reason than its tests or a compilation (a dependency that cannot be resolved, a test
-  JVM that crashed or timed out, a filter of the project's own that matches nothing) is a failed stage with the build's
-  own words, next to the other modules' test results: the run is not green, and its verdict says why.
-- A failure's place is the frame of the test's class in its stack, as the path from the repository root of the source
-  file in the module that wrote the report (the innermost module directory holding it; the root project's own sources
-  too): the file of that package path, else the one file of that name in the module (Kotlin may leave out the package's
-  common directories); never another module's file: without one, the frame's package path as it is.
+- A step that failed for another reason than its tests or its own module's compilation (a dependency that cannot be
+  resolved, a module that failed to compile without a compiler's line, a test JVM that crashed or timed out, a filter of
+  the project's own that matches nothing) is a failed stage, named by its step (`task :libs:deep:test: ...`, `Maven goal
+  test on project twin: ...`, `Surefire on core: ...`) with the build's own words, next to the other modules' test
+  results: the run is not green, and its verdict says why.
+- A failure's place is the frame of the test's class in its stack (its last `(File.ext:line)`, whatever the method's
+  name holds), as the path from the repository root of the source file in the module that wrote the report (a Gradle
+  report: its task's project; a Maven one: the module whose `target/` holds it): the file of that package path, else
+  the one file of that name in the module (Kotlin may leave out the package's common directories). A report in a
+  directory of the project's own choosing that names no module, and a source the snapshot does not hold (one a prepare
+  step writes), keep the frame's package path as it is: never another module's file.
 
-Live progress: Gradle per test (one line per finished execution, the last one of a retried test is its outcome: a
-retry that passed takes it out of the failures; with many classes the counts are written every few tests); Maven per
-test class, the class with its module (Surefire prints a line when a class is done; a nested class counts in its outer
-one; the rerun of a class's failed tests moves the ones it passed to passed) and per failed test. With a parallel
-Maven reactor (`-T`) the lines of two modules interleave and a class may be counted under the other. Neither build
+Live progress: Gradle per test, by Gradle's own name of it (one line per finished execution, the last one of a retried
+test is its outcome: a retry that passed takes it out of the failures); Maven per test class, the class with its module
+(Surefire prints a line when a class is done; a nested class counts in its outer one; each execution counts apart, the
+rerun of a class's failed tests moving the ones it passed to passed) and per failed test. With many suites or failures
+the files are written every few events. With a parallel Maven reactor (`-T`) the lines of two modules interleave and a
+class may be counted under the other; two modules of one artifactId in different groups are one suite. Neither build
 tells the number of tests ahead.
 
 ## Shell adapter

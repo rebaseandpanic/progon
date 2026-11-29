@@ -232,8 +232,9 @@ def java_frame(roots=(), base=None):
     """
     def frames(classname):
         # Java 9+ may prefix the class with its class loader and module: `app//pkg.Class`, `java.base/java.x.Y`.
-        # the method may hold spaces: a Spock feature method is named by its sentence
-        return re.compile(r"^\s*at (?:[^\s/()]*/){0,2}%s\.[^()\n]+?\(([\w$-]+\.(?:java|kt|groovy|scala)):(\d+)\)"
+        # the method may hold spaces and parentheses (a Spock feature method is named by its sentence): the file and line
+        # are the frame's last group
+        return re.compile(r"^\s*at (?:[^\s/()]*/){0,2}%s\.[^\n]+?\(([\w$-]+\.(?:java|kt|groovy|scala)):(\d+)\)[ \t]*$"
                           % classname, re.MULTILINE)
 
     def locate(failure):

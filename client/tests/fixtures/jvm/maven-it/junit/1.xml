@@ -13,7 +13,7 @@
     <property name="sun.java.launcher" value="SUN_STANDARD"/>
     <property name="user.country" value="US"/>
     <property name="sun.boot.library.path" value="/opt/java/openjdk/lib"/>
-    <property name="sun.java.command" value="/work/repo/core/target/surefire/surefirebooter-20261129053123467_3.jar /work/repo/core/target/surefire 2026-11-29T05-31-23_254-jvmRun1 surefire-20261129053123467_1tmp surefire_0-20261129053123467_2tmp"/>
+    <property name="sun.java.command" value="/work/repo/core/target/surefire/surefirebooter-20261129062213114_3.jar /work/repo/core/target/surefire 2026-11-29T06-22-12_886-jvmRun1 surefire-20261129062213114_1tmp surefire_0-20261129062213114_2tmp"/>
     <property name="jdk.debug" value="release"/>
     <property name="test" value="!*"/>
     <property name="surefire.test.class.path" value="/work/repo/core/target/test-classes:/work/repo/core/target/core-1.0.jar:/work/.progon/maven-repository/org/junit/jupiter/junit-jupiter/6.1.3/junit-jupiter-6.1.3.jar:/work/.progon/maven-repository/org/junit/jupiter/junit-jupiter-api/6.1.3/junit-jupiter-api-6.1.3.jar:/work/.progon/maven-repository/org/opentest4j/opentest4j/1.3.0/opentest4j-1.3.0.jar:/work/.progon/maven-repository/org/junit/platform/junit-platform-commons/6.1.3/junit-platform-commons-6.1.3.jar:/work/.progon/maven-repository/org/apiguardian/apiguardian-api/1.1.2/apiguardian-api-1.1.2.jar:/work/.progon/maven-repository/org/jspecify/jspecify/1.0.0/jspecify-1.0.0.jar:/work/.progon/maven-repository/org/junit/jupiter/junit-jupiter-params/6.1.3/junit-jupiter-params-6.1.3.jar:/work/.progon/maven-repository/org/junit/jupiter/junit-jupiter-engine/6.1.3/junit-jupiter-engine-6.1.3.jar:/work/.progon/maven-repository/org/junit/platform/junit-platform-engine/6.1.3/junit-platform-engine-6.1.3.jar"/>
@@ -29,7 +29,7 @@
     <property name="line.separator" value="&#10;"/>
     <property name="java.vm.specification.vendor" value="Oracle Corporation"/>
     <property name="java.specification.name" value="Java Platform API Specification"/>
-    <property name="surefire.real.class.path" value="/work/repo/core/target/surefire/surefirebooter-20261129053123467_3.jar"/>
+    <property name="surefire.real.class.path" value="/work/repo/core/target/surefire/surefirebooter-20261129062213114_3.jar"/>
     <property name="failsafe.failIfNoSpecifiedTests" value="false"/>
     <property name="sun.management.compiler" value="HotSpot 64-Bit Tiered Compilers"/>
     <property name="java.runtime.version" value="27.0.1.1+4"/>
@@ -62,7 +62,7 @@
     <property name="java.class.version" value="71.0"/>
     <property name="maven.test.failure.ignore" value="true"/>
   </properties>
-  <testcase name="integrationFails" classname="sample.CalcIT" time="0.044">
+  <testcase name="integrationFails" classname="sample.CalcIT" time="0.025">
     <failure message="e2e-it ==&gt; expected: &lt;5&gt; but was: &lt;4&gt;" type="org.opentest4j.AssertionFailedError"><![CDATA[org.opentest4j.AssertionFailedError: e2e-it ==> expected: <5> but was: <4>
 	at org.junit.jupiter.api.Assertions.assertEquals(Assertions.java:601)
 	at sample.CalcIT.integrationFails(CalcIT.java:16)

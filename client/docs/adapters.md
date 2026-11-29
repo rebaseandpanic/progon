@@ -124,8 +124,9 @@ could not be copied or a row that names no copied file. Globs are relative to th
 directory, without spaces, quotes or `..`. The shell adapter's option `junit` is these
 three calls. A build with modules at any depth (POSIX sh has no `**`) uses `find_clear_fragment(find_args)` and
 `find_copy_fragment(find_args)` instead: the files `find . -type f <find_args>` lists (the jvm adapter's: every
-`TEST-*.xml` holding a `<testsuite`, wherever the build wrote it, kept when it is newer than a mark made before the
-build or was not there before it: `keep`, a shell condition on `$j`); a
+`TEST-*.xml` wherever the build wrote it, kept by `keep`, a shell condition on `$j`: the jvm adapter's holds a
+`<testsuite`, and is newer than a mark made before the build, was not there before it, or changed since (its
+`cksum`); a file it cannot read is listed in `junit-failed.txt`); a
 `find` that fails (a directory it cannot read) is listed in `junit-failed.txt` too, so the collection fails rather than
 miss reports. `parse_copied(report_dir, kwargs_for=..., by_file=...)`
 takes options per file from the path it came from (a hook that depends on the file's module) and can return the tests

@@ -2,18 +2,22 @@
 # failures.tsv under P (with SUFFIX before ".tsv").
 #
 # Gradle: progon's init script prints one line per finished execution of a test,
-#   PROGON-TEST <SUCCESS|FAILURE|SKIPPED> <task path> <class> > <test name>
-# The suite is the class with its task (one class name in two modules stays two suites). A retried test's last
-# execution is its outcome: a test that failed and then passed on the retry is counted passed and leaves failures.tsv,
-# which is therefore rewritten.
+#   PROGON-TEST <SUCCESS|FAILURE|SKIPPED> <task path> <round> <class> > <test name>
+# The suite is the class with its task (one class name in two modules stays two suites); the name is Gradle's own
+# (a method, or a method and its index). A retried test's last execution is its outcome: a test that failed and then
+# passed on the retry is counted passed and leaves failures.tsv, which is therefore rewritten.
 # Maven: Surefire and Failsafe print, for each finished test class, one line per failed test and a summary,
 #   [ERROR] sample.CalcTest.addFails -- Time elapsed: 0.01 s <<< FAILURE!
 #   [INFO] Tests run: 4, Failures: 1, Errors: 0, Skipped: 1, Time elapsed: 0.07 s -- in sample.CalcTest
 # under the header of their execution, `--- surefire:<version>:test (<id>) @ <module> ---`. The suite is the class
-# with its module. A class summed up again in one execution is the rerun of its failed tests: the failures it no
-# longer has move to passed, and its failed tests are the ones listed again. So Maven's counts move per class (a nested
-# class counts in its outer one) and its failures per test; with a parallel reactor (-T) the lines of two modules
-# interleave and a class may be counted under the other one.
+# with its module; each execution counts apart and the suite shows their sum. A class summed up again in one execution
+# is the rerun of its failed tests: the failures of that execution it no longer has move to passed, and its failed
+# tests are the ones listed again. So Maven's counts move per class (a nested class counts in its outer one) and its
+# failures per test. With a parallel reactor (-T) the lines of two modules interleave and a class may be counted under
+# the other one; two modules of one artifactId (in different groups) are one suite.
+#
+# The files are rewritten whole: with many suites or failures they are written every few events (one more per hundred
+# of them), and always at the end.
 
 function suite(s) {
 	if (!(s in seen)) {
@@ -33,18 +37,30 @@ function writecounts(    i, s) {
 	close(cf)
 }
 
-function writefailures(    i, k) {
+function writefailures(    i, k, shown) {
 	printf "" > ff
 	for (i = 1; i <= nf; i++) {
 		k = forder[i]
-		if (state[k] == "fail")
+		if (state[k] == "fail" && !(fname[k] in shown)) {
+			shown[fname[k]] = 1  # one test failing in two executions is one line
 			printf "%s\n", fname[k] > ff
+		}
 	}
 	close(ff)
 }
 
-# One finished execution of a Gradle test. The files are rewritten whole, so with many suites the counts are written
-# every few tests (one more per hundred suites) and at the end; a change of the failures is written at once.
+# Writes the files on every few events: each rewrite costs as much as the suites and failures it holds.
+function publish(changed) {
+	events++
+	if (events % (1 + int((ns + nf) / 100)) == 0 || (changed && nf < 100)) {
+		writecounts()
+		writefailures()
+		dirty = 0
+	} else
+		dirty = 1
+}
+
+# One finished execution of a Gradle test.
 function outcome(s, name, kind,    k, was) {
 	suite(s)
 	k = s SUBSEP name
@@ -65,11 +81,7 @@ function outcome(s, name, kind,    k, was) {
 			fname[k] = s "\t" name
 		}
 	}
-	events++
-	if (kind == "fail" || was == "fail" || events % (1 + int(ns / 100)) == 0)
-		writecounts()
-	if (kind == "fail" || was == "fail")
-		writefailures()
+	publish(kind == "fail" || was == "fail")
 }
 
 function count(text, label) {
@@ -83,6 +95,7 @@ BEGIN {
 	ff = P "/failures" SUFFIX ".tsv"
 	ns = 0
 	nf = 0
+	execution = 0
 	printf "" > cf
 	close(cf)
 }
@@ -91,12 +104,13 @@ BEGIN {
 	print
 	fflush()
 	line = $0
-	if (line ~ /^PROGON-TEST (SUCCESS|FAILURE|SKIPPED) [^ ]+ .* > /) {
+	if (line ~ /^PROGON-TEST (SUCCESS|FAILURE|SKIPPED) [^ ]+ [^ ]+ .* > /) {
 		kind = line ~ /^PROGON-TEST SUCCESS / ? "pass" : (line ~ /^PROGON-TEST SKIPPED / ? "skip" : "fail")
 		sub(/^PROGON-TEST [A-Z]+ /, "", line)
 		task = line
 		sub(/ .*$/, "", task)
 		line = substr(line, length(task) + 2)
+		sub(/^[^ ]+ /, "", line)  # the round
 		i = index(line, " > ")
 		outcome(substr(line, 1, i - 1) " (" task ")", substr(line, i + 3), kind)
 		next
@@ -114,29 +128,31 @@ BEGIN {
 		sub(/.* -- in /, "", cls)
 		s = module == "" ? cls : cls " (" module ")"
 		suite(s)
+		e = execution SUBSEP s
 		bad = count(line, "Failures") + count(line, "Errors")
 		ran = count(line, "Tests run")
-		if (summed[s] == execution) {
-			# the rerun of the class's failed tests (Spock's data-driven feature runs again with its iterations):
-			# the failures it no longer has are passed now
-			if (fail[s] > bad) {
-				pass[s] += fail[s] - bad
-				fail[s] = bad
+		if (e in efail) {
+			# the rerun of the class's failed tests in this execution (Spock's data-driven feature runs again with
+			# its iterations): the failures of this execution it no longer has are passed now
+			if (efail[e] > bad) {
+				pass[s] += efail[e] - bad
+				fail[s] -= efail[e] - bad
+				efail[e] = bad
 			}
 		} else {
 			skip[s] += count(line, "Skipped")
 			fail[s] += bad
 			pass[s] += ran - bad - count(line, "Skipped")
+			efail[e] = bad
 		}
-		summed[s] = execution
 		done[s] = 1
-		# the failed tests listed after this summary are the class's failures now
+		# the failed tests listed after this summary are this execution's failures of the class now
 		for (i = 1; i <= nf; i++)
-			if (fsuite[forder[i]] == s)
+			if (fexec[forder[i]] == e)
 				state[forder[i]] = "gone"
 		current = s
-		writecounts()
-		writefailures()
+		currente = e
+		publish(1)
 		next
 	}
 	if (line ~ / -- Time elapsed: .* <<< (FAILURE|ERROR)!$/ && current != "") {
@@ -147,17 +163,18 @@ BEGIN {
 		sub(/ \([^)]*\)$/, "", cls)
 		if (index(name, cls ".") == 1)
 			name = substr(name, length(cls) + 2)
-		k = current SUBSEP name
+		k = currente SUBSEP name
 		if (!(k in fname)) {
 			forder[++nf] = k
 			fname[k] = current "\t" name
-			fsuite[k] = current
+			fexec[k] = currente
 		}
 		state[k] = "fail"
-		writefailures()
+		publish(1)
 	}
 }
 
 END {
 	writecounts()
+	writefailures()
 }

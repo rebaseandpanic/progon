@@ -34,9 +34,10 @@ def selection_of(sample, build, workdir=".", root=None):
     return selection
 
 
-def collect_all(fixture, build=None, sample=None):
+def collect_all(fixture, build=None, sample=None, **narrowing):
+    """(tests, stages, mutation) of a fixture; `narrowing`: the selection's keys the run was narrowed with."""
     build = build or fixture.split("-")[0]
-    return JvmAdapter().collect(FIXTURES / fixture, {}, selection_of(sample or "jvm-" + build, build))
+    return JvmAdapter().collect(FIXTURES / fixture, {}, dict(selection_of(sample or "jvm-" + build, build), **narrowing))
 
 
 def collect(fixture, build=None, sample=None):
@@ -153,9 +154,10 @@ class MavenCollectTest(unittest.TestCase):
             ("sample.spock.CalcSpec", "adds two numbers", P), ("sample.spock.CalcSpec", "add fails", F),
             ("sample.spock.CalcSpec", "skipped", S), ("sample.spock.CalcSpec", "doubles 2", P),
             ("sample.spock.CalcSpec", "doubles 3", F),
-            # Surefire writes the data-driven feature itself as a case, once per run of the class (the rerun in a
-            # report with a retried test): one result
-            ("sample.spock.CalcSpec", "doubles #value", P)]))
+            # Surefire writes the data-driven feature itself as a passed case on each run of it (its first run, the
+            # rerun of its failed iteration): each a result, as Surefire wrote them
+            ("sample.spock.CalcSpec", "doubles #value", P), ("sample.spock.CalcSpec", "doubles #value", P),
+            ("sample.app.AppTest", "usesCore", P)]))
 
     def test_each_failure_at_its_assert_in_its_own_module(self):
         spock = "spock/src/test/groovy/sample/spock/CalcSpec.groovy"
@@ -216,7 +218,7 @@ class OutcomesTest(unittest.TestCase):
     def test_a_kotlin_or_groovy_source_that_does_not_compile_is_the_runs_only_failure(self):
         for fixture, module, path, line in (
                 ("gradle-ktbroken", "kt", "kt/src/test/kotlin/sample/kt/Broken.kt", 4),
-                ("maven-groovybroken", "spock", "spock/src/test/groovy/sample/spock/Broken.groovy", 6)):
+                ("maven-groovybroken", "spock", "spock/src/test/groovy/sample/spock/Broken.groovy", 4)):
             with self.subTest(fixture=fixture):
                 tests, stages, _ = collect_all(fixture)
                 build_failure_of(self, tests, module, path, line)
@@ -225,16 +227,47 @@ class OutcomesTest(unittest.TestCase):
                 self.assertEqual(verdict(report(tests, stages))[1], "FAILED")
 
     def test_a_step_failing_for_another_reason_is_a_failed_stage_next_to_the_other_results(self):
-        for fixture, words in (("gradle-stalefilter", "No tests found for given includes"),
-                               ("maven-flakes", "failOnFlakeCount is set to 1"),
-                               ("maven-crash", "The forked VM terminated")):
+        # each stage names its step by what the scenario made fail: the task, the plugin and module, the goal and project
+        for fixture, step in (("gradle-stalefilter", "task :libs:deep:test: "), ("maven-flakes", "Surefire on core: "),
+                              ("maven-crash", "Maven goal test on project twin: ")):
             with self.subTest(fixture=fixture):
                 tests, stages, _ = collect_all(fixture)
                 self.assertEqual([(s["name"], s["status"]) for s in stages], [("test", "fail")])
-                self.assertIn(words, stages[0]["reason"])
+                self.assertTrue(stages[0]["reason"].startswith(step), stages[0]["reason"])
                 self.assertIn(("sample.CalcTest", "addFails" + ("()" if fixture.startswith("gradle") else ""),
                                model.FAILED), outcomes(tests))
                 self.assertEqual(verdict(report(tests, stages))[1], "INFRASTRUCTURE FAILURE")
+        # the crash came in twin's second class (alphabetical order): its first class's failures stay
+        tests, _, _ = collect_all("maven-crash")
+        self.assertEqual(sorted(t["name"] for t in tests if t.get("filePath") == TWIN), ["adds", "twinFails"])
+
+    def test_a_report_maven_did_not_write_is_no_pass(self):
+        # twin's Surefire writes no XML: its two failures are in no report; the reports alone hold a green twin
+        tests, stages, _ = collect_all("maven-noxml")
+        self.assertFalse([t for t in tests if t.get("filePath") == TWIN])
+        self.assertEqual(len(stages), 1)
+        self.assertTrue(stages[0]["reason"].startswith("the JUnit reports hold"), stages[0]["reason"])
+        self.assertEqual(verdict(report(tests, stages))[1], "INFRASTRUCTURE FAILURE")
+
+    def test_a_task_the_build_ran_for_a_narrowed_one_does_not_answer_the_selection(self):
+        # twin's test task depends on libs/deep's: deep's pass is no match of a pattern twin has not
+        tests, stages, _ = collect_all("gradle-depends", tests=[], tasks=[[":twin:test", ["sample.CalcTest.absent"]]])
+        self.assertEqual(outcomes(tests), [("sample.deep.DeepTest", "deepPasses()", model.PASSED)])
+        self.assertEqual(len(stages), 1)
+        self.assertIn("the narrowed task(s) :twin:test ran no test", stages[0]["reason"])
+        self.assertIn(":libs:deep:test", stages[0]["reason"])
+        self.assertEqual(verdict(report(tests, stages))[1], "INFRASTRUCTURE FAILURE")
+
+    def test_tests_of_one_display_name_are_tests_of_their_own_and_a_retry_one_test(self):
+        # two dynamic tests named "same" that pass, two named "pair", the first failing (e2e-pair, line 15); the retry
+        # runs the whole factory again: four tests, two attempts each
+        tests = collect("gradle-identity")
+        self.assertEqual(sorted((t["name"], t["status"], t["extra"].get("attempts")) for t in tests), [
+            ("pair", model.FAILED, 2), ("pair", model.PASSED, 2), ("same", model.PASSED, 2), ("same", model.PASSED, 2)])
+        failed = [t for t in tests if t["status"] == model.FAILED]
+        # the class is written by the scenario's prepare, not in the snapshot: its frame's package path
+        self.assertEqual((failed[0]["filePath"], failed[0]["line"]), ("sample/SameNameTest.java", 15))
+        self.assertTrue(has_marker(failed[0]["message"], "e2e-pair"))
 
     def test_narrowed_to_a_method_of_one_module(self):
         for fixture, name in (("gradle-narrow", "adds()"), ("maven-narrow", "adds"),
@@ -249,10 +282,25 @@ class OutcomesTest(unittest.TestCase):
         tests = collect("maven-it")
         self.assertEqual(outcomes(tests), [("sample.CalcIT", "integrationFails", model.FAILED)])
 
+    def test_a_unit_test_and_an_integration_test_selected(self):
+        tests = collect("maven-both")
+        self.assertEqual(outcomes(tests), [("sample.CalcIT", "integrationFails", model.FAILED),
+                                           ("sample.CalcTest", "adds", model.FAILED),
+                                           ("sample.CalcTest", "adds", model.PASSED)])
+        self.assertEqual(sorted(t.get("filePath") or "" for t in tests if t["status"] == model.FAILED),
+                         ["core/src/test/java/sample/CalcIT.java", TWIN])
+
+    def test_a_module_with_the_module_it_needs(self):
+        tests = collect("maven-am")
+        self.assertEqual(outcomes(tests), [("sample.CalcTest", "adds", model.PASSED),
+                                           ("sample.app.AppTest", "usesCore", model.PASSED)])
+        self.assertEqual(verdict(report(tests))[1], "GREEN")
+
     def test_a_selection_that_matches_nothing_is_no_test_executed(self):
         # twin's method of a name only core has; two tasks narrowed to a method none has; the project's own filter
         # and progon's that together match nothing; a unit test that is not there, with Failsafe in the goals
-        for fixture in ("gradle-nomatch", "gradle-tasks-nomatch", "gradle-stalenarrow", "maven-nomatch", "maven-absent"):
+        for fixture in ("gradle-nomatch", "gradle-tasks-nomatch", "gradle-stalenarrow", "maven-nomatch", "maven-absent",
+                        "maven-it-absent"):
             with self.subTest(fixture=fixture):
                 tests, stages, _ = collect_all(fixture)
                 self.assertEqual((tests, stages), ([], []))
@@ -285,9 +333,22 @@ class PlaceTest(unittest.TestCase):
         self.assertEqual(sources.locate("lib/sub")(self.FRAME), ("lib/sub/src/test/java/sample/CalcTest.java", 12))
         only = types.SimpleNamespace(classname="sample.OnlyHere", text="\tat sample.OnlyHere.t(OnlyHere.java:3)")
         self.assertEqual(sources.locate("lib")(only), ("sample/OnlyHere.java", 3))  # not other's file
-        # no module known: the one file of that package path, else the package path
-        self.assertEqual(sources.locate(None)(only), ("other/src/test/java/sample/OnlyHere.java", 3))
+        # a directory of the project's own choosing: no module known, so no module's file, the package path as it is
+        self.assertIsNone(sources.module_of("./reports/lib/TEST-x.xml"))
+        self.assertEqual(sources.locate(None)(only), ("sample/OnlyHere.java", 3))
         self.assertEqual(sources.locate(None)(self.FRAME), ("sample/CalcTest.java", 12))
+
+    def test_a_gradle_report_belongs_to_the_project_of_its_task(self):
+        tasks = [(":lib:test", "lib", False), (":lib:integrationTest", "lib", False), (":test", "", False)]
+        sources = jvm.Sources(["lib/src/test/java/sample/CalcTest.java", "src/test/java/sample/CalcTest.java"], "",
+                              tasks)
+        # a directory the project chose, under lib: lib's task named in the path
+        self.assertEqual(sources.task_of("./lib/out/integrationTest/TEST-x.xml"), ":lib:integrationTest")
+        self.assertEqual(sources.module_of("./lib/out/integrationTest/TEST-x.xml"), "lib")
+        self.assertEqual(sources.locate("lib")(self.FRAME), ("lib/src/test/java/sample/CalcTest.java", 12))
+        # under lib with no task named: neither of lib's tasks, no task
+        self.assertIsNone(sources.task_of("./lib/out/other/TEST-x.xml"))
+        self.assertEqual(sources.task_of("./build/test-results/test/TEST-x.xml"), ":test")
 
     def test_a_kotlin_file_outside_its_package_directory(self):
         sources = jvm.Sources(["src/test/kotlin/CalcSpec.kt"], "")
@@ -313,14 +374,67 @@ class PlaceTest(unittest.TestCase):
                                          ("sample.CalcTest", "twinFails()"): ("app/src/test/java/sample/CalcTest.java", 17)})
 
 
-class MergeTest(unittest.TestCase):
-    def test_passed_cases_of_one_name_are_one_result_only_in_a_report_with_a_retry(self):
-        retried = model.new_test("r", model.FAILED, ["C"], extra={"attempts": 2})
-        passed = [model.new_test("[1] 1", model.PASSED, ["C"]), model.new_test("[1] 1", model.PASSED, ["C"])]
-        mixed = [model.new_test("x", model.FAILED, ["C"]), model.new_test("x", model.PASSED, ["C"])]
-        self.assertEqual(len(jvm.merge_passed_reruns(passed + [retried])), 2)
-        self.assertEqual(len(jvm.merge_passed_reruns(passed)), 2)  # two dynamic tests of one display name
-        self.assertEqual(len(jvm.merge_passed_reruns(mixed + [retried])), 3)  # a pass never hides a failure
+class AttemptsTest(unittest.TestCase):
+    """Which cases of a Gradle report are attempts of one test: the listener's executions tell (round, name)."""
+
+    def cases(self, *specs):
+        return [model.new_test(name, status, ["C"]) for name, status in specs]
+
+    P, F = model.PASSED, model.FAILED
+
+    def test_two_tests_of_one_display_name_stay_two_next_to_a_retried_one(self):
+        cases = self.cases(("[1] 1", self.P), ("[1] 1", self.P), ("r", self.F), ("r", self.P))
+        runs = {"C": [("SUCCESS", "E1", "m()[1]"), ("SUCCESS", "E1", "n()[1]"), ("FAILURE", "E1", "r()"),
+                      ("SUCCESS", "E2", "r()")]}
+        tests = jvm.gradle_attempts(cases, runs)
+        self.assertEqual([(t["name"], t["status"], t.get("rawStatus"), t.get("extra", {}).get("attempts")) for t in tests],
+                         [("[1] 1", self.P, None, None), ("[1] 1", self.P, None, None), ("r", self.P, "flaky", 2)])
+
+    def test_a_failure_and_a_pass_of_one_display_name_in_one_round_stay_apart(self):
+        cases = self.cases(("x", self.F), ("x", self.P))
+        tests = jvm.gradle_attempts(cases, {"C": [("FAILURE", "E1", "f()[1]"), ("SUCCESS", "E1", "f()[2]")]})
+        self.assertEqual([t["status"] for t in tests], [self.F, self.P])
+
+    def test_a_failure_on_every_attempt_is_one_failure(self):
+        cases = self.cases(("x", self.F), ("x", self.F))
+        tests = jvm.gradle_attempts(cases, {"C": [("FAILURE", "E1", "x()"), ("FAILURE", "E2", "x()")]})
+        self.assertEqual([(t["status"], t["extra"]["attempts"]) for t in tests], [(self.F, 2)])
+
+    def test_cases_that_do_not_line_up_with_the_executions_stay_as_written(self):
+        cases = self.cases(("x", self.F), ("x", self.P))
+        for runs in ({"C": [("FAILURE", "E1", "x()")]}, {"C": [("SUCCESS", "E1", "x()"), ("FAILURE", "E2", "x()")]},
+                     {"C": [("FAILURE", "E1", "x()"), ("SUCCESS", "E1", "x()")]}, {}):
+            with self.subTest(runs=runs):
+                self.assertEqual([t["status"] for t in jvm.gradle_attempts(cases, runs)], [self.F, self.P])
+
+
+class CompletenessTest(unittest.TestCase):
+    """What the console says ran, against what the reports hold."""
+
+    def test_gradle_tests_the_listener_saw_with_no_report(self):
+        console = jvm.Console()
+        console.gradle = {(":a:test", "p.A"): [("SUCCESS", "E1", "x()")], (":b:test", "p.B"): [("FAILURE", "E1", "y()")]}
+        files = [("./a/build/test-results/test/TEST-p.A.xml", ":a:test", [model.new_test("x()", model.PASSED, ["p.A"])])]
+        problems = jvm.gradle_completeness(files, console, [(":a:test", "a", False), (":b:test", "b", False)], False)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("task :b:test", problems[0])
+        self.assertIn("p.B", problems[0])
+
+    def test_maven_fewer_cases_or_failures_than_the_plugins_reported(self):
+        console = jvm.Console()
+        console.maven_classes = [("a", "p.A"), ("b", "p.B")]
+        console.maven_totals = (3, 1)
+        tests = [model.new_test("x", model.PASSED, ["p.A"]), model.new_test("y", model.PASSED, ["p.A"])]
+        problems = jvm.maven_completeness(tests, console)
+        self.assertEqual(len(problems), 2)
+        self.assertIn("p.B", problems[0])
+        self.assertIn("2 test(s) and 0 failure(s), Maven reported 3 and 1", problems[1])
+        # an execution that overwrote another's report of the same class: the class is there, the totals are not
+        console.maven_classes = [("a", "p.A"), ("a", "p.A")]
+        console.maven_totals = (4, 0)
+        self.assertEqual(len(jvm.maven_completeness(tests, console)), 1)
+        console.maven_totals = (2, 0)
+        self.assertEqual(jvm.maven_completeness(tests, console), [])
 
 
 class ConsoleTest(unittest.TestCase):
@@ -330,31 +444,47 @@ class ConsoleTest(unittest.TestCase):
         path.write_text(text)
         return jvm.read_console(path)
 
-    def test_failed_steps_and_what_explains_them(self):
-        gradle = ("* What went wrong:\nExecution failed for task ':a:test'.\n> There were failing tests. See the report\n\n"
-                  "* What went wrong:\nExecution failed for task ':b:compileTestJava'.\n> Compilation failed\n\n"
-                  "* What went wrong:\nCould not resolve all files for configuration ':c:testRuntimeClasspath'.\n"
-                  "> Could not find x:y:1.\n")
-        tests, stages = self.console(gradle)
-        self.assertEqual(tests, [])
-        # without a compiler's error line the compilation is a failed step of its own
-        self.assertEqual([s["reason"] for s in stages], [
-            "Execution failed for task ':b:compileTestJava'. > Compilation failed",
-            "Could not resolve all files for configuration ':c:testRuntimeClasspath'. > Could not find x:y:1."])
-        tests, stages = self.console(gradle + "\n/work/repo/b/src/test/java/p/X.java:3: error: oops\n")
-        self.assertEqual([t["filePath"] for t in tests], ["b/src/test/java/p/X.java"])
-        self.assertEqual(len(stages), 1)
-        maven = ("[ERROR] Failed to execute goal org.apache.maven.plugins:maven-surefire-plugin:3.6.1:test (default-test) "
+    GRADLE = ("* What went wrong:\nExecution failed for task ':a:test'.\n> There were failing tests. See the report\n\n"
+              "* What went wrong:\nExecution failed for task ':b:compileTestJava'.\n> Compilation failed\n\n"
+              "* What went wrong:\nExecution failed for task ':c:compileTestJava'.\n> Compilation failed\n\n"
+              "* What went wrong:\nCould not resolve all files for configuration ':d:testRuntimeClasspath'.\n"
+              "> Could not find x:y:1.\n\n")
+
+    def test_a_compilation_is_explained_by_its_own_modules_build_failure_only(self):
+        console = self.console(self.GRADLE + "/work/repo/b/src/test/java/p/X.java:3: error: oops\n")
+        self.assertEqual([t["filePath"] for t in console.builds], ["b/src/test/java/p/X.java"])
+        # b's compilation has its (build) failure; c's, without a compiler's line, and d's dependency stay steps
+        self.assertEqual(console.stages(True), [
+            "task :c:compileTestJava: Execution failed for task ':c:compileTestJava'. > Compilation failed",
+            "Could not resolve all files for configuration ':d:testRuntimeClasspath'. > Could not find x:y:1."])
+        # without a failed test the build's nonzero exit is the stage already
+        self.assertEqual(self.console(self.GRADLE).stages(False), [])
+
+    def test_maven_goals_and_what_surefire_only_logs(self):
+        maven = ("[INFO] --- surefire:3.6.1:test (default-test) @ b ---\n"
+                 "[ERROR] There is 1 flake and failOnFlakeCount is set to 1.\n"
+                 "[ERROR] Failed to execute goal org.apache.maven.plugins:maven-surefire-plugin:3.6.1:test (default-test) "
                  "on project a: There are test failures.\n"
                  "[ERROR] Failed to execute goal org.apache.maven.plugins:maven-surefire-plugin:3.6.1:test (default-test) "
                  "on project b: \n[ERROR] \n[ERROR] See /work/repo/b/target/surefire-reports for it.\n"
-                 "[ERROR] There was a timeout in the fork\n[ERROR] -> [Help 1]\n")
-        self.assertEqual([s["reason"].rsplit(": ", 1)[-1] for s in self.console(maven)[1]],
-                         ["There was a timeout in the fork"])
+                 "[ERROR] The forked VM terminated\n[ERROR] -> [Help 1]\n")
+        console = self.console(maven)
+        self.assertEqual(console.stages(True), ["Surefire on b: There is 1 flake and failOnFlakeCount is set to 1.",
+                                                "Maven goal test on project b: Failed to execute goal "
+                                                "org.apache.maven.plugins:maven-surefire-plugin:3.6.1:test (default-test) "
+                                                "on project b: The forked VM terminated"])
+        # what Maven only logged fails the run without a failed test too: its exit may be 0
+        self.assertEqual(console.stages(False), ["Surefire on b: There is 1 flake and failOnFlakeCount is set to 1."])
 
-    def test_a_failure_maven_only_logs_is_kept_without_a_failed_test(self):
-        _, stages = self.console("[ERROR] There was a timeout in the fork\n")
-        self.assertEqual(stages, [{"reason": "There was a timeout in the fork", "logged": True}])
+    def test_the_listeners_lines_and_mavens_totals(self):
+        console = self.console("PROGON-TEST FAILURE :a:test Gradle_Test_Executor_1 p.A > x()\n"
+                               "PROGON-TEST SUCCESS :a:test Gradle_Test_Executor_2 p.A > x()\n"
+                               "[INFO] --- surefire:3.6.1:test (default-test) @ m ---\n"
+                               "[ERROR] Tests run: 2, Failures: 1, Errors: 0, Skipped: 0, Time elapsed: 0.1 s <<< FAILURE! -- in p.B\n"
+                               "[INFO] Results:\n[ERROR] Tests run: 2, Failures: 1, Errors: 1, Skipped: 0, Flakes: 1\n")
+        self.assertEqual(console.executions(":a:test"),
+                         {"p.A": [("FAILURE", "Gradle_Test_Executor_1", "x()"), ("SUCCESS", "Gradle_Test_Executor_2", "x()")]})
+        self.assertEqual((console.maven_classes, console.maven_totals), ([("m", "p.B")], (2, 2)))
 
 
 class ProgressTest(unittest.TestCase):
@@ -377,7 +507,7 @@ class ProgressTest(unittest.TestCase):
         return counts, failures_file.read_text().splitlines() if failures_file.exists() else []
 
     def test_gradle_per_test_the_retry_outcome_last_and_modules_apart(self):
-        counts, failures = self.run_filter("gradle-unit", until="PROGON-TEST FAILURE :core:test sample.CalcTest > flaky()")
+        counts, failures = self.run_filter("gradle-unit", until="PROGON-TEST FAILURE :core:test Gradle_Test_Executor_1 sample.CalcTest > flaky()")
         self.assertIn("sample.CalcTest (:core:test)\tflaky()", failures)  # failed, for now
         counts, failures = self.run_filter("gradle-unit")
         self.assertNotIn("sample.CalcTest (:core:test)\tflaky()", failures)  # its retry passed
@@ -392,7 +522,7 @@ class ProgressTest(unittest.TestCase):
     def test_maven_per_class_of_each_module_the_rerun_moving_its_passes(self):
         core, twin, spock = "sample.CalcTest (core)", "sample.CalcTest (twin)", "sample.spock.CalcSpec (spock)"
         # core's class done: 2 passed, 4 failed (flaky's first attempt among them), 1 skipped
-        counts, failures = self.run_filter("maven-unit", until="sample.CalcTest.innerFails -- Time elapsed: 0 s")
+        counts, failures = self.run_filter("maven-unit", until="sample.CalcTest.innerFails -- Time elapsed")
         self.assertEqual(counts[core], ["2", "4", "1", "1"])
         self.assertEqual(sorted(failures), sorted("%s\t%s" % (core, n) for n in
                                                   ("addFails", "flaky", "positive(int)[2]", "innerFails")))
@@ -406,10 +536,58 @@ class ProgressTest(unittest.TestCase):
         # the end: the summaries of each module's "Results:" are no class of their own
         counts, failures = self.run_filter("maven-unit")
         self.assertEqual(counts, {"sample.SlowTest (core)": ["1", "0", "0", "1"], core: ["3", "3", "1", "1"],
-                                  twin: ["0", "2", "0", "1"], spock: ["3", "2", "1", "1"]})
+                                  twin: ["0", "2", "0", "1"], spock: ["3", "2", "1", "1"],
+                                  "sample.app.AppTest (app)": ["1", "0", "0", "1"]})
         self.assertEqual(sorted(failures), sorted([
             core + "\taddFails", core + "\tpositive(int)[2]", core + "\tinnerFails", twin + "\ttwinFails",
             twin + "\tadds", spock + "\tadd fails", spock + "\tdoubles 3"]))
+
+
+    def test_maven_two_executions_of_one_class_each_with_its_own_rerun(self):
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        program = directory / "progress.awk"
+        program.write_text(JvmAdapter().progress_awk())
+        text = ("[INFO] --- surefire:3.6.1:test (first) @ m ---\n"
+                "[ERROR] Tests run: 2, Failures: 1, Errors: 0, Skipped: 0 <<< FAILURE! -- in p.A\n"
+                "[ERROR] p.A.x -- Time elapsed: 0.1 s <<< FAILURE!\n"
+                "[ERROR] Tests run: 1, Failures: 1, Errors: 0, Skipped: 0 <<< FAILURE! -- in p.A\n"
+                "[ERROR] p.A.x -- Time elapsed: 0.1 s <<< FAILURE!\n"
+                "[INFO] --- surefire:3.6.1:test (second) @ m ---\n"
+                "[ERROR] Tests run: 2, Failures: 1, Errors: 0, Skipped: 0 <<< FAILURE! -- in p.A\n"
+                "[ERROR] p.A.y -- Time elapsed: 0.1 s <<< FAILURE!\n"
+                "[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0 -- in p.A\n")
+        subprocess.run(["awk", "-v", "P=%s" % directory, "-v", "SUFFIX=", "-f", str(program)], input=text,
+                       capture_output=True, text=True, check=True)
+        # the first execution's x failed on its rerun too; the second's y passed on its rerun: 3 passed, 1 failed
+        self.assertEqual((directory / "counts.tsv").read_text(), "p.A (m)\t3\t1\t0\t1\n")
+        self.assertEqual((directory / "failures.tsv").read_text(), "p.A (m)\tx\n")
+
+    def test_the_files_are_written_before_the_end_of_the_console(self):
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        program = directory / "progress.awk"
+        program.write_text(JvmAdapter().progress_awk())
+        # as the runner runs it: mawk reads its input line by line only with -W interactive
+        version = subprocess.run(["awk", "-W", "version"], capture_output=True, text=True).stdout
+        flags = ["-W", "interactive"] if "mawk" in version else []
+        awk = subprocess.Popen(["awk"] + flags + ["-v", "P=%s" % directory, "-v", "SUFFIX=", "-f", str(program)],
+                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(awk.wait)
+        self.addCleanup(awk.stdin.close)
+
+        def feed(line):
+            awk.stdin.write(line + "\n")
+            awk.stdin.flush()
+            self.assertEqual(awk.stdout.readline(), line + "\n")  # passed through: the line before is published
+
+        feed("PROGON-TEST FAILURE :a:test Gradle_Test_Executor_1 p.A > x()")
+        feed("PROGON-TEST SUCCESS :a:test Gradle_Test_Executor_1 p.A > y()")
+        self.assertEqual((directory / "failures.tsv").read_text(), "p.A (:a:test)\tx()\n")
+        feed("PROGON-TEST SUCCESS :a:test Gradle_Test_Executor_2 p.A > x()")
+        feed("noise")
+        self.assertEqual((directory / "counts.tsv").read_text(), "p.A (:a:test)\t2\t0\t0\t-\n")
+        self.assertEqual((directory / "failures.tsv").read_text(), "")
 
 
 class OptionsTest(unittest.TestCase):
@@ -523,7 +701,8 @@ class FragmentTest(unittest.TestCase):
     TOOL = """#!/bin/sh
 log="$PROGON_TOOL_LOG"
 { printf 'call %%s\\n' "$0"; for a in "$@"; do printf 'arg %%s\\n' "$a"; done
-  printf 'gradle-home %%s\\nmaven-home %%s\\nnarrowed %%s\\n' "${GRADLE_USER_HOME:-}" "${MAVEN_USER_HOME:-}" "${PROGON_NARROWED_TASKS:-}"; } >> "$log"
+  printf 'gradle-home %%s\\nmaven-home %%s\\ntasks %%s\\nmaven-args %%s\\n' "${GRADLE_USER_HOME:-}" "${MAVEN_USER_HOME:-}" \\
+    "${PROGON_TASKS_FILE:-}" "${MAVEN_ARGS:-}"; } >> "$log"
 cache=
 for a in "$@"; do case "$a" in -Dmaven.repo.local=*) cache="${a#-Dmaven.repo.local=}";; esac; done
 [ -n "$cache" ] || cache="${GRADLE_USER_HOME:-$HOME/.gradle}"
@@ -535,6 +714,12 @@ printf '<testsuite name="t"><testcase classname="b.T" name="deep"/></testsuite>'
 printf '<testsuite name="t"><testcase classname="a.IT" name="it"/></testsuite>' > core/target/failsafe-reports/TEST-a.IT.xml
 printf '<testsuite name="t"><testcase classname="c.T" name="custom"/></testsuite>' > custom/reports/TEST-c.T.xml
 printf 'not a report' > core/src/test/resources/TEST-data.xml
+# a report the project rewrites in place, its time kept as it was: told by its content
+printf '<testsuite name="t"><testcase classname="d.T" name="rewritten"/></testsuite>' > custom/reports/TEST-d.T.xml
+touch -t 200001010000 custom/reports/TEST-d.T.xml
+if [ -n "${PROGON_TOOL_UNREADABLE:-}" ]; then
+  printf '<testsuite/>' > custom/reports/TEST-u.T.xml && chmod 0 custom/reports/TEST-u.T.xml
+fi
 exit "${PROGON_TOOL_EXIT:-0}"
 """
 
@@ -542,7 +727,8 @@ exit "${PROGON_TOOL_EXIT:-0}"
         self.home = Path(tempfile.mkdtemp())  # one HOME for every run of a test: what the runs leave there
         self.addCleanup(shutil.rmtree, self.home)
 
-    def run_fragment(self, build, options=None, wrapper=None, selection=None, tool_exit=0):
+    def run_fragment(self, build, options=None, wrapper=None, selection=None, tool_exit=0, unreadable=False,
+                     before=None):
         work = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, work)
         (work / "bin").mkdir()
@@ -555,6 +741,7 @@ exit "${PROGON_TOOL_EXIT:-0}"
             (stale / "TEST-a.Old.xml").write_text('<testsuite><testcase classname="a.Old" name="stale"><failure/></testcase></testsuite>')
         old = os.path.getmtime(repo / "custom" / "reports" / "TEST-a.Old.xml") - 60
         os.utime(repo / "custom" / "reports" / "TEST-a.Old.xml", (old, old))
+        (repo / "custom" / "reports" / "TEST-d.T.xml").write_text('<testsuite><testcase classname="d.T" name="stale"/></testsuite>')
         names = {"gradle": ("gradle", "gradlew"), "maven": ("mvn", "mvnw")}[build]
         for name, where in ((names[0], work / "bin"), (names[1], repo)):
             path = where / name
@@ -572,7 +759,10 @@ exit "${PROGON_TOOL_EXIT:-0}"
         script = "progon_progress() { cat; }\n" + adapter.test_fragment(profile, selection, ctx)
         env = dict(os.environ, PATH="%s:%s" % (work / "bin", os.environ["PATH"]), PROGON_TOOL_LOG=str(work / "tool.log"),
                    HOME=str(self.home), PROGON_TOOL_EXIT=str(tool_exit), **adapter.environment(profile, ctx))
-        env.pop("PROGON_NARROWED_TASKS", None)
+        if unreadable:
+            env["PROGON_TOOL_UNREADABLE"] = "1"
+        if before:
+            before(repo)
         subprocess.run(["sh", "-c", script], cwd=str(repo), env=env, check=True)
         log = (work / "tool.log").read_text().splitlines() if (work / "tool.log").exists() else []
         calls = [line[len("call "):] for line in log if line.startswith("call ")]
@@ -583,12 +773,15 @@ exit "${PROGON_TOOL_EXIT:-0}"
         return types.SimpleNamespace(work=work, calls=calls, argv=argv, fields=fields, copied=copied,
                                      stream=(work / "r" / "stream.log").read_text(),
                                      exit=(work / "exit").read_text().strip(),
-                                     failed=(work / "r" / "junit-failed.txt").read_text())
+                                     failed=(work / "r" / "junit-failed.txt").read_text(),
+                                     prepare_failed=(work / "r" / jvm.PREPARE_FAILED).read_text())
 
     FRESH = {"gradle": ["./core/build/test-results/test/TEST-a.T.xml", "./core/target/failsafe-reports/TEST-a.IT.xml",
-                        "./custom/reports/TEST-c.T.xml", "./libs/deep/build/test-results/test/TEST-b.T.xml"],
+                        "./custom/reports/TEST-c.T.xml", "./custom/reports/TEST-d.T.xml",
+                        "./libs/deep/build/test-results/test/TEST-b.T.xml"],
              "maven": ["./core/target/failsafe-reports/TEST-a.IT.xml", "./core/target/surefire-reports/TEST-a.T.xml",
-                       "./custom/reports/TEST-c.T.xml", "./libs/deep/target/surefire-reports/TEST-b.T.xml"]}
+                       "./custom/reports/TEST-c.T.xml", "./custom/reports/TEST-d.T.xml",
+                       "./libs/deep/target/surefire-reports/TEST-b.T.xml"]}
 
     def test_gradle_through_its_wrapper_each_task_with_its_own_patterns(self):
         run = self.run_fragment("gradle", {"args": ["-Pa b=c d"]}, wrapper="exec", selection={
@@ -597,7 +790,7 @@ exit "${PROGON_TOOL_EXIT:-0}"
         self.assertEqual(run.argv, ["--no-daemon", "--console=plain", "--continue", "--init-script",
                                     "%s/r/jvm_init.gradle" % run.work, "-Pa b=c d", ":core:test", "--tests", "lead*",
                                     "--tests", "a.B c", ":twin:test", "--tests", "lead*"])
-        self.assertEqual(run.fields["narrowed"], ":core:test,:twin:test")
+        self.assertEqual(run.fields["tasks"], "%s/r/%s" % (run.work, jvm.TASKS_FILE))  # where the init script writes them
         self.assertEqual(run.fields["gradle-home"], "%s/s/gradle-home" % run.work)  # this run's own
         self.assertTrue((run.work / "r" / "jvm_init.gradle").is_file())  # outside the project tree
         self.assertIn("progon: build tool ./gradlew", run.stream.splitlines())
@@ -607,10 +800,8 @@ exit "${PROGON_TOOL_EXIT:-0}"
     def test_gradle_tasks_of_the_profile_and_no_narrowing(self):
         run = self.run_fragment("gradle", {"tasks": ["test", "integrationTest"]})
         self.assertEqual(run.argv[-2:], ["test", "integrationTest"])
-        self.assertEqual(run.fields["narrowed"], "")  # every task keeps the project's own policy
         run = self.run_fragment("gradle", {"tasks": ["test", "integrationTest"]}, selection={"tests": ["A"]})
         self.assertEqual(run.argv[-6:], ["test", "--tests", "A", "integrationTest", "--tests", "A"])
-        self.assertEqual(run.fields["narrowed"], "test,integrationTest")
 
     def test_the_wrapper_or_the_images_tool(self):
         for build, wrapper, options, tool in (
@@ -631,12 +822,17 @@ exit "${PROGON_TOOL_EXIT:-0}"
         run = self.run_fragment("maven", {"args": ["-Dx=a b"]}, wrapper="exec",
                                 selection={"tests": ["A#b c"], "modules": ["core"], "also_make": True})
         self.assertEqual(run.argv, ["-B", "-fae", "-Dmaven.repo.local=%s/s/maven-repository" % run.work,
-                                    "-Dsurefire.failIfNoSpecifiedTests=false", "-Dfailsafe.failIfNoSpecifiedTests=false",
-                                    "-Dit.failIfNoSpecifiedTests=false", "-Dmaven.test.failure.ignore=true", "-Dx=a b",
+                                    "-Dmaven.test.failure.ignore=true", "-Dx=a b", "-Dsurefire.failIfNoSpecifiedTests=false",
                                     "-Dtest=A#b c", "-DskipITs=true", "-pl", "core", "-am", "test"])
         self.assertEqual(run.fields["maven-home"], "%s/s/maven-home" % run.work)
+        # every mvn of the run, a prepare step's too, gets the run's repository
+        self.assertEqual(run.fields["maven-args"], "-Dmaven.repo.local=%s/s/maven-repository" % run.work)
         run = self.run_fragment("maven", {"goals": ["verify"]}, selection={"it_tests": ["CalcIT"]})
-        self.assertEqual(run.argv[-3:], ["-Dtest=!*", "-Dit.test=CalcIT", "verify"])
+        self.assertEqual(run.argv[-6:], ["-Dsurefire.failIfNoSpecifiedTests=false", "-Dfailsafe.failIfNoSpecifiedTests=false",
+                                         "-Dit.failIfNoSpecifiedTests=false", "-Dtest=!*", "-Dit.test=CalcIT", "verify"])
+        # without progon's narrowing the project's own selections keep its policy
+        run = self.run_fragment("maven", {"args": ["-Dtest=Mine"]})
+        self.assertFalse([a for a in run.argv if "failIfNoSpecifiedTests" in a])
         run = self.run_fragment("maven", selection={"tests": ["A"], "it_tests": ["B"]})
         self.assertEqual(run.argv[-3:], ["-Dtest=A", "-Dit.test=B", "test"])
         self.assertEqual(sorted(run.copied), self.FRESH["maven"])  # Failsafe's and a configured directory's too
@@ -649,6 +845,26 @@ exit "${PROGON_TOOL_EXIT:-0}"
                 second = self.run_fragment(build)
                 self.assertEqual((first.fields["cache"], second.fields["cache"]), ("cold", "cold"))
                 self.assertEqual(sorted(p.relative_to(self.home) for p in self.home.rglob("*")), before)
+
+    def test_a_report_the_runner_cannot_read_fails_the_collection(self):
+        run = self.run_fragment("gradle", unreadable=True)
+        if os.access(run.work / "repo" / "custom" / "reports" / "TEST-u.T.xml", os.R_OK):
+            self.skipTest("this user reads any file (root)")
+        self.assertIn("unreadable: ./custom/reports/TEST-u.T.xml", run.failed)
+        with self.assertRaises(ValueError):
+            JvmAdapter().collect(run.work / "r", {}, {"build": "gradle"})
+
+    def test_reports_of_an_earlier_run_that_cannot_be_removed_fail_the_collection(self):
+        def locked(repo):
+            directory = repo / "core" / "build" / "test-results" / "test"
+            directory.chmod(0o555)
+            self.addCleanup(directory.chmod, 0o755)
+        run = self.run_fragment("gradle", before=locked)
+        if not (run.work / "repo" / "core" / "build" / "test-results" / "test" / "TEST-a.Old.xml").exists():
+            self.skipTest("this user removes any file (root)")
+        self.assertIn("cannot remove the reports of an earlier run", run.prepare_failed)
+        with self.assertRaises(ValueError):
+            JvmAdapter().collect(run.work / "r", {}, {"build": "gradle"})
 
     def test_a_find_that_fails_fails_the_collection(self):
         from progon.adapters import junit
@@ -663,7 +879,8 @@ exit "${PROGON_TOOL_EXIT:-0}"
         (work / "r").mkdir()
         (work / "r" / jvm.START_MARK).write_text("")
         (work / "r" / jvm.BEFORE).write_text("")
-        lines = junit.find_copy_fragment(jvm._report_files(), str(work / "r"), keep=jvm._written(str(work / "r")))
+        lines = [jvm._keep_function(str(work / "r"))] + junit.find_copy_fragment(
+            jvm._report_files(), str(work / "r"), keep='progon_jvm_keep "$j"')
         subprocess.run(["sh", "-c", "\n".join(lines)], cwd=str(work / "repo"), check=True, capture_output=True)
         self.assertIn("find failed:", (work / "r" / "junit-failed.txt").read_text())
         with self.assertRaises(ValueError):

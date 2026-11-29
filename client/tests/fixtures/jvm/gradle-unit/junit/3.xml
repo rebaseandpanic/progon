@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="sample.SlowTest" tests="1" skipped="0" failures="0" errors="0" timestamp="2026-11-29T05:30:20.403Z" hostname="700a52923fcf" time="20.002">
+<testsuite name="sample.SlowTest" tests="1" skipped="0" failures="0" errors="0" timestamp="2026-11-29T06:17:59.099Z" hostname="5e690f0d25e0" time="20.002">
   <properties/>
   <testcase name="slow()" classname="sample.SlowTest" time="20.001"/>
   <system-out><![CDATA[]]></system-out>

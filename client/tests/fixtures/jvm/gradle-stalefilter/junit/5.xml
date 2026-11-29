@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="sample.CalcTest" tests="2" skipped="0" failures="2" errors="0" timestamp="2026-11-29T05:30:38.186Z" hostname="3b1602dda7d5" time="0.083">
+<testsuite name="sample.CalcTest" tests="2" skipped="0" failures="2" errors="0" timestamp="2026-11-29T06:18:37.344Z" hostname="0c2c56feac71" time="0.137">
   <properties/>
-  <testcase name="twinFails()" classname="sample.CalcTest" time="0.019">
+  <testcase name="twinFails()" classname="sample.CalcTest" time="0.079">
     <failure message="org.opentest4j.AssertionFailedError: e2e-twin ==&gt; expected: &lt;true&gt; but was: &lt;false&gt;" type="org.opentest4j.AssertionFailedError">org.opentest4j.AssertionFailedError: e2e-twin ==&gt; expected: &lt;true&gt; but was: &lt;false&gt;
 	at org.junit.jupiter.api.Assertions.assertTrue(Assertions.java:232)
 	at sample.CalcTest.twinFails(CalcTest.java:17)
 </failure>
   </testcase>
-  <testcase name="adds()" classname="sample.CalcTest" time="0.005">
+  <testcase name="adds()" classname="sample.CalcTest" time="0.04">
     <failure message="org.opentest4j.AssertionFailedError: e2e-twin-adds ==&gt; expected: &lt;true&gt; but was: &lt;false&gt;" type="org.opentest4j.AssertionFailedError">org.opentest4j.AssertionFailedError: e2e-twin-adds ==&gt; expected: &lt;true&gt; but was: &lt;false&gt;
 	at org.junit.jupiter.api.Assertions.assertTrue(Assertions.java:232)
 	at sample.CalcTest.adds(CalcTest.java:12)

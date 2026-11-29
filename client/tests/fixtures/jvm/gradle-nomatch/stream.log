@@ -9,6 +9,6 @@ Daemon will be stopped at the end of the build
 > Task :twin:testClasses
 > Task :twin:test
 
-BUILD SUCCESSFUL in 7s
+BUILD SUCCESSFUL in 10s
 2 actionable tasks: 2 executed
 Consider enabling configuration cache to speed up this build: https://docs.gradle.org/9.9.2/userguide/configuration_cache_enabling.html

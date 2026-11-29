@@ -1,0 +1,39 @@
+progon: build tool gradle
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/9.9.2/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+> Task :core:compileJava
+> Task :core:processResources NO-SOURCE
+> Task :core:classes
+> Task :core:compileTestJava
+> Task :core:processTestResources NO-SOURCE
+> Task :core:testClasses
+
+> Task :core:test FAILED
+PROGON-TEST SUCCESS :core:test Gradle_Test_Executor_1 sample.SameNameTest > sameNames()[1]
+PROGON-TEST SUCCESS :core:test Gradle_Test_Executor_1 sample.SameNameTest > sameNames()[2]
+PROGON-TEST FAILURE :core:test Gradle_Test_Executor_1 sample.SameNameTest > sameNames()[3]
+
+SameNameTest > sameNames() > pair FAILED
+    org.opentest4j.AssertionFailedError at SameNameTest.java:15
+PROGON-TEST SUCCESS :core:test Gradle_Test_Executor_1 sample.SameNameTest > sameNames()[4]
+PROGON-TEST SUCCESS :core:test Gradle_Test_Executor_2 sample.SameNameTest > sameNames()[1]
+PROGON-TEST SUCCESS :core:test Gradle_Test_Executor_2 sample.SameNameTest > sameNames()[2]
+PROGON-TEST FAILURE :core:test Gradle_Test_Executor_2 sample.SameNameTest > sameNames()[3]
+
+SameNameTest > sameNames() > pair FAILED
+    org.opentest4j.AssertionFailedError at SameNameTest.java:15
+PROGON-TEST SUCCESS :core:test Gradle_Test_Executor_2 sample.SameNameTest > sameNames()[4]
+
+8 tests completed, 2 failed
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':core:test'.
+> There were failing tests. See the report at: file:///work/repo/core/build/reports/tests/test/index.html
+
+* Try:
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+
+BUILD FAILED in 8s
+3 actionable tasks: 3 executed

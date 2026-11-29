@@ -1,10 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<testsuite xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://maven.apache.org/surefire/maven-surefire-plugin/xsd/surefire-test-report.xsd" version="3.0.2" name="sample.CalcTest" time="0.008" tests="7" errors="0" skipped="1" failures="3" flakes="1">
+<testsuite xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://maven.apache.org/surefire/maven-failsafe-plugin/xsd/failsafe-test-report.xsd" version="3.0.2" name="sample.CalcIT" time="0.048" tests="2" errors="0" skipped="0" failures="1" flakes="0">
   <properties>
     <property name="java.specification.version" value="27"/>
-    <property name="it.failIfNoSpecifiedTests" value="false"/>
     <property name="sun.jnu.encoding" value="UTF-8"/>
-    <property name="java.class.path" value="/work/repo/core/target/test-classes:/work/repo/core/target/classes:/work/.progon/maven-repository/org/junit/jupiter/junit-jupiter/6.1.3/junit-jupiter-6.1.3.jar:/work/.progon/maven-repository/org/junit/jupiter/junit-jupiter-api/6.1.3/junit-jupiter-api-6.1.3.jar:/work/.progon/maven-repository/org/opentest4j/opentest4j/1.3.0/opentest4j-1.3.0.jar:/work/.progon/maven-repository/org/junit/platform/junit-platform-commons/6.1.3/junit-platform-commons-6.1.3.jar:/work/.progon/maven-repository/org/apiguardian/apiguardian-api/1.1.2/apiguardian-api-1.1.2.jar:/work/.progon/maven-repository/org/jspecify/jspecify/1.0.0/jspecify-1.0.0.jar:/work/.progon/maven-repository/org/junit/jupiter/junit-jupiter-params/6.1.3/junit-jupiter-params-6.1.3.jar:/work/.progon/maven-repository/org/junit/jupiter/junit-jupiter-engine/6.1.3/junit-jupiter-engine-6.1.3.jar:/work/.progon/maven-repository/org/junit/platform/junit-platform-engine/6.1.3/junit-platform-engine-6.1.3.jar"/>
+    <property name="java.class.path" value="/work/repo/core/target/test-classes:/work/repo/core/target/core-1.0.jar:/work/.progon/maven-repository/org/junit/jupiter/junit-jupiter/6.1.3/junit-jupiter-6.1.3.jar:/work/.progon/maven-repository/org/junit/jupiter/junit-jupiter-api/6.1.3/junit-jupiter-api-6.1.3.jar:/work/.progon/maven-repository/org/opentest4j/opentest4j/1.3.0/opentest4j-1.3.0.jar:/work/.progon/maven-repository/org/junit/platform/junit-platform-commons/6.1.3/junit-platform-commons-6.1.3.jar:/work/.progon/maven-repository/org/apiguardian/apiguardian-api/1.1.2/apiguardian-api-1.1.2.jar:/work/.progon/maven-repository/org/jspecify/jspecify/1.0.0/jspecify-1.0.0.jar:/work/.progon/maven-repository/org/junit/jupiter/junit-jupiter-params/6.1.3/junit-jupiter-params-6.1.3.jar:/work/.progon/maven-repository/org/junit/jupiter/junit-jupiter-engine/6.1.3/junit-jupiter-engine-6.1.3.jar:/work/.progon/maven-repository/org/junit/platform/junit-platform-engine/6.1.3/junit-platform-engine-6.1.3.jar"/>
     <property name="java.vm.vendor" value="Eclipse Adoptium"/>
     <property name="sun.arch.data.model" value="64"/>
     <property name="java.vendor.url" value="https://adoptium.net/"/>
@@ -13,11 +12,11 @@
     <property name="sun.java.launcher" value="SUN_STANDARD"/>
     <property name="user.country" value="US"/>
     <property name="sun.boot.library.path" value="/opt/java/openjdk/lib"/>
-    <property name="sun.java.command" value="/work/repo/core/target/surefire/surefirebooter-20261129053038230_3.jar /work/repo/core/target/surefire 2026-11-29T05-30-37_947-jvmRun1 surefire-20261129053038230_1tmp surefire_0-20261129053038230_2tmp"/>
+    <property name="sun.java.command" value="/work/repo/core/target/surefire/surefirebooter-20261129062234656_3.jar /work/repo/core/target/surefire 2026-11-29T06-22-34_611-jvmRun1 surefire-20261129062234656_1tmp surefire_0-20261129062234656_2tmp"/>
     <property name="jdk.debug" value="release"/>
-    <property name="surefire.test.class.path" value="/work/repo/core/target/test-classes:/work/repo/core/target/classes:/work/.progon/maven-repository/org/junit/jupiter/junit-jupiter/6.1.3/junit-jupiter-6.1.3.jar:/work/.progon/maven-repository/org/junit/jupiter/junit-jupiter-api/6.1.3/junit-jupiter-api-6.1.3.jar:/work/.progon/maven-repository/org/opentest4j/opentest4j/1.3.0/opentest4j-1.3.0.jar:/work/.progon/maven-repository/org/junit/platform/junit-platform-commons/6.1.3/junit-platform-commons-6.1.3.jar:/work/.progon/maven-repository/org/apiguardian/apiguardian-api/1.1.2/apiguardian-api-1.1.2.jar:/work/.progon/maven-repository/org/jspecify/jspecify/1.0.0/jspecify-1.0.0.jar:/work/.progon/maven-repository/org/junit/jupiter/junit-jupiter-params/6.1.3/junit-jupiter-params-6.1.3.jar:/work/.progon/maven-repository/org/junit/jupiter/junit-jupiter-engine/6.1.3/junit-jupiter-engine-6.1.3.jar:/work/.progon/maven-repository/org/junit/platform/junit-platform-engine/6.1.3/junit-platform-engine-6.1.3.jar"/>
+    <property name="surefire.test.class.path" value="/work/repo/core/target/test-classes:/work/repo/core/target/core-1.0.jar:/work/.progon/maven-repository/org/junit/jupiter/junit-jupiter/6.1.3/junit-jupiter-6.1.3.jar:/work/.progon/maven-repository/org/junit/jupiter/junit-jupiter-api/6.1.3/junit-jupiter-api-6.1.3.jar:/work/.progon/maven-repository/org/opentest4j/opentest4j/1.3.0/opentest4j-1.3.0.jar:/work/.progon/maven-repository/org/junit/platform/junit-platform-commons/6.1.3/junit-platform-commons-6.1.3.jar:/work/.progon/maven-repository/org/apiguardian/apiguardian-api/1.1.2/apiguardian-api-1.1.2.jar:/work/.progon/maven-repository/org/jspecify/jspecify/1.0.0/jspecify-1.0.0.jar:/work/.progon/maven-repository/org/junit/jupiter/junit-jupiter-params/6.1.3/junit-jupiter-params-6.1.3.jar:/work/.progon/maven-repository/org/junit/jupiter/junit-jupiter-engine/6.1.3/junit-jupiter-engine-6.1.3.jar:/work/.progon/maven-repository/org/junit/platform/junit-platform-engine/6.1.3/junit-platform-engine-6.1.3.jar"/>
     <property name="sun.cpu.endian" value="little"/>
-    <property name="user.home" value="/home/ubuntu"/>
+    <property name="user.home" value="/work/home"/>
     <property name="user.language" value="en"/>
     <property name="java.specification.vendor" value="Oracle Corporation"/>
     <property name="java.version.date" value="2026-11-17"/>
@@ -26,19 +25,17 @@
     <property name="basedir" value="/work/repo/core"/>
     <property name="java.vm.compressedOopsMode" value="32-bit"/>
     <property name="line.separator" value="&#10;"/>
-    <property name="java.vm.specification.vendor" value="Oracle Corporation"/>
     <property name="java.specification.name" value="Java Platform API Specification"/>
-    <property name="surefire.real.class.path" value="/work/repo/core/target/surefire/surefirebooter-20261129053038230_3.jar"/>
-    <property name="failsafe.failIfNoSpecifiedTests" value="false"/>
+    <property name="java.vm.specification.vendor" value="Oracle Corporation"/>
+    <property name="surefire.real.class.path" value="/work/repo/core/target/surefire/surefirebooter-20261129062234656_3.jar"/>
     <property name="sun.management.compiler" value="HotSpot 64-Bit Tiered Compilers"/>
     <property name="java.runtime.version" value="27.0.1.1+4"/>
-    <property name="user.name" value="ubuntu"/>
+    <property name="user.name" value="?"/>
     <property name="stdout.encoding" value="UTF-8"/>
     <property name="path.separator" value=":"/>
     <property name="os.version" value="6.12.117+deb13-cloud-amd64"/>
     <property name="java.runtime.name" value="OpenJDK Runtime Environment"/>
     <property name="file.encoding" value="UTF-8"/>
-    <property name="surefire.failIfNoSpecifiedTests" value="false"/>
     <property name="java.vm.name" value="OpenJDK 64-Bit Server VM"/>
     <property name="java.vendor.version" value="Temurin-27.0.1.1+4"/>
     <property name="localRepository" value="/work/.progon/maven-repository"/>
@@ -60,52 +57,16 @@
     <property name="java.class.version" value="71.0"/>
     <property name="maven.test.failure.ignore" value="true"/>
   </properties>
-  <testcase name="addFails" classname="sample.CalcTest" time="0.01">
-    <failure message="e2e-add ==&gt; expected: &lt;5&gt; but was: &lt;4&gt;" type="org.opentest4j.AssertionFailedError"><![CDATA[org.opentest4j.AssertionFailedError: e2e-add ==> expected: <5> but was: <4>
+  <testcase name="integrates" classname="sample.CalcIT" time="0.024"/>
+  <testcase name="integrationFails" classname="sample.CalcIT" time="0.008">
+    <failure message="e2e-it ==&gt; expected: &lt;5&gt; but was: &lt;4&gt;" type="org.opentest4j.AssertionFailedError"><![CDATA[org.opentest4j.AssertionFailedError: e2e-it ==> expected: <5> but was: <4>
 	at org.junit.jupiter.api.Assertions.assertEquals(Assertions.java:601)
-	at sample.CalcTest.addFails(CalcTest.java:21)
+	at sample.CalcIT.integrationFails(CalcIT.java:16)
 ]]></failure>
-    <rerunFailure message="e2e-add ==&gt; expected: &lt;5&gt; but was: &lt;4&gt;" type="org.opentest4j.AssertionFailedError">
-      <stackTrace><![CDATA[org.opentest4j.AssertionFailedError: e2e-add ==> expected: <5> but was: <4>
+    <rerunFailure message="e2e-it ==&gt; expected: &lt;5&gt; but was: &lt;4&gt;" type="org.opentest4j.AssertionFailedError">
+      <stackTrace><![CDATA[org.opentest4j.AssertionFailedError: e2e-it ==> expected: <5> but was: <4>
 	at org.junit.jupiter.api.Assertions.assertEquals(Assertions.java:601)
-	at sample.CalcTest.addFails(CalcTest.java:21)
-]]></stackTrace>
-    </rerunFailure>
-  </testcase>
-  <testcase name="adds" classname="sample.CalcTest" time="0.0"/>
-  <testcase name="flaky" classname="sample.CalcTest" time="0.0">
-    <flakyFailure message="e2e-flaky ==&gt; expected: &lt;1&gt; but was: &lt;2&gt;" type="org.opentest4j.AssertionFailedError">
-      <stackTrace><![CDATA[org.opentest4j.AssertionFailedError: e2e-flaky ==> expected: <1> but was: <2>
-	at org.junit.jupiter.api.Assertions.assertEquals(Assertions.java:601)
-	at sample.CalcTest.flaky(CalcTest.java:36)
-]]></stackTrace>
-    </flakyFailure>
-  </testcase>
-  <testcase name="positive(int)[1]" classname="sample.CalcTest" time="0.005"/>
-  <testcase name="positive(int)[2]" classname="sample.CalcTest" time="0.001">
-    <failure message="e2e-param ==&gt; expected: &lt;1&gt; but was: &lt;2&gt;" type="org.opentest4j.AssertionFailedError"><![CDATA[org.opentest4j.AssertionFailedError: e2e-param ==> expected: <1> but was: <2>
-	at org.junit.jupiter.api.Assertions.assertEquals(Assertions.java:601)
-	at sample.CalcTest.positive(CalcTest.java:43)
-]]></failure>
-    <rerunFailure message="e2e-param ==&gt; expected: &lt;1&gt; but was: &lt;2&gt;" type="org.opentest4j.AssertionFailedError">
-      <stackTrace><![CDATA[org.opentest4j.AssertionFailedError: e2e-param ==> expected: <1> but was: <2>
-	at org.junit.jupiter.api.Assertions.assertEquals(Assertions.java:601)
-	at sample.CalcTest.positive(CalcTest.java:43)
-]]></stackTrace>
-    </rerunFailure>
-  </testcase>
-  <testcase name="skipped" classname="sample.CalcTest" time="0.0">
-    <skipped message="not today"/>
-  </testcase>
-  <testcase name="innerFails" classname="sample.CalcTest$Inner" time="0.001">
-    <failure message="e2e-inner ==&gt; expected: &lt;3&gt; but was: &lt;2&gt;" type="org.opentest4j.AssertionFailedError"><![CDATA[org.opentest4j.AssertionFailedError: e2e-inner ==> expected: <3> but was: <2>
-	at org.junit.jupiter.api.Assertions.assertEquals(Assertions.java:601)
-	at sample.CalcTest$Inner.innerFails(CalcTest.java:50)
-]]></failure>
-    <rerunFailure message="e2e-inner ==&gt; expected: &lt;3&gt; but was: &lt;2&gt;" type="org.opentest4j.AssertionFailedError">
-      <stackTrace><![CDATA[org.opentest4j.AssertionFailedError: e2e-inner ==> expected: <3> but was: <2>
-	at org.junit.jupiter.api.Assertions.assertEquals(Assertions.java:601)
-	at sample.CalcTest$Inner.innerFails(CalcTest.java:50)
+	at sample.CalcIT.integrationFails(CalcIT.java:16)
 ]]></stackTrace>
     </rerunFailure>
   </testcase>

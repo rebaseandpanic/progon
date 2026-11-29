@@ -9,7 +9,7 @@ Daemon will be stopped at the end of the build
 > Task :core:testClasses
 
 > Task :core:test
-PROGON-TEST SUCCESS :core:test sample.CalcTest > adds()
+PROGON-TEST SUCCESS :core:test Gradle_Test_Executor_1 sample.CalcTest > adds()
 
 BUILD SUCCESSFUL in 7s
 3 actionable tasks: 3 executed

@@ -340,17 +340,6 @@ def _pre_releases(found):
             if PRE_RELEASE_RE.search(value.partition(" ")[2])]
 
 
-def console_lines(results):
-    """The text of the test consoles (`<adapter>/stream.log`) under a run's results."""
-    texts = []
-    for path in sorted(Path(results).glob("*/stream.log")):
-        try:
-            texts.append(path.read_text(errors="replace"))
-        except OSError:
-            continue
-    return "\n".join(texts)
-
-
 def compare(row, report, exit_code, summary, found_versions):
     """The mismatches of a finished run against its row, one line each; [] when it matches."""
     if report is None:
@@ -462,10 +451,21 @@ def _compare_baseline(row, report):
 
 def compare_console(row, results):
     """The lines a row wants in the test console (`console`) that it lacks: what the test step itself did (the
-    build tool it ran), not what the preparation printed."""
-    text = console_lines(results)
-    return ["console: no line %r in the test console" % wanted for wanted in row.get("console", [])
-            if not any(line.strip() == wanted for line in text.splitlines())]
+    build tool it ran), not what the preparation printed. The consoles (`<adapter>/stream.log` under the run's
+    results) are read once, line by line, and only for a row that wants lines."""
+    wanted = set(row.get("console", []))
+    if not wanted:
+        return []
+    for path in sorted(Path(results).glob("*/stream.log")):
+        try:
+            with open(path, errors="replace") as handle:
+                for line in handle:
+                    wanted.discard(line.strip())
+                    if not wanted:
+                        return []
+        except OSError:
+            continue
+    return ["console: no line %r in the test console" % line for line in row["console"] if line in wanted]
 
 
 def _fail_line(test):

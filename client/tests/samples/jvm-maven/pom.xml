@@ -13,6 +13,7 @@
     <module>core</module>
     <module>twin</module>
     <module>spock</module>
+    <module>app</module>
   </modules>
 
   <properties>

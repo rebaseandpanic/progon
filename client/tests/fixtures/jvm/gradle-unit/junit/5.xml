@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="sample.deep.DeepTest" tests="2" skipped="0" failures="1" errors="0" timestamp="2026-11-29T05:30:47.666Z" hostname="700a52923fcf" time="0.025">
+<testsuite name="sample.deep.DeepTest" tests="2" skipped="0" failures="1" errors="0" timestamp="2026-11-29T06:18:27.703Z" hostname="5e690f0d25e0" time="0.094">
   <properties/>
-  <testcase name="deepFails()" classname="sample.deep.DeepTest" time="0.015">
+  <testcase name="deepFails()" classname="sample.deep.DeepTest" time="0.072">
     <failure message="org.opentest4j.AssertionFailedError: e2e-deep ==&gt; expected: &lt;3&gt; but was: &lt;2&gt;" type="org.opentest4j.AssertionFailedError">org.opentest4j.AssertionFailedError: e2e-deep ==&gt; expected: &lt;3&gt; but was: &lt;2&gt;
 	at org.junit.jupiter.api.Assertions.assertEquals(Assertions.java:601)
 	at sample.deep.DeepTest.deepFails(DeepTest.java:16)
 </failure>
   </testcase>
-  <testcase name="deepPasses()" classname="sample.deep.DeepTest" time="0.002"/>
+  <testcase name="deepPasses()" classname="sample.deep.DeepTest" time="0.005"/>
   <system-out><![CDATA[]]></system-out>
   <system-err><![CDATA[]]></system-err>
 </testsuite>

@@ -112,7 +112,7 @@ From the repository root, follow `progon help setup`: it says what goes into
 `.progon/`, gives a template per stack and the keys for fixtures, containers and
 private packages. Pick the stack from the repository: `go.mod` → `go`, `*.sln` or
 `*.csproj` → `dotnet`, `pyproject.toml` / `requirements.txt` / `test_*.py` → `python`,
-`package.json` with vitest or jest → `js`. Use an image of the version the project
+`package.json` with vitest or jest → `js`, `settings.gradle(.kts)` / `build.gradle(.kts)` or `pom.xml` → `jvm`. Use an image of the version the project
 builds with. Start with one kind, `unit`.
 
 ```sh

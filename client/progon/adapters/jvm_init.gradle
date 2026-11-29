@@ -1,13 +1,18 @@
 // progon's Gradle init script, passed with --init-script: it changes no file of the project.
-// - Every test task writes its JUnit XML report. When the task retries failed tests (the test-retry plugin's
-//   `retry.maxRetries` above 0), the retries of a test are merged into its one case (flakyFailure, as Surefire writes
-//   them); without retries, cases of one name stay apart (two dynamic tests of one display name are two results).
-// - A task progon narrowed (--tests after it; its selectors come in PROGON_NARROWED_TASKS) does not fail when the
-//   filter matches none of its tests: the run is then "no test executed" when no task had one. Every other task keeps
-//   the project's own policy.
-// - Each finished execution of a test prints one line for the live progress:
-//   PROGON-TEST <SUCCESS|FAILURE|SKIPPED> <task path> <class> > <test name>
-// The listener and the action are classes holding plain values (no closure over the task or the script), as the
+// - Every test task writes its JUnit XML report, every execution of a test a case of its own (the project's own
+//   reports.junitXml.mergeReruns stays as it is; progon sets none): which cases are attempts of one test, progon
+//   tells from the lines below.
+// - Each finished execution of a test prints one line, for the live progress and for telling a test's attempts apart:
+//   PROGON-TEST <SUCCESS|FAILURE|SKIPPED> <task path> <round> <class> > <name>
+//   <round> is the test executor the execution ran in (a retry of the test-retry plugin runs in a new one); <name> is
+//   Gradle's own name of the test (a method, or a method and its index: one per test of a round, where two dynamic
+//   tests may share a display name).
+// - Each test task that runs writes one line into $PROGON_TASKS_FILE when it starts:
+//   <task path> TAB <its project's directory from the root project's> TAB <1 when it has --tests patterns, else 0>
+// - A task with --tests patterns (the ones Gradle bound to it, abbreviations resolved) does not fail when they match
+//   none of its tests: the run is then "no test executed" when no task had one. Every other task keeps the project's
+//   own policy.
+// The listener and the actions are classes holding plain values (no closure over the task or the script), as the
 // configuration cache wants them.
 
 class ProgonTestLines implements TestListener {
@@ -24,45 +29,53 @@ class ProgonTestLines implements TestListener {
     void beforeTest(TestDescriptor test) {}
 
     void afterTest(TestDescriptor test, TestResult result) {
-        System.out.println("PROGON-TEST " + result.resultType + " " + taskPath + " " + test.className + " > " + test.name)
+        String round = "-"
+        TestDescriptor d = test.parent
+        while (d != null) {
+            if (d.parent != null && d.parent.parent == null) {
+                round = d.name.replaceAll("\\s+", "_")
+            }
+            d = d.parent
+        }
+        System.out.println("PROGON-TEST " + result.resultType + " " + taskPath + " " + round + " " + test.className + " > " + test.name)
     }
 }
 
-class ProgonNoMatchAllowed implements Action<Task> {
+class ProgonTaskStart implements Action<Task> {
+    private final String projectDir
+    private final String file
+
+    ProgonTaskStart(String projectDir, String file) {
+        this.projectDir = projectDir
+        this.file = file
+    }
+
     void execute(Task task) {
-        ((Test) task).filter.failOnNoMatchingTests = false
+        Test test = (Test) task
+        boolean narrowed = false
+        try {
+            narrowed = !test.filter.commandLineIncludePatterns.isEmpty()
+        } catch (MissingPropertyException ignored) {
+            narrowed = false  // a Gradle without the property: no narrowed task is told apart
+        }
+        if (narrowed) {
+            test.filter.failOnNoMatchingTests = false
+        }
+        if (file) {
+            synchronized (ProgonTaskStart) {
+                new File(file).append(task.path + "\t" + projectDir + "\t" + (narrowed ? "1" : "0") + "\n")
+            }
+        }
     }
 }
 
-static boolean progonSelects(String selector, Test task) {
-    if (selector.startsWith(":")) {
-        return task.path == selector
-    }
-    if (selector.contains(":")) {
-        return task.path == ":" + selector
-    }
-    return task.name == selector
-}
-
-static boolean progonRetries(Test task) {
-    def retry = task.extensions.findByName("retry")
-    if (retry == null || !retry.hasProperty("maxRetries")) {
-        return false
-    }
-    def value = retry.maxRetries
-    def count = value instanceof Provider ? value.getOrElse(0) : value
-    return count != null && (count as int) > 0
-}
-
-def progonNarrowed = (System.getenv("PROGON_NARROWED_TASKS") ?: "").split(",").findAll { !it.isEmpty() }
+def progonTasksFile = System.getenv("PROGON_TASKS_FILE") ?: ""
 
 gradle.allprojects { project ->
     project.tasks.withType(Test).configureEach { Test task ->
         task.reports.junitXml.required = true
-        task.reports.junitXml.mergeReruns.convention(project.provider { progonRetries(task) })
         task.addTestListener(new ProgonTestLines(task.path))
-        if (progonNarrowed.any { progonSelects(it, task) }) {
-            task.doFirst(new ProgonNoMatchAllowed())
-        }
+        String relative = project.rootProject.projectDir.toPath().relativize(project.projectDir.toPath()).toString()
+        task.doFirst(new ProgonTaskStart(relative.replace(File.separator, "/"), progonTasksFile))
     }
 }

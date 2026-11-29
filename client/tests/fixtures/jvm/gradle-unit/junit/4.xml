@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="sample.kt.CalcSpec" tests="4" skipped="1" failures="2" errors="0" timestamp="2026-11-29T05:30:50.822Z" hostname="700a52923fcf" time="0.097">
+<testsuite name="sample.kt.CalcSpec" tests="4" skipped="1" failures="2" errors="0" timestamp="2026-11-29T06:18:31.809Z" hostname="5e690f0d25e0" time="0.126">
   <properties/>
-  <testcase name="adds" classname="sample.kt.CalcSpec" time="0.014"/>
-  <testcase name="add fails" classname="sample.kt.CalcSpec" time="0.017">
+  <testcase name="adds" classname="sample.kt.CalcSpec" time="0.024"/>
+  <testcase name="add fails" classname="sample.kt.CalcSpec" time="0.024">
     <failure message="org.opentest4j.AssertionFailedError: e2e-kotest&#10;expected:&lt;5&gt; but was:&lt;4&gt;" type="org.opentest4j.AssertionFailedError">org.opentest4j.AssertionFailedError: e2e-kotest
 expected:&lt;5&gt; but was:&lt;4&gt;
 	at sample.kt.CalcSpec$1$2.invokeSuspend(CalcSpec.kt:14)
@@ -130,7 +130,7 @@ expected:&lt;5&gt; but was:&lt;4&gt;
   <testcase name="skipped" classname="sample.kt.CalcSpec" time="0.0">
     <skipped/>
   </testcase>
-  <testcase name="nested fails" classname="sample.kt.CalcSpec" time="0.004">
+  <testcase name="nested fails" classname="sample.kt.CalcSpec" time="0.003">
     <failure message="org.opentest4j.AssertionFailedError: e2e-kotest-nested&#10;expected:&lt;3&gt; but was:&lt;2&gt;" type="org.opentest4j.AssertionFailedError">org.opentest4j.AssertionFailedError: e2e-kotest-nested
 expected:&lt;3&gt; but was:&lt;2&gt;
 	at sample.kt.CalcSpec$1$4$1.invokeSuspend(CalcSpec.kt:24)

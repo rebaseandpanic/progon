@@ -1,26 +1,18 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="sample.CalcTest" tests="11" skipped="1" failures="5" errors="0" timestamp="2026-11-29T05:30:10.943Z" hostname="3b1602dda7d5" time="20.666">
+<testsuite name="sample.CalcTest" tests="11" skipped="1" failures="5" errors="0" timestamp="2026-11-29T06:18:08.867Z" hostname="0c2c56feac71" time="21.094">
   <properties/>
-  <testcase name="addFails()" classname="sample.CalcTest" time="0.018">
+  <testcase name="addFails()" classname="sample.CalcTest" time="0.02">
     <failure message="org.opentest4j.AssertionFailedError: e2e-add ==&gt; expected: &lt;5&gt; but was: &lt;4&gt;" type="org.opentest4j.AssertionFailedError">org.opentest4j.AssertionFailedError: e2e-add ==&gt; expected: &lt;5&gt; but was: &lt;4&gt;
 	at org.junit.jupiter.api.Assertions.assertEquals(Assertions.java:601)
 	at sample.CalcTest.addFails(CalcTest.java:21)
 </failure>
-    <rerunFailure message="org.opentest4j.AssertionFailedError: e2e-add ==&gt; expected: &lt;5&gt; but was: &lt;4&gt;" type="org.opentest4j.AssertionFailedError">
-      <stackTrace>org.opentest4j.AssertionFailedError: e2e-add ==&gt; expected: &lt;5&gt; but was: &lt;4&gt;
-	at org.junit.jupiter.api.Assertions.assertEquals(Assertions.java:601)
-	at sample.CalcTest.addFails(CalcTest.java:21)
-</stackTrace>
-    </rerunFailure>
   </testcase>
-  <testcase name="adds()" classname="sample.CalcTest" time="0.003"/>
-  <testcase name="flaky()" classname="sample.CalcTest" time="0.005">
-    <flakyFailure message="org.opentest4j.AssertionFailedError: e2e-flaky ==&gt; expected: &lt;1&gt; but was: &lt;2&gt;" type="org.opentest4j.AssertionFailedError">
-      <stackTrace>org.opentest4j.AssertionFailedError: e2e-flaky ==&gt; expected: &lt;1&gt; but was: &lt;2&gt;
+  <testcase name="adds()" classname="sample.CalcTest" time="0.004"/>
+  <testcase name="flaky()" classname="sample.CalcTest" time="0.002">
+    <failure message="org.opentest4j.AssertionFailedError: e2e-flaky ==&gt; expected: &lt;1&gt; but was: &lt;2&gt;" type="org.opentest4j.AssertionFailedError">org.opentest4j.AssertionFailedError: e2e-flaky ==&gt; expected: &lt;1&gt; but was: &lt;2&gt;
 	at org.junit.jupiter.api.Assertions.assertEquals(Assertions.java:601)
 	at sample.CalcTest.flaky(CalcTest.java:36)
-</stackTrace>
-    </flakyFailure>
+</failure>
   </testcase>
   <testcase name="modeFromTheBuild()" classname="sample.CalcTest" time="0.001"/>
   <testcase name="[1] 1" classname="sample.CalcTest" time="0.007"/>
@@ -29,17 +21,24 @@
 	at org.junit.jupiter.api.Assertions.assertEquals(Assertions.java:601)
 	at sample.CalcTest.positive(CalcTest.java:43)
 </failure>
-    <rerunFailure message="org.opentest4j.AssertionFailedError: e2e-param ==&gt; expected: &lt;1&gt; but was: &lt;2&gt;" type="org.opentest4j.AssertionFailedError">
-      <stackTrace>org.opentest4j.AssertionFailedError: e2e-param ==&gt; expected: &lt;1&gt; but was: &lt;2&gt;
-	at org.junit.jupiter.api.Assertions.assertEquals(Assertions.java:601)
-	at sample.CalcTest.positive(CalcTest.java:43)
-</stackTrace>
-    </rerunFailure>
   </testcase>
-  <testcase name="skipped()" classname="sample.CalcTest" time="0.002">
+  <testcase name="skipped()" classname="sample.CalcTest" time="0.0">
     <skipped/>
   </testcase>
-  <testcase name="[1] 1" classname="sample.CalcTest" time="0.006"/>
+  <testcase name="addFails()" classname="sample.CalcTest" time="0.028">
+    <failure message="org.opentest4j.AssertionFailedError: e2e-add ==&gt; expected: &lt;5&gt; but was: &lt;4&gt;" type="org.opentest4j.AssertionFailedError">org.opentest4j.AssertionFailedError: e2e-add ==&gt; expected: &lt;5&gt; but was: &lt;4&gt;
+	at org.junit.jupiter.api.Assertions.assertEquals(Assertions.java:601)
+	at sample.CalcTest.addFails(CalcTest.java:21)
+</failure>
+  </testcase>
+  <testcase name="flaky()" classname="sample.CalcTest" time="0.004"/>
+  <testcase name="[1] 1" classname="sample.CalcTest" time="0.009"/>
+  <testcase name="[2] 2" classname="sample.CalcTest" time="0.004">
+    <failure message="org.opentest4j.AssertionFailedError: e2e-param ==&gt; expected: &lt;1&gt; but was: &lt;2&gt;" type="org.opentest4j.AssertionFailedError">org.opentest4j.AssertionFailedError: e2e-param ==&gt; expected: &lt;1&gt; but was: &lt;2&gt;
+	at org.junit.jupiter.api.Assertions.assertEquals(Assertions.java:601)
+	at sample.CalcTest.positive(CalcTest.java:43)
+</failure>
+  </testcase>
   <system-out><![CDATA[]]></system-out>
   <system-err><![CDATA[]]></system-err>
 </testsuite>

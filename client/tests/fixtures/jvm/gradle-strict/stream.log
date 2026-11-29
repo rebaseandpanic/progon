@@ -1,0 +1,159 @@
+progon: build tool gradle
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/9.9.2/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+Calculating task graph as no cached configuration is available for tasks: test
+> Task :core:processResources NO-SOURCE
+> Task :core:processTestResources NO-SOURCE
+> Task :kt:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :kt:compileKotlin NO-SOURCE
+> Task :kt:compileJava NO-SOURCE
+> Task :kt:processResources NO-SOURCE
+> Task :kt:classes UP-TO-DATE
+> Task :kt:jar
+> Task :core:compileJava
+> Task :core:classes
+> Task :core:compileTestJava
+> Task :core:testClasses
+
+> Task :core:test
+PROGON-TEST FAILURE :core:test Gradle_Test_Executor_1 sample.CalcTest > addFails()
+
+CalcTest > addFails() FAILED
+    org.opentest4j.AssertionFailedError at CalcTest.java:21
+PROGON-TEST SUCCESS :core:test Gradle_Test_Executor_1 sample.CalcTest > adds()
+PROGON-TEST FAILURE :core:test Gradle_Test_Executor_1 sample.CalcTest > flaky()
+
+CalcTest > flaky() FAILED
+    org.opentest4j.AssertionFailedError at CalcTest.java:36
+PROGON-TEST SUCCESS :core:test Gradle_Test_Executor_1 sample.CalcTest > modeFromTheBuild()
+PROGON-TEST SUCCESS :core:test Gradle_Test_Executor_1 sample.CalcTest > positive(int)[1]
+PROGON-TEST FAILURE :core:test Gradle_Test_Executor_1 sample.CalcTest > positive(int)[2]
+
+CalcTest > positive(int) > [2] 2 FAILED
+    org.opentest4j.AssertionFailedError at CalcTest.java:43
+PROGON-TEST SKIPPED :core:test Gradle_Test_Executor_1 sample.CalcTest > skipped()
+PROGON-TEST FAILURE :core:test Gradle_Test_Executor_1 sample.CalcTest$Inner > innerFails()
+
+CalcTest > Inner > innerFails() FAILED
+    org.opentest4j.AssertionFailedError at CalcTest.java:55
+
+> Task :kt:compileTestKotlin
+> Task :kt:compileTestJava NO-SOURCE
+> Task :kt:processTestResources NO-SOURCE
+> Task :kt:testClasses UP-TO-DATE
+
+> Task :kt:test FAILED
+PROGON-TEST SUCCESS :kt:test Gradle_Test_Executor_2 sample.kt.CalcSpec > adds
+PROGON-TEST FAILURE :kt:test Gradle_Test_Executor_2 sample.kt.CalcSpec > add fails
+
+CalcSpec > add fails FAILED
+    org.opentest4j.AssertionFailedError at CalcSpec.kt:14
+PROGON-TEST SKIPPED :kt:test Gradle_Test_Executor_2 sample.kt.CalcSpec > skipped
+PROGON-TEST FAILURE :kt:test Gradle_Test_Executor_2 sample.kt.CalcSpec > nested fails
+
+CalcSpec > nested > nested fails FAILED
+    org.opentest4j.AssertionFailedError at CalcSpec.kt:24
+
+4 tests completed, 2 failed, 1 skipped
+
+> Task :twin:compileJava NO-SOURCE
+> Task :twin:processResources NO-SOURCE
+> Task :twin:classes UP-TO-DATE
+> Task :twin:compileTestJava
+> Task :twin:processTestResources NO-SOURCE
+> Task :twin:testClasses
+
+> Task :twin:test FAILED
+PROGON-TEST FAILURE :twin:test Gradle_Test_Executor_3 sample.CalcTest > twinFails()
+
+CalcTest > twinFails() FAILED
+    org.opentest4j.AssertionFailedError at CalcTest.java:17
+PROGON-TEST FAILURE :twin:test Gradle_Test_Executor_3 sample.CalcTest > adds()
+
+CalcTest > adds() FAILED
+    org.opentest4j.AssertionFailedError at CalcTest.java:12
+
+2 tests completed, 2 failed
+
+> Task :libs:deep:compileJava NO-SOURCE
+> Task :libs:deep:processResources NO-SOURCE
+> Task :libs:deep:classes UP-TO-DATE
+> Task :libs:deep:compileTestJava
+> Task :libs:deep:processTestResources NO-SOURCE
+> Task :libs:deep:testClasses
+
+> Task :libs:deep:test FAILED
+PROGON-TEST FAILURE :libs:deep:test Gradle_Test_Executor_4 sample.deep.DeepTest > deepFails()
+
+DeepTest > deepFails() FAILED
+    org.opentest4j.AssertionFailedError at DeepTest.java:16
+PROGON-TEST SUCCESS :libs:deep:test Gradle_Test_Executor_4 sample.deep.DeepTest > deepPasses()
+
+2 tests completed, 1 failed
+
+> Task :core:test
+PROGON-TEST SUCCESS :core:test Gradle_Test_Executor_1 sample.SlowTest > slow()
+PROGON-TEST FAILURE :core:test Gradle_Test_Executor_5 sample.CalcTest > addFails()
+
+CalcTest > addFails() FAILED
+    org.opentest4j.AssertionFailedError at CalcTest.java:21
+PROGON-TEST SUCCESS :core:test Gradle_Test_Executor_5 sample.CalcTest > flaky()
+PROGON-TEST SUCCESS :core:test Gradle_Test_Executor_5 sample.CalcTest > positive(int)[1]
+PROGON-TEST FAILURE :core:test Gradle_Test_Executor_5 sample.CalcTest > positive(int)[2]
+
+CalcTest > positive(int) > [2] 2 FAILED
+    org.opentest4j.AssertionFailedError at CalcTest.java:43
+PROGON-TEST FAILURE :core:test Gradle_Test_Executor_5 sample.CalcTest$Inner > innerFails()
+
+CalcTest > Inner > innerFails() FAILED
+    org.opentest4j.AssertionFailedError at CalcTest.java:55
+
+14 tests completed, 7 failed, 1 skipped
+
+> Task :core:test FAILED
+
+FAILURE: Build completed with 4 failures.
+
+1: Task failed with an exception.
+-----------
+* What went wrong:
+Execution failed for task ':kt:test'.
+> There were failing tests. See the report at: file:///work/repo/kt/build/reports/tests/test/index.html
+
+* Try:
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+==============================================================================
+
+2: Task failed with an exception.
+-----------
+* What went wrong:
+Execution failed for task ':twin:test'.
+> There were failing tests. See the report at: file:///work/repo/twin/build/reports/tests/test/index.html
+
+* Try:
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+==============================================================================
+
+3: Task failed with an exception.
+-----------
+* What went wrong:
+Execution failed for task ':libs:deep:test'.
+> There were failing tests. See the report at: file:///work/repo/libs/deep/build/reports/tests/test/index.html
+
+* Try:
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+==============================================================================
+
+4: Task failed with an exception.
+-----------
+* What went wrong:
+Execution failed for task ':core:test'.
+> There were failing tests. See the report at: file:///work/repo/core/build/reports/tests/test/index.html
+
+* Try:
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+==============================================================================
+
+BUILD FAILED in 34s
+10 actionable tasks: 10 executed
+Configuration cache entry stored.
