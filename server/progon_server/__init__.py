@@ -1,6 +1,6 @@
 """progon-server: the VM side of progon (grants, admission, runs, cleanup)."""
 
-SERVER_VERSION = "0.6.0"
+SERVER_VERSION = "0.7.0"
 PROTOCOL = 1
 
 # scripts/build-pyz.sh writes progon_server/_build.py into the pyz: the short commit and the build date.

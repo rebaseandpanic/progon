@@ -6,7 +6,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
-### Unreleased
+### 0.12.0 - 2026-11-29
 
 - Added: the `jvm` adapter, Gradle and Maven running tests on the JUnit Platform (JUnit 5/6, Kotest, Spock 2): every JUnit report the run wrote, wherever the build puts it, a failure placed in its own module's source file (Java, Kotlin, Groovy), retries as flaky passes or one failure (Gradle's attempts told apart by its own test names and executors, not by display name), a test source the compiler rejects as a `(build)` failure, a step that failed for another reason (a dependency, another module's compilation, a crashed or timed-out test JVM, too many flaky tests) as a failed stage named by its step next to the other modules' results, a run whose reports do not hold what ran (a report disabled, overwritten or outside the project, per Maven module; a report the project merged by display name; a narrowed Gradle task that ran nothing next to one the build ran for it) never green, a failure whose retry is skipped a failure, Maven's quiet or log-file options refused, narrowing in the build's terms (task paths each with its own `--tests`; `-Dtest`, `-Dit.test` and `-pl`), a selection matching nothing "no test executed", Surefire and Failsafe, caches inside the run, the project's wrapper first, live progress per test (Gradle, through an init script that changes no file of the project) or per class (Maven); a Maven run whose console does not show the end of its build (a quieted log, a log sent elsewhere) is not green, a report in a JUnit XML directory several Gradle tasks share is no one task's, a failed Gradle task's module is its project's own directory (progon-31.6)
 - Added: the run's image in `report.json` (`meta.image`: reference, id, registry digest, when its tag was last checked, `refreshed`, `check_failed`) and an `image:` line in the summary; a run starts from the image id the server answered, not from the tag, which another grant's check may move meanwhile (progon-66)
@@ -140,7 +140,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ## Server
 
-### Unreleased
+### 0.7.0 - 2026-11-29
 
 - Added: a floating image tag (`rust:latest`, any reference without a digest) is checked with its registry at most every `image_check_seconds` (a new optional `server.toml` key, default 3600, 0 on every `image`) and pulled again when the registry has a newer image; a reference pinned by digest is never checked; the `image` reply names `repo_digest`, `checked_at`, `refreshed` and `check_failed` (the registry could not be asked: the VM's image is used, and said so); with `--setup` the runner image is built from the pulled image by its id; before, an image in the daemon was never pulled again and runs went on an outdated image (progon-66)
 - Added: `release --grant ID --force --reason TEXT`: the operator releases a grant without its token; the grant's events keep `operator_release` with the reason; idempotent; other combinations of `--token`, `--force` and `--reason` are refused with `invalid_arguments` (progon-63)
