@@ -143,6 +143,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 ### Unreleased
 
 - Fixed: an HTTP/2 (h2c) connection on the broker's socket, which Docker Compose 5.8 opens for the engine's jobs API (gRPC) when a stack goes down, was refused as a malformed request line, a `broker_refusal` that `broker_refusal = "fail"` ended a passed run with; the broker now answers each such connection's gRPC request UNIMPLEMENTED, as an engine without that service, never relays it to the daemon, and records a `broker_http2` event, which is no refusal and is not in `refusal_digest`; one per grant while it is kept, and reading such a connection is bounded in time and bytes, so it never holds a slot of short requests long. A grant's kept events keep its first broker refusal a client counts, so no later events push it out of `diagnostics` and `broker_refusal = "fail"` sees it. A malformed request line is named in its refusal by its first 64 characters, escaped. (progon-76)
+- Fixed: of a grant's pulls, builds, commits and loads the later one wins (the image a pulled tag gives a container, a tag's alias), also when two of them end within the same second: their records have a sequence number of the VM, given under the preparation lock, and are no longer told apart by whole-second times and their random ids; a record of an earlier server, without one, comes first. (progon-78)
 
 ### 0.7.0 - 2026-11-29
 

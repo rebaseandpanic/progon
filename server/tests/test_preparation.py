@@ -79,6 +79,28 @@ def tar_bytes(members):
     return buffer.getvalue()
 
 
+class SameSecond:
+    """Every job of the block starts and finishes within one second, and each new job id sorts before the last: the
+    order whole-second times and the ids would give is the reverse of the jobs' own."""
+
+    def __init__(self):
+        from unittest import mock
+        ids = iter("%024x" % n for n in range(0xfff, 0, -1))
+        real = preparation.secrets.token_hex
+        self.patches = [mock.patch.object(preparation, "utc_now", lambda: "2026-11-29T15:00:00Z"),
+                        mock.patch.object(preparation.secrets, "token_hex",
+                                          lambda size=None: next(ids) if size == 12 else real(size))]
+
+    def __enter__(self):
+        for patch in self.patches:
+            patch.start()
+        return self
+
+    def __exit__(self, *exc):
+        for patch in self.patches:
+            patch.stop()
+
+
 class FloatingTagTest(unittest.TestCase):
     """A floating tag in the daemon is checked with its registry at most every `image_check_seconds` (protocol §5);
     a reference pinned by digest never. The registry is the double's: `registry[ref]` the image a pull gets now, and
@@ -113,6 +135,17 @@ class FloatingTagTest(unittest.TestCase):
 
     def facts(self, result):
         return (result["image_id"], result["repo_digest"], result["refreshed"], result.get("check_failed"))
+
+    def test_the_last_of_two_pulls_within_a_second_is_the_image_the_grant_pulled(self):
+        with SameSecond():
+            first = self.pull(check_seconds=0)
+            self.native.registry[self.REF] = "2"  # the registry moves the tag between the grant's two pulls
+            second = self.pull(check_seconds=0)
+        self.assertEqual((first["image_id"], second["image_id"]), (image_id("1"), image_id("2")))
+        jobs = preparation.grant_jobs(self.root, GID)
+        self.assertEqual(len({job["finished_at"] for job in jobs}), 1)  # one second for both
+        self.assertEqual(preparation.pulled_images(self.root, GID),
+                         {preparation.canonical_reference(self.REF): image_id("2")})
 
     def test_a_cached_tag_never_checked_is_checked_and_takes_the_registrys_image(self):
         self.native.registry[self.REF] = "2"  # the registry moved the tag before this server ever checked it
@@ -804,6 +837,31 @@ class BuildTest(unittest.TestCase):
         self.grant = write_grant(self.root, cpu=4, memory_mib=4096, disk_mib=1024)
         self.native = FakeNative()
         self.context = tar_bytes([("Dockerfile", b"FROM scratch\n"), ("app", None), ("app/main.py", b"print(1)\n")])
+
+    def test_the_last_of_two_builds_of_a_tag_within_a_second_is_its_alias(self):
+        options = preparation.parse_build_query({"t": ["myapp:1"]})
+        with SameSecond():
+            results = [preparation.build(self.root, self.grant, self.context, options, native=self.native,
+                                         caps=lambda: (1.0, 512 * 1024 * 1024), network="pg-net",
+                                         on_output=lambda line: None) for _ in range(2)]
+        self.assertNotEqual(results[0]["image_tag"], results[1]["image_tag"])
+        self.assertEqual(preparation.image_aliases(self.root, GID), {"myapp:1": results[1]["image_tag"]})
+        self.assertEqual(preparation.tag_names(self.root, GID)[results[1]["image_tag"]], ["myapp:1"])
+
+    def test_a_job_record_without_seq_comes_before_every_record_with_one(self):
+        # a grant whose first build a server before `seq` recorded: the build after the update is the later one
+        options = preparation.parse_build_query({"t": ["myapp:1"]})
+        build = lambda: preparation.build(self.root, self.grant, self.context, options, native=self.native,
+                                          caps=lambda: (1.0, 512 * 1024 * 1024), network="pg-net",
+                                          on_output=lambda line: None)
+        with SameSecond():
+            old = build()
+            record = preparation.grant_jobs(self.root, GID)[0]
+            record.pop("seq", None)
+            preparation._write_job(self.root, record)
+            new = build()
+        self.assertEqual(preparation.image_aliases(self.root, GID), {"myapp:1": new["image_tag"]})
+        self.assertNotEqual(old["image_tag"], new["image_tag"])
 
     def test_build_holds_its_reservation_while_running_and_registers_the_alias(self):
         seen = {}

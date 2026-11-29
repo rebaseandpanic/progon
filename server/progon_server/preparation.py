@@ -29,7 +29,10 @@ Contract (protocol §5):
 
 Job records live in `<root>/state/preparations/<job_id>.json` (one file per job, atomic
 writes). A job keeps its grant's id; records of grants whose grant file is gone are
-pruned by the flock holder.
+pruned by the flock holder. A job's `seq` orders the jobs of the VM: one above every
+record's, given under the flock, where one preparation at a time runs, so a later job of a
+grant has a higher one whatever its times say (they have whole seconds: two pulls of a tag
+within a second are told apart only by it).
 """
 
 import contextlib
@@ -162,10 +165,25 @@ def _job_tags(job):
     return []
 
 
+def job_order(job):
+    """The sort key of a grant's jobs, earlier first: `seq`; a record without one (written by a server before it)
+    comes before every record with one, by its finish time."""
+    seq = job.get("seq")
+    if isinstance(seq, int) and not isinstance(seq, bool):
+        return (1, seq, "", "")
+    return (0, 0, job.get("finished_at") or "", job["job_id"])
+
+
+def _next_seq(root):
+    """One above the highest `seq` of the job records; only under the flock. Pruning removes records of gone grants
+    only, so a grant's own records stay and its next job's number is above all of them."""
+    return 1 + max((job_order(job)[1] for job in list_jobs(root)), default=0)
+
+
 def image_aliases(root, gid):
     """Caller tag -> grant-local image tag, from the grant's succeeded builds, commits and loads."""
     aliases = {}
-    jobs = sorted(grant_jobs(root, gid), key=lambda job: job.get("finished_at") or "")
+    jobs = sorted(grant_jobs(root, gid), key=job_order)
     for job in jobs:
         removed = set(job.get("removed_tags") or ())
         for requested, tag in _job_tags(job):
@@ -178,7 +196,7 @@ def pulled_images(root, gid):
     """The image each reference the grant pulled answered (its canonical name -> image id), the last pull of it
     winning: the broker creates a container of the image its pull said, though another grant's check moved the tag."""
     pulled = {}
-    for job in sorted(grant_jobs(root, gid), key=lambda job: job.get("finished_at") or ""):
+    for job in sorted(grant_jobs(root, gid), key=job_order):
         if job.get("kind") == "pull" and job.get("state") == "succeeded" and job.get("image_id") and job.get(
                 "reference"):
             pulled[canonical_reference(job["reference"])] = job["image_id"]
@@ -188,7 +206,7 @@ def pulled_images(root, gid):
 def tag_names(root, gid):
     """Grant-local tag -> every name the run gave it (untagged ones too), from the grant's succeeded jobs."""
     names = {}
-    for job in sorted(grant_jobs(root, gid), key=lambda job: job.get("finished_at") or ""):
+    for job in sorted(grant_jobs(root, gid), key=job_order):
         for requested, tag in _job_tags(job):
             if requested not in names.setdefault(tag, []):
                 names[tag].append(requested)
@@ -220,7 +238,7 @@ def held_reservation(root, gid):
 
 def remove_alias(root, gid, requested):
     """Drop a caller tag. Returns the grant-local tag when no alias points at it any more."""
-    for job in reversed(sorted(grant_jobs(root, gid), key=lambda job: job.get("finished_at") or "")):
+    for job in reversed(sorted(grant_jobs(root, gid), key=job_order)):
         removed = list(job.get("removed_tags") or ())
         tags = [tag for name, tag in _job_tags(job) if name == requested]
         if not tags or requested in removed:
@@ -430,9 +448,11 @@ def clear(root, job_id, *, wait_seconds=WAIT_SECONDS):
         return {**_holder_details(job), "reason": "operator_cleared"}
 
 
-def _new_job(grant, kind, **fields):
+def _new_job(root, grant, kind, **fields):
+    """A job record of the grant; only under the flock (its `seq`)."""
     job = {
-        "job_id": secrets.token_hex(12), "grant_id": grant.gid, "owner": grant.owner, "kind": kind,
+        "job_id": secrets.token_hex(12), "seq": _next_seq(root), "grant_id": grant.gid, "owner": grant.owner,
+        "kind": kind,
         "state": "running", "started_at": utc_now(), "finished_at": None, "pid": None, "pid_start_ticks": None,
         "error_code": None, "image_id": None,
     }
@@ -870,7 +890,7 @@ def pull(root, grant, image, *, native=None, wait_seconds=REQUEST_WAIT_SECONDS, 
                           None if pinned else record.get("checked_at"))
     with preparation_lock(root, grant, wait_seconds):
         _admit(root, grant, native)
-        job = _new_job(grant, "pull", reference=reference, cache_hit=False)
+        job = _new_job(root, grant, "pull", reference=reference, cache_hit=False)
         _publish(root, grant, job)  # the intent; the flock stays held until the terminal record
         try:
             image_object = native.image_inspect(reference)
@@ -1163,7 +1183,7 @@ def build(root, grant, context, options, *, native, caps, network, on_output, wa
             cpu, memory = caps()
             job_id = secrets.token_hex(12)
             tag = f"{image_namespace(grant.gid)}/build:{job_id}"
-            job = _new_job(grant, "build", image_tag=tag, requested_tags=list(options.tags),
+            job = _new_job(root, grant, "build", image_tag=tag, requested_tags=list(options.tags),
                            reservation={"cpu": cpu, "memory_bytes": memory}, **_in_process())
             job["job_id"] = job_id
             _publish(root, grant, job)  # the intent, complete with caps and reservation
@@ -1262,7 +1282,7 @@ def commit(root, grant, container_id, *, requested, pause, comment, author, nati
         _admit(root, grant, native)
         job_id = secrets.token_hex(12)
         repo = f"{image_namespace(grant.gid)}/commit"
-        job = _new_job(grant, "commit", image_tag=f"{repo}:{job_id}", container_id=container_id,
+        job = _new_job(root, grant, "commit", image_tag=f"{repo}:{job_id}", container_id=container_id,
                        requested_tags=[requested] if requested else [], **_in_process())
         job["job_id"] = job_id
         _publish(root, grant, job)
@@ -1308,7 +1328,7 @@ def load(root, grant, archive, *, native, wait_seconds=REQUEST_WAIT_SECONDS):
         job_id = secrets.token_hex(12)
         archive.name(image_namespace(grant.gid), job_id)
         images = [{"tag": image.tag, "id": None, "requested": list(image.requested)} for image in archive.images]
-        job = _new_job(grant, "load", images=images, bytes=archive.size, **_in_process())
+        job = _new_job(root, grant, "load", images=images, bytes=archive.size, **_in_process())
         job["job_id"] = job_id
         _publish(root, grant, job)
         try:
