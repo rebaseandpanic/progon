@@ -23,6 +23,7 @@ sys.path.insert(0, str(CHECKOUT / "scripts"))
 
 import e2e_check as check  # noqa: E402
 from progon import model  # noqa: E402
+from progon.summary import mutation_line  # noqa: E402
 
 SUMMARY = "progon demo unit: %s (vm1, 3s)\n"
 
@@ -43,9 +44,13 @@ def test(name, status, suite=("s",), **fields):
     return model.new_test(name, status, list(suite), **fields)
 
 
-def mutant(status, line, file="calc/calc.go", ident=None):
+def mutant(status, line, file="calc/calc.go", ident=None, column=1):
     return {"id": ident or "%s:%d:%s" % (file, line, status), "file": file, "mutatorName": "m", "status": status,
-            "location": {"start": {"line": line}}}
+            "location": {"start": {"line": line, "column": column}}}
+
+
+def mutation_summary(mutants):
+    return "progon demo mutation: GREEN (vm1, 3s)\n%s\n" % mutation_line(mutants)
 
 
 def row(**fields):
@@ -136,6 +141,13 @@ class CompareTest(unittest.TestCase):
         self.assertIn("failures not expected: TestBad (b)",
                       compare(row(failure=[{"name": "TestBad", "suite": "a"}]), report(twins), summary=""))
 
+    def test_a_name_pattern_holds_the_values_of_the_case(self):
+        cases = [test("DivideTheory(a: 6, b: 2, expected: 3)", model.FAILED), test("DivideTheory(4,2,3)", model.FAILED)]
+        pairs, left = check._assign([{"name": "DivideTheory*4*2*3*"}], cases)
+        self.assertEqual((pairs[0][1]["name"], [t["name"] for t in left]),
+                         ("DivideTheory(4,2,3)", ["DivideTheory(a: 6, b: 2, expected: 3)"]))
+        self.assertTrue(check._matches(test("test_x[1-2]", model.FAILED), {"name": "test_x[1-2]*"}))
+
     def test_expected_failed_stages_are_exactly_those_and_their_reason_is_the_one_meant(self):
         expected = {"kind": "broken", "verdict": "INFRASTRUCTURE FAILURE", "exit": 2, "failed_stages": ["preparation"],
                     "stage_reason": "failing on purpose", "passed": 0}
@@ -150,12 +162,18 @@ class CompareTest(unittest.TestCase):
         self.assertEqual([p.split(":")[0] for p in run([other])], ["stage reason"])
         late = {"name": "release", "status": "fail", "reason": "x"}
         self.assertEqual([p.split(":")[0] for p in run([meant, late])], ["failed stages"])
+        # the stages that must have ended so, or never started
+        staged = dict(expected, stages={"preparation": "fail", "test": "absent"})
+        self.assertEqual(compare(staged, report([], stages=[meant]), exit_code=2, summary=summary, versions=()), [])
+        tested = compare(staged, report([], stages=[meant, {"name": "test", "status": "ok"}]), exit_code=2,
+                         summary=summary, versions=())
+        self.assertEqual(tested, ["stage test: expected absent, got ok"])
         for stage in ("collection", "release"):  # an ordinary row: any failed stage, the tests green or not
             with self.subTest(stage=stage):
                 green = report([test("TestOk", model.PASSED)], stages=[{"name": "test", "status": "ok"},
                                                                        {"name": stage, "status": "fail"}])
                 problems = compare(row(verdict="GREEN", exit=0, passed=1), green, exit_code=0,
-                                   summary="progon demo unit: GREEN (vm1, 3s)\n")
+                                   summary="progon demo unit: GREEN (vm1, 3s)\ntotal: 1 passed, 0 failed in 1 suite(s)\n")
                 self.assertEqual(problems, ["failed stages: expected none, got %s" % stage])
 
     def test_what_the_summary_shows_agrees_with_the_report(self):
@@ -164,22 +182,42 @@ class CompareTest(unittest.TestCase):
         self.assertEqual([p.split(":")[0] for p in compare(expected, report(MIXED), summary=wrong_total)],
                          ["summary total"])
         no_fail_line = "\n".join(l for l in MIXED_SUMMARY.splitlines() if not l.startswith("FAIL"))
-        self.assertEqual(compare(expected, report(MIXED), summary=no_fail_line), ["summary: no FAIL line names TestBad"])
+        self.assertEqual([p.split(":")[0] for p in compare(expected, report(MIXED), summary=no_fail_line)],
+                         ["summary FAIL lines differ from the report's failures"])
+        no_total = "\n".join(l for l in MIXED_SUMMARY.splitlines() if not l.startswith("total:"))
+        self.assertEqual([p.split(":")[0] for p in compare(expected, report(MIXED), summary=no_total)], ["summary"])
+        # the name only in another line's message, or the first line of the message lost: not the failure's line
+        for shown in ("FAIL s TestOther: TestBad failed before", "FAIL s TestBad"):
+            with self.subTest(shown=shown):
+                summary = MIXED_SUMMARY.replace("FAIL s TestBad: a_test.go:12: got 4, want 5", shown)
+                self.assertEqual([p.split(":")[0] for p in compare(expected, report(MIXED), summary=summary)],
+                                 ["summary FAIL lines differ from the report's failures"])
+        # an external row bounds its passed tests only: its total line is still the report's
+        bounded = row(min_passed=1)
+        self.assertEqual([p.split(":")[0] for p in compare(bounded, report(MIXED), summary=MIXED_SUMMARY.replace(
+            "total: 1 passed", "total: 9 passed"))], ["summary total"])
         mutants = [mutant("Killed", 5), mutant("Survived", 16)]
         line = "progon demo mutation: GREEN (vm1, 3s)\nmutation: score 50.0%, 1 killed, 2 survived, 0 timeout\n"
         problems = compare(row(verdict="GREEN", exit=0), report(mutants=mutants), exit_code=0, summary=line)
         self.assertEqual([p.split(":")[0] for p in problems], ["summary mutation"])
+        problems = compare(row(verdict="GREEN", exit=0), report(mutants=mutants), exit_code=0,
+                           summary="progon demo mutation: GREEN (vm1, 3s)\n")
+        self.assertEqual([p.split(":")[0] for p in problems], ["summary"])
 
     def test_no_report_is_a_mismatch(self):
         self.assertEqual(check.compare(row(), None, None, "", []), ["no report: the run left no report.json (exit None)"])
 
     def test_a_version_is_a_number_printed_for_the_tool(self):
         expected = row(versions=["node", "stryker", "vitest"])
+        self.assertTrue(check._has_version("go", ["go go1.27.4"]) and check._has_version("dash", ["dash 0.5.12-2"]))
         cases = {"all": (["node v22.1.0", "stryker 9.1.0", "vitest 3.2.1"], []),
                  "one missing": (["node v22.1.0", "stryker 9.1.0"], ["vitest"]),
                  "an empty version": (["node v22.1.0", "stryker", "vitest 3.2.1"], ["stryker"]),
                  "a diagnostic, not a version": (["node v22.1.0", "stryker command not found", "vitest 3.2.1"],
                                                  ["stryker"]),
+                 "a diagnostic that holds a number": (["node supported from 24.0", "stryker 9.1.0",
+                                                       "vitest error loading 5.1.2"], ["node", "vitest"]),
+                 "versions as tools print them": (["node v22.1.0", "stryker 9.1.0-beta.2", "vitest 3.2.1+abc"], []),
                  "none": ([], ["node", "stryker", "vitest"])}
         for case, (found, missing) in cases.items():
             with self.subTest(case):
@@ -198,8 +236,8 @@ class MutantsTest(unittest.TestCase):
         return base
 
     def problems(self, expected, mutants=None):
-        return compare(expected, report(mutants=self.MUTANTS if mutants is None else mutants), exit_code=0,
-                       summary=self.SUMMARY)
+        mutants = self.MUTANTS if mutants is None else mutants
+        return compare(expected, report(mutants=mutants), exit_code=0, summary=mutation_summary(mutants))
 
     def test_a_run_as_designed_matches(self):
         expected = self.expected(killed_lines=["calc.go:5"], timeout_lines=["calc.go:8"], survived_lines=["calc.go:16"],
@@ -232,6 +270,29 @@ class MutantsTest(unittest.TestCase):
                 self.assertEqual(len(problems), 1, problems)
                 self.assertTrue(problems[0].startswith(start), problems)
 
+    def test_every_mutant_that_ran_is_in_the_rows_scope(self):
+        self.assertEqual(self.problems(self.expected(scope=["calc/calc.go:5-19"])), [])
+        self.assertEqual(self.problems(self.expected(scope=["calc/calc.go"])), [])
+        outside = self.problems(self.expected(scope=["calc/calc.go:5-16"]))
+        self.assertEqual(outside, ["scope: mutants outside calc/calc.go:5-16: calc/calc.go:19 Survived"])
+        # one the tool left out is not one that ran
+        left_out = self.MUTANTS + [mutant("Ignored", 1), mutant("Pending", 2)]
+        self.assertEqual(self.problems(self.expected(scope=["calc/calc.go:5-19"]), left_out), [])
+        named = [mutant("Killed", 0, file="m.py", ident="m.x_a__mutmut_1"),
+                 mutant("Survived", 4, file="m.py", ident="m.x_b__mutmut_1")]
+        self.assertEqual(self.problems(self.expected(scope_names=["m.x_a__mutmut_*"]), named),
+                         ["scope: mutants outside m.x_a__mutmut_*: m.x_b__mutmut_1 Survived"])
+
+    def test_a_mutmut_mutant_is_placed_in_its_function(self):
+        functions = {"m.x_a": "m.py:3-6"}
+        placed = [mutant("Killed", 4, file="m.py", ident="m.x_a__mutmut_1")]
+        self.assertEqual(self.problems(self.expected(functions=functions), placed + self.MUTANTS), [])
+        for wrong, text in ((dict(placed[0], location={"start": {"line": 0}}), "Killed at m.py:0"),
+                            (dict(placed[0], file="w.py", location={"start": {"line": 10}}), "Killed at w.py:10")):
+            with self.subTest(text):
+                self.assertEqual(self.problems(self.expected(functions=functions), [wrong] + self.MUTANTS),
+                                 ["places: mutants of m.x_a outside m.py:3-6: %s" % text])
+
     def test_a_mutant_the_tool_left_out_is_not_on_an_absent_line_or_file(self):
         expected = self.expected(absent_lines=["calc.go:7"], absent_files=["other.go"])
         left_out = [mutant("Ignored", 7), mutant("Ignored", 2, file="calc/other.go")]
@@ -252,33 +313,51 @@ class NativeReportTest(unittest.TestCase):
 
     def tools(self):
         """(adapter, the tool's report written, the report's mutants as progon would give them)."""
+        def start(line, column):
+            return {"start": {"line": line, "column": column}}
         mte = {"files": {"src/numbers.js": {"mutants": [
-            {"id": "1", "status": "Killed", "location": {"start": {"line": 2}}},
-            {"id": "2", "status": "Survived", "location": {"start": {"line": 12}}}]}}}
+            {"id": "1", "status": "Killed", "location": start(2, 7)},
+            {"id": "2", "status": "Killed", "location": start(2, 7)},
+            {"id": "3", "status": "Survived", "location": start(12, 7)}]}}}
         net = {"files": {"/work/repo/Calc/Numbers.cs": {"mutants": [
-            {"id": "0", "status": "Killed", "location": {"start": {"line": 7}}},
-            {"id": "1", "status": "Survived", "location": {"start": {"line": 20}}},
-            {"id": "2", "status": "Ignored", "location": {"start": {"line": 6}}}]}}}
+            {"id": "0", "status": "Killed", "location": start(7, 13)},
+            {"id": "1", "status": "Killed", "location": start(7, 13)},
+            {"id": "2", "status": "Survived", "location": start(20, 13)},
+            {"id": "3", "status": "Ignored", "location": start(6, 9)}]}}}
         go = {"files": [{"file_name": "calc.go", "mutations": [
-            {"id": "calc/calc.go:Clamp:CONDITIONALS_NEGATION#1", "status": "KILLED", "line": 5},
-            {"id": "calc/calc.go:Sign:RETURN_ZERO#1", "status": "NOT COVERED", "line": 22}]}]}
-        cosmic = [[{"mutations": [{"module_path": "calc/core.py", "start_pos": [2, 9]}]},
+            {"id": "calc/calc.go:Clamp:CONDITIONALS_NEGATION#1", "status": "KILLED", "line": 5, "column": 7},
+            {"id": "calc/calc.go:Clamp:CONDITIONALS_BOUNDARY#1", "status": "KILLED", "line": 5, "column": 7},
+            {"id": "calc/calc.go:Sign:RETURN_ZERO#1", "status": "NOT COVERED", "line": 22, "column": 2}]}]}
+        cosmic = [[{"job_id": "a1", "mutations": [{"module_path": "calc/core.py", "start_pos": [2, 9]}]},
                    {"worker_outcome": "normal", "test_outcome": "killed", "output": "F"}],
-                  [{"mutations": [{"module_path": "calc/core.py", "start_pos": [20, 4]}]},
+                  [{"job_id": "a2", "mutations": [{"module_path": "calc/core.py", "start_pos": [2, 9]}]},
+                   {"worker_outcome": "normal", "test_outcome": "killed", "output": "F"}],
+                  [{"job_id": "a3", "mutations": [{"module_path": "calc/core.py", "start_pos": [20, 4]}]},
                    {"worker_outcome": "normal", "test_outcome": "killed", "output": "timeout"}]]
-        return [
+        return [  # the first two mutants of each: the same place and status, told apart by their ids
             ("stryker-js", "stryker-js/mutation.json", json.dumps(mte),
-             [mutant("Killed", 2, file="src/numbers.js"), mutant("Survived", 12, file="src/numbers.js")]),
+             [mutant("Killed", 2, file="src/numbers.js", ident="1", column=7),
+              mutant("Killed", 2, file="src/numbers.js", ident="2", column=7),
+              mutant("Survived", 12, file="src/numbers.js", ident="3", column=7)]),
             ("stryker-net", "stryker-net/stryker/2026-11-29.01-02-03/reports/mutation-report.json", json.dumps(net),
-             [mutant("Killed", 7, file="Calc/Numbers.cs"), mutant("Survived", 20, file="Calc/Numbers.cs"),
-              mutant("Ignored", 6, file="Calc/Numbers.cs")]),
+             [mutant("Killed", 7, file="Calc/Numbers.cs", ident="0", column=13),
+              mutant("Killed", 7, file="Calc/Numbers.cs", ident="1", column=13),
+              mutant("Survived", 20, file="Calc/Numbers.cs", ident="2", column=13),
+              mutant("Ignored", 6, file="Calc/Numbers.cs", ident="3", column=9)]),
             ("gomutants", "gomutants/gomutants.json", json.dumps(go),
-             [mutant("Killed", 5), mutant("NoCoverage", 22)]),
-            ("mutmut", "mutmut/results.txt", "    calc.core.x_sign__mutmut_1: survived\n    calc.core.x_sign__mutmut_2: killed\n",
-             [mutant("Survived", 10, file="calc/core.py", ident="calc.core.x_sign__mutmut_1"),
-              mutant("Killed", 0, file="calc/core.py", ident="calc.core.x_sign__mutmut_2")]),
+             [mutant("Killed", 5, ident="calc/calc.go:Clamp:CONDITIONALS_NEGATION#1", column=7),
+              mutant("Killed", 5, ident="calc/calc.go:Clamp:CONDITIONALS_BOUNDARY#1", column=7),
+              mutant("NoCoverage", 22, ident="calc/calc.go:Sign:RETURN_ZERO#1", column=2)]),
+            ("mutmut", "mutmut/results.txt",
+             "    calc.core.x_sign__mutmut_1: killed\n    calc.core.x_sign__mutmut_2: killed\n"
+             "    calc.core.x_sign__mutmut_3: survived\n",
+             [mutant("Killed", 0, file="calc/core.py", ident="calc.core.x_sign__mutmut_1"),
+              mutant("Killed", 0, file="calc/core.py", ident="calc.core.x_sign__mutmut_2"),
+              mutant("Survived", 10, file="calc/core.py", ident="calc.core.x_sign__mutmut_3")]),
             ("cosmic-ray", "cosmic-ray/dump.jsonl", "".join(json.dumps(e) + "\n" for e in cosmic),
-             [mutant("Killed", 2, file="calc/core.py"), mutant("Timeout", 20, file="calc/core.py")]),
+             [mutant("Killed", 2, file="calc/core.py", ident="a1", column=10),
+              mutant("Killed", 2, file="calc/core.py", ident="a2", column=10),
+              mutant("Timeout", 20, file="calc/core.py", ident="a3", column=5)]),
         ]
 
     def test_the_report_agrees_with_the_tool_and_a_loss_a_double_or_another_status_does_not(self):
@@ -295,6 +374,9 @@ class NativeReportTest(unittest.TestCase):
                 other = dict(mutants[0], status="Survived" if mutants[0]["status"] != "Survived" else "Killed")
                 swapped = check.compare_native(adapter, report(mutants=[other] + mutants[1:]), self.results)
                 self.assertEqual(len(swapped), 2, swapped)
+                # one lost and its neighbour of the same place and status doubled: the counts by place are the same
+                twin = check.compare_native(adapter, report(mutants=[mutants[1]] + mutants[1:]), self.results)
+                self.assertEqual(len(twin), 2, twin)
 
     def targeted(self, mutants, targets):
         data = report(mutants=mutants)
@@ -320,15 +402,16 @@ class NativeReportTest(unittest.TestCase):
                          ["mutants: run outside the run's targets m.x_a*: m.x_b__mutmut_1"])
 
     def test_cosmic_ray_statuses_as_the_adapter_names_them(self):
-        dump = [[{"mutations": [{"module_path": "c.py", "start_pos": [3, 0]}]}, {"worker_outcome": "no-test"}],
-                [{"mutations": [{"module_path": "c.py", "start_pos": [4, 0]}]},
+        dump = [[{"job_id": "j3", "mutations": [{"module_path": "c.py", "start_pos": [3, 0]}]},
+                 {"worker_outcome": "no-test"}],
+                [{"job_id": "j4", "mutations": [{"module_path": "c.py", "start_pos": [4, 0]}]},
                  {"worker_outcome": "skipped", "output": "Filtered git: not in the diff"}],
-                [{"mutations": [{"module_path": "c.py", "start_pos": [5, 0]}]},
+                [{"job_id": "j5", "mutations": [{"module_path": "c.py", "start_pos": [5, 0]}]},
                  {"worker_outcome": "normal", "test_outcome": "incompetent", "output": "x"}],
-                [{"mutations": [{"module_path": "c.py", "start_pos": [6, 0]}]}, None]]
+                [{"job_id": "j6", "mutations": [{"module_path": "c.py", "start_pos": [6, 0]}]}, None]]
         self.write("cosmic-ray/dump.jsonl", "".join(json.dumps(e) + "\n" for e in dump))
-        ran = [mutant("Ignored", 3, file="c.py"), mutant("RuntimeError", 5, file="c.py"),
-               mutant("Pending", 6, file="c.py")]
+        ran = [mutant("Ignored", 3, file="c.py", ident="j3"), mutant("RuntimeError", 5, file="c.py", ident="j5"),
+               mutant("Pending", 6, file="c.py", ident="j6")]
         self.assertEqual(check.compare_native("cosmic-ray", report(mutants=ran), self.results), [])
 
     def test_a_report_of_the_tool_that_cannot_be_read_is_a_mismatch_of_the_row(self):
@@ -337,6 +420,30 @@ class NativeReportTest(unittest.TestCase):
                                         self.results)
         self.assertEqual(len(problems), 1)
         self.assertTrue(problems[0].startswith("mutants: the tool's own report of the run cannot be read"), problems)
+
+    def test_a_tools_report_that_cannot_be_read_or_has_a_line_not_understood_is_a_mismatch(self):
+        self.write("mutmut/results.txt", "    m.x_a__mutmut_1: killed\n    garbled line\n")
+        problems = check.compare_native("mutmut", report(mutants=[mutant("Killed", 0, ident="m.x_a__mutmut_1")]),
+                                        self.results)
+        self.assertEqual([p.split(":")[0] for p in problems], ["mutants"])
+        self.write("stryker-js/mutation.json", "{}")
+        with mock.patch.object(check, "_read", side_effect=PermissionError("denied")):
+            problems = check.compare_native("stryker-js", report(mutants=[mutant("Killed", 2)]), self.results)
+        self.assertEqual(problems, ["mutants: the tool's own report of the run cannot be read: PermissionError: denied"])
+
+    def test_mutmut_statuses_as_the_adapter_names_them(self):
+        self.write("mutmut/results.txt", "    m.x_a__mutmut_1: suspicious\n    m.x_a__mutmut_2: timeout\n"
+                                         "    m.x_a__mutmut_3: a status of a newer mutmut\n")
+        mutants = [mutant("RuntimeError", 0, ident="m.x_a__mutmut_1"), mutant("Timeout", 0, ident="m.x_a__mutmut_2"),
+                   mutant("Pending", 0, ident="m.x_a__mutmut_3")]
+        self.assertEqual(check.compare_native("mutmut", report(mutants=mutants), self.results), [])
+
+    def test_killed_names_are_the_tools_own(self):
+        self.write("mutmut/results.txt", "    m.x_a__mutmut_1: survived\n")
+        mutants = [mutant("Killed", 0, ident="m.x_a__mutmut_1")]  # progon says killed, the tool does not
+        problems = check.compare_native("mutmut", report(mutants=mutants), self.results,
+                                        row(killed_names=["m.x_a__mutmut_*"]))
+        self.assertIn("killed_names: the tool reports no Killed mutant m.x_a__mutmut_*", problems)
 
     def test_a_run_without_the_tools_report_is_a_mismatch(self):
         problems = check.compare_native("stryker-js", report(mutants=[mutant("Killed", 2)]), self.results)
@@ -373,14 +480,19 @@ class KnownTest(unittest.TestCase):
 
 
 class IdentityTest(unittest.TestCase):
-    STATE = {"status": "finished", "exit": 1}
+    STATE = {"status": "finished", "exit": 1, "vm": "vm1"}
+    SHA = "abc1234567" * 4
 
-    def identity(self, data, run_id="r1", adapter="go", source=None, state=None, args=()):
-        return check.identity(row(args=list(args)), "demo", run_id, data, state or self.STATE, adapter, source)
+    def identity(self, data, run_id="r1", adapter="go", source=None, state=None, args=(), selection=None,
+                 hosts=("u@h1", "u@h2")):
+        expected = row(args=list(args), **({"selection": selection} if selection is not None else {}))
+        return check.identity(expected, "demo", run_id, data, state or self.STATE, adapter, source, list(hosts))
 
     def test_a_run_that_is_the_rows_matches(self):
         self.assertEqual(self.identity(report(MIXED, selection="./calc"), args=["./calc"]), [])
-        self.assertEqual(self.identity(report(MIXED, selection="Calc/A.cs{255..442}"), args=["Calc/A.cs:18-29"]), [])
+        self.assertEqual(self.identity(report(MIXED, selection="Calc/A.cs{255..442}"), args=["Calc/A.cs:18-29"],
+                                       selection="Calc/A.cs{255..442}"), [])
+        self.assertEqual(self.identity(report(MIXED, head=self.SHA), source={"commit": self.SHA}), [])
 
     def test_each_identity_gives_its_mismatch(self):
         cases = {
@@ -389,7 +501,16 @@ class IdentityTest(unittest.TestCase):
             "another selection": ({}, dict(args=["./other"]), "run: its selection"),
             "another file of a line range": (dict(selection="Calc/A.cs{255..442}"), dict(args=["Calc/B.cs:18-29"]),
                                              "run: its selection"),
+            "a neighbouring range of the file": (dict(selection="Calc/A.cs{1..442}"),
+                                                 dict(args=["Calc/A.cs:18-29"], selection="Calc/A.cs{255..442}"),
+                                                 "run: its selection is"),
+            "a file whose name ends the same": (dict(selection="OtherCalc/A.cs"), dict(args=["Calc/A.cs"]),
+                                                "run: its selection"),
             "another commit": (dict(head="def456"), dict(source={"commit": "abc123"}), "run: the snapshot is of"),
+            "a commit sharing the pin's start": (dict(head=self.SHA[:12] + "f" * 28), dict(source={"commit": self.SHA}),
+                                                 "run: the snapshot is of"),
+            "no VM": (dict(vm=None), dict(state={"status": "finished"}), "run: on VM None"),
+            "a VM not in the pool": (dict(vm="vm3"), dict(state={"status": "finished", "vm": "vm3"}), "run: on VM vm3"),
             "a run not finished": ({}, dict(state={"status": "running"}), "run: its state is running"),
             "no runner": (dict(stages=[{"name": "quota", "status": "fail"}]), {}, "runner:"),
         }
@@ -486,7 +607,7 @@ class SetTest(unittest.TestCase):
         (run_dir / "results" / "progon").mkdir(parents=True)
         model.write_report(run_dir / "report.json", data)
         (run_dir / "summary.txt").write_text(summary)
-        (run_dir / "state.json").write_text(json.dumps({"status": "finished", "exit": code}))
+        (run_dir / "state.json").write_text(json.dumps({"status": "finished", "exit": code, "vm": data["meta"]["vm"]}))
         (run_dir / "results" / "progon" / "preparation.log").write_text(
             "".join("e2e-version: %s\n" % v for v in versions))
 
@@ -542,6 +663,21 @@ class SetTest(unittest.TestCase):
         self.assertIn("FAIL vm2 (u@h2): no row of the set ran on it", lines)
         self.calls.clear()
         self.assertEqual(self.run_set([row()], self.started("r1"), whole=False)[0], 0)
+
+    def test_every_row_starts_fresh(self):
+        self.finished("r1", report(MIXED, vm="vm1", run_id="r1"), 1)
+        self.run_set([row()], self.started("r1"), whole=False)
+        start = next(argv for argv, _ in self.calls if "--profile" in argv)
+        self.assertIn("--fresh", start)
+
+    def test_a_run_file_that_cannot_be_read_is_its_rows_mismatch_and_the_table_is_whole(self):
+        self.finished("r1", report(MIXED, vm="vm1", run_id="r1"), 1)
+        self.finished("r2", report(MIXED, vm="vm2", run_id="r2"), 1)
+        (self.runs / "r1" / "report.json").write_text("{broken")
+        code, lines = self.run_set([row(failed=1), row(failed=1)], self.started("r1", "r2"))
+        self.assertEqual(code, 1)
+        self.assertTrue(any("report.json cannot be read" in line for line in lines), lines)
+        self.assertTrue(any(line.startswith("ok   demo") for line in lines), lines)  # the other row is in the table
 
     def test_one_run_id_for_two_rows_or_a_row_not_started_stops_the_set(self):
         with self.assertRaises(check.SetError):

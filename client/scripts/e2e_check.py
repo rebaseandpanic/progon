@@ -41,11 +41,13 @@ E2E = REPO / "e2e"
 sys.path.insert(0, str(CLIENT))
 
 from progon import model, store  # noqa: E402  (the checkout's client, the one the runs use)
+from progon.summary import MAX_FAILURE_LINES, SPECIAL_RAW_STATUSES  # noqa: E402
 
 PROGON = CLIENT / "bin" / "progon"
 QUOTA_WAIT = 3600
 VERSION_MARK = "e2e-version:"
-VERSION_RE = re.compile(r"\d+\.\d+")
+# A whole version as tools print it: `1.2`, `v26.13.1`, `go1.27.4`, `0.5.12-2`, `1.0.0-beta.1+abc`.
+VERSION_RE = re.compile(r"^(?:v|go)?\d+(?:\.\d+)+(?:[-+~][0-9A-Za-z.+~-]*)?$")
 STARTED = re.compile(r"^started (\S+) in the background$")
 SUMMARY_HEAD = re.compile(r"^progon \S+ \S+: (.+)$")
 TOTAL_RE = re.compile(r"^total: (\d+) passed, (\d+) failed(?:, (\d+) skipped)?")
@@ -58,7 +60,9 @@ SOURCE_KEYS = {"url", "commit"}
 WORKSPACE_KEYS = {"copy", "file", "line", "text"}
 ROW_KEYS = {"kind", "args", "verdict", "exit", "passed", "failed", "skipped", "min_passed", "failure", "skip",
             "failed_stages", "stage_reason", "versions", "statuses", "killed_lines", "timeout_lines",
-            "survived_lines", "survived_allowed", "absent_lines", "absent_files", "known", "note"}
+            "survived_lines", "survived_allowed", "absent_lines", "absent_files", "known", "note", "selection",
+            "scope", "scope_names", "functions", "killed_names", "stages"}
+STAGE_STATES = ("ok", "fail", "absent")
 FAILURE_KEYS = {"name", "suite", "file", "line", "message"}
 SKIP_KEYS = {"name", "suite", "reason"}
 BOUND_KEYS = {"min", "max"}
@@ -99,6 +103,8 @@ def parse_expectations(document, where):
     source = document.get("source")
     if source is not None:
         _check_keys(source, SOURCE_KEYS, where + ": source")
+        if not re.fullmatch(r"[0-9a-f]{40}", str(source.get("commit"))):
+            raise SetError("%s: source.commit must be a whole commit id (40 hex digits)" % where)
     workspace = document.get("workspace")
     if workspace is not None:
         _check_keys(workspace, WORKSPACE_KEYS, where + ": workspace")
@@ -117,8 +123,16 @@ def parse_expectations(document, where):
         if not isinstance(row.get("exit"), int):
             raise SetError("%s: `exit` is required" % here)
         for key in ("args", "versions", "killed_lines", "timeout_lines", "survived_lines", "survived_allowed",
-                    "absent_lines", "absent_files", "failed_stages"):
+                    "absent_lines", "absent_files", "failed_stages", "scope", "scope_names", "killed_names"):
             _strings(row, key, here)
+        if "selection" in row and not isinstance(row["selection"], str):
+            raise SetError("%s: `selection` must be a string" % here)
+        for name, state in row.get("stages", {}).items():
+            if state not in STAGE_STATES:
+                raise SetError("%s: stage %s: expected one of %s, got %r" % (here, name, ", ".join(STAGE_STATES), state))
+        for function, where in row.get("functions", {}).items():
+            if not isinstance(where, str) or not re.fullmatch(r".+:\d+-\d+", where):
+                raise SetError("%s: functions.%s must be `file:first-last`" % (here, function))
         if not row.get("versions") and not row.get("failed_stages"):
             raise SetError("%s: `versions` (the tools whose version the run must print) is required" % here)
         for failure in row.get("failure", []):
@@ -245,11 +259,16 @@ def same_path(wanted, found):
 
 
 def _matches(test, wanted):
-    """`name` exactly, or its start when it ends with `*` (a parameterized test the frameworks name each their way);
-    `suite`, when given, is a part of the suite."""
+    """`name` exactly, or as a pattern where it has `*` (any text: a parameterized test the frameworks name each
+    their way, `DivideTheory*4*2*3*`); `suite`, when given, is a part of the suite."""
     name = wanted["name"]
-    named = test["name"].startswith(name[:-1]) if name.endswith("*") else test["name"] == name
+    named = bool(_pattern(name).fullmatch(test["name"])) if "*" in name else test["name"] == name
     return named and ("suite" not in wanted or wanted["suite"] in model.suite_key(test))
+
+
+def _pattern(text):
+    """A name pattern whose only wildcard is `*` (names hold `[`, `(` and `?` of their own)."""
+    return re.compile(".*".join(re.escape(part) for part in text.split("*")), re.S)
 
 
 def _assign(wanted_list, tests):
@@ -280,9 +299,10 @@ def _on(wanted, place):
 
 
 def _has_version(tool, found):
+    """Whether the run printed `tool` with a whole version, not a diagnostic that holds a number."""
     for value in found:
         name, _, version = value.partition(" ")
-        if name == tool and VERSION_RE.search(version):
+        if name == tool and VERSION_RE.match(version.strip()):
             return True
     return False
 
@@ -302,6 +322,11 @@ def compare(row, report, exit_code, summary, found_versions):
     if sorted(failed_stages) != sorted(expected_stages):
         problems.append("failed stages: expected %s, got %s" % (", ".join(expected_stages) or "none",
                                                                 ", ".join(failed_stages) or "none"))
+    present = {s["name"]: s.get("status") for s in report.get("stages", [])}
+    for name, state in row.get("stages", {}).items():
+        got_state = present.get(name, "absent")
+        if got_state != state:
+            problems.append("stage %s: expected %s, got %s" % (name, state, got_state))
     if "stage_reason" in row:
         texts = [" ".join([s.get("reason") or "", *(s.get("tail") or [])]) for s in report.get("stages", [])
                  if s.get("status") == "fail"]
@@ -349,30 +374,55 @@ def compare(row, report, exit_code, summary, found_versions):
     return problems
 
 
+def _fail_line(test):
+    """The summary's line of a failed test (client/docs/model.md, "Summary"): suite, name, a special status, the first
+    line of its message."""
+    reason = first_line(test.get("message"))
+    tag = " [%s]" % test["rawStatus"] if test.get("rawStatus") in SPECIAL_RAW_STATUSES else ""
+    return "FAIL %s %s%s%s" % (model.suite_key(test), test["name"], tag, ": " + reason if reason else "")
+
+
 def _compare_summary(row, report, summary):
-    """What the agent reads: the summary's totals, FAIL lines and mutation line agree with the report."""
+    """What the agent reads: the summary's totals, FAIL lines and mutation line, each required where the report has
+    what it shows, and equal to the report: the counts, each failed test's line one for one, in order, as many as the
+    summary shows."""
     problems = []
     lines = (summary or "").splitlines()
-    total = next((TOTAL_RE.match(l) for l in lines if TOTAL_RE.match(l)), None)
-    got = counts(report)
-    if total and any(k in row for k in ("passed", "failed", "skipped")):
-        shown = (int(total.group(1)), int(total.group(2)), int(total.group(3) or 0))
+    tests = counted(report)
+    if tests:
+        total = next((TOTAL_RE.match(l) for l in lines if TOTAL_RE.match(l)), None)
+        got = counts(report)
         wanted = (got[model.PASSED], got[model.FAILED], got[model.SKIPPED])
-        if shown != wanted:
-            problems.append("summary total: %d passed, %d failed, %d skipped, the report counts %d, %d, %d"
-                            % (shown + wanted))
-    for wanted in row.get("failure", []):
-        name = wanted["name"].rstrip("*")
-        if not any(l.startswith("FAIL ") and name in l for l in lines):
-            problems.append("summary: no FAIL line names %s" % wanted["name"])
-    mutation = next((MUTATION_LINE_RE.match(l) for l in lines if MUTATION_LINE_RE.match(l)), None)
-    if _mutants(report) and mutation:
-        statuses = Counter(m.get("status") for m in _mutants(report))
-        shown = tuple(int(g or 0) for g in mutation.groups())
+        if total is None:
+            problems.append("summary: no total line, the report counts %d passed, %d failed, %d skipped" % wanted)
+        else:
+            shown = (int(total.group(1)), int(total.group(2)), int(total.group(3) or 0))
+            if shown != wanted:
+                problems.append("summary total: %d passed, %d failed, %d skipped, the report counts %d, %d, %d"
+                                % (shown + wanted))
+    failures = [t for t in tests if t["status"] == model.FAILED]
+    expected = [_fail_line(t) for t in failures[:MAX_FAILURE_LINES]]
+    shown_fails = [l for l in lines if l.startswith("FAIL ")]
+    if shown_fails != expected:
+        missing = [l for l in expected if l not in shown_fails]
+        extra = [l for l in shown_fails if l not in expected]
+        problems.append("summary FAIL lines differ from the report's failures: %s" % "; ".join(
+            ["missing %r" % l for l in missing] + ["not in the report %r" % l for l in extra]
+            or ["another order"]))
+    mutants = _mutants(report)
+    if mutants:
+        mutation = next((MUTATION_LINE_RE.match(l) for l in lines if MUTATION_LINE_RE.match(l)), None)
+        not_run = any(l.startswith("mutation: not run") for l in lines)
+        statuses = Counter(m.get("status") for m in mutants)
         wanted = (statuses["Killed"], statuses["Survived"], statuses["Timeout"], statuses["NoCoverage"])
-        if shown != wanted:
-            problems.append("summary mutation: %d killed, %d survived, %d timeout, %d no coverage; the report has "
-                            "%d, %d, %d, %d" % (shown + wanted))
+        if mutation is None and not not_run:
+            problems.append("summary: no mutation line, the report has %d killed, %d survived, %d timeout, "
+                            "%d no coverage" % wanted)
+        elif mutation is not None:
+            shown = tuple(int(g or 0) for g in mutation.groups())
+            if shown != wanted:
+                problems.append("summary mutation: %d killed, %d survived, %d timeout, %d no coverage; the report has "
+                                "%d, %d, %d, %d" % (shown + wanted))
     return problems
 
 
@@ -404,15 +454,53 @@ def _compare_mutants(row, report):
     for wanted in row.get("absent_files", []):
         if any(same_path(wanted, p.rpartition(":")[0]) for p in tried):
             problems.append("absent_files: a mutant in %s, outside what the run selects" % wanted)
+    ran = [m for m in mutants if m.get("status") not in NOT_RUN]
+    if "scope" in row:  # every mutant that ran is inside what the row selects, as the row's design says
+        outside = Counter("%s %s" % (_place(m), m.get("status")) for m in ran
+                          if not any(_in_scope(entry, m) for entry in row["scope"]))
+        if outside:
+            problems.append("scope: mutants outside %s: %s" % (", ".join(row["scope"]), _listed(outside)))
+    if "scope_names" in row:
+        outside = Counter("%s %s" % (m.get("id"), m.get("status")) for m in ran
+                          if not any(_pattern(p).fullmatch(m.get("id") or "") for p in row["scope_names"]))
+        if outside:
+            problems.append("scope: mutants outside %s: %s" % (", ".join(row["scope_names"]), _listed(outside)))
+    for function, where in sorted(row.get("functions", {}).items()):
+        # a mutant of a function (mutmut names it `<function>__mutmut_<n>`) is placed inside that function
+        wrong = Counter("%s at %s" % (m.get("status"), _place(m)) for m in mutants
+                        if (m.get("id") or "").startswith(function + "__mutmut_") and not _in_scope(where, m))
+        if wrong:
+            problems.append("places: mutants of %s outside %s: %s" % (function, where, _listed(wrong, counts=False)))
     return problems
+
+
+NOT_RUN = ("Ignored", "Pending")  # left out by the tool, or never run: not mutants of what the run measured
+
+
+def _listed(counter, counts=True):
+    return ", ".join("%s%s" % (k, " x%d" % n if counts and n > 1 else "") for k, n in sorted(counter.items()))
+
+
+def _in_scope(entry, mutant):
+    """Whether a mutant is inside a scope entry: `file` (the whole file), `file:n` or `file:first-last` (its start
+    line), the file from the repository root."""
+    file = mutant.get("file") or ""
+    line = (mutant.get("location") or {}).get("start", {}).get("line") or 0
+    match = re.fullmatch(r"(.+?):(\d+)(?:-(\d+))?", entry)
+    if not match:
+        return posixpath.normpath(entry) == file
+    first, last = int(match.group(2)), int(match.group(3) or match.group(2))
+    return posixpath.normpath(match.group(1)) == file and first <= line <= last
 
 
 # -- the tool's own report ------------------------------------------------------------------------------------------
 
 GOMUTANTS_STATUS = {"KILLED": "Killed", "LIVED": "Survived", "NOT COVERED": "NoCoverage", "NOT VIABLE": "CompileError",
                     "TIMED OUT": "Timeout", "SKIPPED": "Ignored"}
+# As the mutmut adapter maps its statuses (adapters/mutmut.py): `suspicious` (a slow mutant, or an exit code mutmut
+# has no name for) is not a timeout; a status not in the table is Pending, as the adapter takes it.
 MUTMUT_STATUS = {"killed": "Killed", "survived": "Survived", "no tests": "NoCoverage", "timeout": "Timeout",
-                 "suspicious": "Timeout", "segfault": "RuntimeError", "not checked": "Pending", "skipped": "Ignored",
+                 "suspicious": "RuntimeError", "segfault": "RuntimeError", "not checked": "Pending", "skipped": "Ignored",
                  "caught by type check": "CompileError"}
 
 
@@ -421,12 +509,18 @@ def _repo_path(path, root="/work/repo"):
     return path[len(root) + 1:] if path.startswith(root + "/") else path
 
 
+def _read(path):
+    return Path(path).read_text(encoding="utf-8")
+
+
 def native_mutants(adapter, results, targets=()):
     """[(identity, status)] of the mutants the tool's own report of the run lists, its statuses mapped as the model
-    names them (client/docs/model.md, "Mutants"); the identity is `file:line`, or the mutant's name for mutmut, whose
-    report has no place. A mutant the tool lists without having been asked for it is left out, as the model leaves it
-    out: mutmut's "not checked" outside the run's targets, Cosmic Ray's mutant skipped by its git filter (--since).
-    None when the run kept no such report; ValueError when it cannot be read."""
+    names them (client/docs/model.md, "Mutants"). The identity is the mutant's id with its place, `id file:line:column`
+    (the tool's own id: StrykerJS and Stryker.NET's, gomutants', Cosmic Ray's job id; the column 1-based), or the
+    mutant's name for mutmut, whose report has no place. A mutant the tool lists without having been asked for it is
+    left out, as the model leaves it out: mutmut's "not checked" outside the run's targets, Cosmic Ray's mutant
+    skipped by its git filter (--since). None when the run kept no such report; ValueError or OSError when it cannot
+    be read."""
     results = Path(results)
     if adapter in ("stryker-js", "stryker-net"):
         if adapter == "stryker-js":
@@ -436,15 +530,16 @@ def native_mutants(adapter, results, targets=()):
             path = found[-1] if found else None
         if path is None or not path.is_file():
             return None
-        document = json.loads(path.read_text())
-        return [("%s:%s" % (_repo_path(name), m["location"]["start"]["line"]), m["status"])
-                for name, entry in document.get("files", {}).items() for m in entry.get("mutants", [])]
+        document = json.loads(_read(path))
+        return [("%s %s:%s:%s" % (m["id"], _repo_path(name), m["location"]["start"]["line"],
+                                  m["location"]["start"]["column"]), m["status"])
+                for name, entry in document["files"].items() for m in entry.get("mutants", [])]
     if adapter == "gomutants":
         path = results / "gomutants" / "gomutants.json"
         if not path.is_file():
             return None
-        document = json.loads(path.read_text())
-        return [("%s:%s" % (m["id"].split(":", 1)[0], m["line"]),
+        document = json.loads(_read(path))
+        return [("%s %s:%s:%s" % (m["id"], m["id"].split(":", 1)[0], m["line"], m["column"]),
                  GOMUTANTS_STATUS.get(m["status"].replace("_", " "), m["status"]))
                 for entry in document.get("files") or [] for m in entry.get("mutations") or []]
     if adapter == "mutmut":
@@ -452,21 +547,23 @@ def native_mutants(adapter, results, targets=()):
         if not path.is_file():
             return None
         found = []
-        for line in path.read_text(errors="replace").splitlines():
+        for number, line in enumerate(_read(path).splitlines(), 1):
+            if not line.strip():
+                continue
             name, sep, status = line.strip().rpartition(": ")
             status = status.strip()
             if not sep or not name:
-                continue
+                raise ValueError("%s:%d: not `name: status`: %r" % (path, number, line.strip()))
             if status == "not checked" and targets and not _named(name, targets):
                 continue  # outside the run's names: not selected, rather than not measured
-            found.append((name, MUTMUT_STATUS.get(status, "Pending" if status == "not checked" else status)))
+            found.append((name, MUTMUT_STATUS.get(status, "Pending")))
         return found
     if adapter == "cosmic-ray":
         path = results / "cosmic-ray" / "dump.jsonl"
         if not path.is_file():
             return None
         found = []
-        for line in path.read_text(errors="replace").splitlines():
+        for line in _read(path).splitlines():
             if not line.strip():
                 continue
             item, result = json.loads(line)
@@ -484,7 +581,8 @@ def native_mutants(adapter, results, targets=()):
             else:
                 status = "RuntimeError"
             for mutation in item.get("mutations") or []:
-                found.append(("%s:%s" % (mutation["module_path"], mutation["start_pos"][0]), status))
+                row, column = mutation["start_pos"][:2]
+                found.append(("%s %s:%s:%s" % (item["job_id"], mutation["module_path"], row, column + 1), status))
         return found
     return None
 
@@ -494,16 +592,25 @@ def _named(name, targets):
     return name in targets or any(fnmatch.fnmatch(name, pattern) for pattern in targets)
 
 
-def compare_native(adapter, report, results):
-    """The mutants of the report against the tool's own report of the same run: the same number of each status on
-    each place (or name), so that a mutant lost, doubled or given another status is a mismatch, whatever the tool's
-    version and operators. [] when they agree; a mismatch when the tool's report is missing."""
+def _identity(mutant, by_name):
+    if by_name:
+        return mutant.get("id")
+    start = (mutant.get("location") or {}).get("start") or {}
+    return "%s %s:%s:%s" % (mutant.get("id"), mutant.get("file"), start.get("line"), start.get("column"))
+
+
+def compare_native(adapter, report, results, row=None):
+    """The mutants of the report against the tool's own report of the same run, one for one: each mutant's id,
+    place and status, so that a mutant lost, doubled, moved or given another status is a mismatch, also when another
+    mutant of the same place and status takes its count, whatever the tool's version and operators. `killed_names`
+    of the row: a mutant of each pattern the tool itself reports Killed. [] when they agree; a mismatch when the
+    tool's report is missing or cannot be read."""
     if not _mutants(report):
         return []
     targets = ((report or {}).get("meta") or {}).get("targets") or []
     try:
         native = native_mutants(adapter, results, targets)
-    except (ValueError, KeyError, IndexError, TypeError, AttributeError) as exc:
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError, OSError) as exc:
         return ["mutants: the tool's own report of the run cannot be read: %s: %s" % (type(exc).__name__, exc)]
     if native is None:
         return ["mutants: the tool's own report of the run is not in its results"]
@@ -513,7 +620,11 @@ def compare_native(adapter, report, results):
         outside = sorted({name for name, status in native if status != "Pending" and not _named(name, targets)})
         if outside:
             lines.append("mutants: run outside the run's targets %s: %s" % (" ".join(targets), ", ".join(outside)))
-    ours = Counter((m.get("id") if by_name else _place(m), m.get("status")) for m in _mutants(report))
+    for pattern in (row or {}).get("killed_names", []):
+        if not any(status == "Killed" and _pattern(pattern).fullmatch(name.split(" ", 1)[0])
+                   for name, status in native):
+            lines.append("killed_names: the tool reports no Killed mutant %s" % pattern)
+    ours = Counter((_identity(m, by_name), m.get("status")) for m in _mutants(report))
     theirs = Counter(native)
     if ours == theirs:
         return lines
@@ -564,7 +675,7 @@ def known_evidence(row, report):
     return ["known defect's evidence %r is not in the run's failed stages: another failure" % evidence]
 
 
-def identity(row, project, run_id, report, state, adapter, source):
+def identity(row, project, run_id, report, state, adapter, source, hosts=None):
     """Mismatches when the run is not the row's, or its runner never started: another run id, project, kind,
     adapter, selection or pinned commit, a state that did not finish, no grant or no stage of the runner."""
     if report is None:
@@ -577,16 +688,24 @@ def identity(row, project, run_id, report, state, adapter, source):
         problems.append("run: expected %s %s, got %s %s" % (project, row["kind"], meta.get("project"), meta.get("kind")))
     if meta.get("adapter") != adapter:
         problems.append("run: expected adapter %s, got %s" % (adapter, meta.get("adapter")))
-    selection = " ".join([meta.get("selection") or "", *(meta.get("targets") or [])])
-    for arg in row.get("args", []):
-        # a line range is shown as the adapter selects it (Stryker.NET: characters); its file must be named
-        named = re.sub(r":\d+-\d+$", "", arg)
-        if not arg.startswith("-") and named not in selection:
-            problems.append("run: its selection %r does not name %s" % (meta.get("selection"), arg))
-    if source is not None:
-        heads = [r.get("head") or "" for r in (meta.get("snapshot") or {}).get("repositories", [])]
-        if not any(h and source["commit"].startswith(h[:12]) for h in heads):
-            problems.append("run: the snapshot is of %s, not the pinned %s" % (", ".join(heads), source["commit"][:12]))
+    if "selection" in row:  # what the adapter made of the row's arguments, written from the design
+        if meta.get("selection") != row["selection"]:
+            problems.append("run: its selection is %r, not %r" % (meta.get("selection"), row["selection"]))
+    else:
+        selection = " ".join([meta.get("selection") or "", *(meta.get("targets") or [])]).split()
+        for arg in row.get("args", []):
+            if not arg.startswith("-") and arg not in selection:
+                problems.append("run: its selection %r does not name %s" % (meta.get("selection"), arg))
+    if source is not None:  # the pinned commit, whole, of the source at the repository root
+        head = next((r.get("head") for r in (meta.get("snapshot") or {}).get("repositories", [])
+                     if r.get("dest") == "."), None)
+        if head != source["commit"]:
+            problems.append("run: the snapshot is of %s, not the pinned %s" % (head, source["commit"]))
+    if hosts is not None:
+        labels = ["vm%d" % n for n in range(1, len(hosts) + 1)]
+        if meta.get("vm") not in labels or state.get("vm") != meta.get("vm"):
+            problems.append("run: on VM %s (state %s), not one of %s" % (meta.get("vm"), state.get("vm"),
+                                                                       ", ".join(labels)))
     if state.get("status") != "finished":
         problems.append("run: its state is %s, not finished" % state.get("status"))
     if not started(report):
@@ -774,7 +893,8 @@ def start(project, row, profile, env, run=subprocess.run):
     """Start one row in the background (its own profile file, never a search); its run id. SetError when progon does
     not start it."""
     argv = [sys.executable, str(PROGON), project, row["kind"], "--profile", str(profile), "--background", "--keep",
-            "--quota-wait", str(QUOTA_WAIT), *row.get("args", [])]
+            "--quota-wait", str(QUOTA_WAIT), "--fresh", *row.get("args", [])]
+    # --fresh: no row reuses a tool's incremental state of an earlier run (of the set, or of rows started with it)
     result = run(argv, env=env, cwd=str(REPO), capture_output=True, text=True)
     for line in (result.stdout or "").splitlines():
         match = STARTED.match(line.strip())
@@ -785,16 +905,29 @@ def start(project, row, profile, env, run=subprocess.run):
         ((result.stdout or "") + (result.stderr or "")).strip()))
 
 
-def collect(runs_dir, project, row, run_id, adapter, source=None):
+def collect(runs_dir, project, row, run_id, adapter, source=None, hosts=None):
+    """The row's result; a file of the run that cannot be read is a mismatch of this row, not of the set."""
     run_dir = Path(runs_dir) / run_id
-    report = model.read_report(run_dir / "report.json") if (run_dir / "report.json").is_file() else None
-    summary = (run_dir / "summary.txt").read_text() if (run_dir / "summary.txt").is_file() else ""
-    log = run_dir / "results" / "progon" / "preparation.log"
-    found = versions(log.read_text(errors="replace") if log.is_file() else "")
-    state = store.read_state(run_dir)
-    problems = (identity(row, project, run_id, report, state, adapter, source)
+    unreadable = []
+
+    def read(name, reader, default):
+        try:
+            return reader(run_dir / name) if (run_dir / name).is_file() else default
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            unreadable.append("run: %s cannot be read: %s: %s" % (run_dir / name, type(exc).__name__, exc))
+            return default
+
+    report = read("report.json", model.read_report, None)
+    summary = read("summary.txt", _read, "")
+    found = versions(read("results/progon/preparation.log", lambda p: p.read_text(errors="replace"), ""))
+    try:
+        state = store.read_state(run_dir)
+    except (OSError, ValueError) as exc:
+        unreadable.append("run: state.json cannot be read: %s: %s" % (type(exc).__name__, exc))
+        state = {}
+    problems = (unreadable + identity(row, project, run_id, report, state, adapter, source, hosts)
                 + compare(row, report, state.get("exit"), summary, found)
-                + (compare_native(adapter, report, run_dir / "results") if report is not None else []))
+                + (compare_native(adapter, report, run_dir / "results", row) if report is not None else []))
     known, problems = split_known(row, problems)
     problems += known_evidence(row, report) if known else []
     return {"project": project, "row": row, "run_id": run_id, "report": report, "summary": summary,
@@ -845,7 +978,7 @@ def run_set(rows, config, env, run=subprocess.run, out=print, whole=True, work=N
             stderr=subprocess.STDOUT)
     results = []
     for project, row, run_id, adapter, source, images in started_rows:
-        result = collect(config.runs_dir, project, row, run_id, adapter, source)
+        result = collect(config.runs_dir, project, row, run_id, adapter, source, config.hosts)
         result["images"] = images
         results.append(result)
     for line in table(results):
