@@ -1,0 +1,50 @@
+PHPUnit 13.4.8 by Sebastian Bergmann and contributors.
+
+Runtime:       PHP 8.6.0
+Configuration: /work/repo/phpunit.xml
+
+##teamcity[testCount count='6' flowId='126']
+##teamcity[testSuiteStarted name='CLI Arguments' flowId='126']
+##teamcity[testSuiteStarted name='Sample\Tests\Outcomes\DependsTest' locationHint='php_qn:///work/repo/tests/Outcomes/DependsTest.php::\Sample\Tests\Outcomes\DependsTest' flowId='126']
+##teamcity[testStarted name='testFirst' locationHint='php_qn:///work/repo/tests/Outcomes/DependsTest.php::\Sample\Tests\Outcomes\DependsTest::testFirst' flowId='126']
+##teamcity[testFailed name='testFirst' message='Failed asserting that 2 is identical to 1.' details='/work/repo/tests/Outcomes/DependsTest.php:12|n' duration='0' flowId='126']
+##teamcity[testFinished name='testFirst' duration='0' flowId='126']
+##teamcity[testIgnored name='testSecond' message='This test depends on "Sample\Tests\Outcomes\DependsTest::testFirst" to pass' duration='0' flowId='126']
+##teamcity[testSuiteFinished name='Sample\Tests\Outcomes\DependsTest' flowId='126']
+##teamcity[testSuiteStarted name='Sample\Tests\Outcomes\PassesTest' locationHint='php_qn:///work/repo/tests/Outcomes/PassesTest.php::\Sample\Tests\Outcomes\PassesTest' flowId='126']
+##teamcity[testStarted name='testPasses' locationHint='php_qn:///work/repo/tests/Outcomes/PassesTest.php::\Sample\Tests\Outcomes\PassesTest::testPasses' flowId='126']
+##teamcity[testFinished name='testPasses' duration='0' flowId='126']
+##teamcity[testSuiteFinished name='Sample\Tests\Outcomes\PassesTest' flowId='126']
+##teamcity[testSuiteStarted name='Sample\Tests\Outcomes\SetUpAssertTest' locationHint='php_qn:///work/repo/tests/Outcomes/SetUpAssertTest.php::\Sample\Tests\Outcomes\SetUpAssertTest' flowId='126']
+##teamcity[testStarted name='testA' locationHint='php_qn:///work/repo/tests/Outcomes/SetUpAssertTest.php::\Sample\Tests\Outcomes\SetUpAssertTest::testA' flowId='126']
+##teamcity[testFailed name='testA' message='setUp asserts|nFailed asserting that false is true.' details='/work/repo/tests/Outcomes/SetUpAssertTest.php:11|n' duration='0' flowId='126']
+##teamcity[testFinished name='testA' duration='0' flowId='126']
+##teamcity[testSuiteFinished name='Sample\Tests\Outcomes\SetUpAssertTest' flowId='126']
+##teamcity[testSuiteStarted name='Sample\Tests\Outcomes\SetUpIncompleteTest' locationHint='php_qn:///work/repo/tests/Outcomes/SetUpIncompleteTest.php::\Sample\Tests\Outcomes\SetUpIncompleteTest' flowId='126']
+##teamcity[testStarted name='testA' locationHint='php_qn:///work/repo/tests/Outcomes/SetUpIncompleteTest.php::\Sample\Tests\Outcomes\SetUpIncompleteTest::testA' flowId='126']
+##teamcity[testIgnored name='testA' message='setUp says Incomplete' details='/work/repo/tests/Outcomes/SetUpIncompleteTest.php:11|n' duration='0' flowId='126']
+##teamcity[testFinished name='testA' duration='0' flowId='126']
+##teamcity[testSuiteFinished name='Sample\Tests\Outcomes\SetUpIncompleteTest' flowId='126']
+##teamcity[testSuiteStarted name='Sample\Tests\Outcomes\SetUpSkipTest' locationHint='php_qn:///work/repo/tests/Outcomes/SetUpSkipTest.php::\Sample\Tests\Outcomes\SetUpSkipTest' flowId='126']
+##teamcity[testStarted name='testA' locationHint='php_qn:///work/repo/tests/Outcomes/SetUpSkipTest.php::\Sample\Tests\Outcomes\SetUpSkipTest::testA' flowId='126']
+##teamcity[testIgnored name='testA' message='setUp says Skip' duration='0' flowId='126']
+##teamcity[testFinished name='testA' duration='0' flowId='126']
+##teamcity[testSuiteFinished name='Sample\Tests\Outcomes\SetUpSkipTest' flowId='126']
+##teamcity[testSuiteFinished name='CLI Arguments' flowId='126']
+Time: 00:00.002, Memory: 20.00 MB
+
+There were 2 failures:
+
+1) Sample\Tests\Outcomes\DependsTest::testFirst
+Failed asserting that 2 is identical to 1.
+
+/work/repo/tests/Outcomes/DependsTest.php:12
+
+2) Sample\Tests\Outcomes\SetUpAssertTest::testA
+setUp asserts
+Failed asserting that false is true.
+
+/work/repo/tests/Outcomes/SetUpAssertTest.php:11
+
+FAILURES!
+Tests: 6, Assertions: 3, Failures: 2, Skipped: 2, Incomplete: 1.

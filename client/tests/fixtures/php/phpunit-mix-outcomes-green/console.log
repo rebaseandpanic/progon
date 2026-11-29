@@ -1,0 +1,21 @@
+PHPUnit 13.4.8 by Sebastian Bergmann and contributors.
+
+Runtime:       PHP 8.6.0
+Configuration: /work/repo/phpunit.xml
+
+##teamcity[testCount count='2' flowId='129']
+##teamcity[testSuiteStarted name='CLI Arguments' flowId='129']
+##teamcity[testSuiteStarted name='Sample\Tests\Outcomes\SetUpSkipTest' locationHint='php_qn:///work/repo/tests/Outcomes/SetUpSkipTest.php::\Sample\Tests\Outcomes\SetUpSkipTest' flowId='129']
+##teamcity[testStarted name='testA' locationHint='php_qn:///work/repo/tests/Outcomes/SetUpSkipTest.php::\Sample\Tests\Outcomes\SetUpSkipTest::testA' flowId='129']
+##teamcity[testIgnored name='testA' message='setUp says Skip' duration='0' flowId='129']
+##teamcity[testFinished name='testA' duration='0' flowId='129']
+##teamcity[testSuiteFinished name='Sample\Tests\Outcomes\SetUpSkipTest' flowId='129']
+##teamcity[testSuiteStarted name='Sample\Tests\Outcomes\PassesTest' locationHint='php_qn:///work/repo/tests/Outcomes/PassesTest.php::\Sample\Tests\Outcomes\PassesTest' flowId='129']
+##teamcity[testStarted name='testPasses' locationHint='php_qn:///work/repo/tests/Outcomes/PassesTest.php::\Sample\Tests\Outcomes\PassesTest::testPasses' flowId='129']
+##teamcity[testFinished name='testPasses' duration='0' flowId='129']
+##teamcity[testSuiteFinished name='Sample\Tests\Outcomes\PassesTest' flowId='129']
+##teamcity[testSuiteFinished name='CLI Arguments' flowId='129']
+Time: 00:00, Memory: 20.00 MB
+
+OK, but some tests were skipped!
+Tests: 2, Assertions: 1, Skipped: 1.

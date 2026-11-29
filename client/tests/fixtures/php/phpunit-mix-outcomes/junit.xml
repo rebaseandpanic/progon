@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites>
+  <testsuite name="CLI Arguments" tests="6" assertions="2" errors="0" failures="2" skipped="3" time="0.000410">
+    <testsuite name="Sample\Tests\Outcomes\DependsTest" file="/work/repo/tests/Outcomes/DependsTest.php" tests="2" assertions="1" errors="0" failures="1" skipped="1" time="0.000293">
+      <testcase name="testFirst" file="/work/repo/tests/Outcomes/DependsTest.php" line="10" class="Sample\Tests\Outcomes\DependsTest" classname="Sample.Tests.Outcomes.DependsTest" assertions="1" time="0.000293">
+        <failure type="PHPUnit\Framework\ExpectationFailedException">Sample\Tests\Outcomes\DependsTest::testFirst
+Failed asserting that 2 is identical to 1.
+
+/work/repo/tests/Outcomes/DependsTest.php:12</failure>
+      </testcase>
+      <testcase name="testSecond" file="/work/repo/tests/Outcomes/DependsTest.php" line="16" class="Sample\Tests\Outcomes\DependsTest" classname="Sample.Tests.Outcomes.DependsTest" assertions="0" time="0.000000">
+        <skipped/>
+      </testcase>
+    </testsuite>
+    <testsuite name="Sample\Tests\Outcomes\PassesTest" file="/work/repo/tests/Outcomes/PassesTest.php" tests="1" assertions="1" errors="0" failures="0" skipped="0" time="0.000117">
+      <testcase name="testPasses" file="/work/repo/tests/Outcomes/PassesTest.php" line="9" class="Sample\Tests\Outcomes\PassesTest" classname="Sample.Tests.Outcomes.PassesTest" assertions="1" time="0.000117"/>
+    </testsuite>
+    <testsuite name="Sample\Tests\Outcomes\SetUpAssertTest" file="/work/repo/tests/Outcomes/SetUpAssertTest.php" tests="1" assertions="0" errors="0" failures="1" skipped="0" time="0.000000">
+      <testcase name="testA" file="/work/repo/tests/Outcomes/SetUpAssertTest.php" line="14" class="Sample\Tests\Outcomes\SetUpAssertTest" classname="Sample.Tests.Outcomes.SetUpAssertTest" assertions="0" time="0.000000">
+        <failure type="PHPUnit\Framework\ExpectationFailedException">Sample\Tests\Outcomes\SetUpAssertTest::testA
+setUp asserts
+Failed asserting that false is true.
+
+/work/repo/tests/Outcomes/SetUpAssertTest.php:11</failure>
+      </testcase>
+    </testsuite>
+    <testsuite name="Sample\Tests\Outcomes\SetUpIncompleteTest" file="/work/repo/tests/Outcomes/SetUpIncompleteTest.php" tests="1" assertions="0" errors="0" failures="0" skipped="1" time="0.000000">
+      <testcase name="testA" file="/work/repo/tests/Outcomes/SetUpIncompleteTest.php" line="14" class="Sample\Tests\Outcomes\SetUpIncompleteTest" classname="Sample.Tests.Outcomes.SetUpIncompleteTest" assertions="0" time="0.000000">
+        <skipped/>
+      </testcase>
+    </testsuite>
+    <testsuite name="Sample\Tests\Outcomes\SetUpSkipTest" file="/work/repo/tests/Outcomes/SetUpSkipTest.php" tests="1" assertions="0" errors="0" failures="0" skipped="1" time="0.000000">
+      <testcase name="testA" file="/work/repo/tests/Outcomes/SetUpSkipTest.php" line="14" class="Sample\Tests\Outcomes\SetUpSkipTest" classname="Sample.Tests.Outcomes.SetUpSkipTest" assertions="0" time="0.000000">
+        <skipped/>
+      </testcase>
+    </testsuite>
+  </testsuite>
+</testsuites>

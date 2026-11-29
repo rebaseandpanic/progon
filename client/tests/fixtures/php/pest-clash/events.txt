@@ -1,0 +1,42 @@
+[00:00:00.007393032 / 00:00:00.007393032] [6175376 bytes] Test Runner Configured
+[00:00:00.016711107 / 00:00:00.009318075] [7947304 bytes] PHPUnit Started (PHPUnit 13.4.7 using PHP 8.6.0 (cli) on Linux)
+[00:00:00.017929741 / 00:00:00.001218634] [7974368 bytes] Test Runner Configured
+[00:00:00.019421243 / 00:00:00.001491502] [8290384 bytes] Bootstrap Finished (/work/repo/vendor/autoload.php)
+[00:00:00.022926423 / 00:00:00.003505180] [8969088 bytes] Event Facade Sealed
+[00:00:00.031297882 / 00:00:00.008371459] [11237752 bytes] Test Suite Loaded (2 tests)
+[00:00:00.031873336 / 00:00:00.000575454] [11424512 bytes] Test Runner Started
+[00:00:00.032052541 / 00:00:00.000179205] [11424512 bytes] Test Suite Sorted
+[00:00:00.032273402 / 00:00:00.000220861] [11424512 bytes] Test Runner Execution Started (2 tests)
+[00:00:00.032319889 / 00:00:00.000046487] [11424512 bytes] Test Suite Started (CLI Arguments, 2 tests)
+[00:00:00.032521135 / 00:00:00.000201246] [11424512 bytes] Test Suite Started (P\Tests\Unit\ClashTest, 1 test)
+[00:00:00.032849518 / 00:00:00.000328383] [11450984 bytes] Before First Test Method Called (P\Tests\Unit\ClashTest::setUpBeforeClass)
+[00:00:00.032883130 / 00:00:00.000033612] [11450984 bytes] Before First Test Method Finished:
+                                                           - P\Tests\Unit\ClashTest::setUpBeforeClass
+[00:00:00.033672132 / 00:00:00.000789002] [11585592 bytes] Test Preparation Started (P\Tests\Unit\ClashTest::__pest_evaluable_passes)
+[00:00:00.034133683 / 00:00:00.000461551] [11658480 bytes] Before Test Method Called (P\Tests\Unit\ClashTest::setUp)
+[00:00:00.034164510 / 00:00:00.000030827] [11658480 bytes] Before Test Method Finished:
+                                                           - P\Tests\Unit\ClashTest::setUp
+[00:00:00.034195158 / 00:00:00.000030648] [11615080 bytes] Test Prepared (P\Tests\Unit\ClashTest::__pest_evaluable_passes)
+[00:00:00.035951966 / 00:00:00.001756808] [12231520 bytes] Post Condition Method Called (P\Tests\Unit\ClashTest::__MarkTestIncompleteIfSnapshotHaveChanged)
+[00:00:00.035983545 / 00:00:00.000031579] [12231520 bytes] Post Condition Method Finished:
+                                                           - P\Tests\Unit\ClashTest::__MarkTestIncompleteIfSnapshotHaveChanged
+[00:00:00.036122845 / 00:00:00.000139300] [12231520 bytes] After Test Method Called (P\Tests\Unit\ClashTest::tearDown)
+[00:00:00.036148272 / 00:00:00.000025427] [12231520 bytes] After Test Method Finished:
+                                                           - P\Tests\Unit\ClashTest::tearDown
+[00:00:00.036167718 / 00:00:00.000019446] [12231520 bytes] Test Passed (P\Tests\Unit\ClashTest::__pest_evaluable_passes)
+[00:00:00.036424067 / 00:00:00.000256349] [12231520 bytes] Test Finished (P\Tests\Unit\ClashTest::__pest_evaluable_passes)
+[00:00:00.036512401 / 00:00:00.000088334] [12231520 bytes] After Last Test Method Called (P\Tests\Unit\ClashTest::tearDownAfterClass)
+[00:00:00.036535024 / 00:00:00.000022623] [12231520 bytes] After Last Test Method Finished:
+                                                           - P\Tests\Unit\ClashTest::tearDownAfterClass
+[00:00:00.036555572 / 00:00:00.000020548] [12231520 bytes] Test Suite Finished (P\Tests\Unit\ClashTest, 1 test)
+[00:00:00.036636563 / 00:00:00.000080991] [12231520 bytes] Test Suite Started (Tests\Unit\ClashTest, 1 test)
+[00:00:00.036765744 / 00:00:00.000129181] [12231520 bytes] Test Preparation Started (Tests\Unit\ClashTest::testIncomplete)
+[00:00:00.036820687 / 00:00:00.000054943] [12166664 bytes] Test Prepared (Tests\Unit\ClashTest::testIncomplete)
+[00:00:00.038827230 / 00:00:00.002006543] [12661824 bytes] Test Marked Incomplete (Tests\Unit\ClashTest::testIncomplete)
+                                                           legacy not yet
+[00:00:00.038923419 / 00:00:00.000096189] [12661824 bytes] Test Finished (Tests\Unit\ClashTest::testIncomplete)
+[00:00:00.039000724 / 00:00:00.000077305] [12661824 bytes] Test Suite Finished (Tests\Unit\ClashTest, 1 test)
+[00:00:00.039051820 / 00:00:00.000051096] [12661824 bytes] Test Suite Finished (CLI Arguments, 2 tests)
+[00:00:00.039094909 / 00:00:00.000043089] [12661824 bytes] Test Runner Execution Finished
+[00:00:00.040642938 / 00:00:00.001548029] [13001968 bytes] Test Runner Finished
+[00:00:00.040901822 / 00:00:00.000258884] [13001968 bytes] PHPUnit Finished (Shell Exit Code: 0)

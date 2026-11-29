@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites>
+  <testsuite name="CLI Arguments" tests="2" assertions="1" errors="0" failures="0" skipped="1" time="0.000116">
+    <testsuite name="Sample\Tests\Outcomes\SetUpSkipTest" file="/work/repo/tests/Outcomes/SetUpSkipTest.php" tests="1" assertions="0" errors="0" failures="0" skipped="1" time="0.000000">
+      <testcase name="testA" file="/work/repo/tests/Outcomes/SetUpSkipTest.php" line="14" class="Sample\Tests\Outcomes\SetUpSkipTest" classname="Sample.Tests.Outcomes.SetUpSkipTest" assertions="0" time="0.000000">
+        <skipped/>
+      </testcase>
+    </testsuite>
+    <testsuite name="Sample\Tests\Outcomes\PassesTest" file="/work/repo/tests/Outcomes/PassesTest.php" tests="1" assertions="1" errors="0" failures="0" skipped="0" time="0.000116">
+      <testcase name="testPasses" file="/work/repo/tests/Outcomes/PassesTest.php" line="9" class="Sample\Tests\Outcomes\PassesTest" classname="Sample.Tests.Outcomes.PassesTest" assertions="1" time="0.000116"/>
+    </testsuite>
+  </testsuite>
+</testsuites>

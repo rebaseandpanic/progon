@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites>
+  <testsuite name="CLI Arguments" tests="2" assertions="1" errors="0" failures="0" skipped="1" time="0.004910">
+    <testsuite name="Tests\Unit\ClashTest" file="tests/Unit/ClashTest.php" tests="1" assertions="1" errors="0" failures="0" skipped="0" time="0.002752">
+      <testcase name="passes" file="tests/Unit/ClashTest.php::passes" class="Tests\Unit\ClashTest" classname="Tests.Unit.ClashTest" assertions="1" time="0.002752"/>
+    </testsuite>
+    <testsuite name="Tests\Unit\ClashTest" file="Clash (Tests\Unit\Clash)" tests="1" assertions="0" errors="0" failures="0" skipped="1" time="0.002158">
+      <testcase name="Incomplete" file="Clash (Tests\Unit\Clash)::Incomplete" class="Tests\Unit\ClashTest" classname="Tests.Unit.ClashTest" assertions="0" time="0.002158">
+        <skipped/>
+      </testcase>
+    </testsuite>
+  </testsuite>
+</testsuites>

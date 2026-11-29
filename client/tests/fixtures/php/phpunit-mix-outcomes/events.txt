@@ -1,0 +1,60 @@
+[00:00:00.000064981 / 00:00:00.000064981] [2960688 bytes] PHPUnit Started (PHPUnit 13.4.8 using PHP 8.6.0 (cli) on Linux)
+[00:00:00.063128390 / 00:00:00.063063409] [18637496 bytes] Test Runner Configured
+[00:00:00.063194793 / 00:00:00.000066403] [18637496 bytes] Bootstrap Finished (/work/repo/vendor/autoload.php)
+[00:00:00.063664260 / 00:00:00.000469467] [18637496 bytes] Event Facade Sealed
+[00:00:00.065086837 / 00:00:00.001422577] [19059872 bytes] Test Suite Loaded (6 tests)
+[00:00:00.065168651 / 00:00:00.000081814] [19059872 bytes] Test Runner Started
+[00:00:00.065231268 / 00:00:00.000062617] [19059872 bytes] Test Suite Sorted
+[00:00:00.065264560 / 00:00:00.000033292] [19059872 bytes] Test Runner Execution Started (6 tests)
+[00:00:00.065294968 / 00:00:00.000030408] [19059872 bytes] Test Suite Started (CLI Arguments, 6 tests)
+[00:00:00.065381779 / 00:00:00.000086811] [19059872 bytes] Test Suite Started (Sample\Tests\Outcomes\DependsTest, 2 tests)
+[00:00:00.065507164 / 00:00:00.000125385] [19082352 bytes] Test Preparation Started (Sample\Tests\Outcomes\DependsTest::testFirst)
+[00:00:00.065574009 / 00:00:00.000066845] [19055016 bytes] Test Prepared (Sample\Tests\Outcomes\DependsTest::testFirst)
+[00:00:00.065672953 / 00:00:00.000098944] [19073520 bytes] Test Failed (Sample\Tests\Outcomes\DependsTest::testFirst)
+                                                           Failed asserting that 2 is identical to 1.
+[00:00:00.065799930 / 00:00:00.000126977] [19073960 bytes] Test Finished (Sample\Tests\Outcomes\DependsTest::testFirst)
+[00:00:00.065859222 / 00:00:00.000059292] [19073960 bytes] Test Skipped (Sample\Tests\Outcomes\DependsTest::testSecond)
+                                                           This test depends on "Sample\Tests\Outcomes\DependsTest::testFirst" to pass
+[00:00:00.065912260 / 00:00:00.000053038] [19073960 bytes] Test Suite Finished (Sample\Tests\Outcomes\DependsTest, 2 tests)
+[00:00:00.065955331 / 00:00:00.000043071] [19073960 bytes] Test Suite Started (Sample\Tests\Outcomes\PassesTest, 1 test)
+[00:00:00.066030221 / 00:00:00.000074890] [19091136 bytes] Test Preparation Started (Sample\Tests\Outcomes\PassesTest::testPasses)
+[00:00:00.066067631 / 00:00:00.000037410] [19058856 bytes] Test Prepared (Sample\Tests\Outcomes\PassesTest::testPasses)
+[00:00:00.066103738 / 00:00:00.000036107] [19059320 bytes] Test Passed (Sample\Tests\Outcomes\PassesTest::testPasses)
+[00:00:00.066147300 / 00:00:00.000043562] [19059320 bytes] Test Finished (Sample\Tests\Outcomes\PassesTest::testPasses)
+[00:00:00.066177866 / 00:00:00.000030566] [19059320 bytes] Test Suite Finished (Sample\Tests\Outcomes\PassesTest, 1 test)
+[00:00:00.066211750 / 00:00:00.000033884] [19059320 bytes] Test Suite Started (Sample\Tests\Outcomes\SetUpAssertTest, 1 test)
+[00:00:00.066283053 / 00:00:00.000071303] [19091552 bytes] Test Preparation Started (Sample\Tests\Outcomes\SetUpAssertTest::testA)
+[00:00:00.066328678 / 00:00:00.000045625] [19091552 bytes] Before Test Method Called (Sample\Tests\Outcomes\SetUpAssertTest::setUp)
+[00:00:00.066373332 / 00:00:00.000044654] [19091552 bytes] Before Test Method Failed (Sample\Tests\Outcomes\SetUpAssertTest::setUp)
+                                                           setUp asserts
+                                                           Failed asserting that false is true.
+[00:00:00.066392328 / 00:00:00.000018996] [19091552 bytes] Before Test Method Finished:
+                                                           - Sample\Tests\Outcomes\SetUpAssertTest::setUp
+[00:00:00.066430520 / 00:00:00.000038192] [19091552 bytes] Test Preparation Failed (Sample\Tests\Outcomes\SetUpAssertTest::testA)
+                                                           setUp asserts
+                                                           Failed asserting that false is true.
+[00:00:00.066469260 / 00:00:00.000038740] [19091552 bytes] Test Failed (Sample\Tests\Outcomes\SetUpAssertTest::testA)
+                                                           setUp asserts
+                                                           Failed asserting that false is true.
+[00:00:00.066546215 / 00:00:00.000076955] [19091552 bytes] Test Finished (Sample\Tests\Outcomes\SetUpAssertTest::testA)
+[00:00:00.066571512 / 00:00:00.000025297] [19091552 bytes] Test Suite Finished (Sample\Tests\Outcomes\SetUpAssertTest, 1 test)
+[00:00:00.066604284 / 00:00:00.000032772] [19091552 bytes] Test Suite Started (Sample\Tests\Outcomes\SetUpIncompleteTest, 1 test)
+[00:00:00.066674324 / 00:00:00.000070040] [19093184 bytes] Test Preparation Started (Sample\Tests\Outcomes\SetUpIncompleteTest::testA)
+[00:00:00.066719649 / 00:00:00.000045325] [19093184 bytes] Before Test Method Called (Sample\Tests\Outcomes\SetUpIncompleteTest::setUp)
+[00:00:00.066737562 / 00:00:00.000017913] [19093184 bytes] Before Test Method Finished:
+                                                           - Sample\Tests\Outcomes\SetUpIncompleteTest::setUp
+[00:00:00.066775684 / 00:00:00.000038122] [19093184 bytes] Test Marked Incomplete (Sample\Tests\Outcomes\SetUpIncompleteTest::testA)
+                                                           setUp says Incomplete
+[00:00:00.066832700 / 00:00:00.000057016] [19093184 bytes] Test Suite Finished (Sample\Tests\Outcomes\SetUpIncompleteTest, 1 test)
+[00:00:00.066866784 / 00:00:00.000034084] [19093184 bytes] Test Suite Started (Sample\Tests\Outcomes\SetUpSkipTest, 1 test)
+[00:00:00.066939570 / 00:00:00.000072786] [19094792 bytes] Test Preparation Started (Sample\Tests\Outcomes\SetUpSkipTest::testA)
+[00:00:00.066975107 / 00:00:00.000035537] [19094792 bytes] Before Test Method Called (Sample\Tests\Outcomes\SetUpSkipTest::setUp)
+[00:00:00.066991116 / 00:00:00.000016009] [19094792 bytes] Before Test Method Finished:
+                                                           - Sample\Tests\Outcomes\SetUpSkipTest::setUp
+[00:00:00.067007787 / 00:00:00.000016671] [19094792 bytes] Test Skipped (Sample\Tests\Outcomes\SetUpSkipTest::testA)
+                                                           setUp says Skip
+[00:00:00.067053282 / 00:00:00.000045495] [19094792 bytes] Test Suite Finished (Sample\Tests\Outcomes\SetUpSkipTest, 1 test)
+[00:00:00.067077066 / 00:00:00.000023784] [19094792 bytes] Test Suite Finished (CLI Arguments, 6 tests)
+[00:00:00.067100350 / 00:00:00.000023284] [19094792 bytes] Test Runner Execution Finished
+[00:00:00.067239881 / 00:00:00.000139531] [19094792 bytes] Test Runner Finished
+[00:00:00.067358583 / 00:00:00.000118702] [19094792 bytes] PHPUnit Finished (Shell Exit Code: 1)

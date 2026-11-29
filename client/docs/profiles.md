@@ -751,19 +751,21 @@ suppressed one (`@`) only when `<source>`'s `ignoreSuppressionOf...` of its kind
 fail on is a failed test `(phpunit)` with the whole message. Beside a failed test (exit 1 or 2), which issues PHPUnit
 counted is not known: they stay listed and fail no test. An exit nothing explains fails the `php` stage. Not followed:
 `<source>`'s `restrictNotices`, `restrictWarnings`, `ignoreSelfDeprecations`, `ignoreDirectDeprecations`,
-`ignoreIndirectDeprecations` (which issues PHPUnit counts by where they come from) and `<deprecationTrigger>`: when one
-is set an issue of its category explains no exit, and the `php` stage names it. A configuration that could not be read
-explains none either.
+`ignoreIndirectDeprecations` (which issues PHPUnit counts by where they come from): when one is set an issue of its
+category explains no exit, and the `php` stage names it. `<source>`'s `<deprecationTrigger>` (the functions and methods
+that trigger deprecations) is not read at all: the trigger is the one PHPUnit's event gives. A configuration that could
+not be read explains no exit either.
 
 Places: a failure's place is the first `path:line` of its trace in the tests' own tree (the top directory of the test's
 file: an assertion in a trait or a helper of the tests is placed there, an exception thrown in `src/` where the test or
 its `setUp()` called it), else the first one in the snapshot, never `vendor/`; a path from the repository root (Pest's
-`at path:line` too). The message is the first line after the test's name (Pest writes them together). A selection
+`at path:line` too). Every test with an outcome is one case of the report: one PHPUnit settles before it runs (skipped
+for a failed dependency, skipped or incomplete in `setUp()`) and one whose `setUp()` fails too. The message is the first line after the test's name (Pest writes them together). A selection
 that matches nothing (PHPUnit's "No tests executed!", Pest's empty run: exit 1 with an empty `<testsuites/>`, or 0) is
 "no test executed". A test file that does not parse stops PHPUnit before any test (exit 255): a failed test `(load)`
 at the error's `Location`; Pest's bootstrap (tests/Pest.php) that does not parse: `(load)` at Collision's `at
-path:line`. A PHP fatal error stops PHP without a report: the console's TeamCity messages give the tests that ended,
-and the test PHP stopped in fails with the error at its own frame (else, in a bootstrap, a failed test `(fatal)` where
+path:line`. A PHP fatal error stops PHP without a whole report: the console's TeamCity messages give the tests that ended (beside
+those a report PHP wrote names), and the test PHP stopped in fails with the error at its own frame (else, in a bootstrap, a failed test `(fatal)` where
 the error is).
 
 Live progress counts the TeamCity messages (`--teamcity`), with the total the tool announces (`testCount`: `tests:
@@ -772,7 +774,8 @@ Live progress counts the TeamCity messages (`--teamcity`), with the total the to
 skipped class as skipped, a Pest todo or incomplete test as passed, a Pest risky test of another kind (output, global
 state: its `testIgnored` carries that reason) as skipped (the report says what they are); a suite is named with PHP's
 `\` live, with dots in the report, a data set's tests in the suite of their test; a name keeps TeamCity's escapes live
-(`|'`).
+(`|'`). The total counts every test of the run; a class whose setUpBeforeClass() errored or skipped it gets one TeamCity
+outcome for the class: done then stays below the total, and the report has the class's record.
 
 ## JS/TS adapter keys
 

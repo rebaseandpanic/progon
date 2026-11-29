@@ -342,6 +342,37 @@ class CollectPhpunitTest(unittest.TestCase):
         self.assertEqual((suppressed["extra"]["issues"][0]["message"], suppressed["extra"]["issues"][0]["ignored"]),
                          ("Test skipped on this platform", "suppressed using operator"))
 
+    def test_outcomes_phpunit_settles_before_a_test_runs(self):
+        # skipped for a failed dependency, skipped and incomplete in setUp() (no `Test Finished` for them), an
+        # assertion in setUp() (`Test Preparation Failed` and `Test Finished` both): each is one case of the report
+        out = "Sample.Tests.Outcomes."
+        tests, stages, _ = collect("phpunit-mix-outcomes")
+        self.assertEqual(stages, [])
+        self.assertEqual({(t["suite"][0][len(out):], t["name"], t["status"], t["rawStatus"]) for t in tests},
+                         {("DependsTest", "testFirst", "failed", "failure"),
+                          ("DependsTest", "testSecond", "skipped", "skipped"),
+                          ("PassesTest", "testPasses", "passed", "passed"),
+                          ("SetUpAssertTest", "testA", "failed", "failure"),
+                          ("SetUpIncompleteTest", "testA", "other", "incomplete"),
+                          ("SetUpSkipTest", "testA", "skipped", "skipped")})
+        by_name = {(t["suite"][0], t["name"]): t for t in tests}
+        self.assertEqual(by_name[(out + "SetUpSkipTest", "testA")]["message"], "setUp says Skip")
+        self.assertEqual(by_name[(out + "SetUpAssertTest", "testA")]["filePath"], "tests/Outcomes/SetUpAssertTest.php")
+        # a passing test beside a test skipped in setUp(): green, the report whole
+        tests, stages, _ = collect("phpunit-mix-outcomes-green")
+        self.assertEqual(({t["status"] for t in tests}, stages), ({"passed", "skipped"}, []))
+
+    def test_an_issue_the_baseline_ignores_is_never_its_tests_failure(self):
+        # suppressed with `@`, counted by <source> ignoreSuppressionOfDeprecations, and in the baseline: PHPUnit
+        # does not count it; the run fails on the other test's notice (--fail-on-notice)
+        tests, stages, _ = collect("phpunit-mix-baseline", args=["-c", "source.xml", "--use-baseline", "baseline.xml",
+                                                                 "--fail-on-notice"])
+        by_name = {t["name"]: t for t in tests}
+        self.assertEqual({n: (t["status"], t["rawStatus"]) for n, t in by_name.items()},
+                         {"testNotice": ("failed", "notice"), "testSuppressed": ("passed", "passed")})
+        self.assertIn("ignored by baseline", by_name["testSuppressed"]["extra"]["issues"][0]["ignored"])
+        self.assertEqual(stages, [])
+
     def test_the_hooks_of_a_class(self):
         # setUpBeforeClass's assertion fails: a failure, at the assertion; tearDownAfterClass throws after the class's
         # test passed: an error, the test kept (PHPUnit writes no TeamCity message for it: no place)
@@ -362,6 +393,19 @@ class CollectPhpunitTest(unittest.TestCase):
         tests, _, _ = collect("phpunit-mix-places")
         self.assertEqual([(t["status"], t["filePath"], t["line"]) for t in tests],
                          [("failed", "src/Contract/AbstractPlaceCase.php", 12)])
+
+    def test_a_report_of_the_tests_that_finished_before_a_fatal_error(self):
+        # PHP stopped in a test after the report named the tests before it: the test it stopped in is still there
+        directory = copy_of(self, "phpunit-fatal")
+        (directory / "junit.xml").write_text(
+            '<?xml version="1.0"?>\n<testsuites><testsuite name="s"><testcase name="testAdds" class="Sample\\Tests\\AddsTest"'
+            ' classname="Sample.Tests.AddsTest" file="/work/repo/tests/AddsTest.php" line="9"/></testsuite>'
+            '</testsuites>\n')
+        tests, stages, _ = collect(None, directory=directory)
+        self.assertEqual(stages, [])
+        self.assertEqual([(t["name"], t["status"], t.get("rawStatus")) for t in tests if t["status"] == "failed"
+                          and t.get("rawStatus") == "fatal"], [("testDeclaresTheClassTwice", "failed", "fatal")])
+        self.assertEqual([t["name"] for t in tests].count("testAdds"), 1)
 
     def test_a_report_cut_by_a_fatal_error_and_one_that_is_not_xml(self):
         directory = copy_of(self, "phpunit-fatal")
@@ -444,6 +488,14 @@ class CollectPestTest(unittest.TestCase):
         quoted = {t["name"]: t["status"] for t in tests if t["suite"] == ["Tests.Unit.QuoteTest"]}
         self.assertEqual(quoted, {"handles users' duration='1' first": "passed",
                                   "handles users' duration='1' second": "failed"})
+        self.assertEqual(stages, [])
+
+    def test_a_phpunit_class_named_as_a_pest_file(self):
+        # tests/Legacy/ClashTest.php declares Tests\Unit\ClashTest, the name Pest's tests/Unit/ClashTest.php has once
+        # its `P\` is off: the class's incomplete test is matched to its own events, and the run is not green
+        tests, stages, _ = collect("pest-clash", runner="pest")
+        self.assertEqual({(t["name"], t["status"], t["rawStatus"], t.get("message")) for t in tests},
+                         {("passes", "passed", "passed", None), ("Incomplete", "other", "incomplete", "legacy not yet")})
         self.assertEqual(stages, [])
 
     def test_a_test_tree_named_as_its_workdir(self):
@@ -765,6 +817,8 @@ class InstallTest(unittest.TestCase):
                 result, calls, root = self.install(**given)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertFalse(any("composer-setup.php --quiet" in c for c in calls))  # never run
+                if "http_error" in given:  # curl -f stops it: no page of an error is ever checked as the installer
+                    self.assertFalse(any(c.startswith("php -r") for c in calls))
                 self.assertFalse(any(c.startswith("composer ") for c in calls))
                 self.assertFalse((root / "home" / "bin" / "composer").exists())
         result, _, _ = self.install(sig="0" * 96)

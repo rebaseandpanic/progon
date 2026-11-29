@@ -1,0 +1,15 @@
+##teamcity[testSuiteStarted name='CLI Arguments' locationHint='pest_qn://tests/Unit/ClashTest.php' flowId='190']
+##teamcity[testCount count='2' flowId='190']
+##teamcity[testSuiteStarted name='Tests\Unit\ClashTest' locationHint='pest_qn://tests/Unit/ClashTest.php' flowId='190']
+##teamcity[testStarted name='passes' locationHint='pest_qn://tests/Unit/ClashTest.php::passes' flowId='190']
+##teamcity[testFinished name='passes' duration='2' flowId='190']
+##teamcity[testSuiteFinished name='Tests\Unit\ClashTest' flowId='190']
+##teamcity[testSuiteStarted name='Tests\Unit\ClashTest' locationHint='pest_qn://Clash (Tests\Unit\Clash)' flowId='190']
+##teamcity[testStarted name='Incomplete' locationHint='pest_qn://Clash (Tests\Unit\Clash)::Incomplete' flowId='190']
+##teamcity[testFinished name='Incomplete' duration='2' flowId='190']
+##teamcity[testSuiteFinished name='Tests\Unit\ClashTest' flowId='190']
+##teamcity[testSuiteFinished name='CLI Arguments' flowId='190']
+
+  [90mTests:[39m    [33;1m1 incomplete[39;22m[90m,[39m[39m [39m[32;1m1 passed[39;22m[90m (1 assertions)[39m
+  [90mDuration:[39m [39m0.04s[39m
+

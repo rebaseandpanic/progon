@@ -99,6 +99,8 @@ EMPTY_REPORT_RE = re.compile(r"<testsuites\s*/>")
 # code, ignored by baseline) in path:line`, its message on the lines after it.
 TELEMETRY_SOURCE = "vendor/phpunit/phpunit/src/TextUI/Configuration/Cli/Builder.php"  # its options, Pest's too
 TELEMETRY_RE = re.compile(r"^(\[[^]\n]*\] \[\d+ bytes\] )(.*)$")
+OUTCOME_RE = re.compile(r"^Test (?:Finished|Preparation Errored|Preparation Failed|Skipped|Marked Incomplete) "
+                        r"\((.+?)\)$")
 FINISHED_RE = re.compile(r"^PHPUnit Finished \(Shell Exit Code: (\d+)\)$")
 EVENT_RE = re.compile(r"^Test (Skipped|Marked Incomplete|Considered Risky|Triggered (?:PHP |PHPUnit )?"
                       r"(?:Deprecation|Warning|Notice|Error)) \((.+?)\)(?: in (.+):(\d+))?$")
@@ -324,8 +326,12 @@ class PhpAdapter(Adapter):
             if not fatal and not loads:
                 return tests, [model.new_stage("collection", "fail", "PHPUnit's event log does not end with PHPUnit "
                                                "Finished: the run is not shown to have ended", events_path)], None
-            if fatal and not tests:
-                tests = parse_teamcity(console, prefix)
+            if fatal:
+                # the report (when PHP wrote one) holds the tests that finished; the console's TeamCity messages
+                # also the test PHP stopped in
+                seen = {(t["suite"][0], t["name"]) for t in tests}
+                tests += [t for t in parse_teamcity(console, prefix) if not seen
+                          or ((t.get("extra") or {}).get("running") and (t["suite"][0], t["name"]) not in seen)]
         elif events["finished"] != int(code):
             return tests, [model.new_stage("collection", "fail", "PHPUnit finished with exit %d, the run recorded %s"
                                            % (events["finished"], code), events_path)], None
@@ -373,6 +379,7 @@ class PhpAdapter(Adapter):
         for test in tests:
             extra = test.get("extra") or {}
             extra.pop("_issues", None)
+            extra.pop("_phpunit_class", None)
             if "extra" in test and not extra:
                 del test["extra"]
         return tests, stages, None
@@ -488,8 +495,10 @@ def _tidy(test, pest, prefix):
     if path and "::" in path:
         path = path.split("::", 1)[0]
     if path and not path.endswith(".php"):
-        # Pest's report gives a PHPUnit class it runs the TestDox of its name (`Native (Tests\Unit\Native)`): no file
+        # Pest's report gives a PHPUnit class it runs the TestDox of its name (`Native (Tests\Unit\Native)`): no file;
+        # its tests are the class's own, not Pest's, though their class name may be the one of a Pest file
         test.pop("filePath", None)
+        test.setdefault("extra", {})["_phpunit_class"] = True
         path = None
     if path and pest and not path.startswith("/") and test.get("line") is None:
         path = prefix + path  # the file attribute is from workdir; a place the locator found (it has a line) the root
@@ -512,18 +521,22 @@ def _event_ids(tests, events, pest):
     for index, test in enumerate(tests):
         # the JUnit layer writes a namespace with dots; PHP's own separator, which the event log keeps, is `\`
         classname = ((test.get("extra") or {}).get("classname") or (test["suite"] or [""])[0]).replace(".", "\\")
-        by_class.setdefault(classname, []).append(index)
+        phpunit_class = bool((test.get("extra") or {}).get("_phpunit_class"))
+        by_class.setdefault((classname, phpunit_class), []).append(index)
         name = test["name"]
         data = DATA_SET_RE.match(name)
         suffix = ""
         if data:
             name = data.group(1)
             suffix = "#" + (data.group(2) if data.group(2) is not None else data.group(3))
-        ids[index] = ("P\\%s::%s%s" % (classname, pest_evaluable(name), suffix)) if pest else \
-            "%s::%s%s" % (classname, name, suffix)
+        ids[index] = ("P\\%s::%s%s" % (classname, pest_evaluable(name), suffix)) if pest and not phpunit_class \
+            else "%s::%s%s" % (classname, name, suffix)
     if pest:
-        for classname, indexes in by_class.items():
-            ended = events["order"].get("P\\" + classname) or events["order"].get(classname) or []
+        for (classname, phpunit_class), indexes in by_class.items():
+            if not phpunit_class:
+                continue  # Pest's own tests: their ids are Pest's names of their methods
+            # a PHPUnit class Pest runs: the class's tests, as they ended (never those of Pest's `P\` class)
+            ended = events["order"].get(classname) or []
             if len(ended) == len(indexes) and not all(ids[i] in ended for i in indexes):
                 ids.update(zip(indexes, ended))
     return ids
@@ -553,13 +566,21 @@ def _events(text):
 def parse_events(text):
     """PHPUnit's verbose event log: {"tests": {test id: [issue]}, "runner": [(category, message, None)], "hooks":
     [(suite, method, outcome, message)], "skipped_suites": [(class, reason)], "finished": the exit PHPUnit ended with
-    or None, "aborted": a stopOn setting stopped it, "ended": the tests that ended (finished, or errored or failed in
-    their preparation), "order": {class: the ids of its tests as they ended}}; an issue is {kind, category, message, place, trigger, ignored}: a deprecation's `trigger` self,
+    or None, "aborted": a stopOn setting stopped it, "ended": the tests with an outcome (finished, settled before they
+    ran: skipped or incomplete, or errored or failed in their preparation), each once, "order": {class: the ids of its tests as they ended}}; an issue is {kind, category, message, place, trigger, ignored}: a deprecation's `trigger` self,
     direct, indirect or unknown (PHPUnit's IssueTrigger)."""
     found = {"tests": {}, "runner": [], "hooks": [], "skipped_suites": [], "finished": None, "aborted": False,
              "ended": 0, "order": {}}
-    suites = []
+    suites, ended = [], set()
     for head, message in _events(text):
+        match = OUTCOME_RE.match(head)
+        if match and match.group(1) not in ended:
+            # a test with an outcome, once: one that ended, or one PHPUnit settled before it ran (skipped for a
+            # dependency, skipped or incomplete in setUp(), whose `Test Finished` never comes), or whose setUp()
+            # failed (`Test Preparation Failed` and `Test Finished` both): the JUnit report has a case for each
+            ended.add(match.group(1))
+            found["ended"] += 1
+            found["order"].setdefault(match.group(1).split("::", 1)[0], []).append(match.group(1))
         match = EVENT_RE.match(head)
         if match:
             category = CATEGORIES.get(match.group(1))
@@ -568,7 +589,8 @@ def parse_events(text):
             issue = {"kind": match.group(1), "category": category, "message": message,
                      "place": (match.group(3), int(match.group(4))) if match.group(3) else None,
                      "trigger": _trigger(trigger) if category == "deprecation" else None,
-                     "ignored": next((d for d in details if d in IGNORED_MARKS), None)}
+                     "ignored": ", ".join(d for d in details if d in IGNORED_MARKS) or None,
+                     "marks": [d for d in details if d in IGNORED_MARKS]}
             if category:
                 found["tests"].setdefault(test_id, []).append(issue)
             continue
@@ -593,11 +615,7 @@ def parse_events(text):
         if match:
             found["skipped_suites"].append((match.group(1), match.group(2)))
             continue
-        if head.startswith(("Test Finished (", "Test Preparation Errored (", "Test Preparation Failed (")):
-            found["ended"] += 1
-            test_id = head[head.index("(") + 1:-1] if head.endswith(")") else ""
-            found["order"].setdefault(test_id.split("::", 1)[0], []).append(test_id)
-        elif head == "Test Runner Execution Aborted":
+        if head == "Test Runner Execution Aborted":
             found["aborted"] = True
         else:
             match = FINISHED_RE.match(head)
@@ -663,13 +681,13 @@ def _true(value):
 def _fails(issue, policy, settings):
     """Whether the issue fails the run as PHPUnit counts it: True, False, or None when a <source> setting that filters
     issues, which progon does not follow, decides."""
-    ignored = issue["ignored"]
-    if ignored == "suppressed using operator":
+    marks = issue.get("marks") or []
+    if any(mark != "suppressed using operator" for mark in marks):
+        return False  # ignored by the test, a filter or the baseline: never counted, suppressed or not
+    if marks:
         setting = SUPPRESSION_SETTINGS.get(issue.get("kind"))
         if not (setting and _true(settings.get("source." + setting))):
             return False
-    elif ignored:
-        return False
     category = issue["category"]
     if any(category in categories and _true(settings.get("source." + name)) for name, categories in RESTRICTING.items()):
         return None

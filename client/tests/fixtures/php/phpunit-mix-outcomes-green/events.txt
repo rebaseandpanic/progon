@@ -1,0 +1,27 @@
+[00:00:00.000059902 / 00:00:00.000059902] [2960928 bytes] PHPUnit Started (PHPUnit 13.4.8 using PHP 8.6.0 (cli) on Linux)
+[00:00:00.055394719 / 00:00:00.055334817] [18637736 bytes] Test Runner Configured
+[00:00:00.055443279 / 00:00:00.000048560] [18637736 bytes] Bootstrap Finished (/work/repo/vendor/autoload.php)
+[00:00:00.055838707 / 00:00:00.000395428] [18637736 bytes] Event Facade Sealed
+[00:00:00.056664568 / 00:00:00.000825861] [18936064 bytes] Test Suite Loaded (2 tests)
+[00:00:00.056746621 / 00:00:00.000082053] [18936064 bytes] Test Runner Started
+[00:00:00.056800141 / 00:00:00.000053520] [18937040 bytes] Test Suite Sorted
+[00:00:00.056826329 / 00:00:00.000026188] [18937144 bytes] Test Runner Execution Started (2 tests)
+[00:00:00.056850464 / 00:00:00.000024135] [18937144 bytes] Test Suite Started (CLI Arguments, 2 tests)
+[00:00:00.056911649 / 00:00:00.000061185] [18939288 bytes] Test Suite Started (Sample\Tests\Outcomes\SetUpSkipTest, 1 test)
+[00:00:00.057021754 / 00:00:00.000110105] [18991488 bytes] Test Preparation Started (Sample\Tests\Outcomes\SetUpSkipTest::testA)
+[00:00:00.057090683 / 00:00:00.000068929] [18991488 bytes] Before Test Method Called (Sample\Tests\Outcomes\SetUpSkipTest::setUp)
+[00:00:00.057111682 / 00:00:00.000020999] [18991488 bytes] Before Test Method Finished:
+                                                           - Sample\Tests\Outcomes\SetUpSkipTest::setUp
+[00:00:00.057132111 / 00:00:00.000020429] [18991488 bytes] Test Skipped (Sample\Tests\Outcomes\SetUpSkipTest::testA)
+                                                           setUp says Skip
+[00:00:00.057220235 / 00:00:00.000088124] [18991488 bytes] Test Suite Finished (Sample\Tests\Outcomes\SetUpSkipTest, 1 test)
+[00:00:00.057263786 / 00:00:00.000043551] [18991488 bytes] Test Suite Started (Sample\Tests\Outcomes\PassesTest, 1 test)
+[00:00:00.057330751 / 00:00:00.000066965] [18999352 bytes] Test Preparation Started (Sample\Tests\Outcomes\PassesTest::testPasses)
+[00:00:00.057365736 / 00:00:00.000034985] [18967072 bytes] Test Prepared (Sample\Tests\Outcomes\PassesTest::testPasses)
+[00:00:00.057405861 / 00:00:00.000040125] [18967536 bytes] Test Passed (Sample\Tests\Outcomes\PassesTest::testPasses)
+[00:00:00.057446517 / 00:00:00.000040656] [18967536 bytes] Test Finished (Sample\Tests\Outcomes\PassesTest::testPasses)
+[00:00:00.057484477 / 00:00:00.000037960] [18967536 bytes] Test Suite Finished (Sample\Tests\Outcomes\PassesTest, 1 test)
+[00:00:00.057508512 / 00:00:00.000024035] [18967536 bytes] Test Suite Finished (CLI Arguments, 2 tests)
+[00:00:00.057530093 / 00:00:00.000021581] [18967536 bytes] Test Runner Execution Finished
+[00:00:00.057639987 / 00:00:00.000109894] [18967536 bytes] Test Runner Finished
+[00:00:00.057743050 / 00:00:00.000103063] [18967536 bytes] PHPUnit Finished (Shell Exit Code: 0)

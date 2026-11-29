@@ -1,0 +1,32 @@
+PHPUnit 13.4.8 by Sebastian Bergmann and contributors.
+
+Runtime:       PHP 8.6.0
+Configuration: /work/repo/source.xml
+
+##teamcity[testCount count='2' flowId='135']
+##teamcity[testSuiteStarted name='/work/repo/source.xml' flowId='135']
+##teamcity[testSuiteStarted name='mix' flowId='135']
+##teamcity[testSuiteStarted name='Sample\Tests\Mix\IssuesTest' locationHint='php_qn:///work/repo/tests/Mix/IssuesTest.php::\Sample\Tests\Mix\IssuesTest' flowId='135']
+##teamcity[testStarted name='testNotice' locationHint='php_qn:///work/repo/tests/Mix/IssuesTest.php::\Sample\Tests\Mix\IssuesTest::testNotice' flowId='135']
+##teamcity[testFinished name='testNotice' duration='0' flowId='135']
+##teamcity[testStarted name='testSuppressed' locationHint='php_qn:///work/repo/tests/Mix/IssuesTest.php::\Sample\Tests\Mix\IssuesTest::testSuppressed' flowId='135']
+##teamcity[testFinished name='testSuppressed' duration='0' flowId='135']
+##teamcity[testSuiteFinished name='Sample\Tests\Mix\IssuesTest' flowId='135']
+##teamcity[testSuiteFinished name='mix' flowId='135']
+##teamcity[testSuiteFinished name='/work/repo/source.xml' flowId='135']
+Time: 00:00.002, Memory: 20.00 MB
+
+1 test triggered 1 notice:
+
+1) /work/repo/src/Calc.php:36
+chatty() talks
+
+Triggered by:
+
+* Sample\Tests\Mix\IssuesTest::testNotice
+  /work/repo/tests/Mix/IssuesTest.php:21
+
+OK, but there were issues!
+Tests: 2, Assertions: 2, Notices: 1.
+
+1 issue was ignored by baseline.

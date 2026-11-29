@@ -1,0 +1,3 @@
+file source.xml
+failOnDeprecation=true
+source.ignoreSuppressionOfDeprecations=true
