@@ -269,7 +269,9 @@ connect to `1.1.1.1:443` must fail. Real tokens and real endpoints never go into
   rewrites stops such a run; for gomutants and Cosmic Ray what `prepare` rewrites is on both sides of the diff, not
   part of the change; gomutants and Cosmic Ray need git in the image (Stryker.NET only for named targets with
   `--since` and for `--baseline`), and a change that does not revert on the snapshot fails at stage `since`.
-  StrykerJS's incremental options are progon's: `options.args` with `--incremental` or `--incrementalFile` is refused),
+  StrykerJS's incremental options are progon's: `--incremental` or `--incrementalFile` in `options.args` or
+  `options.command` is refused; for Stryker.NET `--since` and `--with-baseline` there always, `--mutate` in a diff
+  or target run, and a YAML `stryker-config` in any run;
   `--split N|auto` (parallel runs as one group; `auto` picks N from the speed of the earlier runs),
   `progon show <run> --survived`. Targets are checked before any grant: one that matches no file fails at once,
   also in `progon check`; paths work as `src/Auth/X.cs` and as `Auth/X.cs` (relative to `workdir`; Stryker.NET gets them as full

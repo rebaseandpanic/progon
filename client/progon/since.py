@@ -76,9 +76,9 @@ BASE_TAG = "progon-since-base"
 LITERAL_PATHSPECS = {"GIT_LITERAL_PATHSPECS": "1"}
 
 
-def _git(repo, *args, ok=(0,)):
+def _git(repo, *args, ok=(0,), env=None):
     result = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, check=False,
-                            env=dict(os.environ, **LITERAL_PATHSPECS))
+                            env=dict(os.environ, **LITERAL_PATHSPECS, **(env or {})))
     if result.returncode not in ok:
         lines = result.stderr.decode(errors="replace").strip().splitlines()
         raise ProgonError("snapshot", "%s: git %s failed: %s" % (repo, args[0], lines[-1] if lines else result.returncode))
@@ -140,10 +140,50 @@ def compute(profile, ref, secret=None, only=None):
                          "name another base with --since REF, or run with --full" % (ref, repo))
     base = fork.stdout.decode().strip()
     in_snapshot = set(n for n in list_files(repo) if not excluded(n, source["exclude"]))
-    # --no-renames: a moved file's old path is part of the change too, so the base keeps the file there.
-    tracked = [n for n in _git(repo, "diff", "--relative", "--no-renames", "--name-only", "-z", base).decode(
-        errors="surrogateescape").split("\0") if n]
     untracked = [n for n in _git(repo, "ls-files", "-z", "--others", "--exclude-standard").decode(
+        errors="surrogateescape").split("\0") if n]
+    new_files = sorted(n for n in untracked if n in in_snapshot)
+    # The new files of the snapshot go into a copy of the index as intent-to-add, so git's diff sees them as files
+    # of the working tree: a file moved with plain `mv` (its old path gone, its new one untracked) is then a rename
+    # with only its edited lines, as after `git mv`. The repository's own index is never written.
+    with _intent_to_add_index(repo, new_files) as env:
+        return _compute(repo, source, ref, base, in_snapshot, only, secret, env)
+
+
+class _intent_to_add_index:
+    """A temporary copy of the repository's index with `names` added as intent-to-add; the environment that points
+    git at it ({} when there is nothing to add). Removed on exit."""
+
+    def __init__(self, repo, names):
+        self.repo, self.names, self.path = repo, names, None
+
+    def __enter__(self):
+        import shutil
+        import tempfile
+        if not self.names:
+            return {}
+        index = _git(self.repo, "rev-parse", "--git-path", "index").decode(errors="surrogateescape").strip()
+        index = (self.repo / index) if not os.path.isabs(index) else index
+        handle, self.path = tempfile.mkstemp(prefix="progon-index-")
+        os.close(handle)
+        if os.path.exists(index):
+            shutil.copyfile(index, self.path)
+        else:
+            os.unlink(self.path)  # git makes an empty index there
+        env = {"GIT_INDEX_FILE": self.path}
+        _git(self.repo, "add", "--intent-to-add", "--", *self.names, env=env)
+        return env
+
+    def __exit__(self, *exc):
+        if self.path and os.path.exists(self.path):
+            os.unlink(self.path)
+
+
+def _compute(repo, source, ref, base, in_snapshot, only, secret, env):
+    # --no-renames: a moved file's old path is part of the change too, so the base keeps the file there.
+    tracked = [n for n in _git(repo, "diff", "--relative", "--no-renames", "--name-only", "-z", base, env=env).decode(
+        errors="surrogateescape").split("\0") if n]
+    untracked = [n for n in _git(repo, "ls-files", "-z", "--others", "--exclude-standard", env=env).decode(
         errors="surrogateescape").split("\0") if n]
     changed = sorted(n for n in tracked if n in in_snapshot or not (repo / n).exists() and not excluded(n, source["exclude"]))
     new_files = sorted(n for n in untracked if n in in_snapshot)
@@ -159,10 +199,11 @@ def compute(profile, ref, secret=None, only=None):
     removed = {}
     renames = {}
     if changed:
-        patch += _git(repo, "diff", "--relative", "--no-renames", "--binary", "--full-index", base, "--", *changed)
+        patch += _git(repo, "diff", "--relative", "--no-renames", "--binary", "--full-index", base, "--", *changed,
+                      env=env)
         # The lines git reports in the repository: a moved file counts only its edited lines.
         unified = _git(repo, "-c", "core.quotePath=false", "diff", "--relative", "--find-renames", "--unified=0",
-                       "--no-color", "--no-ext-diff", base, "--", *changed)
+                       "--no-color", "--no-ext-diff", base, "--", *changed, env=env)
         old_path = current = None
         for raw in unified.split(b"\n"):
             if raw.startswith(b"--- "):

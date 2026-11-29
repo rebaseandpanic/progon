@@ -797,27 +797,40 @@ class StrykerNetBaselineScriptTest(ScriptCase):
         self.assertIn("git", stream)  # names what is missing
 
 
-    def test_a_file_prepare_rewrote_stops_a_run_of_spans_before_the_tool(self):
-        (self.root / "repo" / ".progon-run").mkdir(parents=True, exist_ok=True)
-        (self.root / "repo" / ".progon-run" / "stryker-span-0").write_bytes(b"class Changed {}\n")  # as uploaded
-        selection = {"targets": ["sub/Changed.cs{0..17}"], "mode": "diff",
-                     "since": {"ref": "main", "base": "abc", "spans": {"sub/Changed.cs{0..17}": 1},
-                               "span_files": ["sub/Changed.cs"], "passthrough": []}}
-        for prepare, started in ((["printf '// a header\\n' | cat - Changed.cs > x && mv x Changed.cs"], False),
-                                 ([], True)):
-            with self.subTest(prepare=prepare):
+    def test_a_part_whose_file_prepare_rewrote_stops_and_the_other_part_runs(self):
+        from progon.adapters.stryker_net import posix_cksum
+        sources = {"sub/A.cs": b"class A {}\n", "sub/B.cs": b"class B {}\n"}
+        sums = {path: "%d %d" % posix_cksum(data) for path, data in sources.items()}
+        prepare = ["printf '// a header\\n' | cat - B.cs > x && mv x B.cs"]  # rewrites B.cs only
+        for path, started in (("sub/A.cs", True), ("sub/B.cs", False)):
+            with self.subTest(part=path):
                 shutil.rmtree(self.root / "results", ignore_errors=True)
-                (self.root / "repo" / "sub" / "Changed.cs").write_text("class Changed {}\n")
+                for name, data in sources.items():
+                    (self.root / "repo" / name).write_bytes(data)
+                selection = {"targets": [path + "{0..11}"], "mode": "diff",
+                             "since": {"ref": "main", "base": "abc", "spans": {path + "{0..11}": 1}, "span_sums": sums,
+                                       "passthrough": []}}
                 profile = NetProfile(self.tool)
                 profile.prepare = prepare
                 text = generate(profile, self.adapter, selection, "demo-mutation-20260101-000000-abcd",
                                 "stryker-net", paths=self.paths)
                 (self.root / "run.sh").write_text(text)
                 subprocess.run(["sh", str(self.root / "run.sh")], capture_output=True, text=True, timeout=60)
-                self.assertEqual(self.seen.exists(), started)
+                self.assertEqual(self.seen.exists(), started)  # only the part of the rewritten file stops
+                stages = [line.split("\t")[:3] for line in
+                          (self.root / "results/progon/stages.tsv").read_text().splitlines()]
                 if not started:
-                    self.assertEqual((self.root / "results" / "progon" / "test-exit").read_text().strip(), "1")
-                    self.assertIn("sub/Changed.cs", (self.root / "results" / "stryker-net" / "stream.log").read_text())
+                    self.assertEqual(stages[-1], ["test", "done", "1"])
+                    self.assertIn("sub/B.cs", (self.root / "results" / "stryker-net" / "stream.log").read_text())
+
+    def test_a_file_that_changed_after_the_spans_were_counted_is_refused_at_the_snapshot(self):
+        from progon.adapters.stryker_net import posix_cksum
+        from progon.errors import UsageError
+        (self.root / "repo" / "sub" / "A.cs").write_bytes(b"class A { int x; }\n")
+        selection = {"targets": ["sub/A.cs{0..11}"], "mode": "diff",
+                     "since": {"span_sums": {"sub/A.cs": "%d %d" % posix_cksum(b"class A {}\n")}}}
+        with self.assertRaises(UsageError):
+            self.adapter.snapshot_extras(NetProfile(self.tool), selection, self.root / "repo")
 
 
 # A stand-in for `npx stryker run`: the argv it got, whether the incremental file it is told about exists when it

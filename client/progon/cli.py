@@ -150,14 +150,15 @@ def _resolve(config, project, kind, options, narrowing):
     secret = secret_of(config.netrc_file, "run.netrc_file")
     refuse_secret(profile.sources, secret)  # early, for `check` too; the snapshot checks each file it copies
     selection = adapter.parse_narrowing(narrowing, profile)
+    if adapter.kind == "mutation":
+        # What decides the run's mutants, for an adapter that must keep a tool's own config and options from changing
+        # it, and tell the profile's targets from named ones.
+        selection["mode"] = "targets" if narrowing else "full" if options.get("full") else "diff"
+        adapter.check_mode(selection, profile)  # before the diff: a conflict is never "nothing to do"
     if adapter.kind == "mutation" and selection.get("targets"):
         selection = _check_targets(profile, adapter, selection)
     _check_mode_flags(profile, adapter, options, narrowing)  # before the diff: a wrong flag is never "nothing to do"
     since = _since(profile, adapter, options, narrowing, secret)
-    if adapter.kind == "mutation":
-        # What decides the run's mutants, for an adapter that must keep a tool's own config from changing it, and
-        # tell the profile's targets from named ones.
-        selection["mode"] = "targets" if narrowing else "diff" if since is not None else "full"
     if since is not None:
         selection = adapter.apply_since(selection, since, profile)
         from .since import refuse_secret_in_patch, sends_patch

@@ -175,6 +175,10 @@ class MutationAdapter(Adapter):
                 raise UsageError("%s: unknown narrowing argument %s" % (self.name, token))
         return {"targets": list(args) or list(profile.selection["default"]), "since": None}
 
+    def check_mode(self, selection, profile):
+        """Refuse what the profile's options would change of the run's mode (`selection["mode"]`: "diff", "targets"
+        or "full"); raise UsageError. Default: nothing to refuse."""
+
     def check_targets(self, selection, profile, files, hidden):
         """Fail on a target that matches nothing in the snapshot. Returns (selection, notes).
 
