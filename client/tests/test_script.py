@@ -221,35 +221,61 @@ class ScriptTest(ScriptCase):
         self.assertEqual((self.root / "results/progon/phase.txt").read_text(), "done\n")
 
     def runtime_dir_seen(self, profile_env=None, outer=None, block=False):
-        """What a prepare step sees of XDG_RUNTIME_DIR, and its mode, for a run without one in its environment unless
-        `outer` gives it, with `profile_env` in the profile's env."""
+        """What a prepare step and the test stage see of XDG_RUNTIME_DIR (`unset` without it), and the directory's mode
+        (None when there is none), for a run whose environment has none unless `outer` gives one, with `profile_env` in
+        the profile's env."""
         import os
+        import stat
+
+        class RuntimeAdapter(FakeAdapter):
+            def test_fragment(self, profile, selection, ctx):
+                return "\n".join(['mkdir -p "%s"' % ctx.report_dir,
+                                  'printf "%%s" "${XDG_RUNTIME_DIR-unset}" > "%s/xdg.txt"' % ctx.report_dir,
+                                  "printf '0\\n' > \"%s\"" % ctx.exit_file])
         profile = Profile()
         profile.env = dict(profile.env, **(profile_env or {}))
-        profile.prepare = ['printf "%s" "${XDG_RUNTIME_DIR:-unset}" > xdg.txt',
-                           'if [ -d "${XDG_RUNTIME_DIR:-/nonexistent}" ]; then stat -c %a "$XDG_RUNTIME_DIR"; fi > mode.txt']
-        env = {k: v for k, v in os.environ.items() if k != "XDG_RUNTIME_DIR"}
+        profile.prepare = ['printf "%s" "${XDG_RUNTIME_DIR-unset}" > xdg.txt']
+        env = {k: v for k, v in os.environ.items() if k not in ("XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS")}
         env.update(outer or {})
         if block:
             Path(self.paths.scratch).mkdir(parents=True)
             (Path(self.paths.scratch) / "runtime").write_text("a file in its place")
-        code, _ = self.run_script(profile, FakeAdapter(0), env=env)
+        code, _ = self.run_script(profile, RuntimeAdapter(0), env=env)
         self.assertEqual(code, 0)
-        sub = self.root / "repo" / "sub"
-        return (sub / "xdg.txt").read_text(), (sub / "mode.txt").read_text().strip()
+        prepared = (self.root / "repo" / "sub" / "xdg.txt").read_text()
+        tested = (self.root / "results" / "fake" / "xdg.txt").read_text()
+        self.assertEqual(prepared, tested)  # one directory for every stage
+        mode = None
+        if prepared not in ("unset", "") and Path(prepared).is_dir():
+            mode = stat.S_IMODE(Path(prepared).stat().st_mode)
+        return prepared, mode
 
-    def test_a_run_has_a_runtime_directory_of_its_own_unless_one_is_named(self):
-        # the runner's uid has no passwd entry in most images: a tool that finds its runtime directory through it
-        # (the .NET 8 SDK's named mutexes) gets this one
-        self.assertEqual(self.runtime_dir_seen(), ("%s/runtime" % self.paths.scratch, "700"))
-        self.assertEqual(self.runtime_dir_seen(profile_env={"XDG_RUNTIME_DIR": "/profile/xdg"}), ("/profile/xdg", ""))
-
-    def test_an_image_s_runtime_directory_stays_and_one_that_cannot_be_made_is_none(self):
-        self.assertEqual(self.runtime_dir_seen(outer={"XDG_RUNTIME_DIR": "/image/xdg"}), ("/image/xdg", ""))
+    def fresh(self):
         shutil.rmtree(self.root / "repo" / "sub")
         (self.root / "repo" / "sub").mkdir()
         shutil.rmtree(self.paths.scratch, ignore_errors=True)
-        self.assertEqual(self.runtime_dir_seen(block=True), ("unset", ""))
+        shutil.rmtree(self.root / "results" / "fake", ignore_errors=True)
+
+    def test_a_run_has_a_runtime_directory_of_its_own_unless_one_is_named(self):
+        # the runner's uid has no passwd entry in most images: a tool that finds its runtime directory through it
+        # (the .NET 8 SDK's named mutexes) gets this one, in every stage
+        self.assertEqual(self.runtime_dir_seen(), ("%s/runtime" % self.paths.scratch, 0o700))
+        cases = [({"profile_env": {"XDG_RUNTIME_DIR": "/profile/xdg"}}, "/profile/xdg"),
+                 ({"outer": {"XDG_RUNTIME_DIR": "/image/xdg"}}, "/image/xdg"),  # the image's
+                 # both: the profile's
+                 ({"profile_env": {"XDG_RUNTIME_DIR": "/profile/xdg"}, "outer": {"XDG_RUNTIME_DIR": "/image/xdg"}},
+                  "/profile/xdg"),
+                 ({"profile_env": {"XDG_RUNTIME_DIR": ""}}, ""),  # empty: kept so, the runner sets none
+                 # a session bus the environment names: systemd's user scope would read the variable first
+                 ({"outer": {"DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/bus"}}, "unset")]
+        for given, expected in cases:
+            with self.subTest(given=given):
+                self.fresh()
+                self.assertEqual(self.runtime_dir_seen(**given)[0], expected)
+                self.assertFalse((Path(self.paths.scratch) / "runtime").exists())
+
+    def test_a_runtime_directory_that_cannot_be_made_is_none(self):
+        self.assertEqual(self.runtime_dir_seen(block=True), ("unset", None))
 
     def run_with_fixture(self, mode, ready_timeout, prepare=(), networks=None, extra_env=None, ready=("pg_isready",)):
         bin_dir = self.root / "bin"

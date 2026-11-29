@@ -5,7 +5,9 @@ with what their tests are designed to give. Fixtures in `client/tests/fixtures/`
 recorded report; this set proves that it still works with the tools as they are today: it uses the **latest**
 versions of the test libraries and mutation tools, never pinned ones (an external project pinned by commit keeps the versions its sources
 resolve, checked exactly), and every run prints the versions it used.
-A break on a new version is a finding: the adapter is fixed, not the version pinned.
+A break on a new version is a finding: the adapter is fixed, not the version pinned. One exception: the Stryker.NET
+rows on the .NET 8 and 9 SDKs (`stryker-net` `mutation8`, `mutation9`) install dotnet-stryker 4.16.0, the newest
+release whose tool runs on net8.0 (5.x ships for net10.0 only).
 
 ```sh
 e2e/run.sh                         # the whole set, once over the pool

@@ -21,6 +21,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 - Fixed: a gomutants target ending in `.go` is what the go tool takes it for: a file when that path from workdir is a regular file (`main.go`, `main.go:3-9` of the root package: its line range was refused, and the file alone went to the tool as an import path, which measured no mutant), a package when it is a directory (`./codec.go`), else an import path (`example.com/m/x.go`, even when a path from the repository root names a file); a file the go tool leaves out of every package (`_generated.go`) is refused instead of mutating its directory's package (progon-55)
 
 - Fixed: every stage has `XDG_RUNTIME_DIR` (a directory of the run's own, mode 0700) unless the image or the profile names one: the run's uid has no passwd entry in most images, and the .NET 8 SDK's named mutexes look the user's runtime directory up through it, so its first `dotnet` command failed with `NuGet-Migrations` (progon-59)
+- Fixed: every stage has `XDG_RUNTIME_DIR` (a directory of the run's own, mode 0700) unless the image or the profile names one: the run's uid has no passwd entry in most images, and the .NET 8 SDK's named mutexes look the user's runtime directory up through it, so its first `dotnet` command failed with `NuGet-Migrations`; not when the environment names a session bus (`DBUS_SESSION_BUS_ADDRESS`: systemd's user scope reads `XDG_RUNTIME_DIR` first), and an empty `XDG_RUNTIME_DIR` of the profile keeps it unset (progon-59)
 
 ### 0.11.1 - 2026-11-29
 
