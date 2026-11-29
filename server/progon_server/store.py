@@ -35,6 +35,14 @@ from .errors import ProgonError
 
 MAX_EVENTS = 128
 MESSAGE_LIMIT = 500
+# The broker's refusal of a run's Docker request; `broker_refusal = "fail"` of a client ends the run at the first one
+# that is not routine. The client's rule of routine (diagnostics.py), kept here so that no newer event pushes the
+# first refusal that counts out of the kept history: a client of any release reads it from `events`.
+REFUSAL_KIND = "broker_refusal"
+ROUTINE_REFUSAL_CODES = ("client_disconnected", "not_found")
+# An HTTP/2 connection the broker answered without serving it (broker/serve.py): no refusal, and recorded once per
+# grant while kept, so that a client reconnecting many times does not fill the history.
+HTTP2_KIND = "broker_http2"
 MAX_CONTAINER_STATES = 128
 MARKER_LIMIT = 4096
 # Docker states in which a container has no exit code of its own yet.
@@ -371,8 +379,18 @@ def make_event(now, kind, code=None, http_status=None, message=""):
             "message": str(message)[:MESSAGE_LIMIT]}
 
 
+def counted_refusal(event):
+    """Whether `event` is a refusal a client counts: not routine (ROUTINE_REFUSAL_CODES, or the Docker CLI's ping)."""
+    if event.get("kind") != REFUSAL_KIND or event.get("code") in ROUTINE_REFUSAL_CODES:
+        return False
+    # message: `<METHOD> <route>: <reason>`; the route has no API version prefix.
+    request = str(event.get("message") or "").split(":", 1)[0].split()
+    return not (len(request) == 2 and request[1] == "/_ping")
+
+
 def add_event(grant, event):
-    """Append an event to an in-memory grant, keeping the newest MAX_EVENTS."""
+    """Append an event to an in-memory grant, keeping the newest MAX_EVENTS and, past them, the first refusal a client
+    counts (counted_refusal) where it stands: the run's verdict may rest on it."""
     clean = {
         "at": event.get("at"),
         "kind": str(event.get("kind", "")),
@@ -383,7 +401,13 @@ def add_event(grant, event):
     events = grant.setdefault("events", [])
     events.append(clean)
     if len(events) > MAX_EVENTS:
-        del events[: len(events) - MAX_EVENTS]
+        pinned = next((index for index, kept in enumerate(events) if counted_refusal(kept)), None)
+        excess = len(events) - MAX_EVENTS
+        if pinned is not None and pinned < excess:
+            del events[pinned + 1: excess + 1]
+            del events[:pinned]
+        else:
+            del events[:excess]
         grant["events_dropped"] = True
 
 
@@ -463,6 +487,20 @@ def append_container_state(root, gid, info):
             return
         keep_container_state(grant, container_state(info, gid, time.time()))
         write_grant(root, grant)
+
+
+def append_event_once(root, gid, event):
+    """append_event, unless the grant's kept events already have one of `event`'s kind. Returns whether it did."""
+    with grant_lock(root, gid):
+        grant = read_grant(root, gid)
+        if grant is None or any(kept.get("kind") == event.get("kind") for kept in grant.get("events") or ()):
+            return False
+        event = dict(event)
+        if not event.get("at"):
+            event["at"] = iso(time.time())
+        add_event(grant, event)
+        write_grant(root, grant)
+        return True
 
 
 def append_event(root, gid, event):

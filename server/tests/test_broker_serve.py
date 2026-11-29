@@ -93,7 +93,9 @@ def receive_all(sock):
         data += chunk
 
 
-class ServeTest(unittest.TestCase):
+class ServeCase(unittest.TestCase):
+    """A broker server over a fake daemon; no tests of its own, so a subclass runs only its own."""
+
     def setUp(self):
         self.root = make_root()
         self.addCleanup(remove_root, self.root)
@@ -121,6 +123,9 @@ class ServeTest(unittest.TestCase):
         head, _, body = receive_all(sock).partition(b"\r\n\r\n")
         return head.decode().split("\r\n")[0], body
 
+
+
+class ServeTest(ServeCase):
     def test_the_socket_is_open_to_the_server_user_and_its_group_only(self):
         # The run container has the server's uid or its group; another user of the host may not drive the grant.
         info = os.stat(self.socket_path)
@@ -405,9 +410,9 @@ def literal_fields(block):
 GRPC_HEADERS_BLOCK = b"\x83\x86\x44\x0bopaque-path"
 
 
-class Http2Test(ServeTest):
+class Http2Test(ServeCase):
     """An h2c (HTTP/2 prior knowledge) connection on the broker's socket: answered like an engine without the service,
-    never relayed to the daemon, and recorded as no refusal."""
+    never relayed to the daemon, bounded, and recorded as no refusal."""
 
     def h2_exchange(self, frames):
         sock = self.connect()
@@ -428,22 +433,39 @@ class Http2Test(ServeTest):
                          ("200", "application/grpc", "12"))
         self.assertEqual(replies[-1][0:3], (7, 0, 0))  # GOAWAY last
         self.assertEqual(replies[-1][3], stream.to_bytes(4, "big") + b"\x00\x00\x00\x00")  # NO_ERROR, this stream
+        self.assertEqual(self.daemon.received, [])
+
+    def assert_goaway(self, replies, error):
+        self.assertEqual(replies[-1][0], 7)
+        self.assertEqual(replies[-1][3][4:], error.to_bytes(4, "big"))
+        self.assertNotIn(1, [r[0] for r in replies])  # no answer
+        self.assertEqual(self.daemon.received, [])
 
     def test_a_grpc_request_is_answered_unimplemented_and_is_no_refusal(self):
         replies = self.h2_exchange(h2_frame(4, 0, 0) + h2_frame(6, 0, 0, b"pingpong")
                                    + h2_frame(1, 0x5, 1, GRPC_HEADERS_BLOCK))
         self.assert_answered_unimplemented(replies, 1)
         self.assertIn((6, 1, 0, b"pingpong"), replies)  # PING acknowledged with its payload
-        self.assertEqual(self.daemon.received, [])
         events = self.events()
         self.assertEqual([e["kind"] for e in events], ["broker_http2"])
         self.assertEqual((events[0]["code"], events[0]["http_status"]), ("grpc_unimplemented", None))
         self.assertIn("answered UNIMPLEMENTED", events[0]["message"])
 
     def test_a_header_block_in_continuation_frames_is_answered_once_it_is_complete(self):
-        replies = self.h2_exchange(h2_frame(4, 0, 0) + h2_frame(1, 0x1, 3, GRPC_HEADERS_BLOCK[:3])
-                                   + h2_frame(9, 0x4, 3, GRPC_HEADERS_BLOCK[3:]))
-        self.assert_answered_unimplemented(replies, 3)
+        sock = self.connect()
+        sock.sendall(H2_PREFACE + h2_frame(4, 0, 0) + h2_frame(1, 0x1, 3, GRPC_HEADERS_BLOCK[:3]))
+        received = b""
+        while len(h2_frames(received)) < 2 or len(received) < 18:  # the broker's SETTINGS and the ACK of the client's
+            received += sock.recv(4096)
+        self.assertNotIn(1, [r[0] for r in h2_frames(received)])  # no answer before the block is complete
+        sock.sendall(h2_frame(9, 0x4, 3, GRPC_HEADERS_BLOCK[3:]))
+        self.assert_answered_unimplemented(h2_frames(received + receive_all(sock)), 3)
+
+    def test_later_connections_of_the_grant_are_answered_and_not_recorded_again(self):
+        for _ in range(3):
+            self.assert_answered_unimplemented(
+                self.h2_exchange(h2_frame(4, 0, 0) + h2_frame(1, 0x5, 1, GRPC_HEADERS_BLOCK)), 1)
+        self.assertEqual([e["kind"] for e in self.events()], ["broker_http2"])
 
     def test_a_client_that_leaves_after_the_preface_is_no_refusal(self):
         sock = self.connect()
@@ -458,10 +480,29 @@ class Http2Test(ServeTest):
     def test_a_frame_above_the_advertised_size_ends_the_connection(self):
         # 16384: SETTINGS_MAX_FRAME_SIZE's initial value, the one the broker advertises
         replies = self.h2_exchange(h2_frame(4, 0, 0) + (16384 + 1).to_bytes(3, "big") + b"\x00\x00\x00\x00\x00\x01")
-        self.assertEqual(replies[-1][0], 7)
-        self.assertEqual(replies[-1][3][4:], b"\x00\x00\x00\x06")  # FRAME_SIZE_ERROR
-        self.assertNotIn(1, [r[0] for r in replies])
+        self.assert_goaway(replies, 0x6)  # FRAME_SIZE_ERROR
         self.assertEqual([e["kind"] for e in self.events()], ["broker_http2"])
+
+    def test_a_first_frame_other_than_settings_ends_the_connection(self):
+        self.assert_goaway(self.h2_exchange(h2_frame(1, 0x5, 1, GRPC_HEADERS_BLOCK)), 0x1)  # PROTOCOL_ERROR
+        self.assertIn("first frame not SETTINGS", self.events()[0]["message"])
+
+    def test_the_preface_line_with_another_rest_is_a_malformed_request_line(self):
+        status, payload = self.exchange(b"PRI * HTTP/2.0\r\nHost: x\r\n\r\n")
+        self.assertEqual((status.split(" ")[1], json.loads(payload)["code"]), ("400", "invalid_request"))
+        events = self.events()
+        self.assertEqual([(e["kind"], e["code"]) for e in events], [("broker_refusal", "invalid_request")])
+        self.assertIn("'PRI * HTTP/2.0\\\\x0d\\\\x0aHost: x", events[0]["message"])
+        self.assertEqual(self.daemon.received, [])
+
+    def test_a_client_that_never_sends_a_request_is_ended_at_the_deadline(self):
+        # the deadline is absolute: a deadline of 0 has passed when the first frame is awaited
+        with mock.patch.object(serve, "H2_REQUEST_SECONDS", 0, create=True):  # created on a broker without it
+            sock = self.connect()
+            sock.sendall(H2_PREFACE)  # and nothing more, the connection left open
+            replies = h2_frames(receive_all(sock))
+        self.assert_goaway(replies, 0x0)
+        self.assertIn("no request within 0 s", self.events()[0]["message"])
 
     def test_a_malformed_request_line_is_refused_with_its_beginning_escaped(self):
         status, payload = self.exchange(b"\x16\x03\x01\\ " + b"A" * 80 + b"\r\n\r\n")
@@ -470,6 +511,60 @@ class Http2Test(ServeTest):
         self.assertEqual([e["kind"] for e in events], ["broker_refusal"])
         shown = "\\x16\\x03\\x01\\x5c " + "A" * 59 + "..."  # 64 characters of the line, then the mark
         self.assertEqual(events[0]["message"], "- -: Malformed request line %r" % shown)
+
+
+class ReleaseSignal(threading.BoundedSemaphore):
+    """A semaphore that tells when a slot is given back: the server closes a connection before it releases its
+    slot, so the client's EOF does not say the slot is free."""
+
+    def __init__(self, value):
+        super().__init__(value)
+        self.released = threading.Event()
+
+    def release(self, n=1):
+        super().release(n)
+        self.released.set()
+
+
+class Http2SlotTest(ServeCase):
+    """One slot of short requests: an h2c client that never stops sending gives it back."""
+
+    def setUp(self):
+        patcher = mock.patch.object(serve, "REQUEST_CONNECTIONS", 1)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        super().setUp()
+        self.server.request_slots = ReleaseSignal(1)
+
+    events = Http2Test.events
+    assert_goaway = Http2Test.assert_goaway
+
+    def test_a_client_that_keeps_sending_frees_its_slot_and_short_requests_go_on(self):
+        sock = self.connect()
+        sock.sendall(H2_PREFACE + h2_frame(4, 0, 0))
+        flood = h2_frame(8, 0, 0, b"\x00\x00\x00\x01") * 1000  # WINDOW_UPDATEs, never a request
+        stopped = False
+        try:  # until the broker stops reading (past its byte limits it closes), at most 32 times its limits
+            for _ in range(32 * (256 + 64) * 1024 // len(flood)):  # the broker's limits: 256 KiB, then 64 KiB
+                sock.sendall(flood)
+        except (BrokenPipeError, ConnectionResetError):
+            stopped = True
+        self.assertTrue(stopped, "the broker kept reading what the client sent")
+        replies = b""
+        try:  # what the broker sent before it closed is read first; a reset can only follow it
+            while True:
+                data = sock.recv(65536)
+                if not data:
+                    break
+                replies += data
+        except ConnectionResetError:
+            pass
+        self.assert_goaway(h2_frames(replies), 0xb)  # ENHANCE_YOUR_CALM
+        self.assertIn("more than %d bytes" % serve.H2_REQUEST_BYTES, self.events()[0]["message"])
+        # the one slot of short requests is free again
+        self.assertTrue(self.server.request_slots.released.wait(600))  # a hang guard, never what is asserted
+        status, body = self.exchange(b"GET /v1.43/_ping HTTP/1.1\r\nHost: docker\r\n\r\n")
+        self.assertEqual((status, body), ("HTTP/1.1 200 OK", b"OK"))
 
 
 class StreamClassTest(unittest.TestCase):

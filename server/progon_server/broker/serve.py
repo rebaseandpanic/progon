@@ -72,20 +72,24 @@ log = logging.getLogger("progon.broker")
 # HTTP/2 with prior knowledge (h2c): gRPC clients of the Docker socket open their connection with this preface
 # instead of a request line (compose 5.8 asks the engine's jobs API, /org.mobyproject.extension.jobs.api.v0.Jobs/List,
 # when a stack goes down). The broker serves the Docker API over HTTP/1.1 only and never relays such a connection
-# to the daemon: a gRPC stream would pass its policy. It answers each stream like an engine without that service,
-# gRPC status UNIMPLEMENTED, so the client gets one definite answer and goes on: closing the connection or a 400
-# makes grpc-go reconnect with backoff for as long as its operation lasts, GOAWAY HTTP_1_1_REQUIRED makes it
-# reconnect at once without end. The answer is no refusal of the run's Docker requests: it is recorded as an event
-# of its own kind (HTTP2_EVENT), which `broker_refusal = "fail"` does not count.
-H2_PREFACE_LINE = "PRI * HTTP/2.0"
-H2_PREFACE_REST = b"\r\nSM\r\n\r\n"
+# to the daemon: a gRPC stream would pass its policy. It answers the connection's first request like an engine
+# without that service, gRPC status UNIMPLEMENTED, then GOAWAY ends the connection: the client gets one definite
+# answer and goes on. Closing the connection or a 400 makes grpc-go reconnect with backoff for as long as its
+# operation lasts, GOAWAY HTTP_1_1_REQUIRED makes it reconnect at once without end. The answer is no refusal of the
+# run's Docker requests: it is an event of its own kind (store.HTTP2_KIND), once per grant, which
+# `broker_refusal = "fail"` does not count. The connection holds a slot of short requests: reading its request and
+# the drain after the answer each have a deadline and a byte limit, whatever the client keeps sending.
+H2_PREFACE = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
 H2_MAX_FRAME = 16384  # SETTINGS_MAX_FRAME_SIZE the broker advertises (the protocol's initial value)
-H2_DRAIN_SECONDS = 5
-HTTP2_EVENT = "broker_http2"
+H2_REQUEST_SECONDS = 10  # from the preface to the answer (compose sends its request at once)
+H2_REQUEST_BYTES = 256 * 1024  # frames read before the answer, headers included
+H2_DRAIN_SECONDS = 2
+H2_DRAIN_BYTES = 64 * 1024
+H2_LAST_WRITE_SECONDS = 1  # the closing GOAWAY of a connection whose deadline has passed
 GRPC_UNIMPLEMENTED = "12"
 _H2_DATA, _H2_HEADERS, _H2_SETTINGS, _H2_PING, _H2_GOAWAY, _H2_CONTINUATION = 0, 1, 4, 6, 7, 9
 _H2_END_STREAM, _H2_ACK, _H2_END_HEADERS = 0x1, 0x1, 0x4
-_H2_NO_ERROR, _H2_PROTOCOL_ERROR, _H2_FRAME_SIZE_ERROR = 0, 1, 6
+_H2_NO_ERROR, _H2_PROTOCOL_ERROR, _H2_FRAME_SIZE_ERROR, _H2_ENHANCE_YOUR_CALM = 0x0, 0x1, 0x6, 0xb
 MALFORMED_SHOWN = 64
 
 
@@ -208,9 +212,10 @@ def _body_limit(method, target):
 
 def read_request(reader, send_continue, admit_large=lambda: None):
     """The request on `reader`; `admit_large` is called before a body above MAX_JSON_BODY is read (it may refuse)."""
-    line = reader.readline(8192).decode("latin-1").rstrip("\r\n")
-    if line == H2_PREFACE_LINE:
+    raw = reader.readline(8192)
+    if raw == H2_PREFACE[:16]:  # `PRI * HTTP/2.0` and CRLF, exactly
         raise Http2Preface()
+    line = raw.decode("latin-1").rstrip("\r\n")
     parts = line.split(" ")
     if len(parts) != 3 or not parts[2].startswith("HTTP/1."):
         raise RequestError(400, "invalid_request", "Malformed request line " + shown_line(line))
@@ -294,57 +299,110 @@ _GRPC_UNIMPLEMENTED_BLOCK = (_hpack_literal(":status", "200") + _hpack_literal("
                              + _hpack_literal("grpc-message", "the progon broker serves the Docker API over HTTP/1.1"))
 
 
-def serve_h2(reader, sock):
-    """Answer an HTTP/2 (h2c) connection whose preface line `read_request` met: the first complete request (HEADERS,
-    with its CONTINUATIONs) gets gRPC UNIMPLEMENTED, trailers only, then GOAWAY NO_ERROR ends the connection.
+class _H2Ended(Exception):
+    """The connection ends without an answer: `outcome` says why, `error` is the GOAWAY code to send."""
 
-    The request's headers are not decoded (they are HPACK-coded, and the answer does not depend on them). Returns the
-    outcome for the event: "answered", or why the connection ended without an answer. The caller ends the
-    connection (h2_drain) once it has recorded the outcome.
+    def __init__(self, outcome, error):
+        super().__init__(outcome)
+        self.outcome = outcome
+        self.error = error
+
+
+def read_h2_preface(reader):
+    """The rest of the HTTP/2 preface after its first line (read_request met that). A different rest is a malformed
+    request line, refused as one: the input is no HTTP/2 connection."""
+    rest = reader.read_exact(len(H2_PREFACE) - 16)
+    if rest != H2_PREFACE[16:]:
+        raise RequestError(400, "invalid_request", "Malformed request line " + shown_line(
+            (H2_PREFACE[:16] + rest).decode("latin-1")))
+
+
+def serve_h2(reader, sock, clock=time.monotonic):
+    """Answer an HTTP/2 (h2c) connection after its preface: the first complete request (HEADERS, with its
+    CONTINUATIONs) gets gRPC UNIMPLEMENTED, trailers only, then GOAWAY NO_ERROR.
+
+    The client's first frame must be its SETTINGS (RFC 9113 3.4). The request's headers are not decoded (they are
+    HPACK-coded, and the answer does not depend on them). Until the answer at most H2_REQUEST_BYTES are read within
+    H2_REQUEST_SECONDS; past either, or on a protocol error, GOAWAY with its code. Returns the outcome for the event:
+    "answered", or why the connection ended without an answer. The caller then ends the connection (h2_drain).
     """
-    if reader.read_exact(len(H2_PREFACE_REST)) != H2_PREFACE_REST:
-        return "not an HTTP/2 preface"
-    sock.sendall(_h2_frame(_H2_SETTINGS, 0, 0))
-    headers_of = None  # the stream whose header block is still arriving
-    while True:
-        head = reader.read_exact(9)
-        size, kind, flags = int.from_bytes(head[:3], "big"), head[3], head[4]
-        stream = int.from_bytes(head[5:9], "big") & 0x7FFFFFFF
-        if size > H2_MAX_FRAME:
-            _h2_goaway(sock, 0, _H2_FRAME_SIZE_ERROR)
-            return "frame above %d bytes" % H2_MAX_FRAME
-        payload = reader.read_exact(size)
-        if headers_of is not None and (kind != _H2_CONTINUATION or stream != headers_of):
-            _h2_goaway(sock, 0, _H2_PROTOCOL_ERROR)
-            return "header block interrupted"
-        if kind == _H2_SETTINGS and not flags & _H2_ACK:
-            sock.sendall(_h2_frame(_H2_SETTINGS, _H2_ACK, 0))
-        elif kind == _H2_PING and not flags & _H2_ACK and size == 8:
-            sock.sendall(_h2_frame(_H2_PING, _H2_ACK, 0, payload))
-        elif kind == _H2_GOAWAY:
-            return "client went away"
-        elif kind in (_H2_HEADERS, _H2_CONTINUATION) and stream:
-            if not flags & _H2_END_HEADERS:
-                headers_of = stream
-                continue
-            sock.sendall(_h2_frame(_H2_HEADERS, _H2_END_HEADERS | _H2_END_STREAM, stream, _GRPC_UNIMPLEMENTED_BLOCK))
-            _h2_goaway(sock, stream, _H2_NO_ERROR)
-            return "answered"
-        # DATA, WINDOW_UPDATE, PRIORITY, RST_STREAM and acknowledgements need no answer here.
+    deadline = clock() + H2_REQUEST_SECONDS
+    budget = [H2_REQUEST_BYTES]
+
+    def read(size):
+        if size > budget[0]:
+            raise _H2Ended("more than %d bytes before a request" % H2_REQUEST_BYTES, _H2_ENHANCE_YOUR_CALM)
+        budget[0] -= size
+        while len(reader.buffer) < size:
+            remaining = deadline - clock()
+            if remaining <= 0:
+                raise _H2Ended("no request within %d s" % H2_REQUEST_SECONDS, _H2_NO_ERROR)
+            sock.settimeout(remaining)
+            try:
+                reader._fill()
+            except socket.timeout:
+                raise _H2Ended("no request within %d s" % H2_REQUEST_SECONDS, _H2_NO_ERROR) from None
+        data = bytes(reader.buffer[:size])
+        del reader.buffer[:size]
+        return data
+
+    def send(data):
+        sock.settimeout(max(deadline - clock(), H2_LAST_WRITE_SECONDS))
+        sock.sendall(data)
+
+    last_stream = 0
+    try:
+        send(_h2_frame(_H2_SETTINGS, 0, 0))
+        headers_of = None  # the stream whose header block is still arriving
+        first = True
+        while True:
+            head = read(9)
+            size, kind, flags = int.from_bytes(head[:3], "big"), head[3], head[4]
+            stream = int.from_bytes(head[5:9], "big") & 0x7FFFFFFF
+            if size > H2_MAX_FRAME:
+                raise _H2Ended("frame above %d bytes" % H2_MAX_FRAME, _H2_FRAME_SIZE_ERROR)
+            payload = read(size)
+            if first and (kind != _H2_SETTINGS or flags & _H2_ACK):
+                raise _H2Ended("first frame not SETTINGS", _H2_PROTOCOL_ERROR)
+            first = False
+            if headers_of is not None and (kind != _H2_CONTINUATION or stream != headers_of):
+                raise _H2Ended("header block interrupted", _H2_PROTOCOL_ERROR)
+            if kind == _H2_SETTINGS and not flags & _H2_ACK:
+                send(_h2_frame(_H2_SETTINGS, _H2_ACK, 0))
+            elif kind == _H2_PING and not flags & _H2_ACK and size == 8:
+                send(_h2_frame(_H2_PING, _H2_ACK, 0, payload))
+            elif kind == _H2_GOAWAY:
+                return "client went away"
+            elif kind in (_H2_HEADERS, _H2_CONTINUATION) and stream:
+                if not flags & _H2_END_HEADERS:
+                    headers_of = stream
+                    continue
+                send(_h2_frame(_H2_HEADERS, _H2_END_HEADERS | _H2_END_STREAM, stream, _GRPC_UNIMPLEMENTED_BLOCK))
+                last_stream = stream
+                raise _H2Ended("answered", _H2_NO_ERROR)
+            # DATA, WINDOW_UPDATE, PRIORITY, RST_STREAM and acknowledgements need no answer here.
+    except _H2Ended as ended:
+        sock.settimeout(max(deadline - clock(), H2_LAST_WRITE_SECONDS))
+        sock.sendall(_h2_frame(_H2_GOAWAY, 0, 0, last_stream.to_bytes(4, "big") + ended.error.to_bytes(4, "big")))
+        return ended.outcome
 
 
-def _h2_goaway(sock, last_stream, error):
-    sock.sendall(_h2_frame(_H2_GOAWAY, 0, 0, last_stream.to_bytes(4, "big") + error.to_bytes(4, "big")))
-
-
-def h2_drain(sock):
+def h2_drain(sock, clock=time.monotonic):
     """The end of the broker's side; what the client still sends is read and dropped, so its last frames do not turn
-    the close into a reset that could cost it the answer."""
+    the close into a reset that could cost it the answer: at most H2_DRAIN_BYTES within H2_DRAIN_SECONDS."""
+    deadline = clock() + H2_DRAIN_SECONDS
+    dropped = 0
     try:
         sock.shutdown(socket.SHUT_WR)
-        sock.settimeout(H2_DRAIN_SECONDS)
-        while sock.recv(65536):
-            pass
+        while dropped <= H2_DRAIN_BYTES:
+            remaining = deadline - clock()
+            if remaining <= 0:
+                return
+            sock.settimeout(remaining)
+            data = sock.recv(65536)
+            if not data:
+                return
+            dropped += len(data)
     except OSError:
         pass
 
@@ -443,16 +501,18 @@ class Handler(socketserver.BaseRequestHandler):
             try:
                 request = read_request(reader, lambda: sock.sendall(b"HTTP/1.1 100 Continue\r\n\r\n"), self.admit_large)
             except Http2Preface:
+                read_h2_preface(reader)  # a different rest is refused as a malformed request line
                 self.response_started = True
                 try:
                     outcome = serve_h2(reader, sock)
                 except RequestError:  # the client closed before a complete request
                     outcome = "closed before a request"
-                except OSError as error:  # a silent client (REQUEST_TIMEOUT) or a reset
+                except OSError as error:  # a reset, or a write the client did not take
                     outcome = "ended without a request (%s)" % type(error).__name__
-                record_event(server.root, server.gid, HTTP2_EVENT, "grpc_unimplemented", None,
-                             "an HTTP/2 (h2c) connection, not served: %s" % (
-                                 "its gRPC request answered UNIMPLEMENTED" if outcome == "answered" else outcome))
+                record_event(server.root, server.gid, store.HTTP2_KIND, "grpc_unimplemented", None,
+                             "an HTTP/2 (h2c) connection, not served: %s; later ones are not recorded while this "
+                             "event is kept" % ("its gRPC request answered UNIMPLEMENTED" if outcome == "answered"
+                                                else outcome), once=True)
                 h2_drain(sock)
                 return
             token = server.broker.fence.enter(request_class(request.method, request.route),

@@ -133,15 +133,16 @@ def utc_now():
     return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
 
 
-def record_event(root, gid, kind, code, http_status, message):
-    """Append one diagnostics event through the core store. Diagnostics never break the operation."""
+def record_event(root, gid, kind, code, http_status, message, once=False):
+    """Append one diagnostics event through the core store. Diagnostics never break the operation. `once`: not when
+    the grant's kept events already have one of that kind."""
     try:
         from progon_server import store
     except ImportError:
         return
     event = {"at": utc_now(), "kind": kind, "code": code, "http_status": http_status, "message": message[:500]}
     try:
-        store.append_event(root, gid, event)
+        (store.append_event_once if once else store.append_event)(root, gid, event)
     except Exception:  # the event log is best effort by contract; the refusal itself still reaches the caller
         logging.getLogger("progon.broker").exception("diagnostics event not recorded kind=%s code=%s", kind, code)
 

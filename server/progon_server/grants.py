@@ -374,7 +374,7 @@ def diagnostics(ctx, gid, token):
     grant = authenticate(ctx, gid, token)
     groups = {}
     for event in grant.get("events", []):
-        if not event.get("code"):
+        if not event.get("code") or event.get("kind") == store.HTTP2_KIND:  # an answered HTTP/2 connection, no refusal
             continue
         key = (event["code"], event.get("http_status"))
         group = groups.setdefault(key, {"error_code": key[0], "http_status": key[1], "count": 0,

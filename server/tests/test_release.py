@@ -762,6 +762,9 @@ class DiagnosticsTest(unittest.TestCase):
         site.start(grant, unknown=1)
         store.append_event(site.root, gid, {"at": store.iso(site.clock()), "kind": "broker_refusal",
                                             "code": "docker_api_error", "http_status": 409, "message": "conflict"})
+        # an HTTP/2 connection the broker answered: kept in `events`, no refusal of the digest
+        store.append_event(site.root, gid, {"at": store.iso(site.clock()), "kind": "broker_http2",
+                                            "code": "grpc_unimplemented", "http_status": None, "message": "h2c"})
         path = store.grant_path(site.root, gid)
         before = path.read_bytes()
         code, document, raw = site.call("diagnostics", *site.cred(grant))
@@ -771,6 +774,7 @@ class DiagnosticsTest(unittest.TestCase):
             self.assertNotIn(secret.encode(), raw)
         groups = {(g["error_code"], g["http_status"]): g["count"] for g in document["refusal_digest"]["groups"]}
         self.assertEqual(groups, {("invalid_spec", None): 1, ("docker_api_error", 409): 1})
+        self.assertIn("broker_http2", [event["kind"] for event in document["events"]])
         self.assertEqual((document["oom_killed_total"], document["last_oom_container"]), (0, None))
 
     def test_container_states_are_live_during_the_run_and_recorded_after_release(self):

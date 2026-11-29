@@ -41,6 +41,37 @@ class StoreTest(unittest.TestCase):
         self.assertEqual(grant["events"][-1]["http_status"], 403)
         self.assertTrue(grant["events"][-1]["at"].endswith("Z"))
 
+    def test_the_first_refusal_a_client_counts_outlives_newer_events(self):
+        # broker_refusal = "fail" of a client of any release ends the run at the first counted refusal in `events`
+        refusal = {"kind": "broker_refusal", "code": "unsafe_hostconfig", "http_status": 400,
+                   "message": "POST /containers/create: privileged"}
+        store.append_event(self.root, GID, {"kind": "broker_refusal", "code": "not_found", "http_status": 404,
+                                            "message": "GET /images/x/json: No such image"})  # routine: not kept
+        store.append_event(self.root, GID, refusal)
+        store.append_event(self.root, GID, dict(refusal, message="POST /containers/create: second"))
+        for number in range(200):
+            store.append_event(self.root, GID, {"kind": "broker_http2", "code": "grpc_unimplemented",
+                                                "http_status": None, "message": "h2c %d" % number})
+        events = store.read_grant(self.root, GID)["events"]
+        self.assertEqual(len(events), 128)
+        self.assertEqual(events[0]["message"], refusal["message"])  # the first counted one, where it stood
+        self.assertEqual([e["message"] for e in events[1:3]], ["h2c 73", "h2c 74"])  # then the newest 127
+        self.assertEqual(events[-1]["message"], "h2c 199")
+        self.assertTrue(store.read_grant(self.root, GID)["events_dropped"])
+
+    def test_a_ping_refusal_is_routine_and_not_kept_past_the_limit(self):
+        store.append_event(self.root, GID, {"kind": "broker_refusal", "code": "broker_error", "http_status": 503,
+                                            "message": "GET /_ping: transport failure"})
+        for number in range(128):
+            store.append_event(self.root, GID, {"kind": "broker", "message": "event %d" % number})
+        self.assertEqual(store.read_grant(self.root, GID)["events"][0]["message"], "event 0")
+
+    def test_append_event_once_adds_a_kind_only_while_none_of_it_is_kept(self):
+        event = {"kind": "broker_http2", "code": "grpc_unimplemented", "message": "h2c"}
+        self.assertTrue(store.append_event_once(self.root, GID, event))
+        self.assertFalse(store.append_event_once(self.root, GID, dict(event, message="again")))
+        self.assertEqual([e["message"] for e in store.read_grant(self.root, GID)["events"]], ["h2c"])
+
     def test_append_event_inside_a_held_grant_lock_does_not_deadlock(self):
         with store.grant_lock(self.root, GID):
             store.append_event(self.root, GID, {"kind": "broker", "message": "nested"})
