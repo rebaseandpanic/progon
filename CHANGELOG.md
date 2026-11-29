@@ -59,7 +59,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ## Server
 
-### Unreleased
+### 0.5.9 - 2026-11-29
 
 - Fixed: inspect of a container with a bind below the workdir (made through `HostConfig.Mounts` or `Binds`) gave `"ReadOnly": null` in `HostConfig.Mounts` for a writable bind, which strict clients refuse (Docker.DotNet `InspectContainerAsync`: `JsonException` at `$.HostConfig.Mounts[0].ReadOnly`); the field is now left out when false and `true` when read-only, as Docker encodes it, and a mount point's `RW` is always a bool (progon-57)
 
