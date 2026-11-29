@@ -254,36 +254,70 @@ def _details(lines):
     return details
 
 
-def _exception_lines(body):
-    """The exception a traceback ends with, its first line first: the lines after the last frame's indented source
-    and marker lines. An assertion's diff (`- (...)`, `?  ^`) follows its `AssertionError: ...` line and stays below
-    it. Without a frame, the last non-empty line."""
-    last = None
-    for index, entry in enumerate(body):
-        if FRAME_RE.match(entry):
-            last = index
-    if last is None:
-        found = next((l.strip() for l in reversed(body) if l.strip()), None)
-        return [found] if found else []
-    index = last + 1
-    while index < len(body) and (body[index].startswith((" ", "\t")) or not body[index].strip()):
+TRACEBACK_HEADER = "Traceback (most recent call last):"
+GROUP_HEADER_RE = re.compile(r"^\s*\+ Exception Group Traceback \(most recent call last\):$")
+CHAIN_LINES = ("The above exception was the direct cause of the following exception:",
+               "During handling of the above exception, another exception occurred:")
+
+
+def _is_section_start(body, index):
+    """Whether a chained exception's traceback starts at `index`: a chain line, a blank line, a traceback header."""
+    return (body[index].strip() in CHAIN_LINES and index + 2 < len(body) and not body[index + 1].strip()
+            and (body[index + 2] == TRACEBACK_HEADER or GROUP_HEADER_RE.match(body[index + 2])))
+
+
+def _traceback(body):
+    """(frames, exception lines) of the exception a failure ends with. A chained traceback (`raise ... from`, an
+    exception while handling another) is split at its chain lines only, and the last part is read: its frames are
+    the indented block after its header, its exception is the first line after them, and everything below that line
+    is the exception's message, whatever it holds (an assertion's diff, an embedded `traceback.format_exc()`,
+    captured output). An exception group's lines are read without their `| ` margin. Without a header and a frame,
+    the body is the message, its first non-empty line first."""
+    start = 0
+    for index in range(len(body)):
+        if _is_section_start(body, index):
+            start = index + 2
+    section = body[start:]
+    while section and not section[0].strip():
+        section = section[1:]
+    if not section:
+        return [], []
+    group = bool(GROUP_HEADER_RE.match(section[0]))
+    if group:
+        margin = re.compile(r"^\s*\| ?")
+        lines = [margin.sub("", l, count=1) if margin.match(l) else l for l in section[1:]]
+    elif section[0] == TRACEBACK_HEADER:
+        lines = section[1:]
+    else:
+        lines = section
+    index = 0
+    frames = []
+    while index < len(lines) and (lines[index].startswith((" ", "\t")) or not lines[index].strip()):
+        match = FRAME_RE.match(lines[index])
+        if match:
+            frames.append((match.group(1), int(match.group(2))))
         index += 1
-    lines = [l.rstrip() for l in body[index:]]
-    while lines and not lines[-1].strip():
-        lines.pop()
-    return lines
+    if group:  # the group's own line and what continues it, then its sub-exceptions as printed
+        exception = [lines[index].rstrip()] if index < len(lines) else []
+        exception += [l.rstrip() for l in section[index + 2:]]
+    else:
+        exception = [l.rstrip() for l in lines[index:]]
+    while exception and not exception[-1].strip():
+        exception.pop()
+    while exception and not exception[0].strip():
+        exception.pop(0)
+    return frames, exception
 
 
 def _failure_fields(body):
     while body and not body[-1].strip():
         body = body[:-1]
-    exception = _exception_lines(body)
+    frames, exception = _traceback(body)
     message = "\n".join(exception) if exception else None
     file_path = line = None
-    for entry in body:
-        match = FRAME_RE.match(entry)
-        if match and not match.group(1).startswith("/"):
-            file_path, line = match.group(1), int(match.group(2))
+    for path, number in frames:  # the deepest frame in the repository
+        if not path.startswith("/"):
+            file_path, line = path, number
     return message, "\n".join(body).strip() or None, file_path, line
 
 

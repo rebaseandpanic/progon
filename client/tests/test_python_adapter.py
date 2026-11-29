@@ -189,36 +189,58 @@ class PythonProgressTest(unittest.TestCase):
         self.assertEqual(failures, ["pt/test_sample.py\ttest_fails"])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class DiffMessageTest(unittest.TestCase):
-    """A failure's message starts with its exception line, a diff unittest prints after it stays below it. Real
-    output of tests/samples/python-diff (tests/diff_test.py) in both unittest modes; each test is written to fail
-    with a value of its own on that line."""
+    """A failure's message starts with the line of the exception it ends with, whatever follows that line. Real
+    output of tests/samples/python-diff in both unittest modes; each test is written to fail with a value of its own
+    on that line: a diff below it (tuple, string, list), a message that embeds another traceback
+    (`traceback.format_exc()`), a chained exception (`raise ... from`), an exception group, a module unittest leaves
+    out of its tracebacks (no frame), a module that cannot be imported."""
 
-    FIRST_LINES = {  # test: (exception type, a value the test itself puts on the line), and its assertion line
-        "DiffTest.test_tuple": ("AssertionError", "e2e-pair", 7),
-        "DiffTest.test_string": ("AssertionError", "second lime", 10),
-        "DiffTest.test_list": ("AssertionError", "[1, 2, 4]", 13),
-        "DiffTest.test_plain": ("AssertionError", "one is not above two", 16),
-        "DiffTest.test_error": ("KeyError", "missing", 19),
+    FIRST_LINES = {  # test: (exception type, a value the test itself puts on the line, its place)
+        "DiffTest.test_tuple": ("AssertionError", "e2e-pair", ("tests/diff_test.py", 7)),
+        "DiffTest.test_string": ("AssertionError", "second lime", ("tests/diff_test.py", 10)),
+        "DiffTest.test_list": ("AssertionError", "[1, 2, 4]", ("tests/diff_test.py", 13)),
+        "DiffTest.test_plain": ("AssertionError", "one is not above two", ("tests/diff_test.py", 16)),
+        "DiffTest.test_error": ("KeyError", "missing", ("tests/diff_test.py", 19)),
+        "DiffTest.test_nested": ("AssertionError", "e2e-outer", ("tests/diff_test.py", 29)),
+        "DiffTest.test_chained": ("AssertionError", "e2e-effect", ("tests/diff_test.py", 35)),
+        "DiffTest.test_group": ("ExceptionGroup", "e2e-group", ("tests/diff_test.py", 38)),
+        "FramelessTest.test_frameless": ("AssertionError", "e2e-frameless", (None, None)),
     }
+    BROKEN = {  # the module that cannot be imported, as each mode reports it
+        True: ("_FailedTest.broken_import_test", "ImportError: Failed to import test module: broken_import_test"),
+        False: ("(file)", "ModuleNotFoundError: No module named 'e2e_no_such_module'"),
+    }
+
+    def failed(self, name, discover):
+        tests = parse_stream((FIXTURES / name / "stream.log").read_text(), by_module=discover)
+        return {t["name"]: t for t in tests if t["status"] == model.FAILED}
 
     def test_the_first_line_is_the_exception_in_both_modes(self):
         for name, discover in (("diff-discover", True), ("diff-files", False)):
-            tests = parse_stream((FIXTURES / name / "stream.log").read_text(), by_module=discover)
-            failed = {t["name"]: t for t in tests if t["status"] == model.FAILED}
-            self.assertEqual(sorted(failed), sorted(self.FIRST_LINES))
-            for test, (kind, value, line) in self.FIRST_LINES.items():
+            failed = self.failed(name, discover)
+            broken, broken_line = self.BROKEN[discover]
+            self.assertEqual(sorted(failed), sorted(list(self.FIRST_LINES) + [broken]))
+            self.assertEqual(failed[broken]["message"].splitlines()[0], broken_line)
+            for test, (kind, value, place) in self.FIRST_LINES.items():
                 with self.subTest(mode=name, test=test):
                     first = failed[test]["message"].splitlines()[0]
                     self.assertTrue(first.startswith(kind + ":"), first)
                     self.assertIn(value, first)
-                    self.assertEqual((failed[test]["filePath"], failed[test]["line"]), ("tests/diff_test.py", line))
+                    self.assertEqual((failed[test].get("filePath"), failed[test].get("line")), place)
 
-    def test_the_diff_stays_in_the_message(self):
-        tests = parse_stream((FIXTURES / "diff-discover" / "stream.log").read_text(), by_module=True)
-        tuple_test = next(t for t in tests if t["name"] == "DiffTest.test_tuple")
-        self.assertIn("+ ('e2e-pair', 5)", tuple_test["message"].splitlines())
+    def test_what_follows_the_exception_line_stays_in_the_message(self):
+        failed = self.failed("diff-discover", True)
+        self.assertIn("+ ('e2e-pair', 5)", failed["DiffTest.test_tuple"]["message"].splitlines())
+        nested = failed["DiffTest.test_nested"]["message"]
+        self.assertIn("ValueError: invalid literal for int() with base 10: 'e2e-inner'", nested.splitlines())
+        # the cause of a chained exception is not the failure's message
+        self.assertNotIn("e2e-cause", failed["DiffTest.test_chained"]["message"])
+        self.assertIn("e2e-member", failed["DiffTest.test_group"]["message"])
+        self.assertIn("ModuleNotFoundError: No module named 'e2e_no_such_module'",
+                      failed["_FailedTest.broken_import_test"]["message"].splitlines())
+
+
+if __name__ == "__main__":
+    unittest.main()

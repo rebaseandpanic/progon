@@ -21,6 +21,22 @@ class DiffTest(unittest.TestCase):
     def test_passes(self):
         self.assertEqual("ok", "ok")
 
+    def test_nested(self):
+        import traceback
+        try:
+            int("e2e-inner")
+        except ValueError:
+            self.fail("e2e-outer\n" + traceback.format_exc())
+
+    def test_chained(self):
+        try:
+            {}["e2e-cause"]
+        except KeyError as exc:
+            raise AssertionError("e2e-effect") from exc
+
+    def test_group(self):
+        raise ExceptionGroup("e2e-group", [KeyError("e2e-member")])
+
 
 if __name__ == "__main__":
     unittest.main()

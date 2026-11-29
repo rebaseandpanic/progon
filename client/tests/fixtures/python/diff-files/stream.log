@@ -1,6 +1,17 @@
+PROGON-FILE tests/broken_import_test.py
+Traceback (most recent call last):
+  File "/work/repo/tests/broken_import_test.py", line 2, in <module>
+    import e2e_no_such_module  # noqa: F401
+    ^^^^^^^^^^^^^^^^^^^^^^^^^
+ModuleNotFoundError: No module named 'e2e_no_such_module'
+
+PROGON-EXIT 1
 PROGON-FILE tests/diff_test.py
+test_chained (__main__.DiffTest.test_chained) ... FAIL
 test_error (__main__.DiffTest.test_error) ... ERROR
+test_group (__main__.DiffTest.test_group) ... ERROR
 test_list (__main__.DiffTest.test_list) ... FAIL
+test_nested (__main__.DiffTest.test_nested) ... FAIL
 test_passes (__main__.DiffTest.test_passes) ... ok
 test_plain (__main__.DiffTest.test_plain) ... FAIL
 test_string (__main__.DiffTest.test_string) ... FAIL
@@ -14,6 +25,33 @@ Traceback (most recent call last):
     {}["missing"]
     ~~^^^^^^^^^^^
 KeyError: 'missing'
+
+======================================================================
+ERROR: test_group (__main__.DiffTest.test_group)
+----------------------------------------------------------------------
+  + Exception Group Traceback (most recent call last):
+  |   File "/work/repo/tests/diff_test.py", line 38, in test_group
+  |     raise ExceptionGroup("e2e-group", [KeyError("e2e-member")])
+  | ExceptionGroup: e2e-group (1 sub-exception)
+  +-+---------------- 1 ----------------
+    | KeyError: 'e2e-member'
+    +------------------------------------
+
+======================================================================
+FAIL: test_chained (__main__.DiffTest.test_chained)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/work/repo/tests/diff_test.py", line 33, in test_chained
+    {}["e2e-cause"]
+    ~~^^^^^^^^^^^^^
+KeyError: 'e2e-cause'
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/work/repo/tests/diff_test.py", line 35, in test_chained
+    raise AssertionError("e2e-effect") from exc
+AssertionError: e2e-effect
 
 ======================================================================
 FAIL: test_list (__main__.DiffTest.test_list)
@@ -33,6 +71,29 @@ First differing element 2:
 
 + [1, 2, 4]
 ?        ^
+
+
+======================================================================
+FAIL: test_nested (__main__.DiffTest.test_nested)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/work/repo/tests/diff_test.py", line 27, in test_nested
+    int("e2e-inner")
+    ~~~^^^^^^^^^^^^^
+ValueError: invalid literal for int() with base 10: 'e2e-inner'
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/work/repo/tests/diff_test.py", line 29, in test_nested
+    self.fail("e2e-outer\n" + traceback.format_exc())
+    ~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: e2e-outer
+Traceback (most recent call last):
+  File "/work/repo/tests/diff_test.py", line 27, in test_nested
+    int("e2e-inner")
+    ~~~^^^^^^^^^^^^^
+ValueError: invalid literal for int() with base 10: 'e2e-inner'
 
 
 ======================================================================
@@ -80,8 +141,28 @@ First differing element 1:
 
 
 ----------------------------------------------------------------------
-Ran 6 tests in 0.001s
+Ran 9 tests in 0.002s
 
-FAILED (failures=4, errors=1)
+FAILED (failures=6, errors=2)
+
+PROGON-EXIT 1
+PROGON-FILE tests/frameless_test.py
+test_frameless (__main__.FramelessTest.test_frameless) ... FAIL
+
+======================================================================
+FAIL: test_frameless (__main__.FramelessTest.test_frameless)
+----------------------------------------------------------------------
+AssertionError: 'e2e-frameless\nsecond\n' != 'e2e-frameless\nsecomd\n'
+  e2e-frameless
+- second
+?     ^
++ secomd
+?     ^
+
+
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+FAILED (failures=1)
 
 PROGON-EXIT 1
