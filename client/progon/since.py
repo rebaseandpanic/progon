@@ -155,6 +155,24 @@ def compute(profile, ref, secret=None, only=None):
         return _compute(repo, ref, base, changed, new_files, moved, secret, env)
 
 
+# A byte order mark of an encoding whose line break is not the byte `\n` alone.
+WIDE_MARKS = ((b"\xff\xfe\x00\x00", "utf-32-le"), (b"\x00\x00\xfe\xff", "utf-32-be"), (b"\xff\xfe", "utf-16-le"),
+              (b"\xfe\xff", "utf-16-be"))
+
+
+def line_count(data):
+    """The lines of a whole new file (at least 1): as git numbers them (`text_lines`), or, for a file that starts with
+    a UTF-16 or UTF-32 byte order mark, of its decoded text, so a final line break ends the last line instead of
+    starting one more."""
+    mark, encoding = next(((m, e) for m, e in WIDE_MARKS if data.startswith(m)), (None, None))
+    if mark is not None:
+        try:
+            data = data[len(mark):].decode(encoding).encode("utf-8")
+        except UnicodeDecodeError:
+            pass
+    return len(text_lines(data)) or 1  # text after the last line break is a line too
+
+
 def _plain_moves(repo, base, gone, new_files):
     """{new path: (old path, identical)} of the files moved with plain `mv` (the old path gone, the new one
     untracked) that git takes for renames, found in a temporary index where the new files are intent-to-add; the
@@ -224,6 +242,7 @@ def _compute(repo, ref, base, changed, new_files, moved, secret, env):
         unified = _git(repo, "-c", "core.quotePath=false", "diff", "--relative", "--find-renames", "--unified=0",
                        "--no-color", "--no-ext-diff", base, "--", *changed, *sorted(moved), env=env)
         old_path = current = None
+        hunked = set()  # the files git shows text hunks of, also hunks that only remove lines
         for raw in unified.split(b"\n"):
             if raw.startswith(b"--- "):
                 old_path = header_path(raw[4:], b"a/")
@@ -234,6 +253,7 @@ def _compute(repo, ref, base, changed, new_files, moved, secret, env):
             elif current and raw.startswith(b"@@"):
                 match = FULL_HUNK_RE.match(raw.decode("ascii", errors="replace"))
                 if match:
+                    hunked.add(current)
                     old_first = int(match.group(1))
                     old_count = int(match.group(2)) if match.group(2) is not None else 1
                     first = int(match.group(3))
@@ -246,11 +266,11 @@ def _compute(repo, ref, base, changed, new_files, moved, secret, env):
                         removed.setdefault(current, []).append([old_path, old_first, old_first + old_count - 1])
     for name in new_files:
         patch += _git(repo, "diff", "--binary", "--full-index", "--no-index", "--", "/dev/null", name, ok=(0, 1))
-        if name in moved and (moved[name][1] or name in changes):
-            continue  # its edited lines came with its rename (none for a file moved as it was)
+        if name in moved and (moved[name][1] or name in hunked):
+            continue  # its edited lines came with its rename (none for a file moved as it was, or only removed)
         # A new file, or a moved one git shows no lines of (a file it takes for binary): the whole file.
         with open(repo / name, "rb") as handle:
-            lines = len(text_lines(handle.read())) or 1  # text after the last line break is a line too
+            lines = line_count(handle.read())
         changes[name] = [[1, lines]]
     renames.update((new, old) for new, (old, _) in moved.items())
     return {"ref": ref, "base": base, "changes": changes, "deletions": deletions, "removed": removed, "patch": patch,

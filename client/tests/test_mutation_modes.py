@@ -584,10 +584,35 @@ class PlainMoveTest(ModeCase):
         (self.repo / ".gitattributes").write_text("src/plain.js -diff\n")
         (self.repo / "src" / "plain.js").write_text("export const c = 3;\nexport const d = 4;\n")
         since = self.compute()
-        self.assertEqual(since["changes"]["src/wide.js"][0][0], 1)  # the whole file, not left out
+        self.assertEqual(since["changes"]["src/wide.js"], [[1, 2]])  # the whole file, not left out
         self.assertEqual(since["changes"]["src/plain.js"], [[1, 2]])
         self.assertEqual(since["renames"], {"src/moved.js": "src/numbers.js"})
         self.assertNotIn("src/moved.js", since["changes"])  # moved as it was: no line of it changed
+
+    def test_a_plain_move_that_only_removes_a_line_keeps_its_place(self):
+        self.sample("stryker-js", 'since_paths = ["src/"]')
+        git(self.repo, "checkout", "-qb", "feature")
+        os.rename(self.repo / "src" / "numbers.js", self.repo / "src" / "moved.js")  # not staged
+        path = self.repo / "src" / "moved.js"
+        path.write_text(path.read_text().replace("  return 0;\n", "", 1))  # line 18 of sign, only removed
+        since = self.compute()
+        self.assertEqual(since["changes"], {})  # no line to mutate, not the whole file
+        self.assertEqual(since["renames"], {"src/moved.js": "src/numbers.js"})
+        self.assertEqual(since["deletions"], {"src/moved.js": [17]})
+        self.assertEqual(since["removed"], {"src/moved.js": [["src/numbers.js", 18, 18]]})
+
+    def test_a_new_wide_file_counts_its_lines_by_its_text(self):
+        self.sample("stryker-js")
+        git(self.repo, "checkout", "-qb", "feature")
+        for name, text, encoding in (("lf.js", "a;\nb;\n", "utf-16"), ("crlf.js", "a;\r\nb;\r\n", "utf-16-be"),
+                                     ("none.js", "a;\nb;", "utf-16"), ("wide32.js", "a;\nb;\n", "utf-32")):
+            data = text.encode(encoding)
+            if encoding == "utf-16-be":
+                data = b"\xfe\xff" + data
+            (self.repo / "src" / name).write_bytes(data)
+        since = self.compute()
+        for name in ("lf.js", "crlf.js", "none.js", "wide32.js"):
+            self.assertEqual(since["changes"]["src/" + name], [[1, 2]], name)
 
     def test_a_failing_temporary_index_is_removed_and_the_repositorys_is_untouched(self):
         import glob
@@ -977,6 +1002,22 @@ class StrykerNetScopeTest(ModeCase):
                             + ["!Calc/Numbers.cs" + exclusion])
                 self.assertEqual(self.resolve()[2]["targets"], expected)
 
+    def test_ranged_exclusions_reach_stryker_net_as_they_are(self):
+        self.change("Numbers.cs", "Extra.cs")
+        self.default("Calc/**/*.cs", "!Calc/Numbers.cs{170..180}")
+        self.config({"stryker-config": {"mutate": ["**/*.cs", "!Extra.cs{50..60}"]}})
+        self.assertEqual(self.mutate_argv(), ["/work/repo/Calc/Extra.cs{45..90}", "/work/repo/Calc/Numbers.cs{167..187}",
+                                              "!/work/repo/Calc/Numbers.cs{170..180}", "!Extra.cs{50..60}"])
+        from progon import script
+        options, narrowing = cli._parse_run_args(["--split", "2", "--profile", str(self.profile)])
+        profile, tool, selection, since = self.resolve("--split", "2")
+        parts = cli._plan(load_config(), profile, tool, selection, options, narrowing, since).selections
+        for part in parts:
+            argv = fragment_argv(tool.test_fragment(profile, part, script.test_context(
+                profile, "stryker-net", script.Paths(repo="/work/repo", results="/out", scratch="/w"))))
+            self.assertIn("!/work/repo/Calc/Numbers.cs{170..180}", argv)
+            self.assertIn("!Extra.cs{50..60}", argv)
+
     def test_the_configs_ranged_exclusion_is_passed_on_and_drops_only_what_it_holds_whole(self):
         self.change("Numbers.cs")
         for mutate, targets in ((["Numbers.cs", "!Numbers.cs{170..180}"], ["Calc/Numbers.cs{167..187}"]),
@@ -1007,32 +1048,40 @@ class StrykerNetScopeTest(ModeCase):
                 else:
                     self.assertEqual(self.resolve()[2]["targets"], targets)
 
-    def test_which_project_compiles_a_file_is_stryker_nets(self):
-        # A file of no project's directory, compiled by Calc through <Compile Include="../Shared/Numbers.cs">.
-        (self.repo / "Shared").mkdir()
-        (self.repo / "Shared" / "Numbers.cs").write_text((self.repo / "Calc" / "Numbers.cs").read_text())
-        csproj = self.repo / "Calc" / "Calc.csproj"
+    def link(self, directory, project="Calc/Calc.csproj"):
+        """`<directory>/Numbers.cs`, a copy of Calc's, compiled by `project` through `<Compile Include>`, on main; the
+        feature branch changes line 11 of it."""
+        (self.repo / directory).mkdir(exist_ok=True)
+        (self.repo / directory / "Numbers.cs").write_text((self.repo / "Calc" / "Numbers.cs").read_text())
+        csproj = self.repo / project
+        relative = os.path.relpath(self.repo / directory / "Numbers.cs", csproj.parent).replace(os.sep, "/")
         csproj.write_text(csproj.read_text().replace(
-            "</Project>", '  <ItemGroup><Compile Include="../Shared/Numbers.cs" Link="Shared.cs" /></ItemGroup>\n'
-                          "</Project>"))
+            "</Project>", '  <ItemGroup><Compile Include="%s" Link="Linked.cs" /></ItemGroup>\n</Project>'
+                          % relative))
         git(self.repo, "checkout", "-q", "main")
         git(self.repo, "add", "-A")
-        git(self.repo, "commit", "-qm", "shared")
+        git(self.repo, "commit", "-qm", "linked")
         git(self.repo, "checkout", "-q", "feature")
         git(self.repo, "merge", "-q", "main")
-        edit(self.repo / "Shared" / "Numbers.cs", "v > hi", "hi < v")
+        edit(self.repo / directory / "Numbers.cs", "v > hi", "hi < v")
+
+    def mutate_argv(self, *args):
+        from progon import script
+        profile, tool, selection, _ = self.resolve(*args)
+        argv = fragment_argv(tool.test_fragment(profile, selection, script.test_context(
+            profile, "stryker-net", script.Paths(repo="/work/repo", results="/out", scratch="/w"))))
+        return [argv[i + 1] for i, a in enumerate(argv) if a == "--mutate"]
+
+    def test_which_project_compiles_a_file_is_stryker_nets(self):
+        # A file of no project's directory, compiled by Calc through <Compile Include="../Shared/Numbers.cs">.
+        self.link("Shared")
         self.assertEqual(self.resolve()[2]["targets"], ["Shared/Numbers.cs{167..187}"])
         self.assertEqual(self.resolve("--since", "main")[2]["targets"], ["Shared/Numbers.cs{167..187}"])
         self.assertEqual(self.resolve("--since", "main", "Shared/Numbers.cs")[2]["targets"], ["Shared/Numbers.cs"])
-        # Stryker.NET knows the linked file by its project's path joined with `../`: the span goes in that form too.
-        from progon import script
+        # Stryker.NET knows the linked file by the compiling project's path joined with `../`: the span goes in that
+        # form, the form of the project that includes it (not of every project).
+        self.assertEqual(self.mutate_argv(), ["/work/repo/Calc/../Shared/Numbers.cs{167..187}"])
         profile, tool, selection, _ = self.resolve()
-        argv = fragment_argv(tool.test_fragment(profile, selection, script.test_context(
-            profile, "stryker-net", script.Paths(repo="/work/repo", results="/out", scratch="/w"))))
-        mutate = [argv[i + 1] for i, a in enumerate(argv) if a == "--mutate"]
-        self.assertEqual(mutate, ["/work/repo/Shared/Numbers.cs{167..187}",
-                                  "/work/repo/Calc.Tests/../Shared/Numbers.cs{167..187}",
-                                  "/work/repo/Calc/../Shared/Numbers.cs{167..187}"])
         # ... and its mutants are reported under the file's own path.
         import json
         report = self.root / "report" / "stryker" / "reports"
@@ -1043,12 +1092,56 @@ class StrykerNetScopeTest(ModeCase):
                                                                                                 "column": 13}}}]}}}))
         _, _, collected = tool.collect(self.root / "report", profile.options, selection)
         self.assertEqual([m["file"] for m in collected["mutants"]], ["Shared/Numbers.cs"])
-        # The config's mutate, from the compiling project (`../Shared/...` from Calc) or the full path.
-        for mutate, taken in ((["../Shared/*.cs"], True), (["/work/repo/Shared/*.cs"], True), (["Calc/*.cs"], False),
-                              (["**/*.cs", "!/work/repo/Shared/Numbers.cs"], False)):
+        # The config's mutate, as Stryker.NET matches it for the compiling project: from Calc (`../Shared/...`) or its
+        # full path in Calc's form (`/work/repo/Calc/../Shared/...`); the normalized full path is not it.
+        for mutate, taken in ((["../Shared/*.cs"], True), (["/work/repo/Calc/../Shared/*.cs"], True),
+                              (["/work/repo/Shared/*.cs"], False), (["Calc/*.cs"], False),
+                              (["/work/repo/Calc.Tests/../Shared/Numbers.cs{160..200}"], False),
+                              (["**/*.cs", "!/work/repo/Shared/Numbers.cs"], True),
+                              (["**/*.cs", "!/work/repo/Calc/../Shared/Numbers.cs"], False)):
             with self.subTest(mutate=mutate):
                 self.config({"stryker-config": {"mutate": mutate}})
                 self.assertEqual(NOTHING in self.run_()[1], not taken)
+
+    def test_a_file_linked_from_another_projects_directory(self):
+        # In the test project's directory (the test project leaves it out) and in another product's directory.
+        for directory, own in (("Calc.Tests", None), ("Aux", "Aux/Aux.csproj")):
+            with self.subTest(directory=directory):
+                if own:
+                    (self.repo / "Aux").mkdir(exist_ok=True)
+                    (self.repo / own).write_text("<Project Sdk=\"Microsoft.NET.Sdk\">\n</Project>\n")
+                self.link(directory)
+                self.assertEqual(self.resolve()[2]["targets"], ["%s/Numbers.cs{167..187}" % directory])
+                expected = ["/work/repo/Calc/../%s/Numbers.cs{167..187}" % directory]
+                if own:
+                    expected.insert(0, "/work/repo/Aux/Numbers.cs{167..187}")  # its own project's form too
+                self.assertEqual(self.mutate_argv(), expected)
+                self.assertEqual(self.mutate_argv("--since", "main"), expected)
+                git(self.repo, "reset", "-q", "--hard", "main")  # this throwaway repository, back to main's lines
+        # A test file no product includes is still left out.
+        self.change("NumbersTests.cs")
+        self.assertIn(NOTHING, self.run_()[1])
+
+    def test_one_projects_include_and_the_profiles_exclusion_in_every_form(self):
+        self.link("Shared")
+        (self.repo / "Tools" / "Worker").mkdir(parents=True)
+        (self.repo / "Tools" / "Worker" / "Worker.csproj").write_text("<Project Sdk=\"Microsoft.NET.Sdk\">\n</Project>\n")
+        # `../../Shared/...` is the file from Tools/Worker, which does not compile it; from Calc it is `../Shared/...`.
+        self.config({"stryker-config": {"mutate": ["../../Shared/Numbers.cs"]}})
+        self.assertIn(NOTHING, self.run_()[1])
+        (self.repo / "Calc.Tests" / "stryker-config.json").unlink()
+        # The profile's ranged exclusion goes in the compiling project's form as well, with its own spans.
+        self.default("Shared/**/*.cs", "!Shared/Numbers.cs{170..180}")
+        self.assertEqual(self.mutate_argv(), ["/work/repo/Calc/../Shared/Numbers.cs{167..187}",
+                                              "!/work/repo/Shared/Numbers.cs{170..180}",
+                                              "!/work/repo/Calc/../Shared/Numbers.cs{170..180}"])
+
+    def test_a_new_utf16_file_is_one_span_of_its_whole_text(self):
+        for ending, end in (("\n", 46), ("\r\n", 48)):
+            with self.subTest(ending=repr(ending)):
+                text = "namespace Calc;%spublic static class Added { }%s" % (ending, ending)
+                (self.repo / "Calc" / "Added.cs").write_bytes(text.encode("utf-16"))  # LE with a byte order mark
+                self.assertEqual(self.resolve()[2]["targets"], ["Calc/Added.cs{0..%d}" % end])
 
     def test_two_projects_in_one_directory_leave_the_choice_to_stryker_net(self):
         # A test project next to the product's in one directory: their files cannot be told apart, both are kept.
@@ -1092,7 +1185,7 @@ class StrykerNetScopeTest(ModeCase):
         with mock.patch.object(pathlib.Path, "read_text", refusing):
             code, out, err = self.run_("Calc/Numbers.cs")
         self.assertEqual(code, EXIT_USAGE)
-        self.assertIn("Permission denied", err)
+        self.assertIn("stryker-config.json", out + err)  # the file is named; the system's reason is not checked
 
     def test_mutate_in_the_args_is_refused_where_progon_chooses_the_files(self):
         original = self.profile.read_text()  # each case starts from it, also after a failed one
@@ -1156,10 +1249,19 @@ class StrykerNetScopeTest(ModeCase):
                 text = original
                 self.profile.write_text(text.replace("[kind.mutation.options]\n",
                                                      "[kind.mutation.options]\nargs = [%s]\n" % form))
-                run_dir = orchestrate.prepare(load_config(), *self.resolve("--full")[:3], {})
+                profile, tool, selection, _ = self.resolve("--full")
+                run_dir = orchestrate.prepare(load_config(), profile, tool, selection, {})
                 import json
                 sent = json.loads((run_dir / "src" / ".progon-run" / "stryker-no-since.json").read_text())
                 self.assertIs(sent["stryker-config"]["since"]["enabled"], False)
+                # The one config Stryker.NET is given is progon's copy: the form of the args is gone from argv.
+                from progon import script
+                argv = fragment_argv(tool.test_fragment(profile, selection, script.test_context(
+                    profile, "stryker-net", script.Paths(repo="/work/repo", results="/out", scratch="/w"))))
+                given = [a for a in argv if a in ("--config-file", "-f")
+                         or a.startswith(("--config-file:", "--config-file=", "-f:", "-f="))]
+                self.assertEqual(given, ["--config-file"])
+                self.assertEqual(argv[argv.index("--config-file") + 1], "/work/repo/.progon-run/stryker-no-since.json")
                 self.profile.write_text(text)
         text = self.profile.read_text()
         self.profile.write_text(text.replace("[kind.mutation.options]\n",
@@ -1189,6 +1291,7 @@ class StrykerNetScopeTest(ModeCase):
         (self.repo / "Root.Tests.csproj").write_text("<Project/>\n")
         self.profile.write_text(self.profile.read_text().replace('workdir = "Calc.Tests"', 'workdir = "."'))
         self.config({"stryker-config": {"test-projects": ["Root.Tests.csproj"]}}, directory=".")
+        (self.repo / "RootTests.cs").write_text("class RootTests {}\n")  # the root test project's own file, changed
         self.assertEqual(self.resolve()[2]["targets"], ["Calc/Numbers.cs{167..187}"])
 
     def test_a_yaml_config_is_refused_in_every_run(self):

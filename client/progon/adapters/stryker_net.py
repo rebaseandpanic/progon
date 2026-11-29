@@ -296,22 +296,23 @@ class StrykerNetAdapter(MutationAdapter):
         not under obj/ or bin/ and not known to be a test project's. Which project compiles a file is Stryker.NET's
         to decide (a project may compile a file outside its directory, `<Compile Include="../Shared/X.cs">`, and two
         projects may share a directory): a file is left out only when its directory's nearest project file is the
-        only one there and is a test project (`test_project_dirs`); every other file is a candidate Stryker.NET's
-        mutate filter takes or leaves.
+        only one there and is a test project (`test_project_dirs`), and no other project file of the sources
+        includes it; every other file is a candidate Stryker.NET's mutate filter takes or leaves.
 
         The whole change set (already narrowed to `since_paths`), not only the workdir: Stryker.NET runs in the
         test project, and the project it mutates is next to it. A file whose lines were only removed has no range.
         """
         local = _local_files(profile)
         projects = _project_counts(local)
+        links = _compile_links(local)
         tests = test_project_dirs(profile, local)
         found = {}
         for path, ranges in since["changes"].items():
             owner = _owner(path, projects)
             if not (path.endswith(SOURCE_EXTENSIONS) and ranges) or set(path.split("/")) & BUILD_DIRS:
                 continue
-            if owner is not None and projects[owner] == 1 and owner in tests:
-                continue  # certainly a test project's file
+            if owner is not None and projects[owner] == 1 and owner in tests and not _linkers(path, owner, links):
+                continue  # certainly a test project's file: no other project compiles it
             found[path] = ranges
         return found
 
@@ -347,12 +348,13 @@ class StrykerNetAdapter(MutationAdapter):
             config_mutate = [p for p in read_project_config(name, path).get("mutate") or [] if isinstance(p, str)]
         profile_patterns = list(selection["targets"])
         projects = _project_counts(local)
-        targets, weights, sums, aliases = [], {}, {}, {}
+        links = _compile_links(local)
+        tests = test_project_dirs(profile, local)
+        targets, weights, sums, forms_of = [], {}, {}, {}
         for path, ranges in sorted(sources.items()):
-            certain, possible = _config_names(path, projects)
-            linked = _linked_paths(path, projects)
-            scopes = [(profile_patterns, (path,), (path,)), (config_mutate, certain, possible)]
-            if not all(_takes(patterns, sure, maybe) for patterns, sure, maybe in scopes):
+            forms = _path_forms(path, projects, links, tests)
+            if not _takes(profile_patterns, (path,), (path,)) or not any(
+                    _takes(config_mutate, names, names) for _, names in forms):
                 continue  # out of scope: its lines are never read (a file that is not text may lie there)
             try:
                 data = Path(local[path]).read_bytes()
@@ -360,16 +362,25 @@ class StrykerNetAdapter(MutationAdapter):
             except (KeyError, OSError, ValueError) as exc:
                 raise UsageError("%s: the changed lines of %s cannot be told to Stryker.NET as character spans (%s); "
                                  "name the file as a target, or run with --full" % (self.name, path, exc)) from None
-            for patterns, sure, maybe in scopes:
-                allowed = _covered_out(_cut(allowed, patterns, maybe), patterns, sure)
-            if not allowed:
+            allowed = _covered_out(_cut(allowed, profile_patterns, (path,)), profile_patterns, (path,))
+            # The config's mutate, per path form: each with its own names, so one project's include allows only that
+            # project's form.
+            per_form = {}
+            for form, names in forms:
+                if _takes(config_mutate, names, names):
+                    kept = _covered_out(_cut(allowed, config_mutate, names), config_mutate, names)
+                    if kept:
+                        per_form[form] = "".join("{%d..%d}" % span for span in kept)
+            if not per_form:
                 continue
-            target = path + "".join("{%d..%d}" % span for span in allowed)
+            union = sorted({_span_numbers("{" + piece) for spans in per_form.values()
+                            for piece in spans.split("{")[1:]})
+            target = path + "".join("{%d..%d}" % span for span in union)
             targets.append(target)
             weights[target] = sum(last - first + 1 for first, last in ranges)
             sums[path] = "%d %d" % posix_cksum(data)  # the very bytes the spans were counted on
-            if linked:
-                aliases[path] = linked
+            if list(per_form) != [path]:
+                forms_of[path] = per_form
         if not targets:
             raise NothingToMutate("%s: none of the changed source lines since %s is in what the profile's "
                                   "selection.default and the config's mutate take (changed: %s)"
@@ -377,8 +388,8 @@ class StrykerNetAdapter(MutationAdapter):
         selection["targets"] = targets + [p for p in profile_patterns if p.startswith("!")]
         selection["since"] = {"ref": since["ref"], "base": since["base"], "spans": weights, "span_sums": sums,
                               "passthrough": [p for p in config_mutate if p.startswith("!")]}
-        if aliases:
-            selection["since"]["aliases"] = aliases
+        if forms_of:
+            selection["since"]["forms"] = forms_of
         return selection
 
     def split_units(self, selection, profile, explicit, since, files):
@@ -435,12 +446,24 @@ class StrykerNetAdapter(MutationAdapter):
         if selection.get("config_file"):
             argv += ["--config-file", selection["config_file"]]
             args = config_file_argument(args)[1]  # progon's copy of that config, not the original
-        aliases = (selection.get("since") or {}).get("aliases") or {}
+        forms_of = (selection.get("since") or {}).get("forms") or {}
         for target in selection["targets"]:
-            argv += ["--mutate", absolute_pattern(target, ctx.repo_dir)]
-            path, spans = (target.split("{", 1) + [""])[:2]
-            for alias in aliases.get(path, []):  # the path Stryker.NET knows a linked file by
-                argv += ["--mutate", absolute_pattern(alias + ("{" + spans if spans else ""), ctx.repo_dir)]
+            if target.startswith("!"):
+                argv += ["--mutate", absolute_pattern(target, ctx.repo_dir)]
+                # The profile's exclusion in every other form of the files it names, with its own spans.
+                match = CHARACTER_SPAN_RE.search(target)
+                for path, forms in sorted(forms_of.items()):
+                    for form in forms if glob_matches(target, path) else ():
+                        if form != path:
+                            argv += ["--mutate", absolute_pattern("!" + form + (match.group(0) if match else ""),
+                                                                  ctx.repo_dir)]
+                continue
+            path = target.split("{", 1)[0]
+            if path in forms_of:  # the forms Stryker.NET may know a linked file by, each with its own spans
+                for form, spans in forms_of[path].items():
+                    argv += ["--mutate", absolute_pattern(form + spans, ctx.repo_dir)]
+            else:
+                argv += ["--mutate", absolute_pattern(target, ctx.repo_dir)]
         for pattern in (selection.get("since") or {}).get("passthrough") or []:
             argv += ["--mutate", pattern]  # the config's exclusions, which a command-line --mutate would drop
         argv += args
@@ -543,27 +566,60 @@ def _project_counts(files):
     return counts
 
 
-def _config_names(path, projects):
-    """(the names Stryker.NET certainly matches the config's mutate against, the names it may): the full path, and
-    the path from the project that compiles the file. That project is known for certain only when the file's nearest
-    project directory holds one project file; otherwise the path from any project directory of the sources may be
-    the one (a linked `<Compile Include>`, two projects in a directory)."""
-    full = "/work/repo/" + path
+COMPILE_INCLUDE_RE = re.compile(r'<Compile\b[^>]*?\bInclude\s*=\s*"([^"]*)"', re.IGNORECASE)
+
+
+def _compile_links(files):
+    """{project directory: [repository-relative path or glob]} of the `<Compile Include="...">` items of the project
+    files of the sources (`files`: {name: local path}), the items with MSBuild properties or outside the repository
+    left out."""
+    links = {}
+    for name, local in sorted(files.items()):
+        if not name.endswith(PROJECT_FILES):
+            continue
+        try:
+            text = Path(local).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        directory = posixpath.dirname(name)
+        for value in COMPILE_INCLUDE_RE.findall(text):
+            for item in value.split(";"):
+                item = item.strip().replace("\\", "/")
+                if not item or "$(" in item or "@(" in item or item.startswith("/"):
+                    continue
+                resolved = posixpath.normpath(posixpath.join(directory, item))
+                if not resolved.startswith("../") and resolved != "..":
+                    links.setdefault(directory, []).append(resolved)
+    return links
+
+
+def _linkers(path, owner, links):
+    """The directories of the projects other than the file's own whose `<Compile Include>` takes `path`."""
+    return sorted(d for d, items in links.items() if d != owner and any(glob_matches(item, path) for item in items))
+
+
+def _path_forms(path, projects, links, tests=()):
+    """[(form, names)]: the paths Stryker.NET may know a file by, in the project that compiles it, each with the names
+    its mutate filter matches (the full path and the path from that project). In its own project, the file's path;
+    in a project that includes it from elsewhere (`<Compile Include="../Shared/X.cs">`), that project's directory
+    joined with the relative path, not normalized (`Calc/../Shared/X.cs`), as Stryker.NET 5.1.0 has it. A file in no
+    project directory that no project file names (an include through an MSBuild property, a props file) may be any
+    project's: every project directory's form. A test project's own form is left out (`tests`: its directories):
+    Stryker.NET mutates the product, not the test project."""
     owner = _owner(path, projects)
-    if owner is not None and projects[owner] == 1:
-        relative = path[len(owner) + 1:] if owner else path
-        return (full, relative), (full, relative)
-    linked = tuple("/work/repo/" + alias for alias in _linked_paths(path, projects))
-    return (full,), (full,) + linked + tuple(sorted({posixpath.relpath(path, d or ".") for d in projects}))
-
-
-def _linked_paths(path, projects):
-    """The paths Stryker.NET may know a file outside every project directory by: a project compiles it through
-    `<Compile Include="../Shared/X.cs">`, and Stryker.NET's full path of it is the project directory joined with that
-    relative path, not normalized (`Calc/../Shared/X.cs`). One per project directory; none for a file inside one."""
-    if _owner(path, projects) is not None:
-        return []
-    return sorted(d + "/" + posixpath.relpath(path, d) for d in projects if d)
+    forms = []
+    if owner is not None and not (owner in tests and projects[owner] == 1):
+        forms.append((path, ("/work/repo/" + path, path[len(owner) + 1:] if owner else path)))
+    linkers = _linkers(path, owner, links)
+    if owner is None and not linkers:
+        linkers = sorted(d for d in projects if d)
+    for directory in linkers:
+        relative = posixpath.relpath(path, directory or ".")
+        form = directory + "/" + relative if directory else path
+        forms.append((form, ("/work/repo/" + form, relative)))
+    if not forms and not projects:
+        forms.append((path, ("/work/repo/" + path, path)))  # no project file in the sources: nothing to tell
+    return forms
 
 
 def _part_sums(selection):

@@ -735,7 +735,7 @@ touched it too, and then the change is its base version against its prepared one
 |---|---|---|---|---|
 | `gomutants` | `go install github.com/gomutants/gomutants@<version>` | package patterns, default `./...`; `file.go:first-last` lines (below) | `--changed-since` on a git repository rebuilt in the runner (needs git in the image) | `version` (default `v0.7.3`; needs Go 1.26+) |
 | `stryker-js` | `npm ci --no-audit --no-fund` | `--mutate` patterns (JS/TS files, and `.html`, `.htm`, `.vue`, `.svelte` for their inline scripts) | changed source lines as `--mutate file:a-b` (test files left out) | `command` (default `["npx", "--no-install", "stryker", "run"]`; a project wrapper, e.g. `["node", "scripts/mutation-diff.mjs"]`, gets the config file, `--concurrency`, `--reporters`, `--incrementalFile` (with `--incremental` only in a `--full --baseline` run) and `--mutate` as Stryker would; `--incremental` and `--incrementalFile` in `args` or `command` are refused, they are progon's), `config` (config file), `report` (default `reports/mutation/mutation.json`, the path the config writes), `force` (`--force`: test every mutant and rewrite the incremental file) |
-| `stryker-net` | `dotnet tool restore` (a pinned tool manifest) | `--mutate` globs | a diff run without targets: `--mutate` spans of the changed lines (below); with targets: `--since:` on a rebuilt git repository; `--full --baseline`: `--with-baseline` (see "Incremental state") | `command` (default `["dotnet", "stryker"]`), `config_since` (`"off"`: a run of named targets without `--since` also uses the project's `stryker-config.json` with `since.enabled` turned off, the rest of the config (unit filter, exclusions) unchanged; a diff run without targets and a `--full` run always do; every run leaves out the config's `baseline` unless it is `--full --baseline`. The config is read as JSON, comments allowed; a YAML config is refused. `--mutate`/`-m` in `args` or `command` is refused in a diff run and a run of named targets, `--since` and `--with-baseline` there always) |
+| `stryker-net` | `dotnet tool restore` (a pinned tool manifest) | `--mutate` globs | a diff run without targets: `--mutate` spans of the changed lines (below); with targets: `--since:` on a rebuilt git repository; `--full --baseline`: `--with-baseline` (see "Incremental state") | `command` (default `["dotnet", "stryker"]`), `config_since` (`"off"`: a run of named targets without `--since` also uses the project's `stryker-config.json` with `since.enabled` turned off, the rest of the config (unit filter, exclusions) unchanged; a diff run without targets and a `--full` run always do; every run leaves out the config's `baseline` unless it is `--full --baseline`. The config is read as JSON, comments allowed; a YAML config is refused. `--mutate`/`-m` in `args` or `command` is refused in a diff run and a run of named targets, `--since` and `--with-baseline` there always, `--config-file`/`--test-project` in `command` always: they belong in `args`) |
 | `mutmut` | `pip install --user mutmut==3.8.1` | mutant name patterns, e.g. `pkg.mod.x_func*` | the mutants of the changed functions and methods as name patterns (below); no targets with it | `python`, `wrapper` (a command that launches mutmut under the end-of-run fence, see "The mutmut wrapper"), `since_granularity` (`"function"`, default, or `"file"`) |
 | `cosmic-ray` | `pip install --user cosmic-ray==8.9.0` | module paths relative to `workdir` (a `.py` file or a directory), which replace the config's `module-path` | `cr-filter-git` against the base of the change, on a git repository rebuilt in the runner (needs git in the image): only mutations on changed lines | `config` (default `cosmic-ray.toml`, the project's Cosmic Ray configuration, relative to `workdir`), `python` (default `"python3"`, the interpreter with Cosmic Ray, for progon's helper); `workers` is refused (below) |
 
@@ -779,10 +779,16 @@ Notes per tool:
   project may compile a file outside its directory with `<Compile Include="../Shared/X.cs">`, two
   projects may share a directory): every changed `.cs`/`.fs` file outside obj/ and bin/ is a candidate,
   except a file that certainly is a test project's (the nearest project file of its directory is the only
-  one there and is a test project), and Stryker.NET mutates the candidates its project compiles (a file
-  outside every project directory gets its spans also in the form Stryker.NET 5.1.0 knows a linked file
-  by, `/work/repo/<project dir>/../<path>`, and its mutants are reported under its own path). The test
-  projects are the args' `--test-project` (which replace the config's list, as in Stryker.NET), else the
+  one there, is a test project, and no other project file includes it), and Stryker.NET mutates the
+  candidates its project compiles. A file a project includes from elsewhere (`<Compile Include>` in a
+  project file) is given in the form Stryker.NET 5.1.0 knows it by in that project,
+  `/work/repo/<project dir>/../<path>`, with spans counted for that form (the config's `mutate` matched
+  against that form and the path from that project; the profile's exclusions passed in that form too),
+  and its mutants are reported under its own path. Limits: an include progon cannot read (through an
+  MSBuild property or item, or from a `.props`/`.targets` file) is not known; a changed file in no
+  project directory is then given in the form of every project directory, so a config `mutate` that
+  matches it only from a project that does not compile it may still admit it. The test projects are
+  the args' `--test-project` (which replace the config's list, as in Stryker.NET), else the
   config's `test-projects`, else `workdir` when its project file lies directly in it. The profile's
   `selection.default` and the `mutate` of the project config limit the diff: only the files their
   includes take, and the spans cut to where a ranged include allows. The profile's patterns are matched
