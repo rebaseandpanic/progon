@@ -41,7 +41,8 @@ JITTER = (0.8, 1.2)
 # ssh's stderr for a failure of the network, not of authentication or host keys.
 NETWORK_ERROR_RE = re.compile(
     r"connection timed out|operation timed out|no route to host|network is unreachable|connection refused|"
-    r"connection reset|connection closed by|kex_exchange_identification|host is down|timed out during banner",
+    r"connection reset|connection closed by|kex_exchange_identification|host is down|timed out during banner|"
+    r"broken pipe",
     re.IGNORECASE)
 
 

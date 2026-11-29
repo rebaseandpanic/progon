@@ -806,12 +806,34 @@ class SetTest(unittest.TestCase):
         # r1 holds the one place for two polls, then r2 for one: no second row ever starts while one goes
         self.assertEqual(events, ["start", poll, poll, gap, "start", poll, gap, "start"])
 
+    def test_a_run_holds_its_place_while_its_supervisor_lives(self):
+        # what the limit counts: a run whose state says running and whose supervisor is this live process holds a
+        # place; finished, or a supervisor gone (a pid no process has now), frees it; a state that cannot be read
+        # frees it too (the row's mismatch tells why)
+        import os
+        from progon import store
+        runs = self.root / "runs-places"
+        live = {"status": "running", "pid": os.getpid(), "pid_identity": store.process_identity(os.getpid())}
+        cases = {"live": (live, False), "finished": (dict(live, status="finished"), True),
+                 "gone": (dict(live, pid=2 ** 22 + 7), True), "unreadable": ("[]", True)}
+        for name, (state, ended) in cases.items():
+            with self.subTest(case=name):
+                (runs / name).mkdir(parents=True)
+                (runs / name / "state.json").write_text(state if isinstance(state, str) else json.dumps(state))
+                self.assertEqual(check._ended(runs, name), ended)
+
     def test_parallel_is_a_whole_number_of_one_or_more(self):
         self.assertEqual(check._parallel(["go", "--parallel", "4", "shell"]), (["go", "shell"], 4))
-        self.assertEqual(check._parallel(["go"]), (["go"], check.PARALLEL))
-        for bad in (["--parallel"], ["--parallel", "0"], ["--parallel", "x"]):
-            with self.subTest(bad=bad), self.assertRaises(check.SetError):
-                check._parallel(bad)
+        self.assertEqual(check._parallel(["go"]), (["go"], 12))  # the documented default (e2e/README.md)
+        for bad in (["--parallel"], ["--parallel", "0"], ["--parallel", "x"], ["--parallel", "\u00b2"],
+                    ["--parallel", "-3"]):
+            with self.subTest(bad=bad):
+                with self.assertRaises(check.SetError):
+                    check._parallel(bad)
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err):
+                    self.assertEqual(check.main(bad), 2)  # one line, no traceback
+                self.assertTrue(err.getvalue().startswith("e2e: --parallel"), err.getvalue())
 
     def started(self, *ids):
         return ["started %s in the background\n" % i for i in ids]

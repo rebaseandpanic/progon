@@ -319,13 +319,15 @@ connect to `1.1.1.1:443` must fail. Real tokens and real endpoints never go into
 
 ## What progon does for you
 
-- picks the VM with the most room; waits for capacity only when asked (`quota_wait_seconds`, `--quota-wait S`;
-  default 0, the parts of `--split` wait 900 s),
+- picks the VM with the most room; waits only when asked (`quota_wait_seconds`, `--quota-wait S`; default 0, the
+  parts of `--split` wait 900 s), for capacity and for a VM the network kept from answering (a connection reset or
+  refused), which is asked again until the wait ends,
   uploads the working tree, starts fixtures, runs the tests, releases everything (a grant whose release got no
   answer is released by the next progon command on the machine: `progon help configuration`);
 - skips a VM that did not answer recently and probes it again later (`vm2 skipped: unreachable ...` in the
-  summary); an `acquire` without reply moves on to the next VM, and a grant the silent VM may hold is released
-  or expires;
+  summary); an `acquire` without reply moves on to the next VM, and in a wait is asked again on its VM with the
+  same key (whatever room the VM shows: the grant it made is the one it gives back); a grant the silent VM may
+  hold is released or expires;
 - one short summary: verdict, counters, failed tests with place and cause;
 - `progon status <run>` — live progress; `progon wait <run> <run>...` (or `--all`): several background runs in
   one command, no polling loop; `--background`; `progon <command> --help`;

@@ -305,6 +305,86 @@ class AcquireTest(unittest.TestCase):
         self.assertEqual((chosen.label, grant.grant_id, choice.silent), ("vm1", "g1", {}))
         self.assertEqual([c for c in transport.commands() if c[1] == "acquire"], [("h1", "acquire")] * 3)
 
+    def keys(self, transport):
+        argv = [a for _, a, _ in transport.calls if a[2] == "acquire"]
+        return [a[a.index("--request-key") + 1] for a in argv]
+
+    def test_a_grant_whose_answer_was_lost_on_the_last_room_is_taken_back_by_its_key(self):
+        # the acquire reached the VM and made the grant; its answer was cut off twice. The grant now takes the room
+        # (and the VM may have been drained meanwhile): the next status shows none, and the same key replays it
+        for after in (status(0, 0), status(8, 16384, draining=drained())):
+            with self.subTest(after=after):
+                clock = Clock()
+                transport = FakeTransport({("h1", "status"): [status(8, 16384), after],
+                                           ("h1", "acquire"): [RESET, RESET, ok(grant_id="g", token="t2",
+                                                                                replayed=True)]})
+                choice = server.Choice()
+                chosen, grant = acquire(servers(transport, 1), REQUEST, quota_wait_seconds=600, clock=clock,
+                                        choice=choice)
+                self.assertEqual((chosen.label, grant.grant_id, choice.silent), ("vm1", "g", {}))
+                self.assertEqual(self.keys(transport), ["run-1"] * 3)  # one key: the VM's own grant comes back
+                self.assertEqual(clock.now - 1000.0, server.QUOTA_POLL_SECONDS)  # one round on, not the whole wait
+
+    def test_a_lost_grant_the_vm_no_longer_holds_is_refused_and_forgotten(self):
+        # the replay of the key finds nothing (the VM had made none): its refusal tells, and the wait goes on
+        clock = Clock()
+        refusal = fail("insufficient_capacity", 10, {"kind": "transient_shortage", "resources": ["cpu"]})
+        transport = FakeTransport({("h1", "status"): [status(8, 16384), status(0, 0), status(8, 16384)],
+                                   ("h1", "acquire"): [RESET, RESET, refusal, ok(grant_id="g", token="t")]})
+        choice = server.Choice()
+        chosen, grant = acquire(servers(transport, 1), REQUEST, quota_wait_seconds=600, clock=clock, choice=choice)
+        self.assertEqual((grant.grant_id, choice.silent), ("g", {}))
+        self.assertEqual(self.keys(transport), ["run-1"] * 4)
+
+    def test_no_round_and_no_acquire_begins_after_the_deadline(self):
+        clock = Clock()
+        # rounds at 0, 10 and 20 s; the wait of 25 s ends in the pause after the third: a fourth status would have
+        # shown room, and no acquire is made from it
+        transport = FakeTransport({("h1", "status"): [RESET, RESET, RESET, status(8, 16384)],
+                                   ("h1", "acquire"): ok(grant_id="late", token="t")})
+        with self.assertRaises(Refused) as caught:
+            acquire(servers(transport, 1), REQUEST, quota_wait_seconds=25, clock=clock)
+        self.assertEqual(transport.commands(), [("h1", "status")] * 3)
+        self.assertEqual(clock.now - 1000.0, 25)
+        self.assertEqual((caught.exception.refusal["code"], caught.exception.refusal["quota_wait_expired"]),
+                         (server.NO_SERVER, True))
+
+    def test_an_acquire_the_network_cuts_off_to_the_end_is_the_expired_wait_with_its_reason(self):
+        clock = Clock()
+        transport = FakeTransport({("h1", "status"): status(8, 16384), ("h1", "acquire"): RESET})
+        choice = server.Choice()
+        with self.assertRaises(Refused) as caught:
+            acquire(servers(transport, 1), REQUEST, quota_wait_seconds=25, clock=clock, choice=choice)
+        refusal = caught.exception.refusal
+        self.assertEqual((refusal["code"], refusal["quota_wait_expired"]), (server.NO_SERVER, True))
+        self.assertEqual(refusal["vm_reasons"]["vm1"]["reason"], server.SSH_FAILED)
+        self.assertEqual(list(choice.silent), ["vm1"])  # for the reclaim of a grant it may have made
+        # without a wait, the acquire's own error, as before
+        with self.assertRaises(ServerError):
+            acquire(servers(FakeTransport({("h1", "status"): status(8, 16384), ("h1", "acquire"): RESET}), 1),
+                    REQUEST, quota_wait_seconds=0, clock=Clock())
+
+    def test_a_vm_whose_failure_lasts_is_not_asked_again_while_another_keeps_the_wait(self):
+        clock = Clock()
+        denied = (255, b"", b"u@h1: Permission denied (publickey).\n")
+        transport = FakeTransport({("h1", "status"): denied, ("h2", "status"): [RESET, RESET, status(8, 16384)],
+                                   ("h2", "acquire"): ok(grant_id="g2", token="t")})
+        chosen, _ = acquire(servers(transport), REQUEST, quota_wait_seconds=600, clock=clock)
+        self.assertEqual(chosen.label, "vm2")
+        self.assertEqual(transport.commands("h1"), [("h1", "status")])
+        # an acquire denied the same way is not asked again at once either
+        transport = FakeTransport({("h1", "status"): status(8, 16384), ("h1", "acquire"): denied})
+        with self.assertRaises(ServerError):
+            acquire(servers(transport, 1), REQUEST)
+        self.assertEqual([c for c in transport.commands() if c[1] == "acquire"], [("h1", "acquire")])
+
+    def test_a_vm_that_grants_is_taken_in_the_round_another_did_not_answer(self):
+        clock = Clock()
+        transport = FakeTransport({("h1", "status"): RESET, ("h2", "status"): status(8, 16384),
+                                   ("h2", "acquire"): ok(grant_id="g2", token="t")})
+        chosen, _ = acquire(servers(transport), REQUEST, quota_wait_seconds=600, clock=clock)
+        self.assertEqual((chosen.label, clock.now), ("vm2", 1000.0))
+
     def test_an_acquire_without_reply_is_retried_on_the_same_vm_first(self):
         transport = FakeTransport({("h1", "status"): status(8, 16384), ("h2", "status"): status(4, 8192),
                                    ("h1", "acquire"): [(255, b"", b"broken pipe\n"), ok(grant_id="g1", token="t")]})

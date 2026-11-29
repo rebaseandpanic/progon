@@ -1253,7 +1253,7 @@ def _parallel(names):
         return names, PARALLEL
     at = names.index("--parallel")
     value = names[at + 1] if at + 1 < len(names) else ""
-    if not value.isdigit() or int(value) < 1:
+    if not (value.isascii() and value.isdigit()) or int(value) < 1:
         raise SetError("--parallel needs a whole number of rows of 1 or more")
     return names[:at] + names[at + 2:], int(value)
 

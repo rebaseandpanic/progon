@@ -82,11 +82,17 @@ while some VM refused for capacity or is drained, or did not answer because of
 the network: a connection reset or refused, timed out, a host that is down (as
 sshd's `MaxStartups` resets connections when many start at once). Such a VM is
 asked again in the next round, or probed once its backoff (above) ends; an
-acquire it did not answer is asked again on it, which gives the grant it may
-have made. Only when the wait ends is the run refused, `no_server_reachable`
-("no VM answered within the quota wait"); without a quota wait it is refused at
-once, as before. A failure that is not of the network (authentication, a host
-key, a reply progon cannot read) ends the wait at once. The wait ends at once, with "waiting cannot
+acquire it did not answer is asked again on it with the same request key in
+every round, whatever room or drain its status shows (a grant that acquire
+made takes that room, and the key gives it back before the VM looks at either).
+Only when the wait ends is the run refused, `no_server_reachable` ("no VM
+answered within the quota wait"), also when it was the acquire the network cut
+off to the end; no round and no acquire begins after the wait's end (a call
+already going finishes, a status's limit is what is left of the wait). Without
+a quota wait it is refused at once, as before. A failure that is not of the
+network (authentication, a host key, a reply progon cannot read) ends the wait
+at once when it is all there is; when another VM keeps the wait going, that VM
+is not asked again. The wait ends at once, with "waiting cannot
 help", when at least one VM refused for capacity, every VM that did can never
 grant the budget (progon-server's refusal kind `exceeds_static_cap`, above the
 VM's capacity, its total minus reserves, or `measurement_boundary`, equal to it),

@@ -19,6 +19,7 @@ credentialed handle of an acquired grant.
 import base64
 import json
 import os
+import re
 import shlex
 import subprocess
 import time
@@ -609,13 +610,29 @@ def acquire(servers, request, quota_wait_seconds=0, on_wait=None, interrupted=No
     """
     choice = choice if choice is not None else Choice()
     deadline = clock.monotonic() + max(0, quota_wait_seconds or 0)
+    failed = {}  # label: reason of a failure not of the network; that VM is not asked again in this wait
+    last = None  # (refusal, line) of the round before: what the wait ends with when its deadline has come
+    first = True
     while True:
-        reasons = {}
+        if not first and clock.monotonic() >= deadline:
+            raise Refused(*last)  # no round, no call, after the deadline
+
+        def before_deadline(first=first):
+            # every call of the first round is made (also with no wait); a later one only while the wait lasts
+            return first or clock.monotonic() < deadline
+
+        left = deadline - clock.monotonic()
+        limit = None if first else max(PROBE_SECONDS, min(TIMEOUTS["status"], int(left) + 1))
+        first = False
+        reasons = {label: dict(reason) for label, reason in failed.items()}
         lines = []
-        unknown = False
+        unknown = bool(failed)
         unreached = []  # VMs the network kept from answering this round: worth asking again while the wait lasts
         silent_error = None
-        asked, probed, skipped = call_all(servers, lambda srv, timeout: srv.status(request["owner"], timeout))
+        live = [srv for srv in servers if srv.label not in failed]
+        asked, probed, skipped = call_all(
+            live, lambda srv, timeout: srv.status(request["owner"], timeout if limit is None else
+                                                  min(limit, timeout or limit)))
         choice.skipped = {}
         for srv, record in skipped.items():
             if srv.label not in choice.skipped and srv.log:
@@ -629,6 +646,7 @@ def acquire(servers, request, quota_wait_seconds=0, on_wait=None, interrupted=No
         batches = [asked + [p for p in probed if p[1].done()], [p for p in probed if not p[1].done()]]
         for batch in batches:
             candidates = []
+            replays = []  # VMs whose acquire got no reply: asked again with its key whatever their room says
             for srv, future in batch:
                 status = future.result()
                 if isinstance(status, ClientOutdated):
@@ -638,11 +656,19 @@ def acquire(servers, request, quota_wait_seconds=0, on_wait=None, interrupted=No
                     unknown = True
                     if reach.counts(status, "status"):
                         unreached.append("%s did not answer (%s)" % (srv.label, status.code))
+                    elif _lasting(status):
+                        failed[srv.label] = reasons[srv.label]
                     continue
                 room = _room(status)
                 if room is None:
                     reasons[srv.label] = {"reason": BAD_REPLY}
                     unknown = True
+                    failed[srv.label] = reasons[srv.label]
+                    continue
+                if srv.label in choice.silent:
+                    # the grant its acquire may have made takes room and is in its status, and a drain does not
+                    # stop a replay: the VM gives the grant of the key back before it looks at either
+                    replays.append(srv)
                     continue
                 details = _shortage(status, room, request)
                 drained = _draining(status)
@@ -656,20 +682,24 @@ def acquire(servers, request, quota_wait_seconds=0, on_wait=None, interrupted=No
                     reasons[srv.label] = _capacity_reason(details)
                     lines.append(capacity_text(srv.label, details))
             candidates.sort(key=lambda item: (-item[0]["memory_mib"], -item[0]["cpu"]))
-            for _, srv in candidates:
+            for srv in replays + [srv for _, srv in candidates]:
+                if not before_deadline():
+                    break
                 sent = choice.now()
                 try:
-                    grant = _acquire_on(srv, request)
+                    grant = _acquire_on(srv, request, before_deadline)
                 except ServerError as exc:
                     if exc.transport:
-                        # No reply twice: it may have made a grant all the same. Move on and reclaim it later.
-                        choice.silent[srv.label] = (srv, sent)
+                        # No reply: it may have made a grant all the same. Move on, ask it again while the wait
+                        # lasts, and reclaim a grant it made if another VM is taken.
+                        choice.silent.setdefault(srv.label, (srv, sent))
                         reasons[srv.label] = {"reason": exc.code}
                         unknown = True
                         silent_error = exc
                         if reach.counts(exc, "acquire"):
-                            # the request key is idempotent on the VM: asking it again replays a grant it made
                             unreached.append("%s did not answer its acquire (%s)" % (srv.label, exc.code))
+                        elif _lasting(exc):
+                            failed[srv.label] = reasons[srv.label]
                         continue
                     if exc.code in (DRAINING, INSUFFICIENT_CAPACITY):
                         # The key is replayed before any admission: a refusal means this VM holds no grant of it.
@@ -692,17 +722,18 @@ def acquire(servers, request, quota_wait_seconds=0, on_wait=None, interrupted=No
         remaining = deadline - clock.monotonic()
         # a VM the network kept from answering may answer in a later round: only a wait with time left asks again
         waiting = bool(refused or drained or (unreached and remaining > 0))
-        if silent_error is not None and not waiting:
-            raise silent_error
         code = INSUFFICIENT_CAPACITY if refused else DRAINING if drained else NO_SERVER
         refusal = {"code": code, "vm_reasons": reasons, "quota_wait_expired": False, "never_fits": never_fits}
         line = "; ".join(lines) if lines else None
         if line:
             refusal["detail"] = line
+        expired = bool(refused or drained or unreached) and not never_fits and bool(quota_wait_seconds)
+        if silent_error is not None and not waiting and not (unreached and quota_wait_seconds):
+            raise silent_error  # no wait for it: the acquire's own error, as before
         if not waiting or never_fits or remaining <= 0:
-            refusal["quota_wait_expired"] = bool(refused or drained or unreached) and not never_fits \
-                and bool(quota_wait_seconds)
+            refusal["quota_wait_expired"] = expired
             raise Refused(refusal, line)
+        last = (dict(refusal, quota_wait_expired=expired), line)
         if on_wait:
             said = lines + unreached
             on_wait("waiting for a grant, %d s left for VM capacity%s"
@@ -710,11 +741,25 @@ def acquire(servers, request, quota_wait_seconds=0, on_wait=None, interrupted=No
         pause(min(QUOTA_POLL_SECONDS, remaining), interrupted, clock)
 
 
-def _acquire_on(server, request):
+# ssh's words for a failure that asking again does not mend: the key, the host key, the name of the host
+LASTING_SSH_RE = re.compile(r"permission denied|host key verification failed|no matching host key|"
+                            r"could not resolve hostname|too many authentication failures", re.IGNORECASE)
+
+
+def _lasting(error):
+    """Whether a VM's failure stays as it is when it is asked again (authentication, a host key, a reply progon
+    cannot read): that VM is not asked again while a wait goes on for the others."""
+    return error.code == BAD_REPLY or (error.code == SSH_FAILED and bool(LASTING_SSH_RE.search(error.message or "")))
+
+
+def _acquire_on(server, request, again=lambda: True):
+    """`acquire` on `server`, asked once more at once when it got no reply or one progon cannot read (its key replays
+    a grant the first made), unless ssh failed in a way that lasts (the key, the host key) or `again()` no longer
+    allows a call."""
     try:
         return server.acquire(request)
     except ServerError as exc:
-        if not exc.transport:
+        if not exc.transport or (exc.code == SSH_FAILED and _lasting(exc)) or not again():
             raise
     return server.acquire(request)
 
