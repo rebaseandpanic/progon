@@ -100,7 +100,7 @@ def _generations(store):
 def _present(source, name):
     if is_directory(name):
         return _generations(_store(source, name))[0] is not None
-    return (Path(source) / name).is_file()
+    return os.path.lexists(Path(source) / name)  # a link or anything else there is refused, not passed over
 
 
 def directory(home, project, kind):
@@ -191,7 +191,9 @@ def restore(source, names, target, secret=None, max_bytes=None):
                 os.close(lock)
         else:
             path = Path(source) / name
-            copy(path, Path(target) / name, "is the kept state file %s" % path, follow=True)
+            if not stat.S_ISREG(os.lstat(path).st_mode):
+                _refuse(path)  # a link is not followed: kept state holds no links
+            copy(path, Path(target) / name, "is the kept state file %s" % path)
         copied.append(name)
     return copied
 
@@ -256,6 +258,8 @@ def export_problem(results, name):
     plain = _plain(name)
     manifest = Path(results) / MANIFEST_DIR / (plain + ".txt")
     errors = Path(results) / MANIFEST_DIR / (plain + ".err")
+    if not is_directory(name):
+        return _file_export_problem(results, name, manifest)
     if not manifest.is_file() or not errors.is_file():
         return "the runner did not list it"
     failed = [l for l in errors.read_text(errors="replace").splitlines() if l.strip()]
@@ -284,6 +288,29 @@ def export_problem(results, name):
     return None
 
 
+FILE_TYPES = ("file", "link", "other")  # what the runner writes for a state file it found (_state_check_lines)
+
+
+def _file_export_problem(results, name, manifest):
+    """Why the state file `name` the run had did not arrive as one, or None (also when the run had none)."""
+    try:
+        kind = manifest.read_text(errors="replace").strip()
+    except OSError:
+        return "the runner did not list it"
+    if not kind:
+        return None  # the run made none: the earlier one stays, as without the tool writing it
+    if kind not in FILE_TYPES:
+        return "the runner's note of it cannot be read"
+    if kind == "link":
+        return "it is a symlink in the run, which kept state does not take"
+    if kind == "other":
+        return "it is not a regular file in the run"
+    arrived = Path(results) / RESULTS_DIR / name
+    if not (os.path.lexists(arrived) and stat.S_ISREG(os.lstat(arrived).st_mode)):
+        return "the export left it out"
+    return None
+
+
 def save(source, names, target, refused=None):
     """Keep the entries a run exported: each replaces the kept one atomically. Returns the names kept.
 
@@ -308,7 +335,10 @@ def save(source, names, target, refused=None):
                     refused.append("%s: %s" % (name, exc))
                 continue
         else:
-            if not path.is_file():
+            try:
+                if not stat.S_ISREG(os.lstat(path).st_mode):
+                    continue
+            except FileNotFoundError:
                 continue
             Path(target).mkdir(parents=True, exist_ok=True)
             # Runs of one project and kind can end together and keep into the same directory.

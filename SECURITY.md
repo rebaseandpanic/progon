@@ -63,9 +63,14 @@ trusted users, not a determined attacker with a shell on the VM.
   refused, symlinks must point inside the sources, the number of entries and
   the total size are limited (`server/progon_server/runs.py`, `_extract_repo`).
   The client sends a source's symlink only when it points inside that source by
-  its text and as it resolves on the client's machine, and never one that names
-  `run.netrc_file` under any of its names (`client/progon/snapshot.py`,
-  `check_link`): a link cannot carry a credential or a file outside the tree.
+  its text and as it resolves on the client's machine through every link on the
+  way, and never one that names `run.netrc_file` under any of its names
+  (`client/progon/snapshot.py`, `check_link`): a link cannot carry a credential or
+  a file outside the tree. A source is read without going through a link (each
+  directory opened from the one above without following one), and the archive
+  holds each link's checked text and each file's bytes from one descriptor; the
+  server checks every link of the whole tree again before it publishes it, so an
+  archive not made by this client cannot lead out of `repo/` either.
 - **Grant tokens.** The server stores only the SHA-256 of a grant's token and
   compares it in constant time (`server/progon_server/grants.py`). The client
   keeps a grant's token in that grant's release debt, `<home>/grants/<grant_id>.json`

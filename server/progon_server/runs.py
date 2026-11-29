@@ -234,6 +234,7 @@ def _extract_repo(ctx, gid, stream, limit):
                                           {"entry": member.name[:200]})
         except (tarfile.TarError, EOFError, zlib.error) as exc:
             raise ProgonError("unsafe_archive", "archive cannot be read: %s" % exc)
+        _check_links(staging)
     except BaseException:
         _remove_tree(staging)
         raise
@@ -319,6 +320,60 @@ def _make_symlink(relative, target, linkname):
     except FileNotFoundError:
         pass
     os.symlink(linkname, target)
+
+
+MAX_LINK_HOPS = 40  # as Linux follows at most (ELOOP)
+
+
+def _check_links(top):
+    """Every symlink of the unpacked tree `top` must resolve inside it through every link on the way, as the
+    system resolves it (a `..` after a link goes up from where that link led): each link's own text is checked as
+    its member arrives, a chain only in the whole tree. `top` is the server's private staging directory."""
+    for base, dirs, files in os.walk(top):
+        for name in dirs + files:
+            path = Path(base) / name
+            if path.is_symlink() and _resolve_link(top, path.relative_to(top).parts, os.readlink(path)) is None:
+                raise ProgonError("unsafe_archive", "symlink points outside the sources",
+                                  {"entry": path.relative_to(top).as_posix()[:200]})
+
+
+def _resolve_link(top, parts, text):
+    """The parts below `top` the link at `parts` with `text` resolves to; None when it leaves `top` at any step or
+    does not end. Past a component that is no directory the rest is read by its text."""
+    current = list(parts[:-1])
+    pending = list(PurePosixPath(text).parts)
+    if not text or PurePosixPath(text).is_absolute():
+        return None
+    hops = 0
+    beyond = False
+    while pending:
+        part = pending.pop(0)
+        if part in ("", "."):
+            continue
+        if part == "..":
+            if not current:
+                return None
+            current.pop()
+            continue
+        current.append(part)
+        if beyond:
+            continue
+        path = top.joinpath(*current)
+        try:
+            info = os.lstat(path)
+        except FileNotFoundError:
+            beyond = True
+            continue
+        if stat.S_ISLNK(info.st_mode):
+            hops += 1
+            target = os.readlink(path)
+            if hops > MAX_LINK_HOPS or not target or PurePosixPath(target).is_absolute():
+                return None
+            current.pop()
+            pending = list(PurePosixPath(target).parts) + pending
+        elif not stat.S_ISDIR(info.st_mode):
+            beyond = True
+    return tuple(current)
 
 
 def _remove_tree(path):

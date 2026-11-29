@@ -9,6 +9,8 @@
 #   is progon's "exit 3: " and the output's last line), the test stage never starts, no test counts, exit 2.
 # late: the script passes and leaves a JUnit report nobody may read: the test stage ends ok, then the collection fails
 #   because the runner could not copy reports/junit.xml; no test counts, exit 2.
+# links: links/check.sh reads through links/file-link -> data/value.txt, links/dir-link -> data and links/chain ->
+#   dir-link/sub/inner.txt, each a link in the run, with the contents links/data has: six points pass.
 project = "shell"
 
 [[row]]
@@ -79,3 +81,12 @@ versions = ["dash"]
 failed_stages = ["collection"]
 stage_reason = "JUnit file(s) the runner could not copy: reports/junit.xml"
 stages = { test = "ok", collection = "fail" }
+
+[[row]]
+kind = "links"
+verdict = "GREEN"
+exit = 0
+passed = 6
+failed = 0
+skipped = 0
+versions = ["dash"]

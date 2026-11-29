@@ -443,6 +443,35 @@ class NothingToMutateTest(ModeCase):
         edit(self.repo / "calc" / "calc.go", "v > hi", "hi < v")
         self.assertIn("since_paths", self.assert_nothing()[1])
 
+    def test_a_link_the_snapshot_refuses_is_refused_before_nothing_to_mutate(self):
+        # the change set's only change is a link no mutation tool takes: refused, exit 64, no run, no VM asked
+        self.sample("gomutants")
+        git(self.repo, "checkout", "-qb", "links")
+        os.symlink("../outside", self.repo / "out-link")
+        for argv in ((), ("--since", "main")):
+            for way in (self.run_, self.check):
+                with self.subTest(argv=argv, way=way.__name__):
+                    code, out, err = way(*argv)
+                    self.assertEqual(code, EXIT_USAGE)
+                    self.assertIn("out-link -> ../outside", out + err)
+                    self.assertNotIn(NOTHING, out)
+                    self.assertEqual(self.runs(), [])
+        # with a netrc configured: a link to it under an ignored name
+        os.unlink(self.repo / "out-link")
+        (self.repo / ".gitignore").write_text("netrc\n")
+        git(self.repo, "add", ".gitignore")
+        git(self.repo, "commit", "-qm", "ignore")
+        (self.repo / "netrc").write_text("machine x login me password p\n")
+        os.symlink("netrc", self.repo / "creds")
+        with mock.patch.dict(os.environ, {"PROGON_NETRC_FILE": str(self.repo / "netrc")}):
+            for way in (self.run_, self.check):
+                with self.subTest(way=way.__name__, netrc=True):
+                    code, out, err = way("--since", "main")
+                    self.assertEqual(code, EXIT_USAGE)
+                    self.assertIn("run.netrc_file", out + err)
+                    self.assertIn("creds -> netrc", out + err)
+                    self.assertEqual(self.runs(), [])
+
     def test_a_wrong_ref_or_target_keeps_its_usage_error(self):
         self.sample("gomutants")
         for args in (["--since", "nope"], ["./nope"]):
@@ -1520,6 +1549,8 @@ class StateOnlyForBaselineTest(ModeCase):
         (results / "progon" / "state").mkdir(parents=True)
         (results / "progon" / "stages.tsv").write_text("test\tstart\t\t1\ntest\tdone\t0\t2\n")
         (results / "progon" / "state" / self.STATE[adapter]).write_bytes(self.REWRITTEN)
+        (results / "progon" / "state-manifest").mkdir()
+        (results / "progon" / "state-manifest" / (self.STATE[adapter] + ".txt")).write_text("file\n")  # the runner's
         report = model.new_report({"run_id": run_dir.name, "project": "demo", "kind": "mutation"})
         report["mutation"] = {"tool": adapter, "mutants": []}
         orchestrate._keep_state(report, run_dir, plan, True)

@@ -159,6 +159,7 @@ rows = [
     "ext-rust-uuid unit",
     "shell exit",
     "shell tap",
+    "shell links",
     "shell junit",
     "shell broken",
     "shell late",

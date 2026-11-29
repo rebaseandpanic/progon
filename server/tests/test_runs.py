@@ -68,6 +68,23 @@ class UploadTest(unittest.TestCase):
                 self.assertFalse((self.workdir / "repo").exists())
         self.assertFalse((self.site.root / "runs" / "escape.txt").exists())
 
+    def test_a_chain_of_links_out_of_the_sources_is_refused_in_either_order_and_not_published(self):
+        # sub/b -> .. and sub/a -> b/../../outside.txt: each inside by its text, sub/a outside through sub/b
+        chain = [("sub", "dir", None), ("sub/b", "symlink", ".."), ("sub/a", "symlink", "b/../../outside.txt")]
+        self.upload(make_tar([("kept.txt", "file", b"the sources before")]))
+        for entries in (chain, [chain[0], chain[2], chain[1]]):
+            with self.subTest(first=entries[1][0]):
+                code, document, _ = self.upload(make_tar(entries))
+                self.assertEqual((code, document["error"]["code"]), (2, "unsafe_archive"))
+                self.assertEqual(document["error"]["details"]["entry"], "sub/a")
+                self.assertEqual(sorted(os.listdir(self.workdir / "repo")), ["kept.txt"])  # the earlier ones stay
+                self.assertEqual(os.listdir(store.uploads_dir(self.site.root, self.grant["grant_id"])), [])
+        # a chain that stays inside is taken
+        code, _, _ = self.upload(make_tar([("sub", "dir", None), ("sub/b", "symlink", ".."),
+                                           ("sub/x.txt", "file", b"x"), ("sub/a", "symlink", "b/sub/x.txt")]))
+        self.assertEqual(code, 0)
+        self.assertEqual((self.workdir / "repo" / "sub" / "a").read_bytes(), b"x")
+
     def test_sources_over_the_disk_budget_are_refused(self):
         code, document, _ = self.upload(make_tar([("big.bin", "file", b"\0" * (2 * MIB))]))
         self.assertEqual((code, document["error"]["code"]), (4, "upload_too_large"))

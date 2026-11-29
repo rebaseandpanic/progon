@@ -90,21 +90,96 @@ class SinceTest(unittest.TestCase):
             since.compute(Profile(self.repo), base)
         self.assertIn("now-out -> /etc/hostname", str(caught.exception))
 
-    def test_a_link_changed_or_new_goes_as_a_link_and_what_it_names_is_never_read(self):
-        os.symlink("a.txt", self.repo / "old-link")
+    def commit_links(self, links, files=()):
+        for name in files:
+            (self.repo / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / name).write_text("f\n")
+        for name, target in links.items():
+            (self.repo / name).parent.mkdir(parents=True, exist_ok=True)
+            os.symlink(target, self.repo / name)
         git(self.repo, "add", "-A")
-        git(self.repo, "commit", "-qm", "link")
-        base = git(self.repo, "rev-parse", "HEAD").strip()
-        os.unlink(self.repo / "old-link")
-        os.symlink("b.txt", self.repo / "old-link")  # retargeted
-        os.mkfifo(self.repo / "pipe")  # reading it would block: a new link to it must not be read
-        os.symlink("pipe", self.repo / "new-link")
-        (self.repo / ".gitignore").write_text("pipe\n")
-        result = since.compute(Profile(self.repo, exclude=[".gitignore"]), base)
-        self.assertIn(b"new file mode 120000", result["patch"])
-        self.assertIn(b"+pipe", result["patch"])
-        self.assertIn(b"+b.txt", result["patch"])
+        git(self.repo, "commit", "-qm", "links")
+        return git(self.repo, "rev-parse", "HEAD").strip()
+
+    def relink(self, name, target):
+        os.unlink(self.repo / name)
+        os.symlink(target, self.repo / name)
+
+    def test_a_new_link_to_a_directory_a_file_or_nothing_goes_as_a_link_of_one_line(self):
+        base = self.commit_links({}, files=["sub/x.txt"])
+        os.symlink("sub", self.repo / "dir-link")  # git diff --no-index would go into the directory
+        os.symlink("a.txt", self.repo / "file-link")  # a.txt has five lines; the link has one
+        os.symlink("no/such/file", self.repo / "dangling")
+        result = since.compute(Profile(self.repo), base)
+        links = since._patch_links(result["patch"])
+        self.assertEqual({n: links[n] for n in ("dir-link", "file-link", "dangling")},
+                         {"dir-link": "sub", "file-link": "a.txt", "dangling": "no/such/file"})
+        for name in ("dir-link", "file-link", "dangling"):
+            self.assertEqual(result["changes"][name], [[1, 1]], name)
+
+    def test_a_tracked_link_whose_text_has_a_line_break_is_one_line(self):
+        base = self.commit_links({"odd": "a.txt"})
+        self.relink("odd", "two\nlines")
+        self.assertEqual(since.compute(Profile(self.repo), base)["changes"]["odd"], [[1, 1]])
+
+    def test_the_runner_makes_the_links_of_both_sides(self):
+        base = self.commit_links({"gone-link": "a.txt", "moved-link": "a.txt"})
+        os.unlink(self.repo / "gone-link")
+        self.relink("moved-link", "keep.txt")
+        os.symlink("keep.txt", self.repo / "new-link")
+        result = since.compute(Profile(self.repo), base)
+        self.assertEqual(result["changes"]["moved-link"], [[1, 1]])
         self.assertEqual(result["changes"]["new-link"], [[1, 1]])
+        code, stages, tree = self.run_runner(ref=base)
+        self.assertEqual(code, 0, stages)
+        # the working side in the tree, the base side at the tag, links both
+        self.assertFalse(os.path.lexists(tree / "gone-link"))
+        self.assertEqual(os.readlink(tree / "moved-link"), "keep.txt")
+        self.assertEqual(os.readlink(tree / "new-link"), "keep.txt")
+        listed = {line.split("\t")[1]: line.split()[0] for line in git(
+            tree, "ls-tree", since.BASE_TAG, "--", "gone-link", "moved-link", "new-link").splitlines()}
+        self.assertEqual(listed, {"gone-link": "120000", "moved-link": "120000"})
+        self.assertEqual(git(tree, "cat-file", "blob", since.BASE_TAG + ":moved-link"), "a.txt")
+        self.assertEqual(git(tree, "cat-file", "blob", since.BASE_TAG + ":gone-link"), "a.txt")
+
+    def test_a_chain_at_the_base_that_leaves_the_tree_is_refused_one_inside_is_not(self):
+        # here -> . at the base, so out -> here/../x climbs above the root there; in the working tree here -> sub
+        base = self.commit_links({"here": ".", "out": "here/../x"}, files=["sub/x"])
+        self.relink("here", "sub")
+        with self.assertRaises(ProgonError) as caught:
+            since.compute(Profile(self.repo), base)
+        self.assertEqual((caught.exception.stage, caught.exception.exit_code), ("config", 64))
+        self.assertIn("out -> here/../x", str(caught.exception))
+        self.assertIn(base[:12], str(caught.exception))
+        # a chain that stays inside at the base
+        self.relink("here", ".")
+        os.unlink(self.repo / "out")
+        base = self.commit_links({"lib": "sub", "via": "lib/x"})
+        self.relink("via", "sub/x")
+        self.assertEqual(since.compute(Profile(self.repo), base)["changes"]["via"], [[1, 1]])
+
+    def test_a_link_at_the_base_that_names_the_netrc_is_refused(self):
+        (self.repo / ".gitignore").write_text("netrc\n")
+        (self.repo / "netrc").write_text("machine x login me password p\n")
+        base = self.commit_links({"creds": "netrc"})
+        os.unlink(self.repo / "creds")  # gone from the working tree; the base side would make it again
+        secret = secret_of(str(self.repo / "netrc"), "run.netrc_file")
+        with self.assertRaises(ProgonError) as caught:
+            since.compute(Profile(self.repo), base, secret)
+        self.assertEqual((caught.exception.stage, caught.exception.exit_code), ("config", 64))
+        self.assertIn("run.netrc_file", str(caught.exception))
+        self.assertIn("creds -> netrc", str(caught.exception))
+        since.compute(Profile(self.repo), base)  # no netrc configured: nothing to refuse
+
+    def test_a_link_that_changed_after_it_was_checked_is_not_sent(self):
+        from unittest import mock
+        base = self.commit_links({})
+        os.symlink("a.txt", self.repo / "late")
+        with mock.patch.object(since, "check_link", return_value="keep.txt"):  # what was checked is not in the patch
+            with self.assertRaises(ProgonError) as caught:
+                since.compute(Profile(self.repo), base)
+        self.assertEqual(caught.exception.stage, "snapshot")
+        self.assertIn("late", str(caught.exception))
 
     def test_changes_since_the_fork_point(self):
         result = since.compute(Profile(self.repo), "main")
@@ -117,12 +192,12 @@ class SinceTest(unittest.TestCase):
         changes = since.compute(Profile(self.repo), "main")["changes"]
         self.assertEqual((changes["tail.txt"], changes["one.txt"]), ([[1, 3]], [[1, 1]]))
 
-    def run_runner(self, prepare=(), spoil=None):
+    def run_runner(self, prepare=(), spoil=None, ref="main"):
         """The runner script of a --since run over a snapshot of the work tree; returns (exit, stages, tree).
 
         `spoil(tree)` edits the snapshot before the script runs, so the change no longer reverts on it.
         """
-        result = since.compute(Profile(self.repo), "main")
+        result = since.compute(Profile(self.repo), ref)
         tree = self.root / "tree"
         build_snapshot(Profile(self.repo).sources, tree, 10)
         (tree / SCRIPT_DIR).mkdir()
@@ -132,7 +207,7 @@ class SinceTest(unittest.TestCase):
         profile = RunnerProfile()
         profile.prepare = list(prepare)
         paths = Paths(repo=str(tree), results=str(self.root / "results"), scratch=str(self.root / "scratch"))
-        text = generate(profile, RecordingAdapter(), {"since": {"ref": "main", "needs_patch": True}},
+        text = generate(profile, RecordingAdapter(), {"since": {"ref": ref, "needs_patch": True}},
                         "demo-mutation-20260101-000000-abcd", "fake", paths=paths)
         run = subprocess.run(["sh", "-c", text], capture_output=True, text=True, timeout=60)
         stages = [l.split("\t")[:2] for l in (self.root / "results/progon/stages.tsv").read_text().splitlines()]

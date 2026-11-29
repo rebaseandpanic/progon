@@ -381,6 +381,7 @@ class SelectionTest(unittest.TestCase):
         shutil.copytree(SAMPLE, self.repo, ignore=shutil.ignore_patterns("__pycache__"))
         (self.repo / "calc" / "shape.py").write_text("def area(w, h):\n    return w * h\n")
         (self.repo / "calc" / "generated.py").write_text("X = 1\n")
+        os.symlink("shape.py", self.repo / "calc" / "alias.py")  # a tracked link to a module: no module of its own
         config = (self.repo / "cosmic-ray.toml").read_text()
         (self.repo / "cosmic-ray.toml").write_text(config.replace("excluded-modules = []",
                                                                   'excluded-modules = ["calc/gen*.py"]'))
@@ -402,7 +403,7 @@ class SelectionTest(unittest.TestCase):
         selection, _ = CosmicRayAdapter().check_targets({"targets": ["calc/core.py", "./calc"]}, profile,
                                                         self.files(), {})
         self.assertEqual(selection["targets"], ["calc/core.py", "calc"])
-        for target in ("calc/nope.py", "calc/core.py:3-9", "calc/*.py", "nope/"):
+        for target in ("calc/nope.py", "calc/core.py:3-9", "calc/*.py", "nope/", "calc/alias.py"):
             with self.subTest(target=target), self.assertRaises(UsageError):
                 CosmicRayAdapter().check_targets({"targets": [target]}, profile, self.files(), {})
 

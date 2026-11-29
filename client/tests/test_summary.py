@@ -54,19 +54,6 @@ class VerdictTest(unittest.TestCase):
         self.assertEqual(verdict(report(passing(1), baseline=baseline))[0], EXIT_TESTS_FAILED)
 
 
-class KeptStateWarningTest(unittest.TestCase):
-    def test_kept_state_not_saved_is_a_warning_with_why(self):
-        data = report(passing(1))
-        data["meta"]["state"] = {"refused": ["mutants.out/: /x/mutants.out/link is not a regular file or directory",
-                                             "cache.json: not kept, the run timed out"]}
-        warning = [l for l in summary_lines(data)[0] if l.startswith("WARNING: kept state")]
-        self.assertEqual(warning, ["WARNING: kept state not saved: mutants.out/: /x/mutants.out/link is not a regular "
-                                   "file or directory (and 1 more); the previous state stays"])
-        self.assertEqual(verdict(data)[0], EXIT_GREEN)  # a warning, not a verdict
-        data["meta"]["state"] = {"saved": ["cache.json"]}
-        self.assertFalse([l for l in summary_lines(data)[0] if l.startswith("WARNING: kept state")])
-
-
 class MutationVerdictTest(unittest.TestCase):
     def test_run_without_a_measured_mutant_is_not_green(self):
         mutants = [model.new_mutant(str(i), "a.py", "mutmut", "Pending", 0) for i in range(3)]

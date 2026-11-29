@@ -30,10 +30,12 @@ import os
 import re
 import stat
 import subprocess
+from pathlib import Path, PurePosixPath
 from shlex import quote as q
 
 from .errors import ProgonError, UsageError
-from .snapshot import check_link, excluded, link_inside, list_files
+from . import links
+from .snapshot import check_link, excluded, list_files
 from .targets import text_lines
 
 FULL_HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
@@ -152,7 +154,7 @@ def compute(profile, ref, secret=None, only=None):
         new_files = [n for n in new_files if n in only]
     moved = _plain_moves(repo, base, [n for n in changed if not (repo / n).exists()], new_files)
     with _intent_to_add_index(repo, sorted(moved)) as env:
-        return _compute(repo, ref, base, changed, new_files, moved, secret, env)
+        return _compute(repo, ref, base, changed, new_files, moved, secret, env, source["exclude"])
 
 
 # A byte order mark of an encoding whose line break is not the byte `\n` alone.
@@ -228,8 +230,8 @@ class _intent_to_add_index:
             os.unlink(self.path)
 
 
-def _compute(repo, ref, base, changed, new_files, moved, secret, env):
-    _refuse_links(repo, base, changed + new_files, secret)
+def _compute(repo, ref, base, changed, new_files, moved, secret, env, exclude=()):
+    checked = _refuse_links(repo, base, changed, new_files, secret, exclude)
     if secret is not None:
         _refuse_secret_files(repo, changed + new_files, secret)
     patch = b""
@@ -265,40 +267,147 @@ def _compute(repo, ref, base, changed, new_files, moved, secret, env):
                         deletions.setdefault(current, []).append(first)
                     if old_count > 0 and old_path:
                         removed.setdefault(current, []).append([old_path, old_first, old_first + old_count - 1])
-    for name in new_files:
-        patch += _git(repo, "diff", "--binary", "--full-index", "--no-index", "--", "/dev/null", name, ok=(0, 1))
-        if name in moved and (moved[name][1] or name in hunked):
-            continue  # its edited lines came with its rename (none for a file moved as it was, or only removed)
-        # A new file, or a moved one git shows no lines of (a file it takes for binary): the whole file. A symlink's
-        # one line is its text, as git shows it: what it names is never read.
-        if os.path.islink(repo / name):
-            lines = 1
-        else:
-            with open(repo / name, "rb") as handle:
-                lines = line_count(handle.read())
-        changes[name] = [[1, lines]]
+    if new_files:
+        # From an index where they are intent-to-add, as git shows a tracked file: a link is its text (mode 120000),
+        # also one to a directory, which `git diff --no-index` would go into.
+        with _intent_to_add_index(repo, new_files) as added:
+            patch += _git(repo, "diff", "--relative", "--no-renames", "--binary", "--full-index", base, "--",
+                          *new_files, env=added)
+    _same_links(repo, patch, checked)
+    with links.Tree(repo) as tree:
+        for name in new_files:
+            if name in moved and (moved[name][1] or name in hunked):
+                continue  # its edited lines came with its rename (none for a file moved as it was, or only removed)
+            # A new file, or a moved one git shows no lines of (a file it takes for binary): the whole file, read
+            # without following a link. A symlink's one line is its text: what it names is never read.
+            if name in checked:
+                lines = 1
+            else:
+                try:
+                    fd = tree.open(PurePosixPath(name).parts)
+                except links.Changed:
+                    raise _changed(repo, name) from None
+                with os.fdopen(fd, "rb") as handle:
+                    lines = line_count(handle.read())
+            changes[name] = [[1, lines]]
+    for name in checked:
+        if name in changes:
+            changes[name] = [[1, 1]]  # a link is one line, its text, whatever characters the text holds
     renames.update((new, old) for new, (old, _) in moved.items())
     return {"ref": ref, "base": base, "changes": changes, "deletions": deletions, "removed": removed, "patch": patch,
             "changed": changed, "files": changed + new_files, "renames": renames}
 
 
-def _refuse_links(repo, base, names, secret):
-    """The snapshot's rule for the links of the change set, on both of its sides, before anything is selected or
-    sent: a link of the working tree points inside the tree and not at `secret` (snapshot.check_link); the base side
-    of a changed path that was a link there (the patch makes it again in the run) points inside the tree too."""
-    for name in names:
-        if os.path.islink(repo / name):
-            check_link(repo, name, secret)
-    listed = _git(repo, "ls-tree", "-z", base, "--", *names).decode(errors="surrogateescape") if names else ""
-    for entry in listed.split("\0"):
-        if not entry.startswith("120000 "):
+def _changed(repo, name):
+    return ProgonError("snapshot", "%s: %s changed while --since read it; run again" % (repo, name))
+
+
+def _refuse_links(repo, base, changed, new_files, secret, exclude):
+    """The snapshot's rule for links, on both sides of the change, before anything is selected or sent; returns
+    {name: text} of the links of the change set's working side, each read once (snapshot.check_link).
+
+    The run makes the base from the snapshot and the patch: the paths of the patch as the base has them, every
+    other path as the working tree has it. Every link of that tree must stay inside it, by its text and through
+    every link on the way as that tree has them, and must not name `secret`: by its name in the tree, the identity
+    of a file at the base being unknown.
+    """
+    names = changed + new_files
+    checked = {}
+    with links.Tree(repo) as tree:
+        for name in names:
+            info = tree.lstat(PurePosixPath(name).parts)
+            if info is not None and stat.S_ISLNK(info.st_mode):
+                checked[name] = check_link(repo, name, secret, tree)
+        patched = {tuple(PurePosixPath(n).parts): None for n in names}  # a new file is not at the base
+        parents = set()
+        listed = _git(repo, "ls-tree", "-z", base, "--", *changed).decode(errors="surrogateescape") if changed else ""
+        for entry in listed.split("\0"):
+            if not entry:
+                continue
+            meta, _, name = entry.partition("\t")
+            mode, kind, oid = meta.split()
+            parts = tuple(PurePosixPath(name).parts)
+            if mode == "120000":
+                patched[parts] = ("link", _git(repo, "cat-file", "blob", oid).decode(errors="surrogateescape"))
+            elif kind == "tree":
+                patched[parts] = links.DIRECTORY
+            elif kind == "blob":
+                patched[parts] = links.OTHER
+            parents.update(parts[:depth] for depth in range(1, len(parts)))
+
+        def lookup(parts):
+            if parts in patched:
+                return patched[parts]
+            if parts in parents:
+                return links.DIRECTORY  # applying the patch makes it
+            if excluded("/".join(parts), exclude):
+                return None  # not in the snapshot
+            info = tree.lstat(parts)
+            if info is None:
+                return None
+            if stat.S_ISLNK(info.st_mode):
+                try:
+                    return ("link", tree.readlink(parts))
+                except links.Changed:
+                    raise _changed(repo, "/".join(parts)) from None
+            return links.DIRECTORY if stat.S_ISDIR(info.st_mode) else links.OTHER
+
+        at_base = [("/".join(p), k[1]) for p, k in sorted(patched.items()) if isinstance(k, tuple)]
+        for name in list_files(repo):
+            parts = tuple(PurePosixPath(name).parts)
+            if parts not in patched and not excluded(name, exclude):
+                kind = lookup(parts)
+                if isinstance(kind, tuple):
+                    at_base.append((name, kind[1]))
+        secret_name = _secret_name(repo, secret)
+        for name, text in at_base:
+            resolved = links.resolve(name, text, lookup) if links.text_inside(name, text) else None
+            if resolved is None:
+                raise ProgonError("config", "%s: the symlink %s -> %s at the base %s of --since points outside the "
+                                  "source tree, which the run does not have; make it relative and inside the tree"
+                                  % (repo, name, text, base[:12]))
+            if secret_name is not None and resolved == secret_name:
+                secret.refuse("is what the symlink %s -> %s at the base %s of --since names (the run makes the base "
+                              "from the patch)" % (name, text, base[:12]))
+    return checked
+
+
+def _secret_name(repo, secret):
+    """The parts of `secret`'s path inside the source tree `repo`, or None."""
+    if secret is None:
+        return None
+    real, root = Path(os.path.realpath(secret.path)), Path(os.path.realpath(repo))
+    return tuple(real.relative_to(root).parts) if real.is_relative_to(root) else None
+
+
+def _same_links(repo, patch, checked):
+    """Every link the patch makes on its working side is one `_refuse_links` read, with the same text: what was
+    checked is what is sent, whatever changed in the tree since."""
+    for name, text in _patch_links(patch).items():
+        if checked.get(name) != text:
+            raise _changed(repo, name)
+
+
+def _patch_links(patch):
+    """{path: text} of the links a `git diff` patch has on its new side (mode 120000)."""
+    found = {}
+    for block in patch.split(b"\ndiff --git ")[0:]:
+        lines = block.split(b"\n")
+        mode = next((l.rsplit(b" ", 1)[-1] for l in lines if l.startswith((b"new file mode ", b"new mode "))), None)
+        index = next((l for l in lines if l.startswith(b"index ")), b"")
+        if mode is None and index.count(b" ") == 2:
+            mode = index.rsplit(b" ", 1)[-1]  # the mode both sides share
+        name = next((header_path(l[4:], b"b/") for l in lines if l.startswith(b"+++ ")), None)
+        if mode != b"120000" or not name:
             continue
-        meta, _, name = entry.partition("\t")
-        text = _git(repo, "cat-file", "blob", meta.split()[2]).decode(errors="surrogateescape")
-        if not link_inside(name, text):
-            raise ProgonError("config", "%s: the symlink %s -> %s at the base %s of --since points outside the source "
-                              "tree, which the run does not have; make it relative and inside the tree"
-                              % (repo, name, text, base[:12]))
+        body, inside = [], False
+        for line in lines:
+            if line.startswith(b"@@"):
+                inside = True
+            elif inside and line.startswith(b"+"):
+                body.append(line[1:])
+        found[name] = b"\n".join(body).decode("utf-8", errors="surrogateescape")
+    return found
 
 
 def _refuse_secret_files(repo, names, secret):

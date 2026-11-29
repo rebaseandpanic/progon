@@ -137,7 +137,7 @@ class SnapshotTest(unittest.TestCase):
                 self.assertEqual((caught.exception.stage, caught.exception.exit_code), ("config", 64))
                 self.assertIn("%s -> %s" % (name, target), str(caught.exception))
                 self.assertIn("points outside the source tree", str(caught.exception))
-                self.assertFalse((self.directory / "snap" / name).exists())
+                self.assertFalse(os.path.lexists(self.directory / "snap" / name))
 
     def test_a_link_to_the_secret_is_refused_inside_or_outside(self):
         from progon.snapshot import Secret, refuse_secret
@@ -163,7 +163,13 @@ class SnapshotTest(unittest.TestCase):
         git(repo2, "commit", "-qm", "creds")
         with self.assertRaises(ProgonError) as caught:
             refuse_secret([{"repo": repo2, "dest": ".", "exclude": []}], secret)
-        self.assertIn("points outside the source tree", str(caught.exception))
+        self.assertEqual((caught.exception.stage, caught.exception.exit_code), ("config", 64))
+        self.assertIn("creds -> ../one/netrc", str(caught.exception))
+        self.assertNotIn("run.netrc_file", str(caught.exception))  # outside first, before what it names
+        # without a netrc configured too: `check` refuses it before anything is selected
+        with self.assertRaises(ProgonError) as caught:
+            refuse_secret([{"repo": repo2, "dest": ".", "exclude": []}], None)
+        self.assertEqual(caught.exception.exit_code, 64)
 
     def test_untracked_dangling_and_excluded_links(self):
         repo = self.link_repo({})
@@ -192,8 +198,6 @@ class SnapshotTest(unittest.TestCase):
         with self.assertRaises(archive.ArchiveError):
             archive.pack(self.directory / "snap", io.BytesIO())
 
-
-class LinkBoundaryTest(SnapshotTest):
     def test_several_sources_each_with_its_own_links(self):
         first = self.make_repo("first", {"src/a.txt": "a"})
         os.symlink("src/a.txt", first / "alias")
@@ -218,7 +222,7 @@ class LinkBoundaryTest(SnapshotTest):
         repo = self.link_repo({"here": ".", "out": "here/../outside.txt"})
         with self.assertRaises(ProgonError) as caught:
             self.snapshot(repo)
-        self.assertEqual(caught.exception.exit_code, 64)
+        self.assertEqual((caught.exception.stage, caught.exception.exit_code), ("config", 64))
         self.assertIn("out -> here/../outside.txt", str(caught.exception))
 
     def test_a_source_from_a_subdirectory_is_its_own_boundary(self):
@@ -228,37 +232,130 @@ class LinkBoundaryTest(SnapshotTest):
         git(repo, "commit", "-qm", "link")
         with self.assertRaises(ProgonError) as caught:
             build_snapshot([{"repo": repo / "app", "dest": ".", "exclude": []}], self.directory / "snap", 10)
+        self.assertEqual(caught.exception.exit_code, 64)
         self.assertIn("shared-link -> ../shared/s.txt", str(caught.exception))
 
-    def test_a_link_to_another_name_of_the_secret_is_refused(self):
+    def test_links_count_toward_the_size_limit_by_their_bytes(self):
+        # 100 bytes left under 1 MiB; a link of 60 characters that are two bytes each does not fit
+        repo = self.link_repo({"long": "\u00e9" * 60}, files={"big.txt": "x" * (1024 * 1024 - 100)})
+        with self.assertRaises(ProgonError) as caught:
+            build_snapshot([{"repo": repo, "dest": ".", "exclude": []}], self.directory / "snap", 1)
+        self.assertEqual(caught.exception.stage, "snapshot")
+        self.assertIn("snapshot.max_mib", str(caught.exception))
+        self.assertIn("long", str(caught.exception))
+        shutil.rmtree(self.directory / "snap")
+        os.unlink(repo / "long")
+        os.symlink("\u00e9" * 45, repo / "long")  # 90 bytes: fits
+        build_snapshot([{"repo": repo, "dest": ".", "exclude": []}], self.directory / "snap", 1)
+        self.assertEqual(os.readlink(self.directory / "snap" / "long"), "\u00e9" * 45)
+
+    def test_windows_forms_are_names_like_any_other(self):
+        # POSIX reads a backslash as part of a name, as the server does: kept as links
+        for target in ("C:\\tools\\x", "..\\..\\x", "\\\\host\\share"):
+            with self.subTest(target=target):
+                shutil.rmtree(self.directory / "one", ignore_errors=True)
+                shutil.rmtree(self.directory / "snap", ignore_errors=True)
+                repo = self.link_repo({"win": target})
+                self.snapshot(repo)
+                self.assertEqual(os.readlink(self.directory / "snap" / "win"), target)
+
+    def test_a_submodule_is_in_the_snapshot_only_as_a_source_of_its_own(self):
+        inner = self.make_repo("inner", {"lib.txt": "inner"})
+        outer = self.make_repo("outer", {"main.txt": "outer"})
+        git(outer, "-c", "protocol.file.allow=always", "submodule", "-q", "add", str(inner), "sub")
+        git(outer, "commit", "-qm", "submodule")
+        alone = [{"repo": outer, "dest": ".", "exclude": []}]
+        build_snapshot(alone, self.directory / "snap", 10)
+        self.assertFalse(os.path.lexists(self.directory / "snap" / "sub" / "lib.txt"))  # a gitlink is no file
+        shutil.rmtree(self.directory / "snap")
+        build_snapshot(alone + [{"repo": outer / "sub", "dest": "sub", "exclude": []}], self.directory / "snap", 10)
+        self.assertEqual((self.directory / "snap" / "sub" / "lib.txt").read_text(), "inner")
+
+    def test_files_below_a_link_in_a_tracked_directory_s_place_are_not_read(self):
+        # src/ is tracked; in the working tree it is now a link out of the tree, which git keeps out (ignored):
+        # the index still lists src/m.txt, and a file of that name outside must not be taken through the link
+        repo = self.link_repo({})
+        decoy = self.directory / "decoy"
+        decoy.mkdir()
+        (decoy / "m.txt").write_text("not of the tree")
+        shutil.rmtree(repo / "src")
+        os.symlink(str(decoy), repo / "src")
+        (repo / ".gitignore").write_text("src\n")
+        meta = self.snapshot(repo, exclude=[".gitignore"])
+        snap = self.directory / "snap"
+        self.assertFalse(os.path.lexists(snap / "src"))
+        self.assertEqual(sorted(p.relative_to(snap).as_posix() for p in snap.rglob("*") if not p.is_dir()),
+                         ["a.txt", "vendor/bin/tool"])
+        self.assertEqual(meta["files"], 2)
+        from progon.snapshot import snapshot_files
+        self.assertEqual(sorted(snapshot_files([{"repo": repo, "dest": ".", "exclude": [".gitignore"]}])),
+                         ["a.txt", "vendor/bin/tool"])
+        # not ignored, the link itself is in the snapshot's list: refused as one pointing outside
+        (repo / ".gitignore").write_text("")
+        shutil.rmtree(snap)
+        with self.assertRaises(ProgonError) as caught:
+            self.snapshot(repo, exclude=[".gitignore"])
+        self.assertEqual((caught.exception.stage, caught.exception.exit_code), ("config", 64))
+        self.assertIn("src -> %s" % decoy, str(caught.exception))
+
+    def test_sources_that_meet_at_a_link_are_refused_in_either_order(self):
+        first = self.link_repo({"lib": "src"})  # lib -> src, a directory of the first source
+        second = self.make_repo("second", {"a.txt": "second's"})
+        for order in ((first, "."), (second, "lib/vendor")), ((second, "lib/vendor"), (first, ".")):
+            with self.subTest(first=str(order[0][0].name)):
+                shutil.rmtree(self.directory / "snap", ignore_errors=True)
+                with self.assertRaises(ProgonError) as caught:
+                    build_snapshot([{"repo": r, "dest": d, "exclude": []} for r, d in order], self.directory / "snap",
+                                   10)
+                self.assertEqual((caught.exception.stage, caught.exception.exit_code), ("config", 64))
+                self.assertIn("lib", str(caught.exception))
+                # nothing of the second source went into the first one's directory through the link
+                self.assertFalse(os.path.lexists(self.directory / "snap" / "src" / "vendor"))
+
+    def test_the_netrc_refusal_names_the_link_and_its_text(self):
         from progon.snapshot import Secret
         netrc = self.directory / "netrc"
         netrc.write_text("machine x login me password p\n")
         repo = self.link_repo({}, ignore="alias\n")
-        os.link(netrc, repo / "alias")  # the same file under an ignored name of the tree
+        os.link(netrc, repo / "alias")
         os.symlink("alias", repo / "creds")
-        git(repo, "add", "creds")
-        git(repo, "commit", "-qm", "creds")
         with self.assertRaises(ProgonError) as caught:
-            self.snapshot(repo, Secret(str(netrc), "run.netrc_file"), exclude=[])
-        self.assertIn("symlink creds", str(caught.exception))
+            self.snapshot(repo, Secret(str(netrc), "run.netrc_file"))
+        self.assertEqual((caught.exception.stage, caught.exception.exit_code), ("config", 64))
+        for part in ("run.netrc_file", str(netrc), "creds -> alias"):
+            self.assertIn(part, str(caught.exception))
 
-    def test_links_count_toward_the_size_limit(self):
-        repo = self.link_repo({"long": "a" * 200}, files={"big.txt": "x" * (1024 * 1024 - 100)})
-        with self.assertRaises(ProgonError) as caught:
-            self.snapshot(repo)
-        self.assertIn("snapshot.max_mib", str(caught.exception))
-        self.assertIn("long", str(caught.exception))
-
-    def snapshot(self, repo, secret=None, exclude=()):
-        return build_snapshot([{"repo": repo, "dest": ".", "exclude": list(exclude)}], self.directory / "snap", 1,
-                              secret)
-
-    def test_a_windows_form_is_a_name_like_any_other(self):
-        # POSIX reads `C:\\x` as one relative name, as the server does: kept as a link
-        repo = self.link_repo({"win": "C:\\tools\\x"})
+    def test_the_archive_sends_the_text_it_checked_once(self):
+        import io
+        import tarfile
+        from unittest import mock
+        from progon import archive, links
+        repo = self.link_repo({"lib": "src"})
         self.snapshot(repo)
-        self.assertEqual(os.readlink(self.directory / "snap" / "win"), "C:\\tools\\x")
+        real = links.Tree.readlink
+        calls = []
+
+        def swapped(tree, parts):
+            calls.append(parts)
+            return real(tree, parts) if len(calls) == 1 else "/etc/passwd"  # replaced after the first read
+        buffer = io.BytesIO()
+        with mock.patch.object(links.Tree, "readlink", swapped):
+            archive.pack(self.directory / "snap", buffer)
+        buffer.seek(0)
+        with tarfile.open(fileobj=buffer, mode="r:gz") as tar:
+            self.assertEqual({m.name: m.linkname for m in tar.getmembers() if m.issym()}, {"lib": "src"})
+        self.assertEqual(calls, [("lib",)])
+
+    def test_the_archive_refuses_a_chain_out_of_the_tree(self):
+        import io
+        from progon import archive
+        snap = self.directory / "snap"
+        (snap / "sub").mkdir(parents=True)
+        os.symlink("..", snap / "sub" / "b")  # inside by its text
+        os.symlink("b/../../outside.txt", snap / "sub" / "a")  # inside by its text, outside through sub/b
+        with self.assertRaises(archive.ArchiveError) as caught:
+            archive.pack(snap, io.BytesIO())
+        self.assertIn("sub/a", str(caught.exception))
 
 
 if __name__ == "__main__":

@@ -131,18 +131,27 @@ A snapshot holds tracked files plus untracked files that are not ignored
 `.netrc` are never included; files deleted in the working tree are left out. A
 symlink of a source is taken as a link, with its own text, when it points inside
 that source: a relative path that stays below the source's root, by its text and
-as it resolves here through every link on the way (a chain of links stays inside
-as a whole); it may name a file the snapshot does not have (as a checkout keeps it).
-A symlink that points outside its source (absolute, `../` above its root, a chain
-that leads out) or at `run.netrc_file` (under any name of that file) is refused
-with its name and text, exit 64, before anything is sent; exclude it to leave it
-out. A target is read as a POSIX path, as the VM reads it: `C:\x` is a name. The
-same holds for both sides of a `--since` change: a changed link counts one line
-(its text) and what it names is never read; a link the base had is checked as the
-base has it. The history bundle (`git_history`) carries git's objects as they are,
-links of past commits included, which no run checks out. Kept tool state holds no
-link: a state with one is not saved (the summary warns, the previous state stays),
-and a link in a kept state stops the run. A git submodule is
+as it resolves through every link on the way, step by step as the system resolves
+it (a `..` after a link goes up from where that link led); it may name a file the
+snapshot does not have (as a checkout keeps it). A symlink that points outside its
+source (absolute, `../` above its root, a chain that leads out at any step) or at
+`run.netrc_file` (under any name of that file) is refused with its name and text,
+exit 64, before anything is sent, also by `progon check`; exclude it to leave it
+out. A target is read as a POSIX path, as the VM reads it: `C:\x` is a name. A
+source is read without going through a link: a file below a link that took a
+tracked directory's place is no file of the tree (git, too, takes it for deleted).
+Sources whose destinations meet at a link (a link of one on the path of another's
+`dest` or files) are refused, exit 64. The archive sent holds each link with the
+text that was checked, and the tree as a whole is checked again as it is packed. The
+same holds for both sides of a `--since` change: a link counts one line (its text)
+and what it names is never read; the base the run makes (the snapshot with the
+patch reverted) is checked as a whole, every link through every other as that base
+has them, and a link there that names `run.netrc_file` by its path in the tree is
+refused (a file's identity at a past commit is unknown, so another name of it is
+not). The history bundle (`git_history`) carries git's objects as they are, links
+of past commits included, which no run checks out. Kept tool state holds no link:
+a state with one is not saved (the summary warns once, the previous state stays),
+and a link in a kept state, a single file too, stops the run. A git submodule is
 not entered: its files come only from a `[[source]]` of its own (`repo` = the
 submodule's directory, `dest` = its path). The run records each repository's
 HEAD and whether it was dirty.

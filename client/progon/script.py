@@ -349,10 +349,16 @@ def _state_check_lines(names, paths, state_dir):
     """After the tool: list every path of each state directory (state.MANIFEST_DIR), so that the client keeps a tree
     only when all of it arrived with the results."""
     directories = [name.rstrip("/") for name in names if state.is_directory(name)]
-    if not directories:
+    files = [name for name in names if not state.is_directory(name)]
+    if not directories and not files:
         return []
     manifest = paths.results + "/" + state.MANIFEST_DIR
     lines = ["mkdir -p %s" % q(manifest)]
+    for name in files:
+        # what the run left at the state file (state.FILE_TYPES), so a link the export leaves out is told, not lost
+        path, note = q(state_dir + "/" + name), q(manifest + "/" + name + ".txt")
+        lines.append("if [ -L %s ]; then echo link; elif [ -f %s ]; then echo file; elif [ -e %s ]; then echo other; "
+                     "fi > %s" % (path, path, path, note))
     for plain in directories:
         listing, errors = q(manifest + "/" + plain + ".txt"), q(manifest + "/" + plain + ".err")
         lines += [

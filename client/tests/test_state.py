@@ -370,6 +370,22 @@ class DirectoryStateTest(unittest.TestCase):
                 self.assertIn("--fresh", reason)
                 link.unlink()
 
+    def test_a_kept_file_that_is_a_link_is_refused_not_followed(self):
+        kept_file = self.kept / "cache.json"
+        inner = self.kept / "inner.json"
+        inner.write_bytes(b"{}")
+        outside = self.directory / "outside.netrc"
+        outside.write_text("machine git.example login me password x\n")
+        for target in (inner, outside):
+            with self.subTest(target=target.name):
+                kept_file.unlink()
+                kept_file.symlink_to(target)
+                reason = self.refused("snapshot")
+                self.assertIn("%s is not a regular file or directory" % kept_file, reason)
+        kept_file.unlink()
+        kept_file.symlink_to(self.directory / "no-such-file")  # dangling: refused too, not passed over
+        self.assertIn(str(kept_file), self.refused("snapshot"))
+
     def test_a_link_in_place_of_the_kept_generation_is_refused(self):
         current = generation(self.kept)
         moved = self.directory / "moved"
@@ -500,8 +516,55 @@ class KeepDirectoryStateTest(unittest.TestCase):
         self.plan = {"state": {"files": ["mutants.out/", "other.out/", "cache.json"], "dir": str(self.kept),
                                "restored": [], "fresh": False}}
         (self.results / state.RESULTS_DIR / "cache.json").write_bytes(CACHE)
+        self.note("cache.json", "file")
         self.listing("mutants.out", ["mutants.out", "mutants.out/outcomes.json"])
         self.listing("other.out", ["other.out", "other.out/a.json"])
+
+    def note(self, name, kind):
+        """What the runner writes of a state file it found (state.FILE_TYPES)."""
+        manifest = self.results / state.MANIFEST_DIR
+        manifest.mkdir(parents=True, exist_ok=True)
+        (manifest / (name + ".txt")).write_text(kind + "\n" if kind else "")
+
+    def test_a_state_file_the_run_left_as_a_link_keeps_the_earlier_one_and_says_so_once(self):
+        from progon.summary import summary_lines
+        self.kept.mkdir()
+        (self.kept / "cache.json").write_bytes(b"the earlier cache\n")
+        (self.results / state.RESULTS_DIR / "cache.json").unlink()  # the export leaves a link out
+        self.note("cache.json", "link")
+        report = model.new_report({"run_id": "demo-mutation-1", "project": "demo", "kind": "mutation"})
+        report["mutation"] = {"tool": "t", "mutants": []}
+        _keep_state(report, self.run_dir, self.plan, True)
+        meta = report["meta"]
+        self.assertEqual(meta["state"]["saved"], ["mutants.out/", "other.out/"])
+        self.assertEqual(len(meta["state"]["refused"]), 1)
+        self.assertIn("cache.json", meta["state"]["refused"][0])
+        self.assertIn("symlink", meta["state"]["refused"][0])
+        self.assertEqual((self.kept / "cache.json").read_bytes(), b"the earlier cache\n")
+        report["meta"].update({"vm": "vm1", "seconds": 1})
+        warned = [l for l in summary_lines(report)[0] if l.startswith("WARNING") and "cache.json" in l]
+        self.assertEqual(len(warned), 1, warned)
+
+    def test_a_state_file_the_run_did_not_make_is_no_refusal(self):
+        (self.results / state.RESULTS_DIR / "cache.json").unlink()
+        self.note("cache.json", "")
+        meta = self.keep()
+        self.assertEqual(meta["state"]["saved"], ["mutants.out/", "other.out/"])
+        self.assertNotIn("refused", meta["state"])
+
+    def test_a_state_file_the_export_left_out_or_the_runner_did_not_note_is_refused(self):
+        for case, kind in (("left out", "file"), ("not noted", None)):
+            with self.subTest(case):
+                cache = self.results / state.RESULTS_DIR / "cache.json"
+                if case == "left out":
+                    cache.unlink(missing_ok=True)
+                    self.note("cache.json", kind)
+                else:
+                    cache.write_bytes(CACHE)
+                    (self.results / state.MANIFEST_DIR / "cache.json.txt").unlink()
+                meta = self.keep()
+                self.assertNotIn("cache.json", meta["state"]["saved"])
+                self.assertIn("cache.json", meta["state"]["refused"][0])
 
     def listing(self, name, lines, errors=""):
         manifest = self.results / state.MANIFEST_DIR
@@ -600,6 +663,33 @@ class GitHistoryTest(unittest.TestCase):
         git(scratch, "fetch", "-q", str(bundle), "HEAD")
         git(scratch, "merge-base", "--is-ancestor", first, "FETCH_HEAD")
 
+    def test_a_link_in_the_history_keeps_its_mode_and_text(self):
+        # the bundle holds git objects as they are: a link of a commit is a link (120000) with its text there
+        from progon import orchestrate
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        repo = directory / "repo"
+        repo.mkdir()
+        git(repo, "init", "-q")
+        (repo / "a.txt").write_text("a\n")
+        os.symlink("a.txt", repo / "alias")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-qm", "with a link")
+        os.unlink(repo / "alias")
+        git(repo, "commit", "-qam", "link gone")
+        bundle = directory / "history.bundle"
+        orchestrate.history_bundle(repo, bundle)
+        scratch = directory / "scratch"
+        scratch.mkdir()
+        git(scratch, "init", "-q")
+        git(scratch, "fetch", "-q", str(bundle), "HEAD")
+        listed = subprocess.run(["git", "-C", str(scratch), "ls-tree", "FETCH_HEAD~1", "alias"], capture_output=True,
+                                text=True, check=True).stdout
+        self.assertEqual(listed.split()[0], "120000")
+        text = subprocess.run(["git", "-C", str(scratch), "cat-file", "blob", "FETCH_HEAD~1:alias"],
+                              capture_output=True, text=True, check=True).stdout
+        self.assertEqual(text, "a.txt")
+
 
 class KeepStateTest(unittest.TestCase):
     def setUp(self):
@@ -611,6 +701,8 @@ class KeepStateTest(unittest.TestCase):
         progon = self.run_dir / "results" / "progon"
         (progon / "state").mkdir(parents=True)
         (progon / "state" / "gomutants-cache.json").write_bytes(b"cache rewritten by this run\n")
+        (progon / "state-manifest").mkdir()
+        (progon / "state-manifest" / "gomutants-cache.json.txt").write_text("file\n")  # the runner's note
         self.plan = {"state": {"files": ["gomutants-cache.json"], "dir": str(self.kept),
                                "restored": ["gomutants-cache.json"], "fresh": False}}
 

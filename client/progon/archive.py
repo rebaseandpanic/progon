@@ -5,6 +5,7 @@ Member names are relative: the snapshot's to the run's `repo/`, the results' to 
 
 import os
 import shutil
+import stat
 import tarfile
 from pathlib import Path, PurePosixPath
 
@@ -15,30 +16,61 @@ class ArchiveError(Exception):
 
 def pack(src, output):
     """Write the tree `src` (directories, regular files and symlinks inside it) as tar.gz to the binary file
-    `output`."""
-    src = Path(src)
-    with tarfile.open(fileobj=output, mode="w:gz") as tar:
-        for directory, dirs, files in os.walk(src):
-            dirs.sort()
-            base = Path(directory)
-            for name in dirs + sorted(files):
-                path = base / name
-                relative = path.relative_to(src).as_posix()
-                if path.is_symlink():
-                    # a link inside the tree (the snapshot keeps the tree's own); the server makes it again
-                    from .snapshot import link_inside
-                    if not link_inside(relative, os.readlink(path)):
+    `output`.
+
+    Each entry is read once, from its directory opened without following a link (links.Tree): a link's member holds
+    the text that was read and checked, a file's member the type, size and bytes of one descriptor opened without
+    following one. A link must stay inside `src` by its text and through every link on the way (links.resolve): the
+    tree as a whole is what the server gets.
+    """
+    from . import links
+    with tarfile.open(fileobj=output, mode="w:gz") as tar, links.Tree(src) as tree:
+
+        def member(relative, info, kind):
+            entry = tarfile.TarInfo(relative)
+            entry.type = kind
+            entry.mode = stat.S_IMODE(info.st_mode)
+            entry.mtime = int(info.st_mtime)
+            entry.uid = entry.gid = 0
+            entry.uname = entry.gname = ""
+            return entry
+
+        def walk(parts):
+            fd = tree.directory(parts)
+            if fd is None:
+                raise ArchiveError("%s: changed while it was packed" % "/".join(parts))
+            for name in sorted(os.listdir(fd)):
+                path = parts + (name,)
+                relative = "/".join(path)
+                info = os.stat(name, dir_fd=tree.directory(parts), follow_symlinks=False)
+                if stat.S_ISDIR(info.st_mode):
+                    tar.addfile(member(relative, info, tarfile.DIRTYPE))
+                    walk(path)
+                elif stat.S_ISLNK(info.st_mode):
+                    try:
+                        text = tree.readlink(path)
+                        inside = links.text_inside(relative, text) and tree.resolve(relative, text) is not None
+                    except links.Changed:
+                        raise ArchiveError("%s: changed while it was packed" % relative) from None
+                    if not inside:
                         raise ArchiveError("%s: a symlink can only point inside the tree" % relative)
-                elif not (path.is_dir() or path.is_file()):
-                    raise ArchiveError("%s: only directories, regular files and inner symlinks can be sent" % relative)
-                info = tar.gettarinfo(str(path), arcname=relative)
-                info.uid = info.gid = 0
-                info.uname = info.gname = ""
-                if info.isfile():
-                    with open(path, "rb") as handle:
-                        tar.addfile(info, handle)
+                    entry = member(relative, info, tarfile.SYMTYPE)
+                    entry.linkname = text
+                    tar.addfile(entry)
+                elif stat.S_ISREG(info.st_mode):
+                    try:
+                        handle = tree.open(path)
+                    except links.Changed:
+                        raise ArchiveError("%s: changed while it was packed" % relative) from None
+                    with os.fdopen(handle, "rb") as source:
+                        opened = os.fstat(source.fileno())
+                        entry = member(relative, opened, tarfile.REGTYPE)
+                        entry.size = opened.st_size
+                        tar.addfile(entry, source)
                 else:
-                    tar.addfile(info)
+                    raise ArchiveError("%s: only directories, regular files and inner symlinks can be sent" % relative)
+
+        walk(())
 
 
 def _member_path(name):

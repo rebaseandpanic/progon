@@ -18,6 +18,10 @@ default = ["scripts/*.sh"]
 [kind.tap.selection]
 default = ["tap/*.sh"]
 
+# Links of the tree, read through in the run: a file link, a directory link and a chain through it.
+[kind.links.selection]
+default = ["links/check.sh"]
+
 [kind.junit.options]
 junit = ["reports/junit.xml"]
 [kind.junit.selection]

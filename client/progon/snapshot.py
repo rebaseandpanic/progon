@@ -13,6 +13,7 @@ import stat
 import subprocess
 from pathlib import Path, PurePosixPath
 
+from . import links
 from .errors import ProgonError
 
 # Never shipped, whatever the repository tracks.
@@ -81,47 +82,49 @@ def excluded(path, patterns):
 
 
 def link_inside(name, target):
-    """Whether the symlink `name` (a path relative to its tree) with the text `target` points inside that tree: a
-    relative path that, read from the link's directory, never climbs above the tree's root (as the server checks it,
-    protocol §upload). Read by its text only: its target need not exist."""
-    link = PurePosixPath(target)
-    if not target or link.is_absolute():
-        return False
-    depth = len(PurePosixPath(name).parts) - 1
-    for part in link.parts:
-        if part == "..":
-            depth -= 1
-        elif part != ".":
-            depth += 1
-        if depth < 0:
-            return False
-    return True
+    """Whether the symlink `name` (a path relative to its tree) with the text `target` points inside that tree by
+    its text: as the server checks it, protocol §upload (links.text_inside)."""
+    return links.text_inside(name, target)
 
 
-def check_link(repo, name, secret=None):
-    """The text of the symlink `name` of the source tree `repo`, which the snapshot keeps as a link; a link that
-    points outside the tree (absolute, or above its root) or at `secret` is refused, exit 64."""
-    path = Path(repo) / name
+def _outside(repo, name, target):
+    return ProgonError("config", "%s: the symlink %s -> %s points outside the source tree, which the run does not "
+                       "have; make it relative and inside the tree, or exclude it" % (repo, name, target))
+
+
+def _changed(repo, name):
+    return ProgonError("snapshot", "%s: %s changed while the snapshot read it; run again" % (repo, name))
+
+
+def check_link(repo, name, secret=None, tree=None):
+    """The text of the symlink `name` of the source tree `repo`, read once, which the snapshot keeps as a link. A
+    link that points outside the tree, by its text (as the server reads it) or through any link on the way
+    (links.resolve), is refused, exit 64; so is one that names `secret`. `tree`: the open links.Tree of `repo`."""
+    own = tree is None
+    tree = links.Tree(repo) if own else tree
     try:
-        target = os.readlink(path)
-    except OSError as exc:
-        raise ProgonError("snapshot", "cannot read the symlink %s: %s" % (path, exc.strerror or exc)) from None
-    # by its text (as the server reads it) and by what it resolves to here, through every link on the way: a chain
-    # (a link to a directory that is a link itself) stays inside the tree as a whole
-    root = os.path.realpath(repo)
-    resolved = os.path.realpath(path)
-    if not link_inside(name, target) or not (resolved == root or resolved.startswith(root.rstrip("/") + "/")):
-        raise ProgonError("config", "%s: the symlink %s -> %s points outside the source tree, which the run does not "
-                          "have; make it relative and inside the tree, or exclude it" % (repo, name, target))
-    if secret is not None:
-        secret.refresh()
+        parts = PurePosixPath(name).parts
         try:
-            info = os.stat(path)  # what it names, through every link on the way
-        except OSError:
-            info = None  # dangling: it names nothing the run gets
-        if info is not None and secret.matches(info):
-            secret.refuse("is what the symlink %s of the source tree %s names" % (name, repo))
-    return target
+            target = tree.readlink(parts)
+            if not links.text_inside(name, target):
+                raise _outside(repo, name, target)
+            resolved = tree.resolve(name, target)
+        except links.Changed:
+            raise _changed(repo, name) from None
+        except OSError as exc:
+            raise ProgonError("snapshot", "cannot read the symlink %s/%s: %s" % (repo, name, exc.strerror or exc)) \
+                from None
+        if resolved is None:
+            raise _outside(repo, name, target)
+        if secret is not None:
+            secret.refresh()
+            info = tree.lstat(resolved) if resolved else None  # None: dangling, it names nothing the run gets
+            if info is not None and secret.matches(info):
+                secret.refuse("is what the symlink %s -> %s of the source tree %s names" % (name, target, repo))
+        return target
+    finally:
+        if own:
+            tree.close()
 
 
 def snapshot_files(sources):
@@ -136,11 +139,13 @@ def snapshot_files(sources):
         if not _inside_work_tree(repo):
             raise ProgonError("snapshot", "%s is not inside a git working tree" % repo)
         prefix = "" if source["dest"] == "." else source["dest"].rstrip("/") + "/"
-        for name in list_files(repo):
-            path = repo / name
-            if excluded(name, source["exclude"]) or os.path.islink(path) or not path.is_file():
-                continue
-            files[prefix + name] = path
+        with links.Tree(repo) as tree:
+            for name in list_files(repo):
+                if excluded(name, source["exclude"]):
+                    continue
+                info = tree.lstat(PurePosixPath(name).parts)  # a path below a link is not one of the tree
+                if info is not None and stat.S_ISREG(info.st_mode):
+                    files[prefix + name] = repo / name
     return files
 
 
@@ -148,14 +153,15 @@ class TooLarge(Exception):
     """A file `copy_checked` refused because it is larger than the bytes left (`max_bytes`)."""
 
 
-def copy_checked(src, dst, secret, where, advice=None, follow=False, dir_fd=None, max_bytes=None):
+def copy_checked(src, dst, secret, where, advice=None, follow=False, dir_fd=None, max_bytes=None, dst_dir_fd=None):
     """Copy the regular file `src` to `dst` with its mode and times, refusing it when it is `secret`.
 
     The identity is compared on the descriptor the bytes are copied from: what is checked is what is copied. Every
     file progon puts into a snapshot from this machine goes through here. `follow`: a symlink is opened as its target
     (a file named on the command line or kept by progon); a file of a source tree never is (the runner refuses them).
-    `dir_fd`: `src` is a name relative to that open directory. `max_bytes`: a larger file raises TooLarge before
-    anything is written. Returns the size copied.
+    `dir_fd`: `src` is a name relative to that open directory. `dst_dir_fd`: `dst` is a name relative to that one,
+    and a link in its place is not written through. `max_bytes`: a larger file raises TooLarge before anything is
+    written. Returns the size copied.
     """
     try:
         fd = os.open(src, os.O_RDONLY | (0 if follow else getattr(os, "O_NOFOLLOW", 0)), dir_fd=dir_fd)
@@ -172,7 +178,10 @@ def copy_checked(src, dst, secret, where, advice=None, follow=False, dir_fd=None
         if max_bytes is not None and info.st_size > max_bytes:
             raise TooLarge(info.st_size)
         copied = 0
-        with os.fdopen(os.dup(fd), "rb") as source, open(dst, "wb") as target:
+        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_CLOEXEC | (os.O_NOFOLLOW if dst_dir_fd is not None else 0)
+        out = os.open(dst, flags, 0o600, dir_fd=dst_dir_fd)
+        with os.fdopen(os.dup(fd), "rb") as source, os.fdopen(out, "wb") as target:
+            os.fchmod(target.fileno(), info.st_mode & 0o777)
             while True:
                 chunk = source.read(1024 * 1024)
                 if not chunk:
@@ -181,10 +190,10 @@ def copy_checked(src, dst, secret, where, advice=None, follow=False, dir_fd=None
                 if max_bytes is not None and copied > max_bytes:
                     raise TooLarge(copied)  # it grew while being copied
                 target.write(chunk)
+            target.flush()
+            os.utime(target.fileno(), ns=(info.st_atime_ns, info.st_mtime_ns))
     finally:
         os.close(fd)
-    os.chmod(dst, info.st_mode & 0o777)
-    os.utime(dst, ns=(info.st_atime_ns, info.st_mtime_ns))
     return copied
 
 
@@ -247,25 +256,25 @@ def secret_of(path, key):
 
 
 def refuse_secret(sources, secret):
-    """Refuse a snapshot of `sources` that would take `secret` (a Secret or None), under any name."""
-    if secret is None:
-        return
-    secret.refresh()
+    """Refuse a snapshot of `sources` that would take `secret` (a Secret or None) under any name, or a link the
+    snapshot refuses (`check_link`; also without a secret): before anything is selected or sent."""
+    if secret is not None:
+        secret.refresh()
     for source in sources:
         repo = Path(source["repo"])
         if not _inside_work_tree(repo):
             continue
-        for name in list_files(repo):
-            if excluded(name, source["exclude"]):
-                continue
-            try:
-                info = os.lstat(repo / name)
-            except OSError:
-                continue
-            if stat.S_ISREG(info.st_mode) and secret.matches(info):
-                secret.refuse("is the file %s of the source tree %s" % (name, repo))
-            if stat.S_ISLNK(info.st_mode):
-                check_link(repo, name, secret)
+        with links.Tree(repo) as tree:
+            for name in list_files(repo):
+                if excluded(name, source["exclude"]):
+                    continue
+                info = tree.lstat(PurePosixPath(name).parts)
+                if info is None:
+                    continue
+                if secret is not None and stat.S_ISREG(info.st_mode) and secret.matches(info):
+                    secret.refuse("is the file %s of the source tree %s" % (name, repo))
+                if stat.S_ISLNK(info.st_mode):
+                    check_link(repo, name, secret, tree)
 
 
 def excluded_files(sources):
@@ -334,9 +343,12 @@ def _refuse_secret_in_bundle(repo, bundle, secret):
 def build_snapshot(sources, target, max_mib, secret=None):
     """Copy every source into `target`. Returns metadata: per-repo state, file count and bytes.
 
-    Each file is opened without following a symlink and copied from that descriptor, after its identity is
-    compared with `secret` (a Secret or None): what is checked is what is copied. A symlink of a tree is kept as a
-    link when it points inside that tree and not at `secret` (`check_link`), refused otherwise.
+    A source is read from its root without following a link (links.Tree): a path below a link is no file of the
+    tree, as git sees it. Each file is opened without following a symlink and copied from that descriptor, after its
+    identity is compared with `secret` (a Secret or None): what is checked is what is copied. A symlink of a tree is
+    kept as a link when it points inside that tree and not at `secret` (`check_link`), refused otherwise. Nothing is
+    written through a link already in the snapshot: sources whose destinations meet at one (a link of one on the
+    path of another) are refused, exit 64.
     """
     target = Path(target)
     target.mkdir(parents=True, exist_ok=False)
@@ -346,43 +358,95 @@ def build_snapshot(sources, target, max_mib, secret=None):
     total_bytes = 0
     total_files = 0
     repos = []
-    for source in sources:
-        repo = Path(source["repo"])
-        if not _inside_work_tree(repo):
-            raise ProgonError("snapshot", "%s is not inside a git working tree" % repo)
-        state = repository_state(repo)
-        dest_root = target if source["dest"] == "." else target / source["dest"]
-        count = 0
-        for name in list_files(repo):
-            if excluded(name, source["exclude"]):
-                continue
-            src = repo / name
-            try:
-                info = src.lstat()
-            except FileNotFoundError:
-                continue  # tracked but deleted in the working tree
-            if stat.S_ISLNK(info.st_mode):
-                # kept as a link: the run resolves it in its own tree, as the working tree does
-                text = check_link(repo, name, secret)
-                total_bytes += len(text)
-                if total_bytes > limit:
-                    raise ProgonError("snapshot", "snapshot exceeds snapshot.max_mib=%d (at %s/%s)"
-                                      % (max_mib, repo, name))
-                dst = dest_root / name
-                dst.parent.mkdir(parents=True, exist_ok=True)
-                os.symlink(text, dst)
-                count += 1
-                continue
-            if not src.is_file():
-                continue  # e.g. a submodule directory entry
-            total_bytes += info.st_size
-            if total_bytes > limit:
-                raise ProgonError("snapshot", "snapshot exceeds snapshot.max_mib=%d (at %s/%s)" % (max_mib, repo, name))
-            dst = dest_root / name
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            copy_checked(src, dst, secret, "is the file %s of the source tree %s" % (name, repo))
-            count += 1
-        total_files += count
-        repos.append({"path": str(repo), "dest": source["dest"], "head": state["head"], "dirty": state["dirty"],
-                      "files": count})
+    with _Output(target) as out:
+        for source in sources:
+            repo = Path(source["repo"])
+            if not _inside_work_tree(repo):
+                raise ProgonError("snapshot", "%s is not inside a git working tree" % repo)
+            state = repository_state(repo)
+            dest = () if source["dest"] == "." else PurePosixPath(source["dest"]).parts
+            count = 0
+            with links.Tree(repo) as tree:
+                for name in list_files(repo):
+                    if excluded(name, source["exclude"]):
+                        continue
+                    parts = PurePosixPath(name).parts
+                    info = tree.lstat(parts)
+                    if info is None:
+                        continue  # tracked but deleted in the working tree, or below a link
+                    if stat.S_ISLNK(info.st_mode):
+                        # kept as a link: the run resolves it in its own tree, as the working tree does
+                        text = check_link(repo, name, secret, tree)
+                        total_bytes += len(os.fsencode(text))
+                        if total_bytes > limit:
+                            raise ProgonError("snapshot", "snapshot exceeds snapshot.max_mib=%d (at %s/%s)"
+                                              % (max_mib, repo, name))
+                        out.link(dest + parts, text, repo, name)
+                        count += 1
+                        continue
+                    if not stat.S_ISREG(info.st_mode):
+                        continue  # e.g. a submodule directory entry
+                    total_bytes += info.st_size
+                    if total_bytes > limit:
+                        raise ProgonError("snapshot", "snapshot exceeds snapshot.max_mib=%d (at %s/%s)"
+                                          % (max_mib, repo, name))
+                    into = out.directory(dest + parts[:-1], repo, name)
+                    out.refuse_link_at(into, dest + parts, repo, name)
+                    copy_checked(parts[-1], parts[-1], secret, "is the file %s of the source tree %s" % (name, repo),
+                                 dir_fd=tree.directory(parts[:-1]), dst_dir_fd=into)
+                    count += 1
+            total_files += count
+            repos.append({"path": str(repo), "dest": source["dest"], "head": state["head"], "dirty": state["dirty"],
+                          "files": count})
     return {"repositories": repos, "files": total_files, "bytes": total_bytes}
+
+
+class _Output:
+    """The snapshot being written: its directories are made and opened one by one without following a link, so a
+    link one source put there is never written through by another."""
+
+    def __init__(self, target):
+        self.tree = links.Tree(target)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.tree.close()
+
+    def _overlap(self, parts, repo, name):
+        return ProgonError("config", "%s: %s would be written at %s, which goes through a symlink or a file another "
+                           "source put in the snapshot; give the sources destinations that do not overlap"
+                           % (repo, name, "/".join(parts)))
+
+    def directory(self, parts, repo, name):
+        fd = self.tree.directory(parts)
+        if fd is not None:
+            return fd
+        for depth in range(1, len(parts) + 1):  # make what is missing, one directory at a time
+            parent = self.tree.directory(parts[:depth - 1])
+            if parent is None:
+                raise self._overlap(parts, repo, name)
+            try:
+                os.mkdir(parts[depth - 1], 0o777, dir_fd=parent)
+            except FileExistsError:
+                pass
+        fd = self.tree.directory(parts)
+        if fd is None:
+            raise self._overlap(parts, repo, name)
+        return fd
+
+    def refuse_link_at(self, into, parts, repo, name):
+        try:
+            info = os.stat(parts[-1], dir_fd=into, follow_symlinks=False)
+        except FileNotFoundError:
+            return
+        if not stat.S_ISREG(info.st_mode):
+            raise self._overlap(parts, repo, name)
+
+    def link(self, parts, text, repo, name):
+        into = self.directory(parts[:-1], repo, name)
+        try:
+            os.symlink(text, parts[-1], dir_fd=into)
+        except FileExistsError:
+            raise self._overlap(parts, repo, name) from None

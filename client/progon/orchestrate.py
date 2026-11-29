@@ -1096,7 +1096,7 @@ def _keep_state(report, run_dir, plan, results_whole=False):
     elif finished and produced:
         names = []
         for name in kept["files"]:
-            problem = state.export_problem(results, name) if state.is_directory(name) else None
+            problem = state.export_problem(results, name)
             if problem:
                 refused.append("%s: not kept, %s" % (name, problem))
             else:
