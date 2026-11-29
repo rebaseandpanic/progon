@@ -19,7 +19,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 #### Upgrade notes
 
-- This is a MAJOR release (RELEASING.md): the meaning of a mutation run without arguments and of the kept tool state changes (progon-46)
+- This release breaks a contract (RELEASING.md: a `MAJOR` change, which bumps `MINOR` while the version is 0.x): the meaning of a mutation run without arguments and of the kept tool state changes (progon-46)
 - `progon <p> mutation` with no arguments now mutates only the diff to the main branch. For the former full run add `--full`; commands with targets or `--since` keep their base; what changes for them is the exit of an empty diff (below), that no run reuses state without `--baseline`, and Stryker.NET: `--since REF` (without named targets) no longer mutates whole changed files, nor every mutant of the project when a test project's non-C# file changed, but only the changed lines, within the profile's targets and the config's `mutate`. A project whose main branch is not `origin/HEAD`, `main` or `master` sets `[kind.<mutation>.options] since = "<branch>"` (progon-46)
 - Kept state is no longer used by default. To keep the former reuse of earlier results in full runs, run `--full --baseline` or set `options.baseline = true`; diff, `--since` and target runs no longer read or update it (the kept files stay in `<home>/state/` until a `--baseline` run uses them) (progon-46)
 - A script that took exit 64 from a mutation run on an unchanged tree as "nothing to do" now gets exit 1 with `NOT GREEN (nothing to mutate)` (progon-46)
