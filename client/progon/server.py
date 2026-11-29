@@ -586,8 +586,13 @@ def acquire(servers, request, quota_wait_seconds=0, on_wait=None, interrupted=No
     wait ends at once when no VM is drained, every VM answered its status, and
     every VM that refused for capacity can never grant the request (its kind is
     exceeds_static_cap or measurement_boundary); the refusal then has
-    `never_fits: true`. The refusal code is `insufficient_capacity` when some VM
-    lacked capacity, else `draining` when some VM was drained, else
+    `never_fits: true`. A VM that did not answer because of the network (the
+    memory skips it, or its status or acquire failed as `reach.counts` takes a
+    network failure: a connection reset or refused, sshd's MaxStartups) keeps the
+    wait going too: it is asked again in the next round, and probed once its
+    backoff ends; any other failure (authentication, a host key, a bad reply)
+    ends the wait as before. The refusal code is `insufficient_capacity` when
+    some VM lacked capacity, else `draining` when some VM was drained, else
     no_server_reachable.
 
     A host its memory backs off (`progon.reach`) is skipped with the reason
@@ -608,6 +613,7 @@ def acquire(servers, request, quota_wait_seconds=0, on_wait=None, interrupted=No
         reasons = {}
         lines = []
         unknown = False
+        unreached = []  # VMs the network kept from answering this round: worth asking again while the wait lasts
         silent_error = None
         asked, probed, skipped = call_all(servers, lambda srv, timeout: srv.status(request["owner"], timeout))
         choice.skipped = {}
@@ -617,6 +623,7 @@ def acquire(servers, request, quota_wait_seconds=0, on_wait=None, interrupted=No
             choice.skipped[srv.label] = record
             reasons[srv.label] = {"reason": UNREACHABLE, "since": record["since"], "next_probe": record["next_probe"]}
             unknown = True
+            unreached.append(reach.skipped_text(srv.label, record))
         wait_futures([future for _, future in asked])
         # Probes that already ended count in the first batch; the rest only if no VM that answered grants.
         batches = [asked + [p for p in probed if p[1].done()], [p for p in probed if not p[1].done()]]
@@ -629,6 +636,8 @@ def acquire(servers, request, quota_wait_seconds=0, on_wait=None, interrupted=No
                 if isinstance(status, ServerError):
                     reasons[srv.label] = {"reason": status.code}
                     unknown = True
+                    if reach.counts(status, "status"):
+                        unreached.append("%s did not answer (%s)" % (srv.label, status.code))
                     continue
                 room = _room(status)
                 if room is None:
@@ -658,6 +667,9 @@ def acquire(servers, request, quota_wait_seconds=0, on_wait=None, interrupted=No
                         reasons[srv.label] = {"reason": exc.code}
                         unknown = True
                         silent_error = exc
+                        if reach.counts(exc, "acquire"):
+                            # the request key is idempotent on the VM: asking it again replays a grant it made
+                            unreached.append("%s did not answer its acquire (%s)" % (srv.label, exc.code))
                         continue
                     if exc.code in (DRAINING, INSUFFICIENT_CAPACITY):
                         # The key is replayed before any admission: a refusal means this VM holds no grant of it.
@@ -677,7 +689,9 @@ def acquire(servers, request, quota_wait_seconds=0, on_wait=None, interrupted=No
         drained = [r for r in reasons.values() if r["reason"] == DRAINING]
         # A VM that was skipped or did not answer may have the capacity the others lack.
         never_fits = bool(refused) and not drained and not unknown and all(r["kind"] in NEVER_FITS for r in refused)
-        waiting = bool(refused or drained)
+        remaining = deadline - clock.monotonic()
+        # a VM the network kept from answering may answer in a later round: only a wait with time left asks again
+        waiting = bool(refused or drained or (unreached and remaining > 0))
         if silent_error is not None and not waiting:
             raise silent_error
         code = INSUFFICIENT_CAPACITY if refused else DRAINING if drained else NO_SERVER
@@ -685,13 +699,14 @@ def acquire(servers, request, quota_wait_seconds=0, on_wait=None, interrupted=No
         line = "; ".join(lines) if lines else None
         if line:
             refusal["detail"] = line
-        remaining = deadline - clock.monotonic()
         if not waiting or never_fits or remaining <= 0:
-            refusal["quota_wait_expired"] = waiting and not never_fits and bool(quota_wait_seconds)
+            refusal["quota_wait_expired"] = bool(refused or drained or unreached) and not never_fits \
+                and bool(quota_wait_seconds)
             raise Refused(refusal, line)
         if on_wait:
+            said = lines + unreached
             on_wait("waiting for a grant, %d s left for VM capacity%s"
-                    % (remaining, "; " + line if line else ""))
+                    % (remaining, "; " + "; ".join(said) if said else ""))
         pause(min(QUOTA_POLL_SECONDS, remaining), interrupted, clock)
 
 

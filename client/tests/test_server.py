@@ -75,6 +75,9 @@ def servers(transport, count=2):
     return [Server(transport, "h%d" % n, ROOT, "vm%d" % n) for n in range(1, count + 1)]
 
 
+RESET = (255, b"", b"kex_exchange_identification: read: Connection reset by peer\n")
+
+
 class CallTest(unittest.TestCase):
     def test_command_line_is_the_server_pyz_with_the_protocol(self):
         transport = FakeTransport({("h1", "status"): status(4, 8192)})
@@ -257,6 +260,50 @@ class AcquireTest(unittest.TestCase):
             acquire(servers(transport), REQUEST, quota_wait_seconds=600, clock=clock)
         self.assertEqual(caught.exception.refusal["code"], server.NO_SERVER)
         self.assertEqual(clock.now, 1000.0)
+
+    def test_a_vm_the_network_kept_from_answering_is_asked_again_while_the_wait_lasts(self):
+        # sshd's MaxStartups drops a connection when many start at once: a moment, not a VM that is gone
+        clock = Clock()
+        lines = []
+        transport = FakeTransport({("h1", "status"): [RESET, RESET, status(8, 16384)],
+                                   ("h1", "acquire"): ok(grant_id="g", token="t")})
+        chosen, grant = acquire(servers(transport, 1), REQUEST, quota_wait_seconds=600, on_wait=lines.append,
+                                clock=clock)
+        self.assertEqual((chosen.label, grant.grant_id), ("vm1", "g"))
+        self.assertEqual(clock.now - 1000.0, 2 * server.QUOTA_POLL_SECONDS)
+        self.assertEqual(len(lines), 2)
+        self.assertIn("vm1 did not answer (ssh_failed)", lines[0])
+
+    def test_a_vm_the_network_keeps_from_answering_ends_the_wait_only_when_it_expires(self):
+        for wait in (25, 0):
+            with self.subTest(quota_wait=wait):
+                clock = Clock()
+                transport = FakeTransport({("h1", "status"): RESET, ("h2", "status"): RESET})
+                with self.assertRaises(Refused) as caught:
+                    acquire(servers(transport), REQUEST, quota_wait_seconds=wait, clock=clock)
+                refusal = caught.exception.refusal
+                self.assertEqual((refusal["code"], refusal["quota_wait_expired"]), (server.NO_SERVER, bool(wait)))
+                self.assertGreaterEqual(clock.now - 1000.0, wait)
+                if not wait:
+                    self.assertEqual(clock.now, 1000.0)  # no wait asked for: refused at once, as before
+
+    def test_a_failure_that_is_not_of_the_network_ends_the_wait_at_once(self):
+        clock = Clock()
+        transport = FakeTransport({("h1", "status"): (255, b"", b"user@h1: Permission denied (publickey).\n")})
+        with self.assertRaises(Refused) as caught:
+            acquire(servers(transport, 1), REQUEST, quota_wait_seconds=600, clock=clock)
+        self.assertEqual(caught.exception.refusal["code"], server.NO_SERVER)
+        self.assertEqual(clock.now, 1000.0)
+
+    def test_an_acquire_the_network_cut_off_is_asked_again_on_the_same_vm(self):
+        # the request key is idempotent on the VM: a grant the cut-off acquire made is the one replayed
+        clock = Clock()
+        transport = FakeTransport({("h1", "status"): status(8, 16384),
+                                   ("h1", "acquire"): [RESET, RESET, ok(grant_id="g1", token="t", replayed=True)]})
+        choice = server.Choice()
+        chosen, grant = acquire(servers(transport, 1), REQUEST, quota_wait_seconds=600, clock=clock, choice=choice)
+        self.assertEqual((chosen.label, grant.grant_id, choice.silent), ("vm1", "g1", {}))
+        self.assertEqual([c for c in transport.commands() if c[1] == "acquire"], [("h1", "acquire")] * 3)
 
     def test_an_acquire_without_reply_is_retried_on_the_same_vm_first(self):
         transport = FakeTransport({("h1", "status"): status(8, 16384), ("h2", "status"): status(4, 8192),

@@ -252,6 +252,32 @@ class ChoiceTest(MemoryCase):
         self.assertEqual(reach.skipped_text("vm2", choice.skipped["vm2"]),
                          "vm2 skipped: unreachable since 00:16, next probe 00:17 UTC")
 
+    def test_a_backed_off_host_alone_whose_probe_fails_is_probed_again_within_the_wait(self):
+        # every host backed off: each round probes them (above); a probe the network cuts off waits for the next
+        self.memory().failed("h1", self.now(), "Connection reset by peer")
+        reset = (255, b"", b"kex_exchange_identification: read: Connection reset by peer\n")
+        transport = FakeTransport({("h1", "status"): [reset, status(8, 16384)],
+                                   ("h1", "acquire"): ok(grant_id="g", token="t")})
+        now = self.now
+
+        class Clock:
+            value = 0.0
+
+            def monotonic(self):
+                return self.value
+
+            def sleep(self, seconds):  # the memory's time goes on with the wait
+                self.value += seconds
+                now.value += seconds
+        clock = Clock()
+        lines = []
+        chosen, _ = acquire(self.servers(transport, 1), REQUEST, quota_wait_seconds=600, on_wait=lines.append,
+                            clock=clock)
+        self.assertEqual(chosen.label, "vm1")
+        self.assertEqual(clock.value, server.QUOTA_POLL_SECONDS)
+        self.assertEqual(len(lines), 1)
+        self.assertIn("vm1 did not answer (ssh_failed)", lines[0])
+
     def test_a_skipped_host_is_a_reason_and_no_never_fits_is_concluded_without_it(self):
         self.memory().failed("h2", self.now(), "timeout")
         small = {"cpu": 1, "memory_mib": 8192, "disk_mib": 400000}

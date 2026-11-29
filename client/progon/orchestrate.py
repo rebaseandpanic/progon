@@ -1157,6 +1157,9 @@ def _refusal_stage(refusal, log):
     if refusal.get("never_fits"):
         advice = "waiting cannot help, the budget is not below what the VM can ever grant (total minus reserves%s); " \
                  "lower cpu, memory_mib or disk_gib in the profile, or pass --cpu/--memory-mib" % _capacities(per_vm)
+    elif refusal.get("quota_wait_expired") and code == server.NO_SERVER:
+        advice = "no VM answered within the quota wait; check vm.hosts, vm.root, SSH access and vm.env_script, " \
+                 "or retry later"
     elif refusal.get("quota_wait_expired"):
         advice = "no VM had capacity within the quota wait; retry later or wait longer (--quota-wait S)"
     if advice:

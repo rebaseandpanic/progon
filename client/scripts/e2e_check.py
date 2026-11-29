@@ -2,6 +2,7 @@
 
     python3 client/scripts/e2e_check.py [name...]        the whole set over the pool, or the named projects
     python3 client/scripts/e2e_check.py --each-vm        the whole set on each configured VM alone
+    --parallel N                                         at most N rows going at once (PARALLEL by default)
     (e2e/run.sh is the entry point)
 
 The set is the rows `e2e/matrix.toml` lists (`project kind [args]`); each project has `e2e/expect/<name>.toml` with
@@ -29,6 +30,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import time
 import tomllib
 import urllib.error
 import urllib.request
@@ -46,6 +48,11 @@ NOT_RUN_LINE = "mutation: not run, tests failed in the tool's initial test run"
 
 PROGON = CLIENT / "bin" / "progon"
 QUOTA_WAIT = 3600
+# Rows going at once, and the pause between two starts: every run that waits for a grant asks each VM's status every
+# few seconds over ssh, and a set that starts all its rows together exceeds sshd's MaxStartups (connections reset).
+PARALLEL = 12
+START_GAP_SECONDS = 1
+ENDED_POLL_SECONDS = 5
 VERSION_MARK = "e2e-version:"
 # A whole version as tools print it: `1.2`, `v26.13.1`, `go1.27.4`, `0.5.12-2`, `1.0.0-beta.1+abc`.
 # A pre-release (a milestone, a release candidate, an early access build, a snapshot): not what a row with `stable`
@@ -1127,10 +1134,22 @@ def collect(runs_dir, project, row, run_id, adapter, source=None, hosts=None):
             "versions": found, "problems": problems, "known": known}
 
 
+def _ended(runs_dir, run_id):
+    """Whether the run no longer holds a place among the rows going: finished, its supervisor gone, or its state
+    unreadable (`collect` makes that the row's mismatch)."""
+    try:
+        state = store.settled_state(Path(runs_dir) / run_id)
+    except (OSError, ValueError, AttributeError, TypeError):
+        return True
+    if not isinstance(state, dict):
+        return True
+    return state.get("status") == "finished" or not store.run_alive(state)
+
+
 def run_set(rows, config, env, run=subprocess.run, out=print, whole=True, work=None, log_name="wait.log",
-            resolve=resolve_digest):
-    """Start every row, one `progon wait` for all, compare; the exit code of the set. The whole set must also have
-    run on every configured VM; a selection need not."""
+            resolve=resolve_digest, parallel=PARALLEL, sleep=time.sleep, ended=_ended):
+    """Start every row, at most `parallel` going at once, one `progon wait` for all, compare; the exit code of the
+    set. The whole set must also have run on every configured VM; a selection need not."""
     work = Path(work or E2E / ".work")
     # Everything a row needs is made before the first row starts: a source, a copy or an image that fails stops the
     # set with nothing on the VMs.
@@ -1150,7 +1169,11 @@ def run_set(rows, config, env, run=subprocess.run, out=print, whole=True, work=N
         prepared.append((project, row, adapter, source, pinned[profile]))
     started_rows = []
     try:
-        for project, row, adapter, source, (target, images) in prepared:
+        for index, (project, row, adapter, source, (target, images)) in enumerate(prepared):
+            while sum(1 for r in started_rows if not ended(config.runs_dir, r[2])) >= parallel:
+                sleep(ENDED_POLL_SECONDS)
+            if index:
+                sleep(START_GAP_SECONDS)
             run_id = start(project, row, target, env, run)
             started_rows.append((project, row, run_id, adapter, source, images))
         ids = [r[2] for r in started_rows]
@@ -1187,7 +1210,7 @@ def run_set(rows, config, env, run=subprocess.run, out=print, whole=True, work=N
     return 1 if bad or set_problems else 0
 
 
-def each_vm(rows, config, env, run=subprocess.run, out=print, work=None, resolve=resolve_digest):
+def each_vm(rows, config, env, run=subprocess.run, out=print, work=None, resolve=resolve_digest, parallel=PARALLEL):
     """The whole set on every configured VM in turn, each run alone in `PROGON_VM_HOSTS`; the worst exit."""
     import types
     if not config.hosts:
@@ -1197,7 +1220,7 @@ def each_vm(rows, config, env, run=subprocess.run, out=print, work=None, resolve
         out("e2e: VM %d of %d, %s" % (number, len(config.hosts), host))
         one = types.SimpleNamespace(root=config.root, runs_dir=config.runs_dir, hosts=[host])
         code = max(code, run_set(rows, one, dict(env, PROGON_VM_HOSTS=host), run, out, True, work,
-                                 "wait-vm%d.log" % number, resolve))
+                                 "wait-vm%d.log" % number, resolve, parallel))
     return code
 
 
@@ -1206,6 +1229,7 @@ def main(argv=None, run=subprocess.run, out=print):
     every = "--each-vm" in names
     names = [n for n in names if n != "--each-vm"]
     try:
+        names, parallel = _parallel(names)
         if every and names:
             raise SetError("--each-vm runs the whole set; it takes no project names")
         rows = load(names)
@@ -1216,11 +1240,22 @@ def main(argv=None, run=subprocess.run, out=print):
             raise SetError("no VM is configured (vm.hosts, PROGON_VM_HOSTS)")
         env = config.child_environment(dict(os.environ))  # absolute settings: every progon of the set, one context
         if every:
-            return each_vm(rows, config, env, run, out)
-        return run_set(rows, config, env, run, out, whole=not names)
+            return each_vm(rows, config, env, run, out, parallel=parallel)
+        return run_set(rows, config, env, run, out, whole=not names, parallel=parallel)
     except (SetError, subprocess.CalledProcessError) as exc:
         sys.stderr.write("e2e: %s\n" % exc)
         return 2
+
+
+def _parallel(names):
+    """(the names without `--parallel N`, N): the rows going at once, PARALLEL without the option."""
+    if "--parallel" not in names:
+        return names, PARALLEL
+    at = names.index("--parallel")
+    value = names[at + 1] if at + 1 < len(names) else ""
+    if not value.isdigit() or int(value) < 1:
+        raise SetError("--parallel needs a whole number of rows of 1 or more")
+    return names[:at] + names[at + 2:], int(value)
 
 
 if __name__ == "__main__":

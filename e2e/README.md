@@ -14,12 +14,16 @@ e2e/run.sh                         # the whole set, once over the pool
 e2e/run.sh go shell                # some projects (the names of e2e/expect/*.toml)
 e2e/run.sh --each-vm               # the whole set on each configured VM alone, one VM after the other
 PROGON_VM_ROOT=/srv/progon-staging e2e/run.sh --each-vm   # another root of the same VMs, e.g. a staging server
+e2e/run.sh --parallel 6 go shell   # at most 6 rows going at once (12 by default)
 ```
 
 It runs the checkout's client (`client/bin/progon`) with the usual configuration (`client/docs/configuration.md`):
 the VMs, the root (`vm.root`, or `PROGON_VM_ROOT`), the owner; the configuration is read from the repository root,
 as the runs read it, and handed to every progon of the set as absolute settings. Each row starts in the background
-with its own profile file and `--keep`, all rows are waited for with one `progon wait`, and the set prints a table
+with its own profile file and `--keep`, at most `--parallel` of them (12 by default) going at once and a second
+apart: every run that waits for a grant asks each VM's status over ssh every few seconds, and a set that starts all its
+rows together goes past sshd's limit of connections being set up (`MaxStartups`), which resets them; a row starts when
+an earlier one has ended. All rows are waited for with one `progon wait`, and the set prints a table
 `project · kind · expected · got · versions`, each row's mismatches, its run id, VM and the images it ran.
 
 Exit 0: every row matches (known mismatches aside, below) and, for the whole set, the runner of at least one row

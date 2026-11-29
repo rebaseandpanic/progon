@@ -78,8 +78,15 @@ fresh token (the earlier token stops working), a changed request is refused with
 With a quota wait (`quota_wait_seconds`, `--quota-wait`; 0 for a single run
 unless set, 900 s for a split run) progon asks again every 10 seconds until a VM
 grants or the wait ends; the progress line says what each VM lacks. It waits
-only while some VM refused for capacity or is drained: VMs that are only
-unreachable do not start a wait. The wait ends at once, with "waiting cannot
+while some VM refused for capacity or is drained, or did not answer because of
+the network: a connection reset or refused, timed out, a host that is down (as
+sshd's `MaxStartups` resets connections when many start at once). Such a VM is
+asked again in the next round, or probed once its backoff (above) ends; an
+acquire it did not answer is asked again on it, which gives the grant it may
+have made. Only when the wait ends is the run refused, `no_server_reachable`
+("no VM answered within the quota wait"); without a quota wait it is refused at
+once, as before. A failure that is not of the network (authentication, a host
+key, a reply progon cannot read) ends the wait at once. The wait ends at once, with "waiting cannot
 help", when at least one VM refused for capacity, every VM that did can never
 grant the budget (progon-server's refusal kind `exceeds_static_cap`, above the
 VM's capacity, its total minus reserves, or `measurement_boundary`, equal to it),

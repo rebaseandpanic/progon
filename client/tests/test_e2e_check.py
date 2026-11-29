@@ -771,13 +771,47 @@ class SetTest(unittest.TestCase):
             return types.SimpleNamespace(returncode=0, stdout=outputs.pop(0), stderr="")
         return run
 
-    def run_set(self, expectations, outputs, whole=True, resolve=lambda reference: "sha256:" + "0" * 64):
+    def run_set(self, expectations, outputs, whole=True, resolve=lambda reference: "sha256:" + "0" * 64, **kwargs):
         self.project("demo")
         rows = [("demo", e, None, None, self.profiles / "demo.toml") for e in expectations]
         lines = []
+        kwargs.setdefault("sleep", lambda seconds: None)
         code = check.run_set(rows, self.config, {}, self.fake(outputs), lines.append, whole, self.root / "work",
-                             resolve=resolve)
+                             resolve=resolve, **kwargs)
         return code, lines
+
+    def test_at_most_parallel_rows_go_at_once_and_starts_are_spaced(self):
+        for n in (1, 2, 3):
+            self.finished("r%d" % n, report(MIXED, vm="vm%d" % (1 + n % 2), run_id="r%d" % n), 1)
+        events = []
+        going = {"r1": 2, "r2": 1}  # polls each run stays going for
+
+        def ended(runs_dir, run_id):
+            left = going.get(run_id, 0)
+            going[run_id] = left - 1
+            return left <= 0
+
+        def start_logged(argv, **kwargs):
+            if "wait" not in argv and "cancel" not in argv:
+                events.append("start")
+            return fake(argv, **kwargs)
+        fake = self.fake(self.started("r1", "r2", "r3"))
+        self.project("demo")
+        rows = [("demo", e, None, None, self.profiles / "demo.toml") for e in (row(failed=1),) * 3]
+        code = check.run_set(rows, self.config, {}, start_logged, lambda line: None, True, self.root / "work",
+                             resolve=lambda reference: "sha256:" + "0" * 64, parallel=1,
+                             sleep=lambda seconds: events.append(seconds), ended=ended)
+        self.assertEqual(code, 0)
+        poll, gap = check.ENDED_POLL_SECONDS, check.START_GAP_SECONDS
+        # r1 holds the one place for two polls, then r2 for one: no second row ever starts while one goes
+        self.assertEqual(events, ["start", poll, poll, gap, "start", poll, gap, "start"])
+
+    def test_parallel_is_a_whole_number_of_one_or_more(self):
+        self.assertEqual(check._parallel(["go", "--parallel", "4", "shell"]), (["go", "shell"], 4))
+        self.assertEqual(check._parallel(["go"]), (["go"], check.PARALLEL))
+        for bad in (["--parallel"], ["--parallel", "0"], ["--parallel", "x"]):
+            with self.subTest(bad=bad), self.assertRaises(check.SetError):
+                check._parallel(bad)
 
     def started(self, *ids):
         return ["started %s in the background\n" % i for i in ids]
