@@ -3,4 +3,7 @@ go 1.26
 use (
 	./lib
 	./svc
+	"./nested module"
 )
+
+replace example.com/ext v1.2.3 => ./ext

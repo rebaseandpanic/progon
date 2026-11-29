@@ -143,13 +143,7 @@ class RunnerImageTest(unittest.TestCase):
 
 
 class GoWrapperTest(unittest.TestCase):
-    def test_the_wrapper_runs_go_test_and_the_narrowing_stays(self):
-        adapter = GoAdapter()
-        options = adapter.validate_options({"wrapper": ["sh", "scripts/it.sh"]}, lambda key, msg: self.fail(msg))
-        fake = type("P", (), {"options": options, "test_timeout_seconds": 60})()
-        ctx = type("C", (), {"report_dir": "/r", "exit_file": "/e"})()
-        text = adapter.test_fragment(fake, {"flags": ["-run=TestX"], "packages": ["./a"]}, ctx)
-        self.assertIn("sh scripts/it.sh go test -json $progon_fullpath -timeout 60s -run=TestX ./a", text)
+    # how the wrapper runs go test: tests/test_go_adapter.py, FragmentTest
 
     def test_the_wrapper_must_be_a_command(self):
         failures = []

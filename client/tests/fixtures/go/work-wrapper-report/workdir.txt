@@ -1,1 +1,1 @@
-/work/repo/lib
+/work/repo

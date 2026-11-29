@@ -1,0 +1,41 @@
+{"Time":"2026-11-29T03:17:18.58746589Z","Action":"start","Package":"example.com/svc/handler"}
+{"Time":"2026-11-29T03:17:18.588880693Z","Action":"run","Package":"example.com/svc/handler","Test":"TestGreetPasses"}
+{"Time":"2026-11-29T03:17:18.588924535Z","Action":"output","Package":"example.com/svc/handler","Test":"TestGreetPasses","Output":"=== RUN   TestGreetPasses\n","OutputType":"frame"}
+{"Time":"2026-11-29T03:17:18.588938952Z","Action":"output","Package":"example.com/svc/handler","Test":"TestGreetPasses","Output":"--- PASS: TestGreetPasses (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-11-29T03:17:18.588942278Z","Action":"pass","Package":"example.com/svc/handler","Test":"TestGreetPasses","Elapsed":0}
+{"Time":"2026-11-29T03:17:18.588946897Z","Action":"run","Package":"example.com/svc/handler","Test":"TestGreetFails"}
+{"Time":"2026-11-29T03:17:18.588948591Z","Action":"output","Package":"example.com/svc/handler","Test":"TestGreetFails","Output":"=== RUN   TestGreetFails\n","OutputType":"frame"}
+{"Time":"2026-11-29T03:17:18.588950634Z","Action":"output","Package":"example.com/svc/handler","Test":"TestGreetFails","Output":"    example.com/svc/handler/handler_test.go:18: Greet(bob) = \"hello, bob\", want \"hi, bob\"\n","OutputType":"error"}
+{"Time":"2026-11-29T03:17:18.58895407Z","Action":"output","Package":"example.com/svc/handler","Test":"TestGreetFails","Output":"--- FAIL: TestGreetFails (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-11-29T03:17:18.588956313Z","Action":"fail","Package":"example.com/svc/handler","Test":"TestGreetFails","Elapsed":0}
+{"Time":"2026-11-29T03:17:18.588957967Z","Action":"run","Package":"example.com/svc/handler","Test":"TestTable"}
+{"Time":"2026-11-29T03:17:18.588959851Z","Action":"output","Package":"example.com/svc/handler","Test":"TestTable","Output":"=== RUN   TestTable\n","OutputType":"frame"}
+{"Time":"2026-11-29T03:17:18.588961814Z","Action":"run","Package":"example.com/svc/handler","Test":"TestTable/ok"}
+{"Time":"2026-11-29T03:17:18.588963557Z","Action":"output","Package":"example.com/svc/handler","Test":"TestTable/ok","Output":"=== RUN   TestTable/ok\n","OutputType":"frame"}
+{"Time":"2026-11-29T03:17:18.588965971Z","Action":"output","Package":"example.com/svc/handler","Test":"TestTable/ok","Output":"--- PASS: TestTable/ok (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-11-29T03:17:18.588967885Z","Action":"pass","Package":"example.com/svc/handler","Test":"TestTable/ok","Elapsed":0}
+{"Time":"2026-11-29T03:17:18.588969378Z","Action":"run","Package":"example.com/svc/handler","Test":"TestTable/bad"}
+{"Time":"2026-11-29T03:17:18.588970791Z","Action":"output","Package":"example.com/svc/handler","Test":"TestTable/bad","Output":"=== RUN   TestTable/bad\n","OutputType":"frame"}
+{"Time":"2026-11-29T03:17:18.588973986Z","Action":"output","Package":"example.com/svc/handler","Test":"TestTable/bad","Output":"    example.com/svc/handler/handler_test.go:24: sub failure\n","OutputType":"error"}
+{"Time":"2026-11-29T03:17:18.588984677Z","Action":"output","Package":"example.com/svc/handler","Test":"TestTable/bad","Output":"--- FAIL: TestTable/bad (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-11-29T03:17:18.58898641Z","Action":"fail","Package":"example.com/svc/handler","Test":"TestTable/bad","Elapsed":0}
+{"Time":"2026-11-29T03:17:18.588988153Z","Action":"output","Package":"example.com/svc/handler","Test":"TestTable","Output":"--- FAIL: TestTable (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-11-29T03:17:18.588989806Z","Action":"fail","Package":"example.com/svc/handler","Test":"TestTable","Elapsed":0}
+{"Time":"2026-11-29T03:17:18.5889914Z","Action":"run","Package":"example.com/svc/handler","Test":"TestSkipped"}
+{"Time":"2026-11-29T03:17:18.588992982Z","Action":"output","Package":"example.com/svc/handler","Test":"TestSkipped","Output":"=== RUN   TestSkipped\n","OutputType":"frame"}
+{"Time":"2026-11-29T03:17:18.588996479Z","Action":"output","Package":"example.com/svc/handler","Test":"TestSkipped","Output":"    example.com/svc/handler/handler_test.go:27: not today\n"}
+{"Time":"2026-11-29T03:17:18.588998432Z","Action":"output","Package":"example.com/svc/handler","Test":"TestSkipped","Output":"--- SKIP: TestSkipped (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-11-29T03:17:18.589000106Z","Action":"skip","Package":"example.com/svc/handler","Test":"TestSkipped","Elapsed":0}
+{"Time":"2026-11-29T03:17:18.589001529Z","Action":"run","Package":"example.com/svc/handler","Test":"TestHelperFails"}
+{"Time":"2026-11-29T03:17:18.589002861Z","Action":"output","Package":"example.com/svc/handler","Test":"TestHelperFails","Output":"=== RUN   TestHelperFails\n","OutputType":"frame"}
+{"Time":"2026-11-29T03:17:18.589004544Z","Action":"output","Package":"example.com/svc/handler","Test":"TestHelperFails","Output":"    example.com/lib/check/check.go:7: from the helper\n","OutputType":"error"}
+{"Time":"2026-11-29T03:17:18.58901299Z","Action":"output","Package":"example.com/svc/handler","Test":"TestHelperFails","Output":"--- FAIL: TestHelperFails (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-11-29T03:17:18.589014603Z","Action":"fail","Package":"example.com/svc/handler","Test":"TestHelperFails","Elapsed":0}
+{"Time":"2026-11-29T03:17:18.589016998Z","Action":"run","Package":"example.com/svc/handler","Test":"TestExtHelper"}
+{"Time":"2026-11-29T03:17:18.58901836Z","Action":"output","Package":"example.com/svc/handler","Test":"TestExtHelper","Output":"=== RUN   TestExtHelper\n","OutputType":"frame"}
+{"Time":"2026-11-29T03:17:18.589020153Z","Action":"output","Package":"example.com/svc/handler","Test":"TestExtHelper","Output":"    example.com/ext@v1.2.3/ext.go:8: from the ext module\n","OutputType":"error"}
+{"Time":"2026-11-29T03:17:18.589022498Z","Action":"output","Package":"example.com/svc/handler","Test":"TestExtHelper","Output":"--- FAIL: TestExtHelper (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-11-29T03:17:18.58902407Z","Action":"fail","Package":"example.com/svc/handler","Test":"TestExtHelper","Elapsed":0}
+{"Time":"2026-11-29T03:17:18.589025563Z","Action":"output","Package":"example.com/svc/handler","Output":"FAIL\n","OutputType":"frame"}
+{"Time":"2026-11-29T03:17:18.589230616Z","Action":"output","Package":"example.com/svc/handler","Output":"FAIL\texample.com/svc/handler\t0.002s\n","OutputType":"frame"}
+{"Time":"2026-11-29T03:17:18.589239703Z","Action":"fail","Package":"example.com/svc/handler","Elapsed":0.002}

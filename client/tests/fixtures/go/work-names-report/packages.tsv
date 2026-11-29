@@ -1,5 +1,147 @@
-example.com/svc/handler	/work/repo/svc/handler	handler.go,,handler_test.go,
-example.com/lib/broken	/work/repo/lib/broken	,,broken_test.go,
-example.com/lib/check	/work/repo/lib/check	check.go,,,
-example.com/lib/initpanic	/work/repo/lib/initpanic	,,initpanic_test.go,
-example.com/lib/util	/work/repo/lib/util	,,util_test.go,
+example.com/lib/broken	/work/repo/lib/broken	,,broken_test.go,	example.com/lib		/work/repo/lib
+internal/goarch	/usr/local/go/src/internal/goarch	goarch.go,goarch_amd64.go,zgoarch_amd64.go,,,	
+unsafe	/usr/local/go/src/unsafe	unsafe.go,,,	
+internal/abi	/usr/local/go/src/internal/abi	abi.go,abi_amd64.go,bounds.go,compiletype.go,escape.go,funcpc.go,iface.go,map.go,rangefuncconsts.go,runtime.go,stack.go,switch.go,symtab.go,type.go,,export_test.go,abi_test.go	
+internal/unsafeheader	/usr/local/go/src/internal/unsafeheader	unsafeheader.go,,,unsafeheader_test.go	
+internal/cpu	/usr/local/go/src/internal/cpu	cpu.go,cpu_x86.go,cpu_x86_other.go,datacache_x86.go,,export_test.go,export_x86_test.go,cpu_test.go,cpu_x86_test.go,datacache_x86_test.go	
+internal/bytealg	/usr/local/go/src/internal/bytealg	bytealg.go,compare_native.go,count_native.go,equal_generic.go,equal_native.go,index_amd64.go,index_native.go,indexbyte_native.go,lastindexbyte_generic.go,,,	
+internal/byteorder	/usr/local/go/src/internal/byteorder	byteorder.go,,,	
+internal/chacha8rand	/usr/local/go/src/internal/chacha8rand	chacha8.go,chacha8_generic.go,,export_test.go,rand_test.go	
+internal/coverage/rtcov	/usr/local/go/src/internal/coverage/rtcov	rtcov.go,,,	
+internal/godebugs	/usr/local/go/src/internal/godebugs	table.go,,,godebugs_test.go	
+internal/goexperiment	/usr/local/go/src/internal/goexperiment	exp_arenas_off.go,exp_boringcrypto_off.go,exp_cgocheck2_off.go,exp_dwarf5_on.go,exp_fieldtrack_off.go,exp_greenteagc_on.go,exp_heapminimum512kib_off.go,exp_jsonv2_on.go,exp_loopvar_off.go,exp_mapsplitgroup_off.go,exp_newinliner_off.go,exp_preemptibleloops_off.go,exp_randomizedheapbase64_on.go,exp_regabiargs_on.go,exp_regabiwrappers_on.go,exp_runtimefreegc_off.go,exp_runtimesecret_off.go,exp_simd_off.go,exp_sizespecializedmalloc_on.go,exp_staticlockranking_off.go,flags.go,,,	
+internal/goos	/usr/local/go/src/internal/goos	goos.go,unix.go,zgoos_linux.go,,,	
+internal/profilerecord	/usr/local/go/src/internal/profilerecord	profilerecord.go,,,	
+internal/runtime/atomic	/usr/local/go/src/internal/runtime/atomic	atomic_amd64.go,doc.go,linkname.go,stubs.go,types.go,types_64bit.go,unaligned.go,xchg8.go,,,atomic_andor_test.go,atomic_test.go,bench_test.go,xchg8_test.go	
+internal/runtime/syscall/linux	/usr/local/go/src/internal/runtime/syscall/linux	defs_linux.go,defs_linux_amd64.go,syscall_linux.go,,,syscall_linux_test.go	
+math/bits	/usr/local/go/src/math/bits	bits.go,bits_errors.go,bits_tables.go,,export_test.go,bits_test.go,example_math_test.go,example_test.go	
+internal/strconv	/usr/local/go/src/internal/strconv	atob.go,atoc.go,atof.go,atoi.go,ctoa.go,decimal.go,deps.go,ftoa.go,itoa.go,pow10tab.go,uscale.go,,export_test.go,atob_test.go,atoc_test.go,atof_test.go,atoi_test.go,ctoa_test.go,decimal_test.go,fp_test.go,ftoa_test.go,import_test.go,itoa_test.go,math_test.go	
+internal/runtime/cgroup	/usr/local/go/src/internal/runtime/cgroup	cgroup.go,cgroup_linux.go,line_reader.go,runtime.go,,export_test.go,cgroup_test.go,line_reader_test.go	
+internal/runtime/exithook	/usr/local/go/src/internal/runtime/exithook	hooks.go,,,	
+internal/runtime/gc	/usr/local/go/src/internal/runtime/gc	malloc.go,scan.go,sizeclasses.go,,,	
+internal/runtime/sys	/usr/local/go/src/internal/runtime/sys	consts.go,consts_norace.go,intrinsics.go,nih.go,no_dit.go,sys.go,zversion.go,,,intrinsics_test.go	
+internal/runtime/gc/scan	/usr/local/go/src/internal/runtime/gc/scan	expand_amd64.go,expand_reference.go,filter.go,filter_amd64.go,scan_amd64.go,scan_go.go,scan_reference.go,,,expand_amd64_test.go,expand_test.go,filter_amd64_test.go,filter_test.go,mem_unix_test.go,scan_amd64_test.go,scan_generic_test.go,scan_test.go	
+internal/asan	/usr/local/go/src/internal/asan	doc.go,noasan.go,,,	
+internal/msan	/usr/local/go/src/internal/msan	doc.go,nomsan.go,,,	
+internal/race	/usr/local/go/src/internal/race	doc.go,norace.go,,,	
+internal/runtime/math	/usr/local/go/src/internal/runtime/math	math.go,,,math_test.go	
+internal/runtime/maps	/usr/local/go/src/internal/runtime/maps	group.go,map.go,memhash_aes.go,memhash_aes_asm.go,memhash_align_check.go,runtime.go,runtime_alg.go,runtime_fast32.go,runtime_fast64.go,runtime_faststr.go,runtime_hash64.go,table.go,table_debug.go,,export_test.go,fuzz_test.go,map_test.go	
+internal/runtime/pprof/label	/usr/local/go/src/internal/runtime/pprof/label	labelset.go,,,	
+internal/stringslite	/usr/local/go/src/internal/stringslite	strings.go,,,	
+internal/trace/tracev2	/usr/local/go/src/internal/trace/tracev2	doc.go,events.go,spec.go,,,events_test.go	
+runtime	/usr/local/go/src/runtime	alg.go,arena.go,asan0.go,atomic_pointer.go,badlinkname.go,badlinkname_linux.go,cgo.go,cgo_mmap.go,cgo_sigaction.go,cgocall.go,cgocallback.go,cgocheck.go,cgroup_linux.go,chan.go,checkptr.go,compiler.go,complex.go,coro.go,covercounter.go,covermeta.go,cpuflags.go,cpuflags_amd64.go,cpuprof.go,cputicks.go,create_file_unix.go,debug.go,debugcall.go,debuglog.go,debuglog_off.go,defs_linux_amd64.go,dit.go,env_posix.go,error.go,extern.go,fastlog2.go,fastlog2table.go,fds_unix.go,fipsbypass.go,float.go,heapdump.go,hexdump.go,histogram.go,iface.go,lfstack.go,libinit.go,linkname.go,linkname_shim.go,linkname_unix.go,list.go,list_manual.go,lock_futex.go,lock_spinbit.go,lockrank.go,lockrank_off.go,malloc.go,malloc_generated.go,malloc_stubs.go,malloc_tables_generated.go,map.go,map_fast32.go,map_fast64.go,map_faststr.go,mbarrier.go,mbitmap.go,mcache.go,mcentral.go,mcheckmark.go,mcleanup.go,mem.go,mem_linux.go,mem_nonsbrk.go,metrics.go,mfinal.go,mfixalloc.go,mgc.go,mgclimit.go,mgcmark.go,mgcmark_greenteagc.go,mgcpacer.go,mgcscavenge.go,mgcstack.go,mgcsweep.go,mgcwork.go,mheap.go,minmax.go,mpagealloc.go,mpagealloc_64bit.go,mpagecache.go,mpallocbits.go,mprof.go,mranges.go,msan0.go,msize.go,mspanset.go,mstats.go,mwbbuf.go,nbpipe_pipe2.go,netpoll.go,netpoll_epoll.go,nonwindows_stub.go,note_other.go,os_linux.go,os_linux64.go,os_linux_generic.go,os_linux_noauxv.go,os_nonopenbsd.go,os_unix.go,panic.go,pinner.go,plugin.go,preempt.go,preempt_amd64.go,preempt_nonwindows.go,preempt_xreg.go,print.go,proc.go,profbuf.go,proflabel.go,race0.go,rand.go,rdebug.go,retry.go,runtime.go,runtime1.go,runtime2.go,runtime_boring.go,runtime_clearenv.go,rwmutex.go,secret.go,secret_asm.go,security_linux.go,security_unix.go,select.go,sema.go,set_vma_name_linux.go,signal_amd64.go,signal_linux_amd64.go,signal_unix.go,sigqueue.go,sigqueue_note.go,sigtab_linux_generic.go,slice.go,softfloat64.go,stack.go,stkframe.go,string.go,stubs.go,stubs2.go,stubs3.go,stubs_amd64.go,stubs_linux.go,stubs_nonwasm.go,symtab.go,symtabinl.go,synctest.go,sys_nonppc64x.go,sys_x86.go,tagptr.go,tagptr_64bit.go,test_amd64.go,time.go,time_nofake.go,timeasm.go,tls_stub.go,trace.go,traceallocfree.go,traceback.go,tracebuf.go,tracecpu.go,traceevent.go,tracemap.go,traceregion.go,traceruntime.go,tracestack.go,tracestatus.go,tracestring.go,tracetime.go,tracetype.go,type.go,unsafe.go,utf8.go,valgrind0.go,vdso_elf64.go,vdso_linux.go,vdso_linux_amd64.go,vgetrandom_linux.go,write_err.go,,align_runtime_test.go,export_debug_amd64_test.go,export_debug_test.go,export_debuglog_test.go,export_linux_test.go,export_mmap_test.go,export_pipe2_test.go,export_test.go,export_unix_test.go,export_vdso_linux_test.go,importx_test.go,proc_runtime_test.go,symtabinl_test.go,tracebackx_test.go,abi_test.go,align_test.go,arena_test.go,bitcursor_test.go,callers_test.go,cgroup_linux_test.go,chan_test.go,chanbarrier_test.go,checkptr_test.go,closure_test.go,complex_test.go,coro_test.go,cpuflags_amd64_test.go,crash_cgo_test.go,crash_test.go,crash_unix_test.go,debug_test.go,debuglog_test.go,decoratemappings_test.go,defer_test.go,ehooks_test.go,env_test.go,example_test.go,fastlog2_test.go,fds_test.go,float_test.go,gc_test.go,gcinfo_test.go,goroutineleakprofile_test.go,hash_test.go,heap_test.go,hexdump_test.go,histogram_test.go,iface_test.go,import_test.go,lfstack_test.go,list_manual_test.go,list_test.go,lockrank_test.go,malloc_bench_generated_test.go,malloc_stubs_test.go,malloc_test.go,map_benchmark_test.go,map_test.go,mcleanup_test.go,memmove_linux_amd64_test.go,memmove_test.go,metrics_cgo_test.go,metrics_test.go,mfinal_test.go,mgclimit_test.go,mgcpacer_test.go,mgcscavenge_test.go,minmax_test.go,mpagealloc_test.go,mpagecache_test.go,mpallocbits_test.go,mprof_test.go,mranges_test.go,nbpipe_test.go,netpoll_os_test.go,norace_test.go,nosan_linux_test.go,panic_test.go,panicnil_test.go,pinner_test.go,print_quoted_test.go,print_test.go,proc_test.go,profbuf_test.go,rand_test.go,runtime-gdb_test.go,runtime-gdb_unix_test.go,runtime-lldb_test.go,runtime_linux_test.go,runtime_mmap_test.go,runtime_test.go,runtime_unix_test.go,rwmutex_test.go,security_test.go,sema_test.go,semasleep_test.go,signal_linux_test.go,signal_test.go,sizeof_test.go,slice_test.go,softfloat64_test.go,stack_test.go,start_line_amd64_test.go,start_line_test.go,string_test.go,symtab_test.go,synctest_test.go,syscall_test.go,syscall_unix_test.go,time_test.go,trace2map_test.go,trace_cgo_test.go,traceback_system_test.go,traceback_test.go,tracestack_test.go,typelinksrace_test.go,unsafepoint_test.go,vdso_linux_test.go,vdso_test.go	
+internal/reflectlite	/usr/local/go/src/internal/reflectlite	swapper.go,type.go,value.go,,export_test.go,all_test.go,reflect_mirror_test.go,set_test.go,tostring_test.go	
+errors	/usr/local/go/src/errors	errors.go,join.go,wrap.go,,,errors_test.go,example_test.go,join_test.go,wrap_test.go	
+sync/atomic	/usr/local/go/src/sync/atomic	doc.go,doc_64.go,type.go,value.go,,,atomic_test.go,example_test.go,value_test.go	
+internal/sync	/usr/local/go/src/internal/sync	hashtriemap.go,mutex.go,runtime.go,,export_test.go,hashtriemap_bench_test.go,hashtriemap_test.go	
+internal/synctest	/usr/local/go/src/internal/synctest	synctest.go,,,synctest_test.go	
+sync	/usr/local/go/src/sync	cond.go,map.go,mutex.go,once.go,oncefunc.go,pool.go,poolqueue.go,runtime.go,runtime2.go,rwmutex.go,waitgroup.go,,export_test.go,cond_test.go,example_pool_test.go,example_test.go,map_bench_test.go,map_reference_test.go,map_test.go,mutex_test.go,once_test.go,oncefunc_test.go,pool_test.go,runtime_sema_test.go,rwmutex_test.go,waitgroup_test.go	
+io	/usr/local/go/src/io	io.go,multi.go,pipe.go,,export_test.go,example_test.go,io_test.go,multi_test.go,pipe_test.go	
+iter	/usr/local/go/src/iter	iter.go,,,pull_test.go	
+unicode	/usr/local/go/src/unicode	casetables.go,digit.go,graphic.go,letter.go,tables.go,,,digit_test.go,example_test.go,graphic_test.go,letter_test.go,script_test.go	
+unicode/utf8	/usr/local/go/src/unicode/utf8	utf8.go,,,example_test.go,utf8_test.go	
+bytes	/usr/local/go/src/bytes	buffer.go,bytes.go,iter.go,reader.go,,,boundary_test.go,buffer_test.go,bytes_test.go,compare_test.go,example_test.go,iter_test.go,reader_test.go	
+internal/oserror	/usr/local/go/src/internal/oserror	errors.go,,,	
+cmp	/usr/local/go/src/cmp	cmp.go,,,cmp_test.go	
+slices	/usr/local/go/src/slices	iter.go,slices.go,sort.go,zsortanyfunc.go,zsortordered.go,,,example_test.go,iter_test.go,slices_test.go,sort_benchmark_test.go,sort_test.go	
+syscall	/usr/local/go/src/syscall	badlinkname_unix.go,dirent.go,env_unix.go,exec_linux.go,exec_unix.go,flock_linux.go,forkpipe2.go,linkname_unix.go,lsf_linux.go,net.go,netlink_linux.go,rlimit.go,rlimit_stub.go,setuidgid_linux.go,sockcmsg_linux.go,sockcmsg_unix.go,sockcmsg_unix_other.go,syscall.go,syscall_linux.go,syscall_linux_amd64.go,syscall_unix.go,time_nofake.go,timestruct.go,zerrors_linux_amd64.go,zsyscall_linux_amd64.go,zsysnum_linux_amd64.go,ztypes_linux_amd64.go,,export_linux_test.go,export_rlimit_test.go,creds_test.go,dirent_test.go,env_unix_test.go,exec_linux_test.go,exec_pdeathsig_test.go,exec_unix_test.go,mmap_unix_test.go,rlimit_test.go,syscall_linux_test.go,syscall_ptrace_test.go,syscall_test.go,syscall_unix_test.go	
+time	/usr/local/go/src/time	format.go,format_rfc3339.go,sleep.go,sys_unix.go,tick.go,time.go,zoneinfo.go,zoneinfo_goroot.go,zoneinfo_read.go,zoneinfo_unix.go,,abs_test.go,export_test.go,internal_test.go,example_test.go,format_test.go,linkname_test.go,mono_test.go,sleep_test.go,tick_test.go,time_test.go,tzdata_test.go,zoneinfo_test.go,zoneinfo_unix_test.go	
+context	/usr/local/go/src/context	context.go,,context_test.go,afterfunc_test.go,benchmark_test.go,example_test.go,net_test.go,x_test.go	
+encoding	/usr/local/go/src/encoding	encoding.go,,,	
+math	/usr/local/go/src/math	abs.go,acosh.go,asin.go,asinh.go,atan.go,atan2.go,atanh.go,bits.go,cbrt.go,const.go,copysign.go,dim.go,dim_asm.go,erf.go,erfinv.go,exp.go,exp2_noasm.go,exp_amd64.go,exp_asm.go,expm1.go,floor.go,floor_asm.go,fma.go,frexp.go,gamma.go,hypot.go,hypot_asm.go,j0.go,j1.go,jn.go,ldexp.go,lgamma.go,log.go,log10.go,log1p.go,log_asm.go,logb.go,mod.go,modf.go,nextafter.go,pow.go,pow10.go,remainder.go,signbit.go,sin.go,sincos.go,sinh.go,sqrt.go,stubs.go,tan.go,tanh.go,trig_reduce.go,unsafe.go,,export_test.go,all_test.go,const_test.go,example_test.go,huge_test.go	
+strconv	/usr/local/go/src/strconv	bytealg.go,doc.go,isprint.go,number.go,quote.go,,export_test.go,example_test.go,import_test.go,number_test.go,quote_test.go,strconv_test.go	
+reflect	/usr/local/go/src/reflect	abi.go,badlinkname.go,deepequal.go,float32reg_generic.go,iter.go,makefunc.go,map.go,swapper.go,type.go,value.go,visiblefields.go,,export_test.go,abi_test.go,all_test.go,benchmark_test.go,example_test.go,iter_test.go,map_test.go,nih_test.go,set_test.go,tostring_test.go,type_test.go,visiblefields_test.go	
+internal/fmtsort	/usr/local/go/src/internal/fmtsort	sort.go,,export_test.go,sort_test.go	
+path	/usr/local/go/src/path	match.go,path.go,,,example_test.go,match_test.go,path_test.go	
+io/fs	/usr/local/go/src/io/fs	format.go,fs.go,glob.go,readdir.go,readfile.go,readlink.go,stat.go,sub.go,walk.go,,,example_test.go,format_test.go,fs_test.go,glob_test.go,readdir_test.go,readfile_test.go,readlink_test.go,stat_test.go,sub_test.go,walk_test.go	
+internal/filepathlite	/usr/local/go/src/internal/filepathlite	path.go,path_nonwindows.go,path_unix.go,,,	
+internal/syscall/unix	/usr/local/go/src/internal/syscall/unix	at.go,at_fstatat.go,at_sysnum_linux.go,at_sysnum_newfstatat_linux.go,constants.go,copy_file_range_unix.go,eaccess.go,faccessat_syscall.go,fchmodat_linux.go,fcntl_unix.go,getrandom.go,getrandom_linux.go,kernel_version_ge.go,kernel_version_linux.go,net.go,nofollow_posix.go,nonblocking_unix.go,pidfd_linux.go,renameat_sysnum_linux.go,siginfo_linux.go,siginfo_linux_other.go,syscall.go,sysnum_linux_amd64.go,tcsetpgrp_linux.go,utimes.go,waitid_linux.go,,,fchmodat_test.go,getrandom_linux_test.go,kernel_version_ge_test.go,siginfo_linux_test.go	
+internal/poll	/usr/local/go/src/internal/poll	copy_file_range_linux.go,copy_file_range_unix.go,errno_unix.go,fd.go,fd_fsync_posix.go,fd_mutex.go,fd_poll_runtime.go,fd_posix.go,fd_unix.go,fd_unixjs.go,fd_writev_unix.go,fstatat_unix.go,hook_cloexec.go,hook_unix.go,iovec_unix.go,sendfile.go,sendfile_unix.go,sock_cloexec.go,sockopt.go,sockopt_linux.go,sockopt_unix.go,sockoptip.go,splice_linux.go,writev.go,,export_linux_test.go,export_posix_test.go,export_test.go,error_linux_test.go,error_test.go,fd_mutex_test.go,fd_posix_test.go,read_test.go,splice_linux_test.go,writev_test.go	
+internal/syscall/execenv	/usr/local/go/src/internal/syscall/execenv	execenv_default.go,,,	
+internal/testlog	/usr/local/go/src/internal/testlog	exit.go,log.go,,,	
+os	/usr/local/go/src/os	dir.go,dir_unix.go,dirent_linux.go,eloop_other.go,env.go,error.go,error_errno.go,exec.go,exec_linux.go,exec_posix.go,exec_unix.go,executable.go,executable_procfs.go,file.go,file_open_unix.go,file_posix.go,file_unix.go,getwd.go,path.go,path_unix.go,pidfd_linux.go,pipe2_unix.go,proc.go,rawconn.go,removeall_at.go,removeall_unix.go,root.go,root_nonwindows.go,root_openat.go,root_unix.go,stat.go,stat_linux.go,stat_unix.go,statat.go,statat_unix.go,sticky_notbsd.go,sys.go,sys_linux.go,sys_unix.go,tempfile.go,types.go,types_unix.go,wait_waitid.go,zero_copy_linux.go,zero_copy_posix.go,,export_linux_test.go,export_test.go,export_unix_test.go,copy_test.go,env_test.go,env_unix_test.go,error_test.go,error_unix_test.go,example_other_test.go,example_test.go,exec_test.go,exec_unix_test.go,executable_test.go,fifo_test.go,file_test.go,getwd_unix_test.go,os_test.go,os_unix_test.go,path_test.go,pidfd_linux_test.go,pipe_test.go,rawconn_test.go,read_test.go,readfrom_linux_test.go,readfrom_unix_test.go,removeall_test.go,root_test.go,root_unix_test.go,stat_test.go,tempfile_test.go,timeout_test.go,timeout_unix_test.go,writeto_linux_test.go	
+fmt	/usr/local/go/src/fmt	doc.go,errors.go,format.go,print.go,scan.go,,export_test.go,errors_test.go,example_test.go,fmt_test.go,gostringer_example_test.go,scan_test.go,state_test.go,stringer_example_test.go,stringer_test.go	
+strings	/usr/local/go/src/strings	builder.go,clone.go,compare.go,iter.go,reader.go,replace.go,search.go,strings.go,,export_test.go,builder_test.go,clone_test.go,compare_test.go,example_test.go,iter_test.go,reader_test.go,replace_test.go,search_test.go,strings_test.go	
+flag	/usr/local/go/src/flag	flag.go,,export_test.go,example_flagset_test.go,example_func_test.go,example_test.go,example_textvar_test.go,example_value_test.go,flag_test.go	
+bufio	/usr/local/go/src/bufio	bufio.go,scan.go,,export_test.go,bufio_test.go,example_test.go,net_test.go,scan_test.go	
+internal/sysinfo	/usr/local/go/src/internal/sysinfo	cpuinfo_linux.go,sysinfo.go,,export_test.go,sysinfo_test.go	
+internal/bisect	/usr/local/go/src/internal/bisect	bisect.go,,,	
+internal/godebug	/usr/local/go/src/internal/godebug	godebug.go,,,godebug_test.go	
+math/rand	/usr/local/go/src/math/rand	exp.go,normal.go,rand.go,rng.go,zipf.go,,export_test.go,auto_test.go,default_test.go,example_test.go,race_test.go,rand_test.go,regress_test.go	
+path/filepath	/usr/local/go/src/path/filepath	match.go,path.go,path_unix.go,symlink.go,symlink_unix.go,,export_test.go,example_test.go,example_unix_test.go,example_unix_walk_test.go,match_test.go,path_test.go	
+runtime/debug	/usr/local/go/src/runtime/debug	garbage.go,mod.go,stack.go,stubs.go,,,example_monitor_test.go,garbage_test.go,heapdump_test.go,mod_test.go,panic_test.go,stack_test.go	
+runtime/trace	/usr/local/go/src/runtime/trace	annotation.go,batch.go,encoding.go,flightrecorder.go,recorder.go,subscribe.go,trace.go,,,annotation_test.go,example_test.go,flightrecorder_test.go,subscribe_test.go,trace_test.go	
+testing	/usr/local/go/src/testing	allocs.go,benchmark.go,cover.go,example.go,fuzz.go,match.go,newcover.go,run_example.go,testing.go,testing_other.go,,export_test.go,loop_test.go,match_test.go,sub_test.go,allocs_test.go,benchmark_test.go,example_loop_test.go,flag_test.go,helper_test.go,helperfuncs_test.go,panic_test.go,testing_test.go	
+example.com/lib/check	/work/repo/lib/check	check.go,,,	example.com/lib		/work/repo/lib
+example.com/lib/initpanic	/work/repo/lib/initpanic	,,initpanic_test.go,	example.com/lib		/work/repo/lib
+example.com/lib/logged	/work/repo/lib/logged	,,logged_test.go,	example.com/lib		/work/repo/lib
+example.com/lib/util	/work/repo/lib/util	,,util_test.go,	example.com/lib		/work/repo/lib
+example.com/svc/handler	/work/repo/svc/handler	handler.go,,handler_test.go,	example.com/svc		/work/repo/svc
+hash	/usr/local/go/src/hash	hash.go,,,example_test.go,marshal_test.go	
+crypto	/usr/local/go/src/crypto	crypto.go,,,crypto_test.go,issue21104_test.go,purego_test.go	
+crypto/internal/fips140deps/godebug	/usr/local/go/src/crypto/internal/fips140deps/godebug	godebug.go,,,	
+crypto/internal/fips140	/usr/local/go/src/crypto/internal/fips140	cast.go,fips140.go,indicator.go,notasan.go,notboring.go,notpurego.go,,export_test.go,compile_test.go	
+crypto/internal/fips140/alias	/usr/local/go/src/crypto/internal/fips140/alias	alias.go,,,	
+crypto/internal/fips140deps/byteorder	/usr/local/go/src/crypto/internal/fips140deps/byteorder	byteorder.go,,,	
+crypto/internal/fips140deps/cpu	/usr/local/go/src/crypto/internal/fips140deps/cpu	cpu.go,,,	
+crypto/internal/impl	/usr/local/go/src/crypto/internal/impl	impl.go,,,	
+crypto/internal/fips140/sha256	/usr/local/go/src/crypto/internal/fips140/sha256	cast.go,sha256.go,sha256block.go,sha256block_amd64.go,,,	
+crypto/internal/constanttime	/usr/local/go/src/crypto/internal/constanttime	constant_time.go,,,	
+crypto/internal/fips140/subtle	/usr/local/go/src/crypto/internal/fips140/subtle	constant_time.go,xor.go,xor_asm.go,,constant_time_test.go,	
+crypto/internal/fips140/sha3	/usr/local/go/src/crypto/internal/fips140/sha3	cast.go,hashes.go,keccakf.go,sha3.go,sha3_amd64.go,shake.go,,,	
+crypto/internal/fips140/sha512	/usr/local/go/src/crypto/internal/fips140/sha512	cast.go,sha512.go,sha512block.go,sha512block_amd64.go,,,	
+crypto/internal/fips140/hmac	/usr/local/go/src/crypto/internal/fips140/hmac	cast.go,hmac.go,,,	
+crypto/internal/fips140/check	/usr/local/go/src/crypto/internal/fips140/check	check.go,,,	
+crypto/internal/fips140/aes	/usr/local/go/src/crypto/internal/fips140/aes	aes.go,aes_asm.go,aes_generic.go,cast.go,cbc.go,cbc_noasm.go,const.go,ctr.go,ctr_asm.go,,aes_test.go,interface_test.go	
+crypto/internal/fips140deps/time	/usr/local/go/src/crypto/internal/fips140deps/time	time.go,,,	
+crypto/internal/entropy/v1.0.0	/usr/local/go/src/crypto/internal/entropy/v1.0.0	entropy.go,sha384.go,,,	
+crypto/internal/sysrand	/usr/local/go/src/crypto/internal/sysrand	rand.go,rand_getrandom.go,,rand_test.go,rand_linux_test.go	
+crypto/internal/fips140/drbg	/usr/local/go/src/crypto/internal/fips140/drbg	cast.go,ctrdrbg.go,entropy_fips140.go,rand.go,,rand_test.go,	
+crypto/internal/fips140/aes/gcm	/usr/local/go/src/crypto/internal/fips140/aes/gcm	cast.go,cmac.go,ctrkdf.go,gcm.go,gcm_asm.go,gcm_generic.go,gcm_nonces.go,ghash.go,,,interface_test.go	
+crypto/fips140	/usr/local/go/src/crypto/fips140	enforcement.go,fips140.go,,fips140_test.go,enforcement_test.go	
+crypto/internal/fips140only	/usr/local/go/src/crypto/internal/fips140only	fips140only.go,random_fips140v1.28.go,,,fips140only_test.go	
+crypto/subtle	/usr/local/go/src/crypto/subtle	constant_time.go,dit.go,xor.go,,constant_time_test.go,dit_test.go,xor_test.go	
+crypto/cipher	/usr/local/go/src/crypto/cipher	cbc.go,cfb.go,cipher.go,ctr.go,gcm.go,io.go,ofb.go,,,benchmark_test.go,cbc_aes_test.go,cbc_aes_wycheproof_test.go,cbc_test.go,cfb_test.go,common_test.go,ctr_aes_test.go,ctr_test.go,example_test.go,gcm_fips140v1.26_test.go,gcm_test.go,gcm_wycheproof_test.go,modes_test.go,ofb_test.go	
+crypto/internal/boring/sig	/usr/local/go/src/crypto/internal/boring/sig	sig.go,,,	
+crypto/internal/boring	/usr/local/go/src/crypto/internal/boring	doc.go,notboring.go,,boring_test.go,	
+crypto/sha256	/usr/local/go/src/crypto/sha256	sha256.go,,sha256_test.go,example_test.go	
+encoding/binary	/usr/local/go/src/encoding/binary	binary.go,native_endian_little.go,varint.go,,binary_test.go,varint_test.go,example_test.go	
+encoding/json/internal	/usr/local/go/src/encoding/json/internal	internal.go,,,	
+encoding/json/internal/jsonflags	/usr/local/go/src/encoding/json/internal/jsonflags	flags.go,,flags_test.go,	
+encoding/json/internal/jsonopts	/usr/local/go/src/encoding/json/internal/jsonopts	options.go,options_format.go,,,options_test.go	
+unicode/utf16	/usr/local/go/src/unicode/utf16	utf16.go,,export_test.go,utf16_test.go	
+encoding/json/internal/jsonwire	/usr/local/go/src/encoding/json/internal/jsonwire	decode.go,encode.go,wire.go,,decode_test.go,encode_test.go,wire_test.go,	
+encoding/json/jsontext	/usr/local/go/src/encoding/json/jsontext	decode.go,doc.go,encode.go,errors.go,export.go,options.go,pools.go,quote.go,state.go,token.go,value.go,,coder_test.go,decode_test.go,encode_test.go,fuzz_test.go,state_test.go,token_test.go,value_test.go,example_test.go	
+encoding/base32	/usr/local/go/src/encoding/base32	base32.go,,base32_test.go,example_test.go	
+encoding/base64	/usr/local/go/src/encoding/base64	base64.go,,base64_test.go,example_test.go	
+encoding/hex	/usr/local/go/src/encoding/hex	hex.go,,hex_test.go,example_test.go	
+encoding/json/v2	/usr/local/go/src/encoding/json/v2	arshal.go,arshal_any.go,arshal_default.go,arshal_embedded.go,arshal_funcs.go,arshal_methods.go,arshal_time.go,doc.go,errors.go,fields.go,fold.go,intern.go,options.go,,arshal_test.go,arshal_time_test.go,errors_test.go,fields_test.go,fold_test.go,fuzz_test.go,inline_test.go,intern_test.go,bench_test.go,example_marshaljson_test.go,example_orderedobject_test.go,example_test.go	
+encoding/json	/usr/local/go/src/encoding/json	v2_decode.go,v2_encode.go,v2_indent.go,v2_inject.go,v2_options.go,v2_scanner.go,v2_stream.go,,v2_bench_test.go,v2_decode_test.go,v2_encode_test.go,v2_fuzz_test.go,v2_scanner_test.go,v2_stream_test.go,v2_tagkey_test.go,v2_diff_test.go,v2_example_marshaling_test.go,v2_example_test.go,v2_example_text_marshaling_test.go	
+go/token	/usr/local/go/src/go/token	position.go,serialize.go,token.go,tree.go,,export_test.go,position_test.go,serialize_test.go,token_test.go,tree_test.go,example_test.go,position_bench_test.go	
+sort	/usr/local/go/src/sort	search.go,slice.go,sort.go,zsortfunc.go,zsortinterface.go,,export_test.go,example_interface_test.go,example_keys_test.go,example_multi_test.go,example_search_test.go,example_test.go,example_wrapper_test.go,search_test.go,sort_slices_benchmark_test.go,sort_test.go	
+go/scanner	/usr/local/go/src/go/scanner	errors.go,scanner.go,,scanner_test.go,example_test.go	
+go/ast	/usr/local/go/src/go/ast	ast.go,commentmap.go,directive.go,filter.go,import.go,print.go,resolve.go,scope.go,walk.go,,ast_test.go,directive_test.go,print_test.go,commentmap_test.go,example_test.go,filter_test.go,import_test.go,issues_test.go,walk_test.go	
+go/build/constraint	/usr/local/go/src/go/build/constraint	expr.go,vers.go,,expr_test.go,vers_test.go,	
+go/parser	/usr/local/go/src/go/parser	interface.go,parser.go,resolver.go,,error_test.go,parser_test.go,performance_test.go,resolver_test.go,short_test.go,example_test.go	
+os/exec	/usr/local/go/src/os/exec	exec.go,exec_unix.go,lookpath.go,lp_unix.go,,bench_test.go,env_test.go,internal_test.go,lp_test.go,dot_test.go,example_test.go,exec_linux_test.go,exec_posix_test.go,exec_test.go,exec_unix_test.go,lp_linux_test.go,lp_unix_test.go	
+internal/fuzz	/usr/local/go/src/internal/fuzz	counters_supported.go,coverage.go,encoding.go,fuzz.go,mem.go,minimize.go,mutator.go,mutators_byteslice.go,pcg.go,queue.go,sys_posix.go,trace.go,worker.go,,encoding_test.go,minimize_test.go,mutator_test.go,mutators_byteslice_test.go,queue_test.go,worker_test.go,	
+os/signal	/usr/local/go/src/os/signal	doc.go,signal.go,signal_unix.go,,signal_linux_test.go,signal_test.go,example_test.go,example_unix_test.go,signal_cgo_test.go	
+regexp/syntax	/usr/local/go/src/regexp/syntax	compile.go,doc.go,op_string.go,parse.go,perl_groups.go,prog.go,regexp.go,simplify.go,,parse_test.go,prog_test.go,simplify_test.go,	
+regexp	/usr/local/go/src/regexp	backtrack.go,exec.go,onepass.go,regexp.go,,all_test.go,exec2_test.go,exec_test.go,find_test.go,onepass_test.go,example_test.go	
+compress/flate	/usr/local/go/src/compress/flate	deflate.go,deflatefast.go,dict_decoder.go,huffman_bit_writer.go,huffman_code.go,inflate.go,level1.go,level2.go,level3.go,level4.go,level5.go,level6.go,load_store.go,regmask_amd64.go,token.go,,deflate_test.go,dict_decoder_test.go,flate_test.go,fuzz_test.go,huffman_bit_writer_test.go,inflate_test.go,reader_test.go,writer_test.go,example_test.go	
+hash/crc32	/usr/local/go/src/hash/crc32	crc32.go,crc32_amd64.go,crc32_generic.go,gen.go,,crc32_test.go,example_test.go	
+compress/gzip	/usr/local/go/src/compress/gzip	gunzip.go,gzip.go,,fuzz_test.go,gunzip_test.go,gzip_test.go,issue14937_test.go,example_test.go	
+text/tabwriter	/usr/local/go/src/text/tabwriter	tabwriter.go,,,example_test.go,tabwriter_test.go	
+runtime/pprof	/usr/local/go/src/runtime/pprof	elf.go,label.go,map.go,pe.go,pprof.go,pprof_rusage.go,proto.go,proto_other.go,protobuf.go,protomem.go,runtime.go,,label_test.go,mprof_test.go,pprof_test.go,proto_test.go,protomem_test.go,runtime_test.go,rusage_test.go,	
+testing/internal/testdeps	/usr/local/go/src/testing/internal/testdeps	deps.go,,,	
+example.com/lib/broken [example.com/lib/broken.test]	/work/repo/lib/broken	broken_test.go,,broken_test.go,	example.com/lib		/work/repo/lib
+example.com/lib/broken.test	/work/repo/lib/broken	/work/.progon/go/cache/cd/cd9c8cc61230824bb062f6f778c0f093852647a0d8336ced084695abb5e7320e-d,,,	example.com/lib		/work/repo/lib
+example.com/lib/initpanic [example.com/lib/initpanic.test]	/work/repo/lib/initpanic	initpanic_test.go,,initpanic_test.go,	example.com/lib		/work/repo/lib
+example.com/lib/initpanic.test	/work/repo/lib/initpanic	/work/.progon/go/cache/bd/bdd0fe841e22290c2ec9ca51314cf8ce994df98cbf6d990199d1e212de3564d0-d,,,	example.com/lib		/work/repo/lib
+example.com/lib/logged [example.com/lib/logged.test]	/work/repo/lib/logged	logged_test.go,,logged_test.go,	example.com/lib		/work/repo/lib
+example.com/lib/logged.test	/work/repo/lib/logged	/work/.progon/go/cache/24/246aefeed6af561b6614a79da10393ecd514d23d66b5a9680fbf976a8a8e590b-d,,,	example.com/lib		/work/repo/lib
+example.com/lib/util [example.com/lib/util.test]	/work/repo/lib/util	util_test.go,,util_test.go,	example.com/lib		/work/repo/lib
+example.com/lib/util.test	/work/repo/lib/util	/work/.progon/go/cache/79/79afc561676e8c2dca8adc622c12b9fda4e6d23e84a34e39ef037ac165eb4611-d,,,	example.com/lib		/work/repo/lib
+example.com/ext	/work/repo/ext	ext.go,,,	example.com/ext	v1.2.3	/work/repo/ext
+example.com/svc/handler [example.com/svc/handler.test]	/work/repo/svc/handler	handler.go,handler_test.go,,handler_test.go,	example.com/svc		/work/repo/svc
+example.com/svc/handler.test	/work/repo/svc/handler	/work/.progon/go/cache/96/96c92d57ea4dddb885d0214c547b1e09f9934c41b621532e291247c201ff424f-d,,,	example.com/svc		/work/repo/svc

@@ -411,7 +411,7 @@ the patch and red without it (`BASELINE NOT CONFIRMED`, exit 1, otherwise). Not 
 | `flags` | `[]` | fixed extra `go test` flags, e.g. `["-race"]`; not `-json`, `-timeout`, `-p` |
 | `mod_download` | true | run `go mod download` in preparation, before the profile's `prepare`, when there is a `go.mod` and no `vendor/`. For a module without a complete `go.sum`, set it to false and put `go mod tidy` in `prepare` |
 | `goflags` | unset | `GOFLAGS` |
-| `wrapper` | `[]` | a command that runs `go test` for progon, e.g. `["sh", "scripts/harness.sh"]`: progon runs `<wrapper> go test -json -timeout ... <flags> <packages>` in `workdir`, with its usual narrowing and report. The wrapper prepares what the tests need (a compose deployment through the broker placed in the runner's network `$PROGON_NETWORK`, e.g. compose
+| `wrapper` | `[]` | a command that runs `go test` for progon, e.g. `["sh", "scripts/harness.sh"]`: progon runs `<wrapper> go test -json [-fullpath] -timeout ... <flags> <packages>` in `workdir`, once, with its usual narrowing and report (the places' metadata, `go list`, comes from the runner's own go, not through the wrapper). The wrapper prepares what the tests need (a compose deployment through the broker placed in the runner's network `$PROGON_NETWORK`, e.g. compose
 `networks: { default: { name: "${PROGON_NETWORK}", external: true } }`, migrations) and ends with `exec "$@"` or runs `"$@"` and returns its exit code. Its stdout must be the `go test -json` stream and nothing else: its own messages go to stderr (kept as `results/go/stderr.txt` in the run directory when the run is not green or ran with `--keep`). `$PROGON_NETWORK` and the broker are available when the kind uses the broker |
 
 `[kind.X.selection]`:

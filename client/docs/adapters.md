@@ -199,18 +199,26 @@ unless `mod_download = false`.
 
 ```sh
 mkdir -p "/work/results/go"
-progon_fullpath=; if go help testflag 2>/dev/null | grep -q -e '-fullpath'; then progon_fullpath=-fullpath; fi
+progon_fullpath=; progon_go_minor=$(go env GOVERSION 2>/dev/null | sed -n 's/^go1\.\([0-9][0-9]*\).*/\1/p')
+if [ -n "$progon_go_minor" ] && [ "$progon_go_minor" -ge 21 ]; then progon_fullpath=-fullpath; fi
 { go test -json $progon_fullpath -timeout 600s -p 1 -run TestSearch ./internal/search/ 2>"/work/results/go/stderr.txt"; printf '%s\n' "$?" > "/work/results/progon/test-exit"; } | progon_progress > "/work/results/go/test.jsonl"
-pwd > "/work/results/go/workdir.txt" 2>/dev/null || :
-go list -e -f '{{.ImportPath}}\t{{.Dir}}\t{{join .GoFiles ","}},...' ./internal/search/ > "/work/results/go/packages.tsv" 2>/dev/null || :
+pwd > "/work/results/go/workdir.txt"
+progon_packages=$(sed -n 's/.*"Package":"\([^"]*\)".*/\1/p' "/work/results/go/test.jsonl" | sort -u)
+if [ -n "$progon_packages" ]; then go list -e -deps -test -f '{{.ImportPath}}\t{{.Dir}}\t...' $progon_packages > "/work/results/go/packages.tsv" 2>/dev/null || :; fi
 ```
 
 `-timeout` is always set from `test_timeout_seconds`, so a hanging test costs
 one test binary's timeout, not the whole run; `-p` only when `parallel` is set.
 `-fullpath` (Go 1.21 and later) prints an assertion at its file's whole path, also when the file is in another
-package than the test (a helper without `t.Helper`). `pwd` and `go list` record where go test ran and where the
-packages and their files are: with a `wrapper` both run through it, and `go list` gets the flags that change which
-packages and files there are (`-tags`, `-mod`, `-modfile`), so they see what go test sees.
+package than the test (a helper without `t.Helper`); it is passed when the image's `go` (`go env GOVERSION`) is 1.21
+or later. A `wrapper` runs only `go test`, once, as before: everything else the fragment runs is the runner's own
+(a wrapper that brings up services or migrates does so once). So the places' metadata does not go through it:
+`pwd` records the directory the runner started go test in, and `go list` lists, from there, the packages go test
+reported (by their import paths, which do not depend on the directory a wrapper changes to) and every package their
+tests depend on, with the flags that change which packages and files there are (`-tags`, `-mod`, `-modfile`,
+`-race`), each with its directory, its Go files and its module. Limits: a wrapper that runs another `go` than the
+image's gets `-fullpath` by the image's version; a wrapper that changes the environment the packages load in
+(`GOFLAGS`, another module) leaves the listing without the packages it cannot load, whose places stay as printed.
 
 **Progress.** `go_progress.awk` reads test2json events: a terminal event of a
 test updates its package's counts, a failure is appended to `failures.tsv`, a
@@ -219,12 +227,17 @@ counting rule as the model: a test with subtests counts only if it failed on
 its own.
 
 **Collection.** `parse_events` builds one CTRF record per test, with:
-- the assertion lines (`file.go:N: message`, as go test printed them) as `message`, the first as
-  `filePath`/`line`, a path from the repository root (`place_from_root`): an absolute path inside the snapshot
-  made relative, a `-trimpath` import path put in its package's directory, a file's name alone (an older go test)
-  put in its test's package directory when that package has a file of that name, a compiler error's path joined to
-  the directory go test ran in; a panic's place is its first frame inside the snapshot, for a `(package)` record (a
-  panic in `init` or `TestMain`) too;
+- the assertion lines (`file.go:N: message`, as go test printed them) as `message`; the place, `filePath`/`line`,
+  is the first error's (Go 1.25 marks an error's lines, `OutputType` `error`, so a `t.Log` before a `t.Fatal` is
+  not the failure and comes after it in the message, and a test that only logged before a panic takes the panic's
+  line first and its frame's place; an older go test does not mark them, and the first line is taken). A place is a
+  path from the repository root (`place_from_root`): an absolute path inside the snapshot (which may hold spaces)
+  made relative; a `-trimpath` path, an import path or a module's `path@version`, put in the directory the listing
+  gives it; a file's name alone (an older go test) put in its test's package directory only when that package has a
+  file of that name and no other listed package has one; a compiler error's path, relative to where go test ran
+  (which a wrapper may have changed), taken to the listed package file it names, else joined to the runner's
+  directory; a panic's place is its first frame inside the snapshot, for a `(package)` record (a panic in `init` or
+  `TestMain`) too;
 - for a panic or a `-timeout`, `trace` reduced to the panic header and the test's own
   goroutines (`own_goroutines`), and `rawStatus` `timeout` for the hung test;
 - `(build)` records with compiler output for packages that failed to build, and

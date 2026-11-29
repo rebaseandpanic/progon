@@ -1,9 +1,14 @@
-# Go tests of client/tests/samples/go-work, a go.work over the modules svc and lib. svc/handler/handler_test.go:
-# TestGreetPasses and TestTable/ok pass; TestGreetFails fails at line 17 ("Greet(bob) = ..."), TestTable/bad at 23
-# ("sub failure"), TestHelperFails in its helper lib/check/check.go at 7 ("from the helper": the helper does not call
-# t.Helper); TestSkipped skips at 26 ("not today"). lib/util: TestPanics panics at line 7 (a nil map write).
-# lib/broken does not build (line 6, undefinedFunction). lib/initpanic panics in init at line 6 ("init failed"): a
-# (package) failure. lib/tagged builds only with -tags integration: TestTagged fails at line 8 ("tagged failure").
+# Go tests of client/tests/samples/go-work, a go.work over the modules svc, lib and `nested module`, with example.com/ext
+# required at v1.2.3 and replaced by ./ext. svc/handler/handler_test.go: TestGreetPasses and TestTable/ok pass;
+# TestGreetFails fails at line 18 ("Greet(bob) = ..."), TestTable/bad at 24 ("sub failure"), TestHelperFails in its
+# helper lib/check/check.go at 7 ("from the helper": the helper does not call t.Helper), TestExtHelper in
+# ext/ext.go at 8 ("from the ext module"); TestSkipped skips at 27 ("not today"). lib/logged: TestLogThenFatal fails at
+# its t.Fatal, line 7 ("fatal after the note"; a t.Log at 6 before it), TestLogThenPanic panics at 13 (a t.Log at 11
+# before it). lib/util: TestPanics panics at line 7 (a nil map write). lib/broken does not build (line 6,
+# undefinedFunction). lib/initpanic panics in init at line 6 ("init failed"): a (package) failure. lib/tagged builds
+# only with -tags integration: TestTagged fails at line 8 ("tagged failure"). `nested module/pkg` (a path with a
+# space): TestNestedFails fails at 6 ("nested failure"), TestNestedSkips skips at 8 ("nested skip"), TestNestedPanics
+# panics at 12; `nested module/broken` does not build (line 6, undefinedNested).
 # TestTable is a container of its subtests and does not count by itself. Every place is the path from the repository
 # root, exactly, whether go test runs from the root or from lib.
 project = "go-work"
@@ -13,24 +18,39 @@ kind = "root"
 verdict = "FAILED"
 exit = 1
 passed = 2
-failed = 6
+failed = 9
 skipped = 1
 versions = ["go"]
 [[row.failure]]
 name = "TestGreetFails"
 file = "svc/handler/handler_test.go"
-line = 17
+line = 18
 message = "Greet(bob)"
 [[row.failure]]
 name = "TestTable/bad"
 file = "svc/handler/handler_test.go"
-line = 23
+line = 24
 message = "sub failure"
 [[row.failure]]
 name = "TestHelperFails"
 file = "lib/check/check.go"
 line = 7
 message = "from the helper"
+[[row.failure]]
+name = "TestExtHelper"
+file = "ext/ext.go"
+line = 8
+message = "from the ext module"
+[[row.failure]]
+name = "TestLogThenFatal"
+file = "lib/logged/logged_test.go"
+line = 7
+message = "fatal after the note"
+[[row.failure]]
+name = "TestLogThenPanic"
+file = "lib/logged/logged_test.go"
+line = 13
+message = "assignment to entry in nil map"
 [[row.failure]]
 name = "TestPanics"
 file = "lib/util/util_test.go"
@@ -55,24 +75,39 @@ kind = "tags"
 verdict = "FAILED"
 exit = 1
 passed = 2
-failed = 7
+failed = 10
 skipped = 1
 versions = ["go"]
 [[row.failure]]
 name = "TestGreetFails"
 file = "svc/handler/handler_test.go"
-line = 17
+line = 18
 message = "Greet(bob)"
 [[row.failure]]
 name = "TestTable/bad"
 file = "svc/handler/handler_test.go"
-line = 23
+line = 24
 message = "sub failure"
 [[row.failure]]
 name = "TestHelperFails"
 file = "lib/check/check.go"
 line = 7
 message = "from the helper"
+[[row.failure]]
+name = "TestExtHelper"
+file = "ext/ext.go"
+line = 8
+message = "from the ext module"
+[[row.failure]]
+name = "TestLogThenFatal"
+file = "lib/logged/logged_test.go"
+line = 7
+message = "fatal after the note"
+[[row.failure]]
+name = "TestLogThenPanic"
+file = "lib/logged/logged_test.go"
+line = 13
+message = "assignment to entry in nil map"
 [[row.failure]]
 name = "TestPanics"
 file = "lib/util/util_test.go"
@@ -102,9 +137,19 @@ kind = "sub"
 verdict = "FAILED"
 exit = 1
 passed = 0
-failed = 3
+failed = 5
 skipped = 0
 versions = ["go"]
+[[row.failure]]
+name = "TestLogThenFatal"
+file = "lib/logged/logged_test.go"
+line = 7
+message = "fatal after the note"
+[[row.failure]]
+name = "TestLogThenPanic"
+file = "lib/logged/logged_test.go"
+line = 13
+message = "assignment to entry in nil map"
 [[row.failure]]
 name = "TestPanics"
 file = "lib/util/util_test.go"
@@ -120,3 +165,30 @@ name = "(package)"
 file = "lib/initpanic/initpanic_test.go"
 line = 6
 message = "init failed"
+
+[[row]]
+kind = "spaced"
+verdict = "FAILED"
+exit = 1
+passed = 0
+failed = 3
+skipped = 1
+versions = ["go"]
+[[row.failure]]
+name = "TestNestedFails"
+file = "nested module/pkg/pkg_test.go"
+line = 6
+message = "nested failure"
+[[row.failure]]
+name = "TestNestedPanics"
+file = "nested module/pkg/pkg_test.go"
+line = 12
+message = "assignment to entry in nil map"
+[[row.failure]]
+name = "(build)"
+file = "nested module/broken/broken_test.go"
+line = 6
+message = "undefined: undefinedNested"
+[[row.skip]]
+name = "TestNestedSkips"
+reason = "nested skip"

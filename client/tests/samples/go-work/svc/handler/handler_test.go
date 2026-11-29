@@ -3,6 +3,7 @@ package handler
 import (
 	"testing"
 
+	"example.com/ext"
 	"example.com/lib/check"
 )
 
@@ -26,3 +27,5 @@ func TestTable(t *testing.T) {
 func TestSkipped(t *testing.T) { t.Skip("not today") }
 
 func TestHelperFails(t *testing.T) { check.Fail(t, "from the helper") }
+
+func TestExtHelper(t *testing.T) { ext.Fail(t, "from the ext module") }

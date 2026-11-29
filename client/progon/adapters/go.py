@@ -24,8 +24,10 @@ DEFAULT_ALLOW = ["-run", "-skip", "-count", "-short", "packages"]
 OUTPUT_TAIL_LINES = 50
 BUILD_MESSAGE_LINES = 40  # compiler output kept as the message of a (build) failure
 FRAMING_RE = re.compile(r"^\s*(=== (RUN|PAUSE|CONT|NAME)|--- (PASS|FAIL|SKIP):)")
-LOCATION_RE = re.compile(r"^\s+([^\s:]+\.go):(\d+): ?(.*)$")
-SKIP_ENTRY_RE = re.compile(r"^([^\s:]+\.go):(\d+): ")
+# A place go test prints: a file name or path without spaces, or an absolute path (-fullpath), which may hold them.
+PLACE = r"(/[^:\n]*?\.go|[^\s:]+\.go)"
+LOCATION_RE = re.compile(r"^\s+" + PLACE + r":(\d+): ?(.*)$")
+SKIP_ENTRY_RE = re.compile(r"^" + PLACE + r":(\d+): ")
 GOROUTINE_RE = re.compile(r"^goroutine \d+ \[")
 TIMEOUT_RE = re.compile(r"^panic: test timed out after (\S+)")
 PANIC_RE = re.compile(r"^panic: ")
@@ -143,21 +145,27 @@ class GoAdapter(Adapter):
         flags = profile.options["flags"] + selection["flags"]
         rest += flags + selection["packages"]
         report = ctx.report_dir
-        # The listing loads the packages as go test does: through the same wrapper, with the same flags that decide
-        # which packages and files there are.
-        listing = wrapper + ["go", "list", "-e", "-f", LISTING_TEMPLATE] + load_flags(flags) + selection["packages"]
+        # The wrapper runs go test once, as it always has (it may bring up services and migrate before it execs it):
+        # the places' metadata comes from the runner's own go, in the runner's directory, never through the wrapper.
+        # The listing loads the packages go test reported, by their import paths (a wrapper may have changed the
+        # directory the selection's patterns are relative to), and every package their tests depend on, with the
+        # flags that decide which packages and files there are.
+        listing = ["go", "list", "-e", "-deps", "-test", "-f", LISTING_TEMPLATE] + load_flags(flags)
         return "\n".join([
             'mkdir -p "%s"' % report,
             # -fullpath (Go 1.21): an assertion's place is the whole path of its file, also when it is in another
             # package than the test (a helper that does not call t.Helper); an older go test prints the name alone.
-            "progon_fullpath=; if go help testflag 2>/dev/null | grep -q -e '-fullpath'; then progon_fullpath=-fullpath; fi",
+            # Told by the version of the image's go.
+            "progon_fullpath=; progon_go_minor=$(go env GOVERSION 2>/dev/null | sed -n 's/^go1\\.\\([0-9][0-9]*\\).*/\\1/p')",
+            'if [ -n "$progon_go_minor" ] && [ "$progon_go_minor" -ge 21 ]; then progon_fullpath=-fullpath; fi',
             "{ %s $progon_fullpath %s 2>\"%s/stderr.txt\"; printf '%%s\\n' \"$?\" > \"%s\"; } | progon_progress > \"%s/test.jsonl\""
             % (quote(wrapper + ["go", "test", "-json"]), quote(rest), report, ctx.exit_file, report),
-            # Places: where the packages and their files are, and where go test ran (a wrapper may change it); a
-            # listing that fails leaves the places as printed.
-            '%s > "%s/%s" 2>/dev/null || :' % (quote(wrapper + ["sh", "-c", "pwd"]) if wrapper else "pwd", report,
-                                                WORKDIR_FILE),
-            '%s > "%s/%s" 2>/dev/null || :' % (quote(listing), report, PACKAGES_FILE),
+            # Places: where go test was started, where the packages and their files are; a listing that fails leaves
+            # the places as printed.
+            'pwd > "%s/%s"' % (report, WORKDIR_FILE),
+            "progon_packages=$(sed -n 's/.*\"Package\":\"\\([^\"]*\\)\".*/\\1/p' \"%s/test.jsonl\" | sort -u)" % report,
+            'if [ -n "$progon_packages" ]; then %s $progon_packages > "%s/%s" 2>/dev/null || :; fi'
+            % (quote(listing), report, PACKAGES_FILE),
         ])
 
     def progress_awk(self):
@@ -181,13 +189,14 @@ class GoAdapter(Adapter):
                         events.append(event)
         stderr_text = stderr.read_text(errors="replace") if stderr.is_file() else ""
         tests = parse_events(events, stderr_text)
-        place_from_root(tests, _package_dirs(Path(report_dir) / PACKAGES_FILE), _workdir(Path(report_dir) / WORKDIR_FILE))
+        place_from_root(tests, Listing.read(Path(report_dir) / PACKAGES_FILE), _workdir(Path(report_dir) / WORKDIR_FILE))
         return tests, [], None
 
 
 LISTING_TEMPLATE = ('{{.ImportPath}}\t{{.Dir}}\t{{join .GoFiles ","}},{{join .CgoFiles ","}},{{join .TestGoFiles ","}},'
-                    '{{join .XTestGoFiles ","}}')
-LOAD_FLAGS = ("-tags", "-mod", "-modfile")  # go test flags that change which packages and files there are
+                    '{{join .XTestGoFiles ","}}\t{{with .Module}}{{.Path}}\t{{.Version}}\t{{.Dir}}{{end}}')
+LOAD_FLAGS = ("-tags", "-mod", "-modfile")  # go test flags with a value that change which packages and files there are
+LOAD_SWITCHES = ("-race",)  # and those without one (-race adds the build tag race)
 
 
 def load_flags(flags):
@@ -196,7 +205,9 @@ def load_flags(flags):
     index = 0
     while index < len(flags):
         name, value = split_flag(flags[index])
-        if name in LOAD_FLAGS:
+        if name in LOAD_SWITCHES and value in (None, "true"):
+            result.append(name)
+        elif name in LOAD_FLAGS:
             if value is None and index + 1 < len(flags):
                 index += 1
                 value = flags[index]
@@ -214,18 +225,45 @@ def _repo_relative(path):
     return path[len(REPO_ROOT) + 1:] if path.startswith(REPO_ROOT + "/") else None
 
 
-def _package_dirs(path):
-    """{import path: (directory from the repository root, its Go file names)} of `go list`'s listing; {} without
-    one."""
-    dirs = {}
-    if path.is_file():
-        for line in path.read_text(errors="replace").splitlines():
-            package, _, rest = line.partition("\t")
-            directory, _, files = rest.partition("\t")
-            relative = _repo_relative(directory.strip()) if directory.strip() else None
-            if package and relative is not None:
-                dirs[package] = (relative, {name for name in files.strip().split(",") if name})
-    return dirs
+class Listing:
+    """What `go list -deps -test` told of the packages inside the snapshot: each import path's directory from the
+    repository root and its Go files (a path listed in two directories is not told), each module's directory under
+    the names -trimpath gives its files (`path@version` for a module required at a version, `path` otherwise), and
+    in how many packages each file name is."""
+
+    def __init__(self, packages=None, modules=None):
+        self.packages = packages or {}
+        self.modules = modules or {}
+        self.names = {}
+        for directory, files in self.packages.values():
+            for name in files:
+                self.names[name] = self.names.get(name, 0) + 1
+
+    @classmethod
+    def read(cls, path):
+        packages, modules, ambiguous = {}, {}, set()
+        if path.is_file():
+            for line in path.read_text(errors="replace").splitlines():
+                fields = line.split("\t")
+                if len(fields) < 3 or not fields[0]:
+                    continue
+                package = fields[0].split(" [", 1)[0]  # a test variant: `pkg [pkg.test]`
+                relative = _repo_relative(fields[1].strip()) if fields[1].strip() else None
+                if relative is None:
+                    continue
+                files = {name for name in fields[2].strip().split(",") if name}
+                if package in packages and packages[package][0] != relative:
+                    ambiguous.add(package)
+                    continue
+                known = packages.get(package, (relative, set()))[1]
+                packages[package] = (relative, known | files)
+                if len(fields) >= 6 and fields[3]:
+                    module_dir = _repo_relative(fields[5].strip()) if fields[5].strip() else None
+                    if module_dir is not None:
+                        modules[fields[3] + ("@" + fields[4] if fields[4] else "")] = module_dir
+        for package in ambiguous:
+            packages.pop(package, None)
+        return cls(packages, modules)
 
 
 def _workdir(path):
@@ -235,26 +273,56 @@ def _workdir(path):
     return _repo_relative(path.read_text(errors="replace").strip())
 
 
-def _module_path(file_path, package_dirs):
-    """A path as -trimpath prints it (the import path, then the file) from the repository root; None when no listed
-    package is its directory."""
+def _module_path(file_path, listing):
+    """A path as -trimpath prints it from the repository root: a listed package's import path then the file, or a
+    module's `path@version` (or `path`) then the file's path in the module; None when the listing tells neither."""
     directory, _, name = file_path.rpartition("/")
-    entry = package_dirs.get(directory)
-    return posixpath.join(entry[0], name) if entry is not None else None
+    entry = listing.packages.get(directory)
+    if entry is not None:
+        return posixpath.join(entry[0], name)
+    for module in sorted(listing.modules, key=len, reverse=True):
+        if file_path.startswith(module + "/"):
+            return posixpath.normpath(posixpath.join(listing.modules[module], file_path[len(module) + 1:]))
+    return None
 
 
-def place_from_root(tests, package_dirs, workdir):
+def _ends_with(path, tail):
+    """Whether `path` ends with `tail`, by whole path components."""
+    parts, end = path.split("/"), [p for p in tail.split("/") if p not in ("", ".")]
+    return len(parts) >= len(end) and parts[len(parts) - len(end):] == end
+
+
+def _build_place(file_path, package, listing, workdir):
+    """A compiler error's place from the repository root: the listed package file it names (the failing package's
+    first, then any other), so a wrapper that changed the directory does not matter; else joined to the directory
+    go test was started in."""
+    name = posixpath.basename(file_path)
+    candidates = [listing.packages[package]] if package in listing.packages else []
+    candidates += [entry for key, entry in sorted(listing.packages.items()) if key != package]
+    for directory, files in candidates:
+        whole = posixpath.join(directory, name) if directory else name
+        if name in files and _ends_with(whole, file_path):
+            return whole
+    if workdir is not None:
+        return posixpath.normpath(posixpath.join(workdir, file_path))
+    return file_path
+
+
+def place_from_root(tests, listing, workdir):
     """Make every test's place a path from the repository root. With -fullpath `go test` prints an assertion (t.Error,
-    t.Fatal, t.Skip, in a subtest too) at its file's absolute path (-trimpath: the import path), an older go test at
-    the file's name alone; a compiler error is relative to the directory go test ran in; a panic's frame is absolute
-    (-trimpath: the import path). A place outside the repository, or one the listing does not tell, stays as
-    printed: a file's name is put in its test's package directory only when the package has a file of that name."""
+    t.Fatal, t.Skip, in a subtest too) at its file's absolute path (-trimpath: the import path or the module), an
+    older go test at the file's name alone; a compiler error is relative to the directory go test ran in; a panic's
+    frame is absolute (-trimpath: the import path or the module). A place outside the repository, or one the listing
+    does not tell, stays as printed: a file's name alone is put in its test's package directory only when that
+    package has a file of that name and no other listed package has one."""
+    if not isinstance(listing, Listing):
+        listing = Listing({k: v for k, v in (listing or {}).items()})
     for test in tests:
         file_path = test.get("filePath")
         if not file_path:
-            if test.get("trace"):  # a -trimpath frame: the first one of a listed package
+            if test.get("trace"):  # a -trimpath frame: the first one the listing tells
                 for frame, line in TRIMMED_FRAME_RE.findall(test["trace"]):
-                    resolved = _module_path(frame, package_dirs)
+                    resolved = _module_path(frame, listing)
                     if resolved:
                         test["filePath"], test["line"] = resolved, int(line)
                         break
@@ -264,16 +332,15 @@ def place_from_root(tests, package_dirs, workdir):
             if relative:
                 test["filePath"] = relative
             continue
+        package = (test.get("extra") or {}).get("package") or (test.get("suite") or [""])[0]
         if test.get("rawStatus") == "build-failed":
-            if workdir is not None:
-                test["filePath"] = posixpath.normpath(posixpath.join(workdir, file_path))
+            test["filePath"] = _build_place(file_path, package, listing, workdir)
             continue
         if "/" in file_path:
-            test["filePath"] = _module_path(file_path, package_dirs) or file_path
+            test["filePath"] = _module_path(file_path, listing) or file_path
             continue
-        package = (test.get("extra") or {}).get("package") or (test.get("suite") or [""])[0]
-        directory, files = package_dirs.get(package, (None, ()))
-        if directory is not None and file_path in files:
+        directory, files = listing.packages.get(package, (None, ()))
+        if directory is not None and file_path in files and listing.names.get(file_path) == 1:
             test["filePath"] = posixpath.join(directory, file_path) if directory else file_path
 
 
@@ -284,6 +351,8 @@ class _Test:
         self.action = None
         self.elapsed = 0.0
         self.output = []
+        self.errors = set()  # the output lines go test marked as an error's (OutputType, Go 1.25)
+        self.typed = False
 
 
 def parse_events(events, stderr_text=""):
@@ -326,6 +395,10 @@ def parse_events(events, stderr_text=""):
         test = get(package, name)
         if action == "output":
             test.output.append(event.get("Output", ""))
+            if "OutputType" in event:
+                test.typed = True
+                if event["OutputType"] == "error":
+                    test.errors.add(event.get("Output", ""))
         elif action in ("pass", "fail", "skip"):
             test.action = action
             test.elapsed = float(event.get("Elapsed") or 0)
@@ -356,7 +429,7 @@ def parse_events(events, stderr_text=""):
         test = tests[key]
         output = "".join(test.output)
         status, raw = _status(test.action)
-        message, file_path, line = _message(output)
+        message, file_path, line = _message(output, test.errors if test.typed else None)
         if status == model.SKIPPED and message:
             message, file_path, line = _skip_reason(message)
         trace = None
@@ -370,6 +443,8 @@ def parse_events(events, stderr_text=""):
             trace = own_goroutines(output, test.name)
             if not message:
                 message = _first_line(output, PANIC_RE)
+            elif test.typed and file_path is None:  # only logs before the panic: the panic is the failure
+                message = "%s\n%s" % (_first_line(output, PANIC_RE), message)
         if trace and file_path is None:
             file_path, line = _trace_location(trace)
         if test.action is None and raw != "timeout":
@@ -439,11 +514,13 @@ def _status(action):
     return model.OTHER, None
 
 
-def _message(output):
-    """Assertion lines: `file.go:N: text` plus their continuation lines."""
-    lines = []
-    file_path = None
-    line_no = None
+def _message(output, errors=None):
+    """Assertion lines: `file.go:N: text` plus their continuation lines; the place is the first one's. When go test
+    marks which lines are an error's (`errors`: the OutputType "error" lines, Go 1.25), those come first and the place
+    is the first error's, so a t.Log before it is not taken for the failure (and a test that only logged before a
+    panic has no place here: the panic's frame gives it); an older go test does not tell, and the first line is
+    taken."""
+    entries = []  # (an error's, its lines, its place)
     capturing = False
     indent = 0
     for raw in output.splitlines():
@@ -452,17 +529,25 @@ def _message(output):
             continue
         match = LOCATION_RE.match(raw)
         if match:
-            if file_path is None:
-                file_path, line_no = match.group(1), int(match.group(2))
-            lines.append("%s:%s: %s" % (match.group(1), match.group(2), match.group(3)))
+            is_error = errors is not None and (raw in errors or raw + "\n" in errors)
+            entries.append((is_error, ["%s:%s: %s" % (match.group(1), match.group(2), match.group(3))],
+                            (match.group(1), int(match.group(2)))))
             capturing = True
             indent = len(raw) - len(raw.lstrip())
             continue
         if capturing and raw.strip() and len(raw) - len(raw.lstrip()) > indent:
-            lines.append(raw.strip())
+            entries[-1][1].append(raw.strip())
         else:
             capturing = False
-    return "\n".join(lines) or None, file_path, line_no
+    if errors is not None:
+        failing = [e for e in entries if e[0]]
+        ordered = failing + [e for e in entries if not e[0]]
+        place = failing[0][2] if failing else (None, None)
+    else:
+        ordered = entries
+        place = entries[0][2] if entries else (None, None)
+    lines = [line for entry in ordered for line in entry[1]]
+    return "\n".join(lines) or None, place[0], place[1]
 
 
 def _skip_reason(message):
@@ -547,7 +632,7 @@ def own_goroutines(text, test_name):
     return text or None
 
 
-TRACE_FRAME_RE = re.compile(r"^\t/work/repo/(\S+?):(\d+)")
+TRACE_FRAME_RE = re.compile(r"^\t/work/repo/(.+?\.go):(\d+)")
 TRIMMED_FRAME_RE = re.compile(r"^\t([^/\s][^\s:]*\.go):(\d+)", re.M)
 
 
@@ -598,7 +683,7 @@ def _stderr_build_lines(stderr_text, package):
     return result
 
 
-COMPILER_RE = re.compile(r"^(\S+\.go):(\d+)(?::\d+)?: ")
+COMPILER_RE = re.compile(r"^([^\s:#][^:\n]*?\.go):(\d+)(?::\d+)?: ")  # relative to go's directory: may hold spaces
 
 
 def _compiler_message(chunks):

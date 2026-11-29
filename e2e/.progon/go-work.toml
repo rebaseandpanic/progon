@@ -1,5 +1,5 @@
-# e2e: Go tests in a go.work (`go test`), client/tests/samples/go-work: run from the root, with a build tag, and from
-# the module directory lib (`workdir`).
+# e2e: Go tests in a go.work (`go test`), client/tests/samples/go-work: run from the root, with a build tag, from
+# the module directory lib (`workdir`), and in the module directory `nested module`, whose path holds a space.
 schema = 1
 root = "../.."
 
@@ -26,3 +26,6 @@ flags = ["-tags=integration"]
 workdir = "lib"
 [kind.sub.selection]
 default = ["./..."]
+
+[kind.spaced.selection]
+default = ["./nested module/..."]
