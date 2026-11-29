@@ -101,6 +101,11 @@ class CompareTest(unittest.TestCase):
         problems = check.compare(row(), report(MIXED), 1, "", ["go x"])  # no summary at all
         self.assertTrue(problems[0].startswith("verdict:"))
 
+    def test_a_verdict_with_parentheses_of_its_own_is_read_whole(self):
+        summary = "progon demo unit: NOT GREEN (no test executed) (pkg/a_test.py, vm1, 3s)\n"
+        self.assertEqual(check.summary_label(summary), "NOT GREEN (no test executed)")
+        self.assertEqual(check.summary_label("progon demo unit: FAILED (vm2, 70s)\n"), "FAILED")
+
     def test_the_message_is_looked_for_on_its_first_line_only(self):
         expected = row(failure=[{"name": "TestBad", "message": "more"}])  # on the second line only
         self.assertTrue(compare(expected, report(MIXED))[0].startswith("failure TestBad: first message"))
@@ -180,7 +185,7 @@ class MutantsTest(unittest.TestCase):
             "a required survivor missing": (self.expected(survived_lines=["calc.go:5"]), [],
                                             "survived_lines: no surviving"),
             "a survivor where the tests should kill": (self.expected(survived_allowed=["calc.go:16"]), [],
-                                                       "survived_allowed: survivors where"),
+                                                       "survived_allowed: undetected mutants where"),
             "a mutant outside the selection": (self.expected(absent_lines=["calc.go:8"]), [], "absent_lines: a mutant"),
         }
         for case, (expected, more, start) in cases.items():
@@ -188,6 +193,18 @@ class MutantsTest(unittest.TestCase):
                 problems = self.problems(expected, self.MUTANTS + more)
                 self.assertEqual(len(problems), 1, problems)
                 self.assertTrue(problems[0].startswith(start), problems)
+
+    def test_an_undetected_mutant_outside_the_allowed_lines_is_a_mismatch_survived_or_not_covered(self):
+        expected = self.expected(survived_allowed=["calc.go:16", "calc.go:19"])
+        problems = self.problems(expected, self.MUTANTS + [mutant("NoCoverage", 22)])
+        self.assertEqual(problems, ["survived_allowed: undetected mutants where the tests should kill: calc/calc.go:22"])
+        expected = self.expected(survived_allowed=["calc.go:16", "calc.go:19", "calc.go:22"])
+        self.assertEqual(self.problems(expected, self.MUTANTS + [mutant("NoCoverage", 22)]), [])
+
+    def test_a_mutant_the_tool_left_out_is_not_on_an_absent_line(self):
+        expected = self.expected(absent_lines=["calc.go:7"])
+        self.assertEqual(self.problems(expected, self.MUTANTS + [mutant("Ignored", 7)]), [])
+        self.assertTrue(self.problems(expected, self.MUTANTS + [mutant("Survived", 7)]))
 
     def test_a_line_of_another_file_is_not_the_line(self):
         expected = self.expected(survived_lines=["calc.go:16"])

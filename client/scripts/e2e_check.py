@@ -31,7 +31,7 @@ PROGON = CLIENT / "bin" / "progon"
 QUOTA_WAIT = 3600
 VERSION_MARK = "e2e-version:"
 STARTED = re.compile(r"^started (\S+) in the background$")
-SUMMARY_LABEL = re.compile(r"^progon \S+ \S+: (.+?) \(")
+SUMMARY_LABEL = re.compile(r"^progon \S+ \S+: (.+) \([^()]*\)$")
 STATUSES = ("Killed", "Survived", "NoCoverage", "CompileError", "RuntimeError", "Timeout", "Ignored", "Pending")
 
 TOP_KEYS = {"project", "source", "workspace", "row"}
@@ -288,7 +288,8 @@ def _compare_mutants(row, report):
                 status, bound["max"], number, ", ".join(sorted(_place(m) for m in by_status[status]))))
     killed = [_place(m) for m in by_status["Killed"] + by_status["Timeout"]]
     survived = [_place(m) for m in by_status["Survived"]]
-    everywhere = [_place(m) for m in mutants]
+    undetected = survived + [_place(m) for m in by_status["NoCoverage"]]
+    tried = [_place(m) for m in mutants if m.get("status") != "Ignored"]  # Ignored: the tool left it out, not run
     for wanted in row.get("killed_lines", []):
         if not any(_on(wanted, p) for p in killed):
             problems.append("killed_lines: no killed mutant on %s" % wanted)
@@ -296,11 +297,11 @@ def _compare_mutants(row, report):
         if not any(_on(wanted, p) for p in survived):
             problems.append("survived_lines: no surviving mutant on %s" % wanted)
     if "survived_allowed" in row:
-        outside = sorted({p for p in survived if not any(_on(w, p) for w in row["survived_allowed"])})
+        outside = sorted({p for p in undetected if not any(_on(w, p) for w in row["survived_allowed"])})
         if outside:
-            problems.append("survived_allowed: survivors where the tests should kill: %s" % ", ".join(outside))
+            problems.append("survived_allowed: undetected mutants where the tests should kill: %s" % ", ".join(outside))
     for wanted in row.get("absent_lines", []):
-        if any(_on(wanted, p) for p in everywhere):
+        if any(_on(wanted, p) for p in tried):
             problems.append("absent_lines: a mutant on %s, outside what the run selects" % wanted)
     return problems
 
