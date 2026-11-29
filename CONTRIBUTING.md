@@ -37,7 +37,8 @@ A change to the runner script, the protocol client or an adapter's commands is
 checked with a real run of a sample project:
 [client/docs/verification.md](client/docs/verification.md). The acceptance set, `e2e/run.sh`
 ([e2e/README.md](e2e/README.md)), runs a real project for every adapter and mutation tool with their latest
-versions: run it when an adapter changes; a new adapter adds its project there.
+versions: run it when an adapter, the runner script or the protocol client changes; a new adapter adds its project
+there.
 
 ## Rules in brief
 

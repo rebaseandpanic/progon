@@ -8,7 +8,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
-- Added: the acceptance set, `e2e/run.sh` (e2e/README.md): a real project for every adapter and mutation tool (the client's samples and projects of its own, plus pinned external repositories), run through progon on the VMs with the latest tool versions, each run printing the versions it used, and compared with expectations written from the tests' design: verdict and exit, counters, failures with file, line and the first message line, skips with reason, mutants by status and place, `--since` on a known change; one table, exit 1 on any mismatch, and no run at all while an adapter has no project (progon-50)
+- Added: the acceptance set, `e2e/run.sh` (e2e/README.md): a real project for every adapter and mutation tool (the client's samples, projects of its own and pinned external repositories), run through progon on the VMs with the latest tool versions (images pinned to the digest their tag has now, each run printing the versions it used) and compared with expectations written from the tests' design: identity of the run, verdict and exit, the summary's counters and FAIL lines, failures with file, line and the first message line, skips with reason, failed stages, every mutant against the tool's own report of the run, `--since` on a known change; one table; exit 0 when every row matches (known mismatches of filed defects aside), 1 on any other mismatch, 2 when the set is not whole or cannot run; `--each-vm` runs it on each VM alone (progon-50)
 
 ### 0.7.0 - 2026-11-29
 

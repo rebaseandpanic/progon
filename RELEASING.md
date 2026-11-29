@@ -55,15 +55,17 @@ together.**
    needed), the entry has a subsection `#### Upgrade notes` (one level below
    the version heading, because versions are `###` here). A protocol change
    bumps both halves and adds both entries in the same commit.
-2. **Verify the release commit on real VMs** before it is tagged: run the acceptance set
-   ([e2e/README.md](e2e/README.md)), which must end with exit 0 (a mismatch is fixed in the adapter, or in the
-   expectation when the expectation was wrong, with the reason): for a client release `e2e/run.sh` over the pool;
-   for a server release, with that server installed on a staging root of every VM, `PROGON_VM_ROOT=<staging root>
-   e2e/run.sh --each-vm`. Then what the change needs beyond it as
-   [client/docs/verification.md](client/docs/verification.md) describes; for
-   the server, build it from that commit and install it on a VM first
-   ([server/docs/install.md](server/docs/install.md) §4, §5). A problem found
-   here is fixed by a new release commit, verified again.
+2. **Verify the release commit on real VMs** before it is tagged, with the acceptance set
+   ([e2e/README.md](e2e/README.md)) run from that commit; it must end with exit 0 (known mismatches of filed
+   defects aside; any other mismatch is fixed in the adapter, or in the expectation when the expectation was wrong,
+   with the reason).
+   - A client release: `e2e/run.sh`, once over the pool.
+   - A server release: build the server from that commit (`server/scripts/build-pyz.sh`), install it with
+     `server/scripts/install.sh` on the staging root of every VM ([server/docs/install.md](server/docs/install.md)
+     §4, §5), then `PROGON_VM_ROOT=<staging root> e2e/run.sh --each-vm`: the whole set on each VM alone.
+
+   Then what the change needs beyond it, as [client/docs/verification.md](client/docs/verification.md) describes.
+   A problem found here is fixed by a new release commit, verified again.
 3. **Tag the verified commit** and push the tag:
 
    ```sh
