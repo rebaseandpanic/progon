@@ -316,9 +316,12 @@ class MutmutTest(unittest.TestCase):
                                           bin_dir=self.fake_cli(directory))
         self.assert_places(located)
         self.assertEqual(errors, "")
-        survivors = sorted(n for n, (status, _) in MUTMUT_PLACES.items() if status == "Survived")
-        self.assertEqual(sorted((directory / "shown").read_text().split()), survivors)
+        shown = sorted(n for n, (status, _) in MUTMUT_PLACES.items() if status in ("Survived", "NoCoverage", "Timeout"))
+        self.assertEqual(sorted((directory / "shown").read_text().split()), shown)  # the ones shown with a replacement
         self.assertEqual(located["calc.core.xǁMeterǁover__mutmut_1"]["replacement"], "return value >= self.limit")
+        self.assertEqual(located["calc.core.x_scale__mutmut_1"]["replacement"], "return x / factor")
+        self.assertEqual(located["calc.core.x_countdown__mutmut_5"]["replacement"], "n = 1")
+        self.assertNotIn("replacement", located["calc.core.x_sign__mutmut_3"])  # killed: no diff asked
         self.assertEqual(located["calc.core.x_scale__mutmut_1"]["source"], "return x * factor")
 
     def test_mutmut_38_places_come_from_its_diffs(self):
@@ -357,6 +360,53 @@ class MutmutTest(unittest.TestCase):
         self.assertEqual({n: e["line"] for n, e in located.items()}, {
             "calc.core.x_sign__mutmut_3": 11, "calc.core.x_countdown__mutmut_5": 36, "calc.core.x_scale__mutmut_2": 30})
         self.assertEqual(errors, "")
+
+    def test_mutants_of_two_files_each_get_their_own_file_and_line(self):
+        import json
+        directory = self.workspace("mutmut-3.8.1")
+        src = directory / "src"
+        shutil.copyfile(src / "calc" / "core.py", src / "calc" / "twin.py")
+        (src / "mutants" / "calc" / "twin.py.meta").write_text(json.dumps({"exit_code_by_key": {
+            "calc.twin.x_sign__mutmut_3": 1, "calc.twin.x_countdown__mutmut_5": 36}}))
+        shows = directory / "shows"
+        shutil.copytree(FIXTURES / "mutmut-3.8.1" / "show", shows)
+        for twin, core in (("calc.twin.x_sign__mutmut_3", "calc.core.x_sign__mutmut_3"),
+                           ("calc.twin.x_countdown__mutmut_5", "calc.core.x_countdown__mutmut_5")):
+            (shows / (twin + ".diff")).write_text((shows / (core + ".diff")).read_text().replace("calc/core.py",
+                                                                                                "calc/twin.py"))
+        results = directory / "results.txt"
+        results.write_text((FIXTURES / "mutmut-3.8.1" / "results.txt").read_text()
+                           + "    calc.twin.x_sign__mutmut_3: killed\n    calc.twin.x_countdown__mutmut_5: timeout\n")
+        lib = self.fake_module(directory, "mutmut-3.8.1", failing=("calc.twin.x_countdown__mutmut_5",))
+        diff_apply = lib / "mutmut" / "mutation" / "diff_apply.py"
+        diff_apply.write_text(diff_apply.read_text().replace(str(FIXTURES / "mutmut-3.8.1" / "show"), str(shows))
+                              .replace('if str(path) != "calc/core.py" or', 'if not name.startswith(str(path)[:-3]'
+                                                                        '.replace("/", ".") + ".") or'))
+        located, errors = self.run_helper(directory, results, lib=lib)
+        self.assertEqual((located["calc.twin.x_sign__mutmut_3"]["file"], located["calc.twin.x_sign__mutmut_3"]["line"]),
+                         ("calc/twin.py", 11))
+        twin = located["calc.twin.x_countdown__mutmut_5"]  # its diff failed and there is no `mutmut show` either
+        self.assertEqual((twin["file"], "line" in twin, twin["unlocated"].startswith("mutmut show")),
+                         ("calc/twin.py", False, True))
+        self.assert_places({n: e for n, e in located.items() if n.startswith("calc.core.")})
+
+    def test_the_hunk_is_matched_at_its_offset_never_at_the_first_equal_place(self):
+        from progon.adapters.mutmut_locate import line_from_diff, parse
+        import ast
+        block = ["    a += 1", "    b += 2", "    c += 3", "    d += 4", "    e += 5", "    g += 6", "    h += 7"]
+        source = ["", "", "", "", "def f(a, b, c, d, e, g, h):"] + block + block + ["    return d"]
+        # mutmut's diff of the function as it strips it: line 1 is `def`; d += 4 of the second block is its line 12.
+        diff = "\n".join(["--- calc/core.py", "+++ calc/core.py", "@@ -9,7 +9,7 @@"]
+                         + [" " + line[4:] for line in block[:3]] + ["-d += 4", "+d += 5"]
+                         + [" " + line[4:] for line in block[4:]])
+        _, hunks = parse(diff)
+        tree = ast.parse("\n".join(source) + "\n")
+        self.assertEqual(line_from_diff("calc.core.x_f__mutmut_1", hunks, source, tree), 16)
+        # The same function twice, byte for byte: no line, with the reason, rather than the first.
+        twice = source + ["", ""] + source[4:]
+        reason = line_from_diff("calc.core.x_f__mutmut_1", hunks, twice, ast.parse("\n".join(twice) + "\n"))
+        self.assertIsInstance(reason, str)
+        self.assertIn("more than one", reason)
 
     def test_the_line_is_found_in_the_right_definition(self):
         # mutmut 3.8 diffs over the sample with another class with the same `__init__` above it: the line is the one

@@ -12,7 +12,7 @@ Where it comes from:
   1-based); without it (mutmut 3.8), the diff `mutmut show` prints, whose hunk lines are found in the source file
   within the function the mutant belongs to (a top-level function, or a method of a top-level class; a nested
   function is part of the function it is in);
-- the replacement of a survivor: that diff.
+- the replacement of a survived, untested or timed-out mutant: that diff.
 
 The diff comes from mutmut's own `get_diff_for_mutant` (mutmut 3.8 and 3.9), in this one process; where that is not
 there or fails for a mutant, from `mutmut show` for that mutant.
@@ -32,7 +32,7 @@ if sys.path and sys.path[0] == os.path.dirname(os.path.abspath(__file__)):
 
 HUNK = re.compile(r"^@@ -(\d+)(?:,\d+)? \+\d+(?:,\d+)? @@")
 NOT_MEASURED = "not checked"
-SURVIVED = "survived"
+WITH_REPLACEMENT = ("survived", "no tests", "timeout")  # the statuses the summary shows the replacement of
 
 
 def measured(results):
@@ -117,7 +117,8 @@ def parse(diff):
 def function_spans(tree, lines, name):
     """[(first line, last line)] of every definition the mutant name may mean (`x_f` a top-level function, `xǁCǁm`
     the method m of the top-level class C; one name may be defined more than once, as with `@overload`), each from
-    the comments and blank lines right above it (a diff of the function carries them) to its last line."""
+    the first line of the text mutmut diffs (the comments right above it, which mutmut keeps with the function; the
+    blank lines above them it strips) to its last line."""
     function = name.rpartition(".")[2].split("__mutmut_")[0]
     if function.startswith("xǁ"):
         _, class_name, method = function.split("ǁ", 2)
@@ -132,31 +133,38 @@ def function_spans(tree, lines, name):
                 first = min([node.lineno] + [d.lineno for d in node.decorator_list])
                 while first > 1 and (not lines[first - 2].strip() or lines[first - 2].lstrip().startswith("#")):
                     first -= 1
+                while not lines[first - 1].strip():
+                    first += 1  # mutmut strips the leading blank lines of the function's text
                 spans.append((first, node.end_lineno))
     return spans
 
 
 def line_from_diff(name, hunks, lines, tree):
-    """The file line of the first line the mutant removes, or a reason (str): the hunk's original lines (indentation
-    left out: a method's diff is dedented) where they stand in one of the function's definitions; of several places,
-    the one the hunk's own count from the function's start points at; none, or a tie, is no line."""
+    """The file line of the first line the mutant removes, or a reason (str). The hunk counts from the first line of
+    the function's text: its original lines (indentation left out: a method's diff is dedented) must stand right
+    there in one definition of the name. When they stand at that offset in none (the text mutmut diffed starts
+    elsewhere), the one place they stand in a definition at all; several places are no line, never the first."""
     start, body = hunks[0]
     kept = [line for line in body if not line.startswith("+")]
     original = [line[1:].strip() for line in kept]
     index = next((i for i, line in enumerate(kept) if line.startswith("-")), None)
     if index is None or not original:
         return "the diff removes no line"
-    places = []
-    for first, last in function_spans(tree, lines, name):
-        for top in range(first, last - len(original) + 2):
-            if [text.strip() for text in lines[top - 1:top - 1 + len(original)]] == original:
-                places.append((abs(top - (first + start - 1)), top))
+    def stands_at(top):
+        return [text.strip() for text in lines[top - 1:top - 1 + len(original)]] == original
+
+    spans = function_spans(tree, lines, name)
+    exact = sorted({first + start - 1 for first, _ in spans if stands_at(first + start - 1)})
+    if len(exact) == 1:
+        return exact[0] + index
+    if len(exact) > 1:
+        return "the diff's lines stand at its offset in more than one definition of the function"
+    places = sorted({top for first, last in spans for top in range(first, last - len(original) + 2) if stands_at(top)})
     if not places:
         return "the diff's lines are not in the function in the source file"
-    places.sort()
-    if len(places) > 1 and places[0][0] == places[1][0]:
-        return "the diff's lines stand in more than one place of the function"
-    return places[0][1] + index
+    if len(places) > 1:
+        return "the diff's lines stand in more than one place of the function, none at its offset"
+    return places[0] + index
 
 
 def replacement_of(hunks):
@@ -167,8 +175,8 @@ def main(results):
     statuses = measured(results)
     data, problems = mutant_data(mutants_dir())
     files = {name: data[name][0] for name in statuses if name in data}
-    # A diff where the line is not in mutmut's data, and for every survivor (its replacement).
-    wanted = [n for n in statuses if data.get(n, (None, None))[1] is None or statuses[n] == SURVIVED]
+    # A diff where the line is not in mutmut's data, and for the statuses the summary shows the replacement of.
+    wanted = [n for n in statuses if data.get(n, (None, None))[1] is None or statuses[n] in WITH_REPLACEMENT]
     found, failed = diffs(wanted, files)
     sources, located = {}, {}
     for name in sorted(statuses):

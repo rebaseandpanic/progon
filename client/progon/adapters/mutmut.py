@@ -26,10 +26,12 @@ but nothing matches`, which progon reports as no mutant measured.
 mutmut 3 writes no machine-readable list of results with locations. After the
 run the runner collects `mutmut results --all true` (`name: status` lines);
 a small helper (mutmut_locate.py, run with the image's python in mutmut's
-working directory) gets the diff `mutmut show` would print for every measured
-mutant, in one process, and finds its lines in the source file within the
-function the mutant's name gives (a method within its class): the file and
-line of every mutant, whatever its status.
+working directory) gives every measured mutant its source file from mutmut's
+own per-file data (`mutants/<file>.meta`) and its line from the same data
+(mutmut 3.9 keeps the span of source each mutant changes) or, without it
+(mutmut 3.8), from the diff `mutmut show` prints, matched at its offset in
+the definition the mutant's name means. A mutant without a line, or whose file
+only its name tells, is named in a note.
 
 No incremental state is kept: mutmut 3.8.1 keeps a cached verdict when a test
 changes, so reused state would hide a strengthened test (docs/profiles.md,
@@ -236,9 +238,11 @@ class MutmutAdapter(MutationAdapter):
         if unlocated:
             reason = ((located.get(unlocated[0]) or {}).get("unlocated")
                       or _first_line(report_dir / "locate-errors.txt") or "the place helper wrote nothing for it")
-            result.setdefault("notes", []).append("mutmut: %d measured mutant(s) without a source line (%s%s): %s; details in %s"
-                               % (len(unlocated), ", ".join(unlocated[:3]), ", ..." if len(unlocated) > 3 else "",
-                                  reason, "locate-errors.txt"))
+            guessed = sum(1 for name in unlocated if not (located.get(name) or {}).get("file"))
+            result.setdefault("notes", []).append(
+                "mutmut: %d measured mutant(s) without a source line (%s%s): %s%s; details in locate-errors.txt"
+                % (len(unlocated), ", ".join(unlocated[:3]), ", ..." if len(unlocated) > 3 else "", reason,
+                   "; the file of %d of them is only guessed from its name" % guessed if guessed else ""))
         return tests, [], result
 
 
