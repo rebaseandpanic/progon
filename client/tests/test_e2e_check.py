@@ -296,10 +296,47 @@ class NativeReportTest(unittest.TestCase):
                 swapped = check.compare_native(adapter, report(mutants=[other] + mutants[1:]), self.results)
                 self.assertEqual(len(swapped), 2, swapped)
 
-    def test_mutants_that_were_not_run_are_left_out_on_both_sides(self):
-        self.write("mutmut/results.txt", "    m.x_a__mutmut_1: killed\n    m.x_b__mutmut_1: not checked\n")
-        ran = [mutant("Killed", 0, file="m.py", ident="m.x_a__mutmut_1")]
-        self.assertEqual(check.compare_native("mutmut", report(mutants=ran), self.results), [])
+    def targeted(self, mutants, targets):
+        data = report(mutants=mutants)
+        data["meta"]["targets"] = list(targets)
+        return data
+
+    def test_mutmut_mutants_outside_the_targets_are_left_out_as_the_adapter_leaves_them(self):
+        self.write("mutmut/results.txt", "    m.x_a__mutmut_1: killed\n    m.x_a__mutmut_2: not checked\n"
+                                         "    m.x_b__mutmut_1: not checked\n")
+        ran = [mutant("Killed", 0, file="m.py", ident="m.x_a__mutmut_1"),
+               mutant("Pending", 0, file="m.py", ident="m.x_a__mutmut_2")]
+        self.assertEqual(check.compare_native("mutmut", self.targeted(ran, ["m.x_a*"]), self.results), [])
+        # a not-checked mutant of the targets is the run's: the report must keep it
+        self.assertEqual([p.split(":")[0] for p in check.compare_native("mutmut", self.targeted(ran[:1], ["m.x_a*"]),
+                                                                         self.results)],
+                         ["mutants not in the report as the tool reported them"])
+
+    def test_a_mutmut_run_that_mutated_beyond_its_targets_is_a_mismatch(self):
+        self.write("mutmut/results.txt", "    m.x_a__mutmut_1: killed\n    m.x_b__mutmut_1: killed\n")
+        ran = [mutant("Killed", 0, file="m.py", ident="m.x_a__mutmut_1"),
+               mutant("Killed", 0, file="m.py", ident="m.x_b__mutmut_1")]
+        self.assertEqual(check.compare_native("mutmut", self.targeted(ran, ["m.x_a*"]), self.results),
+                         ["mutants: run outside the run's targets m.x_a*: m.x_b__mutmut_1"])
+
+    def test_cosmic_ray_statuses_as_the_adapter_names_them(self):
+        dump = [[{"mutations": [{"module_path": "c.py", "start_pos": [3, 0]}]}, {"worker_outcome": "no-test"}],
+                [{"mutations": [{"module_path": "c.py", "start_pos": [4, 0]}]},
+                 {"worker_outcome": "skipped", "output": "Filtered git: not in the diff"}],
+                [{"mutations": [{"module_path": "c.py", "start_pos": [5, 0]}]},
+                 {"worker_outcome": "normal", "test_outcome": "incompetent", "output": "x"}],
+                [{"mutations": [{"module_path": "c.py", "start_pos": [6, 0]}]}, None]]
+        self.write("cosmic-ray/dump.jsonl", "".join(json.dumps(e) + "\n" for e in dump))
+        ran = [mutant("Ignored", 3, file="c.py"), mutant("RuntimeError", 5, file="c.py"),
+               mutant("Pending", 6, file="c.py")]
+        self.assertEqual(check.compare_native("cosmic-ray", report(mutants=ran), self.results), [])
+
+    def test_a_report_of_the_tool_that_cannot_be_read_is_a_mismatch_of_the_row(self):
+        self.write("cosmic-ray/dump.jsonl", '[{"mutations": [{"module_path": "c.py", "start_pos": [3, 0]}]}, {"wor')
+        problems = check.compare_native("cosmic-ray", report(mutants=[mutant("Killed", 3, file="c.py")]),
+                                        self.results)
+        self.assertEqual(len(problems), 1)
+        self.assertTrue(problems[0].startswith("mutants: the tool's own report of the run cannot be read"), problems)
 
     def test_a_run_without_the_tools_report_is_a_mismatch(self):
         problems = check.compare_native("stryker-js", report(mutants=[mutant("Killed", 2)]), self.results)
@@ -456,8 +493,8 @@ class SetTest(unittest.TestCase):
     def fake(self, outputs):
         def run(argv, **kwargs):
             self.calls.append((argv, kwargs.get("env") or {}))
-            if "wait" in argv:
-                return types.SimpleNamespace(returncode=1, stdout="", stderr="")
+            if "wait" in argv or "cancel" in argv:
+                return types.SimpleNamespace(returncode=1 if "wait" in argv else 0, stdout="", stderr="")
             return types.SimpleNamespace(returncode=0, stdout=outputs.pop(0), stderr="")
         return run
 
@@ -513,6 +550,20 @@ class SetTest(unittest.TestCase):
             self.run_set([row()], ["progon: profile ... not found\n"])
         with self.assertRaises(check.SetError):
             self.run_set([row()], self.started("r1"), resolve=mock.Mock(side_effect=check.SetError("offline")))
+
+    def test_a_row_that_does_not_start_cancels_those_started_and_nothing_starts_before_all_is_prepared(self):
+        with self.assertRaises(check.SetError):
+            self.run_set([row(), row()], self.started("r1") + ["progon: refused\n"])
+        self.assertEqual([argv[-2:] for argv, _ in self.calls if "cancel" in argv], [["cancel", "r1"]])
+        self.calls.clear()
+        self.project("other")
+        rows = [("demo", row(), None, None, self.profiles / "demo.toml"),
+                ("other", row(), None, None, self.profiles / "other.toml")]
+        offline = mock.Mock(side_effect=["sha256:" + "0" * 64, check.SetError("offline")])
+        with self.assertRaises(check.SetError):
+            check.run_set(rows, self.config, {}, self.fake(self.started("r1", "r2")), [].append, True,
+                          self.root / "work", resolve=offline)
+        self.assertEqual(self.calls, [])  # the second image failed before any row started
 
     def test_each_vm_runs_the_whole_set_on_each_vm_alone_and_needs_one(self):
         self.finished("r1", report(MIXED, vm="vm1", run_id="r1"), 1)

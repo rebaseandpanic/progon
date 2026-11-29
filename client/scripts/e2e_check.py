@@ -20,6 +20,7 @@ Exit 0: every row matches, known mismatches aside; 1: a mismatch; 2: the set can
 an image not resolved, a row progon refused to start, no VM configured).
 """
 
+import fnmatch
 import json
 import os
 import posixpath
@@ -408,7 +409,6 @@ def _compare_mutants(row, report):
 
 # -- the tool's own report ------------------------------------------------------------------------------------------
 
-NOT_RUN = ("Ignored", "Pending")
 GOMUTANTS_STATUS = {"KILLED": "Killed", "LIVED": "Survived", "NOT COVERED": "NoCoverage", "NOT VIABLE": "CompileError",
                     "TIMED OUT": "Timeout", "SKIPPED": "Ignored"}
 MUTMUT_STATUS = {"killed": "Killed", "survived": "Survived", "no tests": "NoCoverage", "timeout": "Timeout",
@@ -421,10 +421,12 @@ def _repo_path(path, root="/work/repo"):
     return path[len(root) + 1:] if path.startswith(root + "/") else path
 
 
-def native_mutants(adapter, results):
+def native_mutants(adapter, results, targets=()):
     """[(identity, status)] of the mutants the tool's own report of the run lists, its statuses mapped as the model
     names them (client/docs/model.md, "Mutants"); the identity is `file:line`, or the mutant's name for mutmut, whose
-    report has no place. None when the run kept no such report."""
+    report has no place. A mutant the tool lists without having been asked for it is left out, as the model leaves it
+    out: mutmut's "not checked" outside the run's targets, Cosmic Ray's mutant skipped by its git filter (--since).
+    None when the run kept no such report; ValueError when it cannot be read."""
     results = Path(results)
     if adapter in ("stryker-js", "stryker-net"):
         if adapter == "stryker-js":
@@ -452,8 +454,12 @@ def native_mutants(adapter, results):
         found = []
         for line in path.read_text(errors="replace").splitlines():
             name, sep, status = line.strip().rpartition(": ")
-            if sep and name:
-                found.append((name, MUTMUT_STATUS.get(status.strip(), status.strip())))
+            status = status.strip()
+            if not sep or not name:
+                continue
+            if status == "not checked" and targets and not _named(name, targets):
+                continue  # outside the run's names: not selected, rather than not measured
+            found.append((name, MUTMUT_STATUS.get(status, "Pending" if status == "not checked" else status)))
         return found
     if adapter == "cosmic-ray":
         path = results / "cosmic-ray" / "dump.jsonl"
@@ -464,22 +470,28 @@ def native_mutants(adapter, results):
             if not line.strip():
                 continue
             item, result = json.loads(line)
+            result = result or {}
+            worker, test, output = result.get("worker_outcome"), result.get("test_outcome"), result.get("output")
+            if worker == "skipped" and (output or "").startswith("Filtered git"):
+                continue  # cr-filter-git for --since: outside the change
+            if worker is None:
+                status = "Pending"
+            elif worker == "normal" and test in ("killed", "survived"):
+                # Cosmic Ray records a timed-out test run as killed with the output `timeout`
+                status = "Survived" if test == "survived" else "Timeout" if output == "timeout" else "Killed"
+            elif worker in ("skipped", "no-test"):
+                status = "Ignored"
+            else:
+                status = "RuntimeError"
             for mutation in item.get("mutations") or []:
-                place = "%s:%s" % (mutation["module_path"], mutation["start_pos"][0])
-                if not result:
-                    status = "Pending"
-                elif result.get("worker_outcome") == "skipped":
-                    status = "Ignored"  # left out by a filter (cr-filter-git for --since)
-                elif result.get("worker_outcome") == "timeout" or result.get("output") == "timeout":
-                    status = "Timeout"  # Cosmic Ray records a timed-out test run as killed with the output `timeout`
-                elif result.get("worker_outcome") != "normal":
-                    status = "RuntimeError"
-                else:
-                    status = {"killed": "Killed", "survived": "Survived"}.get(result.get("test_outcome"),
-                                                                             "CompileError")
-                found.append((place, status))
+                found.append(("%s:%s" % (mutation["module_path"], mutation["start_pos"][0]), status))
         return found
     return None
+
+
+def _named(name, targets):
+    """Whether `mutmut run <targets>` picks the mutant `name`: by equality or fnmatch, as mutmut filters."""
+    return name in targets or any(fnmatch.fnmatch(name, pattern) for pattern in targets)
 
 
 def compare_native(adapter, report, results):
@@ -488,21 +500,25 @@ def compare_native(adapter, report, results):
     version and operators. [] when they agree; a mismatch when the tool's report is missing."""
     if not _mutants(report):
         return []
-    native = native_mutants(adapter, results)
+    targets = ((report or {}).get("meta") or {}).get("targets") or []
+    try:
+        native = native_mutants(adapter, results, targets)
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError) as exc:
+        return ["mutants: the tool's own report of the run cannot be read: %s: %s" % (type(exc).__name__, exc)]
     if native is None:
         return ["mutants: the tool's own report of the run is not in its results"]
     by_name = adapter == "mutmut"
-    # Only the mutants that were run: one the tool left out of the selection (Ignored) or never ran (Pending) is in
-    # the tool's own report whether progon lists it or not (mutmut lists every mutant, Cosmic Ray every one a
-    # --since filter skipped).
-    ours = Counter((m.get("id") if by_name else _place(m), m.get("status")) for m in _mutants(report)
-                   if m.get("status") not in NOT_RUN)
-    theirs = Counter(item for item in native if item[1] not in NOT_RUN)
+    lines = []
+    if by_name and targets:  # a run that mutated beyond its names: mutmut gives no place, so the name tells
+        outside = sorted({name for name, status in native if status != "Pending" and not _named(name, targets)})
+        if outside:
+            lines.append("mutants: run outside the run's targets %s: %s" % (" ".join(targets), ", ".join(outside)))
+    ours = Counter((m.get("id") if by_name else _place(m), m.get("status")) for m in _mutants(report))
+    theirs = Counter(native)
     if ours == theirs:
-        return []
+        return lines
     missing = theirs - ours
     extra = ours - theirs
-    lines = []
     if missing:
         lines.append("mutants not in the report as the tool reported them: %s" % ", ".join(
             "%s %s%s" % (place, status, " x%d" % n if n > 1 else "") for (place, status), n in sorted(missing.items())))
@@ -790,23 +806,36 @@ def run_set(rows, config, env, run=subprocess.run, out=print, whole=True, work=N
     """Start every row, one `progon wait` for all, compare; the exit code of the set. The whole set must also have
     run on every configured VM; a selection need not."""
     work = Path(work or E2E / ".work")
-    started_rows = []
-    pinned = {}
+    # Everything a row needs is made before the first row starts: a source, a copy or an image that fails stops the
+    # set with nothing on the VMs.
+    prepared, pinned, sources, workspaces = [], {}, set(), set()
     for project, row, source, workspace, profile in rows:
-        if source is not None:
+        if source is not None and project not in sources:
             prepare_source(project, source)
-        if workspace is not None:
+            sources.add(project)
+        if workspace is not None and project not in workspaces:
             prepare_workspace(project, workspace)
+            workspaces.add(project)
         if profile not in pinned:
             target = work / "profiles" / Path(profile).name
             pinned[profile] = (target, pin_images(profile, target, resolve))
         with Path(profile).open("rb") as handle:
             adapter = _effective_adapter(tomllib.load(handle), row["kind"])
-        run_id = start(project, row, pinned[profile][0], env, run)
-        started_rows.append((project, row, run_id, adapter, source, pinned[profile][1]))
-    ids = [r[2] for r in started_rows]
-    if len(set(ids)) != len(ids):
-        raise SetError("progon gave one run id to two rows: %s" % " ".join(ids))
+        prepared.append((project, row, adapter, source, pinned[profile]))
+    started_rows = []
+    try:
+        for project, row, adapter, source, (target, images) in prepared:
+            run_id = start(project, row, target, env, run)
+            started_rows.append((project, row, run_id, adapter, source, images))
+        ids = [r[2] for r in started_rows]
+        if len(set(ids)) != len(ids):
+            raise SetError("progon gave one run id to two rows: %s" % " ".join(ids))
+    except SetError:
+        # the runs already started would hold their grants until their timeouts: cancel them
+        for run_id in dict.fromkeys(r[2] for r in started_rows):
+            run([sys.executable, str(PROGON), "cancel", run_id], env=env, cwd=str(REPO), capture_output=True,
+                text=True)
+        raise
     out("e2e: %d run(s) started, VM root %s, VMs %s: %s" % (len(ids), config.root, " ".join(config.hosts),
                                                             " ".join(ids)))
     log = work / log_name
