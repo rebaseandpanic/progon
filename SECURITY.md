@@ -69,8 +69,9 @@ trusted users, not a determined attacker with a shell on the VM.
   released or has expired: a later progon command on the same machine releases a
   grant whose release failed with it (`client/progon/debts.py`). The token is the
   credential of that one grant only; the file goes when a VM confirms the grant
-  released or ended (after the grant's lease the VM accepts the token no more), and
-  stays while its VM does not answer; it is never logged and never in a report. The operator releases a grant without its token
+  released or ended, and stays while its VM does not answer (the VM takes the token
+  for that grant's release and diagnostics as long as it keeps the grant's record,
+  `retention_days` after its end); it is never logged and never in a report. The operator releases a grant without its token
   (`release --grant ID --force --reason TEXT`): ssh access to the server's user is
   that boundary, as for `drain` and `gc`.
 - **Download credentials.** A netrc file goes to the server on stdin, never on

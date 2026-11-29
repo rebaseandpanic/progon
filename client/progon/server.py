@@ -421,8 +421,8 @@ class Grant:
     def diagnostics(self):
         return self._call("diagnostics")
 
-    def release(self, timeout=None):
-        return self._call("release", timeout=timeout)
+    def release(self, timeout=None, interrupt=None):
+        return self._call("release", timeout=timeout, interrupt=interrupt)
 
 
 def reach_plan(servers):
@@ -737,12 +737,16 @@ def reclaim(server, request, hold=None):
             error = exc
             if not exc.transport:
                 break
+    if error.code in ("grant_released", "grant_expired", "unknown_grant"):
+        if debt is not None:
+            debt.settle()  # the VM says it has ended: nothing is owed, nothing is left there
+        return {"outcome": RECLAIM_RELEASED, "replayed": replayed, "code": None}
     if debt is not None:
-        if error.code in ("grant_released", "grant_expired", "unknown_grant"):
-            debt.settle()  # the VM says it has ended: nothing is owed
-        else:
-            debt.owe()
-    return {"outcome": RECLAIM_FAILED, "replayed": replayed, "code": error.code}
+        debt.owe()
+    result = {"outcome": RECLAIM_FAILED, "replayed": replayed, "code": error.code}
+    if hold is not None:
+        result["debt"] = debt is not None  # a release debt was kept for the next command
+    return result
 
 
 def pause(seconds, interrupted, clock):

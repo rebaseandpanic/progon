@@ -6,6 +6,7 @@ import calendar
 import io
 import json
 import os
+import shutil
 import stat
 import subprocess
 import sys
@@ -13,6 +14,7 @@ import threading
 import time
 import types
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from progon import debts, server
@@ -115,7 +117,7 @@ class ReleaseDebtTest(DebtCase):
                          ("tok-SECRET-1", "vm1", "u@h1", ROOT))
         lease = calendar.timegm(time.strptime(LEASE, "%Y-%m-%dT%H:%M:%SZ"))
         self.assertEqual(report["meta"]["release_debt"], {"grant_id": "g-1", "vm": "vm1", "kept": True,
-                                                          "expires": lease})
+                                                          "expires": lease, "lease_known": True})
         # the token is in the debt only: not in the report, the summary, the progress lines or the calls log
         for text in (json.dumps(report), (self.run_dir / "summary.txt").read_text(), "\n".join(self.lines),
                      (self.run_dir / "server" / "calls.log").read_text()):
@@ -246,6 +248,88 @@ class ReleaseDebtTest(DebtCase):
         vms.add("u@h1", "g-2", "tok-SECRET-1")
         self.sweep(vms)
         self.assertEqual((vms.releases[-1], self.debt_files()), (("u@h1", "g-2"), []))
+
+    def test_an_only_temporary_copy_that_cannot_be_renamed_or_read_now_is_kept(self):
+        base = debts.directory(self.home)
+        base.mkdir(parents=True)
+        tmp = base / "g-t.json.tmp"
+        tmp.write_text(json.dumps(dict(self.record_template(), grant_id="g-t")))
+        real_read = Path.read_text
+
+        def unreadable(path, *args, **kwargs):
+            if path == tmp:
+                raise OSError(5, "Input/output error")
+            return real_read(path, *args, **kwargs)
+        vms = VmModel()
+        vms.add("u@h1", "g-t", "tok-SECRET-1")
+        with mock.patch.object(Path, "read_text", unreadable):
+            lines = self.sweep(vms)
+        self.assertTrue(tmp.exists())  # not read now: kept for the next command
+        self.assertEqual(vms.releases, [])
+        self.assertIn("cannot be read now", lines[0])
+        real_replace = os.replace
+
+        def stuck(src, dst):
+            if str(src) == str(tmp):
+                raise OSError(13, "Permission denied")
+            return real_replace(src, dst)
+        with mock.patch.object(debts.os, "replace", stuck):
+            self.sweep(vms)  # released from the copy as it is, removed only once the VM answered
+        self.assertEqual((vms.releases, self.debt_files()), ([("u@h1", "g-t")], []))
+
+    def test_a_record_with_a_time_out_of_range_is_no_debt_and_the_others_go_on(self):
+        base = debts.directory(self.home)
+        base.mkdir(parents=True)
+        (base / "g-inf.json").write_text(json.dumps(dict(self.record_template(), grant_id="g-inf")).replace(
+            '"expires": null', '"expires": 1e999'))
+        (base / "g-ok.json").write_text(json.dumps(dict(self.record_template(), grant_id="g-ok")))
+        vms = VmModel()
+        vms.add("u@h1", "g-ok", "tok-SECRET-1")
+        lines = self.sweep(vms)
+        self.assertEqual(vms.releases, [("u@h1", "g-ok")])
+        self.assertTrue(any("g-inf.json cannot be read" in line for line in lines), lines)
+
+    def test_two_sweeps_settle_one_debt_once(self):
+        self.owed_run()
+        inside, go = threading.Event(), threading.Event()
+        vms = VmModel()
+        vms.add("u@h1", "g-1", "tok-SECRET-1")
+
+        class Slow:
+            def run(self, host, argv, **kwargs):
+                inside.set()
+                go.wait(10)
+                return vms.run(host, argv, **kwargs)
+        first = threading.Thread(target=self.sweep, args=(Slow(),))
+        first.start()
+        try:
+            self.assertTrue(inside.wait(10))
+            other = VmModel()
+            other.add("u@h1", "g-1", "tok-SECRET-1")
+            self.assertEqual((self.sweep(other), other.releases), ([], []))  # the first holds it through its call
+        finally:
+            go.set()
+            first.join(10)
+        self.assertEqual((vms.releases, self.debt_files()), ([("u@h1", "g-1")], []))
+
+    def test_a_cancel_during_the_sweep_ends_the_run_without_a_grant(self):
+        import signal
+        self.owed_run()
+
+        class Cancelling(FakeServer):
+            def run(fake, host, argv, stdin=None, stdout=None, timeout=60, interrupt=None):
+                if argv[2] == "release" and "tok-SECRET-1" in argv:
+                    fake.calls.append((host, "release"))
+                    os.kill(os.getpid(), signal.SIGTERM)  # progon cancel, while the old grant's release is out
+                    if interrupt is not None and interrupt():
+                        raise server.Interrupted()
+                return FakeServer.run(fake, host, argv, stdin, stdout, timeout, interrupt)
+        fake = Cancelling(self.clock, replies_with())
+        code, report = self.run_with(fake)
+        self.assertNotIn("acquire", fake.commands())
+        self.assertNotIn("status", fake.commands())
+        self.assertEqual(json.loads((self.run_dir / "state.json").read_text())["status"], "finished")
+        self.assertEqual(self.debt_files(), ["g-1.json", "g-1.lock"])  # left for the next command
 
     def record_template(self):
         return {"grant_id": "g-1", "token": "tok-SECRET-1", "label": "vm1", "host": "u@h1", "root": ROOT,
@@ -422,6 +506,17 @@ class ReleaseDebtTest(DebtCase):
                     self.assertEqual(result, code)
                 self.assertIn("released grant g-1", err.getvalue())
                 self.assertEqual((vms.releases, self.debt_files()), ([("u@h1", "g-1")], []))
+        # wait --all with nothing going, and status of an unknown run: the debts are settled all the same
+        for argv in (["wait", "--all"], ["status", "no-such-run"]):
+            with self.subTest(argv=argv):
+                self.owed_run()  # finished: nothing is going, and no run is called no-such-run
+                vms = VmModel()
+                vms.add("u@h1", "g-1", "tok-SECRET-1")
+                with mock.patch.object(cli, "load_config", return_value=self.config), \
+                        mock.patch.object(server, "local_transport", return_value=vms), \
+                        mock.patch("sys.stdout", io.StringIO()), mock.patch("sys.stderr", io.StringIO()):
+                    cli.main(argv)
+                self.assertEqual(vms.releases, [("u@h1", "g-1")])
         # a usage error comes first, and no VM is asked
         self.owed_run()
         vms = VmModel()
@@ -459,8 +554,8 @@ class ReleaseDebtTest(DebtCase):
             def call(self, command, args=(), **kwargs):
                 raise server.ServerError("vm2", command, "grant_released", "released")
         srv = Srv()
-        server.reclaim(srv, {}, hold=lambda grant: debts.Hold.open(self.home, srv, grant, "r", "agent"))
-        self.assertEqual(self.debt_files(), [])
+        result = server.reclaim(srv, {}, hold=lambda grant: debts.Hold.open(self.home, srv, grant, "r", "agent"))
+        self.assertEqual((result["outcome"], self.debt_files()), (server.RECLAIM_RELEASED, []))
 
 
 class LosingServer(FakeServer):

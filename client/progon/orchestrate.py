@@ -326,6 +326,11 @@ def _server_error(stage, exc):
 
 def _run_remote(config, transport, run_dir, plan, emit, terminate, started, clock=time):
     """Acquire, run and release one grant. Returns (outcome, last activity line, last live broker digest)."""
+    if terminate["requested"]:
+        # cancelled before any grant was asked for (while earlier debts were settled): none is
+        outcome = new_outcome()
+        outcome["run_state"] = "interrupted"
+        return outcome, None, None
     spec = store.read_json(run_dir / "run.json")
     # Read before any VM contact, so a file gone since the run was prepared fails as configuration.
     netrc = read_netrc(spec["netrc_file"]) if spec.get("netrc_file") else None
@@ -393,7 +398,8 @@ def _run_remote(config, transport, run_dir, plan, emit, terminate, started, cloc
         if outcome["cleanup"].startswith(RELEASE_FAILED):
             record = debt.owe() if debt is not None else None
             outcome["release_debt"] = {"grant_id": grant.grant_id, "vm": chosen.label, "kept": record is not None,
-                                       "expires": debts.latest_end(record) if record is not None else None}
+                                       "expires": debts.latest_end(record) if record is not None else None,
+                                       "lease_known": bool(record and record.get("lease"))}
         elif debt is not None:
             debt.settle()
         try:
@@ -446,7 +452,9 @@ def _reclaim_text(label, result, expires):
     if outcome == server.RECLAIM_NONE:
         return "%s holds no grant of the run (%s)" % (label, result.get("code"))
     if outcome == server.RECLAIM_FAILED:
-        return "a grant on %s could not be released (%s); it expires%s" % (label, result.get("code"), until)
+        return "a grant on %s could not be released (%s); it expires%s%s" % (
+            label, result.get("code"), until, "; the next progon command here releases it" if result.get("debt")
+            else "")
     if outcome == server.RECLAIM_SILENT:
         return "%s still did not answer; a possible grant there expires%s" % (label, until)
     return "a possible grant on %s is released or expires%s" % (label, until)
@@ -766,7 +774,11 @@ def _finalize(report, run_dir, plan, adapter, outcome, cancelled, activity=None,
         # The grant may still hold containers, images or disk on the VM: not a verdict the tests can make green.
         debt = report["meta"].get("release_debt") or {}
         gid, vm = report["meta"].get("grant_id") or "?", report["meta"].get("vm") or "?"
-        expires = " until it expires by %s at the latest" % debts.when(debt["expires"]) if debt.get("expires") else ""
+        if debt.get("expires"):
+            expires = " until it expires %s %s" % (("by", debts.when(debt["expires"])) if debt.get("lease_known") else
+                                                   ("about", debts.when(debt["expires"]) + " (an estimate)"))
+        else:
+            expires = ""
         if debt.get("kept", True):
             then = "the next progon command here (a run, status, list, wait) asks the VM to release it"
         else:

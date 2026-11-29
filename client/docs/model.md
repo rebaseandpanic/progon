@@ -50,7 +50,9 @@ base); `digest`, the registry digest of that image (with `image_setup`, of the b
 checked the tag with its registry; `refreshed`, that check found a newer image; `check_failed`, why the registry could
 not be asked: the run used the image the VM had; the summary's `image:` line says the same), `release_debt` (a release
 that failed: `grant_id`, `vm`, `kept` whether a release debt was kept on this machine for the next
-progon command, `expires` the latest the grant may live on the VM, epoch seconds, or null), `state` and
+progon command, `expires` when the grant ends on the VM, epoch seconds, or null, and `lease_known`: true when that is
+the lease the VM said, false when it is an estimate: an activation deadline, or the run's timeout after a start whose
+answer was lost, without the VM's lease grace), `state` and
 `broker` (below). `mutation` is `null` for a test
 run or when the tool wrote no report; `baseline` is `null` without
 `--baseline-without`, else `{holds, line, fail_to_pass, without: {passed, failed,

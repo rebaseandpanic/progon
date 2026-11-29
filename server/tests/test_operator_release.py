@@ -82,6 +82,38 @@ class OperatorReleaseTest(unittest.TestCase):
         messages = [e["message"] for e in self.operator_events(self.grant)]
         self.assertEqual(messages[-1], "second")
 
+    def test_the_audit_is_the_events_fate_whichever_write_took_it(self):
+        from unittest import mock
+        from progon_server import release
+        real = release._write
+        calls = []
+
+        def first_fails(ctx, grant):
+            calls.append(1)
+            return False if len(calls) == 1 else real(ctx, grant)
+        with mock.patch.object(release, "_write", first_fails):
+            code, document, _ = self.force(reason="first write lost")
+        self.assertEqual((code, document["audit"]), (0, "recorded"))
+        self.assertEqual([e["message"] for e in self.operator_events(self.grant)], ["first write lost"])
+
+    def test_a_docker_failure_keeps_the_reason_on_record(self):
+        from unittest import mock
+        from progon_server import grants
+        from progon_server.errors import ProgonError
+        with mock.patch.object(grants, "reconcile", side_effect=ProgonError("docker_unavailable", "down")):
+            code, document, _ = self.force(reason="docker was down")
+        self.assertEqual(document["error"]["code"], "docker_unavailable")
+        self.assertEqual([e["message"] for e in self.operator_events(self.grant)], ["docker was down"])
+
+    def test_a_cleanup_left_pending_says_the_audit_too(self):
+        from tests.test_release import full_disk
+        with full_disk():
+            code, document, _ = self.force(reason="on a full disk")
+        self.assertEqual((code, document["error"]["code"]), (10, "cleanup_pending"))
+        self.assertIn(document["error"]["details"]["audit"], ("recorded", "not_recorded"))
+        self.assertEqual(document["error"]["details"]["audit"],
+                         "recorded" if self.operator_events(self.grant) else "not_recorded")
+
     def test_a_wrong_form_is_refused_and_changes_nothing(self):
         token = ["--token", self.grant["token"]]
         for arguments in (["--grant", self.gid, "--force"],                                  # no reason

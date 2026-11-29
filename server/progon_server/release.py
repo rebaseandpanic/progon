@@ -126,9 +126,16 @@ def operator_release(ctx, gid, reason):
         # the request is on record before anything of Docker is asked (a reconcile that fails leaves it there)
         store.add_event(grant, store.make_event(ctx.now(), "operator_release", None, None, reason))
         recorded = _write(ctx, grant)
-        grants.reconcile(ctx, grant)
-        _write(ctx, grant)
-    return dict(_released(ctx, gid, grant), audit="recorded" if recorded else "not_recorded")
+        try:
+            grants.reconcile(ctx, grant)
+        finally:
+            recorded = _write(ctx, grant) or recorded  # the event is on record when either write took it
+    audit = "recorded" if recorded else "not_recorded"
+    try:
+        return dict(_released(ctx, gid, grant), audit=audit)
+    except ProgonError as exc:
+        exc.details = dict(exc.details or {}, audit=audit)  # a cleanup left pending: the request is on record or not
+        raise
 
 
 def _released(ctx, gid, grant):

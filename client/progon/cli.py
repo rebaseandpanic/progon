@@ -782,8 +782,8 @@ def cmd_status(config, args):
     rest = [a for a in args if a != "--json"]
     if len(rest) != 1:
         raise UsageError("status needs one run or group id (or `last`)")
-    kind, run_dir = _resolve_ref(config, rest[0])
     _settle_debts(config)
+    kind, run_dir = _resolve_ref(config, rest[0])
     if kind == "group":
         return _group_status(config, run_dir, as_json)
     state = store.settled_state(run_dir)
@@ -813,16 +813,16 @@ def cmd_status(config, args):
 def cmd_wait(config, args):
     """`wait <id>...` or `wait --all` (every run and group still going): each summary as it ends; the worst exit."""
     from .group import worst
+    if not (args == ["--all"] or (args and "--all" not in args)):
+        raise UsageError("wait needs run or group ids (or `last`), or --all")
+    _settle_debts(config)
     if args == ["--all"]:
         targets = _running_targets(config)
         if not targets:
             _emit("no run is going")
             return 0
-    elif args and "--all" not in args:
-        targets = [_resolve_ref(config, ref) for ref in args]
     else:
-        raise UsageError("wait needs run or group ids (or `last`), or --all")
-    _settle_debts(config)
+        targets = [_resolve_ref(config, ref) for ref in args]
     if len(targets) == 1:
         kind, run_dir = targets[0]
         return _wait_group(config, run_dir) if kind == "group" else _wait_run(run_dir)

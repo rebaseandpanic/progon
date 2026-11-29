@@ -21,6 +21,7 @@ confirms its release (SECURITY.md).
 import calendar
 import fcntl
 import json
+import math
 import os
 import re
 import time
@@ -196,23 +197,48 @@ class Hold:
 
 
 def latest_end(record):
-    """The latest the grant may live on the VM by this machine's clock (its lease, its activation deadline, at least
-    the run's timeout after a start whose answer was lost; the VM's lease grace on top), or None: an estimate for the
-    messages, never a reason to drop the debt."""
-    times = [t for t in (record.get("expires"), record.get("floor")) if isinstance(t, (int, float))
-             and not isinstance(t, bool)]
+    """When the grant ends on the VM, by this machine's clock: its lease when the VM said it, else an estimate (its
+    activation deadline, or the run's timeout after a start whose answer was lost, without the VM's lease grace,
+    which the client does not know); None when unknown. For the messages only, never a reason to drop the debt."""
+    if record.get("lease"):
+        return record["lease"]
+    times = [t for t in (record.get("expires"), record.get("floor")) if t is not None and _time_value(t)]
     return max(times) if times else None
+
+
+def end_text(record, now=time.time):
+    """`; it expires by <when>` (the VM's lease), `; it expires about <when>` (an estimate), or ""."""
+    end = latest_end(record)
+    if end is None:
+        return ""
+    known = bool(record.get("lease"))
+    if now() > end and known:
+        return "; it expired on the VM by %s" % when(end)
+    return "; it expires %s %s%s" % ("by" if known else "about", when(end), "" if known else " (an estimate)")
 
 
 def when(epoch):
     return time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(epoch))
 
 
+UNREADABLE = "unreadable"  # the file could not be read now (I/O): it may still be the debt
+
+
+def _time_value(value):
+    return value is None or (not isinstance(value, bool) and isinstance(value, (int, float))
+                             and math.isfinite(value) and 0 <= value < 1e11)
+
+
 def _read(path, gid):
-    """The record of `path`, or None when it is no debt this module wrote for `gid`."""
+    """The record of `path`; None when it is no debt this module wrote for `gid`; UNREADABLE when it could not be
+    read now."""
     try:
-        record = json.loads(path.read_text())
-    except (OSError, ValueError):
+        text = path.read_text()
+    except OSError:
+        return UNREADABLE
+    try:
+        record = json.loads(text)
+    except ValueError:
         return None
     if not isinstance(record, dict) or record.get("grant_id") != gid or not GRANT_ID_RE.match(gid):
         return None
@@ -222,8 +248,7 @@ def _read(path, gid):
         if record.get(key) is not None and not isinstance(record[key], str):
             return None
     for key in ("expires", "floor", "lease", "tried", "activation_span"):
-        value = record.get(key)
-        if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float))):
+        if not _time_value(record.get(key)):
             return None
     return record
 
@@ -249,19 +274,36 @@ def pending(home):
             continue
         path, temporary = _record_path(base, gid), _temporary_path(base, gid)
         if temporary.exists():
-            try:
-                if not path.exists() and _read(temporary, gid) is not None:
+            if path.exists():
+                _unlink(temporary)  # a rewrite cut short: the record before it stands
+            else:
+                # a first write cut short before its rename: the temporary copy is the debt when it is one
+                copy = _read(temporary, gid)
+                if copy is UNREADABLE:
+                    found.append((temporary, UNREADABLE, fd))  # kept for the next command
+                    continue
+                if copy is None:
+                    _remove(base, gid)  # no debt: a write that did not get far
+                    os.close(fd)
+                    continue
+                try:
                     os.replace(temporary, path)
-                else:
-                    temporary.unlink()
-            except OSError:
-                pass
+                except OSError:
+                    found.append((temporary, copy, fd))  # the debt as it is, settled from there
+                    continue
         if not path.exists():
             _remove(base, gid)
             os.close(fd)
             continue
         found.append((path, _read(path, gid), fd))
     return found
+
+
+def _unlink(path):
+    try:
+        path.unlink()
+    except OSError:
+        pass
 
 
 def sweep(home, make_server, now=time.time, budget=SWEEP_BUDGET_SECONDS, clock=time.monotonic, interrupted=None):
@@ -279,7 +321,10 @@ def sweep(home, make_server, now=time.time, budget=SWEEP_BUDGET_SECONDS, clock=t
     try:
         usable = []
         for path, record, _ in taken:
-            if record is None:
+            if record is UNREADABLE:
+                lines.append("progon: release debt %s cannot be read now; it is left for the next progon command"
+                             % path.name)
+            elif record is None:
                 lines.append("progon: release debt %s cannot be read; it is left as it is" % path.name)
             else:
                 usable.append((path, record))
@@ -291,26 +336,31 @@ def sweep(home, make_server, now=time.time, budget=SWEEP_BUDGET_SECONDS, clock=t
             if left < RELEASE_MIN_SECONDS or (interrupted is not None and interrupted()):
                 lines.append("progon: grant %s on %s is left for the next progon command" % (gid, label))
                 continue
-            record["tried"] = int(now())
-            try:
-                _write(path, record)
-            except OSError:
-                pass
+            if path.name.endswith(".json"):
+                record["tried"] = int(now())
+                try:
+                    _write(path, record)
+                except OSError:
+                    pass
+            left = deadline - clock()  # what the write took is not the release's
+            if left < RELEASE_MIN_SECONDS:
+                lines.append("progon: grant %s on %s is left for the next progon command" % (gid, label))
+                continue
             srv = make_server(record["host"], record["root"], label)
             try:
-                state = server.Grant(srv, gid, record["token"]).release(timeout=max(1, int(left))).get("state") \
-                    or "released"
+                state = server.Grant(srv, gid, record["token"]).release(
+                    timeout=max(1, int(left)), interrupt=interrupted).get("state") or "released"
+            except server.Interrupted:
+                lines.append("progon: grant %s on %s is left for the next progon command (cancelled)" % (gid, label))
+                break
             except server.ServerError as exc:
                 if exc.code in SETTLED_CODES:
                     _remove(base, gid)
                     lines.append("progon: grant %s on %s, left by run %s, has ended on the VM (%s)"
                                  % (gid, label, record.get("run_id") or "(unknown)", exc.code))
                     continue
-                end = latest_end(record)
                 lines.append("progon: grant %s on %s is still to be released (%s)%s"
-                             % (gid, label, exc.code,
-                                "" if end is None else "; %s by %s" % ("it expired on the VM" if now() > end
-                                                                       else "it expires", when(end))))
+                             % (gid, label, exc.code, end_text(record, now)))
                 continue
             _remove(base, gid)
             lines.append("progon: released grant %s on %s, left by run %s (%s)"
