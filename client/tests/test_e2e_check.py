@@ -257,7 +257,8 @@ class NativeReportTest(unittest.TestCase):
             {"id": "2", "status": "Survived", "location": {"start": {"line": 12}}}]}}}
         net = {"files": {"/work/repo/Calc/Numbers.cs": {"mutants": [
             {"id": "0", "status": "Killed", "location": {"start": {"line": 7}}},
-            {"id": "1", "status": "Ignored", "location": {"start": {"line": 6}}}]}}}
+            {"id": "1", "status": "Survived", "location": {"start": {"line": 20}}},
+            {"id": "2", "status": "Ignored", "location": {"start": {"line": 6}}}]}}}
         go = {"files": [{"file_name": "calc.go", "mutations": [
             {"id": "calc/calc.go:Clamp:CONDITIONALS_NEGATION#1", "status": "KILLED", "line": 5},
             {"id": "calc/calc.go:Sign:RETURN_ZERO#1", "status": "NOT COVERED", "line": 22}]}]}
@@ -269,7 +270,8 @@ class NativeReportTest(unittest.TestCase):
             ("stryker-js", "stryker-js/mutation.json", json.dumps(mte),
              [mutant("Killed", 2, file="src/numbers.js"), mutant("Survived", 12, file="src/numbers.js")]),
             ("stryker-net", "stryker-net/stryker/2026-11-29.01-02-03/reports/mutation-report.json", json.dumps(net),
-             [mutant("Killed", 7, file="Calc/Numbers.cs"), mutant("Ignored", 6, file="Calc/Numbers.cs")]),
+             [mutant("Killed", 7, file="Calc/Numbers.cs"), mutant("Survived", 20, file="Calc/Numbers.cs"),
+              mutant("Ignored", 6, file="Calc/Numbers.cs")]),
             ("gomutants", "gomutants/gomutants.json", json.dumps(go),
              [mutant("Killed", 5), mutant("NoCoverage", 22)]),
             ("mutmut", "mutmut/results.txt", "    calc.core.x_sign__mutmut_1: survived\n    calc.core.x_sign__mutmut_2: killed\n",
@@ -293,6 +295,11 @@ class NativeReportTest(unittest.TestCase):
                 other = dict(mutants[0], status="Survived" if mutants[0]["status"] != "Survived" else "Killed")
                 swapped = check.compare_native(adapter, report(mutants=[other] + mutants[1:]), self.results)
                 self.assertEqual(len(swapped), 2, swapped)
+
+    def test_mutants_that_were_not_run_are_left_out_on_both_sides(self):
+        self.write("mutmut/results.txt", "    m.x_a__mutmut_1: killed\n    m.x_b__mutmut_1: not checked\n")
+        ran = [mutant("Killed", 0, file="m.py", ident="m.x_a__mutmut_1")]
+        self.assertEqual(check.compare_native("mutmut", report(mutants=ran), self.results), [])
 
     def test_a_run_without_the_tools_report_is_a_mismatch(self):
         problems = check.compare_native("stryker-js", report(mutants=[mutant("Killed", 2)]), self.results)
@@ -336,12 +343,15 @@ class IdentityTest(unittest.TestCase):
 
     def test_a_run_that_is_the_rows_matches(self):
         self.assertEqual(self.identity(report(MIXED, selection="./calc"), args=["./calc"]), [])
+        self.assertEqual(self.identity(report(MIXED, selection="Calc/A.cs{255..442}"), args=["Calc/A.cs:18-29"]), [])
 
     def test_each_identity_gives_its_mismatch(self):
         cases = {
             "another run id": (dict(run_id="r0"), {}, "run: the report is of run r0, not r1"),
             "another adapter": ({}, dict(adapter="python"), "run: expected adapter python"),
             "another selection": ({}, dict(args=["./other"]), "run: its selection"),
+            "another file of a line range": (dict(selection="Calc/A.cs{255..442}"), dict(args=["Calc/B.cs:18-29"]),
+                                             "run: its selection"),
             "another commit": (dict(head="def456"), dict(source={"commit": "abc123"}), "run: the snapshot is of"),
             "a run not finished": ({}, dict(state={"status": "running"}), "run: its state is running"),
             "no runner": (dict(stages=[{"name": "quota", "status": "fail"}]), {}, "runner:"),

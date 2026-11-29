@@ -1,5 +1,7 @@
-# e2e, --since: Stryker.NET (latest), e2e/projects/stryker-net; the test packages raised to their latest versions. A copy of the sample committed as the base, one line changed
-# after it (e2e/expect/stryker-net-since.toml, `workspace`), run with --since HEAD.
+# e2e, --since: Stryker.NET (latest), a copy of e2e/projects/stryker-net committed as the base with one line of
+# Calc/Numbers.cs changed after it (e2e/expect/stryker-net-since.toml, `workspace`), run with --since HEAD. Its test
+# packages are at floating versions (`*`): restore takes the latest and the run rewrites no project file, which
+# Stryker.NET's --since would take for a change of the test project (and then mutate every file).
 schema = 1
 root = "../.work/stryker-net-since"
 
@@ -12,9 +14,8 @@ memory_mib = 3072
 timeout_seconds = 3600
 workdir = "Calc.Tests"
 prepare = [
-    '''for p in $(find . -name '*.csproj' -o -name '*.fsproj'); do for n in $(sed -n 's/.*PackageReference Include="\([^"]*\)".*/\1/p' "$p"); do dotnet add "$p" package "$n" >/dev/null || exit 1; done; done''',
     '''v=$(dotnet --version) && echo "e2e-version: dotnet $v"''',
-    '''for p in $(find . -name '*.csproj' -o -name '*.fsproj'); do sed -n 's/.*PackageReference Include="\([^"]*\)" Version="\([^"]*\)".*/e2e-version: \1 \2/p' "$p"; done''',
+    '''dotnet restore >/dev/null && dotnet list package | awk '$1 == ">" {print "e2e-version: " $2 " " $NF}'''',
     '''v=$(dotnet tool list --local | awk '$1 == "dotnet-stryker" {print $2}') && [ -n "$v" ] && echo "e2e-version: dotnet-stryker $v"''',
 ]
 

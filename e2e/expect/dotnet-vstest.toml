@@ -1,6 +1,7 @@
 # .NET on VSTest, client/tests/samples/dotnet-frameworks: in each project AddPasses, DivideTheory(2, 1, 2) and
-# GreeterTests.Greets pass; AddFails fails at its assertion, with the message "e2e-add" where the framework takes one
-# (NUnit, MSTest); DivideTheory(4, 2, 3) fails at its assertion; Throws fails in Calculator.Divide (the first frame in the
+# GreeterTests.Greets pass; AddFails fails at its assertion, with the message "e2e-add" on the first line where the
+# framework puts it there (NUnit; MSTest's first line is its own "Assertion failed. ...", the test's message comes after
+# it); DivideTheory(4, 2, 3) fails at its assertion; Throws fails in Calculator.Divide (the first frame in the
 # snapshot, line 8, or 9 in the xUnit project); Skipped skips ("not today"). xUnit's Assert.Equal takes no message, and
 # its first line is the framework's own text: no marker is expected there.
 project = "dotnet-vstest"
@@ -42,7 +43,6 @@ versions = ["dotnet", "MSTest"]
 name = "AddFails"
 file = "MsTestSample.Tests/CalculatorTests.cs"
 line = 18
-message = "e2e-add"
 [[row.failure]]
 name = "DivideTheory*"
 file = "MsTestSample.Tests/CalculatorTests.cs"

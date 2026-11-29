@@ -408,6 +408,7 @@ def _compare_mutants(row, report):
 
 # -- the tool's own report ------------------------------------------------------------------------------------------
 
+NOT_RUN = ("Ignored", "Pending")
 GOMUTANTS_STATUS = {"KILLED": "Killed", "LIVED": "Survived", "NOT COVERED": "NoCoverage", "NOT VIABLE": "CompileError",
                     "TIMED OUT": "Timeout", "SKIPPED": "Ignored"}
 MUTMUT_STATUS = {"killed": "Killed", "survived": "Survived", "no tests": "NoCoverage", "timeout": "Timeout",
@@ -467,6 +468,8 @@ def native_mutants(adapter, results):
                 place = "%s:%s" % (mutation["module_path"], mutation["start_pos"][0])
                 if not result:
                     status = "Pending"
+                elif result.get("worker_outcome") == "skipped":
+                    status = "Ignored"  # left out by a filter (cr-filter-git for --since)
                 elif result.get("worker_outcome") == "timeout" or result.get("output") == "timeout":
                     status = "Timeout"  # Cosmic Ray records a timed-out test run as killed with the output `timeout`
                 elif result.get("worker_outcome") != "normal":
@@ -489,8 +492,12 @@ def compare_native(adapter, report, results):
     if native is None:
         return ["mutants: the tool's own report of the run is not in its results"]
     by_name = adapter == "mutmut"
-    ours = Counter((m.get("id") if by_name else _place(m), m.get("status")) for m in _mutants(report))
-    theirs = Counter(native)
+    # Only the mutants that were run: one the tool left out of the selection (Ignored) or never ran (Pending) is in
+    # the tool's own report whether progon lists it or not (mutmut lists every mutant, Cosmic Ray every one a
+    # --since filter skipped).
+    ours = Counter((m.get("id") if by_name else _place(m), m.get("status")) for m in _mutants(report)
+                   if m.get("status") not in NOT_RUN)
+    theirs = Counter(item for item in native if item[1] not in NOT_RUN)
     if ours == theirs:
         return []
     missing = theirs - ours
@@ -556,7 +563,9 @@ def identity(row, project, run_id, report, state, adapter, source):
         problems.append("run: expected adapter %s, got %s" % (adapter, meta.get("adapter")))
     selection = " ".join([meta.get("selection") or "", *(meta.get("targets") or [])])
     for arg in row.get("args", []):
-        if not arg.startswith("-") and arg not in selection:
+        # a line range is shown as the adapter selects it (Stryker.NET: characters); its file must be named
+        named = re.sub(r":\d+-\d+$", "", arg)
+        if not arg.startswith("-") and named not in selection:
             problems.append("run: its selection %r does not name %s" % (meta.get("selection"), arg))
     if source is not None:
         heads = [r.get("head") or "" for r in (meta.get("snapshot") or {}).get("repositories", [])]

@@ -1,5 +1,5 @@
-# e2e: Stryker.NET (latest), e2e/projects/stryker-net: the Numbers of client/tests/samples/dotnet-mutation and a second
-# production file, Words.cs, that a --since change of Numbers.cs must leave alone; test packages raised to their latest.
+# e2e: Stryker.NET (latest), e2e/projects/stryker-net: Calc/Numbers.cs as in client/tests/samples/dotnet-mutation and
+# a second production file, Calc/Words.cs. Its test packages are at floating versions (`*`): restore takes the latest.
 schema = 1
 root = "../.."
 
@@ -15,9 +15,8 @@ memory_mib = 3072
 timeout_seconds = 3600
 workdir = "Calc.Tests"
 prepare = [
-    '''for p in $(find . -name '*.csproj' -o -name '*.fsproj'); do for n in $(sed -n 's/.*PackageReference Include="\([^"]*\)".*/\1/p' "$p"); do dotnet add "$p" package "$n" >/dev/null || exit 1; done; done''',
     '''v=$(dotnet --version) && echo "e2e-version: dotnet $v"''',
-    '''for p in $(find . -name '*.csproj' -o -name '*.fsproj'); do sed -n 's/.*PackageReference Include="\([^"]*\)" Version="\([^"]*\)".*/e2e-version: \1 \2/p' "$p"; done''',
+    '''dotnet restore >/dev/null && dotnet list package | awk '$1 == ">" {print "e2e-version: " $2 " " $NF}'''',
     '''v=$(dotnet tool list --local | awk '$1 == "dotnet-stryker" {print $2}') && [ -n "$v" ] && echo "e2e-version: dotnet-stryker $v"''',
 ]
 
