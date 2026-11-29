@@ -267,7 +267,7 @@ class ProgressProgramTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, directory)
         program = directory / "progress.awk"
         program.write_text(junit.progress_program(rules, **kwargs))
-        text = (FIXTURES / console).read_bytes()
+        text = console if isinstance(console, bytes) else (FIXTURES / console).read_bytes()
         out = subprocess.run(["awk", "-v", "P=%s" % directory, "-v", "SUFFIX=", "-f", str(program)], input=text,
                              capture_output=True, check=True)
         self.assertEqual(out.stdout, text)  # every line passes through unchanged
@@ -315,6 +315,15 @@ class ProgressProgramTest(unittest.TestCase):
         counts, failures = self.run_filter(rules, "ctest/console.log", default_suite="ctest")
         self.assertEqual(counts, [["ctest", "1", "3", "2", "-"]])
         self.assertEqual(failures, ["ctest\tfails", "ctest\tcrashes", "ctest\thangs"])
+
+    def test_failed_tries_settle_in_the_order_they_first_failed(self):
+        # `for (k in array)` has no order: the failures file must keep the run's, whatever the awk
+        rules = [junit.ProgressRule(r"^TRY ", "attempt", head="TRY "), junit.ProgressRule(r"^PASS ", "pass", head="PASS "),
+                 junit.ProgressRule(r"^SETTLE$", "settle")]
+        names = ["zeta", "alpha", "mid", "b2", "b10", "omega", "kappa", "a", "delta", "y", "x", "beta"]
+        lines = ["TRY %s" % n for n in names] + ["TRY zeta", "PASS mid", "SETTLE", "TRY late", "TRY early"]
+        _, failures = self.run_filter(rules, ("\n".join(lines) + "\n").encode())  # late, early: settled at the end
+        self.assertEqual(failures, ["tests\t%s" % n for n in names if n != "mid"] + ["tests\tlate", "tests\tearly"])
 
     def test_an_unknown_rule_kind_is_refused(self):
         with self.assertRaises(ValueError):

@@ -392,12 +392,18 @@ function record(s, name, kind,    key) {
 	writecounts()
 }
 
-function settle(    key, parts) {
-	for (key in pending) {
+# The failed tries still pending, in the order their tests first failed: `for (key in pending)` has no order (POSIX
+# leaves it to the awk; gawk, mawk and busybox differ), and the order is the failures file's.
+function settle(    i, key, parts) {
+	for (i = 1; i <= np; i++) {
+		key = porder[i]
+		if (!(key in pending))
+			continue
 		split(key, parts, SUBSEP)
 		record(parts[1], parts[2], "fail")
 		delete pending[key]
 	}
+	np = 0
 }
 
 function strip(text, head, tail) {
@@ -414,6 +420,7 @@ BEGIN {
 	tf = P "/total" SUFFIX ".tsv"
 	total = 0
 	ns = 0
+	np = 0
 	depth = 0
 	printf "" > cf
 	close(cf)
@@ -459,7 +466,8 @@ def progress_program(rules, default_suite="tests"):
             else:
                 body.append("\t\ts = depth > 0 ? stack[depth] : %s" % _awk_string(default_suite))
             if rule.kind == "attempt":
-                body.append("\t\tif (!((s SUBSEP name) in counted)) pending[s SUBSEP name] = 1")
+                body.append("\t\tif (!((s SUBSEP name) in counted) && !((s SUBSEP name) in pending)) "
+                            "{ pending[s SUBSEP name] = 1; porder[++np] = s SUBSEP name }")
             else:
                 body += ["\t\tdelete pending[s SUBSEP name]", "\t\trecord(s, name, %s)" % _awk_string(rule.kind)]
         body += ["\t\tnext", "\t}"]
