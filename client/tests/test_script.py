@@ -17,7 +17,11 @@ from progon.profile import Fixture
 from progon.script import STAGE_FAILED_EXIT, STAGE_STOPPED, Paths, generate
 
 # A stand-in for the docker CLI the broker provides; DOCKER_STUB_MODE picks the fixture's behaviour.
+# With DOCKER_STUB_LOG each call writes `start <command>` and, when it ends of itself, `end <command>`: a call stopped
+# by the runner (TERM, KILL) has no end, so a test sees what was stopped and how many attempts there were, whatever
+# the machine's speed.
 DOCKER_STUB = r"""#!/bin/sh
+stub() {
 case "$1" in
   inspect)
     case "$3" in
@@ -28,16 +32,16 @@ case "$1" in
     esac ;;
   run) if [ -n "${DOCKER_STUB_RUN_LOG:-}" ]; then echo "$*" >> "$DOCKER_STUB_RUN_LOG"; fi; echo container-id ;;
   exec)
-    if [ "$DOCKER_STUB_MODE" = ready ]; then exit 0; fi
+    if [ "$DOCKER_STUB_MODE" = ready ]; then return 0; fi
     if [ "$DOCKER_STUB_MODE" = slow ]; then sleep 3; fi
     if [ "$DOCKER_STUB_MODE" = hang ]; then sleep 30; fi
     if [ "$DOCKER_STUB_MODE" = stubborn ]; then trap '' TERM; sleep 30; fi
     if [ "$DOCKER_STUB_MODE" = late ]; then
       # The first attempt fails after 1.5 s; any later one would succeed at once.
-      if [ -f "$DOCKER_STUB_TRIED" ]; then exit 0; fi
+      if [ -f "$DOCKER_STUB_TRIED" ]; then return 0; fi
       : > "$DOCKER_STUB_TRIED"; sleep 1.5
     fi
-    echo "Error response from daemon: Docker API 409" >&2; exit 1 ;;
+    echo "Error response from daemon: Docker API 409" >&2; return 1 ;;
   logs) echo "starting"; echo "FATAL: data directory has wrong ownership" ;;
   network) echo "$*" >> "${DOCKER_STUB_NET_LOG:-/dev/null}" ;;
   rm) if [ -n "${DOCKER_STUB_RM_LOG:-}" ]; then echo "$*" >> "$DOCKER_STUB_RM_LOG"; fi
@@ -46,12 +50,21 @@ case "$1" in
         state=$(cut -d' ' -f3 "/proc/$(cat "$DOCKER_STUB_TOOL_PID")/stat" 2>/dev/null)
         if [ -n "$state" ] && [ "$state" != Z ]; then echo "tool alive" >> "$DOCKER_STUB_RM_LOG"; fi
       fi
-      exit 0 ;;
+      return 0 ;;
 esac
+}
+if [ -n "${DOCKER_STUB_LOG:-}" ]; then echo "start $1" >> "$DOCKER_STUB_LOG"; fi
+stub "$@"
+rc=$?
+if [ -n "${DOCKER_STUB_LOG:-}" ]; then echo "end $1" >> "$DOCKER_STUB_LOG"; fi
+exit "$rc"
 """
 
 
 
+# How long a run of the generated script may take before the test gives up on it: a guard against a hang, never what
+# a test asserts (the script's own deadlines are seconds; a loaded VM may take many times longer to run it).
+HANG_GUARD_SECONDS = 600
 BASELINE = {"baseline": True}  # a full run with --baseline: the one kind of run that uses state
 
 class FakeAdapter(Adapter):
@@ -188,7 +201,7 @@ class ScriptCase(unittest.TestCase):
         text = generate(profile, adapter, selection or {}, "demo-unit-20260101-000000-abcd", "fake", paths=self.paths)
         path = self.root / "run.sh"
         path.write_text(text)
-        result = subprocess.run(["sh", str(path)], capture_output=True, text=True, timeout=60)
+        result = subprocess.run(["sh", str(path)], capture_output=True, text=True, timeout=HANG_GUARD_SECONDS)
         self.stderr = result.stderr
         stages = [line.split("\t")[:3] for line in (self.root / "results/progon/stages.tsv").read_text().splitlines()]
         return result.returncode, stages
@@ -221,15 +234,21 @@ class ScriptTest(ScriptCase):
         (self.root / "run.sh").write_text(text)
         env = dict(os.environ, PATH="%s:%s" % (bin_dir, os.environ["PATH"]), DOCKER_STUB_MODE=mode, HOSTNAME="runner",
                    DOCKER_STUB_RM_LOG=str(self.root / "rm.log"), DOCKER_STUB_RUN_LOG=str(self.root / "run.log"),
-                   DOCKER_STUB_TRIED=str(self.root / "tried"))
+                   DOCKER_STUB_TRIED=str(self.root / "tried"), DOCKER_STUB_LOG=str(self.root / "calls.log"))
         if networks is not None:
             env["DOCKER_STUB_NETWORKS"] = networks
         env.update(extra_env or {})
         started = time.monotonic()
-        result = subprocess.run(["sh", str(self.root / "run.sh")], capture_output=True, text=True, timeout=60, env=env)
+        result = subprocess.run(["sh", str(self.root / "run.sh")], capture_output=True, text=True,
+                                timeout=HANG_GUARD_SECONDS, env=env)
         stages = [l.split("\t")[:3] for l in (self.root / "results/progon/stages.tsv").read_text().splitlines()]
         log = (self.root / "results/progon/fixture.log").read_text().splitlines()
         return result.returncode, stages, log, time.monotonic() - started
+
+    def calls(self, command):
+        """(started, ended of themselves) calls of `docker <command>` the stub recorded."""
+        lines = (self.root / "calls.log").read_text().splitlines() if (self.root / "calls.log").exists() else []
+        return lines.count("start " + command), lines.count("end " + command)
 
     def run_stubs(self, network, internal=True):
         """A fixture with aliases on the given network(s), the request's internal network created beside it."""
@@ -247,7 +266,8 @@ class ScriptTest(ScriptCase):
         env = dict(os.environ, PATH="%s:%s" % (bin_dir, os.environ["PATH"]), DOCKER_STUB_MODE="ready", HOSTNAME="runner",
                    DOCKER_STUB_NETWORKS="bridge net", DOCKER_STUB_RUN_LOG=str(self.root / "run.log"),
                    DOCKER_STUB_NET_LOG=str(self.root / "net.log"), DOCKER_STUB_RM_LOG=str(self.root / "rm.log"))
-        result = subprocess.run(["sh", str(self.root / "run.sh")], capture_output=True, text=True, timeout=60, env=env)
+        result = subprocess.run(["sh", str(self.root / "run.sh")], capture_output=True, text=True,
+                                timeout=HANG_GUARD_SECONDS, env=env)
         read = lambda name: (self.root / name).read_text().splitlines() if (self.root / name).exists() else []
         return result.returncode, read("run.log"), read("net.log")
 
@@ -276,7 +296,7 @@ class ScriptTest(ScriptCase):
         self.assertEqual((code, stages[-1]), (STAGE_FAILED_EXIT, ["fixture", "fail", "1"]))
         self.assertIn("FATAL: data directory has wrong ownership", log)
         self.assertEqual(log[-1], "fixture pg is not running: exited, exit code 3; its log is in fixture.log")
-        self.assertLess(elapsed, 30)
+        self.assertEqual(self.calls("exec"), (1, 1))  # at once: one attempt, not a wait for the 60 s
 
     def test_fixture_joins_the_grant_network_the_broker_shows_beside_bridge(self):
         # progon-server's broker shows the runner on its grant network (unprefixed name) and on `bridge`, the same network.
@@ -314,7 +334,8 @@ class ScriptTest(ScriptCase):
                                                    "fake", paths=self.paths))
         env = dict(os.environ, PATH="%s:%s" % (bin_dir, os.environ["PATH"]), HOSTNAME="runner",
                    DOCKER_STUB_NETWORKS=networks)
-        result = subprocess.run(["sh", str(self.root / "run.sh")], capture_output=True, text=True, timeout=60, env=env)
+        result = subprocess.run(["sh", str(self.root / "run.sh")], capture_output=True, text=True,
+                                timeout=HANG_GUARD_SECONDS, env=env)
         stages = [l.split("\t")[:3] for l in (self.root / "results/progon/stages.tsv").read_text().splitlines()]
         return result.returncode, stages
 
@@ -342,7 +363,8 @@ class ScriptTest(ScriptCase):
         profile.netrc = True
         (self.root / "run.sh").write_text(generate(profile, FakeAdapter(0), {}, "demo-unit-20260101-000000-abcd",
                                                    "fake", paths=self.paths))
-        subprocess.run(["sh", str(self.root / "run.sh")], env=dict(os.environ, HOME=str(home)), timeout=60, check=True)
+        subprocess.run(["sh", str(self.root / "run.sh")], env=dict(os.environ, HOME=str(home)),
+                       timeout=HANG_GUARD_SECONDS, check=True)
         npmrc = home / ".npmrc"
         self.assertEqual(npmrc.read_text().splitlines(), [
             "//npm.example/:username=bot", "//npm.example/:_password=cEBzcw==",
@@ -365,7 +387,8 @@ class ScriptTest(ScriptCase):
                                                    paths=self.paths))
         base = {k: v for k, v in os.environ.items()
                 if not k.startswith(("GIT_CONFIG", "GOPRIVATE", "GONOSUMDB", "NETRC"))}
-        subprocess.run(["sh", str(self.root / "run.sh")], env=dict(base, HOME=str(home)), timeout=60, check=True)
+        subprocess.run(["sh", str(self.root / "run.sh")], env=dict(base, HOME=str(home)),
+                       timeout=HANG_GUARD_SECONDS, check=True)
         lines = (self.root / "results/fake/child.txt").read_text().splitlines()
         return lines[0].split("|"), lines[1:]
 
@@ -426,7 +449,9 @@ class ScriptTest(ScriptCase):
         code, stages, log, elapsed = self.run_with_fixture("slow", ready_timeout=3)
         self.assertEqual((code, stages[-1]), (STAGE_FAILED_EXIT, ["fixture", "fail", "1"]))
         self.assertEqual(log[-1], "fixture pg not ready after 3 s")
-        self.assertLess(elapsed, 7)
+        # one attempt: the time bounds it; counting attempts would make three (an attempt only takes longer on a loaded
+        # machine, so this holds whatever its speed)
+        self.assertEqual(self.calls("exec")[0], 1)
 
     def test_readiness_wait_reports_its_progress_and_the_last_attempt_line(self):
         # The first 3 s attempt ends within the 5 s: its last line is what the wait reports.
@@ -559,12 +584,12 @@ class ScriptTest(ScriptCase):
         (self.root / "run.sh").write_text(text)
         env = dict(os.environ, PATH="%s:%s" % (bin_dir, os.environ["PATH"]), DOCKER_STUB_MODE="ready",
                    HOSTNAME="runner", DOCKER_STUB_NETWORKS="bridge net", DOCKER_STUB_RM_LOG=str(self.root / "rm.log"),
-                   DOCKER_STUB_TOOL_PID=str(self.root / "tool.pid"))
+                   DOCKER_STUB_TOOL_PID=str(self.root / "tool.pid"), DOCKER_STUB_LOG=str(self.root / "calls.log"))
         env.update(extra_env or {})
         process = subprocess.Popen(["sh", str(self.root / "run.sh")], stdout=subprocess.DEVNULL,
                                    stderr=subprocess.DEVNULL, env=env, start_new_session=True)
         self.addCleanup(self.kill_group, process)
-        deadline = time.monotonic() + 20
+        deadline = time.monotonic() + HANG_GUARD_SECONDS
         while not marker.exists():
             self.assertIsNone(process.poll(), "the runner ended before the step began")
             self.assertLess(time.monotonic(), deadline, "the step did not begin")
@@ -581,7 +606,7 @@ class ScriptTest(ScriptCase):
     def stop(self, process, sig):
         started = time.monotonic()
         process.send_signal(sig)
-        code = process.wait(timeout=20)
+        code = process.wait(timeout=HANG_GUARD_SECONDS)
         stages = [line.split("\t")[:3] for line in (self.root / "results/progon/stages.tsv").read_text().splitlines()]
         return code, stages, time.monotonic() - started
 
@@ -614,7 +639,7 @@ class ScriptTest(ScriptCase):
                 process = self.start(profile, FakeAdapter(0), marker)
                 exit_code, stages, elapsed = self.stop(process, sig)
                 self.assertEqual((exit_code, stages[-1]), (code, ["preparation", STAGE_STOPPED, str(code)]))
-                self.assertLess(elapsed, 10)  # the grace, not the tool's endless loop
+                # the grace ended the tool's endless loop: the runner is done (stop) and the tool is gone (below)
                 self.assertEqual((self.root / "results/progon/phase.txt").read_text(), "preparation stopped\n")
                 self.assertEqual((self.root / "rm.log").read_text().splitlines(), ["rm -f -v progon--000000-abcd-pg"])
                 self.assertFalse(self.tool_alive())
@@ -627,15 +652,15 @@ class ScriptTest(ScriptCase):
                              {"DOCKER_STUB_NET_HANG": str(marker)})
         code, stages, elapsed = self.stop(process, signal.SIGTERM)
         self.assertEqual((code, stages[-1]), (143, ["fixture", STAGE_STOPPED, "143"]))
-        self.assertLess(elapsed, 10)  # not after the 30 s inspect that ignores TERM
+        started, ended = self.calls("inspect")
+        self.assertEqual(ended, started - 1)  # the 30 s inspect that ignores TERM was stopped, not waited for
 
     @unittest.skipUnless(os.path.isdir("/proc/self"), "the stop reads the runner's process group from /proc")
     def test_a_stop_during_the_tests_ends_the_tool_deep_in_its_pipeline(self):
         process = self.start(Profile(), SleepingAdapter(self.root / "tool.pid"), self.root / "results/fake/began")
         code, stages, elapsed = self.stop(process, signal.SIGTERM)
         self.assertEqual((code, stages[-1]), (143, ["test", STAGE_STOPPED, "143"]))
-        self.assertLess(elapsed, 10)
-        self.assertFalse(self.tool_alive())
+        self.assertFalse(self.tool_alive())  # the tool deep in its pipeline was ended, not waited for
 
     def test_a_prepare_step_cannot_redirect_the_runner_through_its_environment_file(self):
         profile = Profile()
@@ -654,7 +679,9 @@ class ScriptTest(ScriptCase):
                 code, stages, log, elapsed = self.run_with_fixture(mode, ready_timeout=3)
                 self.assertEqual((code, stages[-1]), (STAGE_FAILED_EXIT, ["fixture", "fail", "1"]))
                 self.assertEqual(log[-1], "fixture pg not ready after 3 s")
-                self.assertLess(elapsed, 10)  # not after the 30 s attempt
+                # the 30 s attempt was stopped at the deadline, not waited for
+                self.assertIn("ready attempt stopped at the ready timeout", log)
+                self.assertEqual(self.calls("exec"), (1, 0))
 
     def test_a_fixture_without_ready_whose_state_cannot_be_read_in_time_fails_the_stage(self):
         with mock.patch("progon.script.FIXTURE_CHECK_SECONDS", 3):
@@ -662,7 +689,10 @@ class ScriptTest(ScriptCase):
                                                              extra_env={"DOCKER_STUB_INSPECT": "stubborn"})
         self.assertEqual((code, stages[-1]), (STAGE_FAILED_EXIT, ["fixture", "fail", "1"]))
         self.assertNotIn("test", [name for name, _, _ in stages])  # never taken for a running fixture
-        self.assertLess(elapsed, 10)
+        self.assertIn("fixture pg: its state could not be read within 3 s", (self.root / "results/progon/fixture.log")
+                      .read_text())
+        started, ended = self.calls("inspect")
+        self.assertEqual(ended, started - 1)  # the state's inspect was stopped, not waited for
 
     def test_no_attempt_begins_after_the_ready_timeout(self):
         # The first attempt fails at 1.5 s, the pause ends past the 2 s: the next attempt, which would succeed, never runs.
@@ -675,7 +705,8 @@ class ScriptTest(ScriptCase):
                                                            extra_env={"DOCKER_STUB_INSPECT": "stubborn"})
         self.assertEqual((code, stages[-1]), (STAGE_FAILED_EXIT, ["fixture", "fail", "1"]))
         self.assertEqual(log[-1], "fixture pg not ready after 3 s")
-        self.assertLess(elapsed, 10)  # not after the 30 s inspect
+        started, ended = self.calls("inspect")
+        self.assertEqual(ended, started - 1)  # the 30 s inspect was stopped, not waited for
 
 
 # A stand-in for Stryker.NET at the process boundary: what it sees of the git repository and the kept baseline, and a
@@ -729,7 +760,7 @@ class StrykerNetBaselineScriptTest(ScriptCase):
                         "demo-mutation-20260101-000000-abcd", "stryker-net", paths=self.paths)
         path = self.root / "run.sh"
         path.write_text(text)
-        return subprocess.run(["sh", str(path)], capture_output=True, text=True, timeout=60,
+        return subprocess.run(["sh", str(path)], capture_output=True, text=True, timeout=HANG_GUARD_SECONDS,
                               env=dict(os.environ, **(env or {})))
 
     def test_the_tool_sees_every_file_changed_since_the_base_and_the_kept_report_and_its_new_report_is_kept(self):
@@ -815,7 +846,8 @@ class StrykerNetBaselineScriptTest(ScriptCase):
                 text = generate(profile, self.adapter, selection, "demo-mutation-20260101-000000-abcd",
                                 "stryker-net", paths=self.paths)
                 (self.root / "run.sh").write_text(text)
-                subprocess.run(["sh", str(self.root / "run.sh")], capture_output=True, text=True, timeout=60)
+                subprocess.run(["sh", str(self.root / "run.sh")], capture_output=True, text=True,
+                               timeout=HANG_GUARD_SECONDS)
                 self.assertEqual(self.seen.exists(), started)  # only the part of the rewritten file stops
                 stages = [line.split("\t")[:3] for line in
                           (self.root / "results/progon/stages.tsv").read_text().splitlines()]
@@ -883,7 +915,8 @@ class StrykerJsIncrementalScriptTest(ScriptCase):
         text = generate(profile, self.adapter, selection, "demo-mutation-20260101-000000-abcd", "stryker-js",
                         paths=paths)
         (self.root / "run.sh").write_text(text)
-        result = subprocess.run(["sh", str(self.root / "run.sh")], capture_output=True, text=True, timeout=60,
+        result = subprocess.run(["sh", str(self.root / "run.sh")], capture_output=True, text=True,
+                                timeout=HANG_GUARD_SECONDS,
                                 env=self.env)
         argv = (self.root / "seen" / "argv").read_text().splitlines()
         return result, argv, (self.root / "seen" / "file").read_text()
@@ -954,7 +987,8 @@ class MutmutLocationsScriptTest(ScriptCase):
         (self.root / "run.sh").write_text(text)
         env = dict(os.environ, PATH="%s:%s" % (bin_dir, os.environ["PATH"]), PROGON_FAKE_MUTMUT=str(fixture))
         env.pop("PYTHONPATH", None)
-        subprocess.run(["sh", str(self.root / "run.sh")], capture_output=True, text=True, timeout=120, env=env)
+        subprocess.run(["sh", str(self.root / "run.sh")], capture_output=True, text=True,
+                       timeout=HANG_GUARD_SECONDS, env=env)
         _, _, mutation = adapter.collect(self.root / "results" / "mutmut", options, {"targets": []})
         self.assertEqual({m["id"]: (m["status"], m["file"], m["location"]["start"]["line"])
                           for m in mutation["mutants"]},
