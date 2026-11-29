@@ -102,14 +102,15 @@ class StrykerNetMutatePatternsTest(unittest.TestCase):
     repository or the workdir."""
 
     def profile(self, workdir, since_paths=(), files=()):
-        """A profile whose single source is a git working tree with `files`, each of 40 lines `x;` (3 characters)."""
+        """A profile whose single source is a git working tree with `files`, each of 40 lines `x;` (3 characters), a
+        project file an empty MSBuild project."""
         adapter = StrykerNetAdapter()
         options = adapter.validate_options({"since_paths": list(since_paths)}, lambda key, msg: self.fail(msg))
         repo = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, repo)
         for name in files:
             (repo / name).parent.mkdir(parents=True, exist_ok=True)
-            (repo / name).write_text("x;\n" * 40)
+            (repo / name).write_text("<Project />\n" if name.endswith((".csproj", ".fsproj")) else "x;\n" * 40)
         subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
         return type("P", (), {"options": options, "workdir": workdir, "cpu": 2, "memory_mib": 4096,
                               "sources": [{"repo": repo, "dest": ".", "exclude": []}]})()

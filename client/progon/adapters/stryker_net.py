@@ -304,14 +304,15 @@ class StrykerNetAdapter(MutationAdapter):
         """
         local = _local_files(profile)
         projects = _project_counts(local)
-        links = _compile_links(local)
+        links, unknown = _compile_links(local)
         tests = test_project_dirs(profile, local)
         found = {}
         for path, ranges in since["changes"].items():
             owner = _owner(path, projects)
             if not (path.endswith(SOURCE_EXTENSIONS) and ranges) or set(path.split("/")) & BUILD_DIRS:
                 continue
-            if owner is not None and projects[owner] == 1 and owner in tests and not _linkers(path, owner, links):
+            if (owner is not None and projects[owner] == 1 and owner in tests and not unknown
+                    and not _linkers(path, owner, links)):
                 continue  # certainly a test project's file: no other project compiles it
             found[path] = ranges
         return found
@@ -348,11 +349,11 @@ class StrykerNetAdapter(MutationAdapter):
             config_mutate = [p for p in read_project_config(name, path).get("mutate") or [] if isinstance(p, str)]
         profile_patterns = list(selection["targets"])
         projects = _project_counts(local)
-        links = _compile_links(local)
+        links, unknown = _compile_links(local)
         tests = test_project_dirs(profile, local)
         targets, weights, sums, forms_of = [], {}, {}, {}
         for path, ranges in sorted(sources.items()):
-            forms = _path_forms(path, projects, links, tests)
+            forms = _path_forms(path, projects, links, tests, unknown)
             if not _takes(profile_patterns, (path,), (path,)) or not any(
                     _takes(config_mutate, names, names) for _, names in forms):
                 continue  # out of scope: its lines are never read (a file that is not text may lie there)
@@ -365,12 +366,16 @@ class StrykerNetAdapter(MutationAdapter):
             allowed = _covered_out(_cut(allowed, profile_patterns, (path,)), profile_patterns, (path,))
             # The config's mutate, per path form: each with its own names, so one project's include allows only that
             # project's form.
-            per_form = {}
+            # One path string two projects know the file by (a parent's `<Compile Include="Plugin/X.cs">` of a file in
+            # its subproject) gets the spans of both: Stryker.NET takes a mutant any --mutate pattern keeps.
+            kept_by_form = {}
             for form, names in forms:
                 if _takes(config_mutate, names, names):
                     kept = _covered_out(_cut(allowed, config_mutate, names), config_mutate, names)
                     if kept:
-                        per_form[form] = "".join("{%d..%d}" % span for span in kept)
+                        kept_by_form.setdefault(form, set()).update(kept)
+            per_form = {form: "".join("{%d..%d}" % span for span in sorted(kept))
+                        for form, kept in kept_by_form.items()}
             if not per_form:
                 continue
             union = sorted({_span_numbers("{" + piece) for spans in per_form.values()
@@ -390,6 +395,11 @@ class StrykerNetAdapter(MutationAdapter):
                               "passthrough": [p for p in config_mutate if p.startswith("!")]}
         if forms_of:
             selection["since"]["forms"] = forms_of
+        if unknown:
+            selection["since"]["notes"] = ["stryker-net: not every compile item can be told (%s%s): the changed files "
+                                           "are given in the form of every project, and Stryker.NET keeps those its "
+                                           "project compiles" % ("; ".join(unknown[:3]),
+                                                                 "; ..." if len(unknown) > 3 else "")]
         return selection
 
     def split_units(self, selection, profile, explicit, since, files):
@@ -447,6 +457,7 @@ class StrykerNetAdapter(MutationAdapter):
             argv += ["--config-file", selection["config_file"]]
             args = config_file_argument(args)[1]  # progon's copy of that config, not the original
         forms_of = (selection.get("since") or {}).get("forms") or {}
+        spans_of = (selection.get("since") or {}).get("spans") or {}
         for target in selection["targets"]:
             if target.startswith("!"):
                 argv += ["--mutate", absolute_pattern(target, ctx.repo_dir)]
@@ -455,15 +466,16 @@ class StrykerNetAdapter(MutationAdapter):
                 for path, forms in sorted(forms_of.items()):
                     for form in forms if glob_matches(target, path) else ():
                         if form != path:
-                            argv += ["--mutate", absolute_pattern("!" + form + (match.group(0) if match else ""),
-                                                                  ctx.repo_dir)]
+                            argv += ["--mutate", absolute_pattern("!" + _glob_literal(form)
+                                                                  + (match.group(0) if match else ""), ctx.repo_dir)]
                 continue
-            path = target.split("{", 1)[0]
-            if path in forms_of:  # the forms Stryker.NET may know a linked file by, each with its own spans
-                for form, spans in forms_of[path].items():
-                    argv += ["--mutate", absolute_pattern(form + spans, ctx.repo_dir)]
-            else:
+            if target not in spans_of:  # a target the user named: a glob as written
                 argv += ["--mutate", absolute_pattern(target, ctx.repo_dir)]
+                continue
+            # A file of a diff run: its path matched literally, with the spans of each form Stryker.NET may know it by.
+            path = _target_path(target)
+            for form, spans in (forms_of.get(path) or {path: target[len(path):]}).items():
+                argv += ["--mutate", absolute_pattern(_glob_literal(form) + spans, ctx.repo_dir)]
         for pattern in (selection.get("since") or {}).get("passthrough") or []:
             argv += ["--mutate", pattern]  # the config's exclusions, which a command-line --mutate would drop
         argv += args
@@ -566,53 +578,119 @@ def _project_counts(files):
     return counts
 
 
-COMPILE_INCLUDE_RE = re.compile(r'<Compile\b[^>]*?\bInclude\s*=\s*"([^"]*)"', re.IGNORECASE)
+MSBUILD_FILES = (".props", ".targets")
+
+
+def _xml_items(local, tag):
+    """The `Include` values of the `tag` items of an MSBuild file (`local`), read with an XML parser (any quotes, any
+    encoding the file declares, entities expanded); ValueError when it is not XML."""
+    import xml.etree.ElementTree as ElementTree
+    try:
+        data = Path(local).read_bytes()
+    except OSError:
+        return []  # not there to read: MSBuild cannot build with it either
+    try:
+        root = ElementTree.fromstring(data)
+    except ElementTree.ParseError as exc:
+        raise ValueError(str(exc)) from None
+    return [element.get("Include") for element in root.iter()
+            if element.tag.rpartition("}")[2] == tag and element.get("Include") is not None]
+
+
+def _msbuild_item(directory, value):
+    """One item of an `Include` as a repository-relative path or MSBuild wildcard (`%xx` unescaped, `\\` as `/`);
+    None for one progon cannot resolve (a property or item reference, a path outside the repository)."""
+    value = re.sub(r"%([0-9A-Fa-f]{2})", lambda match: chr(int(match.group(1), 16)), value.strip())
+    value = value.replace("\\", "/")
+    if not value or "$(" in value or "@(" in value or "%(" in value or value.startswith("/"):
+        return None
+    resolved = posixpath.normpath(posixpath.join(directory, value))
+    return None if resolved == ".." or resolved.startswith("../") else resolved
+
+
+def _msbuild_matches(item, path):
+    """Whether the MSBuild item `item` (a path, or a wildcard with `*`, `?`, `**`) takes `path`; every other character,
+    `[` and `]` among them, is itself."""
+    if "*" not in item and "?" not in item:
+        return item == path
+    out, index = [], 0
+    while index < len(item):
+        if item.startswith("**/", index):
+            out.append("(?:.*/)?")
+            index += 3
+        elif item.startswith("**", index):
+            out.append(".*")
+            index += 2
+        else:
+            out.append({"*": "[^/]*", "?": "[^/]"}.get(item[index], re.escape(item[index])))
+            index += 1
+    return bool(re.fullmatch("".join(out), path))
 
 
 def _compile_links(files):
-    """{project directory: [repository-relative path or glob]} of the `<Compile Include="...">` items of the project
-    files of the sources (`files`: {name: local path}), the items with MSBuild properties or outside the repository
-    left out."""
-    links = {}
+    """({project directory: [item]}, [what progon cannot tell]): the `<Compile Include>` items of the project files
+    of the sources (`files`: {name: local path}), and the reasons the compile items of some project may be more than
+    those: a project file that is not XML, an item with a property or item reference, compile items in a
+    `.props`/`.targets` file (imported by projects, `Directory.Build.props` among them)."""
+    links, unknown = {}, []
     for name, local in sorted(files.items()):
-        if not name.endswith(PROJECT_FILES):
+        if not name.endswith(PROJECT_FILES + MSBUILD_FILES):
             continue
         try:
-            text = Path(local).read_text(encoding="utf-8", errors="replace")
-        except OSError:
+            values = _xml_items(local, "Compile")
+        except ValueError as exc:
+            if name.endswith(PROJECT_FILES):
+                unknown.append("%s is not XML progon can read (%s)" % (name, exc))
+            continue
+        if name.endswith(MSBUILD_FILES):
+            if values:
+                unknown.append("%s has compile items" % name)
             continue
         directory = posixpath.dirname(name)
-        for value in COMPILE_INCLUDE_RE.findall(text):
-            for item in value.split(";"):
-                item = item.strip().replace("\\", "/")
-                if not item or "$(" in item or "@(" in item or item.startswith("/"):
+        for value in values:
+            for piece in value.split(";"):
+                if not piece.strip():
                     continue
-                resolved = posixpath.normpath(posixpath.join(directory, item))
-                if not resolved.startswith("../") and resolved != "..":
-                    links.setdefault(directory, []).append(resolved)
-    return links
+                item = _msbuild_item(directory, piece)
+                if item is None:
+                    unknown.append("%s includes %s" % (name, piece.strip()))
+                else:
+                    links.setdefault(directory, []).append(item)
+    return links, unknown
 
 
 def _linkers(path, owner, links):
     """The directories of the projects other than the file's own whose `<Compile Include>` takes `path`."""
-    return sorted(d for d, items in links.items() if d != owner and any(glob_matches(item, path) for item in items))
+    return sorted(d for d, items in links.items() if d != owner and any(_msbuild_matches(i, path) for i in items))
 
 
-def _path_forms(path, projects, links, tests=()):
+def _glob_literal(path):
+    """`path` as a file glob of Stryker.NET (DotNet.Globbing) that matches that path only: its glob characters as
+    one-character classes."""
+    return "".join("[%s]" % char if char in "[]*?{}" else char for char in path)
+
+
+def _target_path(target):
+    """The path of a target of a diff run, its spans left out (a path may hold `{` itself)."""
+    return CHARACTER_SPAN_RE.sub("", target)
+
+
+def _path_forms(path, projects, links, tests=(), unknown=()):
     """[(form, names)]: the paths Stryker.NET may know a file by, in the project that compiles it, each with the names
     its mutate filter matches (the full path and the path from that project). In its own project, the file's path;
     in a project that includes it from elsewhere (`<Compile Include="../Shared/X.cs">`), that project's directory
     joined with the relative path, not normalized (`Calc/../Shared/X.cs`), as Stryker.NET 5.1.0 has it. A file in no
     project directory that no project file names (an include through an MSBuild property, a props file) may be any
-    project's: every project directory's form. A test project's own form is left out (`tests`: its directories):
-    Stryker.NET mutates the product, not the test project."""
+    project's: every project directory's form; and so is any file when some compile items cannot be told
+    (`unknown`, `_compile_links`). A test project's own form is left out (`tests`: its directories): Stryker.NET
+    mutates the product, not the test project."""
     owner = _owner(path, projects)
     forms = []
     if owner is not None and not (owner in tests and projects[owner] == 1):
         forms.append((path, ("/work/repo/" + path, path[len(owner) + 1:] if owner else path)))
     linkers = _linkers(path, owner, links)
-    if owner is None and not linkers:
-        linkers = sorted(d for d in projects if d)
+    if unknown or (owner is None and not linkers):
+        linkers = sorted(set(linkers) | {d for d in projects if d and d != owner})
     for directory in linkers:
         relative = posixpath.relpath(path, directory or ".")
         form = directory + "/" + relative if directory else path
@@ -625,7 +703,7 @@ def _path_forms(path, projects, links, tests=()):
 def _part_sums(selection):
     """The checksums of the files whose spans are this selection's (a part's own, not its group's)."""
     sums = (selection.get("since") or {}).get("span_sums") or {}
-    own = {t.split("{", 1)[0] for t in selection.get("targets") or [] if not t.startswith("!")}
+    own = {_target_path(t) for t in selection.get("targets") or [] if not t.startswith("!")}
     return {path: value for path, value in sums.items() if path in own}
 
 

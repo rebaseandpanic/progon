@@ -784,10 +784,14 @@ Notes per tool:
   project file) is given in the form Stryker.NET 5.1.0 knows it by in that project,
   `/work/repo/<project dir>/../<path>`, with spans counted for that form (the config's `mutate` matched
   against that form and the path from that project; the profile's exclusions passed in that form too),
-  and its mutants are reported under its own path. Limits: an include progon cannot read (through an
-  MSBuild property or item, or from a `.props`/`.targets` file) is not known; a changed file in no
-  project directory is then given in the form of every project directory, so a config `mutate` that
-  matches it only from a project that does not compile it may still admit it. The test projects are
+  and its mutants are reported under its own path. progon reads the project files as XML and an
+  `Include` as MSBuild does (a `;` list, `%xx` escapes, `*`/`?`/`**` wildcards, every other character
+  itself); the paths it gives Stryker.NET are matched literally (`[`, `]`, `*`, `?`, `{`, `}` escaped).
+  Limits: compile items progon cannot tell (in a `.props`/`.targets` file such as
+  `Directory.Build.props`, through an MSBuild property or item, or in a project file that is not
+  XML) make every changed file a candidate in the form of every project directory, test projects'
+  files too, and the summary says so in a note; a config `mutate` that matches a file only from a
+  project that does not compile it may then still admit it. The test projects are
   the args' `--test-project` (which replace the config's list, as in Stryker.NET), else the
   config's `test-projects`, else `workdir` when its project file lies directly in it. The profile's
   `selection.default` and the `mutate` of the project config limit the diff: only the files their

@@ -1012,11 +1012,16 @@ class StrykerNetScopeTest(ModeCase):
         options, narrowing = cli._parse_run_args(["--split", "2", "--profile", str(self.profile)])
         profile, tool, selection, since = self.resolve("--split", "2")
         parts = cli._plan(load_config(), profile, tool, selection, options, narrowing, since).selections
+        self.assertEqual(len(parts), 2)
+        positives = []
         for part in parts:
             argv = fragment_argv(tool.test_fragment(profile, part, script.test_context(
                 profile, "stryker-net", script.Paths(repo="/work/repo", results="/out", scratch="/w"))))
-            self.assertIn("!/work/repo/Calc/Numbers.cs{170..180}", argv)
-            self.assertIn("!Extra.cs{50..60}", argv)
+            mutate = [argv[i + 1] for i, a in enumerate(argv) if a == "--mutate"]
+            self.assertIn("!/work/repo/Calc/Numbers.cs{170..180}", mutate)
+            self.assertIn("!Extra.cs{50..60}", mutate)
+            positives += [m for m in mutate if not m.startswith("!")]
+        self.assertEqual(sorted(positives), ["/work/repo/Calc/Extra.cs{45..90}", "/work/repo/Calc/Numbers.cs{167..187}"])
 
     def test_the_configs_ranged_exclusion_is_passed_on_and_drops_only_what_it_holds_whole(self):
         self.change("Numbers.cs")
@@ -1048,16 +1053,20 @@ class StrykerNetScopeTest(ModeCase):
                 else:
                     self.assertEqual(self.resolve()[2]["targets"], targets)
 
-    def link(self, directory, project="Calc/Calc.csproj"):
+    def link(self, directory, project="Calc/Calc.csproj", quote='"', encoding=None):
         """`<directory>/Numbers.cs`, a copy of Calc's, compiled by `project` through `<Compile Include>`, on main; the
         feature branch changes line 11 of it."""
         (self.repo / directory).mkdir(exist_ok=True)
         (self.repo / directory / "Numbers.cs").write_text((self.repo / "Calc" / "Numbers.cs").read_text())
         csproj = self.repo / project
         relative = os.path.relpath(self.repo / directory / "Numbers.cs", csproj.parent).replace(os.sep, "/")
-        csproj.write_text(csproj.read_text().replace(
-            "</Project>", '  <ItemGroup><Compile Include="%s" Link="Linked.cs" /></ItemGroup>\n</Project>'
-                          % relative))
+        text = csproj.read_text().replace(
+            "</Project>", "  <ItemGroup><Compile Include=%s%s%s Link='Linked.cs' /></ItemGroup>\n</Project>"
+                          % (quote, relative, quote))
+        if encoding:
+            csproj.write_bytes(('<?xml version="1.0" encoding="%s"?>\n' % encoding + text).encode(encoding))
+        else:
+            csproj.write_text(text)
         git(self.repo, "checkout", "-q", "main")
         git(self.repo, "add", "-A")
         git(self.repo, "commit", "-qm", "linked")
@@ -1122,6 +1131,58 @@ class StrykerNetScopeTest(ModeCase):
         self.change("NumbersTests.cs")
         self.assertIn(NOTHING, self.run_()[1])
 
+    def test_project_files_are_read_as_xml(self):
+        # The test project's directory, a file the product includes: single quotes, a UTF-16 project file.
+        for quote, encoding in (("'", None), ('"', "utf-16")):
+            with self.subTest(quote=quote, encoding=encoding):
+                self.link("Calc.Tests", quote=quote, encoding=encoding)
+                self.assertEqual(self.mutate_argv(), ["/work/repo/Calc/../Calc.Tests/Numbers.cs{167..187}"])
+                git(self.repo, "reset", "-q", "--hard", "main")  # this throwaway repository, back to main's lines
+
+    def test_another_projects_include_is_an_msbuild_item(self):
+        # `[z-a]` is a literal part of a file name in MSBuild, not a range; it must not stop the plan of Numbers.cs.
+        (self.repo / "Tools").mkdir()
+        (self.repo / "Tools" / "Worker.csproj").write_text(
+            '<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><Compile Include="Example[z-a].cs;Other%3B.cs" />'
+            "</ItemGroup></Project>\n")
+        self.change("Numbers.cs")
+        self.assertEqual(self.mutate_argv(), ["/work/repo/Calc/Numbers.cs{167..187}"])
+
+    def test_one_path_two_projects_know_takes_the_spans_of_both(self):
+        # Calc/Plugin/Plugin.csproj owns Calc/Plugin/Numbers.cs, and Calc.csproj includes it as `Plugin/Numbers.cs`:
+        # one path string, two names. Each name's ranged include keeps its own part of the changed line (167..187).
+        (self.repo / "Calc" / "Plugin").mkdir()
+        (self.repo / "Calc" / "Plugin" / "Plugin.csproj").write_text("<Project Sdk=\"Microsoft.NET.Sdk\">\n</Project>\n")
+        self.link("Calc/Plugin")
+        self.config({"stryker-config": {"mutate": ["Numbers.cs{160..175}", "Plugin/Numbers.cs{180..190}"]}})
+        self.assertEqual(self.mutate_argv(), ["/work/repo/Calc/Plugin/Numbers.cs{167..175}{180..187}"])
+
+    def test_a_path_with_glob_characters_is_matched_literally(self):
+        (self.repo / "Calc" / "Odd[1].cs").write_text((self.repo / "Calc" / "Extra.cs").read_text())
+        self.assertEqual(self.mutate_argv(), ["/work/repo/Calc/Odd[[]1[]].cs{0..92}"])
+
+    def test_compile_items_progon_cannot_tell_keep_every_form_and_say_so(self):
+        self.link("Shared")
+        cases = (("Directory.Build.props", '<Project><ItemGroup><Compile Include="Shared/Numbers.cs" /></ItemGroup>'
+                                           "</Project>\n"),
+                 ("Tools/Broken.csproj", "<Project><ItemGroup>\n"))
+        for name, text in cases:
+            with self.subTest(name=name):
+                (self.repo / name).parent.mkdir(exist_ok=True)
+                (self.repo / name).write_text(text)
+                profile, tool, selection, _ = self.resolve()
+                forms = self.mutate_argv()
+                self.assertIn("/work/repo/Calc/../Shared/Numbers.cs{167..187}", forms)
+                self.assertIn("/work/repo/Calc.Tests/../Shared/Numbers.cs{167..187}", forms)
+                self.assertIn(name, selection["since"]["notes"][0])
+                (self.repo / name).unlink()
+        # A test project's own file is then a candidate too (Stryker.NET leaves it).
+        (self.repo / "Directory.Build.props").write_text(cases[0][1])
+        git(self.repo, "reset", "-q", "--hard", "main")
+        (self.repo / "Directory.Build.props").write_text(cases[0][1])
+        self.change("NumbersTests.cs")
+        self.assertNotIn(NOTHING, self.run_()[1])
+
     def test_one_projects_include_and_the_profiles_exclusion_in_every_form(self):
         self.link("Shared")
         (self.repo / "Tools" / "Worker").mkdir(parents=True)
@@ -1137,10 +1198,12 @@ class StrykerNetScopeTest(ModeCase):
                                               "!/work/repo/Calc/../Shared/Numbers.cs{170..180}"])
 
     def test_a_new_utf16_file_is_one_span_of_its_whole_text(self):
-        for ending, end in (("\n", 46), ("\r\n", 48)):
-            with self.subTest(ending=repr(ending)):
-                text = "namespace Calc;%spublic static class Added { }%s" % (ending, ending)
-                (self.repo / "Calc" / "Added.cs").write_bytes(text.encode("utf-16"))  # LE with a byte order mark
+        for ending, last, encoding, end in (("\n", "\n", "utf-16", 46), ("\r\n", "\r\n", "utf-16", 48),
+                                            ("\n", "", "utf-16", 45), ("\n", "\n", "utf-32", 46),
+                                            ("\n", "", "utf-32", 45)):
+            with self.subTest(ending=repr(ending), last=repr(last), encoding=encoding):
+                text = "namespace Calc;%spublic static class Added { }%s" % (ending, last)
+                (self.repo / "Calc" / "Added.cs").write_bytes(text.encode(encoding))  # LE with a byte order mark
                 self.assertEqual(self.resolve()[2]["targets"], ["Calc/Added.cs{0..%d}" % end])
 
     def test_two_projects_in_one_directory_leave_the_choice_to_stryker_net(self):
