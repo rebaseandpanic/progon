@@ -234,3 +234,36 @@ versions = ["node", "playwright"]
 name = "(file)"
 file = "tests/broken.spec.js"
 line = 3
+
+# the profile's --project chromium and the narrowing's tests/app.spec.js:5: "shows the heading" in chromium only
+[[row]]
+kind = "projectargs"
+args = ["--", "tests/app.spec.js:5"]
+verdict = "GREEN"
+exit = 0
+passed = 1
+failed = 0
+skipped = 0
+versions = ["node", "playwright"]
+
+# "launch words" is marked to fail and throws "browserType.launch: inconsistent response" without a browser: an
+# expected failure in each of the two projects, no browser start
+[[row]]
+kind = "launchtext"
+verdict = "GREEN"
+exit = 0
+passed = 2
+failed = 0
+skipped = 0
+versions = ["node", "playwright"]
+
+# "shows the heading" twice in each project (--repeat-each=2): four tests
+[[row]]
+kind = "repeat"
+args = ["--", "tests/app.spec.js:5"]
+verdict = "GREEN"
+exit = 0
+passed = 4
+failed = 0
+skipped = 0
+versions = ["node", "playwright"]

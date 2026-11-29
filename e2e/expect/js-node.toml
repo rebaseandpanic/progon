@@ -233,3 +233,85 @@ name = "enum fails"
 file = "tsx/shifted.ts"
 line = 22
 message = "e2e-tsx"
+
+# shapes (each test's design is in its source under client/tests/samples/js-node/shapes): passed: selfname's
+# "second", selfpass's "shapes/selfpass.spec.js" (named for its file), fileafter's "adds", deep's "outer > middle >
+# inner", dash's "-x lead" and "plain"; skipped: selfname's "shapes/selfname.spec.js" (named for its file); failed:
+# empty's describe "emptyfail" by its own body (once; "empty" has no test and is nothing), fileafter's top-level after
+# hook as "(file)", helper's "parent > from helper" (the helper's line), paren's "fails in group" in a path with
+# parentheses
+[[row]]
+kind = "shapes"
+verdict = "FAILED"
+exit = 1
+passed = 6
+failed = 4
+skipped = 1
+versions = ["node"]
+[[row.failure]]
+name = "emptyfail"
+file = "shapes/empty.spec.js"
+line = 5
+message = "e2e-emptyfail"
+[[row.failure]]
+name = "(file)"
+file = "shapes/fileafter.spec.js"
+line = 5
+message = "e2e-after"
+[[row.failure]]
+name = "parent > from helper"
+file = "shapes/register.js"
+line = 2
+message = "e2e-helper"
+[[row.failure]]
+name = "fails in group"
+file = "shapes/(group)/paren.spec.js"
+line = 4
+message = "e2e-paren"
+[[row.skip]]
+name = "shapes/selfname.spec.js"
+
+# a pattern that starts with a dash reaches Node whole: dash's "-x lead" only
+[[row]]
+kind = "shapes"
+args = ["--", "shapes/dash.spec.js", "--test-name-pattern=^-x"]
+verdict = "GREEN"
+exit = 0
+passed = 1
+failed = 0
+skipped = 0
+versions = ["node"]
+
+# exit.spec.js calls process.exit(0) before its test: its process says nothing of what it ran, so the run cannot
+# answer for it; selfpass's test passes
+[[row]]
+kind = "exits"
+verdict = "INFRASTRUCTURE FAILURE"
+exit = 2
+passed = 1
+failed = 0
+skipped = 0
+versions = ["node"]
+failed_stages = ["test"]
+stage_reason = "shapes/exit.spec.js ended without saying what it ran"
+
+# from the subdirectory: its test, its suite the path from the repository root
+[[row]]
+kind = "subdir"
+verdict = "GREEN"
+exit = 0
+passed = 1
+failed = 0
+skipped = 0
+versions = ["node"]
+
+# from the subdirectory, a pattern no test matches: nothing ran
+[[row]]
+kind = "subdir"
+args = ["--", "--test-name-pattern", "nothing-matches"]
+verdict = "NOT GREEN (no test executed)"
+exit = 1
+passed = 0
+failed = 0
+skipped = 0
+versions = ["node"]

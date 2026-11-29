@@ -37,3 +37,29 @@ install = "npm install --no-audit --no-fund --no-save tsx@latest"
 args = ["--import", "tsx"]
 [kind.tsx.selection]
 default = ["tsx/shifted.ts"]
+
+# shapes of tests the report must keep apart (shapes/*.spec.js, outside Node's default discovery): tests named for
+# their own file, describes with and without tests, a file's own after hook, a subtest a helper registers, nesting,
+# a path with parentheses, a name that starts with a dash
+[kind.shapes.options]
+runner = "node"
+install = ""
+[kind.shapes.selection]
+default = ["shapes/selfname.spec.js", "shapes/selfpass.spec.js", "shapes/empty.spec.js", "shapes/fileafter.spec.js",
+           "shapes/helper.spec.js", "shapes/deep.spec.js", "shapes/(group)/paren.spec.js", "shapes/dash.spec.js"]
+
+# a file that exits before its tests, next to one that passes
+[kind.exits.options]
+runner = "node"
+install = ""
+[kind.exits.selection]
+default = ["shapes/exit.spec.js", "shapes/selfpass.spec.js"]
+
+# the tests run in a subdirectory (workdir "./app")
+[kind.subdir]
+workdir = "./app"
+[kind.subdir.options]
+runner = "node"
+install = ""
+[kind.subdir.selection]
+default = ["checks/c.spec.js"]

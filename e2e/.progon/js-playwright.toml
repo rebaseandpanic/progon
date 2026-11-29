@@ -47,3 +47,28 @@ prepare = [
 [kind.brokenspec.options]
 runner = "playwright"
 install = "npm install --no-audit --no-fund"
+
+# a --project from the profile next to a file:line of the narrowing
+[kind.projectargs.options]
+runner = "playwright"
+install = "npm install --no-audit --no-fund"
+args = ["--project", "chromium"]
+
+# a test marked to fail that throws an error in the words of a browser that did not start: its own failure
+[kind.launchtext]
+prepare = [
+    '''v=$(node --version) && echo "e2e-version: node $v"''',
+    '''v=$(npx --no-install playwright --version | awk '{print $2}') && [ -n "$v" ] && echo "e2e-version: playwright $v"''',
+    '''printf 'const { test } = require("@playwright/test");\n\ntest("launch words", async () => {\n  test.fail();\n  throw new Error("browserType.launch: inconsistent response");\n});\n' > tests/launchtext.spec.js''',
+]
+[kind.launchtext.options]
+runner = "playwright"
+install = "npm install --no-audit --no-fund"
+[kind.launchtext.selection]
+default = ["tests/launchtext.spec.js"]
+
+# each test twice (repeatEach): two tests of one name, told apart
+[kind.repeat.options]
+runner = "playwright"
+install = "npm install --no-audit --no-fund"
+args = ["--repeat-each=2"]
