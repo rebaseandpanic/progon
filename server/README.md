@@ -13,7 +13,8 @@ the pyz; site data comes only from `<root>/server.toml` (keys: [docs/install.md]
 section 3, and [docs/protocol.md](docs/protocol.md) §2). There is no daemon and no cron job: `acquire`, `gc` and
 `drain --status` run the cleanup of expired grants, a command on a grant past its deadline ends that grant, and a
 grant's broker process lives as long as the grant. On an idle VM a grant whose client died therefore stays until
-the next of these calls.
+the next of these calls, or until the operator releases it by its id: `release --grant ID --force --reason TEXT`
+(no token; the grant's events keep the reason, `operator_release`).
 
 `scripts/build-pyz.sh` builds `dist/progon-server.pyz`. `scripts/install.sh HOST ROOT
 SERVER_TOML [CLIENT_PYZ [SERVER_PYZ]]` installs it (default: `progon-server.pyz` next to

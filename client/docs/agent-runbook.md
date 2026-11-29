@@ -148,7 +148,7 @@ summary of about ten lines when green. The exit code is the verdict:
 | `quota` | no VM answered (`no_server_reachable`: SSH access, `vm.root`, `vm.env_script`, step 3), or no VM has room: lower `cpu`, `memory_mib` or `disk_gib`, or wait with `--quota-wait S` (the message says when waiting cannot help) |
 | `image` | the image does not exist or the VM cannot pull it: fix `image` |
 | `preparation`, `fixture` | a `prepare` command or a fixture failed: its log lines are in the summary |
-| `release` | the grant was not released; its resources may remain on the VM: tell the operator |
+| `release` | the grant was not released (the reason names it, its VM and when it expires): the next `progon` command here (a run, `status`, `list`, `wait`) releases it; if the VM stays silent, the operator can (`release --grant ID --force --reason TEXT`) |
 
 A summary line `vm2 skipped: unreachable since ...` means that VM did not answer
 an earlier call: progon skips it for up to 15 minutes and probes it again by itself

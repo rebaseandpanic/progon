@@ -19,7 +19,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import VERSION, archive, diagnostics, model, policy, reach, script, server, state, store
+from . import VERSION, archive, debts, diagnostics, model, policy, reach, script, server, state, store
 from . import since as since_module
 from .adapters import get_adapter
 from .config import read_netrc
@@ -212,6 +212,8 @@ def supervise(config, run_dir, emit, transport=None, clock=time):
     started = clock.monotonic()
     store.update_state(run_dir, status="running", pid=os.getpid(), pid_identity=store.process_identity(os.getpid()),
                        started=time.time())
+    # grants earlier runs here could not release: freed before this run asks for one (progon.debts)
+    debts.settle(config, transport)
     report = model.new_report({
         "run_id": plan["run_id"], "project": plan["project"], "kind": plan["kind"], "adapter": plan["adapter"],
         "selection": plan["selection_text"], "snapshot": plan["snapshot"], "progon_version": VERSION,
@@ -350,6 +352,10 @@ def _run_remote(config, transport, run_dir, plan, emit, terminate, started, cloc
         printer.activity = line
         printer.heartbeat(int(clock.monotonic() - started))
 
+    def hold(srv, grant):
+        # the grant's release debt, from its acquire until its release (progon.debts)
+        return debts.Hold.open(config.home, srv, grant, plan["run_id"], spec["owner"])
+
     budget = spec["budget"]
     request = {"owner": spec["owner"], "request_key": spec["request_key"], "project": spec["project"],
                "task": spec["task"], "cpu": budget["cpu"], "memory_mib": budget["memory_mib"],
@@ -360,20 +366,21 @@ def _run_remote(config, transport, run_dir, plan, emit, terminate, started, cloc
         if exc.capacity_line:
             log("refused: " + exc.capacity_line)
         outcome["refusal"] = exc.refusal
-        outcome["notes"] = _reclaimed_notes(choice, request, None, log)
+        outcome["notes"] = _reclaimed_notes(choice, request, None, log, hold)
         return outcome, printer.activity, None
     except server.Interrupted:
         outcome["run_state"] = "interrupted"
-        outcome["notes"] = _reclaimed_notes(choice, request, None, log)
+        outcome["notes"] = _reclaimed_notes(choice, request, None, log, hold)
         return outcome, printer.activity, None
     except server.ServerError as exc:
         outcome["error"] = _server_error("quota", exc)
-        outcome["notes"] = _reclaimed_notes(choice, request, None, log)
+        outcome["notes"] = _reclaimed_notes(choice, request, None, log, hold)
         return outcome, printer.activity, None
-    # From here the grant is released whatever happens, an error of progon included.
+    # From here the grant is released whatever happens, an error of progon included; until then it is a debt.
+    debt = hold(chosen, grant)
     reclaims = {}
     try:
-        reclaims = _start_reclaims(choice, request, log)
+        reclaims = _start_reclaims(choice, request, log, hold)
         outcome["vm"], outcome["grant_id"] = chosen.label, grant.grant_id
         emit("run %s: on %s, grant %s" % (plan["run_id"], chosen.label, grant.grant_id))
         store.update_state(run_dir, vm=chosen.label, grant_id=grant.grant_id)
@@ -382,6 +389,13 @@ def _run_remote(config, transport, run_dir, plan, emit, terminate, started, cloc
         _run_grant(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, started, clock, log, netrc)
     finally:
         outcome["cleanup"] = _release(grant, emit, clock)
+        if debt is not None:
+            if outcome["cleanup"].startswith(RELEASE_FAILED):
+                record = debt.owe()
+                outcome["release_debt"] = {"grant_id": grant.grant_id, "vm": chosen.label,
+                                           "expires": record.get("expires")}
+            else:
+                debt.settle()
         try:
             # After the release: it records the last state of every container it removes, OOM kills included, so
             # this read is the whole request, also after a failed start (protocol §diagnostics allows it after release).
@@ -396,15 +410,15 @@ def _run_remote(config, transport, run_dir, plan, emit, terminate, started, cloc
     return outcome, printer.activity, printer.broker
 
 
-def _reclaimed_notes(choice, request, ran_on, log):
+def _reclaimed_notes(choice, request, ran_on, log, hold=None):
     """When no grant was made here: reclaim what the silent VMs may hold (waiting a bounded time), then the notes."""
-    reclaims = _start_reclaims(choice, request, log)
+    reclaims = _start_reclaims(choice, request, log, hold)
     for thread, _ in reclaims.values():
         thread.join(RECLAIM_WAIT_SECONDS)
     return vm_notes(choice, ran_on, {label: result for label, (_, result) in reclaims.items()}, log)
 
 
-def _start_reclaims(choice, request, log):
+def _start_reclaims(choice, request, log, hold=None):
     """In the background, reclaim the grant each silent VM may hold: {label: (thread, result dict)}.
 
     The threads are not daemons: a release that has begun is not cut off when the run ends first.
@@ -414,7 +428,7 @@ def _start_reclaims(choice, request, log):
         result = {}
 
         def work(srv=srv, result=result):
-            result.update(server.reclaim(srv, request))
+            result.update(server.reclaim(srv, request, hold=(lambda grant: hold(srv, grant)) if hold else None))
             log("%s reclaim: %s" % (srv.label, _reclaim_text(srv.label, result, None)))
         thread = threading.Thread(target=work, name="progon-reclaim-%s" % label)
         thread.start()
@@ -489,6 +503,8 @@ def _run_grant(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, 
             grant.secret("netrc", netrc)
         if interrupted():
             raise server.Interrupted()
+        if getattr(grant, "debt", None) is not None:
+            grant.debt.starting(runner["timeout_seconds"])  # a lost answer of start may still have set a lease
         grant.start(runner)
     except server.Interrupted:
         outcome["run_state"] = "interrupted"
@@ -748,9 +764,15 @@ def _finalize(report, run_dir, plan, adapter, outcome, cancelled, activity=None,
     cleanup = report["meta"].get("cleanup") or ""
     if cleanup.startswith(RELEASE_FAILED):
         # The grant may still hold containers, images or disk on the VM: not a verdict the tests can make green.
+        debt = report["meta"].get("release_debt") or {}
+        expires = (" until it expires by %s UTC" % time.strftime("%H:%M", time.gmtime(debt["expires"]))
+                   if debt.get("expires") else "")
         report["stages"].append(model.new_stage(
-            "release", "fail", ("the grant was not released (%s): its resources may remain on the VM; "
-                                "the run directory is kept" % cleanup[len(RELEASE_FAILED):].strip())[:REASON_MAX],
+            "release", "fail", ("the grant %s on %s was not released (%s): its resources may remain on the VM%s; "
+                                "the next progon command here (a run, status, list, wait) releases it; the run "
+                                "directory is kept" % (report["meta"].get("grant_id") or "?",
+                                                       report["meta"].get("vm") or "?",
+                                                       cleanup[len(RELEASE_FAILED):].strip(), expires))[:REASON_MAX],
             run_dir / CALLS_LOG if (run_dir / CALLS_LOG).is_file() else None))
     broker = diagnostics.digest(Path(run_dir) / DIAGNOSTICS_FILE)
     if broker is None and live_broker:
@@ -799,6 +821,8 @@ def _finalize_results(report, run_dir, plan, adapter, outcome, cancelled, activi
     report["meta"]["vm"] = outcome["vm"]
     report["meta"]["grant_id"] = outcome["grant_id"]
     report["meta"]["cleanup"] = outcome["cleanup"]
+    if outcome.get("release_debt"):
+        report["meta"]["release_debt"] = outcome["release_debt"]
     runner_stages = _read_stages(results)
     phase = None
     for name, info in runner_stages.items():

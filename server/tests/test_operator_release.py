@@ -1,0 +1,91 @@
+"""The operator's release of a grant by its id (`release --grant ID --force --reason TEXT`, protocol §3): the
+grant's cleanup without its token, kept in its event log; the token form unchanged."""
+
+import unittest
+
+from progon_server import store
+from tests.support import Site
+
+
+class OperatorReleaseTest(unittest.TestCase):
+    def setUp(self):
+        self.site = Site(self)
+        self.grant = self.site.grant()
+        self.gid = self.grant["grant_id"]
+        self.other = self.site.grant(key="request-2", task="other")
+        self.site.ok(self.site.start(self.grant))
+        self.site.ok(self.site.start(self.other))
+
+    def force(self, gid=None, reason="client lost its token"):
+        arguments = ["--grant", gid or self.gid, "--force"] + (["--reason", reason] if reason is not None else [])
+        return self.site.call("release", *arguments)
+
+    def operator_events(self, grant):
+        return [e for e in self.site.stored(grant).get("events", []) if e["kind"] == "operator_release"]
+
+    def assert_untouched(self, grant):
+        stored = self.site.stored(grant)
+        self.assertEqual(stored["state"], "running")
+        self.assertTrue((self.site.root / "runs" / grant["grant_id"]).exists())
+        self.assertTrue(any(c["Config"]["Labels"].get("progon.grant") == grant["grant_id"]
+                            for c in self.site.docker.containers.values()))
+        self.assertEqual(self.operator_events(grant), [])
+
+    def test_it_releases_a_running_grant_and_keeps_why_in_its_log(self):
+        code, document, _ = self.force()
+        self.assertEqual((code, document["state"]), (0, "released"))
+        self.assertEqual(self.site.stored(self.grant)["state"], "released")
+        self.assertFalse((self.site.root / "runs" / self.gid).exists())
+        self.assertFalse(any(c["Config"]["Labels"].get("progon.grant") == self.gid
+                             for c in self.site.docker.containers.values()))
+        self.assertEqual([e["message"] for e in self.operator_events(self.grant)], ["client lost its token"])
+        self.assert_untouched(self.other)  # the other grant goes on
+
+    def test_it_releases_an_offered_grant(self):
+        offered = self.site.grant(key="request-3", task="offered")
+        code, document, _ = self.force(offered["grant_id"], "never started")
+        self.assertEqual((code, document["state"]), (0, "released"))
+        self.assertEqual(self.site.stored(offered)["state"], "released")
+
+    def test_again_it_answers_the_same_and_keeps_each_request(self):
+        self.site.ok(self.force(reason="first"))
+        code, document, _ = self.force(reason="second")
+        self.assertEqual((code, document["state"]), (0, "released"))
+        self.assertEqual([e["message"] for e in self.operator_events(self.grant)], ["first", "second"])
+
+    def test_an_expired_grant_stays_expired(self):
+        self.site.clock.advance(10_000)  # past the lease deadline
+        self.site.call("gc")
+        code, document, _ = self.force()
+        self.assertEqual((code, document["state"]), (0, "expired"))
+        self.assertEqual(self.site.stored(self.grant)["state"], "expired")
+
+    def test_a_wrong_form_is_refused_and_changes_nothing(self):
+        token = ["--token", self.grant["token"]]
+        for arguments in (["--grant", self.gid, "--force"],                                  # no reason
+                          ["--grant", self.gid, "--force", "--reason", "r"] + token,         # force and token
+                          ["--grant", self.gid, "--reason", "r"],                            # neither
+                          ["--grant", self.gid, "--reason", "r"] + token,                    # a reason without force
+                          ["--grant", self.gid, "--force", "--reason", ""]):                 # an empty reason
+            with self.subTest(arguments=arguments):
+                code, document, _ = self.site.call("release", *arguments)
+                self.assertEqual((code, document["error"]["code"]), (2, "invalid_arguments"))
+                self.assert_untouched(self.grant)
+
+    def test_an_unknown_grant_is_unknown(self):
+        missing = "f" * len(self.gid)
+        code, document, _ = self.force(missing)
+        self.assertEqual(document["error"]["code"], "unknown_grant")
+        self.assert_untouched(self.grant)
+
+    def test_the_token_form_is_as_before(self):
+        code, document, _ = self.site.call("release", "--grant", self.gid, "--token", "wrong")
+        self.assertEqual(document["error"]["code"], "invalid_credential")
+        self.assert_untouched(self.grant)
+        code, document, _ = self.site.call("release", *self.site.cred(self.grant))
+        self.assertEqual((code, document["state"]), (0, "released"))
+        self.assertEqual(self.operator_events(self.grant), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -74,8 +74,15 @@ def build_parser():
     live = commands.add_parser("live", parents=[common, credential])
     live.add_argument("--file", action="append", default=[])
     live.add_argument("--max-bytes", type=int, required=True)
-    for name in ("upload", "start", "stop", "results", "diagnostics", "release"):
+    for name in ("upload", "start", "stop", "results", "diagnostics"):
         commands.add_parser(name, parents=[common, credential])
+    release_command = commands.add_parser("release", parents=[common],
+                                          help="release a grant: with its --token, or as the operator --force --reason")
+    release_command.add_argument("--grant", required=True)
+    release_command.add_argument("--token")
+    release_command.add_argument("--force", action="store_true",
+                                 help="operator: release the grant without its token (its event log keeps --reason)")
+    release_command.add_argument("--reason", help="with --force: why (1..%d characters)" % release.REASON_LIMIT)
     return parser
 
 
@@ -170,6 +177,14 @@ def dispatch(ctx, args, stdin, stdout):
     if command == "diagnostics":
         return grants.diagnostics(ctx, gid, token)
     if command == "release":
+        if args.force:
+            if token is not None:
+                raise ProgonError("invalid_arguments", "release takes --token or --force, not both")
+            if args.reason is None:
+                raise ProgonError("invalid_arguments", "release --force needs --reason", {"field": "reason"})
+            return release.operator_release(ctx, gid, args.reason)
+        if token is None or args.reason is not None:
+            raise ProgonError("invalid_arguments", "release needs --token (or, as the operator, --force --reason)")
         return release.release(ctx, gid, token)
     raise ProgonError("invalid_arguments", "unknown command", {"command": command})
 

@@ -22,6 +22,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 - Fixed: every stage has `XDG_RUNTIME_DIR` (a directory of the run's own, mode 0700) unless the image or the profile names one: the run's uid has no passwd entry in most images, and the .NET 8 SDK's named mutexes look the user's runtime directory up through it, so its first `dotnet` command failed with `NuGet-Migrations` (progon-59)
 - Fixed: every stage has `XDG_RUNTIME_DIR` (a directory of the run's own, mode 0700) unless the image or the profile names one: the run's uid has no passwd entry in most images, and the .NET 8 SDK's named mutexes look the user's runtime directory up through it, so its first `dotnet` command failed with `NuGet-Migrations`; not when the environment names a session bus (`DBUS_SESSION_BUS_ADDRESS`: systemd's user scope reads `XDG_RUNTIME_DIR` first), and an empty `XDG_RUNTIME_DIR` of the profile keeps it unset (progon-59)
+- Added: release debts: a grant whose release failed (no answer from the VM) or whose client died is released by the next progon command on the same machine (a run, `status`, `list`, `wait`, a background run's supervisor) with its token, kept in `<home>/grants/<grant_id>.json` (mode 0600) from the acquire until the release or the grant's expiry; the `release` stage names the grant, its VM and when it expires (progon-63)
 
 ### 0.11.1 - 2026-11-29
 
@@ -147,6 +148,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 ### Unreleased
 
 - Added: a floating image tag (`rust:latest`, any reference without a digest) is checked with its registry at most every `image_check_seconds` (a new optional `server.toml` key, default 3600, 0 on every `image`) and pulled again when the registry has a newer image; a reference pinned by digest is never checked; the `image` reply names `repo_digest`, `checked_at`, `refreshed` and `check_failed` (the registry could not be asked: the VM's image is used, and said so); with `--setup` the runner image is built from the pulled image by its id; before, an image in the daemon was never pulled again and runs went on an outdated image (progon-66)
+- Added: `release --grant ID --force --reason TEXT`: the operator releases a grant without its token; the grant's events keep `operator_release` with the reason; idempotent; other combinations of `--token`, `--force` and `--reason` are refused with `invalid_arguments` (progon-63)
 
 ### 0.6.0 - 2026-11-29
 

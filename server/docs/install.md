@@ -196,6 +196,19 @@ machine:
 ssh -o BatchMode=yes tester@vm1.example.com python3 /srv/progon/bin/progon-server.pyz status --protocol 1 --owner check
 ```
 
+### Releasing a grant by hand
+
+A grant whose client can no longer release it (the client lost the VM, or its machine) holds its quota until its
+deadline. The client releases it itself at its next command on the same machine; the operator releases it at once
+by its id, without its token:
+
+```sh
+python3 <root>/bin/progon-server.pyz release --protocol 1 --grant <grant_id> --force --reason "client gone"
+```
+
+The answer is the grant's state (`released`, or `expired` when it had expired); the grant's `diagnostics` events keep
+the reason (`operator_release`). `status --owner <owner>` lists the owner's live grants and their ids.
+
 ## 6. A second VM
 
 Repeat 1–5 on it, with its own `server.toml` (its SSH user's uid and gid; `reserve`

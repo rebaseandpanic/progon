@@ -63,7 +63,15 @@ trusted users, not a determined attacker with a shell on the VM.
   refused, symlinks must point inside the sources, the number of entries and
   the total size are limited (`server/progon_server/runs.py`, `_extract_repo`).
 - **Grant tokens.** The server stores only the SHA-256 of a grant's token and
-  compares it in constant time (`server/progon_server/grants.py`).
+  compares it in constant time (`server/progon_server/grants.py`). The client
+  keeps a grant's token in that grant's release debt, `<home>/grants/<grant_id>.json`
+  (mode 0600, in a directory of mode 0700), from the acquire until the grant is
+  released or has expired: a later progon command on the same machine releases a
+  grant whose release failed with it (`client/progon/debts.py`). The token is the
+  credential of that one grant only, for the life of its lease at most; it is never
+  logged and never in a report. The operator releases a grant without its token
+  (`release --grant ID --force --reason TEXT`): ssh access to the server's user is
+  that boundary, as for `drain` and `gc`.
 - **Download credentials.** A netrc file goes to the server on stdin, never on
   a command line; the client neither logs it nor writes it into the run
   directory. The server keeps it in the grant's workdir with mode 0600 (0640

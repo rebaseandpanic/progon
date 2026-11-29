@@ -81,10 +81,13 @@ class FakeServer:
         self.calls = []
         self.stdin = {}
         self.on_wait = None
+        self.argv_of_release = []
 
     def run(self, host, argv, stdin=None, stdout=None, timeout=60, interrupt=None):
         command = argv[2]
         self.calls.append((host, command))
+        if command == "release":
+            self.argv_of_release.append(list(argv))
         if stdin is not None:
             self.stdin[command] = stdin if isinstance(stdin, bytes) else stdin.read()
         if command == "status":
@@ -205,6 +208,25 @@ class RunFlowTest(RunFlowCase):
     def test_a_release_refused_for_good_is_not_asked_again(self):
         fake = self.release_failed(fail("docker_error", 12))
         self.assertEqual(fake.commands().count("release"), 1)
+
+    def test_a_grant_left_unreleased_is_released_by_the_next_run_before_it_asks_for_one(self):
+        # the first run's release gets no answer; the next run here releases that grant with its token first
+        replies = default_replies()
+        replies["release"] = (255, b"", b"ssh: connect to host h1 port 22: Connection timed out")
+        code, report = self.run_with(FakeServer(self.clock, replies))
+        self.assertEqual((code, self.failed(report)["name"]), (EXIT_INFRASTRUCTURE, "release"))
+        self.assertIn("g-1", self.failed(report)["reason"])
+        replies = default_replies()
+        replies["acquire"] = ok(grant_id="g-2", token="tok-2", workdir=ROOT + "/runs/g-2", activation_deadline="d")
+        room = {"cpu": 8, "memory_mib": 16384, "disk_mib": 100000}
+        replies["status"] = [ok(room=room, active_grants=1, own=[{"grant_id": "g-1", "state": "running"}]),
+                             ok(room=room, active_grants=0, own=[])]
+        later = FakeServer(self.clock, replies)
+        code, _ = self.run_with(later)
+        self.assertEqual(code, EXIT_GREEN)
+        first = later.commands().index("acquire")
+        self.assertIn("release", later.commands()[:first])  # the old grant, before the new one is asked for
+        self.assertIn("tok-SECRET-1", " ".join(later.argv_of_release[0]))
 
     def test_start_gets_the_runner_spec_and_upload_the_snapshot(self):
         fake = FakeServer(self.clock, default_replies())

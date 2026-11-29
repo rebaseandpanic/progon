@@ -1417,6 +1417,9 @@ def _main(argv):
             return orchestrate.supervise(config, store.Path(rest[0]), _emit)
         if command == "show":
             return cmd_show(config, rest)
+        if command in ("status", "wait", "list"):
+            from . import debts
+            debts.settle(config)  # grants earlier runs here left unreleased (progon.debts)
         if command == "status":
             return cmd_status(config, rest)
         if command == "wait":

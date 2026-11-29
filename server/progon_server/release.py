@@ -100,11 +100,36 @@ sys.stdout.write("ok")
 
 # ---- release ----------------------------------------------------------------
 
+REASON_LIMIT = 200
+
+
 def release(ctx, gid, token):
     with store.grant_lock(ctx.root, gid):
         grant = grants.authenticate(ctx, gid, token)
         grants.reconcile(ctx, grant)
         _write(ctx, grant)
+    return _released(ctx, gid, grant)
+
+
+def operator_release(ctx, gid, reason):
+    """The operator's release of a grant by its id, without its token (`release --grant ID --force --reason TEXT`):
+    for a grant its client can no longer release (it lost its token or the VM). ssh access to the server's user is
+    the trust boundary, as for `drain` and `gc`. The grant's event log keeps who asked why (`operator_release`);
+    then the release is the client's own, idempotent too."""
+    grants.validate_text("reason", reason, REASON_LIMIT)
+    if not store.valid_grant_id(gid):
+        raise ProgonError("invalid_arguments", "malformed grant id", {"grant_id": gid})
+    with store.grant_lock(ctx.root, gid):
+        grant = store.read_grant(ctx.root, gid)
+        if grant is None:
+            raise ProgonError("unknown_grant", "no such grant", {"grant_id": gid})
+        store.add_event(grant, store.make_event(ctx.now(), "operator_release", None, None, reason))
+        grants.reconcile(ctx, grant)
+        _write(ctx, grant)
+    return _released(ctx, gid, grant)
+
+
+def _released(ctx, gid, grant):
     if grants.is_terminal(grant) and not grant.get("cleanup_pending") and not os.path.lexists(grant["workdir"]):
         return {"state": grant["state"]}
     state = cleanup(ctx, gid, "released")

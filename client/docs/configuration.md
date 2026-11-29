@@ -241,6 +241,14 @@ update.
 ## Where state is kept
 
 - `<home>/hosts/` — the record of each VM that did not answer (see "Unreachable VMs").
+- `<home>/grants/` — release debts: `<grant_id>.json` (mode 0600, the grant's id, token, VM and expiry
+  estimate) and its `<grant_id>.lock`, written right after a grant is acquired and held by the run while the
+  grant is its own; removed when its release succeeds. A grant whose release failed (the VM did not answer) or
+  whose client died keeps its debt: the next `progon <project> <kind>`, `status`, `list` or `wait` on this
+  machine asks the VM (`status` of the debt's owner) and releases it with its token, or drops it when the VM no
+  longer has it; one stderr line says what it did. A debt whose VM does not answer is kept until the grant has
+  surely expired (its lease or activation deadline, plus an hour), then dropped. A sweep takes at most a minute;
+  what is left waits for the next command.
 - `<home>/state/<project>/<kind>/` — the incremental state of mutation tools,
   kept between `--full --baseline` runs (see ["Incremental state"](profiles.md#incremental-state));
   a part of a split run keeps its own under `parts/<key>/`, keyed by its selection.

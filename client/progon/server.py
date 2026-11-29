@@ -353,16 +353,25 @@ def _number(value):
 
 
 class Grant:
-    """An acquired grant: every call carries its id and token. The token is never logged or stored."""
+    """An acquired grant: every call carries its id and token. The token is never logged; it is stored only in the
+    grant's release debt (progon.debts), until the grant is released or expires."""
 
     def __init__(self, server, grant_id, token, reply=None):
         self.server = server
         self.grant_id = grant_id
         self.token = token
         self.reply = reply or {}
+        self.observer = None  # observer(command, reply) after each command that answered: the release debt
+        self.debt = None  # its release debt (progon.debts), while it has one
 
     def _call(self, command, args=(), **kwargs):
-        return self.server.call(command, ["--grant", self.grant_id, "--token", self.token, *args], **kwargs)
+        reply = self.server.call(command, ["--grant", self.grant_id, "--token", self.token, *args], **kwargs)
+        if self.observer is not None:
+            try:
+                self.observer(command, reply if isinstance(reply, dict) else {})
+            except Exception:  # noqa: BLE001 - a record of the debt never stops the run
+                pass
+        return reply
 
     def image(self, ref, setup=None, network="none", interrupt=None):
         """Pull `ref`; with `setup` (shell commands) also build the image the run uses: `ref` plus those commands
@@ -412,8 +421,8 @@ class Grant:
     def diagnostics(self):
         return self._call("diagnostics")
 
-    def release(self):
-        return self._call("release")
+    def release(self, timeout=None):
+        return self._call("release", timeout=timeout)
 
 
 def reach_plan(servers):
@@ -702,28 +711,34 @@ RECLAIM_SILENT = "silent"
 RECLAIM_FAILED = "release_failed"
 
 
-def reclaim(server, request):
+def reclaim(server, request, hold=None):
     """Repeat a silent VM's acquire with the same request key and release what it returns.
 
     The request key is replayed per VM (owner and key), so the repeat returns the grant the silent acquire made,
     marked `replayed`, or makes a new one, which is released the same way. Without a reply a grant, if there is
     one, stays until its activation deadline, when the VM's gc expires it.
+    `hold(grant)` (progon.debts) keeps the grant's release debt from its acquire until it is released.
     Returns {outcome: released | none | silent | release_failed, replayed, code}.
     """
     try:
         grant = server.acquire(request)
     except ServerError as exc:
         return {"outcome": RECLAIM_SILENT if exc.transport else RECLAIM_NONE, "replayed": False, "code": exc.code}
+    debt = hold(grant) if hold is not None else None
     replayed = bool(grant.reply.get("replayed"))
     error = None
     for _ in range(2):
         try:
             grant.release()
+            if debt is not None:
+                debt.settle()
             return {"outcome": RECLAIM_RELEASED, "replayed": replayed, "code": None}
         except ServerError as exc:
             error = exc
             if not exc.transport:
                 break
+    if debt is not None:
+        debt.owe()
     return {"outcome": RECLAIM_FAILED, "replayed": replayed, "code": error.code}
 
 
