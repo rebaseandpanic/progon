@@ -14,6 +14,7 @@ Four products:
   tools that take line ranges (StrykerJS `--mutate file:a-b`);
 - `removed`: {path: [[base path, first, last], ...]} the base-side lines each hunk
   removed or replaced, for a tool that maps them to what they were in the base;
+- `renames`: {new path: old path} of the moved files git's rename detection found;
 - `deletions`: {path: [line, ...]} where lines were only removed: the new-side
   line after which they were (0 before the first line), as git's hunk `+N,0`
   says; a deletion has no line of its own in `changes`;
@@ -156,6 +157,7 @@ def compute(profile, ref, secret=None, only=None):
     changes = {}
     deletions = {}
     removed = {}
+    renames = {}
     if changed:
         patch += _git(repo, "diff", "--relative", "--no-renames", "--binary", "--full-index", base, "--", *changed)
         # The lines git reports in the repository: a moved file counts only its edited lines.
@@ -167,6 +169,8 @@ def compute(profile, ref, secret=None, only=None):
                 old_path = header_path(raw[4:], b"a/")
             elif raw.startswith(b"+++ "):
                 current = header_path(raw[4:], b"b/")
+                if old_path and current and old_path != current:
+                    renames[current] = old_path  # a moved file, also when its hunks only add lines
             elif current and raw.startswith(b"@@"):
                 match = FULL_HUNK_RE.match(raw.decode("ascii", errors="replace"))
                 if match:
@@ -186,7 +190,7 @@ def compute(profile, ref, secret=None, only=None):
             lines = len(text_lines(handle.read())) or 1  # text after the last line break is a line too
         changes[name] = [[1, lines]]
     return {"ref": ref, "base": base, "changes": changes, "deletions": deletions, "removed": removed, "patch": patch,
-            "changed": changed, "files": changed + new_files}
+            "changed": changed, "files": changed + new_files, "renames": renames}
 
 
 def _refuse_secret_files(repo, names, secret):

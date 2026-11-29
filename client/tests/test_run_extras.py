@@ -181,8 +181,11 @@ class StrykerNetSinceConfigTest(unittest.TestCase):
         self.assertEqual(out, {"since": {"enabled": False, "target": "main"}, "mutate": ["!Events.cs"],
                                "test-case-filter": "Category=Unit"})
         self.assertEqual(json.loads(without_since('{"mutate": []}', "c")), {"mutate": [], "since": {"enabled": False}})
+        # Comments are read as Stryker.NET reads them; what is not JSON then is refused.
+        self.assertEqual(json.loads(without_since('{ // a comment\n "mutate": [] }', "c")),
+                         {"mutate": [], "since": {"enabled": False}})
         with self.assertRaises(UsageError):
-            without_since("{ // a comment\n}", "c")
+            without_since("{ not json", "c")
 
     def test_the_derived_config_is_made_only_for_a_run_without_since_and_reaches_stryker(self):
         adapter, profile_ = self.adapter_and_profile("off")

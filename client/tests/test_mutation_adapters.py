@@ -101,10 +101,18 @@ class StrykerNetMutatePatternsTest(unittest.TestCase):
     directory (Stryker.NET 4.16: FilePatternMutantFilter, CsharpProjectComponentsBuilder), never against the
     repository or the workdir."""
 
-    def profile(self, workdir, since_paths=()):
+    def profile(self, workdir, since_paths=(), files=()):
+        """A profile whose single source is a git working tree with `files`, each of 40 lines `x;` (3 characters)."""
         adapter = StrykerNetAdapter()
         options = adapter.validate_options({"since_paths": list(since_paths)}, lambda key, msg: self.fail(msg))
-        return type("P", (), {"options": options, "workdir": workdir, "cpu": 2, "memory_mib": 4096})()
+        repo = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, repo)
+        for name in files:
+            (repo / name).parent.mkdir(parents=True, exist_ok=True)
+            (repo / name).write_text("x;\n" * 40)
+        subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
+        return type("P", (), {"options": options, "workdir": workdir, "cpu": 2, "memory_mib": 4096,
+                              "sources": [{"repo": repo, "dest": ".", "exclude": []}]})()
 
     def mutate_args(self, profile, selection):
         from progon import script
@@ -116,16 +124,19 @@ class StrykerNetMutatePatternsTest(unittest.TestCase):
 
     def test_since_paths_hand_the_changed_files_over_as_full_paths(self):
         # The report: workdir ".", the project (Orchestrator.csproj) in src/, since_paths ["src/"].
-        profile = self.profile(".", ["src/"])
+        profile = self.profile(".", ["src/"], ["src/Controllers/AgentsController.cs", "src/Orchestrator.csproj"])
         since = {"ref": "main", "base": "abc", "changes": {"src/Controllers/AgentsController.cs": [[3, 9]]}}
         selection = StrykerNetAdapter().apply_since({"targets": [], "since": None}, since, profile)
-        self.assertEqual(self.mutate_args(profile, selection), ["/work/repo/src/Controllers/AgentsController.cs"])
+        # lines 3-9 of 3-character lines: characters 6..27
+        self.assertEqual(self.mutate_args(profile, selection),
+                         ["/work/repo/src/Controllers/AgentsController.cs{6..27}"])
 
     def test_the_product_next_to_the_test_project_is_a_change_of_the_run(self):
-        profile = self.profile("Calc.Tests", ["Calc/"])
+        profile = self.profile("Calc.Tests", ["Calc/"], ["Calc/Numbers.cs", "Calc/Calc.csproj",
+                                                         "Calc.Tests/Calc.Tests.csproj"])
         since = {"ref": "main", "base": "abc", "changes": {"Calc/Numbers.cs": [[31, 38]]}}
         selection = StrykerNetAdapter().apply_since({"targets": [], "since": None}, since, profile)
-        self.assertEqual(self.mutate_args(profile, selection), ["/work/repo/Calc/Numbers.cs"])
+        self.assertEqual(self.mutate_args(profile, selection), ["/work/repo/Calc/Numbers.cs{90..114}"])
 
     def test_explicit_targets_and_exclusions_become_full_paths(self):
         profile = self.profile("Calc.Tests")

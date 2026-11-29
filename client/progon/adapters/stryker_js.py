@@ -37,6 +37,7 @@ from .mutation import (MutationAdapter, initial_failure, prune_json, prune_mte_r
 REPORT = "mutation.json"
 STREAM = "stream.log"
 INCREMENTAL = "stryker-incremental.json"
+INCREMENTAL_OPTIONS = ("--incremental", "--incrementalFile")
 ISOLATED_INCREMENTAL = "stryker-incremental-unused.json"  # under the scratch directory, outside the snapshot
 # StrykerJS also mutates the scripts inside HTML, Vue and Svelte files (its instrumenter parses them).
 SOURCE_EXTENSIONS = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts", ".html", ".htm", ".vue", ".svelte")
@@ -67,6 +68,18 @@ class StrykerJsAdapter(MutationAdapter):
     extra_options = {"command": (_command_option, ["npx", "--no-install", "stryker", "run"]),
                      "config": (string_option, None), "report": (string_option, "reports/mutation/mutation.json"),
                      "force": (_bool_option, False)}
+
+    def validate_options(self, options, fail):
+        result = super().validate_options(options, fail)
+        # progon passes the one incremental file of the run (the kept state, or a new one outside --baseline); a
+        # second one in the profile would win on StrykerJS's command line (the last value counts) and bring back
+        # results of an earlier run.
+        for key in ("args", "command"):
+            for argument in result[key]:
+                if argument.split("=", 1)[0] in INCREMENTAL_OPTIONS:
+                    fail(key, "%s is progon's to set: a --full --baseline run reuses the kept results, every other "
+                              "run none" % argument.split("=", 1)[0])
+        return result
 
     def check_targets(self, selection, profile, files, hidden):
         targets, notes = targets_module.check_file_globs(selection["targets"], profile, files, hidden,

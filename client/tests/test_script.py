@@ -797,5 +797,100 @@ class StrykerNetBaselineScriptTest(ScriptCase):
         self.assertIn("git", stream)  # names what is missing
 
 
+    def test_a_file_prepare_rewrote_stops_a_run_of_spans_before_the_tool(self):
+        (self.root / "repo" / ".progon-run").mkdir(parents=True, exist_ok=True)
+        (self.root / "repo" / ".progon-run" / "stryker-span-0").write_bytes(b"class Changed {}\n")  # as uploaded
+        selection = {"targets": ["sub/Changed.cs{0..17}"], "mode": "diff",
+                     "since": {"ref": "main", "base": "abc", "spans": {"sub/Changed.cs{0..17}": 1},
+                               "span_files": ["sub/Changed.cs"], "passthrough": []}}
+        for prepare, started in ((["printf '// a header\\n' | cat - Changed.cs > x && mv x Changed.cs"], False),
+                                 ([], True)):
+            with self.subTest(prepare=prepare):
+                shutil.rmtree(self.root / "results", ignore_errors=True)
+                (self.root / "repo" / "sub" / "Changed.cs").write_text("class Changed {}\n")
+                profile = NetProfile(self.tool)
+                profile.prepare = prepare
+                text = generate(profile, self.adapter, selection, "demo-mutation-20260101-000000-abcd",
+                                "stryker-net", paths=self.paths)
+                (self.root / "run.sh").write_text(text)
+                subprocess.run(["sh", str(self.root / "run.sh")], capture_output=True, text=True, timeout=60)
+                self.assertEqual(self.seen.exists(), started)
+                if not started:
+                    self.assertEqual((self.root / "results" / "progon" / "test-exit").read_text().strip(), "1")
+                    self.assertIn("sub/Changed.cs", (self.root / "results" / "stryker-net" / "stream.log").read_text())
+
+
+# A stand-in for `npx stryker run`: the argv it got, whether the incremental file it is told about exists when it
+# starts, and a report so the fragment has one to copy.
+FAKE_NPX = r"""#!/bin/sh
+out=$PROGON_FAKE_OUT; mkdir -p "$out"
+printf '%s\n' "$@" > "$out/argv"
+file=; prev=
+for a in "$@"; do [ "$prev" = --incrementalFile ] && file=$a; prev=$a; done
+if [ -n "$file" ] && [ -e "$file" ]; then printf present > "$out/file"; else printf absent > "$out/file"; fi
+"""
+
+
+@unittest.skipUnless(shutil.which("awk"), "needs awk")
+class StrykerJsIncrementalScriptTest(ScriptCase):
+    """StrykerJS outside --baseline is given an incremental file of its own that does not exist when it starts, so a
+    project config with `incremental: true` reuses nothing; the project's own file is left as it was."""
+
+    def setUp(self):
+        super().setUp()
+        from progon.adapters.stryker_js import StrykerJsAdapter
+        self.adapter = StrykerJsAdapter()
+        bin_dir = self.root / "bin"
+        bin_dir.mkdir()
+        (bin_dir / "npx").write_text(FAKE_NPX)
+        (bin_dir / "npx").chmod(0o755)
+        self.env = dict(os.environ, PATH="%s:%s" % (bin_dir, os.environ["PATH"]),
+                        PROGON_FAKE_OUT=str(self.root / "seen"))
+        self.projects_own = self.root / "repo" / "sub" / "reports" / "stryker-incremental.json"
+        self.projects_own.parent.mkdir(parents=True)
+        self.projects_own.write_text('{"files": {"old": {"mutants": [{"id": "1", "status": "Killed"}]}}}')
+
+    def run_js(self, selection, scratch=None):
+        options = self.adapter.validate_options({"install": ""}, lambda key, message: self.fail(message))
+        profile = type("P", (Profile,), {"options": options, "memory_mib": 2048, "cpu": 2})()
+        paths = Paths(repo=self.paths.repo, results=self.paths.results, scratch=scratch or self.paths.scratch)
+        text = generate(profile, self.adapter, selection, "demo-mutation-20260101-000000-abcd", "stryker-js",
+                        paths=paths)
+        (self.root / "run.sh").write_text(text)
+        result = subprocess.run(["sh", str(self.root / "run.sh")], capture_output=True, text=True, timeout=60,
+                                env=self.env)
+        argv = (self.root / "seen" / "argv").read_text().splitlines()
+        return result, argv, (self.root / "seen" / "file").read_text()
+
+    def test_no_run_but_a_baseline_one_is_given_a_file_with_results(self):
+        before = self.projects_own.read_bytes()
+        for label, selection, scratch in (
+                ("diff", {"targets": ["src/a.js:1-2"], "mode": "diff", "since": {"ref": "main"}}, None),
+                ("full", {"targets": [], "mode": "full"}, None),
+                ("targets", {"targets": ["src/a.js"], "mode": "targets"}, None),
+                ("scratch with a space", {"targets": [], "mode": "full"}, str(self.root / "scratch dir"))):
+            with self.subTest(label):
+                scratch_dir = Path(scratch or self.paths.scratch)
+                scratch_dir.mkdir(parents=True, exist_ok=True)
+                (scratch_dir / "stryker-incremental-unused.json").write_text('{"left": "by an earlier step"}')
+                _, argv, seen = self.run_js(selection, scratch)
+                self.assertNotIn("--incremental", argv)
+                self.assertEqual(argv.count("--incrementalFile"), 1)
+                given = argv[argv.index("--incrementalFile") + 1]
+                self.assertTrue(given.startswith(str(scratch_dir) + "/"), given)
+                self.assertEqual(seen, "absent")  # the left-over file was removed before StrykerJS started
+                self.assertEqual(self.projects_own.read_bytes(), before)
+
+    def test_a_baseline_run_is_given_the_kept_state(self):
+        kept = self.root / "repo" / ".progon-run" / "state"
+        kept.mkdir(parents=True)
+        (kept / "stryker-incremental.json").write_text('{"files": {}}')
+        _, argv, seen = self.run_js({"targets": [], "mode": "full", "baseline": True})
+        self.assertIn("--incremental", argv)
+        self.assertEqual(argv[argv.index("--incrementalFile") + 1],
+                         self.paths.results + "/progon/state/stryker-incremental.json")
+        self.assertEqual(seen, "present")
+
+
 if __name__ == "__main__":
     unittest.main()

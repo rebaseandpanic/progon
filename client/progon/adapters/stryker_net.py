@@ -39,6 +39,7 @@ or `--since` is refused.
 """
 
 import json
+import posixpath
 import re
 from pathlib import Path
 
@@ -74,25 +75,99 @@ def _since_option(value, fail, key):
 NO_SINCE_CONFIG = "stryker-no-since.json"
 
 
-def without_since(text, source, baseline=True):
-    """A Stryker.NET config (JSON) with `since` turned off, and without its `baseline` unless `baseline`; the rest is
-    left as it is."""
+def without_since(text, source, since=False, baseline=True):
+    """A Stryker.NET config (JSON, comments allowed as Stryker.NET reads them) with `since` turned off unless
+    `since`, and without its `baseline` unless `baseline`; the rest is left as it is."""
     try:
-        document = json.loads(text)
+        document = read_json_config(text)
     except ValueError as exc:
-        raise UsageError("%s: config_since = \"off\" needs the config as plain JSON (no comments): %s"
-                         % (source, exc)) from None
-    section = document.get("stryker-config", document) if isinstance(document, dict) else None
-    if not isinstance(section, dict):
+        raise UsageError("%s: progon has to turn the config's since or baseline off for this run, and cannot read it "
+                         "as JSON: %s" % (source, exc)) from None
+    section = config_section(document)
+    if section is None:
         raise UsageError("%s: not a Stryker.NET config object" % source)
-    since = section.get("since")
-    if isinstance(since, dict):
-        since["enabled"] = False
-    else:
-        section["since"] = {"enabled": False}
+    if not since:
+        current = section.get("since")
+        if isinstance(current, dict):
+            current["enabled"] = False
+        else:
+            section["since"] = {"enabled": False}
     if not baseline:
         section.pop("baseline", None)  # a --baseline run gets --with-baseline from progon, with the disk provider
     return json.dumps(document, indent=2).encode()
+
+
+def config_section(document):
+    """The settings of a Stryker.NET config: its `stryker-config` object, or the document itself."""
+    section = document.get("stryker-config", document) if isinstance(document, dict) else None
+    return section if isinstance(section, dict) else None
+
+
+def read_json_config(text):
+    """A JSON config as Stryker.NET reads it (System.Text.Json with comments skipped): `//` and `/* */` comments
+    outside strings are left out before parsing. ValueError when it is not JSON then."""
+    out, index, length = [], 0, len(text)
+    while index < length:
+        char = text[index]
+        if char == '"':
+            end = index + 1
+            while end < length and text[end] != '"':
+                end += 2 if text[end] == "\\" else 1
+            out.append(text[index:end + 1])
+            index = end + 1
+        elif text.startswith("//", index):
+            newline = text.find("\n", index)
+            index = length if newline < 0 else newline
+        elif text.startswith("/*", index):
+            close = text.find("*/", index + 2)
+            if close < 0:
+                raise ValueError("an unclosed /* comment")
+            index = close + 2
+        else:
+            out.append(char)
+            index += 1
+    return json.loads("".join(out))
+
+
+CONFIG_NAMES = ("stryker-config.json", "stryker-config.yml", "stryker-config.yaml")  # Stryker.NET's own order
+
+
+def config_file_argument(args):
+    """(the `--config-file`/`-f` value in `args` or None, `args` without it)."""
+    rest, value, index = [], None, 0
+    while index < len(args):
+        argument = args[index]
+        name, equals, inline = argument.partition("=")
+        if name in ("--config-file", "-f") and (equals or index + 1 < len(args)):
+            value = inline if equals else args[index + 1]
+            index += 1 if equals else 2
+            continue
+        rest.append(argument)
+        index += 1
+    return value, rest
+
+
+def project_config(profile, files):
+    """(repository-relative name, local path) of the config Stryker.NET reads in `workdir`: `--config-file` of the
+    profile's args, else the first of CONFIG_NAMES there; (None, None) without one. `files`: the snapshot's files."""
+    prefix = targets_module.workdir_prefix(profile)
+    given, _ = config_file_argument(profile.options.get("args") or [])
+    names = [posixpath.normpath(prefix + given)] if given else [prefix + name for name in CONFIG_NAMES]
+    for name in names:
+        if name in files:
+            return name, files[name]
+    return None, None
+
+
+def read_project_config(name, path):
+    """The settings of the project config `name` (local `path`); ValueError for YAML (progon has no YAML reader) or
+    a file that is not JSON."""
+    if not name.endswith(".json"):
+        raise ValueError("a YAML config, which progon cannot read")
+    section = config_section(read_json_config(Path(path).read_text(encoding="utf-8")))
+    if section is None:
+        raise ValueError("not a Stryker.NET config object")
+    return section
 
 
 class StrykerNetAdapter(MutationAdapter):
@@ -103,33 +178,43 @@ class StrykerNetAdapter(MutationAdapter):
                      "config_since": (_since_option, "keep")}
 
     def snapshot_extras(self, profile, selection, src):
-        """The project's stryker-config.json with its own `since` and `baseline` turned off, when progon decides what
-        the run mutates: a diff run without targets (`--mutate` spans of the changed lines), a `--full` run (with or
-        without `--baseline`, which progon passes itself), and with `config_since = "off"` any run without --since.
+        """The project's Stryker.NET config as progon's run needs it, and copies of the files a diff run names by
+        character spans.
 
-        Stryker.NET's own `since` would narrow or widen the run behind progon's back (and conflicts with
-        `--with-baseline`), its own `baseline` would reuse results without the opt-in. The rest of the config (the
-        unit filter, exclusions) stays the project's single copy. A run of named targets keeps the config as it is.
+        The config (the one Stryker.NET reads: `--config-file` of the args, else stryker-config.json/.yml/.yaml in
+        workdir) gets its own `baseline` left out unless the run is `--full --baseline` (progon passes
+        `--with-baseline` itself), and its own `since` turned off in a run whose mutants progon decides (a diff run
+        without named targets, a `--full` run) or with `config_since = "off"`: Stryker.NET's own since would narrow
+        or widen the run behind progon's back. A YAML config, or one that is not JSON, is refused in such a run;
+        with named targets it is left as it is. The rest of the config (unit filter, exclusions) stays the project's.
+
+        The spans are counted on the files as they were uploaded; the test fragment checks that `prepare` left them
+        so (`span_files`), since a rewritten file would put the spans on other code.
         """
+        extras = {}
+        spans = (selection.get("since") or {}).get("span_files") or []
+        for index, path in enumerate(spans):
+            extras["stryker-span-%d" % index] = (Path(src) / path).read_bytes()
+        files = {name: Path(src) / name for name in _snapshot_names(src)}
+        name, path = project_config(profile, files)
+        if name is None:
+            return extras
         managed = selection.get("mode") in ("diff", "full")
-        if not managed and (profile.options["config_since"] != "off" or selection.get("since")):
-            return {}
-        config = Path(src) / ("" if profile.workdir == "." else profile.workdir) / "stryker-config.json"
-        if not config.is_file():
-            return {}
-        name = "%s/stryker-config.json" % profile.workdir
-        text = config.read_text(encoding="utf-8")
-        if managed:
-            try:
-                json.loads(text)
-            except ValueError:
-                if '"since"' not in text and '"baseline"' not in text:
-                    return {}  # nothing of the config to turn off; Stryker.NET reads it as it is
-                raise UsageError("%s: progon turns the config's own since and baseline off for this run, which needs "
-                                 "the config as plain JSON (no comments); remove the comments, or name targets" % name)
-        extra = without_since(text, name, baseline=not managed)
+        keep_since = not managed and (profile.options["config_since"] != "off" or bool(selection.get("since")))
+        text = Path(path).read_text(encoding="utf-8")
+        try:
+            section = read_project_config(name, path)
+        except ValueError as exc:
+            if managed or not keep_since:
+                raise UsageError("%s: progon turns the config's own since and baseline off for this run and cannot "
+                                 "read it (%s); give it as stryker-config.json, or name targets"
+                                 % (name, exc)) from None
+            return extras  # named targets: Stryker.NET reads the config as it is
+        if keep_since and "baseline" not in section:
+            return extras  # nothing to change
+        extras[NO_SINCE_CONFIG] = without_since(text, name, since=keep_since, baseline=False)
         selection["config_file"] = "/work/repo/.progon-run/" + NO_SINCE_CONFIG  # for test_fragment
-        return {NO_SINCE_CONFIG: extra}
+        return extras
 
     def check_targets(self, selection, profile, files, hidden):
         """Targets come back relative to the repository; `test_fragment` makes them absolute.
@@ -148,48 +233,76 @@ class StrykerNetAdapter(MutationAdapter):
 
     def changed_sources(self, since, profile):
         """{repository-relative file: changed line ranges} of the changed source files of the product: not under
-        obj/ or bin/, and not in the test project (the workdir, when a project file lies directly in it).
+        obj/ or bin/, and not in a test project (`test_project_dirs`).
 
         The whole change set (already narrowed to `since_paths`), not only the workdir: Stryker.NET runs in the
         test project, and the project it mutates is next to it. A file whose lines were only removed has no range.
         """
-        tests = _test_project_prefix(profile)
+        tests = test_project_dirs(profile, _local_files(profile))
         found = {}
         for path, ranges in since["changes"].items():
             if (path.endswith(SOURCE_EXTENSIONS) and not set(path.split("/")) & BUILD_DIRS
-                    and not (tests and path.startswith(tests)) and ranges):
+                    and not any(path.startswith(directory) for directory in tests) and ranges):
                 found[path] = ranges
         return found
 
     def apply_since(self, selection, since, profile):
-        """A diff run without targets: each changed source file of the product with `{a..b}` spans of its changed
-        lines, so Stryker.NET's mutate filter keeps only the mutants that lie inside them, whatever else changed (a
-        test project's `.csproj` widens nothing). With named targets (or the profile's `selection.default`):
-        Stryker.NET's own `--since:` against the base, as before (file granularity)."""
+        """A diff run without named targets (the default, or `--since REF`): each changed source file of the product
+        with `{a..b}` spans of its changed lines, so Stryker.NET's mutate filter keeps only the mutants that lie
+        inside them, whatever else changed (a test project's `.csproj` widens nothing). The profile's
+        `selection.default` and the `mutate` of the project config limit it: only files they take, only the spans
+        a ranged target allows, and their exclusions go to Stryker.NET with the spans (a command-line `--mutate`
+        replaces the config's list). Named targets with `--since REF`: Stryker.NET's own `--since:` (files)."""
         sources = self.changed_sources(since, profile)
         if not sources:
             raise NothingToMutate("%s: no changed or added %s source lines of the product since %s (obj/, bin/ and "
-                                  "the test project left out)" % (self.name, "/".join(SOURCE_EXTENSIONS),
-                                                                   since["ref"]))
-        if selection["targets"]:
+                                  "the test projects left out)" % (self.name, "/".join(SOURCE_EXTENSIONS),
+                                                                    since["ref"]))
+        if selection.get("mode") == "targets":
             includes = [CHARACTER_SPAN_RE.sub("", t) for t in selection["targets"] if not t.startswith("!")]
-            if includes and not any(_glob_matches(pattern, path) for pattern in includes for path in sources):
+            if includes and not any(glob_matches(pattern, path) for pattern in includes for path in sources):
                 raise NothingToMutate("%s: none of the targets %s holds a changed source line since %s (changed: %s)"
                                       % (self.name, " ".join(includes), since["ref"], ", ".join(sorted(sources))))
             selection["since"] = {"ref": since["ref"], "base": since["base"], "needs_patch": True}
             return selection
         local = _local_files(profile)
-        targets, notes, weights = [], [], {}
+        name, path = project_config(profile, local)
+        config_mutate = []
+        if name is not None:
+            try:
+                config_mutate = [p for p in read_project_config(name, path).get("mutate") or [] if isinstance(p, str)]
+            except ValueError as exc:
+                raise UsageError("%s: a diff run takes the config's mutate patterns into its own and turns its since "
+                                 "off, and progon cannot read it (%s); give it as stryker-config.json, or name targets"
+                                 % (name, exc)) from None
+        scopes = [("selection.default", list(selection["targets"])), ("mutate of " + (name or ""), config_mutate)]
+        projects = _project_dirs(local)
+        targets, weights = [], {}
         for path, ranges in sorted(sources.items()):
             try:
-                spans = "".join(character_span(local[path], first, last) for first, last in ranges)
+                changed = [_span_numbers(character_span(local[path], first, last)) for first, last in ranges]
             except (KeyError, ValueError) as exc:
-                spans = ""  # the whole file: its character offsets are not known
-                notes.append("%s: every mutant of the file is selected (%s)" % (path, exc))
-            targets.append(path + spans)
-            weights[path + spans] = sum(last - first + 1 for first, last in ranges)
-        selection["targets"] = targets
-        selection["since"] = {"ref": since["ref"], "base": since["base"], "spans": weights, "notes": notes}
+                raise UsageError("%s: the changed lines of %s cannot be told to Stryker.NET as character spans (%s); "
+                                 "name the file as a target, or run with --full" % (self.name, path, exc)) from None
+            names = (path, "/work/repo/" + path, _relative_to_project(path, projects))
+            allowed = changed
+            for scope, patterns in scopes:
+                allowed = _limit(allowed, patterns, names)
+                if not allowed:
+                    break
+            if not allowed:
+                continue
+            target = path + "".join("{%d..%d}" % span for span in allowed)
+            targets.append(target)
+            weights[target] = sum(last - first + 1 for first, last in ranges)
+        if not targets:
+            raise NothingToMutate("%s: none of the changed source lines since %s is in what the profile's "
+                                  "selection.default and the config's mutate take (changed: %s)"
+                                  % (self.name, since["ref"], ", ".join(sorted(sources))))
+        selection["targets"] = targets + [p for p in selection["targets"] if p.startswith("!")]
+        selection["since"] = {"ref": since["ref"], "base": since["base"], "spans": weights,
+                              "span_files": sorted(t.split("{", 1)[0] for t in targets),
+                              "passthrough": [p for p in config_mutate if p.startswith("!")]}
         return selection
 
     def split_units(self, selection, profile, explicit, since, files):
@@ -204,9 +317,9 @@ class StrykerNetAdapter(MutationAdapter):
     def describe_selection(self, selection):
         since = selection.get("since") or {}
         if since.get("spans"):
-            count = sum(len(CHARACTER_SPAN_RE.search(t).group(0).split("}{")) if CHARACTER_SPAN_RE.search(t) else 1
-                        for t in selection["targets"])
-            return "--since %s: %d range(s) in %d file(s)" % (since["ref"], count, len(selection["targets"]))
+            files = [t for t in selection["targets"] if not t.startswith("!")]
+            count = sum(len(CHARACTER_SPAN_RE.search(t).group(0).split("}{")) for t in files)
+            return "--since %s: %d range(s) in %d file(s)" % (since["ref"], count, len(files))
         return super().describe_selection(selection)
 
     def shared_target(self, target):
@@ -241,11 +354,24 @@ class StrykerNetAdapter(MutationAdapter):
                                                           quote([ctx.state_dir + "/" + BASELINE_STATE]))]
         elif (selection.get("since") or {}).get("needs_patch"):
             argv.append("--since:%s" % since_module.BASE_TAG)  # named targets with --since
+        args = list(profile.options["args"])
         if selection.get("config_file"):
             argv += ["--config-file", selection["config_file"]]
+            args = config_file_argument(args)[1]  # progon's copy of that config, not the original
         for target in selection["targets"]:
             argv += ["--mutate", absolute_pattern(target, ctx.repo_dir)]
-        argv += profile.options["args"]
+        for pattern in (selection.get("since") or {}).get("passthrough") or []:
+            argv += ["--mutate", pattern]  # the config's exclusions, which a command-line --mutate would drop
+        argv += args
+        spans = (selection.get("since") or {}).get("span_files") or []
+        for index, path in enumerate(spans):
+            # The spans were counted on the file as uploaded: a file `prepare` rewrote would get them on other code.
+            lines.append("if ! cmp -s %s %s; then printf 'progon: prepare changed %%s, whose changed lines were given "
+                         "to Stryker.NET as character spans of the file as uploaded; name it as a target or run with "
+                         "--full\\n' %s >> %s; printf '1\\n' > %s; exit 0; fi"
+                         % (quote(["%s/.progon-run/stryker-span-%d" % (ctx.repo_dir.rstrip("/"), index)]),
+                            quote([ctx.repo_dir.rstrip("/") + "/" + path]), quote([path]),
+                            quote([ctx.report_dir + "/" + STREAM]), quote([ctx.exit_file])))
         monitor = resource_text("stryker_net_progress.awk")
         lines += [
             "cat > \"$W/stryker-net-progress.awk\" <<'PROGON_AWK_EOF'",
@@ -309,23 +435,138 @@ def _local_files(profile):
     return snapshot_files(sources) if sources else {}
 
 
-def _test_project_prefix(profile):
-    """The repository-relative prefix of the test project, the workdir, when a `.csproj` or `.fsproj` lies directly
-    in it; "" otherwise (the workdir holds a stryker-config.json above the projects, or is the repository root)."""
+def _snapshot_names(src):
+    """The snapshot-relative names of the files of the local snapshot `src`, without progon's tooling directory."""
+    import os
+    names = []
+    for base, dirs, files in os.walk(src):
+        relative = os.path.relpath(base, src)
+        if relative == ".":
+            dirs[:] = [d for d in dirs if d != ".progon-run"]
+        names += [posixpath.normpath(posixpath.join(relative.replace(os.sep, "/"), f)) for f in files]
+    return names
+
+
+PROJECT_FILES = (".csproj", ".fsproj")
+
+
+def _project_dirs(files):
+    """The repository-relative directories (with a trailing `/`, "" for the root) that hold a project file."""
+    return {posixpath.dirname(name) + "/" if "/" in name else "" for name in files if name.endswith(PROJECT_FILES)}
+
+
+def _relative_to_project(path, projects):
+    """`path` relative to the deepest directory of `projects` it lies in, as Stryker.NET's `RelativePath`."""
+    owners = [d for d in projects if path.startswith(d)]
+    return path[len(max(owners, key=len)):] if owners else path
+
+
+def test_project_dirs(profile, files):
+    """The repository-relative directories of the run's test projects: the config's `test-projects` and the args'
+    `--test-project`/`-tp` (paths relative to workdir), else the workdir itself when a project file lies directly in
+    it (Stryker.NET then runs in that test project). Empty when they cannot be told: every source file is the
+    product's then."""
     prefix = targets_module.workdir_prefix(profile)
-    if not prefix:
-        return ""
-    for name in _local_files(profile):
-        if name.startswith(prefix) and "/" not in name[len(prefix):] and name.endswith((".csproj", ".fsproj")):
-            return prefix
-    return ""
+    declared = []
+    name, path = project_config(profile, files)
+    if name is not None:
+        try:
+            declared += [p for p in read_project_config(name, path).get("test-projects") or [] if isinstance(p, str)]
+        except ValueError:
+            pass
+    args = profile.options.get("args") or []
+    for index, argument in enumerate(args):
+        option, equals, inline = argument.partition("=")
+        if option in ("--test-project", "-tp"):
+            value = inline if equals else (args[index + 1] if index + 1 < len(args) else "")
+            if value:
+                declared.append(value)
+    if declared:
+        found = set()
+        for project in declared:
+            clean = posixpath.normpath(prefix + project.replace("\\", "/"))
+            directory = clean if not clean.endswith(PROJECT_FILES) else posixpath.dirname(clean)
+            found.add("" if directory in ("", ".") else directory + "/")
+        return found
+    if prefix and any(name.startswith(prefix) and "/" not in name[len(prefix):] and name.endswith(PROJECT_FILES)
+                      for name in files):
+        return {prefix}
+    return set()
 
 
-def _glob_matches(pattern, path):
-    """Whether the repository-relative target `pattern` (a path or a glob with `*`, `**`, `?`) takes `path`; `**/`
-    also stands for no directory. Close to Stryker.NET's own glob, for telling that a run has nothing to mutate."""
-    import fnmatch
-    return any(fnmatch.fnmatchcase(path, candidate) for candidate in {pattern, pattern.replace("**/", "")})
+def _glob_regex(pattern):
+    """A regular expression for a Stryker.NET (DotNet.Globbing) file glob: `**` any directories, `*` and `?` within
+    one name, `{a,b}` alternatives, `[...]` a character class."""
+    out, index = [], 0
+    while index < len(pattern):
+        char = pattern[index]
+        if pattern.startswith("**/", index):
+            out.append("(?:.*/)?")
+            index += 3
+        elif pattern.startswith("**", index):
+            out.append(".*")
+            index += 2
+        elif char == "*":
+            out.append("[^/]*")
+            index += 1
+        elif char == "?":
+            out.append("[^/]")
+            index += 1
+        elif char == "{":
+            close = pattern.find("}", index)
+            if close < 0:
+                out.append(re.escape(char))
+                index += 1
+            else:
+                out.append("(?:%s)" % "|".join(re.escape(a) for a in pattern[index + 1:close].split(",")))
+                index = close + 1
+        elif char == "[":
+            close = pattern.find("]", index)
+            if close < 0:
+                out.append(re.escape(char))
+                index += 1
+            else:
+                out.append(pattern[index:close + 1])
+                index = close + 1
+        else:
+            out.append(re.escape(char))
+            index += 1
+    return re.compile("".join(out) + r"\Z")
+
+
+def glob_matches(pattern, path):
+    """Whether the file glob `pattern` (without spans) takes `path`."""
+    return bool(_glob_regex(pattern.lstrip("!")).match(path))
+
+
+def _span_numbers(text):
+    first, last = text.strip("{}").split("..")
+    return int(first), int(last)
+
+
+def _limit(spans, patterns, names):
+    """The parts of `spans` (character intervals of one file, known by `names`: repository-relative, full and
+    project-relative) that the mutate `patterns` take: with includes, only a file one of them matches, cut to the
+    spans of the matching includes when all of them have spans; none when an exclusion without spans matches. An
+    exclusion with spans is left to Stryker.NET (it goes with the run's patterns)."""
+    includes = [p for p in patterns if not p.startswith("!")]
+    for pattern in (p for p in patterns if p.startswith("!") and not CHARACTER_SPAN_RE.search(p)):
+        if any(glob_matches(pattern[1:], name) for name in names):
+            return []
+    if not includes:
+        return spans
+    matching = [p for p in includes if any(glob_matches(CHARACTER_SPAN_RE.sub("", p), name) for name in names)]
+    if not matching:
+        return []
+    if any(not CHARACTER_SPAN_RE.search(p) for p in matching):
+        return spans
+    allowed = [_span_numbers(t) for p in matching for t in re.findall(r"\{\d+\.\.\d+\}", p)]
+    cut = []
+    for first, last in spans:
+        for low, high in allowed:
+            if max(first, low) < min(last, high):
+                cut.append((max(first, low), min(last, high)))
+    return sorted(set(cut))
 
 
 def baseline_lines(repo_dir, output, state_file, stream, exit_file):

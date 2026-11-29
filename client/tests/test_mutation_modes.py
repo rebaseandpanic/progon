@@ -504,6 +504,107 @@ class RunThroughTheCommandLineTest(ModeCase):
                 self.assertEqual((plan["selection"]["targets"], plan["selection"].get("since")), (expected, None))
 
 
+class RenameWithSincePathsTest(ModeCase):
+    """A moved file keeps its old path under since_paths, so only its edited lines are the change."""
+
+    def setUp(self):
+        super().setUp()
+        self.sample("stryker-js", 'since_paths = ["src/"]')
+        git(self.repo, "checkout", "-qb", "feature")
+        git(self.repo, "mv", "src/numbers.js", "src/moved.js")
+
+    def assert_lines(self, expected):
+        _, _, selection, since = self.resolve()
+        self.assertEqual(since["changes"], {"src/moved.js": expected})
+        self.assertEqual(since["renames"], {"src/moved.js": "src/numbers.js"})
+        self.assertIn(b"src/numbers.js", since["patch"])  # both sides of the move reach the run's patch
+        self.assertEqual(selection["targets"], ["src/moved.js:%d-%d" % tuple(r) for r in expected])
+
+    def test_an_insertion_committed_or_staged_is_only_the_inserted_line(self):
+        path = self.repo / "src" / "moved.js"
+        path.write_text(path.read_text() + "// one more line\n")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "move and add")
+        with self.subTest(stage="commit"):
+            self.assert_lines([[20, 20]])
+        git(self.repo, "reset", "-q", "--soft", "HEAD~1")  # the same move and line, staged
+        with self.subTest(stage="staged"):
+            self.assert_lines([[20, 20]])
+
+    def test_a_replaced_line_and_a_removed_line(self):
+        path = self.repo / "src" / "moved.js"
+        edit(path, "v > hi", "hi < v")  # line 5
+        git(self.repo, "add", "-A")
+        self.assert_lines([[5, 5]])
+        text = path.read_text().replace("  return 0;\n", "", 1)  # sign's last return: only removed
+        path.write_text(text)
+        git(self.repo, "add", "-A")
+        _, _, _, since = self.resolve()
+        self.assertEqual(since["renames"], {"src/moved.js": "src/numbers.js"})
+        self.assertEqual(since["changes"], {"src/moved.js": [[5, 5]]})
+
+
+class StrykerJsIncrementalOptionsTest(ModeCase):
+    def test_the_profile_cannot_name_an_incremental_file_of_its_own(self):
+        for line in ('args = ["--incremental"]', 'args = ["--incrementalFile", "saved.json"]',
+                     'args = ["--incrementalFile=saved.json"]', 'command = ["npx", "stryker", "run", "--incremental"]'):
+            with self.subTest(line=line):
+                shutil.rmtree(self.repo, ignore_errors=True)
+                self.sample("stryker-js", line)
+                code, out, err = self.check("--full")
+                self.assertEqual(code, EXIT_USAGE, out + err)
+                self.assertIn("incremental", out + err)
+
+
+class GoPackagePatternsTest(ModeCase):
+    def setUp(self):
+        super().setUp()
+        self.sample("gomutants")
+        for package in ("shape", "calculator"):
+            (self.repo / package).mkdir()
+            (self.repo / package / (package + ".go")).write_text("package %s\n\nfunc One() int {\n\treturn 1\n}\n"
+                                                                % package)
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "packages")
+        git(self.repo, "checkout", "-qb", "feature")
+        edit(self.repo / "calc" / "calc.go", "v > hi", "hi < v")
+        edit(self.repo / "shape" / "shape.go", "return 1", "return 1 + 0")
+
+    def targets(self, default, options=""):
+        self.profile.write_text(self.profile.read_text().replace("[kind.mutation.options]\n",
+                                                                 "[kind.mutation.options]\n%s\n" % options)
+                                + "[kind.mutation.selection]\ndefault = [%s]\n"
+                                % ", ".join('"%s"' % d for d in default))
+        return self.resolve()[2]["targets"]
+
+    def test_the_profiles_patterns_and_since_paths_take_one_intersection(self):
+        cases = ((["./calc"], 'since_paths = ["calc/", "shape/"]', ["./calc"]),
+                 (["./calc/..."], 'since_paths = ["calc/", "shape/"]', ["./calc"]),
+                 (["./..."], 'since_paths = ["calc/", "shape/"]', ["./calc", "./shape"]),
+                 (["./calc", "example.com/other/..."], 'since_paths = ["calc/"]', ["./calc", "example.com/other/..."]),
+                 (["./calc"], "", ["./calc"]))
+        for default, options, expected in cases:
+            with self.subTest(default=default, options=options):
+                profile_text = self.profile.read_text()
+                try:
+                    self.assertEqual(self.targets(default, options), expected)
+                finally:
+                    self.profile.write_text(profile_text)
+
+    def test_a_pattern_of_a_package_does_not_take_its_namesake(self):
+        git(self.repo, "checkout", "-q", "--", ".")
+        edit(self.repo / "calculator" / "calculator.go", "return 1", "return 1 + 0")
+        from progon.errors import NothingToMutate
+        with self.assertRaises(NothingToMutate):
+            self.targets(["./calc/..."])
+
+    def test_split_divides_the_intersection(self):
+        self.targets(["./calc", "./shape"], 'since_paths = ["calc/", "shape/"]')
+        code, out, _ = self.check("--split", "2")
+        self.assertEqual(code, 0)
+        self.assertEqual(sorted(re.findall(r"^  part \d: (\./\w+) ", out, re.M)), ["./calc", "./shape"])
+
+
 class MutmutSincePathsTest(ModeCase):
     def test_a_replaced_line_outside_since_paths_selects_nothing(self):
         self.sample("mutmut", 'since_paths = ["calc/core.py"]')
@@ -556,6 +657,11 @@ class StrykerNetDiffTest(ModeCase):
         self.assertEqual(parts, ["1", "2"])  # Extra.cs (one new range), Numbers.cs (two); no part for the tests
         code, _, err = self.check("--split", "3")
         self.assertEqual(code, EXIT_USAGE)  # two units of the product, not three
+        options, narrowing = cli._parse_run_args(["--split", "2", "--profile", str(self.profile)])
+        profile, adapter, selection, since = self.resolve("--split", "2")
+        plan = cli._plan(load_config(), profile, adapter, selection, options, narrowing, since)
+        parts = sorted(part["targets"][0].split("{")[0] for part in plan.selections)
+        self.assertEqual(parts, ["Calc/Extra.cs", "Calc/Numbers.cs"])  # what each part hands to --mutate
 
     def test_targets_that_miss_every_changed_line_are_nothing_to_mutate(self):
         self.sample("stryker-net")
@@ -597,8 +703,138 @@ class StrykerNetDiffTest(ModeCase):
                 section = sent["stryker-config"]
                 self.assertEqual((section["since"]["enabled"], "baseline" in section, section["mutation-level"]),
                                  (False, False, "Complete"))
-        run_dir = orchestrate.prepare(load_config(), *self.resolve("Calc/Numbers.cs")[:3], {})  # named targets
-        self.assertFalse((run_dir / "src" / ".progon-run" / "stryker-no-since.json").exists())
+        # Named targets: the config's own since stays, its baseline goes all the same (no state without the opt-in).
+        run_dir = orchestrate.prepare(load_config(), *self.resolve("Calc/Numbers.cs")[:3], {})
+        section = json.loads((run_dir / "src" / ".progon-run" / "stryker-no-since.json").read_text())["stryker-config"]
+        self.assertEqual((section["since"], "baseline" in section), ({"target": "main"}, False))
+
+
+class StrykerNetScopeTest(ModeCase):
+    """What a Stryker.NET diff run without named targets keeps: the changed lines, within the profile's targets and
+    the project config's mutate, never a test project's files; the config as Stryker.NET reads it."""
+
+    def setUp(self):
+        super().setUp()
+        self.sample("stryker-net")
+        (self.repo / "Calc" / "Extra.cs").write_text("namespace Calc;\n\npublic static class Extra\n{\n"
+                                                     "    public static int Twice(int v) => v * 2;\n}\n")
+        (self.repo / "Calc" / "Model.Generated.cs").write_text("namespace Calc;\n\npublic static class Model\n{\n"
+                                                               "    public static int One() => 1;\n}\n")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "more files")
+        git(self.repo, "checkout", "-qb", "feature")
+
+    def change(self, *names):
+        edits = {"Numbers.cs": ("v > hi", "hi < v"), "Extra.cs": ("v * 2", "2 * v"),
+                 "Model.Generated.cs": ("=> 1", "=> 2"),
+                 "csproj": ("<IsPackable>false</IsPackable>",
+                            "<IsPackable>false</IsPackable><Nullable>enable</Nullable>"),
+                 "NumbersTests.cs": ("namespace Calc.Tests;", "namespace Calc.Tests; // changed")}
+        for name in names:
+            path = (self.repo / "Calc.Tests" / "Calc.Tests.csproj" if name == "csproj" else
+                    self.repo / ("Calc.Tests" if name.endswith("Tests.cs") else "Calc") / name)
+            edit(path, *edits[name])
+
+    def default(self, *patterns):
+        self.profile.write_text(self.profile.read_text() + "[kind.mutation.selection]\ndefault = [%s]\n"
+                                % ", ".join('"%s"' % p for p in patterns))
+
+    def config(self, document, name="stryker-config.json", directory="Calc.Tests"):
+        import json
+        (self.repo / directory / name).write_text(document if isinstance(document, str) else json.dumps(document))
+
+    def test_the_profiles_targets_limit_the_changed_lines_and_the_split(self):
+        self.change("Numbers.cs", "Extra.cs", "csproj")
+        self.default("Calc/Numbers.cs")
+        _, _, selection, _ = self.resolve()
+        self.assertEqual(selection["targets"], ["Calc/Numbers.cs{167..187}"])  # line 11 only, not Extra.cs
+        self.assertNotIn("needs_patch", selection["since"])
+        self.assertEqual(self.resolve("--since", "main")[2]["targets"], ["Calc/Numbers.cs{167..187}"])
+        code, out, _ = self.check("--split", "2")
+        self.assertEqual(code, EXIT_USAGE)  # one unit within the profile's targets, not two parts
+        # A ranged target of the profile keeps only the part of the spans inside it.
+        self.profile.write_text(self.profile.read_text().replace('default = ["Calc/Numbers.cs"]',
+                                                                 'default = ["Calc/Numbers.cs:11-12"]'))
+        self.assertEqual(self.resolve()[2]["targets"], ["Calc/Numbers.cs{167..187}"])
+        self.profile.write_text(self.profile.read_text().replace('"Calc/Numbers.cs:11-12"', '"Calc/Numbers.cs:12-14"'))
+        code, out, _ = self.run_()
+        self.assertEqual(code, EXIT_TESTS_FAILED)  # no changed line inside 12-14
+        self.assertIn(NOTHING, out)
+
+    def test_a_named_target_keeps_stryker_nets_own_since(self):
+        self.change("Numbers.cs")
+        _, _, selection, _ = self.resolve("--since", "main", "Calc/Numbers.cs")
+        self.assertEqual((selection["targets"], selection["since"]["needs_patch"]), (["Calc/Numbers.cs"], True))
+
+    def test_the_configs_mutate_exclusions_stay(self):
+        import json
+        self.config({"stryker-config": {"mutate": ["**/*.cs", "!**/*.Generated.cs"]}})
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "config")
+        self.change("Numbers.cs", "Model.Generated.cs")
+        profile, adapter, selection, _ = self.resolve()
+        self.assertEqual(selection["targets"], ["Calc/Numbers.cs{167..187}"])
+        from progon import script
+        argv = fragment_argv(adapter.test_fragment(profile, selection, script.test_context(profile, "stryker-net",
+                                                                                           script.Paths())))
+        mutate = [argv[i + 1] for i, word in enumerate(argv) if word == "--mutate"]
+        self.assertEqual(mutate, ["/work/repo/Calc/Numbers.cs{167..187}", "!**/*.Generated.cs"])
+
+    def test_test_projects_come_from_the_config_wherever_workdir_is(self):
+        self.change("Numbers.cs", "NumbersTests.cs")
+        # Stryker.NET started in the product's directory with the test project named in its config.
+        self.profile.write_text(self.profile.read_text().replace('workdir = "Calc.Tests"', 'workdir = "Calc"'))
+        self.config({"stryker-config": {"test-projects": ["../Calc.Tests/Calc.Tests.csproj"]}}, directory="Calc")
+        _, _, selection, _ = self.resolve()
+        self.assertEqual(selection["targets"], ["Calc/Numbers.cs{167..187}"])
+        # From the repository root, the same test project named on the command line.
+        self.profile.write_text(self.profile.read_text().replace('workdir = "Calc"', 'workdir = "."').replace(
+            "[kind.mutation.options]\n",
+            '[kind.mutation.options]\nargs = ["--test-project", "Calc.Tests/Calc.Tests.csproj"]\n'))
+        _, _, selection, _ = self.resolve()
+        self.assertEqual(selection["targets"], ["Calc/Numbers.cs{167..187}"])
+
+    def test_a_config_with_comments_is_read_and_yaml_is_refused_where_progon_must_change_it(self):
+        from progon import orchestrate
+        self.change("Numbers.cs")
+        self.config('{ // the config of the team\n "stryker-config": { "since": { "target": "main" } } /* end */ }')
+        for args in ([], ["--full"]):
+            with self.subTest(args=args):
+                run_dir = orchestrate.prepare(load_config(), *self.resolve(*args)[:3], {})
+                import json
+                sent = json.loads((run_dir / "src" / ".progon-run" / "stryker-no-since.json").read_text())
+                self.assertIs(sent["stryker-config"]["since"]["enabled"], False)
+        (self.repo / "Calc.Tests" / "stryker-config.json").unlink()
+        self.config("stryker-config:\n  since:\n    target: main\n", name="stryker-config.yml")
+        self.assertEqual(self.run_()[0], EXIT_USAGE)  # the diff reads the config's mutate
+        with mock.patch("progon.orchestrate.supervise", return_value=0), \
+                mock.patch("progon.cli.auto_update", return_value=None), \
+                mock.patch("progon.server.local_transport", return_value=object()):
+            self.assertEqual(self.run_("--full")[0], EXIT_USAGE)  # the full run cannot turn its since off
+            self.assertEqual(self.run_("Calc/Numbers.cs")[0], 0)  # named targets: Stryker.NET reads it as it is
+
+    def test_a_config_file_of_the_args_is_the_one_progon_changes(self):
+        import json
+        from progon import orchestrate, script
+        self.change("Numbers.cs")
+        self.config({"stryker-config": {"since": {"target": "main"}}}, name="custom.json")
+        self.profile.write_text(self.profile.read_text().replace(
+            "[kind.mutation.options]\n", '[kind.mutation.options]\nargs = ["--config-file", "custom.json"]\n'))
+        profile, adapter, selection, _ = self.resolve("--full")
+        run_dir = orchestrate.prepare(load_config(), profile, adapter, selection, {})
+        sent = json.loads((run_dir / "src" / ".progon-run" / "stryker-no-since.json").read_text())
+        self.assertIs(sent["stryker-config"]["since"]["enabled"], False)
+        argv = fragment_argv(adapter.test_fragment(profile, selection, script.test_context(profile, "stryker-net",
+                                                                                           script.Paths())))
+        files = [argv[i + 1] for i, word in enumerate(argv) if word == "--config-file"]
+        self.assertEqual(files, ["/work/repo/.progon-run/stryker-no-since.json"])
+
+    def test_changed_lines_that_cannot_be_spans_are_a_usage_error_not_the_whole_file(self):
+        (self.repo / "Calc" / "Numbers.cs").write_bytes((self.repo / "Calc" / "Numbers.cs").read_bytes()
+                                                        + b"// \xff\xfe not text\n")
+        code, out, _ = self.check()
+        self.assertEqual(code, EXIT_USAGE)
+        self.assertNotIn(NOTHING, out)
 
 
 def load_config_profile(case, kind):
@@ -624,7 +860,8 @@ class StateOnlyForBaselineTest(ModeCase):
              "stryker-net": "stryker-net-baseline.json"}
     TARGETS = {"gomutants": "./calc", "stryker-js": "src/numbers.js", "stryker-net": "Calc/Numbers.cs"}
     # adapter: (a Killed result, a dropped result, results dropped from the kept file)
-    CHOSEN = {"gomutants": (("calc.go", 5, 7, "CONDITIONALS_NEGATION"), ("calc.go", 5, 7, "CONDITIONALS_BOUNDARY"), 13),
+    CHOSEN = {"gomutants": (("calc.go", 5, 7, "CONDITIONALS_NEGATION", ">="),
+                            ("calc.go", 5, 7, "CONDITIONALS_BOUNDARY", "<="), 13),
               "stryker-js": (("src/extra.js", "0"), ("src/numbers.js", "5"), 5),
               "stryker-net": (("Extra.cs", "1"), ("Numbers.cs", "4"), 8)}
     REWRITTEN = b'{"rewritten": true}'
@@ -644,12 +881,21 @@ class StateOnlyForBaselineTest(ModeCase):
             entry["mutants"].append(dict(copy.deepcopy(killed), id="kept-timeout", status="Timeout"))
         return json.dumps(document).encode()
 
-    def results(self, adapter, document):
-        """{identity: status} of the results in a sent or kept file."""
+    def result_list(self, adapter, document):
+        """[(identity, status)] of the results in a sent or kept file, in order, repeats kept."""
         if adapter == "gomutants":
-            return {(e["rel_file"], e["line"], e["col"], e["type"]): e["status"] for e in document["entries"]}
-        return {(f.rsplit("/", 1)[-1] if adapter == "stryker-net" else f, m["id"]): m["status"]
-                for f, info in document["files"].items() for m in info["mutants"]}
+            return [((e["rel_file"], e["line"], e["col"], e["type"], e["replacement"]), e["status"])
+                    for e in document["entries"]]
+        return [((f.rsplit("/", 1)[-1] if adapter == "stryker-net" else f, m["id"]), m["status"])
+                for f, info in document["files"].items() for m in info["mutants"]]
+
+    def results(self, adapter, document):
+        return dict(self.result_list(adapter, document))
+
+    METADATA = {"gomutants": ("schema_version", "go_module", "tool_version", "go_toolchain", "coverage_key",
+                              "coverage_profile"),
+                "stryker-js": ("schemaVersion", "thresholds", "projectRoot"),
+                "stryker-net": ("schemaVersion", "thresholds", "projectRoot")}
 
     def keep(self, adapter, data):
         kept = Path(os.environ["PROGON_HOME"]) / "state" / "demo" / "mutation"
@@ -667,6 +913,8 @@ class StateOnlyForBaselineTest(ModeCase):
         profile, tool, selection, _ = self.resolve(*args)
         options, _ = cli._parse_run_args(list(args))
         run_dir = orchestrate.prepare(load_config(), profile, tool, selection, options)
+        kept = Path(os.environ["PROGON_HOME"]) / "state" / "demo" / "mutation" / self.STATE[adapter]
+        self.kept_after_prepare = kept.read_bytes() if kept.is_file() else None  # before the run's own state is kept
         plan = store.read_json(run_dir / "plan.json")
         sent = run_dir / "src" / ".progon-run" / "state" / self.STATE[adapter]
         sent = json.loads(sent.read_text()) if sent.is_file() else None
@@ -688,7 +936,14 @@ class StateOnlyForBaselineTest(ModeCase):
             self.assertEqual((plan["state"]["restored"], sent), ([], None))
             return
         import json
+        self.assertEqual(self.kept_after_prepare, data)  # the client pruned the run's copy, never the kept file
         killed, dropped, count = self.CHOSEN[adapter]
+        before_document = json.loads(data)
+        allowed = ("KILLED", "TIMED OUT") if adapter == "gomutants" else ("Killed", "Timeout")
+        self.assertEqual(self.result_list(adapter, sent),
+                         [r for r in self.result_list(adapter, before_document) if r[1] in allowed])
+        for key in self.METADATA[adapter]:
+            self.assertEqual(sent.get(key), before_document.get(key), key)
         results = self.results(adapter, sent)
         self.assertEqual(sorted(set(results.values())), ["KILLED", "TIMED OUT"] if adapter == "gomutants"
                          else ["Killed", "Timeout"])
@@ -752,7 +1007,8 @@ class StateOnlyForBaselineTest(ModeCase):
 
     def test_a_kept_file_that_is_not_json_or_not_of_the_tools_shape_is_neither_sent_nor_restored(self):
         cases = {"gomutants": (b'{"entries": [cut off', b'[1, 2]', b'{"entries": {}}'),
-                 "stryker-js": (b'{"files": [{}]}', b'[]'), "stryker-net": (b'{"files": {"a.cs": []}}',)}
+                 "stryker-js": (b'{"files": [{}]}', b'[]', b'{"files": {"a.js": {}}}'),
+                 "stryker-net": (b'{"files": {"a.cs": []}}', b'{"files": {"a.cs": {}}}')}
         for adapter, contents in cases.items():
             shutil.rmtree(self.repo, ignore_errors=True)
             self.sample(adapter)
@@ -811,6 +1067,78 @@ class StateOnlyForBaselineTest(ModeCase):
                 calls = log.read_text().split()
                 self.assertEqual(calls[:2], ["baseline", "dump"])  # the tests without a mutation, in both runs
                 self.assertEqual((work / "W" / "cosmic-ray-files.json").is_file(), baseline)  # the fingerprint
+
+    def test_cosmic_ray_carries_the_kept_killed_results_into_the_new_session_only_with_baseline(self):
+        import json
+        import sqlite3
+        from progon import orchestrate, script
+        from progon.adapters import cosmic_ray_run
+        from tests.test_cosmic_ray_adapter import FAKE_CONFIG
+        fixture = Path(__file__).parent / "fixtures" / "mutation" / "cosmic-ray"
+        self.sample("cosmic-ray")
+        # The session `cosmic-ray init` makes: the kept session's mutations under new job ids, without results.
+        fresh = self.root / "init.sqlite"
+        shutil.copyfile(fixture / "cosmic-ray-session.sqlite", fresh)
+        with sqlite3.connect(fresh) as connection:
+            connection.execute("delete from work_results")
+            for (job,) in connection.execute("select job_id from work_items").fetchall():
+                connection.execute("update mutation_specs set job_id = ? where job_id = ?", ("new-" + job, job))
+                connection.execute("update work_items set job_id = ? where job_id = ?", ("new-" + job, job))
+        query = ("select s.start_pos_row, s.operator_name, r.test_outcome from work_results r "
+                 "join mutation_specs s on s.job_id = r.job_id")
+        with sqlite3.connect(fixture / "cosmic-ray-session.sqlite") as connection:
+            kept_killed = sorted(r for r in connection.execute(query) if r[2] == "KILLED")
+            survived = next(r for r in connection.execute(query) if r[2] == "SURVIVED")
+        self.assertTrue(kept_killed)
+        tools = self.root / "tools"
+        (tools / "bin").mkdir(parents=True)
+        (tools / "lib" / "cosmic_ray").mkdir(parents=True)
+        (tools / "lib" / "cosmic_ray" / "__init__.py").write_text("")
+        (tools / "lib" / "cosmic_ray" / "config.py").write_text(FAKE_CONFIG)
+        # `cosmic-ray`: init writes the fresh session; exec records the results it finds before it would run.
+        (tools / "bin" / "cosmic-ray").write_text(
+            '#!/bin/sh\nwhile [ "${1#-}" != "$1" ]; do shift; done\necho "$1" >> "$STUB_LOG"\ncase "$1" in\n'
+            '  init) cp "$STUB_INIT" "$3" ;;\n'
+            '  exec) python3 -c \'import json, sqlite3, sys; print(json.dumps(sorted(sqlite3.connect(sys.argv[1])'
+            '.execute(sys.argv[2]).fetchall())))\' "$3" "$STUB_QUERY" > "$STUB_SEEN" ;;\n'
+            '  dump) case "$2" in *baseline*) printf \'%s\\n\' "$STUB_BASELINE" ;; esac ;;\nesac\nexit 0\n')
+        (tools / "bin" / "cosmic-ray").chmod(0o755)
+        for baseline in (True, False):
+            with self.subTest(baseline=baseline):
+                args = ["--full", "--baseline"] if baseline else ["--full"]
+                profile, tool, selection, _ = self.resolve(*args)
+                run_dir = orchestrate.prepare(load_config(), profile, tool, selection, cli._parse_run_args(args)[0])
+                src = run_dir / "src"
+                work = self.root / ("work-%s" % baseline)
+                for name in ("W", "P", "results/progon", "state"):
+                    (work / name).mkdir(parents=True)
+                state_dir = None
+                if baseline:
+                    # The kept session, measured on this very tree: its fingerprint is the one the run computes.
+                    state_dir = str(work / "state")
+                    shutil.copyfile(fixture / "cosmic-ray-session.sqlite", work / "state" / "cosmic-ray-session.sqlite")
+                    (work / "P" / "prepare.env").write_text("")
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        cosmic_ray_run.fingerprint(str(src), str(src / ".progon-run" / "cosmic-ray-settings.json"),
+                                                   str(work / "P" / "prepare.env"),
+                                                   str(work / "state" / "cosmic-ray-files.json"))
+                paths = script.Paths(repo=str(src), results=str(work / "results"), scratch=str(work / "W"))
+                fragment = tool.test_fragment(profile, selection, script.test_context(profile, "cosmic-ray", paths,
+                                                                                      state_dir=state_dir))
+                seen = work / "seen.json"
+                env = dict(os.environ, PATH="%s:%s" % (tools / "bin", os.environ["PATH"]),
+                           PYTHONPATH=str(tools / "lib"),
+                           STUB_LOG=str(work / "log"), STUB_INIT=str(fresh), STUB_SEEN=str(seen), STUB_QUERY=query,
+                           STUB_BASELINE=json.dumps(json.loads((fixture / "baseline.jsonl").read_text())))
+                subprocess.run(["sh", "-c", "set -u; W=%s; P=%s; cd %s\n%s" % (work / "W", work / "P", src, fragment)],
+                               env=env, capture_output=True, timeout=60, check=True)
+                self.assertEqual((work / "log").read_text().split(), ["baseline", "dump", "init", "exec", "dump"])
+                carried = sorted(tuple(r) for r in json.loads(seen.read_text()))
+                if baseline:
+                    self.assertEqual(carried, kept_killed)  # every kept Killed result, before exec runs anything
+                    self.assertNotIn(tuple(survived), carried)
+                else:
+                    self.assertEqual(carried, [])
 
     def test_baseline_for_mutmut_is_refused(self):
         self.sample("mutmut")

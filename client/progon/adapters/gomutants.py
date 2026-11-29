@@ -81,14 +81,19 @@ class GomutantsAdapter(MutationAdapter):
         if not packages:
             raise NothingToMutate("gomutants: no changed Go source lines since %s under workdir %s (test files, "
                                   "testdata, vendor and other files are not mutated)" % (since["ref"], profile.workdir))
-        if not selection.get("lines") and not any(_pattern_matches(target, directory) for target in selection["targets"]
-                                                  for directory in packages):
-            raise NothingToMutate("gomutants: no changed Go package since %s in %s (changed: %s)"
-                                  % (since["ref"], " ".join(selection["targets"]),
-                                     ", ".join(_pattern(d) for d in sorted(packages))))
-        if profile.options["since_paths"] and selection["targets"] == profile.selection["default"]:
-            # since_paths: only the packages of the product's own directories, not every package with a change.
-            selection["targets"] = [_pattern(d) for d in sorted(go_packages(changed, lambda _: 1))]
+        if not selection.get("lines"):
+            # One intersection of the run's package patterns and the changed packages, for the check, the targets
+            # and --split alike. A pattern of another form (an import path) only the go tool resolves: it is kept,
+            # and never counted as a match.
+            unknown = [t for t in selection["targets"] if _pattern_matches(t, "") is None]
+            matched = sorted(d for d in packages if any(_pattern_matches(t, d) for t in selection["targets"]))
+            if not matched and not unknown:
+                raise NothingToMutate("gomutants: no changed Go package since %s in %s (changed: %s)"
+                                      % (since["ref"], " ".join(selection["targets"]),
+                                         ", ".join(_pattern(d) for d in sorted(packages))))
+            if profile.options["since_paths"] and selection.get("mode") != "targets":
+                # since_paths: only the changed packages the profile's patterns take, not every changed package.
+                selection["targets"] = [_pattern(d) for d in matched] + unknown
         selection["since"] = {"ref": since["ref"], "base": since["base"], "needs_patch": True,
                               "files": sorted(name for name in changed if _is_source(name))}
         if selection.get("lines"):
@@ -324,8 +329,8 @@ def go_packages(files, weigh):
 
 def _pattern_matches(target, directory):
     """Whether the package pattern `target` (as `./...`, `./dir/...`, `./dir` or `.`, relative to workdir) takes the
-    package in `directory`; True for a pattern of another form, which only the go tool resolves."""
-    if target == "./..." or target == "...":
+    package in `directory`; None for a pattern of another form (an import path), which only the go tool resolves."""
+    if target == "./...":
         return True
     if target.startswith("./") and target.endswith("/..."):
         root = posixpath.normpath(target[2:-4])
@@ -333,7 +338,7 @@ def _pattern_matches(target, directory):
     if target == "." or (target.startswith("./") and "..." not in target):
         clean = posixpath.normpath(target)
         return directory == ("" if clean == "." else clean)
-    return True
+    return None
 
 
 def _pattern(directory):

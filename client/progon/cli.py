@@ -154,15 +154,16 @@ def _resolve(config, project, kind, options, narrowing):
         selection = _check_targets(profile, adapter, selection)
     _check_mode_flags(profile, adapter, options, narrowing)  # before the diff: a wrong flag is never "nothing to do"
     since = _since(profile, adapter, options, narrowing, secret)
+    if adapter.kind == "mutation":
+        # What decides the run's mutants, for an adapter that must keep a tool's own config from changing it, and
+        # tell the profile's targets from named ones.
+        selection["mode"] = "targets" if narrowing else "diff" if since is not None else "full"
     if since is not None:
         selection = adapter.apply_since(selection, since, profile)
         from .since import refuse_secret_in_patch, sends_patch
         if sends_patch(selection):
             refuse_secret_in_patch(profile, since, secret)  # exactly the patch that goes into the snapshot
         options["since_patch"] = since["patch"]
-    if adapter.kind == "mutation":
-        # What decides the run's mutants, for an adapter that must keep a tool's own config from changing it.
-        selection["mode"] = "targets" if narrowing else "diff" if since is not None else "full"
     if _baseline(profile, adapter, options, narrowing):
         selection["baseline"] = True  # the tool's kept state is reused and kept (progon.state)
     return profile, adapter, selection, since
@@ -193,7 +194,7 @@ def _since(profile, adapter, options, narrowing, secret):
                                   % (since["base"][:12], ref, ", ".join(paths)))
         # Every product of the change set from the same files: the patch a tool asks git for (gomutants
         # --changed-since), the removed lines (mutmut), the line ranges; a moved file keeps its old path.
-        moved = {old for name in kept for old, _, _ in since.get("removed", {}).get(name, [])}
+        moved = {since["renames"][name] for name in kept if name in since.get("renames", {})}
         since = since_module.compute(profile, ref, secret, only=kept | moved)
         since["implicit"] = implicit
     if not since["changes"] and not since.get("deletions"):

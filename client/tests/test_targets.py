@@ -2,6 +2,7 @@
 
 import shutil
 import tempfile
+import subprocess
 import unittest
 from pathlib import Path
 
@@ -237,8 +238,15 @@ class SincePathsTest(unittest.TestCase):
             since["changes"], Profile(), ["svc/"])), Profile(since_paths=["svc/"]))
         self.assertEqual(selection["targets"], ["./svc/a"])
         net_since = {"ref": "main", "base": "abc", "changes": {"src/App/A.cs": [[1, 3]]}}
-        selection = StrykerNetAdapter().apply_since({"targets": []}, net_since, Profile("src/App", ["src/"]))
-        self.assertEqual(selection["targets"], ["src/App/A.cs"])
+        repo = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, repo)
+        (repo / "src" / "App").mkdir(parents=True)
+        (repo / "src" / "App" / "A.cs").write_text("x;\n" * 5)
+        subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
+        profile = Profile("src/App", ["src/"])
+        profile.sources = [{"repo": repo, "dest": ".", "exclude": []}]
+        selection = StrykerNetAdapter().apply_since({"targets": []}, net_since, profile)
+        self.assertEqual(selection["targets"], ["src/App/A.cs{0..9}"])  # lines 1-3 of 3-character lines
 
 
 class StrykerNetLineRangeTest(unittest.TestCase):
@@ -329,7 +337,7 @@ class StrykerNetLineRangeTest(unittest.TestCase):
         since = {"ref": "main", "base": "abc", "changes": {"src/App/Auth/X.cs": [[1, 3]]}}
         profile = Profile("src/App")
         profile.options["since_paths"] = ["src/"]
-        after = adapter.apply_since(dict(selection), since, profile)
+        after = adapter.apply_since(dict(selection, mode="targets"), since, profile)  # named on the command line
         self.assertEqual(after["targets"], ["src/App/Auth/X.cs{0..3}", "src/App/Auth/X.cs{6..9}",
                                             "!src/App/Auth/Y.cs{3..8}"])
 

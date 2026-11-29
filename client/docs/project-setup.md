@@ -262,10 +262,14 @@ connect to `1.1.1.1:443` must fail. Real tokens and real endpoints never go into
   targets mutate exactly the targets; `--full` everything. A diff with nothing to mutate is `NOT GREEN (nothing to
   mutate)`, exit 1, no VM; `--full --baseline` (or `options.baseline = true` with `--full`) reuses the tool's
   kept results of earlier full runs: Killed and Timeout for gomutants, StrykerJS and Stryker.NET, Killed for
-  Cosmic Ray (its stream says how many); survivors are always tested again), no other run keeps state. In the diff a moved file counts only its edited lines; with `--split`
-  and no named targets the parts come from the diff, StrykerJS always takes the diff's ranges; what `prepare` rewrites is on both sides of the diff, not part of the change;
-  gomutants, Stryker.NET and Cosmic Ray need git in the image, and a change that does not revert on the snapshot fails at
-  stage `since`),
+  Cosmic Ray, whose timeouts are stored as killed and come back as Timeout (its stream says how many); survivors are
+  always tested again; no other run keeps state. In the diff a moved file counts only its edited lines; with `--split`
+  and no named targets the parts come from the diff, StrykerJS always takes the diff's ranges; Stryker.NET gets the
+  changed lines as character spans (within the profile's targets and the config's `mutate`), and a file `prepare`
+  rewrites stops such a run; for gomutants and Cosmic Ray what `prepare` rewrites is on both sides of the diff, not
+  part of the change; gomutants and Cosmic Ray need git in the image (Stryker.NET only for named targets with
+  `--since` and for `--baseline`), and a change that does not revert on the snapshot fails at stage `since`.
+  StrykerJS's incremental options are progon's: `options.args` with `--incremental` or `--incrementalFile` is refused),
   `--split N|auto` (parallel runs as one group; `auto` picks N from the speed of the earlier runs),
   `progon show <run> --survived`. Targets are checked before any grant: one that matches no file fails at once,
   also in `progon check`; paths work as `src/Auth/X.cs` and as `Auth/X.cs` (relative to `workdir`; Stryker.NET gets them as full

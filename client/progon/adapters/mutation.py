@@ -90,13 +90,11 @@ def prune_mte_report(document):
     """Drop every mutant of a mutation-testing-elements report whose status is not in REUSED_STATUSES. ValueError for
     a document that is not such a report (`files` not an object of files with a list of mutants)."""
     files = document.get("files")
-    if not isinstance(files, dict) or not all(isinstance(entry, dict) and isinstance(entry.get("mutants", []), list)
+    if not isinstance(files, dict) or not all(isinstance(entry, dict) and isinstance(entry.get("mutants"), list)
                                               for entry in files.values()):
-        raise ValueError("not a mutation-testing-elements report")
+        raise ValueError("not a mutation-testing-elements report")  # its schema requires a list of mutants per file
     dropped = 0
     for entry in files.values():
-        if "mutants" not in entry:
-            continue
         kept = [m for m in entry["mutants"] if isinstance(m, dict) and m.get("status") in REUSED_STATUSES]
         dropped += len(entry["mutants"]) - len(kept)
         entry["mutants"] = kept
