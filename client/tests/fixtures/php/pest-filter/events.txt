@@ -1,68 +1,68 @@
-Test Runner Configured
-PHPUnit Started (PHPUnit 13.4.7 using PHP 8.6.0 (cli) on Linux)
-Test Runner Configured
-Bootstrap Finished (/work/repo/vendor/autoload.php)
-Event Facade Sealed
-Data Provider Method Called (P\Tests\Unit\CalcTest::__pest_evaluable_it_halves_dataset for test method P\Tests\Unit\CalcTest::__pest_evaluable_it_halves)
-Data Provider Method Finished for P\Tests\Unit\CalcTest::__pest_evaluable_it_halves:
-- P\Tests\Unit\CalcTest::__pest_evaluable_it_halves_dataset
-Data Provider Method Called (P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles_dataset for test method P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles)
-Data Provider Method Finished for P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles:
-- P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles_dataset
-Test Suite Loaded (19 tests)
-Test Runner Started
-Test Suite Sorted
-Test Suite Filtered (3 tests)
-Test Runner Execution Started (3 tests)
-Test Suite Started (/work/repo/phpunit.xml, 3 tests)
-Test Suite Started (unit, 3 tests)
-Test Suite Started (P\Tests\Unit\CalcTest, 3 tests)
-Before First Test Method Called (P\Tests\Unit\CalcTest::setUpBeforeClass)
-Before First Test Method Finished:
-- P\Tests\Unit\CalcTest::setUpBeforeClass
-Test Suite for Test Method with Data Provider Started (P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles, 3 data sets)
-Test Preparation Started (P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles#(1, 2))
-Before Test Method Called (P\Tests\Unit\CalcTest::setUp)
-Before Test Method Finished:
-- P\Tests\Unit\CalcTest::setUp
-Test Prepared (P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles#(1, 2))
-Post Condition Method Called (P\Tests\Unit\CalcTest::__MarkTestIncompleteIfSnapshotHaveChanged)
-Post Condition Method Finished:
-- P\Tests\Unit\CalcTest::__MarkTestIncompleteIfSnapshotHaveChanged
-After Test Method Called (P\Tests\Unit\CalcTest::tearDown)
-After Test Method Finished:
-- P\Tests\Unit\CalcTest::tearDown
-Test Passed (P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles#(1, 2))
-Test Finished (P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles#(1, 2))
-Test Preparation Started (P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles#(2, 5))
-Before Test Method Called (P\Tests\Unit\CalcTest::setUp)
-Before Test Method Finished:
-- P\Tests\Unit\CalcTest::setUp
-Test Prepared (P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles#(2, 5))
-Test Failed (P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles#(2, 5))
-Failed asserting that 4 is identical to 5.
-After Test Method Called (P\Tests\Unit\CalcTest::tearDown)
-After Test Method Finished:
-- P\Tests\Unit\CalcTest::tearDown
-Test Finished (P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles#(2, 5))
-Test Preparation Started (P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles#(3, 6))
-Before Test Method Called (P\Tests\Unit\CalcTest::setUp)
-Before Test Method Finished:
-- P\Tests\Unit\CalcTest::setUp
-Test Prepared (P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles#(3, 6))
-Test Skipped (P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles#(3, 6))
-three is skipped
-After Test Method Called (P\Tests\Unit\CalcTest::tearDown)
-After Test Method Finished:
-- P\Tests\Unit\CalcTest::tearDown
-Test Finished (P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles#(3, 6))
-Test Suite for Test Method with Data Provider Finished (P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles, 3 data sets)
-After Last Test Method Called (P\Tests\Unit\CalcTest::tearDownAfterClass)
-After Last Test Method Finished:
-- P\Tests\Unit\CalcTest::tearDownAfterClass
-Test Suite Finished (P\Tests\Unit\CalcTest, 3 tests)
-Test Suite Finished (unit, 3 tests)
-Test Suite Finished (/work/repo/phpunit.xml, 3 tests)
-Test Runner Execution Finished
-Test Runner Finished
-PHPUnit Finished (Shell Exit Code: 1)
+[00:00:00.008201682 / 00:00:00.008201682] [6175032 bytes] Test Runner Configured
+[00:00:00.017152083 / 00:00:00.008950401] [7946960 bytes] PHPUnit Started (PHPUnit 13.4.7 using PHP 8.6.0 (cli) on Linux)
+[00:00:00.018435646 / 00:00:00.001283563] [7974024 bytes] Test Runner Configured
+[00:00:00.020142799 / 00:00:00.001707153] [8289552 bytes] Bootstrap Finished (/work/repo/vendor/autoload.php)
+[00:00:00.024260637 / 00:00:00.004117838] [8968256 bytes] Event Facade Sealed
+[00:00:00.032903353 / 00:00:00.008642716] [11192848 bytes] Data Provider Method Called (P\Tests\Unit\CalcTest::__pest_evaluable_it_halves_dataset for test method P\Tests\Unit\CalcTest::__pest_evaluable_it_halves)
+[00:00:00.033061457 / 00:00:00.000158104] [11207064 bytes] Data Provider Method Finished for P\Tests\Unit\CalcTest::__pest_evaluable_it_halves:
+                                                           - P\Tests\Unit\CalcTest::__pest_evaluable_it_halves_dataset
+[00:00:00.033313387 / 00:00:00.000251930] [11248048 bytes] Data Provider Method Called (P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles_dataset for test method P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles)
+[00:00:00.033513551 / 00:00:00.000200164] [11277584 bytes] Data Provider Method Finished for P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles:
+                                                           - P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles_dataset
+[00:00:00.035639986 / 00:00:00.002126435] [11657560 bytes] Test Suite Loaded (19 tests)
+[00:00:00.036183540 / 00:00:00.000543554] [11855192 bytes] Test Runner Started
+[00:00:00.036370338 / 00:00:00.000186798] [11855192 bytes] Test Suite Sorted
+[00:00:00.036802163 / 00:00:00.000431825] [11855192 bytes] Test Suite Filtered (3 tests)
+[00:00:00.036887051 / 00:00:00.000084888] [11855192 bytes] Test Runner Execution Started (3 tests)
+[00:00:00.036987178 / 00:00:00.000100127] [11855192 bytes] Test Suite Started (/work/repo/phpunit.xml, 3 tests)
+[00:00:00.037179507 / 00:00:00.000192329] [11855192 bytes] Test Suite Started (unit, 3 tests)
+[00:00:00.037312725 / 00:00:00.000133218] [11861840 bytes] Test Suite Started (P\Tests\Unit\CalcTest, 3 tests)
+[00:00:00.037586535 / 00:00:00.000273810] [11897176 bytes] Before First Test Method Called (P\Tests\Unit\CalcTest::setUpBeforeClass)
+[00:00:00.037612715 / 00:00:00.000026180] [11897176 bytes] Before First Test Method Finished:
+                                                           - P\Tests\Unit\CalcTest::setUpBeforeClass
+[00:00:00.037712711 / 00:00:00.000099996] [11897176 bytes] Test Suite for Test Method with Data Provider Started (P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles, 3 data sets)
+[00:00:00.038475815 / 00:00:00.000763104] [11994464 bytes] Test Preparation Started (P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles#(1, 2))
+[00:00:00.039294440 / 00:00:00.000818625] [12067400 bytes] Before Test Method Called (P\Tests\Unit\CalcTest::setUp)
+[00:00:00.039325318 / 00:00:00.000030878] [12067400 bytes] Before Test Method Finished:
+                                                           - P\Tests\Unit\CalcTest::setUp
+[00:00:00.039350736 / 00:00:00.000025418] [12024000 bytes] Test Prepared (P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles#(1, 2))
+[00:00:00.041460530 / 00:00:00.002109794] [12641408 bytes] Post Condition Method Called (P\Tests\Unit\CalcTest::__MarkTestIncompleteIfSnapshotHaveChanged)
+[00:00:00.041501086 / 00:00:00.000040556] [12641408 bytes] Post Condition Method Finished:
+                                                           - P\Tests\Unit\CalcTest::__MarkTestIncompleteIfSnapshotHaveChanged
+[00:00:00.041671574 / 00:00:00.000170488] [12641408 bytes] After Test Method Called (P\Tests\Unit\CalcTest::tearDown)
+[00:00:00.041703973 / 00:00:00.000032399] [12641408 bytes] After Test Method Finished:
+                                                           - P\Tests\Unit\CalcTest::tearDown
+[00:00:00.041731344 / 00:00:00.000027371] [12641408 bytes] Test Passed (P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles#(1, 2))
+[00:00:00.041985729 / 00:00:00.000254385] [12641408 bytes] Test Finished (P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles#(1, 2))
+[00:00:00.042119067 / 00:00:00.000133338] [12641408 bytes] Test Preparation Started (P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles#(2, 5))
+[00:00:00.042196572 / 00:00:00.000077505] [12641408 bytes] Before Test Method Called (P\Tests\Unit\CalcTest::setUp)
+[00:00:00.042225776 / 00:00:00.000029204] [12641408 bytes] Before Test Method Finished:
+                                                           - P\Tests\Unit\CalcTest::setUp
+[00:00:00.042252827 / 00:00:00.000027051] [12561520 bytes] Test Prepared (P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles#(2, 5))
+[00:00:00.044088019 / 00:00:00.001835192] [13070504 bytes] Test Failed (P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles#(2, 5))
+                                                           Failed asserting that 4 is identical to 5.
+[00:00:00.044250903 / 00:00:00.000162884] [13070504 bytes] After Test Method Called (P\Tests\Unit\CalcTest::tearDown)
+[00:00:00.044277082 / 00:00:00.000026179] [13070504 bytes] After Test Method Finished:
+                                                           - P\Tests\Unit\CalcTest::tearDown
+[00:00:00.044335091 / 00:00:00.000058009] [13070504 bytes] Test Finished (P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles#(2, 5))
+[00:00:00.044411273 / 00:00:00.000076182] [13070504 bytes] Test Preparation Started (P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles#(3, 6))
+[00:00:00.044464081 / 00:00:00.000052808] [13070504 bytes] Before Test Method Called (P\Tests\Unit\CalcTest::setUp)
+[00:00:00.044483546 / 00:00:00.000019465] [13070504 bytes] Before Test Method Finished:
+                                                           - P\Tests\Unit\CalcTest::setUp
+[00:00:00.044502332 / 00:00:00.000018786] [12962512 bytes] Test Prepared (P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles#(3, 6))
+[00:00:00.044622856 / 00:00:00.000120524] [13032280 bytes] Test Skipped (P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles#(3, 6))
+                                                           three is skipped
+[00:00:00.044678520 / 00:00:00.000055664] [13032280 bytes] After Test Method Called (P\Tests\Unit\CalcTest::tearDown)
+[00:00:00.044696153 / 00:00:00.000017633] [13032280 bytes] After Test Method Finished:
+                                                           - P\Tests\Unit\CalcTest::tearDown
+[00:00:00.044753089 / 00:00:00.000056936] [13032280 bytes] Test Finished (P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles#(3, 6))
+[00:00:00.044795118 / 00:00:00.000042029] [13032280 bytes] Test Suite for Test Method with Data Provider Finished (P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles, 3 data sets)
+[00:00:00.044850872 / 00:00:00.000055754] [13032280 bytes] After Last Test Method Called (P\Tests\Unit\CalcTest::tearDownAfterClass)
+[00:00:00.044871220 / 00:00:00.000020348] [13032280 bytes] After Last Test Method Finished:
+                                                           - P\Tests\Unit\CalcTest::tearDownAfterClass
+[00:00:00.044888030 / 00:00:00.000016810] [13032280 bytes] Test Suite Finished (P\Tests\Unit\CalcTest, 3 tests)
+[00:00:00.045035456 / 00:00:00.000147426] [13032280 bytes] Test Suite Finished (unit, 3 tests)
+[00:00:00.045070972 / 00:00:00.000035516] [13032280 bytes] Test Suite Finished (/work/repo/phpunit.xml, 3 tests)
+[00:00:00.045095909 / 00:00:00.000024937] [13032280 bytes] Test Runner Execution Finished
+[00:00:00.046492182 / 00:00:00.001396273] [13389280 bytes] Test Runner Finished
+[00:00:00.046909119 / 00:00:00.000416937] [14717296 bytes] PHPUnit Finished (Shell Exit Code: 1)

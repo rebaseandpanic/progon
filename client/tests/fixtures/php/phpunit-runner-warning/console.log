@@ -3,15 +3,15 @@ PHPUnit 13.4.8 by Sebastian Bergmann and contributors.
 Runtime:       PHP 8.6.0
 Configuration: /work/repo/phpunit.xml
 
-##teamcity[testCount count='1' flowId='122']
-##teamcity[testSuiteStarted name='/work/repo/phpunit.xml' flowId='122']
-##teamcity[testSuiteStarted name='unit' flowId='122']
-##teamcity[testSuiteStarted name='Sample\Tests\Unit\CalcTest' locationHint='php_qn:///work/repo/tests/Unit/CalcTest.php::\Sample\Tests\Unit\CalcTest' flowId='122']
-##teamcity[testStarted name='testAdds' locationHint='php_qn:///work/repo/tests/Unit/CalcTest.php::\Sample\Tests\Unit\CalcTest::testAdds' flowId='122']
-##teamcity[testFinished name='testAdds' duration='0' flowId='122']
-##teamcity[testSuiteFinished name='Sample\Tests\Unit\CalcTest' flowId='122']
-##teamcity[testSuiteFinished name='unit' flowId='122']
-##teamcity[testSuiteFinished name='/work/repo/phpunit.xml' flowId='122']
+##teamcity[testCount count='1' flowId='127']
+##teamcity[testSuiteStarted name='/work/repo/phpunit.xml' flowId='127']
+##teamcity[testSuiteStarted name='unit' flowId='127']
+##teamcity[testSuiteStarted name='Sample\Tests\Unit\CalcTest' locationHint='php_qn:///work/repo/tests/Unit/CalcTest.php::\Sample\Tests\Unit\CalcTest' flowId='127']
+##teamcity[testStarted name='testAdds' locationHint='php_qn:///work/repo/tests/Unit/CalcTest.php::\Sample\Tests\Unit\CalcTest::testAdds' flowId='127']
+##teamcity[testFinished name='testAdds' duration='0' flowId='127']
+##teamcity[testSuiteFinished name='Sample\Tests\Unit\CalcTest' flowId='127']
+##teamcity[testSuiteFinished name='unit' flowId='127']
+##teamcity[testSuiteFinished name='/work/repo/phpunit.xml' flowId='127']
 Time: 00:00.001, Memory: 20.00 MB
 
 There was 1 PHPUnit test runner warning:

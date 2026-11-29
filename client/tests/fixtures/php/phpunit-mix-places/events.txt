@@ -1,0 +1,18 @@
+[00:00:00.000083385 / 00:00:00.000083385] [2960704 bytes] PHPUnit Started (PHPUnit 13.4.8 using PHP 8.6.0 (cli) on Linux)
+[00:00:00.068041489 / 00:00:00.067958104] [18637512 bytes] Test Runner Configured
+[00:00:00.068096902 / 00:00:00.000055413] [18637512 bytes] Bootstrap Finished (/work/repo/vendor/autoload.php)
+[00:00:00.068550890 / 00:00:00.000453988] [18637512 bytes] Event Facade Sealed
+[00:00:00.069589190 / 00:00:00.001038300] [18919288 bytes] Test Suite Loaded (1 test)
+[00:00:00.069684828 / 00:00:00.000095638] [18930504 bytes] Test Runner Started
+[00:00:00.069727688 / 00:00:00.000042860] [18931104 bytes] Test Suite Sorted
+[00:00:00.069766742 / 00:00:00.000039054] [18931336 bytes] Test Runner Execution Started (1 test)
+[00:00:00.069795575 / 00:00:00.000028833] [18931336 bytes] Test Suite Started (Sample\Tests\Mix\PlacesTest, 1 test)
+[00:00:00.069981282 / 00:00:00.000185707] [18985048 bytes] Test Preparation Started (Sample\Tests\Mix\PlacesTest::testThrowsInTheLibrary)
+[00:00:00.070059699 / 00:00:00.000078417] [18957856 bytes] Test Prepared (Sample\Tests\Mix\PlacesTest::testThrowsInTheLibrary)
+[00:00:00.070210861 / 00:00:00.000151162] [18996712 bytes] Test Errored (Sample\Tests\Mix\PlacesTest::testThrowsInTheLibrary)
+                                                           the library failed
+[00:00:00.070354009 / 00:00:00.000143148] [18996712 bytes] Test Finished (Sample\Tests\Mix\PlacesTest::testThrowsInTheLibrary)
+[00:00:00.070412348 / 00:00:00.000058339] [18996712 bytes] Test Suite Finished (Sample\Tests\Mix\PlacesTest, 1 test)
+[00:00:00.070452823 / 00:00:00.000040475] [18996712 bytes] Test Runner Execution Finished
+[00:00:00.070571995 / 00:00:00.000119172] [18996712 bytes] Test Runner Finished
+[00:00:00.070682723 / 00:00:00.000110728] [18996712 bytes] PHPUnit Finished (Shell Exit Code: 2)

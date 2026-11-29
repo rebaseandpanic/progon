@@ -1,0 +1,36 @@
+[00:00:00.000060113 / 00:00:00.000060113] [2961008 bytes] PHPUnit Started (PHPUnit 13.4.8 using PHP 8.6.0 (cli) on Linux)
+[00:00:00.057309108 / 00:00:00.057248995] [18637600 bytes] Test Runner Configured
+[00:00:00.057368349 / 00:00:00.000059241] [18637600 bytes] Bootstrap Finished (/work/repo/vendor/autoload.php)
+[00:00:00.057981444 / 00:00:00.000613095] [18637600 bytes] Event Facade Sealed
+[00:00:00.059353537 / 00:00:00.001372093] [18937480 bytes] Data Provider Method Called (Sample\Tests\Unit\CalcTest::halves for test method Sample\Tests\Unit\CalcTest::testHalves)
+[00:00:00.059405495 / 00:00:00.000051958] [18939288 bytes] Data Provider Method Finished for Sample\Tests\Unit\CalcTest::testHalves:
+                                                           - Sample\Tests\Unit\CalcTest::halves
+[00:00:00.059506965 / 00:00:00.000101470] [18951376 bytes] Data Provider Method Called (Sample\Tests\Unit\CalcTest::doubles for test method Sample\Tests\Unit\CalcTest::testDoubles)
+[00:00:00.059531010 / 00:00:00.000024045] [18952320 bytes] Data Provider Method Finished for Sample\Tests\Unit\CalcTest::testDoubles:
+                                                           - Sample\Tests\Unit\CalcTest::doubles
+[00:00:00.061133684 / 00:00:00.001602674] [19317024 bytes] Test Suite Loaded (31 tests)
+[00:00:00.061216057 / 00:00:00.000082373] [19317024 bytes] Test Runner Started
+[00:00:00.061312027 / 00:00:00.000095970] [19318568 bytes] Test Suite Sorted
+[00:00:00.061477145 / 00:00:00.000165118] [19319184 bytes] Test Suite Filtered (2 tests)
+[00:00:00.061570269 / 00:00:00.000093124] [19319184 bytes] Test Runner Execution Started (2 tests)
+[00:00:00.061693240 / 00:00:00.000122971] [19319184 bytes] Test Suite Started (/work/repo/phpunit.xml, 2 tests)
+[00:00:00.061828622 / 00:00:00.000135382] [19320120 bytes] Test Suite Started (mix, 2 tests)
+[00:00:00.061882042 / 00:00:00.000053420] [19320120 bytes] Test Suite Started (Sample\Tests\Mix\IssuesTest, 2 tests)
+[00:00:00.062039786 / 00:00:00.000157744] [19320120 bytes] Test Preparation Started (Sample\Tests\Mix\IssuesTest::testDirect)
+[00:00:00.062122010 / 00:00:00.000082224] [19261584 bytes] Test Prepared (Sample\Tests\Mix\IssuesTest::testDirect)
+[00:00:00.062308558 / 00:00:00.000186548] [19300408 bytes] Test Triggered Deprecation (Sample\Tests\Mix\IssuesTest::testDirect, issue triggered by test code calling into third-party code) in /work/repo/vendor/sample/lib/src/Lib.php:9
+                                                           Lib::old() is deprecated
+[00:00:00.062384100 / 00:00:00.000075542] [19300408 bytes] Test Passed (Sample\Tests\Mix\IssuesTest::testDirect)
+[00:00:00.062464390 / 00:00:00.000080290] [19300408 bytes] Test Finished (Sample\Tests\Mix\IssuesTest::testDirect)
+[00:00:00.062551933 / 00:00:00.000087543] [19317624 bytes] Test Preparation Started (Sample\Tests\Mix\IssuesTest::testIndirect)
+[00:00:00.062606946 / 00:00:00.000055013] [19333888 bytes] Test Prepared (Sample\Tests\Mix\IssuesTest::testIndirect)
+[00:00:00.062680023 / 00:00:00.000073077] [19340896 bytes] Test Triggered Deprecation (Sample\Tests\Mix\IssuesTest::testIndirect, issue triggered by third-party code calling into third-party code) in /work/repo/vendor/sample/lib/src/Lib.php:9
+                                                           Lib::old() is deprecated
+[00:00:00.062727361 / 00:00:00.000047338] [19340896 bytes] Test Passed (Sample\Tests\Mix\IssuesTest::testIndirect)
+[00:00:00.062771964 / 00:00:00.000044603] [19340896 bytes] Test Finished (Sample\Tests\Mix\IssuesTest::testIndirect)
+[00:00:00.062832688 / 00:00:00.000060724] [19340896 bytes] Test Suite Finished (Sample\Tests\Mix\IssuesTest, 2 tests)
+[00:00:00.062910994 / 00:00:00.000078306] [19340896 bytes] Test Suite Finished (mix, 2 tests)
+[00:00:00.062957131 / 00:00:00.000046137] [19340896 bytes] Test Suite Finished (/work/repo/phpunit.xml, 2 tests)
+[00:00:00.062989231 / 00:00:00.000032100] [19340896 bytes] Test Runner Execution Finished
+[00:00:00.063114624 / 00:00:00.000125393] [19340896 bytes] Test Runner Finished
+[00:00:00.063223839 / 00:00:00.000109215] [19340896 bytes] PHPUnit Finished (Shell Exit Code: 1)

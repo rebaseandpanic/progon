@@ -13,7 +13,7 @@ Configuration: /work/repo/phpunit.xml
 ##teamcity[testSuiteFinished name='Sample\Tests\Unit\CalcTest' flowId='121']
 ##teamcity[testSuiteFinished name='unit' flowId='121']
 ##teamcity[testSuiteFinished name='/work/repo/phpunit.xml' flowId='121']
-Time: 00:00.001, Memory: 20.00 MB
+Time: 00:00, Memory: 20.00 MB
 
 OK, but some tests were skipped!
 Tests: 1, Assertions: 0, Skipped: 1.

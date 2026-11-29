@@ -1,30 +1,30 @@
-PHPUnit Started (PHPUnit 13.4.8 using PHP 8.6.0 (cli) on Linux)
-Test Runner Configured
-Bootstrap Finished (/work/repo/vendor/autoload.php)
-Event Facade Sealed
-Test Suite Loaded (3 tests)
-Test Runner Started
-Test Suite Sorted
-Test Runner Execution Started (3 tests)
-Test Suite Started (CLI Arguments, 3 tests)
-Test Suite Started (Sample\Tests\Unit\HooksTest, 1 test)
-Before First Test Method Called (Sample\Tests\Unit\HooksTest::setUpBeforeClass)
-Before First Test Method Errored (Sample\Tests\Unit\HooksTest::setUpBeforeClass)
-negative: -3
-Before First Test Method Finished:
-- Sample\Tests\Unit\HooksTest::setUpBeforeClass
-Test Suite Finished (Sample\Tests\Unit\HooksTest, 1 test)
-Test Suite Started (Sample\Tests\Other\WordsTest, 2 tests)
-Test Preparation Started (Sample\Tests\Other\WordsTest::testShort)
-Test Prepared (Sample\Tests\Other\WordsTest::testShort)
-Test Passed (Sample\Tests\Other\WordsTest::testShort)
-Test Finished (Sample\Tests\Other\WordsTest::testShort)
-Test Preparation Started (Sample\Tests\Other\WordsTest::testLong)
-Test Prepared (Sample\Tests\Other\WordsTest::testLong)
-Test Passed (Sample\Tests\Other\WordsTest::testLong)
-Test Finished (Sample\Tests\Other\WordsTest::testLong)
-Test Suite Finished (Sample\Tests\Other\WordsTest, 2 tests)
-Test Suite Finished (CLI Arguments, 3 tests)
-Test Runner Execution Finished
-Test Runner Finished
-PHPUnit Finished (Shell Exit Code: 2)
+[00:00:00.000056525 / 00:00:00.000056525] [2960528 bytes] PHPUnit Started (PHPUnit 13.4.8 using PHP 8.6.0 (cli) on Linux)
+[00:00:00.050078440 / 00:00:00.050021915] [18637336 bytes] Test Runner Configured
+[00:00:00.050124826 / 00:00:00.000046386] [18637336 bytes] Bootstrap Finished (/work/repo/vendor/autoload.php)
+[00:00:00.050498844 / 00:00:00.000374018] [18637336 bytes] Event Facade Sealed
+[00:00:00.051473682 / 00:00:00.000974838] [18940144 bytes] Test Suite Loaded (3 tests)
+[00:00:00.051538754 / 00:00:00.000065072] [18940144 bytes] Test Runner Started
+[00:00:00.051586012 / 00:00:00.000047258] [18941152 bytes] Test Suite Sorted
+[00:00:00.051611388 / 00:00:00.000025376] [18941256 bytes] Test Runner Execution Started (3 tests)
+[00:00:00.051634742 / 00:00:00.000023354] [18941256 bytes] Test Suite Started (CLI Arguments, 3 tests)
+[00:00:00.051693492 / 00:00:00.000058750] [18943384 bytes] Test Suite Started (Sample\Tests\Unit\HooksTest, 1 test)
+[00:00:00.051821550 / 00:00:00.000128058] [18995584 bytes] Before First Test Method Called (Sample\Tests\Unit\HooksTest::setUpBeforeClass)
+[00:00:00.051880410 / 00:00:00.000058860] [18995584 bytes] Before First Test Method Errored (Sample\Tests\Unit\HooksTest::setUpBeforeClass)
+                                                           negative: -3
+[00:00:00.051924473 / 00:00:00.000044063] [18995584 bytes] Before First Test Method Finished:
+                                                           - Sample\Tests\Unit\HooksTest::setUpBeforeClass
+[00:00:00.051942346 / 00:00:00.000017873] [18995584 bytes] Test Suite Finished (Sample\Tests\Unit\HooksTest, 1 test)
+[00:00:00.051987561 / 00:00:00.000045215] [18995584 bytes] Test Suite Started (Sample\Tests\Other\WordsTest, 2 tests)
+[00:00:00.052082377 / 00:00:00.000094816] [19003112 bytes] Test Preparation Started (Sample\Tests\Other\WordsTest::testShort)
+[00:00:00.052139533 / 00:00:00.000057156] [18974632 bytes] Test Prepared (Sample\Tests\Other\WordsTest::testShort)
+[00:00:00.052181291 / 00:00:00.000041758] [18975096 bytes] Test Passed (Sample\Tests\Other\WordsTest::testShort)
+[00:00:00.052244710 / 00:00:00.000063419] [18975096 bytes] Test Finished (Sample\Tests\Other\WordsTest::testShort)
+[00:00:00.052304822 / 00:00:00.000060112] [18975096 bytes] Test Preparation Started (Sample\Tests\Other\WordsTest::testLong)
+[00:00:00.052340779 / 00:00:00.000035957] [18975176 bytes] Test Prepared (Sample\Tests\Other\WordsTest::testLong)
+[00:00:00.052364864 / 00:00:00.000024085] [18975256 bytes] Test Passed (Sample\Tests\Other\WordsTest::testLong)
+[00:00:00.052395080 / 00:00:00.000030216] [18975256 bytes] Test Finished (Sample\Tests\Other\WordsTest::testLong)
+[00:00:00.052451946 / 00:00:00.000056866] [18975256 bytes] Test Suite Finished (Sample\Tests\Other\WordsTest, 2 tests)
+[00:00:00.052490428 / 00:00:00.000038482] [18975256 bytes] Test Suite Finished (CLI Arguments, 3 tests)
+[00:00:00.052517950 / 00:00:00.000027522] [18975256 bytes] Test Runner Execution Finished
+[00:00:00.052649345 / 00:00:00.000131395] [18975256 bytes] Test Runner Finished
+[00:00:00.052760151 / 00:00:00.000110806] [18975256 bytes] PHPUnit Finished (Shell Exit Code: 2)

@@ -3,13 +3,19 @@
 The fixtures (tests/fixtures/php/<case>/) are the report directories of runs through progon (`results/php/` of kept
 runs): PHP 8.6.0, Composer 2.11.3, PHPUnit 13.4.8, Pest 5.3.7, the image php:latest with ext-mbstring. Some come from
 copies of the samples made for the run: in `php app/` (workdir with a space), with an attribute phpunit.xml does not
-allow (a PHPUnit warning of the run), Pest's tests/Pest.php that does not parse, a bootstrap that stops PHP. The
+allow (a PHPUnit warning of the run), Pest's tests/Pest.php that does not parse, a bootstrap that stops PHP; the
+`phpunit-mix-*` and `pest-mixed` cases from a copy with more tests (tests/Mix: class hooks that fail, a test method
+declared in src/ that calls a library in vendor/, deprecations a library triggers directly and indirectly, a suppressed
+one, a stopOnRisky configuration, one the preparation makes; a PHPUnit class and quoted names Pest runs). Copies made
+here to break a report are named so. The
 expected results below are the samples' design, read off their sources; the failOn policy is PHPUnit 13.4.8's
 (TextUI/Configuration/Merger.php, TextUI/ShellExitCodeCalculator.php).
 """
 
 import collections
+import hashlib
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -17,7 +23,7 @@ import unittest
 from pathlib import Path
 
 from progon import live
-from progon.adapters.php import PhpAdapter, failing_policy, parse_events, pest_evaluable
+from progon.adapters.php import PhpAdapter, failing_policy, parse_events, pest_evaluable, read_settings
 from progon.errors import UsageError
 from progon.script import Paths, test_context
 
@@ -137,6 +143,15 @@ def with_failure(rows, name, category, text):
             for s, n, st, r, f, ln, m in rows]
 
 
+def with_exit(test, case, code):
+    """A copy of `case` whose tool exited `code`, in both records of it (php-exit.txt, PHPUnit Finished)."""
+    directory = copy_of(test, case)
+    (directory / "php-exit.txt").write_text(code + "\n")
+    events = directory / "events.txt"
+    events.write_text(re.sub(r"Shell Exit Code: \d+", "Shell Exit Code: " + code, events.read_text()))
+    return directory
+
+
 def copy_of(test, case):
     directory = Path(tempfile.mkdtemp())
     test.addCleanup(shutil.rmtree, directory)
@@ -198,12 +213,58 @@ class CollectPhpunitTest(unittest.TestCase):
                          [("(skipped class)", "failed", "skipped")])
 
     def test_an_exit_nothing_explains_is_a_failed_stage(self):
-        # the risky run as PHPUnit passed it, its exit made 1: no failed test, no issue its settings fail on
-        directory = copy_of(self, "phpunit-unit-risky-alone")
-        (directory / "php-exit.txt").write_text("1\n")
+        # the risky run as PHPUnit passed it, its exit made 1 (in both records of it): nothing its settings fail on
+        directory = with_exit(self, "phpunit-unit-risky-alone", "1")
         tests, stages, _ = collect(None, directory=directory)
         self.assertEqual(failed_stages(stages), ["php"])
         self.assertEqual([t["status"] for t in tests], ["passed"])
+        # an issue counted by a <source> filter progon does not follow (restrictNotices) explains nothing either
+        tests, stages, _ = collect("phpunit-mix-restrict", args=["-c", "restrict.xml", "--fail-on-notice"])
+        self.assertEqual(failed_stages(stages), ["php"])
+        self.assertIn("restrictNotices", stages[0]["reason"])
+        self.assertEqual({t["status"] for t in tests}, {"passed"})
+
+    def test_reports_not_shown_whole_are_never_a_result(self):
+        def edit(case, change):
+            directory = copy_of(self, case)
+            change(directory)
+            return directory
+
+        def cut_events(directory):  # the log without its last event
+            lines = (directory / "events.txt").read_text().splitlines(True)
+            (directory / "events.txt").write_text("".join(lines[:-1]))
+
+        def drop_case(directory):  # the report without its first test
+            text = (directory / "junit.xml").read_text()
+            start = text.index("<testcase")
+            end = text.index("/>", start) + 2
+            (directory / "junit.xml").write_text(text[:start] + text[end:])
+
+        def teamcity_only(directory):  # no report, a console of one test that ended and one started, no fatal error
+            (directory / "junit.xml").unlink()
+            lines = (directory / "console.log").read_text().splitlines(True)
+            started = [i for i, line in enumerate(lines) if "testStarted" in line]
+            (directory / "console.log").write_text("".join(lines[:started[1] + 1]))
+            cut_events(directory)
+        cases = {"no exit": edit("phpunit-unit-risky-alone", lambda d: (d / "php-exit.txt").unlink()),
+                 "an empty exit": edit("phpunit-unit-risky-alone", lambda d: (d / "php-exit.txt").write_text("")),
+                 "no event log": edit("phpunit-unit-risky-alone", lambda d: (d / "events.txt").unlink()),
+                 "an event log cut": edit("phpunit-unit-risky-alone", cut_events),
+                 "an exit the log does not show": edit("phpunit-unit-risky-alone",
+                                                       lambda d: (d / "php-exit.txt").write_text("1\n")),
+                 "no report": edit("phpunit-path", lambda d: (d / "junit.xml").unlink()),
+                 "a test missing from the report": edit("phpunit-path", drop_case),
+                 "a console of tests, no report": edit("phpunit-path", teamcity_only)}
+        for name, directory in cases.items():
+            with self.subTest(case=name):
+                _, stages, _ = collect(None, directory=directory)
+                self.assertEqual(failed_stages(stages), ["collection"])
+
+    def test_a_run_a_stop_on_setting_ended_early(self):
+        # stopOnRisky: PHPUnit stops after the risky test and exits 0; the test after it never ran
+        tests, stages, _ = collect("phpunit-mix-stop", args=["--configuration=stop.xml"])
+        self.assertEqual([(t["name"], t["status"]) for t in tests], [("testARiskyOneFirst", "passed")])
+        self.assertEqual(failed_stages(stages), ["php"])
 
     def test_narrowed_runs(self):
         by_name = {row[1]: row for row in PHPUNIT_FULL}
@@ -249,6 +310,59 @@ class CollectPhpunitTest(unittest.TestCase):
                          [("(fatal)", "fatal", SRC, 7)])
         self.assertEqual(stages, [])
 
+    def test_the_issues_a_run_fails_on_through_its_report(self):
+        mix = "Sample.Tests.Mix.IssuesTest"
+        cases = [
+            # --fail-on-notice: both notices fail their tests; a passing test's indirect deprecation stays listed
+            ("phpunit-mix-notice-indirect", ["--fail-on-notice"],
+             {(CALC, "testNotices", "failed", "notice"), (mix, "testNotice", "failed", "notice"),
+              (mix, "testIndirect", "passed", "passed")}),
+            # deprecations, but not indirect ones: the direct one fails, the indirect one does not
+            ("phpunit-mix-direct-not-indirect", ["--fail-on-deprecation", "--do-not-fail-on-indirect-deprecation"],
+             {(mix, "testDirect", "failed", "deprecation"), (mix, "testIndirect", "passed", "passed")}),
+            ("phpunit-mix-indirect-alone", ["--fail-on-deprecation", "--do-not-fail-on-indirect-deprecation"],
+             {(mix, "testIndirect", "passed", "passed")}),
+            # a suppressed deprecation counts when <source> ignores its suppression (failOnDeprecation in that XML)
+            ("phpunit-mix-suppressed", ["-c", "source.xml"], {(mix, "testSuppressed", "failed", "deprecation")}),
+            ("phpunit-mix-suppressed-default", [], {(mix, "testSuppressed", "passed", "passed")}),
+            # the XML the preparation made, read through -c with its value attached, its TRUE as PHPUnit reads it
+            ("phpunit-mix-generated", ["-cci.xml"], {(CALC, "testWithoutAssertion", "failed", "risky")})]
+        for case, args, expected in cases:
+            with self.subTest(case=case):
+                tests, stages, _ = collect(case, args=args)
+                self.assertEqual({(t["suite"][0], t["name"], t["status"], t["rawStatus"]) for t in tests}, expected)
+                self.assertEqual(failed_stages(stages), [])
+        issues = {t["name"]: t["extra"]["issues"] for t in collect("phpunit-mix-notice-indirect",
+                                                                  args=["--fail-on-notice"])[0]}
+        # triggered in vendor/: no place of the snapshot's own
+        self.assertEqual(issues["testIndirect"], [{"kind": "deprecation", "message": "Lib::old() is deprecated",
+                                                   "trigger": "indirect"}])
+        suppressed = collect("phpunit-mix-suppressed-default")[0][0]
+        # an event's message is its own, whatever it starts with
+        self.assertEqual((suppressed["extra"]["issues"][0]["message"], suppressed["extra"]["issues"][0]["ignored"]),
+                         ("Test skipped on this platform", "suppressed using operator"))
+
+    def test_the_hooks_of_a_class(self):
+        # setUpBeforeClass's assertion fails: a failure, at the assertion; tearDownAfterClass throws after the class's
+        # test passed: an error, the test kept (PHPUnit writes no TeamCity message for it: no place)
+        tests, stages, _ = collect("phpunit-mix-hooks")
+        self.assertEqual(records(tests), collections.Counter([
+            ("Sample.Tests.Mix.BeforeAssertTest", "(setUpBeforeClass)", "failed", "failure",
+             "tests/Mix/BeforeAssertTest.php", 11, "the fixture is not ready\nFailed asserting that false is true."),
+            ("Sample.Tests.Mix.AfterThrowsTest", "testPasses", "passed", "passed", "tests/Mix/AfterThrowsTest.php", 14,
+             None),
+            ("Sample.Tests.Mix.AfterThrowsTest", "(tearDownAfterClass)", "failed", "error", None, None,
+             "cleanup failed"),
+            ("Sample.Tests.Other.WordsTest", "testShort", "passed", "passed", "tests/Other/WordsTest.php", 11, None),
+            ("Sample.Tests.Other.WordsTest", "testLong", "passed", "passed", "tests/Other/WordsTest.php", 16, None)]))
+        self.assertEqual(stages, [])
+
+    def test_a_failure_with_no_frame_in_the_tests_tree(self):
+        # a test method declared in src/ throws in a library: vendor/'s frame first, the project's frame in src/ next
+        tests, _, _ = collect("phpunit-mix-places")
+        self.assertEqual([(t["status"], t["filePath"], t["line"]) for t in tests],
+                         [("failed", "src/Contract/AbstractPlaceCase.php", 12)])
+
     def test_a_report_cut_by_a_fatal_error_and_one_that_is_not_xml(self):
         directory = copy_of(self, "phpunit-fatal")
         (directory / "junit.xml").write_text('<?xml version="1.0"?>\n<testsuites>\n  <testsuite name="fatal"')
@@ -269,7 +383,10 @@ class CollectPhpunitTest(unittest.TestCase):
         tests, stages, _ = collect("phpunit-runner-warning-lenient", args=["--do-not-fail-on-phpunit-warning"])
         self.assertEqual([(t["name"], t["status"]) for t in tests], [("testAdds", "passed")])
         self.assertEqual([(s["name"], s["status"]) for s in stages], [("phpunit-issues", "ok")])
-        self.assertIn("noSuchAttribute", stages[0]["reason"])  # listed though it fails nothing
+        # listed though it fails nothing: named in the stage, whole in its log
+        self.assertIn("phpunit-warning", stages[0]["reason"])
+        self.assertTrue(stages[0]["log"].endswith("events.txt"))
+        self.assertIn("noSuchAttribute", parse_events(Path(stages[0]["log"]).read_text())["runner"][0][1])
 
     def test_no_runner_in_vendor_is_a_failed_stage(self):
         tests, stages, _ = collect("phpunit-bare", install="")
@@ -314,6 +431,31 @@ class CollectPestTest(unittest.TestCase):
         self.assertEqual(sorted((t["name"], t["status"]) for t in tests),
                          [("(phpunit)", "failed"), ("a short word", "passed")])
 
+    def test_a_phpunit_class_and_quoted_names_pest_runs(self):
+        tests, stages, _ = collect("pest-mixed", runner="pest")
+        native = {t["name"]: t for t in tests if t["suite"] == ["Tests.Unit.NativeTest"]}
+        # Pest names its tests by TestDox (testIncomplete: Incomplete); the reasons are the class's own, its report no
+        # file
+        self.assertEqual({n: (t["status"], t["rawStatus"], t.get("message"), t.get("filePath"))
+                          for n, t in native.items()},
+                         {"Passes": ("passed", "passed", None, None),
+                          "Incomplete": ("other", "incomplete", "native not yet", None),
+                          "Skipped": ("skipped", "skipped", "native skip", None)})
+        quoted = {t["name"]: t["status"] for t in tests if t["suite"] == ["Tests.Unit.QuoteTest"]}
+        self.assertEqual(quoted, {"handles users' duration='1' first": "passed",
+                                  "handles users' duration='1' second": "failed"})
+        self.assertEqual(stages, [])
+
+    def test_a_test_tree_named_as_its_workdir(self):
+        # Pest's paths start at workdir: in workdir `app`, `app/Unit/CalcTest.php` is app/app/Unit/CalcTest.php
+        directory = copy_of(self, "pest-full")
+        for name in ("junit.xml", "console.log"):
+            path = directory / name
+            path.write_text(path.read_text().replace("tests/Unit/", "app/Unit/").replace("tests/Pest.php", "app/Pest.php"))
+        tests, _, _ = collect(None, directory=directory, workdir="app", runner="pest")
+        self.assertEqual({t["filePath"] for t in tests}, {"app/app/Unit/CalcTest.php", "app/app/Unit/WordsTest.php",
+                                                         "app/app/Pest.php"})
+
     def test_the_names_pest_gives_its_methods(self):
         # Pest 5's Str::evaluable: `_` doubled, a space `_`, bytes above 0x7f kept, any other byte `_`
         self.assertEqual(pest_evaluable("has_cache"), "__pest_evaluable_has__cache")
@@ -328,40 +470,51 @@ class PolicyTest(unittest.TestCase):
     last, in either order on the command line; a deprecation by its trigger."""
 
     def on(self, config, args=()):
-        return {k for k, v in failing_policy(config, list(args)).items() if v}
+        return {k for k, v in failing_policy(config or {}, list(args)).items() if v}
 
     def test_the_settings(self):
         every = {"deprecation", "self-deprecation", "direct-deprecation", "indirect-deprecation",
                  "phpunit-deprecation", "phpunit-notice", "phpunit-warning", "incomplete", "notice", "risky",
                  "skipped", "warning"}
         cases = [(None, (), {"phpunit-warning"}),
-                 ('<phpunit failOnRisky="true"/>', (), {"phpunit-warning", "risky"}),
-                 ('<phpunit failOnPhpunitWarning="false"/>', (), set()),
+                 ({"failOnRisky": "true"}, (), {"phpunit-warning", "risky"}),
+                 ({"failOnRisky": "TRUE", "failOnNotice": "yes"}, (), {"phpunit-warning", "risky"}),  # PHPUnit's reading
+                 ({"failOnPhpunitWarning": "false"}, (), set()),
                  # an XML false does not turn failOnAllIssues' setting off: only the command line does
-                 ('<phpunit failOnAllIssues="true" failOnRisky="false"/>', (), every),
-                 ('<phpunit failOnAllIssues="true"/>', ("--do-not-fail-on-risky",), every - {"risky"}),
+                 ({"failOnAllIssues": "true", "failOnRisky": "false"}, (), every),
+                 ({"failOnAllIssues": "true"}, ("--do-not-fail-on-risky",), every - {"risky"}),
                  (None, ("--do-not-fail-on-risky", "--fail-on-all-issues"), every - {"risky"}),
                  (None, ("--fail-on-all-issues", "--do-not-fail-on-risky"), every - {"risky"}),
                  # deprecations: the general setting gives every trigger; each trigger its own
-                 ('<phpunit failOnSelfDeprecation="true" failOnDirectDeprecation="true"/>', (),
+                 ({"failOnSelfDeprecation": "true", "failOnDirectDeprecation": "true"}, (),
                   {"phpunit-warning", "self-deprecation", "direct-deprecation"}),
                  (None, ("--fail-on-deprecation", "--do-not-fail-on-indirect-deprecation"),
                   {"phpunit-warning", "deprecation", "self-deprecation", "direct-deprecation"}),
                  (None, ("--fail-on-phpunit-notice", "--fail-on-notice"), {"phpunit-warning", "phpunit-notice",
-                                                                           "notice"}),
-                 ("<phpunit", (), {"phpunit-warning"})]  # PHPUnit says what is wrong with it
+                                                                           "notice"})]
         for config, args, expected in cases:
             with self.subTest(config=config, args=args):
                 self.assertEqual(self.on(config, args), expected)
 
+    def test_the_settings_the_run_read(self):
+        self.assertEqual(read_settings("file ci.xml\nfailOnRisky=TRUE\nsource.restrictNotices=true\n"),
+                         {"failOnRisky": "TRUE", "source.restrictNotices": "true"})
+        self.assertEqual(read_settings("none\n"), {})
+        for text in ("error ci.xml\n", ""):  # it could not be read; the file is not there
+            self.assertIsNone(read_settings(text))
+
     def test_the_issues_of_the_event_log(self):
-        log = ("Test Triggered Deprecation (A\\T::a, issue triggered by test code calling into third-party code) in "
-               "/work/repo/vendor/x/X.php:3\nold\nTest Passed (A\\T::a)\n"
-               "Test Triggered Deprecation (A\\T::b, issue triggered by third-party code calling into third-party "
-               "code, ignored by baseline) in /work/repo/vendor/x/X.php:4\nolder\nover two lines\n"
-               "Test Triggered PHPUnit Notice (A\\T::c)\na notice of PHPUnit's\n"
-               "Test Triggered Deprecation (A\\T::d, unknown if issue was triggered in first-party code or third-party "
-               "code) in /work/repo/src/Y.php:5\nwho knows\n")
+        log = verbose(
+            "Test Triggered Deprecation (A\\T::a, issue triggered by test code calling into third-party code) in "
+            "/work/repo/vendor/x/X.php:3\nold",
+            "Test Passed (A\\T::a)",
+            "Test Triggered Deprecation (A\\T::b, issue triggered by third-party code calling into third-party code, "
+            "ignored by baseline) in /work/repo/vendor/x/X.php:4\nolder\nover two lines",
+            "Test Triggered PHPUnit Notice (A\\T::c)\na notice of PHPUnit's",
+            "Test Triggered Deprecation (A\\T::d, unknown if issue was triggered in first-party code or third-party "
+            "code) in /work/repo/src/Y.php:5\nwho knows",
+            "Test Runner Triggered PHPUnit Warning (a line\n(with parentheses)\nTest Passed (A\\T::z))",
+            "Test Skipped (A\\T::e)\nTest Passed is what this test is not")
         events = parse_events(log)["tests"]
         self.assertEqual([(i["category"], i["trigger"], i["ignored"], i["message"]) for i in
                           events["A\\T::a"] + events["A\\T::b"] + events["A\\T::c"] + events["A\\T::d"]],
@@ -369,10 +522,25 @@ class PolicyTest(unittest.TestCase):
                           ("deprecation", "indirect", "ignored by baseline", "older\nover two lines"),
                           ("phpunit-notice", None, None, "a notice of PHPUnit's"),
                           ("deprecation", "unknown", None, "who knows")])
+        # an event ends where the next starts, whatever its lines look like
+        self.assertEqual(parse_events(log)["runner"], [("phpunit-warning", "a line\n(with parentheses)\nTest Passed "
+                                                        "(A\\T::z)", None)])
+        self.assertEqual(events["A\\T::e"][0]["message"], "Test Passed is what this test is not")
         runner = parse_events((FIXTURES / "phpunit-runner-warning" / "events.txt").read_text())["runner"]
         self.assertEqual(runner[0][0], "phpunit-warning")
         self.assertIn("Line 5:", runner[0][1])  # every line of the message, up to its closing parenthesis
         self.assertFalse(runner[0][1].endswith(")"))
+
+
+def verbose(*events):
+    """A verbose event log of `events` (each its lines): telemetry first, the other lines indented as far."""
+    out = []
+    for index, event in enumerate(events):
+        telemetry = "[00:00:00.%09d / 00:00:00.000000001] [%d bytes] " % (index, 4194304)
+        first, *rest = event.split("\n")
+        out.append(telemetry + first)
+        out += [" " * len(telemetry) + line for line in rest]
+    return "\n".join(out) + "\n"
 
 
 class OptionsAndNarrowingTest(unittest.TestCase):
@@ -426,15 +594,26 @@ for a in "$@"; do printf '%s\n' "$a" >> "$FAKE_LOG"; done
 echo "${FAKE_OUTPUT:-}"
 exit "${FAKE_EXIT:-0}"
 """
+# A stand-in php for the configuration's settings (`php SCRIPT FILE`): the file it read, or an error for one that says so
+FAKE_PHP = r"""#!/bin/sh
+if grep -q broken "$2"; then exit 1; fi
+printf 'read=%s\n' "$2"
+"""
 
 
 @unittest.skipUnless(shutil.which("sh") and shutil.which("awk"), "needs sh and awk")
 class FragmentTest(unittest.TestCase):
-    def run_fragment(self, selection, profile=None, runner=True, configs=None, **env):
+    def run_fragment(self, selection, profile=None, runner=True, configs=None, telemetry=False, **env):
         root = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, root)
-        for name in ("work/repo/vendor/bin", "results/progon", "W", "P"):
+        for name in ("work/repo/vendor/bin", "results/progon", "W", "P", "bin"):
             (root / name).mkdir(parents=True)
+        (root / "bin" / "php").write_text(FAKE_PHP)
+        (root / "bin" / "php").chmod(0o755)
+        if telemetry:  # a PHPUnit with --with-telemetry, as its option list says
+            builder = root / "work" / "repo" / "vendor/phpunit/phpunit/src/TextUI/Configuration/Cli/Builder.php"
+            builder.parent.mkdir(parents=True)
+            builder.write_text("    private const array LONG_OPTIONS = [\n        'with-telemetry',\n    ];\n")
         for name, text in (configs or {}).items():
             (root / "work" / "repo" / name).parent.mkdir(parents=True, exist_ok=True)
             (root / "work" / "repo" / name).write_text(text)
@@ -452,7 +631,8 @@ class FragmentTest(unittest.TestCase):
                             "progon_progress() { awk -v P=\"$P\" -v SUFFIX= -f %s; }" % program,
                             "cd %s" % (root / "work" / "repo"), adapter.test_fragment(profile, selection, ctx)])
         result = subprocess.run(["sh", "-c", script], capture_output=True, text=True, timeout=60,
-                                env=dict(os.environ, FAKE_LOG=str(root / "calls"), **env))
+                                env=dict(os.environ, FAKE_LOG=str(root / "calls"),
+                                         PATH="%s:%s" % (root / "bin", os.environ.get("PATH", "")), **env))
         self.assertEqual(result.returncode, 0, result.stderr)
         calls = (root / "calls").read_text().splitlines() if (root / "calls").exists() else None
         return calls, Path(ctx.exit_file).read_text().strip(), Path(ctx.report_dir)
@@ -462,10 +642,16 @@ class FragmentTest(unittest.TestCase):
                                                   "db", "tests/My Dir"], Profile())
         calls, exit_code, report = self.run_fragment(selection, Profile(args=["--stop-on-defect"]),
                                                      FAKE_OUTPUT="the runner's own line")
-        self.assertEqual(calls[:5], ["--log-junit", str(report / "junit.xml"), "--log-events-text",
+        self.assertEqual(calls[:5], ["--log-junit", str(report / "junit.xml"), "--log-events-verbose-text",
                                      str(report / "events.txt"), "--teamcity"])
         self.assertEqual(calls[5:], ["--stop-on-defect", "--filter", "it's \"short\" $W", "--group", "slow",
                                      "--exclude-group", "db", "tests/My Dir"])
+        # a PHPUnit that has --with-telemetry (13.4.8 deprecates --log-events-verbose-text)
+        self.assertIn("the runner's own line", (report / "console.log").read_text())
+        calls, _, other = self.run_fragment(PhpAdapter().parse_narrowing(["--testsuite", "unit"], Profile()),
+                                            telemetry=True)
+        self.assertEqual(calls, ["--log-junit", str(other / "junit.xml"), "--log-events-text",
+                                 str(other / "events.txt"), "--with-telemetry", "--teamcity", "--testsuite", "unit"])
         self.assertEqual(exit_code, "0")
         self.assertIn("the runner's own line", (report / "console.log").read_text())
         calls, _, _ = self.run_fragment({"flags": [], "paths": []}, Profile(runner="pest"))
@@ -483,64 +669,113 @@ class FragmentTest(unittest.TestCase):
         self.assertEqual((exit_code, (report / "php-exit.txt").read_text().strip()), ("2", "missing"))
         self.assertIn("vendor/bin/phpunit is not there", (report / "console.log").read_text())
 
-    def test_the_configuration_the_run_reads_is_kept(self):
+    def test_the_settings_of_the_configuration_the_run_reads(self):
         # PHPUnit's XmlConfigurationFileFinder: phpunit.xml, phpunit.dist.xml, phpunit.xml.dist in that order; a
-        # --configuration file or directory; --no-configuration none
+        # --configuration or -c file or directory (-c's value attached too); --no-configuration none; read when the
+        # tool starts (after the preparation), never copied whole
         none = {"flags": [], "paths": []}
-        cases = [({"phpunit.dist.xml": "<a/>", "phpunit.xml.dist": "<b/>"}, [], "<a/>"),
-                 ({"phpunit.xml": "<x/>", "phpunit.dist.xml": "<a/>"}, [], "<x/>"),
-                 ({"ci/strict.xml": "<s/>", "phpunit.xml": "<x/>"}, ["--configuration=ci/strict.xml"], "<s/>"),
-                 ({"ci/phpunit.xml.dist": "<d/>"}, ["-c", "ci"], "<d/>"),
-                 ({"phpunit.xml": "<x/>"}, ["--no-configuration"], None)]
+        cases = [({"phpunit.dist.xml": "<a/>", "phpunit.xml.dist": "<b/>"}, [], "file ./phpunit.dist.xml"),
+                 ({"phpunit.xml": "<x/>", "phpunit.dist.xml": "<a/>"}, [], "file ./phpunit.xml"),
+                 ({"ci/strict.xml": "<s/>", "phpunit.xml": "<x/>"}, ["--configuration=ci/strict.xml"],
+                  "file ci/strict.xml"),
+                 ({"ci/strict.xml": "<s/>", "phpunit.xml": "<x/>"}, ["-cci/strict.xml"], "file ci/strict.xml"),
+                 ({"ci/phpunit.xml.dist": "<d/>"}, ["-c", "ci"], "file ci/phpunit.xml.dist"),
+                 ({"phpunit.xml": "<x/>"}, ["--no-configuration"], "none"),
+                 ({}, [], "none"),
+                 ({}, ["-c", "ci.xml"], "error ci.xml"),  # not there: PHPUnit says so
+                 ({"phpunit.xml": "<broken"}, [], "error ./phpunit.xml")]  # php could not read it
         for configs, args, expected in cases:
             with self.subTest(configs=configs, args=args):
                 _, _, report = self.run_fragment(none, Profile(args=args), configs=configs)
-                copy = report / "phpunit-config.xml"
-                self.assertEqual(copy.read_text() if copy.exists() else None, expected)
+                lines = (report / "phpunit-config.txt").read_text().splitlines()
+                self.assertEqual(lines[0], expected)
+                if expected.startswith("file "):
+                    self.assertEqual(lines[1], "read=" + expected[len("file "):])
+                self.assertFalse((report / "phpunit-config.xml").exists())
 
 
-@unittest.skipUnless(shutil.which("sh"), "needs sh")
+# A stand-in curl: `curl -fsSL -o FILE URL` or `curl -fsSL URL`; a URL named in FAKE_HTTP_ERROR answers 404, and only
+# -f makes that an exit (22): without it the error page is the body.
+FAKE_CURL = r"""#!/bin/sh
+echo "curl $*" >> "$FAKE_LOG"
+fail=; out=; url=
+while [ $# -gt 0 ]; do
+  case "$1" in -fsSL|-f) fail=1 ;; -sSL) ;; -o) out=$2; shift ;; *) url=$1 ;; esac
+  shift
+done
+case "$url" in
+  *installer.sig) body=$FAKE_SIG ;;
+  *installer) body=$FAKE_INSTALLER ;;
+esac
+case " ${FAKE_HTTP_ERROR:-} " in *" $url "*) [ -n "$fail" ] && exit 22; body="<html>404</html>" ;; esac
+if [ -n "$out" ]; then printf '%s' "$body" > "$out"; else printf '%s' "$body"; fi
+"""
+# A stand-in php: `php -r CODE FILE` prints the file's SHA-384 (hash_file); `php composer-setup.php --install-dir=D
+# --filename=composer` installs a composer that records its calls.
+FAKE_INSTALL_PHP = r"""#!/bin/sh
+echo "php $*" >> "$FAKE_LOG"
+if [ "$1" = -r ]; then sha384sum "$3" | cut -d' ' -f1; exit; fi
+for a in "$@"; do case "$a" in --install-dir=*) dir=${a#--install-dir=} ;; esac; done
+printf '#!/bin/sh\necho "composer $*" >> "$FAKE_LOG"\n' > "$dir/composer"
+chmod +x "$dir/composer"
+"""
+INSTALLER = "<?php // the installer"
+
+
+@unittest.skipUnless(shutil.which("sh") and shutil.which("sha384sum"), "needs sh and sha384sum")
 class InstallTest(unittest.TestCase):
-    def install(self, present, curl_exit="0", phar_runs=True):
+    def install(self, present=False, sig=None, http_error="", install=None):
         root = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, root)
-        fake = "#!/bin/sh\necho \"$0 $*\" >> \"$FAKE_LOG\"\n"
         (root / "bin").mkdir()
         if present:
-            (root / "bin" / "composer").write_text(fake)
-            (root / "bin" / "composer").chmod(0o755)
-        # curl -fsSL -o FILE URL: the fetched composer is the stand-in above, or an HTTP error (curl -f exits 22)
-        (root / "bin" / "curl").write_text("#!/bin/sh\necho curl >> \"$FAKE_LOG\"\n[ %s = 0 ] || exit %s\n"
-                                           "printf '%%s' '%s' > \"$3\"\n" % (curl_exit, curl_exit,
-                                                                             fake.replace("'", "'\\''")))
-        # php FILE --version: a PHAR that runs, or the body of an error page that does not
-        (root / "bin" / "php").write_text("#!/bin/sh\nexit %d\n" % (0 if phar_runs else 255))
-        for name in ("curl", "php"):
-            (root / "bin" / name).chmod(0o755)
-        command = PhpAdapter().preparation(Profile(), None)[0]
+            (root / "bin" / "composer").write_text("#!/bin/sh\necho \"composer $*\" >> \"$FAKE_LOG\"\n")
+        (root / "bin" / "curl").write_text(FAKE_CURL)
+        (root / "bin" / "php").write_text(FAKE_INSTALL_PHP)
+        for path in (root / "bin").iterdir():
+            path.chmod(0o755)
+        real_sig = hashlib.sha384(INSTALLER.encode()).hexdigest()
+        profile = Profile() if install is None else Profile(install=install)
+        command = PhpAdapter().preparation(profile, None)[0]
         env = dict(os.environ, PATH="%s:/usr/bin:/bin" % (root / "bin"), COMPOSER_HOME=str(root / "home"),
-                   FAKE_LOG=str(root / "calls"))
+                   FAKE_LOG=str(root / "calls"), FAKE_INSTALLER=INSTALLER, FAKE_SIG=sig or real_sig,
+                   FAKE_HTTP_ERROR=http_error)
         result = subprocess.run(["sh", "-c", command], capture_output=True, text=True, timeout=30, env=env)
         calls = (root / "calls").read_text().splitlines() if (root / "calls").exists() else []
-        return result.returncode, calls, root
+        return result, calls, root
 
-    def test_composer_is_fetched_when_missing_and_installs(self):
-        for present in (True, False):
-            with self.subTest(present=present):
-                code, calls, root = self.install(present)
-                self.assertEqual(code, 0)
-                self.assertEqual("curl" in calls, not present)
-                installer = str(root / "bin" / "composer") if present else str(root / "home" / "bin" / "composer")
-                self.assertIn("%s install --no-interaction --no-progress" % installer, calls)
+    def test_composer_is_installed_when_missing_and_installs(self):
+        result, calls, _ = self.install(present=True)
+        self.assertEqual((result.returncode, [c for c in calls if c.startswith("curl")]), (0, []))
+        self.assertIn("composer install --no-interaction --no-progress", calls)
+        # missing: the installer, checked against its published SHA-384, puts composer in COMPOSER_HOME/bin
+        result, calls, root = self.install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(any(c.startswith("php ") and "composer-setup.php" in c and "--install-dir=%s" %
+                            (root / "home" / "bin") in c for c in calls))
+        self.assertIn("composer install --no-interaction --no-progress", calls)
         self.assertEqual(PhpAdapter().preparation(Profile(install=""), None), [])
 
-    def test_a_download_that_fails_stops_the_preparation(self):
-        for curl_exit, phar_runs in (("22", True), ("0", False)):  # an HTTP error; a file that is not Composer
-            with self.subTest(curl_exit=curl_exit, phar_runs=phar_runs):
-                code, calls, root = self.install(False, curl_exit, phar_runs)
-                self.assertNotEqual(code, 0)
-                self.assertFalse(any(" install " in c for c in calls))
+    def test_an_installer_not_shown_to_be_composers_stops_the_preparation(self):
+        cases = {"another checksum": {"sig": "0" * 96},
+                 "an HTTP error for the installer": {"http_error": "https://getcomposer.org/installer"},
+                 "an HTTP error for its checksum": {"http_error": "https://composer.github.io/installer.sig"}}
+        for name, given in cases.items():
+            with self.subTest(case=name):
+                result, calls, root = self.install(**given)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse(any("composer-setup.php --quiet" in c for c in calls))  # never run
+                self.assertFalse(any(c.startswith("composer ") for c in calls))
                 self.assertFalse((root / "home" / "bin" / "composer").exists())
+        result, _, _ = self.install(sig="0" * 96)
+        self.assertIn("SHA-384", result.stderr)
+
+    def test_a_projects_own_install_command(self):
+        result, calls, _ = self.install(present=True, install="composer install --no-dev && echo marker >> \"$FAKE_LOG\"")
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(calls, ["composer install --no-dev", "marker"])
+        result, _, _ = self.install(present=True, install="exit 7")
+        self.assertEqual(result.returncode, 7)
 
 
 @unittest.skipUnless(shutil.which("awk"), "needs awk")
@@ -584,7 +819,23 @@ class ProgressTest(unittest.TestCase):
         # Pest's risky test is a testIgnored with PHPUnit's risky message: it passes; todo and incomplete end as a plain
         # testFinished: they pass live, the report says what they are
         self.assertEqual(counts, {"passed": 9, "failed": 6, "skipped": 4, "total": 19})
-        self.assertEqual(sorted(name for _, name in failures), sorted(r[1] for r in PEST_FULL if r[2] == "failed"))
+        # each failure in its suite: TeamCity's, with PHP's `\`, a data set's in the suite of its test
+        def live_suite(row):
+            data = re.match(r"(.+) with data set ", row[1])
+            return data.group(1) if data else row[0].replace(".", "\\")
+        self.assertEqual(sorted(failures), sorted((live_suite(r), r[1]) for r in PEST_FULL if r[2] == "failed"))
+        # each suite's (passed, failed, skipped) live and its end: todo, risky and incomplete pass live
+        _, _, suites = self.run_filter((FIXTURES / "pest-full" / "console.log").read_bytes())
+        self.assertEqual({name: row[1:4] for name, row in suites.items() if name.startswith(("Tests", "it "))},
+                         {"Tests\\Unit\\CalcTest": (3, 3, 1), "it halves": (2, 1, 0), "it doubles": (1, 1, 1),
+                          "Tests\\Unit\\WordsTest": (3, 1, 2)})
+        self.assertTrue(all(row[4] for name, row in suites.items() if name.startswith(("Tests", "it "))))
+
+    def test_quoted_names_that_look_like_the_next_attribute(self):
+        # Pest's `handles users' duration='1' ...`: TeamCity's |' inside the name, then what looks like an attribute
+        _, failures, suites = self.run_filter((FIXTURES / "pest-mixed" / "console.log").read_bytes())
+        self.assertEqual(suites["Tests\\Unit\\QuoteTest"][1:3], (1, 1))
+        self.assertIn(("Tests\\Unit\\QuoteTest", "handles users|' duration=|'1|' second"), failures)
 
     def test_a_quote_in_a_name(self):
         # TeamCity writes a quote as |': two names with the same start are two tests

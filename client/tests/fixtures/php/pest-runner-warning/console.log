@@ -1,13 +1,13 @@
-##teamcity[testSuiteStarted name='/work/repo/phpunit.xml' locationHint='pest_qn://tests/Unit/WordsTest.php' flowId='191']
-##teamcity[testCount count='1' flowId='191']
-##teamcity[testSuiteStarted name='unit' locationHint='pest_qn://tests/Unit/WordsTest.php' flowId='191']
-##teamcity[testSuiteStarted name='Tests\Unit\WordsTest' locationHint='pest_qn://tests/Unit/WordsTest.php' flowId='191']
-##teamcity[testStarted name='a short word' locationHint='pest_qn://tests/Unit/WordsTest.php::a short word' flowId='191']
-##teamcity[testFinished name='a short word' duration='1' flowId='191']
-##teamcity[testSuiteFinished name='Tests\Unit\WordsTest' flowId='191']
-##teamcity[testSuiteFinished name='unit' flowId='191']
-##teamcity[testSuiteFinished name='/work/repo/phpunit.xml' flowId='191']
+##teamcity[testSuiteStarted name='/work/repo/phpunit.xml' locationHint='pest_qn://tests/Unit/WordsTest.php' flowId='184']
+##teamcity[testCount count='1' flowId='184']
+##teamcity[testSuiteStarted name='unit' locationHint='pest_qn://tests/Unit/WordsTest.php' flowId='184']
+##teamcity[testSuiteStarted name='Tests\Unit\WordsTest' locationHint='pest_qn://tests/Unit/WordsTest.php' flowId='184']
+##teamcity[testStarted name='a short word' locationHint='pest_qn://tests/Unit/WordsTest.php::a short word' flowId='184']
+##teamcity[testFinished name='a short word' duration='1' flowId='184']
+##teamcity[testSuiteFinished name='Tests\Unit\WordsTest' flowId='184']
+##teamcity[testSuiteFinished name='unit' flowId='184']
+##teamcity[testSuiteFinished name='/work/repo/phpunit.xml' flowId='184']
 
   [90mTests:[39m    [32;1m1 passed[39;22m[90m (1 assertions)[39m
-  [90mDuration:[39m [39m0.06s[39m
+  [90mDuration:[39m [39m0.05s[39m
 

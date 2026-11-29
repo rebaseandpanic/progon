@@ -3,17 +3,17 @@ PHPUnit 13.4.8 by Sebastian Bergmann and contributors.
 Runtime:       PHP 8.6.0
 Configuration: /work/repo/phpunit.xml
 
-##teamcity[testCount count='2' flowId='122']
-##teamcity[testSuiteStarted name='/work/repo/phpunit.xml' flowId='122']
-##teamcity[testSuiteStarted name='other' flowId='122']
-##teamcity[testSuiteStarted name='Sample\Tests\Other\WordsTest' locationHint='php_qn:///work/repo/tests/Other/WordsTest.php::\Sample\Tests\Other\WordsTest' flowId='122']
-##teamcity[testStarted name='testShort' locationHint='php_qn:///work/repo/tests/Other/WordsTest.php::\Sample\Tests\Other\WordsTest::testShort' flowId='122']
-##teamcity[testFinished name='testShort' duration='0' flowId='122']
-##teamcity[testStarted name='testLong' locationHint='php_qn:///work/repo/tests/Other/WordsTest.php::\Sample\Tests\Other\WordsTest::testLong' flowId='122']
-##teamcity[testFinished name='testLong' duration='0' flowId='122']
-##teamcity[testSuiteFinished name='Sample\Tests\Other\WordsTest' flowId='122']
-##teamcity[testSuiteFinished name='other' flowId='122']
-##teamcity[testSuiteFinished name='/work/repo/phpunit.xml' flowId='122']
-Time: 00:00, Memory: 20.00 MB
+##teamcity[testCount count='2' flowId='120']
+##teamcity[testSuiteStarted name='/work/repo/phpunit.xml' flowId='120']
+##teamcity[testSuiteStarted name='other' flowId='120']
+##teamcity[testSuiteStarted name='Sample\Tests\Other\WordsTest' locationHint='php_qn:///work/repo/tests/Other/WordsTest.php::\Sample\Tests\Other\WordsTest' flowId='120']
+##teamcity[testStarted name='testShort' locationHint='php_qn:///work/repo/tests/Other/WordsTest.php::\Sample\Tests\Other\WordsTest::testShort' flowId='120']
+##teamcity[testFinished name='testShort' duration='0' flowId='120']
+##teamcity[testStarted name='testLong' locationHint='php_qn:///work/repo/tests/Other/WordsTest.php::\Sample\Tests\Other\WordsTest::testLong' flowId='120']
+##teamcity[testFinished name='testLong' duration='0' flowId='120']
+##teamcity[testSuiteFinished name='Sample\Tests\Other\WordsTest' flowId='120']
+##teamcity[testSuiteFinished name='other' flowId='120']
+##teamcity[testSuiteFinished name='/work/repo/phpunit.xml' flowId='120']
+Time: 00:00.001, Memory: 20.00 MB
 
 OK (2 tests, 2 assertions)

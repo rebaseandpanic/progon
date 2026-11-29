@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites>
+  <testsuite name="Sample\Tests\Mix\StopTest" file="/work/repo/tests/Mix/StopTest.php" tests="1" assertions="0" errors="0" failures="0" skipped="0" time="0.000163">
+    <testcase name="testARiskyOneFirst" file="/work/repo/tests/Mix/StopTest.php" line="9" class="Sample\Tests\Mix\StopTest" classname="Sample.Tests.Mix.StopTest" assertions="0" time="0.000163"/>
+  </testsuite>
+</testsuites>

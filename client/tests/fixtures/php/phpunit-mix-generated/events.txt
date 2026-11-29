@@ -1,0 +1,35 @@
+[00:00:00.000059841 / 00:00:00.000059841] [2960936 bytes] PHPUnit Started (PHPUnit 13.4.8 using PHP 8.6.0 (cli) on Linux)
+[00:00:00.067945637 / 00:00:00.067885796] [18637520 bytes] Test Runner Triggered PHPUnit Warning (Test results may not be as expected because the XML configuration file did not pass validation:
+                                                           
+                                                             Line 5:
+                                                             - Element 'phpunit', attribute 'failOnRisky': 'TRUE' is not a valid value of the atomic type 'xs:boolean'.
+                                                           )
+[00:00:00.068036125 / 00:00:00.000090488] [18637520 bytes] Test Runner Configured
+[00:00:00.068089837 / 00:00:00.000053712] [18637520 bytes] Bootstrap Finished (/work/repo/vendor/autoload.php)
+[00:00:00.068505842 / 00:00:00.000416005] [18637520 bytes] Event Facade Sealed
+[00:00:00.069710028 / 00:00:00.001204186] [18940368 bytes] Data Provider Method Called (Sample\Tests\Unit\CalcTest::halves for test method Sample\Tests\Unit\CalcTest::testHalves)
+[00:00:00.069756865 / 00:00:00.000046837] [18942176 bytes] Data Provider Method Finished for Sample\Tests\Unit\CalcTest::testHalves:
+                                                           - Sample\Tests\Unit\CalcTest::halves
+[00:00:00.069866498 / 00:00:00.000109633] [18954264 bytes] Data Provider Method Called (Sample\Tests\Unit\CalcTest::doubles for test method Sample\Tests\Unit\CalcTest::testDoubles)
+[00:00:00.069889793 / 00:00:00.000023295] [18955208 bytes] Data Provider Method Finished for Sample\Tests\Unit\CalcTest::testDoubles:
+                                                           - Sample\Tests\Unit\CalcTest::doubles
+[00:00:00.071590393 / 00:00:00.001700600] [19319912 bytes] Test Suite Loaded (31 tests)
+[00:00:00.071671134 / 00:00:00.000080741] [19319912 bytes] Test Runner Started
+[00:00:00.071776481 / 00:00:00.000105347] [19321456 bytes] Test Suite Sorted
+[00:00:00.071946698 / 00:00:00.000170217] [19322048 bytes] Test Suite Filtered (1 test)
+[00:00:00.072038589 / 00:00:00.000091891] [19322048 bytes] Test Runner Execution Started (1 test)
+[00:00:00.072147031 / 00:00:00.000108442] [19322048 bytes] Test Suite Started (/work/repo/ci.xml, 1 test)
+[00:00:00.072267466 / 00:00:00.000120435] [19323992 bytes] Test Suite Started (unit, 1 test)
+[00:00:00.072328661 / 00:00:00.000061195] [19324608 bytes] Test Suite Started (Sample\Tests\Unit\CalcTest, 1 test)
+[00:00:00.072473340 / 00:00:00.000144679] [19386616 bytes] Test Preparation Started (Sample\Tests\Unit\CalcTest::testWithoutAssertion)
+[00:00:00.072538772 / 00:00:00.000065432] [19334088 bytes] Test Prepared (Sample\Tests\Unit\CalcTest::testWithoutAssertion)
+[00:00:00.072638257 / 00:00:00.000099485] [19376064 bytes] Test Passed (Sample\Tests\Unit\CalcTest::testWithoutAssertion)
+[00:00:00.072705543 / 00:00:00.000067286] [19376064 bytes] Test Considered Risky (Sample\Tests\Unit\CalcTest::testWithoutAssertion)
+                                                           This test did not perform any assertions
+[00:00:00.072754874 / 00:00:00.000049331] [19376064 bytes] Test Finished (Sample\Tests\Unit\CalcTest::testWithoutAssertion)
+[00:00:00.072835415 / 00:00:00.000080541] [19376064 bytes] Test Suite Finished (Sample\Tests\Unit\CalcTest, 1 test)
+[00:00:00.072890207 / 00:00:00.000054792] [19376064 bytes] Test Suite Finished (unit, 1 test)
+[00:00:00.072937986 / 00:00:00.000047779] [19376064 bytes] Test Suite Finished (/work/repo/ci.xml, 1 test)
+[00:00:00.072960679 / 00:00:00.000022693] [19376064 bytes] Test Runner Execution Finished
+[00:00:00.073078378 / 00:00:00.000117699] [19376064 bytes] Test Runner Finished
+[00:00:00.073205084 / 00:00:00.000126706] [19376064 bytes] PHPUnit Finished (Shell Exit Code: 1)

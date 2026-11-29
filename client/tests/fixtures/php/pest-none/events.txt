@@ -1,19 +1,19 @@
-Test Runner Configured
-PHPUnit Started (PHPUnit 13.4.7 using PHP 8.6.0 (cli) on Linux)
-Test Runner Configured
-Bootstrap Finished (/work/repo/vendor/autoload.php)
-Event Facade Sealed
-Data Provider Method Called (P\Tests\Unit\CalcTest::__pest_evaluable_it_halves_dataset for test method P\Tests\Unit\CalcTest::__pest_evaluable_it_halves)
-Data Provider Method Finished for P\Tests\Unit\CalcTest::__pest_evaluable_it_halves:
-- P\Tests\Unit\CalcTest::__pest_evaluable_it_halves_dataset
-Data Provider Method Called (P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles_dataset for test method P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles)
-Data Provider Method Finished for P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles:
-- P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles_dataset
-Test Suite Loaded (19 tests)
-Test Runner Started
-Test Suite Sorted
-Test Suite Filtered (0 tests)
-Test Runner Execution Started (0 tests)
-Test Runner Execution Finished
-Test Runner Finished
-PHPUnit Finished (Shell Exit Code: 1)
+[00:00:00.007167451 / 00:00:00.007167451] [6175040 bytes] Test Runner Configured
+[00:00:00.016561361 / 00:00:00.009393910] [7946968 bytes] PHPUnit Started (PHPUnit 13.4.7 using PHP 8.6.0 (cli) on Linux)
+[00:00:00.017776040 / 00:00:00.001214679] [7974032 bytes] Test Runner Configured
+[00:00:00.019511091 / 00:00:00.001735051] [8289560 bytes] Bootstrap Finished (/work/repo/vendor/autoload.php)
+[00:00:00.023369631 / 00:00:00.003858540] [8968264 bytes] Event Facade Sealed
+[00:00:00.031540456 / 00:00:00.008170825] [11192856 bytes] Data Provider Method Called (P\Tests\Unit\CalcTest::__pest_evaluable_it_halves_dataset for test method P\Tests\Unit\CalcTest::__pest_evaluable_it_halves)
+[00:00:00.031721955 / 00:00:00.000181499] [11207072 bytes] Data Provider Method Finished for P\Tests\Unit\CalcTest::__pest_evaluable_it_halves:
+                                                           - P\Tests\Unit\CalcTest::__pest_evaluable_it_halves_dataset
+[00:00:00.032018799 / 00:00:00.000296844] [11248056 bytes] Data Provider Method Called (P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles_dataset for test method P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles)
+[00:00:00.032260450 / 00:00:00.000241651] [11277592 bytes] Data Provider Method Finished for P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles:
+                                                           - P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles_dataset
+[00:00:00.034307355 / 00:00:00.002046905] [11657568 bytes] Test Suite Loaded (19 tests)
+[00:00:00.034901875 / 00:00:00.000594520] [11855200 bytes] Test Runner Started
+[00:00:00.035146782 / 00:00:00.000244907] [11855200 bytes] Test Suite Sorted
+[00:00:00.035562780 / 00:00:00.000415998] [11855200 bytes] Test Suite Filtered (0 tests)
+[00:00:00.035640295 / 00:00:00.000077515] [11855200 bytes] Test Runner Execution Started (0 tests)
+[00:00:00.035687863 / 00:00:00.000047568] [11855200 bytes] Test Runner Execution Finished
+[00:00:00.036811263 / 00:00:00.001123400] [12148656 bytes] Test Runner Finished
+[00:00:00.036994315 / 00:00:00.000183052] [12148656 bytes] PHPUnit Finished (Shell Exit Code: 1)

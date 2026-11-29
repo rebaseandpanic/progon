@@ -1,54 +1,54 @@
-Test Runner Triggered PHPUnit Warning (Test results may not be as expected because the XML configuration file did not pass validation:
-
-  Line 2:
-  - Element 'phpunit', attribute 'noSuchAttribute': The attribute 'noSuchAttribute' is not allowed.
-)
-Test Runner Configured
-PHPUnit Started (PHPUnit 13.4.7 using PHP 8.6.0 (cli) on Linux)
-Test Runner Triggered PHPUnit Warning (Test results may not be as expected because the XML configuration file did not pass validation:
-
-  Line 2:
-  - Element 'phpunit', attribute 'noSuchAttribute': The attribute 'noSuchAttribute' is not allowed.
-)
-Test Runner Configured
-Bootstrap Finished (/work/repo/vendor/autoload.php)
-Event Facade Sealed
-Data Provider Method Called (P\Tests\Unit\CalcTest::__pest_evaluable_it_halves_dataset for test method P\Tests\Unit\CalcTest::__pest_evaluable_it_halves)
-Data Provider Method Finished for P\Tests\Unit\CalcTest::__pest_evaluable_it_halves:
-- P\Tests\Unit\CalcTest::__pest_evaluable_it_halves_dataset
-Data Provider Method Called (P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles_dataset for test method P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles)
-Data Provider Method Finished for P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles:
-- P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles_dataset
-Test Suite Loaded (19 tests)
-Test Runner Started
-Test Suite Sorted
-Test Suite Filtered (1 test)
-Test Runner Execution Started (1 test)
-Test Suite Started (/work/repo/phpunit.xml, 1 test)
-Test Suite Started (unit, 1 test)
-Test Suite Started (P\Tests\Unit\WordsTest, 1 test)
-Before First Test Method Called (P\Tests\Unit\WordsTest::setUpBeforeClass)
-Before First Test Method Finished:
-- P\Tests\Unit\WordsTest::setUpBeforeClass
-Test Preparation Started (P\Tests\Unit\WordsTest::__pest_evaluable_a_short_word)
-Before Test Method Called (P\Tests\Unit\WordsTest::setUp)
-Before Test Method Finished:
-- P\Tests\Unit\WordsTest::setUp
-Test Prepared (P\Tests\Unit\WordsTest::__pest_evaluable_a_short_word)
-Post Condition Method Called (P\Tests\Unit\WordsTest::__MarkTestIncompleteIfSnapshotHaveChanged)
-Post Condition Method Finished:
-- P\Tests\Unit\WordsTest::__MarkTestIncompleteIfSnapshotHaveChanged
-After Test Method Called (P\Tests\Unit\WordsTest::tearDown)
-After Test Method Finished:
-- P\Tests\Unit\WordsTest::tearDown
-Test Passed (P\Tests\Unit\WordsTest::__pest_evaluable_a_short_word)
-Test Finished (P\Tests\Unit\WordsTest::__pest_evaluable_a_short_word)
-After Last Test Method Called (P\Tests\Unit\WordsTest::tearDownAfterClass)
-After Last Test Method Finished:
-- P\Tests\Unit\WordsTest::tearDownAfterClass
-Test Suite Finished (P\Tests\Unit\WordsTest, 1 test)
-Test Suite Finished (unit, 1 test)
-Test Suite Finished (/work/repo/phpunit.xml, 1 test)
-Test Runner Execution Finished
-Test Runner Finished
-PHPUnit Finished (Shell Exit Code: 1)
+[00:00:00.017152776 / 00:00:00.017152776] [6175632 bytes] Test Runner Triggered PHPUnit Warning (Test results may not be as expected because the XML configuration file did not pass validation:
+                                                          
+                                                            Line 2:
+                                                            - Element 'phpunit', attribute 'noSuchAttribute': The attribute 'noSuchAttribute' is not allowed.
+                                                          )
+[00:00:00.017306703 / 00:00:00.000153927] [6175632 bytes] Test Runner Configured
+[00:00:00.025043899 / 00:00:00.007737196] [7955048 bytes] PHPUnit Started (PHPUnit 13.4.7 using PHP 8.6.0 (cli) on Linux)
+[00:00:00.036713561 / 00:00:00.011669662] [7982112 bytes] Test Runner Triggered PHPUnit Warning (Test results may not be as expected because the XML configuration file did not pass validation:
+                                                          
+                                                            Line 2:
+                                                            - Element 'phpunit', attribute 'noSuchAttribute': The attribute 'noSuchAttribute' is not allowed.
+                                                          )
+[00:00:00.036736123 / 00:00:00.000022562] [7982112 bytes] Test Runner Configured
+[00:00:00.038060147 / 00:00:00.001324024] [8300360 bytes] Bootstrap Finished (/work/repo/vendor/autoload.php)
+[00:00:00.040934437 / 00:00:00.002874290] [8979280 bytes] Event Facade Sealed
+[00:00:00.047667736 / 00:00:00.006733299] [11203872 bytes] Data Provider Method Called (P\Tests\Unit\CalcTest::__pest_evaluable_it_halves_dataset for test method P\Tests\Unit\CalcTest::__pest_evaluable_it_halves)
+[00:00:00.047785686 / 00:00:00.000117950] [11218088 bytes] Data Provider Method Finished for P\Tests\Unit\CalcTest::__pest_evaluable_it_halves:
+                                                           - P\Tests\Unit\CalcTest::__pest_evaluable_it_halves_dataset
+[00:00:00.048014884 / 00:00:00.000229198] [11259072 bytes] Data Provider Method Called (P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles_dataset for test method P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles)
+[00:00:00.048209798 / 00:00:00.000194914] [11288608 bytes] Data Provider Method Finished for P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles:
+                                                           - P\Tests\Unit\CalcTest::__pest_evaluable_it_doubles_dataset
+[00:00:00.049777277 / 00:00:00.001567479] [11668584 bytes] Test Suite Loaded (19 tests)
+[00:00:00.050211287 / 00:00:00.000434010] [11866216 bytes] Test Runner Started
+[00:00:00.050367420 / 00:00:00.000156133] [11866216 bytes] Test Suite Sorted
+[00:00:00.050682197 / 00:00:00.000314777] [11866216 bytes] Test Suite Filtered (1 test)
+[00:00:00.050757417 / 00:00:00.000075220] [11866216 bytes] Test Runner Execution Started (1 test)
+[00:00:00.050844280 / 00:00:00.000086863] [11866216 bytes] Test Suite Started (/work/repo/phpunit.xml, 1 test)
+[00:00:00.051005471 / 00:00:00.000161191] [11866216 bytes] Test Suite Started (unit, 1 test)
+[00:00:00.051143028 / 00:00:00.000137557] [11866216 bytes] Test Suite Started (P\Tests\Unit\WordsTest, 1 test)
+[00:00:00.051401821 / 00:00:00.000258793] [11866216 bytes] Before First Test Method Called (P\Tests\Unit\WordsTest::setUpBeforeClass)
+[00:00:00.051426427 / 00:00:00.000024606] [11866216 bytes] Before First Test Method Finished:
+                                                           - P\Tests\Unit\WordsTest::setUpBeforeClass
+[00:00:00.052042109 / 00:00:00.000615682] [11965488 bytes] Test Preparation Started (P\Tests\Unit\WordsTest::__pest_evaluable_a_short_word)
+[00:00:00.052408202 / 00:00:00.000366093] [12038424 bytes] Before Test Method Called (P\Tests\Unit\WordsTest::setUp)
+[00:00:00.052432077 / 00:00:00.000023875] [12038424 bytes] Before Test Method Finished:
+                                                           - P\Tests\Unit\WordsTest::setUp
+[00:00:00.052453857 / 00:00:00.000021780] [11995024 bytes] Test Prepared (P\Tests\Unit\WordsTest::__pest_evaluable_a_short_word)
+[00:00:00.053735621 / 00:00:00.001281764] [12611384 bytes] Post Condition Method Called (P\Tests\Unit\WordsTest::__MarkTestIncompleteIfSnapshotHaveChanged)
+[00:00:00.053762492 / 00:00:00.000026871] [12611384 bytes] Post Condition Method Finished:
+                                                           - P\Tests\Unit\WordsTest::__MarkTestIncompleteIfSnapshotHaveChanged
+[00:00:00.053875924 / 00:00:00.000113432] [12611384 bytes] After Test Method Called (P\Tests\Unit\WordsTest::tearDown)
+[00:00:00.053898316 / 00:00:00.000022392] [12611384 bytes] After Test Method Finished:
+                                                           - P\Tests\Unit\WordsTest::tearDown
+[00:00:00.053916229 / 00:00:00.000017913] [12611384 bytes] Test Passed (P\Tests\Unit\WordsTest::__pest_evaluable_a_short_word)
+[00:00:00.054109801 / 00:00:00.000193572] [12611384 bytes] Test Finished (P\Tests\Unit\WordsTest::__pest_evaluable_a_short_word)
+[00:00:00.054169663 / 00:00:00.000059862] [12611384 bytes] After Last Test Method Called (P\Tests\Unit\WordsTest::tearDownAfterClass)
+[00:00:00.054196463 / 00:00:00.000026800] [12611384 bytes] After Last Test Method Finished:
+                                                           - P\Tests\Unit\WordsTest::tearDownAfterClass
+[00:00:00.054214006 / 00:00:00.000017543] [12611384 bytes] Test Suite Finished (P\Tests\Unit\WordsTest, 1 test)
+[00:00:00.054246576 / 00:00:00.000032570] [12611384 bytes] Test Suite Finished (unit, 1 test)
+[00:00:00.054269389 / 00:00:00.000022813] [12611384 bytes] Test Suite Finished (/work/repo/phpunit.xml, 1 test)
+[00:00:00.054289988 / 00:00:00.000020599] [12611384 bytes] Test Runner Execution Finished
+[00:00:00.055526188 / 00:00:00.001236200] [12969656 bytes] Test Runner Finished
+[00:00:00.055730419 / 00:00:00.000204231] [12969656 bytes] PHPUnit Finished (Shell Exit Code: 1)

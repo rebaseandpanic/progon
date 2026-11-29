@@ -1,0 +1,44 @@
+PHPUnit 13.4.8 by Sebastian Bergmann and contributors.
+
+Runtime:       PHP 8.6.0
+Configuration: /work/repo/phpunit.xml
+
+##teamcity[testCount count='4' flowId='128']
+##teamcity[testSuiteStarted name='CLI Arguments' flowId='128']
+##teamcity[testSuiteStarted name='Sample\Tests\Mix\BeforeAssertTest' locationHint='php_qn:///work/repo/tests/Mix/BeforeAssertTest.php::\Sample\Tests\Mix\BeforeAssertTest' flowId='128']
+##teamcity[testStarted name='Sample\Tests\Mix\BeforeAssertTest' flowId='128']
+##teamcity[testFailed name='Sample\Tests\Mix\BeforeAssertTest' message='the fixture is not ready|nFailed asserting that false is true.' details='/work/repo/tests/Mix/BeforeAssertTest.php:11|n' duration='0' flowId='128']
+##teamcity[testFinished name='Sample\Tests\Mix\BeforeAssertTest' duration='0' flowId='128']
+##teamcity[testSuiteFinished name='Sample\Tests\Mix\BeforeAssertTest' flowId='128']
+##teamcity[testSuiteStarted name='Sample\Tests\Mix\AfterThrowsTest' locationHint='php_qn:///work/repo/tests/Mix/AfterThrowsTest.php::\Sample\Tests\Mix\AfterThrowsTest' flowId='128']
+##teamcity[testStarted name='testPasses' locationHint='php_qn:///work/repo/tests/Mix/AfterThrowsTest.php::\Sample\Tests\Mix\AfterThrowsTest::testPasses' flowId='128']
+##teamcity[testFinished name='testPasses' duration='0' flowId='128']
+##teamcity[testSuiteFinished name='Sample\Tests\Mix\AfterThrowsTest' flowId='128']
+##teamcity[testSuiteStarted name='Sample\Tests\Other\WordsTest' locationHint='php_qn:///work/repo/tests/Other/WordsTest.php::\Sample\Tests\Other\WordsTest' flowId='128']
+##teamcity[testStarted name='testShort' locationHint='php_qn:///work/repo/tests/Other/WordsTest.php::\Sample\Tests\Other\WordsTest::testShort' flowId='128']
+##teamcity[testFinished name='testShort' duration='0' flowId='128']
+##teamcity[testStarted name='testLong' locationHint='php_qn:///work/repo/tests/Other/WordsTest.php::\Sample\Tests\Other\WordsTest::testLong' flowId='128']
+##teamcity[testFinished name='testLong' duration='0' flowId='128']
+##teamcity[testSuiteFinished name='Sample\Tests\Other\WordsTest' flowId='128']
+##teamcity[testSuiteFinished name='CLI Arguments' flowId='128']
+Time: 00:00.001, Memory: 20.00 MB
+
+There was 1 error:
+
+1) Sample\Tests\Mix\AfterThrowsTest
+RuntimeException: cleanup failed
+
+/work/repo/tests/Mix/AfterThrowsTest.php:11
+
+--
+
+There was 1 failure:
+
+1) Sample\Tests\Mix\BeforeAssertTest
+the fixture is not ready
+Failed asserting that false is true.
+
+/work/repo/tests/Mix/BeforeAssertTest.php:11
+
+ERRORS!
+Tests: 4, Assertions: 3, Errors: 1, Failures: 1.

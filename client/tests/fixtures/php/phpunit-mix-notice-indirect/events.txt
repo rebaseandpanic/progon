@@ -1,0 +1,46 @@
+[00:00:00.000060583 / 00:00:00.000060583] [2960944 bytes] PHPUnit Started (PHPUnit 13.4.8 using PHP 8.6.0 (cli) on Linux)
+[00:00:00.054029019 / 00:00:00.053968436] [18637536 bytes] Test Runner Configured
+[00:00:00.054071810 / 00:00:00.000042791] [18637536 bytes] Bootstrap Finished (/work/repo/vendor/autoload.php)
+[00:00:00.054458351 / 00:00:00.000386541] [18637536 bytes] Event Facade Sealed
+[00:00:00.055357762 / 00:00:00.000899411] [18937416 bytes] Data Provider Method Called (Sample\Tests\Unit\CalcTest::halves for test method Sample\Tests\Unit\CalcTest::testHalves)
+[00:00:00.055397055 / 00:00:00.000039293] [18939224 bytes] Data Provider Method Finished for Sample\Tests\Unit\CalcTest::testHalves:
+                                                           - Sample\Tests\Unit\CalcTest::halves
+[00:00:00.055486632 / 00:00:00.000089577] [18951312 bytes] Data Provider Method Called (Sample\Tests\Unit\CalcTest::doubles for test method Sample\Tests\Unit\CalcTest::testDoubles)
+[00:00:00.055508753 / 00:00:00.000022121] [18952256 bytes] Data Provider Method Finished for Sample\Tests\Unit\CalcTest::testDoubles:
+                                                           - Sample\Tests\Unit\CalcTest::doubles
+[00:00:00.056942292 / 00:00:00.001433539] [19316960 bytes] Test Suite Loaded (31 tests)
+[00:00:00.057011412 / 00:00:00.000069120] [19316960 bytes] Test Runner Started
+[00:00:00.057110165 / 00:00:00.000098753] [19318504 bytes] Test Suite Sorted
+[00:00:00.057266338 / 00:00:00.000156173] [19319120 bytes] Test Suite Filtered (3 tests)
+[00:00:00.057359070 / 00:00:00.000092732] [19319120 bytes] Test Runner Execution Started (3 tests)
+[00:00:00.057475007 / 00:00:00.000115937] [19319120 bytes] Test Suite Started (/work/repo/phpunit.xml, 3 tests)
+[00:00:00.057623034 / 00:00:00.000148027] [19321040 bytes] Test Suite Started (unit, 1 test)
+[00:00:00.057715186 / 00:00:00.000092152] [19321656 bytes] Test Suite Started (Sample\Tests\Unit\CalcTest, 1 test)
+[00:00:00.057878280 / 00:00:00.000163094] [19383664 bytes] Test Preparation Started (Sample\Tests\Unit\CalcTest::testNotices)
+[00:00:00.057955094 / 00:00:00.000076814] [19307888 bytes] Test Prepared (Sample\Tests\Unit\CalcTest::testNotices)
+[00:00:00.058051103 / 00:00:00.000096009] [19349864 bytes] Test Triggered Notice (Sample\Tests\Unit\CalcTest::testNotices) in /work/repo/src/Calc.php:36
+                                                           chatty() talks
+[00:00:00.058106306 / 00:00:00.000055203] [19349864 bytes] Test Passed (Sample\Tests\Unit\CalcTest::testNotices)
+[00:00:00.058160497 / 00:00:00.000054191] [19349864 bytes] Test Finished (Sample\Tests\Unit\CalcTest::testNotices)
+[00:00:00.058219087 / 00:00:00.000058590] [19349864 bytes] Test Suite Finished (Sample\Tests\Unit\CalcTest, 1 test)
+[00:00:00.058297203 / 00:00:00.000078116] [19361048 bytes] Test Suite Finished (unit, 1 test)
+[00:00:00.058377703 / 00:00:00.000080500] [19361048 bytes] Test Suite Started (mix, 2 tests)
+[00:00:00.058433087 / 00:00:00.000055384] [19361048 bytes] Test Suite Started (Sample\Tests\Mix\IssuesTest, 2 tests)
+[00:00:00.058523085 / 00:00:00.000089998] [19385168 bytes] Test Preparation Started (Sample\Tests\Mix\IssuesTest::testIndirect)
+[00:00:00.058567458 / 00:00:00.000044373] [19347400 bytes] Test Prepared (Sample\Tests\Mix\IssuesTest::testIndirect)
+[00:00:00.058701018 / 00:00:00.000133560] [19386224 bytes] Test Triggered Deprecation (Sample\Tests\Mix\IssuesTest::testIndirect, issue triggered by third-party code calling into third-party code) in /work/repo/vendor/sample/lib/src/Lib.php:9
+                                                           Lib::old() is deprecated
+[00:00:00.058752504 / 00:00:00.000051486] [19386224 bytes] Test Passed (Sample\Tests\Mix\IssuesTest::testIndirect)
+[00:00:00.058806144 / 00:00:00.000053640] [19386224 bytes] Test Finished (Sample\Tests\Mix\IssuesTest::testIndirect)
+[00:00:00.058861157 / 00:00:00.000055013] [19386224 bytes] Test Preparation Started (Sample\Tests\Mix\IssuesTest::testNotice)
+[00:00:00.058904417 / 00:00:00.000043260] [19351776 bytes] Test Prepared (Sample\Tests\Mix\IssuesTest::testNotice)
+[00:00:00.058935666 / 00:00:00.000031249] [19358032 bytes] Test Triggered Notice (Sample\Tests\Mix\IssuesTest::testNotice) in /work/repo/src/Calc.php:36
+                                                           chatty() talks
+[00:00:00.058964269 / 00:00:00.000028603] [19358032 bytes] Test Passed (Sample\Tests\Mix\IssuesTest::testNotice)
+[00:00:00.059000397 / 00:00:00.000036128] [19358032 bytes] Test Finished (Sample\Tests\Mix\IssuesTest::testNotice)
+[00:00:00.059037597 / 00:00:00.000037200] [19358032 bytes] Test Suite Finished (Sample\Tests\Mix\IssuesTest, 2 tests)
+[00:00:00.059074506 / 00:00:00.000036909] [19358032 bytes] Test Suite Finished (mix, 2 tests)
+[00:00:00.059113509 / 00:00:00.000039003] [19358032 bytes] Test Suite Finished (/work/repo/phpunit.xml, 3 tests)
+[00:00:00.059144807 / 00:00:00.000031298] [19358032 bytes] Test Runner Execution Finished
+[00:00:00.059286592 / 00:00:00.000141785] [19358032 bytes] Test Runner Finished
+[00:00:00.059396187 / 00:00:00.000109595] [19358032 bytes] PHPUnit Finished (Shell Exit Code: 1)

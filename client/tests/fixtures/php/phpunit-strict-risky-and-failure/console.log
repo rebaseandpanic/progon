@@ -3,19 +3,19 @@ PHPUnit 13.4.8 by Sebastian Bergmann and contributors.
 Runtime:       PHP 8.6.0
 Configuration: /work/repo/phpunit.xml
 
-##teamcity[testCount count='2' flowId='122']
-##teamcity[testSuiteStarted name='/work/repo/phpunit.xml' flowId='122']
-##teamcity[testSuiteStarted name='unit' flowId='122']
-##teamcity[testSuiteStarted name='Sample\Tests\Unit\CalcTest' locationHint='php_qn:///work/repo/tests/Unit/CalcTest.php::\Sample\Tests\Unit\CalcTest' flowId='122']
-##teamcity[testStarted name='testAddsWrong' locationHint='php_qn:///work/repo/tests/Unit/CalcTest.php::\Sample\Tests\Unit\CalcTest::testAddsWrong' flowId='122']
-##teamcity[testFailed name='testAddsWrong' message='Failed asserting that 4 is identical to 5.' details='/work/repo/tests/Unit/CalcTest.php:21|n' duration='0' flowId='122']
-##teamcity[testFinished name='testAddsWrong' duration='0' flowId='122']
-##teamcity[testStarted name='testWithoutAssertion' locationHint='php_qn:///work/repo/tests/Unit/CalcTest.php::\Sample\Tests\Unit\CalcTest::testWithoutAssertion' flowId='122']
-##teamcity[testFailed name='testWithoutAssertion' message='This test did not perform any assertions' details='' duration='0' flowId='122']
-##teamcity[testFinished name='testWithoutAssertion' duration='0' flowId='122']
-##teamcity[testSuiteFinished name='Sample\Tests\Unit\CalcTest' flowId='122']
-##teamcity[testSuiteFinished name='unit' flowId='122']
-##teamcity[testSuiteFinished name='/work/repo/phpunit.xml' flowId='122']
+##teamcity[testCount count='2' flowId='120']
+##teamcity[testSuiteStarted name='/work/repo/phpunit.xml' flowId='120']
+##teamcity[testSuiteStarted name='unit' flowId='120']
+##teamcity[testSuiteStarted name='Sample\Tests\Unit\CalcTest' locationHint='php_qn:///work/repo/tests/Unit/CalcTest.php::\Sample\Tests\Unit\CalcTest' flowId='120']
+##teamcity[testStarted name='testAddsWrong' locationHint='php_qn:///work/repo/tests/Unit/CalcTest.php::\Sample\Tests\Unit\CalcTest::testAddsWrong' flowId='120']
+##teamcity[testFailed name='testAddsWrong' message='Failed asserting that 4 is identical to 5.' details='/work/repo/tests/Unit/CalcTest.php:21|n' duration='0' flowId='120']
+##teamcity[testFinished name='testAddsWrong' duration='0' flowId='120']
+##teamcity[testStarted name='testWithoutAssertion' locationHint='php_qn:///work/repo/tests/Unit/CalcTest.php::\Sample\Tests\Unit\CalcTest::testWithoutAssertion' flowId='120']
+##teamcity[testFailed name='testWithoutAssertion' message='This test did not perform any assertions' details='' duration='0' flowId='120']
+##teamcity[testFinished name='testWithoutAssertion' duration='0' flowId='120']
+##teamcity[testSuiteFinished name='Sample\Tests\Unit\CalcTest' flowId='120']
+##teamcity[testSuiteFinished name='unit' flowId='120']
+##teamcity[testSuiteFinished name='/work/repo/phpunit.xml' flowId='120']
 Time: 00:00.001, Memory: 20.00 MB
 
 There was 1 failure:

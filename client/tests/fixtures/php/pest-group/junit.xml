@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <testsuites>
-  <testsuite name="/work/repo/phpunit.xml" tests="1" assertions="1" errors="0" failures="0" skipped="0" time="0.002286">
-    <testsuite name="unit" tests="1" assertions="1" errors="0" failures="0" skipped="0" time="0.002286">
-      <testsuite name="Tests\Unit\CalcTest" file="tests/Unit/CalcTest.php" tests="1" assertions="1" errors="0" failures="0" skipped="0" time="0.002286">
-        <testcase name="slow group" file="tests/Unit/CalcTest.php::slow group" class="Tests\Unit\CalcTest" classname="Tests.Unit.CalcTest" assertions="1" time="0.002286"/>
+  <testsuite name="/work/repo/phpunit.xml" tests="1" assertions="1" errors="0" failures="0" skipped="0" time="0.002253">
+    <testsuite name="unit" tests="1" assertions="1" errors="0" failures="0" skipped="0" time="0.002253">
+      <testsuite name="Tests\Unit\CalcTest" file="tests/Unit/CalcTest.php" tests="1" assertions="1" errors="0" failures="0" skipped="0" time="0.002253">
+        <testcase name="slow group" file="tests/Unit/CalcTest.php::slow group" class="Tests\Unit\CalcTest" classname="Tests.Unit.CalcTest" assertions="1" time="0.002253"/>
       </testsuite>
     </testsuite>
   </testsuite>

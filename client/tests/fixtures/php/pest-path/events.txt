@@ -1,92 +1,92 @@
-Test Runner Configured
-PHPUnit Started (PHPUnit 13.4.7 using PHP 8.6.0 (cli) on Linux)
-Test Runner Configured
-Bootstrap Finished (/work/repo/vendor/autoload.php)
-Event Facade Sealed
-Test Suite Loaded (6 tests)
-Test Runner Started
-Test Suite Sorted
-Test Runner Execution Started (6 tests)
-Test Suite Started (P\Tests\Unit\WordsTest, 6 tests)
-Before First Test Method Called (P\Tests\Unit\WordsTest::setUpBeforeClass)
-Before First Test Method Finished:
-- P\Tests\Unit\WordsTest::setUpBeforeClass
-Test Preparation Started (P\Tests\Unit\WordsTest::__pest_evaluable_a_short_word)
-Before Test Method Called (P\Tests\Unit\WordsTest::setUp)
-Before Test Method Finished:
-- P\Tests\Unit\WordsTest::setUp
-Test Prepared (P\Tests\Unit\WordsTest::__pest_evaluable_a_short_word)
-Post Condition Method Called (P\Tests\Unit\WordsTest::__MarkTestIncompleteIfSnapshotHaveChanged)
-Post Condition Method Finished:
-- P\Tests\Unit\WordsTest::__MarkTestIncompleteIfSnapshotHaveChanged
-After Test Method Called (P\Tests\Unit\WordsTest::tearDown)
-After Test Method Finished:
-- P\Tests\Unit\WordsTest::tearDown
-Test Passed (P\Tests\Unit\WordsTest::__pest_evaluable_a_short_word)
-Test Finished (P\Tests\Unit\WordsTest::__pest_evaluable_a_short_word)
-Test Preparation Started (P\Tests\Unit\WordsTest::__pest_evaluable_it_knows_a_long_word)
-Before Test Method Called (P\Tests\Unit\WordsTest::setUp)
-Before Test Method Finished:
-- P\Tests\Unit\WordsTest::setUp
-Test Prepared (P\Tests\Unit\WordsTest::__pest_evaluable_it_knows_a_long_word)
-Test Failed (P\Tests\Unit\WordsTest::__pest_evaluable_it_knows_a_long_word)
-Failed asserting that 6 is less than 4.
-After Test Method Called (P\Tests\Unit\WordsTest::tearDown)
-After Test Method Finished:
-- P\Tests\Unit\WordsTest::tearDown
-Test Finished (P\Tests\Unit\WordsTest::__pest_evaluable_it_knows_a_long_word)
-Test Preparation Started (P\Tests\Unit\WordsTest::__pest_evaluable_has__cache)
-Before Test Method Called (P\Tests\Unit\WordsTest::setUp)
-Before Test Method Finished:
-- P\Tests\Unit\WordsTest::setUp
-Test Prepared (P\Tests\Unit\WordsTest::__pest_evaluable_has__cache)
-Test Skipped (P\Tests\Unit\WordsTest::__pest_evaluable_has__cache)
-cache unavailable
-After Test Method Called (P\Tests\Unit\WordsTest::tearDown)
-After Test Method Finished:
-- P\Tests\Unit\WordsTest::tearDown
-Test Finished (P\Tests\Unit\WordsTest::__pest_evaluable_has__cache)
-Test Preparation Started (P\Tests\Unit\WordsTest::__pest_evaluable_🔑_key)
-Before Test Method Called (P\Tests\Unit\WordsTest::setUp)
-Before Test Method Finished:
-- P\Tests\Unit\WordsTest::setUp
-Test Prepared (P\Tests\Unit\WordsTest::__pest_evaluable_🔑_key)
-Test Skipped (P\Tests\Unit\WordsTest::__pest_evaluable_🔑_key)
-no key
-After Test Method Called (P\Tests\Unit\WordsTest::tearDown)
-After Test Method Finished:
-- P\Tests\Unit\WordsTest::tearDown
-Test Finished (P\Tests\Unit\WordsTest::__pest_evaluable_🔑_key)
-Test Preparation Started (P\Tests\Unit\WordsTest::__pest_evaluable_no_assertion)
-Before Test Method Called (P\Tests\Unit\WordsTest::setUp)
-Before Test Method Finished:
-- P\Tests\Unit\WordsTest::setUp
-Test Prepared (P\Tests\Unit\WordsTest::__pest_evaluable_no_assertion)
-Post Condition Method Called (P\Tests\Unit\WordsTest::__MarkTestIncompleteIfSnapshotHaveChanged)
-Post Condition Method Finished:
-- P\Tests\Unit\WordsTest::__MarkTestIncompleteIfSnapshotHaveChanged
-After Test Method Called (P\Tests\Unit\WordsTest::tearDown)
-After Test Method Finished:
-- P\Tests\Unit\WordsTest::tearDown
-Test Passed (P\Tests\Unit\WordsTest::__pest_evaluable_no_assertion)
-Test Considered Risky (P\Tests\Unit\WordsTest::__pest_evaluable_no_assertion)
-This test did not perform any assertions
-Test Finished (P\Tests\Unit\WordsTest::__pest_evaluable_no_assertion)
-Test Preparation Started (P\Tests\Unit\WordsTest::__pest_evaluable_later)
-Before Test Method Called (P\Tests\Unit\WordsTest::setUp)
-Before Test Method Finished:
-- P\Tests\Unit\WordsTest::setUp
-Test Prepared (P\Tests\Unit\WordsTest::__pest_evaluable_later)
-Test Marked Incomplete (P\Tests\Unit\WordsTest::__pest_evaluable_later)
-not yet
-After Test Method Called (P\Tests\Unit\WordsTest::tearDown)
-After Test Method Finished:
-- P\Tests\Unit\WordsTest::tearDown
-Test Finished (P\Tests\Unit\WordsTest::__pest_evaluable_later)
-After Last Test Method Called (P\Tests\Unit\WordsTest::tearDownAfterClass)
-After Last Test Method Finished:
-- P\Tests\Unit\WordsTest::tearDownAfterClass
-Test Suite Finished (P\Tests\Unit\WordsTest, 6 tests)
-Test Runner Execution Finished
-Test Runner Finished
-PHPUnit Finished (Shell Exit Code: 1)
+[00:00:00.006366311 / 00:00:00.006366311] [6174696 bytes] Test Runner Configured
+[00:00:00.015507316 / 00:00:00.009141005] [7946624 bytes] PHPUnit Started (PHPUnit 13.4.7 using PHP 8.6.0 (cli) on Linux)
+[00:00:00.016626192 / 00:00:00.001118876] [7973688 bytes] Test Runner Configured
+[00:00:00.018476723 / 00:00:00.001850531] [8289432 bytes] Bootstrap Finished (/work/repo/vendor/autoload.php)
+[00:00:00.021888494 / 00:00:00.003411771] [8968136 bytes] Event Facade Sealed
+[00:00:00.030256128 / 00:00:00.008367634] [11239680 bytes] Test Suite Loaded (6 tests)
+[00:00:00.030724752 / 00:00:00.000468624] [11433976 bytes] Test Runner Started
+[00:00:00.030876165 / 00:00:00.000151413] [11433976 bytes] Test Suite Sorted
+[00:00:00.031275499 / 00:00:00.000399334] [11433976 bytes] Test Runner Execution Started (6 tests)
+[00:00:00.031314653 / 00:00:00.000039154] [11433976 bytes] Test Suite Started (P\Tests\Unit\WordsTest, 6 tests)
+[00:00:00.031673151 / 00:00:00.000358498] [11459752 bytes] Before First Test Method Called (P\Tests\Unit\WordsTest::setUpBeforeClass)
+[00:00:00.031707485 / 00:00:00.000034334] [11459752 bytes] Before First Test Method Finished:
+                                                           - P\Tests\Unit\WordsTest::setUpBeforeClass
+[00:00:00.032546740 / 00:00:00.000839255] [11594360 bytes] Test Preparation Started (P\Tests\Unit\WordsTest::__pest_evaluable_a_short_word)
+[00:00:00.033101394 / 00:00:00.000554654] [11667296 bytes] Before Test Method Called (P\Tests\Unit\WordsTest::setUp)
+[00:00:00.033131690 / 00:00:00.000030296] [11667296 bytes] Before Test Method Finished:
+                                                           - P\Tests\Unit\WordsTest::setUp
+[00:00:00.033156386 / 00:00:00.000024696] [11623896 bytes] Test Prepared (P\Tests\Unit\WordsTest::__pest_evaluable_a_short_word)
+[00:00:00.034669989 / 00:00:00.001513603] [12240296 bytes] Post Condition Method Called (P\Tests\Unit\WordsTest::__MarkTestIncompleteIfSnapshotHaveChanged)
+[00:00:00.034703251 / 00:00:00.000033262] [12240296 bytes] Post Condition Method Finished:
+                                                           - P\Tests\Unit\WordsTest::__MarkTestIncompleteIfSnapshotHaveChanged
+[00:00:00.034842450 / 00:00:00.000139199] [12240296 bytes] After Test Method Called (P\Tests\Unit\WordsTest::tearDown)
+[00:00:00.034870012 / 00:00:00.000027562] [12240296 bytes] After Test Method Finished:
+                                                           - P\Tests\Unit\WordsTest::tearDown
+[00:00:00.034889297 / 00:00:00.000019285] [12240296 bytes] Test Passed (P\Tests\Unit\WordsTest::__pest_evaluable_a_short_word)
+[00:00:00.035144563 / 00:00:00.000255266] [12240296 bytes] Test Finished (P\Tests\Unit\WordsTest::__pest_evaluable_a_short_word)
+[00:00:00.035221357 / 00:00:00.000076794] [12240296 bytes] Test Preparation Started (P\Tests\Unit\WordsTest::__pest_evaluable_it_knows_a_long_word)
+[00:00:00.035265179 / 00:00:00.000043822] [12240296 bytes] Before Test Method Called (P\Tests\Unit\WordsTest::setUp)
+[00:00:00.035283191 / 00:00:00.000018012] [12240296 bytes] Before Test Method Finished:
+                                                           - P\Tests\Unit\WordsTest::setUp
+[00:00:00.035300635 / 00:00:00.000017444] [12163792 bytes] Test Prepared (P\Tests\Unit\WordsTest::__pest_evaluable_it_knows_a_long_word)
+[00:00:00.037355406 / 00:00:00.002054771] [12688288 bytes] Test Failed (P\Tests\Unit\WordsTest::__pest_evaluable_it_knows_a_long_word)
+                                                           Failed asserting that 6 is less than 4.
+[00:00:00.037519291 / 00:00:00.000163885] [12688288 bytes] After Test Method Called (P\Tests\Unit\WordsTest::tearDown)
+[00:00:00.037551281 / 00:00:00.000031990] [12688288 bytes] After Test Method Finished:
+                                                           - P\Tests\Unit\WordsTest::tearDown
+[00:00:00.037601385 / 00:00:00.000050104] [12688288 bytes] Test Finished (P\Tests\Unit\WordsTest::__pest_evaluable_it_knows_a_long_word)
+[00:00:00.037675102 / 00:00:00.000073717] [12688288 bytes] Test Preparation Started (P\Tests\Unit\WordsTest::__pest_evaluable_has__cache)
+[00:00:00.037743951 / 00:00:00.000068849] [12688288 bytes] Before Test Method Called (P\Tests\Unit\WordsTest::setUp)
+[00:00:00.037769197 / 00:00:00.000025246] [12688288 bytes] Before Test Method Finished:
+                                                           - P\Tests\Unit\WordsTest::setUp
+[00:00:00.037787993 / 00:00:00.000018796] [12588176 bytes] Test Prepared (P\Tests\Unit\WordsTest::__pest_evaluable_has__cache)
+[00:00:00.037898909 / 00:00:00.000110916] [12654944 bytes] Test Skipped (P\Tests\Unit\WordsTest::__pest_evaluable_has__cache)
+                                                           cache unavailable
+[00:00:00.037958921 / 00:00:00.000060012] [12654944 bytes] After Test Method Called (P\Tests\Unit\WordsTest::tearDown)
+[00:00:00.037977787 / 00:00:00.000018866] [12654944 bytes] After Test Method Finished:
+                                                           - P\Tests\Unit\WordsTest::tearDown
+[00:00:00.038009215 / 00:00:00.000031428] [12654944 bytes] Test Finished (P\Tests\Unit\WordsTest::__pest_evaluable_has__cache)
+[00:00:00.038055501 / 00:00:00.000046286] [12654944 bytes] Test Preparation Started (P\Tests\Unit\WordsTest::__pest_evaluable_🔑_key)
+[00:00:00.038092761 / 00:00:00.000037260] [12654944 bytes] Before Test Method Called (P\Tests\Unit\WordsTest::setUp)
+[00:00:00.038108861 / 00:00:00.000016100] [12654944 bytes] Before Test Method Finished:
+                                                           - P\Tests\Unit\WordsTest::setUp
+[00:00:00.038124961 / 00:00:00.000016100] [12593040 bytes] Test Prepared (P\Tests\Unit\WordsTest::__pest_evaluable_🔑_key)
+[00:00:00.038162701 / 00:00:00.000037740] [12618776 bytes] Test Skipped (P\Tests\Unit\WordsTest::__pest_evaluable_🔑_key)
+                                                           no key
+[00:00:00.038196734 / 00:00:00.000034033] [12621816 bytes] After Test Method Called (P\Tests\Unit\WordsTest::tearDown)
+[00:00:00.038212234 / 00:00:00.000015500] [12622088 bytes] After Test Method Finished:
+                                                           - P\Tests\Unit\WordsTest::tearDown
+[00:00:00.038245866 / 00:00:00.000033632] [12622088 bytes] Test Finished (P\Tests\Unit\WordsTest::__pest_evaluable_🔑_key)
+[00:00:00.038299375 / 00:00:00.000053509] [12622088 bytes] Test Preparation Started (P\Tests\Unit\WordsTest::__pest_evaluable_no_assertion)
+[00:00:00.038337156 / 00:00:00.000037781] [12622088 bytes] Before Test Method Called (P\Tests\Unit\WordsTest::setUp)
+[00:00:00.038353226 / 00:00:00.000016070] [12622088 bytes] Before Test Method Finished:
+                                                           - P\Tests\Unit\WordsTest::setUp
+[00:00:00.038370078 / 00:00:00.000016852] [12592472 bytes] Test Prepared (P\Tests\Unit\WordsTest::__pest_evaluable_no_assertion)
+[00:00:00.038415904 / 00:00:00.000045826] [12592912 bytes] Post Condition Method Called (P\Tests\Unit\WordsTest::__MarkTestIncompleteIfSnapshotHaveChanged)
+[00:00:00.038435620 / 00:00:00.000019716] [12593208 bytes] Post Condition Method Finished:
+                                                           - P\Tests\Unit\WordsTest::__MarkTestIncompleteIfSnapshotHaveChanged
+[00:00:00.038456589 / 00:00:00.000020969] [12593784 bytes] After Test Method Called (P\Tests\Unit\WordsTest::tearDown)
+[00:00:00.038476095 / 00:00:00.000019506] [12593784 bytes] After Test Method Finished:
+                                                           - P\Tests\Unit\WordsTest::tearDown
+[00:00:00.038493638 / 00:00:00.000017543] [12593784 bytes] Test Passed (P\Tests\Unit\WordsTest::__pest_evaluable_no_assertion)
+[00:00:00.038535868 / 00:00:00.000042230] [12593784 bytes] Test Considered Risky (P\Tests\Unit\WordsTest::__pest_evaluable_no_assertion)
+                                                           This test did not perform any assertions
+[00:00:00.038603583 / 00:00:00.000067715] [12616488 bytes] Test Finished (P\Tests\Unit\WordsTest::__pest_evaluable_no_assertion)
+[00:00:00.038657925 / 00:00:00.000054342] [12616488 bytes] Test Preparation Started (P\Tests\Unit\WordsTest::__pest_evaluable_later)
+[00:00:00.038702527 / 00:00:00.000044602] [12616488 bytes] Before Test Method Called (P\Tests\Unit\WordsTest::setUp)
+[00:00:00.038718998 / 00:00:00.000016471] [12616488 bytes] Before Test Method Finished:
+                                                           - P\Tests\Unit\WordsTest::setUp
+[00:00:00.038734858 / 00:00:00.000015860] [12596920 bytes] Test Prepared (P\Tests\Unit\WordsTest::__pest_evaluable_later)
+[00:00:00.038879167 / 00:00:00.000144309] [12726232 bytes] Test Marked Incomplete (P\Tests\Unit\WordsTest::__pest_evaluable_later)
+                                                           not yet
+[00:00:00.038934881 / 00:00:00.000055714] [12726232 bytes] After Test Method Called (P\Tests\Unit\WordsTest::tearDown)
+[00:00:00.038955900 / 00:00:00.000021019] [12726232 bytes] After Test Method Finished:
+                                                           - P\Tests\Unit\WordsTest::tearDown
+[00:00:00.038995173 / 00:00:00.000039273] [12726232 bytes] Test Finished (P\Tests\Unit\WordsTest::__pest_evaluable_later)
+[00:00:00.039051619 / 00:00:00.000056446] [12726232 bytes] After Last Test Method Called (P\Tests\Unit\WordsTest::tearDownAfterClass)
+[00:00:00.039071976 / 00:00:00.000020357] [12726232 bytes] After Last Test Method Finished:
+                                                           - P\Tests\Unit\WordsTest::tearDownAfterClass
+[00:00:00.039088757 / 00:00:00.000016781] [12726232 bytes] Test Suite Finished (P\Tests\Unit\WordsTest, 6 tests)
+[00:00:00.039122831 / 00:00:00.000034074] [12726232 bytes] Test Runner Execution Finished
+[00:00:00.040849130 / 00:00:00.001726299] [13107584 bytes] Test Runner Finished
+[00:00:00.041129904 / 00:00:00.000280774] [13107584 bytes] PHPUnit Finished (Shell Exit Code: 1)

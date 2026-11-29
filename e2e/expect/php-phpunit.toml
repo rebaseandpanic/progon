@@ -123,6 +123,9 @@ passed = 1
 failed = 0
 skipped = 0
 versions = ["php", "composer", "phpunit"]
+[[row.test]]
+name = "testSlowGroup"
+status = "passed"
 
 [[row]]
 kind = "unit"
@@ -134,6 +137,12 @@ passed = 2
 failed = 0
 skipped = 0
 versions = ["php", "composer", "phpunit"]
+[[row.test]]
+name = "testShort"
+status = "passed"
+[[row.test]]
+name = "testLong"
+status = "passed"
 
 [[row]]
 kind = "unit"
@@ -145,6 +154,12 @@ passed = 2
 failed = 0
 skipped = 0
 versions = ["php", "composer", "phpunit"]
+[[row.test]]
+name = "testShort"
+status = "passed"
+[[row.test]]
+name = "testLong"
+status = "passed"
 
 [[row]]
 kind = "unit"

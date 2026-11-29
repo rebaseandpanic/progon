@@ -1,19 +1,21 @@
 """PHP adapter: PHPUnit (the default) or Pest, from the project's `vendor/bin`.
 
-One run of the tool writes three things: the JUnit report (`--log-junit`), PHPUnit's event log (`--log-events-text`)
-and TeamCity messages on the console (`--teamcity`), which the live progress filter reads. The results come from the
+One run of the tool writes three things: the JUnit report (`--log-junit`), PHPUnit's event log with telemetry
+(`--log-events-text --with-telemetry`, or `--log-events-verbose-text`) and TeamCity messages on the console (`--teamcity`), which the live progress filter reads. The results come from the
 JUnit report; the event log adds what the report leaves out: the reason of a skipped or incomplete test (the report has
 an empty `<skipped/>` for both), Pest's `todo`, and the issues PHPUnit records for a test (risky, deprecations,
 warnings, notices) or for the whole run (a PHPUnit warning about the configuration). An incomplete test is `other`
 (client/docs/model.md); Pest's todo is skipped, `todo`.
 
-The tool's exit is judged by `collect`, from its reports (the runner always gets 0, or 2 for a runner that is not
-in vendor/bin): a failed test explains it; a selection of none (exit 1, an empty report) is no test executed; an issue
+The tool's exit is judged by `collect`, from its reports (the runner gets 0 once the tool's exit is recorded, else
+2): its reports must be whole (the exit recorded, the event log ending with PHPUnit Finished and that exit, the JUnit
+report holding every test the log saw end) unless PHP stopped; a failed test explains the exit; a selection of none (exit 1, an empty report) is no test executed; an issue
 fails its test only when it is all a failed run (exit 1) has, by the settings PHPUnit 13.4.8 computes (Merger,
-ShellExitCodeCalculator) from the configuration the run read (copied when the tool starts, after the preparation) and
-the args; beside a failed test, issues stay listed (which ones PHPUnit counted is not known); an exit nothing explains
-fails the `php` stage. A class whose setUpBeforeClass() errored or skipped it, which the JUnit report leaves out, is a
-test `(setUpBeforeClass)` or `(skipped class)`.
+ShellExitCodeCalculator) from the settings of the configuration the run read (taken when the tool starts, after the
+preparation) and the args; beside a failed test, issues stay listed (which ones PHPUnit counted is not known); an exit nothing explains
+fails the `php` stage, as does a stopOn setting that ended the run with no failed test. A class hook that errored or
+failed, or a setUpBeforeClass() that skipped its class, which the JUnit report leaves out, is a test
+`(setUpBeforeClass)`/`(tearDownAfterClass)` or `(skipped class)`.
 
 A failure's place is the first `path:line` of its trace in the tests' own tree (the top directory of the test's file:
 an assertion in a trait or a helper of the tests is placed there, an exception thrown in `src/` where the test called
@@ -37,7 +39,30 @@ CONSOLE = "console.log"
 JUNIT_FILE = "junit.xml"
 EVENTS_FILE = "events.txt"
 EXIT_FILE = "php-exit.txt"
-CONFIG_COPY = "phpunit-config.xml"  # the PHPUnit configuration the run read, copied when the tool starts
+# the settings of the PHPUnit configuration the run reads, taken when the tool starts (its root's failOn*/stopOn* and its
+# <source>'s attributes, never the whole file): `file <path>` and `name=value` lines, `none`, or `error <path>`
+CONFIG_SETTINGS = "phpunit-config.txt"
+CONFIG_SCRIPT = "progon-phpunit-config.php"
+CONFIG_PHP = r"""<?php
+// progon: the settings of a PHPUnit configuration that decide its exit, one `name=value` a line
+$document = new DOMDocument();
+if (!@$document->load($argv[1])) {
+    exit(1);
+}
+$root = $document->documentElement;
+foreach ($root->attributes as $attribute) {
+    if (preg_match('/^(failOn|stopOn)/', $attribute->name)) {
+        echo $attribute->name, '=', str_replace("\n", ' ', $attribute->value), "\n";
+    }
+}
+foreach ($root->childNodes as $child) {
+    if ($child instanceof DOMElement && $child->tagName === 'source') {
+        foreach ($child->attributes as $attribute) {
+            echo 'source.', $attribute->name, '=', str_replace("\n", ' ', $attribute->value), "\n";
+        }
+    }
+}
+"""
 CONFIG_NAMES = ("phpunit.xml", "phpunit.dist.xml", "phpunit.xml.dist")  # PHPUnit's XmlConfigurationFileFinder
 MISSING = "missing"  # the exit file's word for a runner that is not in vendor/bin
 REPO_ROOT = "/work/repo/"
@@ -46,13 +71,17 @@ VALUE_FLAGS = ("--filter", "--group", "--exclude-group", "--testsuite")
 DEFAULT_ALLOW = list(VALUE_FLAGS) + ["paths"]
 OWN_FLAGS = ("--log-junit", "--log-events-text", "--log-events-verbose-text", "--teamcity", "--log-teamcity",
              "--colors", "--no-output", "--no-results", "--list-tests", "--list-groups", "--list-suites")
-# Composer's latest composer.phar when the image has none: an HTTP error fails the download (-f), and the file must
-# run as Composer before it is used
-COMPOSER_INSTALL = ('if ! command -v composer >/dev/null 2>&1; then mkdir -p "$COMPOSER_HOME/bin" && curl -fsSL -o '
-                    '"$COMPOSER_HOME/bin/composer.phar" https://getcomposer.org/download/latest-stable/composer.phar && '
-                    'php "$COMPOSER_HOME/bin/composer.phar" --version >/dev/null && '
-                    'mv "$COMPOSER_HOME/bin/composer.phar" "$COMPOSER_HOME/bin/composer" && '
-                    'chmod +x "$COMPOSER_HOME/bin/composer"; fi && composer install --no-interaction --no-progress')
+# Composer when the image has none, as Composer's documentation installs it programmatically: its installer, checked
+# against the SHA-384 Composer publishes (installer.sig) before it runs; the installer checks the PHAR it fetches.
+# An HTTP error (-f) or another checksum fails the preparation.
+COMPOSER_INSTALL = (
+    'if ! command -v composer >/dev/null 2>&1; then mkdir -p "$COMPOSER_HOME/bin" && '
+    'curl -fsSL -o "$COMPOSER_HOME/composer-setup.php" https://getcomposer.org/installer && '
+    'sig=$(curl -fsSL https://composer.github.io/installer.sig) && '
+    '{ [ "$(php -r \'echo hash_file("sha384", $argv[1]);\' "$COMPOSER_HOME/composer-setup.php")" = "$sig" ] || '
+    '{ echo "progon: Composer\'s installer does not match its published SHA-384" >&2; false; }; } && '
+    'php "$COMPOSER_HOME/composer-setup.php" --quiet --install-dir="$COMPOSER_HOME/bin" --filename=composer && '
+    'rm -f "$COMPOSER_HOME/composer-setup.php"; fi && composer install --no-interaction --no-progress')
 INSIDE_ERROR = "An error occurred inside PHPUnit."
 LOCATION_RE = re.compile(r"^Location: (.+):(\d+)$")
 # the last ` in <path> on line N` (or `:N`) is the place: the message can name another (`previously declared in`)
@@ -63,18 +92,21 @@ PEST_AT_RE = re.compile(r"^at \S.*:\d+$")
 DATA_SET_RE = re.compile(r'^(.+?) with data set (?:"(.*)"|#(\d+))$')
 EMPTY_REPORT_RE = re.compile(r"<testsuites\s*/>")
 
-# The event log (PHPUnit 13.4.8's Event asString()): `Test Skipped (Class::method)`, an issue's `(Class::method, issue
-# triggered by test code calling into first-party code, ignored by baseline) in path:line`, its message on the lines
-# after it, up to the next event's line.
+# The event log, verbose (`--log-events-verbose-text`, PHPUnit 13.4.8's EventLogger): each event's first line starts
+# with its telemetry, `[<since start> / <since previous>] [<memory> bytes] `, and its other lines are indented by as
+# many spaces, so an event ends where the next starts whatever its message holds. The event (its asString()):
+# `Test Skipped (Class::method)`, an issue's `(Class::method, issue triggered by test code calling into first-party
+# code, ignored by baseline) in path:line`, its message on the lines after it.
+TELEMETRY_SOURCE = "vendor/phpunit/phpunit/src/TextUI/Configuration/Cli/Builder.php"  # its options, Pest's too
+TELEMETRY_RE = re.compile(r"^(\[[^]\n]*\] \[\d+ bytes\] )(.*)$")
+FINISHED_RE = re.compile(r"^PHPUnit Finished \(Shell Exit Code: (\d+)\)$")
 EVENT_RE = re.compile(r"^Test (Skipped|Marked Incomplete|Considered Risky|Triggered (?:PHP |PHPUnit )?"
                       r"(?:Deprecation|Warning|Notice|Error)) \((.+?)\)(?: in (.+):(\d+))?$")
 RUNNER_EVENT_RE = re.compile(r"^Test Runner Triggered (PHPUnit Warning|PHPUnit Deprecation|PHPUnit Notice|Warning|"
-                             r"Deprecation) \((.*)$")
-HOOK_ERRORED_RE = re.compile(r"^(Before First|After Last) Test Method Errored \((.+)::(\w+)\)$")
+                             r"Deprecation) \((.*)\)$", re.S)
+HOOK_RE = re.compile(r"^(Before First|After Last) Test Method (Errored|Failed) \((.+)::(\w+)\)$")
+SUITE_STARTED_RE = re.compile(r"^Test Suite Started \((.+), \d+ tests?\)$")
 SUITE_SKIPPED_RE = re.compile(r"^Test Suite Skipped \((.+?), (.*)\)$")
-# the first line of an event: what ends the message of the one before it
-EVENT_START_RE = re.compile(r"^(Test |PHPUnit |Bootstrap |Event Facade |Data Provider |Before |After |Pre |Post |"
-                            r"Extension |Child Process |Garbage |Test Runner |Test Suite )")
 # An event's kind → its category (the failOn settings name them)
 CATEGORIES = {"Skipped": "skipped", "Marked Incomplete": "incomplete", "Considered Risky": "risky",
               "Triggered Deprecation": "deprecation", "Triggered PHP Deprecation": "deprecation",
@@ -84,8 +116,19 @@ CATEGORIES = {"Skipped": "skipped", "Marked Incomplete": "incomplete", "Consider
               "Triggered Error": "error", "PHPUnit Warning": "phpunit-warning",
               "PHPUnit Deprecation": "phpunit-deprecation", "PHPUnit Notice": "phpunit-notice", "Warning": "warning",
               "Deprecation": "deprecation"}
-# what PHPUnit does not count for its exit (its issue filter, its baseline): listed, never failing
+# what PHPUnit does not count for its exit (its issue filter, its baseline): listed, never failing; a suppressed issue
+# counts when the configuration's <source> says to ignore the suppression of its kind
 IGNORED_MARKS = ("suppressed using operator", "ignored by test", "ignored by filter", "ignored by baseline")
+SUPPRESSION_SETTINGS = {"Triggered Deprecation": "ignoreSuppressionOfDeprecations",
+                        "Triggered PHP Deprecation": "ignoreSuppressionOfPhpDeprecations",
+                        "Triggered Notice": "ignoreSuppressionOfNotices", "Triggered PHP Notice": "ignoreSuppressionOfPhpNotices",
+                        "Triggered Warning": "ignoreSuppressionOfWarnings",
+                        "Triggered PHP Warning": "ignoreSuppressionOfPhpWarnings", "Triggered Error": "ignoreSuppressionOfErrors"}
+# <source> settings that choose which issues PHPUnit reports, by a filter progon does not follow: an issue of such a
+# category cannot explain an exit
+RESTRICTING = {"restrictNotices": ("notice",),
+               "restrictWarnings": ("warning",), "ignoreSelfDeprecations": ("deprecation",),
+               "ignoreDirectDeprecations": ("deprecation",), "ignoreIndirectDeprecations": ("deprecation",)}
 # PHPUnit 13.4.8 (TextUI/Configuration/Merger.php, TextUI/ShellExitCodeCalculator.php): each setting is the command
 # line's --fail-on-X when given, else the XML's failOnX (false, but failOnPhpunitWarning true); failOnAllIssues turns all
 # on; each failOnX then turns its own on; --do-not-fail-on-X turns it off, last. Deprecations by their trigger.
@@ -180,8 +223,7 @@ class PhpAdapter(Adapter):
 
     def snapshot_extras(self, profile, selection, src):
         """What `collect` needs from the snapshot, noted in the selection: workdir (Pest's paths start there). The
-        configuration's failOn settings are read from the copy the run makes (`phpunit-config.xml`), after its
-        preparation."""
+        configuration's settings are read by the run itself (`phpunit-config.txt`), after its preparation."""
         selection["workdir"] = profile.workdir
         return {}
 
@@ -189,34 +231,47 @@ class PhpAdapter(Adapter):
         report = ctx.report_dir
         r = lambda name: quote([report + "/" + name])  # noqa: E731 - a report file, quoted
         binary = "vendor/bin/" + profile.options["runner"]
-        argv = [binary, "--log-junit", report + "/" + JUNIT_FILE, "--log-events-text", report + "/" + EVENTS_FILE,
-                "--teamcity"] + profile.options["args"] + selection["flags"] + selection["paths"]
+        script = ctx.scratch_dir + "/" + CONFIG_SCRIPT
+        rest = ["--teamcity"] + profile.options["args"] + selection["flags"] + selection["paths"]
+        junit_log = [binary, "--log-junit", report + "/" + JUNIT_FILE]
+        # the event log with telemetry: `--log-events-text F --with-telemetry` where PHPUnit has the option (13.4.8
+        # deprecates `--log-events-verbose-text`: a PHPUnit deprecation of the run), else the older option
+        telemetry = quote(junit_log + ["--log-events-text", report + "/" + EVENTS_FILE, "--with-telemetry"] + rest)
+        verbose = quote(junit_log + ["--log-events-verbose-text", report + "/" + EVENTS_FILE] + rest)
         return "\n".join([
             "mkdir -p %s; rm -f %s" % (quote([report]), " ".join(r(f) for f in (JUNIT_FILE, EVENTS_FILE, CONSOLE,
-                                                                                 EXIT_FILE, CONFIG_COPY))),
-            # the configuration the tool reads, as it is now (after the preparation): its failOn settings
-            _config_copy(profile.options["args"], r(CONFIG_COPY)),
+                                                                                 EXIT_FILE, CONFIG_SETTINGS))),
+            # the settings of the configuration the tool reads, as it is now (after the preparation)
+            "cat > %s <<'PROGON_PHP'\n%sPROGON_PHP" % (quote([script]), CONFIG_PHP),
+            "progon_config() { if out=$(php %s \"$1\" 2>/dev/null); then printf 'file %%s\\n%%s\\n' \"$1\" \"$out\"; "
+            "else printf 'error %%s\\n' \"$1\"; fi; }" % quote([script]),
+            "{ %s; } > %s" % (_config_lookup(profile.options["args"]), r(CONFIG_SETTINGS)),
             "if [ -x %s ]; then" % quote([binary]),
-            "  { %s 2>&1; printf '%%s\\n' \"$?\" > %s; } | progon_progress > %s" % (quote(argv), r(EXIT_FILE),
-                                                                                   r(CONSOLE)),
+            "  if grep -q \"'with-telemetry'\" %s 2>/dev/null; then" % TELEMETRY_SOURCE,
+            "    { %s 2>&1; printf '%%s\\n' \"$?\" > %s; } | progon_progress > %s" % (telemetry, r(EXIT_FILE),
+                                                                                      r(CONSOLE)),
+            "  else",
+            "    { %s 2>&1; printf '%%s\\n' \"$?\" > %s; } | progon_progress > %s" % (verbose, r(EXIT_FILE),
+                                                                                      r(CONSOLE)),
+            "  fi",
             "else",
             "  echo %s > %s; printf '%%s\\n' %s > %s" % (
                 quote(["progon: %s is not there: the project's dependencies are not installed (composer install)"
                        % binary]), r(CONSOLE), MISSING, r(EXIT_FILE)),
             "fi",
             # The tool's own exit is judged by `collect` (a failed test, a selection of none, or a failed stage), from
-            # its reports: the runner gets 0, or 2 for a runner that is not there.
-            'if [ "$(cat %s 2>/dev/null)" = %s ]; then c=2; else c=0; fi' % (r(EXIT_FILE), MISSING),
+            # its reports: the runner gets 0 once the tool's exit is recorded, else 2 (no runner, or no exit).
+            'case "$(cat %s 2>/dev/null)" in ""|*[!0-9]*) c=2 ;; *) c=0 ;; esac' % r(EXIT_FILE),
             "printf '%%s\\n' \"$c\" > %s" % quote([ctx.exit_file]),
         ])
 
     def progress_awk(self):
-        # a name's end: the next attribute (TeamCity writes a quote of the name as |')
-        tail = "' (locationHint|message|details|duration|flowId|nodeId|parentNodeId)=.*"
+        # a name: TeamCity's quoted value up to its closing quote (`|'` is a quote inside it, `|x` any escape)
+        value = "^([^'|]|[|].)*"
 
         def rule(message, kind, pattern=r".*"):
             return junit.ProgressRule(r"^##teamcity\[%s name='%s" % (message, pattern), kind,
-                                      head=r"##teamcity\[%s name='" % message, tail=tail)
+                                      head=r"##teamcity\[%s name='" % message, value=value)
         # A test counts by its first outcome: testFailed and testIgnored come before the testFinished of the same test.
         # A risky test (PHPUnit: a testFailed without details; Pest: a testIgnored with PHPUnit's risky message) passes
         # live, unless the project fails risky tests, which the report says.
@@ -227,8 +282,9 @@ class PhpAdapter(Adapter):
         return junit.progress_program([
             count,
             rule("testSuiteStarted", "suite-start"), rule("testSuiteFinished", "suite-end"),
-            rule("testFailed", "pass", r".*' message='[^']*' details=''"), rule("testFailed", "fail"),
-            rule("testIgnored", "pass", ".*" + risky), rule("testIgnored", "skip"), rule("testFinished", "pass")],
+            rule("testFailed", "pass", r"([^'|]|[|].)*' message='([^'|]|[|].)*' details=''"), rule("testFailed", "fail"),
+            rule("testIgnored", "pass", "([^'|]|[|].)*" + risky), rule("testIgnored", "skip"),
+            rule("testFinished", "pass")],
             default_suite="tests")
 
     def collect(self, report_dir, options, selection):
@@ -239,54 +295,81 @@ class PhpAdapter(Adapter):
         if code == MISSING:
             return [], [model.new_stage("php", "fail", console.strip() or "the runner is not in vendor/bin",
                                         report_dir / CONSOLE)], None
+        if not code.isdigit():
+            return [], [model.new_stage("collection", "fail", "the tool's exit was not recorded (%s): the run is not "
+                                        "shown to have ended" % EXIT_FILE, report_dir / CONSOLE)], None
         prefix = _prefix(selection.get("workdir"))
         pest = options["runner"] == "pest"
-        events = parse_events(_read(report_dir / EVENTS_FILE))
-        tests, stages = [], []
+        events_path = report_dir / EVENTS_FILE
+        events = parse_events(_read(events_path))
+        tests, stages, loads = [], [], []
         path = report_dir / JUNIT_FILE
         fatal = any(FATAL_RE.match(line.strip()) for line in console.splitlines())
-        if path.is_file() and path.stat().st_size:
+        report = path.is_file() and path.stat().st_size
+        if report:
             try:
                 tests = junit.parse_file(path, suite_from="classname", locate=lambda f: _locate(f, prefix, pest))
             except (OSError, ValueError, junit.ET.ParseError) as exc:
+                tests, report = [], False
                 if not fatal:  # a fatal error can cut the report: the console says what ran
-                    stages.append(model.new_stage("collection", "fail", "the JUnit report cannot be read: %s" % exc,
-                                                  path))
+                    return [], [model.new_stage("collection", "fail", "the JUnit report cannot be read: %s" % exc,
+                                                path)], None
         for test in tests:
             _tidy(test, pest, prefix)
-        if not tests and not stages:
-            # No report (a fatal error stopped PHP before it was written): the TeamCity messages of the console tell
-            # the tests that finished, and the test that was running when PHP stopped.
-            tests = parse_teamcity(console, prefix)
-        for test in tests:
-            _list_events(test, events["tests"].get(_event_id(test, pest)) or [])
-        tests += class_records(events, console, prefix)
-        if not tests and not stages:
-            tests += load_failures(console, prefix)
+        # The reports are whole when PHPUnit's event log ends with `PHPUnit Finished (Shell Exit Code: N)`, N the
+        # tool's exit, and the JUnit report holds every test the log saw end; else PHP stopped (a fatal error, a file
+        # that does not parse: what ran is what the console shows), or the run is not shown to have ended.
+        if events["finished"] is None:
+            loads = load_failures(console, prefix) if not tests else []
+            if not fatal and not loads:
+                return tests, [model.new_stage("collection", "fail", "PHPUnit's event log does not end with PHPUnit "
+                                               "Finished: the run is not shown to have ended", events_path)], None
+            if fatal and not tests:
+                tests = parse_teamcity(console, prefix)
+        elif events["finished"] != int(code):
+            return tests, [model.new_stage("collection", "fail", "PHPUnit finished with exit %d, the run recorded %s"
+                                           % (events["finished"], code), events_path)], None
+        elif not report or len(tests) != events["ended"]:
+            return tests, [model.new_stage("collection", "fail", "PHPUnit's event log saw %d test(s) end, its JUnit "
+                                           "report holds %s" % (events["ended"], len(tests) if report else "none"),
+                                           path)], None
+        ids = _event_ids(tests, events, pest)
+        for index, test in enumerate(tests):
+            _list_events(test, events["tests"].get(ids[index]) or [])
+        tests += class_records(events, console, prefix) + loads
         tests = fatal_failures(console, tests)
-        if stages:
-            return tests, stages, None
-        policy = failing_policy(_read(report_dir / CONFIG_COPY) or None, options["args"])
+        settings = read_settings(_read(report_dir / CONFIG_SETTINGS))
+        policy = failing_policy(settings or {}, options["args"])
+        failed = lambda: any(t["status"] == model.FAILED for t in tests)  # noqa: E731
         # The tool's exit, explained: a failed test explains it; an issue does when it is all there is (PHPUnit
         # failed the run on its settings, and nothing else failed): that issue's test fails, or a run-level issue is
         # a failed test `(phpunit)`. Where the issues do not explain it either, the run fails its `php` stage.
-        if code not in ("0", "") and not any(t["status"] == model.FAILED for t in tests):
+        if code != "0" and not failed():
             if code == "1" and not tests and _no_test_selected(report_dir, console):
                 return tests, [], None
-            if code == "1":
+            unknown = []
+            if code == "1" and settings is None:
+                unknown.append("the configuration the run read could not be read (%s)" % CONFIG_SETTINGS)
+            elif code == "1":
                 for test in tests:
-                    _fail_on_issues(test, policy)
-                if not any(t["status"] == model.FAILED for t in tests):
+                    unknown += _fail_on_issues(test, policy, settings)
+                if not failed():
                     tests += runner_failures(events["runner"], policy)
-            if not any(t["status"] == model.FAILED for t in tests):
+            if not failed():
                 stages.append(model.new_stage("php", "fail", "%s exited %s without a failed test or an issue its "
-                                              "settings fail on (%s)" % (options["runner"], code or "with no code",
-                                                                         _last_words(console)),
-                                              report_dir / CONSOLE))
-        if events["runner"] and not any(t["name"] == "(phpunit)" for t in tests):
-            # the run's own issues, listed whole: a stage that did not fail
-            stages.append(model.new_stage("phpunit-issues", "ok", "; ".join(
-                "%s: %s" % (category, message) for category, message, _ in events["runner"])[:2000]))
+                                              "settings fail on%s (%s)" % (
+                                                  options["runner"], code,
+                                                  "; not known: " + ", ".join(sorted(set(unknown))) if unknown else "",
+                                                  _last_words(console)), report_dir / CONSOLE))
+        if events["aborted"] and not failed() and not any(s["status"] == "fail" for s in stages):
+            stages.append(model.new_stage("php", "fail", "%s stopped the run before its end (a stopOn setting) with "
+                                          "no failed test" % options["runner"], events_path))
+        failures = {t["message"] for t in tests if t["name"] == "(phpunit)"}
+        listed = [(c, m) for c, m, _ in events["runner"] if "%s: %s" % (c, m) not in failures]
+        if listed:
+            # the run's own issues that failed nothing, each named (the log holds them whole): a stage that did not fail
+            stages.append(model.new_stage("phpunit-issues", "ok", "%d run-level issue(s): %s" % (len(listed), "; ".join(
+                "%s: %s" % (c, m.splitlines()[0] if m else "") for c, m in listed)), events_path))
         for test in tests:
             extra = test.get("extra") or {}
             extra.pop("_issues", None)
@@ -295,26 +378,47 @@ class PhpAdapter(Adapter):
         return tests, stages, None
 
 
-def _config_copy(args, target):
-    """Shell that copies the configuration PHPUnit reads (XmlConfigurationFileFinder: `--configuration`/`-c` a file,
-    or a directory's phpunit.xml, phpunit.dist.xml, phpunit.xml.dist; with `--no-configuration` none) to `target`."""
-    given, none = None, False
-    for index, argument in enumerate(args):
+def _config_lookup(args):
+    """Shell that prints the settings of the configuration PHPUnit reads (XmlConfigurationFileFinder: `--configuration`
+    or `-c` a file or a directory's phpunit.xml, phpunit.dist.xml, phpunit.xml.dist; else those in workdir; with
+    `--no-configuration` none), with progon_config."""
+    given, none, index = None, False, 0
+    while index < len(args):
+        argument = args[index]
         if argument in ("--configuration", "-c") and index + 1 < len(args):
             given = args[index + 1]
+            index += 1
         elif argument.startswith("--configuration="):
             given = argument.split("=", 1)[1]
+        elif argument.startswith("-c") and len(argument) > 2:  # the short option's value, attached (`-cci.xml`)
+            given = argument[2:]
         elif argument == "--no-configuration":
             none = True
+        index += 1
     if given is None and none:
-        return ":"
+        return "echo none"
     directory = given if given is not None else "."
-    found = "for f in %s; do if [ -f \"$f\" ]; then cp \"$f\" %s; break; fi; done" % (
-        " ".join(quote([directory + "/" + name]) for name in CONFIG_NAMES), target)
+    found = "f=; for n in %s; do if [ -f \"$n\" ]; then f=$n; break; fi; done; " \
+            "if [ -n \"$f\" ]; then progon_config \"$f\"; else %s; fi" % (
+                " ".join(quote([directory + "/" + name]) for name in CONFIG_NAMES),
+                "echo none" if given is None else "printf 'error %%s\\n' %s" % quote([given]))
     if given is None:
         return found
-    return "if [ -d %s ]; then %s; elif [ -f %s ]; then cp %s %s; fi" % (
-        quote([given]), found, quote([given]), quote([given]), target)
+    return "if [ -d %s ]; then %s; elif [ -f %s ]; then progon_config %s; else printf 'error %%s\\n' %s; fi" % (
+        quote([given]), found, quote([given]), quote([given]), quote([given]))
+
+
+def read_settings(text):
+    """The settings phpunit-config.txt holds: {name: value} (none read: {}), or None when the configuration the run
+    read is not known (it could not be read, or the file is not there)."""
+    lines = text.splitlines()
+    if not lines:
+        return None
+    if lines[0] == "none":
+        return {}
+    if not lines[0].startswith("file "):
+        return None
+    return dict(line.split("=", 1) for line in lines[1:] if "=" in line)
 
 
 def _read(path):
@@ -383,8 +487,12 @@ def _tidy(test, pest, prefix):
     path = test.get("filePath")
     if path and "::" in path:
         path = path.split("::", 1)[0]
-    if path and pest and not path.startswith("/") and not (prefix and path.startswith(prefix)):
-        path = prefix + path  # the file attribute is from workdir; a place the locator found is from the root
+    if path and not path.endswith(".php"):
+        # Pest's report gives a PHPUnit class it runs the TestDox of its name (`Native (Tests\Unit\Native)`): no file
+        test.pop("filePath", None)
+        path = None
+    if path and pest and not path.startswith("/") and test.get("line") is None:
+        path = prefix + path  # the file attribute is from workdir; a place the locator found (it has a line) the root
     if path:
         test["filePath"] = path
     message = test.get("message")
@@ -395,20 +503,30 @@ def _tidy(test, pest, prefix):
             or test["message"]
 
 
-def _event_id(test, pest):
-    """The id the event log gives the test: `Class::method` (`#name` or `#0` for a data set); Pest's
-    `P\Class::__pest_evaluable_<description>` (Pest's Str::evaluable)."""
-    # the JUnit layer writes a namespace with dots; PHP's own separator, which the event log keeps, is `\`
-    classname = ((test.get("extra") or {}).get("classname") or (test["suite"] or [""])[0]).replace(".", "\\")
-    name = test["name"]
-    data = DATA_SET_RE.match(name)
-    suffix = ""
-    if data:
-        name = data.group(1)
-        suffix = "#" + (data.group(2) if data.group(2) is not None else data.group(3))
+def _event_ids(tests, events, pest):
+    """The id the event log gives each test (by its index): `Class::method` (`#name` or `#0` for a data set), Pest's own
+    tests `P\\Class::__pest_evaluable_<description>` (Pest's Str::evaluable). Pest names a PHPUnit class's tests by
+    their TestDox (`testPasses` is `Passes`): a class's tests are then matched in the order they ended, when the log and
+    the report hold as many."""
+    ids, by_class = {}, {}
+    for index, test in enumerate(tests):
+        # the JUnit layer writes a namespace with dots; PHP's own separator, which the event log keeps, is `\`
+        classname = ((test.get("extra") or {}).get("classname") or (test["suite"] or [""])[0]).replace(".", "\\")
+        by_class.setdefault(classname, []).append(index)
+        name = test["name"]
+        data = DATA_SET_RE.match(name)
+        suffix = ""
+        if data:
+            name = data.group(1)
+            suffix = "#" + (data.group(2) if data.group(2) is not None else data.group(3))
+        ids[index] = ("P\\%s::%s%s" % (classname, pest_evaluable(name), suffix)) if pest else \
+            "%s::%s%s" % (classname, name, suffix)
     if pest:
-        return "P\\%s::%s%s" % (classname, pest_evaluable(name), suffix)
-    return "%s::%s%s" % (classname, name, suffix)
+        for classname, indexes in by_class.items():
+            ended = events["order"].get("P\\" + classname) or events["order"].get(classname) or []
+            if len(ended) == len(indexes) and not all(ids[i] in ended for i in indexes):
+                ids.update(zip(indexes, ended))
+    return ids
 
 
 def pest_evaluable(description):
@@ -419,54 +537,72 @@ def pest_evaluable(description):
     return code.decode("utf-8", errors="replace")
 
 
-def _message_after(lines, index):
-    """The message lines after an event's first line, up to the next event."""
-    message = []
-    for line in lines[index + 1:]:
-        if EVENT_START_RE.match(line):
-            break
-        message.append(line.rstrip())
-    return "\n".join(message).strip()
+def _events(text):
+    """The events of the verbose log: [(its first line, its message: the lines after it)]."""
+    events, indent = [], ""
+    for line in text.splitlines():
+        match = TELEMETRY_RE.match(line)
+        if match:
+            indent = " " * len(match.group(1))
+            events.append((match.group(2), []))
+        elif events:
+            events[-1][1].append(line[len(indent):] if line.startswith(indent) else line)
+    return [(head, "\n".join(rest).strip()) for head, rest in events]
 
 
 def parse_events(text):
-    """PHPUnit's event log: {"tests": {test id: [issue]}, "runner": [(category, message, None)], "hooks": [(class,
-    method, message)], "skipped_suites": [(class, reason)]}; an issue is {category, message, place, trigger,
-    ignored}: a deprecation's `trigger` self, direct, indirect or unknown (PHPUnit's IssueTrigger)."""
-    found = {"tests": {}, "runner": [], "hooks": [], "skipped_suites": []}
-    lines = text.splitlines()
-    for index, line in enumerate(lines):
-        match = EVENT_RE.match(line)
+    """PHPUnit's verbose event log: {"tests": {test id: [issue]}, "runner": [(category, message, None)], "hooks":
+    [(suite, method, outcome, message)], "skipped_suites": [(class, reason)], "finished": the exit PHPUnit ended with
+    or None, "aborted": a stopOn setting stopped it, "ended": the tests that ended (finished, or errored or failed in
+    their preparation), "order": {class: the ids of its tests as they ended}}; an issue is {kind, category, message, place, trigger, ignored}: a deprecation's `trigger` self,
+    direct, indirect or unknown (PHPUnit's IssueTrigger)."""
+    found = {"tests": {}, "runner": [], "hooks": [], "skipped_suites": [], "finished": None, "aborted": False,
+             "ended": 0, "order": {}}
+    suites = []
+    for head, message in _events(text):
+        match = EVENT_RE.match(head)
         if match:
             category = CATEGORIES.get(match.group(1))
             test_id, details = _details(match.group(2))
             trigger = next((d for d in details if d.startswith(("issue triggered by", "unknown if issue"))), None)
-            issue = {"category": category, "message": _message_after(lines, index),
+            issue = {"kind": match.group(1), "category": category, "message": message,
                      "place": (match.group(3), int(match.group(4))) if match.group(3) else None,
                      "trigger": _trigger(trigger) if category == "deprecation" else None,
                      "ignored": next((d for d in details if d in IGNORED_MARKS), None)}
             if category:
                 found["tests"].setdefault(test_id, []).append(issue)
             continue
-        match = RUNNER_EVENT_RE.match(line)
+        match = RUNNER_EVENT_RE.match(head + ("\n" + message if message else ""))
         if match:
-            # the message is in the parentheses, over as many lines as it takes
-            text_lines, rest = [match.group(2)], lines[index + 1:]
-            for following in rest:
-                if text_lines[-1].endswith(")") or EVENT_START_RE.match(following):
-                    break
-                text_lines.append(following)
-            message = "\n".join(text_lines).strip()
-            message = message[:-1].rstrip() if message.endswith(")") else message
-            found["runner"].append((CATEGORIES[match.group(1)], message, None))
+            found["runner"].append((CATEGORIES[match.group(1)], match.group(2).strip(), None))
             continue
-        match = HOOK_ERRORED_RE.match(line)
+        match = HOOK_RE.match(head)
         if match:
-            found["hooks"].append((match.group(2), match.group(3), _message_after(lines, index)))
+            # the class whose tests the hook is for: the suite running (the event names the method's own class)
+            suite = next((x for x in reversed(suites) if "::" not in x and not x.startswith("/")), match.group(3))
+            found["hooks"].append((suite, match.group(4), match.group(2), message))
             continue
-        match = SUITE_SKIPPED_RE.match(line)
+        match = SUITE_STARTED_RE.match(head)
+        if match:
+            suites.append(match.group(1))
+            continue
+        if head.startswith("Test Suite Finished (") and suites:
+            suites.pop()
+            continue
+        match = SUITE_SKIPPED_RE.match(head)
         if match:
             found["skipped_suites"].append((match.group(1), match.group(2)))
+            continue
+        if head.startswith(("Test Finished (", "Test Preparation Errored (", "Test Preparation Failed (")):
+            found["ended"] += 1
+            test_id = head[head.index("(") + 1:-1] if head.endswith(")") else ""
+            found["order"].setdefault(test_id.split("::", 1)[0], []).append(test_id)
+        elif head == "Test Runner Execution Aborted":
+            found["aborted"] = True
+        else:
+            match = FINISHED_RE.match(head)
+            if match:
+                found["finished"] = int(match.group(1))
     return found
 
 
@@ -520,26 +656,46 @@ def _list_events(test, issues):
     test.setdefault("extra", {})["_issues"] = issues
 
 
-def _fails(issue, policy):
-    if issue["ignored"]:
+def _true(value):
+    return (value or "").lower() == "true"  # PHPUnit's Loader: `true`, any case; anything else false
+
+
+def _fails(issue, policy, settings):
+    """Whether the issue fails the run as PHPUnit counts it: True, False, or None when a <source> setting that filters
+    issues, which progon does not follow, decides."""
+    ignored = issue["ignored"]
+    if ignored == "suppressed using operator":
+        setting = SUPPRESSION_SETTINGS.get(issue.get("kind"))
+        if not (setting and _true(settings.get("source." + setting))):
+            return False
+    elif ignored:
         return False
-    if issue["category"] == "deprecation":
+    category = issue["category"]
+    if any(category in categories and _true(settings.get("source." + name)) for name, categories in RESTRICTING.items()):
+        return None
+    if category == "deprecation":
         trigger = issue["trigger"] or "unknown"
-        return policy["deprecation" if trigger == "unknown" else trigger + "-deprecation"]
-    return policy.get(issue["category"], False)
+        return bool(policy["deprecation" if trigger == "unknown" else trigger + "-deprecation"])
+    return bool(policy.get(category, False))
 
 
-def _fail_on_issues(test, policy):
+def _fail_on_issues(test, policy, settings):
     """The test fails with the first of its issues its settings fail on (the test keeps its place; where the issue was
-    triggered is in the message)."""
+    triggered is in the message); the settings that leave an issue's count unknown."""
     issues = (test.get("extra") or {}).get("_issues") or []
+    unknown = []
     for issue in issues:
-        if test["status"] != model.FAILED and _fails(issue, policy):
+        fails = _fails(issue, policy, settings)
+        if fails is None:
+            unknown += ["<source> " + n for n, c in RESTRICTING.items()
+                        if issue["category"] in c and _true(settings.get("source." + n))]
+        elif test["status"] != model.FAILED and fails:
             shown = issue["place"] and _place(issue["place"][0], issue["place"][1], "")
             test["status"] = model.FAILED
             test["rawStatus"] = issue["category"]
             test["message"] = "%s: %s%s" % (issue["category"], issue["message"].splitlines()[0] if issue["message"]
                                             else "", " (%s:%d)" % shown if shown else "")
+    return unknown
 
 
 def runner_failures(events, policy):
@@ -555,9 +711,10 @@ def runner_failures(events, policy):
 
 
 def class_records(events, console, prefix):
-    """A failed test `(setUpBeforeClass)`/`(tearDownAfterClass)` per hook of a class that errored (its message and
-    place from the console's TeamCity testFailed for the class), a skipped test `(skipped class)` per class skipped in
-    its setUpBeforeClass (its reason): the JUnit report has neither."""
+    """A failed test `(setUpBeforeClass)`/`(tearDownAfterClass)` per hook of a class that errored or failed (its message;
+    its place from the console's TeamCity testFailed for the class, which PHPUnit writes for setUpBeforeClass alone), a
+    skipped test `(skipped class)` per class skipped in its setUpBeforeClass (its reason): the JUnit report has
+    neither."""
     failed, files = {}, {}
     for line in console.splitlines():
         match = TEAMCITY_RE.match(line.strip())
@@ -570,9 +727,10 @@ def class_records(events, console, prefix):
             path = attributes["locationHint"].split("://", 1)[-1].split("::", 1)[0]
             files[attributes.get("name")] = (_place(path, 0, prefix) or (path, 0))[0]
     tests = []
-    for classname, method, message in events["hooks"]:
+    for classname, method, outcome, message in events["hooks"]:
         found = failed.get(classname) or {}
-        fields = {"message": found.get("message") or message or "%s errored" % method, "rawStatus": "error"}
+        fields = {"message": found.get("message") or message or "%s %s" % (method, outcome.lower()),
+                  "rawStatus": "error" if outcome == "Errored" else "failure"}
         places = _trace_places(found.get("details", ""), prefix)
         root = _test_root(files.get(classname, ""), prefix)
         own = next((p for p in places if root and p[0].startswith(root)), None)
@@ -723,20 +881,12 @@ def fatal_failures(text, tests):
     return tests
 
 
-def failing_policy(config_text, args):
+def failing_policy(settings, args):
     """{setting: whether an issue of it fails the run} as PHPUnit 13.4.8 computes it (Merger, ShellExitCodeCalculator):
-    from the configuration the run read (`config_text`, its root's failOn* attributes) and the args' flags."""
-    import xml.etree.ElementTree as ElementTree
-    xml = {}
-    if config_text:
-        try:
-            root = ElementTree.fromstring(config_text.encode("utf-8"))
-        except ElementTree.ParseError:
-            root = None  # PHPUnit says what is wrong with it
-        if root is not None:
-            for attribute, value in root.attrib.items():
-                if attribute.startswith("failOn"):
-                    xml[_setting(attribute[len("failOn"):])] = value == "true"
+    from the settings of the configuration the run read (read_settings: its root's failOn* attributes) and the args'
+    flags."""
+    xml = {_setting(name[len("failOn"):]): _true(value) for name, value in settings.items()
+           if name.startswith("failOn")}
     cli, cli_off = {}, set()
     for argument in args:
         if argument.startswith("--fail-on-"):

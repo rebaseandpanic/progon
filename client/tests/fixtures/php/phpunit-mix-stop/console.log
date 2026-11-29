@@ -1,0 +1,22 @@
+PHPUnit 13.4.8 by Sebastian Bergmann and contributors.
+
+Runtime:       PHP 8.6.0
+Configuration: /work/repo/stop.xml
+
+##teamcity[testCount count='2' flowId='127']
+##teamcity[testSuiteStarted name='Sample\Tests\Mix\StopTest' locationHint='php_qn:///work/repo/tests/Mix/StopTest.php::\Sample\Tests\Mix\StopTest' flowId='127']
+##teamcity[testStarted name='testARiskyOneFirst' locationHint='php_qn:///work/repo/tests/Mix/StopTest.php::\Sample\Tests\Mix\StopTest::testARiskyOneFirst' flowId='127']
+##teamcity[testFailed name='testARiskyOneFirst' message='This test did not perform any assertions' details='' duration='0' flowId='127']
+##teamcity[testFinished name='testARiskyOneFirst' duration='0' flowId='127']
+##teamcity[testSuiteFinished name='Sample\Tests\Mix\StopTest' flowId='127']
+Time: 00:00, Memory: 20.00 MB
+
+There was 1 risky test:
+
+1) Sample\Tests\Mix\StopTest::testARiskyOneFirst
+This test did not perform any assertions
+
+/work/repo/tests/Mix/StopTest.php:9
+
+OK, but there were issues!
+Tests: 1, Assertions: 0, Risky: 1.

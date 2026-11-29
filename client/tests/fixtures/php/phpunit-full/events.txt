@@ -1,147 +1,147 @@
-PHPUnit Started (PHPUnit 13.4.8 using PHP 8.6.0 (cli) on Linux)
-Test Runner Configured
-Bootstrap Finished (/work/repo/vendor/autoload.php)
-Event Facade Sealed
-Data Provider Method Called (Sample\Tests\Unit\CalcTest::halves for test method Sample\Tests\Unit\CalcTest::testHalves)
-Data Provider Method Finished for Sample\Tests\Unit\CalcTest::testHalves:
-- Sample\Tests\Unit\CalcTest::halves
-Data Provider Method Called (Sample\Tests\Unit\CalcTest::doubles for test method Sample\Tests\Unit\CalcTest::testDoubles)
-Data Provider Method Finished for Sample\Tests\Unit\CalcTest::testDoubles:
-- Sample\Tests\Unit\CalcTest::doubles
-Test Suite Loaded (22 tests)
-Test Runner Started
-Test Suite Sorted
-Test Runner Execution Started (22 tests)
-Test Suite Started (/work/repo/phpunit.xml, 22 tests)
-Test Suite Started (unit, 20 tests)
-Test Suite Started (Sample\Tests\Unit\CalcTest, 16 tests)
-Test Preparation Started (Sample\Tests\Unit\CalcTest::testAdds)
-Test Prepared (Sample\Tests\Unit\CalcTest::testAdds)
-Test Passed (Sample\Tests\Unit\CalcTest::testAdds)
-Test Finished (Sample\Tests\Unit\CalcTest::testAdds)
-Test Preparation Started (Sample\Tests\Unit\CalcTest::testAddsWrong)
-Test Prepared (Sample\Tests\Unit\CalcTest::testAddsWrong)
-Test Failed (Sample\Tests\Unit\CalcTest::testAddsWrong)
-Failed asserting that 4 is identical to 5.
-Test Finished (Sample\Tests\Unit\CalcTest::testAddsWrong)
-Test Preparation Started (Sample\Tests\Unit\CalcTest::testHalfOfANegativeThrows)
-Test Prepared (Sample\Tests\Unit\CalcTest::testHalfOfANegativeThrows)
-Test Errored (Sample\Tests\Unit\CalcTest::testHalfOfANegativeThrows)
-negative: -2
-Test Finished (Sample\Tests\Unit\CalcTest::testHalfOfANegativeThrows)
-Test Preparation Started (Sample\Tests\Unit\CalcTest::testSkipped)
-Test Prepared (Sample\Tests\Unit\CalcTest::testSkipped)
-Test Skipped (Sample\Tests\Unit\CalcTest::testSkipped)
-not today
-Test Finished (Sample\Tests\Unit\CalcTest::testSkipped)
-Test Preparation Started (Sample\Tests\Unit\CalcTest::testIncomplete)
-Test Prepared (Sample\Tests\Unit\CalcTest::testIncomplete)
-Test Marked Incomplete (Sample\Tests\Unit\CalcTest::testIncomplete)
-half written
-Test Finished (Sample\Tests\Unit\CalcTest::testIncomplete)
-Test Preparation Started (Sample\Tests\Unit\CalcTest::testWithoutAssertion)
-Test Prepared (Sample\Tests\Unit\CalcTest::testWithoutAssertion)
-Test Passed (Sample\Tests\Unit\CalcTest::testWithoutAssertion)
-Test Considered Risky (Sample\Tests\Unit\CalcTest::testWithoutAssertion)
-This test did not perform any assertions
-Test Finished (Sample\Tests\Unit\CalcTest::testWithoutAssertion)
-Test Preparation Started (Sample\Tests\Unit\CalcTest::testDeprecated)
-Test Prepared (Sample\Tests\Unit\CalcTest::testDeprecated)
-Test Triggered Deprecation (Sample\Tests\Unit\CalcTest::testDeprecated, issue triggered by test code calling into first-party code) in /work/repo/src/Calc.php:24
-old() is deprecated
-Test Passed (Sample\Tests\Unit\CalcTest::testDeprecated)
-Test Finished (Sample\Tests\Unit\CalcTest::testDeprecated)
-Test Suite for Test Method with Data Provider Started (Sample\Tests\Unit\CalcTest::testHalves, 3 data sets)
-Test Preparation Started (Sample\Tests\Unit\CalcTest::testHalves#four)
-Test Prepared (Sample\Tests\Unit\CalcTest::testHalves#four)
-Test Passed (Sample\Tests\Unit\CalcTest::testHalves#four)
-Test Finished (Sample\Tests\Unit\CalcTest::testHalves#four)
-Test Preparation Started (Sample\Tests\Unit\CalcTest::testHalves#five)
-Test Prepared (Sample\Tests\Unit\CalcTest::testHalves#five)
-Test Failed (Sample\Tests\Unit\CalcTest::testHalves#five)
-Failed asserting that 2 is identical to 3.
-Test Finished (Sample\Tests\Unit\CalcTest::testHalves#five)
-Test Preparation Started (Sample\Tests\Unit\CalcTest::testHalves#six)
-Test Prepared (Sample\Tests\Unit\CalcTest::testHalves#six)
-Test Passed (Sample\Tests\Unit\CalcTest::testHalves#six)
-Test Finished (Sample\Tests\Unit\CalcTest::testHalves#six)
-Test Suite for Test Method with Data Provider Finished (Sample\Tests\Unit\CalcTest::testHalves, 3 data sets)
-Test Preparation Started (Sample\Tests\Unit\CalcTest::testSlowGroup)
-Test Prepared (Sample\Tests\Unit\CalcTest::testSlowGroup)
-Test Passed (Sample\Tests\Unit\CalcTest::testSlowGroup)
-Test Finished (Sample\Tests\Unit\CalcTest::testSlowGroup)
-Test Suite for Test Method with Data Provider Started (Sample\Tests\Unit\CalcTest::testDoubles, 3 data sets)
-Test Preparation Started (Sample\Tests\Unit\CalcTest::testDoubles#0)
-Test Prepared (Sample\Tests\Unit\CalcTest::testDoubles#0)
-Test Passed (Sample\Tests\Unit\CalcTest::testDoubles#0)
-Test Finished (Sample\Tests\Unit\CalcTest::testDoubles#0)
-Test Preparation Started (Sample\Tests\Unit\CalcTest::testDoubles#1)
-Test Prepared (Sample\Tests\Unit\CalcTest::testDoubles#1)
-Test Failed (Sample\Tests\Unit\CalcTest::testDoubles#1)
-Failed asserting that 4 is identical to 5.
-Test Finished (Sample\Tests\Unit\CalcTest::testDoubles#1)
-Test Preparation Started (Sample\Tests\Unit\CalcTest::testDoubles#2)
-Test Prepared (Sample\Tests\Unit\CalcTest::testDoubles#2)
-Test Skipped (Sample\Tests\Unit\CalcTest::testDoubles#2)
-three is skipped
-Test Finished (Sample\Tests\Unit\CalcTest::testDoubles#2)
-Test Suite for Test Method with Data Provider Finished (Sample\Tests\Unit\CalcTest::testDoubles, 3 data sets)
-Test Preparation Started (Sample\Tests\Unit\CalcTest::testWarns)
-Test Prepared (Sample\Tests\Unit\CalcTest::testWarns)
-Test Triggered Warning (Sample\Tests\Unit\CalcTest::testWarns) in /work/repo/src/Calc.php:30
-loud() is noisy
-Test Passed (Sample\Tests\Unit\CalcTest::testWarns)
-Test Finished (Sample\Tests\Unit\CalcTest::testWarns)
-Test Preparation Started (Sample\Tests\Unit\CalcTest::testNotices)
-Test Prepared (Sample\Tests\Unit\CalcTest::testNotices)
-Test Triggered Notice (Sample\Tests\Unit\CalcTest::testNotices) in /work/repo/src/Calc.php:36
-chatty() talks
-Test Passed (Sample\Tests\Unit\CalcTest::testNotices)
-Test Finished (Sample\Tests\Unit\CalcTest::testNotices)
-Test Suite Finished (Sample\Tests\Unit\CalcTest, 16 tests)
-Test Suite Started (Sample\Tests\Unit\HooksTest, 1 test)
-Before First Test Method Called (Sample\Tests\Unit\HooksTest::setUpBeforeClass)
-Before First Test Method Errored (Sample\Tests\Unit\HooksTest::setUpBeforeClass)
-negative: -3
-Before First Test Method Finished:
-- Sample\Tests\Unit\HooksTest::setUpBeforeClass
-Test Suite Finished (Sample\Tests\Unit\HooksTest, 1 test)
-Test Suite Started (Sample\Tests\Unit\SetUpTest, 1 test)
-Test Preparation Started (Sample\Tests\Unit\SetUpTest::testNeverRuns)
-Before Test Method Called (Sample\Tests\Unit\SetUpTest::setUp)
-Before Test Method Errored (Sample\Tests\Unit\SetUpTest::setUp)
-negative: -1
-Before Test Method Finished:
-- Sample\Tests\Unit\SetUpTest::setUp
-Test Preparation Errored (Sample\Tests\Unit\SetUpTest::testNeverRuns)
-negative: -1
-Test Errored (Sample\Tests\Unit\SetUpTest::testNeverRuns)
-negative: -1
-Test Suite Finished (Sample\Tests\Unit\SetUpTest, 1 test)
-Test Suite Started (Sample\Tests\Unit\SkippedClassTest, 1 test)
-Before First Test Method Called (Sample\Tests\Unit\SkippedClassTest::setUpBeforeClass)
-Test Suite Skipped (Sample\Tests\Unit\SkippedClassTest, class not ready)
-Test Suite Started (Sample\Tests\Unit\TraitTest, 1 test)
-Test Preparation Started (Sample\Tests\Unit\TraitTest::testHalfInATrait)
-Test Prepared (Sample\Tests\Unit\TraitTest::testHalfInATrait)
-Test Failed (Sample\Tests\Unit\TraitTest::testHalfInATrait)
-Failed asserting that 4 is identical to 5.
-Test Finished (Sample\Tests\Unit\TraitTest::testHalfInATrait)
-Test Suite Finished (Sample\Tests\Unit\TraitTest, 1 test)
-Test Suite Finished (unit, 20 tests)
-Test Suite Started (other, 2 tests)
-Test Suite Started (Sample\Tests\Other\WordsTest, 2 tests)
-Test Preparation Started (Sample\Tests\Other\WordsTest::testShort)
-Test Prepared (Sample\Tests\Other\WordsTest::testShort)
-Test Passed (Sample\Tests\Other\WordsTest::testShort)
-Test Finished (Sample\Tests\Other\WordsTest::testShort)
-Test Preparation Started (Sample\Tests\Other\WordsTest::testLong)
-Test Prepared (Sample\Tests\Other\WordsTest::testLong)
-Test Passed (Sample\Tests\Other\WordsTest::testLong)
-Test Finished (Sample\Tests\Other\WordsTest::testLong)
-Test Suite Finished (Sample\Tests\Other\WordsTest, 2 tests)
-Test Suite Finished (other, 2 tests)
-Test Suite Finished (/work/repo/phpunit.xml, 22 tests)
-Test Runner Execution Finished
-Test Runner Finished
-PHPUnit Finished (Shell Exit Code: 2)
+[00:00:00.000056816 / 00:00:00.000056816] [2960272 bytes] PHPUnit Started (PHPUnit 13.4.8 using PHP 8.6.0 (cli) on Linux)
+[00:00:00.049118170 / 00:00:00.049061354] [18636864 bytes] Test Runner Configured
+[00:00:00.049162373 / 00:00:00.000044203] [18636864 bytes] Bootstrap Finished (/work/repo/vendor/autoload.php)
+[00:00:00.049530308 / 00:00:00.000367935] [18636864 bytes] Event Facade Sealed
+[00:00:00.050438933 / 00:00:00.000908625] [18935944 bytes] Data Provider Method Called (Sample\Tests\Unit\CalcTest::halves for test method Sample\Tests\Unit\CalcTest::testHalves)
+[00:00:00.050486021 / 00:00:00.000047088] [18937752 bytes] Data Provider Method Finished for Sample\Tests\Unit\CalcTest::testHalves:
+                                                           - Sample\Tests\Unit\CalcTest::halves
+[00:00:00.050569005 / 00:00:00.000082984] [18949840 bytes] Data Provider Method Called (Sample\Tests\Unit\CalcTest::doubles for test method Sample\Tests\Unit\CalcTest::testDoubles)
+[00:00:00.050589374 / 00:00:00.000020369] [18950784 bytes] Data Provider Method Finished for Sample\Tests\Unit\CalcTest::testDoubles:
+                                                           - Sample\Tests\Unit\CalcTest::doubles
+[00:00:00.051405204 / 00:00:00.000815830] [19139976 bytes] Test Suite Loaded (22 tests)
+[00:00:00.051479893 / 00:00:00.000074689] [19139976 bytes] Test Runner Started
+[00:00:00.051553671 / 00:00:00.000073778] [19139976 bytes] Test Suite Sorted
+[00:00:00.051587985 / 00:00:00.000034314] [19139976 bytes] Test Runner Execution Started (22 tests)
+[00:00:00.051626016 / 00:00:00.000038031] [19139976 bytes] Test Suite Started (/work/repo/phpunit.xml, 22 tests)
+[00:00:00.051694393 / 00:00:00.000068377] [19139976 bytes] Test Suite Started (unit, 20 tests)
+[00:00:00.051731402 / 00:00:00.000037009] [19139976 bytes] Test Suite Started (Sample\Tests\Unit\CalcTest, 16 tests)
+[00:00:00.051847068 / 00:00:00.000115666] [19199264 bytes] Test Preparation Started (Sample\Tests\Unit\CalcTest::testAdds)
+[00:00:00.051909155 / 00:00:00.000062087] [19170048 bytes] Test Prepared (Sample\Tests\Unit\CalcTest::testAdds)
+[00:00:00.052001887 / 00:00:00.000092732] [19212024 bytes] Test Passed (Sample\Tests\Unit\CalcTest::testAdds)
+[00:00:00.052069754 / 00:00:00.000067867] [19212024 bytes] Test Finished (Sample\Tests\Unit\CalcTest::testAdds)
+[00:00:00.052128563 / 00:00:00.000058809] [19212024 bytes] Test Preparation Started (Sample\Tests\Unit\CalcTest::testAddsWrong)
+[00:00:00.052162396 / 00:00:00.000033833] [19174880 bytes] Test Prepared (Sample\Tests\Unit\CalcTest::testAddsWrong)
+[00:00:00.052231464 / 00:00:00.000069068] [19194944 bytes] Test Failed (Sample\Tests\Unit\CalcTest::testAddsWrong)
+                                                           Failed asserting that 4 is identical to 5.
+[00:00:00.052317465 / 00:00:00.000086001] [19194952 bytes] Test Finished (Sample\Tests\Unit\CalcTest::testAddsWrong)
+[00:00:00.052363030 / 00:00:00.000045565] [19194952 bytes] Test Preparation Started (Sample\Tests\Unit\CalcTest::testHalfOfANegativeThrows)
+[00:00:00.052397565 / 00:00:00.000034535] [19176328 bytes] Test Prepared (Sample\Tests\Unit\CalcTest::testHalfOfANegativeThrows)
+[00:00:00.052446156 / 00:00:00.000048591] [19186240 bytes] Test Errored (Sample\Tests\Unit\CalcTest::testHalfOfANegativeThrows)
+                                                           negative: -2
+[00:00:00.052511477 / 00:00:00.000065321] [19186240 bytes] Test Finished (Sample\Tests\Unit\CalcTest::testHalfOfANegativeThrows)
+[00:00:00.052548156 / 00:00:00.000036679] [19186240 bytes] Test Preparation Started (Sample\Tests\Unit\CalcTest::testSkipped)
+[00:00:00.052579985 / 00:00:00.000031829] [19176984 bytes] Test Prepared (Sample\Tests\Unit\CalcTest::testSkipped)
+[00:00:00.052603328 / 00:00:00.000023343] [19193704 bytes] Test Skipped (Sample\Tests\Unit\CalcTest::testSkipped)
+                                                           not today
+[00:00:00.052648022 / 00:00:00.000044694] [19193704 bytes] Test Finished (Sample\Tests\Unit\CalcTest::testSkipped)
+[00:00:00.052680342 / 00:00:00.000032320] [19193704 bytes] Test Preparation Started (Sample\Tests\Unit\CalcTest::testIncomplete)
+[00:00:00.052716279 / 00:00:00.000035937] [19177200 bytes] Test Prepared (Sample\Tests\Unit\CalcTest::testIncomplete)
+[00:00:00.052758668 / 00:00:00.000042389] [19194152 bytes] Test Marked Incomplete (Sample\Tests\Unit\CalcTest::testIncomplete)
+                                                           half written
+[00:00:00.052802159 / 00:00:00.000043491] [19194152 bytes] Test Finished (Sample\Tests\Unit\CalcTest::testIncomplete)
+[00:00:00.052836583 / 00:00:00.000034424] [19194152 bytes] Test Preparation Started (Sample\Tests\Unit\CalcTest::testWithoutAssertion)
+[00:00:00.052866820 / 00:00:00.000030237] [19177760 bytes] Test Prepared (Sample\Tests\Unit\CalcTest::testWithoutAssertion)
+[00:00:00.052886787 / 00:00:00.000019967] [19177840 bytes] Test Passed (Sample\Tests\Unit\CalcTest::testWithoutAssertion)
+[00:00:00.052913567 / 00:00:00.000026780] [19177840 bytes] Test Considered Risky (Sample\Tests\Unit\CalcTest::testWithoutAssertion)
+                                                           This test did not perform any assertions
+[00:00:00.052946458 / 00:00:00.000032891] [19177840 bytes] Test Finished (Sample\Tests\Unit\CalcTest::testWithoutAssertion)
+[00:00:00.052977908 / 00:00:00.000031450] [19177840 bytes] Test Preparation Started (Sample\Tests\Unit\CalcTest::testDeprecated)
+[00:00:00.053011139 / 00:00:00.000033231] [19179576 bytes] Test Prepared (Sample\Tests\Unit\CalcTest::testDeprecated)
+[00:00:00.053087701 / 00:00:00.000076562] [19187320 bytes] Test Triggered Deprecation (Sample\Tests\Unit\CalcTest::testDeprecated, issue triggered by test code calling into first-party code) in /work/repo/src/Calc.php:24
+                                                           old() is deprecated
+[00:00:00.053128256 / 00:00:00.000040555] [19249336 bytes] Test Passed (Sample\Tests\Unit\CalcTest::testDeprecated)
+[00:00:00.053157091 / 00:00:00.000028835] [19249336 bytes] Test Finished (Sample\Tests\Unit\CalcTest::testDeprecated)
+[00:00:00.053195132 / 00:00:00.000038041] [19249336 bytes] Test Suite for Test Method with Data Provider Started (Sample\Tests\Unit\CalcTest::testHalves, 3 data sets)
+[00:00:00.053242321 / 00:00:00.000047189] [19249336 bytes] Test Preparation Started (Sample\Tests\Unit\CalcTest::testHalves#four)
+[00:00:00.053276313 / 00:00:00.000033992] [19247880 bytes] Test Prepared (Sample\Tests\Unit\CalcTest::testHalves#four)
+[00:00:00.053297743 / 00:00:00.000021430] [19247880 bytes] Test Passed (Sample\Tests\Unit\CalcTest::testHalves#four)
+[00:00:00.053331666 / 00:00:00.000033923] [19247880 bytes] Test Finished (Sample\Tests\Unit\CalcTest::testHalves#four)
+[00:00:00.053369056 / 00:00:00.000037390] [19247880 bytes] Test Preparation Started (Sample\Tests\Unit\CalcTest::testHalves#five)
+[00:00:00.053398501 / 00:00:00.000029445] [19245576 bytes] Test Prepared (Sample\Tests\Unit\CalcTest::testHalves#five)
+[00:00:00.053445299 / 00:00:00.000046798] [19267576 bytes] Test Failed (Sample\Tests\Unit\CalcTest::testHalves#five)
+                                                           Failed asserting that 2 is identical to 3.
+[00:00:00.053507605 / 00:00:00.000062306] [19267576 bytes] Test Finished (Sample\Tests\Unit\CalcTest::testHalves#five)
+[00:00:00.053550094 / 00:00:00.000042489] [19267576 bytes] Test Preparation Started (Sample\Tests\Unit\CalcTest::testHalves#six)
+[00:00:00.053580801 / 00:00:00.000030707] [19246152 bytes] Test Prepared (Sample\Tests\Unit\CalcTest::testHalves#six)
+[00:00:00.053601199 / 00:00:00.000020398] [19246232 bytes] Test Passed (Sample\Tests\Unit\CalcTest::testHalves#six)
+[00:00:00.053632107 / 00:00:00.000030908] [19246232 bytes] Test Finished (Sample\Tests\Unit\CalcTest::testHalves#six)
+[00:00:00.053662263 / 00:00:00.000030156] [19246232 bytes] Test Suite for Test Method with Data Provider Finished (Sample\Tests\Unit\CalcTest::testHalves, 3 data sets)
+[00:00:00.053704181 / 00:00:00.000041918] [19246232 bytes] Test Preparation Started (Sample\Tests\Unit\CalcTest::testSlowGroup)
+[00:00:00.053733957 / 00:00:00.000029776] [19243328 bytes] Test Prepared (Sample\Tests\Unit\CalcTest::testSlowGroup)
+[00:00:00.053757110 / 00:00:00.000023153] [19243408 bytes] Test Passed (Sample\Tests\Unit\CalcTest::testSlowGroup)
+[00:00:00.053783930 / 00:00:00.000026820] [19243408 bytes] Test Finished (Sample\Tests\Unit\CalcTest::testSlowGroup)
+[00:00:00.053815478 / 00:00:00.000031548] [19243408 bytes] Test Suite for Test Method with Data Provider Started (Sample\Tests\Unit\CalcTest::testDoubles, 3 data sets)
+[00:00:00.053852267 / 00:00:00.000036789] [19243408 bytes] Test Preparation Started (Sample\Tests\Unit\CalcTest::testDoubles#0)
+[00:00:00.053882564 / 00:00:00.000030297] [19242160 bytes] Test Prepared (Sample\Tests\Unit\CalcTest::testDoubles#0)
+[00:00:00.053902561 / 00:00:00.000019997] [19242240 bytes] Test Passed (Sample\Tests\Unit\CalcTest::testDoubles#0)
+[00:00:00.053933899 / 00:00:00.000031338] [19242240 bytes] Test Finished (Sample\Tests\Unit\CalcTest::testDoubles#0)
+[00:00:00.053970438 / 00:00:00.000036539] [19242240 bytes] Test Preparation Started (Sample\Tests\Unit\CalcTest::testDoubles#1)
+[00:00:00.053999512 / 00:00:00.000029074] [19240072 bytes] Test Prepared (Sample\Tests\Unit\CalcTest::testDoubles#1)
+[00:00:00.054044986 / 00:00:00.000045474] [19262072 bytes] Test Failed (Sample\Tests\Unit\CalcTest::testDoubles#1)
+                                                           Failed asserting that 4 is identical to 5.
+[00:00:00.054096332 / 00:00:00.000051346] [19262072 bytes] Test Finished (Sample\Tests\Unit\CalcTest::testDoubles#1)
+[00:00:00.054134413 / 00:00:00.000038081] [19262072 bytes] Test Preparation Started (Sample\Tests\Unit\CalcTest::testDoubles#2)
+[00:00:00.054163458 / 00:00:00.000029045] [19240328 bytes] Test Prepared (Sample\Tests\Unit\CalcTest::testDoubles#2)
+[00:00:00.054184386 / 00:00:00.000020928] [19258984 bytes] Test Skipped (Sample\Tests\Unit\CalcTest::testDoubles#2)
+                                                           three is skipped
+[00:00:00.054242435 / 00:00:00.000058049] [19258984 bytes] Test Finished (Sample\Tests\Unit\CalcTest::testDoubles#2)
+[00:00:00.054275507 / 00:00:00.000033072] [19258984 bytes] Test Suite for Test Method with Data Provider Finished (Sample\Tests\Unit\CalcTest::testDoubles, 3 data sets)
+[00:00:00.054308187 / 00:00:00.000032680] [19258984 bytes] Test Preparation Started (Sample\Tests\Unit\CalcTest::testWarns)
+[00:00:00.054336360 / 00:00:00.000028173] [19238744 bytes] Test Prepared (Sample\Tests\Unit\CalcTest::testWarns)
+[00:00:00.054358260 / 00:00:00.000021900] [19245216 bytes] Test Triggered Warning (Sample\Tests\Unit\CalcTest::testWarns) in /work/repo/src/Calc.php:30
+                                                           loud() is noisy
+[00:00:00.054385822 / 00:00:00.000027562] [19245216 bytes] Test Passed (Sample\Tests\Unit\CalcTest::testWarns)
+[00:00:00.054413153 / 00:00:00.000027331] [19245216 bytes] Test Finished (Sample\Tests\Unit\CalcTest::testWarns)
+[00:00:00.054444671 / 00:00:00.000031518] [19245216 bytes] Test Preparation Started (Sample\Tests\Unit\CalcTest::testNotices)
+[00:00:00.054478906 / 00:00:00.000034235] [19238760 bytes] Test Prepared (Sample\Tests\Unit\CalcTest::testNotices)
+[00:00:00.054500055 / 00:00:00.000021149] [19245232 bytes] Test Triggered Notice (Sample\Tests\Unit\CalcTest::testNotices) in /work/repo/src/Calc.php:36
+                                                           chatty() talks
+[00:00:00.054525172 / 00:00:00.000025117] [19245232 bytes] Test Passed (Sample\Tests\Unit\CalcTest::testNotices)
+[00:00:00.054550509 / 00:00:00.000025337] [19245232 bytes] Test Finished (Sample\Tests\Unit\CalcTest::testNotices)
+[00:00:00.054577740 / 00:00:00.000027231] [19245232 bytes] Test Suite Finished (Sample\Tests\Unit\CalcTest, 16 tests)
+[00:00:00.054608437 / 00:00:00.000030697] [19245232 bytes] Test Suite Started (Sample\Tests\Unit\HooksTest, 1 test)
+[00:00:00.054673138 / 00:00:00.000064701] [19272272 bytes] Before First Test Method Called (Sample\Tests\Unit\HooksTest::setUpBeforeClass)
+[00:00:00.054709675 / 00:00:00.000036537] [19272272 bytes] Before First Test Method Errored (Sample\Tests\Unit\HooksTest::setUpBeforeClass)
+                                                           negative: -3
+[00:00:00.054747997 / 00:00:00.000038322] [19272272 bytes] Before First Test Method Finished:
+                                                           - Sample\Tests\Unit\HooksTest::setUpBeforeClass
+[00:00:00.054763647 / 00:00:00.000015650] [19272272 bytes] Test Suite Finished (Sample\Tests\Unit\HooksTest, 1 test)
+[00:00:00.054794464 / 00:00:00.000030817] [19272272 bytes] Test Suite Started (Sample\Tests\Unit\SetUpTest, 1 test)
+[00:00:00.054858022 / 00:00:00.000063558] [19274208 bytes] Test Preparation Started (Sample\Tests\Unit\SetUpTest::testNeverRuns)
+[00:00:00.054893027 / 00:00:00.000035005] [19274208 bytes] Before Test Method Called (Sample\Tests\Unit\SetUpTest::setUp)
+[00:00:00.054930999 / 00:00:00.000037972] [19274208 bytes] Before Test Method Errored (Sample\Tests\Unit\SetUpTest::setUp)
+                                                           negative: -1
+[00:00:00.054947630 / 00:00:00.000016631] [19274208 bytes] Before Test Method Finished:
+                                                           - Sample\Tests\Unit\SetUpTest::setUp
+[00:00:00.054984478 / 00:00:00.000036848] [19274208 bytes] Test Preparation Errored (Sample\Tests\Unit\SetUpTest::testNeverRuns)
+                                                           negative: -1
+[00:00:00.055019644 / 00:00:00.000035166] [19274208 bytes] Test Errored (Sample\Tests\Unit\SetUpTest::testNeverRuns)
+                                                           negative: -1
+[00:00:00.055077081 / 00:00:00.000057437] [19274208 bytes] Test Suite Finished (Sample\Tests\Unit\SetUpTest, 1 test)
+[00:00:00.055107657 / 00:00:00.000030576] [19274208 bytes] Test Suite Started (Sample\Tests\Unit\SkippedClassTest, 1 test)
+[00:00:00.055165576 / 00:00:00.000057919] [19277480 bytes] Before First Test Method Called (Sample\Tests\Unit\SkippedClassTest::setUpBeforeClass)
+[00:00:00.055182338 / 00:00:00.000016762] [19277480 bytes] Test Suite Skipped (Sample\Tests\Unit\SkippedClassTest, class not ready)
+[00:00:00.055220839 / 00:00:00.000038501] [19277480 bytes] Test Suite Started (Sample\Tests\Unit\TraitTest, 1 test)
+[00:00:00.055280750 / 00:00:00.000059911] [19279800 bytes] Test Preparation Started (Sample\Tests\Unit\TraitTest::testHalfInATrait)
+[00:00:00.055310657 / 00:00:00.000029907] [19247408 bytes] Test Prepared (Sample\Tests\Unit\TraitTest::testHalfInATrait)
+[00:00:00.055364457 / 00:00:00.000053800] [19268504 bytes] Test Failed (Sample\Tests\Unit\TraitTest::testHalfInATrait)
+                                                           Failed asserting that 4 is identical to 5.
+[00:00:00.055411645 / 00:00:00.000047188] [19268504 bytes] Test Finished (Sample\Tests\Unit\TraitTest::testHalfInATrait)
+[00:00:00.055439948 / 00:00:00.000028303] [19268504 bytes] Test Suite Finished (Sample\Tests\Unit\TraitTest, 1 test)
+[00:00:00.055468311 / 00:00:00.000028363] [19268504 bytes] Test Suite Finished (unit, 20 tests)
+[00:00:00.055496233 / 00:00:00.000027922] [19268504 bytes] Test Suite Started (other, 2 tests)
+[00:00:00.055521379 / 00:00:00.000025146] [19268504 bytes] Test Suite Started (Sample\Tests\Other\WordsTest, 2 tests)
+[00:00:00.055582534 / 00:00:00.000061155] [19275264 bytes] Test Preparation Started (Sample\Tests\Other\WordsTest::testShort)
+[00:00:00.055611968 / 00:00:00.000029434] [19242872 bytes] Test Prepared (Sample\Tests\Other\WordsTest::testShort)
+[00:00:00.055634922 / 00:00:00.000022954] [19242952 bytes] Test Passed (Sample\Tests\Other\WordsTest::testShort)
+[00:00:00.055662622 / 00:00:00.000027700] [19242952 bytes] Test Finished (Sample\Tests\Other\WordsTest::testShort)
+[00:00:00.055694142 / 00:00:00.000031520] [19242952 bytes] Test Preparation Started (Sample\Tests\Other\WordsTest::testLong)
+[00:00:00.055721052 / 00:00:00.000026910] [19241472 bytes] Test Prepared (Sample\Tests\Other\WordsTest::testLong)
+[00:00:00.055742322 / 00:00:00.000021270] [19241552 bytes] Test Passed (Sample\Tests\Other\WordsTest::testLong)
+[00:00:00.055767279 / 00:00:00.000024957] [19241552 bytes] Test Finished (Sample\Tests\Other\WordsTest::testLong)
+[00:00:00.055795751 / 00:00:00.000028472] [19241552 bytes] Test Suite Finished (Sample\Tests\Other\WordsTest, 2 tests)
+[00:00:00.055817662 / 00:00:00.000021911] [19241552 bytes] Test Suite Finished (other, 2 tests)
+[00:00:00.055837549 / 00:00:00.000019887] [19241552 bytes] Test Suite Finished (/work/repo/phpunit.xml, 22 tests)
+[00:00:00.055858378 / 00:00:00.000020829] [19241552 bytes] Test Runner Execution Finished
+[00:00:00.056002878 / 00:00:00.000144500] [19241552 bytes] Test Runner Finished
+[00:00:00.056159771 / 00:00:00.000156893] [19241552 bytes] PHPUnit Finished (Shell Exit Code: 2)

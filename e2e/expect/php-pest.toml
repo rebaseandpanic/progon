@@ -100,6 +100,9 @@ passed = 1
 failed = 0
 skipped = 0
 versions = ["php", "composer", "pest"]
+[[row.test]]
+name = "slow group"
+status = "passed"
 
 [[row]]
 kind = "unit"

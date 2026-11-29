@@ -1,0 +1,42 @@
+[00:00:00.000085731 / 00:00:00.000085731] [2960960 bytes] PHPUnit Started (PHPUnit 13.4.8 using PHP 8.6.0 (cli) on Linux)
+[00:00:00.065054538 / 00:00:00.064968807] [18637768 bytes] Test Runner Configured
+[00:00:00.065107837 / 00:00:00.000053299] [18637768 bytes] Bootstrap Finished (/work/repo/vendor/autoload.php)
+[00:00:00.065572716 / 00:00:00.000464879] [18637768 bytes] Event Facade Sealed
+[00:00:00.067044246 / 00:00:00.001471530] [18969608 bytes] Test Suite Loaded (4 tests)
+[00:00:00.067121980 / 00:00:00.000077734] [18969608 bytes] Test Runner Started
+[00:00:00.067174088 / 00:00:00.000052108] [18970968 bytes] Test Suite Sorted
+[00:00:00.067202491 / 00:00:00.000028403] [18971072 bytes] Test Runner Execution Started (4 tests)
+[00:00:00.067250631 / 00:00:00.000048140] [18971072 bytes] Test Suite Started (CLI Arguments, 4 tests)
+[00:00:00.067321533 / 00:00:00.000070902] [18973216 bytes] Test Suite Started (Sample\Tests\Mix\BeforeAssertTest, 1 test)
+[00:00:00.067430647 / 00:00:00.000109114] [19025416 bytes] Before First Test Method Called (Sample\Tests\Mix\BeforeAssertTest::setUpBeforeClass)
+[00:00:00.067497793 / 00:00:00.000067146] [19025416 bytes] Before First Test Method Failed (Sample\Tests\Mix\BeforeAssertTest::setUpBeforeClass)
+                                                           the fixture is not ready
+                                                           Failed asserting that false is true.
+[00:00:00.067560219 / 00:00:00.000062426] [19025416 bytes] Before First Test Method Finished:
+                                                           - Sample\Tests\Mix\BeforeAssertTest::setUpBeforeClass
+[00:00:00.067582241 / 00:00:00.000022022] [19025416 bytes] Test Suite Finished (Sample\Tests\Mix\BeforeAssertTest, 1 test)
+[00:00:00.067647732 / 00:00:00.000065491] [19025416 bytes] Test Suite Started (Sample\Tests\Mix\AfterThrowsTest, 1 test)
+[00:00:00.067776493 / 00:00:00.000128761] [19028768 bytes] Test Preparation Started (Sample\Tests\Mix\AfterThrowsTest::testPasses)
+[00:00:00.067868295 / 00:00:00.000091802] [19000384 bytes] Test Prepared (Sample\Tests\Mix\AfterThrowsTest::testPasses)
+[00:00:00.067935971 / 00:00:00.000067676] [19000848 bytes] Test Passed (Sample\Tests\Mix\AfterThrowsTest::testPasses)
+[00:00:00.068020409 / 00:00:00.000084438] [19000848 bytes] Test Finished (Sample\Tests\Mix\AfterThrowsTest::testPasses)
+[00:00:00.068095520 / 00:00:00.000075111] [19000848 bytes] After Last Test Method Called (Sample\Tests\Mix\AfterThrowsTest::tearDownAfterClass)
+[00:00:00.068142197 / 00:00:00.000046677] [19000848 bytes] After Last Test Method Errored (Sample\Tests\Mix\AfterThrowsTest::tearDownAfterClass)
+                                                           cleanup failed
+[00:00:00.068164238 / 00:00:00.000022041] [19000848 bytes] After Last Test Method Finished:
+                                                           - Sample\Tests\Mix\AfterThrowsTest::tearDownAfterClass
+[00:00:00.068181690 / 00:00:00.000017452] [19000848 bytes] Test Suite Finished (Sample\Tests\Mix\AfterThrowsTest, 1 test)
+[00:00:00.068229440 / 00:00:00.000047750] [19000848 bytes] Test Suite Started (Sample\Tests\Other\WordsTest, 2 tests)
+[00:00:00.068336099 / 00:00:00.000106659] [19036864 bytes] Test Preparation Started (Sample\Tests\Other\WordsTest::testShort)
+[00:00:00.068389038 / 00:00:00.000052939] [19004472 bytes] Test Prepared (Sample\Tests\Other\WordsTest::testShort)
+[00:00:00.068418684 / 00:00:00.000029646] [19004552 bytes] Test Passed (Sample\Tests\Other\WordsTest::testShort)
+[00:00:00.068460030 / 00:00:00.000041346] [19004552 bytes] Test Finished (Sample\Tests\Other\WordsTest::testShort)
+[00:00:00.068520664 / 00:00:00.000060634] [19004552 bytes] Test Preparation Started (Sample\Tests\Other\WordsTest::testLong)
+[00:00:00.068570237 / 00:00:00.000049573] [19003072 bytes] Test Prepared (Sample\Tests\Other\WordsTest::testLong)
+[00:00:00.068602687 / 00:00:00.000032450] [19003152 bytes] Test Passed (Sample\Tests\Other\WordsTest::testLong)
+[00:00:00.068642422 / 00:00:00.000039735] [19003152 bytes] Test Finished (Sample\Tests\Other\WordsTest::testLong)
+[00:00:00.068683238 / 00:00:00.000040816] [19003152 bytes] Test Suite Finished (Sample\Tests\Other\WordsTest, 2 tests)
+[00:00:00.068720386 / 00:00:00.000037148] [19003152 bytes] Test Suite Finished (CLI Arguments, 4 tests)
+[00:00:00.068757095 / 00:00:00.000036709] [19003152 bytes] Test Runner Execution Finished
+[00:00:00.068907507 / 00:00:00.000150412] [19003152 bytes] Test Runner Finished
+[00:00:00.069031658 / 00:00:00.000124151] [19003152 bytes] PHPUnit Finished (Shell Exit Code: 2)

@@ -1,0 +1,51 @@
+PHPUnit 13.4.8 by Sebastian Bergmann and contributors.
+
+Runtime:       PHP 8.6.0
+Configuration: /work/repo/phpunit.xml
+
+##teamcity[testCount count='3' flowId='133']
+##teamcity[testSuiteStarted name='/work/repo/phpunit.xml' flowId='133']
+##teamcity[testSuiteStarted name='unit' flowId='133']
+##teamcity[testSuiteStarted name='Sample\Tests\Unit\CalcTest' locationHint='php_qn:///work/repo/tests/Unit/CalcTest.php::\Sample\Tests\Unit\CalcTest' flowId='133']
+##teamcity[testStarted name='testNotices' locationHint='php_qn:///work/repo/tests/Unit/CalcTest.php::\Sample\Tests\Unit\CalcTest::testNotices' flowId='133']
+##teamcity[testFinished name='testNotices' duration='0' flowId='133']
+##teamcity[testSuiteFinished name='Sample\Tests\Unit\CalcTest' flowId='133']
+##teamcity[testSuiteFinished name='unit' flowId='133']
+##teamcity[testSuiteStarted name='mix' flowId='133']
+##teamcity[testSuiteStarted name='Sample\Tests\Mix\IssuesTest' locationHint='php_qn:///work/repo/tests/Mix/IssuesTest.php::\Sample\Tests\Mix\IssuesTest' flowId='133']
+##teamcity[testStarted name='testIndirect' locationHint='php_qn:///work/repo/tests/Mix/IssuesTest.php::\Sample\Tests\Mix\IssuesTest::testIndirect' flowId='133']
+##teamcity[testFinished name='testIndirect' duration='0' flowId='133']
+##teamcity[testStarted name='testNotice' locationHint='php_qn:///work/repo/tests/Mix/IssuesTest.php::\Sample\Tests\Mix\IssuesTest::testNotice' flowId='133']
+##teamcity[testFinished name='testNotice' duration='0' flowId='133']
+##teamcity[testSuiteFinished name='Sample\Tests\Mix\IssuesTest' flowId='133']
+##teamcity[testSuiteFinished name='mix' flowId='133']
+##teamcity[testSuiteFinished name='/work/repo/phpunit.xml' flowId='133']
+Time: 00:00.002, Memory: 20.00 MB
+
+2 tests triggered 1 notice:
+
+1) /work/repo/src/Calc.php:36
+chatty() talks
+
+Triggered by:
+
+* Sample\Tests\Mix\IssuesTest::testNotice
+  /work/repo/tests/Mix/IssuesTest.php:21
+
+* Sample\Tests\Unit\CalcTest::testNotices
+  /work/repo/tests/Unit/CalcTest.php:85
+
+--
+
+1 test triggered 1 deprecation:
+
+1) /work/repo/vendor/sample/lib/src/Lib.php:9
+Lib::old() is deprecated
+
+Triggered by:
+
+* Sample\Tests\Mix\IssuesTest::testIndirect
+  /work/repo/tests/Mix/IssuesTest.php:16
+
+OK, but there were issues!
+Tests: 3, Assertions: 3, Deprecations: 1, Notices: 1.

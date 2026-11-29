@@ -1,0 +1,20 @@
+[00:00:00.000055343 / 00:00:00.000055343] [2960912 bytes] PHPUnit Started (PHPUnit 13.4.8 using PHP 8.6.0 (cli) on Linux)
+[00:00:00.048341882 / 00:00:00.048286539] [18637712 bytes] Test Runner Configured
+[00:00:00.048375445 / 00:00:00.000033563] [18637712 bytes] Bootstrap Finished (/work/repo/vendor/autoload.php)
+[00:00:00.048669141 / 00:00:00.000293696] [18637712 bytes] Event Facade Sealed
+[00:00:00.049232563 / 00:00:00.000563422] [18897552 bytes] Test Suite Loaded (2 tests)
+[00:00:00.049284079 / 00:00:00.000051516] [18910880 bytes] Test Runner Started
+[00:00:00.049312031 / 00:00:00.000027952] [18911480 bytes] Test Suite Sorted
+[00:00:00.049334883 / 00:00:00.000022852] [18911712 bytes] Test Runner Execution Started (2 tests)
+[00:00:00.049356703 / 00:00:00.000021820] [18911712 bytes] Test Suite Started (Sample\Tests\Mix\StopTest, 2 tests)
+[00:00:00.049461338 / 00:00:00.000104635] [18965536 bytes] Test Preparation Started (Sample\Tests\Mix\StopTest::testARiskyOneFirst)
+[00:00:00.049512624 / 00:00:00.000051286] [18938200 bytes] Test Prepared (Sample\Tests\Mix\StopTest::testARiskyOneFirst)
+[00:00:00.049546297 / 00:00:00.000033673] [18938664 bytes] Test Passed (Sample\Tests\Mix\StopTest::testARiskyOneFirst)
+[00:00:00.049587965 / 00:00:00.000041668] [18938664 bytes] Test Considered Risky (Sample\Tests\Mix\StopTest::testARiskyOneFirst)
+                                                           This test did not perform any assertions
+[00:00:00.049624102 / 00:00:00.000036137] [18938664 bytes] Test Finished (Sample\Tests\Mix\StopTest::testARiskyOneFirst)
+[00:00:00.049658627 / 00:00:00.000034525] [18938664 bytes] Test Runner Execution Aborted
+[00:00:00.049677532 / 00:00:00.000018905] [18938664 bytes] Test Suite Finished (Sample\Tests\Mix\StopTest, 2 tests)
+[00:00:00.049703991 / 00:00:00.000026459] [18938664 bytes] Test Runner Execution Finished
+[00:00:00.049828985 / 00:00:00.000124994] [18939832 bytes] Test Runner Finished
+[00:00:00.049904996 / 00:00:00.000076011] [18939832 bytes] PHPUnit Finished (Shell Exit Code: 0)

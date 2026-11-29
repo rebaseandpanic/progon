@@ -1,31 +1,31 @@
-PHPUnit Started (PHPUnit 13.4.8 using PHP 8.6.0 (cli) on Linux)
-Test Runner Configured
-Bootstrap Finished (/work/repo/vendor/autoload.php)
-Event Facade Sealed
-Test Suite Loaded (5 tests)
-Test Runner Started
-Test Suite Sorted
-Test Runner Execution Started (5 tests)
-Test Suite Started (/work/repo/phpunit.xml, 5 tests)
-Test Suite Started (fatal, 5 tests)
-Test Suite Started (Sample\Tests\AddsTest, 1 test)
-Test Preparation Started (Sample\Tests\AddsTest::testAdds)
-Test Prepared (Sample\Tests\AddsTest::testAdds)
-Test Passed (Sample\Tests\AddsTest::testAdds)
-Test Finished (Sample\Tests\AddsTest::testAdds)
-Test Suite Finished (Sample\Tests\AddsTest, 1 test)
-Test Suite Started (Sample\Tests\BeforeTest, 2 tests)
-Test Preparation Started (Sample\Tests\BeforeTest::testFails)
-Test Prepared (Sample\Tests\BeforeTest::testFails)
-Test Failed (Sample\Tests\BeforeTest::testFails)
-Failed asserting that 2 is identical to 1.
-Test Finished (Sample\Tests\BeforeTest::testFails)
-Test Preparation Started (Sample\Tests\BeforeTest::testSkips)
-Test Prepared (Sample\Tests\BeforeTest::testSkips)
-Test Skipped (Sample\Tests\BeforeTest::testSkips)
-skipped before the fatal error
-Test Finished (Sample\Tests\BeforeTest::testSkips)
-Test Suite Finished (Sample\Tests\BeforeTest, 2 tests)
-Test Suite Started (Sample\Tests\FatalTest, 1 test)
-Test Preparation Started (Sample\Tests\FatalTest::testDeclaresTheClassTwice)
-Test Prepared (Sample\Tests\FatalTest::testDeclaresTheClassTwice)
+[00:00:00.000066965 / 00:00:00.000066965] [2960272 bytes] PHPUnit Started (PHPUnit 13.4.8 using PHP 8.6.0 (cli) on Linux)
+[00:00:00.065813401 / 00:00:00.065746436] [18636864 bytes] Test Runner Configured
+[00:00:00.065890634 / 00:00:00.000077233] [18636864 bytes] Bootstrap Finished (/work/repo/vendor/autoload.php)
+[00:00:00.066439819 / 00:00:00.000549185] [18636864 bytes] Event Facade Sealed
+[00:00:00.068347125 / 00:00:00.001907306] [19029408 bytes] Test Suite Loaded (5 tests)
+[00:00:00.068451169 / 00:00:00.000104044] [19029408 bytes] Test Runner Started
+[00:00:00.068525618 / 00:00:00.000074449] [19029408 bytes] Test Suite Sorted
+[00:00:00.068559211 / 00:00:00.000033593] [19029408 bytes] Test Runner Execution Started (5 tests)
+[00:00:00.068589618 / 00:00:00.000030407] [19029408 bytes] Test Suite Started (/work/repo/phpunit.xml, 5 tests)
+[00:00:00.068671801 / 00:00:00.000082183] [19029408 bytes] Test Suite Started (fatal, 5 tests)
+[00:00:00.068722275 / 00:00:00.000050474] [19029408 bytes] Test Suite Started (Sample\Tests\AddsTest, 1 test)
+[00:00:00.068873007 / 00:00:00.000150732] [19050784 bytes] Test Preparation Started (Sample\Tests\AddsTest::testAdds)
+[00:00:00.068957444 / 00:00:00.000084437] [19023544 bytes] Test Prepared (Sample\Tests\AddsTest::testAdds)
+[00:00:00.069088378 / 00:00:00.000130934] [19064544 bytes] Test Passed (Sample\Tests\AddsTest::testAdds)
+[00:00:00.069175500 / 00:00:00.000087122] [19064544 bytes] Test Finished (Sample\Tests\AddsTest::testAdds)
+[00:00:00.069254427 / 00:00:00.000078927] [19064544 bytes] Test Suite Finished (Sample\Tests\AddsTest, 1 test)
+[00:00:00.069316292 / 00:00:00.000061865] [19064544 bytes] Test Suite Started (Sample\Tests\BeforeTest, 2 tests)
+[00:00:00.069421639 / 00:00:00.000105347] [19064544 bytes] Test Preparation Started (Sample\Tests\BeforeTest::testFails)
+[00:00:00.069479276 / 00:00:00.000057637] [19029384 bytes] Test Prepared (Sample\Tests\BeforeTest::testFails)
+[00:00:00.069592127 / 00:00:00.000112851] [19049592 bytes] Test Failed (Sample\Tests\BeforeTest::testFails)
+                                                           Failed asserting that 2 is identical to 1.
+[00:00:00.069725255 / 00:00:00.000133128] [19049600 bytes] Test Finished (Sample\Tests\BeforeTest::testFails)
+[00:00:00.069794124 / 00:00:00.000068869] [19049600 bytes] Test Preparation Started (Sample\Tests\BeforeTest::testSkips)
+[00:00:00.069844918 / 00:00:00.000050794] [19030944 bytes] Test Prepared (Sample\Tests\BeforeTest::testSkips)
+[00:00:00.069877659 / 00:00:00.000032741] [19047664 bytes] Test Skipped (Sample\Tests\BeforeTest::testSkips)
+                                                           skipped before the fatal error
+[00:00:00.069944152 / 00:00:00.000066493] [19047664 bytes] Test Finished (Sample\Tests\BeforeTest::testSkips)
+[00:00:00.069994527 / 00:00:00.000050375] [19047664 bytes] Test Suite Finished (Sample\Tests\BeforeTest, 2 tests)
+[00:00:00.070045232 / 00:00:00.000050705] [19047664 bytes] Test Suite Started (Sample\Tests\FatalTest, 1 test)
+[00:00:00.070333710 / 00:00:00.000288478] [19064920 bytes] Test Preparation Started (Sample\Tests\FatalTest::testDeclaresTheClassTwice)
+[00:00:00.070385075 / 00:00:00.000051365] [19032672 bytes] Test Prepared (Sample\Tests\FatalTest::testDeclaresTheClassTwice)

@@ -1,19 +1,19 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <testsuites>
-  <testsuite name="Tests\Unit\WordsTest" file="tests/Unit/WordsTest.php" tests="6" assertions="2" errors="0" failures="1" skipped="3" time="0.005476">
-    <testcase name="a short word" file="tests/Unit/WordsTest.php::a short word" class="Tests\Unit\WordsTest" classname="Tests.Unit.WordsTest" assertions="1" time="0.002152"/>
-    <testcase name="it knows a long word" file="tests/Unit/WordsTest.php::it knows a long word" class="Tests\Unit\WordsTest" classname="Tests.Unit.WordsTest" assertions="1" time="0.002288">
+  <testsuite name="Tests\Unit\WordsTest" file="tests/Unit/WordsTest.php" tests="6" assertions="2" errors="0" failures="1" skipped="3" time="0.006144">
+    <testcase name="a short word" file="tests/Unit/WordsTest.php::a short word" class="Tests\Unit\WordsTest" classname="Tests.Unit.WordsTest" assertions="1" time="0.002598"/>
+    <testcase name="it knows a long word" file="tests/Unit/WordsTest.php::it knows a long word" class="Tests\Unit\WordsTest" classname="Tests.Unit.WordsTest" assertions="1" time="0.002380">
       <failure type="PHPUnit\Framework\ExpectationFailedException">it knows a long wordFailed asserting that 6 is less than 4.
 at tests/Unit/WordsTest.php:8</failure>
     </testcase>
-    <testcase name="has_cache" file="tests/Unit/WordsTest.php::has_cache" class="Tests\Unit\WordsTest" classname="Tests.Unit.WordsTest" assertions="0" time="0.000303">
+    <testcase name="has_cache" file="tests/Unit/WordsTest.php::has_cache" class="Tests\Unit\WordsTest" classname="Tests.Unit.WordsTest" assertions="0" time="0.000334">
       <skipped/>
     </testcase>
-    <testcase name="🔑 key" file="tests/Unit/WordsTest.php::🔑 key" class="Tests\Unit\WordsTest" classname="Tests.Unit.WordsTest" assertions="0" time="0.000192">
+    <testcase name="🔑 key" file="tests/Unit/WordsTest.php::🔑 key" class="Tests\Unit\WordsTest" classname="Tests.Unit.WordsTest" assertions="0" time="0.000190">
       <skipped/>
     </testcase>
-    <testcase name="no assertion" file="tests/Unit/WordsTest.php::no assertion" class="Tests\Unit\WordsTest" classname="Tests.Unit.WordsTest" assertions="0" time="0.000269"/>
-    <testcase name="later" file="tests/Unit/WordsTest.php::later" class="Tests\Unit\WordsTest" classname="Tests.Unit.WordsTest" assertions="0" time="0.000272">
+    <testcase name="no assertion" file="tests/Unit/WordsTest.php::no assertion" class="Tests\Unit\WordsTest" classname="Tests.Unit.WordsTest" assertions="0" time="0.000304"/>
+    <testcase name="later" file="tests/Unit/WordsTest.php::later" class="Tests\Unit\WordsTest" classname="Tests.Unit.WordsTest" assertions="0" time="0.000337">
       <skipped/>
     </testcase>
   </testsuite>

@@ -1,33 +1,33 @@
-PHPUnit Started (PHPUnit 13.4.8 using PHP 8.6.0 (cli) on Linux)
-Test Runner Triggered PHPUnit Warning (Test results may not be as expected because the XML configuration file did not pass validation:
-
-  Line 5:
-  - Element 'phpunit', attribute 'noSuchAttribute': The attribute 'noSuchAttribute' is not allowed.
-)
-Test Runner Configured
-Bootstrap Finished (/work/repo/vendor/autoload.php)
-Event Facade Sealed
-Data Provider Method Called (Sample\Tests\Unit\CalcTest::halves for test method Sample\Tests\Unit\CalcTest::testHalves)
-Data Provider Method Finished for Sample\Tests\Unit\CalcTest::testHalves:
-- Sample\Tests\Unit\CalcTest::halves
-Data Provider Method Called (Sample\Tests\Unit\CalcTest::doubles for test method Sample\Tests\Unit\CalcTest::testDoubles)
-Data Provider Method Finished for Sample\Tests\Unit\CalcTest::testDoubles:
-- Sample\Tests\Unit\CalcTest::doubles
-Test Suite Loaded (22 tests)
-Test Runner Started
-Test Suite Sorted
-Test Suite Filtered (1 test)
-Test Runner Execution Started (1 test)
-Test Suite Started (/work/repo/phpunit.xml, 1 test)
-Test Suite Started (unit, 1 test)
-Test Suite Started (Sample\Tests\Unit\CalcTest, 1 test)
-Test Preparation Started (Sample\Tests\Unit\CalcTest::testAdds)
-Test Prepared (Sample\Tests\Unit\CalcTest::testAdds)
-Test Passed (Sample\Tests\Unit\CalcTest::testAdds)
-Test Finished (Sample\Tests\Unit\CalcTest::testAdds)
-Test Suite Finished (Sample\Tests\Unit\CalcTest, 1 test)
-Test Suite Finished (unit, 1 test)
-Test Suite Finished (/work/repo/phpunit.xml, 1 test)
-Test Runner Execution Finished
-Test Runner Finished
-PHPUnit Finished (Shell Exit Code: 1)
+[00:00:00.000055704 / 00:00:00.000055704] [2960528 bytes] PHPUnit Started (PHPUnit 13.4.8 using PHP 8.6.0 (cli) on Linux)
+[00:00:00.059429338 / 00:00:00.059373634] [18637136 bytes] Test Runner Triggered PHPUnit Warning (Test results may not be as expected because the XML configuration file did not pass validation:
+                                                           
+                                                             Line 5:
+                                                             - Element 'phpunit', attribute 'noSuchAttribute': The attribute 'noSuchAttribute' is not allowed.
+                                                           )
+[00:00:00.059486125 / 00:00:00.000056787] [18637136 bytes] Test Runner Configured
+[00:00:00.059522793 / 00:00:00.000036668] [18637136 bytes] Bootstrap Finished (/work/repo/vendor/autoload.php)
+[00:00:00.059869180 / 00:00:00.000346387] [18637136 bytes] Event Facade Sealed
+[00:00:00.060724338 / 00:00:00.000855158] [18939152 bytes] Data Provider Method Called (Sample\Tests\Unit\CalcTest::halves for test method Sample\Tests\Unit\CalcTest::testHalves)
+[00:00:00.060758833 / 00:00:00.000034495] [18940960 bytes] Data Provider Method Finished for Sample\Tests\Unit\CalcTest::testHalves:
+                                                           - Sample\Tests\Unit\CalcTest::halves
+[00:00:00.060852478 / 00:00:00.000093645] [18953048 bytes] Data Provider Method Called (Sample\Tests\Unit\CalcTest::doubles for test method Sample\Tests\Unit\CalcTest::testDoubles)
+[00:00:00.060875571 / 00:00:00.000023093] [18953992 bytes] Data Provider Method Finished for Sample\Tests\Unit\CalcTest::testDoubles:
+                                                           - Sample\Tests\Unit\CalcTest::doubles
+[00:00:00.061718916 / 00:00:00.000843345] [19143184 bytes] Test Suite Loaded (22 tests)
+[00:00:00.061787254 / 00:00:00.000068338] [19143184 bytes] Test Runner Started
+[00:00:00.061858056 / 00:00:00.000070802] [19143184 bytes] Test Suite Sorted
+[00:00:00.061987788 / 00:00:00.000129732] [19143184 bytes] Test Suite Filtered (1 test)
+[00:00:00.062057409 / 00:00:00.000069621] [19143184 bytes] Test Runner Execution Started (1 test)
+[00:00:00.062142316 / 00:00:00.000084907] [19143184 bytes] Test Suite Started (/work/repo/phpunit.xml, 1 test)
+[00:00:00.062245520 / 00:00:00.000103204] [19143184 bytes] Test Suite Started (unit, 1 test)
+[00:00:00.062302607 / 00:00:00.000057087] [19143184 bytes] Test Suite Started (Sample\Tests\Unit\CalcTest, 1 test)
+[00:00:00.062427690 / 00:00:00.000125083] [19202000 bytes] Test Preparation Started (Sample\Tests\Unit\CalcTest::testAdds)
+[00:00:00.062486600 / 00:00:00.000058910] [19149440 bytes] Test Prepared (Sample\Tests\Unit\CalcTest::testAdds)
+[00:00:00.062579725 / 00:00:00.000093125] [19191416 bytes] Test Passed (Sample\Tests\Unit\CalcTest::testAdds)
+[00:00:00.062639235 / 00:00:00.000059510] [19191416 bytes] Test Finished (Sample\Tests\Unit\CalcTest::testAdds)
+[00:00:00.062705279 / 00:00:00.000066044] [19191416 bytes] Test Suite Finished (Sample\Tests\Unit\CalcTest, 1 test)
+[00:00:00.062752828 / 00:00:00.000047549] [19191416 bytes] Test Suite Finished (unit, 1 test)
+[00:00:00.062783425 / 00:00:00.000030597] [19191416 bytes] Test Suite Finished (/work/repo/phpunit.xml, 1 test)
+[00:00:00.062805386 / 00:00:00.000021961] [19191416 bytes] Test Runner Execution Finished
+[00:00:00.062912395 / 00:00:00.000107009] [19191416 bytes] Test Runner Finished
+[00:00:00.063020498 / 00:00:00.000108103] [19191416 bytes] PHPUnit Finished (Shell Exit Code: 1)

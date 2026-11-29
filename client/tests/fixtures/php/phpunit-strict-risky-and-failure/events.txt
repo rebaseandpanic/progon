@@ -1,35 +1,35 @@
-PHPUnit Started (PHPUnit 13.4.8 using PHP 8.6.0 (cli) on Linux)
-Test Runner Configured
-Bootstrap Finished (/work/repo/vendor/autoload.php)
-Event Facade Sealed
-Data Provider Method Called (Sample\Tests\Unit\CalcTest::halves for test method Sample\Tests\Unit\CalcTest::testHalves)
-Data Provider Method Finished for Sample\Tests\Unit\CalcTest::testHalves:
-- Sample\Tests\Unit\CalcTest::halves
-Data Provider Method Called (Sample\Tests\Unit\CalcTest::doubles for test method Sample\Tests\Unit\CalcTest::testDoubles)
-Data Provider Method Finished for Sample\Tests\Unit\CalcTest::testDoubles:
-- Sample\Tests\Unit\CalcTest::doubles
-Test Suite Loaded (22 tests)
-Test Runner Started
-Test Suite Sorted
-Test Suite Filtered (2 tests)
-Test Runner Execution Started (2 tests)
-Test Suite Started (/work/repo/phpunit.xml, 2 tests)
-Test Suite Started (unit, 2 tests)
-Test Suite Started (Sample\Tests\Unit\CalcTest, 2 tests)
-Test Preparation Started (Sample\Tests\Unit\CalcTest::testAddsWrong)
-Test Prepared (Sample\Tests\Unit\CalcTest::testAddsWrong)
-Test Failed (Sample\Tests\Unit\CalcTest::testAddsWrong)
-Failed asserting that 4 is identical to 5.
-Test Finished (Sample\Tests\Unit\CalcTest::testAddsWrong)
-Test Preparation Started (Sample\Tests\Unit\CalcTest::testWithoutAssertion)
-Test Prepared (Sample\Tests\Unit\CalcTest::testWithoutAssertion)
-Test Passed (Sample\Tests\Unit\CalcTest::testWithoutAssertion)
-Test Considered Risky (Sample\Tests\Unit\CalcTest::testWithoutAssertion)
-This test did not perform any assertions
-Test Finished (Sample\Tests\Unit\CalcTest::testWithoutAssertion)
-Test Suite Finished (Sample\Tests\Unit\CalcTest, 2 tests)
-Test Suite Finished (unit, 2 tests)
-Test Suite Finished (/work/repo/phpunit.xml, 2 tests)
-Test Runner Execution Finished
-Test Runner Finished
-PHPUnit Finished (Shell Exit Code: 1)
+[00:00:00.000059270 / 00:00:00.000059270] [2960720 bytes] PHPUnit Started (PHPUnit 13.4.8 using PHP 8.6.0 (cli) on Linux)
+[00:00:00.053093790 / 00:00:00.053034520] [18637312 bytes] Test Runner Configured
+[00:00:00.053143964 / 00:00:00.000050174] [18637312 bytes] Bootstrap Finished (/work/repo/vendor/autoload.php)
+[00:00:00.053545503 / 00:00:00.000401539] [18637312 bytes] Event Facade Sealed
+[00:00:00.054566757 / 00:00:00.001021254] [18936392 bytes] Data Provider Method Called (Sample\Tests\Unit\CalcTest::halves for test method Sample\Tests\Unit\CalcTest::testHalves)
+[00:00:00.054602915 / 00:00:00.000036158] [18938200 bytes] Data Provider Method Finished for Sample\Tests\Unit\CalcTest::testHalves:
+                                                           - Sample\Tests\Unit\CalcTest::halves
+[00:00:00.054689155 / 00:00:00.000086240] [18950288 bytes] Data Provider Method Called (Sample\Tests\Unit\CalcTest::doubles for test method Sample\Tests\Unit\CalcTest::testDoubles)
+[00:00:00.054709433 / 00:00:00.000020278] [18951232 bytes] Data Provider Method Finished for Sample\Tests\Unit\CalcTest::testDoubles:
+                                                           - Sample\Tests\Unit\CalcTest::doubles
+[00:00:00.055568906 / 00:00:00.000859473] [19140424 bytes] Test Suite Loaded (22 tests)
+[00:00:00.055641913 / 00:00:00.000073007] [19140424 bytes] Test Runner Started
+[00:00:00.055718635 / 00:00:00.000076722] [19140424 bytes] Test Suite Sorted
+[00:00:00.055841985 / 00:00:00.000123350] [19140424 bytes] Test Suite Filtered (2 tests)
+[00:00:00.055909732 / 00:00:00.000067747] [19140424 bytes] Test Runner Execution Started (2 tests)
+[00:00:00.055994149 / 00:00:00.000084417] [19140424 bytes] Test Suite Started (/work/repo/phpunit.xml, 2 tests)
+[00:00:00.056101990 / 00:00:00.000107841] [19140424 bytes] Test Suite Started (unit, 2 tests)
+[00:00:00.056159217 / 00:00:00.000057227] [19140424 bytes] Test Suite Started (Sample\Tests\Unit\CalcTest, 2 tests)
+[00:00:00.056285973 / 00:00:00.000126756] [19199240 bytes] Test Preparation Started (Sample\Tests\Unit\CalcTest::testAddsWrong)
+[00:00:00.056347599 / 00:00:00.000061626] [19149256 bytes] Test Prepared (Sample\Tests\Unit\CalcTest::testAddsWrong)
+[00:00:00.056488672 / 00:00:00.000141073] [19191232 bytes] Test Failed (Sample\Tests\Unit\CalcTest::testAddsWrong)
+                                                           Failed asserting that 4 is identical to 5.
+[00:00:00.056598486 / 00:00:00.000109814] [19191232 bytes] Test Finished (Sample\Tests\Unit\CalcTest::testAddsWrong)
+[00:00:00.056655181 / 00:00:00.000056695] [19191232 bytes] Test Preparation Started (Sample\Tests\Unit\CalcTest::testWithoutAssertion)
+[00:00:00.056689145 / 00:00:00.000033964] [19156080 bytes] Test Prepared (Sample\Tests\Unit\CalcTest::testWithoutAssertion)
+[00:00:00.056717418 / 00:00:00.000028273] [19156544 bytes] Test Passed (Sample\Tests\Unit\CalcTest::testWithoutAssertion)
+[00:00:00.056754096 / 00:00:00.000036678] [19156544 bytes] Test Considered Risky (Sample\Tests\Unit\CalcTest::testWithoutAssertion)
+                                                           This test did not perform any assertions
+[00:00:00.056786897 / 00:00:00.000032801] [19156544 bytes] Test Finished (Sample\Tests\Unit\CalcTest::testWithoutAssertion)
+[00:00:00.056830819 / 00:00:00.000043922] [19156544 bytes] Test Suite Finished (Sample\Tests\Unit\CalcTest, 2 tests)
+[00:00:00.056873799 / 00:00:00.000042980] [19156544 bytes] Test Suite Finished (unit, 2 tests)
+[00:00:00.056902843 / 00:00:00.000029044] [19156544 bytes] Test Suite Finished (/work/repo/phpunit.xml, 2 tests)
+[00:00:00.056924283 / 00:00:00.000021440] [19156544 bytes] Test Runner Execution Finished
+[00:00:00.057036783 / 00:00:00.000112500] [19156544 bytes] Test Runner Finished
+[00:00:00.057152780 / 00:00:00.000115997] [19156544 bytes] PHPUnit Finished (Shell Exit Code: 1)

@@ -330,16 +330,18 @@ class ProgressRule:
     (a try of a test that failed and may be retried: the test fails only if no later try passes, which a `pass` of the
     same name shows, before a `settle` line or the end of the stream), `settle` (the tries are over: the failed tries
     still pending count as failures). The name is the line with the
-    ERE `head` removed from its start and `tail` from its end. Its suite: with `separator`, the text before the first
+    ERE `head` removed from its start and `tail` from its end, then, with `value`, the start of the rest that ERE matches
+    (a quoted value up to its closing quote, whatever follows it). Its suite: with `separator`, the text before the first
     `separator` in the name (the rest is the name); else the current suite, or the program's default suite.
     """
 
     KINDS = ("pass", "fail", "skip", "suite-start", "suite-end", "total", "attempt", "settle", "skip-planned")
 
-    def __init__(self, pattern, kind, head="", tail="", separator=None, suffix=""):
+    def __init__(self, pattern, kind, head="", tail="", separator=None, suffix="", value=None):
         if kind not in self.KINDS:
             raise ValueError("unknown progress rule kind: %s" % kind)
         self.pattern, self.kind, self.head, self.tail, self.separator = pattern, kind, head, tail, separator
+        self.value = value
         self.suffix = suffix  # added to a suite-start's name: `calc` of `Doc-tests calc` is the suite `calc (doctests)`
 
 
@@ -408,11 +410,13 @@ function settle(    i, key, parts) {
 	np = 0
 }
 
-function strip(text, head, tail) {
+function strip(text, head, tail, value) {
 	if (head != "")
 		sub(head, "", text)
 	if (tail != "")
 		sub(tail, "", text)
+	if (value != "" && match(text, value))
+		text = substr(text, RSTART, RLENGTH)
 	return text
 }
 
@@ -442,8 +446,9 @@ def progress_program(rules, default_suite="tests"):
     """
     body = []
     for rule in rules:
-        name = "strip(line, %s, %s)" % (_awk_string("^" + rule.head if rule.head else ""),
-                                       _awk_string(rule.tail + "$" if rule.tail else ""))
+        name = "strip(line, %s, %s, %s)" % (_awk_string("^" + rule.head if rule.head else ""),
+                                           _awk_string(rule.tail + "$" if rule.tail else ""),
+                                           _awk_string(rule.value or ""))
         body.append("\tif (line ~ %s) {" % _awk_string(rule.pattern))
         body.append("\t\tname = %s" % name + (" %s" % _awk_string(rule.suffix) if rule.suffix else ""))
         if rule.kind == "settle":

@@ -1,25 +1,25 @@
-PHPUnit Started (PHPUnit 13.4.8 using PHP 8.6.0 (cli) on Linux)
-Test Runner Configured
-Bootstrap Finished (/work/repo/vendor/autoload.php)
-Event Facade Sealed
-Data Provider Method Called (Sample\Tests\Unit\CalcTest::halves for test method Sample\Tests\Unit\CalcTest::testHalves)
-Data Provider Method Finished for Sample\Tests\Unit\CalcTest::testHalves:
-- Sample\Tests\Unit\CalcTest::halves
-Data Provider Method Called (Sample\Tests\Unit\CalcTest::doubles for test method Sample\Tests\Unit\CalcTest::testDoubles)
-Data Provider Method Finished for Sample\Tests\Unit\CalcTest::testDoubles:
-- Sample\Tests\Unit\CalcTest::doubles
-Test Suite Loaded (22 tests)
-Test Runner Started
-Test Suite Sorted
-Test Suite Filtered (1 test)
-Test Runner Execution Started (1 test)
-Test Suite Started (/work/repo/phpunit.xml, 1 test)
-Test Suite Started (unit, 1 test)
-Test Suite Started (Sample\Tests\Unit\SkippedClassTest, 1 test)
-Before First Test Method Called (Sample\Tests\Unit\SkippedClassTest::setUpBeforeClass)
-Test Suite Skipped (Sample\Tests\Unit\SkippedClassTest, class not ready)
-Test Suite Finished (unit, 1 test)
-Test Suite Finished (/work/repo/phpunit.xml, 1 test)
-Test Runner Execution Finished
-Test Runner Finished
-PHPUnit Finished (Shell Exit Code: 1)
+[00:00:00.000058149 / 00:00:00.000058149] [2960568 bytes] PHPUnit Started (PHPUnit 13.4.8 using PHP 8.6.0 (cli) on Linux)
+[00:00:00.052526305 / 00:00:00.052468156] [18637160 bytes] Test Runner Configured
+[00:00:00.052569056 / 00:00:00.000042751] [18637160 bytes] Bootstrap Finished (/work/repo/vendor/autoload.php)
+[00:00:00.052971396 / 00:00:00.000402340] [18637160 bytes] Event Facade Sealed
+[00:00:00.053943759 / 00:00:00.000972363] [18936240 bytes] Data Provider Method Called (Sample\Tests\Unit\CalcTest::halves for test method Sample\Tests\Unit\CalcTest::testHalves)
+[00:00:00.053983302 / 00:00:00.000039543] [18938048 bytes] Data Provider Method Finished for Sample\Tests\Unit\CalcTest::testHalves:
+                                                           - Sample\Tests\Unit\CalcTest::halves
+[00:00:00.054064634 / 00:00:00.000081332] [18950136 bytes] Data Provider Method Called (Sample\Tests\Unit\CalcTest::doubles for test method Sample\Tests\Unit\CalcTest::testDoubles)
+[00:00:00.054085383 / 00:00:00.000020749] [18951080 bytes] Data Provider Method Finished for Sample\Tests\Unit\CalcTest::testDoubles:
+                                                           - Sample\Tests\Unit\CalcTest::doubles
+[00:00:00.054968118 / 00:00:00.000882735] [19140272 bytes] Test Suite Loaded (22 tests)
+[00:00:00.055035845 / 00:00:00.000067727] [19140272 bytes] Test Runner Started
+[00:00:00.055106065 / 00:00:00.000070220] [19140272 bytes] Test Suite Sorted
+[00:00:00.055224215 / 00:00:00.000118150] [19140272 bytes] Test Suite Filtered (1 test)
+[00:00:00.055290510 / 00:00:00.000066295] [19140272 bytes] Test Runner Execution Started (1 test)
+[00:00:00.055374566 / 00:00:00.000084056] [19140272 bytes] Test Suite Started (/work/repo/phpunit.xml, 1 test)
+[00:00:00.055480965 / 00:00:00.000106399] [19140272 bytes] Test Suite Started (unit, 1 test)
+[00:00:00.055541808 / 00:00:00.000060843] [19140272 bytes] Test Suite Started (Sample\Tests\Unit\SkippedClassTest, 1 test)
+[00:00:00.055619724 / 00:00:00.000077916] [19140272 bytes] Before First Test Method Called (Sample\Tests\Unit\SkippedClassTest::setUpBeforeClass)
+[00:00:00.055638729 / 00:00:00.000019005] [19140272 bytes] Test Suite Skipped (Sample\Tests\Unit\SkippedClassTest, class not ready)
+[00:00:00.055686569 / 00:00:00.000047840] [19140272 bytes] Test Suite Finished (unit, 1 test)
+[00:00:00.055719430 / 00:00:00.000032861] [19140272 bytes] Test Suite Finished (/work/repo/phpunit.xml, 1 test)
+[00:00:00.055741491 / 00:00:00.000022061] [19140272 bytes] Test Runner Execution Finished
+[00:00:00.055850364 / 00:00:00.000108873] [19140272 bytes] Test Runner Finished
+[00:00:00.055956913 / 00:00:00.000106549] [19140272 bytes] PHPUnit Finished (Shell Exit Code: 1)

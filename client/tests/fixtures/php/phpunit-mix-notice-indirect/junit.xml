@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites>
+  <testsuite name="/work/repo/phpunit.xml" tests="3" assertions="3" errors="0" failures="0" skipped="0" time="0.000705">
+    <testsuite name="unit" tests="1" assertions="1" errors="0" failures="0" skipped="0" time="0.000282">
+      <testsuite name="Sample\Tests\Unit\CalcTest" file="/work/repo/tests/Unit/CalcTest.php" tests="1" assertions="1" errors="0" failures="0" skipped="0" time="0.000282">
+        <testcase name="testNotices" file="/work/repo/tests/Unit/CalcTest.php" line="85" class="Sample\Tests\Unit\CalcTest" classname="Sample.Tests.Unit.CalcTest" assertions="1" time="0.000282"/>
+      </testsuite>
+    </testsuite>
+    <testsuite name="mix" tests="2" assertions="2" errors="0" failures="0" skipped="0" time="0.000422">
+      <testsuite name="Sample\Tests\Mix\IssuesTest" file="/work/repo/tests/Mix/IssuesTest.php" tests="2" assertions="2" errors="0" failures="0" skipped="0" time="0.000422">
+        <testcase name="testIndirect" file="/work/repo/tests/Mix/IssuesTest.php" line="16" class="Sample\Tests\Mix\IssuesTest" classname="Sample.Tests.Mix.IssuesTest" assertions="1" time="0.000283"/>
+        <testcase name="testNotice" file="/work/repo/tests/Mix/IssuesTest.php" line="21" class="Sample\Tests\Mix\IssuesTest" classname="Sample.Tests.Mix.IssuesTest" assertions="1" time="0.000139"/>
+      </testsuite>
+    </testsuite>
+  </testsuite>
+</testsuites>

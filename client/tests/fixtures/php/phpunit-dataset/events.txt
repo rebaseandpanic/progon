@@ -1,28 +1,28 @@
-PHPUnit Started (PHPUnit 13.4.8 using PHP 8.6.0 (cli) on Linux)
-Test Runner Configured
-Bootstrap Finished (/work/repo/vendor/autoload.php)
-Event Facade Sealed
-Data Provider Method Called (Sample\Tests\Unit\CalcTest::halves for test method Sample\Tests\Unit\CalcTest::testHalves)
-Data Provider Method Finished for Sample\Tests\Unit\CalcTest::testHalves:
-- Sample\Tests\Unit\CalcTest::halves
-Test Suite Loaded (20 tests)
-Test Runner Started
-Test Suite Sorted
-Test Suite Filtered (1 test)
-Test Runner Execution Started (1 test)
-Test Suite Started (/work/repo/phpunit.xml, 1 test)
-Test Suite Started (unit, 1 test)
-Test Suite Started (Sample\Tests\Unit\CalcTest, 1 test)
-Test Suite for Test Method with Data Provider Started (Sample\Tests\Unit\CalcTest::testHalves, 1 data set)
-Test Preparation Started (Sample\Tests\Unit\CalcTest::testHalves#five)
-Test Prepared (Sample\Tests\Unit\CalcTest::testHalves#five)
-Test Failed (Sample\Tests\Unit\CalcTest::testHalves#five)
-Failed asserting that 2 is identical to 3.
-Test Finished (Sample\Tests\Unit\CalcTest::testHalves#five)
-Test Suite for Test Method with Data Provider Finished (Sample\Tests\Unit\CalcTest::testHalves, 1 data set)
-Test Suite Finished (Sample\Tests\Unit\CalcTest, 1 test)
-Test Suite Finished (unit, 1 test)
-Test Suite Finished (/work/repo/phpunit.xml, 1 test)
-Test Runner Execution Finished
-Test Runner Finished
-PHPUnit Finished (Shell Exit Code: 1)
+[00:00:00.000056577 / 00:00:00.000056577] [2960512 bytes] PHPUnit Started (PHPUnit 13.4.8 using PHP 8.6.0 (cli) on Linux)
+[00:00:00.048576810 / 00:00:00.048520233] [18637104 bytes] Test Runner Configured
+[00:00:00.048623797 / 00:00:00.000046987] [18637104 bytes] Bootstrap Finished (/work/repo/vendor/autoload.php)
+[00:00:00.048935369 / 00:00:00.000311572] [18637104 bytes] Event Facade Sealed
+[00:00:00.049813656 / 00:00:00.000878287] [18936184 bytes] Data Provider Method Called (Sample\Tests\Unit\CalcTest::halves for test method Sample\Tests\Unit\CalcTest::testHalves)
+[00:00:00.049850806 / 00:00:00.000037150] [18937992 bytes] Data Provider Method Finished for Sample\Tests\Unit\CalcTest::testHalves:
+                                                           - Sample\Tests\Unit\CalcTest::halves
+[00:00:00.050698847 / 00:00:00.000848041] [19134512 bytes] Test Suite Loaded (20 tests)
+[00:00:00.050759130 / 00:00:00.000060283] [19134512 bytes] Test Runner Started
+[00:00:00.050827287 / 00:00:00.000068157] [19134512 bytes] Test Suite Sorted
+[00:00:00.050941019 / 00:00:00.000113732] [19134512 bytes] Test Suite Filtered (1 test)
+[00:00:00.051006781 / 00:00:00.000065762] [19134512 bytes] Test Runner Execution Started (1 test)
+[00:00:00.051088544 / 00:00:00.000081763] [19134512 bytes] Test Suite Started (/work/repo/phpunit.xml, 1 test)
+[00:00:00.051181437 / 00:00:00.000092893] [19134512 bytes] Test Suite Started (unit, 1 test)
+[00:00:00.051236970 / 00:00:00.000055533] [19134512 bytes] Test Suite Started (Sample\Tests\Unit\CalcTest, 1 test)
+[00:00:00.051337218 / 00:00:00.000100248] [19189520 bytes] Test Suite for Test Method with Data Provider Started (Sample\Tests\Unit\CalcTest::testHalves, 1 data set)
+[00:00:00.051406286 / 00:00:00.000069068] [19189520 bytes] Test Preparation Started (Sample\Tests\Unit\CalcTest::testHalves#five)
+[00:00:00.051466579 / 00:00:00.000060293] [19124864 bytes] Test Prepared (Sample\Tests\Unit\CalcTest::testHalves#five)
+[00:00:00.051593886 / 00:00:00.000127307] [19166840 bytes] Test Failed (Sample\Tests\Unit\CalcTest::testHalves#five)
+                                                           Failed asserting that 2 is identical to 3.
+[00:00:00.051703771 / 00:00:00.000109885] [19166840 bytes] Test Finished (Sample\Tests\Unit\CalcTest::testHalves#five)
+[00:00:00.051750629 / 00:00:00.000046858] [19166840 bytes] Test Suite for Test Method with Data Provider Finished (Sample\Tests\Unit\CalcTest::testHalves, 1 data set)
+[00:00:00.051801413 / 00:00:00.000050784] [19166840 bytes] Test Suite Finished (Sample\Tests\Unit\CalcTest, 1 test)
+[00:00:00.051857558 / 00:00:00.000056145] [19166840 bytes] Test Suite Finished (unit, 1 test)
+[00:00:00.051899055 / 00:00:00.000041497] [19166840 bytes] Test Suite Finished (/work/repo/phpunit.xml, 1 test)
+[00:00:00.051928480 / 00:00:00.000029425] [19166840 bytes] Test Runner Execution Finished
+[00:00:00.052061007 / 00:00:00.000132527] [19166840 bytes] Test Runner Finished
+[00:00:00.052154712 / 00:00:00.000093705] [19166840 bytes] PHPUnit Finished (Shell Exit Code: 1)

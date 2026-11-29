@@ -1,13 +1,13 @@
-##teamcity[testSuiteStarted name='/work/repo/phpunit.xml' locationHint='pest_qn://tests/Unit/CalcTest.php' flowId='190']
-##teamcity[testCount count='1' flowId='190']
-##teamcity[testSuiteStarted name='unit' locationHint='pest_qn://tests/Unit/CalcTest.php' flowId='190']
-##teamcity[testSuiteStarted name='Tests\Unit\CalcTest' locationHint='pest_qn://tests/Unit/CalcTest.php' flowId='190']
-##teamcity[testStarted name='slow group' locationHint='pest_qn://tests/Unit/CalcTest.php::slow group' flowId='190']
-##teamcity[testFinished name='slow group' duration='1' flowId='190']
-##teamcity[testSuiteFinished name='Tests\Unit\CalcTest' flowId='190']
-##teamcity[testSuiteFinished name='unit' flowId='190']
-##teamcity[testSuiteFinished name='/work/repo/phpunit.xml' flowId='190']
+##teamcity[testSuiteStarted name='/work/repo/phpunit.xml' locationHint='pest_qn://tests/Unit/CalcTest.php' flowId='183']
+##teamcity[testCount count='1' flowId='183']
+##teamcity[testSuiteStarted name='unit' locationHint='pest_qn://tests/Unit/CalcTest.php' flowId='183']
+##teamcity[testSuiteStarted name='Tests\Unit\CalcTest' locationHint='pest_qn://tests/Unit/CalcTest.php' flowId='183']
+##teamcity[testStarted name='slow group' locationHint='pest_qn://tests/Unit/CalcTest.php::slow group' flowId='183']
+##teamcity[testFinished name='slow group' duration='1' flowId='183']
+##teamcity[testSuiteFinished name='Tests\Unit\CalcTest' flowId='183']
+##teamcity[testSuiteFinished name='unit' flowId='183']
+##teamcity[testSuiteFinished name='/work/repo/phpunit.xml' flowId='183']
 
   [90mTests:[39m    [32;1m1 passed[39;22m[90m (1 assertions)[39m
-  [90mDuration:[39m [39m0.04s[39m
+  [90mDuration:[39m [39m0.03s[39m
 

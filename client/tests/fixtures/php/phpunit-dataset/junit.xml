@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <testsuites>
-  <testsuite name="/work/repo/phpunit.xml" tests="1" assertions="1" errors="0" failures="1" skipped="0" time="0.000332">
-    <testsuite name="unit" tests="1" assertions="1" errors="0" failures="1" skipped="0" time="0.000332">
-      <testsuite name="Sample\Tests\Unit\CalcTest" file="/work/repo/tests/Unit/CalcTest.php" tests="1" assertions="1" errors="0" failures="1" skipped="0" time="0.000332">
-        <testsuite name="Sample\Tests\Unit\CalcTest::testHalves" tests="1" assertions="1" errors="0" failures="1" skipped="0" time="0.000332">
-          <testcase name="testHalves with data set &quot;five&quot;" file="/work/repo/tests/Unit/CalcTest.php" line="50" class="Sample\Tests\Unit\CalcTest" classname="Sample.Tests.Unit.CalcTest" assertions="1" time="0.000332">
+  <testsuite name="/work/repo/phpunit.xml" tests="1" assertions="1" errors="0" failures="1" skipped="0" time="0.000297">
+    <testsuite name="unit" tests="1" assertions="1" errors="0" failures="1" skipped="0" time="0.000297">
+      <testsuite name="Sample\Tests\Unit\CalcTest" file="/work/repo/tests/Unit/CalcTest.php" tests="1" assertions="1" errors="0" failures="1" skipped="0" time="0.000297">
+        <testsuite name="Sample\Tests\Unit\CalcTest::testHalves" tests="1" assertions="1" errors="0" failures="1" skipped="0" time="0.000297">
+          <testcase name="testHalves with data set &quot;five&quot;" file="/work/repo/tests/Unit/CalcTest.php" line="50" class="Sample\Tests\Unit\CalcTest" classname="Sample.Tests.Unit.CalcTest" assertions="1" time="0.000297">
             <failure type="PHPUnit\Framework\ExpectationFailedException">Sample\Tests\Unit\CalcTest::testHalves with data set "five"
 Failed asserting that 2 is identical to 3.
 

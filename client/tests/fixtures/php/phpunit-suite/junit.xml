@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <testsuites>
-  <testsuite name="/work/repo/phpunit.xml" tests="2" assertions="2" errors="0" failures="0" skipped="0" time="0.000274">
-    <testsuite name="other" tests="2" assertions="2" errors="0" failures="0" skipped="0" time="0.000274">
-      <testsuite name="Sample\Tests\Other\WordsTest" file="/work/repo/tests/Other/WordsTest.php" tests="2" assertions="2" errors="0" failures="0" skipped="0" time="0.000274">
-        <testcase name="testShort" file="/work/repo/tests/Other/WordsTest.php" line="11" class="Sample\Tests\Other\WordsTest" classname="Sample.Tests.Other.WordsTest" assertions="1" time="0.000183"/>
-        <testcase name="testLong" file="/work/repo/tests/Other/WordsTest.php" line="16" class="Sample\Tests\Other\WordsTest" classname="Sample.Tests.Other.WordsTest" assertions="1" time="0.000091"/>
+  <testsuite name="/work/repo/phpunit.xml" tests="2" assertions="2" errors="0" failures="0" skipped="0" time="0.000388">
+    <testsuite name="other" tests="2" assertions="2" errors="0" failures="0" skipped="0" time="0.000388">
+      <testsuite name="Sample\Tests\Other\WordsTest" file="/work/repo/tests/Other/WordsTest.php" tests="2" assertions="2" errors="0" failures="0" skipped="0" time="0.000388">
+        <testcase name="testShort" file="/work/repo/tests/Other/WordsTest.php" line="11" class="Sample\Tests\Other\WordsTest" classname="Sample.Tests.Other.WordsTest" assertions="1" time="0.000243"/>
+        <testcase name="testLong" file="/work/repo/tests/Other/WordsTest.php" line="16" class="Sample\Tests\Other\WordsTest" classname="Sample.Tests.Other.WordsTest" assertions="1" time="0.000145"/>
       </testsuite>
     </testsuite>
   </testsuite>

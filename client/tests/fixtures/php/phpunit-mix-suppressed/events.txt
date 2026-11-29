@@ -1,0 +1,30 @@
+[00:00:00.000070994 / 00:00:00.000070994] [2960976 bytes] PHPUnit Started (PHPUnit 13.4.8 using PHP 8.6.0 (cli) on Linux)
+[00:00:00.050918138 / 00:00:00.050847144] [18637536 bytes] Test Runner Configured
+[00:00:00.050963293 / 00:00:00.000045155] [18637536 bytes] Bootstrap Finished (/work/repo/vendor/autoload.php)
+[00:00:00.051341990 / 00:00:00.000378697] [18637536 bytes] Event Facade Sealed
+[00:00:00.052294340 / 00:00:00.000952350] [18937416 bytes] Data Provider Method Called (Sample\Tests\Unit\CalcTest::halves for test method Sample\Tests\Unit\CalcTest::testHalves)
+[00:00:00.052332851 / 00:00:00.000038511] [18939224 bytes] Data Provider Method Finished for Sample\Tests\Unit\CalcTest::testHalves:
+                                                           - Sample\Tests\Unit\CalcTest::halves
+[00:00:00.052415455 / 00:00:00.000082604] [18951312 bytes] Data Provider Method Called (Sample\Tests\Unit\CalcTest::doubles for test method Sample\Tests\Unit\CalcTest::testDoubles)
+[00:00:00.052435463 / 00:00:00.000020008] [18952256 bytes] Data Provider Method Finished for Sample\Tests\Unit\CalcTest::testDoubles:
+                                                           - Sample\Tests\Unit\CalcTest::doubles
+[00:00:00.053828436 / 00:00:00.001392973] [19316960 bytes] Test Suite Loaded (31 tests)
+[00:00:00.053898437 / 00:00:00.000070001] [19316960 bytes] Test Runner Started
+[00:00:00.053992111 / 00:00:00.000093674] [19318504 bytes] Test Suite Sorted
+[00:00:00.054144997 / 00:00:00.000152886] [19319096 bytes] Test Suite Filtered (1 test)
+[00:00:00.054246396 / 00:00:00.000101399] [19319096 bytes] Test Runner Execution Started (1 test)
+[00:00:00.054364727 / 00:00:00.000118331] [19319096 bytes] Test Suite Started (/work/repo/source.xml, 1 test)
+[00:00:00.054477427 / 00:00:00.000112700] [19320032 bytes] Test Suite Started (mix, 1 test)
+[00:00:00.054522311 / 00:00:00.000044884] [19320032 bytes] Test Suite Started (Sample\Tests\Mix\IssuesTest, 1 test)
+[00:00:00.054628069 / 00:00:00.000105758] [19320032 bytes] Test Preparation Started (Sample\Tests\Mix\IssuesTest::testSuppressed)
+[00:00:00.054688541 / 00:00:00.000060472] [19258944 bytes] Test Prepared (Sample\Tests\Mix\IssuesTest::testSuppressed)
+[00:00:00.054780624 / 00:00:00.000092083] [19266312 bytes] Test Triggered Deprecation (Sample\Tests\Mix\IssuesTest::testSuppressed, issue triggered by PHPUnit calling into test code, suppressed using operator) in /work/repo/tests/Mix/IssuesTest.php:28
+                                                           Test skipped on this platform
+[00:00:00.054836258 / 00:00:00.000055634] [19266312 bytes] Test Passed (Sample\Tests\Mix\IssuesTest::testSuppressed)
+[00:00:00.054889548 / 00:00:00.000053290] [19266312 bytes] Test Finished (Sample\Tests\Mix\IssuesTest::testSuppressed)
+[00:00:00.054940493 / 00:00:00.000050945] [19266312 bytes] Test Suite Finished (Sample\Tests\Mix\IssuesTest, 1 test)
+[00:00:00.054986658 / 00:00:00.000046165] [19310208 bytes] Test Suite Finished (mix, 1 test)
+[00:00:00.055016004 / 00:00:00.000029346] [19310208 bytes] Test Suite Finished (/work/repo/source.xml, 1 test)
+[00:00:00.055037494 / 00:00:00.000021490] [19310208 bytes] Test Runner Execution Finished
+[00:00:00.055149383 / 00:00:00.000111889] [19310208 bytes] Test Runner Finished
+[00:00:00.055253267 / 00:00:00.000103884] [19310208 bytes] PHPUnit Finished (Shell Exit Code: 1)

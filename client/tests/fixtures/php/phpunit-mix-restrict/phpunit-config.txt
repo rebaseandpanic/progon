@@ -1,0 +1,2 @@
+file restrict.xml
+source.restrictNotices=true

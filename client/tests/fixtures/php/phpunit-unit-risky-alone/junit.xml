@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <testsuites>
-  <testsuite name="/work/repo/phpunit.xml" tests="1" assertions="0" errors="0" failures="0" skipped="0" time="0.000284">
-    <testsuite name="unit" tests="1" assertions="0" errors="0" failures="0" skipped="0" time="0.000284">
-      <testsuite name="Sample\Tests\Unit\CalcTest" file="/work/repo/tests/Unit/CalcTest.php" tests="1" assertions="0" errors="0" failures="0" skipped="0" time="0.000284">
-        <testcase name="testWithoutAssertion" file="/work/repo/tests/Unit/CalcTest.php" line="39" class="Sample\Tests\Unit\CalcTest" classname="Sample.Tests.Unit.CalcTest" assertions="0" time="0.000284"/>
+  <testsuite name="/work/repo/phpunit.xml" tests="1" assertions="0" errors="0" failures="0" skipped="0" time="0.000285">
+    <testsuite name="unit" tests="1" assertions="0" errors="0" failures="0" skipped="0" time="0.000285">
+      <testsuite name="Sample\Tests\Unit\CalcTest" file="/work/repo/tests/Unit/CalcTest.php" tests="1" assertions="0" errors="0" failures="0" skipped="0" time="0.000285">
+        <testcase name="testWithoutAssertion" file="/work/repo/tests/Unit/CalcTest.php" line="39" class="Sample\Tests\Unit\CalcTest" classname="Sample.Tests.Unit.CalcTest" assertions="0" time="0.000285"/>
       </testsuite>
     </testsuite>
   </testsuite>

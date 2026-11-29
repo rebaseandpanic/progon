@@ -1,0 +1,40 @@
+[00:00:00.000067154 / 00:00:00.000067154] [2961024 bytes] PHPUnit Started (PHPUnit 13.4.8 using PHP 8.6.0 (cli) on Linux)
+[00:00:00.051866965 / 00:00:00.051799811] [18637584 bytes] Test Runner Configured
+[00:00:00.051906659 / 00:00:00.000039694] [18637584 bytes] Bootstrap Finished (/work/repo/vendor/autoload.php)
+[00:00:00.052223940 / 00:00:00.000317281] [18637584 bytes] Event Facade Sealed
+[00:00:00.053077662 / 00:00:00.000853722] [18937464 bytes] Data Provider Method Called (Sample\Tests\Unit\CalcTest::halves for test method Sample\Tests\Unit\CalcTest::testHalves)
+[00:00:00.053113459 / 00:00:00.000035797] [18939272 bytes] Data Provider Method Finished for Sample\Tests\Unit\CalcTest::testHalves:
+                                                           - Sample\Tests\Unit\CalcTest::halves
+[00:00:00.053190713 / 00:00:00.000077254] [18951360 bytes] Data Provider Method Called (Sample\Tests\Unit\CalcTest::doubles for test method Sample\Tests\Unit\CalcTest::testDoubles)
+[00:00:00.053210901 / 00:00:00.000020188] [18952304 bytes] Data Provider Method Finished for Sample\Tests\Unit\CalcTest::testDoubles:
+                                                           - Sample\Tests\Unit\CalcTest::doubles
+[00:00:00.054614638 / 00:00:00.001403737] [19317008 bytes] Test Suite Loaded (31 tests)
+[00:00:00.054686903 / 00:00:00.000072265] [19317008 bytes] Test Runner Started
+[00:00:00.054783934 / 00:00:00.000097031] [19318552 bytes] Test Suite Sorted
+[00:00:00.054943952 / 00:00:00.000160018] [19319144 bytes] Test Suite Filtered (2 tests)
+[00:00:00.055035853 / 00:00:00.000091901] [19319144 bytes] Test Runner Execution Started (2 tests)
+[00:00:00.055143564 / 00:00:00.000107711] [19319144 bytes] Test Suite Started (/work/repo/restrict.xml, 2 tests)
+[00:00:00.055243311 / 00:00:00.000099747] [19321088 bytes] Test Suite Started (unit, 1 test)
+[00:00:00.055310315 / 00:00:00.000067004] [19321704 bytes] Test Suite Started (Sample\Tests\Unit\CalcTest, 1 test)
+[00:00:00.055438073 / 00:00:00.000127758] [19383712 bytes] Test Preparation Started (Sample\Tests\Unit\CalcTest::testNotices)
+[00:00:00.055496363 / 00:00:00.000058290] [19307936 bytes] Test Prepared (Sample\Tests\Unit\CalcTest::testNotices)
+[00:00:00.055570902 / 00:00:00.000074539] [19349912 bytes] Test Triggered Notice (Sample\Tests\Unit\CalcTest::testNotices) in /work/repo/src/Calc.php:36
+                                                           chatty() talks
+[00:00:00.055642115 / 00:00:00.000071213] [19349912 bytes] Test Passed (Sample\Tests\Unit\CalcTest::testNotices)
+[00:00:00.055695424 / 00:00:00.000053309] [19349912 bytes] Test Finished (Sample\Tests\Unit\CalcTest::testNotices)
+[00:00:00.055742932 / 00:00:00.000047508] [19349912 bytes] Test Suite Finished (Sample\Tests\Unit\CalcTest, 1 test)
+[00:00:00.055791533 / 00:00:00.000048601] [19361928 bytes] Test Suite Finished (unit, 1 test)
+[00:00:00.055849361 / 00:00:00.000057828] [19361928 bytes] Test Suite Started (mix, 1 test)
+[00:00:00.055891420 / 00:00:00.000042059] [19361928 bytes] Test Suite Started (Sample\Tests\Mix\IssuesTest, 1 test)
+[00:00:00.055974193 / 00:00:00.000082773] [19386048 bytes] Test Preparation Started (Sample\Tests\Mix\IssuesTest::testNotice)
+[00:00:00.056010431 / 00:00:00.000036238] [19345704 bytes] Test Prepared (Sample\Tests\Mix\IssuesTest::testNotice)
+[00:00:00.056031491 / 00:00:00.000021060] [19352176 bytes] Test Triggered Notice (Sample\Tests\Mix\IssuesTest::testNotice) in /work/repo/src/Calc.php:36
+                                                           chatty() talks
+[00:00:00.056057339 / 00:00:00.000025848] [19352176 bytes] Test Passed (Sample\Tests\Mix\IssuesTest::testNotice)
+[00:00:00.056087654 / 00:00:00.000030315] [19352176 bytes] Test Finished (Sample\Tests\Mix\IssuesTest::testNotice)
+[00:00:00.056116279 / 00:00:00.000028625] [19352176 bytes] Test Suite Finished (Sample\Tests\Mix\IssuesTest, 1 test)
+[00:00:00.056151274 / 00:00:00.000034995] [19352176 bytes] Test Suite Finished (mix, 1 test)
+[00:00:00.056177974 / 00:00:00.000026700] [19352176 bytes] Test Suite Finished (/work/repo/restrict.xml, 2 tests)
+[00:00:00.056204062 / 00:00:00.000026088] [19352176 bytes] Test Runner Execution Finished
+[00:00:00.056310501 / 00:00:00.000106439] [19352176 bytes] Test Runner Finished
+[00:00:00.056390751 / 00:00:00.000080250] [19352176 bytes] PHPUnit Finished (Shell Exit Code: 1)

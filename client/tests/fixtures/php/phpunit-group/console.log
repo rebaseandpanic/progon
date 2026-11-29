@@ -3,15 +3,15 @@ PHPUnit 13.4.8 by Sebastian Bergmann and contributors.
 Runtime:       PHP 8.6.0
 Configuration: /work/repo/phpunit.xml
 
-##teamcity[testCount count='1' flowId='126']
-##teamcity[testSuiteStarted name='/work/repo/phpunit.xml' flowId='126']
-##teamcity[testSuiteStarted name='unit' flowId='126']
-##teamcity[testSuiteStarted name='Sample\Tests\Unit\CalcTest' locationHint='php_qn:///work/repo/tests/Unit/CalcTest.php::\Sample\Tests\Unit\CalcTest' flowId='126']
-##teamcity[testStarted name='testSlowGroup' locationHint='php_qn:///work/repo/tests/Unit/CalcTest.php::\Sample\Tests\Unit\CalcTest::testSlowGroup' flowId='126']
-##teamcity[testFinished name='testSlowGroup' duration='0' flowId='126']
-##teamcity[testSuiteFinished name='Sample\Tests\Unit\CalcTest' flowId='126']
-##teamcity[testSuiteFinished name='unit' flowId='126']
-##teamcity[testSuiteFinished name='/work/repo/phpunit.xml' flowId='126']
+##teamcity[testCount count='1' flowId='121']
+##teamcity[testSuiteStarted name='/work/repo/phpunit.xml' flowId='121']
+##teamcity[testSuiteStarted name='unit' flowId='121']
+##teamcity[testSuiteStarted name='Sample\Tests\Unit\CalcTest' locationHint='php_qn:///work/repo/tests/Unit/CalcTest.php::\Sample\Tests\Unit\CalcTest' flowId='121']
+##teamcity[testStarted name='testSlowGroup' locationHint='php_qn:///work/repo/tests/Unit/CalcTest.php::\Sample\Tests\Unit\CalcTest::testSlowGroup' flowId='121']
+##teamcity[testFinished name='testSlowGroup' duration='0' flowId='121']
+##teamcity[testSuiteFinished name='Sample\Tests\Unit\CalcTest' flowId='121']
+##teamcity[testSuiteFinished name='unit' flowId='121']
+##teamcity[testSuiteFinished name='/work/repo/phpunit.xml' flowId='121']
 Time: 00:00.001, Memory: 20.00 MB
 
 OK (1 test, 1 assertion)

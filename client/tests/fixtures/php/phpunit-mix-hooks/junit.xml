@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites>
+  <testsuite name="CLI Arguments" tests="3" assertions="3" errors="0" failures="0" skipped="0" time="0.000490">
+    <testsuite name="Sample\Tests\Mix\BeforeAssertTest" file="/work/repo/tests/Mix/BeforeAssertTest.php" tests="0" assertions="0" errors="0" failures="0" skipped="0" time="0.000000"/>
+    <testsuite name="Sample\Tests\Mix\AfterThrowsTest" file="/work/repo/tests/Mix/AfterThrowsTest.php" tests="1" assertions="1" errors="0" failures="0" skipped="0" time="0.000244">
+      <testcase name="testPasses" file="/work/repo/tests/Mix/AfterThrowsTest.php" line="14" class="Sample\Tests\Mix\AfterThrowsTest" classname="Sample.Tests.Mix.AfterThrowsTest" assertions="1" time="0.000244"/>
+    </testsuite>
+    <testsuite name="Sample\Tests\Other\WordsTest" file="/work/repo/tests/Other/WordsTest.php" tests="2" assertions="2" errors="0" failures="0" skipped="0" time="0.000246">
+      <testcase name="testShort" file="/work/repo/tests/Other/WordsTest.php" line="11" class="Sample\Tests\Other\WordsTest" classname="Sample.Tests.Other.WordsTest" assertions="1" time="0.000124"/>
+      <testcase name="testLong" file="/work/repo/tests/Other/WordsTest.php" line="16" class="Sample\Tests\Other\WordsTest" classname="Sample.Tests.Other.WordsTest" assertions="1" time="0.000122"/>
+    </testsuite>
+  </testsuite>
+</testsuites>

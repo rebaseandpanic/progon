@@ -1,25 +1,25 @@
-PHPUnit Started (PHPUnit 13.4.8 using PHP 8.6.0 (cli) on Linux)
-Test Runner Configured
-Bootstrap Finished (/work/repo/vendor/autoload.php)
-Event Facade Sealed
-Test Suite Loaded (2 tests)
-Test Runner Started
-Test Suite Sorted
-Test Runner Execution Started (2 tests)
-Test Suite Started (/work/repo/phpunit.xml, 2 tests)
-Test Suite Started (other, 2 tests)
-Test Suite Started (Sample\Tests\Other\WordsTest, 2 tests)
-Test Preparation Started (Sample\Tests\Other\WordsTest::testShort)
-Test Prepared (Sample\Tests\Other\WordsTest::testShort)
-Test Passed (Sample\Tests\Other\WordsTest::testShort)
-Test Finished (Sample\Tests\Other\WordsTest::testShort)
-Test Preparation Started (Sample\Tests\Other\WordsTest::testLong)
-Test Prepared (Sample\Tests\Other\WordsTest::testLong)
-Test Passed (Sample\Tests\Other\WordsTest::testLong)
-Test Finished (Sample\Tests\Other\WordsTest::testLong)
-Test Suite Finished (Sample\Tests\Other\WordsTest, 2 tests)
-Test Suite Finished (other, 2 tests)
-Test Suite Finished (/work/repo/phpunit.xml, 2 tests)
-Test Runner Execution Finished
-Test Runner Finished
-PHPUnit Finished (Shell Exit Code: 0)
+[00:00:00.000064952 / 00:00:00.000064952] [2960504 bytes] PHPUnit Started (PHPUnit 13.4.8 using PHP 8.6.0 (cli) on Linux)
+[00:00:00.068820895 / 00:00:00.068755943] [18637096 bytes] Test Runner Configured
+[00:00:00.068887950 / 00:00:00.000067055] [18637096 bytes] Bootstrap Finished (/work/repo/vendor/autoload.php)
+[00:00:00.069316732 / 00:00:00.000428782] [18637096 bytes] Event Facade Sealed
+[00:00:00.070502727 / 00:00:00.001185995] [18911848 bytes] Test Suite Loaded (2 tests)
+[00:00:00.070586384 / 00:00:00.000083657] [18911848 bytes] Test Runner Started
+[00:00:00.070647298 / 00:00:00.000060914] [18913160 bytes] Test Suite Sorted
+[00:00:00.070676232 / 00:00:00.000028934] [18913264 bytes] Test Runner Execution Started (2 tests)
+[00:00:00.070702191 / 00:00:00.000025959] [18913264 bytes] Test Suite Started (/work/repo/phpunit.xml, 2 tests)
+[00:00:00.070780907 / 00:00:00.000078716] [18915264 bytes] Test Suite Started (other, 2 tests)
+[00:00:00.070830058 / 00:00:00.000049151] [18915880 bytes] Test Suite Started (Sample\Tests\Other\WordsTest, 2 tests)
+[00:00:00.070993594 / 00:00:00.000163536] [18968192 bytes] Test Preparation Started (Sample\Tests\Other\WordsTest::testShort)
+[00:00:00.071074455 / 00:00:00.000080861] [18940856 bytes] Test Prepared (Sample\Tests\Other\WordsTest::testShort)
+[00:00:00.071148493 / 00:00:00.000074038] [18941320 bytes] Test Passed (Sample\Tests\Other\WordsTest::testShort)
+[00:00:00.071236950 / 00:00:00.000088457] [18941320 bytes] Test Finished (Sample\Tests\Other\WordsTest::testShort)
+[00:00:00.071332397 / 00:00:00.000095447] [18941320 bytes] Test Preparation Started (Sample\Tests\Other\WordsTest::testLong)
+[00:00:00.071394633 / 00:00:00.000062236] [18941496 bytes] Test Prepared (Sample\Tests\Other\WordsTest::testLong)
+[00:00:00.071431573 / 00:00:00.000036940] [18941576 bytes] Test Passed (Sample\Tests\Other\WordsTest::testLong)
+[00:00:00.071477328 / 00:00:00.000045755] [18941576 bytes] Test Finished (Sample\Tests\Other\WordsTest::testLong)
+[00:00:00.071529505 / 00:00:00.000052177] [18941576 bytes] Test Suite Finished (Sample\Tests\Other\WordsTest, 2 tests)
+[00:00:00.071571594 / 00:00:00.000042089] [18941576 bytes] Test Suite Finished (other, 2 tests)
+[00:00:00.071606869 / 00:00:00.000035275] [18941576 bytes] Test Suite Finished (/work/repo/phpunit.xml, 2 tests)
+[00:00:00.071640483 / 00:00:00.000033614] [18941576 bytes] Test Runner Execution Finished
+[00:00:00.071775895 / 00:00:00.000135412] [18941576 bytes] Test Runner Finished
+[00:00:00.071908293 / 00:00:00.000132398] [18941576 bytes] PHPUnit Finished (Shell Exit Code: 0)
