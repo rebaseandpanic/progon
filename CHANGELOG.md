@@ -140,6 +140,10 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ## Server
 
+### Unreleased
+
+- Fixed: an HTTP/2 (h2c) connection on the broker's socket, which Docker Compose 5.8 opens for the engine's jobs API (gRPC) when a stack goes down, was refused as a malformed request line, a `broker_refusal` that `broker_refusal = "fail"` ended a passed run with; the broker now answers each such connection's gRPC request UNIMPLEMENTED, as an engine without that service, never relays it to the daemon, and records a `broker_http2` event, which is no refusal. A malformed request line is named in its refusal by its first 64 characters, escaped. (progon-76)
+
 ### 0.7.0 - 2026-11-29
 
 - Added: a floating image tag (`rust:latest`, any reference without a digest) is checked with its registry at most every `image_check_seconds` (a new optional `server.toml` key, default 3600, 0 on every `image`) and pulled again when the registry has a newer image; a reference pinned by digest is never checked; the `image` reply names `repo_digest`, `checked_at`, `refreshed` and `check_failed` (the registry could not be asked: the VM's image is used, and said so); with `--setup` the runner image is built from the pulled image by its id; before, an image in the daemon was never pulled again and runs went on an outdated image (progon-66)

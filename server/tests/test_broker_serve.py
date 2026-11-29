@@ -11,6 +11,7 @@ import time
 import unittest
 from unittest import mock
 
+from progon_server import store
 from progon_server.broker import serve
 from progon_server.broker.policy import Broker, Request
 from progon_server.broker.serve import BrokerServer
@@ -364,6 +365,111 @@ class PoolTest(ServeTest):
         self.assertEqual(self.exchange(b"GET /v1.43/_ping HTTP/1.1\r\nHost: docker\r\n\r\n"),
                          ("HTTP/1.1 200 OK", b"OK"))
         idle.close()
+
+
+H2_PREFACE = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
+
+
+def h2_frame(kind, flags, stream, payload=b""):
+    return len(payload).to_bytes(3, "big") + bytes([kind, flags]) + stream.to_bytes(4, "big") + payload
+
+
+def h2_frames(data):
+    """[(kind, flags, stream, payload)] of a complete HTTP/2 frame sequence."""
+    frames = []
+    while data:
+        size = int.from_bytes(data[:3], "big")
+        frames.append((data[3], data[4], int.from_bytes(data[5:9], "big") & 0x7FFFFFFF, data[9:9 + size]))
+        data = data[9 + size:]
+    return frames
+
+
+def literal_fields(block):
+    """The fields of an HPACK block made of literals with a new name and no Huffman coding, the only form the broker
+    sends; any other representation fails the test."""
+    fields = []
+    while block:
+        assert block[0] == 0, "a literal without indexing, new name: %r" % block[:1]
+        name_size = block[1]
+        name = block[2:2 + name_size]
+        value_size = block[2 + name_size]
+        value = block[3 + name_size:3 + name_size + value_size]
+        assert name_size < 128 and value_size < 128, "no Huffman coding, one-byte lengths"
+        fields.append((name.decode(), value.decode()))
+        block = block[3 + name_size + value_size:]
+    return fields
+
+
+# The first frames grpc-go sends on the Docker socket for compose 5.8's jobs API call: the client's SETTINGS, then a
+# request on stream 1 (its HPACK block is not decoded by the broker, so any bytes do).
+GRPC_HEADERS_BLOCK = b"\x83\x86\x44\x0bopaque-path"
+
+
+class Http2Test(ServeTest):
+    """An h2c (HTTP/2 prior knowledge) connection on the broker's socket: answered like an engine without the service,
+    never relayed to the daemon, and recorded as no refusal."""
+
+    def h2_exchange(self, frames):
+        sock = self.connect()
+        sock.sendall(H2_PREFACE + frames)
+        return h2_frames(receive_all(sock))
+
+    def events(self):
+        return store.read_grant(self.root, GID).get("events", [])
+
+    def assert_answered_unimplemented(self, replies, stream):
+        kinds = [(kind, flags, sid) for kind, flags, sid, _ in replies]
+        self.assertEqual(kinds[0], (4, 0, 0))  # the broker's SETTINGS first
+        self.assertIn((4, 1, 0), kinds)  # the client's SETTINGS acknowledged
+        answer = [r for r in replies if r[0] == 1]
+        self.assertEqual([(flags, sid) for _, flags, sid, _ in answer], [(0x5, stream)])  # END_HEADERS | END_STREAM
+        fields = dict(literal_fields(answer[0][3]))
+        self.assertEqual((fields[":status"], fields["content-type"], fields["grpc-status"]),
+                         ("200", "application/grpc", "12"))
+        self.assertEqual(replies[-1][0:3], (7, 0, 0))  # GOAWAY last
+        self.assertEqual(replies[-1][3], stream.to_bytes(4, "big") + b"\x00\x00\x00\x00")  # NO_ERROR, this stream
+
+    def test_a_grpc_request_is_answered_unimplemented_and_is_no_refusal(self):
+        replies = self.h2_exchange(h2_frame(4, 0, 0) + h2_frame(6, 0, 0, b"pingpong")
+                                   + h2_frame(1, 0x5, 1, GRPC_HEADERS_BLOCK))
+        self.assert_answered_unimplemented(replies, 1)
+        self.assertIn((6, 1, 0, b"pingpong"), replies)  # PING acknowledged with its payload
+        self.assertEqual(self.daemon.received, [])
+        events = self.events()
+        self.assertEqual([e["kind"] for e in events], ["broker_http2"])
+        self.assertEqual((events[0]["code"], events[0]["http_status"]), ("grpc_unimplemented", None))
+        self.assertIn("answered UNIMPLEMENTED", events[0]["message"])
+
+    def test_a_header_block_in_continuation_frames_is_answered_once_it_is_complete(self):
+        replies = self.h2_exchange(h2_frame(4, 0, 0) + h2_frame(1, 0x1, 3, GRPC_HEADERS_BLOCK[:3])
+                                   + h2_frame(9, 0x4, 3, GRPC_HEADERS_BLOCK[3:]))
+        self.assert_answered_unimplemented(replies, 3)
+
+    def test_a_client_that_leaves_after_the_preface_is_no_refusal(self):
+        sock = self.connect()
+        sock.sendall(H2_PREFACE + h2_frame(4, 0, 0))
+        sock.shutdown(socket.SHUT_WR)
+        receive_all(sock)
+        events = self.events()
+        self.assertEqual([e["kind"] for e in events], ["broker_http2"])
+        self.assertIn("closed before a request", events[0]["message"])
+        self.assertEqual(self.daemon.received, [])
+
+    def test_a_frame_above_the_advertised_size_ends_the_connection(self):
+        # 16384: SETTINGS_MAX_FRAME_SIZE's initial value, the one the broker advertises
+        replies = self.h2_exchange(h2_frame(4, 0, 0) + (16384 + 1).to_bytes(3, "big") + b"\x00\x00\x00\x00\x00\x01")
+        self.assertEqual(replies[-1][0], 7)
+        self.assertEqual(replies[-1][3][4:], b"\x00\x00\x00\x06")  # FRAME_SIZE_ERROR
+        self.assertNotIn(1, [r[0] for r in replies])
+        self.assertEqual([e["kind"] for e in self.events()], ["broker_http2"])
+
+    def test_a_malformed_request_line_is_refused_with_its_beginning_escaped(self):
+        status, payload = self.exchange(b"\x16\x03\x01\\ " + b"A" * 80 + b"\r\n\r\n")
+        self.assertEqual((status.split(" ")[1], json.loads(payload)["code"]), ("400", "invalid_request"))
+        events = self.events()
+        self.assertEqual([e["kind"] for e in events], ["broker_refusal"])
+        shown = "\\x16\\x03\\x01\\x5c " + "A" * 59 + "..."  # 64 characters of the line, then the mark
+        self.assertEqual(events[0]["message"], "- -: Malformed request line %r" % shown)
 
 
 class StreamClassTest(unittest.TestCase):

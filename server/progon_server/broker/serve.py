@@ -69,6 +69,26 @@ GRANT_CHECK_SECONDS = 5
 log = logging.getLogger("progon.broker")
 
 
+# HTTP/2 with prior knowledge (h2c): gRPC clients of the Docker socket open their connection with this preface
+# instead of a request line (compose 5.8 asks the engine's jobs API, /org.mobyproject.extension.jobs.api.v0.Jobs/List,
+# when a stack goes down). The broker serves the Docker API over HTTP/1.1 only and never relays such a connection
+# to the daemon: a gRPC stream would pass its policy. It answers each stream like an engine without that service,
+# gRPC status UNIMPLEMENTED, so the client gets one definite answer and goes on: closing the connection or a 400
+# makes grpc-go reconnect with backoff for as long as its operation lasts, GOAWAY HTTP_1_1_REQUIRED makes it
+# reconnect at once without end. The answer is no refusal of the run's Docker requests: it is recorded as an event
+# of its own kind (HTTP2_EVENT), which `broker_refusal = "fail"` does not count.
+H2_PREFACE_LINE = "PRI * HTTP/2.0"
+H2_PREFACE_REST = b"\r\nSM\r\n\r\n"
+H2_MAX_FRAME = 16384  # SETTINGS_MAX_FRAME_SIZE the broker advertises (the protocol's initial value)
+H2_DRAIN_SECONDS = 5
+HTTP2_EVENT = "broker_http2"
+GRPC_UNIMPLEMENTED = "12"
+_H2_DATA, _H2_HEADERS, _H2_SETTINGS, _H2_PING, _H2_GOAWAY, _H2_CONTINUATION = 0, 1, 4, 6, 7, 9
+_H2_END_STREAM, _H2_ACK, _H2_END_HEADERS = 0x1, 0x1, 0x4
+_H2_NO_ERROR, _H2_PROTOCOL_ERROR, _H2_FRAME_SIZE_ERROR = 0, 1, 6
+MALFORMED_SHOWN = 64
+
+
 class RequestError(Exception):
     def __init__(self, status, code, message, details=None):
         super().__init__(message)
@@ -76,6 +96,10 @@ class RequestError(Exception):
         self.code = code
         self.message = message
         self.details = details
+
+
+class Http2Preface(Exception):
+    """The connection opened with the HTTP/2 preface's first line, not an HTTP/1.1 request line."""
 
 
 # ---------------------------------------------------------------- HTTP plumbing
@@ -185,9 +209,11 @@ def _body_limit(method, target):
 def read_request(reader, send_continue, admit_large=lambda: None):
     """The request on `reader`; `admit_large` is called before a body above MAX_JSON_BODY is read (it may refuse)."""
     line = reader.readline(8192).decode("latin-1").rstrip("\r\n")
+    if line == H2_PREFACE_LINE:
+        raise Http2Preface()
     parts = line.split(" ")
     if len(parts) != 3 or not parts[2].startswith("HTTP/1."):
-        raise RequestError(400, "invalid_request", "Malformed request line")
+        raise RequestError(400, "invalid_request", "Malformed request line " + shown_line(line))
     method, target = parts[0], parts[1]
     headers, size = {}, 0
     while True:
@@ -240,6 +266,87 @@ def read_request(reader, send_continue, admit_large=lambda: None):
     else:
         body = b""
     return Request(method, target, headers, body)
+
+
+def shown_line(line):
+    """A request line as an event may name it: its first MALFORMED_SHOWN characters, printable ASCII kept and
+    everything else (control bytes, non-ASCII, the backslash) escaped, so a binary prefix neither breaks the event
+    nor hides what came."""
+    text = "".join(c if " " <= c <= "~" and c != "\\" else "\\x%02x" % ord(c) for c in line[:MALFORMED_SHOWN])
+    return repr(text + ("..." if len(line) > MALFORMED_SHOWN else ""))
+
+
+def _h2_frame(kind, flags, stream, payload=b""):
+    return len(payload).to_bytes(3, "big") + bytes([kind, flags]) + stream.to_bytes(4, "big") + payload
+
+
+def _hpack_literal(name, value):
+    """An HPACK header field, literal without indexing with a new name, no Huffman coding (RFC 7541 6.2.2)."""
+    def string(text):
+        data = text.encode("ascii")
+        assert len(data) < 127, "short strings only: a one-byte length"
+        return bytes([len(data)]) + data
+    return b"\x00" + string(name) + string(value)
+
+
+_GRPC_UNIMPLEMENTED_BLOCK = (_hpack_literal(":status", "200") + _hpack_literal("content-type", "application/grpc")
+                             + _hpack_literal("grpc-status", GRPC_UNIMPLEMENTED)
+                             + _hpack_literal("grpc-message", "the progon broker serves the Docker API over HTTP/1.1"))
+
+
+def serve_h2(reader, sock):
+    """Answer an HTTP/2 (h2c) connection whose preface line `read_request` met: the first complete request (HEADERS,
+    with its CONTINUATIONs) gets gRPC UNIMPLEMENTED, trailers only, then GOAWAY NO_ERROR ends the connection.
+
+    The request's headers are not decoded (they are HPACK-coded, and the answer does not depend on them). Returns the
+    outcome for the event: "answered", or why the connection ended without an answer. The caller ends the
+    connection (h2_drain) once it has recorded the outcome.
+    """
+    if reader.read_exact(len(H2_PREFACE_REST)) != H2_PREFACE_REST:
+        return "not an HTTP/2 preface"
+    sock.sendall(_h2_frame(_H2_SETTINGS, 0, 0))
+    headers_of = None  # the stream whose header block is still arriving
+    while True:
+        head = reader.read_exact(9)
+        size, kind, flags = int.from_bytes(head[:3], "big"), head[3], head[4]
+        stream = int.from_bytes(head[5:9], "big") & 0x7FFFFFFF
+        if size > H2_MAX_FRAME:
+            _h2_goaway(sock, 0, _H2_FRAME_SIZE_ERROR)
+            return "frame above %d bytes" % H2_MAX_FRAME
+        payload = reader.read_exact(size)
+        if headers_of is not None and (kind != _H2_CONTINUATION or stream != headers_of):
+            _h2_goaway(sock, 0, _H2_PROTOCOL_ERROR)
+            return "header block interrupted"
+        if kind == _H2_SETTINGS and not flags & _H2_ACK:
+            sock.sendall(_h2_frame(_H2_SETTINGS, _H2_ACK, 0))
+        elif kind == _H2_PING and not flags & _H2_ACK and size == 8:
+            sock.sendall(_h2_frame(_H2_PING, _H2_ACK, 0, payload))
+        elif kind == _H2_GOAWAY:
+            return "client went away"
+        elif kind in (_H2_HEADERS, _H2_CONTINUATION) and stream:
+            if not flags & _H2_END_HEADERS:
+                headers_of = stream
+                continue
+            sock.sendall(_h2_frame(_H2_HEADERS, _H2_END_HEADERS | _H2_END_STREAM, stream, _GRPC_UNIMPLEMENTED_BLOCK))
+            _h2_goaway(sock, stream, _H2_NO_ERROR)
+            return "answered"
+        # DATA, WINDOW_UPDATE, PRIORITY, RST_STREAM and acknowledgements need no answer here.
+
+
+def _h2_goaway(sock, last_stream, error):
+    sock.sendall(_h2_frame(_H2_GOAWAY, 0, 0, last_stream.to_bytes(4, "big") + error.to_bytes(4, "big")))
+
+
+def h2_drain(sock):
+    """The end of the broker's side; what the client still sends is read and dropped, so its last frames do not turn
+    the close into a reset that could cost it the answer."""
+    try:
+        sock.shutdown(socket.SHUT_WR)
+        sock.settimeout(H2_DRAIN_SECONDS)
+        while sock.recv(65536):
+            pass
+    except OSError:
+        pass
 
 
 def _status_line(status):
@@ -333,7 +440,21 @@ class Handler(socketserver.BaseRequestHandler):
         token = None
         self.large_body = False
         try:
-            request = read_request(reader, lambda: sock.sendall(b"HTTP/1.1 100 Continue\r\n\r\n"), self.admit_large)
+            try:
+                request = read_request(reader, lambda: sock.sendall(b"HTTP/1.1 100 Continue\r\n\r\n"), self.admit_large)
+            except Http2Preface:
+                self.response_started = True
+                try:
+                    outcome = serve_h2(reader, sock)
+                except RequestError:  # the client closed before a complete request
+                    outcome = "closed before a request"
+                except OSError as error:  # a silent client (REQUEST_TIMEOUT) or a reset
+                    outcome = "ended without a request (%s)" % type(error).__name__
+                record_event(server.root, server.gid, HTTP2_EVENT, "grpc_unimplemented", None,
+                             "an HTTP/2 (h2c) connection, not served: %s" % (
+                                 "its gRPC request answered UNIMPLEMENTED" if outcome == "answered" else outcome))
+                h2_drain(sock)
+                return
             token = server.broker.fence.enter(request_class(request.method, request.route),
                                               f"{request.method} {request.route}")
             decision = server.broker.handle(request)
