@@ -616,7 +616,10 @@ def gradle_completeness(files, console, tasks, narrowing):
             cases.setdefault((task, case["suite"][0]), []).append(case)
     missing, merged = {}, {}
     for (task, name), runs in console.gradle.items():
-        found = cases.get((task, name), [])
+        seen = {test for _, _, test in runs}
+        # a skipped case the listener saw nothing of is a container Gradle skipped as a whole (a disabled or aborted
+        # parameterized method, JUnit Pioneer's @CartesianTest): written in the report, never run, no execution
+        found = [c for c in cases.get((task, name), []) if c["status"] != model.SKIPPED or c["name"] in seen]
         if len(found) == len(runs):
             continue
         if not _merged_attempts(found, runs):

@@ -907,7 +907,8 @@ How it runs:
   feature that Surefire writes as a passed case on each run of it (its first run, the rerun of a failed iteration)
   among them.
 - The reports must answer for what ran: a test the Gradle listener saw with no case of its own in the reports (a report
-  disabled or written outside the project), a class Surefire or Failsafe summed up with no report, fewer cases or
+  disabled or written outside the project; a skipped case the listener saw nothing of, a container Gradle skipped as a
+  whole such as a skipped JUnit Pioneer `@CartesianTest`, is a skipped test and answers for no execution), a class Surefire or Failsafe summed up with no report, fewer cases or
   failures in the reports than the plugins' totals (a report disabled, or overwritten by another execution), a Maven
   class with no report in its own module (the module's directory from the poms' artifactIds; a report outside every
   module's `target/` may be any module's) or a module whose reports hold fewer cases than its executions ran, and a

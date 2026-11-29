@@ -474,6 +474,24 @@ class CompletenessTest(unittest.TestCase):
         self.assertIn("task :b:test", problems[0])
         self.assertIn("p.B", problems[0])
 
+    def test_gradle_a_container_skipped_as_a_whole_is_in_the_report_only(self):
+        # JUnit Pioneer's @CartesianTest skipped at its container: a skipped case in the report, no execution seen
+        console = jvm.Console()
+        console.maven_end = True
+        console.gradle = {(":test", "p.C"): [("SUCCESS", "E1", "f(int)[1]"), ("SUCCESS", "E1", "f(int)[2]")]}
+        cases = [model.new_test("f(int)[1]", model.PASSED, ["p.C"]), model.new_test("f(int)[2]", model.PASSED, ["p.C"]),
+                 model.new_test("g(String, double)", model.SKIPPED, ["p.C"])]
+        tasks = [(":test", "", False, "")]
+        self.assertEqual(jvm.gradle_completeness([("./build/TEST-p.C.xml", ":test", cases)], console, tasks, False), [])
+        # it does not stand in for an execution whose case is missing
+        console.gradle[(":test", "p.C")].append(("SUCCESS", "E1", "f(int)[3]"))
+        problems = jvm.gradle_completeness([("./build/TEST-p.C.xml", ":test", cases)], console, tasks, False)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("p.C", problems[0])
+        # a skipped test the listener saw counts as one
+        console.gradle[(":test", "p.C")][-1] = ("SKIPPED", "E1", "g(String, double)")
+        self.assertEqual(jvm.gradle_completeness([("./build/TEST-p.C.xml", ":test", cases)], console, tasks, False), [])
+
     def test_maven_fewer_cases_or_failures_than_the_plugins_reported(self):
         console = jvm.Console()
         console.maven_end = True  # the end of the build on the console
