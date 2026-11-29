@@ -349,6 +349,15 @@ error's class (`image_pull_failed` and `image_build_failed`: 503) and the messag
 `<METHOD> <route>: <message>`. A request line that is not HTTP/1.x is refused 400 `invalid_request`, its first
 64 characters named in the message, escaped.
 
+A broken connection is told by its side. The run's client going away (it closed its socket before the whole
+request arrived or before the answer was written, as a test harness tearing down does) is no refusal: the request
+is done at the daemon or not, and nobody is left to answer; it is a `broker_client_gone` event (code
+`client_disconnected`, no HTTP status, the stage in `message`), not in `refusal_digest.groups`. A relayed stream the
+client leaves ends without an event. The connection to the daemon breaking before its answer (not a timeout): a
+`GET` or `HEAD` is sent once more; still broken, or any other method, it is refused 503 `broker_error` "the
+connection to the Docker daemon broke (<error>)", with "again after one retry" when it was retried, since the effect
+of a request with one is not known.
+
 The broker serves the Docker API over HTTP/1.1 only. A connection that opens with the HTTP/2 preface (h2c with prior
 knowledge: a gRPC client of the Docker socket, such as Docker Compose 5.8 asking the engine's jobs API when a stack
 goes down) is never relayed to the daemon, since its streams would pass the policy: its first request is answered

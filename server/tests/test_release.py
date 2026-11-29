@@ -765,6 +765,8 @@ class DiagnosticsTest(unittest.TestCase):
         # an HTTP/2 connection the broker answered: kept in `events`, no refusal of the digest
         store.append_event(site.root, gid, {"at": store.iso(site.clock()), "kind": "broker_http2",
                                             "code": "grpc_unimplemented", "http_status": None, "message": "h2c"})
+        store.append_event(site.root, gid, {"at": store.iso(site.clock()), "kind": "broker_client_gone",
+                                            "code": "client_disconnected", "http_status": None, "message": "gone"})
         path = store.grant_path(site.root, gid)
         before = path.read_bytes()
         code, document, raw = site.call("diagnostics", *site.cred(grant))

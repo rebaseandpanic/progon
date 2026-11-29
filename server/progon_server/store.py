@@ -43,6 +43,10 @@ ROUTINE_REFUSAL_CODES = ("client_disconnected", "not_found")
 # An HTTP/2 connection the broker answered without serving it (broker/serve.py): no refusal, and recorded once per
 # grant while kept, so that a client reconnecting many times does not fill the history.
 HTTP2_KIND = "broker_http2"
+# A request whose own client went away before its answer (it closed its socket): no refusal, nothing was refused.
+CLIENT_GONE_KIND = "broker_client_gone"
+# Kinds with a code that are no refusal: not in the diagnostics' refusal digest.
+NOT_REFUSAL_KINDS = (HTTP2_KIND, CLIENT_GONE_KIND)
 MAX_CONTAINER_STATES = 128
 MARKER_LIMIT = 4096
 # Docker states in which a container has no exit code of its own yet.

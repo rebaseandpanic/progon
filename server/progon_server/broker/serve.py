@@ -33,7 +33,14 @@ from progon_server.broker.context import (
     record_event,
     socket_path,
 )
-from progon_server.broker.docker_api import DOCKER_SOCKET, DockerClient, DockerError
+from progon_server.broker.docker_api import (
+    DOCKER_SOCKET,
+    IDEMPOTENT_METHODS,
+    DaemonTransportError,
+    DockerClient,
+    DockerError,
+    transport_failure,
+)
 from progon_server.broker.errors import EXIT_INFRASTRUCTURE, BrokerError
 from progon_server.broker.oomwatch import OomWatch
 from progon_server.broker.policy import Broker, Forward, Reply, Request, Stream, request_class
@@ -102,6 +109,29 @@ class RequestError(Exception):
         self.details = details
 
 
+class ClientGone(Exception):
+    """The run's own client went away: reading its request or writing the answer to it failed. Not a refusal: what
+    the request did at the daemon is done (or not) either way, and nobody is left to answer."""
+
+    def __init__(self, error, stage):
+        super().__init__(f"{type(error).__name__} {stage}")
+        self.error = error
+        self.stage = stage
+
+
+class _ClientWrites:
+    """The client's socket for the answer: a failed write is ClientGone, not a failure of the broker or the daemon."""
+
+    def __init__(self, sock):
+        self.sock = sock
+
+    def sendall(self, data):
+        try:
+            self.sock.sendall(data)
+        except OSError as error:
+            raise ClientGone(error, "before the answer was delivered") from error
+
+
 class Http2Preface(Exception):
     """The connection opened with the HTTP/2 preface's first line, not an HTTP/1.1 request line."""
 
@@ -119,7 +149,7 @@ class _Reader:
     def _fill(self):
         data = self.sock.recv(65536)
         if not data:
-            raise RequestError(400, "invalid_request", "Connection closed mid-request")
+            raise RequestError(400, "client_disconnected", "Connection closed mid-request")  # the client's side
         self.buffer.extend(data)
 
     def readline(self, limit):
@@ -178,6 +208,12 @@ class _BodyStream:
         self.done = not chunked and not length
 
     def read(self, size):
+        try:
+            return self._read(size)
+        except OSError as error:  # the client's socket: a reset or a silent client, not the daemon
+            raise ClientGone(error, "while sending the request body") from error
+
+    def _read(self, size):
         if self.done:
             return b""
         if self.chunked and self.left == 0:
@@ -497,9 +533,14 @@ class Handler(socketserver.BaseRequestHandler):
         request = None
         token = None
         self.large_body = False
+        client = _ClientWrites(sock)
         try:
             try:
-                request = read_request(reader, lambda: sock.sendall(b"HTTP/1.1 100 Continue\r\n\r\n"), self.admit_large)
+                try:
+                    request = read_request(reader, lambda: client.sendall(b"HTTP/1.1 100 Continue\r\n\r\n"),
+                                           self.admit_large)
+                except OSError as error:  # reading the client's request: a reset or a silent client
+                    raise ClientGone(error, "before its request was complete") from error
             except Http2Preface:
                 read_h2_preface(reader)  # a different rest is refused as a malformed request line
                 self.response_started = True
@@ -520,14 +561,30 @@ class Handler(socketserver.BaseRequestHandler):
             decision = server.broker.handle(request)
             if is_stream(decision):
                 server.enter_stream_pool()
-            self.execute(decision, request, reader)
+            self.execute(decision, request, reader, client)
+        except ClientGone as gone:
+            self.client_gone(request, gone)
         except RequestError as error:
-            self.refuse(error.status, error.code, error.message, request, error.details)
+            if error.code == "client_disconnected":
+                self.client_gone(request, ClientGone(EOFError(), "before its request was complete"))
+            else:
+                self.refuse(error.status, error.code, error.message, request, error.details)
         except BrokerError as error:
             self.refuse(error.http_status, error.code, error.message, request, error.details)
         except DockerError as error:
             if not self.response_started:
-                send_reply(sock, Reply(error.status, {"message": error.message}))
+                try:
+                    send_reply(client, Reply(error.status, {"message": error.message}))
+                except ClientGone as gone:
+                    self.client_gone(request, gone)
+        except DaemonTransportError as error:
+            self.uncertain = "daemon connection broke %s" % type(error.error).__name__
+            log.warning("broker request failed method=%s path=%s side=daemon error=%s retried=%s",
+                        getattr(request, "method", "-"), getattr(request, "route", "-"), type(error.error).__name__,
+                        error.retried)
+            self.refuse(503, "broker_error", "Request not completed: the connection to the Docker daemon broke (%s)%s; "
+                        "inspect state before retry" % (type(error.error).__name__,
+                                                        " again after one retry" if error.retried else ""), request)
         except (OSError, http.client.HTTPException, ValueError) as error:
             self.uncertain = "transport failure %s" % type(error).__name__
             log.warning("broker request failed method=%s path=%s error=%s", getattr(request, "method", "-"),
@@ -544,6 +601,13 @@ class Handler(socketserver.BaseRequestHandler):
             server.broker.fence.leave(token, self.uncertain)
             if self.large_body:
                 server.large_body_slots.release()
+
+    def client_gone(self, request, gone):
+        """The client went away: an event of its own kind (store.CLIENT_GONE_KIND), no refusal; nothing is sent."""
+        method, route = getattr(request, "method", "-"), getattr(request, "route", "-")
+        log.info("client went away method=%s path=%s error=%s %s", method, route, type(gone.error).__name__, gone.stage)
+        record_event(self.server.root, self.server.gid, store.CLIENT_GONE_KIND, "client_disconnected", None,
+                     f"{method} {route}: the client went away ({type(gone.error).__name__}) {gone.stage}")
 
     def admit_large(self):
         if self.server.large_body_slots.acquire(blocking=False):
@@ -568,48 +632,65 @@ class Handler(socketserver.BaseRequestHandler):
         except OSError:
             pass
 
-    def execute(self, decision, request, reader):
+    def execute(self, decision, request, reader, client):
         sock = self.request
         if isinstance(decision, Reply):
             self.response_started = True
-            send_reply(sock, decision)
+            send_reply(client, decision)
         elif isinstance(decision, Stream):
             self.response_started = True
             sock.settimeout(None)
-            sock.sendall((_status_line(200) + "Content-Type: application/json\r\nConnection: close\r\n\r\n").encode())
-            decision.produce(sock.sendall)
+            client.sendall((_status_line(200) + "Content-Type: application/json\r\nConnection: close\r\n\r\n").encode())
+            decision.produce(client.sendall)
         elif isinstance(decision, Forward):
             self.forward(decision, request, reader)
         else:
             raise TypeError(f"unknown decision {type(decision).__name__}")
 
     def forward(self, decision, request, reader):
-        upstream = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        try:
-            upstream.settimeout(REQUEST_TIMEOUT)
-            upstream.connect(self.server.docker_socket)
-            headers = {"Host": "docker"}
-            if decision.body or decision.method in ("POST", "PUT"):
-                headers["Content-Length"] = str(len(decision.body))
-            if decision.content_type:
-                headers["Content-Type"] = decision.content_type
-            upgrade = request.headers.get("upgrade")
-            if upgrade:
-                headers.update({"Connection": "Upgrade", "Upgrade": upgrade})
-            else:
-                headers["Connection"] = "close"
-            head = f"{decision.method} {decision.path} HTTP/1.1\r\n" + "".join(
-                f"{name}: {value}\r\n" for name, value in headers.items()) + "\r\n"
-            upstream.sendall(head.encode() + decision.body + reader.leftover())
-            self.response_started = True
-            self.request.settimeout(None)
-            upstream.settimeout(None)
-            reason = pump(self.request, upstream, decision.long_lived, self.server.grant_open)
-            if reason != "upstream_eof":
-                # The daemon did not finish its answer: whether its effect completed is not known.
-                self.uncertain = "relay ended: %s" % reason
-        finally:
-            upstream.close()
+        """Relay the request to the daemon. Its connection breaking before anything of the answer is relayed is
+        DaemonTransportError, after one more attempt for an idempotent method."""
+        leftover = reader.leftover()
+        attempts = 2 if decision.method in IDEMPOTENT_METHODS else 1
+        for attempt in range(attempts):
+            upstream = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            try:
+                self._send_upstream(upstream, decision, request, leftover)
+            except OSError as error:
+                upstream.close()
+                if not transport_failure(error):
+                    raise
+                if attempt + 1 == attempts:
+                    raise DaemonTransportError(decision.method, decision.path, error, retried=attempt > 0) from error
+                continue
+            try:
+                self.response_started = True
+                self.request.settimeout(None)
+                upstream.settimeout(None)
+                reason = pump(self.request, upstream, decision.long_lived, self.server.grant_open)
+                if reason != "upstream_eof":
+                    # The daemon did not finish its answer: whether its effect completed is not known.
+                    self.uncertain = "relay ended: %s" % reason
+            finally:
+                upstream.close()
+            return
+
+    def _send_upstream(self, upstream, decision, request, leftover):
+        upstream.settimeout(REQUEST_TIMEOUT)
+        upstream.connect(self.server.docker_socket)
+        headers = {"Host": "docker"}
+        if decision.body or decision.method in ("POST", "PUT"):
+            headers["Content-Length"] = str(len(decision.body))
+        if decision.content_type:
+            headers["Content-Type"] = decision.content_type
+        upgrade = request.headers.get("upgrade")
+        if upgrade:
+            headers.update({"Connection": "Upgrade", "Upgrade": upgrade})
+        else:
+            headers["Connection"] = "close"
+        head = f"{decision.method} {decision.path} HTTP/1.1\r\n" + "".join(
+            f"{name}: {value}\r\n" for name, value in headers.items()) + "\r\n"
+        upstream.sendall(head.encode() + decision.body + leftover)
 
 
 def is_stream(decision):

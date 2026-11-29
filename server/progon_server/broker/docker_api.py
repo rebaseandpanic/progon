@@ -17,6 +17,29 @@ class DockerError(Exception):
         self.message = message
 
 
+# Methods a broken connection to the daemon may send again: they change nothing.
+IDEMPOTENT_METHODS = ("GET", "HEAD")
+
+
+class DaemonTransportError(OSError):
+    """The connection to the daemon broke before its answer (not an HTTP error status): `error` the transport
+    exception, `retried` whether an idempotent request was sent a second time first. An OSError, so callers that
+    take any transport failure of the daemon (the relay, the OOM watch) still do."""
+
+    def __init__(self, method, path, error, retried=False):
+        super().__init__(f"{method} {path}: {type(error).__name__}")
+        self.method = method
+        self.path = path
+        self.error = error
+        self.retried = retried
+
+
+def transport_failure(error):
+    """Whether `error` is a connection that broke (a retry may help), not a slow daemon (a timeout)."""
+    return isinstance(error, http.client.HTTPException) or (
+        isinstance(error, OSError) and not isinstance(error, socket.timeout))
+
+
 class _UnixConnection(http.client.HTTPConnection):
     def __init__(self, path, timeout):
         super().__init__("docker", timeout=timeout)
@@ -61,7 +84,23 @@ class DockerClient:
         self.timeout = timeout
 
     def call(self, method, path, body=None, *, raw=None, content_type="application/json", timeout=None):
-        """One request; returns (status, decoded body). JSON bodies are encoded from `body`."""
+        """One request; returns (status, decoded body). JSON bodies are encoded from `body`. A broken connection is
+        DaemonTransportError, after one more attempt for an idempotent method; a timeout stays the OSError it is."""
+        try:
+            return self._call(method, path, body, raw, content_type, timeout)
+        except (OSError, http.client.HTTPException) as error:
+            if not transport_failure(error):
+                raise
+            if method not in IDEMPOTENT_METHODS:
+                raise DaemonTransportError(method, path, error) from error
+        try:
+            return self._call(method, path, body, raw, content_type, timeout)
+        except (OSError, http.client.HTTPException) as error:
+            if not transport_failure(error):
+                raise
+            raise DaemonTransportError(method, path, error, retried=True) from error
+
+    def _call(self, method, path, body, raw, content_type, timeout):
         connection = _UnixConnection(self.socket_path, timeout or self.timeout)
         try:
             data = raw if raw is not None else (None if body is None else json.dumps(body).encode())
@@ -92,9 +131,15 @@ class DockerClient:
     def open_stream(self, method, path, raw, content_type, timeout):
         """Start a request whose response is read incrementally (build output)."""
         connection = _UnixConnection(self.socket_path, timeout)
-        connection.request(method, path, body=raw,
-                           headers={"Content-Type": content_type, "Connection": "close"})
-        return connection, connection.getresponse()
+        try:
+            connection.request(method, path, body=raw,
+                               headers={"Content-Type": content_type, "Connection": "close"})
+            return connection, connection.getresponse()
+        except (OSError, http.client.HTTPException) as error:
+            connection.close()
+            if transport_failure(error):
+                raise DaemonTransportError(method, path, error) from error
+            raise
 
     def connect(self, timeout=60):
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)

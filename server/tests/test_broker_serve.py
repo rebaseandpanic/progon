@@ -14,6 +14,7 @@ from unittest import mock
 from progon_server import store
 from progon_server.broker import serve
 from progon_server.broker.policy import Broker, Request
+from progon_server.broker.docker_api import DockerClient
 from progon_server.broker.serve import BrokerServer
 from tests.broker_fakes import (
     GID,
@@ -81,7 +82,18 @@ class FakeDaemon:
                          b"Connection: close\r\n\r\nOK")
 
     def close(self):
-        self.listener.close()
+        close_listener(self.listener)
+
+
+def close_listener(listener):
+    """Close a fake daemon's listening socket and end the thread blocked in its accept: Linux does not wake an accept
+    when another thread closes the socket, shutdown does. A thread left behind per test stays for the whole test
+    process (the suites run in one)."""
+    try:
+        listener.shutdown(socket.SHUT_RDWR)
+    except OSError:
+        pass
+    listener.close()
 
 
 def receive_all(sock):
@@ -565,6 +577,169 @@ class Http2SlotTest(ServeCase):
         self.assertTrue(self.server.request_slots.released.wait(600))  # a hang guard, never what is asserted
         status, body = self.exchange(b"GET /v1.43/_ping HTTP/1.1\r\nHost: docker\r\n\r\n")
         self.assertEqual((status, body), ("HTTP/1.1 200 OK", b"OK"))
+
+
+class ClientGoneTest(ServeCase):
+    """A client that closes its socket before the broker answers (a test harness tearing down): the request is done
+    at the daemon, nobody is left to answer, and that is no refusal."""
+
+    def setUp(self):
+        super().setUp()
+        self.cid = self.docker.add_container(PREFIX + "web", own_labels(), state="exited")
+        self.closed = threading.Event()  # the client has closed its socket
+        self.recorded = threading.Event()  # the broker has recorded the request's outcome
+        real_call = self.docker.call
+
+        def call(method, path, *args, **kwargs):  # the daemon answers only once the client is gone
+            if self.cid in path:
+                self.assertTrue(self.closed.wait(600))  # a hang guard, never what is asserted
+            return real_call(method, path, *args, **kwargs)
+        patcher = mock.patch.object(self.docker, "call", call)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        real_record = serve.record_event
+
+        def record(*args, **kwargs):
+            real_record(*args, **kwargs)
+            self.recorded.set()
+        patcher = mock.patch.object(serve, "record_event", record)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def leave_early(self, raw):
+        sock = self.connect()
+        sock.sendall(raw)
+        sock.close()
+        self.closed.set()
+        self.assertTrue(self.recorded.wait(600))  # a hang guard
+        return store.read_grant(self.root, GID).get("events", [])
+
+    def assert_client_gone(self, events, request):
+        self.assertEqual([(e["kind"], e["code"], e["http_status"]) for e in events],
+                         [("broker_client_gone", "client_disconnected", None)])
+        self.assertTrue(events[0]["message"].startswith(request + ": the client went away ("), events[0]["message"])
+        self.assertIn("before the answer was delivered", events[0]["message"])
+
+    def test_a_start_whose_client_left_is_done_and_no_refusal(self):
+        events = self.leave_early(b"POST /v1.43/containers/%s/start HTTP/1.1\r\nHost: docker\r\n"
+                                  b"Content-Length: 0\r\n\r\n" % self.cid.encode())
+        self.assert_client_gone(events, "POST /containers/%s/start" % self.cid)
+        self.assertEqual(self.docker.containers[self.cid]["State"]["Status"], "running")  # the daemon did start it
+
+    def test_an_inspect_whose_client_left_is_no_refusal(self):
+        events = self.leave_early(b"GET /v1.43/containers/%s/json HTTP/1.1\r\nHost: docker\r\n\r\n"
+                                  % self.cid.encode())
+        self.assert_client_gone(events, "GET /containers/%s/json" % self.cid)
+
+    def test_a_request_the_client_left_unfinished_is_no_refusal(self):
+        sock = self.connect()
+        sock.sendall(b"POST /v1.43/containers/create HTTP/1.1\r\nContent-Length: 100\r\n\r\n{")
+        sock.close()
+        self.assertTrue(self.recorded.wait(600))
+        events = store.read_grant(self.root, GID).get("events", [])
+        self.assertEqual([(e["kind"], e["code"]) for e in events], [("broker_client_gone", "client_disconnected")])
+        self.assertIn("before its request was complete", events[0]["message"])
+
+
+class DaemonSideTest(ServeCase):
+    """A connection to the daemon that breaks: an idempotent request is sent once more, any other is refused 503
+    naming the daemon's side."""
+
+    def test_a_relayed_get_whose_daemon_connection_broke_is_sent_once_more(self):
+        real = serve.Handler._send_upstream
+        attempts = []
+
+        def send(handler, upstream, *args):
+            attempts.append(args[0].path)
+            if len(attempts) == 1:
+                raise BrokenPipeError(32, "Broken pipe")
+            return real(handler, upstream, *args)
+        with mock.patch.object(serve.Handler, "_send_upstream", send):
+            status, body = self.exchange(b"GET /v1.43/_ping HTTP/1.1\r\nHost: docker\r\n\r\n")
+        self.assertEqual((status, body, len(attempts)), ("HTTP/1.1 200 OK", b"OK", 2))
+        self.assertEqual(store.read_grant(self.root, GID).get("events", []), [])
+
+    def test_a_relayed_get_broken_twice_is_refused_naming_the_daemon(self):
+        with mock.patch.object(serve.Handler, "_send_upstream", side_effect=BrokenPipeError(32, "Broken pipe")):
+            status, payload = self.exchange(b"GET /v1.43/_ping HTTP/1.1\r\nHost: docker\r\n\r\n")
+        self.assertEqual(status.split(" ")[1], "503")
+        message = json.loads(payload)["message"]
+        self.assertIn("the connection to the Docker daemon broke (BrokenPipeError) again after one retry", message)
+        self.assertEqual([e["kind"] for e in store.read_grant(self.root, GID)["events"]], ["broker_refusal"])
+
+    def test_a_post_whose_daemon_connection_broke_is_refused_naming_the_daemon_without_a_retry(self):
+        from progon_server.broker.docker_api import DaemonTransportError
+        cid = self.docker.add_container(PREFIX + "web", own_labels(), state="exited")
+        broken = DaemonTransportError("POST", "/containers/x/start", BrokenPipeError(32, "Broken pipe"))
+        with mock.patch.object(self.docker, "call", side_effect=broken):
+            status, payload = self.exchange(b"POST /v1.43/containers/%s/start HTTP/1.1\r\nContent-Length: 0\r\n\r\n"
+                                            % cid.encode())
+        self.assertEqual(status.split(" ")[1], "503")
+        message = json.loads(payload)["message"]
+        self.assertIn("the connection to the Docker daemon broke (BrokenPipeError); inspect state before retry", message)
+        self.assertNotIn("retry;", message)
+
+
+class FlakyDaemon:
+    """A daemon socket whose first `breaks` connections read the request and close without an answer."""
+
+    def __init__(self, path, breaks):
+        self.path, self.breaks, self.connections = str(path), breaks, 0
+        self.listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.listener.bind(self.path)
+        self.listener.listen(8)
+        threading.Thread(target=self._serve, daemon=True).start()
+
+    def _serve(self):
+        while True:
+            try:
+                conn, _ = self.listener.accept()
+            except OSError:
+                return
+            with conn:
+                data = b""
+                while b"\r\n\r\n" not in data:
+                    chunk = conn.recv(4096)
+                    if not chunk:
+                        break
+                    data += chunk
+                self.connections += 1
+                if self.connections > self.breaks:
+                    conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 12\r\n"
+                                 b"Connection: close\r\n\r\n{\"ok\": true}")
+
+    def close(self):
+        close_listener(self.listener)
+
+
+class DockerClientRetryTest(unittest.TestCase):
+    """DockerClient over a daemon connection that breaks before the answer."""
+
+    def daemon(self, breaks):
+        root = make_root()
+        self.addCleanup(remove_root, root)
+        daemon = FlakyDaemon(root / "flaky.sock", breaks)
+        self.addCleanup(daemon.close)
+        return daemon, DockerClient(daemon.path, timeout=10)
+
+    def test_an_idempotent_request_is_sent_once_more(self):
+        daemon, client = self.daemon(1)
+        self.assertEqual(client.call("GET", "/containers/x/json"), (200, {"ok": True}))
+        self.assertEqual(daemon.connections, 2)
+
+    def test_an_idempotent_request_broken_twice_names_the_retry(self):
+        daemon, client = self.daemon(2)
+        with self.assertRaises(OSError) as caught:  # DaemonTransportError
+            client.call("GET", "/containers/x/json")
+        self.assertIs(getattr(caught.exception, "retried", None), True)
+        self.assertEqual(daemon.connections, 2)
+
+    def test_a_request_with_an_effect_is_not_sent_again(self):
+        daemon, client = self.daemon(1)
+        with self.assertRaises(OSError) as caught:  # DaemonTransportError
+            client.call("POST", "/containers/x/start")
+        self.assertIs(getattr(caught.exception, "retried", None), False)
+        self.assertEqual(daemon.connections, 1)
 
 
 class StreamClassTest(unittest.TestCase):
