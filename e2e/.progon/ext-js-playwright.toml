@@ -1,0 +1,18 @@
+# e2e, external: mxschmitt/playwright-test-coverage at a pinned commit (Playwright tests of a Vite app its config
+# starts), with the Playwright its lock file names (1.60.0) in the Playwright image of that version.
+schema = 1
+root = "../.work/ext-js-playwright"
+
+[defaults]
+adapter = "js"
+image = "mcr.microsoft.com/playwright:v1.60.0-noble"
+network = "grant"
+memory_mib = 3072
+prepare = [
+    '''v=$(node --version) && echo "e2e-version: node $v"''',
+    '''v=$(npx --no-install playwright --version | awk '{print $2}') && [ -n "$v" ] && echo "e2e-version: playwright $v"''',
+]
+
+[kind.e2e.options]
+runner = "playwright"
+install = "npm ci --no-audit --no-fund"

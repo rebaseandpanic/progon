@@ -1,0 +1,28 @@
+# External: mxschmitt/playwright-test-coverage (Playwright tests of a Vite app its config starts: 2 in
+# e2e/App.test.ts, 1 in e2e/App2.test.ts, one project). Its own code and lock file (Playwright 1.60.0) at the pinned
+# commit, in the Playwright image of that version.
+project = "ext-js-playwright"
+
+[source]
+url = "https://github.com/mxschmitt/playwright-test-coverage"
+commit = "910da570d958112f0b67040f6dd8abc61bcef4fa"
+
+[[row]]
+kind = "e2e"
+verdict = "GREEN"
+exit = 0
+passed = 3
+failed = 0
+skipped = 0
+versions = ["node", "playwright"]
+
+# the one test whose name has Red
+[[row]]
+kind = "e2e"
+args = ["--", "--grep", "Red"]
+verdict = "GREEN"
+exit = 0
+passed = 1
+failed = 0
+skipped = 0
+versions = ["node", "playwright"]

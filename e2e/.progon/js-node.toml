@@ -1,0 +1,39 @@
+# e2e: the Node test runner, client/tests/samples/js-node (JavaScript and TypeScript by Node's own type stripping), with
+# the latest Node of the image.
+schema = 1
+root = "../.."
+
+[[source]]
+repo = "client/tests/samples/js-node"
+
+[defaults]
+adapter = "js"
+image = "node:latest"
+prepare = [
+    '''v=$(node --version) && echo "e2e-version: node $v"''',
+]
+
+[kind.unit.options]
+runner = "node"
+install = ""
+
+# a file that does not load next to one that does
+[kind.withbroken.options]
+runner = "node"
+install = ""
+[kind.withbroken.selection]
+default = ["test/calc.test.js", "broken/syntax.js"]
+
+# TypeScript Node cannot only strip (an enum), through the project's own loader: the latest tsx
+[kind.tsx]
+network = "grant"
+prepare = [
+    '''v=$(node --version) && echo "e2e-version: node $v"''',
+    '''v=$(node -p 'require("./node_modules/tsx/package.json").version') && echo "e2e-version: tsx $v"''',
+]
+[kind.tsx.options]
+runner = "node"
+install = "npm install --no-audit --no-fund --no-save tsx@latest"
+args = ["--import", "tsx"]
+[kind.tsx.selection]
+default = ["tsx/shifted.ts"]

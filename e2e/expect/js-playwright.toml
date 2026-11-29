@@ -1,0 +1,150 @@
+# Playwright Test over client/tests/samples/js-playwright (each test's design is in its source), in two projects,
+# chromium and narrow (400 px wide), one attempt and one retry: shows the heading passes; has another title fails
+# (e2e-title, line 12) on both attempts; is skipped skips ("not today"); is flaky fails on the first call of each
+# project and passes on its retry (a pass); is fixme skips (fixme); fits wide passes in chromium and fails in narrow
+# (e2e-width, 29); group > clicks the button passes; hooked's beforeEach throws (e2e-hook, 41), so hooked > first and
+# second fail there; waits passes after 5 s. The suite of a test is its file and its project.
+project = "js-playwright"
+
+[[row]]
+kind = "e2e"
+verdict = "FAILED"
+exit = 1
+passed = 9
+failed = 7
+skipped = 4
+versions = ["node", "playwright", "chromium"]
+[[row.failure]]
+name = "has another title"
+suite = "[chromium]"
+file = "tests/app.spec.js"
+line = 12
+message = "e2e-title"
+[[row.failure]]
+name = "has another title"
+suite = "[narrow]"
+file = "tests/app.spec.js"
+line = 12
+message = "e2e-title"
+[[row.failure]]
+name = "fits wide"
+suite = "[narrow]"
+file = "tests/app.spec.js"
+line = 29
+message = "e2e-width"
+[[row.failure]]
+name = "hooked > first"
+suite = "[chromium]"
+file = "tests/app.spec.js"
+line = 41
+message = "e2e-hook"
+[[row.failure]]
+name = "hooked > first"
+suite = "[narrow]"
+file = "tests/app.spec.js"
+line = 41
+message = "e2e-hook"
+[[row.failure]]
+name = "hooked > second"
+suite = "[chromium]"
+file = "tests/app.spec.js"
+line = 41
+message = "e2e-hook"
+[[row.failure]]
+name = "hooked > second"
+suite = "[narrow]"
+file = "tests/app.spec.js"
+line = 41
+message = "e2e-hook"
+[[row.skip]]
+name = "is skipped"
+suite = "[chromium]"
+reason = "not today"
+[[row.skip]]
+name = "is skipped"
+suite = "[narrow]"
+reason = "not today"
+[[row.skip]]
+name = "is fixme"
+suite = "[chromium]"
+reason = "fixme"
+[[row.skip]]
+name = "is fixme"
+suite = "[narrow]"
+reason = "fixme"
+
+[[row]]
+kind = "e2e"
+args = ["--", "--grep", "heading"]
+verdict = "GREEN"
+exit = 0
+passed = 2
+failed = 0
+skipped = 0
+versions = ["node", "playwright", "chromium"]
+
+# the heading's line: that test in both projects
+[[row]]
+kind = "e2e"
+args = ["--", "tests/app.spec.js:5"]
+verdict = "GREEN"
+exit = 0
+passed = 2
+failed = 0
+skipped = 0
+versions = ["node", "playwright", "chromium"]
+
+[[row]]
+kind = "e2e"
+args = ["--", "--project", "chromium"]
+verdict = "FAILED"
+exit = 1
+passed = 5
+failed = 3
+skipped = 2
+versions = ["node", "playwright", "chromium"]
+[[row.failure]]
+name = "has another title"
+suite = "[chromium]"
+file = "tests/app.spec.js"
+line = 12
+message = "e2e-title"
+[[row.failure]]
+name = "hooked > first"
+suite = "[chromium]"
+file = "tests/app.spec.js"
+line = 41
+message = "e2e-hook"
+[[row.failure]]
+name = "hooked > second"
+suite = "[chromium]"
+file = "tests/app.spec.js"
+line = 41
+message = "e2e-hook"
+
+[[row]]
+kind = "e2e"
+args = ["--", "--grep", "nothing-matches"]
+verdict = "NOT GREEN (no test executed)"
+exit = 1
+passed = 0
+failed = 0
+skipped = 0
+versions = ["node", "playwright", "chromium"]
+
+# the web server exits before it is ready: no test runs, the run fails
+[[row]]
+kind = "webdead"
+verdict = "INFRASTRUCTURE FAILURE"
+exit = 2
+versions = ["node", "playwright"]
+failed_stages = ["test"]
+
+# the image's browsers are older than the package's: the browser does not start
+[[row]]
+kind = "oldbrowser"
+verdict = "INFRASTRUCTURE FAILURE"
+exit = 2
+versions = ["node", "playwright"]
+failed_stages = ["test"]
+stage_reason = "the browser did not start"

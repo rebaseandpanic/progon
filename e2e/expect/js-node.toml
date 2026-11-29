@@ -1,0 +1,177 @@
+# The Node test runner over client/tests/samples/js-node (each test's design is in its source):
+# test/calc.test.js: adds passes; add fails (e2e-add, line 10), throws (e2e-throw, 14) and outer > inner fails
+#   (e2e-inner, 34) fail; hooked's beforeEach throws (e2e-hook, 42), so hooked > first and second fail there; skipped
+#   ("not today") and outer > inner skipped ("not now") skip; the todo tests count as passed whatever their bodies do
+#   (todo passes, todo fails); slow passes after 15 s; outer and hooked are describes, not tests.
+# test/strings.test.ts (Node's type stripping): shouts passes, shout fails (e2e-ts, 15) fails.
+# broken/syntax.js does not load (a syntax error on line 3); tsx/shifted.ts needs the loader (an enum): enum passes,
+#   enum fails (e2e-tsx, 22, the TypeScript file's line).
+# The name of a test is its describe path and its own name, its suite its file.
+project = "js-node"
+
+[[row]]
+kind = "unit"
+verdict = "FAILED"
+exit = 1
+passed = 6
+failed = 6
+skipped = 2
+versions = ["node"]
+[[row.failure]]
+name = "add fails"
+file = "test/calc.test.js"
+line = 10
+message = "e2e-add"
+[[row.failure]]
+name = "throws"
+file = "test/calc.test.js"
+line = 14
+message = "e2e-throw"
+[[row.failure]]
+name = "outer > inner fails"
+file = "test/calc.test.js"
+line = 34
+message = "e2e-inner"
+[[row.failure]]
+name = "hooked > first"
+file = "test/calc.test.js"
+line = 42
+message = "e2e-hook"
+[[row.failure]]
+name = "hooked > second"
+file = "test/calc.test.js"
+line = 42
+message = "e2e-hook"
+[[row.failure]]
+name = "shout fails"
+file = "test/strings.test.ts"
+line = 15
+message = "e2e-ts"
+[[row.skip]]
+name = "skipped"
+reason = "not today"
+[[row.skip]]
+name = "outer > inner skipped"
+reason = "not now"
+
+[[row]]
+kind = "unit"
+args = ["--", "test/strings.test.ts"]
+verdict = "FAILED"
+exit = 1
+passed = 1
+failed = 1
+skipped = 0
+versions = ["node"]
+[[row.failure]]
+name = "shout fails"
+file = "test/strings.test.ts"
+line = 15
+message = "e2e-ts"
+
+[[row]]
+kind = "unit"
+args = ["--", "--test-name-pattern", "shout"]
+verdict = "FAILED"
+exit = 1
+passed = 1
+failed = 1
+skipped = 0
+versions = ["node"]
+[[row.failure]]
+name = "shout fails"
+file = "test/strings.test.ts"
+line = 15
+message = "e2e-ts"
+
+# only a skipped test: no test executed
+[[row]]
+kind = "unit"
+args = ["--", "--test-name-pattern", "^skipped$"]
+verdict = "NOT GREEN (no test executed)"
+exit = 1
+passed = 0
+failed = 0
+skipped = 1
+versions = ["node"]
+
+# only the todo tests: they count as passed (the report's contract)
+[[row]]
+kind = "unit"
+args = ["--", "--test-name-pattern", "^todo"]
+verdict = "GREEN"
+exit = 0
+passed = 2
+failed = 0
+skipped = 0
+versions = ["node"]
+
+[[row]]
+kind = "unit"
+args = ["--", "--test-name-pattern", "nothing-matches"]
+verdict = "NOT GREEN (no test executed)"
+exit = 1
+passed = 0
+failed = 0
+skipped = 0
+versions = ["node"]
+
+# calc's results and the file that did not load, at its line
+[[row]]
+kind = "withbroken"
+verdict = "FAILED"
+exit = 1
+passed = 5
+failed = 6
+skipped = 2
+versions = ["node"]
+[[row.failure]]
+name = "add fails"
+file = "test/calc.test.js"
+line = 10
+message = "e2e-add"
+[[row.failure]]
+name = "throws"
+file = "test/calc.test.js"
+line = 14
+message = "e2e-throw"
+[[row.failure]]
+name = "outer > inner fails"
+file = "test/calc.test.js"
+line = 34
+message = "e2e-inner"
+[[row.failure]]
+name = "hooked > first"
+file = "test/calc.test.js"
+line = 42
+message = "e2e-hook"
+[[row.failure]]
+name = "hooked > second"
+file = "test/calc.test.js"
+line = 42
+message = "e2e-hook"
+[[row.failure]]
+name = "(file)"
+suite = "broken/syntax.js"
+file = "broken/syntax.js"
+line = 3
+[[row.skip]]
+name = "skipped"
+reason = "not today"
+[[row.skip]]
+name = "outer > inner skipped"
+reason = "not now"
+
+[[row]]
+kind = "tsx"
+verdict = "FAILED"
+exit = 1
+passed = 1
+failed = 1
+skipped = 0
+versions = ["node", "tsx"]
+[[row.failure]]
+name = "enum fails"
+file = "tsx/shifted.ts"
+line = 22
+message = "e2e-tsx"

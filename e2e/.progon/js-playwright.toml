@@ -1,0 +1,36 @@
+# e2e: Playwright Test, client/tests/samples/js-playwright (a local web app started by the config's webServer, two
+# projects), with the latest @playwright/test (the sample's package.json) in the Playwright image of the same version.
+# The browser's version is the one the launched browser reports.
+schema = 1
+root = "../.."
+
+[[source]]
+repo = "client/tests/samples/js-playwright"
+
+[defaults]
+adapter = "js"
+image = "mcr.microsoft.com/playwright:v1.65.1-noble"
+network = "grant"
+memory_mib = 3072
+prepare = [
+    '''v=$(node --version) && echo "e2e-version: node $v"''',
+    '''v=$(npx --no-install playwright --version | awk '{print $2}') && [ -n "$v" ] && echo "e2e-version: playwright $v"''',
+    '''v=$(node -e 'require("@playwright/test").chromium.launch().then(async (b) => { console.log(b.version()); await b.close() }).catch(() => process.exit(0))') && [ -n "$v" ] && echo "e2e-version: chromium $v" || :''',
+]
+
+[kind.e2e.options]
+runner = "playwright"
+install = "npm install --no-audit --no-fund"
+
+# the web server exits before it is ready: the run cannot start its tests
+[kind.webdead.options]
+runner = "playwright"
+install = "npm install --no-audit --no-fund"
+args = ["--config", "playwright.webdead.config.js"]
+
+# the package's browsers are not the image's (an older image): the browser does not start
+[kind.oldbrowser]
+image = "mcr.microsoft.com/playwright:v1.64.0-noble"
+[kind.oldbrowser.options]
+runner = "playwright"
+install = "npm install --no-audit --no-fund"
