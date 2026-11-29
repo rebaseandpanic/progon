@@ -78,17 +78,49 @@ class GoLineRangeTargetsTest(unittest.TestCase):
         self.assertEqual(selection["targets"], ["./calc"])
         self.assertEqual(selection["lines"], {"svc/calc/calc.go": [[2, 4]]})
 
-    def test_a_file_of_the_root_package_with_or_without_its_dot_slash(self):
-        # main.go of the module's root package: a path, not an import path (the dot is its extension's)
-        extra = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, extra)
-        files = dict(self.files, **write_tree(extra, {"main.go": b"package main\n\nvar A = 1\nvar B = 2\n"}))
-        for target in ("main.go:3-4", "./main.go:3-4"):
+    def extra(self, files):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root)
+        return dict(self.files, **write_tree(root, files))
+
+    def test_a_target_ending_in_go_is_what_the_go_tool_takes_it_for(self):
+        # The go tool: an argument ending in .go is a file when that path, from workdir, is a regular file; a
+        # directory of that name is a package; anything else with a dot in its first element is an import path.
+        body = b"package main\n\nvar A = 1\nvar B = 2\n"
+        files = self.extra({"main.go": body, "root.go": body, "_generated.go": body, "api.v1/a.go": b"package api\n"
+                            b"\nvar C = 3\n", "codec.go/real.go": b"package codec\n\nvar D = 4\n"})
+        for target in ("main.go", "./main.go", "root.go"):  # a file of the root package: the package `.`
+            with self.subTest(target=target):
+                self.assertEqual(self.check([target], files=files)[0], {"targets": ["."], "since": None})
+        for target, name in (("main.go:3-4", "main.go"), ("./main.go:3-4", "main.go"), ("root.go:3-4", "root.go")):
             with self.subTest(target=target):
                 selection, _ = self.check([target], files=files)
-                self.assertEqual((selection["targets"], selection["lines"]), (["."], {"main.go": [[3, 4]]}))
-        selection, _ = self.check(["main.go"], files=files)  # the file names its package, the root one
-        self.assertEqual(selection["targets"], ["."])
+                self.assertEqual((selection["targets"], selection["lines"]), (["."], {name: [[3, 4]]}))
+        selection, _ = self.check(["api.v1/a.go:3-3"], files=files)  # a dot in a directory's name, a file of it
+        self.assertEqual((selection["targets"], selection["lines"]), (["./api.v1"], {"api.v1/a.go": [[3, 3]]}))
+        self.assertEqual(self.check(["api.v1/a.go"], files=files)[0]["targets"], ["./api.v1"])
+        for target in ("codec.go", "./codec.go"):  # a directory whose name ends in .go: its package
+            with self.subTest(target=target):
+                self.assertEqual(self.check([target], files=files)[0]["targets"], ["./codec.go"])
+        # an import path that ends in .go and names no file of workdir goes to the tool as it is
+        self.assertEqual(self.check(["example.com/m/standalone.go"], files=files)[0]["targets"],
+                         ["example.com/m/standalone.go"])
+        # a file the go tool leaves out of every package, and one that is not there, are refused, not another file's
+        # package
+        for target in ("_generated.go", "nope.go"):
+            with self.subTest(target=target), self.assertRaises(UsageError):
+                self.check([target], files=files)
+
+    def test_an_import_path_that_a_path_from_the_repository_would_also_name(self):
+        # workdir domain.test, module domain.test/m: from workdir, domain.test/m/codec.go is no file, so the go tool
+        # takes it for the import path of the package in domain.test/codec.go/ (as progon must), not for m/codec.go
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root)
+        files = write_tree(root, {"domain.test/go.mod": b"module domain.test/m\n",
+                                  "domain.test/m/codec.go": b"package m\n\nvar A = 1\n",
+                                  "domain.test/codec.go/real.go": b"package codec\n\nvar B = 2\n"})
+        selection, _ = self.check(["domain.test/m/codec.go"], workdir="domain.test", files=files)
+        self.assertEqual(selection["targets"], ["domain.test/m/codec.go"])
 
     def test_without_a_range_the_selection_is_what_it_was(self):
         selection, _ = self.check(["./calc", "util/u.go"])

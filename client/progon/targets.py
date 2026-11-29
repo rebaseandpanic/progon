@@ -382,7 +382,7 @@ def check_go_packages(targets, profile, files, packages_of):
                                      range_problems)
             if pattern is not None:
                 written.append([target, pattern])
-                units.setdefault(pattern, set()).add(prefix + _go_reading(core, profile)[0])
+                units.setdefault(pattern, set()).add(prefix + _go_reading(core, profile, local)[0])
                 notes.append("target %s: gomutants takes packages, so %s runs and keeps only the mutants that start "
                              "on the selected lines" % (target, pattern))
             continue
@@ -417,8 +417,8 @@ def _go_range_file(target, core, span, profile, local, packages, files, lines, p
     if _is_glob(core):
         range_problems.append("%s: a line range needs one file, not a glob; name the file" % target)
         return None
-    reading = _go_reading(core, profile)
-    if reading is None or not reading[0].endswith(".go"):
+    reading = _go_reading(core, profile, local)
+    if reading is None or not reading[0].endswith(".go") or reading[0].startswith("./"):
         range_problems.append("%s: a line range needs one .go file, not a package; name the file" % target)
         return None
     text = reading[0]
@@ -486,14 +486,19 @@ def _check_go_packages(targets, profile, local, packages):
 
 def _go_package(target, profile, local, packages):
     """(pattern the tool takes, note or None, problem or None) of one target without a line range."""
-    reading = _go_reading(target, profile)
+    reading = _go_reading(target, profile, local)
     if reading is None:
         return target, None, None
     text, note = reading
-    if text.endswith(".go"):
-        directory = posixpath.dirname(text)
+    if text.endswith(".go") and not text.startswith("./"):  # a file (a package's pattern starts with ./)
+        directory, base = posixpath.split(text)
         if text not in local:
             return None, None, _go_not_found(target, text, local, packages)
+        if directory not in packages or base.startswith((".", "_")):
+            # the go tool leaves the file out of any package (a name starting with . or _, testdata, vendor, another
+            # module): its package would be another file's
+            return None, None, ("%s: gomutants does not mutate this file (testdata, vendor, a name starting with . or "
+                                "_, or another module)" % target)
         text = "./" + directory if directory else "."
         note = "target %s is a file; the tool takes packages, so the whole package %s is mutated" % (target, text)
     elif text == "./...":
@@ -526,13 +531,27 @@ def _go_message(problems, range_problems, profile):
     return "\n".join(text)
 
 
-def _go_reading(target, profile):
-    """(`./`-form target, note) of a path-like target; None for an import path or anything else."""
+def _go_reading(target, profile, local=None):
+    """(`./`-form target, note) of a path-like target; None for an import path or anything else.
+
+    As the go tool reads its arguments: one ending in `.go` is a file when that very path, from workdir, is a regular
+    file there (`main.go` of the root package, `api.v1/a.go`), a package when it is a directory (`./codec.go`); any
+    other argument whose first element has a dot is an import path (`example.com/m/calc`, `domain.test/m/codec.go`
+    when no such file is under workdir, whatever a path from the repository root would name)."""
     if target in (".", "./..."):
         return target, None
     first = target.split("/", 1)[0]
-    if "." in first and first not in (".", "..") and not target.startswith("./") and not target.endswith(".go"):
-        return None  # example.com/m/calc; `main.go` (a file of the root package) is a path, its dot the extension's
+    bare = target.rstrip("/")
+    while bare.startswith("./"):
+        bare = bare[2:]
+    if bare.endswith(".go") and local is not None and bare not in local and any(
+            name.startswith(bare + "/") for name in local):
+        return "./" + bare, None  # a directory whose name ends in .go: a package
+    if "." in first and first not in (".", "..") and not target.startswith("./"):
+        if not (target.endswith(".go") and (local is not None and target in local or "/" not in target)):
+            return None  # an import path
+        # a file of workdir, its dot the extension's (one name, `nope.go`, can be nothing else: it is looked for)
+        return target, None
     text = target
     while text.startswith("./"):
         text = text[2:]

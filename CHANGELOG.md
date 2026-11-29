@@ -18,6 +18,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 - Fixed: a Stryker.NET run of named targets with `--since REF` (or the default diff) mutates the changed lines within its targets, as a diff run without targets does: it used Stryker.NET's own `--since`, which takes build output (`bin/`, `obj/`, another `BaseIntermediateOutputPath`, `TestResults`) for a change of the test project and then mutated every file of the targets, the unchanged ones too; progon no longer passes `--since:` to Stryker.NET (progon-54)
 
 - Fixed: a gomutants target that names a file of the module's root package without `./` (`main.go`, `main.go:3-9`) is that file: its line range was refused, and the file alone went to the tool as an import path, which measured no mutant (progon-55)
+- Fixed: a gomutants target ending in `.go` is what the go tool takes it for: a file when that path from workdir is a regular file (`main.go`, `main.go:3-9` of the root package: its line range was refused, and the file alone went to the tool as an import path, which measured no mutant), a package when it is a directory (`./codec.go`), else an import path (`example.com/m/x.go`, even when a path from the repository root names a file); a file the go tool leaves out of every package (`_generated.go`) is refused instead of mutating its directory's package (progon-55)
 
 ### 0.11.1 - 2026-11-29
 
