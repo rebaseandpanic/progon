@@ -406,42 +406,6 @@ class DiffMessageTest(unittest.TestCase):
                 self.assertIsNone(failed[file].get("filePath"))
 
 
-class RunnerSourceTest(unittest.TestCase):
-    """progon's unittest runner runs on every Python the unittest modes take, 2.7 and 3.6 included (checked there by
-    e2e/expect/python-unittest.toml): its source uses nothing newer than they have."""
-
-    def test_the_runner_uses_nothing_newer_than_python_2_7_and_3_6(self):
-        import ast
-        from progon.adapters.base import resource_text
-        source = resource_text("python_unittest_runner.py")
-        tree = ast.parse(source)
-        found = []
-        newer = tuple(getattr(ast, name) for name in ("JoinedStr", "AnnAssign", "AsyncFunctionDef", "AsyncWith",
-                                                       "AsyncFor", "Await", "YieldFrom", "Nonlocal", "NamedExpr",
-                                                       "Starred", "MatchValue") if hasattr(ast, name))
-        for node in ast.walk(tree):
-            if isinstance(node, newer):
-                found.append("%s at line %d" % (type(node).__name__, node.lineno))
-            if isinstance(node, (ast.FunctionDef, ast.Lambda)):
-                args = node.args
-                if args.kwonlyargs or getattr(args, "posonlyargs", []) or (
-                        isinstance(node, ast.FunctionDef) and (node.returns or any(a.annotation for a in args.args))):
-                    found.append("a keyword-only or annotated argument at line %d" % node.lineno)
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "super" \
-                    and not node.args:
-                found.append("super() without arguments at line %d" % node.lineno)
-            if isinstance(node, ast.Attribute) and node.attr in ("time_ns", "monotonic_ns", "perf_counter_ns"):
-                found.append("%s (Python 3.7) at line %d" % (node.attr, node.lineno))
-            if isinstance(node, (ast.Import, ast.ImportFrom)):
-                names = [a.name for a in node.names] + [getattr(node, "module", None) or ""]
-                if any(n.split(".")[0] in ("pathlib", "typing", "dataclasses", "contextvars") for n in names):
-                    found.append("an import Python 2.7 lacks at line %d" % node.lineno)
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "open" and any(
-                    k.arg == "encoding" for k in node.keywords):
-                found.append("open(encoding=) (Python 3) at line %d; io.open has it on 2.7" % node.lineno)
-        self.assertEqual(found, [])
-
-
 class UnittestRunnerTest(unittest.TestCase):
     """progon's unittest runner (adapters/python_unittest_runner.py), run as the runner runs it, on small projects of
     its own: its facts never change the run, and each is the failing test's own."""
