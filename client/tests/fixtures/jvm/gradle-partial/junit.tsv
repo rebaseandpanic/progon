@@ -1,0 +1,5 @@
+1	./core/build/test-results/test/TEST-sample.CalcTest$Inner.xml
+2	./core/build/test-results/test/TEST-sample.CalcTest.xml
+3	./core/build/test-results/test/TEST-sample.SlowTest.xml
+4	./kt/build/test-results/test/TEST-sample.kt.CalcSpec.xml
+5	./libs/deep/build/test-results/test/TEST-sample.deep.DeepTest.xml

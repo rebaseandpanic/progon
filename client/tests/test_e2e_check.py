@@ -295,6 +295,31 @@ class CompareTest(unittest.TestCase):
             "baseline: fail_to_pass expected ['s TestOk'], got []",
             "baseline: expected 2 failed without the patch, got 1"])
 
+    def test_a_pinned_version_exactly_and_no_pre_release_where_stable_is_wanted(self):
+        found = ["java 25.0.5.1", "gradle 9.7.1", "junit-jupiter 6.2.0-M1"]
+        self.assertEqual(compare(row(versions=["java", "gradle 9.7.1"]), report(MIXED), versions=found), [])
+        self.assertEqual(compare(row(versions=["gradle 9.9.2"]), report(MIXED), versions=found),
+                         ["versions: the run printed no version of gradle 9.9.2"])
+        self.assertEqual(compare(row(versions=["java"], stable=True), report(MIXED), versions=found),
+                         ["versions: junit-jupiter 6.2.0-M1 is a pre-release"])
+        for version in ("6.1.3", "2.5-groovy-6.0", "25.0.5.1", "v26.13.1"):
+            with self.subTest(version=version):
+                self.assertEqual(check._pre_releases(["t " + version]), [])
+        for version in ("6.2.0-M1", "1.0.0-RC2", "5.0-rc", "9.1.0-beta.2", "26-ea", "1.0-SNAPSHOT", "2.0.0-alpha1"):
+            with self.subTest(version=version):
+                self.assertEqual(len(check._pre_releases(["t " + version])), 1)
+
+    def test_lines_the_test_console_must_hold(self):
+        results = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, results)
+        (results / "jvm").mkdir()
+        (results / "jvm" / "stream.log").write_text("progon: build tool ./gradlew\nBUILD FAILED\n")
+        (results / "progon").mkdir()
+        (results / "progon" / "preparation.log").write_text("progon: build tool gradle\n")
+        self.assertEqual(check.compare_console(row(console=["progon: build tool ./gradlew"]), results), [])
+        self.assertEqual(check.compare_console(row(console=["progon: build tool gradle"]), results),
+                         ["console: no line 'progon: build tool gradle' in the test console"])
+
     def test_a_version_is_a_number_printed_for_the_tool(self):
         expected = row(versions=["node", "stryker", "vitest"])
         self.assertTrue(check._has_version("go", ["go go1.27.4"]) and check._has_version("dash", ["dash 0.5.12-2"]))

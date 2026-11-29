@@ -6,6 +6,10 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
+### Unreleased
+
+- Added: the `jvm` adapter, Gradle and Maven running tests on the JUnit Platform (JUnit 5/6, Kotest, Spock 2): every JUnit report the run wrote, wherever the build puts it, a failure placed in its own module's source file (Java, Kotlin, Groovy), retries as flaky passes or one failure, a test source the compiler rejects as a `(build)` failure, a step that failed for another reason (a dependency, a crashed or timed-out test JVM, too many flaky tests) as a failed stage next to the other modules' results, narrowing in the build's terms (task paths each with its own `--tests`; `-Dtest`, `-Dit.test` and `-pl`), a selection matching nothing "no test executed", Surefire and Failsafe, caches inside the run, the project's wrapper first, live progress per test (Gradle, through an init script that changes no file of the project) or per class (Maven) (progon-31.6)
+
 ### 0.11.2 - 2026-11-29
 
 - Fixed: progon's unittest runner runs on Python 2.7 and 3.6 again: since 0.9.2 it called `time.time_ns` (Python 3.7), and a unittest run on an older Python ended before its tests; it uses nothing newer than those versions now; e2e runs both unittest modes on Python 2.7 and 3.6 (progon-71)

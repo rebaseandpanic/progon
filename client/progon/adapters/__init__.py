@@ -4,8 +4,8 @@ from ..errors import ProgonError
 
 
 def _registry():
-    from . import cosmic_ray, dotnet, go, gomutants, js, mutmut, php, python, robot, rust, shell, stryker_js, stryker_net
-    adapters = (go.GoAdapter, dotnet.DotnetAdapter, python.PythonAdapter, robot.RobotAdapter, js.JsAdapter,
+    from . import cosmic_ray, dotnet, go, gomutants, js, jvm, mutmut, php, python, robot, rust, shell, stryker_js, stryker_net
+    adapters = (go.GoAdapter, dotnet.DotnetAdapter, python.PythonAdapter, robot.RobotAdapter, js.JsAdapter, jvm.JvmAdapter,
                 gomutants.GomutantsAdapter, stryker_js.StrykerJsAdapter, stryker_net.StrykerNetAdapter,
                 mutmut.MutmutAdapter, cosmic_ray.CosmicRayAdapter, shell.ShellAdapter, rust.RustAdapter,
                 php.PhpAdapter)

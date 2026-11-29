@@ -22,6 +22,7 @@ Only `TimeTest` uses synthetic input (marked there).
 import shutil
 import subprocess
 import tempfile
+import types
 import unittest
 from pathlib import Path
 
@@ -152,6 +153,15 @@ class CopiedTableTest(unittest.TestCase):
                 (directory / junit.JUNIT_TABLE).write_text(row + "\n")
                 with self.assertRaises(ValueError):
                     junit.parse_copied(directory)
+
+
+class JavaFrameTest(unittest.TestCase):
+    def test_a_method_named_by_a_sentence(self):
+        # Spock names a feature method by its sentence: the frame has spaces before the file
+        locate = junit.java_frame()
+        failure = types.SimpleNamespace(classname="sample.spock.CalcSpec", text=(
+            "Condition not satisfied:\n\tat sample.spock.CalcSpec.add fails(CalcSpec.groovy:14)\n"))
+        self.assertEqual(locate(failure), ("sample/spock/CalcSpec.groovy", 14))
 
 
 class GradleTest(unittest.TestCase):

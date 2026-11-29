@@ -1,0 +1,68 @@
+// progon's Gradle init script, passed with --init-script: it changes no file of the project.
+// - Every test task writes its JUnit XML report. When the task retries failed tests (the test-retry plugin's
+//   `retry.maxRetries` above 0), the retries of a test are merged into its one case (flakyFailure, as Surefire writes
+//   them); without retries, cases of one name stay apart (two dynamic tests of one display name are two results).
+// - A task progon narrowed (--tests after it; its selectors come in PROGON_NARROWED_TASKS) does not fail when the
+//   filter matches none of its tests: the run is then "no test executed" when no task had one. Every other task keeps
+//   the project's own policy.
+// - Each finished execution of a test prints one line for the live progress:
+//   PROGON-TEST <SUCCESS|FAILURE|SKIPPED> <task path> <class> > <test name>
+// The listener and the action are classes holding plain values (no closure over the task or the script), as the
+// configuration cache wants them.
+
+class ProgonTestLines implements TestListener {
+    private final String taskPath
+
+    ProgonTestLines(String taskPath) {
+        this.taskPath = taskPath
+    }
+
+    void beforeSuite(TestDescriptor suite) {}
+
+    void afterSuite(TestDescriptor suite, TestResult result) {}
+
+    void beforeTest(TestDescriptor test) {}
+
+    void afterTest(TestDescriptor test, TestResult result) {
+        System.out.println("PROGON-TEST " + result.resultType + " " + taskPath + " " + test.className + " > " + test.name)
+    }
+}
+
+class ProgonNoMatchAllowed implements Action<Task> {
+    void execute(Task task) {
+        ((Test) task).filter.failOnNoMatchingTests = false
+    }
+}
+
+static boolean progonSelects(String selector, Test task) {
+    if (selector.startsWith(":")) {
+        return task.path == selector
+    }
+    if (selector.contains(":")) {
+        return task.path == ":" + selector
+    }
+    return task.name == selector
+}
+
+static boolean progonRetries(Test task) {
+    def retry = task.extensions.findByName("retry")
+    if (retry == null || !retry.hasProperty("maxRetries")) {
+        return false
+    }
+    def value = retry.maxRetries
+    def count = value instanceof Provider ? value.getOrElse(0) : value
+    return count != null && (count as int) > 0
+}
+
+def progonNarrowed = (System.getenv("PROGON_NARROWED_TASKS") ?: "").split(",").findAll { !it.isEmpty() }
+
+gradle.allprojects { project ->
+    project.tasks.withType(Test).configureEach { Test task ->
+        task.reports.junitXml.required = true
+        task.reports.junitXml.mergeReruns.convention(project.provider { progonRetries(task) })
+        task.addTestListener(new ProgonTestLines(task.path))
+        if (progonNarrowed.any { progonSelects(it, task) }) {
+            task.doFirst(new ProgonNoMatchAllowed())
+        }
+    }
+}

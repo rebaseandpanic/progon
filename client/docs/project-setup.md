@@ -182,6 +182,27 @@ runner = "playwright"
 Narrowing: `progon app unit -- test/calc.test.js --test-name-pattern 'adds'`, `progon app e2e -- tests/app.spec.ts:12
 --grep 'title' --project chromium`; the traces and screenshots of failed tests: `progon show <run> --failed`.
 
+JVM (Gradle or Maven, found from the project's files; JUnit 5/6, Kotest, Spock):
+
+```toml
+schema = 1
+root = ".."
+[defaults]
+adapter = "jvm"
+image = "gradle:jdk21"   # or a maven image; the project's ./gradlew or ./mvnw is used when it has one
+network = "grant"
+memory_mib = 3072
+
+[kind.unit]
+
+# Maven's integration tests (Failsafe), read with the unit tests' reports
+[kind.verify.options]
+goals = ["verify"]
+```
+
+Narrowing: Gradle `progon app unit -- :core:test --tests 'pkg.CalcTest.adds'`, Maven `progon app unit -- -Dtest='CalcTest#adds' -pl core`
+(`progon app verify -- -Dit.test='CalcIT'` for one integration test).
+
 Integration kind with Postgres, added to one of the profiles above (any image works the same way; the fixture
 is reachable by its `name` as host name). Kinds do not share `options`: repeat what the stack needs in
 `[kind.integ.options]` (`mode = "pytest"`, `runner = "jest"`) or put it in `[defaults.options]`:

@@ -1,0 +1,36 @@
+progon: build tool gradle
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/9.9.2/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+> Task :kt:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :kt:compileKotlin NO-SOURCE
+> Task :kt:compileJava NO-SOURCE
+> Task :kt:processResources NO-SOURCE
+> Task :kt:classes UP-TO-DATE
+> Task :kt:jar
+> Task :kt:processTestResources NO-SOURCE
+
+> Task :kt:compileTestKotlin
+e: file:///work/repo/kt/src/test/kotlin/sample/kt/Broken.kt:4:23 Unresolved reference 'undefinedCall'.
+
+> Task :kt:compileTestKotlin FAILED
+
+[Incubating] Problems report is available at: file:///work/repo/build/reports/problems/problems-report.html
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':kt:compileTestKotlin' (registered by plugin 'org.jetbrains.kotlin.jvm').
+> A failure occurred while executing org.jetbrains.kotlin.compilerRunner.btapi.BuildToolsApiCompilationWork
+   > Kotlin compiler: UNRESOLVED_REFERENCE
+       Kotlin compiler error
+         Unresolved reference 'undefinedCall'.
+         Location: /work/repo/kt/src/test/kotlin/sample/kt/Broken.kt:4
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+> Get more help at https://help.gradle.org.
+
+BUILD FAILED in 31s
+2 actionable tasks: 2 executed

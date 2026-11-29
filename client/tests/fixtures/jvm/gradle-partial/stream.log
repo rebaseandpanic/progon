@@ -1,0 +1,157 @@
+progon: build tool gradle
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/9.9.2/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+> Task :core:compileJava
+> Task :core:processResources NO-SOURCE
+> Task :core:classes
+> Task :core:compileTestJava
+> Task :core:processTestResources NO-SOURCE
+> Task :core:testClasses
+
+> Task :core:test
+PROGON-TEST FAILURE :core:test sample.CalcTest > addFails()
+
+CalcTest > addFails() FAILED
+    org.opentest4j.AssertionFailedError at CalcTest.java:21
+PROGON-TEST SUCCESS :core:test sample.CalcTest > adds()
+PROGON-TEST FAILURE :core:test sample.CalcTest > flaky()
+
+CalcTest > flaky() FAILED
+    org.opentest4j.AssertionFailedError at CalcTest.java:36
+PROGON-TEST SUCCESS :core:test sample.CalcTest > modeFromTheBuild()
+PROGON-TEST SUCCESS :core:test sample.CalcTest > positive(int)[1]
+PROGON-TEST FAILURE :core:test sample.CalcTest > positive(int)[2]
+
+CalcTest > positive(int) > [2] 2 FAILED
+    org.opentest4j.AssertionFailedError at CalcTest.java:43
+PROGON-TEST SKIPPED :core:test sample.CalcTest > skipped()
+PROGON-TEST FAILURE :core:test sample.CalcTest$Inner > innerFails()
+
+CalcTest > Inner > innerFails() FAILED
+    org.opentest4j.AssertionFailedError at CalcTest.java:55
+PROGON-TEST SUCCESS :core:test sample.SlowTest > slow()
+PROGON-TEST FAILURE :core:test sample.CalcTest > addFails()
+
+CalcTest > addFails() FAILED
+    org.opentest4j.AssertionFailedError at CalcTest.java:21
+PROGON-TEST SUCCESS :core:test sample.CalcTest > flaky()
+PROGON-TEST SUCCESS :core:test sample.CalcTest > positive(int)[1]
+PROGON-TEST FAILURE :core:test sample.CalcTest > positive(int)[2]
+
+CalcTest > positive(int) > [2] 2 FAILED
+    org.opentest4j.AssertionFailedError at CalcTest.java:43
+PROGON-TEST FAILURE :core:test sample.CalcTest$Inner > innerFails()
+
+CalcTest > Inner > innerFails() FAILED
+    org.opentest4j.AssertionFailedError at CalcTest.java:55
+
+14 tests completed, 7 failed, 1 skipped
+
+> Task :core:test FAILED
+> Task :kt:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :kt:compileKotlin NO-SOURCE
+> Task :kt:compileJava NO-SOURCE
+> Task :kt:processResources NO-SOURCE
+> Task :kt:classes UP-TO-DATE
+> Task :kt:jar
+> Task :kt:processTestResources NO-SOURCE
+> Task :twin:compileJava NO-SOURCE
+> Task :twin:processResources NO-SOURCE
+> Task :twin:classes UP-TO-DATE
+
+> Task :twin:compileTestJava FAILED
+/work/repo/twin/src/test/java/sample/Broken.java:5: error: cannot find symbol
+        undefinedCall();
+        ^
+  symbol:   method undefinedCall()
+  location: class Broken
+1 error
+
+> Task :twin:processTestResources NO-SOURCE
+> Task :libs:deep:compileJava NO-SOURCE
+> Task :libs:deep:processResources NO-SOURCE
+> Task :libs:deep:classes UP-TO-DATE
+> Task :libs:deep:compileTestJava
+> Task :libs:deep:processTestResources NO-SOURCE
+> Task :libs:deep:testClasses
+
+> Task :libs:deep:test FAILED
+PROGON-TEST FAILURE :libs:deep:test sample.deep.DeepTest > deepFails()
+
+DeepTest > deepFails() FAILED
+    org.opentest4j.AssertionFailedError at DeepTest.java:16
+PROGON-TEST SUCCESS :libs:deep:test sample.deep.DeepTest > deepPasses()
+
+2 tests completed, 1 failed
+
+> Task :kt:compileTestKotlin
+> Task :kt:compileTestJava NO-SOURCE
+> Task :kt:testClasses UP-TO-DATE
+
+> Task :kt:test FAILED
+PROGON-TEST SUCCESS :kt:test sample.kt.CalcSpec > adds
+PROGON-TEST FAILURE :kt:test sample.kt.CalcSpec > add fails
+
+CalcSpec > add fails FAILED
+    org.opentest4j.AssertionFailedError at CalcSpec.kt:14
+PROGON-TEST SKIPPED :kt:test sample.kt.CalcSpec > skipped
+PROGON-TEST FAILURE :kt:test sample.kt.CalcSpec > nested fails
+
+CalcSpec > nested > nested fails FAILED
+    org.opentest4j.AssertionFailedError at CalcSpec.kt:24
+
+4 tests completed, 2 failed, 1 skipped
+
+[Incubating] Problems report is available at: file:///work/repo/build/reports/problems/problems-report.html
+
+FAILURE: Build completed with 4 failures.
+
+1: Task failed with an exception.
+-----------
+* What went wrong:
+Execution failed for task ':core:test'.
+> There were failing tests. See the report at: file:///work/repo/core/build/reports/tests/test/index.html
+
+* Try:
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+==============================================================================
+
+2: Task failed with an exception.
+-----------
+* What went wrong:
+Execution failed for task ':twin:compileTestJava' (registered by plugin class 'org.gradle.api.plugins.JavaBasePlugin').
+> Compilation failed; see the compiler output below.
+  /work/repo/twin/src/test/java/sample/Broken.java:5: error: cannot find symbol
+          undefinedCall();
+          ^
+    symbol:   method undefinedCall()
+    location: class Broken
+  1 error
+
+* Try:
+> Check your code and dependencies to fix the compilation error(s)
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+==============================================================================
+
+3: Task failed with an exception.
+-----------
+* What went wrong:
+Execution failed for task ':libs:deep:test'.
+> There were failing tests. See the report at: file:///work/repo/libs/deep/build/reports/tests/test/index.html
+
+* Try:
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+==============================================================================
+
+4: Task failed with an exception.
+-----------
+* What went wrong:
+Execution failed for task ':kt:test'.
+> There were failing tests. See the report at: file:///work/repo/kt/build/reports/tests/test/index.html
+
+* Try:
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+==============================================================================
+
+BUILD FAILED in 57s
+9 actionable tasks: 9 executed

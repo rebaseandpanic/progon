@@ -1,0 +1,5 @@
+1	./core/target/failsafe-reports/TEST-sample.CalcIT.xml
+2	./core/target/surefire-reports/TEST-sample.CalcTest.xml
+3	./core/target/surefire-reports/TEST-sample.SlowTest.xml
+4	./spock/target/surefire-reports/TEST-sample.spock.CalcSpec.xml
+5	./twin/target/surefire-reports/TEST-sample.CalcTest.xml

@@ -48,6 +48,9 @@ PROGON = CLIENT / "bin" / "progon"
 QUOTA_WAIT = 3600
 VERSION_MARK = "e2e-version:"
 # A whole version as tools print it: `1.2`, `v26.13.1`, `go1.27.4`, `0.5.12-2`, `1.0.0-beta.1+abc`.
+# A pre-release (a milestone, a release candidate, an early access build, a snapshot): not what a row with `stable`
+# (a tool raised to its latest stable release) may print.
+PRE_RELEASE_RE = re.compile(r"[-.](?:M\d+|RC\d*|alpha|beta|ea|SNAPSHOT)(?:[-.+]|\d|$)", re.IGNORECASE)
 VERSION_RE = re.compile(r"^(?:v|go)?\d+(?:\.\d+)+(?:[-+~][0-9A-Za-z.+~-]*)?$")
 STARTED = re.compile(r"^started (\S+) in the background$")
 SUMMARY_HEAD = re.compile(r"^progon \S+ \S+: (.+)$")
@@ -61,7 +64,8 @@ WORKSPACE_KEYS = {"copy", "file", "line", "text"}
 ROW_KEYS = {"kind", "args", "verdict", "exit", "passed", "failed", "skipped", "min_passed", "failure", "skip",
             "failed_stages", "stage_reason", "versions", "statuses", "killed_lines", "timeout_lines",
             "survived_lines", "survived_allowed", "absent_lines", "absent_files", "known", "note", "selection",
-            "scope", "scope_names", "killed_names", "stages", "functions", "suite_min_passed", "test", "baseline"}
+            "scope", "scope_names", "killed_names", "stages", "functions", "suite_min_passed", "test", "baseline", "console",
+            "stable"}
 BASELINE_KEYS = {"holds", "fail_to_pass", "failed_without"}
 STAGE_STATES = ("ok", "fail", "absent")
 FAILURE_KEYS = {"name", "suite", "file", "line", "message", "detail"}
@@ -125,10 +129,12 @@ def parse_expectations(document, where):
         if not isinstance(row.get("exit"), int):
             raise SetError("%s: `exit` is required" % here)
         for key in ("args", "versions", "killed_lines", "timeout_lines", "survived_lines", "survived_allowed",
-                    "absent_lines", "absent_files", "failed_stages", "scope", "scope_names", "killed_names"):
+                    "absent_lines", "absent_files", "failed_stages", "scope", "scope_names", "killed_names", "console"):
             _strings(row, key, here)
         if "baseline" in row:
             _check_keys(row["baseline"], BASELINE_KEYS, here + ": baseline")
+        if "stable" in row and not isinstance(row["stable"], bool):
+            raise SetError("%s: `stable` must be true or false" % here)
         if "selection" in row and not isinstance(row["selection"], str):
             raise SetError("%s: `selection` must be a string" % here)
         for function, where in row.get("functions", {}).items():
@@ -319,12 +325,30 @@ def _on(wanted, place):
 
 
 def _has_version(tool, found):
-    """Whether the run printed `tool` with a whole version, not a diagnostic that holds a number."""
+    """Whether the run printed `tool` with a whole version, not a diagnostic that holds a number. `tool VERSION` (a
+    pinned project's own version of a tool) wants that version exactly."""
+    tool, _, exact = tool.partition(" ")
     for value in found:
         name, _, version = value.partition(" ")
-        if name == tool and VERSION_RE.match(version.strip()):
+        if name == tool and VERSION_RE.match(version.strip()) and (not exact or version.strip() == exact.strip()):
             return True
     return False
+
+
+def _pre_releases(found):
+    return ["versions: %s is a pre-release" % value for value in found
+            if PRE_RELEASE_RE.search(value.partition(" ")[2])]
+
+
+def console_lines(results):
+    """The text of the test consoles (`<adapter>/stream.log`) under a run's results."""
+    texts = []
+    for path in sorted(Path(results).glob("*/stream.log")):
+        try:
+            texts.append(path.read_text(errors="replace"))
+        except OSError:
+            continue
+    return "\n".join(texts)
 
 
 def compare(row, report, exit_code, summary, found_versions):
@@ -410,6 +434,8 @@ def compare(row, report, exit_code, summary, found_versions):
     for tool in row.get("versions", []):
         if not _has_version(tool, found_versions):
             problems.append("versions: the run printed no version of %s" % tool)
+    if row.get("stable"):
+        problems += _pre_releases(found_versions)
     return problems
 
 
@@ -432,6 +458,14 @@ def _compare_baseline(row, report):
         problems.append("baseline: expected %d failed without the patch, got %s" % (
             wanted["failed_without"], (got.get("without") or {}).get("failed")))
     return problems
+
+
+def compare_console(row, results):
+    """The lines a row wants in the test console (`console`) that it lacks: what the test step itself did (the
+    build tool it ran), not what the preparation printed."""
+    text = console_lines(results)
+    return ["console: no line %r in the test console" % wanted for wanted in row.get("console", [])
+            if not any(line.strip() == wanted for line in text.splitlines())]
 
 
 def _fail_line(test):
@@ -1085,6 +1119,7 @@ def collect(runs_dir, project, row, run_id, adapter, source=None, hosts=None):
         state = {}
     problems = (unreadable + identity(row, project, run_id, report, state, adapter, source, hosts)
                 + compare(row, report, state.get("exit"), summary, found)
+                + compare_console(row, run_dir / "results")
                 + (compare_native(adapter, report, run_dir / "results", row) if report is not None else []))
     known, problems = split_known(row, problems)
     problems += known_evidence(row, report) if known else []

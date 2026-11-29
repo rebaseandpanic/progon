@@ -41,7 +41,7 @@ packages = ["progon", "progon.adapters", "progon.docs"]
 
 [tool.setuptools.package-data]
 "progon.docs" = ["*.md"]
-"progon.adapters" = ["*.awk", "*.js", "*.mjs", "*.cjs"]
+"progon.adapters" = ["*.awk", "*.js", "*.mjs", "*.cjs", "*.gradle"]
 
 [tool.setuptools.dynamic]
 version = { attr = "progon.VERSION" }

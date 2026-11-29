@@ -232,7 +232,8 @@ def java_frame(roots=(), base=None):
     """
     def frames(classname):
         # Java 9+ may prefix the class with its class loader and module: `app//pkg.Class`, `java.base/java.x.Y`.
-        return re.compile(r"^\s*at (?:[^\s/()]*/){0,2}%s\.[\w$<>]+\(([\w$-]+\.(?:java|kt|groovy|scala)):(\d+)\)"
+        # the method may hold spaces: a Spock feature method is named by its sentence
+        return re.compile(r"^\s*at (?:[^\s/()]*/){0,2}%s\.[^()\n]+?\(([\w$-]+\.(?:java|kt|groovy|scala)):(\d+)\)"
                           % classname, re.MULTILINE)
 
     def locate(failure):
@@ -298,10 +299,39 @@ def copy_fragment(globs, report="$R"):
     ]
 
 
-def parse_copied(report_dir, **kwargs):
+def find_clear_fragment(find_args):
+    """A runner line that removes the files `find . -type f <find_args>` lists (reports of earlier runs in the
+    snapshot)."""
+    return "find . -type f %s -exec rm -f {} +" % " ".join(find_args)
+
+
+def find_copy_fragment(find_args, report="$R", keep=None):
+    """As `copy_fragment`, for the files `find . -type f <find_args>` lists: the reports of every module of a build,
+    at any depth (POSIX sh has no `**`), those for which the shell condition `keep` (on `$j`) holds when given. A
+    `find` that fails (a directory it cannot read) is listed in `junit-failed.txt` with its messages: the reports it
+    found may not be all of them."""
+    lines = copy_fragment([], report)
+    loop = lines.index("for j in ; do")
+    listing = '%s/junit-found.txt' % report
+    errors = '%s/junit-find.err' % report
+    lines[loop:loop + 1] = [
+        "if ! find . -type f %s > \"%s.raw\" 2> \"%s\"; then { printf 'find failed:'; tr '\\n' ' ' < \"%s\"; "
+        "printf '\\n'; } >> \"%s/%s\"; fi" % (" ".join(find_args), listing, errors, errors, report, JUNIT_FAILED),
+        "LC_ALL=C sort \"%s.raw\" > \"%s\"" % (listing, listing),
+        "while IFS= read -r j; do"]
+    lines[lines.index("done")] = 'done < "%s"' % listing
+    if keep:
+        test = '  if [ -f "$j" ] && [ ! -L "$j" ]; then'
+        lines[lines.index(test)] = '  if [ -f "$j" ] && [ ! -L "$j" ] && %s; then' % keep
+    return lines
+
+
+def parse_copied(report_dir, kwargs_for=None, by_file=False, **kwargs):
     """(tests, paths) of the files `copy_fragment` copied: the parsed tests (as by `parse_files`) and the workdir paths
-    they came from, in order. A row that is not `<n><TAB><path>` with n a positive number naming a regular file of
-    `junit/`, a file the runner could not copy, or an invalid file, raises ValueError."""
+    they came from, in order. `kwargs_for(path)`, when given, adds options for the file that came from `path` (a hook
+    that depends on the file's module). A row that is not `<n><TAB><path>` with n a positive number naming a regular
+    file of `junit/`, a file the runner could not copy, or an invalid file, raises ValueError. With `by_file`, the
+    tests come as [(path, tests of that file)] instead."""
     report_dir = Path(report_dir)
     failed = report_dir / JUNIT_FAILED
     lost = [l for l in failed.read_text(errors="replace").splitlines() if l] if failed.is_file() else []
@@ -316,7 +346,13 @@ def parse_copied(report_dir, **kwargs):
         if not COPIED_NUMBER_RE.match(number) or not path or local.is_symlink() or not local.is_file():
             raise ValueError("%s: not a row of a copied JUnit file: %r" % (table, row))
         files.append((local, path))
-    return _parse_all(files, kwargs), [path for _, path in files]
+    if kwargs_for is None and not by_file:
+        return _parse_all(files, kwargs), [path for _, path in files]
+    per_file = [(path, _parse_all([(local, path)], dict(kwargs, **(kwargs_for(path) if kwargs_for else {}))))
+                for local, path in files]
+    if by_file:
+        return per_file, [path for _, path in files]
+    return [t for _, tests in per_file for t in tests], [path for _, path in files]
 
 
 # --- Live progress from the console ----------------------------------------------------------------------------------

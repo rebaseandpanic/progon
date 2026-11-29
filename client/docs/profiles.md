@@ -844,6 +844,76 @@ are copied into the run's results and named by `progon show <run> --failed` (`at
 part's under that part's run), never in the summary; a flaky test's failed attempt's are in the results too, and
 `progon show <run> <test>` names them.
 
+## JVM adapter keys
+
+Gradle or Maven (Surefire and Failsafe) running tests on the JUnit Platform: JUnit 5/6, Kotest, Spock 2. The results
+are every JUnit XML file (`TEST-*.xml`) the run wrote, wherever the build puts it (`build/test-results/**`,
+`target/surefire-reports`, `target/failsafe-reports`, a configured directory), at any depth; the JDK is the image's.
+
+`[kind.X.options]`:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `build` | found from `workdir` | `"gradle"` (a `settings.gradle(.kts)` or `build.gradle(.kts)`) or `"maven"` (a `pom.xml`), in the snapshot's files (with each source's `dest` and `exclude`); a directory with both or neither needs it set |
+| `wrapper` | `"auto"` | `"auto"`: the project's `./gradlew` / `./mvnw` when it has one (run through `sh`: an executable bit lost in a checkout does not matter), else the image's `gradle` / `mvn`; `true` the wrapper (missing, the run fails), `false` the image's tool. The console's first line names the one the run used (`progon: build tool ./gradlew`) |
+| `tasks` | `["test"]` | Gradle tasks (`["test", "integrationTest"]`); narrowing task paths replace them |
+| `goals` | `["test"]` | Maven goals or phases (`["verify"]` runs Failsafe too; its reports are read with Surefire's) |
+| `args` | `[]` | extra arguments of the build tool |
+
+`[kind.X.selection]`: `allow` (`"tests"`, `"modules"`; both by default).
+Narrowing in the build's own terms; an empty pattern or module list is refused (it would select everything):
+- Gradle: task paths and `--tests PATTERN` (a bare pattern is `--tests`; `Class#method` is taken as `Class.method`).
+  Patterns narrow the task paths written right before them: `-- :core:test :twin:test --tests 'pkg.Calc*'` narrows
+  both, `-- :core:test --tests A :twin:test --tests B` each its own; patterns before the first task path narrow every
+  task of the run (the profile's `tasks` when no path is given). progon writes each task's patterns after it, as Gradle
+  applies an option to the task before it.
+  Kotest registers its tests while a spec runs, after Gradle's filter: `--tests` selects a spec class, not one of its
+  tests (`--tests 'pkg.CalcSpec.add fails'` matches nothing: "no test executed").
+- Maven: `-Dtest=PATTERNS` (a bare pattern joins it) selects Surefire's tests and no integration test (Failsafe is
+  skipped, `-DskipITs`); `-Dit.test=PATTERNS` selects Failsafe's and no unit test (Surefire gets `-Dtest=!*`); both
+  select both. `-pl MODULES`, with `-am` only next to it.
+
+A selection that matches no test is "no test executed", never green.
+
+How it runs:
+- Gradle: `--no-daemon --console=plain --continue --init-script <progon's>`: every module's tests run although one
+  fails; the init script, written outside the project, changes no file of it. Every test task writes its JUnit report.
+  A task that retries (the test-retry plugin's `retry.maxRetries` above 0) merges a test's retries into its one case
+  (`reports.junitXml.mergeReruns`, as a convention the project's own setting overrides); without retries, cases of one
+  name stay apart. A task progon narrowed may match no test (`filter.failOnNoMatchingTests = false`, set when the task
+  starts, so after the project's own setting); every other task keeps the project's policy, and a filter of the
+  project's own that matches nothing fails its run as the project wants. Each finished test prints one line for the
+  live progress (a `TestListener` class: no closure, as the configuration cache wants; Gradle 6.8 or later). The
+  project's own test configuration (filters, system properties, retry plugins) stays as it is. `GRADLE_USER_HOME` is in
+  the run's scratch directory.
+- Maven: `-B -fae -Dmaven.test.failure.ignore=true`, `-Dsurefire.failIfNoSpecifiedTests=false` and Failsafe's
+  alike, with the local repository (`-Dmaven.repo.local`) and `MAVEN_USER_HOME` in the run's scratch directory: a failed
+  test stops neither the build's later phases (Failsafe) nor the other modules; the verdict comes from the reports.
+  What Maven then only logs is read from the console and fails the run: a fork's timeout, more flaky tests than the
+  project's `failOnFlakeCount`.
+- A test retried by the build (Gradle's test-retry plugin, Surefire's `rerunFailingTestsCount`) that passed on a retry
+  is a pass, `flaky`, with its attempts; one that failed on every attempt is one failure. In a report with a retried
+  test, passed cases of one class and name are one result (test-retry reruns a whole parameterized method, passed
+  iterations included); elsewhere every case is a result of its own. Surefire writes a Spock data-driven feature
+  itself as a case: it counts as a passed test.
+- A test source the compiler rejects is a `(build)` failure at the place it names (javac, kotlinc, groovyc), the
+  module's suite; the modules that built keep their results. A build that fails before its tests (a task or module
+  that does not exist) is an infrastructure failure with the log's tail.
+- A step that failed for another reason than its tests or a compilation (a dependency that cannot be resolved, a test
+  JVM that crashed or timed out, a filter of the project's own that matches nothing) is a failed stage with the build's
+  own words, next to the other modules' test results: the run is not green, and its verdict says why.
+- A failure's place is the frame of the test's class in its stack, as the path from the repository root of the source
+  file in the module that wrote the report (the innermost module directory holding it; the root project's own sources
+  too): the file of that package path, else the one file of that name in the module (Kotlin may leave out the package's
+  common directories); never another module's file: without one, the frame's package path as it is.
+
+Live progress: Gradle per test (one line per finished execution, the last one of a retried test is its outcome: a
+retry that passed takes it out of the failures; with many classes the counts are written every few tests); Maven per
+test class, the class with its module (Surefire prints a line when a class is done; a nested class counts in its outer
+one; the rerun of a class's failed tests moves the ones it passed to passed) and per failed test. With a parallel
+Maven reactor (`-T`) the lines of two modules interleave and a class may be counted under the other. Neither build
+tells the number of tests ahead.
+
 ## Shell adapter
 
 Shell scripts as tests (`adapter = "shell"`): each script runs in `workdir`, one after another, with `sh <script>`;

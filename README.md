@@ -142,7 +142,7 @@ Every key and option: [client/docs/profiles.md](client/docs/profiles.md).
 | JS/TS | ✅ Vitest, Jest, Node test runner, Playwright Test · 🗓 Mocha, Deno, Bun | ✅ StrykerJS (diff, incremental) |
 | Python | ✅ unittest, pytest, Robot Framework | ✅ mutmut (diff by changed functions), Cosmic Ray (diff, incremental) |
 | Anything else | ✅ shell adapter: exit code, TAP or JUnit XML (the reports of Gradle, Maven Surefire, cargo-nextest, PHPUnit, CTest and the Node test runner are read with their retries, todo and disabled tests) | — |
-| JVM (Java, Kotlin) | 🗓 Gradle, Maven (JUnit 5/6, Kotest, Spock) | 🗓 PIT |
+| JVM (Java, Kotlin, Groovy) | ✅ Gradle, Maven Surefire and Failsafe (JUnit 5/6, Kotest, Spock 2) | 🗓 PIT |
 | Rust | ✅ cargo-nextest (with `cargo test --doc` for doctests), `cargo test` | 🗓 cargo-mutants (diff) |
 | PHP | ✅ PHPUnit, Pest | 🗓 Infection (diff) |
 | Ruby | 🗓 RSpec, Minitest | |
