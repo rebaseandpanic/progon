@@ -151,6 +151,17 @@ class CompareTest(unittest.TestCase):
         four = test("DivideTheory(a: 4, b: 2, expected: 3)", model.FAILED)
         self.assertFalse(check._matches(fourteen, {"name": "DivideTheory*4*2*3*"}))
         self.assertTrue(check._matches(four, {"name": "DivideTheory*4*2*3*"}))
+        for other in ("a: -4, b: 2, expected: 3", "a: 40, b: 2, expected: 3", "a: 4, b: 20, expected: 3",
+                      "a: 4, b: 2, expected: 30", "a: 4.5, b: 2, expected: 3", "a: 4, b: -2, expected: 3"):
+            with self.subTest(other=other):
+                self.assertFalse(check._matches(test("DivideTheory(%s)" % other, model.FAILED),
+                                                {"name": "DivideTheory*4*2*3*"}))
+
+    def test_a_marker_is_not_part_of_another_failures_message(self):
+        theory = test("DivideTheory(4, 2, 3)", model.FAILED, message="System.DivideByZeroException : e2e-divide-by-zero")
+        problems = compare(row(failure=[{"name": "DivideTheory*4*2*3*", "message": "e2e-theory"}]), report([theory]),
+                           summary="")
+        self.assertTrue(any(p.startswith("failure DivideTheory*4*2*3*: first message line") for p in problems), problems)
 
     def test_a_name_pattern_holds_the_values_of_the_case(self):
         cases = [test("DivideTheory(a: 6, b: 2, expected: 3)", model.FAILED), test("DivideTheory(4,2,3)", model.FAILED)]
@@ -212,16 +223,34 @@ class CompareTest(unittest.TestCase):
         problems = compare(row(verdict="GREEN", exit=0), report(mutants=mutants), exit_code=0, summary=line)
         self.assertEqual([p.split(":")[0] for p in problems], ["summary mutation"])
         head = "progon demo mutation: GREEN (vm1, 3s)\n"
+        right = "mutation: score 50.0%, 1 killed, 1 survived, 0 timeout, 0 no coverage"  # as model.md defines it
+        not_run = "mutation: not run, tests failed in the tool's initial test run"
         for case, summary in (("no line", head),
-                               ("not run, while mutants were measured",
-                                head + "mutation: not run, tests failed in the tool's initial test run\n"),
-                               ("another score", head + mutation_line(mutants).replace("score ", "score 9") + "\n"),
-                               ("the line twice", head + (mutation_line(mutants) + "\n") * 2)):
+                               ("not run, while mutants were measured", head + not_run + "\n"),
+                               ("another score", head + right.replace("50.0%", "75.0%") + "\n"),
+                               ("the counts swapped", head + right.replace("1 killed, 1 survived", "1 survived, 1 killed") + "\n"),
+                               ("another count", head + right.replace("1 killed", "2 killed") + "\n"),
+                               ("the line twice", head + (right + "\n") * 2)):
             with self.subTest(case):
                 problems = compare(row(verdict="GREEN", exit=0), report(mutants=mutants), exit_code=0, summary=summary)
                 self.assertEqual([p.split(":")[0] for p in problems], ["summary mutation"])
         self.assertEqual(compare(row(verdict="GREEN", exit=0), report(mutants=mutants), exit_code=0,
-                                 summary=head + mutation_line(mutants) + "\n"), [])
+                                 summary=head + right + "\n"), [])
+        # the tool's initial test run failed: "not run" when nothing was measured, also with no mutation section;
+        # the counts when mutants were measured all the same
+        initial = test("(initial test run)", model.FAILED, rawStatus="initial-run", message="tests failed")
+        fail_line = "FAIL s (initial test run): tests failed\n"
+        for case, mutation, summary, ok in (
+                ("not run, no section", None, head + fail_line + not_run + "\n", True),
+                ("no line, no section", None, head + fail_line, False),
+                ("counts, no section", None, head + fail_line + right + "\n", False),
+                ("measured", mutants, head + fail_line + right + "\n", True),
+                ("not run, while measured", mutants, head + fail_line + not_run + "\n", False)):
+            with self.subTest(case):
+                data = report([initial], mutants=mutation)
+                problems = [p for p in compare(row(verdict="GREEN", exit=0), data, exit_code=0, summary=summary)
+                            if p.startswith("summary mutation")]
+                self.assertEqual(problems == [], ok, problems)
 
     def test_no_report_is_a_mismatch(self):
         self.assertEqual(check.compare(row(), None, None, "", []), ["no report: the run left no report.json (exit None)"])
@@ -462,6 +491,15 @@ class NativeReportTest(unittest.TestCase):
         self.assertEqual(check.compare_native("mutmut", report(mutants=[mutant("Survived", 4, file="m.py",
                                                                                ident="m.x_a__mutmut_1")]), self.results),
                          ["mutmut places: the tool's own places (located.json) are not in the run's results"])
+
+    def test_a_mutmut_mutant_is_inside_its_function_by_the_design(self):
+        functions = {"m.x_a": "m.py:1-6", "m.x_b": "m.py:9-14"}
+        expected = row(verdict="GREEN", exit=0, functions=functions)
+        # the tool's own places and the report agree on line 12, a line of another function
+        moved = [mutant("Survived", 12, file="m.py", ident="m.x_a__mutmut_1"),
+                 mutant("Killed", 0, file="m.py", ident="m.x_b__mutmut_1")]  # line 0 of its name's file: the known defect
+        problems = compare(expected, report(mutants=moved), exit_code=0, summary=mutation_summary(moved))
+        self.assertEqual(problems, ["functions: mutants of m.x_a outside m.py:1-6: Survived at m.py:12"])
 
     def test_mutmut_places_are_the_tools_own(self):
         self.write("mutmut/results.txt", "    m.x_a__mutmut_1: survived\n    m.x_a__mutmut_2: killed\n"
@@ -729,17 +767,28 @@ class SetTest(unittest.TestCase):
         self.assertTrue(any(line.startswith("ok   demo") for line in lines), lines)  # the other row is in the table
 
     def test_run_files_of_another_shape_are_their_rows_mismatch(self):
-        for name, text in (("report.json", "[]"), ("state.json", "[]"), ("report.json", None)):
+        def broken(change):
+            def text(data):
+                change(data)
+                return json.dumps(data)
+            return text
+        cases = (("report.json", "[]"), ("state.json", "[]"),
+                 ("report.json", broken(lambda d: d.update(stages=None))),
+                 ("report.json", broken(lambda d: d.update(stages=[{"status": "ok"}]))),
+                 ("report.json", broken(lambda d: d["results"]["tests"].append({}))),
+                 ("report.json", broken(lambda d: d.update(mutation={"mutants": [mutant("Killed", 3)]})
+                                        or d["mutation"]["mutants"][0]["location"]["start"].pop("line"))),
+                 ("report.json", broken(lambda d: d.update(mutation={"mutants": [mutant("Killed", 3)]})
+                                        or d["mutation"]["mutants"][0]["location"]["start"].update(line=None))))
+        for name, text in cases:
             with self.subTest(file=name, text=text):
                 for run_dir in self.runs.iterdir():
                     shutil.rmtree(run_dir)
                 self.calls.clear()
                 self.finished("r1", report(MIXED, vm="vm1", run_id="r1"), 1)
                 self.finished("r2", report(MIXED, vm="vm2", run_id="r2"), 1)
-                if text is None:  # a report whose stages are not a list
-                    data = json.loads((self.runs / "r1" / "report.json").read_text())
-                    data["stages"] = None
-                    text = json.dumps(data)
+                if callable(text):  # a report with a field of another shape
+                    text = text(json.loads((self.runs / "r1" / "report.json").read_text()))
                 (self.runs / "r1" / name).write_text(text)
                 code, lines = self.run_set([row(failed=1), row(failed=1)], self.started("r1", "r2"))
                 self.assertEqual(code, 1)

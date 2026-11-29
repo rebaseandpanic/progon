@@ -41,7 +41,7 @@ E2E = REPO / "e2e"
 sys.path.insert(0, str(CLIENT))
 
 from progon import model, store  # noqa: E402  (the checkout's client, the one the runs use)
-from progon.summary import MAX_FAILURE_LINES, MEASURED, SPECIAL_RAW_STATUSES, mutation_line  # noqa: E402
+from progon.summary import MAX_FAILURE_LINES, SPECIAL_RAW_STATUSES  # noqa: E402
 NOT_RUN_LINE = "mutation: not run, tests failed in the tool's initial test run"
 
 PROGON = CLIENT / "bin" / "progon"
@@ -61,7 +61,7 @@ WORKSPACE_KEYS = {"copy", "file", "line", "text"}
 ROW_KEYS = {"kind", "args", "verdict", "exit", "passed", "failed", "skipped", "min_passed", "failure", "skip",
             "failed_stages", "stage_reason", "versions", "statuses", "killed_lines", "timeout_lines",
             "survived_lines", "survived_allowed", "absent_lines", "absent_files", "known", "note", "selection",
-            "scope", "scope_names", "killed_names", "stages"}
+            "scope", "scope_names", "killed_names", "stages", "functions"}
 STAGE_STATES = ("ok", "fail", "absent")
 FAILURE_KEYS = {"name", "suite", "file", "line", "message", "detail"}
 SKIP_KEYS = {"name", "suite", "reason"}
@@ -127,6 +127,9 @@ def parse_expectations(document, where):
             _strings(row, key, here)
         if "selection" in row and not isinstance(row["selection"], str):
             raise SetError("%s: `selection` must be a string" % here)
+        for function, where in row.get("functions", {}).items():
+            if not isinstance(where, str) or not re.fullmatch(r".+:\d+-\d+", where):
+                raise SetError("%s: functions.%s must be `file:first-last`" % (here, function))
         for name, state in row.get("stages", {}).items():
             if state not in STAGE_STATES:
                 raise SetError("%s: stage %s: expected one of %s, got %r" % (here, name, ", ".join(STAGE_STATES), state))
@@ -270,9 +273,9 @@ def _pattern(text):
     for part in text.split("*"):
         piece = re.escape(part)
         if part[:1].isdigit():
-            piece = r"(?<!\d)" + piece
+            piece = r"(?<![\d.+-])" + piece  # not the 4 of 14, -4 or 1.4
         if part[-1:].isdigit():
-            piece += r"(?!\d)"
+            piece += r"(?![\d.])"  # not the 4 of 40 or 4.5
         parts.append(piece)
     return re.compile(".*".join(parts), re.S)
 
@@ -419,16 +422,41 @@ def _compare_summary(row, report, summary):
             ["missing %r" % l for l in missing] + ["not in the report %r" % l for l in extra]
             or ["another order"]))
     mutants = _mutants(report)
-    if (report or {}).get("mutation") is not None:
-        # the one form the report calls for: "not run" only when the tool's initial test run failed and no mutant
-        # was measured, else the counts and score of the report's mutants
-        initial = any(t.get("rawStatus") == "initial-run" for t in failures)
-        measured = any(m.get("status") in MEASURED for m in mutants)
-        shown = [l for l in lines if l.startswith("mutation:")]
-        expected = (NOT_RUN_LINE if initial and not measured else mutation_line(mutants))
-        if shown != [expected]:
-            problems.append("summary mutation: expected %r, got %s" % (expected, " | ".join(map(repr, shown)) or "none"))
+    # the one form the report calls for: "not run" when the tool's initial test run failed and no mutant was measured
+    # (with or without a mutation section), else the counts and score of the report's mutants, else none
+    initial = any(t.get("rawStatus") == "initial-run" for t in failures)
+    measured = any(m.get("status") in MEASURED for m in mutants)
+    shown = [l for l in lines if l.startswith("mutation:")]
+    if initial and not measured:
+        expected = [NOT_RUN_LINE]
+    elif (report or {}).get("mutation") is not None:
+        expected = [expected_mutation_line(mutants)]
+    else:
+        expected = []
+    if shown != expected:
+        problems.append("summary mutation: expected %s, got %s" % (" | ".join(map(repr, expected)) or "none",
+                                                                    " | ".join(map(repr, shown)) or "none"))
     return problems
+
+
+MEASURED = ("Killed", "Survived", "Timeout", "NoCoverage")
+
+
+def expected_mutation_line(mutants):
+    """The summary's mutation line as client/docs/model.md defines its counts and score, written here, not by the
+    renderer it checks: score = 100 × (Killed + Timeout) / (Killed + Timeout + Survived + NoCoverage), `n/a`
+    without a measured mutant; the mutants not measured (Pending, CompileError, RuntimeError) counted after."""
+    counts = Counter(m.get("status") for m in mutants)
+    detected, undetected = counts["Killed"] + counts["Timeout"], counts["Survived"] + counts["NoCoverage"]
+    score = "%.1f%%" % (100.0 * detected / (detected + undetected)) if detected + undetected else "n/a"
+    text = ("mutation: score %s, %d killed, %d survived, %d timeout, %d no coverage"
+            % (score, counts["Killed"], counts["Survived"], counts["Timeout"], counts["NoCoverage"]))
+    unmeasured = counts["Pending"] + counts["CompileError"] + counts["RuntimeError"]
+    if unmeasured:
+        text += ", %d not measured" % unmeasured
+        if counts["CompileError"] + counts["RuntimeError"]:
+            text += " (the tool's errors: progon show <run> --errors)"
+    return text
 
 
 def _compare_mutants(row, report):
@@ -459,6 +487,16 @@ def _compare_mutants(row, report):
     for wanted in row.get("absent_files", []):
         if any(same_path(wanted, p.rpartition(":")[0]) for p in tried):
             problems.append("absent_files: a mutant in %s, outside what the run selects" % wanted)
+    for function, where in sorted(row.get("functions", {}).items()):
+        # a mutmut mutant of a function (`<function>__mutmut_<n>`) is inside it, from the function's lines in the
+        # design, not from the places the run gives; one at line 0 of the file its name makes is the known defect's
+        # (the known defect of killed mutmut mutants without a place, told apart by the mutmut places check)
+        wrong = Counter("%s at %s" % (m.get("status"), _place(m)) for m in mutants
+                        if (m.get("id") or "").startswith(function + "__mutmut_") and not _in_scope(where, m)
+                        and (m.get("file"), (m.get("location") or {}).get("start", {}).get("line"))
+                        != (_name_file(m.get("id") or ""), 0))
+        if wrong:
+            problems.append("functions: mutants of %s outside %s: %s" % (function, where, _listed(wrong)))
     ran = [m for m in mutants if m.get("status") not in NOT_RUN]
     if "scope" in row:  # every mutant that ran is inside what the row selects, as the row's design says
         outside = Counter("%s %s" % (_place(m), m.get("status")) for m in ran
@@ -942,16 +980,32 @@ def start(project, row, profile, env, run=subprocess.run):
 
 
 def _read_report(path):
-    """report.json of the shape the comparison reads (client/docs/model.md); ValueError for another."""
+    """report.json of the shape the comparison reads (client/docs/model.md); ValueError, naming the field, for
+    another."""
     report = model.read_report(path)
-    if not (isinstance(report, dict) and isinstance(report.get("meta"), dict) and isinstance(report.get("stages"), list)
-            and all(isinstance(s, dict) for s in report["stages"]) and isinstance(report.get("results"), dict)
-            and isinstance(report["results"].get("tests"), list)
-            and all(isinstance(t, dict) for t in report["results"]["tests"])
-            and (report.get("mutation") is None or (isinstance(report["mutation"], dict)
-                                                    and isinstance(report["mutation"].get("mutants"), list)
-                                                    and all(isinstance(m, dict) for m in report["mutation"]["mutants"])))):
-        raise ValueError("not a report of the shape client/docs/model.md gives")
+
+    def need(condition, what):
+        if not condition:
+            raise ValueError("not a report of the shape client/docs/model.md gives: %s" % what)
+
+    need(isinstance(report, dict) and isinstance(report.get("meta"), dict), "meta")
+    need(isinstance(report.get("stages"), list), "stages")
+    for index, stage in enumerate(report["stages"]):
+        need(isinstance(stage, dict) and isinstance(stage.get("name"), str) and isinstance(stage.get("status"), str),
+             "stages[%d]: name, status" % index)
+    need(isinstance(report.get("results"), dict) and isinstance(report["results"].get("tests"), list), "results.tests")
+    for index, test in enumerate(report["results"]["tests"]):
+        need(isinstance(test, dict) and isinstance(test.get("name"), str) and isinstance(test.get("status"), str)
+             and isinstance(test.get("suite"), list), "results.tests[%d]: name, status, suite" % index)
+    if report.get("mutation") is not None:
+        need(isinstance(report["mutation"], dict) and isinstance(report["mutation"].get("mutants"), list),
+             "mutation.mutants")
+        for index, mutant in enumerate(report["mutation"]["mutants"]):
+            start = ((mutant.get("location") or {}).get("start") or {}) if isinstance(mutant, dict) else {}
+            line = start.get("line") if isinstance(start, dict) else None
+            need(isinstance(mutant, dict) and isinstance(mutant.get("status"), str) and isinstance(mutant.get("file"), str)
+                 and isinstance(line, int) and not isinstance(line, bool),
+                 "mutation.mutants[%d]: status, file, location.start.line (a whole number)" % index)
     return report
 
 
