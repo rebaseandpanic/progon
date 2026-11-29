@@ -11,33 +11,61 @@ help: consider removing the dependency on `calc`
 help: to still use for development builds, move to `dev-dependencies`
 warning: `words` (manifest) generated 1 warning
     Finished `test` profile [unoptimized + debuginfo] target(s) in 0.32s
+warning: unused dependency `calc`
+ --> crates/words/Cargo.toml:7:1
+  |
+7 | calc = { path = "../calc" }
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = note: `cargo::unused_dependencies` is set to `warn` by default
+help: consider removing the dependency on `calc`
+help: to still use for development builds, move to `dev-dependencies`
+warning: `words` (manifest) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.00s
 ────────────
- Nextest run ID 4654726d-2f35-4c09-8247-7d68aee6429c with nextest profile: progon
-    Starting 2 tests across 3 binaries (14 tests skipped)
-        PASS [   0.003s] calc tests::adds
-        FAIL [   0.003s] calc tests::adds_wrong
+ Nextest run ID b58b2d7d-b379-43ce-9100-948a200caafc with nextest profile: progon
+    Starting 3 tests across 4 binaries (20 tests skipped)
+        PASS [   0.003s] calc tests::shared_name
+        FAIL [   0.003s] words tests::shared_name
   stdout ───
 
     running 1 test
-    test tests::adds_wrong ... FAILED
+    test tests::shared_name ... FAILED
 
     failures:
 
     failures:
-        tests::adds_wrong
+        tests::shared_name
 
-    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.00s
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
 
   stderr ───
 
-    thread 'tests::adds_wrong' (266) panicked at crates/calc/src/lib.rs:68:9:
-    assertion `left == right` failed
-      left: 4
-     right: 5
+    thread 'tests::shared_name' (404) panicked at crates/words/src/lib.rs:24:9:
+    shared-name-marker
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] words::bin/words tests::shared_name
+  stdout ───
+
+    running 1 test
+    test tests::shared_name ... FAILED
+
+    failures:
+
+    failures:
+        tests::shared_name
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'tests::shared_name' (407) panicked at crates/words/src/main.rs:12:9:
+    bin-shared-name-marker
     note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 
 ────────────
-     Summary [   0.004s] 2 tests run: 1 passed, 1 failed, 14 skipped
+     Summary [   0.006s] 3 tests run: 1 passed, 2 failed, 20 skipped
 error: test run failed
 progon: cargo test --doc
     Finished `test` profile [unoptimized + debuginfo] target(s) in 0.00s

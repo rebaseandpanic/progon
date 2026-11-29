@@ -38,7 +38,7 @@ before a client release over the pool, before a server release with `--each-vm` 
 | `e2e/.progon/<name>.toml` | the profile of a project: one `[[source]]` at `dest = "."` (so `--since` works); its `prepare` raises the test libraries to their latest versions where the project pins them and prints `e2e-version: <tool> <version>` lines, each from a command that must succeed |
 | `e2e/expect/<name>.toml` | its expectations, one `[[row]]` per kind and arguments |
 | `e2e/projects/` | projects of its own: `shell` (exit codes, TAP, JUnit, a failed preparation, a failed collection), `python-unittest`, `stryker-net` (two production files, for `--since`) |
-| `client/tests/samples/` | the other projects: the samples the unit tests' fixtures came from, reused (Rust: `rust-workspace`, a workspace of two crates, and `rust-broken`, a crate that does not compile) |
+| `client/tests/samples/` | the other projects: the samples the unit tests' fixtures came from, reused (Rust: `rust-workspace`, a workspace of two crates, and `rust-broken`, a workspace of two crates that do not compile) |
 | `e2e/.work/` | not in git: external repositories, the copies `--since` rows run on, the profiles with their images pinned, the logs |
 | `e2e/run.sh`, `client/scripts/e2e_check.py` | the entry point and the checker (its comparison is tested by `progon client unit`, `tests.test_e2e_check`) |
 
@@ -81,7 +81,8 @@ Written from the tests' design, before the project's first run, never copied fro
 |---|---|
 | `kind`, `args` | what is run: `progon <name> <kind> <args>` |
 | `verdict`, `exit` | the label on the first line of the run's summary, and progon's exit code |
-| `passed`, `failed`, `skipped` | the counted tests (client/docs/model.md, "Counting"); `min_passed` a lower bound (external projects) |
+| `passed`, `failed`, `skipped` | the counted tests (client/docs/model.md, "Counting"); `min_passed` a lower bound (external projects); `suite_min_passed` a lower bound per suite (`{"uuid (doctests)" = 40}`: each step's tests) |
+| `[[row.test]]` | one counted test by `name` (and `suite`): its `status`, and as the report gives them `attempts` and `flaky` |
 | `[[row.failure]]` | `name` (a `*` stands for any text: `DivideTheory*4*2*3*` is the case with those values, however a framework writes it; a number is whole, not the 4 of 14, 40, -4 or 4.5), `suite` (a part of it), `file` (the path from the repository root, exactly), `line`, `message`: a marker the test itself puts on the first line of its failure message. Each entry takes a failed test of its own; a failed test no entry takes is a mismatch; `detail`: a marker the test puts in its message where the framework puts its own text first |
 | `[[row.skip]]` | `name`, `reason` (a part of the skip reason, where the tool records one) |
 | `failed_stages`, `stage_reason` | exactly the stages that must fail (none when not given), and a part of the reason or log tail one of them must show |

@@ -1,0 +1,16 @@
+   Compiling abort v0.1.0 (/work/repo/abort)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.07s
+────────────
+ Nextest run ID b41d38c6-2720-4ef2-9d73-484bea541812 with nextest profile: progon
+    Starting 2 tests across 1 binary
+     SIGABRT [   0.003s] abort tests::aborts
+  stdout ───
+
+    running 1 test
+
+    (test aborted with signal 6: SIGABRT)
+
+        PASS [   0.003s] abort tests::passes
+────────────
+     Summary [   0.003s] 2 tests run: 1 passed, 1 failed, 0 skipped
+error: test run failed

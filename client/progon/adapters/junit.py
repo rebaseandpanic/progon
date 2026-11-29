@@ -92,6 +92,7 @@ def _case(case, suite_name, suite_from, hooks):
     trace = None
     todo = None
     flaky = reruns = 0
+    retried = None  # the output of the first failed try: a test failed by policy after a passing retry has none of its own
     for child in case:
         tag = _tag(child)
         if tag in ("failure", "error") and status != model.FAILED:
@@ -99,7 +100,8 @@ def _case(case, suite_name, suite_from, hooks):
             raw = tag
             body = (child.text or "").strip()
             trace = body or None
-            message = _failure_message(child.get("message"), body, name, case.get("class") or classname)
+            message = _failure_message(child.get("message"), body, name, case.get("class") or classname) \
+                or child.get("type") or None  # nextest's `<failure type="test timeout"/>`
         elif tag == "skipped" and child.get("type") == "todo":
             todo = child.get("message") or None
         elif tag == "skipped" and status == model.PASSED:
@@ -110,8 +112,10 @@ def _case(case, suite_name, suite_from, hooks):
             message = _repo_relative(body.splitlines()[0]) if body else child.get("message") or None
         elif tag in ("flakyFailure", "flakyError"):
             flaky += 1
+            retried = retried or (child.text or "").strip() or None
         elif tag in ("rerunFailure", "rerunError"):
             reruns += 1
+            retried = retried or (child.text or "").strip() or None
     if status == model.PASSED and (case.get("status") or "").lower() in SKIPPED_STATUSES:
         status = model.SKIPPED
         raw = case.get("status").lower()
@@ -125,6 +129,8 @@ def _case(case, suite_name, suite_from, hooks):
             output += [l for l in child.text.splitlines() if l.strip()]
     file_path = _repo_relative(case.get("file")) if case.get("file") else None
     line = _integer(case.get("line"))
+    if status == model.FAILED and trace is None and retried:
+        trace = retried
     if status == model.FAILED:
         found = _locate(hooks, Failure(name, classname, file_path, "%s\n%s" % (message or "", trace or ""),
                                        "\n".join(output)), line is not None)
@@ -139,8 +145,12 @@ def _case(case, suite_name, suite_from, hooks):
         extra["flaky"] = True
         extra["attempts"] = flaky + 1
         raw = "flaky"
-    elif status == model.FAILED and reruns:
-        extra["attempts"] = reruns + 1
+    elif status == model.FAILED and (reruns or flaky):
+        # failed every try (`rerunFailure`), or passed a retry that the tool's policy still fails (nextest's
+        # flaky-result = "fail": `failure` with `flakyFailure`)
+        extra["attempts"] = reruns + flaky + 1
+        if flaky:
+            extra["flaky"] = True
     return model.new_test(name, status, [suite], duration_ms, message=message, trace=trace, filePath=file_path,
                           line=line, rawStatus=raw, extra=extra)
 
@@ -322,12 +332,13 @@ class ProgressRule:
     `separator` in the name (the rest is the name); else the current suite, or the program's default suite.
     """
 
-    KINDS = ("pass", "fail", "skip", "suite-start", "suite-end", "total", "attempt", "settle")
+    KINDS = ("pass", "fail", "skip", "suite-start", "suite-end", "total", "attempt", "settle", "skip-planned")
 
-    def __init__(self, pattern, kind, head="", tail="", separator=None):
+    def __init__(self, pattern, kind, head="", tail="", separator=None, suffix=""):
         if kind not in self.KINDS:
             raise ValueError("unknown progress rule kind: %s" % kind)
         self.pattern, self.kind, self.head, self.tail, self.separator = pattern, kind, head, tail, separator
+        self.suffix = suffix  # added to a suite-start's name: `calc` of `Doc-tests calc` is the suite `calc (doctests)`
 
 
 def _awk_string(text):
@@ -367,6 +378,12 @@ function record(s, name, kind,    key) {
 		pass[s]++
 	else if (kind == "skip")
 		skip[s]++
+	else if (kind == "skip-planned") {
+		skip[s]++
+		total++
+		printf "%d\n", total > tf
+		close(tf)
+	}
 	else {
 		fail[s]++
 		printf "%s\t%s\n", s, name >> ff
@@ -419,7 +436,7 @@ def progress_program(rules, default_suite="tests"):
         name = "strip(line, %s, %s)" % (_awk_string("^" + rule.head if rule.head else ""),
                                        _awk_string(rule.tail + "$" if rule.tail else ""))
         body.append("\tif (line ~ %s) {" % _awk_string(rule.pattern))
-        body.append("\t\tname = %s" % name)
+        body.append("\t\tname = %s" % name + (" %s" % _awk_string(rule.suffix) if rule.suffix else ""))
         if rule.kind == "settle":
             body += ["\t\tsettle()", "\t\tnext", "\t}"]
             continue

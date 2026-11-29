@@ -1,27 +1,46 @@
 # Rust over client/tests/samples/rust-workspace, a workspace of calc and words (default-members: calc alone; progon runs
 # the whole workspace unless narrowed). The design (read off the sources):
-# - calc: adds and shared_name pass; adds_wrong (assert_eq!, 68), explodes (panic!, 73), always_fails (panic!, 108,
-#   retried once by the sample's .config/nextest.toml), macro_made (the block given to the macro, 112) and async_panics
-#   (after an await, 119) fail at their lines; helper_panics fails in the helper (checks.rs:6); returns_err returns an
-#   Err (no panic: no place, the message names the marker); flaky fails its first attempt and passes its retry under
-#   nextest, fails under cargo test (no retries, 102); ignored_with_reason is ignored ("needs a network": cargo test
-#   prints it, nextest's report only says it is ignored).
+# - calc: adds, shared_name and should_panic_passes pass; adds_wrong (assert_eq!, 68), explodes (panic!, 73),
+#   always_fails (108, retried once by the sample's .config/nextest.toml), macro_made (the block given to the macro,
+#   147), async_panics (after an await, 154) and mentions_a_place (138, not the `other.rs:12` it prints) fail at their
+#   lines; should_panic_fails does not panic (130); helper_panics fails in the helper (checks.rs:6); returns_err returns
+#   an Err (no panic: no place, the message names the marker); flaky fails its first attempt and passes its retry under
+#   nextest, fails under cargo test (102); strict_flaky passes its retry but is failed by flaky-result = "fail" (118,
+#   where its first try panicked; cargo test: fails there); times_out is stopped by nextest's slow-timeout (no place;
+#   cargo test: passes); ignored_with_reason ("needs a network": cargo test prints it, nextest's list only says ignored)
+#   and ignored_without_reason are ignored.
 # - words: short passes; shared_name (the same name as calc's) fails at 24; length_is_positive fails in calc's helper
-#   (checks.rs:6); its integration test api: long_is_not_short passes, six_letters_are_short fails at 10.
+#   (checks.rs:6); the words binary's own tests::shared_name fails at main.rs:12, a test of its own; the integration test
+#   api: long_is_not_short passes, six_letters_are_short fails at 10.
 # - doctests (cargo test --doc after nextest, part of cargo test): add and is_short pass, half fails; its place is the
 #   doctest's fence, line 16.
-# nextest: 7 passed, 11 failed, 1 skipped. cargo test: 6 passed, 12 failed, 1 skipped; the integration test's suite is
-# words::api in both.
+# The words binary's failure is listed before the library's: a suite is matched as a part of the report's.
+# nextest and cargo test: 8 passed, 16 failed, 2 skipped (the two differ in flaky and times_out).
 project = "rust"
 
 [[row]]
 kind = "unit"
 verdict = "FAILED"
 exit = 1
-passed = 7
-failed = 11
-skipped = 1
+passed = 8
+failed = 16
+skipped = 2
 versions = ["rustc", "cargo-nextest"]
+[[row.test]]
+name = "tests::flaky"
+status = "passed"
+attempts = 2
+flaky = true
+[[row.test]]
+name = "tests::always_fails"
+status = "failed"
+attempts = 2
+flaky = false
+[[row.test]]
+name = "tests::strict_flaky"
+status = "failed"
+attempts = 2
+flaky = true
 [[row.failure]]
 name = 'tests::adds_wrong'
 suite = 'calc'
@@ -51,17 +70,45 @@ file = 'crates/calc/src/lib.rs'
 line = 108
 message = 'fails on every attempt'
 [[row.failure]]
+name = 'tests::strict_flaky'
+suite = 'calc'
+file = 'crates/calc/src/lib.rs'
+line = 118
+message = 'configured to fail when flaky'
+[[row.failure]]
+name = 'tests::should_panic_fails'
+suite = 'calc'
+file = 'crates/calc/src/lib.rs'
+line = 130
+message = 'did not panic as expected'
+[[row.failure]]
+name = 'tests::mentions_a_place'
+suite = 'calc'
+file = 'crates/calc/src/lib.rs'
+line = 138
+message = 'see other.rs:12 for why'
+[[row.failure]]
+name = 'tests::times_out'
+suite = 'calc'
+message = 'test timeout'
+[[row.failure]]
 name = 'tests::macro_made'
 suite = 'calc'
 file = 'crates/calc/src/lib.rs'
-line = 112
+line = 147
 message = "from the macro's block"
 [[row.failure]]
 name = 'tests::async_panics'
 suite = 'calc'
 file = 'crates/calc/src/lib.rs'
-line = 119
+line = 154
 message = 'after await: 1'
+[[row.failure]]
+name = 'tests::shared_name'
+suite = 'words::bin/words'
+file = 'crates/words/src/main.rs'
+line = 12
+message = 'bin-shared-name-marker'
 [[row.failure]]
 name = 'tests::shared_name'
 suite = 'words'
@@ -89,11 +136,14 @@ message = 'assertion `left == right` failed'
 [[row.skip]]
 name = "tests::ignored_with_reason"
 reason = "ignored"
+[[row.skip]]
+name = "tests::ignored_without_reason"
+reason = "ignored"
 
 [[row]]
 kind = "unit"
-args = ["adds"]
-selection = "adds"
+args = ['adds']
+selection = 'adds'
 verdict = "FAILED"
 exit = 1
 passed = 1
@@ -109,14 +159,20 @@ message = 'assertion `left == right` failed'
 
 [[row]]
 kind = "unit"
-args = ["-p", "words"]
-selection = "-p words"
+args = ['-p', 'words']
+selection = '-p words'
 verdict = "FAILED"
 exit = 1
 passed = 3
-failed = 3
+failed = 4
 skipped = 0
 versions = ["rustc", "cargo-nextest"]
+[[row.failure]]
+name = 'tests::shared_name'
+suite = 'words::bin/words'
+file = 'crates/words/src/main.rs'
+line = 12
+message = 'bin-shared-name-marker'
 [[row.failure]]
 name = 'tests::shared_name'
 suite = 'words'
@@ -138,14 +194,20 @@ message = 'abcdef should be short'
 
 [[row]]
 kind = "unit"
-args = ["-E", "test(shared_name) & package(words)"]
-selection = "-E test(shared_name) & package(words)"
+args = ['-E', 'test(shared_name) & package(words)']
+selection = '-E test(shared_name) & package(words) (no doctests: a filterset)'
 verdict = "FAILED"
 exit = 1
 passed = 0
-failed = 1
+failed = 2
 skipped = 0
 versions = ["rustc", "cargo-nextest"]
+[[row.failure]]
+name = 'tests::shared_name'
+suite = 'words::bin/words'
+file = 'crates/words/src/main.rs'
+line = 12
+message = 'bin-shared-name-marker'
 [[row.failure]]
 name = 'tests::shared_name'
 suite = 'words'
@@ -155,8 +217,93 @@ message = 'shared-name-marker'
 
 [[row]]
 kind = "unit"
-args = ["-E", "test(no_such_test)"]
-selection = "-E test(no_such_test)"
+args = ['-E', 'package(calc)']
+selection = '-E package(calc)'
+verdict = "FAILED"
+exit = 1
+passed = 5
+failed = 12
+skipped = 2
+versions = ["rustc", "cargo-nextest"]
+[[row.failure]]
+name = 'tests::adds_wrong'
+suite = 'calc'
+file = 'crates/calc/src/lib.rs'
+line = 68
+message = 'assertion `left == right` failed'
+[[row.failure]]
+name = 'tests::explodes'
+suite = 'calc'
+file = 'crates/calc/src/lib.rs'
+line = 73
+message = 'calc exploded'
+[[row.failure]]
+name = 'tests::helper_panics'
+suite = 'calc'
+file = 'crates/calc/src/checks.rs'
+line = 6
+message = 'not positive: -1'
+[[row.failure]]
+name = 'tests::returns_err'
+suite = 'calc'
+message = 'returns-err-marker'
+[[row.failure]]
+name = 'tests::always_fails'
+suite = 'calc'
+file = 'crates/calc/src/lib.rs'
+line = 108
+message = 'fails on every attempt'
+[[row.failure]]
+name = 'tests::strict_flaky'
+suite = 'calc'
+file = 'crates/calc/src/lib.rs'
+line = 118
+message = 'configured to fail when flaky'
+[[row.failure]]
+name = 'tests::should_panic_fails'
+suite = 'calc'
+file = 'crates/calc/src/lib.rs'
+line = 130
+message = 'did not panic as expected'
+[[row.failure]]
+name = 'tests::mentions_a_place'
+suite = 'calc'
+file = 'crates/calc/src/lib.rs'
+line = 138
+message = 'see other.rs:12 for why'
+[[row.failure]]
+name = 'tests::times_out'
+suite = 'calc'
+message = 'test timeout'
+[[row.failure]]
+name = 'tests::macro_made'
+suite = 'calc'
+file = 'crates/calc/src/lib.rs'
+line = 147
+message = "from the macro's block"
+[[row.failure]]
+name = 'tests::async_panics'
+suite = 'calc'
+file = 'crates/calc/src/lib.rs'
+line = 154
+message = 'after await: 1'
+[[row.failure]]
+name = 'crates/calc/src/lib.rs - half (line 16)'
+suite = 'calc (doctests)'
+file = 'crates/calc/src/lib.rs'
+line = 16
+message = 'assertion `left == right` failed'
+[[row.skip]]
+name = "tests::ignored_with_reason"
+reason = "ignored"
+[[row.skip]]
+name = "tests::ignored_without_reason"
+reason = "ignored"
+
+[[row]]
+kind = "unit"
+args = ['-E', 'test(no_such_test)']
+selection = '-E test(no_such_test) (no doctests: a filterset)'
 verdict = "NOT GREEN (no test executed)"
 exit = 1
 passed = 0
@@ -166,8 +313,8 @@ versions = ["rustc", "cargo-nextest"]
 
 [[row]]
 kind = "unit"
-args = ["ignored_with_reason"]
-selection = "ignored_with_reason"
+args = ['ignored_with_reason']
+selection = 'ignored_with_reason'
 verdict = "NOT GREEN (no test executed)"
 exit = 1
 passed = 0
@@ -179,12 +326,23 @@ name = "tests::ignored_with_reason"
 reason = "ignored"
 
 [[row]]
+kind = "unit"
+args = ['--', '--run-ignored', 'only']
+selection = '--run-ignored only'
+verdict = "GREEN"
+exit = 0
+passed = 2
+failed = 0
+skipped = 0
+versions = ["rustc", "cargo-nextest"]
+
+[[row]]
 kind = "libtest"
 verdict = "FAILED"
 exit = 1
-passed = 6
-failed = 12
-skipped = 1
+passed = 8
+failed = 16
+skipped = 2
 versions = ["rustc"]
 [[row.failure]]
 name = 'tests::adds_wrong'
@@ -215,17 +373,47 @@ file = 'crates/calc/src/lib.rs'
 line = 108
 message = 'fails on every attempt'
 [[row.failure]]
+name = 'tests::flaky'
+suite = 'calc'
+file = 'crates/calc/src/lib.rs'
+line = 102
+message = 'first attempt fails'
+[[row.failure]]
+name = 'tests::strict_flaky'
+suite = 'calc'
+file = 'crates/calc/src/lib.rs'
+line = 118
+message = 'strict flaky first attempt'
+[[row.failure]]
+name = 'tests::should_panic_fails'
+suite = 'calc'
+file = 'crates/calc/src/lib.rs'
+line = 130
+message = 'did not panic as expected'
+[[row.failure]]
+name = 'tests::mentions_a_place'
+suite = 'calc'
+file = 'crates/calc/src/lib.rs'
+line = 138
+message = 'see other.rs:12 for why'
+[[row.failure]]
 name = 'tests::macro_made'
 suite = 'calc'
 file = 'crates/calc/src/lib.rs'
-line = 112
+line = 147
 message = "from the macro's block"
 [[row.failure]]
 name = 'tests::async_panics'
 suite = 'calc'
 file = 'crates/calc/src/lib.rs'
-line = 119
+line = 154
 message = 'after await: 1'
+[[row.failure]]
+name = 'tests::shared_name'
+suite = 'words::bin/words'
+file = 'crates/words/src/main.rs'
+line = 12
+message = 'bin-shared-name-marker'
 [[row.failure]]
 name = 'tests::shared_name'
 suite = 'words'
@@ -250,26 +438,29 @@ suite = 'calc (doctests)'
 file = 'crates/calc/src/lib.rs'
 line = 16
 message = 'assertion `left == right` failed'
-[[row.failure]]
-name = 'tests::flaky'
-suite = 'calc'
-file = 'crates/calc/src/lib.rs'
-line = 102
-message = 'first attempt fails'
 [[row.skip]]
 name = "tests::ignored_with_reason"
 reason = "needs a network"
+[[row.skip]]
+name = "tests::ignored_without_reason"
+reason = "ignored"
 
 [[row]]
 kind = "libtest"
-args = ["-p", "words"]
-selection = "-p words"
+args = ['-p', 'words']
+selection = '-p words'
 verdict = "FAILED"
 exit = 1
 passed = 3
-failed = 3
+failed = 4
 skipped = 0
 versions = ["rustc"]
+[[row.failure]]
+name = 'tests::shared_name'
+suite = 'words::bin/words'
+file = 'crates/words/src/main.rs'
+line = 12
+message = 'bin-shared-name-marker'
 [[row.failure]]
 name = 'tests::shared_name'
 suite = 'words'

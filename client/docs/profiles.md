@@ -609,53 +609,69 @@ for invalid options or data fails the run with Robot's message. Narrowing values
 
 `adapter = "rust"` runs cargo-nextest (`runner = "nextest"`, the default) or `cargo test` (`runner = "cargo-test"`) in
 `workdir`, over the whole workspace unless narrowed to packages (`--workspace`, not cargo's own `default-members`).
-The toolchain is the image's (`rust:latest`: the latest stable); `CARGO_HOME` and `CARGO_TARGET_DIR` are in the
-grant's working directory (`/work/.progon/cargo`, `/work/.progon/target`), so a run builds from scratch and no grant
-sees another's. Downloading crates needs `network = "grant"`.
+The toolchain is the image's (`rust:latest`; an image pulled earlier can lag the latest stable:
+`image_setup = ["rustup update stable --no-self-update && rustup default stable"]` builds it with the latest);
+`CARGO_HOME` and `CARGO_TARGET_DIR` are in the grant's working directory (`/work/.progon/cargo`,
+`/work/.progon/target`), so a run builds from scratch and no grant sees another's. `CARGO_TERM_QUIET=false`: a cargo
+configuration's `term.quiet` would print a dot per test. Downloading crates needs `network = "grant"`.
 
 `[kind.X.options]`:
 
 | Key | Default | Meaning |
 |---|---|---|
 | `runner` | `"nextest"` | `nextest` or `cargo-test` |
-| `install` | nextest: the latest cargo-nextest binary when `cargo nextest` is not there; cargo-test: `""` | shell run in preparation (`""` for none); with `PATH` holding `$CARGO_HOME/bin` |
+| `install` | nextest: the latest cargo-nextest binary when `cargo nextest` is not there or older than 0.9.131; cargo-test: `""` | shell run in preparation (`""` for none); with `PATH` holding `$CARGO_HOME/bin` |
 | `doctests` | `true` | nextest: run `cargo test --doc` after nextest; cargo-test: `false` adds `--tests` (no doctests) |
-| `args` | `[]` | cargo arguments for both steps (`["--all-features"]`); `--profile`, `--tool-config-file`, `--color`, `--message-format`, `--no-tests`, `--status-level`, `--final-status-level`, `--hide-progress-bar`, `--no-fail-fast`, `--doc`, `--format` are progon's |
+| `args` | `[]` | cargo arguments for every step (`["--all-features"]`, `["--manifest-path", "rust/Cargo.toml"]`); a target selection (`--lib`, `--tests`, ...) leaves the doctests out, as cargo does; progon's own flags (`--profile`/`-P`, `--tool-config-file`, `--color`, `--message-format`, `--no-tests`, `--status-level`, `--no-fail-fast`, `--doc`, `--format`, `-q`, `--`, ...), the narrowing (`-p`, `-E`, `--run-ignored`) and nextest's own flags are refused |
+| `nextest_args` | `[]` | `cargo nextest run` arguments (`["--retries", "2"]`, `["--config-file", "ci/nextest.toml"]`); nextest only |
 
 `[kind.X.selection]`: `default` (narrowing arguments, default none: the whole workspace), `allow` (default all of
 `"filters"`, `"-p"`, `"-E"`, `"--run-ignored"`). Narrowing: `progon <project> <kind> -p words -E 'test(short) &
-package(words)' adds` and, after `--`, `-- --run-ignored only|all`. Positional arguments are test name filters
-(substrings; cargo test takes one), `-p`/`--package` packages, `-E`/`--filterset` a nextest filterset (nextest only).
+package(words)' adds` and, after `--`, `-- --run-ignored only|all` (`ignored-only` is `only`). Positional arguments
+are test name filters (substrings; cargo test takes one), `-p`/`--package` package specs (`words`, `words@0.1.0`),
+`-E`/`--filterset` a nextest filterset (nextest only).
 
 nextest: progon runs `cargo nextest run --profile progon --tool-config-file progon:<file>`; its own file sets only
-`[profile.progon.junit]` (the report in progon's scratch directory, `report-skipped = "ignored"`). The project's
-`.config/nextest.toml` is not changed and wins over progon's file; the `progon` profile inherits the project's
-`[profile.default]` (its retries, timeouts, overrides). A project whose config defines `[profile.progon]` itself is
-refused (exit 64). The report has a suite per test binary (`calc`, `words::api`); a retried test that passed is
-flaky with its attempts, one that failed every try failed with its attempts. nextest's report names no
-`#[ignore = "..."]` reason: an ignored test's message is `ignored`. In a narrowed run, the ignored tests nextest
-reports though the narrowing leaves them out are not the run's (with a filterset, none is; with `--run-ignored only`,
-the skipped ones are the tests not ignored). Doctests (nextest does not run them) come from `cargo test --doc` with
-the same packages, name filter and `--run-ignored`, in suites `<crate> (doctests)`; a filterset, which libtest does
-not know, leaves them out; a package without a library has none. Exits: 4 (no test selected) is "no test executed";
-101 is a build failure; 94 (a filterset nextest cannot parse) is an infrastructure failure, the reason in the log; a
-run that exits 0 or 100 without a JUnit report fails its collection.
+`[profile.progon.junit]`: the report in progon's scratch directory, `flaky-fail-status = "failure"`. The project's
+`.config/nextest.toml` (at the workspace's root, or the `--config-file` of `nextest_args`) is not changed and wins
+over progon's file; the `progon` profile inherits the project's `[profile.default]` (its retries, timeouts,
+overrides). A project whose configuration defines `[profile.progon]` itself is refused (exit 64). cargo-nextest
+0.9.131 or newer is needed; an older one, or none (`install = ""`), fails the `nextest` stage. The report has a suite
+per test binary as nextest names it (`calc`, `words::api`, `words::bin/words`); a retried test that passed is flaky
+with its attempts, one that failed every try failed with its attempts, one that passed a retry but is failed by
+`flaky-result = "fail"` failed, flaky, with its attempts. nextest's summary line is checked against the report: fewer
+tests or failures there (a per-test `junit` override of the project) fail the collection. The ignored tests of a run
+come from `cargo nextest list --run-ignored only` with the run's selection: an ignored test the narrowing leaves out is
+not the run's; their message is `ignored` (nextest gives no `#[ignore = "..."]` reason). Doctests (nextest does not run
+them) come from `cargo test --doc` with the same cargo arguments, packages, name filter and `--run-ignored`, in suites
+`<crate> (doctests)`; a filterset that only names packages (`package(calc) | package(words)`, `all()`) takes those
+packages' doctests, any other leaves them out (said in the verdict line: `(no doctests: a filterset)`); a package
+without a library has none. Each step is judged by its own exit and log: 4 (no test selected) is "no test executed",
+101 a build failure (a `(build)` failure per package), any other exit a failed `nextest` or `doctests` stage with the
+tool's error and its log (94: a filterset nextest cannot parse); a run that exits 0 or 100 without its tests in a JUnit
+report fails its collection.
 
 cargo test: libtest's human output is read (its JSON, `--format json`, needs `-Z unstable-options`, a nightly
-toolchain): `test NAME ... ok|FAILED|ignored, <reason>`, a failure's `---- NAME stdout ----` section; the suite is the
-test binary as nextest names it (`calc`, `words::api`, from cargo's build directory; `api` with an older layout), the
-doctests' `<crate> (doctests)`. There are no retries.
+toolchain): `test NAME ... ok|FAILED|ignored, <reason>`, a failure's `---- NAME stdout ----` section; the tests read are
+checked against libtest's `test result:` counts (fewer fail the collection). The suite is the test binary as nextest
+names it, from `cargo metadata` (its package and target: `calc`, `words::bin/words`, `words::api`), the doctests'
+`<crate> (doctests)`. There are no retries.
 
 Places: a failure's place is its panic (`thread '...' panicked at crates/calc/src/lib.rs:37:9:`: a helper's line,
-not the call, when the helper panics; the block given where a test macro is used), a path from the repository root;
-its message is the panic's text (`assertion \`left == right\` failed` with `left:`/`right:`). A test that returns
-`Err` has no panic: its message is `Error: ...` and it has no place. A failed doctest's place is its file and the
-line of its fence (from its name, `src/lib.rs - half (line 16)`): the panic points into the doctest's own text. A
-build that fails is a failed test `(build)` per crate that did not compile, with the compiler's first error
-(`error[E0308]: ...`) and its `-->` place.
+not the call, when the helper panics; the block given where a test macro is used), a path from the workspace root made
+one from the repository root (an absolute path outside the repository, a dependency's, is no place); its message is the
+panic's text (`assertion \`left == right\` failed` with `left:`/`right:`). A `#[should_panic]` test that returned is
+placed where libtest says (`note: test did not panic as expected at ...`; Rust 1.80 gives no place). A test that
+returns `Err` has no panic: its message is `Error: ...` and it has no place; nor has one nextest stopped
+(`test timeout`). A failed doctest's place is its file and the line of its fence (from its name, `src/lib.rs - half
+(line 16)`): the panic points into the doctest's own text. A build that fails is a failed test `(build)` per package
+that did not compile, with its own first compiler error (`error[E0308]: ...`, the one in its directory) and its `-->`
+place.
 
-Live progress counts tests per binary as nextest or libtest prints them, with the total they announce (`Starting 15
-tests`, libtest's `running N tests`); a retried test counts by its last try.
+Live progress counts tests per binary as nextest or libtest prints them (a test nextest stops, `TIMEOUT`, or a signal
+kills, `SIGABRT`, is a failure), with the total they announce (`Starting 15 tests`, libtest's `running N tests`) and the
+ignored tests the run skips; a retried test counts by its last try (one failed by `flaky-result = "fail"` counts as
+passed until the report).
 
 ## JS/TS adapter keys
 

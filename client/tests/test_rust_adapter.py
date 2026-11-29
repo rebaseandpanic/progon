@@ -1,19 +1,23 @@
 """The Rust adapter (cargo-nextest, cargo test) over real runs of tests/samples/rust-workspace and rust-broken.
 
 The fixtures (tests/fixtures/rust/<case>/) are the report directories of runs through progon: cargo-nextest 0.9.152,
-Rust 1.100.0, the image rust:latest. The expected results below are the sample's design, read off its sources.
+Rust 1.100.1 (the image rust:latest with `rustup default stable`), cargo-test-old-layout Rust 1.80.1 (rust:1.80,
+cargo's older `deps/` layout). fixtures/rust/streams/ holds consoles captured on a VM without progon: nextest's line for
+a test killed by a signal, and a quiet cargo's doctests. The expected results below are the sample's design, read off
+its sources.
 """
 
 import os
 import shutil
 import subprocess
+import tarfile
 import tempfile
 import time
 import unittest
 from pathlib import Path
 
 from progon import live
-from progon.adapters.rust import RustAdapter
+from progon.adapters.rust import RustAdapter, Workspace, parse_libtest
 from progon.errors import UsageError
 from progon.script import Paths, test_context
 
@@ -31,21 +35,33 @@ NEXTEST_FULL = {
     ("calc", "tests::returns_err"): ("failed", None, None),  # an Err has no panic and no place
     ("calc", "tests::shared_name"): ("passed", None, None),
     ("calc", "tests::ignored_with_reason"): ("skipped", None, None),
+    ("calc", "tests::ignored_without_reason"): ("skipped", None, None),
     ("calc", "tests::flaky"): ("passed", None, None),
     ("calc", "tests::always_fails"): ("failed", LIB, 108),
-    ("calc", "tests::macro_made"): ("failed", LIB, 112),  # the block given where the macro is used
-    ("calc", "tests::async_panics"): ("failed", LIB, 119),  # after the await
+    # passed its retry, failed by flaky-result = "fail": placed where its first try panicked
+    ("calc", "tests::strict_flaky"): ("failed", LIB, 118),
+    ("calc", "tests::should_panic_passes"): ("passed", None, None),
+    ("calc", "tests::should_panic_fails"): ("failed", LIB, 130),  # the test that did not panic
+    ("calc", "tests::mentions_a_place"): ("failed", LIB, 138),  # its panic's place, not the `other.rs:12` it prints
+    ("calc", "tests::times_out"): ("failed", None, None),  # stopped by nextest's slow-timeout: no panic
+    ("calc", "tests::macro_made"): ("failed", LIB, 147),  # the block given where the macro is used
+    ("calc", "tests::async_panics"): ("failed", LIB, 154),  # after the await
     ("words", "tests::short"): ("passed", None, None),
     ("words", "tests::shared_name"): ("failed", "crates/words/src/lib.rs", 24),
     ("words", "tests::length_is_positive"): ("failed", CHECKS, 6),  # in another crate's code
+    # the same test path in the words binary: a test of its own, with its own message and place
+    ("words::bin/words", "tests::shared_name"): ("failed", "crates/words/src/main.rs", 12),
     ("words::api", "long_is_not_short"): ("passed", None, None),
     ("words::api", "six_letters_are_short"): ("failed", "crates/words/tests/api.rs", 10),
     ("calc (doctests)", "crates/calc/src/lib.rs - add (line 7)"): ("passed", None, None),
     ("calc (doctests)", "crates/calc/src/lib.rs - half (line 16)"): ("failed", LIB, 16),  # the doctest's fence
     ("words (doctests)", "crates/words/src/lib.rs - is_short (line 5)"): ("passed", None, None),
 }
-# cargo test runs no retry: `flaky` fails on its only attempt, at its panic.
-CARGO_TEST_FULL = {**NEXTEST_FULL, ("calc", "tests::flaky"): ("failed", LIB, 102)}
+# cargo test runs no retry and no timeout: `flaky` and `strict_flaky` fail on their only attempt, at their panic;
+# `times_out` sleeps and passes.
+CARGO_TEST_FULL = {**NEXTEST_FULL, ("calc", "tests::flaky"): ("failed", LIB, 102),
+                   ("calc", "tests::times_out"): ("passed", None, None)}
+NONE = {"packages": [], "filtersets": [], "filters": [], "run_ignored": None}
 
 
 def options(**given):
@@ -77,48 +93,68 @@ def places(tests):
 
 
 def collect(case, runner="nextest", selection=None, directory=None):
-    selection = selection or {"packages": [], "filtersets": [], "filters": [], "run_ignored": None}
-    return RustAdapter().collect(directory or FIXTURES / case, options(runner=runner), selection)
+    return RustAdapter().collect(directory or FIXTURES / case, options(runner=runner), dict(NONE, **(selection or {})))
+
+
+def failed_stages(stages):
+    return [s["name"] for s in stages if s["status"] == "fail"]
 
 
 class CollectNextestTest(unittest.TestCase):
+    def copy_of(self, case):
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        shutil.copytree(FIXTURES / case, directory, dirs_exist_ok=True)
+        return directory
+
     def test_a_whole_run_of_the_sample(self):
         tests, stages, mutation = collect("nextest-full")
         self.assertEqual(places(tests), NEXTEST_FULL)
         self.assertEqual((stages, mutation), ([], None))
         by_name = {(t["suite"][0], t["name"]): t for t in tests}
-        self.assertEqual(by_name[("calc", "tests::adds_wrong")]["message"].splitlines(),
-                         ["assertion `left == right` failed", "  left: 4", " right: 5"])  # no panic header
+        message = by_name[("calc", "tests::adds_wrong")]["message"]
+        self.assertTrue(message.startswith("assertion `left == right` failed"))  # no panic header
+        self.assertEqual([line.split(":")[1].strip() for line in message.splitlines()[1:]], ["4", "5"])
         self.assertEqual(by_name[("calc", "tests::returns_err")]["message"], 'Error: Marker("returns-err-marker")')
         self.assertEqual(by_name[("words", "tests::shared_name")]["message"], "shared-name-marker")
+        self.assertEqual(by_name[("words::bin/words", "tests::shared_name")]["message"], "bin-shared-name-marker")
+        self.assertEqual(by_name[("calc", "tests::times_out")]["message"], "test timeout")
         flaky, always = by_name[("calc", "tests::flaky")], by_name[("calc", "tests::always_fails")]
         self.assertEqual((flaky["extra"]["attempts"], flaky["extra"]["flaky"]), (2, True))
         self.assertEqual((always["extra"]["attempts"], always["message"]), (2, "fails on every attempt"))
         self.assertNotIn("flaky", always.get("extra") or {})
-        self.assertEqual(by_name[("calc", "tests::ignored_with_reason")]["message"], "ignored")
+        strict = by_name[("calc", "tests::strict_flaky")]
+        self.assertEqual((strict["extra"]["attempts"], strict["extra"]["flaky"]), (2, True))
+        self.assertIn("configured to fail when flaky", strict["message"])
+        self.assertEqual({t["message"] for t in tests if t["status"] == "skipped"}, {"ignored"})
 
-    def test_a_workspace_below_the_repository_root(self):
-        tests, _, _ = collect("nextest-workdir")
-        self.assertEqual(places(tests), {key: (status, "rust/" + file if file else None, line)
+    def test_quiet_cargo_configuration_reads_the_same(self):
+        # the project's .cargo/config.toml says `term.quiet = true`
+        self.assertEqual(places(collect("nextest-quiet")[0]), NEXTEST_FULL)
+
+    def test_a_workspace_from_a_manifest_path(self):
+        # args = ["--manifest-path", "nested/Cargo.toml"]: the workspace is nested/, its paths are made the repository's
+        tests, stages, _ = collect("nextest-manifest-path")
+        self.assertEqual(places(tests), {key: (status, "nested/" + file if file else None, line)
                                          for key, (status, file, line) in NEXTEST_FULL.items()})
+        self.assertEqual(stages, [])
 
     def test_narrowed_runs_keep_only_what_the_narrowing_takes(self):
-        empty = {"packages": [], "filtersets": [], "filters": [], "run_ignored": None}
         cases = {
-            # a filterset of both operands: words' test of that name, not calc's
-            "nextest-filterset": (dict(empty, filtersets=["test(shared_name) & package(words)"]),
-                                  {("words", "tests::shared_name"): NEXTEST_FULL[("words", "tests::shared_name")]}),
-            "nextest-name": (dict(empty, filters=["adds"]),
-                             {k: NEXTEST_FULL[k] for k in (("calc", "tests::adds"), ("calc", "tests::adds_wrong"))}),
-            "nextest-package": (dict(empty, packages=["words"]),
-                                {k: v for k, v in NEXTEST_FULL.items() if k[0].startswith("words")}),
-            "nextest-none": (dict(empty, filtersets=["test(no_such_test)"]), {}),
-            # a name that only an ignored test has: it is skipped, nothing ran
-            "nextest-only-ignored-selected": (dict(empty, filters=["ignored_with_reason"]),
-                                              {("calc", "tests::ignored_with_reason"): ("skipped", None, None)}),
-            # the ignored test runs; the others are not this run's
-            "nextest-run-ignored": (dict(empty, run_ignored="only"),
-                                    {("calc", "tests::ignored_with_reason"): ("passed", None, None)}),
+            # the name only: the ignored tests do not have it and are not this run's
+            "nextest-name": (dict(filters=["shared_name"]),
+                             {k: v for k, v in NEXTEST_FULL.items() if k[1] == "tests::shared_name"}),
+            # a filterset that takes an ignored test: it is the run's, skipped (and nothing ran)
+            "nextest-filterset-ignored": (dict(filtersets=["test(ignored_with_reason)"]),
+                                          {("calc", "tests::ignored_with_reason"): ("skipped", None, None)}),
+            # a package spec with its version, as cargo takes it
+            "nextest-package-spec": (dict(packages=["words@0.1.0"]),
+                                     {k: v for k, v in NEXTEST_FULL.items() if k[0].startswith("words")}),
+            # the ignored tests run; the others are not this run's
+            "nextest-run-ignored-only": (dict(run_ignored="only"),
+                                         {("calc", "tests::ignored_with_reason"): ("passed", None, None),
+                                          ("calc", "tests::ignored_without_reason"): ("passed", None, None)}),
+            "nextest-none": (dict(filters=["no_such_test"]), {}),
         }
         for case, (selection, expected) in cases.items():
             with self.subTest(case=case):
@@ -126,84 +162,206 @@ class CollectNextestTest(unittest.TestCase):
                 self.assertEqual(places(tests), expected)
                 self.assertEqual(stages, [])
 
-    def test_a_build_that_fails_is_a_failure_with_the_compilers_place(self):
-        tests, stages, _ = collect("nextest-broken")
-        self.assertEqual(places(tests), {("broken", "(build)"): ("failed", "src/lib.rs", 5)})
-        self.assertTrue(tests[0]["message"].startswith("error[E0308]: mismatched types"))
+    def test_a_target_selection_and_nextest_arguments(self):
+        # args = ["--lib"], nextest_args = ["--retries", "2"]: the libraries' tests, three tries, no doctests
+        tests, stages, _ = collect("nextest-lib-retries")
+        expected = {k: v for k, v in NEXTEST_FULL.items() if k[0] in ("calc", "words")}
+        self.assertEqual(places(tests), expected)
         self.assertEqual(stages, [])
+        always = next(t for t in tests if t["name"] == "tests::always_fails")
+        self.assertEqual(always["extra"]["attempts"], 3)
 
-    def test_a_filterset_nextest_cannot_parse_leaves_no_result(self):
-        # exit 94: the runner's own rule makes it an infrastructure failure (no failing test in the report)
-        tests, stages, _ = collect("nextest-bad-filterset", selection={"packages": [], "filtersets": ["bad("],
-                                                                      "filters": [], "run_ignored": None})
-        self.assertEqual((tests, stages), ([], []))
+    def test_two_packages_that_do_not_compile_each_with_its_own_error(self):
+        for case, runner in (("nextest-broken", "nextest"), ("cargo-test-broken", "cargo-test")):
+            with self.subTest(case=case):
+                tests, stages, _ = collect(case, runner=runner)
+                self.assertEqual(places(tests), {("numbers", "(build)"): ("failed", "crates/numbers/src/lib.rs", 5),
+                                                 ("names", "(build)"): ("failed", "crates/names/src/lib.rs", 5)})
+                messages = {t["suite"][0]: t["message"] for t in tests}
+                self.assertTrue(messages["numbers"].startswith("error[E0308]"))
+                self.assertTrue(messages["names"].startswith("error[E0425]"))
+                self.assertEqual(stages, [])
 
-    def test_a_report_nextest_should_have_written_is_a_failed_collection(self):
-        for exit_code, failed in (("0", True), ("100", True), ("101", False), ("4", False)):
-            with self.subTest(exit=exit_code):
-                directory = Path(tempfile.mkdtemp())
-                self.addCleanup(shutil.rmtree, directory)
-                for name in ("cargo.log", "workspace.txt"):
-                    shutil.copyfile(FIXTURES / "nextest-full" / name, directory / name)
-                (directory / "nextest-exit.txt").write_text(exit_code + "\n")
-                tests, stages, _ = collect(None, directory=directory)
-                self.assertEqual([s["name"] for s in stages if s["status"] == "fail"], ["collection"] if failed else [])
-                # the doctests are read all the same, and never stand in for nextest's results
-                self.assertEqual(sorted(t["suite"][0] for t in tests), ["calc (doctests)"] * 2 + ["words (doctests)"])
+    def test_a_filterset_nextest_cannot_parse_is_a_failed_nextest_stage(self):
+        tests, stages, _ = collect("nextest-bad-filterset", selection={"filtersets": ["bad("]})
+        self.assertEqual(tests, [])
+        self.assertEqual(failed_stages(stages), ["nextest"])
+        self.assertIn("exited 94", stages[0]["reason"])
+        self.assertIn("expected expression", stages[0]["reason"])  # nextest's own error, said where it is
+        self.assertTrue(stages[0]["log"].endswith("nextest.log"))
 
-    def test_a_report_that_is_not_xml_is_a_failed_collection(self):
-        directory = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, directory)
-        shutil.copytree(FIXTURES / "nextest-full", directory, dirs_exist_ok=True)
+    def test_no_nextest_is_a_failed_nextest_stage_and_the_doctests_still_count(self):
+        # install = "" on an image without cargo-nextest
+        tests, stages, _ = collect("nextest-missing")
+        self.assertEqual(failed_stages(stages), ["nextest"])
+        self.assertIn("0.9.131", stages[0]["reason"])
+        self.assertEqual(sorted(t["suite"][0] for t in tests), ["calc (doctests)"] * 2 + ["words (doctests)"])
+
+    def test_a_report_that_hides_a_failure_is_a_failed_collection(self):
+        # the project's per-test override `junit.flaky-fail-status = "success"`: the report says strict_flaky passed
+        tests, stages, _ = collect("nextest-junit-override")
+        self.assertEqual(failed_stages(stages), ["collection"])
+        self.assertIn("15 failing", stages[0]["reason"])
+        self.assertEqual(places(tests)[("calc", "tests::strict_flaky")][0], "passed")
+
+    def test_a_report_nextest_should_have_written(self):
+        for exit_code in ("0", "100"):
+            for junit in (None, "<testsuites/>"):  # none, or a readable one without the tests
+                with self.subTest(exit=exit_code, junit=junit):
+                    directory = self.copy_of("nextest-full")
+                    (directory / "nextest-exit.txt").write_text(exit_code + "\n")
+                    if junit is None:
+                        (directory / "junit.xml").unlink()
+                    else:
+                        (directory / "junit.xml").write_text(junit)
+                    tests, stages, _ = collect(None, directory=directory)
+                    self.assertEqual(failed_stages(stages), ["collection"])
+                    # the doctests are read all the same, and never stand in for nextest's results
+                    self.assertTrue(tests and all(t["suite"][0].endswith("(doctests)") for t in tests))
+        directory = self.copy_of("nextest-full")
         (directory / "junit.xml").write_text("<testsuites>")
+        self.assertEqual(failed_stages(collect(None, directory=directory)[1]), ["collection"])
+
+    def test_each_step_is_judged_on_its_own(self):
+        # nextest stopped by a setup script (105) while a doctest failed: the stage says it, the doctest stays
+        directory = self.copy_of("nextest-full")
+        (directory / "nextest-exit.txt").write_text("105\n")
+        tests, stages, _ = collect(None, directory=directory)
+        self.assertEqual(failed_stages(stages), ["nextest"])
+        self.assertIn(("calc (doctests)", "crates/calc/src/lib.rs - half (line 16)"), places(tests))
+        # nextest passed, the doctests' own build failed: each package's (build) is a failure of the run
+        directory = self.copy_of("nextest-full")
+        shutil.copyfile(FIXTURES / "nextest-broken" / "doctests.log", directory / "doctests.log")
+        tests, stages, _ = collect(None, directory=directory)
+        self.assertEqual(stages, [])
+        self.assertEqual(sorted(k for k in places(tests) if k[1] == "(build)"),
+                         [("names", "(build)"), ("numbers", "(build)")])
+        # the doctests stopped with neither a pass nor a failed doctest: a doctests stage
+        directory = self.copy_of("nextest-full")
+        (directory / "doctests.log").write_text("progon: cargo test --doc\nerror: something else went wrong\n")
         _, stages, _ = collect(None, directory=directory)
-        self.assertEqual([s["name"] for s in stages], ["collection"])
+        self.assertEqual(failed_stages(stages), ["doctests"])
+        self.assertIn("something else went wrong", stages[0]["reason"])
+
+    def test_a_package_without_a_library_is_known_from_cargo_not_from_a_tests_output(self):
+        directory = self.copy_of("nextest-full")
+        log = (directory / "doctests.log").read_text()
+        # a failed doctest whose output has cargo's line: the doctest's failure stays, the run is no greener
+        marked = log.replace("assertion `left == right` failed", "error: no library targets found in package `x`\n"
+                             "assertion `left == right` failed", 1)
+        self.assertNotEqual(marked, log)
+        (directory / "doctests.log").write_text(marked)
+        tests, stages, _ = collect(None, directory=directory)
+        self.assertEqual(places(tests)[("calc (doctests)", "crates/calc/src/lib.rs - half (line 16)")][0], "failed")
+        self.assertEqual(stages, [])
+        # cargo's refusal with no doctest run: no failure when no selected package has a library, a stage when one has
+        (directory / "doctests.log").write_text("progon: cargo test --doc\nerror: no library targets found in "
+                                                "packages: calc, words\n")
+        _, stages, _ = collect(None, directory=directory)
+        self.assertEqual(failed_stages(stages), ["doctests"])  # the metadata says calc and words have libraries
+        (directory / "metadata.json").write_text((directory / "metadata.json").read_text()
+                                                 .replace('"doctest":true', '"doctest":false'))
+        _, stages, _ = collect(None, directory=directory)
+        self.assertEqual(stages, [])
 
 
 class CollectCargoTestTest(unittest.TestCase):
     def test_the_same_run_with_cargo_test(self):
-        tests, stages, _ = collect("cargo-test-full", runner="cargo-test")
-        self.assertEqual(places(tests), CARGO_TEST_FULL)
-        self.assertEqual(stages, [])
+        # Rust 1.80's libtest says a should_panic test did not panic, not where
+        old = {**CARGO_TEST_FULL, ("calc", "tests::should_panic_fails"): ("failed", None, None)}
+        for case, expected in (("cargo-test-full", CARGO_TEST_FULL), ("cargo-test-quiet", CARGO_TEST_FULL),
+                               ("cargo-test-old-layout", old)):
+            with self.subTest(case=case):
+                tests, stages, _ = collect(case, runner="cargo-test")
+                self.assertEqual(places(tests), expected)
+                self.assertEqual(stages, [])
+        tests, _, _ = collect("cargo-test-full", runner="cargo-test")
         by_name = {(t["suite"][0], t["name"]): t for t in tests}
         self.assertEqual(by_name[("calc", "tests::ignored_with_reason")]["message"], "needs a network")
-        self.assertEqual(by_name[("calc", "tests::adds_wrong")]["message"].splitlines(),
-                         ["assertion `left == right` failed", "  left: 4", " right: 5"])
+        self.assertEqual(by_name[("calc", "tests::ignored_without_reason")]["message"], "ignored")
+        self.assertTrue(by_name[("calc", "tests::adds_wrong")]["message"].startswith("assertion `left == right`"))
+        self.assertIn("did not panic as expected", by_name[("calc", "tests::should_panic_fails")]["message"])
+        self.assertEqual(by_name[("words::bin/words", "tests::shared_name")]["message"], "bin-shared-name-marker")
 
-    def test_a_package_and_a_filter_without_a_match(self):
-        tests, _, _ = collect("cargo-test-package", runner="cargo-test")
-        self.assertEqual(places(tests), {k: v for k, v in CARGO_TEST_FULL.items() if k[0].startswith("words")})
-        self.assertEqual(collect("cargo-test-none", runner="cargo-test")[0], [])
-
-    def test_a_build_that_fails(self):
-        tests, _, _ = collect("cargo-test-broken", runner="cargo-test")
-        self.assertEqual(places(tests), {("broken", "(build)"): ("failed", "src/lib.rs", 5)})
+    def test_a_manifest_path_and_no_match(self):
+        tests, _, _ = collect("cargo-test-manifest-path", runner="cargo-test")
+        self.assertEqual(places(tests), {key: (status, "nested/" + file if file else None, line)
+                                         for key, (status, file, line) in CARGO_TEST_FULL.items()})
+        self.assertEqual(collect("cargo-test-none", runner="cargo-test")[:2], ([], []))
 
     def test_a_failing_test_is_never_taken_for_a_build_failure(self):
         tests, _, _ = collect("cargo-test-full", runner="cargo-test")
         self.assertNotIn("(build)", [t["name"] for t in tests])
 
+    def test_records_lost_to_a_quiet_output_are_said(self):
+        tests, missing = parse_libtest((FIXTURES / "streams" / "doctests-quiet.log").read_text())
+        self.assertIn("counted 3", missing)
+        self.assertEqual(tests, [])
+
+    def test_suites_without_cargos_metadata(self):
+        # the build directory names the package; a binary's unit tests are its; an older layout has the binary only
+        tests, _ = parse_libtest((FIXTURES / "cargo-test-full" / "cargo.log").read_text())
+        self.assertEqual(sorted({t["suite"][0] for t in tests}),
+                         ["calc", "calc (doctests)", "words", "words (doctests)", "words::api", "words::bin/words"])
+        tests, _ = parse_libtest((FIXTURES / "cargo-test-old-layout" / "cargo.log").read_text())
+        self.assertEqual(sorted({t["suite"][0] for t in tests}),
+                         ["api", "calc", "calc (doctests)", "words", "words (doctests)"])
+
+
+class WorkspaceTest(unittest.TestCase):
+    def test_places_from_the_workspace_root(self):
+        nested = Workspace.read(FIXTURES / "nextest-manifest-path" / "metadata.json")
+        self.assertEqual(nested.place("crates/calc/src/lib.rs", 3), ("nested/crates/calc/src/lib.rs", 3))
+        self.assertEqual(nested.place("/work/repo/nested/build.rs", 4), ("nested/build.rs", 4))
+        self.assertIsNone(nested.place("/work/.progon/cargo/registry/src/x/lib.rs", 5))  # not the repository's
+        self.assertEqual(nested.package_of("crates/words/src/main.rs"), "words")
+        self.assertIsNone(nested.package_of("elsewhere/lib.rs"))
+        self.assertEqual(Workspace.read(FIXTURES / "absent.json").place("a.rs", 1), ("a.rs", 1))
+
 
 class OptionsAndNarrowingTest(unittest.TestCase):
-    def test_defaults_and_refusals(self):
-        self.assertEqual(options(), {"runner": "nextest", "args": [], "doctests": True,
-                                     "install": options()["install"]})
-        self.assertIn("get.nexte.st", options()["install"])
+    @staticmethod
+    def refused(adapter_call, given):
+        failures = []
+        adapter_call(given, lambda key, message: failures.append(key))
+        return failures
+
+    def test_defaults(self):
+        self.assertEqual({k: v for k, v in options().items() if k != "install"},
+                         {"runner": "nextest", "args": [], "nextest_args": [], "doctests": True})
         self.assertEqual(options(runner="cargo-test")["install"], "")
-        for given in ({"runner": "libtest"}, {"args": ["--profile", "ci"]}, {"args": ["--color=always"]},
-                      {"doctests": "yes"}, {"install": 1}, {"retries": 2}):
+
+    def test_refusals(self):
+        cases = [({"runner": "libtest"}, "runner"), ({"args": ["--profile", "ci"]}, "args"),
+                 ({"args": ["-P", "ci"]}, "args"), ({"args": ["--color=always"]}, "args"),
+                 ({"args": ["--retries", "2"]}, "args"),  # nextest's: in nextest_args
+                 ({"args": ["--", "--quiet"]}, "args"), ({"args": ["-q"]}, "args"),
+                 ({"args": ["-E", "all()"]}, "args"), ({"args": ["-p", "calc"]}, "args"),
+                 ({"args": "--all-features"}, "args"), ({"nextest_args": ["--no-tests=pass"]}, "nextest_args"),
+                 ({"nextest_args": ["--filterset=all()"]}, "nextest_args"),
+                 ({"nextest_args": ["--status-level", "all"]}, "nextest_args"),
+                 ({"runner": "cargo-test", "nextest_args": ["--retries", "1"]}, "nextest_args"),
+                 ({"doctests": "yes"}, "doctests"), ({"install": 1}, "install"), ({"retries": 2}, "retries")]
+        for given, key in cases:
             with self.subTest(given=given):
-                failures = []
-                RustAdapter().validate_options(given, lambda key, message: failures.append(key))
-                self.assertTrue(failures)
+                self.assertIn(key, self.refused(RustAdapter().validate_options, given))
+        self.assertEqual(self.refused(RustAdapter().validate_options,
+                                      {"args": ["--lib", "--features", "x"], "nextest_args": ["--retries", "2"]}), [])
+        for given, key in (({"default": "-p calc"}, "default"), ({"allow": ["--features"]}, "allow"),
+                           ({"deny": []}, "deny")):
+            with self.subTest(given=given):
+                self.assertIn(key, self.refused(RustAdapter().validate_selection, given))
 
     def test_arguments_of_the_stack(self):
         profile = Profile()
         narrowing = RustAdapter().parse_narrowing
-        self.assertEqual(narrowing(["-p", "words", "-E", "test(a) & package(b)", "--package=calc", "adds"], profile),
-                         {"packages": ["words", "calc"], "filtersets": ["test(a) & package(b)"], "filters": ["adds"],
-                          "run_ignored": None})
+        parsed = narrowing(["-p", "words", "-E", "test(a) & package(b)", "--package=calc", "--filterset=test(c)",
+                            "adds"], profile)
+        self.assertEqual({k: parsed[k] for k in NONE},
+                         {"packages": ["words", "calc"], "filtersets": ["test(a) & package(b)", "test(c)"],
+                          "filters": ["adds"], "run_ignored": None})
         self.assertEqual(narrowing(["--run-ignored", "only"], profile)["run_ignored"], "only")
+        self.assertEqual(narrowing(["--run-ignored", "ignored-only"], profile)["run_ignored"], "only")  # its alias
         self.assertEqual(narrowing([], profile)["packages"], [])
         for args in (["-p"], ["-E"], ["--run-ignored", "some"], ["--features", "x"]):
             with self.subTest(args=args), self.assertRaises(UsageError):
@@ -215,36 +373,77 @@ class OptionsAndNarrowingTest(unittest.TestCase):
         with self.assertRaises(UsageError):
             narrowing(["-E", "all()"], Profile(selection={"allow": ["filters"]}))
         self.assertEqual(narrowing([], Profile(selection={"default": ["-p", "calc"]}))["packages"], ["calc"])
+        self.assertEqual(RustAdapter().describe_selection(narrowing(["-p", "calc", "--run-ignored", "only", "adds"],
+                                                                    profile)),
+                         "-p calc --run-ignored only adds")
 
-    def test_a_project_that_defines_progons_nextest_profile_is_refused(self):
+    def test_the_doctests_of_a_filterset(self):
+        narrowing = RustAdapter().parse_narrowing
+        cases = [(["-E", "package(calc) | package(words)"], ["calc", "words"]),
+                 (["-E", "package(calc)", "-E", "package(words)"], ["calc", "words"]),  # several -E: a union
+                 (["-E", "all()"], []),
+                 (["-E", "package(calc) or test(x)"], None), (["-E", "package(calc) & test(x)"], None),
+                 (["-E", "test(x)"], None), (["-E", "package(=calc)"], None),
+                 (["-p", "calc", "-E", "package(calc)"], None)]
+        for args, expected in cases:
+            with self.subTest(args=args):
+                selection = narrowing(args, Profile())
+                self.assertEqual(selection["doctest_packages"], expected)
+                described = RustAdapter().describe_selection(selection)
+                self.assertEqual("(no doctests: a filterset)" in described, expected is None)
+        self.assertNotIn("doctest_packages", narrowing(["-E", "test(x)"], Profile(doctests=False)))
+
+    def snapshot(self, files, **given):
+        src = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, src)
+        for name, text in files.items():
+            (src / name).parent.mkdir(parents=True, exist_ok=True)
+            (src / name).write_text(text)
+        return RustAdapter().snapshot_extras(Profile(**given), {}, src)
+
+    def test_a_workspace_that_defines_progons_nextest_profile_is_refused(self):
+        workspace = {"Cargo.toml": "[workspace]\nmembers = [\"a\"]\n"}
         for text in ('[profile.progon]\nretries = 1\n', '[profile."progon".junit]\npath = "x.xml"\n',
                      'profile = { progon = { retries = 2 } }\n'):
             with self.subTest(text=text):
-                src = Path(tempfile.mkdtemp())
-                self.addCleanup(shutil.rmtree, src)
-                (src / "sub" / ".config").mkdir(parents=True)
-                (src / "sub" / ".config" / "nextest.toml").write_text(text)
                 with self.assertRaises(UsageError):
-                    RustAdapter().snapshot_extras(Profile(), {}, src)
-                self.assertEqual(RustAdapter().snapshot_extras(Profile(runner="cargo-test"), {}, src), {})
-        sample = SAMPLES / "rust-workspace"
-        before = (sample / ".config" / "nextest.toml").read_bytes()
-        self.assertEqual(RustAdapter().snapshot_extras(Profile(), {}, sample), {})
-        self.assertEqual((sample / ".config" / "nextest.toml").read_bytes(), before)  # never written
+                    self.snapshot(dict(workspace, **{".config/nextest.toml": text}))
+                self.assertEqual(self.snapshot(dict(workspace, **{".config/nextest.toml": text}),
+                                               runner="cargo-test"), {})
+        progon = '[profile.progon]\nretries = 1\n'
+        # another workspace's configuration (an example of its own) is not this run's
+        self.assertEqual(self.snapshot(dict(workspace, **{"examples/x/Cargo.toml": "[workspace]\n",
+                                                          "examples/x/.config/nextest.toml": progon})), {})
+        # a member's manifest in a workspace above it: the workspace's configuration
+        with self.assertRaises(UsageError):
+            self.snapshot({"Cargo.toml": "[workspace]\n", "a/Cargo.toml": "[package]\nname = \"a\"\n",
+                           ".config/nextest.toml": progon}, args=["--manifest-path", "a/Cargo.toml"])
+        # nextest_args' --config-file replaces the workspace's: that file is the one checked
+        with self.assertRaises(UsageError):
+            self.snapshot(dict(workspace, **{"ci/nextest.toml": progon}),
+                          nextest_args=["--config-file", "ci/nextest.toml"])
+        self.assertEqual(self.snapshot(dict(workspace, **{".config/nextest.toml": progon, "ci/nextest.toml": ""}),
+                                       nextest_args=["--config-file=ci/nextest.toml"]), {})
 
-    def test_the_caches_are_the_grants(self):
+    def test_the_caches_are_the_grants_and_cargo_is_not_quiet(self):
         ctx = test_context(Profile(), "rust", Paths(repo="/work/repo", results="/work/results", scratch="/work/.progon"))
         env = RustAdapter().environment(Profile(), ctx)
-        self.assertEqual((env["CARGO_HOME"], env["CARGO_TARGET_DIR"]), ("/work/.progon/cargo", "/work/.progon/target"))
+        self.assertEqual((env["CARGO_HOME"], env["CARGO_TARGET_DIR"], env["CARGO_TERM_QUIET"]),
+                         ("/work/.progon/cargo", "/work/.progon/target", "false"))
 
 
-# A stand-in for `cargo`: records each call's argv (one line per argument, `@@` after each call) and plays the part of
-# nextest and cargo test as the case asks.
+# A stand-in for `cargo`: records each call's argv (one line per argument, then the cargo environment, `@@` after each
+# call) and plays the part of cargo metadata, nextest and cargo test as the case asks. `cargo nextest` runs
+# `cargo-nextest` from PATH, as cargo does.
 FAKE_CARGO = r"""#!/bin/sh
-for a in "$@"; do printf '%s\n' "$a" >> "$FAKE_LOG"; done; echo "@@" >> "$FAKE_LOG"
+for a in "$@"; do printf '%s\n' "$a" >> "$FAKE_LOG"; done
+printf 'env CARGO_HOME=%s CARGO_TARGET_DIR=%s CARGO_TERM_QUIET=%s\n' "${CARGO_HOME:-}" "${CARGO_TARGET_DIR:-}" \
+  "${CARGO_TERM_QUIET:-}" >> "$FAKE_LOG"
+echo "@@" >> "$FAKE_LOG"
 case "$1 $2" in
-  "locate-project --workspace") echo /work/repo/Cargo.toml ;;
-  "nextest --version") exit "${FAKE_NEXTEST_MISSING:-0}" ;;
+  "metadata --format-version") echo '{"workspace_root": "/work/repo", "packages": []}' ;;
+  "nextest --version") command -v cargo-nextest >/dev/null || exit 101; cargo-nextest --version ;;
+  "nextest list") printf '%s' "${FAKE_LIST:-}"; exit "${FAKE_LIST_EXIT:-0}" ;;
   "nextest run")
     if [ -n "${FAKE_JUNIT:-}" ]; then
       for a in "$@"; do case "$a" in progon:*) config="${a#progon:}" ;; esac; done
@@ -255,30 +454,40 @@ case "$1 $2" in
   *) exit "${FAKE_TEST_EXIT:-0}" ;;
 esac
 """
+FAKE_NEXTEST = "#!/bin/sh\necho \"cargo-nextest ${FAKE_NEXTEST_VERSION:-0.9.152} (abc 2026-11-13)\"\n"
 
 
-@unittest.skipUnless(shutil.which("sh") and shutil.which("awk"), "needs sh and awk")
+def write_tool(directory, name, text):
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / name).write_text(text)
+    (directory / name).chmod(0o755)
+
+
+@unittest.skipUnless(shutil.which("sh") and shutil.which("awk") and shutil.which("tee"), "needs sh, awk and tee")
 class FragmentTest(unittest.TestCase):
     """The test fragment run by sh against a stand-in cargo: the arguments each step gets and the exit it leaves."""
 
-    def run_fragment(self, selection, profile=None, **env):
+    def run_fragment(self, selection, profile=None, nextest=True, **env):
         root = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, root)
-        for name in ("bin", "work/repo", "results/progon", "W", "P"):
+        for name in ("work/repo/.config", "results/progon", "W", "P"):
             (root / name).mkdir(parents=True)
-        (root / "bin" / "cargo").write_text(FAKE_CARGO)
-        (root / "bin" / "cargo").chmod(0o755)
+        write_tool(root / "bin", "cargo", FAKE_CARGO)
+        if nextest:
+            write_tool(root / "bin", "cargo-nextest", FAKE_NEXTEST)
+        user_config = root / "work" / "repo" / ".config" / "nextest.toml"
+        user_config.write_text("[profile.default]\nretries = 1\n")
         profile = profile or Profile()
         adapter = RustAdapter()
         paths = Paths(repo=str(root / "work" / "repo"), results=str(root / "results"), scratch=str(root / "W"))
         ctx = test_context(profile, "rust", paths)
-        fragment = adapter.test_fragment(profile, dict({"packages": [], "filtersets": [], "filters": [],
-                                                        "run_ignored": None}, **selection), ctx)
+        fragment = adapter.test_fragment(profile, dict(NONE, **selection), ctx)
         program = root / "progress.awk"
         program.write_text(adapter.progress_awk())
-        script = "\n".join(["set -u", "W=%s" % (root / "W"), "P=%s" % (root / "P"), "CARGO_HOME=%s" % (root / "W"),
-                            "progon_progress() { awk -v P=\"$P\" -v SUFFIX= -f %s; }" % program,
-                            "cd %s" % (root / "work" / "repo"), fragment])
+        exports = ["export %s=%s" % item for item in adapter.environment(profile, ctx).items()]
+        script = "\n".join(["set -u", "W=%s" % (root / "W"), "P=%s" % (root / "P")] + exports + [
+            "progon_progress() { awk -v P=\"$P\" -v SUFFIX= -f %s; }" % program, "cd %s" % (root / "work" / "repo"),
+            fragment])
         stale = root / "W" / "rust-junit" / "junit.xml"
         stale.parent.mkdir(parents=True)
         stale.write_text("<testsuites/>")  # an earlier run's report: never this run's
@@ -286,78 +495,149 @@ class FragmentTest(unittest.TestCase):
                                 env=dict(os.environ, PATH="%s:%s" % (root / "bin", os.environ["PATH"]),
                                          FAKE_LOG=str(root / "calls"), **env))
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(user_config.read_text(), "[profile.default]\nretries = 1\n")  # the project's, never written
         calls = [call.strip("\n").split("\n") for call in (root / "calls").read_text().split("@@\n") if call.strip()]
         exit_code = Path(ctx.exit_file).read_text().strip()
-        report = Path(ctx.report_dir)
-        return calls, exit_code, report
+        return calls, exit_code, Path(ctx.report_dir), root
 
-    def test_nextest_then_the_doctests_with_the_same_packages_and_filter(self):
-        calls, exit_code, report = self.run_fragment({"packages": ["words"], "filters": ["it's \"short\""]},
-                                                     FAKE_JUNIT=str(FIXTURES / "nextest-package" / "junit.xml"))
-        nextest, doc = calls[1], calls[2]
-        self.assertEqual(nextest[:3], ["nextest", "run", "--profile"])
-        self.assertEqual(nextest[nextest.index("-p") + 1], "words")
-        self.assertEqual(nextest[-1], "it's \"short\"")  # one argument, as given
-        self.assertNotIn("--workspace", nextest)
-        self.assertEqual(doc[:3], ["test", "--doc", "--no-fail-fast"])
-        self.assertEqual(doc[doc.index("-p") + 1], "words")
-        self.assertEqual(doc[doc.index("--") + 1:], ["it's \"short\""])
+    @staticmethod
+    def call(calls, *head):
+        found = [c for c in calls if c[:len(head)] == list(head)]
+        return found[0] if found else None
+
+    def test_the_steps_with_the_same_packages_filter_and_cargo_arguments(self):
+        profile = Profile(args=["--features", "x", "--manifest-path", "Cargo.toml"],
+                          nextest_args=["--retries", "2", "--partition=count:1/2", "--ignore-default-filter"])
+        junit = FIXTURES / "nextest-package-spec" / "junit.xml"
+        calls, exit_code, report, root = self.run_fragment(
+            {"packages": ["words"], "filters": ["it's \"short\" $W"]}, profile, FAKE_JUNIT=str(junit),
+            FAKE_LIST="words tests::ignored_one\n")
+        metadata = self.call(calls, "metadata")
+        self.assertEqual(metadata[metadata.index("--manifest-path") + 1], "Cargo.toml")
+        listing, run, doc = self.call(calls, "nextest", "list"), self.call(calls, "nextest", "run"), \
+            self.call(calls, "test", "--doc")
+        for step in (listing, run, doc):
+            self.assertEqual(step[step.index("-p") + 1], "words")
+            self.assertNotIn("--workspace", step)
+            self.assertEqual(step[step.index("--features") + 1], "x")
+            self.assertIn("CARGO_HOME=%s/cargo" % (root / "W"), step[-1])  # the grant's caches reach cargo
+            self.assertIn("CARGO_TARGET_DIR=%s/target" % (root / "W"), step[-1])
+        # the filter is one argument as given, `$W` in it never expanded
+        self.assertEqual(run[-2], "it's \"short\" $W")
+        self.assertEqual(listing[-2], "it's \"short\" $W")
+        self.assertEqual(doc[doc.index("--") + 1:-1], ["it's \"short\" $W"])
+        # list: the run-ignored only selection, the selection flags of nextest_args, not the run's own
+        self.assertEqual(listing[listing.index("--run-ignored") + 1], "only")
+        self.assertIn("--partition=count:1/2", listing)
+        self.assertIn("--ignore-default-filter", listing)
+        self.assertNotIn("--retries", listing)
+        self.assertEqual(run[run.index("--retries") + 1], "2")
+        self.assertNotIn("--run-ignored", run)
         self.assertEqual(exit_code, "0")
-        self.assertTrue((report / "junit.xml").is_file())
-        self.assertEqual((report / "nextest-exit.txt").read_text().strip(), "0")
+        self.assertEqual((report / "junit.xml").read_bytes(), junit.read_bytes())  # this run's report, copied
+        self.assertEqual((report / "ignored.txt").read_text(), "words tests::ignored_one\n")
+        self.assertIn("progon: ignored words tests::ignored_one", (report / "cargo.log").read_text())
 
-    def test_the_whole_workspace_and_a_filterset_without_the_doctests(self):
-        calls, _, report = self.run_fragment({"filtersets": ["test(a) & package(b)"]})
-        self.assertEqual(len(calls), 2)  # locate-project and nextest: no doctest step
-        nextest = calls[1]
-        self.assertIn("--workspace", nextest)
-        self.assertEqual(nextest[nextest.index("-E") + 1], "test(a) & package(b)")
+    def test_steps_left_out(self):
+        selection = RustAdapter().parse_narrowing(["-E", "test(a) & package(b)"], Profile())
+        calls, _, report, _ = self.run_fragment(selection)
+        self.assertIsNone(self.call(calls, "test", "--doc"))  # a filterset libtest cannot follow: no doctest step
+        run = self.call(calls, "nextest", "run")
+        self.assertIn("--workspace", run)
+        self.assertEqual(run[run.index("-E") + 1], "test(a) & package(b)")
         self.assertFalse((report / "junit.xml").exists())  # the earlier run's report is not copied
+        # a filterset of packages: their doctests
+        selection = RustAdapter().parse_narrowing(["-E", "package(calc) | package(words)"], Profile())
+        doc = self.call(self.run_fragment(selection)[0], "test", "--doc")
+        self.assertEqual([doc[i + 1] for i, a in enumerate(doc) if a == "-p"], ["calc", "words"])
+        selection = RustAdapter().parse_narrowing(["-E", "all()"], Profile())
+        self.assertIn("--workspace", self.call(self.run_fragment(selection)[0], "test", "--doc"))
+        calls, _, _, _ = self.run_fragment({}, Profile(args=["--lib"]))
+        self.assertIsNone(self.call(calls, "test", "--doc"))  # a target selection: cargo runs no doctests either
+        calls, _, _, _ = self.run_fragment({}, Profile(doctests=False))
+        self.assertIsNone(self.call(calls, "test", "--doc"))
+        for run_ignored in ("only", "all"):  # the run runs the ignored tests: none is listed as skipped
+            with self.subTest(run_ignored=run_ignored):
+                calls, _, _, _ = self.run_fragment({"run_ignored": run_ignored})
+                self.assertIsNone(self.call(calls, "nextest", "list"))
+                run = self.call(calls, "nextest", "run")
+                self.assertEqual(run[run.index("--run-ignored") + 1], run_ignored)
+                doc = self.call(calls, "test", "--doc")
+                self.assertEqual(doc[doc.index("--") + 1],
+                                 {"only": "--ignored", "all": "--include-ignored"}[run_ignored])
+        # the list failing (the build): no run, its exit is nextest's
+        calls, exit_code, report, _ = self.run_fragment({}, FAKE_LIST_EXIT="101")
+        self.assertIsNone(self.call(calls, "nextest", "run"))
+        self.assertEqual(((report / "nextest-exit.txt").read_text().strip(), exit_code), ("101", "0"))
 
     def test_exits(self):
         cases = [({"FAKE_NEXTEST_EXIT": "4"}, "0"),  # no test selected: no test executed
-                 ({"FAKE_NEXTEST_EXIT": "100"}, "100"),
-                 ({"FAKE_DOC_EXIT": "101"}, "101"),  # the doctests failed
-                 ({"FAKE_NEXTEST_EXIT": "100", "FAKE_DOC_EXIT": "101"}, "100"),
-                 ({"FAKE_DOC_EXIT": "101", "FAKE_DOC_OUTPUT": "error: no library targets found in package `b`"},
-                  "0")]
+                 ({"FAKE_NEXTEST_EXIT": "100"}, "0"),  # failed tests: the report says it, not the exit
+                 ({"FAKE_NEXTEST_EXIT": "101"}, "0"),  # the build: its (build) failures
+                 ({"FAKE_DOC_EXIT": "101"}, "0"),
+                 ({"FAKE_NEXTEST_EXIT": "94"}, "94"),  # an exit no step knows is the run's
+                 ({"FAKE_NEXTEST_EXIT": "105", "FAKE_DOC_EXIT": "101"}, "105"),
+                 ({"FAKE_DOC_EXIT": "2"}, "2"),
+                 ({"FAKE_NEXTEST_EXIT": "100", "FAKE_DOC_EXIT": "2"}, "2")]
         for env, expected in cases:
             with self.subTest(env=env):
-                self.assertEqual(self.run_fragment({}, **env)[1], expected)
+                _, exit_code, report, _ = self.run_fragment({}, **env)
+                self.assertEqual(exit_code, expected)
+                self.assertEqual((report / "nextest-exit.txt").read_text().strip(), env.get("FAKE_NEXTEST_EXIT", "0"))
+                self.assertEqual((report / "doctests-exit.txt").read_text().strip(), env.get("FAKE_DOC_EXIT", "0"))
+        calls, exit_code, report, _ = self.run_fragment({}, FAKE_NEXTEST_VERSION="0.9.130")
+        self.assertEqual(((report / "nextest-exit.txt").read_text().strip(), exit_code), ("too-old", "2"))
+        self.assertIsNone(self.call(calls, "nextest", "run"))  # an older nextest never runs
+        self.assertIn("0.9.130", (report / "nextest-version.txt").read_text())
+        self.assertIsNotNone(self.call(self.run_fragment({}, FAKE_NEXTEST_VERSION="0.9.131")[0], "nextest", "run"))
+        calls, exit_code, report, _ = self.run_fragment({}, nextest=False)
+        self.assertEqual(((report / "nextest-exit.txt").read_text().strip(), exit_code), ("too-old", "2"))
 
-    def test_doctests_off_and_cargo_test(self):
-        calls, _, _ = self.run_fragment({}, profile=Profile(doctests=False))
-        self.assertEqual(len(calls), 2)
-        calls, exit_code, _ = self.run_fragment({"filters": ["adds"], "run_ignored": "all"},
-                                                profile=Profile(runner="cargo-test", doctests=False),
-                                                FAKE_TEST_EXIT="101")
-        test = calls[1]
-        self.assertEqual(test[:2], ["test", "--no-fail-fast"])
+    def test_cargo_test(self):
+        calls, exit_code, _, _ = self.run_fragment({"filters": ["adds"], "run_ignored": "all"},
+                                                   profile=Profile(runner="cargo-test", doctests=False),
+                                                   FAKE_TEST_EXIT="101")
+        test = self.call(calls, "test", "--no-fail-fast")
         self.assertIn("--tests", test)  # no doctests
-        self.assertEqual(test[test.index("--") + 1:], ["adds", "--include-ignored"])
+        self.assertEqual(test[test.index("--") + 1:-1], ["adds", "--include-ignored"])
+        self.assertIn("CARGO_TERM_QUIET=false", test[-1])
         self.assertEqual(exit_code, "101")
-        self.assertNotIn(["nextest", "--version"], [c[:2] for c in calls])
+        self.assertIsNone(self.call(calls, "nextest"))
 
 
-@unittest.skipUnless(shutil.which("sh"), "needs sh")
+@unittest.skipUnless(shutil.which("sh") and shutil.which("tar"), "needs sh and tar")
 class InstallTest(unittest.TestCase):
-    def test_nextest_is_fetched_only_when_missing(self):
-        for missing, fetched in (("0", False), ("1", True)):
-            with self.subTest(missing=missing):
-                root = Path(tempfile.mkdtemp())
-                self.addCleanup(shutil.rmtree, root)
-                (root / "bin").mkdir()
-                (root / "bin" / "cargo").write_text(FAKE_CARGO)
-                (root / "bin" / "curl").write_text("#!/bin/sh\necho curl >> \"$FAKE_LOG\"\n")
-                for name in ("cargo", "curl"):
-                    (root / "bin" / name).chmod(0o755)
+    def prepare(self, present):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root)
+        write_tool(root / "bin", "cargo", FAKE_CARGO)
+        if present:
+            write_tool(root / "bin", "cargo-nextest", FAKE_NEXTEST)
+        # the release archive, as get.nexte.st gives it: a gzipped tar of cargo-nextest
+        write_tool(root / "release", "cargo-nextest", "#!/bin/sh\necho 'cargo-nextest 0.9.152 (fetched)'\n")
+        with tarfile.open(root / "nextest.tar.gz", "w:gz") as archive:
+            archive.add(root / "release" / "cargo-nextest", arcname="cargo-nextest")
+        write_tool(root / "bin", "curl", "#!/bin/sh\necho curl >> \"$FAKE_LOG\"\ncat %s\n" % (root / "nextest.tar.gz"))
+        return root
+
+    def test_nextest_is_fetched_when_missing_or_too_old(self):
+        for present, version, fetched in ((True, "0.9.152", False), (True, "0.9.100", True), (False, None, True)):
+            with self.subTest(present=present, version=version):
+                root = self.prepare(present)
                 command = RustAdapter().preparation(Profile(), None)[0]
-                subprocess.run(["sh", "-c", command], capture_output=True, timeout=30,
-                               env=dict(os.environ, PATH="%s:%s" % (root / "bin", os.environ["PATH"]),
-                                        CARGO_HOME=str(root / "home"), FAKE_LOG=str(root / "calls"),
-                                        FAKE_NEXTEST_MISSING=missing))
-                self.assertEqual("curl" in (root / "calls").read_text().split(), fetched)
+                env = dict(os.environ, PATH="%s:%s" % (root / "bin", os.environ["PATH"]),
+                           CARGO_HOME=str(root / "home"), FAKE_LOG=str(root / "calls"))
+                if version:
+                    env["FAKE_NEXTEST_VERSION"] = version
+                result = subprocess.run(["sh", "-c", command], capture_output=True, text=True, timeout=30, env=env)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                calls = (root / "calls").read_text().split() if (root / "calls").exists() else []
+                self.assertEqual("curl" in calls, fetched)
+                found = subprocess.run(["sh", "-c", 'export PATH="$CARGO_HOME/bin:$PATH"; cargo nextest --version'],
+                                       capture_output=True, text=True, timeout=30, env=env)
+                self.assertEqual("(fetched)" in found.stdout, fetched)  # the fetched one is the one cargo runs
         self.assertEqual(RustAdapter().preparation(Profile(runner="cargo-test"), None), [])
+        self.assertEqual(RustAdapter().preparation(Profile(install=""), None), [])
 
 
 @unittest.skipUnless(shutil.which("awk"), "needs awk")
@@ -372,55 +652,86 @@ class ProgressTest(unittest.TestCase):
         out = subprocess.run(["awk", "-v", "P=%s" % directory, "-v", "SUFFIX=", "-f", str(program)], input=data,
                              capture_output=True, check=True)
         self.assertEqual(out.stdout, data)  # every line passes through unchanged
+        return self.read(directory)
+
+    @staticmethod
+    def read(directory):
         files = {name: (directory / name).read_text() if (directory / name).exists() else None
                  for name in ("counts.tsv", "failures.tsv", "total.tsv")}
-        return live.parse_counts(files["counts.tsv"]), live.parse_failures(files["failures.tsv"]), \
-            live.parse_total(files["total.tsv"])
+        counts = live.parse_counts(files["counts.tsv"])
+        return {"done": sum(r[1] + r[2] + r[3] for r in counts), "failed": sum(r[2] for r in counts),
+                "skipped": sum(r[3] for r in counts), "total": live.parse_total(files["total.tsv"])}, \
+            live.parse_failures(files["failures.tsv"]), files
 
     def test_nextest_and_the_doctests(self):
         data = (FIXTURES / "nextest-full" / "cargo.log").read_bytes()
-        counts, failures, total = self.run_filter(data)
-        done = sum(r[1] + r[2] + r[3] for r in counts)
-        self.assertEqual((done, sum(r[2] for r in counts), total), (18, 11, 18))  # 15 nextest tests and 3 doctests
+        counts, failures, files = self.run_filter(data)
+        # nextest: 21 tests run and the 2 ignored ones progon listed (skipped, of the total); 3 doctests. strict_flaky
+        # passed its retry: nextest's line says no more (its failure by flaky-result is the report's).
+        self.assertEqual(counts, {"done": 26, "failed": 15, "skipped": 2, "total": 26})
         self.assertIn(("calc", "tests::always_fails"), failures)  # its last try failed
+        self.assertIn(("calc", "tests::times_out"), failures)  # TIMEOUT
         self.assertNotIn(("calc", "tests::flaky"), failures)  # its first try failed, its last one passed
-        # While the stream is open, before nextest's summary, the failed try of always_fails is pending, not yet a
-        # failure; the summary settles it.
+        # the doctests' suites are the report's
+        self.assertIn(("calc (doctests)", "crates/calc/src/lib.rs - half (line 16)"), failures)
+        self.assertIn("words (doctests)", [r[0] for r in live.parse_counts(files["counts.tsv"])])
+
+    def test_a_retried_test_is_pending_until_the_summary(self):
+        data = (FIXTURES / "nextest-full" / "cargo.log").read_bytes()
         before = data[:data.rindex(b"\n", 0, data.index(b"Summary [")) + 1]
+        # the prefix's last test line is times_out's TIMEOUT (its output follows): once recorded, all is read
+        self.assertNotIn(b"PASS [", before[before.index(b"TIMEOUT ["):])
         directory = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, directory)
         program = directory / "progress.awk"
         program.write_text(RustAdapter().progress_awk())
-        process = subprocess.Popen(["awk", "-v", "P=%s" % directory, "-v", "SUFFIX=", "-f", str(program)],
+        # as the runner's progon_progress: mawk reads a pipe in blocks unless interactive
+        version = subprocess.run(["awk", "-W", "version"], capture_output=True, text=True)
+        flags = ["-W", "interactive"] if "mawk" in (version.stdout + version.stderr).split("\n", 1)[0] else []
+        process = subprocess.Popen(["awk"] + flags + ["-v", "P=%s" % directory, "-v", "SUFFIX=", "-f", str(program)],
                                    stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
+        self.addCleanup(lambda: process.poll() is None and process.kill())
         process.stdin.write(before)
         process.stdin.flush()
+        failures = directory / "failures.tsv"
         deadline = time.monotonic() + 20
-        while time.monotonic() < deadline:  # until the filter has read up to the last test of the prefix
-            text = (directory / "failures.tsv").read_text() if (directory / "failures.tsv").exists() else ""
-            if "six_letters_are_short" in text:
-                break
+        while time.monotonic() < deadline and "tests::times_out" not in (failures.read_text()
+                                                                         if failures.exists() else ""):
             time.sleep(0.05)
-        self.assertNotIn("tests::always_fails", (directory / "failures.tsv").read_text())
+        self.assertIn("tests::times_out", failures.read_text())  # the filter has read the whole prefix
+        self.assertNotIn("tests::always_fails", failures.read_text())
         process.stdin.write(data[len(before):])
         process.stdin.close()
         process.wait(timeout=20)
-        self.assertIn("tests::always_fails", (directory / "failures.tsv").read_text())
-        # Right after `Starting`: the total is known, nothing is done.
-        start = data[:data.index(b"\n", data.index(b"Starting")) + 1]
-        counts, _, total = self.run_filter(start)
-        self.assertEqual((sum(r[1] + r[2] for r in counts), total), (0, 15))
+        self.assertIn("tests::always_fails", failures.read_text())
+
+    def test_a_stream_cut_before_the_summary_settles_at_its_end(self):
+        data = (FIXTURES / "nextest-full" / "cargo.log").read_bytes()
+        _, failures, _ = self.run_filter(data[:data.index(b"     Summary [")])
+        self.assertIn(("calc", "tests::always_fails"), failures)
+
+    def test_the_total_is_known_before_any_test_ends(self):
+        data = (FIXTURES / "nextest-full" / "cargo.log").read_bytes()
+        counts, _, files = self.run_filter(data[:data.index(b"\n", data.index(b"Starting")) + 1])
+        self.assertEqual(counts, {"done": 2, "failed": 0, "skipped": 2, "total": 23})
+        state = live.live_state({live.COUNTS_FILE: files["counts.tsv"], live.TOTAL_FILE: files["total.tsv"]}, "12:00")
+        self.assertIn("tests: 2/23 done", live.status_text(state))
+
+    def test_a_test_killed_by_a_signal(self):
+        counts, failures, _ = self.run_filter((FIXTURES / "streams" / "nextest-sigabrt.log").read_bytes())
+        self.assertEqual(counts, {"done": 2, "failed": 1, "skipped": 0, "total": 2})
+        self.assertEqual(failures, [("abort", "tests::aborts")])
 
     def test_cargo_test(self):
-        counts, failures, total = self.run_filter((FIXTURES / "cargo-test-full" / "cargo.log").read_bytes())
-        done = sum(r[1] + r[2] + r[3] for r in counts)
-        self.assertEqual((done, sum(r[2] for r in counts), sum(r[3] for r in counts), total), (19, 12, 1, 19))
-        self.assertIn(("calc", "tests::flaky"), failures)
+        counts, failures, _ = self.run_filter((FIXTURES / "cargo-test-full" / "cargo.log").read_bytes())
+        self.assertEqual(counts, {"done": 26, "failed": 16, "skipped": 2, "total": 26})
+        # the words library's and the words binary's tests::shared_name: two tests
+        self.assertEqual(len([f for f in failures if f[1] == "tests::shared_name"]), 2)
 
     def test_an_older_nextest_with_a_counter(self):
-        counts, failures, _ = self.run_filter(
+        _, failures, files = self.run_filter(
             (Path(__file__).parent / "fixtures" / "junit" / "nextest" / "console.log").read_bytes())
-        self.assertEqual([r[:3] for r in counts], [("sample", 3, 2)])
+        self.assertEqual([r[:3] for r in live.parse_counts(files["counts.tsv"])], [("sample", 3, 2)])
         self.assertEqual(failures, [("sample", "tests::add_fails"), ("sample", "tests::divides_by_zero")])
 
 
@@ -432,6 +743,19 @@ class LiveTotalTest(unittest.TestCase):
         self.assertIn("tests: 5/15 done", live.status_text(state))
         self.assertNotIn("total", live.live_state({live.COUNTS_FILE: "calc\t4\t1\t0\t-\n"}, "12:00:00")["tests"])
         self.assertIsNone(live.parse_total("1"))  # a line the filter has not finished
+
+    def test_a_known_total_before_the_first_test_ends(self):
+        files = {live.COUNTS_FILE: "", live.TOTAL_FILE: "15\n"}
+        self.assertIn("tests: 0/15 done", live.status_text(live.live_state(files, "12:00:00")))
+        self.assertNotIn("tests", live.live_state({live.COUNTS_FILE: ""}, "12:00:00"))
+
+    def test_the_printer_shows_the_total(self):
+        lines = []
+        printer = live.ProgressPrinter(lines.append, interval=0)
+        printer.update({live.COUNTS_FILE: "", live.TOTAL_FILE: "15\n"}, now=1)
+        printer.update({live.COUNTS_FILE: "calc\t4\t1\t0\t-\n", live.TOTAL_FILE: "15\n"}, now=2)
+        self.assertTrue(any("tests: 0/15 done" in line for line in lines), lines)
+        self.assertTrue(any("tests: 5/15 done" in line for line in lines), lines)
 
 
 if __name__ == "__main__":

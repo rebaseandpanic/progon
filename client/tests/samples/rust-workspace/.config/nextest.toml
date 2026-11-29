@@ -1,5 +1,15 @@
-# The sample's own nextest configuration: two tests are retried once. `flaky` fails on its first attempt only;
-# `always_fails` fails on both.
+# The sample's own nextest configuration: `flaky` fails on its first attempt only and is retried once; `always_fails`
+# fails on both; `strict_flaky` passes its retry but counts as failed (flaky-result = "fail"); `times_out` is stopped
+# after its slow-timeout (TIMEOUT).
 [[profile.default.overrides]]
 filter = "test(flaky) | test(always_fails)"
 retries = 1
+
+[[profile.default.overrides]]
+filter = "test(strict_flaky)"
+retries = 1
+flaky-result = "fail"
+
+[[profile.default.overrides]]
+filter = "test(times_out)"
+slow-timeout = { period = "500ms", terminate-after = 2 }

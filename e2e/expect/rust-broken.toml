@@ -1,5 +1,6 @@
-# A Rust crate that does not compile (client/tests/samples/rust-broken): line 5 assigns a string to an i32, E0308. Both
-# runners report one failure, (build), at that line, never an infrastructure failure.
+# A Rust workspace that does not compile (client/tests/samples/rust-broken): numbers' line 5 assigns a string to an i32
+# (E0308), names' line 5 uses an undeclared name (E0425). Both runners report one failure per package, (build), with
+# that package's own error and place, never an infrastructure failure.
 project = "rust-broken"
 
 [[row]]
@@ -7,27 +8,39 @@ kind = "unit"
 verdict = "FAILED"
 exit = 1
 passed = 0
-failed = 1
+failed = 2
 skipped = 0
 versions = ["rustc", "cargo-nextest"]
 [[row.failure]]
 name = "(build)"
-suite = "broken"
-file = "src/lib.rs"
+suite = "numbers"
+file = "crates/numbers/src/lib.rs"
 line = 5
 message = "E0308"
+[[row.failure]]
+name = "(build)"
+suite = "names"
+file = "crates/names/src/lib.rs"
+line = 5
+message = "E0425"
 
 [[row]]
 kind = "libtest"
 verdict = "FAILED"
 exit = 1
 passed = 0
-failed = 1
+failed = 2
 skipped = 0
 versions = ["rustc"]
 [[row.failure]]
 name = "(build)"
-suite = "broken"
-file = "src/lib.rs"
+suite = "numbers"
+file = "crates/numbers/src/lib.rs"
 line = 5
 message = "E0308"
+[[row.failure]]
+name = "(build)"
+suite = "names"
+file = "crates/names/src/lib.rs"
+line = 5
+message = "E0425"

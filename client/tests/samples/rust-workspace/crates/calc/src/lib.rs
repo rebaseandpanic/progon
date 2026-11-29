@@ -108,6 +108,41 @@ mod tests {
         panic!("fails on every attempt");
     }
 
+    #[test]
+    fn strict_flaky() {
+        let first = marker("strict_flaky");
+        if first.exists() {
+            std::fs::remove_file(&first).unwrap();
+        } else {
+            std::fs::write(&first, b"first attempt").unwrap();
+            panic!("strict flaky first attempt");
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "halves only")]
+    fn should_panic_passes() {
+        panic!("halves only");
+    }
+
+    #[test]
+    #[should_panic(expected = "never")]
+    fn should_panic_fails() {}
+
+    #[test]
+    #[ignore]
+    fn ignored_without_reason() {}
+
+    #[test]
+    fn mentions_a_place() {
+        panic!("see other.rs:12 for why");
+    }
+
+    #[test]
+    fn times_out() {
+        std::thread::sleep(std::time::Duration::from_secs(5));
+    }
+
     case!(macro_made, {
         panic!("from the macro's block");
     });

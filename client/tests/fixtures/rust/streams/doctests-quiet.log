@@ -1,0 +1,32 @@
+
+running 2 tests
+crates/calc/src/lib.rs - half (line 16) --- FAILED
+.
+failures:
+
+---- crates/calc/src/lib.rs - half (line 16) stdout ----
+Test executable failed (exit status: 101).
+
+stderr:
+
+thread 'main' (825) panicked at crates/calc/src/lib.rs:5:1:
+assertion `left == right` failed
+  left: 2
+ right: 3
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+
+failures:
+    crates/calc/src/lib.rs - half (line 16)
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+error: doctest failed, to rerun pass `-p calc --doc`
+
+running 1 test
+.
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+error: 1 target failed:
+    `-p calc --doc`

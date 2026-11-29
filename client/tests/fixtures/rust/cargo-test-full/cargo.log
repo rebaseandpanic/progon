@@ -10,27 +10,33 @@ warning: unused dependency `calc`
 help: consider removing the dependency on `calc`
 help: to still use for development builds, move to `dev-dependencies`
 warning: `words` (manifest) generated 1 warning
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.27s
-     Running unittests src/lib.rs (/work/.progon/target/debug/build/calc/072329786870603b/out/calc-072329786870603b)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.33s
+     Running unittests src/lib.rs (/work/.progon/target/debug/build/calc/3da80b5b22b66972/out/calc-3da80b5b22b66972)
 
-running 11 tests
+running 17 tests
 test tests::adds ... ok
 test tests::adds_wrong ... FAILED
 test tests::always_fails ... FAILED
 test tests::async_panics ... FAILED
 test tests::explodes ... FAILED
-test tests::helper_panics ... FAILED
 test tests::flaky ... FAILED
+test tests::helper_panics ... FAILED
 test tests::ignored_with_reason ... ignored, needs a network
+test tests::ignored_without_reason ... ignored
 test tests::macro_made ... FAILED
+test tests::mentions_a_place ... FAILED
 test tests::returns_err ... FAILED
 test tests::shared_name ... ok
+test tests::should_panic_fails - should panic ... FAILED
+test tests::should_panic_passes - should panic ... ok
+test tests::strict_flaky ... FAILED
+test tests::times_out ... ok
 
 failures:
 
 ---- tests::adds_wrong stdout ----
 
-thread 'tests::adds_wrong' (212) panicked at crates/calc/src/lib.rs:68:9:
+thread 'tests::adds_wrong' (291) panicked at crates/calc/src/lib.rs:68:9:
 assertion `left == right` failed
   left: 4
  right: 5
@@ -38,36 +44,48 @@ note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 
 ---- tests::always_fails stdout ----
 
-thread 'tests::always_fails' (213) panicked at crates/calc/src/lib.rs:108:9:
+thread 'tests::always_fails' (292) panicked at crates/calc/src/lib.rs:108:9:
 fails on every attempt
 
 ---- tests::async_panics stdout ----
 
-thread 'tests::async_panics' (214) panicked at crates/calc/src/lib.rs:119:13:
+thread 'tests::async_panics' (293) panicked at crates/calc/src/lib.rs:154:13:
 after await: 1
 
 ---- tests::explodes stdout ----
 
-thread 'tests::explodes' (215) panicked at crates/calc/src/lib.rs:73:9:
+thread 'tests::explodes' (294) panicked at crates/calc/src/lib.rs:73:9:
 calc exploded
-
----- tests::helper_panics stdout ----
-
-thread 'tests::helper_panics' (217) panicked at crates/calc/src/checks.rs:6:9:
-not positive: -1
 
 ---- tests::flaky stdout ----
 
-thread 'tests::flaky' (216) panicked at crates/calc/src/lib.rs:102:13:
+thread 'tests::flaky' (295) panicked at crates/calc/src/lib.rs:102:13:
 first attempt fails
+
+---- tests::helper_panics stdout ----
+
+thread 'tests::helper_panics' (296) panicked at crates/calc/src/checks.rs:6:9:
+not positive: -1
 
 ---- tests::macro_made stdout ----
 
-thread 'tests::macro_made' (218) panicked at crates/calc/src/lib.rs:112:9:
+thread 'tests::macro_made' (297) panicked at crates/calc/src/lib.rs:147:9:
 from the macro's block
+
+---- tests::mentions_a_place stdout ----
+
+thread 'tests::mentions_a_place' (298) panicked at crates/calc/src/lib.rs:138:9:
+see other.rs:12 for why
 
 ---- tests::returns_err stdout ----
 Error: Marker("returns-err-marker")
+
+---- tests::should_panic_fails stdout ----
+note: test did not panic as expected at crates/calc/src/lib.rs:130:8
+---- tests::strict_flaky stdout ----
+
+thread 'tests::strict_flaky' (303) panicked at crates/calc/src/lib.rs:118:13:
+strict flaky first attempt
 
 
 failures:
@@ -78,12 +96,15 @@ failures:
     tests::flaky
     tests::helper_panics
     tests::macro_made
+    tests::mentions_a_place
     tests::returns_err
+    tests::should_panic_fails
+    tests::strict_flaky
 
-test result: FAILED. 2 passed; 8 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: FAILED. 4 passed; 11 failed; 2 ignored; 0 measured; 0 filtered out; finished in 5.00s
 
 error: test failed, to rerun pass `-p calc --lib`
-     Running unittests src/lib.rs (/work/.progon/target/debug/build/words/1e39f24c658e7c70/out/words-1e39f24c658e7c70)
+     Running unittests src/lib.rs (/work/.progon/target/debug/build/words/21ff0c65662df1d5/out/words-21ff0c65662df1d5)
 
 running 3 tests
 test tests::length_is_positive ... FAILED
@@ -94,13 +115,13 @@ failures:
 
 ---- tests::length_is_positive stdout ----
 
-thread 'tests::length_is_positive' (222) panicked at crates/calc/src/checks.rs:6:9:
+thread 'tests::length_is_positive' (311) panicked at crates/calc/src/checks.rs:6:9:
 not positive: 0
 note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 
 ---- tests::shared_name stdout ----
 
-thread 'tests::shared_name' (223) panicked at crates/words/src/lib.rs:24:9:
+thread 'tests::shared_name' (312) panicked at crates/words/src/lib.rs:24:9:
 shared-name-marker
 
 
@@ -111,7 +132,27 @@ failures:
 test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
 error: test failed, to rerun pass `-p words --lib`
-     Running tests/api.rs (/work/.progon/target/debug/build/words/c50b6cb6365e8739/out/api-c50b6cb6365e8739)
+     Running unittests src/main.rs (/work/.progon/target/debug/build/words/7e6975614bf8d2b3/out/words-7e6975614bf8d2b3)
+
+running 1 test
+test tests::shared_name ... FAILED
+
+failures:
+
+---- tests::shared_name stdout ----
+
+thread 'tests::shared_name' (315) panicked at crates/words/src/main.rs:12:9:
+bin-shared-name-marker
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    tests::shared_name
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p words --bin words`
+     Running tests/api.rs (/work/.progon/target/debug/build/words/1b17c42a353e76c2/out/api-1b17c42a353e76c2)
 
 running 2 tests
 test long_is_not_short ... ok
@@ -121,7 +162,7 @@ failures:
 
 ---- six_letters_are_short stdout ----
 
-thread 'six_letters_are_short' (227) panicked at crates/words/tests/api.rs:10:5:
+thread 'six_letters_are_short' (318) panicked at crates/words/tests/api.rs:10:5:
 abcdef should be short
 note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 
@@ -145,7 +186,7 @@ Test executable failed (exit status: 101).
 
 stderr:
 
-thread 'main' (279) panicked at crates/calc/src/lib.rs:5:1:
+thread 'main' (370) panicked at crates/calc/src/lib.rs:5:1:
 assertion `left == right` failed
   left: 2
  right: 3
@@ -156,7 +197,7 @@ note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 failures:
     crates/calc/src/lib.rs - half (line 16)
 
-test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
 
 error: doctest failed, to rerun pass `-p calc --doc`
    Doc-tests words
@@ -164,10 +205,11 @@ error: doctest failed, to rerun pass `-p calc --doc`
 running 1 test
 test crates/words/src/lib.rs - is_short (line 5) ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
 
-error: 4 targets failed:
+error: 5 targets failed:
     `-p calc --lib`
     `-p words --lib`
+    `-p words --bin words`
     `-p words --test api`
     `-p calc --doc`

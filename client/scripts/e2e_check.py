@@ -61,10 +61,11 @@ WORKSPACE_KEYS = {"copy", "file", "line", "text"}
 ROW_KEYS = {"kind", "args", "verdict", "exit", "passed", "failed", "skipped", "min_passed", "failure", "skip",
             "failed_stages", "stage_reason", "versions", "statuses", "killed_lines", "timeout_lines",
             "survived_lines", "survived_allowed", "absent_lines", "absent_files", "known", "note", "selection",
-            "scope", "scope_names", "killed_names", "stages", "functions"}
+            "scope", "scope_names", "killed_names", "stages", "functions", "suite_min_passed", "test"}
 STAGE_STATES = ("ok", "fail", "absent")
 FAILURE_KEYS = {"name", "suite", "file", "line", "message", "detail"}
 SKIP_KEYS = {"name", "suite", "reason"}
+TEST_KEYS = {"name", "suite", "status", "attempts", "flaky"}
 BOUND_KEYS = {"min", "max"}
 KNOWN_KEYS = {"reason", "mismatches", "evidence"}
 
@@ -143,6 +144,13 @@ def parse_expectations(document, where):
             _check_keys(skip, SKIP_KEYS, here + ": skip")
             if "name" not in skip:
                 raise SetError("%s: a skip needs `name`" % here)
+        for wanted in row.get("test", []):
+            _check_keys(wanted, TEST_KEYS, here + ": test")
+            if "name" not in wanted or wanted.get("status") not in (model.PASSED, model.FAILED, model.SKIPPED):
+                raise SetError("%s: a test needs `name` and `status` (passed, failed or skipped)" % here)
+        for suite, bound in row.get("suite_min_passed", {}).items():
+            if not isinstance(bound, int):
+                raise SetError("%s: suite_min_passed.%s must be a number" % (here, suite))
         for status, bound in row.get("statuses", {}).items():
             if status not in STATUSES:
                 raise SetError("%s: unknown mutant status %r (known: %s)" % (here, status, ", ".join(STATUSES)))
@@ -349,6 +357,21 @@ def compare(row, report, exit_code, summary, found_versions):
         problems.append("passed: expected at least %d, got %d" % (row["min_passed"], got[model.PASSED]))
     problems += _compare_summary(row, report, summary)
     tests = counted(report)
+    for suite, bound in row.get("suite_min_passed", {}).items():
+        passed = sum(1 for t in tests if model.suite_key(t) == suite and t["status"] == model.PASSED)
+        if passed < bound:
+            problems.append("suite %s: expected at least %d passed, got %d" % (suite, bound, passed))
+    for wanted in row.get("test", []):
+        found = [t for t in tests if t["name"] == wanted["name"]
+                 and ("suite" not in wanted or model.suite_key(t) == wanted["suite"])]
+        if len(found) != 1:
+            problems.append("test %s: expected one, got %d" % (wanted["name"], len(found)))
+            continue
+        extra = found[0].get("extra") or {}
+        got = {"status": found[0]["status"], "attempts": extra.get("attempts"), "flaky": bool(extra.get("flaky"))}
+        for key in ("status", "attempts", "flaky"):
+            if key in wanted and got[key] != wanted[key]:
+                problems.append("test %s: %s expected %s, got %s" % (wanted["name"], key, wanted[key], got[key]))
     failures = [t for t in tests if t["status"] == model.FAILED]
     if "failure" in row:
         pairs, extra = _assign(row["failure"], failures)

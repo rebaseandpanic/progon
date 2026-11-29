@@ -134,7 +134,8 @@ one run:
 | `<failure>`, `<error>` | failed; `rawStatus` the element's name |
 | `<skipped>`, or `status="disabled"`/`notrun`/`skipped`/`ignored` (CTest writes a disabled test with the status only) | skipped, with the reason when the file has one |
 | `<skipped type="todo">` (Node) | passed, `rawStatus` `todo`, also when the case holds a failure: the runner does not count it |
-| `<flakyFailure>`/`<flakyError>` in a passed case, `<rerunFailure>`/`<rerunError>` in a failed one (Surefire, nextest) | `extra.attempts`; a passed case with earlier failed attempts also `extra.flaky` and `rawStatus` `flaky` |
+| `<flakyFailure>`/`<flakyError>` in a passed case, `<rerunFailure>`/`<rerunError>` in a failed one (Surefire, nextest) | `extra.attempts`; a passed case with earlier failed attempts also `extra.flaky` and `rawStatus` `flaky`; a failed case with `<flakyFailure>` (nextest's `flaky-result = "fail"`: it passed a retry) `extra.attempts` and `extra.flaky`, its place and trace from its first failed try when its `<failure>` has none |
+| a `<failure>` with no message or body (nextest's `<failure type="test timeout"/>`) | the message is its `type` |
 | `time` | milliseconds, also a locale-formatted `0,25` or `1,234.5` |
 
 `message` is the failure's `message` attribute, unless it is missing or only a header
@@ -162,7 +163,8 @@ first of `roots` where `base` (the local source tree) holds that file, else the 
 path alone.
 
 What the JUnit file does not say stays unknown: nextest leaves `#[ignore]` tests out of
-the file, Gradle and PHPUnit write a bare `<skipped/>` without the reason (PHPUnit's
+the file by default (with `report-skipped = "ignored"` it writes them, without their `#[ignore = "..."]` reason, and
+also those a narrowing leaves out; the Rust adapter takes them from `cargo nextest list` instead), Gradle and PHPUnit write a bare `<skipped/>` without the reason (PHPUnit's
 TeamCity stream has it), CTest's message is the verdict word (`Failed`, `Timeout`) with
 the test's output in `extra.output`.
 
@@ -171,7 +173,8 @@ the console. `progress_program(rules, default_suite)` builds the awk filter of "
 progress" from `ProgressRule(pattern, kind, head, tail, separator)`s, first matching
 rule wins: `pattern` is a POSIX ERE that selects a line; `kind` is `pass`, `fail` or
 `skip`, or `suite-start`/`suite-end` for a tool that announces suites (a stack: tests
-belong to the innermost; a closed suite is finished), `total` for a line that says how
+belong to the innermost; a closed suite is finished; a rule's `suffix` is added to the suite's name), `skip-planned`
+for a test the tool will skip and not announce (skipped, and one more of the total), `total` for a line that says how
 many tests will run (its number is added to `total.tsv`), `attempt` for a failed try the
 tool may retry and `settle` for the line after which no try follows; the name is the line
 without the ERE `head` at its start and `tail` at its end; with `separator`, the text

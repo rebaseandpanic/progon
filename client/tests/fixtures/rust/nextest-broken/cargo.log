@@ -1,21 +1,30 @@
-   Compiling broken v0.1.0 (/work/repo)
+   Compiling numbers v0.1.0 (/work/repo/crates/numbers)
+   Compiling names v0.1.0 (/work/repo/crates/names)
 error[E0308]: mismatched types
- --> src/lib.rs:5:22
+ --> crates/numbers/src/lib.rs:5:22
   |
 5 |     let value: i32 = "two";
   |                ---   ^^^^^ expected `i32`, found `&str`
   |                |
   |                expected due to this
 
+error[E0425]: cannot find value `undeclared_name` in this scope
+ --> crates/names/src/lib.rs:5:25
+  |
+5 |     format!("hello {}", undeclared_name)
+  |                         ^^^^^^^^^^^^^^^ not found in this scope
+
 For more information about this error, try `rustc --explain E0308`.
-error: could not compile `broken` (lib) due to 1 previous error
+error: could not compile `numbers` (lib) due to 1 previous error
 warning: build failed, waiting for other jobs to finish...
-error: could not compile `broken` (lib test) due to 1 previous error
-error: command `/usr/local/rustup/toolchains/1.100.0-x86_64-unknown-linux-gnu/bin/cargo '--color=never' test --no-run '--message-format=json-render-diagnostics' --workspace` exited with code 101
+For more information about this error, try `rustc --explain E0425`.
+error: could not compile `names` (lib) due to 1 previous error
+error: command `/usr/local/rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin/cargo '--color=never' test --no-run '--message-format=json-render-diagnostics' --workspace` exited with code 101
 progon: cargo test --doc
-   Compiling broken v0.1.0 (/work/repo)
+   Compiling names v0.1.0 (/work/repo/crates/names)
+   Compiling numbers v0.1.0 (/work/repo/crates/numbers)
 error[E0308]: mismatched types
- --> src/lib.rs:5:22
+ --> crates/numbers/src/lib.rs:5:22
   |
 5 |     let value: i32 = "two";
   |                ---   ^^^^^ expected `i32`, found `&str`
@@ -23,4 +32,13 @@ error[E0308]: mismatched types
   |                expected due to this
 
 For more information about this error, try `rustc --explain E0308`.
-error: could not compile `broken` (lib) due to 1 previous error
+error: could not compile `numbers` (lib) due to 1 previous error
+warning: build failed, waiting for other jobs to finish...
+error[E0425]: cannot find value `undeclared_name` in this scope
+ --> crates/names/src/lib.rs:5:25
+  |
+5 |     format!("hello {}", undeclared_name)
+  |                         ^^^^^^^^^^^^^^^ not found in this scope
+
+For more information about this error, try `rustc --explain E0425`.
+error: could not compile `names` (lib) due to 1 previous error

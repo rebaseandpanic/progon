@@ -1,0 +1,388 @@
+   Compiling calc v0.1.0 (/work/repo/crates/calc)
+   Compiling words v0.1.0 (/work/repo/crates/words)
+warning: unused dependency `calc`
+ --> crates/words/Cargo.toml:7:1
+  |
+7 | calc = { path = "../calc" }
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = note: `cargo::unused_dependencies` is set to `warn` by default
+help: consider removing the dependency on `calc`
+help: to still use for development builds, move to `dev-dependencies`
+warning: `words` (manifest) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.38s
+progon: ignored calc tests::ignored_with_reason
+progon: ignored calc tests::ignored_without_reason
+warning: unused dependency `calc`
+ --> crates/words/Cargo.toml:7:1
+  |
+7 | calc = { path = "../calc" }
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = note: `cargo::unused_dependencies` is set to `warn` by default
+help: consider removing the dependency on `calc`
+help: to still use for development builds, move to `dev-dependencies`
+warning: `words` (manifest) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.00s
+────────────
+ Nextest run ID 0cf59fee-7a78-42fe-9f41-112ab4d87b54 with nextest profile: progon
+    Starting 21 tests across 4 binaries (2 tests skipped)
+        PASS [   0.003s] calc tests::adds
+        FAIL [   0.003s] calc tests::adds_wrong
+  stdout ───
+
+    running 1 test
+    test tests::adds_wrong ... FAILED
+
+    failures:
+
+    failures:
+        tests::adds_wrong
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 16 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'tests::adds_wrong' (395) panicked at crates/calc/src/lib.rs:68:9:
+    assertion `left == right` failed
+      left: 4
+     right: 5
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+  TRY 1 FAIL [   0.003s] calc tests::always_fails
+  stdout ───
+
+    running 1 test
+    test tests::always_fails ... FAILED
+
+    failures:
+
+    failures:
+        tests::always_fails
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 16 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'tests::always_fails' (398) panicked at crates/calc/src/lib.rs:108:9:
+    fails on every attempt
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] calc tests::async_panics
+  stdout ───
+
+    running 1 test
+    test tests::async_panics ... FAILED
+
+    failures:
+
+    failures:
+        tests::async_panics
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 16 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'tests::async_panics' (399) panicked at crates/calc/src/lib.rs:154:13:
+    after await: 1
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] calc tests::explodes
+  stdout ───
+
+    running 1 test
+    test tests::explodes ... FAILED
+
+    failures:
+
+    failures:
+        tests::explodes
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 16 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'tests::explodes' (402) panicked at crates/calc/src/lib.rs:73:9:
+    calc exploded
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+  TRY 2 FAIL [   0.003s] calc tests::always_fails
+  stdout ───
+
+    running 1 test
+    test tests::always_fails ... FAILED
+
+    failures:
+
+    failures:
+        tests::always_fails
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 16 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'tests::always_fails' (404) panicked at crates/calc/src/lib.rs:108:9:
+    fails on every attempt
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+  TRY 1 FAIL [   0.003s] calc tests::flaky
+  stdout ───
+
+    running 1 test
+    test tests::flaky ... FAILED
+
+    failures:
+
+    failures:
+        tests::flaky
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 16 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'tests::flaky' (406) panicked at crates/calc/src/lib.rs:102:13:
+    first attempt fails
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] calc tests::helper_panics
+  stdout ───
+
+    running 1 test
+    test tests::helper_panics ... FAILED
+
+    failures:
+
+    failures:
+        tests::helper_panics
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 16 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'tests::helper_panics' (407) panicked at crates/calc/src/checks.rs:6:9:
+    not positive: -1
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] calc tests::macro_made
+  stdout ───
+
+    running 1 test
+    test tests::macro_made ... FAILED
+
+    failures:
+
+    failures:
+        tests::macro_made
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 16 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'tests::macro_made' (410) panicked at crates/calc/src/lib.rs:147:9:
+    from the macro's block
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+  TRY 2 PASS [   0.003s] calc tests::flaky
+        FAIL [   0.003s] calc tests::mentions_a_place
+  stdout ───
+
+    running 1 test
+    test tests::mentions_a_place ... FAILED
+
+    failures:
+
+    failures:
+        tests::mentions_a_place
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 16 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'tests::mentions_a_place' (414) panicked at crates/calc/src/lib.rs:138:9:
+    see other.rs:12 for why
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] calc tests::returns_err
+  stdout ───
+
+    running 1 test
+    test tests::returns_err ... FAILED
+
+    failures:
+
+    failures:
+        tests::returns_err
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 16 filtered out; finished in 0.00s
+
+  stderr ───
+    Error: Marker("returns-err-marker")
+
+        PASS [   0.003s] calc tests::shared_name
+        FAIL [   0.003s] calc tests::should_panic_fails
+  stdout ───
+
+    running 1 test
+    test tests::should_panic_fails - should panic ... FAILED
+
+    failures:
+
+    ---- tests::should_panic_fails stdout ----
+    note: test did not panic as expected at crates/calc/src/lib.rs:130:8
+
+    failures:
+        tests::should_panic_fails
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 16 filtered out; finished in 0.00s
+
+
+        PASS [   0.003s] calc tests::should_panic_passes
+  TRY 1 FAIL [   0.003s] calc tests::strict_flaky
+  stdout ───
+
+    running 1 test
+    test tests::strict_flaky ... FAILED
+
+    failures:
+
+    failures:
+        tests::strict_flaky
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 16 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'tests::strict_flaky' (424) panicked at crates/calc/src/lib.rs:118:13:
+    strict flaky first attempt
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+  TRY 2 PASS [   0.003s] calc tests::strict_flaky
+           - test configured to fail if flaky
+        FAIL [   0.003s] words tests::length_is_positive
+  stdout ───
+
+    running 1 test
+    test tests::length_is_positive ... FAILED
+
+    failures:
+
+    failures:
+        tests::length_is_positive
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'tests::length_is_positive' (429) panicked at crates/calc/src/checks.rs:6:9:
+    not positive: 0
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] words tests::shared_name
+  stdout ───
+
+    running 1 test
+    test tests::shared_name ... FAILED
+
+    failures:
+
+    failures:
+        tests::shared_name
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'tests::shared_name' (431) panicked at crates/words/src/lib.rs:24:9:
+    shared-name-marker
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        PASS [   0.003s] words tests::short
+        PASS [   0.003s] words::api long_is_not_short
+        FAIL [   0.003s] words::api six_letters_are_short
+  stdout ───
+
+    running 1 test
+    test six_letters_are_short ... FAILED
+
+    failures:
+
+    failures:
+        six_letters_are_short
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'six_letters_are_short' (437) panicked at crates/words/tests/api.rs:10:5:
+    abcdef should be short
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] words::bin/words tests::shared_name
+  stdout ───
+
+    running 1 test
+    test tests::shared_name ... FAILED
+
+    failures:
+
+    failures:
+        tests::shared_name
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'tests::shared_name' (439) panicked at crates/words/src/main.rs:12:9:
+    bin-shared-name-marker
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        SLOW [>  0.500s] calc tests::times_out
+ TERMINATING [>  1.000s] calc tests::times_out
+     TIMEOUT [   1.002s] calc tests::times_out
+  stdout ───
+
+    running 1 test
+
+    (test timed out)
+
+────────────
+     Summary [   1.028s] 21 tests run: 6 passed (1 flaky), 14 failed, 1 timed out, 2 skipped
+error: test run failed
+progon: cargo test --doc
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.00s
+   Doc-tests calc
+
+running 2 tests
+test crates/calc/src/lib.rs - half (line 16) ... FAILED
+test crates/calc/src/lib.rs - add (line 7) ... ok
+
+failures:
+
+---- crates/calc/src/lib.rs - half (line 16) stdout ----
+Test executable failed (exit status: 101).
+
+stderr:
+
+thread 'main' (497) panicked at crates/calc/src/lib.rs:5:1:
+assertion `left == right` failed
+  left: 2
+ right: 3
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+
+failures:
+    crates/calc/src/lib.rs - half (line 16)
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+error: doctest failed, to rerun pass `-p calc --doc`
+   Doc-tests words
+
+running 1 test
+test crates/words/src/lib.rs - is_short (line 5) ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+error: 1 target failed:
+    `-p calc --doc`

@@ -11,19 +11,25 @@ help: consider removing the dependency on `calc`
 help: to still use for development builds, move to `dev-dependencies`
 warning: `words` (manifest) generated 1 warning
     Finished `test` profile [unoptimized + debuginfo] target(s) in 0.31s
-     Running unittests src/lib.rs (/work/.progon/target/debug/build/calc/072329786870603b/out/calc-072329786870603b)
+     Running unittests src/lib.rs (/work/.progon/target/debug/build/calc/3da80b5b22b66972/out/calc-3da80b5b22b66972)
 
 running 0 tests
 
-test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 17 filtered out; finished in 0.00s
 
-     Running unittests src/lib.rs (/work/.progon/target/debug/build/words/1e39f24c658e7c70/out/words-1e39f24c658e7c70)
+     Running unittests src/lib.rs (/work/.progon/target/debug/build/words/21ff0c65662df1d5/out/words-21ff0c65662df1d5)
 
 running 0 tests
 
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
 
-     Running tests/api.rs (/work/.progon/target/debug/build/words/c50b6cb6365e8739/out/api-c50b6cb6365e8739)
+     Running unittests src/main.rs (/work/.progon/target/debug/build/words/7e6975614bf8d2b3/out/words-7e6975614bf8d2b3)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+
+     Running tests/api.rs (/work/.progon/target/debug/build/words/1b17c42a353e76c2/out/api-1b17c42a353e76c2)
 
 running 0 tests
 

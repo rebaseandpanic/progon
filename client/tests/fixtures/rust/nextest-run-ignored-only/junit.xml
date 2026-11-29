@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="nextest-run" tests="2" skipped="0" failures="0" errors="0" uuid="fd93f58b-7fb5-480d-a680-db96a533ceee" timestamp="2026-11-29T05:49:08.547+00:00" time="0.003">
+    <testsuite name="calc" tests="2" skipped="0" errors="0" failures="0">
+        <testcase name="tests::ignored_without_reason" classname="calc" timestamp="2026-11-29T05:49:08.547+00:00" time="0.003"/>
+        <testcase name="tests::ignored_with_reason" classname="calc" timestamp="2026-11-29T05:49:08.547+00:00" time="0.003"/>
+    </testsuite>
+</testsuites>

@@ -134,10 +134,11 @@ def live_state(files, now_text):
              "failures": [{"suite": s, "test": t} for s, t in parse_failures(files.get(FAILURES_FILE))],
              "survivors": parse_survivors(files.get(SURVIVORS_FILE))}
     rows = parse_counts(files.get(COUNTS_FILE))
-    if rows:
+    # A known total with no test finished yet is `0/N` already (a first test that takes long).
+    total = parse_total(files.get(TOTAL_FILE))
+    if rows or total is not None:
         state["tests"] = {"done": sum(r[1] + r[2] + r[3] for r in rows), "failed": sum(r[2] for r in rows),
                           "skipped": sum(r[3] for r in rows)}
-        total = parse_total(files.get(TOTAL_FILE))
         if total is not None:
             state["tests"]["total"] = total
     mutants = parse_mutants(files.get(MUTANTS_FILE))
@@ -296,7 +297,8 @@ class ProgressPrinter:
             # summary either; leaving it out keeps the two counts the same.
             rows = [r for r in parse_counts(files.get(COUNTS_FILE.replace(".tsv", suffix + ".tsv")))
                     if r[1] + r[2] + r[3] or not r[4]]
-            if not rows:
+            total = parse_total(files.get(TOTAL_FILE.replace(".tsv", suffix + ".tsv")))
+            if not rows and total is None:
                 continue
             for suite, passed, failed, skipped, finished in rows:
                 if finished and failed and (suffix, suite) not in self.reported_suites:
@@ -307,7 +309,6 @@ class ProgressPrinter:
             failed = sum(r[2] for r in rows)
             skipped = sum(r[3] for r in rows)
             finished = sum(1 for r in rows if r[4])
-            total = parse_total(files.get(TOTAL_FILE.replace(".tsv", suffix + ".tsv")))
             totals = (done, failed, skipped, finished, len(rows), total)
             if totals != self.last_totals.get(suffix) and now - self.last_totals_print.get(suffix, -1e9) >= self.interval:
                 self.last_totals[suffix] = totals

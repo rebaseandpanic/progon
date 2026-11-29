@@ -8,6 +8,8 @@ repo = "client/tests/samples/rust-workspace"
 [defaults]
 adapter = "rust"
 image = "rust:latest"
+# the image can lag the latest stable Rust: the image is built with it
+image_setup = ["rustup update stable --no-self-update && rustup default stable"]
 network = "grant"
 prepare = [
     '''v=$(rustc --version | awk '{print $2}') && echo "e2e-version: rustc $v"''',

@@ -1,7 +1,7 @@
 # External: github.com/uuid-rs/uuid v1.29.3, a workspace (uuid, rng, examples, a smoke test and a wasm32-only test
 # crate, which does not build for the host): the row runs the package uuid (`-p uuid`: 150 `#[test]` in its sources, some
 # behind features the default leaves out, and its doctests). Its own code at the pinned commit, the latest Rust and
-# cargo-nextest. The lower bound is well below the tests of the pinned source.
+# cargo-nextest. The lower bounds, of each step, are well below the tests of the pinned source.
 project = "ext-rust-uuid"
 
 [source]
@@ -13,4 +13,7 @@ kind = "unit"
 verdict = "GREEN"
 exit = 0
 versions = ["rustc", "cargo-nextest"]
-min_passed = 60
+min_passed = 100
+[row.suite_min_passed]
+"uuid" = 40
+"uuid (doctests)" = 40

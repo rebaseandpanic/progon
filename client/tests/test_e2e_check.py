@@ -105,12 +105,28 @@ class CompareTest(unittest.TestCase):
             "skip missing": (row(skip=[{"name": "TestOk"}]), "skip TestOk: not among"),
             "versions": (row(versions=["go", "gomutants"]), "versions:"),
             "failed stages": (row(failed_stages=["test"]), "failed stages:"),
+            "suite minimum": (row(suite_min_passed={"s": 2}), "suite s: expected at least 2"),
+            "test status": (row(test=[{"name": "TestOk", "status": "failed"}]), "test TestOk: status"),
+            "test attempts": (row(test=[{"name": "TestBad", "status": "failed", "attempts": 2}]),
+                              "test TestBad: attempts"),
+            "test flaky": (row(test=[{"name": "TestOk", "status": "passed", "flaky": True}]), "test TestOk: flaky"),
+            "test missing": (row(test=[{"name": "TestGone", "status": "passed"}]), "test TestGone: expected one"),
         }
         for field, (expected, start) in cases.items():
             with self.subTest(field=field):
                 problems = compare(expected, report(MIXED))
                 self.assertEqual(len(problems), 1, problems)
                 self.assertTrue(problems[0].startswith(start), problems)
+
+    def test_a_retried_test_and_a_suites_minimum_as_the_report_has_them(self):
+        tests = [test("TestFlaky", model.PASSED, extra={"attempts": 2, "flaky": True}),
+                 test("TestAlways", model.FAILED, extra={"attempts": 2}), test("TestOther", model.PASSED, suite=("t",))]
+        expected = row(test=[{"name": "TestFlaky", "status": "passed", "attempts": 2, "flaky": True},
+                             {"name": "TestAlways", "suite": "s", "status": "failed", "attempts": 2, "flaky": False}],
+                       suite_min_passed={"s": 1, "t": 1})
+        problems = compare(expected, report(tests), summary="progon demo unit: FAILED (./..., vm1, 3s)\ntotal: 2 "
+                           "passed, 1 failed in 2 suite(s)\nFAIL s TestAlways\n")
+        self.assertEqual([p for p in problems if p.startswith(("test ", "suite "))], [])
 
     def test_the_verdict_is_read_whole_before_the_selection(self):
         for summary, label in (("progon d k: NOT GREEN (no test executed) (pkg/a.py, vm1, 3s)", "NOT GREEN (no test executed)"),

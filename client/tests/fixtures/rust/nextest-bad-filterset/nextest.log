@@ -1,0 +1,15 @@
+  error: expected expression
+   ╭────
+ 1 │ bad(
+   · ──┬─
+   ·   ╰── missing expression
+   ╰────
+
+  error: expected end of expression
+   ╭────
+ 1 │ bad(
+   · ──┬─
+   ·   ╰── unparsed input
+   ╰────
+
+error: failed to parse filterset

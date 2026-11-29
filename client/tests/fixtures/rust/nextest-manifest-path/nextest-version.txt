@@ -1,0 +1,1 @@
+cargo-nextest 0.9.152 (26ebeda79 2026-11-13)
