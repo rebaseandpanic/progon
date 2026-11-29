@@ -292,12 +292,18 @@ def _split_blocks(text):
     return [tuple(b) for b in blocks]
 
 
+FIXTURE_NAMES = ("setUpClass", "tearDownClass", "setUpModule", "tearDownModule")
+
+
 def _short_name(desc):
-    """`test_x (pkg.mod.Class.test_x)` → `Class.test_x`; other descriptions stay as they are."""
+    """`test_x (pkg.mod.Class.test_x)` → `Class.test_x`; a class or module fixture's (`setUpClass (pkg.mod.Class)`)
+    keeps its phase and its whole name; other descriptions stay as they are."""
     match = re.match(r"^(\S+) \(([\w.]+)\)(.*)$", desc)
     if not match:
         return desc
     method, dotted, rest = match.groups()
+    if method in FIXTURE_NAMES:
+        return desc
     parts = dotted.split(".")
     if len(parts) >= 2 and parts[-1] == method:
         return ".".join(parts[-2:]) + rest
@@ -446,10 +452,14 @@ def _parent_name(desc):
 
 def _module_of(desc):
     """`test_x (pkg.mod.Class.test_x)` → `pkg.mod`, or None."""
-    match = re.match(r"^\S+ \(([\w.]+)\)", desc)
+    match = re.match(r"^(\S+) \(([\w.]+)\)", desc)
     if not match:
         return None
-    parts = match.group(1).split(".")
+    parts = match.group(2).split(".")
+    if match.group(1) in ("setUpClass", "tearDownClass"):
+        return ".".join(parts[:-1]) or None  # pkg.mod.Class
+    if match.group(1) in ("setUpModule", "tearDownModule"):
+        return match.group(2)
     return ".".join(parts[:-2]) if len(parts) > 2 else None
 
 
@@ -458,14 +468,13 @@ REPO_PREFIX = "/work/repo/"
 FACTS_FILE = "unittest-facts.jsonl"
 
 
-class Facts(dict):
-    """{(file, test id): [(message, place), ...]}: the failures progon's unittest runner recorded, in the order it
-    recorded them (a test with subtests fails once per failing subtest, each with its own id). `outcomes`: {file:
-    [outcome record, ...]} for each file ("" in discover mode) all of whose runs recorded every outcome."""
+class Facts:
+    """The records of progon's unittest runner, by file ("" in discover mode): for each process that ran it, in the
+    order they started, its runs ([outcome records], testsRun) when every run of it recorded every outcome (else
+    None), and its failures {test id: [(message, place)]} in the order they were recorded."""
 
     def __init__(self):
-        super().__init__()
-        self.outcomes = {}
+        self.procs = {}
 
 
 def _fact_place(frames):
@@ -488,40 +497,45 @@ def read_facts(path):
     facts = Facts()
     if not Path(path).is_file():
         return facts
-    runs = {}  # (file, run) → [outcomes, done]
+    order, procs = [], {}
     for line in Path(path).read_text(errors="replace").splitlines():
         try:
             record = json.loads(line)
         except ValueError:
             continue
-        if not isinstance(record, dict) or not isinstance(record.get("file", ""), str):
+        if not isinstance(record, dict) or not isinstance(record.get("proc"), str) \
+                or not isinstance(record.get("file", ""), str):
             continue
+        key = (_fact_file(record), record["proc"])
         kind = record.get("kind")
+        if kind == "start":
+            if key not in procs:
+                order.append(key)
+                procs[key] = {"runs": {}, "failures": {}, "bad": False}
+            continue
+        proc = procs.get(key)
+        if proc is None:
+            continue  # a record of a process that did not say it started: none of it is sure
+        run = proc["runs"].setdefault(record.get("run"), [[], None])
         if kind == "done":
-            runs.setdefault((_fact_file(record), record.get("run")), [[], None])[1] = record
-            continue
-        if not isinstance(record.get("id"), str):
-            continue
-        if kind == "outcome":
-            if record.get("outcome") not in OUTCOMES or not isinstance(record.get("desc"), str):
-                continue
-            runs.setdefault((_fact_file(record), record.get("run")), [[], None])[0].append(record)
-            if record["outcome"] not in ("fail", "error"):
-                continue
-        key = (_fact_file(record), record["id"])
-        facts.setdefault(key, []).append((record.get("message") or None, _fact_place(record.get("frames"))))
-    complete = {}
-    for (file, _), (outcomes, done) in runs.items():
-        whole = done is not None and done.get("records") == len(outcomes) and isinstance(done.get("testsRun"), int)
-        if file in complete and complete[file] is None:
-            continue
-        if not whole:
-            complete[file] = None  # a run of this file without all its outcomes: its text is read
-            continue
-        entry = complete.setdefault(file, [[], 0])
-        entry[0].extend(outcomes)
-        entry[1] += done["testsRun"]
-    facts.outcomes = {file: entry for file, entry in complete.items() if entry is not None}
+            run[1] = record
+        elif kind == "outcome" and record.get("outcome") in OUTCOMES and isinstance(record.get("id"), str):
+            run[0].append(record)
+            if record["outcome"] in ("fail", "error"):
+                message, _ = _record_message(record)
+                proc["failures"].setdefault(record["id"], []).append((message, _fact_place(record.get("frames"))))
+        else:
+            proc["bad"] = True
+    for file, proc_id in order:
+        proc = procs[(file, proc_id)]
+        runs = []
+        for number in sorted(proc["runs"], key=lambda n: (not isinstance(n, int), n if isinstance(n, int) else 0)):
+            outcomes, done = proc["runs"][number]
+            whole = (isinstance(number, int) and done is not None and done.get("records") == len(outcomes)
+                     and isinstance(done.get("testsRun"), int))
+            runs.append((outcomes, done["testsRun"]) if whole else None)
+        complete = runs if runs and not proc["bad"] and all(r is not None for r in runs) else None
+        facts.procs.setdefault(file, []).append({"runs": complete, "failures": proc["failures"]})
     return facts
 
 
@@ -531,8 +545,8 @@ OUTCOMES = {"pass": (model.PASSED, "ok"), "xfail": (model.PASSED, "expected"), "
 
 
 def _id_short(test_id):
-    """`pkg.mod.Class.test_x` → `Class.test_x`; a class or module fixture's (`setUpClass (pkg.mod.Class)`) as the text
-    names it."""
+    """`pkg.mod.Class.test_x` → `Class.test_x`; a class or module fixture's (`setUpClass (pkg.mod.Class)`) keeps its
+    phase, as the text names it."""
     if " (" in test_id:
         return _short_name(test_id)
     parts = test_id.split(".")
@@ -546,9 +560,34 @@ def _id_module(test_id):
     return ".".join(parts[:-2]) if len(parts) > 2 else None
 
 
-def _from_outcomes(records, file, by_module, details):
-    """The tests of a file's complete outcome records: each named by its id (a subtest by its test's and what unittest
-    adds to it: its message in brackets, its parameters), whatever the text shows."""
+def _record_message(record):
+    """(message, trace) of a recorded failure, from the text unittest formatted for it: its exception line is the first
+    line at the margin after the last line of its last frame (an exception's message may embed another traceback:
+    that is below it), else the last line naming its type; else the text as the report's is read."""
+    text = record.get("text") or ""
+    lines = text.rstrip("\n").splitlines()
+    exc = record.get("exc") if isinstance(record.get("exc"), str) else None
+    start = None
+    last = record.get("last")
+    if isinstance(last, list) and len(last) == 2:
+        mark = '  File "%s", line %s,' % (last[0], last[1])
+        found = [i for i, line in enumerate(lines) if line.startswith(mark)]
+        if found:
+            start = next((i for i in range(found[-1] + 1, len(lines)) if lines[i] and not lines[i].startswith(" ")), None)
+    if start is not None and exc and not (lines[start] == exc or lines[start].startswith(exc + ":")):
+        start = None
+    if start is None and exc:
+        start = next((i for i in reversed(range(len(lines))) if lines[i] == exc or lines[i].startswith(exc + ": ")), None)
+    if start is None:
+        message, trace, _, _ = _failure_fields(lines)
+        return message, trace
+    return "\n".join(lines[start:]).strip(), text.strip() or None
+
+
+def _from_outcomes(records, file, by_module):
+    """The tests of a process's complete outcome records: each named by its id (a subtest by its test's and what
+    unittest adds to it: its message in brackets, its parameters), whatever the text shows; `extra.key` is the full id
+    of the test a result stands for (a subtest's test), what a baseline matches."""
     tests = []
     for record in records:
         parent = record.get("parent") if isinstance(record.get("parent"), str) else None
@@ -562,40 +601,42 @@ def _from_outcomes(records, file, by_module, details):
         if status == model.SKIPPED:
             message = record.get("reason") or None
         elif status == model.FAILED:
-            _, body = details.get(_detail_key(record["desc"]), (None, []))
-            _, trace, file_path, line_no = _failure_fields(body)
             if record["outcome"] == "xpass":
                 message = "unexpected success"
             else:
-                message = _with_capture(record.get("message"), body)
+                message, trace = _record_message(record)
                 file_path, line_no = _fact_place(record.get("frames"))
         suite = (_id_module(base) or file) if by_module else file
+        extra = {"key": base}
+        if parent:
+            extra["subtestOf"] = _id_short(parent)
         tests.append(model.new_test(name, status, [suite], message=message, trace=trace, filePath=file_path,
-                                    line=line_no, rawStatus=raw,
-                                    extra={"subtestOf": _id_short(parent)} if parent else None))
+                                    line=line_no, rawStatus=raw, extra=extra))
     return tests
 
 
 def _test_id(desc):
     """The id unittest gives the test a description names: `test_x (pkg.mod.Class.test_x) (value=2)` →
     `pkg.mod.Class.test_x (value=2)` (before Python 3.11 the parentheses hold `pkg.mod.Class`); None for another."""
-    match = re.match(r"^(\S+) \(([\w.]+)\)(.*)$", desc.split("\n", 1)[0])
+    match = re.match(r"^([A-Za-z_]\w*) \(((?:[A-Za-z_]\w*\.)*[A-Za-z_]\w*)\)((?: \[.*\]| \(.*\))*)$",
+                     desc.split("\n", 1)[0])
     if not match:
         return None
     method, dotted, rest = match.groups()
-    return (dotted if dotted.endswith("." + method) else dotted + "." + method) + rest
+    if dotted.endswith("." + method):
+        return dotted + rest  # Python 3.11 and later: the id itself
+    if method in FIXTURE_NAMES:
+        return None  # a fixture's description is no test's
+    return dotted + "." + method + rest  # before 3.11: the class
 
 
-def _take_fact(facts, file, desc):
-    """The next recorded fact of this test (its id, in its file in files mode), or None: no fact, or none that is
-    surely this test's, and the text is read."""
+def _take_fact(failures, desc):
+    """The next recorded failure of this test (by its id) in its own process's records, or None: no record, or none
+    that is surely this test's, and the text is read. Only a failure's message and place: never who it is."""
     test_id = _test_id(desc)
-    if not facts or test_id is None:
+    if not failures or test_id is None or not failures.get(test_id):
         return None
-    for key in ((posixpath.normpath(file) if file else "", test_id), ("", test_id)):
-        if facts.get(key):
-            return facts[key].pop(0)
-    return None
+    return failures[test_id].pop(0)
 
 
 def _with_capture(message, body):
@@ -618,14 +659,23 @@ def parse_stream(text, by_module=False, facts=None):
     from them; any other's are read from the text, and a test the text names only by where its line stands (a
     docstring line, a result after output, a name that is no test id) is marked `extra.unsure`."""
     tests = []
+    taken = {}
     for file, lines, exit_code in _split_blocks(text):
         first_index = len(tests)
         details = _details(lines)
-        recorded = getattr(facts, "outcomes", {}).get("" if by_module else posixpath.normpath(file))
-        if recorded is not None:
-            from_records = _from_outcomes(recorded[0], file, by_module, details)
+        # this block's process: the next one of its file, in the order they started
+        key = "" if by_module else posixpath.normpath(file)
+        procs = getattr(facts, "procs", {}).get(key) or []
+        taken[key] = taken.get(key, -1) + 1
+        proc = procs[taken[key]] if taken[key] < len(procs) else None
+        failures = {k: list(v) for k, v in proc["failures"].items()} if proc else {}
+        runs = proc["runs"] if proc else None
+        reported = [int(m.group(1)) for m in map(RAN_RE.match, lines) if m]
+        if runs is not None and [n for _, n in runs] == reported:
+            # each run unittest reported here recorded every outcome: the tests are the records'
+            from_records = [t for outcomes, _ in runs for t in _from_outcomes(outcomes, file, by_module)]
             tests += from_records
-            _block_end(tests, first_index, file, lines, exit_code, ran=recorded[1], running=None, lost=0,
+            _block_end(tests, first_index, file, lines, exit_code, ran=sum(reported), running=None, lost=0,
                        executed=sum(1 for t in from_records if t["status"] != model.SKIPPED))
             continue
         results = []  # (description, result, skip reason, indented, named by its own id)
@@ -648,15 +698,19 @@ def parse_stream(text, by_module=False, facts=None):
                     desc = match.group("desc")
                     sure = _test_id(desc) is not None
                     # the line after a header without its result is that test's docstring line, whatever it holds
-                    # (a docstring may hold parentheses: "Reads rows (v2)."); a line naming a test by its id is its own
-                    if sub_header is not None and not indented and not sure:
-                        desc, indented = sub_header, True  # a subtest's docstring line: the result is the subtest's
-                    elif header is not None and not indented and not sure:
-                        desc = header
+                    # (a docstring may hold parentheses: "Reads rows (v2)."), or a line of output that looked like a
+                    # header before a test's own line: the text cannot tell which, so neither is sure
+                    if (sub_header is not None or header is not None) and not indented:
+                        if not sure:
+                            if sub_header is not None:
+                                desc, indented = sub_header, True  # a subtest's docstring line
+                            else:
+                                desc = header
+                        sure = False
                 elif sub_open is not None:
                     desc, match, indented, sure = sub_open, bare, True, False
                 else:
-                    desc, match, sure = open_desc, bare, False
+                    desc, match, sure = open_desc, bare, False  # a result after output: by where it stands
                 sub_header = sub_open = None
                 if indented and open_desc is not None:
                     sub_parents.add(open_desc)  # the parent gets no result line of its own
@@ -676,6 +730,7 @@ def parse_stream(text, by_module=False, facts=None):
                 if header is not None and _test_id(desc) is None:
                     desc = header
                 open_desc = desc
+                open_sure = header is None and _test_id(desc) is not None
                 header = None
                 continue
             if HEADER_RE.match(line):
@@ -704,7 +759,7 @@ def parse_stream(text, by_module=False, facts=None):
                 status = model.FAILED
                 kind, body = details.get(_detail_key(desc), details.get(name, (None, [])))
                 message, trace, file_path, line_no = _failure_fields(body)
-                fact = _take_fact(facts, file, desc)
+                fact = _take_fact(failures, desc) if sure else None
                 if fact is not None:
                     # the exception as unittest held it; what the text shows below it (-b's captured output) stays
                     message, (file_path, line_no) = _with_capture(fact[0], body), fact[1]
@@ -716,6 +771,9 @@ def parse_stream(text, by_module=False, facts=None):
             extra = {"subtestOf": _parent_name(desc)} if indented else {}
             if not sure:
                 extra["unsure"] = True  # named by where its line stands, not by its id
+            else:
+                head = re.match(r"^(\S+ \([\w.]+\))", desc)
+                extra["key"] = _test_id(head.group(1)) if indented and head else _test_id(desc)
             tests.append(model.new_test(name, status, [suite], message=message, trace=trace, filePath=file_path,
                                         line=line_no, rawStatus=result.split(" ", 1)[0], extra=extra or None))
         _block_end(tests, first_index, file, lines, exit_code, ran=ran, running=running, executed=executed,

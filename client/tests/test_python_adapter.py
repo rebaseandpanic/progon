@@ -10,6 +10,7 @@ of the sample with a conftest.py that ends the run with exit 5 (pytest.exit befo
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -447,7 +448,7 @@ class UnittestRunnerTest(unittest.TestCase):
                     self.assertIn(marker, run.stderr)
         facts = [json.loads(line) for line in (root / "facts.jsonl").read_text().splitlines()]
         facts = [f for f in facts if f["kind"] == "outcome" and f["outcome"] in ("fail", "error")]
-        self.assertEqual([f["message"].splitlines()[0] for f in facts],
+        self.assertEqual([f["text"].rstrip("\n").splitlines()[-1] for f in facts],
                          ["agg_test.Aggregate: e2e-aggregate", "AssertionError: 1 != 2 : e2e-second"])
 
     def test_each_fact_is_its_tests_and_its_frames_absolute(self):
@@ -474,7 +475,7 @@ class UnittestRunnerTest(unittest.TestCase):
                     self.assertIn("e2e-%s-%d" % (module, value),
                                   failed[("%s_test" % module, "TestAPI.test_values (value=%d)" % value)])
         for fact in map(json.loads, facts.read_text().splitlines()):
-            if fact["kind"] != "outcome":
+            if fact["kind"] != "outcome" or fact["outcome"] not in ("fail", "error"):
                 continue
             with self.subTest(fact=fact["id"]):
                 self.assertTrue(all(Path(frame[0]).is_absolute() for frame in fact["frames"]), fact["frames"])
@@ -519,14 +520,211 @@ class UnittestRunnerTest(unittest.TestCase):
             "T.test_ok": (model.PASSED, "ok"), "T.test_skip": (model.SKIPPED, "skipped"),
             "T.test_xfail": (model.PASSED, "expected"), "T.test_xpass": (model.FAILED, "unexpected"),
             "T.test_error": (model.FAILED, "ERROR"), "T.test_subs (i=2)": (model.FAILED, "FAIL")})
-        self.assertEqual(tests["T.test_subs (i=2)"]["extra"], {"subtestOf": "T.test_subs"})
+        self.assertEqual(tests["T.test_subs (i=2)"]["extra"], {"subtestOf": "T.test_subs", "key": "o_test.T.test_subs"})
         self.assertEqual(tests["T.test_skip"]["message"], "e2e-why")
         self.assertEqual(tests["T.test_xpass"]["message"], "unexpected success")
         self.assertIn("KeyError: 'e2e'", tests["T.test_error"]["message"])
 
+    # tests that see any call unittest itself would not make: an id() that sets a flag a later test reads, an
+    # exception whose __str__ counts its calls (and fails the first), a subtest parameter whose repr counts its calls
+    TOUCHY = (
+        "import unittest\n"
+        "class Count(Exception):\n"
+        "    calls = 0\n"
+        "    def __str__(self):\n"
+        "        Count.calls += 1\n"
+        "        return 'e2e-str-%d' % Count.calls\n"
+        "class First(Exception):\n"
+        "    calls = 0\n"
+        "    def __str__(self):\n"
+        "        First.calls += 1\n"
+        "        if First.calls == 1:\n"
+        "            raise RuntimeError('first-str')\n"
+        "        return 'second-str'\n"
+        "class Seen:\n"
+        "    calls = 0\n"
+        "    def __repr__(self):\n"
+        "        Seen.calls += 1\n"
+        "        return 'seen%d' % Seen.calls\n"
+        "class A(unittest.TestCase):\n"
+        "    flag = False\n"
+        "    def id(self):\n"
+        "        A.flag = True\n"
+        "        return super().id()\n"
+        "    def test_a(self):\n"
+        "        pass\n"
+        "    def test_b(self):\n"
+        "        self.assertFalse(A.flag, 'e2e-id-called')\n"
+        "    def test_count(self):\n"
+        "        raise Count()\n"
+        "    def test_first(self):\n"
+        "        raise First()\n"
+        "    def test_repr(self):\n"
+        "        with self.subTest(v=Seen()):\n"
+        "            self.fail('e2e-sub')\n"
+        "        self.assertEqual(Seen.calls, -1, 'calls %d' % Seen.calls)\n"
+        "    @unittest.skip('why')\n"
+        "    def test_skip(self):\n"
+        "        pass\n"
+        "    @unittest.expectedFailure\n"
+        "    def test_xfail(self):\n"
+        "        self.fail('e2e-xfail')\n"
+        "class B(unittest.TestCase):\n"
+        "    @classmethod\n"
+        "    def setUpClass(cls):\n"
+        "        raise ValueError('e2e-class')\n"
+        "    def test_never(self):\n"
+        "        pass\n"
+        "if __name__ == '__main__':\n"
+        "    unittest.main()\n")
+
+    @staticmethod
+    def same_text(text):
+        return re.sub(r"^Ran (\d+) tests? in [0-9.]+s$", r"Ran \1 tests", text, flags=re.MULTILINE)
+
+    def test_the_runner_changes_nothing_of_the_run(self):
+        import os
+        root = self.project({"touchy_test.py": self.TOUCHY})
+        facts = root / "facts.jsonl"
+        for mode, plain, ours in (
+                ("discover", [sys.executable, "-m", "unittest", "discover", "-p", "*_test.py", "-v"],
+                 ["discover", "-p", "*_test.py", "-v"]),
+                ("files", [sys.executable, "touchy_test.py", "-v"], ["--file", "touchy_test.py", "-v"])):
+            with self.subTest(mode=mode):
+                alone = subprocess.run(plain, cwd=str(root), capture_output=True, text=True,
+                                       env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))
+                run = self.run_runner(root, ours, facts, file="touchy_test.py" if mode == "files" else "")
+                self.assertEqual(run.returncode, alone.returncode)
+                self.assertEqual(self.same_text(run.stderr), self.same_text(alone.stderr))
+                self.assertEqual(run.stdout, alone.stdout)
+                self.assertIn("e2e-str-1", alone.stderr)  # the tests saw their calls as unittest makes them
+                self.assertNotIn("e2e-id-called", alone.stderr)
+
+    def recorded(self, files, args, mode="discover"):
+        root = self.project(files)
+        facts = root / "facts.jsonl"
+        name = next(iter(files))
+        run = self.run_runner(root, args, facts, file=name if mode == "files" else "")
+        stream = ("PROGON-FILE %s\n" % ("." if mode == "discover" else name)) + run.stderr + \
+                 "\nPROGON-EXIT %d\n" % run.returncode
+        return parse_stream(stream, by_module=mode == "discover", facts=read_facts(facts))
+
+    def test_a_test_whose_own_attribute_is_named_test_case_is_no_subtest(self):
+        source = ("import unittest\n"
+                  "class C(unittest.TestCase):\n"
+                  "    def test_real(self):\n"
+                  "        self.test_case = C('test_other')\n"
+                  "        self.fail('e2e-real')\n"
+                  "    def test_other(self):\n"
+                  "        pass\n")
+        tests = self.recorded({"tc_test.py": source}, ["discover", "-p", "*_test.py", "-v"])
+        real = next(t for t in tests if t["status"] == model.FAILED)
+        self.assertEqual(real["name"], "C.test_real")
+        self.assertNotIn("subtestOf", real.get("extra") or {})
+
+    def test_a_run_unittest_reported_without_records_leaves_the_block_to_the_text(self):
+        # a file runs its own TextTestRunner with a result class of its own first, then unittest's: the first run's
+        # failure has no record, so the block's records do not answer for it
+        source = ("import unittest, sys\n"
+                  "class Own(unittest.TextTestResult):\n"
+                  "    pass\n"
+                  "class First(unittest.TestCase):\n"
+                  "    def test_always_fails(self):\n"
+                  "        self.fail('e2e-first')\n"
+                  "class Second(unittest.TestCase):\n"
+                  "    def test_target(self):\n"
+                  "        pass\n"
+                  "if __name__ == '__main__':\n"
+                  "    unittest.TextTestRunner(resultclass=Own, verbosity=2).run(\n"
+                  "        unittest.defaultTestLoader.loadTestsFromTestCase(First))\n"
+                  "    unittest.main(defaultTest='Second')\n")
+        tests = self.recorded({"two_test.py": source}, ["--file", "two_test.py", "-v"], mode="files")
+        self.assertIn(("First.test_always_fails", model.FAILED), [(t["name"], t["status"]) for t in tests])
+
+    def compare(self, with_patch, without):
+        from progon import baseline
+        import types as _types
+        adapter = _types.SimpleNamespace(name="python", collect=lambda *a: (without, [], None))
+        return baseline.compare(adapter, Path("/nonexistent"), {"options": {}, "selection": {}},
+                                {"baseline": {"status": "done"}}, with_patch)
+
+    def plain(self, files, mode):
+        """The stream of plain unittest (no runner of progon's: its text alone) over a project, in one mode."""
+        import os
+        root = self.project(files)
+        name = next(iter(files))
+        argv = ([sys.executable, "-m", "unittest", "discover", "-p", "*_test.py", "-v"] if mode == "discover"
+                else [sys.executable, name, "-v"])
+        run = subprocess.run(argv, cwd=str(root), capture_output=True, text=True,
+                             env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))
+        return parse_stream("PROGON-FILE %s\n%s\nPROGON-EXIT %d\n" % ("." if mode == "discover" else name, run.stderr,
+                                                                    run.returncode), by_module=mode == "discover")
+
+    def test_a_docstring_like_a_tests_line_read_from_the_text_cannot_tell(self):
+        # with the patch only test_other runs and passes; without it only test_real, whose docstring looks like
+        # test_other's line (or "Return (None) on a miss."), fails
+        for doc in ("test_other (case_test.C.test_other)", "test_other (__main__.C.test_other)",
+                    "Return (None) on a miss."):
+            for mode in ("discover", "files"):
+                with self.subTest(doc=doc, mode=mode):
+                    make = lambda which: ("import unittest\nclass C(unittest.TestCase):\n"
+                                          "    def test_real(self):\n        \"\"\"%s\"\"\"\n        self.fail('e2e')\n"
+                                          "    def test_other(self):\n        pass\n"
+                                          "def load_tests(loader, tests, pattern):\n"
+                                          "    return unittest.TestSuite([C('%s')])\n"
+                                          "if __name__ == '__main__':\n    unittest.main()\n" % (doc, which))
+                    with_patch = self.plain({"case_test.py": make("test_other")}, mode)
+                    without = self.plain({"case_test.py": make("test_real")}, mode)
+                    result = self.compare(with_patch, without)
+                    self.assertFalse(result["holds"], result["line"])
+                    self.assertEqual(result["fail_to_pass"], [])
+
+    def test_two_tests_of_one_short_name_are_two_in_files_mode(self):
+        # load_tests picks left.T.test_same with the patch, right.T.test_same without: one short name, two tests
+        source = ("import os, unittest\n"
+                  "import left, right\n"
+                  "def load_tests(loader, tests, pattern):\n"
+                  "    module = right if os.environ.get('E2E_WITHOUT') else left\n"
+                  "    return unittest.TestSuite([module.T('test_same')])\n"
+                  "if __name__ == '__main__':\n    unittest.main()\n")
+        sides = []
+        for without in (False, True):
+            root = self.project({"case_test.py": source,
+                                 "left.py": "import unittest\nclass T(unittest.TestCase):\n    def test_same(self):\n        pass\n",
+                                 "right.py": "import unittest\nclass T(unittest.TestCase):\n    def test_same(self):\n"
+                                             "        self.fail('e2e-right')\n"})
+            import os
+            env_before = os.environ.get("E2E_WITHOUT")
+            os.environ["E2E_WITHOUT"] = "1" if without else ""
+            try:
+                facts = root / "facts.jsonl"
+                run = self.run_runner(root, ["--file", "case_test.py", "-v"], facts, file="case_test.py")
+            finally:
+                if env_before is None:
+                    os.environ.pop("E2E_WITHOUT", None)
+                else:
+                    os.environ["E2E_WITHOUT"] = env_before
+            sides.append(parse_stream("PROGON-FILE case_test.py\n%s\nPROGON-EXIT %d\n" % (run.stderr, run.returncode),
+                                      facts=read_facts(facts)))
+        self.assertEqual([t["name"] for t in sides[0] + sides[1]], ["T.test_same", "T.test_same"])
+        result = self.compare(sides[0], sides[1])
+        self.assertFalse(result["holds"], result["line"])
+        self.assertIn("DOES NOT HOLD", result["line"])
+
+    def test_a_fixtures_failure_keeps_its_phase_and_module(self):
+        tests = self.recorded({"touchy_test.py": self.TOUCHY}, ["discover", "-p", "*_test.py", "-v"])
+        fixture = [t for t in tests if "setUpClass" in t["name"]]
+        self.assertEqual([(t["name"], t["suite"][0], t["status"]) for t in fixture],
+                         [("setUpClass (touchy_test.B)", "touchy_test", model.FAILED)])
+
     def test_a_place_is_from_the_snapshots_root_with_a_workdir_too(self):
-        root = self.project({"facts.jsonl": json.dumps(
-            {"file": "tests/a_test.py", "id": "__main__.T.test_x", "message": "AssertionError: e2e",
+        # the text read (no "done": the run's records are not whole), the failure's place from its own record
+        root = self.project({"facts.jsonl": json.dumps({"kind": "start", "proc": "1.1", "file": "tests/a_test.py"})
+                             + "\n" + json.dumps(
+            {"kind": "outcome", "proc": "1.1", "run": 1, "file": "tests/a_test.py", "id": "__main__.T.test_x",
+             "parent": None, "outcome": "fail", "reason": None,
+             "text": "Traceback (most recent call last):\n  File \"tests/a_test.py\", line 9, in test_x\n"
+                     "AssertionError: e2e\n",
              "frames": [["/work/repo/src/tests/a_test.py", 9]]}) + "\n"})
         stream = ("PROGON-FILE ./tests/a_test.py\ntest_x (__main__.T.test_x) ... FAIL\n\n" + "=" * 70 +
                   "\nFAIL: test_x (__main__.T.test_x)\n" + "-" * 70 + "\nTraceback (most recent call last):\n"

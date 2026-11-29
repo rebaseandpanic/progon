@@ -22,8 +22,9 @@ def compare(adapter, results, plan, runner_stages, tests_with):
     _, without_totals = model.totals(tests_without)
     passed_with = {_key(t) for t in tests_with if model.is_counted(t) and t["status"] == model.PASSED}
     failed_without = {_key(t) for t in tests_without if model.is_counted(t) and t["status"] == model.FAILED}
-    fail_to_pass = sorted(passed_with & failed_without)
-    unsure = sorted({"%s %s" % _key(t) for t in list(tests_with) + list(tests_without)
+    shown_as = {_key(t): _shown(t) for t in list(tests_without) + list(tests_with)}
+    fail_to_pass = sorted(passed_with & failed_without, key=lambda k: shown_as[k])
+    unsure = sorted({_shown(t) for t in list(tests_with) + list(tests_without)
                      if model.is_counted(t) and (t.get("extra") or {}).get("unsure")})
     totals = {"passed": without_totals["passed"], "failed": without_totals["failed"],
               "skipped": without_totals["skipped"]}
@@ -48,17 +49,24 @@ def compare(adapter, results, plan, runner_stages, tests_with):
         if not red_without:
             parts.append("still green without the patch (%d passed)" % without_totals["passed"])
         elif not fail_to_pass:
-            unmatched = sorted(failed_without - passed_with)
-            shown = ", ".join("%s %s" % k for k in unmatched[:3])
+            unmatched = sorted(shown_as[k] for k in failed_without - passed_with)
+            shown = ", ".join(unmatched[:3])
             if len(unmatched) > 3:
                 shown += " and %d more (all in tests_without)" % (len(unmatched) - 3)
             parts.append("red without the patch, but no test that passed with it failed without it (%d failed "
                          "without it: %s)" % (without_totals["failed"], shown))
         line = "baseline: DOES NOT HOLD — " + ", ".join(parts)
-    return {"holds": holds, "line": line, "fail_to_pass": ["%s %s" % k for k in fail_to_pass],
+    return {"holds": holds, "line": line, "fail_to_pass": [shown_as[k] for k in fail_to_pass],
             "without": totals, "tests_without": tests_without}
 
 
+def _shown(test):
+    # `suite name` as a reader knows it: a subtest by its test's short name
+    return "%s %s" % (model.suite_key(test), (test.get("extra") or {}).get("subtestOf") or test["name"])
+
+
 def _key(test):
-    # A subtest that fails stands for its test: the run that passes reports the test itself.
-    return (model.suite_key(test), (test.get("extra") or {}).get("subtestOf") or test["name"])
+    # A subtest that fails stands for its test: the run that passes reports the test itself. A test whose full id is
+    # known (`extra.key`: unittest's) is matched by it, its short name only shown
+    extra = test.get("extra") or {}
+    return (model.suite_key(test), extra.get("key") or extra.get("subtestOf") or test["name"])

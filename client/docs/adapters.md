@@ -269,22 +269,27 @@ awk filter through the generated shell function.
 ## The Python adapter: unittest's outcomes and a failure's message (`progon/adapters/python.py`)
 
 unittest runs under progon's runner (`python_unittest_runner.py`, written next to the results): the same run and
-output as `python -m unittest` or `python FILE`, with a result that also writes to `unittest-facts.jsonl` the outcome
-of each test, and of each subtest that does not pass, as unittest holds it: its id (`test.id()`; a subtest's with its
-message in brackets and its parameters), its test's id for a subtest, the outcome (pass, fail, error, skip, expected
-failure, unexpected success), a skip's reason, and for a failure the exception's own lines
-(`traceback.format_exception_only`, an exception group's members below its line) and the frames unittest shows, with
-their absolute paths (a place is from the snapshot's root, also with a `workdir`). Each run ends with a record of how
-many outcomes it wrote and how many tests it ran. Recording never changes the run: once a record cannot be made or
-written, the run writes no more and has no end record.
+output as `python -m unittest` or `python FILE` (a file runs by its absolute path, as Python runs a script), with a
+result that also writes to `unittest-facts.jsonl` a record per process (`start`), per outcome of each test and of each
+subtest that does not pass, and per run's end (`done`, with how many outcomes it wrote and how many tests it ran).
+The runner calls no code of the tests that unittest would not call: a test's id is made from its class and method
+name as `TestCase.id()` makes it (a class's own `id()` or `__str__` is never called), a subtest's description is the
+one unittest asked for, a fixture's is unittest's own (`setUpClass (pkg.mod.Class)`), an error's text is the one
+unittest formatted for its report, its frames and its type are read from attributes. A subtest is only unittest's
+own subtest object, its test the one `addSubTest` names. Whatever the runner cannot have so stops the records of
+that run, which then has no end record; so does a record that cannot be written. A test of a file's own runner (a
+result class of its own) writes none.
 
-A file (in discover mode, the run) whose runs all wrote every outcome has its tests from those records: named by
-their ids whatever the text shows (a docstring line, a subtest message with ` ... `, a message over two lines, output
-that looks like a test's header), a failure's message and place from its record, with -b's captured output below it
-as the text shows it. Any other file (a run cut short, a record lost, a file whose tests run with a runner of their own
-passed to `unittest.main`, a file that fails before its tests) is read from the text; a test the text names only by
-where its line stands (a docstring line, a result after output, a name that is no test id) is marked `extra.unsure`,
-and a baseline with such a test on either side cannot tell (see [model.md](model.md)).
+Each block of the stream (a file in files mode, the run in discover mode) takes the records of the next process of
+its file, in the order they started. It has its tests from them only when every run of that process wrote every
+outcome and unittest's `Ran N` lines in the block are those runs, in order: then each test is named by its id
+whatever the text shows, its full id (`extra.key`; a subtest's test's) is what a baseline matches, its short name is
+shown, a failure's message is its exception's lines in unittest's text (from its last frame on, so a message holding
+another traceback stays below it) and its place the deepest frame inside the snapshot. Any other block is read from
+the text; there a record of the block's own process gives a failure's message and place only, by the test's id,
+never who a result is. A test the text names only by where its line stands (a docstring line, a line after a header,
+a result after output, a name that is no unittest header) is marked `extra.unsure`, and a baseline with such a test on
+either side cannot tell (see [model.md](model.md)).
 
 The text is read back (`_traceback`): from the left, a section is a
 traceback header (or none, for an exception CPython prints without frames), its frames (the indented lines after

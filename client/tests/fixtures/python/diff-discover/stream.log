@@ -293,7 +293,7 @@ The above exception was the direct cause of the following exception:
 AssertionError: e2e-last
 
 ----------------------------------------------------------------------
-Ran 17 tests in 0.006s
+Ran 17 tests in 0.004s
 
 FAILED (failures=11, errors=5)
 

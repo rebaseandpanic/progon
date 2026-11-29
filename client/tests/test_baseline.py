@@ -47,7 +47,7 @@ class FailToPassTest(unittest.TestCase):
         text = ("PROGON-FILE t\ntest_x (m.C.test_x) ... \n  test_x (m.C.test_x) (i=1) ... FAIL\n"
                 "\n" + "-" * 70 + "\nRan 1 test in 0.0s\n\nFAILED (failures=1)\n\nPROGON-EXIT 1\n")
         tests = [t for t in parse_stream(text) if t["name"].startswith("C.test_x")]
-        self.assertEqual(tests[0]["extra"], {"subtestOf": "C.test_x"})
+        self.assertEqual(tests[0]["extra"], {"subtestOf": "C.test_x", "key": "m.C.test_x"})  # matched by its full id
 
 
 class DocstringSubtestTest(unittest.TestCase):
