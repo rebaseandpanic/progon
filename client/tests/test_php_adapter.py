@@ -774,7 +774,8 @@ chmod +x "$dir/composer"
 INSTALLER = "<?php // the installer"
 
 
-@unittest.skipUnless(shutil.which("sh") and shutil.which("sha384sum"), "needs sh and sha384sum")
+@unittest.skipUnless(all(shutil.which(t) for t in ("sh", "mkdir", "rm", "cut", "sha384sum", "chmod", "cat")),
+                     "needs sh, sha384sum and the coreutils the installer uses")
 class InstallTest(unittest.TestCase):
     def install(self, present=False, sig=None, http_error="", install=None):
         root = Path(tempfile.mkdtemp())
@@ -789,7 +790,12 @@ class InstallTest(unittest.TestCase):
         real_sig = hashlib.sha384(INSTALLER.encode()).hexdigest()
         profile = Profile() if install is None else Profile(install=install)
         command = PhpAdapter().preparation(profile, None)[0]
-        env = dict(os.environ, PATH="%s:/usr/bin:/bin" % (root / "bin"), COMPOSER_HOME=str(root / "home"),
+        # PATH holds the stand-ins and the system's own tools the command and they use, nothing else: a machine with
+        # its own composer or php (a CI runner's) must not answer for them
+        (root / "tools").mkdir()
+        for tool in ("sh", "mkdir", "rm", "cut", "sha384sum", "chmod", "cat"):
+            os.symlink(shutil.which(tool), root / "tools" / tool)
+        env = dict(os.environ, PATH="%s:%s" % (root / "bin", root / "tools"), COMPOSER_HOME=str(root / "home"),
                    FAKE_LOG=str(root / "calls"), FAKE_INSTALLER=INSTALLER, FAKE_SIG=sig or real_sig,
                    FAKE_HTTP_ERROR=http_error)
         result = subprocess.run(["sh", "-c", command], capture_output=True, text=True, timeout=30, env=env)
