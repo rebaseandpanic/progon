@@ -531,8 +531,8 @@ def _go_reading(target, profile):
     if target in (".", "./..."):
         return target, None
     first = target.split("/", 1)[0]
-    if "." in first and first not in (".", "..") and not target.startswith("./"):
-        return None  # example.com/m/calc
+    if "." in first and first not in (".", "..") and not target.startswith("./") and not target.endswith(".go"):
+        return None  # example.com/m/calc; `main.go` (a file of the root package) is a path, its dot the extension's
     text = target
     while text.startswith("./"):
         text = text[2:]

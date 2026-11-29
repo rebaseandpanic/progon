@@ -78,6 +78,18 @@ class GoLineRangeTargetsTest(unittest.TestCase):
         self.assertEqual(selection["targets"], ["./calc"])
         self.assertEqual(selection["lines"], {"svc/calc/calc.go": [[2, 4]]})
 
+    def test_a_file_of_the_root_package_with_or_without_its_dot_slash(self):
+        # main.go of the module's root package: a path, not an import path (the dot is its extension's)
+        extra = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, extra)
+        files = dict(self.files, **write_tree(extra, {"main.go": b"package main\n\nvar A = 1\nvar B = 2\n"}))
+        for target in ("main.go:3-4", "./main.go:3-4"):
+            with self.subTest(target=target):
+                selection, _ = self.check([target], files=files)
+                self.assertEqual((selection["targets"], selection["lines"]), (["."], {"main.go": [[3, 4]]}))
+        selection, _ = self.check(["main.go"], files=files)  # the file names its package, the root one
+        self.assertEqual(selection["targets"], ["."])
+
     def test_without_a_range_the_selection_is_what_it_was(self):
         selection, _ = self.check(["./calc", "util/u.go"])
         self.assertEqual(selection, {"targets": ["./calc", "./util"], "since": None})

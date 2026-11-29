@@ -17,6 +17,8 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 - Fixed: a Stryker.NET run of named targets with `--since REF` in a project without a `.gitignore` for `bin/` and `obj/` mutated every file of its targets, the unchanged ones too: the build output Stryker.NET makes was a change of the test project to its `--since` ("Non-CSharp files in test project were changed"); progon's repository of the change now ignores `bin/` and `obj/`. A diff run without targets was not affected (progon hands it the changed lines) (progon-54)
 - Fixed: a Stryker.NET run of named targets with `--since REF` (or the default diff) mutates the changed lines within its targets, as a diff run without targets does: it used Stryker.NET's own `--since`, which takes build output (`bin/`, `obj/`, another `BaseIntermediateOutputPath`, `TestResults`) for a change of the test project and then mutated every file of the targets, the unchanged ones too; progon no longer passes `--since:` to Stryker.NET (progon-54)
 
+- Fixed: a gomutants target that names a file of the module's root package without `./` (`main.go`, `main.go:3-9`) is that file: its line range was refused, and the file alone went to the tool as an import path, which measured no mutant (progon-55)
+
 ### 0.11.1 - 2026-11-29
 
 0.11.0 was tagged but never published: two tests failed in its release run (the fix below). 0.11.1 ships everything listed under 0.11.0. (progon-31.10)
