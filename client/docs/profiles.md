@@ -843,9 +843,11 @@ Notes per tool:
   ([stryker-net issue 3871](https://github.com/stryker-mutator/stryker-net/issues/3871): `Timed
   out waiting for coverage relay ack` in the log); mutants those tests cover then end as Timeout. Without the MTP
   arguments the same tests run on VSTest, when the framework has a VSTest adapter (TUnit has none).
-- mutmut: configured by the project (`[mutmut] source_paths`); survivors get their file
-  line from `mutmut show`, computed inside the runner with the image's python. Mutants a
-  narrowed run did not select (listed by mutmut as `not checked`) are left out.
+- mutmut: configured by the project (`[mutmut] source_paths`); every measured mutant (killed,
+  survived, timeout, no tests, ...) gets its source file and line, computed inside the runner
+  with the image's python from the diff `mutmut show` prints (mutmut's own function, in one
+  process; `mutmut show` per mutant with a mutmut without it), the method of a class in its
+  class. Mutants a narrowed run did not select (listed by mutmut as `not checked`) are left out.
 - mutmut, `--since`: mutmut has no diff mode, so progon selects by name: the changed lines of each `.py` file are
   mapped (Python's `ast` on the client) to the top-level functions and the methods of top-level classes they fall in,
   from the first decorator to the last line, and each becomes `<module>.x_<function>__mutmut_*` or

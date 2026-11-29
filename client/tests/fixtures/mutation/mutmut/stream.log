@@ -1,93 +1,15 @@
 
 ⠋ Generating mutants
-⠙ Generating mutants
-⠹ Generating mutants
-⠸ Generating mutants
-⠼ Generating mutants
-⠴ Generating mutants
-⠦ Generating mutants
-⠧ Generating mutants
-⠇ Generating mutants
-⠏ Generating mutants
-⠋ Generating mutants
-⠙ Generating mutants
-⠹ Generating mutants
-⠸ Generating mutants
-⠼ Generating mutants
-⠴ Generating mutants
-⠦ Generating mutants
-⠧ Generating mutants
-⠇ Generating mutants
-⠏ Generating mutants
-⠋ Generating mutants
-⠙ Generating mutants
-⠹ Generating mutants
-⠸ Generating mutants
-⠼ Generating mutants
-⠴ Generating mutants
-⠦ Generating mutants
-⠧ Generating mutants
-⠇ Generating mutants
-⠏ Generating mutants
-⠋ Generating mutants
-⠙ Generating mutants
-⠹ Generating mutants
-⠸ Generating mutants
-⠸ Generating mutants
-⠼ Generating mutants
-⠼ Generating mutants
-    done in 40ms (2 files mutated, 0 ignored, 0 unmodified)
+    done in 34ms (2 files mutated, 0 ignored, 0 unmodified)
 
-⠸ Running stats     
-⠼ Running stats
-⠴ Running stats
-⠦ Running stats
-⠧ Running stats
-⠇ Running stats
-⠏ Running stats
-⠋ Running stats
+⠙ Running stats     
     done
 
-⠙ Running clean tests
-⠹ Running clean tests
-⠸ Running clean tests
-⠼ Running clean tests
-⠴ Running clean tests
-⠦ Running clean tests
-⠧ Running clean tests
-⠇ Running clean tests
     done
 
-⠏ Running forced fail test
-⠋ Running forced fail test
-⠙ Running forced fail test
-⠹ Running forced fail test
-⠸ Running forced fail test
-⠼ Running forced fail test
-⠴ Running forced fail test
-⠦ Running forced fail test
-⠧ Running forced fail test
-⠇ Running forced fail test
-⠏ Running forced fail test
-⠋ Running forced fail test
-⠙ Running forced fail test
-⠹ Running forced fail test
-⠸ Running forced fail test
-⠼ Running forced fail test
     done
 Running mutation testing
 
-⠴ 0/12  🎉 0 🫥 0  ⏰ 0  🤔 0  🙁 0  🔇 0  🧙 0
-⠦ 0/12  🎉 0 🫥 0  ⏰ 0  🤔 0  🙁 0  🔇 0  🧙 0
-⠧ 0/12  🎉 0 🫥 0  ⏰ 0  🤔 0  🙁 0  🔇 0  🧙 0
-⠇ 1/12  🎉 1 🫥 0  ⏰ 0  🤔 0  🙁 0  🔇 0  🧙 0
-⠏ 2/12  🎉 1 🫥 0  ⏰ 0  🤔 0  🙁 1  🔇 0  🧙 0
-⠋ 3/12  🎉 1 🫥 0  ⏰ 0  🤔 0  🙁 2  🔇 0  🧙 0
-⠙ 4/12  🎉 1 🫥 0  ⏰ 0  🤔 0  🙁 3  🔇 0  🧙 0
-⠹ 5/12  🎉 1 🫥 0  ⏰ 0  🤔 0  🙁 4  🔇 0  🧙 0
-⠸ 6/12  🎉 2 🫥 0  ⏰ 0  🤔 0  🙁 4  🔇 0  🧙 0
-⠼ 7/12  🎉 2 🫥 0  ⏰ 0  🤔 0  🙁 5  🔇 0  🧙 0
-⠴ 8/12  🎉 3 🫥 0  ⏰ 0  🤔 0  🙁 5  🔇 0  🧙 0
-⠦ 9/12  🎉 4 🫥 0  ⏰ 0  🤔 0  🙁 5  🔇 0  🧙 0
-⠧ 12/12  🎉 4 🫥 0  ⏰ 0  🤔 0  🙁 8  🔇 0  🧙 0
-86.91 mutations/second
+⠹ 3/12  🎉 1 🫥 0  ⏰ 0  🤔 0  🙁 2  🔇 0  🧙 0
+⠸ 12/12  🎉 4 🫥 0  ⏰ 0  🤔 0  🙁 8  🔇 0  🧙 0
+95.99 mutations/second

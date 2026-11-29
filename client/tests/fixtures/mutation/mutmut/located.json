@@ -2,41 +2,73 @@
  "calc.core.x_clamp__mutmut_1": {
   "file": "calc/core.py",
   "line": 2,
-  "replacement": "if v <= lo:"
+  "replacement": "if v <= lo:",
+  "source": "if v < lo:"
  },
  "calc.core.x_clamp__mutmut_2": {
   "file": "calc/core.py",
   "line": 4,
-  "replacement": "if v >= hi:"
+  "replacement": "if v >= hi:",
+  "source": "if v > hi:"
  },
  "calc.core.x_sign__mutmut_1": {
   "file": "calc/core.py",
   "line": 10,
-  "replacement": "if v >= 0:"
+  "replacement": "if v >= 0:",
+  "source": "if v > 0:"
  },
  "calc.core.x_sign__mutmut_2": {
   "file": "calc/core.py",
   "line": 10,
-  "replacement": "if v > 1:"
+  "replacement": "if v > 1:",
+  "source": "if v > 0:"
+ },
+ "calc.core.x_sign__mutmut_3": {
+  "file": "calc/core.py",
+  "line": 11,
+  "replacement": "return 2",
+  "source": "return 1"
  },
  "calc.core.x_sign__mutmut_4": {
   "file": "calc/core.py",
   "line": 12,
-  "replacement": "if v <= 0:"
+  "replacement": "if v <= 0:",
+  "source": "if v < 0:"
  },
  "calc.core.x_sign__mutmut_5": {
   "file": "calc/core.py",
   "line": 12,
-  "replacement": "if v < 1:"
+  "replacement": "if v < 1:",
+  "source": "if v < 0:"
+ },
+ "calc.core.x_sign__mutmut_6": {
+  "file": "calc/core.py",
+  "line": 13,
+  "replacement": "return +1",
+  "source": "return -1"
+ },
+ "calc.core.x_sign__mutmut_7": {
+  "file": "calc/core.py",
+  "line": 13,
+  "replacement": "return -2",
+  "source": "return -1"
  },
  "calc.core.x_sign__mutmut_8": {
   "file": "calc/core.py",
   "line": 14,
-  "replacement": "return 1"
+  "replacement": "return 1",
+  "source": "return 0"
+ },
+ "calc.core.x\u01c1Meter\u01c1__init____mutmut_1": {
+  "file": "calc/core.py",
+  "line": 19,
+  "replacement": "self.limit = None",
+  "source": "self.limit = limit"
  },
  "calc.core.x\u01c1Meter\u01c1over__mutmut_1": {
   "file": "calc/core.py",
   "line": 22,
-  "replacement": "return value >= self.limit"
+  "replacement": "return value >= self.limit",
+  "source": "return value > self.limit"
  }
 }

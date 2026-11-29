@@ -1,0 +1,7 @@
+# calc.core.xǁMeterǁ__init____mutmut_1: killed
+--- calc/core.py
++++ calc/core.py
+@@ -1,2 +1,2 @@
+ def __init__(self, limit):
+-    self.limit = limit
++    self.limit = None

@@ -1,7 +1,7 @@
 """Mutation adapters: real reports and logs of the samples in tests/samples.
 
 - gomutants 0.7.3 over go-mutation, StrykerJS 10.0 over js-stryker,
-  Stryker.NET 5.1 over dotnet-mutation, mutmut 3.8.1 over python-mutation.
+  Stryker.NET 5.1 over dotnet-mutation, mutmut 3.9.0 over python-mutation.
 - stryker-js/progress-append-only.log holds the progress lines of a longer
   StrykerJS run (the sample finishes before the reporter prints any).
 
@@ -9,16 +9,17 @@ Each sample tests its `sign`/`Sign` function without the zero case and its
 clamp boundaries without equal values, so the boundary mutants there survive.
 """
 
+import os
 import shlex
 import shutil
 import subprocess
 import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 
 from progon.adapters.gomutants import GomutantsAdapter
 from progon.adapters.mutmut import MutmutAdapter
-from progon.adapters.mutmut_locate import function_line, locate
 from progon.adapters.stryker_js import StrykerJsAdapter
 from progon.adapters.stryker_net import StrykerNetAdapter
 from progon.errors import NothingToMutate, UsageError
@@ -181,15 +182,34 @@ class StrykerNetUnmatchedPatternsTest(unittest.TestCase):
 
 
 class MutmutTest(unittest.TestCase):
-    def test_results_with_located_survivors(self):
+    def test_every_measured_mutant_has_its_file_and_line(self):
+        # A real mutmut 3.9.0 run over python-mutation: killed and survived, functions and methods.
         _, _, mutation = MutmutAdapter().collect(FIXTURES / "mutmut", {}, {})
-        by_name = {m["id"]: m for m in mutation["mutants"]}
-        self.assertEqual(by_name["calc.core.x_sign__mutmut_3"]["status"], "Killed")
-        survivor = by_name["calc.core.x_clamp__mutmut_2"]
-        self.assertEqual((survivor["status"], survivor["file"], survivor["location"]["start"]["line"],
-                          survivor["replacement"]), ("Survived", "calc/core.py", 4, "if v >= hi:"))
-        method = by_name["calc.core.xǁMeterǁover__mutmut_1"]
-        self.assertEqual((method["status"], method["location"]["start"]["line"]), ("Survived", 22))
+        places = {m["id"]: (m["status"], m["file"], m["location"]["start"]["line"]) for m in mutation["mutants"]}
+        self.assertEqual(places, {
+            "calc.core.x_clamp__mutmut_1": ("Survived", "calc/core.py", 2),
+            "calc.core.x_clamp__mutmut_2": ("Survived", "calc/core.py", 4),
+            "calc.core.x_sign__mutmut_1": ("Survived", "calc/core.py", 10),
+            "calc.core.x_sign__mutmut_2": ("Survived", "calc/core.py", 10),
+            "calc.core.x_sign__mutmut_3": ("Killed", "calc/core.py", 11),
+            "calc.core.x_sign__mutmut_4": ("Survived", "calc/core.py", 12),
+            "calc.core.x_sign__mutmut_5": ("Survived", "calc/core.py", 12),
+            "calc.core.x_sign__mutmut_6": ("Killed", "calc/core.py", 13),
+            "calc.core.x_sign__mutmut_7": ("Killed", "calc/core.py", 13),
+            "calc.core.x_sign__mutmut_8": ("Survived", "calc/core.py", 14),
+            "calc.core.xǁMeterǁ__init____mutmut_1": ("Killed", "calc/core.py", 19),
+            "calc.core.xǁMeterǁover__mutmut_1": ("Survived", "calc/core.py", 22)})
+        survivor = next(m for m in mutation["mutants"] if m["id"] == "calc.core.x_clamp__mutmut_2")
+        self.assertEqual(survivor["replacement"], "if v >= hi:")
+
+    def test_a_mutant_without_a_place_points_at_its_module_file(self):
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        (directory / "results.txt").write_text("    calc.core.x_clamp__mutmut_1: killed\n"
+                                               "    calc.core.xǁMeterǁ__init____mutmut_1: killed\n"
+                                               "    pkg.sub.mod.xǁAǁb__mutmut_2: survived\n")
+        _, _, mutation = MutmutAdapter().collect(directory, {}, {})
+        self.assertEqual([m["file"] for m in mutation["mutants"]], ["calc/core.py", "calc/core.py", "pkg/sub/mod.py"])
 
     def test_mutants_a_narrowed_run_did_not_select_are_left_out(self):
         # `mutmut run 'calc.core.x_*'` lists the method mutants it did not select as `not checked`.
@@ -204,26 +224,69 @@ class MutmutTest(unittest.TestCase):
         _, _, whole = MutmutAdapter().collect(directory, {}, {"targets": []})
         self.assertEqual(len(whole["mutants"]), 3)
 
-    def test_locate_maps_function_relative_hunks_to_file_lines(self):
-        source = (SAMPLES / "python-mutation" / "calc" / "core.py").read_text()
-        diff = (FIXTURES / "mutmut" / "show" / "calc.core.x_sign__mutmut_1.diff").read_text()
-        file, relative, replacement = locate(diff)
-        self.assertEqual((file, replacement), ("calc/core.py", "if v >= 0:"))
-        self.assertEqual(function_line(source, "sign") + relative - 1, 10)
+    def fake_mutmut(self, directory):
+        """A `mutmut` package with the API the helper calls (mutmut 3.8 and 3.9), serving the diffs of the real run."""
+        package = directory / "lib" / "mutmut"
+        for sub in ("mutation", "utils"):
+            (package / sub).mkdir(parents=True)
+            (package / sub / "__init__.py").write_text("")
+        (package / "__init__.py").write_text("")
+        (package / "utils" / "file_utils.py").write_text(
+            "from pathlib import Path\n\ndef walk_mutatable_files():\n    yield Path('calc/__init__.py')\n"
+            "    yield Path('calc/core.py')\n")
+        (package / "mutation" / "data.py").write_text(textwrap.dedent("""\
+            import os
+            class SourceFileMutationData:
+                def __init__(self, path):
+                    self.path = path
+                def load(self):
+                    names = [l.strip().rpartition(": ")[0] for l in open(os.environ["FAKE_RESULTS"]) if l.strip()]
+                    self.exit_code_by_key = {n: 1 for n in names} if str(self.path) == "calc/core.py" else {}
+            """))
+        (package / "mutation" / "diff_apply.py").write_text(textwrap.dedent("""\
+            import os
+            def get_diff_for_mutant(name, source=None, path=None):
+                with open(os.path.join(os.environ["FAKE_SHOW"], name + ".diff"), encoding="utf-8") as handle:
+                    return "".join(handle.read().splitlines(True)[1:])  # without `mutmut show`'s heading line
+            """))
+        return directory / "lib"
 
-    def test_locate_finds_methods_by_their_own_name(self):
+    def run_helper(self, source_dir, results, lib=None):
+        helper = Path(__file__).resolve().parent.parent / "progon" / "adapters" / "mutmut_locate.py"
+        env = dict(os.environ, FAKE_RESULTS=str(results), FAKE_SHOW=str(FIXTURES / "mutmut" / "show"))
+        if lib:
+            env["PYTHONPATH"] = str(lib)
+        else:
+            env.pop("PYTHONPATH", None)
+        result = subprocess.run(["python3", str(helper), str(results)], cwd=source_dir, capture_output=True,
+                                text=True, check=False, env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result
+
+    def test_the_helper_locates_every_mutant_through_mutmuts_own_diffs(self):
+        import json
         directory = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, directory)
         shutil.copytree(SAMPLES / "python-mutation", directory / "src")
-        show = directory / "show"
-        show.mkdir()
-        (show / "calc.core.xǁMeterǁover__mutmut_1.diff").write_text(
-            (FIXTURES / "mutmut" / "method-show.diff.txt").read_text())
-        helper = Path(__file__).resolve().parent.parent / "progon" / "adapters" / "mutmut_locate.py"
-        result = subprocess.run(["python3", "-I", str(helper), str(show)], cwd=directory / "src",
-                                capture_output=True, text=True, check=True)
-        self.assertIn('"line": 22', result.stdout)
-        self.assertIn('"source": "return value > self.limit"', result.stdout)
+        result = self.run_helper(directory / "src", FIXTURES / "mutmut" / "results.txt", self.fake_mutmut(directory))
+        self.assertEqual(json.loads(result.stdout), json.loads((FIXTURES / "mutmut" / "located.json").read_text()))
+        self.assertEqual(result.stderr, "")
+
+    def test_a_method_is_found_in_its_own_class(self):
+        import json
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        shutil.copytree(SAMPLES / "python-mutation", directory / "src")
+        core = directory / "src" / "calc" / "core.py"
+        # Another class with an `__init__` of the same lines comes first; Meter's is the mutant's.
+        core.write_text("class Gauge:\n    def __init__(self, limit):\n        self.limit = limit\n\n\n"
+                        + core.read_text())
+        results = directory / "results.txt"
+        results.write_text("    calc.core.xǁMeterǁ__init____mutmut_1: killed\n"
+                           "    calc.core.x_sign__mutmut_9: not checked\n")
+        located = json.loads(self.run_helper(directory / "src", results, self.fake_mutmut(directory)).stdout)
+        self.assertEqual(list(located), ["calc.core.xǁMeterǁ__init____mutmut_1"])  # not checked: not measured
+        self.assertEqual(located["calc.core.xǁMeterǁ__init____mutmut_1"]["line"], 24)
 
 
 @unittest.skipUnless(shutil.which("awk"), "awk is not installed in this environment")

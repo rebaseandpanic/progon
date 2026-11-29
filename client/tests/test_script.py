@@ -918,5 +918,54 @@ class StrykerJsIncrementalScriptTest(ScriptCase):
         self.assertEqual(seen, "present")
 
 
+# A stand-in for the `mutmut` command with the output of a real mutmut 3.9.0 run (fixtures/mutation/mutmut): `run`
+# succeeds, `results --all true` and `show <name>` print what mutmut printed. No `mutmut` module is importable.
+FAKE_MUTMUT = """#!/bin/sh
+case "$1" in
+  run) exit 0 ;;
+  results) cat "$PROGON_FAKE_MUTMUT/results.txt" ;;
+  show) printf '%s\\n' "$2" >> "$PROGON_FAKE_SEEN"; cat "$PROGON_FAKE_MUTMUT/show/$2.diff" ;;
+esac
+"""
+
+
+@unittest.skipUnless(shutil.which("python3"), "needs python3")
+class MutmutLocationsScriptTest(ScriptCase):
+    """The runner locates every measured mutant mutmut lists, whatever its status: killed ones and the methods of
+    classes too, each at its line of its source file."""
+
+    def test_every_measured_mutant_gets_its_file_and_line(self):
+        import json
+        from progon.adapters.mutmut import MutmutAdapter
+        fixture = Path(__file__).parent / "fixtures" / "mutation" / "mutmut"
+        shutil.copytree(Path(__file__).parent / "samples" / "python-mutation", self.root / "repo" / "sub",
+                        dirs_exist_ok=True)
+        bin_dir = self.root / "bin"
+        bin_dir.mkdir()
+        (bin_dir / "mutmut").write_text(FAKE_MUTMUT)
+        (bin_dir / "mutmut").chmod(0o755)
+        adapter = MutmutAdapter()
+        options = adapter.validate_options({"install": ""}, lambda key, message: self.fail(message))
+        profile = type("P", (Profile,), {"options": options, "memory_mib": 2048, "cpu": 2})()
+        text = generate(profile, adapter, {"targets": []}, "demo-mutation-20260101-000000-abcd", "mutmut",
+                        paths=self.paths)
+        (self.root / "run.sh").write_text(text)
+        env = dict(os.environ, PATH="%s:%s" % (bin_dir, os.environ["PATH"]), PROGON_FAKE_MUTMUT=str(fixture),
+                   PROGON_FAKE_SEEN=str(self.root / "seen"))
+        env.pop("PYTHONPATH", None)
+        subprocess.run(["sh", str(self.root / "run.sh")], capture_output=True, text=True, timeout=120, env=env)
+        located = json.loads((self.root / "results" / "mutmut" / "located.json").read_text())
+        # What the helper computed in the real run (its in-process path) is what the `mutmut show` path computes.
+        self.assertEqual(located, json.loads((fixture / "located.json").read_text()))
+        self.assertEqual(located["calc.core.x_sign__mutmut_3"]["line"], 11)  # killed
+        self.assertEqual((located["calc.core.xǁMeterǁ__init____mutmut_1"]["file"],
+                          located["calc.core.xǁMeterǁ__init____mutmut_1"]["line"]), ("calc/core.py", 19))
+        _, _, mutation = adapter.collect(self.root / "results" / "mutmut", options, {"targets": []})
+        self.assertEqual(len(mutation["mutants"]), 12)
+        for mutant in mutation["mutants"]:
+            self.assertEqual(mutant["file"], "calc/core.py", mutant["id"])
+            self.assertGreater(mutant["location"]["start"]["line"], 0, mutant["id"])
+
+
 if __name__ == "__main__":
     unittest.main()

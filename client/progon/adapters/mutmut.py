@@ -24,10 +24,12 @@ pattern matches any mutant, mutmut stops with `Filtered for specific mutants,
 but nothing matches`, which progon reports as no mutant measured.
 
 mutmut 3 writes no machine-readable list of results with locations. After the
-run the runner collects `mutmut results --all true` (`name: status` lines),
-and `mutmut show <name>` for every survivor, in parallel; a small helper (mutmut_locate.py,
-run with the image's python) turns each diff into the file line, using the
-function's definition line, because the diff hunk counts from the function.
+run the runner collects `mutmut results --all true` (`name: status` lines);
+a small helper (mutmut_locate.py, run with the image's python in mutmut's
+working directory) gets the diff `mutmut show` would print for every measured
+mutant, in one process, and finds its lines in the source file within the
+function the mutant's name gives (a method within its class): the file and
+line of every mutant, whatever its status.
 
 No incremental state is kept: mutmut 3.8.1 keeps a cached verdict when a test
 changes, so reused state would hide a strengthened test (docs/profiles.md,
@@ -167,7 +169,7 @@ class MutmutAdapter(MutationAdapter):
             argv = list(profile.options["wrapper"]) + ["--"] + argv  # the wrapper launches the unchanged tool
         helper = resource_text("mutmut_locate.py")
         return "\n".join([
-            'mkdir -p "%s/show"' % report,
+            'mkdir -p "%s"' % report,
             'export PATH="$HOME/.local/bin:$PATH"',
             # mutmut redraws its counter with carriage returns; one line per redraw for the filter.
             "{ %s 2>&1; printf '%%s\\n' \"$?\" > \"%s\"; } | tr '\\r' '\\n' | progon_progress > \"%s/%s\""
@@ -179,17 +181,13 @@ class MutmutAdapter(MutationAdapter):
             % (ctx.exit_file, quote(["^AssertionError: " + NOTHING_MATCHES]), report, STREAM, ctx.exit_file),
         ] if selection.get("since") else []) + [
             "mutmut results --all true > \"%s/%s\" 2>/dev/null" % (report, RESULTS),
-            # Locations come from `mutmut show`, one process per survivor: run them in parallel and say so.
-            "awk -F': ' '$NF == \"survived\" { sub(/^ +/, \"\", $1); print $1 }' \"%s/%s\" > \"$W/survivors.txt\""
-            % (report, RESULTS),
-            "printf 'test: locating %%s survivors\\n' \"$(wc -l < \"$W/survivors.txt\" | tr -d ' ')\" > \"$P/phase.txt\"",
-            "xargs -P %d -I {} sh -c 'mutmut show \"$1\" > \"$2/show/$1.diff\" 2>/dev/null' _ {} \"%s\""
-            " < \"$W/survivors.txt\"" % (workers(profile), report),
+            # The place of every measured mutant, from mutmut's own diffs, in one process.
+            "printf 'test: locating the mutants\\n' > \"$P/phase.txt\"",
             "cat > \"$W/mutmut_locate.py\" <<'PROGON_PY_EOF'",
             helper.rstrip("\n"),
             "PROGON_PY_EOF",
-            "%s \"$W/mutmut_locate.py\" \"%s/show\" > \"%s/%s\" 2>> \"%s/locate-errors.txt\""
-            % (quote([profile.options["python"]]), report, report, LOCATED, report),
+            "%s \"$W/mutmut_locate.py\" \"%s/%s\" > \"%s/%s\" 2>> \"%s/locate-errors.txt\""
+            % (quote([profile.options["python"]]), report, RESULTS, report, LOCATED, report),
         ])
 
     def progress_awk(self):
@@ -215,7 +213,7 @@ class MutmutAdapter(MutationAdapter):
                 continue  # outside the run's names: not selected, rather than not measured
             mapped = STATUSES.get(status)
             info = located.get(name) or {}
-            mutants.append(model.new_mutant(name, info.get("file") or name.split(".x_")[0].replace(".", "/") + ".py",
+            mutants.append(model.new_mutant(name, info.get("file") or module_file(name),
                                             "mutmut", mapped or "Pending", info.get("line") or 0,
                                             replacement=info.get("replacement"),
                                             status_reason=None if mapped else "mutmut status %r" % status,
@@ -233,6 +231,13 @@ class MutmutAdapter(MutationAdapter):
 
 
 PYTEST_FAILED_RE = re.compile(r"^(?:FAILED|ERROR) (\S+?)(?:::(\S+))?(?: - (.*))?$")
+
+
+def module_file(name):
+    """The file a mutant name points at when its place is not known: its module path (`pkg.mod.x_f__mutmut_1`,
+    `pkg.mod.xǁCǁm__mutmut_1` → `pkg/mod.py`)."""
+    module = re.split(r"\.x[_ǁ]", name, 1)[0]
+    return module.replace(".", "/") + ".py"
 
 
 def initial_failures(text):
