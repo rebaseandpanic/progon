@@ -31,6 +31,9 @@ is not released.
 | `MINOR` | something new and compatible: a command, an option, a profile key, an adapter, a field added to `report.json`; everything that worked keeps working |
 | `PATCH` | a fix; external behaviour does not change |
 
+While a half's version is `0.x`, a change that the table calls `MAJOR` bumps `MINOR` (`0.7.1` → `0.8.0`) and its
+entry has `#### Upgrade notes`; `1.0.0` is a release of its own, not the side effect of a breaking change.
+
 ## The rule that holds it together
 
 **The latest released client and the latest released server always work
