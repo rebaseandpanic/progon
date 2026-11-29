@@ -6,7 +6,9 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
-### Unreleased
+### 0.11.1 - 2026-11-29
+
+0.11.0 was tagged but never published: two tests failed in its release run (the fix below). 0.11.1 ships everything listed under 0.11.0. (progon-31.10)
 
 - Fixed: the php adapter's tests of Composer's installation run with only their own stand-ins on PATH: on a machine with its own `composer` (a CI runner), it answered instead of them and the tests failed (progon-31.10)
 
