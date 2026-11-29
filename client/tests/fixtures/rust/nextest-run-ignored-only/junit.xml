@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<testsuites name="nextest-run" tests="2" skipped="0" failures="0" errors="0" uuid="1ff85169-08cd-4220-8cb4-b4028ce3b4e6" timestamp="2026-11-29T06:44:29.182+00:00" time="0.003">
+<testsuites name="nextest-run" tests="2" skipped="0" failures="0" errors="0" uuid="cc2abed3-7b53-4d98-aa5c-2b7994a1fe11" timestamp="2026-11-29T07:25:03.630+00:00" time="0.004">
     <testsuite name="calc" tests="2" skipped="0" errors="0" failures="0">
-        <testcase name="tests::ignored_with_reason" classname="calc" timestamp="2026-11-29T06:44:29.182+00:00" time="0.003"/>
-        <testcase name="tests::ignored_without_reason" classname="calc" timestamp="2026-11-29T06:44:29.182+00:00" time="0.003"/>
+        <testcase name="tests::ignored_with_reason" classname="calc" timestamp="2026-11-29T07:25:03.630+00:00" time="0.003"/>
+        <testcase name="tests::ignored_without_reason" classname="calc" timestamp="2026-11-29T07:25:03.630+00:00" time="0.003"/>
     </testsuite>
 </testsuites>

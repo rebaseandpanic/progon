@@ -1,0 +1,9 @@
+error: failed to parse nextest config at `.config/nextest.toml`
+
+Caused by:
+  TOML parse error at line 1, column 17
+    |
+  1 | [profile.default
+    |                 ^
+  unclosed table, expected `]`
+

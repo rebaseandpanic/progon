@@ -13,7 +13,7 @@ Test executable failed (exit status: 101).
 
 stderr:
 
-thread 'main' (554) panicked at crates/calc/src/lib.rs:5:1:
+thread 'main' (569) panicked at crates/calc/src/lib.rs:5:1:
 assertion `left == right` failed
   left: 2
  right: 3
@@ -24,7 +24,7 @@ note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 failures:
     crates/calc/src/lib.rs - half (line 16)
 
-test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
 
 error: doctest failed, to rerun pass `-p calc --doc`
    Doc-tests words
@@ -32,7 +32,7 @@ error: doctest failed, to rerun pass `-p calc --doc`
 running 1 test
 test crates/words/src/lib.rs - is_short (line 5) ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
 
 error: 1 target failed:
     `-p calc --doc`

@@ -49,6 +49,7 @@ DOCTESTS_LOG = "doctests.log"
 NEXTEST_EXIT_FILE = "nextest-exit.txt"
 DOCTESTS_EXIT_FILE = "doctests-exit.txt"
 IGNORED_FILE = "ignored.txt"  # `cargo nextest list --run-ignored only`: `<binary> <test>` per line
+IGNORED_EXIT_FILE = "ignored-exit.txt"
 METADATA_FILE = "metadata.json"  # `cargo metadata --no-deps`: the workspace's root, packages and targets
 VERSION_FILE = "nextest-version.txt"
 JUNIT_FILE = "junit.xml"
@@ -74,14 +75,14 @@ TARGET_FLAGS = ("--lib", "--bin", "--bins", "--example", "--examples", "--test",
 # Flags progon sets itself or that change what progon reads (the output's format, the selection): never in a profile.
 OWN_FLAGS = ("--profile", "-P", "--tool-config-file", "--color", "--message-format", "-T", "--message-format-version",
              "--no-tests", "--status-level", "--final-status-level", "--hide-progress-bar", "--show-progress",
-             "--no-fail-fast", "--fail-fast", "--doc", "--format", "-q", "--quiet", "--no-run", "-R", "--rerun",
+             "--no-fail-fast", "--fail-fast", "--max-fail", "--doc", "--format", "-q", "--quiet", "--no-run", "-R", "--rerun",
              "--list-type", "--run-ignored", "-E", "--filterset", "--ignored", "--include-ignored", "--skip", "--exact",
              "--archive-file", "--cargo-metadata", "--binaries-metadata", "--", "-p", "--package",
              # a stress run repeats the tests: its summary and its report are not one run's
              "--stress-count", "--stress-duration")
 # nextest's own flags (`cargo nextest run --help`, 0.9.152): `nextest_args`, not the cargo `args` the doctests get too.
 NEXTEST_FLAGS = ("--partition", "--platform-filter", "--ignore-default-filter", "--config-file", "--user-config-file",
-                 "--override-version-check", "--test-threads", "-j", "--retries", "--flaky-result", "--max-fail",
+                 "--override-version-check", "--test-threads", "-j", "--retries", "--flaky-result",
                  "--debugger", "--tracer", "--no-capture", "--nocapture", "--failure-output", "--success-output",
                  "--no-output-indent", "--no-input-handler", "--max-progress-running", "--cargo-message-format",
                  "--cargo-quiet", "--cargo-verbose", "--build-jobs", "--workspace-remap", "--target-dir-remap",
@@ -92,6 +93,15 @@ CARGO_FLAGS = ("--manifest-path", "--features", "-F", "--all-features", "--no-de
                "--release", "-r", "--cargo-profile", "--target-dir", "--workspace", "--exclude", "--all", "--frozen",
                "--locked", "--offline", "--config", "-Z", "--timings", "--unit-graph", "--future-incompat-report",
                "--ignore-rust-version") + TARGET_FLAGS
+# The `cargo nextest run` options nextest_args may hold (nextest 0.9.152), and whether each takes a value: no other
+# form (an alias such as --filter-expr, a fused `-Eexpr`, a test name) passes, as it could change the run alone.
+NEXTEST_ARGS = {"--partition": True, "--platform-filter": True, "--ignore-default-filter": False,
+                "--config-file": True, "--user-config-file": True, "--override-version-check": False,
+                "--test-threads": True, "-j": True, "--retries": True, "--flaky-result": True,
+                "--debugger": True, "--tracer": True, "--no-capture": False, "--nocapture": False,
+                "--failure-output": True, "--success-output": True, "--no-output-indent": False,
+                "--no-input-handler": False, "--max-progress-running": True, "--cargo-quiet": False,
+                "--cargo-verbose": False, "--build-jobs": True}
 # The nextest flags `cargo nextest list` takes that change what is selected (with their value, if they take one).
 LIST_FLAGS = {"--partition": True, "--platform-filter": True, "--ignore-default-filter": False,
               "--config-file": True, "--user-config-file": True, "--override-version-check": False}
@@ -117,7 +127,7 @@ PANIC_RE = re.compile(r"^thread '.*?'(?: \(\d+\))? panicked at (.+?):(\d+):(\d+)
 NO_PANIC_RE = re.compile(r"^note: test did not panic as expected(?: at (.+?):(\d+):(\d+))?$")
 NOTE_RE = re.compile(r"^note: run with `RUST_BACKTRACE=")
 # nextest's summary: `Summary [   1.025s] 21 tests run: 6 passed (1 flaky), 14 failed, 1 timed out, 2 skipped`
-SUMMARY_RE = re.compile(r"^\s*Summary \[[^]]*\] +(\d+) tests? run: (.*)$")
+SUMMARY_RE = re.compile(r"^\s*Summary \[[^]]*\] +(\d+)(?:/\d+)? tests? run: (.*)$")  # `5/21`: --max-fail stopped it
 # cargo's own error lines of a step that ran its tests: they say tests failed, nothing else (`--no-fail-fast` ends
 # with `error: 1 target failed:` and the targets)
 TEST_FAILED_RE = re.compile(r"^error: (doctest failed|test failed|\d+ targets? failed:)")
@@ -154,13 +164,25 @@ class RustAdapter(Adapter):
             fail("nextest_args", "must be a list of cargo nextest run arguments, e.g. [\"--retries\", \"2\"]")
         if nextest_args and runner != "nextest":
             fail("nextest_args", "needs runner = \"nextest\"")
-        for argument in nextest_args:
-            flag = _flag(argument)
-            if flag in OWN_FLAGS:
-                fail("nextest_args", "%s is set by progon or is a narrowing ([kind.X.selection])" % flag)
+        index = 0
+        while index < len(nextest_args):
+            argument = nextest_args[index]
+            flag, sep, _ = argument.partition("=")
+            takes = NEXTEST_ARGS.get(flag)
             if flag in CARGO_FLAGS:
                 fail("nextest_args", "%s is cargo's: it goes in args (the build, the tests and the doctests take it)"
                      % flag)
+            elif takes is None:
+                # its alias, a fused short form, a test name: any of them would change the run alone
+                fail("nextest_args", "%s is not a cargo nextest run option progon passes through (known: %s); the "
+                     "narrowing is [kind.X.selection]'s" % (argument, ", ".join(sorted(NEXTEST_ARGS))))
+            elif takes and not sep:
+                index += 1
+                if index >= len(nextest_args):
+                    fail("nextest_args", "%s needs a value" % flag)
+            elif not takes and sep:
+                fail("nextest_args", "%s takes no value" % flag)
+            index += 1
         doctests = options.get("doctests", True)
         if not isinstance(doctests, bool):
             fail("doctests", "must be true or false")
@@ -239,9 +261,14 @@ class RustAdapter(Adapter):
                 note = "(the doctests: in partition %s)" % partition
             excluded = _excluded(options["args"])
             if packages and excluded:  # `--exclude` needs `--workspace`: the doctests' packages are named instead
-                packages = [p for p in packages if p.split("@", 1)[0] not in excluded]
-                if not packages:
-                    packages, note = None, "(no doctests: the filterset's packages are excluded)"
+                if any(not _plain_name(e) for e in excluded):
+                    # a glob or a package ID: which named packages it leaves out is cargo's to say, not progon's
+                    packages, note = None, "(no doctests: --exclude %s with named packages)" % " ".join(
+                        sorted(e for e in excluded if not _plain_name(e)))
+                else:
+                    packages = [p for p in packages if _package_name(p) not in excluded]
+                    if not packages:
+                        packages, note = None, "(no doctests: the filterset's packages are excluded)"
             result["doctest_packages"], result["doctests_note"] = packages, note
         return result
 
@@ -301,16 +328,17 @@ class RustAdapter(Adapter):
         report = ctx.report_dir
         r = lambda name: quote([report + "/" + name])  # noqa: E731 - a report file, quoted
         # The whole workspace unless narrowed to packages (not cargo's own default-members).
-        packages = [w for p in selection["packages"] for w in ("-p", p)] or ["--workspace"]
+        packages = [w for p in selection["packages"] for w in ("-p", p)] \
+            or ([] if any(a in ("--workspace", "--all") for a in options["args"]) else ["--workspace"])
         manifest = _value_of(options["args"], "--manifest-path")
-        build = ["cargo", "test", "--no-run", "--message-format", "json", "--color", "never"] + options["args"] \
+        build = ["cargo", "test", "--no-run", "--message-format", "json", "--color", "never"] + _for_cargo(options["args"]) \
             + packages
         if options["runner"] == "cargo-test" and not options["doctests"]:
             build.append("--tests")
         lines = [
             "mkdir -p %s" % quote([report]),
             "rm -f %s" % " ".join(r(f) for f in (LOG, BUILD_FILE, BUILD_LOG, BUILD_EXIT_FILE, NEXTEST_LOG,
-                                                 DOCTESTS_LOG, NEXTEST_EXIT_FILE, DOCTESTS_EXIT_FILE, IGNORED_FILE,
+                                                 DOCTESTS_LOG, NEXTEST_EXIT_FILE, DOCTESTS_EXIT_FILE, IGNORED_FILE, IGNORED_EXIT_FILE,
                                                  METADATA_FILE, VERSION_FILE, JUNIT_FILE)),
             'export PATH="$CARGO_HOME/bin:$PATH"',
             # The workspace's root, packages and targets: the suites of libtest's binaries, the places' root.
@@ -324,7 +352,7 @@ class RustAdapter(Adapter):
         built = "[ \"$(cat %s 2>/dev/null)\" = 0 ]" % r(BUILD_EXIT_FILE)
         ignored = {"only": ["--ignored"], "all": ["--include-ignored"]}.get(selection["run_ignored"], [])
         if options["runner"] == "cargo-test":
-            argv = ["cargo", "test", "--no-fail-fast", "--color", "never"] + options["args"] + packages
+            argv = ["cargo", "test", "--no-fail-fast", "--color", "never"] + _for_cargo(options["args"]) + packages
             if not options["doctests"]:
                 argv.append("--tests")
             libtest = selection["filters"] + ignored
@@ -357,7 +385,8 @@ class RustAdapter(Adapter):
             # The ignored tests the selection takes (`--run-ignored only` lists them), which the run skips.
             listing = ["cargo", "nextest", "list"] + common + _list_flags(options["nextest_args"]) \
                 + ["--run-ignored", "only", "--message-format", "oneline"] + selection["filters"]
-            nextest += ["  %s > %s; e=$?;" % (quote(listing), r(IGNORED_FILE)),
+            nextest += ["  %s > %s; e=$?; printf '%%s\\n' \"$e\" > %s;" % (quote(listing), r(IGNORED_FILE),
+                                                                         r(IGNORED_EXIT_FILE)),
                         "  if [ \"$e\" = 0 ]; then sed 's/^/%s/' %s; fi;" % (IGNORED_MARK, r(IGNORED_FILE))]
         else:
             nextest.append("  e=0;")
@@ -366,7 +395,9 @@ class RustAdapter(Adapter):
         steps.append("{ %s; } 2>&1 | tee %s" % ("\n".join(nextest), r(NEXTEST_LOG)))
         doc_packages = _doc_packages(options, selection)
         if doc_packages is not None:
-            doc_args = _without_excludes(options["args"]) if doc_packages else options["args"]
+            # named packages: without --workspace/--all (with them cargo takes every member) and the excludes applied
+            doc_args = _for_cargo([a for a in _without_excludes(options["args"]) if a not in ("--workspace", "--all")]
+                                  if doc_packages else options["args"])
             doc = ["cargo", "test", "--doc", "--no-fail-fast", "--color", "never"] + doc_args \
                 + ([w for p in doc_packages for w in ("-p", p)] or ["--workspace"])
             libtest = selection["filters"] + ignored
@@ -424,6 +455,10 @@ class RustAdapter(Adapter):
         workspace = Workspace.read(report_dir / METADATA_FILE)
         workspace.add_build(_read(report_dir / BUILD_FILE))
         build_code = _read(report_dir / BUILD_EXIT_FILE).strip()
+        if build_code == "0" and not workspace.build_finished:
+            # cargo ends its JSON with `build-finished`: without it, the binaries the build made are not all known
+            return [], [model.new_stage("build", "fail", "cargo test --no-run exited 0, but its JSON report has no "
+                                        "build-finished message: it is not whole", report_dir / BUILD_FILE)], None
         if build_code != "0":
             # Nothing ran: what is there to say is the build's.
             built = build_failures_of(workspace, _read(report_dir / BUILD_LOG))
@@ -435,7 +470,10 @@ class RustAdapter(Adapter):
         if options["runner"] == "cargo-test":
             log_path = report_dir / LOG
             log = _read(log_path)
-            tests, missing, _ = parse_libtest(log, workspace)
+            doc = options["doctests"] and not any(_flag(a) in TARGET_FLAGS for a in options["args"])
+            tests, missing, _ = parse_libtest(log, workspace, binaries=workspace.test_binaries(),
+                                              doc_crates=workspace.doc_crates(selection.get("packages") or [],
+                                                                              options["args"]) if doc else [])
             stages = [model.new_stage("collection", "fail", missing, log_path)] if missing else []
             return tests, stages, None
         tests, stages = self._collect_nextest(report_dir, workspace, selection)
@@ -455,6 +493,10 @@ class RustAdapter(Adapter):
                 code or "with no code (it did not finish)", _error_line(log) or "no output"), log_path)]
         tests = []
         path = report_dir / JUNIT_FILE
+        if code == NO_TESTS_EXIT:
+            unconfirmed = _summary_mismatch(log, [], code)
+            if unconfirmed:
+                return [], [model.new_stage("collection", "fail", unconfirmed, log_path)]
         if code in ("0", "100"):
             if not path.is_file():
                 return [], [model.new_stage("collection", "fail", "nextest exited %s but wrote no JUnit report" % code,
@@ -468,8 +510,12 @@ class RustAdapter(Adapter):
             unconfirmed = _summary_mismatch(log, tests, code)
             if unconfirmed:
                 return tests, [model.new_stage("collection", "fail", unconfirmed, log_path)]
-        tests += ignored_tests(_read(report_dir / IGNORED_FILE)) if selection.get("run_ignored") in (
-            None, "default") else []
+        if selection.get("run_ignored") in (None, "default"):
+            # the run's ignored tests are the list's: a list that did not report leaves them unknown
+            if _read(report_dir / IGNORED_EXIT_FILE).strip() != "0" or not (report_dir / IGNORED_FILE).is_file():
+                return tests, [model.new_stage("collection", "fail", "the list of the run's ignored tests (cargo "
+                                               "nextest list --run-ignored only) did not report", log_path)]
+            tests += ignored_tests(_read(report_dir / IGNORED_FILE))
         return tests, []
 
     def _collect_doctests(self, report_dir, workspace, options, selection):
@@ -483,24 +529,23 @@ class RustAdapter(Adapter):
             return [], [model.new_stage("doctests", "fail", "cargo test --doc did not report its exit", log_path)]
         log = _read(log_path).partition(DOCTESTS_MARK + "\n")[2]
         code = _read(code_path).strip()
-        tests, missing, outside = parse_libtest(log, workspace)
+        no_library = not DOC_TESTS_RE.search(log) and not workspace.has_doctests(packages)
+        expected = [] if no_library else workspace.doc_crates(packages, options["args"] if not packages else [])
+        tests, missing, outside = parse_libtest(log, workspace, doc_crates=expected)
         if missing:
             return tests, [model.new_stage("collection", "fail", missing, log_path)]
         results = sum(1 for line in log.splitlines() if RESULT_RE.match(line))
         if code == "0":
-            if not results and workspace.has_doctests(packages):
+            if not results and not no_library:
                 return tests, [model.new_stage("doctests", "fail", "cargo test --doc exited 0 without a test result",
                                                log_path)]
             return tests, []
         if code == "101":
+            # cargo's own lines besides its doctests' failure (`Caused by:` a target's crash, an error) say more
             unexplained = [l for l in outside if not TEST_FAILED_RE.match(l)]
             if any(t["status"] == model.FAILED for t in tests) and not unexplained:
                 return tests, []  # its doctests failed, and that is all cargo says
-            built = build_failures(log, workspace)
-            if built and all(NOT_COMPILED_RE.match(l) or ERROR_RE.match(l) for l in unexplained):
-                return tests + built, []
-            if not DOC_TESTS_RE.search(log) and unexplained and all(l.startswith(NO_LIBRARY) for l in unexplained) \
-                    and not workspace.has_doctests(packages):
+            if no_library and unexplained and all(l.startswith(NO_LIBRARY) for l in unexplained):
                 return tests, []  # no selected package has a library: there is no doctest to run
         return tests, [model.new_stage("doctests", "fail", "cargo test --doc exited %s: %s" % (
             code or "with no code", _error_line(log) or "no output"), log_path)]
@@ -515,6 +560,11 @@ def _flag(argument):
     return argument.split("=", 1)[0]
 
 
+def _for_cargo(args):
+    """`args` as cargo's own commands take them: nextest's `--cargo-profile X` is cargo's `--profile X`."""
+    return [("--profile" + a[len("--cargo-profile"):]) if _flag(a) == "--cargo-profile" else a for a in args]
+
+
 def _doc_packages(options, selection):
     """The packages of the run's doctest step ([]: the workspace's), or None for no doctest step."""
     if options["runner"] != "nextest" or not options["doctests"] \
@@ -523,6 +573,17 @@ def _doc_packages(options, selection):
     if "doctest_packages" in selection:
         return selection["doctest_packages"]
     return None if selection.get("filtersets") else list(selection.get("packages") or [])
+
+
+def _package_name(spec):
+    """The package name of a cargo package spec: `calc`, `calc@0.1.0`, `calc:0.1.0`, `path+file:///x#calc@0.1.0`."""
+    spec = spec.rsplit("#", 1)[-1] if "#" in spec else spec
+    return re.split(r"[@:]", spec, 1)[0]
+
+
+def _plain_name(spec):
+    """Whether a spec is a bare package name (no glob, no version, no URL)."""
+    return bool(re.fullmatch(r"[A-Za-z0-9_-]+", spec))
 
 
 def _doctest_packages(packages, filtersets):
@@ -536,27 +597,64 @@ def _doctest_packages(packages, filtersets):
         return list(packages), None
     if not packages:
         return named, None
-    given = {p.split("@", 1)[0] for p in packages}
-    if any(any(c in n for c in "*?[") for n in list(given) + named):
+    if not all(_plain_name(_package_name(p)) for p in packages) or not all(_plain_name(n) for n in named):
         return None, "(no doctests: a filterset)"
-    both = [n for n in named if n in given]
+    both = [p for p in packages if _package_name(p) in named]  # the -p specs as given, version and all
     return (both, None) if both else (None, "(no doctests: the filterset and -p share no package)")
 
 
 def _filterset_packages(filtersets):
-    """The packages filtersets name, if each is `all()` or `package(name)` terms joined by `|`/`+`/`or` (several `-E`
-    are one union too), each in parentheses or not: [] for all of them, else the names; None for any other expression."""
+    """The packages filtersets name, if each is a union (`|`, `+`, `or`, at any depth of parentheses) of `package(name)`
+    and `all()` terms (several `-E` are one union too): [] when the union holds `all()`, else the names; None for any
+    other expression."""
     names = []
     for expression in filtersets:
-        for term in UNION_RE.split(_unwrapped(expression)):
-            term = _unwrapped(term)
-            if term == "all()":
-                return []
+        terms = _union_terms(expression)
+        if terms is None:
+            return None
+        if "all()" in terms:
+            return []
+        for term in terms:
             match = PACKAGE_TERM_RE.match(term)
             if not match or match.group(1).strip().startswith(("=", "~", "/", "#")):  # a matcher other than a name
                 return None
             names.append(match.group(1).strip())
     return names
+
+
+def _union_terms(expression):
+    """The terms of a union, parentheses taken apart at every depth; None for anything else at any depth (`&`, `-`,
+    `not`, `and`)."""
+    text = _unwrapped(expression)
+    parts, depth, start, index = [], 0, 0, 0
+    while index < len(text):
+        char = text[index]
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+        elif depth == 0:
+            operator = re.match(r"\s*(\||\+)\s*|\s+or\s+", text[index:])
+            if operator and (operator.group(1) or text[index].isspace()):
+                parts.append(text[start:index])
+                index += operator.end()
+                start = index
+                continue
+        index += 1
+    parts.append(text[start:])
+    if len(parts) == 1:
+        term = _unwrapped(parts[0])
+        if term != parts[0].strip():
+            return _union_terms(term)
+        return None if re.search(r"[&]|\bnot\b|\band\b|\s-\s", term) or not re.fullmatch(r"\w+\(.*\)", term) \
+            else [term]
+    terms = []
+    for part in parts:
+        inner = _union_terms(part)
+        if inner is None:
+            return None
+        terms += inner
+    return terms
 
 
 def _unwrapped(text):
@@ -726,7 +824,7 @@ class Workspace:
 
     def __init__(self, prefix="", packages=None):
         self.prefix, self.packages = prefix, packages or []
-        self.binaries, self.errors = {}, []
+        self.binaries, self.errors, self.tests, self.build_finished = {}, [], set(), False
 
     @classmethod
     def read(cls, path):
@@ -763,6 +861,10 @@ class Workspace:
                 continue
             if message.get("reason") == "compiler-artifact" and message.get("executable"):
                 self.binaries[message["executable"]] = (message.get("package_id"), message.get("target") or {})
+                if (message.get("profile") or {}).get("test"):
+                    self.tests.add(message["executable"])
+            elif message.get("reason") == "build-finished":
+                self.build_finished = bool(message.get("success"))
             elif message.get("reason") == "compiler-message":
                 body = message.get("message") or {}
                 if body.get("level") == "error":
@@ -770,6 +872,34 @@ class Workspace:
                     place = (span["file_name"], int(span["line_start"])) if span else None
                     self.errors.append((message.get("package_id"), (body.get("rendered") or body.get("message")
                                                                     or "").rstrip(), place))
+
+    def test_binaries(self):
+        """The test binaries the build made (its artifacts of the test profile): each must report, by its file's name
+        (`api-0123abcd`), unique to it."""
+        return {posixpath.basename(path) for path in self.tests}
+
+    def doc_crates(self, specs, args=()):
+        """The crates whose doctests a doctest run of `specs` (`-p` specs; none: the workspace's members, less the
+        plain names `--exclude` of `args` gives) reports: `Doc-tests <crate>` each. None when it cannot be told (no
+        metadata, a glob or package ID in --exclude)."""
+        if not self.packages:
+            return None
+        excluded = _excluded(list(args))
+        if any(not _plain_name(e) for e in excluded):
+            return None
+        names = [_package_name(spec) for spec in specs]
+        if any(not _plain_name(n) for n in names):
+            return None
+        crates = []
+        for package in self.packages:
+            if names and package["name"] not in names:
+                continue
+            if not names and (not package["member"] or package["name"] in excluded):
+                continue
+            for target in package["targets"]:
+                if target.get("doctest") and set(target.get("kind") or []) & {"lib", "rlib", "proc-macro"}:
+                    crates.append((target.get("name") or "").replace("-", "_"))
+        return crates
 
     def package_name(self, package_id):
         found = next((p for p in self.packages if p["id"] == package_id), None)
@@ -794,6 +924,10 @@ class Workspace:
         (`calc`) for a library's tests, `words::bin/words`, `words::example/x`, `words::bench/x` for those targets',
         `words::api` for an integration test."""
         artifact = self.binaries.get(binary_path)
+        if artifact is None:  # a path cargo printed relative to its directory (a relative --target-dir): its file
+            matching = [a for path, a in self.binaries.items()
+                        if posixpath.basename(path) == posixpath.basename(binary_path)]
+            artifact = matching[0] if len(matching) == 1 else None
         if artifact:
             return _target_suite(self.package_name(artifact[0]), artifact[1])
         binary = re.sub(r"-[0-9a-f]+$", "", posixpath.basename(binary_path))
@@ -874,25 +1008,33 @@ def _binary_suite(source, path):
     return "%s::%s" % (package, binary)
 
 
-def parse_libtest(text, workspace=None):
-    """(test records, what is missing or None, cargo's own `error:` lines) of libtest's human output (`cargo test`,
-    `cargo test --doc`): each binary's `Running` line names the suite, a `Doc-tests <crate>` line the suite `<crate>
-    (doctests)`; `test NAME ... ok|FAILED|ignored[, reason]`; a failed test's `---- NAME stdout ----` section its message
-    and place. The records are checked against the binaries' `test result:` counts: fewer (a quiet output's dots) is
-    said. The `error:` lines are those outside the tests' sections."""
+def parse_libtest(text, workspace=None, binaries=None, doc_crates=None):
+    """(test records, what is missing or None, cargo's own lines outside the tests' sections) of libtest's human output
+    (`cargo test`, `cargo test --doc`): each binary's `Running` line names the suite, a `Doc-tests <crate>` line the
+    suite `<crate> (doctests)`; `test NAME ... ok|FAILED|ignored[, reason]`; a failed test's `---- NAME stdout ----`
+    section, in its own binary's output, its message and place. Each binary's and crate's block must end with its
+    `test result:` and hold the tests it counts (a quiet output's dots do not), and every binary of `binaries` (their
+    files' names) and crate of `doc_crates` must have its block: else what is missing is said. The lines outside the
+    sections are cargo's `error...` and `Caused by:` lines."""
     workspace = workspace or Workspace()
-    results, sections, outside = [], {}, []
-    suite, section, counted = "tests", None, 0
+    results, sections, outside, blocks = [], {}, [], []
+    suite, section = "tests", None
     for line in text.splitlines():
         running = RUNNING_RE.match(line)
         doc = DOC_TESTS_RE.match(line)
         if running or doc:
             suite = workspace.suite(running.group(1), running.group(2)) if running else "%s (doctests)" % doc.group(1)
+            blocks.append({"suite": suite, "binary": posixpath.basename(running.group(2)) if running else None,
+                           "crate": doc.group(1).replace("-", "_") if doc else None, "records": 0, "counted": None})
             section = None
             continue
+        if not blocks and (RESULT_RE.match(line) or TEST_RE.match(line)):
+            # libtest's lines without the `Running` or `Doc-tests` line cargo prints (a quiet cargo): still checked
+            blocks.append({"suite": suite, "binary": None, "crate": None, "records": 0, "counted": None})
+        block = len(blocks) - 1
         header = SECTION_RE.match(line)
         if header:
-            section = (suite, header.group(1))
+            section = (block, header.group(1))
             sections[section] = []
             continue
         if section is not None:
@@ -901,26 +1043,29 @@ def parse_libtest(text, workspace=None):
             else:
                 sections[section].append(line)
             continue
-        if line.startswith("error"):
+        if line.startswith(("error", "Caused by")):
             outside.append(line.strip())
         result = RESULT_RE.match(line)
         if result:
-            counted += sum(int(n) for n in result.groups())
+            if blocks:
+                blocks[-1]["counted"] = (blocks[-1]["counted"] or 0) + sum(int(n) for n in result.groups())
             continue
         match = TEST_RE.match(line)
         if match:
             name = match.group(1)
             if name.endswith(" - should panic"):
                 name = name[:-len(" - should panic")]
-            results.append((suite, name, match.group(1), match.group(2), match.group(3)))
+            if blocks:
+                blocks[-1]["records"] += 1
+            results.append((block, suite, name, match.group(1), match.group(2), match.group(3)))
     tests = []
-    for suite, name, raw, outcome, reason in results:
+    for block, suite, name, raw, outcome, reason in results:
         if outcome == "ok":
             tests.append(model.new_test(name, model.PASSED, [suite]))
         elif outcome == "ignored":
             tests.append(model.new_test(name, model.SKIPPED, [suite], message=reason or "ignored"))
         else:
-            body = "\n".join(sections.get((suite, name), sections.get((suite, raw), [])))
+            body = "\n".join(sections.get((block, name), sections.get((block, raw), [])))
             message, place = _failure_detail(body)
             doctest = DOCTEST_NAME_RE.match(name)
             if doctest:  # the panic is in the doctest's own text: its place is the doctest's line in the file
@@ -930,11 +1075,20 @@ def parse_libtest(text, workspace=None):
             if place:
                 fields.update(filePath=place[0], line=place[1])
             tests.append(model.new_test(name, model.FAILED, [suite], **fields))
-    missing = None
-    if counted > len(tests):  # (fewer: a binary that stopped before its result line, which its exit tells)
-        missing = ("libtest counted %d test(s) but its output lists %d (a quiet or changed output format?)"
-                   % (counted, len(tests)))
-    return tests, missing, outside
+    problems = []
+    for block in blocks:
+        if block["counted"] is None:
+            problems.append("%s has no test result (its output stopped, or is not libtest's)" % block["suite"])
+        elif block["counted"] > block["records"]:
+            problems.append("libtest counted %d test(s) in %s but its output lists %d (a quiet or changed output "
+                            "format?)" % (block["counted"], block["suite"], block["records"]))
+    seen_binaries = {b["binary"] for b in blocks if b["binary"]}
+    for binary in sorted(set(binaries or ()) - seen_binaries):
+        problems.append("the test binary %s of the build did not report" % binary)
+    seen_crates = {b["crate"] for b in blocks if b["crate"]}
+    for crate in sorted(set(doc_crates or ()) - seen_crates):
+        problems.append("the doctests of %s did not report" % crate)
+    return tests, "; ".join(problems) or None, outside
 
 
 def build_failures_of(workspace, log):

@@ -1,0 +1,4 @@
+error: failed to parse nextest config at `.config/nextest.toml`
+
+Caused by:
+  profile: invalid type: integer `1`, expected a map

@@ -23,7 +23,7 @@ help: to still use for development builds, move to `dev-dependencies`
 warning: `words` (manifest) generated 1 warning
     Finished `test` profile [unoptimized + debuginfo] target(s) in 0.00s
 ────────────
- Nextest run ID 5ca7ae74-96dd-438a-a163-10b8cc8c395c with nextest profile: progon
+ Nextest run ID 900f9689-2b48-4810-8578-4ca0e9055a69 with nextest profile: progon
     Starting 23 tests across 5 binaries (2 tests skipped)
         PASS [   0.003s] calc tests::adds
         FAIL [   0.003s] calc tests::adds_wrong
@@ -41,10 +41,29 @@ warning: `words` (manifest) generated 1 warning
 
   stderr ───
 
-    thread 'tests::adds_wrong' (445) panicked at crates/calc/src/lib.rs:68:9:
+    thread 'tests::adds_wrong' (459) panicked at crates/calc/src/lib.rs:68:9:
     assertion `left == right` failed
       left: 4
      right: 5
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+  TRY 1 FAIL [   0.003s] calc tests::always_fails
+  stdout ───
+
+    running 1 test
+    test tests::always_fails ... FAILED
+
+    failures:
+
+    failures:
+        tests::always_fails
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 16 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'tests::always_fails' (461) panicked at crates/calc/src/lib.rs:108:9:
+    fails on every attempt
     note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 
         FAIL [   0.003s] calc tests::async_panics
@@ -62,11 +81,11 @@ warning: `words` (manifest) generated 1 warning
 
   stderr ───
 
-    thread 'tests::async_panics' (449) panicked at crates/calc/src/lib.rs:154:13:
+    thread 'tests::async_panics' (463) panicked at crates/calc/src/lib.rs:154:13:
     after await: 1
     note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 
-  TRY 1 FAIL [   0.004s] calc tests::always_fails
+  TRY 2 FAIL [   0.003s] calc tests::always_fails
   stdout ───
 
     running 1 test
@@ -81,7 +100,7 @@ warning: `words` (manifest) generated 1 warning
 
   stderr ───
 
-    thread 'tests::always_fails' (450) panicked at crates/calc/src/lib.rs:108:9:
+    thread 'tests::always_fails' (465) panicked at crates/calc/src/lib.rs:108:9:
     fails on every attempt
     note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 
@@ -100,49 +119,11 @@ warning: `words` (manifest) generated 1 warning
 
   stderr ───
 
-    thread 'tests::explodes' (453) panicked at crates/calc/src/lib.rs:73:9:
+    thread 'tests::explodes' (467) panicked at crates/calc/src/lib.rs:73:9:
     calc exploded
     note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 
-  TRY 2 FAIL [   0.004s] calc tests::always_fails
-  stdout ───
-
-    running 1 test
-    test tests::always_fails ... FAILED
-
-    failures:
-
-    failures:
-        tests::always_fails
-
-    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 16 filtered out; finished in 0.00s
-
-  stderr ───
-
-    thread 'tests::always_fails' (455) panicked at crates/calc/src/lib.rs:108:9:
-    fails on every attempt
-    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
-
-  TRY 1 FAIL [   0.005s] calc tests::flaky
-  stdout ───
-
-    running 1 test
-    test tests::flaky ... FAILED
-
-    failures:
-
-    failures:
-        tests::flaky
-
-    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 16 filtered out; finished in 0.00s
-
-  stderr ───
-
-    thread 'tests::flaky' (457) panicked at crates/calc/src/lib.rs:102:13:
-    first attempt fails
-    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
-
-        FAIL [   0.007s] calc tests::helper_panics
+        FAIL [   0.003s] calc tests::helper_panics
   stdout ───
 
     running 1 test
@@ -157,12 +138,30 @@ warning: `words` (manifest) generated 1 warning
 
   stderr ───
 
-    thread 'tests::helper_panics' (458) panicked at crates/calc/src/checks.rs:6:9:
+    thread 'tests::helper_panics' (469) panicked at crates/calc/src/checks.rs:6:9:
     not positive: -1
     note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 
-  TRY 2 PASS [   0.007s] calc tests::flaky
-        FAIL [   0.005s] calc tests::macro_made
+  TRY 1 FAIL [   0.003s] calc tests::flaky
+  stdout ───
+
+    running 1 test
+    test tests::flaky ... FAILED
+
+    failures:
+
+    failures:
+        tests::flaky
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 16 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'tests::flaky' (470) panicked at crates/calc/src/lib.rs:102:13:
+    first attempt fails
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] calc tests::macro_made
   stdout ───
 
     running 1 test
@@ -177,11 +176,12 @@ warning: `words` (manifest) generated 1 warning
 
   stderr ───
 
-    thread 'tests::macro_made' (463) panicked at crates/calc/src/lib.rs:147:9:
+    thread 'tests::macro_made' (473) panicked at crates/calc/src/lib.rs:147:9:
     from the macro's block
     note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 
-        FAIL [   0.004s] calc tests::mentions_a_place
+  TRY 2 PASS [   0.003s] calc tests::flaky
+        FAIL [   0.003s] calc tests::mentions_a_place
   stdout ───
 
     running 1 test
@@ -196,7 +196,7 @@ warning: `words` (manifest) generated 1 warning
 
   stderr ───
 
-    thread 'tests::mentions_a_place' (465) panicked at crates/calc/src/lib.rs:138:9:
+    thread 'tests::mentions_a_place' (477) panicked at crates/calc/src/lib.rs:138:9:
     see other.rs:12 for why
     note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 
@@ -250,7 +250,7 @@ warning: `words` (manifest) generated 1 warning
 
   stderr ───
 
-    thread 'tests::strict_flaky' (475) panicked at crates/calc/src/lib.rs:118:13:
+    thread 'tests::strict_flaky' (487) panicked at crates/calc/src/lib.rs:118:13:
     strict flaky first attempt
     note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 
@@ -271,7 +271,7 @@ warning: `words` (manifest) generated 1 warning
 
   stderr ───
 
-    thread 'works' (480) panicked at crates/calc/tests/api.rs:5:5:
+    thread 'works' (492) panicked at crates/calc/tests/api.rs:5:5:
     assertion `left == right` failed: calc-api-marker
       left: 2
      right: 3
@@ -292,7 +292,7 @@ warning: `words` (manifest) generated 1 warning
 
   stderr ───
 
-    thread 'tests::length_is_positive' (482) panicked at crates/calc/src/checks.rs:6:9:
+    thread 'tests::length_is_positive' (494) panicked at crates/calc/src/checks.rs:6:9:
     not positive: 0
     note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 
@@ -311,7 +311,7 @@ warning: `words` (manifest) generated 1 warning
 
   stderr ───
 
-    thread 'tests::shared_name' (484) panicked at crates/words/src/lib.rs:24:9:
+    thread 'tests::shared_name' (496) panicked at crates/words/src/lib.rs:24:9:
     shared-name-marker
     note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 
@@ -332,7 +332,7 @@ warning: `words` (manifest) generated 1 warning
 
   stderr ───
 
-    thread 'six_letters_are_short' (490) panicked at crates/words/tests/api.rs:10:5:
+    thread 'six_letters_are_short' (502) panicked at crates/words/tests/api.rs:10:5:
     abcdef should be short
     note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 
@@ -351,7 +351,7 @@ warning: `words` (manifest) generated 1 warning
 
   stderr ───
 
-    thread 'works' (492) panicked at crates/words/tests/api.rs:16:5:
+    thread 'works' (504) panicked at crates/words/tests/api.rs:16:5:
     assertion `left == right` failed: words-api-marker
       left: true
      right: false
@@ -372,7 +372,7 @@ warning: `words` (manifest) generated 1 warning
 
   stderr ───
 
-    thread 'tests::shared_name' (494) panicked at crates/words/src/main.rs:12:9:
+    thread 'tests::shared_name' (506) panicked at crates/words/src/main.rs:12:9:
     bin-shared-name-marker
     note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 
@@ -386,5 +386,5 @@ warning: `words` (manifest) generated 1 warning
     (test timed out)
 
 ────────────
-     Summary [   1.034s] 23 tests run: 6 passed (1 flaky), 16 failed, 1 timed out, 2 skipped
+     Summary [   1.028s] 23 tests run: 6 passed (1 flaky), 16 failed, 1 timed out, 2 skipped
 error: test run failed

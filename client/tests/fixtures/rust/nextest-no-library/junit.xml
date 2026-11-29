@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<testsuites name="nextest-run" tests="1" skipped="0" failures="0" errors="0" uuid="158ac029-860b-4756-bf3a-abda3ecd2e5b" timestamp="2026-11-29T06:45:23.614+00:00" time="0.003">
+<testsuites name="nextest-run" tests="1" skipped="0" failures="0" errors="0" uuid="06c27937-88b0-4fa7-92c5-bcbcf34f4218" timestamp="2026-11-29T07:26:09.977+00:00" time="0.003">
     <testsuite name="tool::bin/tool" tests="1" skipped="0" errors="0" failures="0">
-        <testcase name="tests::doubles" classname="tool::bin/tool" timestamp="2026-11-29T06:45:23.614+00:00" time="0.003"/>
+        <testcase name="tests::doubles" classname="tool::bin/tool" timestamp="2026-11-29T07:26:09.977+00:00" time="0.003"/>
     </testsuite>
 </testsuites>

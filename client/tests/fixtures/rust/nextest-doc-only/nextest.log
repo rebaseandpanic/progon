@@ -21,7 +21,7 @@ help: to still use for development builds, move to `dev-dependencies`
 warning: `words` (manifest) generated 1 warning
     Finished `test` profile [unoptimized + debuginfo] target(s) in 0.00s
 ────────────
- Nextest run ID 0f71bb13-141d-4ec4-9b7b-14c0b45c3dd0 with nextest profile: progon
+ Nextest run ID 670cf5a6-91d0-42ca-be9e-92fa5309e455 with nextest profile: progon
     Starting 0 tests across 5 binaries (25 tests skipped)
 ────────────
      Summary [   0.000s] 0 tests run: 0 passed, 25 skipped

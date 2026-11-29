@@ -1,0 +1,60 @@
+   Compiling calc v0.1.0 (/work/repo/crates/calc)
+   Compiling words v0.1.0 (/work/repo/crates/words)
+warning: unused dependency `calc`
+ --> crates/words/Cargo.toml:7:1
+  |
+7 | calc = { path = "../calc" }
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = note: `cargo::unused_dependencies` is set to `warn` by default
+help: consider removing the dependency on `calc`
+help: to still use for development builds, move to `dev-dependencies`
+warning: `words` (manifest) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.41s
+error: failed to parse nextest config at `.config/nextest.toml`
+
+Caused by:
+  TOML parse error at line 1, column 17
+    |
+  1 | [profile.default
+    |                 ^
+  unclosed table, expected `]`
+
+progon: cargo test --doc
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.00s
+   Doc-tests calc
+
+running 2 tests
+test crates/calc/src/lib.rs - half (line 16) ... FAILED
+test crates/calc/src/lib.rs - add (line 7) ... ok
+
+failures:
+
+---- crates/calc/src/lib.rs - half (line 16) stdout ----
+Test executable failed (exit status: 101).
+
+stderr:
+
+thread 'main' (449) panicked at crates/calc/src/lib.rs:5:1:
+assertion `left == right` failed
+  left: 2
+ right: 3
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+
+failures:
+    crates/calc/src/lib.rs - half (line 16)
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+error: doctest failed, to rerun pass `-p calc --doc`
+   Doc-tests words
+
+running 1 test
+test crates/words/src/lib.rs - is_short (line 5) ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+error: 1 target failed:
+    `-p calc --doc`

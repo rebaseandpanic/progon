@@ -21,27 +21,8 @@ help: to still use for development builds, move to `dev-dependencies`
 warning: `words` (manifest) generated 1 warning
     Finished `test` profile [unoptimized + debuginfo] target(s) in 0.00s
 ────────────
- Nextest run ID 2009b265-6e27-4077-8a67-d66011d2439a with nextest profile: progon
+ Nextest run ID 13019c37-26ed-4455-8104-09a3274d9f6f with nextest profile: progon
     Starting 7 tests across 3 binaries
-        FAIL [   0.003s] words tests::shared_name
-  stdout ───
-
-    running 1 test
-    test tests::shared_name ... FAILED
-
-    failures:
-
-    failures:
-        tests::shared_name
-
-    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
-
-  stderr ───
-
-    thread 'tests::shared_name' (327) panicked at crates/words/src/lib.rs:24:9:
-    shared-name-marker
-    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
-
         FAIL [   0.003s] words tests::length_is_positive
   stdout ───
 
@@ -57,8 +38,27 @@ warning: `words` (manifest) generated 1 warning
 
   stderr ───
 
-    thread 'tests::length_is_positive' (328) panicked at crates/calc/src/checks.rs:6:9:
+    thread 'tests::length_is_positive' (327) panicked at crates/calc/src/checks.rs:6:9:
     not positive: 0
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] words tests::shared_name
+  stdout ───
+
+    running 1 test
+    test tests::shared_name ... FAILED
+
+    failures:
+
+    failures:
+        tests::shared_name
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'tests::shared_name' (328) panicked at crates/words/src/lib.rs:24:9:
+    shared-name-marker
     note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 
         PASS [   0.003s] words tests::short
@@ -97,7 +97,7 @@ warning: `words` (manifest) generated 1 warning
 
   stderr ───
 
-    thread 'works' (336) panicked at crates/words/tests/api.rs:16:5:
+    thread 'works' (337) panicked at crates/words/tests/api.rs:16:5:
     assertion `left == right` failed: words-api-marker
       left: true
      right: false
@@ -123,5 +123,5 @@ warning: `words` (manifest) generated 1 warning
     note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 
 ────────────
-     Summary [   0.014s] 7 tests run: 2 passed, 5 failed, 0 skipped
+     Summary [   0.012s] 7 tests run: 2 passed, 5 failed, 0 skipped
 error: test run failed

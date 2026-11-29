@@ -10,7 +10,7 @@ warning: unused dependency `calc`
 help: consider removing the dependency on `calc`
 help: to still use for development builds, move to `dev-dependencies`
 warning: `words` (manifest) generated 1 warning
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.40s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.43s
 warning: unused dependency `calc`
  --> crates/words/Cargo.toml:7:1
   |
@@ -36,10 +36,10 @@ help: to still use for development builds, move to `dev-dependencies`
 warning: `words` (manifest) generated 1 warning
     Finished `test` profile [unoptimized + debuginfo] target(s) in 0.00s
 ────────────
- Nextest run ID d0d40d42-bbe0-4577-8cd0-cb9f9041208e with nextest profile: progon
+ Nextest run ID 6635bd41-d21c-4e9b-857b-93cd68d1548d with nextest profile: progon
     Starting 23 tests across 5 binaries (2 tests skipped)
-        PASS [   0.004s] calc tests::adds
-        FAIL [   0.004s] calc tests::adds_wrong
+        PASS [   0.003s] calc tests::adds
+        FAIL [   0.003s] calc tests::adds_wrong
   stdout ───
 
     running 1 test
@@ -54,13 +54,32 @@ warning: `words` (manifest) generated 1 warning
 
   stderr ───
 
-    thread 'tests::adds_wrong' (446) panicked at crates/calc/src/lib.rs:68:9:
+    thread 'tests::adds_wrong' (458) panicked at crates/calc/src/lib.rs:68:9:
     assertion `left == right` failed
       left: 4
      right: 5
     note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 
-        FAIL [   0.004s] calc tests::async_panics
+  TRY 1 FAIL [   0.003s] calc tests::always_fails
+  stdout ───
+
+    running 1 test
+    test tests::always_fails ... FAILED
+
+    failures:
+
+    failures:
+        tests::always_fails
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 16 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'tests::always_fails' (461) panicked at crates/calc/src/lib.rs:108:9:
+    fails on every attempt
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] calc tests::async_panics
   stdout ───
 
     running 1 test
@@ -75,30 +94,11 @@ warning: `words` (manifest) generated 1 warning
 
   stderr ───
 
-    thread 'tests::async_panics' (449) panicked at crates/calc/src/lib.rs:154:13:
+    thread 'tests::async_panics' (462) panicked at crates/calc/src/lib.rs:154:13:
     after await: 1
     note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 
-  TRY 1 FAIL [   0.005s] calc tests::always_fails
-  stdout ───
-
-    running 1 test
-    test tests::always_fails ... FAILED
-
-    failures:
-
-    failures:
-        tests::always_fails
-
-    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 16 filtered out; finished in 0.00s
-
-  stderr ───
-
-    thread 'tests::always_fails' (450) panicked at crates/calc/src/lib.rs:108:9:
-    fails on every attempt
-    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
-
-        FAIL [   0.004s] calc tests::explodes
+        FAIL [   0.003s] calc tests::explodes
   stdout ───
 
     running 1 test
@@ -113,11 +113,11 @@ warning: `words` (manifest) generated 1 warning
 
   stderr ───
 
-    thread 'tests::explodes' (453) panicked at crates/calc/src/lib.rs:73:9:
+    thread 'tests::explodes' (465) panicked at crates/calc/src/lib.rs:73:9:
     calc exploded
     note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 
-  TRY 2 FAIL [   0.005s] calc tests::always_fails
+  TRY 2 FAIL [   0.003s] calc tests::always_fails
   stdout ───
 
     running 1 test
@@ -132,7 +132,7 @@ warning: `words` (manifest) generated 1 warning
 
   stderr ───
 
-    thread 'tests::always_fails' (455) panicked at crates/calc/src/lib.rs:108:9:
+    thread 'tests::always_fails' (466) panicked at crates/calc/src/lib.rs:108:9:
     fails on every attempt
     note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 
@@ -151,11 +151,11 @@ warning: `words` (manifest) generated 1 warning
 
   stderr ───
 
-    thread 'tests::flaky' (457) panicked at crates/calc/src/lib.rs:102:13:
+    thread 'tests::flaky' (469) panicked at crates/calc/src/lib.rs:102:13:
     first attempt fails
     note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 
-        FAIL [   0.005s] calc tests::helper_panics
+        FAIL [   0.003s] calc tests::helper_panics
   stdout ───
 
     running 1 test
@@ -170,12 +170,11 @@ warning: `words` (manifest) generated 1 warning
 
   stderr ───
 
-    thread 'tests::helper_panics' (459) panicked at crates/calc/src/checks.rs:6:9:
+    thread 'tests::helper_panics' (470) panicked at crates/calc/src/checks.rs:6:9:
     not positive: -1
     note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 
-  TRY 2 PASS [   0.004s] calc tests::flaky
-        FAIL [   0.004s] calc tests::macro_made
+        FAIL [   0.003s] calc tests::macro_made
   stdout ───
 
     running 1 test
@@ -190,11 +189,12 @@ warning: `words` (manifest) generated 1 warning
 
   stderr ───
 
-    thread 'tests::macro_made' (463) panicked at crates/calc/src/lib.rs:147:9:
+    thread 'tests::macro_made' (473) panicked at crates/calc/src/lib.rs:147:9:
     from the macro's block
     note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 
-        FAIL [   0.004s] calc tests::mentions_a_place
+  TRY 2 PASS [   0.003s] calc tests::flaky
+        FAIL [   0.003s] calc tests::mentions_a_place
   stdout ───
 
     running 1 test
@@ -209,7 +209,7 @@ warning: `words` (manifest) generated 1 warning
 
   stderr ───
 
-    thread 'tests::mentions_a_place' (465) panicked at crates/calc/src/lib.rs:138:9:
+    thread 'tests::mentions_a_place' (477) panicked at crates/calc/src/lib.rs:138:9:
     see other.rs:12 for why
     note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 
@@ -229,6 +229,7 @@ warning: `words` (manifest) generated 1 warning
   stderr ───
     Error: Marker("returns-err-marker")
 
+        PASS [   0.003s] calc tests::shared_name
         FAIL [   0.003s] calc tests::should_panic_fails
   stdout ───
 
@@ -246,9 +247,8 @@ warning: `words` (manifest) generated 1 warning
     test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 16 filtered out; finished in 0.00s
 
 
-        PASS [   0.004s] calc tests::shared_name
         PASS [   0.003s] calc tests::should_panic_passes
-  TRY 1 FAIL [   0.003s] calc tests::strict_flaky
+  TRY 1 FAIL [   0.007s] calc tests::strict_flaky
   stdout ───
 
     running 1 test
@@ -263,11 +263,11 @@ warning: `words` (manifest) generated 1 warning
 
   stderr ───
 
-    thread 'tests::strict_flaky' (474) panicked at crates/calc/src/lib.rs:118:13:
+    thread 'tests::strict_flaky' (487) panicked at crates/calc/src/lib.rs:118:13:
     strict flaky first attempt
     note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 
-  TRY 2 PASS [   0.004s] calc tests::strict_flaky
+  TRY 2 PASS [   0.003s] calc tests::strict_flaky
            - test configured to fail if flaky
         FAIL [   0.003s] calc::api works
   stdout ───
@@ -284,13 +284,13 @@ warning: `words` (manifest) generated 1 warning
 
   stderr ───
 
-    thread 'works' (480) panicked at crates/calc/tests/api.rs:5:5:
+    thread 'works' (492) panicked at crates/calc/tests/api.rs:5:5:
     assertion `left == right` failed: calc-api-marker
       left: 2
      right: 3
     note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 
-        FAIL [   0.004s] words tests::length_is_positive
+        FAIL [   0.003s] words tests::length_is_positive
   stdout ───
 
     running 1 test
@@ -305,7 +305,7 @@ warning: `words` (manifest) generated 1 warning
 
   stderr ───
 
-    thread 'tests::length_is_positive' (482) panicked at crates/calc/src/checks.rs:6:9:
+    thread 'tests::length_is_positive' (494) panicked at crates/calc/src/checks.rs:6:9:
     not positive: 0
     note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 
@@ -324,12 +324,12 @@ warning: `words` (manifest) generated 1 warning
 
   stderr ───
 
-    thread 'tests::shared_name' (484) panicked at crates/words/src/lib.rs:24:9:
+    thread 'tests::shared_name' (496) panicked at crates/words/src/lib.rs:24:9:
     shared-name-marker
     note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 
         PASS [   0.003s] words tests::short
-        PASS [   0.004s] words::api long_is_not_short
+        PASS [   0.003s] words::api long_is_not_short
         FAIL [   0.003s] words::api six_letters_are_short
   stdout ───
 
@@ -345,7 +345,7 @@ warning: `words` (manifest) generated 1 warning
 
   stderr ───
 
-    thread 'six_letters_are_short' (490) panicked at crates/words/tests/api.rs:10:5:
+    thread 'six_letters_are_short' (502) panicked at crates/words/tests/api.rs:10:5:
     abcdef should be short
     note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 
@@ -364,7 +364,7 @@ warning: `words` (manifest) generated 1 warning
 
   stderr ───
 
-    thread 'works' (492) panicked at crates/words/tests/api.rs:16:5:
+    thread 'works' (504) panicked at crates/words/tests/api.rs:16:5:
     assertion `left == right` failed: words-api-marker
       left: true
      right: false
@@ -385,7 +385,7 @@ warning: `words` (manifest) generated 1 warning
 
   stderr ───
 
-    thread 'tests::shared_name' (494) panicked at crates/words/src/main.rs:12:9:
+    thread 'tests::shared_name' (506) panicked at crates/words/src/main.rs:12:9:
     bin-shared-name-marker
     note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 
@@ -399,15 +399,15 @@ warning: `words` (manifest) generated 1 warning
     (test timed out)
 
 ────────────
-     Summary [   1.036s] 23 tests run: 6 passed (1 flaky), 16 failed, 1 timed out, 2 skipped
+     Summary [   1.026s] 23 tests run: 6 passed (1 flaky), 16 failed, 1 timed out, 2 skipped
 error: test run failed
 progon: cargo test --doc
     Finished `test` profile [unoptimized + debuginfo] target(s) in 0.00s
    Doc-tests calc
 
 running 2 tests
-test crates/calc/src/lib.rs - half (line 16) ... FAILED
 test crates/calc/src/lib.rs - add (line 7) ... ok
+test crates/calc/src/lib.rs - half (line 16) ... FAILED
 
 failures:
 
@@ -416,7 +416,7 @@ Test executable failed (exit status: 101).
 
 stderr:
 
-thread 'main' (553) panicked at crates/calc/src/lib.rs:5:1:
+thread 'main' (570) panicked at crates/calc/src/lib.rs:5:1:
 assertion `left == right` failed
   left: 2
  right: 3
@@ -427,7 +427,7 @@ note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 failures:
     crates/calc/src/lib.rs - half (line 16)
 
-test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
 
 error: doctest failed, to rerun pass `-p calc --doc`
    Doc-tests words

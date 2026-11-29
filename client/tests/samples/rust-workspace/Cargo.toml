@@ -3,3 +3,7 @@ members = ["crates/calc", "crates/words"]
 # cargo's own default is calc alone; progon runs the whole workspace unless narrowed.
 default-members = ["crates/calc"]
 resolver = "2"
+
+# A cargo profile of the workspace: a run can build with it (args = ["--cargo-profile", "ci"]).
+[profile.ci]
+inherits = "dev"

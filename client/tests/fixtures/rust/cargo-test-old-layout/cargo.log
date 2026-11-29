@@ -1,26 +1,26 @@
      Locking 2 packages to latest compatible versions
    Compiling calc v0.1.0 (/work/repo/crates/calc)
    Compiling words v0.1.0 (/work/repo/crates/words)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.66s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.60s
     Finished `test` profile [unoptimized + debuginfo] target(s) in 0.00s
      Running unittests src/lib.rs (/work/.progon/target/debug/deps/calc-621dee0b62cd7cfd)
 
 running 17 tests
-test tests::adds_wrong ... FAILED
 test tests::adds ... ok
+test tests::adds_wrong ... FAILED
 test tests::always_fails ... FAILED
 test tests::async_panics ... FAILED
 test tests::explodes ... FAILED
 test tests::flaky ... FAILED
-test tests::helper_panics ... FAILED
 test tests::ignored_with_reason ... ignored, needs a network
 test tests::ignored_without_reason ... ignored
+test tests::helper_panics ... FAILED
 test tests::macro_made ... FAILED
 test tests::mentions_a_place ... FAILED
 test tests::returns_err ... FAILED
 test tests::shared_name ... ok
-test tests::should_panic_passes - should panic ... ok
 test tests::should_panic_fails - should panic ... FAILED
+test tests::should_panic_passes - should panic ... ok
 test tests::strict_flaky ... FAILED
 test tests::times_out ... ok
 
@@ -111,20 +111,20 @@ error: test failed, to rerun pass `-p calc --test api`
      Running unittests src/lib.rs (/work/.progon/target/debug/deps/words-8928acc466334c50)
 
 running 3 tests
-test tests::length_is_positive ... FAILED
 test tests::shared_name ... FAILED
+test tests::length_is_positive ... FAILED
 test tests::short ... ok
 
 failures:
 
----- tests::length_is_positive stdout ----
-thread 'tests::length_is_positive' panicked at crates/calc/src/checks.rs:6:9:
-not positive: 0
-note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
-
 ---- tests::shared_name stdout ----
 thread 'tests::shared_name' panicked at crates/words/src/lib.rs:24:9:
 shared-name-marker
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- tests::length_is_positive stdout ----
+thread 'tests::length_is_positive' panicked at crates/calc/src/checks.rs:6:9:
+not positive: 0
 
 
 failures:

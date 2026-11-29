@@ -22,3 +22,11 @@ prepare = [
 [kind.libtest]
 [kind.libtest.options]
 runner = "cargo-test"
+
+[kind.ciprofile]
+[kind.ciprofile.options]
+args = ["--cargo-profile", "ci"]
+
+[kind.exclude]
+[kind.exclude.options]
+args = ["--workspace", "--exclude", "words"]

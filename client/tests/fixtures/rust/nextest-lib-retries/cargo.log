@@ -1,12 +1,12 @@
    Compiling calc v0.1.0 (/work/repo/crates/calc)
    Compiling words v0.1.0 (/work/repo/crates/words)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.17s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.20s
     Finished `test` profile [unoptimized + debuginfo] target(s) in 0.00s
 progon: ignored calc tests::ignored_with_reason
 progon: ignored calc tests::ignored_without_reason
     Finished `test` profile [unoptimized + debuginfo] target(s) in 0.00s
 ────────────
- Nextest run ID 42dcb6cc-4c7b-43c7-96da-354ed7b68a13 with nextest profile: progon
+ Nextest run ID 65791334-8ff6-40d0-a943-95926a703db4 with nextest profile: progon
     Starting 18 tests across 2 binaries (2 tests skipped)
   TRY 1 FAIL [   0.003s] calc tests::adds_wrong
   stdout ───
@@ -64,13 +64,13 @@ progon: ignored calc tests::ignored_without_reason
 
   stderr ───
 
-    thread 'tests::adds_wrong' (266) panicked at crates/calc/src/lib.rs:68:9:
+    thread 'tests::adds_wrong' (267) panicked at crates/calc/src/lib.rs:68:9:
     assertion `left == right` failed
       left: 4
      right: 5
     note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 
-  TRY 2 FAIL [   0.004s] calc tests::always_fails
+  TRY 2 FAIL [   0.003s] calc tests::always_fails
   stdout ───
 
     running 1 test
@@ -104,7 +104,7 @@ progon: ignored calc tests::ignored_without_reason
 
   stderr ───
 
-    thread 'tests::adds_wrong' (270) panicked at crates/calc/src/lib.rs:68:9:
+    thread 'tests::adds_wrong' (271) panicked at crates/calc/src/lib.rs:68:9:
     assertion `left == right` failed
       left: 4
      right: 5
@@ -201,11 +201,11 @@ progon: ignored calc tests::ignored_without_reason
 
   stderr ───
 
-    thread 'tests::explodes' (281) panicked at crates/calc/src/lib.rs:73:9:
+    thread 'tests::explodes' (280) panicked at crates/calc/src/lib.rs:73:9:
     calc exploded
     note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 
-  TRY 3 FAIL [   0.003s] calc tests::async_panics
+  TRY 3 FAIL [   0.004s] calc tests::async_panics
   stdout ───
 
     running 1 test
@@ -277,7 +277,7 @@ progon: ignored calc tests::ignored_without_reason
 
   stderr ───
 
-    thread 'tests::helper_panics' (289) panicked at crates/calc/src/checks.rs:6:9:
+    thread 'tests::helper_panics' (288) panicked at crates/calc/src/checks.rs:6:9:
     not positive: -1
     note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 
@@ -316,7 +316,7 @@ progon: ignored calc tests::ignored_without_reason
 
   stderr ───
 
-    thread 'tests::macro_made' (294) panicked at crates/calc/src/lib.rs:147:9:
+    thread 'tests::macro_made' (295) panicked at crates/calc/src/lib.rs:147:9:
     from the macro's block
     note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 
@@ -431,7 +431,7 @@ progon: ignored calc tests::ignored_without_reason
   stderr ───
     Error: Marker("returns-err-marker")
 
-  TRY 3 FAIL [   0.003s] calc tests::mentions_a_place
+  TRY 3 FAIL [   0.004s] calc tests::mentions_a_place
   stdout ───
 
     running 1 test
@@ -483,7 +483,7 @@ progon: ignored calc tests::ignored_without_reason
   stderr ───
     Error: Marker("returns-err-marker")
 
-  TRY 1 FAIL [   0.003s] calc tests::should_panic_fails
+  TRY 1 FAIL [   0.004s] calc tests::should_panic_fails
   stdout ───
 
     running 1 test
@@ -533,7 +533,7 @@ progon: ignored calc tests::ignored_without_reason
 
   stderr ───
 
-    thread 'tests::strict_flaky' (323) panicked at crates/calc/src/lib.rs:118:13:
+    thread 'tests::strict_flaky' (322) panicked at crates/calc/src/lib.rs:118:13:
     strict flaky first attempt
     note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 
@@ -594,7 +594,7 @@ progon: ignored calc tests::ignored_without_reason
     not positive: 0
     note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 
-  TRY 3 FAIL [   0.003s] words tests::length_is_positive
+  TRY 3 FAIL [   0.004s] words tests::length_is_positive
   stdout ───
 
     running 1 test
@@ -673,7 +673,7 @@ progon: ignored calc tests::ignored_without_reason
         PASS [   0.003s] words tests::short
         SLOW [>  0.500s] calc tests::times_out
 TRY 1 TRMNTG [>  1.000s] calc tests::times_out
-   TRY 1 TMT [   1.002s] calc tests::times_out
+   TRY 1 TMT [   1.003s] calc tests::times_out
   stdout ───
 
     running 1 test
@@ -699,5 +699,5 @@ TRY 3 TRMNTG [>  1.000s] calc tests::times_out
     (test timed out)
 
 ────────────
-     Summary [   3.068s] 18 tests run: 5 passed (1 flaky), 12 failed, 1 timed out, 2 skipped
+     Summary [   3.073s] 18 tests run: 5 passed (1 flaky), 12 failed, 1 timed out, 2 skipped
 error: test run failed

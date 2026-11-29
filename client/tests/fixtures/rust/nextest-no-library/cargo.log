@@ -1,9 +1,9 @@
    Compiling tool v0.1.0 (/work/repo)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.11s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.10s
     Finished `test` profile [unoptimized + debuginfo] target(s) in 0.00s
     Finished `test` profile [unoptimized + debuginfo] target(s) in 0.00s
 ────────────
- Nextest run ID 158ac029-860b-4756-bf3a-abda3ecd2e5b with nextest profile: progon
+ Nextest run ID 06c27937-88b0-4fa7-92c5-bcbcf34f4218 with nextest profile: progon
     Starting 1 test across 1 binary
         PASS [   0.003s] tool::bin/tool tests::doubles
 ────────────

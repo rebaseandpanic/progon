@@ -622,8 +622,8 @@ configuration's `term.quiet` would print a dot per test. Downloading crates need
 | `runner` | `"nextest"` | `nextest` or `cargo-test` |
 | `install` | nextest: the latest cargo-nextest binary when `cargo nextest` is not there or older than 0.9.131; cargo-test: `""` | shell run in preparation (`""` for none); with `PATH` holding `$CARGO_HOME/bin` |
 | `doctests` | `true` | nextest: run `cargo test --doc` after nextest; cargo-test: `false` adds `--tests` (no doctests) |
-| `args` | `[]` | cargo arguments for every step (`["--all-features"]`, `["--manifest-path", "rust/Cargo.toml"]`); a target selection (`--lib`, `--tests`, ...) leaves the doctests out, as cargo does; progon's own flags (`--profile`/`-P`, `--tool-config-file`, `--color`, `--message-format`, `--no-tests`, `--status-level`, `--no-fail-fast`, `--doc`, `--format`, `-q`, `--`, ...), the narrowing (`-p`, `-E`, `--run-ignored`) and nextest's own flags are refused |
-| `nextest_args` | `[]` | `cargo nextest run` arguments (`["--retries", "2"]`, `["--config-file", "ci/nextest.toml"]`); nextest only; cargo's flags (`--manifest-path`, `--features`, a target selection, ...) are refused (they go in `args`), so are `--stress-count`/`--stress-duration` (a stress run is not one run's report); with `--partition`, the first partition runs the doctests, the others none |
+| `args` | `[]` | cargo arguments for every step (`["--all-features"]`, `["--manifest-path", "rust/Cargo.toml"]`, `["--cargo-profile", "ci"]`: cargo's own commands get `--profile ci`, nextest's `--cargo-profile ci`); a target selection (`--lib`, `--tests`, ...) leaves the doctests out, as cargo does; progon's own flags (`--profile`/`-P`, `--tool-config-file`, `--color`, `--message-format`, `--no-tests`, `--status-level`, `--no-fail-fast`, `--doc`, `--format`, `-q`, `--`, ...), the narrowing (`-p`, `-E`, `--run-ignored`) and nextest's own flags are refused |
+| `nextest_args` | `[]` | `cargo nextest run` options, each in its own form (`["--retries", "2"]`, `["--config-file", "ci/nextest.toml"]`, `-j`, `--test-threads`, `--partition`, `--platform-filter`, `--ignore-default-filter`, `--flaky-result`, `--no-capture`, `--failure-output`, `--success-output`, `--build-jobs`, ...); nextest only; anything else is refused: cargo's flags (`--manifest-path`, `--features`, a target selection: they go in `args`), another form of a filter (`--filter-expr`, `-Eexpr`, a test name: the narrowing is the selection's), `--stress-count`/`--stress-duration` (a stress run is not one run's report), `--max-fail` (progon runs with `--no-fail-fast`); with `--partition`, the first partition runs the doctests, the others none |
 
 `[kind.X.selection]`: `default` (narrowing arguments, default none: the whole workspace), `allow` (default all of
 `"filters"`, `"-p"`, `"-E"`, `"--run-ignored"`). Narrowing: `progon <project> <kind> -p words -E 'test(short) &
@@ -653,17 +653,24 @@ them) come from `cargo test --doc` with the same cargo arguments, packages, name
 `<crate> (doctests)`; a filterset that only names packages (`package(calc) | package(words)`, `+` and `or` too, in
 parentheses or not; `all()`) takes those packages' doctests (with `-p`, the packages both select; without what
 `--exclude` of `args` leaves out), any other leaves them out (said in the verdict line: `(no doctests: a filterset)`);
-the doctests do not follow nextest's `default-filter` (said too); a package without a library has none. Each step is
+the doctests do not follow nextest's `default-filter` (said too); an `--exclude` that is a glob or a package ID with
+named packages leaves the doctests out (said); a package without a library has none. Each step is
 judged by its own exit and log: 4 (no test selected) is "no test executed"; any other exit than 0 and 100 a failed
-`nextest` stage with nextest's error and its log (94: a filterset nextest cannot parse); the doctests' 101 is their
-failed doctests only when cargo says nothing else, any other exit, an error of cargo's besides, exit 0 without a test
-result, or no exit of a planned step a failed `doctests` stage, the failed doctests kept.
+`nextest` stage with nextest's error and its log (94: a filterset nextest cannot parse; 96: a `.config/nextest.toml`
+nextest cannot read); the doctests' 101 is their failed doctests only when cargo says nothing else (a `Caused by:`, an
+error), any other exit, exit 0 without a test result, or no exit of a planned step a failed `doctests` stage, the
+failed doctests kept. Every step's report must be whole: the build's JSON ends with cargo's `build-finished`; nextest's
+summary line is there (for exit 4 too) and matches the report; the list of the ignored tests reported; every crate's
+doctests and (cargo test) every test binary the build made has its block, each block ends with its `test result:` and
+holds the tests it counts. Anything less fails the collection: a binary with `harness = false` whose output is not
+libtest's does too.
 
 cargo test: libtest's human output is read (its JSON, `--format json`, needs `-Z unstable-options`, a nightly
 toolchain): `test NAME ... ok|FAILED|ignored, <reason>`, a failure's `---- NAME stdout ----` section; the tests read are
 checked against libtest's `test result:` counts (fewer fail the collection). The suite is the test binary as nextest
 names it, from `cargo metadata` (its package and target: `calc`, `words::bin/words`, `words::api`), the doctests'
-`<crate> (doctests)`. There are no retries.
+`<crate> (doctests)`; a binary is known by its file (`api-0123abcd`), also when cargo prints its path relative to
+its directory (`--target-dir target`). There are no retries.
 
 Places: a failure's place is its panic (`thread '...' panicked at crates/calc/src/lib.rs:37:9:`: a helper's line,
 not the call, when the helper panics; the block given where a test macro is used), a path from the workspace root made
@@ -673,8 +680,8 @@ placed where libtest says (`note: test did not panic as expected at ...`; Rust 1
 returns `Err` has no panic: its message is `Error: ...` and it has no place; nor has one nextest stopped
 (`test timeout`). A failed doctest's place is its file and the line of its fence (from its name, `src/lib.rs - half
 (line 16)`): the panic points into the doctest's own text. A build that fails is a failed test `(build)` per package
-that did not compile, with its own first compiler error (`error[E0308]: ...`, the one in its directory) and its `-->`
-place.
+that did not compile, with its own first compiler error (`error[E0308]: ...`, its package from cargo's JSON) and its
+primary span's place.
 
 Live progress counts tests per binary as nextest or libtest prints them (every end nextest 0.9.152 prints: `PASS`,
 `LEAK`, `TIMEOUT-PASS` pass; `FAIL`, `FAIL + LEAK`, `XFAIL`, `LEAK-FAIL`, `TIMEOUT`, a signal's `SIGSEGV` fail; `TRY n`

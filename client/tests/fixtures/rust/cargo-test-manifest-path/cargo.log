@@ -10,7 +10,7 @@ warning: unused dependency `calc`
 help: consider removing the dependency on `calc`
 help: to still use for development builds, move to `dev-dependencies`
 warning: `words` (manifest) generated 1 warning
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.40s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.38s
 warning: unused dependency `calc`
  --> crates/words/Cargo.toml:7:1
   |
@@ -31,15 +31,15 @@ test tests::always_fails ... FAILED
 test tests::async_panics ... FAILED
 test tests::explodes ... FAILED
 test tests::flaky ... FAILED
-test tests::helper_panics ... FAILED
 test tests::ignored_with_reason ... ignored, needs a network
 test tests::ignored_without_reason ... ignored
+test tests::helper_panics ... FAILED
 test tests::macro_made ... FAILED
 test tests::mentions_a_place ... FAILED
 test tests::returns_err ... FAILED
 test tests::shared_name ... ok
-test tests::should_panic_fails - should panic ... FAILED
 test tests::should_panic_passes - should panic ... ok
+test tests::should_panic_fails - should panic ... FAILED
 test tests::strict_flaky ... FAILED
 test tests::times_out ... ok
 
@@ -218,8 +218,8 @@ error: test failed, to rerun pass `-p words --test api`
    Doc-tests calc
 
 running 2 tests
-test crates/calc/src/lib.rs - half (line 16) ... FAILED
 test crates/calc/src/lib.rs - add (line 7) ... ok
+test crates/calc/src/lib.rs - half (line 16) ... FAILED
 
 failures:
 
@@ -239,7 +239,7 @@ note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 failures:
     crates/calc/src/lib.rs - half (line 16)
 
-test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
 
 error: doctest failed, to rerun pass `-p calc --doc`
    Doc-tests words

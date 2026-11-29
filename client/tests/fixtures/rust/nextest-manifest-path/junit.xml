@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<testsuites name="nextest-run" tests="23" skipped="0" failures="17" errors="0" uuid="d0d40d42-bbe0-4577-8cd0-cb9f9041208e" timestamp="2026-11-29T06:44:33.510+00:00" time="1.036">
+<testsuites name="nextest-run" tests="23" skipped="0" failures="17" errors="0" uuid="6635bd41-d21c-4e9b-857b-93cd68d1548d" timestamp="2026-11-29T07:25:51.324+00:00" time="1.026">
     <testsuite name="calc" tests="15" skipped="0" errors="0" failures="11">
-        <testcase name="tests::adds" classname="calc" timestamp="2026-11-29T06:44:33.511+00:00" time="0.004"/>
-        <testcase name="tests::adds_wrong" classname="calc" timestamp="2026-11-29T06:44:33.511+00:00" time="0.004">
-            <failure message="thread &apos;tests::adds_wrong&apos; (446) panicked at crates/calc/src/lib.rs:68:9" type="test failure with exit code 101">thread &apos;tests::adds_wrong&apos; (446) panicked at crates/calc/src/lib.rs:68:9:
+        <testcase name="tests::adds" classname="calc" timestamp="2026-11-29T07:25:51.324+00:00" time="0.003"/>
+        <testcase name="tests::adds_wrong" classname="calc" timestamp="2026-11-29T07:25:51.324+00:00" time="0.003">
+            <failure message="thread &apos;tests::adds_wrong&apos; (458) panicked at crates/calc/src/lib.rs:68:9" type="test failure with exit code 101">thread &apos;tests::adds_wrong&apos; (458) panicked at crates/calc/src/lib.rs:68:9:
 assertion `left == right` failed
   left: 4
  right: 5
@@ -21,15 +21,15 @@ test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 16 filtered out;
 
 </system-out>
             <system-err>
-thread &apos;tests::adds_wrong&apos; (446) panicked at crates/calc/src/lib.rs:68:9:
+thread &apos;tests::adds_wrong&apos; (458) panicked at crates/calc/src/lib.rs:68:9:
 assertion `left == right` failed
   left: 4
  right: 5
 note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 </system-err>
         </testcase>
-        <testcase name="tests::async_panics" classname="calc" timestamp="2026-11-29T06:44:33.516+00:00" time="0.004">
-            <failure message="thread &apos;tests::async_panics&apos; (449) panicked at crates/calc/src/lib.rs:154:13" type="test failure with exit code 101">thread &apos;tests::async_panics&apos; (449) panicked at crates/calc/src/lib.rs:154:13:
+        <testcase name="tests::async_panics" classname="calc" timestamp="2026-11-29T07:25:51.327+00:00" time="0.003">
+            <failure message="thread &apos;tests::async_panics&apos; (462) panicked at crates/calc/src/lib.rs:154:13" type="test failure with exit code 101">thread &apos;tests::async_panics&apos; (462) panicked at crates/calc/src/lib.rs:154:13:
 after await: 1
 note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace</failure>
             <system-out>
@@ -45,13 +45,13 @@ test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 16 filtered out;
 
 </system-out>
             <system-err>
-thread &apos;tests::async_panics&apos; (449) panicked at crates/calc/src/lib.rs:154:13:
+thread &apos;tests::async_panics&apos; (462) panicked at crates/calc/src/lib.rs:154:13:
 after await: 1
 note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 </system-err>
         </testcase>
-        <testcase name="tests::explodes" classname="calc" timestamp="2026-11-29T06:44:33.520+00:00" time="0.004">
-            <failure message="thread &apos;tests::explodes&apos; (453) panicked at crates/calc/src/lib.rs:73:9" type="test failure with exit code 101">thread &apos;tests::explodes&apos; (453) panicked at crates/calc/src/lib.rs:73:9:
+        <testcase name="tests::explodes" classname="calc" timestamp="2026-11-29T07:25:51.330+00:00" time="0.003">
+            <failure message="thread &apos;tests::explodes&apos; (465) panicked at crates/calc/src/lib.rs:73:9" type="test failure with exit code 101">thread &apos;tests::explodes&apos; (465) panicked at crates/calc/src/lib.rs:73:9:
 calc exploded
 note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace</failure>
             <system-out>
@@ -67,16 +67,16 @@ test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 16 filtered out;
 
 </system-out>
             <system-err>
-thread &apos;tests::explodes&apos; (453) panicked at crates/calc/src/lib.rs:73:9:
+thread &apos;tests::explodes&apos; (465) panicked at crates/calc/src/lib.rs:73:9:
 calc exploded
 note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 </system-err>
         </testcase>
-        <testcase name="tests::always_fails" classname="calc" timestamp="2026-11-29T06:44:33.515+00:00" time="0.005">
-            <failure message="thread &apos;tests::always_fails&apos; (450) panicked at crates/calc/src/lib.rs:108:9" type="test failure with exit code 101">thread &apos;tests::always_fails&apos; (450) panicked at crates/calc/src/lib.rs:108:9:
+        <testcase name="tests::always_fails" classname="calc" timestamp="2026-11-29T07:25:51.326+00:00" time="0.003">
+            <failure message="thread &apos;tests::always_fails&apos; (461) panicked at crates/calc/src/lib.rs:108:9" type="test failure with exit code 101">thread &apos;tests::always_fails&apos; (461) panicked at crates/calc/src/lib.rs:108:9:
 fails on every attempt
 note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace</failure>
-            <rerunFailure timestamp="2026-11-29T06:44:33.521+00:00" time="0.005" message="thread &apos;tests::always_fails&apos; (455) panicked at crates/calc/src/lib.rs:108:9" type="test failure with exit code 101">thread &apos;tests::always_fails&apos; (455) panicked at crates/calc/src/lib.rs:108:9:
+            <rerunFailure timestamp="2026-11-29T07:25:51.329+00:00" time="0.003" message="thread &apos;tests::always_fails&apos; (466) panicked at crates/calc/src/lib.rs:108:9" type="test failure with exit code 101">thread &apos;tests::always_fails&apos; (466) panicked at crates/calc/src/lib.rs:108:9:
 fails on every attempt
 note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
                 <system-out>
@@ -92,7 +92,7 @@ test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 16 filtered out;
 
 </system-out>
                 <system-err>
-thread &apos;tests::always_fails&apos; (455) panicked at crates/calc/src/lib.rs:108:9:
+thread &apos;tests::always_fails&apos; (466) panicked at crates/calc/src/lib.rs:108:9:
 fails on every attempt
 note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 </system-err>
@@ -110,13 +110,13 @@ test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 16 filtered out;
 
 </system-out>
             <system-err>
-thread &apos;tests::always_fails&apos; (450) panicked at crates/calc/src/lib.rs:108:9:
+thread &apos;tests::always_fails&apos; (461) panicked at crates/calc/src/lib.rs:108:9:
 fails on every attempt
 note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 </system-err>
         </testcase>
-        <testcase name="tests::helper_panics" classname="calc" timestamp="2026-11-29T06:44:33.526+00:00" time="0.005">
-            <failure message="thread &apos;tests::helper_panics&apos; (459) panicked at crates/calc/src/checks.rs:6:9" type="test failure with exit code 101">thread &apos;tests::helper_panics&apos; (459) panicked at crates/calc/src/checks.rs:6:9:
+        <testcase name="tests::helper_panics" classname="calc" timestamp="2026-11-29T07:25:51.332+00:00" time="0.003">
+            <failure message="thread &apos;tests::helper_panics&apos; (470) panicked at crates/calc/src/checks.rs:6:9" type="test failure with exit code 101">thread &apos;tests::helper_panics&apos; (470) panicked at crates/calc/src/checks.rs:6:9:
 not positive: -1
 note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace</failure>
             <system-out>
@@ -132,36 +132,13 @@ test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 16 filtered out;
 
 </system-out>
             <system-err>
-thread &apos;tests::helper_panics&apos; (459) panicked at crates/calc/src/checks.rs:6:9:
+thread &apos;tests::helper_panics&apos; (470) panicked at crates/calc/src/checks.rs:6:9:
 not positive: -1
 note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 </system-err>
         </testcase>
-        <testcase name="tests::flaky" classname="calc" timestamp="2026-11-29T06:44:33.528+00:00" time="0.004">
-            <flakyFailure timestamp="2026-11-29T06:44:33.524+00:00" time="0.003" message="thread &apos;tests::flaky&apos; (457) panicked at crates/calc/src/lib.rs:102:13" type="test failure with exit code 101">thread &apos;tests::flaky&apos; (457) panicked at crates/calc/src/lib.rs:102:13:
-first attempt fails
-note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
-                <system-out>
-running 1 test
-test tests::flaky ... FAILED
-
-failures:
-
-failures:
-    tests::flaky
-
-test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 16 filtered out; finished in 0.00s
-
-</system-out>
-                <system-err>
-thread &apos;tests::flaky&apos; (457) panicked at crates/calc/src/lib.rs:102:13:
-first attempt fails
-note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
-</system-err>
-            </flakyFailure>
-        </testcase>
-        <testcase name="tests::macro_made" classname="calc" timestamp="2026-11-29T06:44:33.531+00:00" time="0.004">
-            <failure message="thread &apos;tests::macro_made&apos; (463) panicked at crates/calc/src/lib.rs:147:9" type="test failure with exit code 101">thread &apos;tests::macro_made&apos; (463) panicked at crates/calc/src/lib.rs:147:9:
+        <testcase name="tests::macro_made" classname="calc" timestamp="2026-11-29T07:25:51.335+00:00" time="0.003">
+            <failure message="thread &apos;tests::macro_made&apos; (473) panicked at crates/calc/src/lib.rs:147:9" type="test failure with exit code 101">thread &apos;tests::macro_made&apos; (473) panicked at crates/calc/src/lib.rs:147:9:
 from the macro&apos;s block
 note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace</failure>
             <system-out>
@@ -177,13 +154,36 @@ test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 16 filtered out;
 
 </system-out>
             <system-err>
-thread &apos;tests::macro_made&apos; (463) panicked at crates/calc/src/lib.rs:147:9:
+thread &apos;tests::macro_made&apos; (473) panicked at crates/calc/src/lib.rs:147:9:
 from the macro&apos;s block
 note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 </system-err>
         </testcase>
-        <testcase name="tests::mentions_a_place" classname="calc" timestamp="2026-11-29T06:44:33.533+00:00" time="0.004">
-            <failure message="thread &apos;tests::mentions_a_place&apos; (465) panicked at crates/calc/src/lib.rs:138:9" type="test failure with exit code 101">thread &apos;tests::mentions_a_place&apos; (465) panicked at crates/calc/src/lib.rs:138:9:
+        <testcase name="tests::flaky" classname="calc" timestamp="2026-11-29T07:25:51.336+00:00" time="0.003">
+            <flakyFailure timestamp="2026-11-29T07:25:51.332+00:00" time="0.003" message="thread &apos;tests::flaky&apos; (469) panicked at crates/calc/src/lib.rs:102:13" type="test failure with exit code 101">thread &apos;tests::flaky&apos; (469) panicked at crates/calc/src/lib.rs:102:13:
+first attempt fails
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+                <system-out>
+running 1 test
+test tests::flaky ... FAILED
+
+failures:
+
+failures:
+    tests::flaky
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 16 filtered out; finished in 0.00s
+
+</system-out>
+                <system-err>
+thread &apos;tests::flaky&apos; (469) panicked at crates/calc/src/lib.rs:102:13:
+first attempt fails
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+</system-err>
+            </flakyFailure>
+        </testcase>
+        <testcase name="tests::mentions_a_place" classname="calc" timestamp="2026-11-29T07:25:51.338+00:00" time="0.003">
+            <failure message="thread &apos;tests::mentions_a_place&apos; (477) panicked at crates/calc/src/lib.rs:138:9" type="test failure with exit code 101">thread &apos;tests::mentions_a_place&apos; (477) panicked at crates/calc/src/lib.rs:138:9:
 see other.rs:12 for why
 note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace</failure>
             <system-out>
@@ -199,12 +199,12 @@ test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 16 filtered out;
 
 </system-out>
             <system-err>
-thread &apos;tests::mentions_a_place&apos; (465) panicked at crates/calc/src/lib.rs:138:9:
+thread &apos;tests::mentions_a_place&apos; (477) panicked at crates/calc/src/lib.rs:138:9:
 see other.rs:12 for why
 note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 </system-err>
         </testcase>
-        <testcase name="tests::returns_err" classname="calc" timestamp="2026-11-29T06:44:33.535+00:00" time="0.003">
+        <testcase name="tests::returns_err" classname="calc" timestamp="2026-11-29T07:25:51.339+00:00" time="0.003">
             <failure message="Error: Marker(&quot;returns-err-marker&quot;)" type="test failure with exit code 101">Error: Marker(&quot;returns-err-marker&quot;)</failure>
             <system-out>
 running 1 test
@@ -221,7 +221,8 @@ test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 16 filtered out;
             <system-err>Error: Marker(&quot;returns-err-marker&quot;)
 </system-err>
         </testcase>
-        <testcase name="tests::should_panic_fails" classname="calc" timestamp="2026-11-29T06:44:33.538+00:00" time="0.003">
+        <testcase name="tests::shared_name" classname="calc" timestamp="2026-11-29T07:25:51.341+00:00" time="0.003"/>
+        <testcase name="tests::should_panic_fails" classname="calc" timestamp="2026-11-29T07:25:51.342+00:00" time="0.003">
             <failure message="note: test did not panic as expected at crates/calc/src/lib.rs:130:8" type="test failure with exit code 101">note: test did not panic as expected at crates/calc/src/lib.rs:130:8</failure>
             <system-out>
 running 1 test
@@ -240,11 +241,10 @@ test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 16 filtered out;
 </system-out>
             <system-err></system-err>
         </testcase>
-        <testcase name="tests::shared_name" classname="calc" timestamp="2026-11-29T06:44:33.537+00:00" time="0.004"/>
-        <testcase name="tests::should_panic_passes" classname="calc" timestamp="2026-11-29T06:44:33.541+00:00" time="0.003"/>
-        <testcase name="tests::strict_flaky" classname="calc" timestamp="2026-11-29T06:44:33.545+00:00" time="0.004">
+        <testcase name="tests::should_panic_passes" classname="calc" timestamp="2026-11-29T07:25:51.344+00:00" time="0.003"/>
+        <testcase name="tests::strict_flaky" classname="calc" timestamp="2026-11-29T07:25:51.353+00:00" time="0.003">
             <failure message="test passed on attempt 2/2 but is configured to fail when flaky" type="flaky failure"/>
-            <flakyFailure timestamp="2026-11-29T06:44:33.541+00:00" time="0.003" message="thread &apos;tests::strict_flaky&apos; (474) panicked at crates/calc/src/lib.rs:118:13" type="test failure with exit code 101">thread &apos;tests::strict_flaky&apos; (474) panicked at crates/calc/src/lib.rs:118:13:
+            <flakyFailure timestamp="2026-11-29T07:25:51.345+00:00" time="0.007" message="thread &apos;tests::strict_flaky&apos; (487) panicked at crates/calc/src/lib.rs:118:13" type="test failure with exit code 101">thread &apos;tests::strict_flaky&apos; (487) panicked at crates/calc/src/lib.rs:118:13:
 strict flaky first attempt
 note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
                 <system-out>
@@ -260,13 +260,13 @@ test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 16 filtered out;
 
 </system-out>
                 <system-err>
-thread &apos;tests::strict_flaky&apos; (474) panicked at crates/calc/src/lib.rs:118:13:
+thread &apos;tests::strict_flaky&apos; (487) panicked at crates/calc/src/lib.rs:118:13:
 strict flaky first attempt
 note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 </system-err>
             </flakyFailure>
         </testcase>
-        <testcase name="tests::times_out" classname="calc" timestamp="2026-11-29T06:44:33.543+00:00" time="1.003">
+        <testcase name="tests::times_out" classname="calc" timestamp="2026-11-29T07:25:51.346+00:00" time="1.003">
             <failure type="test timeout"/>
             <system-out>
 running 1 test
@@ -275,8 +275,8 @@ running 1 test
         </testcase>
     </testsuite>
     <testsuite name="calc::api" tests="1" skipped="0" errors="0" failures="1">
-        <testcase name="works" classname="calc::api" timestamp="2026-11-29T06:44:33.548+00:00" time="0.003">
-            <failure message="thread &apos;works&apos; (480) panicked at crates/calc/tests/api.rs:5:5" type="test failure with exit code 101">thread &apos;works&apos; (480) panicked at crates/calc/tests/api.rs:5:5:
+        <testcase name="works" classname="calc::api" timestamp="2026-11-29T07:25:51.357+00:00" time="0.003">
+            <failure message="thread &apos;works&apos; (492) panicked at crates/calc/tests/api.rs:5:5" type="test failure with exit code 101">thread &apos;works&apos; (492) panicked at crates/calc/tests/api.rs:5:5:
 assertion `left == right` failed: calc-api-marker
   left: 2
  right: 3
@@ -294,7 +294,7 @@ test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; 
 
 </system-out>
             <system-err>
-thread &apos;works&apos; (480) panicked at crates/calc/tests/api.rs:5:5:
+thread &apos;works&apos; (492) panicked at crates/calc/tests/api.rs:5:5:
 assertion `left == right` failed: calc-api-marker
   left: 2
  right: 3
@@ -303,8 +303,8 @@ note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
         </testcase>
     </testsuite>
     <testsuite name="words" tests="3" skipped="0" errors="0" failures="2">
-        <testcase name="tests::length_is_positive" classname="words" timestamp="2026-11-29T06:44:33.552+00:00" time="0.004">
-            <failure message="thread &apos;tests::length_is_positive&apos; (482) panicked at crates/calc/src/checks.rs:6:9" type="test failure with exit code 101">thread &apos;tests::length_is_positive&apos; (482) panicked at crates/calc/src/checks.rs:6:9:
+        <testcase name="tests::length_is_positive" classname="words" timestamp="2026-11-29T07:25:51.360+00:00" time="0.003">
+            <failure message="thread &apos;tests::length_is_positive&apos; (494) panicked at crates/calc/src/checks.rs:6:9" type="test failure with exit code 101">thread &apos;tests::length_is_positive&apos; (494) panicked at crates/calc/src/checks.rs:6:9:
 not positive: 0
 note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace</failure>
             <system-out>
@@ -320,13 +320,13 @@ test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; 
 
 </system-out>
             <system-err>
-thread &apos;tests::length_is_positive&apos; (482) panicked at crates/calc/src/checks.rs:6:9:
+thread &apos;tests::length_is_positive&apos; (494) panicked at crates/calc/src/checks.rs:6:9:
 not positive: 0
 note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 </system-err>
         </testcase>
-        <testcase name="tests::shared_name" classname="words" timestamp="2026-11-29T06:44:33.555+00:00" time="0.003">
-            <failure message="thread &apos;tests::shared_name&apos; (484) panicked at crates/words/src/lib.rs:24:9" type="test failure with exit code 101">thread &apos;tests::shared_name&apos; (484) panicked at crates/words/src/lib.rs:24:9:
+        <testcase name="tests::shared_name" classname="words" timestamp="2026-11-29T07:25:51.363+00:00" time="0.003">
+            <failure message="thread &apos;tests::shared_name&apos; (496) panicked at crates/words/src/lib.rs:24:9" type="test failure with exit code 101">thread &apos;tests::shared_name&apos; (496) panicked at crates/words/src/lib.rs:24:9:
 shared-name-marker
 note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace</failure>
             <system-out>
@@ -342,17 +342,17 @@ test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; 
 
 </system-out>
             <system-err>
-thread &apos;tests::shared_name&apos; (484) panicked at crates/words/src/lib.rs:24:9:
+thread &apos;tests::shared_name&apos; (496) panicked at crates/words/src/lib.rs:24:9:
 shared-name-marker
 note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 </system-err>
         </testcase>
-        <testcase name="tests::short" classname="words" timestamp="2026-11-29T06:44:33.558+00:00" time="0.003"/>
+        <testcase name="tests::short" classname="words" timestamp="2026-11-29T07:25:51.366+00:00" time="0.003"/>
     </testsuite>
     <testsuite name="words::api" tests="3" skipped="0" errors="0" failures="2">
-        <testcase name="long_is_not_short" classname="words::api" timestamp="2026-11-29T06:44:33.562+00:00" time="0.004"/>
-        <testcase name="six_letters_are_short" classname="words::api" timestamp="2026-11-29T06:44:33.566+00:00" time="0.003">
-            <failure message="thread &apos;six_letters_are_short&apos; (490) panicked at crates/words/tests/api.rs:10:5" type="test failure with exit code 101">thread &apos;six_letters_are_short&apos; (490) panicked at crates/words/tests/api.rs:10:5:
+        <testcase name="long_is_not_short" classname="words::api" timestamp="2026-11-29T07:25:51.369+00:00" time="0.003"/>
+        <testcase name="six_letters_are_short" classname="words::api" timestamp="2026-11-29T07:25:51.372+00:00" time="0.003">
+            <failure message="thread &apos;six_letters_are_short&apos; (502) panicked at crates/words/tests/api.rs:10:5" type="test failure with exit code 101">thread &apos;six_letters_are_short&apos; (502) panicked at crates/words/tests/api.rs:10:5:
 abcdef should be short
 note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace</failure>
             <system-out>
@@ -368,13 +368,13 @@ test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; 
 
 </system-out>
             <system-err>
-thread &apos;six_letters_are_short&apos; (490) panicked at crates/words/tests/api.rs:10:5:
+thread &apos;six_letters_are_short&apos; (502) panicked at crates/words/tests/api.rs:10:5:
 abcdef should be short
 note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 </system-err>
         </testcase>
-        <testcase name="works" classname="words::api" timestamp="2026-11-29T06:44:33.569+00:00" time="0.003">
-            <failure message="thread &apos;works&apos; (492) panicked at crates/words/tests/api.rs:16:5" type="test failure with exit code 101">thread &apos;works&apos; (492) panicked at crates/words/tests/api.rs:16:5:
+        <testcase name="works" classname="words::api" timestamp="2026-11-29T07:25:51.375+00:00" time="0.003">
+            <failure message="thread &apos;works&apos; (504) panicked at crates/words/tests/api.rs:16:5" type="test failure with exit code 101">thread &apos;works&apos; (504) panicked at crates/words/tests/api.rs:16:5:
 assertion `left == right` failed: words-api-marker
   left: true
  right: false
@@ -392,7 +392,7 @@ test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; 
 
 </system-out>
             <system-err>
-thread &apos;works&apos; (492) panicked at crates/words/tests/api.rs:16:5:
+thread &apos;works&apos; (504) panicked at crates/words/tests/api.rs:16:5:
 assertion `left == right` failed: words-api-marker
   left: true
  right: false
@@ -401,8 +401,8 @@ note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
         </testcase>
     </testsuite>
     <testsuite name="words::bin/words" tests="1" skipped="0" errors="0" failures="1">
-        <testcase name="tests::shared_name" classname="words::bin/words" timestamp="2026-11-29T06:44:33.572+00:00" time="0.003">
-            <failure message="thread &apos;tests::shared_name&apos; (494) panicked at crates/words/src/main.rs:12:9" type="test failure with exit code 101">thread &apos;tests::shared_name&apos; (494) panicked at crates/words/src/main.rs:12:9:
+        <testcase name="tests::shared_name" classname="words::bin/words" timestamp="2026-11-29T07:25:51.378+00:00" time="0.003">
+            <failure message="thread &apos;tests::shared_name&apos; (506) panicked at crates/words/src/main.rs:12:9" type="test failure with exit code 101">thread &apos;tests::shared_name&apos; (506) panicked at crates/words/src/main.rs:12:9:
 bin-shared-name-marker
 note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace</failure>
             <system-out>
@@ -418,7 +418,7 @@ test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; 
 
 </system-out>
             <system-err>
-thread &apos;tests::shared_name&apos; (494) panicked at crates/words/src/main.rs:12:9:
+thread &apos;tests::shared_name&apos; (506) panicked at crates/words/src/main.rs:12:9:
 bin-shared-name-marker
 note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 </system-err>

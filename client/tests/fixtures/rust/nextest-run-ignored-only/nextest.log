@@ -10,9 +10,9 @@ help: to still use for development builds, move to `dev-dependencies`
 warning: `words` (manifest) generated 1 warning
     Finished `test` profile [unoptimized + debuginfo] target(s) in 0.00s
 ────────────
- Nextest run ID 1ff85169-08cd-4220-8cb4-b4028ce3b4e6 with nextest profile: progon
+ Nextest run ID cc2abed3-7b53-4d98-aa5c-2b7994a1fe11 with nextest profile: progon
     Starting 2 tests across 5 binaries (23 tests skipped)
         PASS [   0.003s] calc tests::ignored_with_reason
         PASS [   0.003s] calc tests::ignored_without_reason
 ────────────
-     Summary [   0.003s] 2 tests run: 2 passed, 23 skipped
+     Summary [   0.004s] 2 tests run: 2 passed, 23 skipped

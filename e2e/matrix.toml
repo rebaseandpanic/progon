@@ -53,6 +53,8 @@ rows = [
     "rust libtest",
     "rust libtest -p words",
     "rust libtest no_such_test",
+    "rust ciprofile",
+    "rust exclude -E package(calc) | package(words)",
     "rust-broken unit",
     "rust-broken libtest",
     "ext-rust-uuid unit",

@@ -10,7 +10,7 @@ warning: unused dependency `calc`
 help: consider removing the dependency on `calc`
 help: to still use for development builds, move to `dev-dependencies`
 warning: `words` (manifest) generated 1 warning
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.43s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.39s
 warning: unused dependency `calc`
  --> crates/words/Cargo.toml:7:1
   |
@@ -36,7 +36,7 @@ help: to still use for development builds, move to `dev-dependencies`
 warning: `words` (manifest) generated 1 warning
     Finished `test` profile [unoptimized + debuginfo] target(s) in 0.00s
 ────────────
- Nextest run ID f0d46fa7-af19-4a9b-b3da-a9182fa2b3d5 with nextest profile: progon
+ Nextest run ID 18c4df6a-aeee-429d-b122-5a360d03bec4 with nextest profile: progon
     Starting 23 tests across 5 binaries (2 tests skipped)
         PASS [   0.003s] calc tests::adds
         FAIL [   0.003s] calc tests::adds_wrong
@@ -54,13 +54,13 @@ warning: `words` (manifest) generated 1 warning
 
   stderr ───
 
-    thread 'tests::adds_wrong' (446) panicked at crates/calc/src/lib.rs:68:9:
+    thread 'tests::adds_wrong' (447) panicked at crates/calc/src/lib.rs:68:9:
     assertion `left == right` failed
       left: 4
      right: 5
     note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 
-  TRY 1 FAIL [   0.004s] calc tests::always_fails
+  TRY 1 FAIL [   0.003s] calc tests::always_fails
   stdout ───
 
     running 1 test
@@ -98,26 +98,7 @@ warning: `words` (manifest) generated 1 warning
     after await: 1
     note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 
-        FAIL [   0.004s] calc tests::explodes
-  stdout ───
-
-    running 1 test
-    test tests::explodes ... FAILED
-
-    failures:
-
-    failures:
-        tests::explodes
-
-    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 16 filtered out; finished in 0.00s
-
-  stderr ───
-
-    thread 'tests::explodes' (453) panicked at crates/calc/src/lib.rs:73:9:
-    calc exploded
-    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
-
-  TRY 2 FAIL [   0.004s] calc tests::always_fails
+  TRY 2 FAIL [   0.003s] calc tests::always_fails
   stdout ───
 
     running 1 test
@@ -132,8 +113,27 @@ warning: `words` (manifest) generated 1 warning
 
   stderr ───
 
-    thread 'tests::always_fails' (455) panicked at crates/calc/src/lib.rs:108:9:
+    thread 'tests::always_fails' (453) panicked at crates/calc/src/lib.rs:108:9:
     fails on every attempt
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        FAIL [   0.003s] calc tests::explodes
+  stdout ───
+
+    running 1 test
+    test tests::explodes ... FAILED
+
+    failures:
+
+    failures:
+        tests::explodes
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 16 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'tests::explodes' (455) panicked at crates/calc/src/lib.rs:73:9:
+    calc exploded
     note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 
   TRY 1 FAIL [   0.003s] calc tests::flaky
@@ -190,7 +190,7 @@ warning: `words` (manifest) generated 1 warning
 
   stderr ───
 
-    thread 'tests::macro_made' (463) panicked at crates/calc/src/lib.rs:147:9:
+    thread 'tests::macro_made' (462) panicked at crates/calc/src/lib.rs:147:9:
     from the macro's block
     note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 
@@ -229,7 +229,6 @@ warning: `words` (manifest) generated 1 warning
   stderr ───
     Error: Marker("returns-err-marker")
 
-        PASS [   0.003s] calc tests::shared_name
         FAIL [   0.003s] calc tests::should_panic_fails
   stdout ───
 
@@ -247,7 +246,7 @@ warning: `words` (manifest) generated 1 warning
     test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 16 filtered out; finished in 0.00s
 
 
-        PASS [   0.003s] calc tests::should_panic_passes
+        PASS [   0.003s] calc tests::shared_name
   TRY 1 FAIL [   0.003s] calc tests::strict_flaky
   stdout ───
 
@@ -263,10 +262,11 @@ warning: `words` (manifest) generated 1 warning
 
   stderr ───
 
-    thread 'tests::strict_flaky' (475) panicked at crates/calc/src/lib.rs:118:13:
+    thread 'tests::strict_flaky' (473) panicked at crates/calc/src/lib.rs:118:13:
     strict flaky first attempt
     note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 
+        PASS [   0.003s] calc tests::should_panic_passes
   TRY 2 PASS [   0.003s] calc tests::strict_flaky
            - test configured to fail if flaky
         FAIL [   0.003s] calc::api works
@@ -328,8 +328,8 @@ warning: `words` (manifest) generated 1 warning
     shared-name-marker
     note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 
-        PASS [   0.004s] words tests::short
-        PASS [   0.004s] words::api long_is_not_short
+        PASS [   0.003s] words tests::short
+        PASS [   0.003s] words::api long_is_not_short
         FAIL [   0.003s] words::api six_letters_are_short
   stdout ───
 
@@ -349,7 +349,7 @@ warning: `words` (manifest) generated 1 warning
     abcdef should be short
     note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 
-        FAIL [   0.004s] words::api works
+        FAIL [   0.003s] words::api works
   stdout ───
 
     running 1 test
@@ -370,7 +370,7 @@ warning: `words` (manifest) generated 1 warning
      right: false
     note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 
-        FAIL [   0.004s] words::bin/words tests::shared_name
+        FAIL [   0.003s] words::bin/words tests::shared_name
   stdout ───
 
     running 1 test
@@ -399,7 +399,7 @@ warning: `words` (manifest) generated 1 warning
     (test timed out)
 
 ────────────
-     Summary [   1.030s] 23 tests run: 6 passed (1 flaky), 16 failed, 1 timed out, 2 skipped
+     Summary [   1.027s] 23 tests run: 6 passed (1 flaky), 16 failed, 1 timed out, 2 skipped
 error: test run failed
 progon: cargo test --doc
     Finished `test` profile [unoptimized + debuginfo] target(s) in 0.00s
@@ -427,7 +427,7 @@ note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 failures:
     crates/calc/src/lib.rs - half (line 16)
 
-test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
 
 error: doctest failed, to rerun pass `-p calc --doc`
    Doc-tests words
