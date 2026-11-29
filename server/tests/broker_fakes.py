@@ -290,25 +290,29 @@ class FakeDocker(DockerClient):
 
     @staticmethod
     def _stored_host_config(host):
-        """HostConfig as inspect gives it back: each of HostConfig.Mounts as the daemon encodes a `mount.Mount`,
-        whose `ReadOnly`, `Consistency`, `Source`, `BindOptions` and `VolumeOptions` are `omitempty` (a false
-        ReadOnly is left out, never sent as false or null)."""
+        """HostConfig as inspect gives it back, as Go encodes it: `Mounts` (`[]mount.Mount`, `omitempty`) is left out
+        when empty; in each `mount.Mount` the `omitempty` fields are left out at their zero value: `ReadOnly` when
+        false, `Source` and `Consistency` when "", the pointers `BindOptions` and `VolumeOptions` when nil (an empty
+        object they point to stays `{}`)."""
         host = json.loads(json.dumps(host))
         mounts = host.get("Mounts")
-        if isinstance(mounts, list):
+        if isinstance(mounts, list) and not mounts:
+            del host["Mounts"]
+        elif isinstance(mounts, list):
+            zero = {"ReadOnly": False, "Source": "", "Consistency": "", "BindOptions": None, "VolumeOptions": None}
             host["Mounts"] = [{key: value for key, value in mount.items()
-                               if key not in ("ReadOnly", "Consistency", "Source", "BindOptions", "VolumeOptions")
-                               or value}
+                               if not (key in zero and value == zero[key] and type(value) is type(zero[key]))}
                               for mount in mounts]
         return host
 
     def _mount_point(self, mount):
         # A `MountPoint` of inspect: Type, Source, Destination, Mode, RW and Propagation are always there (Name and
-        # Driver only for a volume); a bind made through HostConfig.Mounts has Mode "" and Propagation "rprivate".
+        # Driver only for a volume); a bind made through HostConfig.Mounts has Mode "" and Propagation "rprivate", a
+        # local volume Mode "z" (Moby's default for it on Linux) and Propagation "".
         if mount["Type"] == "volume":
             volume = self.volumes.get(mount["Source"]) or {}
             return {"Type": "volume", "Name": mount["Source"], "Source": volume.get("Mountpoint", ""),
-                    "Destination": go_clean(mount["Target"]), "Driver": "local", "Mode": "",
+                    "Destination": go_clean(mount["Target"]), "Driver": "local", "Mode": "z",
                     "RW": not mount.get("ReadOnly"), "Propagation": ""}
         return {"Type": mount["Type"], "Source": mount["Source"], "Destination": go_clean(mount["Target"]),
                 "Mode": "", "RW": not mount.get("ReadOnly"), "Propagation": "rprivate"}

@@ -675,15 +675,18 @@ class MountPolicyTest(PolicyCase):
                 else:
                     self.assertNotIn("ReadOnly", mount)  # as Docker: a false ReadOnly is left out
                 self.assertEqual(mount.get("BindOptions"), {"Propagation": "rprivate"})
+                self.assertNotIn("VolumeOptions", mount)  # nothing of the hidden volume the bind stands on
         for view, value in (("inspect", inspected), ("list", listed)):
             points = {m["Destination"]: m for m in value["Mounts"]}
             self.assertEqual(sorted(points), sorted(read_only))
             for destination, point in points.items():
                 with self.subTest(view=view, destination=destination):
                     self.assertNotIn(None, point.values())
-                    self.assertEqual((point["Type"], type(point["Source"]), type(point["Mode"]),
-                                      type(point["Propagation"])), ("bind", str, str, str))
+                    # A bind's own Mode and Propagation, never the hidden volume's ("z", "").
+                    self.assertEqual((point["Type"], type(point["Source"]), point["Mode"], point["Propagation"]),
+                                     ("bind", str, "", "rprivate"))
                     self.assertIs(point["RW"], not read_only[destination])
+                    self.assertFalse({"Name", "Driver"} & set(point))
 
     def test_a_container_gone_between_list_and_inspect_is_left_out_of_the_list(self):
         (self.root / "runs" / GID / "repo" / "data").mkdir()
