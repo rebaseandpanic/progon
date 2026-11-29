@@ -216,7 +216,7 @@ or later. A `wrapper` runs only `go test`, once, as before: everything else the 
 `pwd` records the directory the runner started go test in, and `go list` lists, from there, the packages go test
 reported (by their import paths, which do not depend on the directory a wrapper changes to) and every package their
 tests depend on, with the flags that change which packages and files there are (`-tags`, `-mod`, `-modfile`,
-`-race`), each with its directory, its Go files and its module. Limits: a wrapper that runs another `go` than the
+`-overlay`, and `-race`, `-asan`, `-msan` with the value they end with), each with its directory, its Go files and its module. Limits: a wrapper that runs another `go` than the
 image's gets `-fullpath` by the image's version; a wrapper that changes the environment the packages load in
 (`GOFLAGS`, another module) leaves the listing without the packages it cannot load, whose places stay as printed.
 
@@ -236,7 +236,8 @@ its own.
   tell them apart). A place is never another file than the one meant; where the data does not tell it, the path
   stays as go test printed it. It is a path from the repository root (`place_from_root`): an absolute path inside
   the snapshot (which may hold spaces) made relative; a `-trimpath` path, an import path or a module's
-  `path@version` (vendored too: the package's own directory), put in the directory the listing gives it; a file's
+  `path@version` (vendored too: the package's own directory), put in the directory the listing gives it (not when
+  the listing gives its import path two directories: then not by its module either); a file's
   name alone (an older go test) put in its test's package directory only when that package has a file of that name
   and no other listed directory has one, inside the snapshot or not; a compiler error's path, relative to where go
   test ran, taken to the file of the package whose build failed (`FailedBuild`) when that is the file it names,

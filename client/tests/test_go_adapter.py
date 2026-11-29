@@ -285,9 +285,27 @@ class PlaceFromRootTest(unittest.TestCase):
         return {t["name"]: t for t in tests}
 
     def test_without_output_types_a_panic_takes_its_frame_over_a_log_before_it(self):
-        tests = self.untyped("work-report")
-        self.assertEqual((tests["TestLogThenPanic"]["filePath"], tests["TestLogThenPanic"]["line"]),
-                         ("lib/logged/logged_test.go", 13))
+        for report in ("work-report", "work-trimpath-report"):  # an absolute frame, and one the listing resolves
+            with self.subTest(report=report):
+                tests = self.untyped(report)
+                self.assertEqual((tests["TestLogThenPanic"]["filePath"], tests["TestLogThenPanic"]["line"]),
+                                 ("lib/logged/logged_test.go", 13))
+
+    def test_a_build_failure_names_the_package_whose_build_failed(self):
+        build = self.collect("work-report")["(build)"]
+        self.assertEqual((build["extra"]["build"], build["filePath"]), ("example.com/lib/broken", "lib/broken/broken_test.go"))
+
+    def test_an_import_path_in_two_directories_does_not_fall_back_to_its_module(self):
+        import tempfile
+        from progon.adapters.go import Listing, place_from_root
+        path = Path(tempfile.mkdtemp()) / "packages.tsv"
+        self.addCleanup(__import__("shutil").rmtree, path.parent)
+        path.write_text("example.com/a\t/work/repo/a\ta.go,,,\texample.com\t\t/work/repo\n"
+                        "example.com/a\t/work/repo/vendor/a\ta.go,,,\texample.com\t\t/work/repo\n")
+        test = model.new_test("TestX", model.FAILED, ["example.com/b"], filePath="example.com/a/a.go", line=3,
+                              extra={"package": "example.com/b"})
+        place_from_root([test], Listing.read(path), "")
+        self.assertEqual(test["filePath"], "example.com/a/a.go")
 
     def test_a_compiler_error_is_placed_in_the_package_whose_build_failed_or_left_as_printed(self):
         from progon.adapters.go import Listing, place_from_root
@@ -408,6 +426,7 @@ cd sub && exec "$@"
         from progon.adapters.go import load_flags
         self.assertEqual(load_flags(["-race", "-race=false", "-asan"]), ["-race=false", "-asan=true"])
         self.assertEqual(load_flags(["-tags", "x", "-race"]), ["-tags=x", "-race=true"])
+        self.assertEqual(load_flags(["-overlay=o.json"]), ["-overlay=o.json"])
 
     def test_fullpath_by_the_version_of_go(self):
         for version, flag in (("go1.27.4", True), ("go1.21.0", True), ("go1.20.14", False), ("", False)):

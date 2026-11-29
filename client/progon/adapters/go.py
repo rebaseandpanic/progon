@@ -196,7 +196,7 @@ class GoAdapter(Adapter):
 
 LISTING_TEMPLATE = ('{{.ImportPath}}\t{{.Dir}}\t{{join .GoFiles ","}},{{join .CgoFiles ","}},{{join .TestGoFiles ","}},'
                     '{{join .XTestGoFiles ","}}\t{{with .Module}}{{.Path}}\t{{.Version}}\t{{.Dir}}{{end}}')
-LOAD_FLAGS = ("-tags", "-mod", "-modfile")  # go test flags with a value that change which packages and files there are
+LOAD_FLAGS = ("-tags", "-mod", "-modfile", "-overlay")  # go test flags with a value that change which packages and files there are
 LOAD_SWITCHES = ("-race", "-asan", "-msan")  # and those without one (each adds the build tag of its name)
 
 
@@ -234,9 +234,10 @@ class Listing:
     the names -trimpath gives its files (`path@version` for a module required at a version, `path` otherwise), and
     in how many packages each file name is."""
 
-    def __init__(self, packages=None, modules=None, names=None):
+    def __init__(self, packages=None, modules=None, names=None, conflicts=None):
         self.packages = packages or {}
         self.modules = modules or {}
+        self.conflicts = set(conflicts or ())  # import paths listed in two directories: their places are not told
         if names is None:  # in how many directories each file name is
             names = {}
             for directory, files in self.packages.values():
@@ -282,7 +283,7 @@ class Listing:
         names = {}
         for directory, name in physical:
             names[name] = names.get(name, 0) + 1
-        return cls(packages, {k: v[0] for k, v in modules.items()}, names)
+        return cls(packages, {k: v[0] for k, v in modules.items()}, names, ambiguous)
 
 
 def _workdir(path):
@@ -296,12 +297,23 @@ def _module_path(file_path, listing):
     """A path as -trimpath prints it from the repository root: a listed package's import path then the file, or a
     module's `path@version` (or `path`) then the file's path in the module; None when the listing tells neither."""
     directory, _, name = file_path.rpartition("/")
+    if directory in listing.conflicts:
+        return None  # two directories: the module's would only guess
     entry = listing.packages.get(directory)
     if entry is not None:
         return posixpath.join(entry[0], name)
     for module in sorted(listing.modules, key=len, reverse=True):
         if file_path.startswith(module + "/"):
             return posixpath.normpath(posixpath.join(listing.modules[module], file_path[len(module) + 1:]))
+    return None
+
+
+def _trimmed_frame(trace, listing):
+    """(path from the repository root, line) of a trace's first -trimpath frame the listing tells, or None."""
+    for frame, line in TRIMMED_FRAME_RE.findall(trace):
+        resolved = _module_path(frame, listing)
+        if resolved:
+            return resolved, int(line)
     return None
 
 
@@ -337,13 +349,15 @@ def place_from_root(tests, listing, workdir, wrapped=False):
         listing = Listing({k: v for k, v in (listing or {}).items()})
     for test in tests:
         file_path = test.get("filePath")
+        if (test.get("extra") or {}).pop("placeFromLog", False) and test.get("trace"):
+            frame = _trimmed_frame(test["trace"], listing)  # the panic's frame before the logged line
+            if frame is not None:
+                test["filePath"], test["line"] = frame
+                continue
         if not file_path:
-            if test.get("trace"):  # a -trimpath frame: the first one the listing tells
-                for frame, line in TRIMMED_FRAME_RE.findall(test["trace"]):
-                    resolved = _module_path(frame, listing)
-                    if resolved:
-                        test["filePath"], test["line"] = resolved, int(line)
-                        break
+            frame = _trimmed_frame(test.get("trace") or "", listing)  # a -trimpath frame: the first one told
+            if frame is not None:
+                test["filePath"], test["line"] = frame
             continue
         if file_path.startswith("/"):
             relative = _repo_relative(file_path)
@@ -476,16 +490,21 @@ def parse_events(events, stderr_text=""):
                 message = _first_line(output, PANIC_RE)
             elif test.typed and file_path is None:  # only logs before the panic: the panic is the failure
                 message = "%s\n%s" % (_first_line(output, PANIC_RE), message)
+        logged = False
         if trace and (file_path is None or not test.typed):
             # the panic's frame, when it has one in the snapshot, over a line an older go test does not mark as the
             # failure's (a t.Log before the panic would be taken otherwise)
             frame_path, frame_line = _trace_location(trace)
             if frame_path is not None or file_path is None:
                 file_path, line = frame_path, frame_line
+            else:
+                logged = True  # a -trimpath frame, which the listing resolves later, goes before it too
         if test.action is None and raw != "timeout":
             status, raw = model.OTHER, "incomplete"
         children = [n for n in names_by_package[test.package] if n.startswith(test.name + "/")]
         extra = {"package": test.package, "output": _tail(_before_panic(output))}
+        if logged:
+            extra["placeFromLog"] = True
         parent = test.name.rsplit("/", 1)[0] if "/" in test.name else None
         if parent:
             extra["parent"] = parent
