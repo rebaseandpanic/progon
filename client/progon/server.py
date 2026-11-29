@@ -738,7 +738,10 @@ def reclaim(server, request, hold=None):
             if not exc.transport:
                 break
     if debt is not None:
-        debt.owe()
+        if error.code in ("grant_released", "grant_expired", "unknown_grant"):
+            debt.settle()  # the VM says it has ended: nothing is owed
+        else:
+            debt.owe()
     return {"outcome": RECLAIM_FAILED, "replayed": replayed, "code": error.code}
 
 

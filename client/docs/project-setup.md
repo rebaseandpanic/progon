@@ -321,7 +321,8 @@ connect to `1.1.1.1:443` must fail. Real tokens and real endpoints never go into
 
 - picks the VM with the most room; waits for capacity only when asked (`quota_wait_seconds`, `--quota-wait S`;
   default 0, the parts of `--split` wait 900 s),
-  uploads the working tree, starts fixtures, runs the tests, releases everything;
+  uploads the working tree, starts fixtures, runs the tests, releases everything (a grant whose release got no
+  answer is released by the next progon command on the machine: `progon help configuration`);
 - skips a VM that did not answer recently and probes it again later (`vm2 skipped: unreachable ...` in the
   summary); an `acquire` without reply moves on to the next VM, and a grant the silent VM may hold is released
   or expires;

@@ -83,8 +83,8 @@ configuration` and `progon help profiles` print the same files.
 
 A run, `status`, `list` and `wait` first settle the grants earlier runs on this machine could not release
 (release debts, [docs/configuration.md](docs/configuration.md#where-state-is-kept)): one line on stderr per debt
-released (`progon: released grant <id> on <vm>, left by run <run id> (released)`), dropped or still owed, nothing when
-there is none; stdout (a `--json` document too) is the command's own.
+released (`progon: released grant <id> on <vm>, left by run <run id> (released)`), found ended on the VM, still owed
+or left for the next command, nothing when there is none; stdout (a `--json` document too) is the command's own.
 
 1. **Live progress** while a run executes, after at most one line about a newer
    progon on the VMs (`progon updated <old> -> <new>`, the `progon update` hint, or for a package

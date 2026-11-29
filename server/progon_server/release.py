@@ -123,10 +123,12 @@ def operator_release(ctx, gid, reason):
         grant = store.read_grant(ctx.root, gid)
         if grant is None:
             raise ProgonError("unknown_grant", "no such grant", {"grant_id": gid})
+        # the request is on record before anything of Docker is asked (a reconcile that fails leaves it there)
         store.add_event(grant, store.make_event(ctx.now(), "operator_release", None, None, reason))
+        recorded = _write(ctx, grant)
         grants.reconcile(ctx, grant)
         _write(ctx, grant)
-    return _released(ctx, gid, grant)
+    return dict(_released(ctx, gid, grant), audit="recorded" if recorded else "not_recorded")
 
 
 def _released(ctx, gid, grant):

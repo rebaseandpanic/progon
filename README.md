@@ -87,6 +87,10 @@ per-grant Docker API proxy through which a run starts its own containers.
 - **No daemon.** progon-server is a command called over ssh; a grant whose
   client died ends once its lease has passed, at the next `acquire`, `gc` or call
   for that grant on that VM, and its containers, networks, volumes and workdir are removed.
+  Sooner, as a rule: a grant whose release got no answer, or whose client died after
+  acquiring it, is a release debt on that machine, which the next progon command
+  there releases ([configuration](client/docs/configuration.md#where-state-is-kept));
+  the VM's operator releases any grant by its id ([server/README.md](server/README.md)).
 - **Disk.** The server keeps a reserve free, counts the disk budgets of live
   grants and refuses image preparation below a floor.
 - **Locally** progon only reads git, packs the snapshot, talks ssh and parses

@@ -44,8 +44,10 @@ class OperatorReleaseTest(unittest.TestCase):
     def test_it_releases_an_offered_grant(self):
         offered = self.site.grant(key="request-3", task="offered")
         code, document, _ = self.force(offered["grant_id"], "never started")
-        self.assertEqual((code, document["state"]), (0, "released"))
+        self.assertEqual((code, document["state"], document["audit"]), (0, "released", "recorded"))
         self.assertEqual(self.site.stored(offered)["state"], "released")
+        self.assertFalse((self.site.root / "runs" / offered["grant_id"]).exists())
+        self.assertEqual([e["message"] for e in self.operator_events(offered)], ["never started"])
 
     def test_again_it_answers_the_same_and_keeps_each_request(self):
         self.site.ok(self.force(reason="first"))
@@ -59,6 +61,26 @@ class OperatorReleaseTest(unittest.TestCase):
         code, document, _ = self.force()
         self.assertEqual((code, document["state"]), (0, "expired"))
         self.assertEqual(self.site.stored(self.grant)["state"], "expired")
+
+    def test_the_reason_and_the_id_are_checked_before_anything(self):
+        for gid, reason in ((self.gid, "r" * 201), (self.gid, "line\nbreak"), ("../" + self.gid, "r"),
+                            ("x" * 300, "r")):
+            with self.subTest(gid=gid[:20], reason=reason[:20]):
+                code, document, _ = self.force(gid, reason)
+                self.assertEqual((code, document["error"]["code"]), (2, "invalid_arguments"))
+                self.assert_untouched(self.grant)
+        code, document, _ = self.force(reason="r" * 200)  # the longest reason taken
+        self.assertEqual((code, document["state"]), (0, "released"))
+
+    def test_a_cleanup_left_pending_is_finished_by_the_next_call_and_both_are_on_record(self):
+        from tests.test_release import full_disk
+        with full_disk():
+            code, document, _ = self.force(reason="first")
+        self.assertEqual((code, document["error"]["code"]), (10, "cleanup_pending"))
+        code, document, _ = self.force(reason="second")
+        self.assertEqual((code, document["state"]), (0, "released"))
+        messages = [e["message"] for e in self.operator_events(self.grant)]
+        self.assertEqual(messages[-1], "second")
 
     def test_a_wrong_form_is_refused_and_changes_nothing(self):
         token = ["--token", self.grant["token"]]

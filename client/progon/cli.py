@@ -770,6 +770,12 @@ def _wait_group(config, group_dir):
         raise
 
 
+def _settle_debts(config):
+    """Release the grants earlier runs here left unreleased (progon.debts), once the command's arguments are good."""
+    from . import debts
+    debts.settle(config)
+
+
 def cmd_status(config, args):
     from .live import status_text
     as_json = "--json" in args
@@ -777,6 +783,7 @@ def cmd_status(config, args):
     if len(rest) != 1:
         raise UsageError("status needs one run or group id (or `last`)")
     kind, run_dir = _resolve_ref(config, rest[0])
+    _settle_debts(config)
     if kind == "group":
         return _group_status(config, run_dir, as_json)
     state = store.settled_state(run_dir)
@@ -815,6 +822,7 @@ def cmd_wait(config, args):
         targets = [_resolve_ref(config, ref) for ref in args]
     else:
         raise UsageError("wait needs run or group ids (or `last`), or --all")
+    _settle_debts(config)
     if len(targets) == 1:
         kind, run_dir = targets[0]
         return _wait_group(config, run_dir) if kind == "group" else _wait_run(run_dir)
@@ -979,6 +987,7 @@ def cmd_list(config, args):
             raise UsageError("list --limit takes a positive integer, not %r" % args[1][:40])
     elif args:
         raise UsageError("list takes only --limit N")
+    _settle_debts(config)
     from . import group
     runs = [p for p in config.runs_dir.iterdir() if (p / "plan.json").is_file()] if config.runs_dir.is_dir() else []
     groups = ([p for p in config.groups_dir.iterdir() if (p / group.GROUP_FILE).is_file()]
@@ -1417,9 +1426,6 @@ def _main(argv):
             return orchestrate.supervise(config, store.Path(rest[0]), _emit)
         if command == "show":
             return cmd_show(config, rest)
-        if command in ("status", "wait", "list"):
-            from . import debts
-            debts.settle(config)  # grants earlier runs here left unreleased (progon.debts)
         if command == "status":
             return cmd_status(config, rest)
         if command == "wait":

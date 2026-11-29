@@ -1,9 +1,11 @@
 """Release debts (progon.debts): a grant whose release failed is released by a later progon command on the same
-machine, against a fake progon-server that refuses the release first and takes it later."""
+machine, against fake progon-servers: one that answers by command, and one that keeps grants and releases a grant
+only for its own host, root, id and token."""
 
 import calendar
 import io
 import json
+import os
 import stat
 import subprocess
 import sys
@@ -16,7 +18,7 @@ from unittest import mock
 from progon import debts, server
 from progon.errors import EXIT_GREEN, EXIT_INFRASTRUCTURE
 
-from tests.test_run_flow import FakeServer, RunFlowCase, default_replies, fail, ok
+from tests.test_run_flow import ROOT, FakeServer, RunFlowCase, default_replies, fail, ok
 
 SSH_DOWN = (255, b"", b"ssh: connect to host h1 port 22: Connection timed out")
 LEASE = "2026-11-29T10:30:00Z"
@@ -24,116 +26,163 @@ LEASE = "2026-11-29T10:30:00Z"
 
 def replies_with(**changes):
     replies = default_replies()
-    replies["acquire"] = ok(grant_id="g-1", token="tok-SECRET-1", workdir="/srv/progon/runs/g-1",
+    replies["acquire"] = ok(grant_id="g-1", token="tok-SECRET-1", workdir=ROOT + "/runs/g-1",
                             activation_deadline="2026-11-29T10:05:00Z")
     replies["start"] = ok(container_id="c-1", started_at="s", lease_deadline=LEASE)
     replies.update(changes)
     return replies
 
 
+class VmModel:
+    """progon-server's grants on VMs: {(host, grant id): {token, state, root}}; a release answers only for the grant's
+    own host, root, id and token. `down` hosts do not answer; `timeouts` records each release's timeout."""
+
+    def __init__(self, clock=None):
+        self.grants = {}
+        self.down = set()
+        self.releases = []
+        self.timeouts = []
+        self.clock = clock
+
+    def add(self, host, gid, token, state="running", root=ROOT):
+        self.grants[(host, gid)] = {"token": token, "state": state, "root": root}
+
+    def run(self, host, argv, stdin=None, stdout=None, timeout=60, interrupt=None):
+        if host in self.down:
+            return SSH_DOWN
+        command = argv[2]
+        if command != "release":
+            return fail("unexpected", 2)
+        self.timeouts.append(timeout)
+        if self.clock is not None:
+            self.clock.spent(min(timeout, 5))
+        gid, token = argv[argv.index("--grant") + 1], argv[argv.index("--token") + 1]
+        self.releases.append((host, gid))
+        grant = self.grants.get((host, gid))
+        if grant is None or not argv[1].startswith(grant["root"] + "/"):
+            return fail("unknown_grant", 4)
+        if grant["token"] != token:
+            return fail("invalid_credential", 3)
+        if grant["state"] not in ("released", "expired"):
+            grant["state"] = "released"
+        return ok(state=grant["state"])
+
+
+class Ticks:
+    """A monotonic clock a call moves on."""
+
+    def __init__(self):
+        self.now = 0.0
+
+    def __call__(self):
+        return self.now
+
+    def spent(self, seconds):
+        self.now += seconds
+
+
 class DebtCase(RunFlowCase):
     def debt_files(self):
-        return sorted(p.name for p in debts.directory(self.home).glob("*.json"))
+        base = debts.directory(self.home)
+        return sorted(p.name for p in base.iterdir()) if base.is_dir() else []
 
-    def settle(self, fake, now=None):
-        lines = []
-        kwargs = {}
-        if now is not None:
-            kwargs["now"] = lambda: now
-        made = debts.sweep(self.home, self.config.owner,
-                           lambda host, root, label: server.Server(fake, host, root, label), **kwargs)
-        lines += made
-        return lines
+    def record(self, gid="g-1"):
+        return json.loads((debts.directory(self.home) / ("%s.json" % gid)).read_text())
 
-    def own(self, *ids):
-        return ok(room={"cpu": 8, "memory_mib": 16384, "disk_mib": 100000}, active_grants=len(ids),
-                  own=[{"grant_id": gid, "state": "running"} for gid in ids])
+    def sweep(self, transport, **kwargs):
+        return debts.sweep(self.home, lambda host, root, label: server.Server(transport, host, root, label), **kwargs)
+
+    def owed_run(self, **changes):
+        """A run whose release got no answer: its grant g-1 on vm1 (u@h1) is owed."""
+        code, report = self.run_with(FakeServer(self.clock, replies_with(release=SSH_DOWN, **changes)))
+        self.assertEqual(code, EXIT_INFRASTRUCTURE)
+        return report
 
 
 class ReleaseDebtTest(DebtCase):
-    def test_a_release_without_answer_is_a_debt_named_with_its_grant_and_expiry(self):
-        fake = FakeServer(self.clock, replies_with(release=SSH_DOWN))
-        code, report = self.run_with(fake)
-        self.assertEqual(code, EXIT_INFRASTRUCTURE)
+    def test_a_release_without_answer_is_a_debt_named_with_its_grant_and_latest_end(self):
+        report = self.owed_run()
         stage = self.failed(report)
         self.assertEqual(stage["name"], "release")
-        for part in ("g-1", "vm1", "ssh_failed", "10:30 UTC", "next progon command"):
+        for part in ("g-1", "vm1", "ssh_failed", "2026-11-29 10:30 UTC", "next progon command"):
             self.assertIn(part, stage["reason"])
-        self.assertEqual(self.debt_files(), ["g-1.json"])
+        self.assertEqual(self.debt_files(), ["g-1.json", "g-1.lock"])
         path = debts.directory(self.home) / "g-1.json"
         self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
-        record = json.loads(path.read_text())
-        self.assertEqual((record["token"], record["label"], record["expires"]),
-                         ("tok-SECRET-1", "vm1", calendar.timegm(time.strptime(LEASE, "%Y-%m-%dT%H:%M:%SZ"))))
-        self.assertNotIn("tok-SECRET-1", json.dumps(report))
-        self.assertEqual(report["meta"]["release_debt"]["grant_id"], "g-1")
+        self.assertEqual(stat.S_IMODE(debts.directory(self.home).stat().st_mode), 0o700)
+        record = self.record()
+        self.assertEqual((record["token"], record["label"], record["host"], record["root"]),
+                         ("tok-SECRET-1", "vm1", "u@h1", ROOT))
+        lease = calendar.timegm(time.strptime(LEASE, "%Y-%m-%dT%H:%M:%SZ"))
+        self.assertEqual(report["meta"]["release_debt"], {"grant_id": "g-1", "vm": "vm1", "kept": True,
+                                                          "expires": lease})
+        # the token is in the debt only: not in the report, the summary, the progress lines or the calls log
+        for text in (json.dumps(report), (self.run_dir / "summary.txt").read_text(), "\n".join(self.lines),
+                     (self.run_dir / "server" / "calls.log").read_text()):
+            self.assertNotIn("tok-SECRET-1", text)
 
     def test_a_released_grant_leaves_no_debt(self):
         code, _ = self.run_with(FakeServer(self.clock, replies_with()))
         self.assertEqual((code, self.debt_files()), (EXIT_GREEN, []))
 
-    def test_a_call_after_the_release_writes_no_debt_back(self):
-        # the final diagnostics follow the release: a settled debt stays gone, lock file and record; here start got
-        # no answer, so the grant has no lease and a later call would move its activation-based expiry
-        fake = FakeServer(self.clock, replies_with(start=SSH_DOWN))
-        ticks = iter(range(1_800_000_000, 1_800_000_000 + 10_000, 7))  # each reading a few seconds on
-        with mock.patch.object(debts.time, "time", lambda: next(ticks)):
-            code, _ = self.run_with(fake)
-        self.assertEqual(code, EXIT_INFRASTRUCTURE)
-        self.assertEqual(fake.commands()[-2:], ["release", "diagnostics"])
-        self.assertEqual(sorted(p.name for p in debts.directory(self.home).iterdir()), [])
-        # and an owed one is not rewritten either
-        fake = FakeServer(self.clock, replies_with(release=SSH_DOWN))
-        self.run_with(fake)
-        self.assertEqual(sorted(p.name for p in debts.directory(self.home).iterdir()), ["g-1.json", "g-1.lock"])
-
-    def test_a_later_command_releases_it_with_the_stored_token(self):
-        self.run_with(FakeServer(self.clock, replies_with(release=SSH_DOWN)))
-        later = FakeServer(self.clock, {"status": self.own("g-1"), "release": ok(state="released")})
-        lines = self.settle(later)
+    def test_a_later_command_releases_that_grant_with_its_token_and_no_other(self):
+        self.owed_run()
+        vms = VmModel()
+        vms.add("u@h1", "g-1", "tok-SECRET-1")
+        vms.add("u@h1", "g-other", "tok-other")
+        lines = self.sweep(vms)
+        self.assertEqual(vms.releases, [("u@h1", "g-1")])
+        self.assertEqual((vms.grants[("u@h1", "g-1")]["state"], vms.grants[("u@h1", "g-other")]["state"]),
+                         ("released", "running"))
         self.assertEqual(self.debt_files(), [])
-        self.assertEqual(later.commands(), ["status", "release"])
-        self.assertTrue(any("released grant g-1 on vm1" in line for line in lines), lines)
-        # the next sweep has nothing to do
-        again = FakeServer(self.clock, {"status": self.own()})
-        self.assertEqual((self.settle(again), again.commands()), ([], []))
+        self.assertEqual(len(lines), 1)
+        self.assertIn("g-1", lines[0])
+        again = VmModel()
+        self.assertEqual((self.sweep(again), again.releases), ([], []))
+
+    def test_a_grant_whose_cleanup_the_vm_left_pending_is_released_not_dropped(self):
+        # expired with its cleanup pending: no longer among the owner's grants, its objects still on the VM; the
+        # release finishes the cleanup and answers expired
+        self.owed_run()
+        vms = VmModel()
+        vms.add("u@h1", "g-1", "tok-SECRET-1", state="expired")
+        lines = self.sweep(vms)
+        self.assertEqual(vms.releases, [("u@h1", "g-1")])
+        self.assertEqual(self.debt_files(), [])
+        self.assertIn("(expired)", lines[0])
 
     def test_a_release_refused_again_stays_owed_until_one_answers(self):
-        self.run_with(FakeServer(self.clock, replies_with(release=SSH_DOWN)))
-        refusing = FakeServer(self.clock, {"status": self.own("g-1"), "release": SSH_DOWN})
-        lines = self.settle(refusing)
-        self.assertEqual(self.debt_files(), ["g-1.json"])
-        self.assertTrue(any("still to be released" in line and "10:30 UTC" in line for line in lines), lines)
-        taking = FakeServer(self.clock, {"status": self.own("g-1"), "release": ok(state="released")})
-        self.settle(taking)
-        self.assertEqual(self.debt_files(), [])
+        self.owed_run()
+        vms = VmModel()
+        vms.add("u@h1", "g-1", "tok-SECRET-1")
+        vms.down.add("u@h1")
+        lines = self.sweep(vms)
+        self.assertEqual(self.debt_files(), ["g-1.json", "g-1.lock"])
+        self.assertIn("still to be released", lines[0])
+        vms.down.clear()
+        self.sweep(vms)
+        self.assertEqual((self.debt_files(), vms.grants[("u@h1", "g-1")]["state"]), ([], "released"))
 
-    def test_a_grant_the_vm_no_longer_has_is_settled_without_a_release(self):
-        self.run_with(FakeServer(self.clock, replies_with(release=SSH_DOWN)))
-        gone = FakeServer(self.clock, {"status": self.own()})
-        self.assertEqual(self.settle(gone), [])
-        self.assertEqual((self.debt_files(), gone.commands()), ([], ["status"]))
-
-    def test_a_release_the_vm_already_did_settles_it(self):
+    def test_an_answer_that_the_vm_no_longer_has_it_settles_it(self):
         for code in ("grant_released", "grant_expired", "unknown_grant"):
             with self.subTest(code=code):
-                self.run_with(FakeServer(self.clock, replies_with(release=SSH_DOWN)))
-                answered = FakeServer(self.clock, {"status": self.own("g-1"), "release": fail(code, 4)})
-                self.settle(answered)
+                self.owed_run()
+                answered = FakeServer(self.clock, {"release": fail(code, 4)})
+                lines = self.sweep(answered)
                 self.assertEqual(self.debt_files(), [])
+                self.assertIn(code, lines[0])
 
-    def test_a_silent_vm_keeps_the_debt_until_its_grant_has_surely_expired(self):
-        self.run_with(FakeServer(self.clock, replies_with(release=SSH_DOWN)))
-        expires = json.loads((debts.directory(self.home) / "g-1.json").read_text())["expires"]
-        silent = FakeServer(self.clock, {"status": SSH_DOWN})
-        self.settle(silent, now=expires + 60)
-        self.assertEqual(self.debt_files(), ["g-1.json"])
-        lines = self.settle(silent, now=expires + debts.EXPIRY_MARGIN_SECONDS + 60)
-        self.assertEqual(self.debt_files(), [])
-        self.assertTrue(any("expired" in line for line in lines), lines)
+    def test_a_silent_vm_keeps_the_debt_whatever_the_time(self):
+        self.owed_run()
+        vms = VmModel()
+        vms.down.add("u@h1")
+        far = calendar.timegm(time.strptime(LEASE, "%Y-%m-%dT%H:%M:%SZ")) + 30 * 86400
+        lines = self.sweep(vms, now=lambda: far)
+        self.assertEqual(self.debt_files(), ["g-1.json", "g-1.lock"])
+        self.assertIn("expired on the VM by 2026-11-29 10:30 UTC", lines[0])
 
     def test_a_debt_a_live_process_holds_is_left_to_it(self):
-        self.run_with(FakeServer(self.clock, replies_with(release=SSH_DOWN)))
+        self.owed_run()
         path = debts.directory(self.home) / "g-1.lock"
         holder = subprocess.Popen([sys.executable, "-c", "import fcntl, sys, time; f = open(sys.argv[1]); "
                                    "fcntl.flock(f, fcntl.LOCK_EX); print('held', flush=True); time.sleep(60)",
@@ -141,147 +190,277 @@ class ReleaseDebtTest(DebtCase):
         self.addCleanup(holder.wait)
         self.addCleanup(holder.kill)
         self.assertEqual(holder.stdout.readline().strip(), "held")
-        later = FakeServer(self.clock, {"status": self.own("g-1"), "release": ok(state="released")})
-        self.settle(later)
-        self.assertEqual((self.debt_files(), later.commands()), (["g-1.json"], []))
+        vms = VmModel()
+        vms.add("u@h1", "g-1", "tok-SECRET-1")
+        self.sweep(vms)
+        self.assertEqual((vms.releases, self.debt_files()), ([], ["g-1.json", "g-1.lock"]))
+
+    def test_a_run_holds_its_debt_from_its_acquire_and_a_sweep_meanwhile_sends_nothing(self):
+        seen = {}
+        case = self
+
+        class Paused(FakeServer):
+            def run(fake, host, argv, stdin=None, stdout=None, timeout=60, interrupt=None):
+                if argv[2] == "image" and not seen:  # the first command after the acquire: another command sweeps
+                    vms = VmModel()
+                    vms.add("u@h1", "g-1", "tok-SECRET-1")
+                    seen["files"] = case.debt_files()
+                    seen["lines"] = case.sweep(vms)
+                    seen["releases"] = vms.releases
+                return FakeServer.run(fake, host, argv, stdin, stdout, timeout, interrupt)
+        code, _ = self.run_with(Paused(self.clock, replies_with()))
+        self.assertEqual(seen["files"], ["g-1.json", "g-1.lock"])  # written before anything else is asked
+        self.assertEqual((seen["lines"], seen["releases"]), ([], []))  # the run's own: not touched
+        self.assertEqual((code, self.debt_files()), (EXIT_GREEN, []))
 
     def test_a_client_that_died_holding_a_grant_leaves_a_debt_a_later_command_releases(self):
-        # a process acquires, writes and locks its debt, and is killed before its release
         child = (
             "import sys; sys.path[:0] = sys.argv[3:]\n"
             "from progon import debts, server\n"
-            "class S: label, host, root = 'vm1', 'u@h1', '/srv/progon'\n"
+            "class S: label, host, root = 'vm1', 'u@h1', %r\n"
             "g = server.Grant(S, 'g-9', 'tok-9', {'activation_deadline': '2026-11-29T10:05:00Z'})\n"
             "debts.Hold.open(sys.argv[1], S, g, 'demo-unit-9', 'agent')\n"
             "print('acquired', flush=True)\n"
-            "import time; time.sleep(60)\n")
+            "import time; time.sleep(60)\n" % ROOT)
         process = subprocess.Popen([sys.executable, "-c", child, str(self.home), "x", *sys.path],
                                    stdout=subprocess.PIPE, text=True)
         self.assertEqual(process.stdout.readline().strip(), "acquired")
         process.kill()
         process.wait()
-        later = FakeServer(self.clock, {"status": self.own("g-9"), "release": ok(state="released")})
-        lines = self.settle(later)
-        self.assertEqual(self.debt_files(), [])
-        self.assertTrue(any("released grant g-9" in line and "demo-unit-9" in line for line in lines), lines)
-        self.assertIn(("u@h1", "release"), later.calls)
+        vms = VmModel()
+        vms.add("u@h1", "g-9", "tok-9")
+        lines = self.sweep(vms)
+        self.assertEqual((vms.releases, self.debt_files()), ([("u@h1", "g-9")], []))
+        self.assertIn("demo-unit-9", lines[0])
 
-    def test_a_debt_that_cannot_be_read_is_left_as_it_is(self):
-        debts.directory(self.home).mkdir(parents=True)
-        (debts.directory(self.home) / "g-x.json").write_text("{not json")
-        lines = self.settle(FakeServer(self.clock, {}))
-        self.assertEqual(self.debt_files(), ["g-x.json"])
-        self.assertTrue(any("cannot be read" in line for line in lines), lines)
+    def test_a_record_cut_short_while_it_was_rewritten_is_still_released_and_both_copies_go(self):
+        self.owed_run()
+        base = debts.directory(self.home)
+        (base / "g-1.json.tmp").write_text(json.dumps(dict(self.record(), expires=1)))  # a rewrite that died
+        vms = VmModel()
+        vms.add("u@h1", "g-1", "tok-SECRET-1")
+        self.sweep(vms)
+        self.assertEqual((vms.releases, self.debt_files()), ([("u@h1", "g-1")], []))
+        # a first write that died before its rename: the temporary copy is the debt
+        (base / "g-2.json.tmp").write_text(json.dumps(dict(self.record_template(), grant_id="g-2")))
+        vms.add("u@h1", "g-2", "tok-SECRET-1")
+        self.sweep(vms)
+        self.assertEqual((vms.releases[-1], self.debt_files()), (("u@h1", "g-2"), []))
 
-    def test_a_debt_that_cannot_be_written_does_not_stop_the_run(self):
-        self.home.joinpath(debts.DIR).write_text("not a directory")
-        code, report = self.run_with(FakeServer(self.clock, replies_with()))
-        self.assertEqual((code, report["meta"]["cleanup"]), (EXIT_GREEN, "released"))
+    def record_template(self):
+        return {"grant_id": "g-1", "token": "tok-SECRET-1", "label": "vm1", "host": "u@h1", "root": ROOT,
+                "owner": "agent", "run_id": "r", "expires": None, "floor": None}
 
-    def test_the_run_settles_earlier_debts_before_it_asks_for_a_grant(self):
-        self.run_with(FakeServer(self.clock, replies_with(release=SSH_DOWN)))
-        replies = replies_with()
-        replies["status"] = [self.own("g-1"), ok(room={"cpu": 8, "memory_mib": 16384, "disk_mib": 100000},
-                                                active_grants=0, own=[])]
-        fake = FakeServer(self.clock, replies)
-        code, _ = self.run_with(fake)
-        self.assertEqual(code, EXIT_GREEN)
-        self.assertEqual(fake.commands()[:3], ["status", "release", "status"])
-        self.assertEqual(self.debt_files(), [])
+    def test_a_record_that_is_no_debt_is_left_and_the_others_are_released(self):
+        base = debts.directory(self.home)
+        base.mkdir(parents=True)
+        (base / "g-bad.json").write_text(json.dumps(dict(self.record_template(), grant_id="g-bad", owner=["x"])))
+        (base / "g-alias.json").write_text(json.dumps(dict(self.record_template(), grant_id="g-other")))
+        (base / "g-text.json").write_text("{not json")
+        (base / "g-ok.json").write_text(json.dumps(dict(self.record_template(), grant_id="g-ok")))
+        vms = VmModel()
+        vms.add("u@h1", "g-ok", "tok-SECRET-1")
+        lines = self.sweep(vms)
+        self.assertEqual(vms.releases, [("u@h1", "g-ok")])
+        self.assertEqual(sorted(p.name for p in base.glob("*.json")), ["g-alias.json", "g-bad.json", "g-text.json"])
+        self.assertEqual(sum("cannot be read" in line for line in lines), 3)
 
-    def test_a_start_whose_answer_is_lost_keeps_the_debt_past_the_runs_timeout(self):
+    def test_a_sweep_stops_within_its_budget_and_the_oldest_tried_go_first(self):
+        base = debts.directory(self.home)
+        base.mkdir(parents=True)
+        for index in range(5):
+            (base / ("g-%d.json" % index)).write_text(json.dumps(dict(self.record_template(), grant_id="g-%d" % index,
+                                                                      host="u@h%d" % index)))
+        ticks = Ticks()
+        silent = VmModel(ticks)
+        silent.down.update("u@h%d" % i for i in range(5))
+
+        class Slow:
+            def run(self, host, argv, **kwargs):
+                ticks.spent(kwargs.get("timeout", 60))  # a call that takes all it is given
+                return SSH_DOWN
+        lines = self.sweep(Slow(), budget=60, clock=ticks)
+        self.assertLessEqual(ticks.now, 60)  # never past the budget
+        left = [line for line in lines if "left for the next progon command" in line]
+        self.assertTrue(left)
+        tried = sorted((json.loads(p.read_text()).get("tried") or 0, p.name) for p in base.glob("*.json"))
+        untried_first = [name for t, name in tried if not t]
+        # the next sweep starts with the debts this one did not try
+        ticks2 = Ticks()
+        order = []
+
+        class Recording:
+            def run(self, host, argv, **kwargs):
+                order.append(argv[argv.index("--grant") + 1])
+                ticks2.spent(kwargs.get("timeout", 60))
+                return SSH_DOWN
+        self.sweep(Recording(), budget=60, clock=ticks2)
+        self.assertEqual(order[0] + ".json", untried_first[0])
+
+    def test_a_cancel_stops_the_sweep(self):
+        self.owed_run()
+        vms = VmModel()
+        vms.add("u@h1", "g-1", "tok-SECRET-1")
+        lines = self.sweep(vms, interrupted=lambda: True)
+        self.assertEqual((vms.releases, self.debt_files()), ([], ["g-1.json", "g-1.lock"]))
+        self.assertIn("left for the next progon command", lines[0])
+
+    def test_a_start_whose_answer_is_lost_keeps_the_latest_end_past_the_runs_timeout(self):
         for case, start in (("ssh", SSH_DOWN), ("timeout", "timeout")):
             with self.subTest(case=case):
-                fake = LosingServer(self.clock, replies_with(start=start, release=SSH_DOWN))
                 before = int(time.time())
-                code, report = self.run_with(fake)
+                code, report = self.run_with(LosingServer(self.clock, replies_with(start=start, release=SSH_DOWN)))
                 self.assertEqual(code, EXIT_INFRASTRUCTURE)
-                record = json.loads((debts.directory(self.home) / "g-1.json").read_text())
-                self.assertGreaterEqual(record["floor"], before + 60)  # the run's timeout_seconds
-                self.assertGreater(debts.expiry(record), before + 60 + debts.EXPIRY_MARGIN_SECONDS - 1)
-                later = FakeServer(self.clock, {"status": self.own("g-1"), "release": ok(state="released")})
-                self.settle(later)
+                end = report["meta"]["release_debt"]["expires"]
+                self.assertGreaterEqual(end, before + 60)  # the run's timeout_seconds after the start was asked
+                release = next(s for s in report["stages"] if s["name"] == "release")
+                self.assertIn(debts.when(end), release["reason"])
+                vms = VmModel()
+                vms.add("u@h1", "g-1", "tok-SECRET-1")
+                self.sweep(vms)
                 self.assertEqual(self.debt_files(), [])
 
     def test_the_expiry_follows_the_vms_deadlines(self):
         now = [1000]
-        srv = types.SimpleNamespace(label="vm1", host="u@h1", root="/srv/progon")
+        srv = types.SimpleNamespace(label="vm1", host="u@h1", root=ROOT)
         grant = server.Grant(srv, "g-e", "tok-e", {"activation_deadline": "1970-01-01T00:21:40Z"})  # 1300
         hold = debts.Hold.open(self.home, srv, grant, "r", "agent", now=lambda: now[0])
         self.assertEqual(hold.record["expires"], 1300)
         now[0] = 1100
         hold.observe("upload", {})  # every call before start renews the activation deadline
-        self.assertEqual(json.loads(hold.path.read_text())["expires"], 1400)
+        self.assertEqual(self.record("g-e")["expires"], 1400)
         hold.observe("start", {"lease_deadline": "1970-01-01T01:00:00Z"})
-        self.assertEqual(json.loads(hold.path.read_text())["expires"], 3600)
+        self.assertEqual(self.record("g-e")["expires"], 3600)
         now[0] = 5000
         hold.observe("wait", {})  # a started grant keeps its lease
-        self.assertEqual(json.loads(hold.path.read_text())["expires"], 3600)
-        record = hold.owe()
-        silent = FakeServer(self.clock, {"status": SSH_DOWN})
-        self.settle(silent, now=3600 + debts.EXPIRY_MARGIN_SECONDS - 1)
-        self.assertEqual(self.debt_files(), ["g-e.json"])
-        self.settle(silent, now=3600 + debts.EXPIRY_MARGIN_SECONDS + 1)
-        self.assertEqual(self.debt_files(), [])
-        self.assertEqual(stat.S_IMODE(debts.directory(self.home).stat().st_mode), 0o700)
-        self.assertEqual(record["grant_id"], "g-e")
+        self.assertEqual(self.record("g-e")["expires"], 3600)
+        hold.owe()
+        hold.observe("diagnostics", {})  # after the release: nothing is written back
+        self.assertEqual(self.record("g-e")["expires"], 3600)
 
-    def test_a_debt_is_asked_for_its_own_owner(self):
-        self.run_with(FakeServer(self.clock, replies_with(release=SSH_DOWN)))
-        later = OwnerServer(self.clock, {"status": self.own("g-1"), "release": ok(state="released")})
-        debts.sweep(self.home, "someone-else", lambda host, root, label: server.Server(later, host, root, label))
-        self.assertEqual(later.owners, ["agent"])
-        self.assertEqual(self.debt_files(), [])
-
-    def test_two_sweeps_settle_one_debt_once(self):
-        self.run_with(FakeServer(self.clock, replies_with(release=SSH_DOWN)))
-        inside, go = threading.Event(), threading.Event()
-        slow = BlockingServer(self.clock, {"status": self.own("g-1"), "release": ok(state="released")}, inside, go)
-        first = threading.Thread(target=self.settle, args=(slow,))
-        first.start()
-        self.assertTrue(inside.wait(10))
-        other = FakeServer(self.clock, {"status": self.own("g-1"), "release": ok(state="released")})
-        self.assertEqual(self.settle(other), [])  # the first holds the debt: nothing for this one
-        go.set()
-        first.join(10)
-        self.assertEqual((slow.commands().count("release"), other.commands()), (1, []))
+    def test_an_owed_record_is_not_rewritten_by_the_calls_after_the_release(self):
+        # start got no answer: no lease, so a later call would move the activation-based expiry
+        ticks = iter(range(1_800_000_000, 1_800_000_000 + 10_000, 7))
+        with mock.patch.object(debts.time, "time", lambda: next(ticks)):
+            fake = FakeServer(self.clock, replies_with(start=SSH_DOWN, release=SSH_DOWN))
+            self.run_with(fake)
+            before = self.record()
+        self.assertEqual(fake.commands()[-1], "diagnostics")
+        self.assertEqual(self.record(), before)
+        # the next run releases that debt first; its own grant, released, is not written back either
+        with mock.patch.object(debts.time, "time", lambda: next(ticks)):
+            self.run_with(FakeServer(self.clock, replies_with(start=SSH_DOWN)))
         self.assertEqual(self.debt_files(), [])
 
-    def test_a_sweep_past_its_budget_leaves_the_rest(self):
-        self.run_with(FakeServer(self.clock, replies_with(release=SSH_DOWN)))
-        ticks = iter([0, 100, 100, 100])
-        later = FakeServer(self.clock, {"status": self.own("g-1"), "release": ok(state="released")})
-        lines = debts.sweep(self.home, "agent", lambda host, root, label: server.Server(later, host, root, label),
-                            budget=60, clock=lambda: next(ticks))
-        self.assertEqual(self.debt_files(), ["g-1.json"])
-        self.assertTrue(any("left for the next progon command" in line for line in lines), lines)
+    def test_a_failed_update_keeps_the_earlier_record(self):
+        real = debts._write
+        calls = []
 
-    def test_status_settles_debts_and_keeps_its_json(self):
+        def failing(path, record):
+            calls.append(path.name)
+            if len(calls) > 1:
+                raise OSError(28, "No space left on device")
+            real(path, record)
+        with mock.patch.object(debts, "_write", failing):
+            self.owed_run()
+        self.assertEqual(self.record()["token"], "tok-SECRET-1")  # the first write's, released later
+        self.assertFalse((debts.directory(self.home) / "g-1.json.tmp").exists())
+
+    def test_a_debt_that_cannot_be_kept_says_so_and_names_the_operators_way(self):
+        self.home.joinpath(debts.DIR).write_text("not a directory")
+        report = self.owed_run()
+        reason = self.failed(report)["reason"]
+        self.assertIn("no release debt could be kept", reason)
+        self.assertIn("release --grant", reason)
+        self.assertFalse(report["meta"]["release_debt"]["kept"])
+        self.home.joinpath(debts.DIR).unlink()
+        code, report = self.run_with(FakeServer(self.clock, replies_with()))
+        self.assertEqual((code, report["meta"]["cleanup"]), (EXIT_GREEN, "released"))
+
+    def test_a_debt_written_under_a_permissive_umask_is_still_the_users_alone(self):
+        child = (
+            "import os, sys; sys.path[:0] = sys.argv[2:]\n"
+            "os.umask(0)\n"
+            "from progon import debts, server\n"
+            "class S: label, host, root = 'vm1', 'u@h1', '/r'\n"
+            "g = server.Grant(S, 'g-u', 'tok-u', {'activation_deadline': '2026-11-29T10:05:00Z'})\n"
+            "h = debts.Hold.open(sys.argv[1], S, g, 'r', 'agent')\n"
+            "h.observe('upload', {})\n"
+            "h.owe()\n")
+        subprocess.run([sys.executable, "-c", child, str(self.home), *sys.path], check=True)
+        base = debts.directory(self.home)
+        self.assertEqual({p.name: stat.S_IMODE(p.stat().st_mode) for p in base.iterdir()},
+                         {"g-u.json": 0o600, "g-u.lock": 0o600})
+        self.assertEqual(stat.S_IMODE(base.stat().st_mode), 0o700)
+
+    def test_the_run_settles_earlier_debts_before_it_asks_for_a_grant(self):
+        self.owed_run()
+        replies = replies_with()
+        fake = FakeServer(self.clock, replies)
+        code, _ = self.run_with(fake)
+        self.assertEqual(code, EXIT_GREEN)
+        self.assertEqual(fake.commands()[0], "release")  # the old grant, before the VMs are asked for room
+        self.assertIn("tok-SECRET-1", fake.argv_of_release[0])
+        self.assertIn("g-1", fake.argv_of_release[0])
+        self.assertEqual(self.debt_files(), [])
+
+    def test_status_list_and_wait_settle_debts_after_their_arguments_and_keep_their_output(self):
         from progon import cli
-        self.run_with(FakeServer(self.clock, replies_with(release=SSH_DOWN)))
-        later = FakeServer(self.clock, {"status": self.own("g-1"), "release": ok(state="released")})
-        out, err = io.StringIO(), io.StringIO()
+        for argv, code in ((["status", "--json", "demo-unit-1"], 0), (["list"], 0), (["wait", "demo-unit-1"], None)):
+            with self.subTest(argv=argv):
+                self.owed_run()
+                vms = VmModel()
+                vms.add("u@h1", "g-1", "tok-SECRET-1")
+                out, err = io.StringIO(), io.StringIO()
+                with mock.patch.object(cli, "load_config", return_value=self.config), \
+                        mock.patch.object(server, "local_transport", return_value=vms), \
+                        mock.patch("sys.stdout", out), mock.patch("sys.stderr", err):
+                    result = cli.main(argv)
+                if argv[0] == "status":
+                    json.loads(out.getvalue())
+                if code is not None:
+                    self.assertEqual(result, code)
+                self.assertIn("released grant g-1", err.getvalue())
+                self.assertEqual((vms.releases, self.debt_files()), ([("u@h1", "g-1")], []))
+        # a usage error comes first, and no VM is asked
+        self.owed_run()
+        vms = VmModel()
         with mock.patch.object(cli, "load_config", return_value=self.config), \
-                mock.patch.object(server, "local_transport", return_value=later), \
-                mock.patch("sys.stdout", out), mock.patch("sys.stderr", err):
-            cli.main(["status", "--json", "demo-unit-1"])
-        json.loads(out.getvalue())
-        self.assertIn("released grant g-1", err.getvalue())
-        self.assertEqual(self.debt_files(), [])
+                mock.patch.object(server, "local_transport", return_value=vms), \
+                mock.patch("sys.stdout", io.StringIO()), mock.patch("sys.stderr", io.StringIO()):
+            self.assertEqual(cli.main(["list", "--limit", "0"]), 64)
+        self.assertEqual(vms.releases, [])
 
-    def test_a_reclaimed_grant_whose_release_failed_is_a_debt_too(self):
+    def test_a_reclaimed_grant_whose_release_failed_is_a_debt_a_later_command_releases(self):
         class Srv:
-            label, host, root = "vm2", "u@h2", "/srv/progon"
+            label, host, root = "vm2", "u@h2", ROOT
 
             def acquire(self, request):
-                return server.Grant(self, "g-r", "tok-r", {"activation_deadline": "2026-11-29T10:05:00Z"})
+                return server.Grant(self, "g-r", "tok-r-new", {"activation_deadline": "2026-11-29T10:05:00Z"})
 
             def call(self, command, args=(), **kwargs):
                 raise server.ServerError("vm2", command, server.SSH_FAILED, "down")
         srv = Srv()
         result = server.reclaim(srv, {}, hold=lambda grant: debts.Hold.open(self.home, srv, grant, "demo-unit-1", "agent"))
         self.assertEqual(result["outcome"], server.RECLAIM_FAILED)
-        self.assertEqual(self.debt_files(), ["g-r.json"])
+        vms = VmModel()
+        vms.add("u@h2", "g-r", "tok-r-new")  # the token of the latest acquire reply
+        self.sweep(vms)
+        self.assertEqual((vms.releases, vms.grants[("u@h2", "g-r")]["state"], self.debt_files()),
+                         ([("u@h2", "g-r")], "released", []))
+
+    def test_a_reclaim_the_vm_answers_ended_leaves_no_debt(self):
+        class Srv:
+            label, host, root = "vm2", "u@h2", ROOT
+
+            def acquire(self, request):
+                return server.Grant(self, "g-r", "tok-r", {})
+
+            def call(self, command, args=(), **kwargs):
+                raise server.ServerError("vm2", command, "grant_released", "released")
+        srv = Srv()
+        server.reclaim(srv, {}, hold=lambda grant: debts.Hold.open(self.home, srv, grant, "r", "agent"))
+        self.assertEqual(self.debt_files(), [])
 
 
 class LosingServer(FakeServer):
@@ -291,30 +470,6 @@ class LosingServer(FakeServer):
         if argv[2] in self.replies and self.replies[argv[2]] == ["timeout"]:
             self.calls.append((host, argv[2]))
             raise subprocess.TimeoutExpired(argv, timeout)
-        return super().run(host, argv, stdin, stdout, timeout, interrupt)
-
-
-class OwnerServer(FakeServer):
-    def __init__(self, clock, replies):
-        super().__init__(clock, replies)
-        self.owners = []
-
-    def run(self, host, argv, stdin=None, stdout=None, timeout=60, interrupt=None):
-        if argv[2] == "status":
-            self.owners.append(argv[argv.index("--owner") + 1])
-        return super().run(host, argv, stdin, stdout, timeout, interrupt)
-
-
-class BlockingServer(FakeServer):
-    """Stops in its first call until `go`, having said it is `inside`."""
-
-    def __init__(self, clock, replies, inside, go):
-        super().__init__(clock, replies)
-        self.inside, self.go = inside, go
-
-    def run(self, host, argv, stdin=None, stdout=None, timeout=60, interrupt=None):
-        self.inside.set()
-        self.go.wait(10)
         return super().run(host, argv, stdin, stdout, timeout, interrupt)
 
 

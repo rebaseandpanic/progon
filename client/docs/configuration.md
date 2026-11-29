@@ -245,10 +245,11 @@ update.
   estimate) and its `<grant_id>.lock`, written right after a grant is acquired and held by the run while the
   grant is its own; removed when its release succeeds. A grant whose release failed (the VM did not answer) or
   whose client died keeps its debt: the next `progon <project> <kind>`, `status`, `list` or `wait` on this
-  machine asks the VM (`status` of the debt's owner) and releases it with its token, or drops it when the VM no
-  longer has it; one stderr line says what it did. A debt whose VM does not answer is kept until the grant has
-  surely expired (its lease or activation deadline, plus an hour), then dropped. A sweep takes at most a minute;
-  what is left waits for the next command.
+  machine sends the grant's release with its token (a release finishes a cleanup the VM left pending too) and
+  drops the debt when the VM answers, released or no longer there; one stderr line per debt says what it did. A
+  debt whose VM does not answer is kept, whatever the time, until it does. A sweep starts no release past about
+  a minute (none with less than 15 s left, none longer than what is left); what is left waits for the next command,
+  the debts tried longest ago first; a cancel stops it.
   A client that dies between the acquire's answer and the first write of the debt leaves none: that grant expires
   at its activation deadline on the VM.
 - `<home>/state/<project>/<kind>/` — the incremental state of mutation tools,

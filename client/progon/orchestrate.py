@@ -212,8 +212,6 @@ def supervise(config, run_dir, emit, transport=None, clock=time):
     started = clock.monotonic()
     store.update_state(run_dir, status="running", pid=os.getpid(), pid_identity=store.process_identity(os.getpid()),
                        started=time.time())
-    # grants earlier runs here could not release: freed before this run asks for one (progon.debts)
-    debts.settle(config, transport)
     report = model.new_report({
         "run_id": plan["run_id"], "project": plan["project"], "kind": plan["kind"], "adapter": plan["adapter"],
         "selection": plan["selection_text"], "snapshot": plan["snapshot"], "progon_version": VERSION,
@@ -240,6 +238,9 @@ def supervise(config, run_dir, emit, transport=None, clock=time):
     previous = {sig: signal.signal(sig, on_signal) for sig in (signal.SIGINT, signal.SIGTERM)}
     try:
         try:
+            # grants earlier runs here could not release, freed before this run asks for one (progon.debts); a cancel
+            # meanwhile stops it, and the run ends as cancelled
+            debts.settle(config, transport, interrupted=lambda: terminate["requested"])
             config.require_vm()
             if transport is None:
                 transport = server.SshTransport(server.load_environment(config.env_script))
@@ -389,13 +390,12 @@ def _run_remote(config, transport, run_dir, plan, emit, terminate, started, cloc
         _run_grant(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, started, clock, log, netrc)
     finally:
         outcome["cleanup"] = _release(grant, emit, clock)
-        if debt is not None:
-            if outcome["cleanup"].startswith(RELEASE_FAILED):
-                record = debt.owe()
-                outcome["release_debt"] = {"grant_id": grant.grant_id, "vm": chosen.label,
-                                           "expires": record.get("expires")}
-            else:
-                debt.settle()
+        if outcome["cleanup"].startswith(RELEASE_FAILED):
+            record = debt.owe() if debt is not None else None
+            outcome["release_debt"] = {"grant_id": grant.grant_id, "vm": chosen.label, "kept": record is not None,
+                                       "expires": debts.latest_end(record) if record is not None else None}
+        elif debt is not None:
+            debt.settle()
         try:
             # After the release: it records the last state of every container it removes, OOM kills included, so
             # this read is the whole request, also after a failed start (protocol §diagnostics allows it after release).
@@ -765,14 +765,16 @@ def _finalize(report, run_dir, plan, adapter, outcome, cancelled, activity=None,
     if cleanup.startswith(RELEASE_FAILED):
         # The grant may still hold containers, images or disk on the VM: not a verdict the tests can make green.
         debt = report["meta"].get("release_debt") or {}
-        expires = (" until it expires by %s UTC" % time.strftime("%H:%M", time.gmtime(debt["expires"]))
-                   if debt.get("expires") else "")
+        gid, vm = report["meta"].get("grant_id") or "?", report["meta"].get("vm") or "?"
+        expires = " until it expires by %s at the latest" % debts.when(debt["expires"]) if debt.get("expires") else ""
+        if debt.get("kept", True):
+            then = "the next progon command here (a run, status, list, wait) asks the VM to release it"
+        else:
+            then = "no release debt could be kept here: the VM's operator releases it (release --grant ID --force)"
         report["stages"].append(model.new_stage(
-            "release", "fail", ("the grant %s on %s was not released (%s): its resources may remain on the VM%s; "
-                                "the next progon command here (a run, status, list, wait) releases it; the run "
-                                "directory is kept" % (report["meta"].get("grant_id") or "?",
-                                                       report["meta"].get("vm") or "?",
-                                                       cleanup[len(RELEASE_FAILED):].strip(), expires))[:REASON_MAX],
+            "release", "fail", ("the grant %s on %s was not released (%s): its resources may remain on the VM%s; %s; "
+                                "the run directory is kept" % (gid, vm, cleanup[len(RELEASE_FAILED):].strip(), expires,
+                                                               then))[:REASON_MAX],
             run_dir / CALLS_LOG if (run_dir / CALLS_LOG).is_file() else None))
     broker = diagnostics.digest(Path(run_dir) / DIAGNOSTICS_FILE)
     if broker is None and live_broker:
