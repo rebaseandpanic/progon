@@ -637,8 +637,11 @@ def _identity(mutant, by_name):
 
 
 def _name_file(name):
-    """The file the mutmut adapter makes of a mutant's name when the tool gives it no place."""
-    return name.split(".x_")[0].replace(".", "/") + ".py"
+    """The file the mutmut adapter makes of a mutant's name when mutmut's data names none: the components before the
+    last one that starts with `x_` or `xǁ`."""
+    parts = name.split(".")
+    last = max((i for i, part in enumerate(parts) if part.startswith(("x_", "xǁ"))), default=len(parts))
+    return "/".join(parts[:last]) + ".py"
 
 
 def _mutmut_places(report, located_path):

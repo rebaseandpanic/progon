@@ -1,7 +1,10 @@
 # mutmut over client/tests/samples/python-mutation (calc/core.py), the same design; mutmut does not negate a comparison,
 # it moves its boundary, so clamp's mutants (lines 2, 4) survive; sign's `return 1` (line 11) as `return 2` is killed by
-# sign(5) == 1; `v > 0` (line 10) survives; undetected mutants may only be on lines 2, 4, 10, 12, 14 and Meter.over's
-# `>` (22, its boundary 3 is never tested). With the pattern calc.core.x_sign* (sign only), clamp has no mutant.
+# sign(5) == 1; `v > 0` (line 10) survives; Meter.__init__'s `self.limit = limit` (19) as None is killed by test_meter;
+# undetected mutants may only be on lines 2, 4, 10, 12, 14, Meter.over's `>` (22, its boundary 3 is never tested), the
+# untested scale (its nested `times`, 28, and 30) and twice (62, after its @overload declarations), and cap_twice's
+# boundaries and constants (42-45: 20 is the only value tested). countdown's `n -= 1` (36) as `n = 1` loops for ever and
+# times out. Every mutant has its place, killed ones too. With the pattern calc.core.x_sign* (sign only), nothing else.
 project = "mutmut"
 
 [[row]]
@@ -10,24 +13,20 @@ args = ["--full"]
 verdict = "GREEN"
 exit = 0
 versions = ["Python", "mutmut", "pytest"]
-functions = { "calc.core.x_clamp" = "calc/core.py:1-6", "calc.core.x_sign" = "calc/core.py:9-14", "calc.core.xǁMeterǁ__init__" = "calc/core.py:18-19", "calc.core.xǁMeterǁover" = "calc/core.py:21-22" }
+functions = { "calc.core.x_clamp" = "calc/core.py:1-6", "calc.core.x_sign" = "calc/core.py:9-14", "calc.core.xǁMeterǁ__init__" = "calc/core.py:18-19", "calc.core.xǁMeterǁover" = "calc/core.py:21-22", "calc.core.x_scale" = "calc/core.py:26-30", "calc.core.x_countdown" = "calc/core.py:33-38", "calc.core.x_cap_twice" = "calc/core.py:41-47", "calc.core.x_twice" = "calc/core.py:61-62" }
 killed_names = ["calc.core.x_sign__mutmut_*"]
-killed_lines = ["calc/core.py:11"]
+killed_lines = ["calc/core.py:11", "calc/core.py:19"]
+timeout_lines = ["calc/core.py:36"]
 survived_lines = ["calc/core.py:10"]
-survived_allowed = ["calc/core.py:2", "calc/core.py:4", "calc/core.py:10", "calc/core.py:12", "calc/core.py:14", "calc/core.py:22"]
+survived_allowed = ["calc/core.py:2", "calc/core.py:4", "calc/core.py:10", "calc/core.py:12", "calc/core.py:14", "calc/core.py:22", "calc/core.py:28", "calc/core.py:30", "calc/core.py:42", "calc/core.py:43", "calc/core.py:44", "calc/core.py:45", "calc/core.py:62"]
 [row.statuses]
 Killed = { min = 1 }
 Survived = { min = 1 }
+Timeout = { min = 1 }
+NoCoverage = { min = 1 }
 CompileError = { max = 0 }
 RuntimeError = { max = 0 }
 Pending = { max = 0 }
-[row.known]
-reason = "killed mutmut mutants are reported without a place (line 0)"
-mismatches = [
-    "killed_lines: no Killed mutant on calc/core.py:11",
-    "mutmut places: calc.core.x_sign Killed mutants the tool gives no place, reported at line 0 of the file its name makes",
-    "mutmut places: calc.core.xǁMeterǁ__init__ Killed mutants the tool gives no place, reported at line 0 of the file its name makes",
-]
 
 [[row]]
 kind = "mutation"
@@ -35,7 +34,7 @@ args = ["calc.core.x_sign*"]
 verdict = "GREEN"
 exit = 0
 versions = ["Python", "mutmut", "pytest"]
-functions = { "calc.core.x_clamp" = "calc/core.py:1-6", "calc.core.x_sign" = "calc/core.py:9-14", "calc.core.xǁMeterǁ__init__" = "calc/core.py:18-19", "calc.core.xǁMeterǁover" = "calc/core.py:21-22" }
+functions = { "calc.core.x_clamp" = "calc/core.py:1-6", "calc.core.x_sign" = "calc/core.py:9-14", "calc.core.xǁMeterǁ__init__" = "calc/core.py:18-19", "calc.core.xǁMeterǁover" = "calc/core.py:21-22", "calc.core.x_scale" = "calc/core.py:26-30", "calc.core.x_countdown" = "calc/core.py:33-38", "calc.core.x_cap_twice" = "calc/core.py:41-47", "calc.core.x_twice" = "calc/core.py:61-62" }
 selection = "calc.core.x_sign*"
 scope_names = ["calc.core.x_sign__mutmut_*"]
 killed_names = ["calc.core.x_sign__mutmut_*"]
@@ -49,11 +48,5 @@ Survived = { min = 1 }
 CompileError = { max = 0 }
 RuntimeError = { max = 0 }
 Pending = { max = 0 }
-[row.known]
-reason = "killed mutmut mutants are reported without a place (line 0)"
-mismatches = [
-    "killed_lines: no Killed mutant on calc/core.py:11",
-    "mutmut places: calc.core.x_sign Killed mutants the tool gives no place, reported at line 0 of the file its name makes",
-]
 
 # --full: the first row (a mutation run without arguments is the default diff, e2e/expect/mutmut-since.toml).
