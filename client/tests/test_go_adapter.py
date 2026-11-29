@@ -186,3 +186,32 @@ class NarrowingTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PlaceFromRootTest(unittest.TestCase):
+    """A failure's place is a path from the repository root, whatever `go test` printed: an assertion at its file
+    name in the package directory, a compiler error relative to the directory go test ran in, a panic's frame
+    absolute. Real output of tests/samples/go-work (a go.work over the modules svc and lib), run from the root
+    (`./svc/... ./lib/...`) and from lib (`./...`), with the listing the runner keeps (packages.tsv, workdir.txt)."""
+
+    def places(self, report):
+        tests, _, _ = GoAdapter().collect(FIXTURES / report, {}, {})
+        return {t["name"]: (t.get("filePath"), t.get("line")) for t in tests if t["status"] != model.PASSED
+                and model.is_counted(t)}
+
+    def test_every_place_is_from_the_repository_root(self):
+        # handler_test.go: t.Errorf at line 13, the subtest's t.Error at 19, t.Skip at 22; util_test.go: the nil map
+        # write at 7; broken_test.go: the undefined call at 6.
+        self.assertEqual(self.places("work-report"), {
+            "TestGreetFails": ("svc/handler/handler_test.go", 13),
+            "TestTable/bad": ("svc/handler/handler_test.go", 19),
+            "TestSkipped": ("svc/handler/handler_test.go", 22),
+            "TestPanics": ("lib/util/util_test.go", 7),
+            "(build)": ("lib/broken/broken_test.go", 6),
+        })
+
+    def test_from_a_module_directory_too(self):
+        self.assertEqual(self.places("work-sub-report"), {
+            "TestPanics": ("lib/util/util_test.go", 7),
+            "(build)": ("lib/broken/broken_test.go", 6),
+        })

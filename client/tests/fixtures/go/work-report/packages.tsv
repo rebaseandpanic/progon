@@ -1,0 +1,3 @@
+example.com/svc/handler	/work/repo/svc/handler
+example.com/lib/broken	/work/repo/lib/broken
+example.com/lib/util	/work/repo/lib/util

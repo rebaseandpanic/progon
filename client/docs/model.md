@@ -100,7 +100,7 @@ Test records follow [CTRF](https://ctrf.io) test objects. Every record has
 | `suite` | list of suite names, outermost first (Go: `[package]`) |
 | `message` | assertion lines, compiler errors, or the panic line; for a skipped test, the tool's skip reason (Go and pytest keep its `file:line:`), absent when the report records none (Jest, a bare JUnit `<skipped/>`) |
 | `trace` | the stack or details the tool reports: for Go a panic or timeout reduced to the panic header and the test's own goroutines; Jest, TRX and JUnit also give it for an ordinary failure |
-| `filePath`, `line` | first assertion location, or the first stack frame inside the snapshot, when known |
+| `filePath`, `line` | first assertion location, or the first stack frame inside the snapshot, when known; `filePath` is a path from the repository root (of the source at `dest = "."`) |
 | `rawStatus` | the tool's status, or one progon sets: `timeout`, `build-failed`, `package-failed`, `file-failed`, `crashed`, `incomplete`, `count-mismatch`, `no-tests`, `no-report`, `skipped` (made a failure by `skipped = "fail"`), `initial-run` (failed in a mutation tool's initial test run), `flaky` (passed after a failed attempt), `todo` (a Node todo test, counted as passed) |
 | `extra.output` | the last output lines of the test (Go: up to 50, without a goroutine dump) |
 | `extra.parent`, `extra.hasChildren`, `extra.descendantFailed` | the subtest tree (Go) |

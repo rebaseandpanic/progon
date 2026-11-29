@@ -1,6 +1,7 @@
 """Go stack adapter: `go test -json`, parsed from the test2json event stream."""
 
 import json
+import posixpath
 import re
 from pathlib import Path
 
@@ -10,6 +11,11 @@ from .base import Adapter, check_allowed, quote, resource_text, split_flag
 
 STREAM_FILE = "test.jsonl"
 STDERR_FILE = "stderr.txt"
+# Where each package of the run is (`go list`: import path, directory) and where `go test` ran (`pwd`): a place
+# `go test` prints relative to a package or to its own directory becomes a path from the repository root.
+PACKAGES_FILE = "packages.tsv"
+WORKDIR_FILE = "workdir.txt"
+REPO_ROOT = "/work/repo"
 
 # Flags a profile may let callers pass through, and whether each takes a value.
 KNOWN_FLAGS = {"-run": True, "-skip": True, "-count": True, "-short": False, "-tags": True, "-race": False,
@@ -135,10 +141,14 @@ class GoAdapter(Adapter):
             argv += ["-p", profile.options["parallel"]]
         argv += profile.options["flags"] + selection["flags"] + selection["packages"]
         report = ctx.report_dir
+        listing = ["go", "list", "-e", "-f", "{{.ImportPath}}\t{{.Dir}}"] + selection["packages"]
         return "\n".join([
             'mkdir -p "%s"' % report,
             "{ %s 2>\"%s/stderr.txt\"; printf '%%s\\n' \"$?\" > \"%s\"; } | progon_progress > \"%s/test.jsonl\""
             % (quote(argv), report, ctx.exit_file, report),
+            # Places: where the packages are and where go test ran; a listing that fails leaves the places as printed.
+            'pwd > "%s/%s"' % (report, WORKDIR_FILE),
+            '%s > "%s/%s" 2>/dev/null || :' % (quote(listing), report, PACKAGES_FILE),
         ])
 
     def progress_awk(self):
@@ -161,7 +171,58 @@ class GoAdapter(Adapter):
                     if isinstance(event, dict):
                         events.append(event)
         stderr_text = stderr.read_text(errors="replace") if stderr.is_file() else ""
-        return parse_events(events, stderr_text), [], None
+        tests = parse_events(events, stderr_text)
+        place_from_root(tests, _package_dirs(Path(report_dir) / PACKAGES_FILE), _workdir(Path(report_dir) / WORKDIR_FILE))
+        return tests, [], None
+
+
+def _repo_relative(path):
+    """`path` (absolute, in the runner) relative to the repository root, or None outside it."""
+    path = posixpath.normpath(path)
+    if path == REPO_ROOT:
+        return ""
+    return path[len(REPO_ROOT) + 1:] if path.startswith(REPO_ROOT + "/") else None
+
+
+def _package_dirs(path):
+    """{import path: directory from the repository root} of `go list`'s listing; {} without one."""
+    dirs = {}
+    if path.is_file():
+        for line in path.read_text(errors="replace").splitlines():
+            package, _, directory = line.partition("\t")
+            relative = _repo_relative(directory.strip()) if directory.strip() else None
+            if package and relative is not None:
+                dirs[package] = relative
+    return dirs
+
+
+def _workdir(path):
+    """The directory go test ran in, from the repository root; None when not recorded."""
+    if not path.is_file():
+        return None
+    return _repo_relative(path.read_text(errors="replace").strip())
+
+
+def place_from_root(tests, package_dirs, workdir):
+    """Make every test's place a path from the repository root. `go test` prints an assertion (t.Error, t.Fatal,
+    t.Skip, in a subtest too) at the file's name in its package's directory, and a compiler error relative to the
+    directory it ran in; a panic's frame is already absolute (made relative to the root when read). Without the
+    listing (an older run) a place stays as printed."""
+    for test in tests:
+        file_path = test.get("filePath")
+        if not file_path:
+            continue
+        if file_path.startswith("/"):
+            relative = _repo_relative(file_path)
+            if relative:
+                test["filePath"] = relative
+            continue
+        package = (test.get("extra") or {}).get("package") or (test.get("suite") or [""])[0]
+        if test.get("rawStatus") == "build-failed":
+            if workdir is not None:
+                test["filePath"] = posixpath.normpath(posixpath.join(workdir, file_path))
+        elif "/" not in file_path and package in package_dirs:
+            test["filePath"] = posixpath.join(package_dirs[package], file_path) if package_dirs[package] else file_path
 
 
 class _Test:
