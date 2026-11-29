@@ -1,0 +1,11 @@
+# calc.core.x_scale__mutmut_1: no tests
+--- calc/core.py
++++ calc/core.py
+@@ -1,6 +1,6 @@
+ # A comment right above a function: mutmut's diff of it starts here.
+ def scale(v, factor):
+     def times(x):
+-        return x * factor
++        return x / factor
+ 
+     return times(v)

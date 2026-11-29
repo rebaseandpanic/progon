@@ -1,0 +1,10 @@
+# calc.core.x_sign__mutmut_2: survived
+--- calc/core.py
++++ calc/core.py
+@@ -1,5 +1,5 @@
+ def sign(v):
+-    if v > 0:
++    if v > 1:
+         return 1
+     if v < 0:
+         return -1

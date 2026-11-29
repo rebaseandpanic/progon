@@ -202,7 +202,10 @@ class MutmutAdapter(MutationAdapter):
         located = {}
         path = report_dir / LOCATED
         if path.is_file() and path.stat().st_size:
-            located = json.loads(path.read_text())
+            try:
+                located = json.loads(path.read_text())
+            except ValueError:
+                located = {}  # the helper stopped half way; every mutant is then without a place, and says so
         targets = (selection or {}).get("targets") or []
         mutants = []
         for line in results.read_text(errors="replace").splitlines():
@@ -221,12 +224,21 @@ class MutmutAdapter(MutationAdapter):
         result = {"tool": "mutmut", "mutants": mutants}
         since = (selection or {}).get("since")
         if since:
-            result["notes"] = ["mutmut: --since %s: the mutants of the %s(s) with changed lines (%d name pattern(s))"
+            result.setdefault("notes", [])
+            result["notes"] += ["mutmut: --since %s: the mutants of the %s(s) with changed lines (%d name pattern(s))"
                                % (since["ref"], since.get("granularity", "function"), len(targets))]
             result["notes"] += ["mutmut: " + note for note in since.get("notes") or []]
             if NOTHING_MATCHES in read_stream(report_dir / STREAM):
                 result["notes"].append("mutmut: no mutant matches the changed functions: they are outside mutmut's "
                                        "source_paths, or hold no mutable code")
+        # A measured mutant without a line is said, not shown at line 0 as if it had one.
+        unlocated = [m["id"] for m in mutants if m["status"] != "Pending" and not (located.get(m["id"]) or {}).get("line")]
+        if unlocated:
+            reason = ((located.get(unlocated[0]) or {}).get("unlocated")
+                      or _first_line(report_dir / "locate-errors.txt") or "the place helper wrote nothing for it")
+            result.setdefault("notes", []).append("mutmut: %d measured mutant(s) without a source line (%s%s): %s; details in %s"
+                               % (len(unlocated), ", ".join(unlocated[:3]), ", ..." if len(unlocated) > 3 else "",
+                                  reason, "locate-errors.txt"))
         return tests, [], result
 
 
@@ -234,10 +246,19 @@ PYTEST_FAILED_RE = re.compile(r"^(?:FAILED|ERROR) (\S+?)(?:::(\S+))?(?: - (.*))?
 
 
 def module_file(name):
-    """The file a mutant name points at when its place is not known: its module path (`pkg.mod.x_f__mutmut_1`,
-    `pkg.mod.xǁCǁm__mutmut_1` → `pkg/mod.py`)."""
-    module = re.split(r"\.x[_ǁ]", name, 1)[0]
-    return module.replace(".", "/") + ".py"
+    """The file a mutant name points at when mutmut's data does not name it: its module path, the components before
+    the last one that starts with `x_` or `xǁ` (`pkg.x_tools.x_f__mutmut_1` → `pkg/x_tools.py`), as mutmut reads its
+    own names. mutmut leaves `__init__` and a leading `src` out of a name, so this is a guess for those."""
+    parts = name.split(".")
+    last = max((i for i, part in enumerate(parts) if part.startswith(("x_", "xǁ"))), default=len(parts))
+    return "/".join(parts[:last]) + ".py"
+
+
+def _first_line(path):
+    try:
+        return next((line for line in Path(path).read_text(errors="replace").splitlines() if line.strip()), None)
+    except OSError:
+        return None
 
 
 def initial_failures(text):

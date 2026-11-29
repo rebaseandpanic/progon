@@ -1,0 +1,10 @@
+# calc.core.x_clamp__mutmut_1: survived
+--- calc/core.py
++++ calc/core.py
+@@ -1,5 +1,5 @@
+ def clamp(v, lo, hi):
+-    if v < lo:
++    if v <= lo:
+         return lo
+     if v > hi:
+         return hi

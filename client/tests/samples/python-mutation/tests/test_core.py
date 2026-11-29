@@ -16,3 +16,14 @@ def test_sign_weak():
 def test_meter():
     from calc.core import Meter
     assert Meter(3).over(5)
+
+
+def test_countdown():
+    # A mutant that makes the loop endless ends as a timeout.
+    from calc.core import countdown
+    assert countdown(3) == 3
+
+
+def test_cap_twice():
+    from calc.core import cap_twice
+    assert cap_twice(20) == 10

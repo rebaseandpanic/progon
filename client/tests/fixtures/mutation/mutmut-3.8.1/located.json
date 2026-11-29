@@ -1,0 +1,218 @@
+{
+ "calc.core.x_cap_twice__mutmut_1": {
+  "file": "calc/core.py",
+  "line": 42,
+  "replacement": "if v >= 10:",
+  "source": "if v > 10:"
+ },
+ "calc.core.x_cap_twice__mutmut_10": {
+  "file": "calc/core.py",
+  "line": 46,
+  "replacement": "v = None",
+  "source": "v = 10"
+ },
+ "calc.core.x_cap_twice__mutmut_11": {
+  "file": "calc/core.py",
+  "line": 46,
+  "replacement": "v = 11",
+  "source": "v = 10"
+ },
+ "calc.core.x_cap_twice__mutmut_2": {
+  "file": "calc/core.py",
+  "line": 42,
+  "replacement": "if v > 11:",
+  "source": "if v > 10:"
+ },
+ "calc.core.x_cap_twice__mutmut_3": {
+  "file": "calc/core.py",
+  "line": 43,
+  "replacement": "v = None",
+  "source": "v = 10"
+ },
+ "calc.core.x_cap_twice__mutmut_4": {
+  "file": "calc/core.py",
+  "line": 43,
+  "replacement": "v = 11",
+  "source": "v = 10"
+ },
+ "calc.core.x_cap_twice__mutmut_5": {
+  "file": "calc/core.py",
+  "line": 44,
+  "replacement": "v = None",
+  "source": "v = v + 1"
+ },
+ "calc.core.x_cap_twice__mutmut_6": {
+  "file": "calc/core.py",
+  "line": 44,
+  "replacement": "v = v - 1",
+  "source": "v = v + 1"
+ },
+ "calc.core.x_cap_twice__mutmut_7": {
+  "file": "calc/core.py",
+  "line": 44,
+  "replacement": "v = v + 2",
+  "source": "v = v + 1"
+ },
+ "calc.core.x_cap_twice__mutmut_8": {
+  "file": "calc/core.py",
+  "line": 45,
+  "replacement": "if v >= 10:",
+  "source": "if v > 10:"
+ },
+ "calc.core.x_cap_twice__mutmut_9": {
+  "file": "calc/core.py",
+  "line": 45,
+  "replacement": "if v > 11:",
+  "source": "if v > 10:"
+ },
+ "calc.core.x_clamp__mutmut_1": {
+  "file": "calc/core.py",
+  "line": 2,
+  "replacement": "if v <= lo:",
+  "source": "if v < lo:"
+ },
+ "calc.core.x_clamp__mutmut_2": {
+  "file": "calc/core.py",
+  "line": 4,
+  "replacement": "if v >= hi:",
+  "source": "if v > hi:"
+ },
+ "calc.core.x_countdown__mutmut_1": {
+  "file": "calc/core.py",
+  "line": 34,
+  "replacement": "steps = None",
+  "source": "steps = 0"
+ },
+ "calc.core.x_countdown__mutmut_10": {
+  "file": "calc/core.py",
+  "line": 37,
+  "replacement": "steps += 2",
+  "source": "steps += 1"
+ },
+ "calc.core.x_countdown__mutmut_2": {
+  "file": "calc/core.py",
+  "line": 34,
+  "replacement": "steps = 1",
+  "source": "steps = 0"
+ },
+ "calc.core.x_countdown__mutmut_3": {
+  "file": "calc/core.py",
+  "line": 35,
+  "replacement": "while n >= 0:",
+  "source": "while n > 0:"
+ },
+ "calc.core.x_countdown__mutmut_4": {
+  "file": "calc/core.py",
+  "line": 35,
+  "replacement": "while n > 1:",
+  "source": "while n > 0:"
+ },
+ "calc.core.x_countdown__mutmut_5": {
+  "file": "calc/core.py",
+  "line": 36,
+  "replacement": "n = 1",
+  "source": "n -= 1"
+ },
+ "calc.core.x_countdown__mutmut_6": {
+  "file": "calc/core.py",
+  "line": 36,
+  "replacement": "n += 1",
+  "source": "n -= 1"
+ },
+ "calc.core.x_countdown__mutmut_7": {
+  "file": "calc/core.py",
+  "line": 36,
+  "replacement": "n -= 2",
+  "source": "n -= 1"
+ },
+ "calc.core.x_countdown__mutmut_8": {
+  "file": "calc/core.py",
+  "line": 37,
+  "replacement": "steps = 1",
+  "source": "steps += 1"
+ },
+ "calc.core.x_countdown__mutmut_9": {
+  "file": "calc/core.py",
+  "line": 37,
+  "replacement": "steps -= 1",
+  "source": "steps += 1"
+ },
+ "calc.core.x_scale__mutmut_1": {
+  "file": "calc/core.py",
+  "line": 28,
+  "replacement": "return x / factor",
+  "source": "return x * factor"
+ },
+ "calc.core.x_scale__mutmut_2": {
+  "file": "calc/core.py",
+  "line": 30,
+  "replacement": "return times(None)",
+  "source": "return times(v)"
+ },
+ "calc.core.x_sign__mutmut_1": {
+  "file": "calc/core.py",
+  "line": 10,
+  "replacement": "if v >= 0:",
+  "source": "if v > 0:"
+ },
+ "calc.core.x_sign__mutmut_2": {
+  "file": "calc/core.py",
+  "line": 10,
+  "replacement": "if v > 1:",
+  "source": "if v > 0:"
+ },
+ "calc.core.x_sign__mutmut_3": {
+  "file": "calc/core.py",
+  "line": 11,
+  "replacement": "return 2",
+  "source": "return 1"
+ },
+ "calc.core.x_sign__mutmut_4": {
+  "file": "calc/core.py",
+  "line": 12,
+  "replacement": "if v <= 0:",
+  "source": "if v < 0:"
+ },
+ "calc.core.x_sign__mutmut_5": {
+  "file": "calc/core.py",
+  "line": 12,
+  "replacement": "if v < 1:",
+  "source": "if v < 0:"
+ },
+ "calc.core.x_sign__mutmut_6": {
+  "file": "calc/core.py",
+  "line": 13,
+  "replacement": "return +1",
+  "source": "return -1"
+ },
+ "calc.core.x_sign__mutmut_7": {
+  "file": "calc/core.py",
+  "line": 13,
+  "replacement": "return -2",
+  "source": "return -1"
+ },
+ "calc.core.x_sign__mutmut_8": {
+  "file": "calc/core.py",
+  "line": 14,
+  "replacement": "return 1",
+  "source": "return 0"
+ },
+ "calc.core.x_twice__mutmut_1": {
+  "file": "calc/core.py",
+  "line": 62,
+  "replacement": "return v - v",
+  "source": "return v + v"
+ },
+ "calc.core.x\u01c1Meter\u01c1__init____mutmut_1": {
+  "file": "calc/core.py",
+  "line": 19,
+  "replacement": "self.limit = None",
+  "source": "self.limit = limit"
+ },
+ "calc.core.x\u01c1Meter\u01c1over__mutmut_1": {
+  "file": "calc/core.py",
+  "line": 22,
+  "replacement": "return value >= self.limit",
+  "source": "return value > self.limit"
+ }
+}

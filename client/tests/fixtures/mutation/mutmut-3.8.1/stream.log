@@ -1,0 +1,121 @@
+
+⠋ Generating mutants
+⠙ Generating mutants
+⠹ Generating mutants
+⠸ Generating mutants
+⠼ Generating mutants
+⠴ Generating mutants
+⠦ Generating mutants
+⠧ Generating mutants
+⠇ Generating mutants
+⠏ Generating mutants
+⠋ Generating mutants
+⠙ Generating mutants
+⠹ Generating mutants
+⠸ Generating mutants
+⠼ Generating mutants
+⠴ Generating mutants
+⠦ Generating mutants
+⠧ Generating mutants
+⠇ Generating mutants
+⠏ Generating mutants
+⠋ Generating mutants
+⠙ Generating mutants
+⠹ Generating mutants
+⠸ Generating mutants
+⠼ Generating mutants
+⠴ Generating mutants
+⠦ Generating mutants
+⠧ Generating mutants
+⠇ Generating mutants
+⠏ Generating mutants
+⠋ Generating mutants
+⠙ Generating mutants
+⠹ Generating mutants
+⠸ Generating mutants
+⠸ Generating mutants
+⠼ Generating mutants
+⠼ Generating mutants
+    done in 65ms (2 files mutated, 0 ignored, 0 unmodified)
+
+⠸ Running stats     
+⠼ Running stats
+⠴ Running stats
+⠦ Running stats
+⠧ Running stats
+⠇ Running stats
+⠏ Running stats
+⠋ Running stats
+⠙ Running stats
+⠹ Running stats
+    done
+
+⠸ Running clean tests
+⠼ Running clean tests
+⠴ Running clean tests
+⠦ Running clean tests
+⠧ Running clean tests
+⠇ Running clean tests
+⠏ Running clean tests
+⠋ Running clean tests
+⠙ Running clean tests
+⠹ Running clean tests
+    done
+
+⠸ Running forced fail test
+⠼ Running forced fail test
+⠴ Running forced fail test
+⠦ Running forced fail test
+⠧ Running forced fail test
+⠇ Running forced fail test
+⠏ Running forced fail test
+⠋ Running forced fail test
+⠙ Running forced fail test
+⠹ Running forced fail test
+⠸ Running forced fail test
+⠼ Running forced fail test
+⠴ Running forced fail test
+⠦ Running forced fail test
+⠧ Running forced fail test
+⠇ Running forced fail test
+    done
+Running mutation testing
+
+⠏ 0/36  🎉 0 🫥 0  ⏰ 0  🤔 0  🙁 0  🔇 0  🧙 0
+⠋ 1/36  🎉 0 🫥 1  ⏰ 0  🤔 0  🙁 0  🔇 0  🧙 0
+⠙ 2/36  🎉 0 🫥 2  ⏰ 0  🤔 0  🙁 0  🔇 0  🧙 0
+⠹ 3/36  🎉 0 🫥 3  ⏰ 0  🤔 0  🙁 0  🔇 0  🧙 0
+⠸ 3/36  🎉 0 🫥 3  ⏰ 0  🤔 0  🙁 0  🔇 0  🧙 0
+⠼ 3/36  🎉 0 🫥 3  ⏰ 0  🤔 0  🙁 0  🔇 0  🧙 0
+⠴ 4/36  🎉 0 🫥 3  ⏰ 0  🤔 0  🙁 1  🔇 0  🧙 0
+⠦ 5/36  🎉 0 🫥 3  ⏰ 0  🤔 0  🙁 2  🔇 0  🧙 0
+⠧ 6/36  🎉 1 🫥 3  ⏰ 0  🤔 0  🙁 2  🔇 0  🧙 0
+⠇ 7/36  🎉 1 🫥 3  ⏰ 0  🤔 0  🙁 3  🔇 0  🧙 0
+⠏ 8/36  🎉 2 🫥 3  ⏰ 0  🤔 0  🙁 3  🔇 0  🧙 0
+⠋ 9/36  🎉 3 🫥 3  ⏰ 0  🤔 0  🙁 3  🔇 0  🧙 0
+⠙ 10/36  🎉 3 🫥 3  ⏰ 0  🤔 0  🙁 4  🔇 0  🧙 0
+⠹ 11/36  🎉 3 🫥 3  ⏰ 0  🤔 0  🙁 5  🔇 0  🧙 0
+⠸ 12/36  🎉 4 🫥 3  ⏰ 0  🤔 0  🙁 5  🔇 0  🧙 0
+⠼ 13/36  🎉 5 🫥 3  ⏰ 0  🤔 0  🙁 5  🔇 0  🧙 0
+⠴ 14/36  🎉 6 🫥 3  ⏰ 0  🤔 0  🙁 5  🔇 0  🧙 0
+⠦ 15/36  🎉 7 🫥 3  ⏰ 0  🤔 0  🙁 5  🔇 0  🧙 0
+⠧ 16/36  🎉 8 🫥 3  ⏰ 0  🤔 0  🙁 5  🔇 0  🧙 0
+⠇ 17/36  🎉 9 🫥 3  ⏰ 0  🤔 0  🙁 5  🔇 0  🧙 0
+⠏ 18/36  🎉 10 🫥 3  ⏰ 0  🤔 0  🙁 5  🔇 0  🧙 0
+⠋ 19/36  🎉 10 🫥 3  ⏰ 1  🤔 0  🙁 5  🔇 0  🧙 0
+⠙ 20/36  🎉 10 🫥 3  ⏰ 2  🤔 0  🙁 5  🔇 0  🧙 0
+⠹ 21/36  🎉 11 🫥 3  ⏰ 2  🤔 0  🙁 5  🔇 0  🧙 0
+⠸ 22/36  🎉 12 🫥 3  ⏰ 2  🤔 0  🙁 5  🔇 0  🧙 0
+⠼ 23/36  🎉 13 🫥 3  ⏰ 2  🤔 0  🙁 5  🔇 0  🧙 0
+⠴ 24/36  🎉 14 🫥 3  ⏰ 2  🤔 0  🙁 5  🔇 0  🧙 0
+⠦ 25/36  🎉 15 🫥 3  ⏰ 2  🤔 0  🙁 5  🔇 0  🧙 0
+⠧ 26/36  🎉 15 🫥 3  ⏰ 2  🤔 0  🙁 6  🔇 0  🧙 0
+⠇ 27/36  🎉 15 🫥 3  ⏰ 2  🤔 0  🙁 7  🔇 0  🧙 0
+⠏ 28/36  🎉 15 🫥 3  ⏰ 2  🤔 0  🙁 8  🔇 0  🧙 0
+⠋ 29/36  🎉 16 🫥 3  ⏰ 2  🤔 0  🙁 8  🔇 0  🧙 0
+⠙ 30/36  🎉 16 🫥 3  ⏰ 2  🤔 0  🙁 9  🔇 0  🧙 0
+⠹ 31/36  🎉 16 🫥 3  ⏰ 2  🤔 0  🙁 10  🔇 0  🧙 0
+⠸ 32/36  🎉 17 🫥 3  ⏰ 2  🤔 0  🙁 10  🔇 0  🧙 0
+⠼ 33/36  🎉 18 🫥 3  ⏰ 2  🤔 0  🙁 10  🔇 0  🧙 0
+⠴ 36/36  🎉 18 🫥 3  ⏰ 2  🤔 0  🙁 13  🔇 0  🧙 0
+2.13 mutations/second

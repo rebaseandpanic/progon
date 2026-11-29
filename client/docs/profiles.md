@@ -845,9 +845,14 @@ Notes per tool:
   arguments the same tests run on VSTest, when the framework has a VSTest adapter (TUnit has none).
 - mutmut: configured by the project (`[mutmut] source_paths`); every measured mutant (killed,
   survived, timeout, no tests, ...) gets its source file and line, computed inside the runner
-  with the image's python from the diff `mutmut show` prints (mutmut's own function, in one
-  process; `mutmut show` per mutant with a mutmut without it), the method of a class in its
-  class. Mutants a narrowed run did not select (listed by mutmut as `not checked`) are left out.
+  with the image's python: the file from mutmut's own per-file data (`mutants/<file>.meta`), the
+  line from the same data (mutmut 3.9 keeps the span of source each mutant changes) or, without it
+  (mutmut 3.8), from the diff `mutmut show` prints, found in the source within the definition the
+  mutant's name means (a method in its class, a nested function in the function it is in, the
+  comments above a function counted, a name defined more than once tried each). A mutant whose line
+  cannot be told keeps its file, has line 0 and is named in a note of the summary with the reason
+  (details in `locate-errors.txt`). Mutants a narrowed run did not select (listed by mutmut as
+  `not checked`) are left out.
 - mutmut, `--since`: mutmut has no diff mode, so progon selects by name: the changed lines of each `.py` file are
   mapped (Python's `ast` on the client) to the top-level functions and the methods of top-level classes they fall in,
   from the first decorator to the last line, and each becomes `<module>.x_<function>__mutmut_*` or

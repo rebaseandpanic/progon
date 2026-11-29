@@ -1,0 +1,11 @@
+# calc.core.x_countdown__mutmut_3: killed
+--- calc/core.py
++++ calc/core.py
+@@ -1,6 +1,6 @@
+ def countdown(n):
+     steps = 0
+-    while n > 0:
++    while n >= 0:
+         n -= 1
+         steps += 1
+     return steps

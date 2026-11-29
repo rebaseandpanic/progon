@@ -1,0 +1,9 @@
+# calc.core.x_scale__mutmut_2: no tests
+--- calc/core.py
++++ calc/core.py
+@@ -3,4 +3,4 @@
+     def times(x):
+         return x * factor
+ 
+-    return times(v)
++    return times(None)

@@ -1,0 +1,10 @@
+# calc.core.x_cap_twice__mutmut_10: killed
+--- calc/core.py
++++ calc/core.py
+@@ -3,5 +3,5 @@
+         v = 10
+     v = v + 1
+     if v > 10:
+-        v = 10
++        v = None
+     return v

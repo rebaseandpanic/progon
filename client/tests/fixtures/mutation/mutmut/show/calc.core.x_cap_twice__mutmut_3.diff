@@ -1,0 +1,11 @@
+# calc.core.x_cap_twice__mutmut_3: killed
+--- calc/core.py
++++ calc/core.py
+@@ -1,6 +1,6 @@
+ def cap_twice(v):
+     if v > 10:
+-        v = 10
++        v = None
+     v = v + 1
+     if v > 10:
+         v = 10

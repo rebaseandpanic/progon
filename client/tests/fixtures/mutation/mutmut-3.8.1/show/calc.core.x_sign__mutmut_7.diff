@@ -1,0 +1,10 @@
+# calc.core.x_sign__mutmut_7: killed
+--- calc/core.py
++++ calc/core.py
+@@ -2,5 +2,5 @@
+     if v > 0:
+         return 1
+     if v < 0:
+-        return -1
++        return -2
+     return 0
