@@ -1,0 +1,281 @@
+# The jvm adapter on Maven over client/tests/samples/jvm-maven (each test's design is in its source):
+# The run's console names the build tool it used (the image's mvn: the sample has no wrapper).
+# core: adds, flaky (fails once, passes on Surefire's rerun: a pass), positive(int)[1] and SlowTest pass; addFails
+#   (every attempt, e2e-add, line 21), positive(int)[2] (e2e-param, 43) and the nested Inner.innerFails (e2e-inner, 50)
+#   fail; skipped skips ("not today"). CalcIT, an integration test, runs only under Failsafe (verify): integrates passes,
+#   integrationFails fails (e2e-it, 16).
+# twin: a class of core's name: adds (e2e-twin-adds, 12) and twinFails (e2e-twin, 17) fail, placed in twin's file.
+# spock: adds two numbers and doubles 2 pass, add fails (14) and doubles 3 (25) fail (Spock's first line is its own
+#   "Condition not satisfied:", the test's message comes after it), skipped skips ("not this week"); Surefire also writes
+#   the data-driven feature "doubles #value" itself, a pass, once per run of the class: one result.
+project = "jvm-maven"
+
+[[row]]
+kind = "unit"
+verdict = "FAILED"
+exit = 1
+passed = 7
+failed = 7
+skipped = 2
+versions = ["java", "maven", "junit-jupiter", "spock"]
+stable = true
+console = ["progon: build tool mvn"]
+[[row.failure]]
+name = "addFails"
+file = "core/src/test/java/sample/CalcTest.java"
+line = 21
+message = "e2e-add"
+[[row.failure]]
+name = "positive(int)[2]"
+file = "core/src/test/java/sample/CalcTest.java"
+line = 43
+message = "e2e-param"
+[[row.failure]]
+name = "innerFails"
+suite = "Inner"
+file = "core/src/test/java/sample/CalcTest.java"
+line = 50
+message = "e2e-inner"
+[[row.failure]]
+name = "adds"
+file = "twin/src/test/java/sample/CalcTest.java"
+line = 12
+message = "e2e-twin-adds"
+[[row.failure]]
+name = "twinFails"
+file = "twin/src/test/java/sample/CalcTest.java"
+line = 17
+message = "e2e-twin"
+[[row.failure]]
+name = "add fails"
+file = "spock/src/test/groovy/sample/spock/CalcSpec.groovy"
+line = 14
+detail = "e2e-spock"
+[[row.failure]]
+name = "doubles 3"
+file = "spock/src/test/groovy/sample/spock/CalcSpec.groovy"
+line = 25
+detail = "e2e-spock-where"
+[[row.skip]]
+name = "skipped"
+suite = "sample.CalcTest"
+reason = "not today"
+[[row.skip]]
+name = "skipped"
+suite = "sample.spock.CalcSpec"
+reason = "not this week"
+
+[[row]]
+kind = "verify"
+verdict = "FAILED"
+exit = 1
+passed = 8
+failed = 8
+skipped = 2
+versions = ["java", "maven", "junit-jupiter", "spock"]
+stable = true
+console = ["progon: build tool mvn"]
+[[row.failure]]
+name = "addFails"
+file = "core/src/test/java/sample/CalcTest.java"
+line = 21
+message = "e2e-add"
+[[row.failure]]
+name = "positive(int)[2]"
+file = "core/src/test/java/sample/CalcTest.java"
+line = 43
+message = "e2e-param"
+[[row.failure]]
+name = "innerFails"
+suite = "Inner"
+file = "core/src/test/java/sample/CalcTest.java"
+line = 50
+message = "e2e-inner"
+[[row.failure]]
+name = "adds"
+file = "twin/src/test/java/sample/CalcTest.java"
+line = 12
+message = "e2e-twin-adds"
+[[row.failure]]
+name = "twinFails"
+file = "twin/src/test/java/sample/CalcTest.java"
+line = 17
+message = "e2e-twin"
+[[row.failure]]
+name = "add fails"
+file = "spock/src/test/groovy/sample/spock/CalcSpec.groovy"
+line = 14
+detail = "e2e-spock"
+[[row.failure]]
+name = "doubles 3"
+file = "spock/src/test/groovy/sample/spock/CalcSpec.groovy"
+line = 25
+detail = "e2e-spock-where"
+[[row.failure]]
+name = "integrationFails"
+file = "core/src/test/java/sample/CalcIT.java"
+line = 16
+message = "e2e-it"
+[[row.skip]]
+name = "skipped"
+suite = "sample.CalcTest"
+reason = "not today"
+[[row.skip]]
+name = "skipped"
+suite = "sample.spock.CalcSpec"
+reason = "not this week"
+
+[[row]]
+kind = "unit"
+args = ["--", "-pl", "core", "-Dtest=CalcTest#adds"]
+selection = "-Dtest=CalcTest#adds -pl core"
+verdict = "GREEN"
+exit = 0
+passed = 1
+failed = 0
+skipped = 0
+versions = ["java", "maven", "junit-jupiter", "spock"]
+stable = true
+console = ["progon: build tool mvn"]
+
+[[row]]
+kind = "unit"
+args = ["--", "-pl", "twin", "-Dtest=CalcTest#addFails"]
+selection = "-Dtest=CalcTest#addFails -pl twin"
+verdict = "NOT GREEN (no test executed)"
+exit = 1
+passed = 0
+failed = 0
+skipped = 0
+versions = ["java", "maven", "junit-jupiter", "spock"]
+stable = true
+console = ["progon: build tool mvn"]
+
+[[row]]
+kind = "partial"
+verdict = "FAILED"
+exit = 1
+passed = 7
+failed = 6
+skipped = 2
+versions = ["maven"]
+[[row.failure]]
+name = "addFails"
+file = "core/src/test/java/sample/CalcTest.java"
+line = 21
+message = "e2e-add"
+[[row.failure]]
+name = "positive(int)[2]"
+file = "core/src/test/java/sample/CalcTest.java"
+line = 43
+message = "e2e-param"
+[[row.failure]]
+name = "innerFails"
+suite = "Inner"
+file = "core/src/test/java/sample/CalcTest.java"
+line = 50
+message = "e2e-inner"
+[[row.failure]]
+name = "add fails"
+file = "spock/src/test/groovy/sample/spock/CalcSpec.groovy"
+line = 14
+detail = "e2e-spock"
+[[row.failure]]
+name = "doubles 3"
+file = "spock/src/test/groovy/sample/spock/CalcSpec.groovy"
+line = 25
+detail = "e2e-spock-where"
+[[row.failure]]
+name = "(build)"
+suite = "twin"
+file = "twin/src/test/java/sample/Broken.java"
+line = 5
+message = "cannot find symbol"
+[[row.skip]]
+name = "skipped"
+suite = "sample.CalcTest"
+reason = "not today"
+[[row.skip]]
+name = "skipped"
+suite = "sample.spock.CalcSpec"
+reason = "not this week"
+
+[[row]]
+kind = "confbad"
+verdict = "INFRASTRUCTURE FAILURE"
+exit = 2
+passed = 0
+failed = 0
+skipped = 0
+failed_stages = ["test"]
+stage_reason = "Could not find the selected project in the reactor: nope"
+
+# A unit test that is not there, with Failsafe in the goals: no integration test runs in its place
+[[row]]
+kind = "verify"
+args = ["--", "-Dtest=AbsentTest#missing"]
+selection = "-Dtest=AbsentTest#missing"
+verdict = "NOT GREEN (no test executed)"
+exit = 1
+passed = 0
+failed = 0
+skipped = 0
+versions = ["maven"]
+
+# One integration test: no unit test runs with it
+[[row]]
+kind = "verify"
+args = ["--", "-Dit.test=CalcIT#integrationFails"]
+selection = "-Dit.test=CalcIT#integrationFails"
+verdict = "FAILED"
+exit = 1
+passed = 0
+failed = 1
+skipped = 0
+versions = ["maven"]
+[[row.failure]]
+name = "integrationFails"
+file = "core/src/test/java/sample/CalcIT.java"
+line = 16
+message = "e2e-it"
+
+# spock's test sources do not compile (Groovy, gmavenplus), the run narrowed to that module: one (build) failure
+[[row]]
+kind = "groovybroken"
+args = ["--", "-pl", "spock"]
+selection = "-pl spock"
+verdict = "FAILED"
+exit = 1
+passed = 0
+failed = 1
+skipped = 0
+versions = ["maven"]
+[[row.failure]]
+name = "(build)"
+suite = "spock"
+file = "spock/src/test/groovy/sample/spock/Broken.groovy"
+line = 6
+
+# One flaky test over the project's failOnFlakeCount: Maven only logs it, the run fails on it with the other results
+[[row]]
+kind = "flakes"
+verdict = "INFRASTRUCTURE FAILURE"
+exit = 2
+passed = 7
+failed = 7
+skipped = 2
+versions = ["maven"]
+failed_stages = ["test"]
+stage_reason = "There is 1 flake and failOnFlakeCount is set to 1."
+
+# twin's test JVM exits in the middle of its tests: core's and spock's results stay, the crash fails the run
+[[row]]
+kind = "crash"
+verdict = "INFRASTRUCTURE FAILURE"
+exit = 2
+passed = 7
+failed = 5
+skipped = 2
+versions = ["maven"]
+failed_stages = ["test"]
+stage_reason = "The forked VM terminated without properly saying goodbye"

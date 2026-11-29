@@ -1,0 +1,64 @@
+# e2e: the jvm adapter on Gradle, client/tests/samples/jvm-gradle (modules core, twin, libs/deep, kt). Gradle and the
+# JDK are the image's; JUnit and Kotest are raised to their latest stable releases (`+`, pre-releases
+# rejected) before the run; the
+# Kotlin and test-retry plugins stay at the versions the sample names (a plugins block takes no dynamic version).
+# Every version printed is the one the run resolved.
+schema = 1
+root = "../.."
+
+[[source]]
+repo = "client/tests/samples/jvm-gradle"
+
+[defaults]
+adapter = "jvm"
+image = "gradle:latest"
+network = "grant"
+memory_mib = 3072
+timeout_seconds = 1800
+test_timeout_seconds = 1500
+prepare = [
+    '''v=$(java -version 2>&1 | sed -n '1s/.*version "\([^"]*\)".*/\1/p') && [ -n "$v" ] && echo "e2e-version: java $v"''',
+    '''v=$(gradle --no-daemon --version | awk '/^Gradle /{print $2}') && [ -n "$v" ] && echo "e2e-version: gradle $v"''',
+    '''sed -i 's/junit-bom:[0-9][^"]*"/junit-bom:+"/; s/kotest-\([a-z-]*\):[0-9][^"]*"/kotest-\1:+"/' core/build.gradle.kts twin/build.gradle.kts libs/deep/build.gradle.kts kt/build.gradle.kts''',
+    # `+` takes the highest version, a milestone or a release candidate too: the
+    # latest stable one is wanted
+    '''for f in core/build.gradle.kts twin/build.gradle.kts libs/deep/build.gradle.kts kt/build.gradle.kts; do printf '\nconfigurations.all { resolutionStrategy.componentSelection.all { if (Regex("-(M|RC|alpha|beta)[0-9]*$", RegexOption.IGNORE_CASE).containsMatchIn(candidate.version)) reject("not a stable release") } }\n' >> "$f"; done''',
+    '''v=$(gradle --no-daemon -q :core:dependencyInsight --dependency org.junit.jupiter:junit-jupiter-api --configuration testRuntimeClasspath | sed -n '1s/^org.junit.jupiter:junit-jupiter-api:\([^ ]*\).*/\1/p') && [ -n "$v" ] && echo "e2e-version: junit-jupiter $v"''',
+    '''v=$(gradle --no-daemon -q :kt:dependencyInsight --dependency io.kotest:kotest-runner-junit5-jvm --configuration testRuntimeClasspath | sed -n '1s/^io.kotest:kotest-runner-junit5-jvm:\([^ ]*\).*/\1/p') && [ -n "$v" ] && echo "e2e-version: kotest $v"''',
+]
+
+[kind.unit]
+
+# twin's test sources do not compile: core, libs/deep and kt still run
+[kind.partial]
+prepare = [
+    '''v=$(gradle --no-daemon --version | awk '/^Gradle /{print $2}') && [ -n "$v" ] && echo "e2e-version: gradle $v"''',
+    '''printf 'package sample;\n\nclass Broken {\n    void call() {\n        undefinedCall();\n    }\n}\n' > twin/src/test/java/sample/Broken.java''',
+]
+
+# a task of a module that does not exist: the build fails before its tests
+[kind.confbad.options]
+tasks = [":nope:test"]
+
+# kt's test sources do not compile (Kotlin): narrowed to that module, the build failure is the run's only failure
+[kind.ktbroken]
+prepare = [
+    '''v=$(gradle --no-daemon --version | awk '/^Gradle /{print $2}') && [ -n "$v" ] && echo "e2e-version: gradle $v"''',
+    '''printf 'package sample.kt\n\nclass Broken {\n    fun call(): Int = undefinedCall()\n}\n' > kt/src/test/kotlin/sample/kt/Broken.kt''',
+]
+
+# libs/deep's own filter matches no test, and the project wants that to fail (set after the plugins, and again after
+# the evaluation): progon keeps that policy where it did not narrow, and lets the task it narrowed match nothing
+[kind.stalefilter]
+prepare = [
+    '''v=$(gradle --no-daemon --version | awk '/^Gradle /{print $2}') && [ -n "$v" ] && echo "e2e-version: gradle $v"''',
+    '''printf '\ntasks.test { filter { includeTestsMatching("sample.deep.Gone"); isFailOnNoMatchingTests = true } }\nafterEvaluate { tasks.test { filter.isFailOnNoMatchingTests = true } }\n' >> libs/deep/build.gradle.kts''',
+]
+
+# the configuration cache on and every deprecation warning an error: progon's init script works the same
+[kind.strict]
+prepare = [
+    '''v=$(gradle --no-daemon --version | awk '/^Gradle /{print $2}') && [ -n "$v" ] && echo "e2e-version: gradle $v"''',
+]
+[kind.strict.options]
+args = ["--configuration-cache", "--warning-mode", "fail"]

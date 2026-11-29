@@ -1,0 +1,15 @@
+# External: junit-pioneer (Gradle, its own wrapper; about 840 test methods, many parameterized). Its own code at the pinned commit, the latest JDK image. The lower bound is below the number of
+# test methods in the pinned source.
+project = "ext-jvm-gradle"
+
+[source]
+url = "https://github.com/junit-pioneer/junit-pioneer"
+commit = "af8ebb23ee3e0b755a6eaf6959a53426012eea25"
+
+[[row]]
+kind = "unit"
+verdict = "GREEN"
+exit = 0
+versions = ["java", "gradle 9.7.1", "junit-jupiter 6.1.0"]
+console = ["progon: build tool ./gradlew"]
+min_passed = 650

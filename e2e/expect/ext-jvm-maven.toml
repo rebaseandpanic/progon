@@ -1,0 +1,15 @@
+# External: Apache Commons Text (Maven of the image, no wrapper; about 1300 test methods). Its own code at the pinned commit, the latest JDK image. The lower bound is below the number of
+# test methods in the pinned source.
+project = "ext-jvm-maven"
+
+[source]
+url = "https://github.com/apache/commons-text"
+commit = "f0d22c30a90a2d044eaaefd0d2d8f18892dca457"
+
+[[row]]
+kind = "unit"
+verdict = "GREEN"
+exit = 0
+versions = ["java", "maven", "junit-jupiter 5.14.4"]
+console = ["progon: build tool mvn"]
+min_passed = 1200

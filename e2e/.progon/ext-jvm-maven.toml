@@ -1,0 +1,19 @@
+# e2e, external: Apache Commons Text at a pinned commit, with the image's Maven (it has no wrapper) on the latest JDK
+# image; its test libraries are the ones its parent POM names. Versions printed are the ones the run resolved.
+schema = 1
+root = "../.work/ext-jvm-maven"
+
+[defaults]
+adapter = "jvm"
+image = "maven:latest"
+network = "grant"
+memory_mib = 8192
+timeout_seconds = 3600
+test_timeout_seconds = 3000
+prepare = [
+    '''v=$(java -version 2>&1 | sed -n '1s/.*version "\([^"]*\)".*/\1/p') && [ -n "$v" ] && echo "e2e-version: java $v"''',
+    '''v=$(mvn -v | awk '/^Apache Maven /{print $3}') && [ -n "$v" ] && echo "e2e-version: maven $v"''',
+    '''v=$(mvn -B dependency:list -DincludeArtifactIds=junit-jupiter-api | sed -n 's/.*org.junit.jupiter:junit-jupiter-api:jar:\([^:]*\):.*/\1/p' | head -1) && [ -n "$v" ] && echo "e2e-version: junit-jupiter $v"''',
+]
+
+[kind.unit]

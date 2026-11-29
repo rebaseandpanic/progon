@@ -1,0 +1,59 @@
+# e2e: the jvm adapter on Maven, client/tests/samples/jvm-maven (modules core, twin, spock). Maven and the JDK are
+# the image's; JUnit, Spock and Groovy are raised to their latest releases (versions:use-latest-releases) before the
+# run. Every version printed is the one the run resolved.
+schema = 1
+root = "../.."
+
+[[source]]
+repo = "client/tests/samples/jvm-maven"
+
+[defaults]
+adapter = "jvm"
+image = "maven:latest"
+network = "grant"
+memory_mib = 3072
+timeout_seconds = 1800
+test_timeout_seconds = 1500
+prepare = [
+    '''v=$(java -version 2>&1 | sed -n '1s/.*version "\([^"]*\)".*/\1/p') && [ -n "$v" ] && echo "e2e-version: java $v"''',
+    '''v=$(mvn -v | awk '/^Apache Maven /{print $3}') && [ -n "$v" ] && echo "e2e-version: maven $v"''',
+    '''mvn -B -q versions:use-latest-releases -DgenerateBackupPoms=false -DprocessDependencyManagement=true -Dincludes=org.junit:junit-bom,org.spockframework:spock-core,org.apache.groovy:groovy''',
+    '''v=$(mvn -B dependency:list -pl core -DincludeArtifactIds=junit-jupiter-api | sed -n 's/.*org.junit.jupiter:junit-jupiter-api:jar:\([^:]*\):.*/\1/p' | head -1) && [ -n "$v" ] && echo "e2e-version: junit-jupiter $v"''',
+    '''v=$(mvn -B dependency:list -pl spock -DincludeArtifactIds=spock-core | sed -n 's/.*org.spockframework:spock-core:jar:\([^:]*\):.*/\1/p' | head -1) && [ -n "$v" ] && echo "e2e-version: spock $v"''',
+]
+
+[kind.unit]
+
+[kind.verify.options]
+goals = ["verify"]
+
+[kind.partial]
+prepare = [
+    '''v=$(mvn -v | awk '/^Apache Maven /{print $3}') && [ -n "$v" ] && echo "e2e-version: maven $v"''',
+    '''printf 'package sample;\n\nclass Broken {\n    void call() {\n        undefinedCall();\n    }\n}\n' > twin/src/test/java/sample/Broken.java''',
+]
+
+[kind.confbad.options]
+args = ["-pl", "nope"]
+
+# spock's test sources do not compile (Groovy): narrowed to that module, the build failure is the run's only failure
+[kind.groovybroken]
+prepare = [
+    '''v=$(mvn -v | awk '/^Apache Maven /{print $3}') && [ -n "$v" ] && echo "e2e-version: maven $v"''',
+    '''printf 'package sample.spock\n\nclass Broken {\n    int call() {\n        int x = \n    }\n}\n' > spock/src/test/groovy/sample/spock/Broken.groovy''',
+]
+
+# a flaky test is one too many for the project (failOnFlakeCount): Maven only logs it, progon fails the run on it
+[kind.flakes]
+prepare = [
+    '''v=$(mvn -v | awk '/^Apache Maven /{print $3}') && [ -n "$v" ] && echo "e2e-version: maven $v"''',
+]
+[kind.flakes.options]
+args = ["-Dsurefire.failOnFlakeCount=1"]
+
+# twin's test JVM exits in the middle of its tests: the other modules' results stay, the crash fails the run
+[kind.crash]
+prepare = [
+    '''v=$(mvn -v | awk '/^Apache Maven /{print $3}') && [ -n "$v" ] && echo "e2e-version: maven $v"''',
+    '''printf 'package sample;\n\nimport org.junit.jupiter.api.Test;\n\nclass CrashTest {\n    @Test\n    void exits() {\n        System.exit(3);\n    }\n}\n' > twin/src/test/java/sample/CrashTest.java''',
+]

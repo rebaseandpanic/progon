@@ -1,0 +1,20 @@
+# e2e, external: junit-pioneer at a pinned commit, built with its own Gradle wrapper (the adapter's wrapper first) on the
+# latest JDK image; its test libraries are its own (a JUnit extension built against the JUnit it names). Versions printed
+# are the wrapper's Gradle and the JUnit the build resolved.
+schema = 1
+root = "../.work/ext-jvm-gradle"
+
+[defaults]
+adapter = "jvm"
+image = "gradle:latest"
+network = "grant"
+memory_mib = 4096
+timeout_seconds = 3600
+test_timeout_seconds = 3000
+prepare = [
+    '''v=$(java -version 2>&1 | sed -n '1s/.*version "\([^"]*\)".*/\1/p') && [ -n "$v" ] && echo "e2e-version: java $v"''',
+    '''v=$(./gradlew --no-daemon --version | awk '/^Gradle /{print $2}') && [ -n "$v" ] && echo "e2e-version: gradle $v"''',
+    '''v=$(./gradlew --no-daemon -q dependencyInsight --dependency org.junit.jupiter:junit-jupiter-api --configuration testRuntimeClasspath | sed -n '1s/^org.junit.jupiter:junit-jupiter-api:\([^ ]*\).*/\1/p') && [ -n "$v" ] && echo "e2e-version: junit-jupiter $v"''',
+]
+
+[kind.unit]

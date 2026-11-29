@@ -1,0 +1,309 @@
+# The jvm adapter on Gradle over client/tests/samples/jvm-gradle (each test's design is in its source):
+# core: adds, flaky (fails once, passes on its retry: a pass), [1] 1, modeFromTheBuild (the project's own system
+#   property) and SlowTest pass; addFails (every attempt, e2e-add, line 21), [2] 2 (e2e-param, 43) and the nested
+#   Inner.innerFails (e2e-inner, 55) fail; skipped() skips (Gradle writes no reason); ExcludedTest, excluded by the
+#   project's own filter, does not run.
+# twin: a class of core's name: adds (e2e-twin-adds, 12) and twinFails (e2e-twin, 17) fail, placed in twin's file.
+# libs/deep: deepPasses passes, deepFails fails (e2e-deep, 16). kt (Kotest): adds passes, add fails (e2e-kotest, 14) and
+#   the nested context's nested fails (e2e-kotest-nested, 24) fail, skipped skips.
+# The run's console names the build tool it used (the image's gradle: the sample has no wrapper).
+# Gradle names a JUnit test by its method with `()`, a parameterized one by its index and value.
+project = "jvm-gradle"
+
+[[row]]
+kind = "unit"
+verdict = "FAILED"
+exit = 1
+passed = 7
+failed = 8
+skipped = 2
+versions = ["java", "gradle", "junit-jupiter", "kotest"]
+stable = true
+console = ["progon: build tool gradle"]
+[[row.failure]]
+name = "addFails()"
+file = "core/src/test/java/sample/CalcTest.java"
+line = 21
+message = "e2e-add"
+[[row.failure]]
+name = "[2] 2"
+file = "core/src/test/java/sample/CalcTest.java"
+line = 43
+message = "e2e-param"
+[[row.failure]]
+name = "innerFails()"
+suite = "Inner"
+file = "core/src/test/java/sample/CalcTest.java"
+line = 55
+message = "e2e-inner"
+[[row.failure]]
+name = "adds()"
+file = "twin/src/test/java/sample/CalcTest.java"
+line = 12
+message = "e2e-twin-adds"
+[[row.failure]]
+name = "twinFails()"
+file = "twin/src/test/java/sample/CalcTest.java"
+line = 17
+message = "e2e-twin"
+[[row.failure]]
+name = "deepFails()"
+file = "libs/deep/src/test/java/sample/deep/DeepTest.java"
+line = 16
+message = "e2e-deep"
+[[row.failure]]
+name = "add fails"
+file = "kt/src/test/kotlin/sample/kt/CalcSpec.kt"
+line = 14
+message = "e2e-kotest"
+[[row.failure]]
+name = "nested fails"
+file = "kt/src/test/kotlin/sample/kt/CalcSpec.kt"
+line = 24
+message = "e2e-kotest-nested"
+[[row.skip]]
+name = "skipped()"
+[[row.skip]]
+name = "skipped"
+
+[[row]]
+kind = "unit"
+args = ["--", ":core:test", "--tests", "sample.CalcTest.adds"]
+selection = ":core:test --tests sample.CalcTest.adds"
+verdict = "GREEN"
+exit = 0
+passed = 1
+failed = 0
+skipped = 0
+versions = ["java", "gradle", "junit-jupiter", "kotest"]
+stable = true
+console = ["progon: build tool gradle"]
+
+[[row]]
+kind = "unit"
+args = ["--", ":twin:test", "--tests", "sample.CalcTest.addFails"]
+selection = ":twin:test --tests sample.CalcTest.addFails"
+verdict = "NOT GREEN (no test executed)"
+exit = 1
+passed = 0
+failed = 0
+skipped = 0
+versions = ["java", "gradle", "junit-jupiter", "kotest"]
+stable = true
+console = ["progon: build tool gradle"]
+
+[[row]]
+kind = "partial"
+verdict = "FAILED"
+exit = 1
+passed = 7
+failed = 7
+skipped = 2
+versions = ["gradle"]
+[[row.failure]]
+name = "addFails()"
+file = "core/src/test/java/sample/CalcTest.java"
+line = 21
+message = "e2e-add"
+[[row.failure]]
+name = "[2] 2"
+file = "core/src/test/java/sample/CalcTest.java"
+line = 43
+message = "e2e-param"
+[[row.failure]]
+name = "innerFails()"
+suite = "Inner"
+file = "core/src/test/java/sample/CalcTest.java"
+line = 55
+message = "e2e-inner"
+[[row.failure]]
+name = "deepFails()"
+file = "libs/deep/src/test/java/sample/deep/DeepTest.java"
+line = 16
+message = "e2e-deep"
+[[row.failure]]
+name = "add fails"
+file = "kt/src/test/kotlin/sample/kt/CalcSpec.kt"
+line = 14
+message = "e2e-kotest"
+[[row.failure]]
+name = "nested fails"
+file = "kt/src/test/kotlin/sample/kt/CalcSpec.kt"
+line = 24
+message = "e2e-kotest-nested"
+[[row.failure]]
+name = "(build)"
+suite = "twin"
+file = "twin/src/test/java/sample/Broken.java"
+line = 5
+message = "cannot find symbol"
+[[row.skip]]
+name = "skipped()"
+[[row.skip]]
+name = "skipped"
+
+[[row]]
+kind = "confbad"
+verdict = "INFRASTRUCTURE FAILURE"
+exit = 2
+passed = 0
+failed = 0
+skipped = 0
+failed_stages = ["test"]
+stage_reason = "project 'nope' not found"
+
+# Two tasks, each with its own pattern: core's adds runs; twin has no addFails (core's name), so nothing of twin's
+[[row]]
+kind = "unit"
+args = ["--", ":core:test", "--tests", "sample.CalcTest.adds", ":twin:test", "--tests", "sample.CalcTest.addFails"]
+selection = ":core:test --tests sample.CalcTest.adds :twin:test --tests sample.CalcTest.addFails"
+verdict = "GREEN"
+exit = 0
+passed = 1
+failed = 0
+skipped = 0
+versions = ["gradle"]
+
+# Two tasks and one pattern after them, which none has: it narrows both, so nothing runs
+[[row]]
+kind = "unit"
+args = ["--", ":core:test", ":twin:test", "--tests", "sample.CalcTest.missing"]
+selection = ":core:test --tests sample.CalcTest.missing :twin:test --tests sample.CalcTest.missing"
+verdict = "NOT GREEN (no test executed)"
+exit = 1
+passed = 0
+failed = 0
+skipped = 0
+versions = ["gradle"]
+
+# kt's test sources do not compile (Kotlin), the run narrowed to that module: one (build) failure
+[[row]]
+kind = "ktbroken"
+args = ["--", ":kt:test"]
+selection = ":kt:test"
+verdict = "FAILED"
+exit = 1
+passed = 0
+failed = 1
+skipped = 0
+versions = ["gradle"]
+[[row.failure]]
+name = "(build)"
+suite = "kt"
+file = "kt/src/test/kotlin/sample/kt/Broken.kt"
+line = 4
+
+# libs/deep's own filter matches no test and the project wants that to fail: the other modules' results stay and the
+# run fails on it (deepPasses and deepFails do not run)
+[[row]]
+kind = "stalefilter"
+verdict = "INFRASTRUCTURE FAILURE"
+exit = 2
+passed = 6
+failed = 7
+skipped = 2
+versions = ["gradle"]
+failed_stages = ["test"]
+stage_reason = "No tests found for given includes: [sample.deep.Gone]"
+[[row.failure]]
+name = "addFails()"
+file = "core/src/test/java/sample/CalcTest.java"
+line = 21
+message = "e2e-add"
+[[row.failure]]
+name = "[2] 2"
+file = "core/src/test/java/sample/CalcTest.java"
+line = 43
+message = "e2e-param"
+[[row.failure]]
+name = "innerFails()"
+suite = "Inner"
+file = "core/src/test/java/sample/CalcTest.java"
+line = 55
+message = "e2e-inner"
+
+[[row.failure]]
+name = "adds()"
+file = "twin/src/test/java/sample/CalcTest.java"
+line = 12
+message = "e2e-twin-adds"
+[[row.failure]]
+name = "twinFails()"
+file = "twin/src/test/java/sample/CalcTest.java"
+line = 17
+message = "e2e-twin"
+[[row.failure]]
+name = "add fails"
+file = "kt/src/test/kotlin/sample/kt/CalcSpec.kt"
+line = 14
+message = "e2e-kotest"
+[[row.failure]]
+name = "nested fails"
+file = "kt/src/test/kotlin/sample/kt/CalcSpec.kt"
+line = 24
+message = "e2e-kotest-nested"
+
+# The same, libs/deep narrowed by progon: its pattern and the project's filter together match nothing, which is "no test
+# executed", the project's own policy notwithstanding
+[[row]]
+kind = "stalefilter"
+args = ["--", ":libs:deep:test", "--tests", "sample.deep.DeepTest.deepPasses"]
+selection = ":libs:deep:test --tests sample.deep.DeepTest.deepPasses"
+verdict = "NOT GREEN (no test executed)"
+exit = 1
+passed = 0
+failed = 0
+skipped = 0
+versions = ["gradle"]
+
+# The configuration cache on and every deprecation warning an error: the same results as the plain run
+[[row]]
+kind = "strict"
+verdict = "FAILED"
+exit = 1
+passed = 7
+failed = 8
+skipped = 2
+versions = ["gradle"]
+console = ["Configuration cache entry stored."]
+[[row.failure]]
+name = "addFails()"
+file = "core/src/test/java/sample/CalcTest.java"
+line = 21
+message = "e2e-add"
+[[row.failure]]
+name = "[2] 2"
+file = "core/src/test/java/sample/CalcTest.java"
+line = 43
+message = "e2e-param"
+[[row.failure]]
+name = "innerFails()"
+suite = "Inner"
+file = "core/src/test/java/sample/CalcTest.java"
+line = 55
+message = "e2e-inner"
+[[row.failure]]
+name = "deepFails()"
+file = "libs/deep/src/test/java/sample/deep/DeepTest.java"
+line = 16
+message = "e2e-deep"
+[[row.failure]]
+name = "adds()"
+file = "twin/src/test/java/sample/CalcTest.java"
+line = 12
+message = "e2e-twin-adds"
+[[row.failure]]
+name = "twinFails()"
+file = "twin/src/test/java/sample/CalcTest.java"
+line = 17
+message = "e2e-twin"
+[[row.failure]]
+name = "add fails"
+file = "kt/src/test/kotlin/sample/kt/CalcSpec.kt"
+line = 14
+message = "e2e-kotest"
+[[row.failure]]
+name = "nested fails"
+file = "kt/src/test/kotlin/sample/kt/CalcSpec.kt"
+line = 24
+message = "e2e-kotest-nested"
