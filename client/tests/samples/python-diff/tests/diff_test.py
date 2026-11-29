@@ -37,6 +37,27 @@ class DiffTest(unittest.TestCase):
     def test_group(self):
         raise ExceptionGroup("e2e-group", [KeyError("e2e-member")])
 
+    def test_nested_chain(self):
+        import traceback
+        try:
+            try:
+                int("e2e-cause")
+            except ValueError as exc:
+                raise RuntimeError("e2e-wrapped") from exc
+        except RuntimeError:
+            self.fail("e2e-outer-chain\n" + traceback.format_exc())
+
+    def test_printed_chain(self):
+        import traceback
+        try:
+            try:
+                int("e2e-printed-cause")
+            except ValueError as exc:
+                raise RuntimeError("e2e-printed") from exc
+        except RuntimeError:
+            traceback.print_exc(file=__import__("sys").stdout)
+        self.assertEqual("e2e-after-print", "other")
+
 
 if __name__ == "__main__":
     unittest.main()

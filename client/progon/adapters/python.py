@@ -260,53 +260,70 @@ CHAIN_LINES = ("The above exception was the direct cause of the following except
                "During handling of the above exception, another exception occurred:")
 
 
-def _is_section_start(body, index):
-    """Whether a chained exception's traceback starts at `index`: a chain line, a blank line, a traceback header."""
-    return (body[index].strip() in CHAIN_LINES and index + 2 < len(body) and not body[index + 1].strip()
-            and (body[index + 2] == TRACEBACK_HEADER or GROUP_HEADER_RE.match(body[index + 2])))
+CAPTURE_LINES = ("Stdout:", "Stderr:")  # unittest -b puts the captured output below the traceback under these
+MARGIN_RE = re.compile(r"^\s*\| ?")
+
+
+def _chain_at(body, index):
+    """Whether a chained exception's section starts after `index`: an empty line, a chain line, an empty line."""
+    return (body[index].strip() in CHAIN_LINES and index >= 1 and not body[index - 1].strip()
+            and index + 1 < len(body) and not body[index + 1].strip())
+
+
+def _embedded_at(body, index):
+    """Whether `index` starts text a message carries rather than a section unittest wrote: a traceback header (a
+    `traceback.format_exc()` in the message), or the output -b captured."""
+    line = body[index]
+    return (line == TRACEBACK_HEADER or bool(GROUP_HEADER_RE.match(line))
+            or (line in CAPTURE_LINES and index >= 1 and not body[index - 1].strip()))
 
 
 def _traceback(body):
-    """(frames, exception lines) of the exception a failure ends with. A chained traceback (`raise ... from`, an
-    exception while handling another) is split at its chain lines only, and the last part is read: its frames are
-    the indented block after its header, its exception is the first line after them, and everything below that line
-    is the exception's message, whatever it holds (an assertion's diff, an embedded `traceback.format_exc()`,
-    captured output). An exception group's lines are read without their `| ` margin. Without a header and a frame,
-    the body is the message, its first non-empty line first."""
-    start = 0
-    for index in range(len(body)):
-        if _is_section_start(body, index):
-            start = index + 2
-    section = body[start:]
-    while section and not section[0].strip():
-        section = section[1:]
-    if not section:
-        return [], []
-    group = bool(GROUP_HEADER_RE.match(section[0]))
-    if group:
-        margin = re.compile(r"^\s*\| ?")
-        lines = [margin.sub("", l, count=1) if margin.match(l) else l for l in section[1:]]
-    elif section[0] == TRACEBACK_HEADER:
-        lines = section[1:]
-    else:
-        lines = section
+    """(frames, exception lines) of the exception a failure ends with, read from the left: a section is a header
+    (or none: an exception CPython prints without frames), its frames (the indented lines after it), its exception
+    line, and that exception's message. A chain line between empty lines (`raise ... from`, an exception while
+    handling another) starts the next section, unless the message already holds text of its own first: a traceback
+    header (an embedded `traceback.format_exc()`, whose chains are its own) or the output -b captured; from there on
+    everything is the message. The last section read is the failure: its frames and its exception, first line first.
+    An exception group's lines are read without their `| ` margin. Where a message holds a whole chain without a
+    header before it, the text cannot tell it from unittest's own chain: it is read as unittest's."""
     index = 0
-    frames = []
-    while index < len(lines) and (lines[index].startswith((" ", "\t")) or not lines[index].strip()):
-        match = FRAME_RE.match(lines[index])
-        if match:
-            frames.append((match.group(1), int(match.group(2))))
-        index += 1
-    if group:  # the group's own line and what continues it, then its sub-exceptions as printed
-        exception = [lines[index].rstrip()] if index < len(lines) else []
-        exception += [l.rstrip() for l in section[index + 2:]]
-    else:
-        exception = [l.rstrip() for l in lines[index:]]
-    while exception and not exception[-1].strip():
-        exception.pop()
-    while exception and not exception[0].strip():
-        exception.pop(0)
-    return frames, exception
+    frames, exception = [], []
+    while True:
+        while index < len(body) and not body[index].strip():
+            index += 1
+        if index >= len(body):
+            return frames, exception
+        group = bool(GROUP_HEADER_RE.match(body[index]))
+        if group or body[index] == TRACEBACK_HEADER:
+            index += 1
+
+        def view(line):
+            return MARGIN_RE.sub("", line, count=1) if group and MARGIN_RE.match(line) else line
+        frames = []
+        while index < len(body) and (view(body[index]).startswith((" ", "\t")) or not body[index].strip()):
+            match = FRAME_RE.match(view(body[index]))
+            if match:
+                frames.append((match.group(1), int(match.group(2))))
+            index += 1
+        start = index
+        following = None
+        cursor = start + 1
+        while cursor < len(body):
+            if _embedded_at(body, cursor):
+                break
+            if _chain_at(body, cursor):
+                following = cursor + 1
+                break
+            cursor += 1
+        end = len(body) if following is None else cursor - 1
+        exception = [view(body[start]).rstrip()] if start < len(body) else []
+        exception += [line.rstrip() for line in body[start + 1:end]]
+        while exception and not exception[-1].strip():
+            exception.pop()
+        if following is None:
+            return frames, exception
+        index = following
 
 
 def _failure_fields(body):
@@ -319,6 +336,24 @@ def _failure_fields(body):
         if not path.startswith("/"):
             file_path, line = path, number
     return message, "\n".join(body).strip() or None, file_path, line
+
+
+def _file_failure_fields(lines):
+    """A file that failed before its tests: its traceback from its first header or frame line (the file may print
+    before it); without one, a run that stopped at its arguments (unittest's usage, then the error), whose last line
+    says what failed: that line first, the output below it."""
+    lines = list(lines)
+    while lines and not lines[-1].strip():
+        lines.pop()
+    start = next((i for i, line in enumerate(lines)
+                  if line == TRACEBACK_HEADER or GROUP_HEADER_RE.match(line) or FRAME_RE.match(line)), None)
+    if start is not None:
+        message, _, file_path, line_no = _failure_fields(lines[start:])
+        return message, "\n".join(lines).strip() or None, file_path, line_no
+    text = [line.rstrip() for line in lines if line.strip()]
+    if not text:
+        return None, None, None, None
+    return "\n".join([text[-1]] + text[:-1]), "\n".join(lines).strip(), None, None
 
 
 def _module_of(desc):
@@ -418,7 +453,7 @@ def parse_stream(text, by_module=False):
         elif running is not None and exit_code is None:
             tests.append(model.new_test(_short_name(running), model.OTHER, [file], rawStatus="incomplete"))
         elif ran is None and exit_code not in (0, None):
-            message, trace, file_path, line_no = _failure_fields(lines)
+            message, trace, file_path, line_no = _file_failure_fields(lines)
             tests.append(model.new_test("(file)", model.FAILED, [file], message=message, trace=trace,
                                         filePath=file_path, line=line_no, rawStatus="file-failed",
                                         extra={"output": output_tail}))

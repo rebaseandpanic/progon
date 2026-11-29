@@ -1,15 +1,32 @@
 PROGON-FILE tests
+e2e preparing the module
 broken_import_test (unittest.loader._FailedTest.broken_import_test) ... ERROR
 test_chained (diff_test.DiffTest.test_chained) ... FAIL
 test_error (diff_test.DiffTest.test_error) ... ERROR
 test_group (diff_test.DiffTest.test_group) ... ERROR
 test_list (diff_test.DiffTest.test_list) ... FAIL
 test_nested (diff_test.DiffTest.test_nested) ... FAIL
+test_nested_chain (diff_test.DiffTest.test_nested_chain) ... FAIL
 test_passes (diff_test.DiffTest.test_passes) ... ok
 test_plain (diff_test.DiffTest.test_plain) ... FAIL
+test_printed_chain (diff_test.DiffTest.test_printed_chain) ... Traceback (most recent call last):
+  File "/work/repo/tests/diff_test.py", line 54, in test_printed_chain
+    int("e2e-printed-cause")
+    ~~~^^^^^^^^^^^^^^^^^^^^^
+ValueError: invalid literal for int() with base 10: 'e2e-printed-cause'
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/work/repo/tests/diff_test.py", line 56, in test_printed_chain
+    raise RuntimeError("e2e-printed") from exc
+RuntimeError: e2e-printed
+FAIL
 test_string (diff_test.DiffTest.test_string) ... FAIL
 test_tuple (diff_test.DiffTest.test_tuple) ... FAIL
 test_frameless (frameless_test.FramelessTest.test_frameless) ... FAIL
+test_frameless_chain (frameless_test.FramelessTest.test_frameless_chain) ... FAIL
+print_then_broken_test (unittest.loader._FailedTest.print_then_broken_test) ... ERROR
 
 ======================================================================
 ERROR: broken_import_test (unittest.loader._FailedTest.broken_import_test)
@@ -46,6 +63,22 @@ ERROR: test_group (diff_test.DiffTest.test_group)
   +-+---------------- 1 ----------------
     | KeyError: 'e2e-member'
     +------------------------------------
+
+======================================================================
+ERROR: print_then_broken_test (unittest.loader._FailedTest.print_then_broken_test)
+----------------------------------------------------------------------
+ImportError: Failed to import test module: print_then_broken_test
+Traceback (most recent call last):
+  File "/usr/local/lib/python3.15/unittest/loader.py", line 433, in _find_test_path
+    module = self._get_module_from_name(name)
+  File "/usr/local/lib/python3.15/unittest/loader.py", line 374, in _get_module_from_name
+    __import__(name)
+    ~~~~~~~~~~^^^^^^
+  File "/work/repo/tests/print_then_broken_test.py", line 3, in <module>
+    import e2e_missing_after_print  # noqa: E402,F401
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ModuleNotFoundError: No module named 'e2e_missing_after_print'
+
 
 ======================================================================
 FAIL: test_chained (diff_test.DiffTest.test_chained)
@@ -107,6 +140,43 @@ ValueError: invalid literal for int() with base 10: 'e2e-inner'
 
 
 ======================================================================
+FAIL: test_nested_chain (diff_test.DiffTest.test_nested_chain)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/work/repo/tests/diff_test.py", line 44, in test_nested_chain
+    int("e2e-cause")
+    ~~~^^^^^^^^^^^^^
+ValueError: invalid literal for int() with base 10: 'e2e-cause'
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/work/repo/tests/diff_test.py", line 46, in test_nested_chain
+    raise RuntimeError("e2e-wrapped") from exc
+RuntimeError: e2e-wrapped
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/work/repo/tests/diff_test.py", line 48, in test_nested_chain
+    self.fail("e2e-outer-chain\n" + traceback.format_exc())
+    ~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: e2e-outer-chain
+Traceback (most recent call last):
+  File "/work/repo/tests/diff_test.py", line 44, in test_nested_chain
+    int("e2e-cause")
+    ~~~^^^^^^^^^^^^^
+ValueError: invalid literal for int() with base 10: 'e2e-cause'
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/work/repo/tests/diff_test.py", line 46, in test_nested_chain
+    raise RuntimeError("e2e-wrapped") from exc
+RuntimeError: e2e-wrapped
+
+
+======================================================================
 FAIL: test_plain (diff_test.DiffTest.test_plain)
 ----------------------------------------------------------------------
 Traceback (most recent call last):
@@ -114,6 +184,18 @@ Traceback (most recent call last):
     self.assertTrue(1 > 2, "one is not above two")
     ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 AssertionError: False is not true : one is not above two
+
+======================================================================
+FAIL: test_printed_chain (diff_test.DiffTest.test_printed_chain)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/work/repo/tests/diff_test.py", line 59, in test_printed_chain
+    self.assertEqual("e2e-after-print", "other")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'e2e-after-print' != 'other'
+- e2e-after-print
++ other
+
 
 ======================================================================
 FAIL: test_string (diff_test.DiffTest.test_string)
@@ -161,9 +243,18 @@ AssertionError: 'e2e-frameless\nsecond\n' != 'e2e-frameless\nsecomd\n'
 ?     ^
 
 
+======================================================================
+FAIL: test_frameless_chain (frameless_test.FramelessTest.test_frameless_chain)
 ----------------------------------------------------------------------
-Ran 11 tests in 0.002s
+KeyError: 'e2e-first'
 
-FAILED (failures=7, errors=3)
+The above exception was the direct cause of the following exception:
+
+AssertionError: e2e-last
+
+----------------------------------------------------------------------
+Ran 15 tests in 0.003s
+
+FAILED (failures=10, errors=4)
 
 PROGON-EXIT 1

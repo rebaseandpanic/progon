@@ -249,6 +249,21 @@ stream of `tests/samples/go-edge`; the expected outcomes follow from what each
 sample package is written to do. `tests/test_go_progress_awk.py` runs the real
 awk filter through the generated shell function.
 
+## The Python adapter: a unittest failure's message (`progon/adapters/python.py`)
+
+unittest prints a failure as text, and the adapter reads it back (`_traceback`): from the left, a section is a
+traceback header (or none, for an exception CPython prints without frames), its frames (the indented lines after
+it), its exception line and that exception's message. A chain line between empty lines (`raise ... from`, an
+exception raised while handling another) starts the next section; the last section read is the failure: its
+exception line is the first line of `message`, everything below it stays in the message (a diff, an embedded
+traceback, captured output), and the place is its deepest frame in the repository. Once a message holds a
+traceback header (a `traceback.format_exc()` in it) or the output `-b` captured (`Stdout:`, `Stderr:` after an
+empty line), the rest is that message, whatever chains it holds. The text cannot tell one case apart: a message
+that holds a whole chain without a header before it (a chain line between empty lines in the message's own text)
+is read as unittest's chain, and its last exception is taken for the failure, with its frames. A file that fails
+before its tests is read from its first traceback header or frame line (the file may print before it); without one
+(unittest refusing its arguments), the output's last line, which says why, comes first.
+
 ## Mutation adapters
 
 Derive from `MutationAdapter` (`progon/adapters/mutation.py`): it provides the

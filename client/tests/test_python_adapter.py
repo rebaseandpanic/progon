@@ -192,10 +192,12 @@ class PythonProgressTest(unittest.TestCase):
 
 class DiffMessageTest(unittest.TestCase):
     """A failure's message starts with the line of the exception it ends with, whatever follows that line. Real
-    output of tests/samples/python-diff in both unittest modes; each test is written to fail with a value of its own
-    on that line: a diff below it (tuple, string, list), a message that embeds another traceback
-    (`traceback.format_exc()`), a chained exception (`raise ... from`), an exception group, a module unittest leaves
-    out of its tracebacks (no frame), a module that cannot be imported."""
+    output of tests/samples/python-diff in unittest's modes (discover; files; discover with -b, which puts the
+    captured output under the traceback; files with an argument unittest refuses); each test is written to fail with a
+    value of its own on that line: a diff below it (tuple, string, list), a message that embeds another traceback
+    (`traceback.format_exc()`, of one exception and of a chain), a chained exception (`raise ... from`), a chain
+    printed to stdout before the failure, an exception group, a module unittest leaves out of its tracebacks (no
+    frame, also in a chain), modules that cannot be imported (one prints first)."""
 
     FIRST_LINES = {  # test: (exception type, a value the test itself puts on the line, its place)
         "DiffTest.test_tuple": ("AssertionError", "e2e-pair", ("tests/diff_test.py", 7)),
@@ -206,40 +208,70 @@ class DiffMessageTest(unittest.TestCase):
         "DiffTest.test_nested": ("AssertionError", "e2e-outer", ("tests/diff_test.py", 29)),
         "DiffTest.test_chained": ("AssertionError", "e2e-effect", ("tests/diff_test.py", 35)),
         "DiffTest.test_group": ("ExceptionGroup", "e2e-group", ("tests/diff_test.py", 38)),
+        "DiffTest.test_nested_chain": ("AssertionError", "e2e-outer-chain", ("tests/diff_test.py", 48)),
+        "DiffTest.test_printed_chain": ("AssertionError", "e2e-after-print", ("tests/diff_test.py", 59)),
         "FramelessTest.test_frameless": ("AssertionError", "e2e-frameless", (None, None)),
+        "FramelessTest.test_frameless_chain": ("AssertionError", "e2e-last", (None, None)),
     }
-    BROKEN = {  # the module that cannot be imported, as each mode reports it
-        True: ("_FailedTest.broken_import_test", "ImportError: Failed to import test module: broken_import_test"),
-        False: ("(file)", "ModuleNotFoundError: No module named 'e2e_no_such_module'"),
+    IMPORTS = {  # the modules that cannot be imported, as each mode reports them: (name, first line, place)
+        True: [("_FailedTest.broken_import_test", "ImportError: Failed to import test module: broken_import_test",
+                (None, None)),
+               ("_FailedTest.print_then_broken_test",
+                "ImportError: Failed to import test module: print_then_broken_test", (None, None))],
+        False: [("(file)", "ModuleNotFoundError: No module named 'e2e_no_such_module'",
+                 ("tests/broken_import_test.py", 2)),
+                ("(file)", "ModuleNotFoundError: No module named 'e2e_missing_after_print'",
+                 ("tests/print_then_broken_test.py", 3))],
     }
+    MODES = (("diff-discover", True), ("diff-files", False), ("diff-buffered", True))
 
     def failed(self, name, discover):
         tests = parse_stream((FIXTURES / name / "stream.log").read_text(), by_module=discover)
-        return {t["name"]: t for t in tests if t["status"] == model.FAILED}
+        return [t for t in tests if t["status"] == model.FAILED]
 
-    def test_the_first_line_is_the_exception_in_both_modes(self):
-        for name, discover in (("diff-discover", True), ("diff-files", False)):
-            failed = self.failed(name, discover)
-            broken, broken_line = self.BROKEN[discover]
-            self.assertEqual(sorted(failed), sorted(list(self.FIRST_LINES) + [broken]))
-            self.assertEqual(failed[broken]["message"].splitlines()[0], broken_line)
+    def test_the_first_line_is_the_exception_in_every_mode(self):
+        for mode, discover in self.MODES:
+            failed = self.failed(mode, discover)
+            by_name = {t["name"]: t for t in failed if t["name"] != "(file)"}
             for test, (kind, value, place) in self.FIRST_LINES.items():
-                with self.subTest(mode=name, test=test):
-                    first = failed[test]["message"].splitlines()[0]
+                with self.subTest(mode=mode, test=test):
+                    self.assertIn(test, by_name)
+                    first = by_name[test]["message"].splitlines()[0]
                     self.assertTrue(first.startswith(kind + ":"), first)
                     self.assertIn(value, first)
-                    self.assertEqual((failed[test].get("filePath"), failed[test].get("line")), place)
+                    self.assertEqual((by_name[test].get("filePath"), by_name[test].get("line")), place)
+            for name, line, place in self.IMPORTS[discover]:
+                with self.subTest(mode=mode, test=line):
+                    found = [t for t in failed if t["name"] == name and t["message"].splitlines()[0] == line]
+                    self.assertEqual(len(found), 1, [t["message"].splitlines()[0] for t in failed if t["name"] == name])
+                    self.assertEqual((found[0].get("filePath"), found[0].get("line")), place)
 
     def test_what_follows_the_exception_line_stays_in_the_message(self):
-        failed = self.failed("diff-discover", True)
-        self.assertIn("+ ('e2e-pair', 5)", failed["DiffTest.test_tuple"]["message"].splitlines())
-        nested = failed["DiffTest.test_nested"]["message"]
-        self.assertIn("ValueError: invalid literal for int() with base 10: 'e2e-inner'", nested.splitlines())
-        # the cause of a chained exception is not the failure's message
-        self.assertNotIn("e2e-cause", failed["DiffTest.test_chained"]["message"])
-        self.assertIn("e2e-member", failed["DiffTest.test_group"]["message"])
-        self.assertIn("ModuleNotFoundError: No module named 'e2e_no_such_module'",
-                      failed["_FailedTest.broken_import_test"]["message"].splitlines())
+        failed = {t["name"]: t["message"] for t in self.failed("diff-discover", True)}
+        cases = {
+            "the diff": ("DiffTest.test_tuple", "+ ('e2e-pair', 5)"),
+            "an embedded traceback": ("DiffTest.test_nested", "e2e-inner"),
+            "an embedded chain": ("DiffTest.test_nested_chain", "e2e-wrapped"),
+            "a group's member": ("DiffTest.test_group", "e2e-member"),
+            "an import's cause": ("_FailedTest.broken_import_test", "e2e_no_such_module"),
+        }
+        for case, (test, value) in cases.items():
+            with self.subTest(case):
+                self.assertIn(value, failed[test])
+        with self.subTest("a chain's cause is not the failure's message"):
+            self.assertNotIn("e2e-cause", failed["DiffTest.test_chained"])
+
+    def test_output_captured_under_the_traceback_stays_below_its_exception(self):
+        failed = {t["name"]: t["message"] for t in self.failed("diff-buffered", True)}
+        self.assertIn("e2e-printed", failed["DiffTest.test_printed_chain"])
+
+    def test_a_file_unittest_refuses_to_run_says_why_first(self):
+        failed = self.failed("diff-badarg", False)
+        refused = [t for t in failed if t.get("filePath") is None]
+        self.assertEqual(len(refused), 2)  # diff_test.py and frameless_test.py; the two others fail at import
+        for test in refused:
+            with self.subTest(file=test["suite"]):
+                self.assertIn("unrecognized arguments: --e2e-no-such-option", test["message"].splitlines()[0])
 
 
 if __name__ == "__main__":

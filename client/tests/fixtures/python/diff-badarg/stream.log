@@ -1,0 +1,31 @@
+PROGON-FILE tests/broken_import_test.py
+Traceback (most recent call last):
+  File "/work/repo/tests/broken_import_test.py", line 2, in <module>
+    import e2e_no_such_module  # noqa: F401
+    ^^^^^^^^^^^^^^^^^^^^^^^^^
+ModuleNotFoundError: No module named 'e2e_no_such_module'
+
+PROGON-EXIT 1
+PROGON-FILE tests/diff_test.py
+usage: diff_test.py [-h] [-v] [-q] [--locals] [--durations N] [-f] [-c] [-b]
+                    [-k TESTNAMEPATTERNS]
+                    [tests ...]
+diff_test.py: error: unrecognized arguments: --e2e-no-such-option
+
+PROGON-EXIT 2
+PROGON-FILE tests/frameless_test.py
+usage: frameless_test.py [-h] [-v] [-q] [--locals] [--durations N] [-f] [-c]
+                         [-b] [-k TESTNAMEPATTERNS]
+                         [tests ...]
+frameless_test.py: error: unrecognized arguments: --e2e-no-such-option
+
+PROGON-EXIT 2
+PROGON-FILE tests/print_then_broken_test.py
+e2e preparing the module
+Traceback (most recent call last):
+  File "/work/repo/tests/print_then_broken_test.py", line 3, in <module>
+    import e2e_missing_after_print  # noqa: E402,F401
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ModuleNotFoundError: No module named 'e2e_missing_after_print'
+
+PROGON-EXIT 1

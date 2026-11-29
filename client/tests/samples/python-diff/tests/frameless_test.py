@@ -8,6 +8,10 @@ class FramelessTest(unittest.TestCase):
     def test_frameless(self):
         self.assertEqual("e2e-frameless\nsecond\n", "e2e-frameless\nsecomd\n")
 
+    def test_frameless_chain(self):
+        # the cause was never raised (no frame), and this module's frames are left out: both sections have none
+        raise AssertionError("e2e-last") from KeyError("e2e-first")
+
 
 if __name__ == "__main__":
     unittest.main()
