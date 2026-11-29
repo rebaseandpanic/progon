@@ -5,6 +5,7 @@ The fixture tests/fixtures/go/edge.jsonl is the unmodified stream of
 Expected outcomes come from what each sample package is written to do.
 """
 
+import json
 import unittest
 from pathlib import Path
 
@@ -260,6 +261,71 @@ class PlaceFromRootTest(unittest.TestCase):
         self.assertIn("a note first", tests["TestLogThenFatal"]["message"])
         self.assertTrue(tests["TestLogThenPanic"]["message"].startswith("panic: assignment to entry in nil map"))
 
+    def test_a_long_failure_split_into_fragments_keeps_its_place(self):
+        # test2json splits a line longer than its buffer: `error`, then `error-continue` fragments; the second line
+        # of the message looks like a place and is not one
+        tests = self.collect("work-long-report")
+        self.assertEqual((tests["TestLongFatal"].get("filePath"), tests["TestLongFatal"].get("line")),
+                         ("long/pkg/long_test.go", 12))
+        lines = tests["TestLongFatal"]["message"].splitlines()
+        self.assertTrue(lines[0].endswith("x" * 100), lines[0][:120])
+        self.assertIn("other.go:3: not a place of its own", lines[1])
+
+    def untyped(self, report):
+        """The same run as an older go test reports it (before Go 1.27 its events carry no OutputType)."""
+        import shutil, tempfile
+        target = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, target)
+        for name in ("stderr.txt", "packages.tsv", "workdir.txt"):
+            shutil.copy(FIXTURES / report / name, target / name)
+        events = [json.loads(line) for line in (FIXTURES / report / "test.jsonl").read_text().splitlines()]
+        (target / "test.jsonl").write_text("".join(json.dumps({k: v for k, v in e.items() if k != "OutputType"}) + "\n"
+                                                   for e in events))
+        tests, _, _ = GoAdapter().collect(target, {}, {})
+        return {t["name"]: t for t in tests}
+
+    def test_without_output_types_a_panic_takes_its_frame_over_a_log_before_it(self):
+        tests = self.untyped("work-report")
+        self.assertEqual((tests["TestLogThenPanic"]["filePath"], tests["TestLogThenPanic"]["line"]),
+                         ("lib/logged/logged_test.go", 13))
+
+    def test_a_compiler_error_is_placed_in_the_package_whose_build_failed_or_left_as_printed(self):
+        from progon.adapters.go import Listing, place_from_root
+        listing = Listing({"example.com/inner/dep": ("inner/dep", {"broken.go"}), "example.com/dep": ("dep", {"broken.go"})})
+
+        def place(build, path, workdir="", wrapped=False):
+            test = model.new_test("(build)", model.FAILED, ["example.com/inner/dep"], filePath=path, line=3,
+                                  rawStatus="build-failed", extra={"package": "example.com/inner/dep", "build": build})
+            place_from_root([test], listing, workdir, wrapped)
+            return test["filePath"]
+        self.assertEqual(place("example.com/dep", "dep/broken.go"), "dep/broken.go")
+        self.assertEqual(place("example.com/inner/dep", "inner/dep/broken.go"), "inner/dep/broken.go")
+        # a wrapper changed the directory and the path is not of the failed package: as the compiler printed it
+        self.assertEqual(place("example.com/other", "../dep/broken.go", wrapped=True), "../dep/broken.go")
+
+    def test_a_vendored_module_named_as_trimpath_names_it(self):
+        import tempfile
+        from progon.adapters.go import Listing, place_from_root
+        path = Path(tempfile.mkdtemp()) / "packages.tsv"
+        self.addCleanup(__import__("shutil").rmtree, path.parent)
+        path.write_text("example.com/lib/check\t/work/repo/vendor/example.com/lib/check\tcheck.go,,,\t"
+                        "example.com/lib\tv1.2.3\t\n")
+        test = model.new_test("TestX", model.FAILED, ["example.com/svc"], filePath="example.com/lib@v1.2.3/check/check.go",
+                              line=7, extra={"package": "example.com/svc"})
+        place_from_root([test], Listing.read(path), "")
+        self.assertEqual(test["filePath"], "vendor/example.com/lib/check/check.go")
+
+    def test_a_name_outside_the_snapshot_counts_and_an_external_test_package_counts_once(self):
+        import tempfile
+        from progon.adapters.go import Listing
+        path = Path(tempfile.mkdtemp()) / "packages.tsv"
+        self.addCleanup(__import__("shutil").rmtree, path.parent)
+        path.write_text("example.com/a\t/work/repo/a\ta.go,,,a_x_test.go\t\n"
+                        "example.com/a_test\t/work/repo/a\ta_x_test.go,,,\t\n"
+                        "example.com/helper\t/root/go/pkg/mod/example.com/helper@v1.0.0\ta.go,,,\t\n")
+        listing = Listing.read(path)
+        self.assertEqual((listing.names["a_x_test.go"], listing.names["a.go"]), (1, 2))
+
     def test_a_name_two_listed_packages_have_is_not_put_in_either(self):
         from progon.adapters.go import Listing, place_from_root
         listing = Listing({"example.com/a": ("a", {"check.go", "a_test.go"}), "example.com/b": ("b", {"check.go"})})
@@ -333,10 +399,15 @@ cd sub && exec "$@"
         # the metadata from the runner's own go, in the runner's directory, with the flags that load the packages
         self.assertEqual(calls["list"][0], str(work))
         self.assertTrue(calls["list"][1].startswith("list -e -deps -test -f "), calls["list"][1])
-        self.assertTrue(calls["list"][1].endswith(" -mod=vendor -modfile=alt.mod -race -tags=integration example.com/m/a"),
+        self.assertTrue(calls["list"][1].endswith(" -mod=vendor -modfile=alt.mod -tags=integration -race=true example.com/m/a"),
                         calls["list"][1])
         self.assertEqual((work / "r" / "workdir.txt").read_text().strip(), str(work))
         self.assertTrue((work / "r" / "packages.tsv").read_text().startswith("example.com/m/a\t"))
+
+    def test_a_switch_goes_to_the_listing_with_the_value_it_ends_with(self):
+        from progon.adapters.go import load_flags
+        self.assertEqual(load_flags(["-race", "-race=false", "-asan"]), ["-race=false", "-asan=true"])
+        self.assertEqual(load_flags(["-tags", "x", "-race"]), ["-tags=x", "-race=true"])
 
     def test_fullpath_by_the_version_of_go(self):
         for version, flag in (("go1.27.4", True), ("go1.21.0", True), ("go1.20.14", False), ("", False)):

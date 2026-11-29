@@ -228,16 +228,21 @@ its own.
 
 **Collection.** `parse_events` builds one CTRF record per test, with:
 - the assertion lines (`file.go:N: message`, as go test printed them) as `message`; the place, `filePath`/`line`,
-  is the first error's (Go 1.25 marks an error's lines, `OutputType` `error`, so a `t.Log` before a `t.Fatal` is
-  not the failure and comes after it in the message, and a test that only logged before a panic takes the panic's
-  line first and its frame's place; an older go test does not mark them, and the first line is taken). A place is a
-  path from the repository root (`place_from_root`): an absolute path inside the snapshot (which may hold spaces)
-  made relative; a `-trimpath` path, an import path or a module's `path@version`, put in the directory the listing
-  gives it; a file's name alone (an older go test) put in its test's package directory only when that package has a
-  file of that name and no other listed package has one; a compiler error's path, relative to where go test ran
-  (which a wrapper may have changed), taken to the listed package file it names, else joined to the runner's
-  directory; a panic's place is its first frame inside the snapshot, for a `(package)` record (a panic in `init` or
-  `TestMain`) too;
+  is the first error's. Go 1.27 marks an error's lines (`OutputType` `error`, and `error-continue` for the fragments
+  of a line longer than test2json's buffer, which take the type of the line they continue), so a `t.Log` before a
+  `t.Fatal` is not the failure and comes after it in the message, and a test that only logged before a panic takes
+  the panic's line first and its frame's place. An older go test does not mark them: the first line is taken, and
+  a panic's frame in the snapshot goes before it (a `t.Log` before a `t.Fatal` is then the place: the text does not
+  tell them apart). A place is never another file than the one meant; where the data does not tell it, the path
+  stays as go test printed it. It is a path from the repository root (`place_from_root`): an absolute path inside
+  the snapshot (which may hold spaces) made relative; a `-trimpath` path, an import path or a module's
+  `path@version` (vendored too: the package's own directory), put in the directory the listing gives it; a file's
+  name alone (an older go test) put in its test's package directory only when that package has a file of that name
+  and no other listed directory has one, inside the snapshot or not; a compiler error's path, relative to where go
+  test ran, taken to the file of the package whose build failed (`FailedBuild`) when that is the file it names,
+  else, without a wrapper (which may change the directory), joined to the runner's directory, else left as the
+  compiler printed it; a panic's place is its first frame inside the snapshot, for a `(package)` record (a panic in
+  `init` or `TestMain`) too;
 - for a panic or a `-timeout`, `trace` reduced to the panic header and the test's own
   goroutines (`own_goroutines`), and `rawStatus` `timeout` for the hung test;
 - `(build)` records with compiler output for packages that failed to build, and

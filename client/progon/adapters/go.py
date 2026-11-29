@@ -189,24 +189,27 @@ class GoAdapter(Adapter):
                         events.append(event)
         stderr_text = stderr.read_text(errors="replace") if stderr.is_file() else ""
         tests = parse_events(events, stderr_text)
-        place_from_root(tests, Listing.read(Path(report_dir) / PACKAGES_FILE), _workdir(Path(report_dir) / WORKDIR_FILE))
+        place_from_root(tests, Listing.read(Path(report_dir) / PACKAGES_FILE), _workdir(Path(report_dir) / WORKDIR_FILE),
+                        wrapped=bool((options or {}).get("wrapper")))
         return tests, [], None
 
 
 LISTING_TEMPLATE = ('{{.ImportPath}}\t{{.Dir}}\t{{join .GoFiles ","}},{{join .CgoFiles ","}},{{join .TestGoFiles ","}},'
                     '{{join .XTestGoFiles ","}}\t{{with .Module}}{{.Path}}\t{{.Version}}\t{{.Dir}}{{end}}')
 LOAD_FLAGS = ("-tags", "-mod", "-modfile")  # go test flags with a value that change which packages and files there are
-LOAD_SWITCHES = ("-race",)  # and those without one (-race adds the build tag race)
+LOAD_SWITCHES = ("-race", "-asan", "-msan")  # and those without one (each adds the build tag of its name)
 
 
 def load_flags(flags):
-    """The flags of `flags` that `go list` must get to load the packages go test loads."""
+    """The flags of `flags` that `go list` must get to load the packages go test loads: a switch with the value it
+    ends with (`-race=false` after `-race`, or over GOFLAGS), given explicitly."""
     result = []
+    switches = {}
     index = 0
     while index < len(flags):
         name, value = split_flag(flags[index])
-        if name in LOAD_SWITCHES and value in (None, "true"):
-            result.append(name)
+        if name in LOAD_SWITCHES:
+            switches[name] = "false" if value in ("false", "0", "f", "F", "FALSE", "False") else "true"
         elif name in LOAD_FLAGS:
             if value is None and index + 1 < len(flags):
                 index += 1
@@ -214,7 +217,7 @@ def load_flags(flags):
             if value is not None:
                 result.append("%s=%s" % (name, value))
         index += 1
-    return result
+    return result + ["%s=%s" % (name, value) for name, value in switches.items()]
 
 
 def _repo_relative(path):
@@ -231,39 +234,55 @@ class Listing:
     the names -trimpath gives its files (`path@version` for a module required at a version, `path` otherwise), and
     in how many packages each file name is."""
 
-    def __init__(self, packages=None, modules=None):
+    def __init__(self, packages=None, modules=None, names=None):
         self.packages = packages or {}
         self.modules = modules or {}
-        self.names = {}
-        for directory, files in self.packages.values():
-            for name in files:
-                self.names[name] = self.names.get(name, 0) + 1
+        if names is None:  # in how many directories each file name is
+            names = {}
+            for directory, files in self.packages.values():
+                for name in files:
+                    names[name] = names.get(name, 0) + 1
+        self.names = names
 
     @classmethod
     def read(cls, path):
-        packages, modules, ambiguous = {}, {}, set()
+        packages, modules, ambiguous, physical = {}, {}, set(), set()
+
+        def put(table, key, value):
+            if key in table and table[key][0] != value[0]:
+                ambiguous.add(key)
+            else:
+                table[key] = (value[0], table.get(key, (None, set()))[1] | value[1])
+
         if path.is_file():
             for line in path.read_text(errors="replace").splitlines():
                 fields = line.split("\t")
                 if len(fields) < 3 or not fields[0]:
                     continue
                 package = fields[0].split(" [", 1)[0]  # a test variant: `pkg [pkg.test]`
-                relative = _repo_relative(fields[1].strip()) if fields[1].strip() else None
+                files = {name for name in fields[2].strip().split(",") if name}
+                directory = fields[1].strip()
+                physical |= {(directory, name) for name in files}  # outside the snapshot too: a name is not unique
+                relative = _repo_relative(directory) if directory else None
                 if relative is None:
                     continue
-                files = {name for name in fields[2].strip().split(",") if name}
-                if package in packages and packages[package][0] != relative:
-                    ambiguous.add(package)
-                    continue
-                known = packages.get(package, (relative, set()))[1]
-                packages[package] = (relative, known | files)
+                put(packages, package, (relative, files))
                 if len(fields) >= 6 and fields[3]:
+                    module, version = fields[3], fields[4]
+                    if version and package.startswith(module):
+                        # -trimpath names a versioned module's files `path@version/...`: also when vendored, where
+                        # the module has no directory of its own and the package's is the one to use
+                        put(packages, module + "@" + version + package[len(module):], (relative, files))
                     module_dir = _repo_relative(fields[5].strip()) if fields[5].strip() else None
                     if module_dir is not None:
-                        modules[fields[3] + ("@" + fields[4] if fields[4] else "")] = module_dir
-        for package in ambiguous:
-            packages.pop(package, None)
-        return cls(packages, modules)
+                        put(modules, module + ("@" + version if version else ""), (module_dir, set()))
+        for key in ambiguous:
+            packages.pop(key, None)
+            modules.pop(key, None)
+        names = {}
+        for directory, name in physical:
+            names[name] = names.get(name, 0) + 1
+        return cls(packages, {k: v[0] for k, v in modules.items()}, names)
 
 
 def _workdir(path):
@@ -292,23 +311,22 @@ def _ends_with(path, tail):
     return len(parts) >= len(end) and parts[len(parts) - len(end):] == end
 
 
-def _build_place(file_path, package, listing, workdir):
-    """A compiler error's place from the repository root: the listed package file it names (the failing package's
-    first, then any other), so a wrapper that changed the directory does not matter; else joined to the directory
-    go test was started in."""
+def _build_place(file_path, build, listing, workdir, wrapped):
+    """A compiler error's place from the repository root, never another file: the file of the package whose build
+    failed (`FailedBuild`) that the path names; else, when go test ran where the runner started it (no wrapper),
+    the path joined to that directory; else the path as the compiler printed it."""
     name = posixpath.basename(file_path)
-    candidates = [listing.packages[package]] if package in listing.packages else []
-    candidates += [entry for key, entry in sorted(listing.packages.items()) if key != package]
-    for directory, files in candidates:
+    if build in listing.packages:
+        directory, files = listing.packages[build]
         whole = posixpath.join(directory, name) if directory else name
         if name in files and _ends_with(whole, file_path):
             return whole
-    if workdir is not None:
+    if workdir is not None and not wrapped:
         return posixpath.normpath(posixpath.join(workdir, file_path))
     return file_path
 
 
-def place_from_root(tests, listing, workdir):
+def place_from_root(tests, listing, workdir, wrapped=False):
     """Make every test's place a path from the repository root. With -fullpath `go test` prints an assertion (t.Error,
     t.Fatal, t.Skip, in a subtest too) at its file's absolute path (-trimpath: the import path or the module), an
     older go test at the file's name alone; a compiler error is relative to the directory go test ran in; a panic's
@@ -334,7 +352,8 @@ def place_from_root(tests, listing, workdir):
             continue
         package = (test.get("extra") or {}).get("package") or (test.get("suite") or [""])[0]
         if test.get("rawStatus") == "build-failed":
-            test["filePath"] = _build_place(file_path, package, listing, workdir)
+            build = (test.get("extra") or {}).get("build") or package
+            test["filePath"] = _build_place(file_path, build, listing, workdir, wrapped)
             continue
         if "/" in file_path:
             test["filePath"] = _module_path(file_path, listing) or file_path
@@ -351,8 +370,24 @@ class _Test:
         self.action = None
         self.elapsed = 0.0
         self.output = []
-        self.errors = set()  # the output lines go test marked as an error's (OutputType, Go 1.25)
+        self.errors = set()  # the output lines go test marked as an error's (OutputType, Go 1.27)
         self.typed = False
+        self.line_type = None  # the type of the line being assembled from fragments (go test splits a long line)
+        self.line_parts = []
+
+    def add_output(self, text, output_type):
+        """One output event: test2json splits a long line into fragments (`error`, then `error-continue`), so a
+        line's type is its first fragment's, given to the whole line once it is complete."""
+        self.output.append(text)
+        if output_type is not None:
+            self.typed = True
+        if not self.line_parts:
+            self.line_type = output_type
+        self.line_parts.append(text)
+        if text.endswith("\n"):
+            if self.line_type == "error":
+                self.errors.add("".join(self.line_parts).rstrip("\n").split("\n", 1)[0])
+            self.line_parts = []
 
 
 def parse_events(events, stderr_text=""):
@@ -394,11 +429,7 @@ def parse_events(events, stderr_text=""):
             continue
         test = get(package, name)
         if action == "output":
-            test.output.append(event.get("Output", ""))
-            if "OutputType" in event:
-                test.typed = True
-                if event["OutputType"] == "error":
-                    test.errors.add(event.get("Output", ""))
+            test.add_output(event.get("Output", ""), event.get("OutputType"))
         elif action in ("pass", "fail", "skip"):
             test.action = action
             test.elapsed = float(event.get("Elapsed") or 0)
@@ -445,8 +476,12 @@ def parse_events(events, stderr_text=""):
                 message = _first_line(output, PANIC_RE)
             elif test.typed and file_path is None:  # only logs before the panic: the panic is the failure
                 message = "%s\n%s" % (_first_line(output, PANIC_RE), message)
-        if trace and file_path is None:
-            file_path, line = _trace_location(trace)
+        if trace and (file_path is None or not test.typed):
+            # the panic's frame, when it has one in the snapshot, over a line an older go test does not mark as the
+            # failure's (a t.Log before the panic would be taken otherwise)
+            frame_path, frame_line = _trace_location(trace)
+            if frame_path is not None or file_path is None:
+                file_path, line = frame_path, frame_line
         if test.action is None and raw != "timeout":
             status, raw = model.OTHER, "incomplete"
         children = [n for n in names_by_package[test.package] if n.startswith(test.name + "/")]
@@ -485,7 +520,8 @@ def parse_events(events, stderr_text=""):
                 file_path, line_no = _compiler_location(text)
                 result.append(model.new_test("(build)", model.FAILED, [package], message=text or "build failed",
                                              filePath=file_path, line=line_no, rawStatus="build-failed",
-                                             extra={"package": package}))
+                                             extra={"package": package,
+                                                    "build": (failed or package).split(" [", 1)[0]}))
             continue
         if action != "fail":
             continue
@@ -516,7 +552,7 @@ def _status(action):
 
 def _message(output, errors=None):
     """Assertion lines: `file.go:N: text` plus their continuation lines; the place is the first one's. When go test
-    marks which lines are an error's (`errors`: the OutputType "error" lines, Go 1.25), those come first and the place
+    marks which lines are an error's (`errors`: the OutputType "error" lines, Go 1.27), those come first and the place
     is the first error's, so a t.Log before it is not taken for the failure (and a test that only logged before a
     panic has no place here: the panic's frame gives it); an older go test does not tell, and the first line is
     taken."""
@@ -527,6 +563,9 @@ def _message(output, errors=None):
         if FRAMING_RE.match(raw):
             capturing = False
             continue
+        if capturing and raw.strip() and len(raw) - len(raw.lstrip()) > indent:
+            entries[-1][1].append(raw.strip())  # a continuation, even one that looks like a place
+            continue
         match = LOCATION_RE.match(raw)
         if match:
             is_error = errors is not None and (raw in errors or raw + "\n" in errors)
@@ -535,10 +574,7 @@ def _message(output, errors=None):
             capturing = True
             indent = len(raw) - len(raw.lstrip())
             continue
-        if capturing and raw.strip() and len(raw) - len(raw.lstrip()) > indent:
-            entries[-1][1].append(raw.strip())
-        else:
-            capturing = False
+        capturing = False
     if errors is not None:
         failing = [e for e in entries if e[0]]
         ordered = failing + [e for e in entries if not e[0]]
