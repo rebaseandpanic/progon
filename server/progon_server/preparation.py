@@ -457,7 +457,7 @@ class Native:
     def spawn_pull(self, reference, platform):
         environment = {k: v for k, v in os.environ.items() if k not in ("DOCKER_HOST", "DOCKER_CONTEXT")}
         return subprocess.Popen([*self.cli, "pull", "--platform", platform, reference], stdin=subprocess.DEVNULL,
-                                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, env=environment)
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=environment)
 
     def build(self, query, context, on_output, timeout):
         """POST /build; streams the daemon's JSON lines to on_output. Returns the image id the daemon reports."""
@@ -667,8 +667,10 @@ def reference_from_query(query):
 # (server.toml, protocol §2): a `docker pull` under the flock, which compares the manifest digest with the registry's
 # and downloads only what changed. A reference pinned by digest (`name@sha256:...`, a config digest `sha256:...`) is
 # never checked. The last check of each reference is `<root>/state/image-checks/<sha256 of the reference>.json`:
-# {reference, checked_at, checked_epoch, repo_digest, failed_at, failed_epoch, failure}; a failed check keeps the
-# last good one and does not count as a check: the next preparation of the reference asks the registry again.
+# {reference, image_id, checked_at, checked_epoch, repo_digest, failed_at, failed_epoch, failure}: the last successful
+# check is bound to the image it found (image_id): the record answers only for that image, so a tag another name of it
+# moved (`docker.io/library/rust:latest` for `rust:latest`) is checked again. A failed check keeps the last good one
+# and makes the record stale: the next preparation of the reference asks the registry again.
 
 DEFAULT_CHECK_SECONDS = 3600
 
@@ -699,32 +701,69 @@ def _write_check(root, record):
     atomic_write_json(path, record)
 
 
-def _check_is_fresh(record, check_seconds, now):
-    """Whether the reference was checked with its registry, successfully, within the interval."""
+def _check_is_fresh(record, check_seconds, now, image_id):
+    """Whether the reference was checked with its registry, successfully, within the interval, found the image the
+    daemon has under it now, and no check failed since."""
     last = record.get("checked_epoch")
     if check_seconds <= 0 or isinstance(last, bool) or not isinstance(last, (int, float)):
         return False
-    return 0 <= now - last < check_seconds
+    if image_id is None or record.get("image_id") != image_id:
+        return False
+    failed = record.get("failed_epoch")
+    if isinstance(failed, (int, float)) and not isinstance(failed, bool) and failed >= last:
+        return False
+    return 0 <= now - last < check_seconds  # a clock set back makes it stale too
 
 
-def repo_digest(image_object, reference):
-    """The registry digest (`name@sha256:...`) the daemon holds for the reference's repository, or None (an image
-    built or loaded here has none)."""
-    digests = [d for d in (image_object or {}).get("RepoDigests") or [] if isinstance(d, str) and "@" in d]
+def _repository(reference):
     name = reference.split("@", 1)[0]
     if ":" in name.rsplit("/", 1)[-1]:
         name = name.rsplit(":", 1)[0]
-    candidates = {name, "docker.io/" + name, "docker.io/library/" + name, "library/" + name}
-    found = next((d for d in digests if d.split("@", 1)[0] in candidates), None)
-    return found or (digests[0] if len(digests) == 1 else None)
+    return name
 
 
-def _check_fields(record):
-    """What a reply says about the reference's check: its digest, when it was checked, a failure since."""
-    fields = {"repo_digest": record.get("repo_digest"), "checked_at": record.get("checked_at")}
-    if record.get("failed_epoch") is not None and record.get("failed_epoch", 0) >= record.get("checked_epoch", 0):
-        fields["check_failed"] = record.get("failure") or "unclassified"
-    return fields
+def _same_repository(a, b):
+    def canonical(name):
+        if name.startswith("docker.io/"):
+            name = name[len("docker.io/"):]
+        if name.startswith("library/"):
+            name = name[len("library/"):]
+        return name
+    return canonical(a) == canonical(b)
+
+
+def repo_digest(image_object, reference, manifest=None):
+    """The registry digest (`name@sha256:...`) of the image the reference names: `manifest` (the digest the pull
+    reported) when the image holds it for the reference's repository; else the image's one digest of that
+    repository. None when it has none (built or loaded here), several (the daemon cannot say which manifest), or only
+    another repository's."""
+    name = _repository(reference)
+    digests = [d for d in (image_object or {}).get("RepoDigests") or [] if isinstance(d, str) and "@" in d
+               and _same_repository(d.split("@", 1)[0], name)]
+    if manifest:
+        found = [d for d in digests if d.split("@", 1)[1] == manifest]
+        return found[0] if found else None
+    return digests[0] if len(digests) == 1 else None
+
+
+def _pull_manifest(stdout):
+    """The manifest digest `docker pull` reported (`Digest: sha256:...`), or None."""
+    found = None
+    for line in (stdout or b"").decode("utf-8", errors="replace").splitlines():
+        match = re.match(r"^Digest: (sha256:[0-9a-f]{64})\s*$", line.strip())
+        if match:
+            found = match.group(1)
+    return found
+
+
+def _failed(record):
+    """The failure of the reference's last check, when it came after the last successful one."""
+    failed, checked = record.get("failed_epoch"), record.get("checked_epoch")
+    if not isinstance(failed, (int, float)) or isinstance(failed, bool):
+        return None
+    if isinstance(checked, (int, float)) and not isinstance(checked, bool) and checked > failed:
+        return None
+    return record.get("failure") or "unclassified"
 
 
 def _check_seconds(root, check_seconds):
@@ -747,6 +786,21 @@ def _cached(root, grant, native, reference):
     if image_object is None:
         return None
     return {"image_id": _checked_identity(image_object), "pulled": False, "object": image_object}
+
+
+def _wait_pull(process, timeout):
+    """`_wait_process` for a pull: (exit code or None, stderr tail, stdout tail), stdout for the digest it reports."""
+    try:
+        stdout, stderr = process.communicate(timeout=timeout)
+        return process.returncode, (stderr or b"")[-STDERR_TAIL_BYTES:], (stdout or b"")[-STDERR_TAIL_BYTES:]
+    except subprocess.TimeoutExpired:
+        process.terminate()
+        try:
+            stdout, stderr = process.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            stdout, stderr = process.communicate()
+        return None, (stderr or b"")[-STDERR_TAIL_BYTES:], (stdout or b"")[-STDERR_TAIL_BYTES:]
 
 
 def pull(root, grant, image, *, native=None, wait_seconds=REQUEST_WAIT_SECONDS, record_cache_hit=True,
@@ -774,70 +828,87 @@ def pull(root, grant, image, *, native=None, wait_seconds=REQUEST_WAIT_SECONDS, 
         reference = imageid.resolve(root, native.docker, reference) or reference
     pinned = is_pinned(image)
     interval = 0 if pinned else _check_seconds(root, check_seconds)
-    fresh = pinned or _check_is_fresh(_read_check(root, reference), interval, clock())
-    if not record_cache_hit and fresh:
+    if not record_cache_hit:
         cached = _cached(root, grant, native, reference)
-        if cached is not None:
-            return _reply(cached["image_id"], False, False, cached["object"], reference, pinned,
-                          _read_check(root, reference))
+        record = {} if pinned else _read_check(root, reference)
+        if cached is not None and (pinned or _check_is_fresh(record, interval, clock(), cached["image_id"])):
+            return _reply(cached["image_id"], False, False, _digest_of(cached["object"], reference, pinned, record),
+                          None if pinned else record.get("checked_at"))
     with preparation_lock(root, grant, wait_seconds):
         _admit(root, grant, native)
         job = _new_job(grant, "pull", reference=reference, cache_hit=False)
         _publish(root, grant, job)  # the intent; the flock stays held until the terminal record
         try:
             image_object = native.image_inspect(reference)
+            previous = image_object.get("Id") if isinstance(image_object, dict) else None
             record = {} if pinned else _read_check(root, reference)
             # another grant may have checked it while this one waited for the flock
-            fresh = pinned or _check_is_fresh(record, interval, clock())
-            previous = image_object.get("Id") if isinstance(image_object, dict) else None
-            if image_object is not None and fresh:
+            if image_object is not None and (pinned or _check_is_fresh(record, interval, clock(), previous)):
                 job["cache_hit"] = True
-            else:
-                process = native.spawn_pull(reference, PLATFORM)
-                job.update(pid=process.pid, pid_start_ticks=process_start_ticks(process.pid))
-                _write_job(root, job)
-                exit_code, stderr = _wait_process(process, PULL_SECONDS)
-                if exit_code is None:
+                image_id = _checked_identity(image_object)
+                job.update(state="succeeded", image_id=image_id)
+                return _reply(image_id, False, False, _digest_of(image_object, reference, pinned, record),
+                              None if pinned else record.get("checked_at"))
+            process = native.spawn_pull(reference, PLATFORM)
+            job.update(pid=process.pid, pid_start_ticks=process_start_ticks(process.pid))
+            _write_job(root, job)
+            exit_code, stderr, stdout = _wait_pull(process, PULL_SECONDS)
+            if exit_code is not None and exit_code == 0:
+                image_object = native.image_inspect(reference)
+                if image_object is None:
+                    job.update(state="failed", error_code="image_pull_failed", reason="absent_after_pull")
+                    raise PreparationError("image_pull_failed", "Image is absent after a successful pull",
+                                           EXIT_INFRASTRUCTURE, details={"reason": "absent_after_pull"})
+                image_id = _checked_identity(image_object)
+                if pinned:
+                    digest = _digest_of(image_object, reference, True, {})
+                    refreshed = False
+                else:
+                    digest = repo_digest(image_object, reference, _pull_manifest(stdout))
+                    # newer: another image, or another manifest of the same one
+                    refreshed = previous is not None and (previous != image_id or bool(
+                        record.get("image_id") == previous and record.get("repo_digest") and digest
+                        and record["repo_digest"] != digest))
+                    record = {"reference": reference, "image_id": image_id, "checked_at": utc_now(),
+                              "checked_epoch": clock(), "repo_digest": digest}
+                    _write_check(root, record)
+                job.update(state="succeeded", image_id=image_id, refreshed=refreshed)
+                return _reply(image_id, previous is None or refreshed, refreshed, digest,
+                              None if pinned else record["checked_at"])
+            # The pull failed, or did not end by its deadline. The image the daemon had before it, by its id, is the
+            # run's when it is still there (the tag may have moved): the registry could not be asked, and the reply
+            # says so. Else the preparation fails; a pull past its deadline that may have changed the daemon (the tag
+            # moved or is gone) stays unknown.
+            kept = native.image_inspect(previous) if previous else None
+            if exit_code is None:
+                now_object = native.image_inspect(reference)
+                if kept is None or not isinstance(now_object, dict) or now_object.get("Id") != previous:
                     job.update(state="unknown", error_code="image_pull_timeout")
                     raise PreparationError("image_pull_timeout", "docker pull exceeded its deadline and was stopped",
                                            EXIT_INFRASTRUCTURE)
-                if exit_code != 0 and image_object is not None:
-                    # the registry could not be asked: the image the daemon has is used as it is, and says so; it
-                    # is looked at again, as a failed pull left it
-                    image_object = native.image_inspect(reference)
-                if exit_code != 0 and image_object is not None:
-                    reason = pull_reason(stderr)
-                    record = dict(record, reference=reference, failed_at=utc_now(), failed_epoch=clock(),
-                                  failure=reason)
-                    _write_check(root, record)
-                    job.update(cache_hit=True, check_failed=reason, native_exit=exit_code)
-                elif exit_code != 0:
-                    reason, cause = pull_reason(stderr), pull_cause(stderr)
-                    job.update(state="failed", error_code="image_pull_failed", reason=reason, native_exit=exit_code)
-                    raise PreparationError("image_pull_failed",
-                                           f"docker pull failed ({reason})" + (f": {cause}" if cause else ""),
-                                           EXIT_INFRASTRUCTURE,
-                                           details={"reason": reason, "exit_code": exit_code, "cause": cause})
-                else:
-                    image_object = native.image_inspect(reference)
-                    if image_object is None:
-                        job.update(state="failed", error_code="image_pull_failed", reason="absent_after_pull")
-                        raise PreparationError("image_pull_failed", "Image is absent after a successful pull",
-                                               EXIT_INFRASTRUCTURE, details={"reason": "absent_after_pull"})
-                    if not pinned:
-                        record = {"reference": reference, "checked_at": utc_now(), "checked_epoch": clock(),
-                                  "repo_digest": repo_digest(image_object, reference)}
-                        _write_check(root, record)
-            try:
-                image_id = _checked_identity(image_object)
-            except PreparationError as error:
+                reason = "pull_timeout"
+            else:
+                reason = pull_reason(stderr)
+            if kept is None:
+                cause = pull_cause(stderr)
+                job.update(state="failed", error_code="image_pull_failed", reason=reason, native_exit=exit_code)
+                raise PreparationError("image_pull_failed",
+                                       f"docker pull failed ({reason})" + (f": {cause}" if cause else ""),
+                                       EXIT_INFRASTRUCTURE,
+                                       details={"reason": reason, "exit_code": exit_code, "cause": cause})
+            image_id = _checked_identity(kept)
+            if not pinned:
+                _write_check(root, dict(record, reference=reference, failed_at=utc_now(), failed_epoch=clock(),
+                                        failure=reason))
+            job.update(state="succeeded", image_id=image_id, cache_hit=True, check_failed=reason,
+                       native_exit=exit_code)
+            reply = _reply(image_id, False, False, _digest_of(kept, reference, pinned, record),
+                           None if pinned else record.get("checked_at"))
+            reply["check_failed"] = reason
+            return reply
+        except PreparationError as error:
+            if job["state"] == "running":
                 job.update(state="failed", error_code=error.code)
-                raise
-            refreshed = previous is not None and previous != image_id
-            job.update(state="succeeded", image_id=image_id, refreshed=refreshed)
-            # pulled: the daemon had no such image, or the registry had a newer one
-            return _reply(image_id, previous is None or refreshed, refreshed, image_object, reference, pinned, record)
-        except PreparationError:
             raise
         except Exception as error:
             job.update(state="failed", error_code="image_pull_failed")
@@ -850,16 +921,20 @@ def pull(root, grant, image, *, native=None, wait_seconds=REQUEST_WAIT_SECONDS, 
             _write_job(root, job)
 
 
-def _reply(image_id, pulled, refreshed, image_object, reference, pinned, record):
-    reply = {"image_id": image_id, "pulled": pulled, "refreshed": refreshed}
-    if pinned:
-        reply.update(repo_digest=repo_digest(image_object, reference) or (reference if "@" in reference else None),
-                     checked_at=None)
-    else:
-        reply.update(_check_fields(record))
-        if reply["repo_digest"] is None:
-            reply["repo_digest"] = repo_digest(image_object, reference)
-    return reply
+def _digest_of(image_object, reference, pinned, record):
+    """The registry digest of the image the reply names: the pinned reference's own; the check's when the check found
+    this very image; else the one the image holds for the repository (None when it cannot say)."""
+    if pinned and "@" in reference:
+        return reference
+    identity = image_object.get("Id") if isinstance(image_object, dict) else None
+    if not pinned and record.get("image_id") == identity and record.get("repo_digest"):
+        return record["repo_digest"]
+    return repo_digest(image_object, reference)
+
+
+def _reply(image_id, pulled, refreshed, digest, checked_at):
+    return {"image_id": image_id, "pulled": pulled, "refreshed": refreshed, "repo_digest": digest,
+            "checked_at": checked_at}
 
 
 # ---------------------------------------------------------------- build

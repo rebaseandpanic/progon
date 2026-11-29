@@ -1039,9 +1039,17 @@ class _Session:
                 write(_json_line({"error": f"{error.code}: {error.message}",
                                   "errorDetail": {"message": f"{error.code}: {error.message}"}}))
                 return
-            outcome = "Downloaded newer image for" if result["pulled"] else "Image is up to date for"
-            write(_json_line({"status": f"Digest: {result['image_id']}"}))
-            write(_json_line({"status": f"Status: {outcome} {reference}"}))
+            if result.get("repo_digest"):
+                write(_json_line({"status": "Digest: %s" % result["repo_digest"].rsplit("@", 1)[-1]}))
+            if result.get("check_failed"):
+                # the registry could not be asked: the image the VM has is the grant's, and the stream says so
+                write(_json_line({"status": "Status: Using the image this VM has for %s: its registry could not be "
+                                            "checked (check_failed: %s)" % (reference, result["check_failed"])}))
+                record_event(root, grant.gid, "image_check_failed", result["check_failed"], None,
+                             f"{request}: {reference}")
+            else:
+                outcome = "Downloaded newer image for" if result["pulled"] else "Image is up to date for"
+                write(_json_line({"status": f"Status: {outcome} {reference}"}))
 
         return Stream(produce)
 
@@ -1262,7 +1270,7 @@ def _container_create(session):
     session.check_budget(cpu, memory)
 
     try:
-        image_ref, image = session.resolve_image(body.get("Image", ""))
+        _, image = session.resolve_image(body.get("Image", ""))
     except BrokerError as error:
         error.image_missing = True
         raise
@@ -1301,7 +1309,8 @@ def _container_create(session):
 
     session.check_budget(cpu, memory)  # again: volumes and networks were created in between
     out = {k: v for k, v in body.items() if k not in ("Name", "HostConfig", "NetworkingConfig", "Volumes")}
-    out["Image"] = image_ref
+    # the image checked here, by its id: a tag another grant's check moves meanwhile is not what the container gets
+    out["Image"] = image["Id"]
     out["Labels"] = labels
     if exposed:
         out["ExposedPorts"] = exposed

@@ -157,6 +157,15 @@ def summary_lines(group, parts):
             details.append("%ds" % meta["seconds"])
         lines.append("  part %d %s: %s%s" % (part.number, part.run_id, part.label,
                                              " (%s)" % ", ".join(details) if details else ""))
+    # the image each part ran on: one line when every part says the same, else one per part (a part on another VM may
+    # have run on the image that VM had, its registry not checked)
+    from .summary import image_line
+    images = [(part.number, image_line(part.report["meta"]["image"])) for part in parts
+              if (part.report or {}).get("meta", {}).get("image")]
+    if images and len({text for _, text in images}) == 1 and len(images) == len(parts):
+        lines.append(images[0][1])
+    else:
+        lines += ["part %d: %s" % (number, text) for number, text in images]
     for part in parts:
         lines += ["WARNING: part %d: %s" % (part.number, warning)
                   for warning in ((part.report or {}).get("meta", {}).get("warnings") or [])]

@@ -29,16 +29,16 @@ def stale_job(root, job_id, *, state="running", kind="pull", pid=None, ticks=Non
     (directory / f"{job_id}.json").write_text(json.dumps(record))
 
 
-def checked(root, reference, epoch=None, digest=None):
+def checked(root, reference, epoch=None, digest=None, image="1"):
     """A check of `reference` with its registry as an earlier `image` left it (the documented on-disk record,
-    protocol §5): checked now unless `epoch` says otherwise."""
+    protocol §5): checked now unless `epoch` says otherwise, and it found the image `image_id(image)`."""
     import hashlib
     import time
     epoch = time.time() if epoch is None else epoch
     directory = Path(root) / "state" / "image-checks"
     directory.mkdir(parents=True, exist_ok=True)
-    record = {"reference": reference, "checked_at": "2026-11-29T00:00:00+00:00", "checked_epoch": epoch,
-              "repo_digest": digest}
+    record = {"reference": reference, "image_id": image_id(image), "checked_at": "2026-11-29T00:00:00+00:00",
+              "checked_epoch": epoch, "repo_digest": digest}
     (directory / (hashlib.sha256(reference.encode()).hexdigest() + ".json")).write_text(json.dumps(record))
 
 
@@ -81,71 +81,111 @@ def tar_bytes(members):
 
 class FloatingTagTest(unittest.TestCase):
     """A floating tag in the daemon is checked with its registry at most every `image_check_seconds` (protocol §5);
-    a reference pinned by digest never. The registry is the double's: `registry[ref]` the image a pull gets now."""
+    a reference pinned by digest never. The registry is the double's: `registry[ref]` the image a pull gets now, and
+    the manifest digest the pull reports."""
 
     REF = "rust:latest"
+    D1, D2 = "rust@sha256:" + "1" * 64, "rust@sha256:" + "2" * 64
 
     def setUp(self):
         self.root = make_root(disk_mib=1024)
         self.addCleanup(remove_root, self.root)
         self.grant = write_grant(self.root, disk_mib=1024)
         self.native = FakeNative()
-        self.native._store(self.REF, "1", ["rust@sha256:" + "1" * 64])  # D1 in the daemon
+        self.native._store(self.REF, "1", [self.D1])  # D1 in the daemon
         self.native.registry[self.REF] = "1"
         self.time = 1_000_000.0
 
-    def pull(self, reference=None, check_seconds=3600, record_cache_hit=False, **kwargs):
-        return preparation.pull(self.root, self.grant, reference or self.REF, native=self.native,
+    def pull(self, reference=None, check_seconds=3600, record_cache_hit=False, grant=None, **kwargs):
+        return preparation.pull(self.root, grant or self.grant, reference or self.REF, native=self.native,
                                 record_cache_hit=record_cache_hit, check_seconds=check_seconds,
                                 now=lambda: self.time, **kwargs)
+
+    def record(self, reference=None):
+        import hashlib
+        name = hashlib.sha256((reference or self.REF).encode()).hexdigest() + ".json"
+        return json.loads((self.root / "state" / "image-checks" / name).read_text())
 
     def hold_flock(self):
         fd = os.open(self.root / "state" / "preparation.lock", os.O_RDWR | os.O_CREAT, 0o600)
         self.addCleanup(os.close, fd)
         fcntl.flock(fd, fcntl.LOCK_EX)
 
+    def facts(self, result):
+        return (result["image_id"], result["repo_digest"], result["refreshed"], result.get("check_failed"))
+
     def test_a_cached_tag_never_checked_is_checked_and_takes_the_registrys_image(self):
         self.native.registry[self.REF] = "2"  # the registry moved the tag before this server ever checked it
         result = self.pull()
-        self.assertEqual((result["image_id"], result["repo_digest"], result["refreshed"], result["pulled"]),
-                         (image_id("2"), "rust@sha256:" + "2" * 64, True, True))
+        self.assertEqual(self.facts(result) + (result["pulled"],), (image_id("2"), self.D2, True, None, True))
         self.assertEqual(self.native.pulls, [(self.REF, "linux/amd64")])
+        self.assertEqual((self.record()["image_id"], self.record()["checked_epoch"]), (image_id("2"), self.time))
         # checked now: the next `image` is answered at once, without the flock another preparation holds
         self.time += 10
         self.hold_flock()
         again = self.pull(wait_seconds=0.3)
-        self.assertEqual((again["image_id"], again["repo_digest"], again["refreshed"]),
-                         (image_id("2"), "rust@sha256:" + "2" * 64, False))
+        self.assertEqual(self.facts(again), (image_id("2"), self.D2, False, None))
         self.assertEqual(len(self.native.pulls), 1)
 
-    def test_the_interval_and_its_boundary(self):
+    def test_the_interval_its_boundary_and_a_check_that_finds_nothing_new(self):
         first = self.pull()
-        self.assertEqual((first["image_id"], first["refreshed"], first["pulled"]), (image_id("1"), False, False))
+        self.assertEqual(self.facts(first) + (first["pulled"],), (image_id("1"), self.D1, False, None, False))
         self.native.registry[self.REF] = "2"
         self.time += 3599  # within the interval: the VM's image, the registry not asked
         self.assertEqual(self.pull()["image_id"], image_id("1"))
         self.assertEqual(len(self.native.pulls), 1)
         self.time += 1  # the interval is over
         late = self.pull()
-        self.assertEqual((late["image_id"], late["refreshed"], late["repo_digest"]),
-                         (image_id("2"), True, "rust@sha256:" + "2" * 64))
-        self.assertEqual(len(self.native.pulls), 2)
+        self.assertEqual(self.facts(late), (image_id("2"), self.D2, True, None))
+        self.assertEqual((len(self.native.pulls), self.record()["checked_epoch"]), (2, self.time))
+        # a check that finds the same image starts the interval again
+        self.time += 3600
+        same = self.pull()
+        self.assertEqual((self.facts(same), self.record()["checked_epoch"]), ((image_id("2"), self.D2, False, None),
+                                                                             self.time))
+
+    def test_a_newer_manifest_of_the_same_image_is_newer_and_its_digest_is_the_pulled_one(self):
+        self.pull()  # checked: D1
+        self.native.registry[self.REF] = ("1", "3")  # another manifest (an index) of the same image
+        self.time += 3600
+        result = self.pull()
+        # the image holds both manifests now: the reply's is the one the pull reported
+        self.assertEqual(self.facts(result), (image_id("1"), "rust@sha256:" + "3" * 64, True, None))
 
     def test_an_interval_of_0_checks_on_every_image(self):
         self.pull(check_seconds=0)
         second = self.pull(check_seconds=0)
         self.assertEqual((len(self.native.pulls), second["refreshed"], second["image_id"]), (2, False, image_id("1")))
 
-    def test_a_pinned_reference_is_never_checked(self):
-        pinned = "rust@sha256:" + "1" * 64
-        self.native._store(pinned, "1", [pinned])
-        self.native._store("sha256:" + "1" * 64, "1")
-        self.native.pull_exit = 1  # a registry that would refuse
-        for reference in (pinned, "sha256:" + "1" * 64):
+    def test_floating_and_pinned_references(self):
+        cases = {"rust": True, "rust:latest": True, "rust:edge": True, "rust:1.100": True,
+                 "rust:1.100.1-bookworm": True, "rust@sha256:" + "1" * 64: False, "sha256:" + "1" * 64: False}
+        for reference, floating in cases.items():
             with self.subTest(reference=reference):
-                result = self.pull(reference, check_seconds=0)
-                self.assertEqual((result["image_id"], result["checked_at"]), (image_id("1"), None))
+                self.native._store(reference, "1", [self.D1])
+                self.native.registry[reference] = "1"
+                pulls = len(self.native.pulls)
+                self.pull(reference, check_seconds=0)
+                self.assertEqual(len(self.native.pulls) - pulls, 1 if floating else 0)
+
+    def test_a_pinned_reference_is_never_checked_and_its_digest_is_its_own(self):
+        pinned = "rust@sha256:" + "3" * 64
+        self.native._store(pinned, "1", [self.D1, pinned])  # an image with two manifests of one repository
+        self.native.pull_exit = 1  # a registry that would refuse
+        result = self.pull(pinned, check_seconds=0)
+        self.assertEqual((result["image_id"], result["repo_digest"], result["checked_at"]), (image_id("1"), pinned,
+                                                                                               None))
+        self.native._store("sha256:" + "4" * 64, "4", ["a@sha256:" + "5" * 64, "a@sha256:" + "6" * 64])
+        result = self.pull("sha256:" + "4" * 64, check_seconds=0)
+        self.assertEqual((result["image_id"], result["repo_digest"]), (image_id("4"), None))  # it cannot tell which
         self.assertEqual(self.native.pulls, [])
+        self.assertFalse((self.root / "state" / "image-checks").exists())
+        # one not in the daemon is pulled, once, and is no check
+        self.native.pull_exit = 0
+        absent = "redis@sha256:" + "7" * 64
+        self.native.registry[absent] = ("7", "7")
+        result = self.pull(absent, check_seconds=0)
+        self.assertEqual((len(self.native.pulls), result["repo_digest"], result["checked_at"]), (1, absent, None))
         self.assertFalse((self.root / "state" / "image-checks").exists())
 
     def test_a_registry_that_cannot_be_asked_leaves_the_vms_image_said_so(self):
@@ -162,8 +202,7 @@ class FloatingTagTest(unittest.TestCase):
                 result = self.pull()
                 # the image the daemon has, its digest, why the registry was not asked; the failure is no check:
                 # the next `image` asks again
-                self.assertEqual((result["image_id"], result["repo_digest"], result["check_failed"]),
-                                 (image_id("1"), "rust@sha256:" + "1" * 64, reason))
+                self.assertEqual(self.facts(result), (image_id("1"), self.D1, False, reason))
                 self.assertEqual(len(self.native.pulls), pulls + 1)
                 [job] = [j for j in preparation.list_jobs(self.root) if j["job_id"] not in before]
                 self.assertEqual((job["state"], job["check_failed"]), ("succeeded", reason))
@@ -171,23 +210,88 @@ class FloatingTagTest(unittest.TestCase):
         self.native.pull_exit, self.native.pull_stderr = 0, b""
         self.native.registry[self.REF] = "2"
         result = self.pull()
-        self.assertEqual((result["image_id"], result["refreshed"], "check_failed" in result), (image_id("2"), True,
-                                                                                              False))
+        self.assertEqual(self.facts(result), (image_id("2"), self.D2, True, None))
 
-    def test_no_image_and_no_registry_is_a_failed_preparation(self):
+    def test_a_failed_pull_keeps_the_image_it_had_by_its_id(self):
+        self.pull()  # checked: D1
+        self.time += 3600
+        self.native.pull_exit, self.native.pull_stderr = 1, b"dial tcp: i/o timeout"
+        # the tag moved while the pull failed (a partial pull, or another name of it): the reply is D1, by its id
+        self.native.during_native = lambda: self.native._store(self.REF, "2", [self.D2])
+        result = self.pull()
+        self.assertEqual(self.facts(result), (image_id("1"), self.D1, False, "registry_unreachable"))
+        # the tag is gone, D1 is still there by its id: the same
+        self.native._store(self.REF, "1", [self.D1])
+        self.native.during_native = lambda: self.native.images.pop(self.REF, None)
+        result = self.pull(check_seconds=0)
+        self.assertEqual(self.facts(result), (image_id("1"), self.D1, False, "registry_unreachable"))
+
+    def test_no_image_to_keep_is_a_failed_preparation(self):
         self.native.pull_exit, self.native.pull_stderr = 1, b"dial tcp: lookup registry-1.docker.io: no such host"
         with self.assertRaises(BrokerError) as caught:
             self.pull("node:22")
         self.assertEqual((caught.exception.code, caught.exception.details["reason"]),
                          ("image_pull_failed", "registry_unreachable"))
-        # a failed pull that took the daemon's image away is the same
-        self.native.during_native = lambda: self.native.images.pop(self.REF, None)
+        # a failed pull that took the daemon's image away, by any name
+        self.native.during_native = lambda: self.native.images.clear()
         with self.assertRaises(BrokerError) as caught:
             self.pull(check_seconds=0)
         self.assertEqual(caught.exception.code, "image_pull_failed")
+        # a pull that exits 0 and leaves no image
+        self.native.pull_exit, self.native.during_native = 0, None
+        self.native.after_pull = lambda: self.native.images.clear()
+        with self.assertRaises(BrokerError) as caught:
+            self.pull("node:23", check_seconds=0)
+        self.assertEqual((caught.exception.code, caught.exception.details["reason"]),
+                         ("image_pull_failed", "absent_after_pull"))
+
+    def test_a_check_past_its_deadline(self):
+        from unittest import mock
+        self.pull()  # checked: D1
+        self.native.pull_seconds = 30  # the registry does not answer
+        with mock.patch.object(preparation, "PULL_SECONDS", 0.5):
+            # the tag still on D1: the VM's image, said so; the job is done, nothing blocks the VM
+            result = self.pull(check_seconds=0)
+            self.assertEqual(self.facts(result), (image_id("1"), self.D1, False, "pull_timeout"))
+            self.assertEqual(preparation.pending(self.root), [])
+            # the tag moved meanwhile (the registry has D2): the pull may have changed the daemon, the job is unknown
+            self.native.registry[self.REF] = "2"
+            with self.assertRaises(BrokerError) as caught:
+                self.pull(check_seconds=0)
+        self.assertEqual(caught.exception.code, "image_pull_timeout")
+        self.assertEqual([job["state"] for job in preparation.pending(self.root)], ["unknown"])
+
+    def test_a_failure_makes_the_check_stale_whatever_the_interval(self):
+        self.pull()  # checked at T: D1
+        self.time += 1
+        self.native.pull_exit, self.native.pull_stderr = 1, b"dial tcp: i/o timeout"
+        self.assertEqual(self.pull(check_seconds=0)["check_failed"], "registry_unreachable")
+        # the interval is back to an hour: the failure since the last success makes it stale
+        self.native.pull_exit, self.native.pull_stderr = 0, b""
+        self.time += 1
+        pulls = len(self.native.pulls)
+        result = self.pull()
+        self.assertEqual((len(self.native.pulls) - pulls, "check_failed" in result), (1, False))
+
+    def test_a_clock_set_back_makes_the_check_stale(self):
+        self.pull()
+        self.time -= 10
+        self.pull()
+        self.assertEqual(len(self.native.pulls), 2)
+
+    def test_a_tag_another_name_moved_is_checked_again_and_answered_by_one_image(self):
+        self.pull()  # rust:latest checked: D1
+        # another grant's check of docker.io/library/rust:latest moved the daemon's tag to D2
+        self.native._store(self.REF, "2", [self.D2])
+        self.native.registry[self.REF] = "2"
+        self.time += 10
+        result = self.pull()
+        self.assertEqual(len(self.native.pulls), 2)  # the check found D1: it does not answer for D2
+        self.assertEqual((result["image_id"], result["repo_digest"]), (image_id("2"), self.D2))
 
     def test_two_grants_waiting_on_one_stale_tag_pull_it_once(self):
         import threading
+        other = write_grant(self.root, disk_mib=1024, gid="f" * 32)
         barrier = threading.Barrier(2, timeout=10)
         seen = threading.local()
 
@@ -197,26 +301,29 @@ class FloatingTagTest(unittest.TestCase):
                 barrier.wait()
             return self.time
         self.native.registry[self.REF] = "2"
-        results, errors = [], []
+        results, errors = {}, []
 
-        def one():
+        def one(grant):
             try:
-                results.append(preparation.pull(self.root, self.grant, self.REF, native=self.native,
-                                                record_cache_hit=False, check_seconds=3600, now=now))
+                results[grant["grant_id"]] = preparation.pull(self.root, grant, self.REF, native=self.native,
+                                                              record_cache_hit=False, check_seconds=3600, now=now)
             except Exception as error:  # pragma: no cover - reported below
                 errors.append(error)
-        threads = [threading.Thread(target=one) for _ in range(2)]
+        threads = [threading.Thread(target=one, args=(grant,)) for grant in (self.grant, other)]
         for thread in threads:
             thread.start()
         for thread in threads:
             thread.join(30)
         self.assertEqual(errors, [])
+        self.assertEqual(sorted(results), sorted([GID, "f" * 32]))
         self.assertEqual(len(self.native.pulls), 1)  # the second saw the first's check under the flock
-        self.assertEqual({r["image_id"] for r in results}, {image_id("2")})
+        self.assertEqual({(r["image_id"], r["repo_digest"]) for r in results.values()}, {(image_id("2"), self.D2)})
 
     def test_the_digest_of_the_references_repository(self):
         cases = [(["other@sha256:" + "9" * 64, "rust@sha256:" + "1" * 64], "rust@sha256:" + "1" * 64),
                  (["docker.io/library/rust@sha256:" + "1" * 64], "docker.io/library/rust@sha256:" + "1" * 64),
+                 (["other@sha256:" + "9" * 64], None),  # only another repository's
+                 (["rust@sha256:" + "1" * 64, "rust@sha256:" + "3" * 64], None),  # two manifests: which one?
                  ([], None)]  # an image built or loaded here
         for digests, expected in cases:
             with self.subTest(digests=digests):
@@ -332,7 +439,7 @@ class PullTest(unittest.TestCase):
 
     def test_a_cached_image_without_a_record_is_refused_to_a_closed_grant_and_for_another_platform(self):
         self.native.images["arm:1"] = {"Id": image_id("2"), "Os": "linux", "Architecture": "arm64"}
-        checked(self.root, "arm:1")
+        checked(self.root, "arm:1", image="2")
         checked(self.root, "alpine:3.20")
         with self.assertRaises(BrokerError) as caught:
             preparation.pull(self.root, self.grant, "arm:1", native=self.native, record_cache_hit=False)

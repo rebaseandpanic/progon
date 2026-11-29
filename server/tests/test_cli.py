@@ -52,7 +52,8 @@ class ImageCheckTest(unittest.TestCase):
                          (image_id("2"), "rust@sha256:" + "2" * 64, True))
         self.assertIsInstance(document["checked_at"], str)
         events = [e for e in site.call("diagnostics", *site.cred(grant))[1]["events"] if e["kind"] == "image_ready"]
-        self.assertIn("digest=rust@sha256:" + "2" * 64, events[-1]["message"])
+        for field in ("digest=rust@sha256:" + "2" * 64, "refreshed=True", "checked_at=" + document["checked_at"]):
+            self.assertIn(field, events[-1]["message"])
 
     def test_0_checks_on_every_image(self):
         site, native, grant = self.site(0)

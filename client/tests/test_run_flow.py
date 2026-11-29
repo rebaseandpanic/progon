@@ -252,22 +252,44 @@ class RunFlowTest(RunFlowCase):
                 # the run's image is the one the server answered, by its id, not the tag another grant may move
                 self.assertEqual(json.loads(fake.stdin["start"])["image"], image)
                 meta = report["meta"]["image"]
-                self.assertEqual((meta["reference"], meta["id"], meta["digest"], meta["refreshed"]),
-                                 ("golang:1.24", image, digest, reply[1] and json.loads(reply[1])["refreshed"]))
+                self.assertEqual((meta["reference"], meta["id"], meta["digest"], meta["refreshed"], meta["checked_at"]),
+                                 ("golang:1.24", image, digest, json.loads(reply[1])["refreshed"],
+                                  json.loads(reply[1])["checked_at"]))
                 self.assertEqual(meta.get("check_failed"), json.loads(reply[1]).get("check_failed"))
                 line = [l for l in summary_lines(report)[0] if l.startswith("image: ")]
                 self.assertEqual(len(line), 1)
+                # the summary written for the run, and the live line of the image step, say it too
+                self.assertIn(line[0], (self.run_dir / "summary.txt").read_text().splitlines())
+                self.assertIn(line[0], self.lines)
                 for part in shown:
                     self.assertIn(part, line[0])
                 self.assertEqual("updated" in line[0], bool(meta["refreshed"]))
 
-    def test_a_server_before_digests_keeps_the_tag_and_names_the_id(self):
+    def test_a_server_before_digests(self):
         from progon.summary import summary_lines
         fake = FakeServer(self.clock, default_replies())  # image_id only, and not a full id
         code, report = self.run_with(fake)
         self.assertEqual(json.loads(fake.stdin["start"])["image"], "golang:1.24")
         self.assertEqual((report["meta"]["image"]["digest"], report["meta"]["image"]["id"]), (None, "sha256:1"))
-        self.assertIn("image: golang:1.24 id sha256:1", summary_lines(report)[0])
+        [line] = [l for l in summary_lines(report)[0] if l.startswith("image: ")]
+        self.assertIn("golang:1.24", line)
+        self.assertIn("sha256:1", line)
+        # an older server's full id: the run starts from it all the same
+        replies = default_replies()
+        replies["image"] = ok(image_id="sha256:" + "d" * 64, pulled=False)
+        fake = FakeServer(self.clock, replies)
+        self.run_with(fake)
+        self.assertEqual(json.loads(fake.stdin["start"])["image"], "sha256:" + "d" * 64)
+
+    def test_a_setup_build_runs_from_the_image_it_built_and_names_the_bases_digest(self):
+        replies = default_replies()
+        replies["image"] = ok(image_id="sha256:" + "e" * 64, image_tag="pg-g-1/build:x", built=True, pulled=False,
+                              refreshed=False, repo_digest="golang@sha256:" + "b" * 64,
+                              checked_at="2026-11-29T10:00:00+00:00")
+        fake = FakeServer(self.clock, replies)
+        code, report = self.run_with(fake, dict(SPEC, image_setup=["apt-get install -y make"]))
+        self.assertEqual(json.loads(fake.stdin["start"])["image"], "pg-g-1/build:x")
+        self.assertEqual(report["meta"]["image"]["digest"], "golang@sha256:" + "b" * 64)
 
     def test_a_build_reply_without_its_image_tag_fails_the_image_stage_and_releases(self):
         replies = default_replies()

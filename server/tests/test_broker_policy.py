@@ -912,7 +912,7 @@ class CreateNotFoundTest(PolicyCase):
 
     def test_a_pulled_digest_reference_is_created_without_a_new_pull(self):
         self.assertEqual(self.create({"Image": self.DIGEST_REF}, name="garage").status, 201)
-        self.assertEqual(self.docker.last_create()["Image"], self.DIGEST_REF)
+        self.assertEqual(self.docker.last_create()["Image"], image_id("6"))  # the image checked, by its id
 
     def test_a_missing_network_is_400_not_the_404_that_makes_the_cli_pull_again(self):
         error = self.refused("POST", "/containers/create?name=garage",
@@ -1215,6 +1215,54 @@ class ImageEndpointsTest(PolicyCase):
         self.assertNotIn("error", lines[-1])
         self.assertIn(image_id("6"), {item["Id"] for item in self.handle("GET", "/images/json").body})
 
+    def stream(self, path):
+        stream = self.handle("POST", path)
+        chunks = []
+        stream.produce(chunks.append)
+        return [json.loads(chunk) for chunk in chunks]
+
+    def test_a_broker_pull_checks_a_stale_tag_and_says_what_it_found(self):
+        # server.toml's interval (the test root's: 3600) applies to the broker's pull as to `image`
+        self.docker.add_image("redis:7", "6")["RepoDigests"] = ["redis@sha256:" + "6" * 64]
+        self.native.registry["redis:7"] = ("8", "9")  # the registry has a newer redis:7
+        lines = self.stream("/images/create?fromImage=redis&tag=7")
+        statuses = [line.get("status") for line in lines]
+        self.assertIn("Digest: sha256:" + "9" * 64, statuses)  # the registry digest, not the image id
+        self.assertTrue(any(s and s.startswith("Status: Downloaded newer image for redis:7") for s in statuses))
+        self.assertIn(image_id("8"), {item["Id"] for item in self.handle("GET", "/images/json").body})
+        # checked: a pull at once again is not asked of the registry
+        pulls = len(self.native.pulls)
+        self.stream("/images/create?fromImage=redis&tag=7")
+        self.assertEqual(len(self.native.pulls), pulls)
+
+    def test_a_broker_pull_the_registry_refuses_keeps_the_vms_image_and_says_so(self):
+        self.docker.add_image("redis:7", "6")["RepoDigests"] = ["redis@sha256:" + "6" * 64]
+        self.native.pull_exit, self.native.pull_stderr = 1, b"toomanyrequests: You have reached your pull rate limit"
+        lines = self.stream("/images/create?fromImage=redis&tag=7")
+        self.assertNotIn("error", lines[-1])
+        status = lines[-1]["status"]
+        self.assertIn("check_failed: registry_rate_limited", status)
+        self.assertNotIn("up to date", status)
+        self.assertIn(image_id("6"), {item["Id"] for item in self.handle("GET", "/images/json").body})
+        events = json.loads((self.root / "state" / "grants" / f"{GID}.json").read_text())["events"]
+        self.assertEqual((events[-1]["kind"], events[-1]["code"]), ("image_check_failed", "registry_rate_limited"))
+
+    def test_a_container_gets_the_image_the_broker_checked_though_its_tag_moves(self):
+        self.docker.add_image("redis:7", "6")
+        self.stream("/images/create?fromImage=redis&tag=7")
+        from unittest import mock
+        from progon_server.broker import policy
+        resolve = policy._Session.resolve_image
+
+        def moved(session, ref):  # another grant's check moves the tag right after this one looked at it
+            found = resolve(session, ref)
+            self.docker.images["<untagged>"] = self.docker.images["redis:7"]  # Docker keeps the image by its id
+            self.docker.add_image("redis:7", "8")
+            return found
+        with mock.patch.object(policy._Session, "resolve_image", moved):
+            self.assertEqual(self.create({"Image": "redis:7"}, name="cache").status, 201)
+        self.assertEqual(self.docker.last_create()["Image"], image_id("6"))
+
     def test_a_failed_pull_names_its_reason_and_cause_to_the_docker_cli_and_in_the_diagnostics(self):
         self.native.pull_exit = 1
         self.native.pull_stderr = b"Error response from daemon: error from registry: access forbidden\n"
@@ -1284,7 +1332,7 @@ class ImageLoadTest(PolicyCase):
         self.assertEqual(self.handle("GET", "/v1.51/images/own:1/json").body["RepoTags"], ["own:1"])
         self.assertEqual(self.handle("GET", f"/images/{unnamed}/json").body["Id"], unnamed)
         self.assertEqual(self.create({"Image": "own:1"}, name="app").status, 201)
-        self.assertEqual(self.docker.last_create()["Image"], tags[0])
+        self.assertEqual(self.docker.last_create()["Image"], self.docker.images[tags[0]]["Id"])
         listed = {item["Id"]: item["RepoTags"] for item in self.handle("GET", "/images/json").body}
         self.assertEqual(listed[self.docker.images[tags[0]]["Id"]], ["own:1"])
         save = self.handle("GET", "/v1.51/images/get?names=own:1")

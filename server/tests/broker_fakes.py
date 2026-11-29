@@ -36,13 +36,13 @@ def make_root(cpu=2.0, memory_mib=2048, disk_mib=1024, state="running", containe
 
 
 def write_grant(root, *, cpu=2.0, memory_mib=2048, disk_mib=1024, state="running", containers=(), spec=None,
-                run_container=None):
-    record = {"grant_id": GID, "owner": OWNER, "cpu": cpu, "memory_mib": memory_mib, "disk_mib": disk_mib,
+                run_container=None, gid=GID):
+    record = {"grant_id": gid, "owner": OWNER, "cpu": cpu, "memory_mib": memory_mib, "disk_mib": disk_mib,
               "task": "unit", "request_key_hash": "0" * 64, "created_at": "2026-11-16T00:00:00Z", "token_hash": "0" * 64, "project": "demo",
               "request_fingerprint": "0" * 64, "activation_deadline": None, "state": state, "containers": list(containers), "run_container": run_container,
-              "workdir": str(Path(root) / "runs" / GID),
+              "workdir": str(Path(root) / "runs" / gid),
               "spec": spec if spec is not None else {"image": RUNNER_IMAGE}}
-    (Path(root) / "state" / "grants" / f"{GID}.json").write_text(json.dumps(record))
+    (Path(root) / "state" / "grants" / f"{gid}.json").write_text(json.dumps(record))
     return record
 
 
@@ -357,19 +357,21 @@ class FakeDocker(DockerClient):
 class FakeProcess:
     """A finished `docker pull` stand-in that still has a real pid (the test process's child)."""
 
-    def __init__(self, exit_code, stderr=b""):
+    def __init__(self, exit_code, stderr=b"", stdout=b"", seconds=0):
         import subprocess
         import sys
 
-        self._process = subprocess.Popen([sys.executable, "-c", "import sys; sys.exit(%d)" % exit_code],
+        self._process = subprocess.Popen([sys.executable, "-c", "import sys, time; time.sleep(%r); sys.exit(%d)"
+                                          % (seconds, exit_code)],
                                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.pid = self._process.pid
         self._stderr = stderr
+        self._stdout = stdout
 
     def communicate(self, timeout=None):
         self._process.wait(timeout=timeout)
         self.returncode = self._process.returncode
-        return None, self._stderr
+        return self._stdout, self._stderr
 
     def terminate(self):
         self._process.terminate()
@@ -387,40 +389,59 @@ class FakeNative:
         self.free_bytes = free_bytes
         self.pull_exit = 0
         self.pull_stderr = b""
-        # The registry: {reference: digest char} of what a pull of the reference gets now (`sha256:<char * 64>` its
-        # manifest digest, `image_id(char)` its id); a reference not in it is up to date, or new as `c`.
+        # The registry: {reference: char, or (id char, manifest char)} of what a pull of the reference gets now:
+        # `image_id(id char)` the image, `sha256:<manifest char * 64>` the manifest the pull reports (`Digest:`) and the
+        # image then holds; a reference not in it is up to date, or new as `c`.
         self.registry = {}
+        self.pull_seconds = 0  # how long the pull's process takes
         self.pulls = []
         self.builds = []
         self.loads = []  # the archives the daemon received
         self.load_error = None  # set: the daemon refuses a load with this message
         self.build_error = None  # set: the daemon's build stream ends with this error
         self.during_native = None  # callable run while the native operation is in progress
+        self.after_pull = None  # callable run once a pull has done what it does to the daemon
 
     def image_inspect(self, reference):
         if self.docker is not None:
             return self.docker._image(reference)
-        return self.images.get(reference)
+        if reference in self.images:
+            return self.images[reference]
+        return next((image for image in self.images.values() if image["Id"] == reference), None)  # by its id
 
     def _store(self, reference, char, digests=None):
+        """The image `char` under `reference`; the image the reference named before stays in the daemon, by its id
+        (untagged), as Docker keeps it."""
         image = {"Id": image_id(char), "Os": "linux", "Architecture": "amd64", "RepoTags": [reference],
                  "Config": {}, "RepoDigests": list(digests or [])}
-        if self.docker is not None:
-            self.docker.images[reference] = image
-        else:
-            self.images[reference] = image
+        images = self.docker.images if self.docker is not None else self.images
+        old = images.get(reference)
+        if old is not None and old["Id"] != image["Id"] and not any(
+                other is not old and other["Id"] == old["Id"] for other in images.values()):
+            images["<untagged>@" + old["Id"]] = dict(old, RepoTags=[])
+        images[reference] = image
 
     def spawn_pull(self, reference, platform):
         self.pulls.append((reference, platform))
         if self.during_native:
             self.during_native()
+        stdout = b""
         if self.pull_exit == 0 and reference in self.registry:
-            char = self.registry[reference]
+            entry = self.registry[reference]
+            char, manifest = entry if isinstance(entry, tuple) else (entry, entry)
             name = reference.rsplit(":", 1)[0] if ":" in reference.rsplit("/", 1)[-1] else reference
-            self._store(reference, char, ["%s@sha256:%s" % (name, char * 64)])
+            digest = "%s@sha256:%s" % (name, manifest * 64)
+            same = next((i for i in list(self.images.values()) + list(getattr(self.docker, "images", {}).values())
+                         if i.get("Id") == image_id(char)), None)
+            digests = [d for d in (same or {}).get("RepoDigests") or [] if d != digest] + [digest]
+            self._store(reference, char, digests)
+            stdout = b"%s: Pulling from %s\nDigest: sha256:%s\nStatus: Downloaded\n" % (
+                reference.encode(), name.encode(), manifest.encode() * 64)
         elif self.pull_exit == 0 and self.image_inspect(reference) is None:
             self._store(reference, "c")
-        return FakeProcess(self.pull_exit, self.pull_stderr)
+        if self.after_pull:
+            self.after_pull()
+        return FakeProcess(self.pull_exit, self.pull_stderr, stdout, self.pull_seconds)
 
     def build(self, query, context, on_output, timeout):
         self.builds.append(query)

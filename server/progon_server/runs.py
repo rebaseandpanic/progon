@@ -379,8 +379,9 @@ def image(ctx, gid, token, ref, setup=None, network="none"):
         if grants.is_terminal(grant):
             raise grants.terminal_error(grant)
         grants.refresh_activation(ctx, grant)
-        grants.record(ctx, grant, "image_ready", "%s pulled=%s digest=%s%s%s" % (
-            ref, bool(result.get("pulled")), result.get("repo_digest") or "none",
+        grants.record(ctx, grant, "image_ready", "%s pulled=%s refreshed=%s digest=%s checked_at=%s%s%s" % (
+            ref, bool(result.get("pulled")), bool(result.get("refreshed")), result.get("repo_digest") or "none",
+            result.get("checked_at") or "none",
             " check_failed=%s" % result["check_failed"] if result.get("check_failed") else "",
             " built=%s" % built["image_tag"] if built else ""))
     # the image's registry digest and its check (protocol §3): what the run ran on, said

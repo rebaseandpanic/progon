@@ -21,7 +21,7 @@ kind.integ.fixture[0].ready: must be a list of non-empty strings`, exit code 64.
 
 Each one is `<repo>/.progon/<project>.toml`, run from `<repo>`. `root = ".."`
 makes the directory above `.progon/` (the repository) the snapshot. The VM pulls
-the image when it does not have it yet (`prepare_image`); anything that downloads
+the image when it does not have it yet (`prepare_image`), and an image given by a tag (`rust:latest`) is checked with its registry at most every `image_check_seconds` of the VM's `server.toml` (server/docs/install.md) and pulled again when the registry has a newer one; one pinned by digest (`name@sha256:...`) never; anything that downloads
 (modules, packages) needs `network = "grant"`.
 
 Go (`go test -json ./...`; `go mod download` runs first):
@@ -154,8 +154,8 @@ HEAD and whether it was dirty.
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `adapter` | string | required | stack adapters `go`, `dotnet`, `python`, `robot`, `js`, `shell`; mutation adapters `gomutants`, `stryker-js`, `stryker-net`, `mutmut`, `cosmic-ray` (below) |
-| `image` | string | required | runner image; the VM pulls it when it does not have it yet (`prepare_image`) |
-| `prepare_image` | bool | true | progon-server pulls the runner image before start when the VM does not have it (`image`; without `image_setup` a cached image is answered at once, without waiting for another run's image preparation). `false`: no pull, the image must already be on every VM, else `start` is refused with `image_missing`; only for an image built or loaded on the VMs by hand that is in no registry the VMs can pull from |
+| `image` | string | required | runner image; the VM pulls it when it does not have it yet, and checks a tag with its registry at most every `image_check_seconds` of its `server.toml` (a digest reference never; `prepare_image`) |
+| `prepare_image` | bool | true | progon-server pulls the runner image before start when the VM does not have it, or when its tag was not checked with the registry within `image_check_seconds` (`image`; without `image_setup` a cached image checked within that time, or pinned by digest, is answered at once, without waiting for another run's image preparation; a check waits for it). The run starts from the image id the VM answered; when the registry cannot be asked, the image the VM has is used and the summary says `registry not checked`. `false`: no pull, the image must already be on every VM, else `start` is refused with `image_missing`; only for an image built or loaded on the VMs by hand that is in no registry the VMs can pull from |
 | `cpu` | number | 2 | runner CPUs |
 | `memory_mib` | int | 2048 | runner memory |
 | `disk_gib` | int | 4 | disk allowance of the whole request |

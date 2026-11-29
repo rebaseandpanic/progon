@@ -44,7 +44,8 @@ A small, complete example (a Go mutation run with a fixture):
 skipped or silent VMs), `warnings` (lines the summary prints as `WARNING: ...`, a split's group summary as
 `WARNING: part <N>: ...`),
 `ignored_tests` (how many tests the profile's test policy ignored), `image` (the image the run used: `reference`, the
-profile's; `id`, the image the server answered, which the run started from; `digest`, its registry digest
+profile's; `id`, the image the server answered, which the run started from (with `image_setup` the image built from the
+base); `digest`, the registry digest of that image (with `image_setup`, of the base)
 `name@sha256:...`, null for an image without one or from a server before digests; `checked_at`, when the server last
 checked the tag with its registry; `refreshed`, that check found a newer image; `check_failed`, why the registry could
 not be asked: the run used the image the VM had; the summary's `image:` line says the same), `state` and

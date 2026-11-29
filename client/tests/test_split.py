@@ -158,7 +158,7 @@ class GroupResultTest(unittest.TestCase):
         self.runs = temp_dir(self)
         self.info = {"group_id": "demo-mutation-1", "project": "demo", "kind": "mutation", "parts": []}
 
-    def add_part(self, state, stages=(), mutants=None, notes=None, warnings=None):
+    def add_part(self, state, stages=(), mutants=None, notes=None, warnings=None, image=None):
         number = len(self.info["parts"]) + 1
         run_id = "demo-mutation-1-p%d" % number
         run_dir = self.runs / run_id
@@ -169,6 +169,8 @@ class GroupResultTest(unittest.TestCase):
             report["stages"] = list(stages)
             if warnings:
                 report["meta"]["warnings"] = list(warnings)
+            if image:
+                report["meta"]["image"] = dict(image)
             report["mutation"] = None if mutants is None else {"tool": "gomutants", "mutants": mutants}
             if notes:
                 report["mutation"]["notes"] = list(notes)
@@ -205,6 +207,22 @@ class GroupResultTest(unittest.TestCase):
         self.assertIn("WARNING: part 1: " + warning, lines)
         self.assertIn("infrastructure failure: part=2 stage=test reason=container mutant-worker was OOM-killed (exit 1)",
                       lines)
+
+    def test_the_image_the_parts_ran_on(self):
+        image = {"reference": "golang:1.27", "id": "sha256:" + "a" * 64, "digest": "golang@sha256:" + "b" * 64,
+                 "checked_at": "2026-11-29T10:00:00+00:00", "refreshed": False}
+        self.add_part({"status": "finished", "exit": 0}, mutants=[mutant("Killed", 1)], image=image)
+        self.add_part({"status": "finished", "exit": 0}, mutants=[mutant("Killed", 2)], image=image)
+        lines = [l for l in self.summary()[0] if "image: " in l]
+        self.assertEqual(len(lines), 1)  # every part on the same image: one line
+        self.assertIn("sha256:bbbbbbbbbbbb", lines[0])
+        # a part on another VM that could not ask its registry: each part's own line, the failure named
+        self.add_part({"status": "finished", "exit": 0}, mutants=[mutant("Killed", 3)],
+                      image=dict(image, digest="golang@sha256:" + "c" * 64, check_failed="registry_unreachable"))
+        lines = [l for l in self.summary()[0] if "image: " in l]
+        self.assertEqual([l.split(":")[0] for l in lines], ["part 1", "part 2", "part 3"])
+        self.assertIn("registry_unreachable", lines[2])
+        self.assertIn("sha256:cccccccccccc", lines[2])
 
     def test_precedence_infrastructure_then_timeout_then_not_green(self):
         timeout = model.new_stage("test", "fail", "run exceeded timeout_seconds=60")
