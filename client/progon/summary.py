@@ -2,6 +2,7 @@
 
 import json
 import re
+from pathlib import Path
 
 from . import diagnostics, model
 from .errors import CONFIGURATION_STAGES, EXIT_GREEN, EXIT_INFRASTRUCTURE, EXIT_TESTS_FAILED, EXIT_TIMEOUT, EXIT_USAGE
@@ -319,7 +320,9 @@ def find_tests(report, ref):
     return [t for t in tests if ref in "%s %s" % (model.suite_key(t), t["name"])]
 
 
-def test_detail_lines(test):
+def test_detail_lines(test, results=None):
+    """The lines `progon show` prints for a test. `results`: the run's local results directory, under which the
+    test's attachments (`extra.attachments`: traces, screenshots) are named."""
     lines = ["%s %s: %s%s" % (model.suite_key(test), test["name"], test["status"],
                               " (%s)" % test["rawStatus"] if test.get("rawStatus") else "")]
     if test.get("filePath"):
@@ -336,6 +339,10 @@ def test_detail_lines(test):
     if output:
         lines.append("output (last %d lines):" % min(len(output), SHOW_OUTPUT_LINES))
         lines += ["  " + l for l in output[-SHOW_OUTPUT_LINES:]]
+    attachments = (test.get("extra") or {}).get("attachments") or []
+    if attachments:
+        lines.append("attachments:")
+        lines += ["  " + (str(Path(results) / a) if results else a) for a in attachments]
     return lines
 
 

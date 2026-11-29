@@ -601,7 +601,7 @@ def cmd_show(config, args):
             _emit("stage %s failed: %s%s" % (stage["name"], stage.get("reason", ""),
                                              " (log %s)" % stage["log"] if stage.get("log") else ""))
         for test in tests:
-            for line in test_detail_lines(test):
+            for line in test_detail_lines(test, run_dir / "results"):
                 _emit(line)
             _emit("")
         if not tests and not stages:
@@ -620,7 +620,7 @@ def cmd_show(config, args):
         for index, test in enumerate(tests):
             if index:
                 _emit("")
-            for line in test_detail_lines(test):
+            for line in test_detail_lines(test, run_dir / "results"):
                 _emit(line)
         return 0
     if selector:

@@ -1,0 +1,705 @@
+
+Running 20 tests using 1 worker
+
+(node:117) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✘   1 [chromium] › tests/app.spec.js:5:1 › shows the heading (1ms)
+(node:129) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✘   2 [chromium] › tests/app.spec.js:5:1 › shows the heading (retry #1) (1ms)
+(node:141) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✘   3 [chromium] › tests/app.spec.js:10:1 › has another title (2ms)
+(node:153) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✘   4 [chromium] › tests/app.spec.js:10:1 › has another title (retry #1) (1ms)
+(node:165) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  -   5 [chromium] › tests/app.spec.js:15:1 › is skipped
+  ✘   6 [chromium] › tests/app.spec.js:19:1 › is flaky (26ms)
+(node:177) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✓   7 [chromium] › tests/app.spec.js:19:1 › is flaky (retry #1) (23ms)
+  -   8 [chromium] › tests/app.spec.js:25:6 › is fixme
+  ✘   9 [chromium] › tests/app.spec.js:27:1 › fits wide (0ms)
+(node:189) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✘  10 [chromium] › tests/app.spec.js:27:1 › fits wide (retry #1) (1ms)
+(node:201) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✘  11 [chromium] › tests/app.spec.js:33:3 › group › clicks the button (1ms)
+(node:213) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✘  12 [chromium] › tests/app.spec.js:33:3 › group › clicks the button (retry #1) (1ms)
+(node:225) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✘  13 [chromium] › tests/app.spec.js:44:3 › hooked › first (2ms)
+(node:237) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✘  14 [chromium] › tests/app.spec.js:44:3 › hooked › first (retry #1) (2ms)
+(node:249) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✘  15 [chromium] › tests/app.spec.js:46:3 › hooked › second (2ms)
+(node:261) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✘  16 [chromium] › tests/app.spec.js:46:3 › hooked › second (retry #1) (2ms)
+(node:273) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✓  17 [chromium] › tests/app.spec.js:50:1 › waits (5.0s)
+(node:290) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✘  18 [narrow] › tests/app.spec.js:5:1 › shows the heading (1ms)
+(node:307) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✘  19 [narrow] › tests/app.spec.js:5:1 › shows the heading (retry #1) (1ms)
+(node:319) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✘  20 [narrow] › tests/app.spec.js:10:1 › has another title (1ms)
+(node:331) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✘  21 [narrow] › tests/app.spec.js:10:1 › has another title (retry #1) (1ms)
+(node:343) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  -  22 [narrow] › tests/app.spec.js:15:1 › is skipped
+  ✘  23 [narrow] › tests/app.spec.js:19:1 › is flaky (27ms)
+(node:355) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✓  24 [narrow] › tests/app.spec.js:19:1 › is flaky (retry #1) (29ms)
+  -  25 [narrow] › tests/app.spec.js:25:6 › is fixme
+  ✘  26 [narrow] › tests/app.spec.js:27:1 › fits wide (0ms)
+(node:367) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✘  27 [narrow] › tests/app.spec.js:27:1 › fits wide (retry #1) (1ms)
+(node:379) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✘  28 [narrow] › tests/app.spec.js:33:3 › group › clicks the button (1ms)
+(node:391) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✘  29 [narrow] › tests/app.spec.js:33:3 › group › clicks the button (retry #1) (1ms)
+(node:403) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✘  30 [narrow] › tests/app.spec.js:44:3 › hooked › first (2ms)
+(node:415) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✘  31 [narrow] › tests/app.spec.js:44:3 › hooked › first (retry #1) (2ms)
+(node:427) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✘  32 [narrow] › tests/app.spec.js:46:3 › hooked › second (2ms)
+(node:439) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✘  33 [narrow] › tests/app.spec.js:46:3 › hooked › second (retry #1) (2ms)
+(node:451) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✓  34 [narrow] › tests/app.spec.js:50:1 › waits (5.0s)
+
+
+  1) [chromium] › tests/app.spec.js:5:1 › shows the heading ────────────────────────────────────────
+
+    Error: browserType.launch: Executable doesn't exist at /ms-playwright/chromium_headless_shell-1255/chrome-headless-shell-linux64/chrome-headless-shell
+    ╔════════════════════════════════════════════════════════╗
+    ║ Looks like Playwright was just updated to 1.65.1.      ║
+    ║ Please update docker image as well.                    ║
+    ║ -  current: mcr.microsoft.com/playwright:v1.64.0-noble ║
+    ║ - required: mcr.microsoft.com/playwright:v1.65.1-noble ║
+    ║                                                        ║
+    ║ <3 Playwright Team                                     ║
+    ╚════════════════════════════════════════════════════════╝
+
+    Error Context: test-results/app-shows-the-heading-chromium/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/app-shows-the-heading-chromium/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/app-shows-the-heading-chromium/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Retry #1 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: browserType.launch: Executable doesn't exist at /ms-playwright/chromium_headless_shell-1255/chrome-headless-shell-linux64/chrome-headless-shell
+    ╔════════════════════════════════════════════════════════╗
+    ║ Looks like Playwright was just updated to 1.65.1.      ║
+    ║ Please update docker image as well.                    ║
+    ║ -  current: mcr.microsoft.com/playwright:v1.64.0-noble ║
+    ║ - required: mcr.microsoft.com/playwright:v1.65.1-noble ║
+    ║                                                        ║
+    ║ <3 Playwright Team                                     ║
+    ╚════════════════════════════════════════════════════════╝
+
+    Error Context: test-results/app-shows-the-heading-chromium-retry1/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/app-shows-the-heading-chromium-retry1/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/app-shows-the-heading-chromium-retry1/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  2) [chromium] › tests/app.spec.js:10:1 › has another title ───────────────────────────────────────
+
+    Error: browserType.launch: Executable doesn't exist at /ms-playwright/chromium_headless_shell-1255/chrome-headless-shell-linux64/chrome-headless-shell
+    ╔════════════════════════════════════════════════════════╗
+    ║ Looks like Playwright was just updated to 1.65.1.      ║
+    ║ Please update docker image as well.                    ║
+    ║ -  current: mcr.microsoft.com/playwright:v1.64.0-noble ║
+    ║ - required: mcr.microsoft.com/playwright:v1.65.1-noble ║
+    ║                                                        ║
+    ║ <3 Playwright Team                                     ║
+    ╚════════════════════════════════════════════════════════╝
+
+    Error Context: test-results/app-has-another-title-chromium/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/app-has-another-title-chromium/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/app-has-another-title-chromium/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Retry #1 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: browserType.launch: Executable doesn't exist at /ms-playwright/chromium_headless_shell-1255/chrome-headless-shell-linux64/chrome-headless-shell
+    ╔════════════════════════════════════════════════════════╗
+    ║ Looks like Playwright was just updated to 1.65.1.      ║
+    ║ Please update docker image as well.                    ║
+    ║ -  current: mcr.microsoft.com/playwright:v1.64.0-noble ║
+    ║ - required: mcr.microsoft.com/playwright:v1.65.1-noble ║
+    ║                                                        ║
+    ║ <3 Playwright Team                                     ║
+    ╚════════════════════════════════════════════════════════╝
+
+    Error Context: test-results/app-has-another-title-chromium-retry1/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/app-has-another-title-chromium-retry1/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/app-has-another-title-chromium-retry1/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  3) [chromium] › tests/app.spec.js:27:1 › fits wide ───────────────────────────────────────────────
+
+    Error: browserType.launch: Executable doesn't exist at /ms-playwright/chromium_headless_shell-1255/chrome-headless-shell-linux64/chrome-headless-shell
+    ╔════════════════════════════════════════════════════════╗
+    ║ Looks like Playwright was just updated to 1.65.1.      ║
+    ║ Please update docker image as well.                    ║
+    ║ -  current: mcr.microsoft.com/playwright:v1.64.0-noble ║
+    ║ - required: mcr.microsoft.com/playwright:v1.65.1-noble ║
+    ║                                                        ║
+    ║ <3 Playwright Team                                     ║
+    ╚════════════════════════════════════════════════════════╝
+
+    Error Context: test-results/app-fits-wide-chromium/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/app-fits-wide-chromium/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/app-fits-wide-chromium/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Retry #1 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: browserType.launch: Executable doesn't exist at /ms-playwright/chromium_headless_shell-1255/chrome-headless-shell-linux64/chrome-headless-shell
+    ╔════════════════════════════════════════════════════════╗
+    ║ Looks like Playwright was just updated to 1.65.1.      ║
+    ║ Please update docker image as well.                    ║
+    ║ -  current: mcr.microsoft.com/playwright:v1.64.0-noble ║
+    ║ - required: mcr.microsoft.com/playwright:v1.65.1-noble ║
+    ║                                                        ║
+    ║ <3 Playwright Team                                     ║
+    ╚════════════════════════════════════════════════════════╝
+
+    Error Context: test-results/app-fits-wide-chromium-retry1/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/app-fits-wide-chromium-retry1/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/app-fits-wide-chromium-retry1/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  4) [chromium] › tests/app.spec.js:33:3 › group › clicks the button ───────────────────────────────
+
+    Error: browserType.launch: Executable doesn't exist at /ms-playwright/chromium_headless_shell-1255/chrome-headless-shell-linux64/chrome-headless-shell
+    ╔════════════════════════════════════════════════════════╗
+    ║ Looks like Playwright was just updated to 1.65.1.      ║
+    ║ Please update docker image as well.                    ║
+    ║ -  current: mcr.microsoft.com/playwright:v1.64.0-noble ║
+    ║ - required: mcr.microsoft.com/playwright:v1.65.1-noble ║
+    ║                                                        ║
+    ║ <3 Playwright Team                                     ║
+    ╚════════════════════════════════════════════════════════╝
+
+    Error Context: test-results/app-group-clicks-the-button-chromium/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/app-group-clicks-the-button-chromium/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/app-group-clicks-the-button-chromium/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Retry #1 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: browserType.launch: Executable doesn't exist at /ms-playwright/chromium_headless_shell-1255/chrome-headless-shell-linux64/chrome-headless-shell
+    ╔════════════════════════════════════════════════════════╗
+    ║ Looks like Playwright was just updated to 1.65.1.      ║
+    ║ Please update docker image as well.                    ║
+    ║ -  current: mcr.microsoft.com/playwright:v1.64.0-noble ║
+    ║ - required: mcr.microsoft.com/playwright:v1.65.1-noble ║
+    ║                                                        ║
+    ║ <3 Playwright Team                                     ║
+    ╚════════════════════════════════════════════════════════╝
+
+    Error Context: test-results/app-group-clicks-the-button-chromium-retry1/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/app-group-clicks-the-button-chromium-retry1/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/app-group-clicks-the-button-chromium-retry1/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  5) [chromium] › tests/app.spec.js:44:3 › hooked › first ──────────────────────────────────────────
+
+    Error: e2e-hook
+
+      39 | test.describe("hooked", () => {
+      40 |   test.beforeEach(async () => {
+    > 41 |     throw new Error("e2e-hook");
+         |           ^
+      42 |   });
+      43 |
+      44 |   test("first", async () => {});
+        at /work/repo/tests/app.spec.js:41:11
+
+    Error Context: test-results/app-hooked-first-chromium/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/app-hooked-first-chromium/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/app-hooked-first-chromium/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Retry #1 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: e2e-hook
+
+      39 | test.describe("hooked", () => {
+      40 |   test.beforeEach(async () => {
+    > 41 |     throw new Error("e2e-hook");
+         |           ^
+      42 |   });
+      43 |
+      44 |   test("first", async () => {});
+        at /work/repo/tests/app.spec.js:41:11
+
+    Error Context: test-results/app-hooked-first-chromium-retry1/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/app-hooked-first-chromium-retry1/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/app-hooked-first-chromium-retry1/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  6) [chromium] › tests/app.spec.js:46:3 › hooked › second ─────────────────────────────────────────
+
+    Error: e2e-hook
+
+      39 | test.describe("hooked", () => {
+      40 |   test.beforeEach(async () => {
+    > 41 |     throw new Error("e2e-hook");
+         |           ^
+      42 |   });
+      43 |
+      44 |   test("first", async () => {});
+        at /work/repo/tests/app.spec.js:41:11
+
+    Error Context: test-results/app-hooked-second-chromium/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/app-hooked-second-chromium/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/app-hooked-second-chromium/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Retry #1 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: e2e-hook
+
+      39 | test.describe("hooked", () => {
+      40 |   test.beforeEach(async () => {
+    > 41 |     throw new Error("e2e-hook");
+         |           ^
+      42 |   });
+      43 |
+      44 |   test("first", async () => {});
+        at /work/repo/tests/app.spec.js:41:11
+
+    Error Context: test-results/app-hooked-second-chromium-retry1/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/app-hooked-second-chromium-retry1/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/app-hooked-second-chromium-retry1/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  7) [narrow] › tests/app.spec.js:5:1 › shows the heading ──────────────────────────────────────────
+
+    Error: browserType.launch: Executable doesn't exist at /ms-playwright/chromium_headless_shell-1255/chrome-headless-shell-linux64/chrome-headless-shell
+    ╔════════════════════════════════════════════════════════╗
+    ║ Looks like Playwright was just updated to 1.65.1.      ║
+    ║ Please update docker image as well.                    ║
+    ║ -  current: mcr.microsoft.com/playwright:v1.64.0-noble ║
+    ║ - required: mcr.microsoft.com/playwright:v1.65.1-noble ║
+    ║                                                        ║
+    ║ <3 Playwright Team                                     ║
+    ╚════════════════════════════════════════════════════════╝
+
+    Error Context: test-results/app-shows-the-heading-narrow/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/app-shows-the-heading-narrow/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/app-shows-the-heading-narrow/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Retry #1 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: browserType.launch: Executable doesn't exist at /ms-playwright/chromium_headless_shell-1255/chrome-headless-shell-linux64/chrome-headless-shell
+    ╔════════════════════════════════════════════════════════╗
+    ║ Looks like Playwright was just updated to 1.65.1.      ║
+    ║ Please update docker image as well.                    ║
+    ║ -  current: mcr.microsoft.com/playwright:v1.64.0-noble ║
+    ║ - required: mcr.microsoft.com/playwright:v1.65.1-noble ║
+    ║                                                        ║
+    ║ <3 Playwright Team                                     ║
+    ╚════════════════════════════════════════════════════════╝
+
+    Error Context: test-results/app-shows-the-heading-narrow-retry1/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/app-shows-the-heading-narrow-retry1/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/app-shows-the-heading-narrow-retry1/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  8) [narrow] › tests/app.spec.js:10:1 › has another title ─────────────────────────────────────────
+
+    Error: browserType.launch: Executable doesn't exist at /ms-playwright/chromium_headless_shell-1255/chrome-headless-shell-linux64/chrome-headless-shell
+    ╔════════════════════════════════════════════════════════╗
+    ║ Looks like Playwright was just updated to 1.65.1.      ║
+    ║ Please update docker image as well.                    ║
+    ║ -  current: mcr.microsoft.com/playwright:v1.64.0-noble ║
+    ║ - required: mcr.microsoft.com/playwright:v1.65.1-noble ║
+    ║                                                        ║
+    ║ <3 Playwright Team                                     ║
+    ╚════════════════════════════════════════════════════════╝
+
+    Error Context: test-results/app-has-another-title-narrow/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/app-has-another-title-narrow/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/app-has-another-title-narrow/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Retry #1 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: browserType.launch: Executable doesn't exist at /ms-playwright/chromium_headless_shell-1255/chrome-headless-shell-linux64/chrome-headless-shell
+    ╔════════════════════════════════════════════════════════╗
+    ║ Looks like Playwright was just updated to 1.65.1.      ║
+    ║ Please update docker image as well.                    ║
+    ║ -  current: mcr.microsoft.com/playwright:v1.64.0-noble ║
+    ║ - required: mcr.microsoft.com/playwright:v1.65.1-noble ║
+    ║                                                        ║
+    ║ <3 Playwright Team                                     ║
+    ╚════════════════════════════════════════════════════════╝
+
+    Error Context: test-results/app-has-another-title-narrow-retry1/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/app-has-another-title-narrow-retry1/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/app-has-another-title-narrow-retry1/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  9) [narrow] › tests/app.spec.js:27:1 › fits wide ─────────────────────────────────────────────────
+
+    Error: browserType.launch: Executable doesn't exist at /ms-playwright/chromium_headless_shell-1255/chrome-headless-shell-linux64/chrome-headless-shell
+    ╔════════════════════════════════════════════════════════╗
+    ║ Looks like Playwright was just updated to 1.65.1.      ║
+    ║ Please update docker image as well.                    ║
+    ║ -  current: mcr.microsoft.com/playwright:v1.64.0-noble ║
+    ║ - required: mcr.microsoft.com/playwright:v1.65.1-noble ║
+    ║                                                        ║
+    ║ <3 Playwright Team                                     ║
+    ╚════════════════════════════════════════════════════════╝
+
+    Error Context: test-results/app-fits-wide-narrow/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/app-fits-wide-narrow/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/app-fits-wide-narrow/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Retry #1 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: browserType.launch: Executable doesn't exist at /ms-playwright/chromium_headless_shell-1255/chrome-headless-shell-linux64/chrome-headless-shell
+    ╔════════════════════════════════════════════════════════╗
+    ║ Looks like Playwright was just updated to 1.65.1.      ║
+    ║ Please update docker image as well.                    ║
+    ║ -  current: mcr.microsoft.com/playwright:v1.64.0-noble ║
+    ║ - required: mcr.microsoft.com/playwright:v1.65.1-noble ║
+    ║                                                        ║
+    ║ <3 Playwright Team                                     ║
+    ╚════════════════════════════════════════════════════════╝
+
+    Error Context: test-results/app-fits-wide-narrow-retry1/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/app-fits-wide-narrow-retry1/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/app-fits-wide-narrow-retry1/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  10) [narrow] › tests/app.spec.js:33:3 › group › clicks the button ────────────────────────────────
+
+    Error: browserType.launch: Executable doesn't exist at /ms-playwright/chromium_headless_shell-1255/chrome-headless-shell-linux64/chrome-headless-shell
+    ╔════════════════════════════════════════════════════════╗
+    ║ Looks like Playwright was just updated to 1.65.1.      ║
+    ║ Please update docker image as well.                    ║
+    ║ -  current: mcr.microsoft.com/playwright:v1.64.0-noble ║
+    ║ - required: mcr.microsoft.com/playwright:v1.65.1-noble ║
+    ║                                                        ║
+    ║ <3 Playwright Team                                     ║
+    ╚════════════════════════════════════════════════════════╝
+
+    Error Context: test-results/app-group-clicks-the-button-narrow/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/app-group-clicks-the-button-narrow/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/app-group-clicks-the-button-narrow/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Retry #1 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: browserType.launch: Executable doesn't exist at /ms-playwright/chromium_headless_shell-1255/chrome-headless-shell-linux64/chrome-headless-shell
+    ╔════════════════════════════════════════════════════════╗
+    ║ Looks like Playwright was just updated to 1.65.1.      ║
+    ║ Please update docker image as well.                    ║
+    ║ -  current: mcr.microsoft.com/playwright:v1.64.0-noble ║
+    ║ - required: mcr.microsoft.com/playwright:v1.65.1-noble ║
+    ║                                                        ║
+    ║ <3 Playwright Team                                     ║
+    ╚════════════════════════════════════════════════════════╝
+
+    Error Context: test-results/app-group-clicks-the-button-narrow-retry1/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/app-group-clicks-the-button-narrow-retry1/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/app-group-clicks-the-button-narrow-retry1/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  11) [narrow] › tests/app.spec.js:44:3 › hooked › first ───────────────────────────────────────────
+
+    Error: e2e-hook
+
+      39 | test.describe("hooked", () => {
+      40 |   test.beforeEach(async () => {
+    > 41 |     throw new Error("e2e-hook");
+         |           ^
+      42 |   });
+      43 |
+      44 |   test("first", async () => {});
+        at /work/repo/tests/app.spec.js:41:11
+
+    Error Context: test-results/app-hooked-first-narrow/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/app-hooked-first-narrow/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/app-hooked-first-narrow/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Retry #1 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: e2e-hook
+
+      39 | test.describe("hooked", () => {
+      40 |   test.beforeEach(async () => {
+    > 41 |     throw new Error("e2e-hook");
+         |           ^
+      42 |   });
+      43 |
+      44 |   test("first", async () => {});
+        at /work/repo/tests/app.spec.js:41:11
+
+    Error Context: test-results/app-hooked-first-narrow-retry1/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/app-hooked-first-narrow-retry1/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/app-hooked-first-narrow-retry1/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  12) [narrow] › tests/app.spec.js:46:3 › hooked › second ──────────────────────────────────────────
+
+    Error: e2e-hook
+
+      39 | test.describe("hooked", () => {
+      40 |   test.beforeEach(async () => {
+    > 41 |     throw new Error("e2e-hook");
+         |           ^
+      42 |   });
+      43 |
+      44 |   test("first", async () => {});
+        at /work/repo/tests/app.spec.js:41:11
+
+    Error Context: test-results/app-hooked-second-narrow/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/app-hooked-second-narrow/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/app-hooked-second-narrow/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Retry #1 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: e2e-hook
+
+      39 | test.describe("hooked", () => {
+      40 |   test.beforeEach(async () => {
+    > 41 |     throw new Error("e2e-hook");
+         |           ^
+      42 |   });
+      43 |
+      44 |   test("first", async () => {});
+        at /work/repo/tests/app.spec.js:41:11
+
+    Error Context: test-results/app-hooked-second-narrow-retry1/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/app-hooked-second-narrow-retry1/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/app-hooked-second-narrow-retry1/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  13) [chromium] › tests/app.spec.js:19:1 › is flaky ───────────────────────────────────────────────
+
+    Error: e2e-flaky
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: "ready"
+    Received: "not yet"
+
+      20 |   // the server answers "not yet" to the first call of each project: this test fails, then passes on its retry
+      21 |   const text = await (await request.get("/flaky?project=" + testInfo.project.name)).text();
+    > 22 |   expect(text, "e2e-flaky").toBe("ready");
+         |                             ^
+      23 | });
+      24 |
+      25 | test.fixme("is fixme", async () => {});
+        at /work/repo/tests/app.spec.js:22:29
+
+    Error Context: test-results/app-is-flaky-chromium/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/app-is-flaky-chromium/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/app-is-flaky-chromium/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  14) [narrow] › tests/app.spec.js:19:1 › is flaky ─────────────────────────────────────────────────
+
+    Error: e2e-flaky
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: "ready"
+    Received: "not yet"
+
+      20 |   // the server answers "not yet" to the first call of each project: this test fails, then passes on its retry
+      21 |   const text = await (await request.get("/flaky?project=" + testInfo.project.name)).text();
+    > 22 |   expect(text, "e2e-flaky").toBe("ready");
+         |                             ^
+      23 | });
+      24 |
+      25 | test.fixme("is fixme", async () => {});
+        at /work/repo/tests/app.spec.js:22:29
+
+    Error Context: test-results/app-is-flaky-narrow/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/app-is-flaky-narrow/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/app-is-flaky-narrow/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  12 failed
+    [chromium] › tests/app.spec.js:5:1 › shows the heading ─────────────────────────────────────────
+    [chromium] › tests/app.spec.js:10:1 › has another title ────────────────────────────────────────
+    [chromium] › tests/app.spec.js:27:1 › fits wide ────────────────────────────────────────────────
+    [chromium] › tests/app.spec.js:33:3 › group › clicks the button ────────────────────────────────
+    [chromium] › tests/app.spec.js:44:3 › hooked › first ───────────────────────────────────────────
+    [chromium] › tests/app.spec.js:46:3 › hooked › second ──────────────────────────────────────────
+    [narrow] › tests/app.spec.js:5:1 › shows the heading ───────────────────────────────────────────
+    [narrow] › tests/app.spec.js:10:1 › has another title ──────────────────────────────────────────
+    [narrow] › tests/app.spec.js:27:1 › fits wide ──────────────────────────────────────────────────
+    [narrow] › tests/app.spec.js:33:3 › group › clicks the button ──────────────────────────────────
+    [narrow] › tests/app.spec.js:44:3 › hooked › first ─────────────────────────────────────────────
+    [narrow] › tests/app.spec.js:46:3 › hooked › second ────────────────────────────────────────────
+  2 flaky
+    [chromium] › tests/app.spec.js:19:1 › is flaky ─────────────────────────────────────────────────
+    [narrow] › tests/app.spec.js:19:1 › is flaky ───────────────────────────────────────────────────
+  4 skipped
+  2 passed (18.3s)

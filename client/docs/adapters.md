@@ -130,7 +130,7 @@ one run:
 
 | What the file says | Record |
 |---|---|
-| `<testsuites>`/`<testsuite>` nesting | the suite is the innermost `<testsuite>`; `suite_from="classname"` takes the case's `classname` instead (JVM classes, pytest modules); a case outside any suite belongs to `default_suite` (the file's stem) |
+| `<testsuites>`/`<testsuite>` nesting | the suite is the innermost `<testsuite>`; `suite_from="classname"` takes the case's `classname` instead (JVM classes, pytest modules), `suite_from="file"` the case's `file` attribute, from the repository root (the Node test runner); a case outside any suite belongs to `default_suite` (the file's stem) |
 | `<failure>`, `<error>` | failed; `rawStatus` the element's name |
 | `<skipped>`, or `status="disabled"`/`notrun`/`skipped`/`ignored` (CTest writes a disabled test with the status only) | skipped, with the reason when the file has one |
 | `<skipped type="todo">` (Node) | passed, `rawStatus` `todo`, also when the case holds a failure: the runner does not count it |

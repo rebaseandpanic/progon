@@ -1,0 +1,241 @@
+
+Running 10 tests using 1 worker
+
+(node:185) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✓   1 [chromium] › tests/app.spec.js:5:1 › shows the heading (113ms)
+  ✘   2 [chromium] › tests/app.spec.js:10:1 › has another title (1.1s)
+(node:290) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✘   3 [chromium] › tests/app.spec.js:10:1 › has another title (retry #1) (1.1s)
+(node:382) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  -   4 [chromium] › tests/app.spec.js:15:1 › is skipped
+  ✘   5 [chromium] › tests/app.spec.js:19:1 › is flaky (23ms)
+(node:394) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✓   6 [chromium] › tests/app.spec.js:19:1 › is flaky (retry #1) (15ms)
+  -   7 [chromium] › tests/app.spec.js:25:6 › is fixme
+  ✓   8 [chromium] › tests/app.spec.js:27:1 › fits wide (73ms)
+  ✓   9 [chromium] › tests/app.spec.js:33:3 › group › clicks the button (74ms)
+  ✘  10 [chromium] › tests/app.spec.js:44:3 › hooked › first (0ms)
+(node:496) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✘  11 [chromium] › tests/app.spec.js:44:3 › hooked › first (retry #1) (1ms)
+(node:508) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✘  12 [chromium] › tests/app.spec.js:46:3 › hooked › second (1ms)
+(node:520) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✘  13 [chromium] › tests/app.spec.js:46:3 › hooked › second (retry #1) (1ms)
+(node:537) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+  ✓  14 [chromium] › tests/app.spec.js:50:1 › waits (5.0s)
+
+
+  1) [chromium] › tests/app.spec.js:10:1 › has another title ───────────────────────────────────────
+
+    Error: e2e-title
+
+    expect(page).toHaveTitle(expected) failed
+
+    Expected: "Not the title"
+    Received: "Sample"
+    Timeout:  1000ms
+
+    Call log:
+      - e2e-title with timeout 1000ms
+        11 × locator resolved to <html>…</html>
+           - unexpected value "Sample"
+
+
+      10 | test("has another title", async ({ page }) => {
+      11 |   await page.goto("/");
+    > 12 |   await expect(page, "e2e-title").toHaveTitle("Not the title", { timeout: 1000 });
+         |                                   ^
+      13 | });
+      14 |
+      15 | test("is skipped", async () => {
+        at /work/repo/tests/app.spec.js:12:35
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    test-results/app-has-another-title-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: test-results/app-has-another-title-chromium/error-context.md
+
+    attachment #3: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/app-has-another-title-chromium/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/app-has-another-title-chromium/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Retry #1 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: e2e-title
+
+    expect(page).toHaveTitle(expected) failed
+
+    Expected: "Not the title"
+    Received: "Sample"
+    Timeout:  1000ms
+
+    Call log:
+      - e2e-title with timeout 1000ms
+        11 × locator resolved to <html>…</html>
+           - unexpected value "Sample"
+
+
+      10 | test("has another title", async ({ page }) => {
+      11 |   await page.goto("/");
+    > 12 |   await expect(page, "e2e-title").toHaveTitle("Not the title", { timeout: 1000 });
+         |                                   ^
+      13 | });
+      14 |
+      15 | test("is skipped", async () => {
+        at /work/repo/tests/app.spec.js:12:35
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    test-results/app-has-another-title-chromium-retry1/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: test-results/app-has-another-title-chromium-retry1/error-context.md
+
+    attachment #3: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/app-has-another-title-chromium-retry1/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/app-has-another-title-chromium-retry1/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  2) [chromium] › tests/app.spec.js:44:3 › hooked › first ──────────────────────────────────────────
+
+    Error: e2e-hook
+
+      39 | test.describe("hooked", () => {
+      40 |   test.beforeEach(async () => {
+    > 41 |     throw new Error("e2e-hook");
+         |           ^
+      42 |   });
+      43 |
+      44 |   test("first", async () => {});
+        at /work/repo/tests/app.spec.js:41:11
+
+    Error Context: test-results/app-hooked-first-chromium/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/app-hooked-first-chromium/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/app-hooked-first-chromium/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Retry #1 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: e2e-hook
+
+      39 | test.describe("hooked", () => {
+      40 |   test.beforeEach(async () => {
+    > 41 |     throw new Error("e2e-hook");
+         |           ^
+      42 |   });
+      43 |
+      44 |   test("first", async () => {});
+        at /work/repo/tests/app.spec.js:41:11
+
+    Error Context: test-results/app-hooked-first-chromium-retry1/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/app-hooked-first-chromium-retry1/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/app-hooked-first-chromium-retry1/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  3) [chromium] › tests/app.spec.js:46:3 › hooked › second ─────────────────────────────────────────
+
+    Error: e2e-hook
+
+      39 | test.describe("hooked", () => {
+      40 |   test.beforeEach(async () => {
+    > 41 |     throw new Error("e2e-hook");
+         |           ^
+      42 |   });
+      43 |
+      44 |   test("first", async () => {});
+        at /work/repo/tests/app.spec.js:41:11
+
+    Error Context: test-results/app-hooked-second-chromium/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/app-hooked-second-chromium/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/app-hooked-second-chromium/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Retry #1 ───────────────────────────────────────────────────────────────────────────────────────
+
+    Error: e2e-hook
+
+      39 | test.describe("hooked", () => {
+      40 |   test.beforeEach(async () => {
+    > 41 |     throw new Error("e2e-hook");
+         |           ^
+      42 |   });
+      43 |
+      44 |   test("first", async () => {});
+        at /work/repo/tests/app.spec.js:41:11
+
+    Error Context: test-results/app-hooked-second-chromium-retry1/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/app-hooked-second-chromium-retry1/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/app-hooked-second-chromium-retry1/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  4) [chromium] › tests/app.spec.js:19:1 › is flaky ────────────────────────────────────────────────
+
+    Error: e2e-flaky
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: "ready"
+    Received: "not yet"
+
+      20 |   // the server answers "not yet" to the first call of each project: this test fails, then passes on its retry
+      21 |   const text = await (await request.get("/flaky?project=" + testInfo.project.name)).text();
+    > 22 |   expect(text, "e2e-flaky").toBe("ready");
+         |                             ^
+      23 | });
+      24 |
+      25 | test.fixme("is fixme", async () => {});
+        at /work/repo/tests/app.spec.js:22:29
+
+    Error Context: test-results/app-is-flaky-chromium/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/app-is-flaky-chromium/trace.zip
+    Usage:
+
+        npx playwright show-trace test-results/app-is-flaky-chromium/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  3 failed
+    [chromium] › tests/app.spec.js:10:1 › has another title ────────────────────────────────────────
+    [chromium] › tests/app.spec.js:44:3 › hooked › first ───────────────────────────────────────────
+    [chromium] › tests/app.spec.js:46:3 › hooked › second ──────────────────────────────────────────
+  1 flaky
+    [chromium] › tests/app.spec.js:19:1 › is flaky ─────────────────────────────────────────────────
+  2 skipped
+  4 passed (9.8s)

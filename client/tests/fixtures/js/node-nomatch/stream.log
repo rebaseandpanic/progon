@@ -1,0 +1,10 @@
+PROGON-NODE pass test/calc.test.js	test/calc.test.js
+PROGON-NODE pass test/strings.test.ts	test/strings.test.ts
+# tests 2
+# suites 0
+# pass 2
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 99.095457

@@ -139,7 +139,7 @@ Every key and option: [client/docs/profiles.md](client/docs/profiles.md).
 |---|---|---|
 | Go | ✅ `go test -json` | ✅ gomutants (diff, incremental) |
 | .NET | ✅ `dotnet test` on VSTest or Microsoft.Testing.Platform (also MTP applications on the .NET 8/9 SDK): xUnit v2/v3, NUnit, MSTest, TUnit (tree-node filter), Expecto, Reqnroll | ✅ Stryker.NET (diff, incremental) on VSTest or its MTP runner (`--test-runner mtp`, e.g. TUnit) |
-| JS/TS | ✅ Vitest, Jest · 🗓 Node test runner, Playwright Test, Mocha, Deno, Bun | ✅ StrykerJS (diff, incremental) |
+| JS/TS | ✅ Vitest, Jest, Node test runner, Playwright Test · 🗓 Mocha, Deno, Bun | ✅ StrykerJS (diff, incremental) |
 | Python | ✅ unittest, pytest, Robot Framework | ✅ mutmut (diff by changed functions), Cosmic Ray (diff, incremental) |
 | Anything else | ✅ shell adapter: exit code, TAP or JUnit XML (the reports of Gradle, Maven Surefire, cargo-nextest, PHPUnit, CTest and the Node test runner are read with their retries, todo and disabled tests) | — |
 | JVM (Java, Kotlin) | 🗓 Gradle, Maven (JUnit 5/6, Kotest, Spock) | 🗓 PIT |

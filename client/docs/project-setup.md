@@ -141,6 +141,30 @@ network = "grant"
 runner = "vitest"
 ```
 
+The Node test runner (`node --test`), and Playwright Test in the Playwright image of the project's
+`@playwright/test` version:
+
+```toml
+schema = 1
+root = ".."
+[defaults]
+adapter = "js"
+image = "node:latest"
+network = "grant"
+[kind.unit.options]
+runner = "node"
+install = ""          # no dependencies; else npm ci (the default)
+
+[kind.e2e]
+image = "mcr.microsoft.com/playwright:v1.65.1-noble"   # the version in package.json
+memory_mib = 3072
+[kind.e2e.options]
+runner = "playwright"
+```
+
+Narrowing: `progon app unit -- test/calc.test.js --test-name-pattern 'adds'`, `progon app e2e -- tests/app.spec.ts:12
+--grep 'title' --project chromium`; the traces and screenshots of failed tests: `progon show <run> --failed`.
+
 Integration kind with Postgres, added to one of the profiles above (any image works the same way; the fixture
 is reachable by its `name` as host name). Kinds do not share `options`: repeat what the stack needs in
 `[kind.integ.options]` (`mode = "pytest"`, `runner = "jest"`) or put it in `[defaults.options]`:

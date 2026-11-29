@@ -135,6 +135,19 @@ class FinalizeTest(unittest.TestCase):
         self.assertEqual(self.failed_stage(report)["name"], "test")
         self.assertNotEqual(verdict(report)[0], 0)
 
+    def test_a_failed_stage_the_adapter_found_is_the_reason_of_a_nonzero_exit(self):
+        self.summary(container_exit=1)
+        self.stages(("test", "start", "", "1"), ("test", "done", "1", "4"))
+        self.passing_go_report()
+
+        class Adapter(GoAdapter):
+            def collect(self, report_dir, options, selection):
+                return [], [model.new_stage("test", "fail", "the web server did not start")], None
+        report = model.new_report({"run_id": "demo-unit-1", "project": "demo", "kind": "unit", "seconds": None})
+        _finalize(report, self.run_dir, PLAN, Adapter(), self.outcome, False, None, None)
+        self.assertEqual(self.failures(report), [("test", "the web server did not start")])
+        self.assertEqual(verdict(report)[0], EXIT_INFRASTRUCTURE)
+
     def passing_go_report(self):
         go = self.run_dir / "results" / "go"
         shutil.rmtree(go, ignore_errors=True)

@@ -6,6 +6,11 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
+### Unreleased
+
+- Added: the Node test runner (`runner = "node"`) and Playwright Test (`runner = "playwright"`) in the `js` adapter: results from Node's JUnit reporter and Playwright's JSON report, live progress per test (a reporter of progon's for Node, the `list` lines for Playwright, a retry's outcome replacing the earlier one), a failure's place at its assertion or hook, skip and todo reasons, a file that does not load as `(file)` next to the others, TypeScript by type stripping or the project's loader with source maps, Playwright's retries as flaky passes or one failure with the attempts, one result per test and project, narrowing in each runner's terms (files, `--test-name-pattern`; files and `file:line`, `--grep`, `--project`), a selection matching nothing "no test executed", a web server or a browser that does not start failing the run, the traces and screenshots of failed attempts in the run's results and in `progon show --failed` (progon-31.12)
+- Fixed: a run whose adapter names why the tool failed (a failed stage from its output) shows that stage alone; before, "test command exited N without a failing test in its report" came next to it (progon-31.12)
+
 ### 0.9.2 - 2026-11-29
 
 - Fixed: a failed subtest of a unittest test with a docstring is named by its test's id, with its message in brackets and its parameters, and belongs to its test, in both unittest modes (before, it was named by the docstring's first line, in suite `.` in discover mode); a subtest of `subTest("msg")` belongs to its test too (before, `[msg]` stayed in its test's name); so `--baseline-without` finds it among the tests that fail without the patch. The baseline holds only when such a test exists: failures without the patch that no test of the main run answers for are named, and the baseline does not hold (before, "holds ... (0 test(s) fail without it)") (progon-68)

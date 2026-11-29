@@ -85,6 +85,8 @@ def _case(case, suite_name, suite_from, hooks):
     name = case.get("name") or "(unnamed)"
     classname = case.get("classname") or ""
     suite = classname if suite_from == "classname" and classname else suite_name
+    if suite_from == "file" and case.get("file"):  # the Node test runner names each case's file
+        suite = _repo_relative(case.get("file"))
     duration_ms = _milliseconds(case.get("time"))
     status = model.PASSED
     raw = "passed"

@@ -1,0 +1,31 @@
+PROGON-NODE pass test/calc.test.js	adds
+PROGON-NODE fail test/calc.test.js	add fails
+  > e2e-add
+  > 3 !== 4
+PROGON-NODE fail test/calc.test.js	throws
+  > e2e-throw
+PROGON-NODE skip test/calc.test.js	skipped
+PROGON-NODE todo test/calc.test.js	todo passes
+PROGON-NODE todo test/calc.test.js	todo fails
+PROGON-NODE pass test/calc.test.js	outer > inner passes
+PROGON-NODE fail test/calc.test.js	outer > inner fails
+  > e2e-inner
+  > 'a' !== 'b'
+PROGON-NODE skip test/calc.test.js	outer > inner skipped
+PROGON-NODE fail test/calc.test.js	hooked > first
+  > e2e-hook
+PROGON-NODE fail test/calc.test.js	hooked > second
+  > e2e-hook
+PROGON-NODE pass test/calc.test.js	slow
+PROGON-NODE pass test/strings.test.ts	shouts
+PROGON-NODE fail test/strings.test.ts	shout fails
+  > e2e-ts
+  > 'HI' !== 'hi'
+# tests 14
+# suites 2
+# pass 4
+# fail 6
+# cancelled 0
+# skipped 2
+# todo 2
+# duration_ms 15121.130961

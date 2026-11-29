@@ -699,16 +699,42 @@ passed until the report).
 
 | Key | Default | Meaning |
 |---|---|---|
-| `runner` | `"vitest"` | `vitest` (verbose + JUnit reporters) or `jest` (`--verbose --json`) |
-| `install` | `"npm ci --no-audit --no-fund"` | dependency installation in preparation; `""` skips it. The npm cache lives under `/work/.progon/npm`; installing needs `network = "grant"` |
-| `args` | `[]` | extra runner arguments |
+| `runner` | `"vitest"` | `vitest` (verbose + JUnit reporters), `jest` (`--verbose --json`), `node` (`node --test`: progon's reporter on the console, the JUnit reporter into the results) or `playwright` (`playwright test`: the `list` and JSON reporters) |
+| `install` | `"npm ci --no-audit --no-fund"` | dependency installation in preparation; `""` skips it (a Node test runner project without dependencies). The npm cache lives under `/work/.progon/npm`; installing needs `network = "grant"` |
+| `args` | `[]` | extra runner arguments (`["--import", "tsx"]` for a TypeScript loader under `node`) |
 
-`[kind.X.selection]`: `default` (file filters), `allow` (`"files"`, `"-t"`).
-Narrowing: `progon <project> <kind> src/lib/ -t 'renders'`.
+`[kind.X.selection]`: `default` (file filters), `allow` (`"files"`, `"-t"` — a test name pattern in the runner's own
+flag —, `"--project"`).
+Narrowing, in each runner's own terms: vitest and jest `progon <project> <kind> -- src/lib/ -t 'renders'`; node
+`-- test/a.test.js --test-name-pattern 'adds'`; playwright `-- tests/a.spec.ts:12 --grep 'title' --project chromium`
+(files or `file:line`, `--grep`, `--project`, repeatable). Another runner's flag is refused. A selection that matches no
+test is "no test executed" (playwright runs with `--pass-with-no-tests`, so that is no failure of the run).
 
-The runner's own per-test timeout applies (vitest and jest have one in their
+The runner's own per-test timeout applies (vitest, jest and Playwright have one in their
 configuration); `timeout_seconds` bounds the whole run. vitest's verbose output
 does not list skipped tests, so live progress counts them only at the end.
+
+**Node test runner** (`runner = "node"`): `node --enable-source-maps --test` with progon's reporter on the console (one
+line per finished test with its file: the live progress) and the JUnit reporter into the run's results (the report).
+The suite of a test is its file, its name its describe (or parent test) and its own; a describe is no test. A failure's
+place is the frame of the test's own file in its stack (a hook that threw: the hook's line), its message the
+assertion's (Node's "failed running beforeEach hook" with the hook's error after it). A todo test counts as passed
+whatever its body did (its reason is the message), so a selection of todo tests alone is green; a skip keeps its
+reason. A file that does not load is `(file)` in that file's suite, at the line its error names, next to the other
+files' results. TypeScript: Node's own type stripping (`.ts` files), or the project's loader in `args` (`--import
+tsx`): with source maps the places are the TypeScript file's lines. Node has no retry within one run.
+
+**Playwright Test** (`runner = "playwright"`): the image is the Playwright image of the project's `@playwright/test`
+version, `mcr.microsoft.com/playwright:v<version>-noble` (its browsers and their system libraries are in it; a
+different version's browsers do not start: the tests that need one fail and the run fails with "the browser did not
+start"); `network = "grant"` for `npm ci`, `memory_mib` 3072 or more. One test per spec and project: its suite is its
+file with the project in brackets (`tests/app.spec.ts [chromium]`), its name its describe titles and its own. A test
+that passed on a retry is a pass, `flaky`, with its attempts; one that failed on every attempt is one failure with its
+attempts; its place is the failed assertion's (or the hook's) location. A skip keeps its reason, `fixme` is skipped with
+the reason `fixme`. The config's `webServer` starts inside the run container; when it does not start, no test runs and
+the run fails. The attachments of failed attempts (traces, screenshots), wherever the config's `outputDir` puts them,
+are copied into the run's results and named by `progon show <run> --failed` (`attachments:`, local paths), never in the
+summary.
 
 ## Shell adapter
 
