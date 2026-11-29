@@ -415,7 +415,7 @@ class RolloutTest(unittest.TestCase):
                 self.assertEqual(self.installed(), ["vm1"] if installed else [])
                 self.assertFalse(self.state()["hosts"]["vm1"]["drained"])
 
-    # -- the grants waited for (progon-49) ------------------------------------------------------------------------
+    # -- the grants waited for --------------------------------------------------------------------------------
 
     def test_the_wait_names_the_grants_it_waits_for(self):
         self.write_state({"vm1": {"drained": False, "live_polls": -1}, "vm2": {"drained": False}})
@@ -471,7 +471,7 @@ class RolloutTest(unittest.TestCase):
                                  [("vm1", [row(A, "running", t1)])] * len(vm1_polls) + [("vm2", [row(A, "running", t1)])])
                 self.assertEqual(self.installed(), ["vm1", "vm2"])
 
-    # -- past --wait, signals, leases (progon-51) -----------------------------------------------------------------
+    # -- past --wait, signals, leases -------------------------------------------------------------------------
 
     def test_past_the_wait_its_own_drain_is_lifted_the_vm_skipped_and_the_walk_goes_on(self):
         self.write_state({"vm1": {"drained": False, "live_polls": -1}, "vm2": {"drained": False}})

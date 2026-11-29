@@ -141,7 +141,7 @@ class CommandHelpTest(unittest.TestCase):
                 self.assertTrue(out.startswith(synopsis), out[:200])
 
     def test_wait_help_names_several_ids_a_group_and_all(self):
-        # The acceptance of progon-28: one wait for several runs, a group or every run; not one id only.
+        # One wait for several runs, a group or every run; not one id only.
         for argv in (["help", "wait"], ["wait", "--help"]):
             with self.subTest(argv=argv):
                 code, out, _ = run_main(argv)
