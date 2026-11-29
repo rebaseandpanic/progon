@@ -4,8 +4,10 @@
 # Gradle: progon's init script prints one line per finished execution of a test,
 #   PROGON-TEST <SUCCESS|FAILURE|SKIPPED> <task path> <round> <class> > <test name>
 # The suite is the class with its task (one class name in two modules stays two suites); the name is Gradle's own
-# (a method, or a method and its index). A retried test's last execution is its outcome: a test that failed and then
-# passed on the retry is counted passed and leaves failures.tsv, which is therefore rewritten.
+# (a method, or a method and its index). A test is its name's n-th execution in a round (two tests may share a name);
+# its executions in later rounds (retries) are its attempts, and the last one is its outcome, except that only a pass
+# takes back a failure (a retry skipped by an assumption leaves it): a test that failed and then passed on the retry
+# is counted passed and leaves failures.tsv, which is therefore rewritten.
 # Maven: Surefire and Failsafe print, for each finished test class, one line per failed test and a summary,
 #   [ERROR] sample.CalcTest.addFails -- Time elapsed: 0.01 s <<< FAILURE!
 #   [INFO] Tests run: 4, Failures: 1, Errors: 0, Skipped: 1, Time elapsed: 0.07 s -- in sample.CalcTest
@@ -52,7 +54,7 @@ function writefailures(    i, k, shown) {
 # Writes the files on every few events: each rewrite costs as much as the suites and failures it holds.
 function publish(changed) {
 	events++
-	if (events % (1 + int((ns + nf) / 100)) == 0 || (changed && nf < 100)) {
+	if (events % (1 + int((ns + nf) / 100)) == 0 || (changed && ns + nf < 100)) {
 		writecounts()
 		writefailures()
 		dirty = 0
@@ -61,12 +63,14 @@ function publish(changed) {
 }
 
 # One finished execution of a Gradle test.
-function outcome(s, name, kind,    k, was) {
+function outcome(s, name, kind, occurrence,    k, was) {
 	suite(s)
-	k = s SUBSEP name
+	k = s SUBSEP name SUBSEP occurrence
 	was = ""
 	if (k in state) {
 		was = state[k]
+		if (was == "fail" && kind == "skip")
+			return  # only a pass takes back a failure
 		if (was == "pass") pass[s]--
 		else if (was == "skip") skip[s]--
 		else fail[s]--
@@ -110,9 +114,14 @@ BEGIN {
 		task = line
 		sub(/ .*$/, "", task)
 		line = substr(line, length(task) + 2)
-		sub(/^[^ ]+ /, "", line)  # the round
+		round = line
+		sub(/ .*$/, "", round)
+		sub(/^[^ ]+ /, "", line)
 		i = index(line, " > ")
-		outcome(substr(line, 1, i - 1) " (" task ")", substr(line, i + 3), kind)
+		s = substr(line, 1, i - 1) " (" task ")"
+		name = substr(line, i + 3)
+		occurrence = ++inround[s SUBSEP name SUBSEP round]  # the n-th test of this name in this round
+		outcome(s, name, kind, occurrence)
 		next
 	}
 	if (line ~ /^\[INFO\] --- (surefire|failsafe):[^ ]+ \([^)]*\) @ [^ ]+ ---$/) {
@@ -147,9 +156,8 @@ BEGIN {
 		}
 		done[s] = 1
 		# the failed tests listed after this summary are this execution's failures of the class now
-		for (i = 1; i <= nf; i++)
-			if (fexec[forder[i]] == e)
-				state[forder[i]] = "gone"
+		for (i = 1; i <= ecount[e]; i++)
+			state[ekey[e, i]] = "gone"
 		current = s
 		currente = e
 		publish(1)
@@ -167,7 +175,7 @@ BEGIN {
 		if (!(k in fname)) {
 			forder[++nf] = k
 			fname[k] = current "\t" name
-			fexec[k] = currente
+			ekey[currente, ++ecount[currente]] = k
 		}
 		state[k] = "fail"
 		publish(1)

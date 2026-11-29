@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="sample.SkipOnRetryTest" tests="2" skipped="1" failures="1" errors="0" timestamp="2026-11-29T07:14:17.984Z" hostname="f5f1be4afcde" time="0.547">
+  <properties/>
+  <testcase name="skippedOnRetry()" classname="sample.SkipOnRetryTest" time="0.016">
+    <failure message="org.opentest4j.AssertionFailedError: e2e-skipretry" type="org.opentest4j.AssertionFailedError">org.opentest4j.AssertionFailedError: e2e-skipretry
+	at org.junit.jupiter.api.Assertions.fail(Assertions.java:142)
+	at sample.SkipOnRetryTest.skippedOnRetry(SkipOnRetryTest.java:19)
+</failure>
+  </testcase>
+  <testcase name="skippedOnRetry()" classname="sample.SkipOnRetryTest" time="0.015">
+    <skipped/>
+  </testcase>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

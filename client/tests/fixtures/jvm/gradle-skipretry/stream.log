@@ -1,0 +1,30 @@
+progon: build tool gradle
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/9.9.2/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+> Task :core:compileJava
+> Task :core:processResources NO-SOURCE
+> Task :core:classes
+> Task :core:compileTestJava
+> Task :core:processTestResources NO-SOURCE
+> Task :core:testClasses
+
+> Task :core:test FAILED
+PROGON-TEST FAILURE :core:test Gradle_Test_Executor_1 sample.SkipOnRetryTest > skippedOnRetry()
+
+SkipOnRetryTest > skippedOnRetry() FAILED
+    org.opentest4j.AssertionFailedError at SkipOnRetryTest.java:19
+PROGON-TEST SKIPPED :core:test Gradle_Test_Executor_2 sample.SkipOnRetryTest > skippedOnRetry()
+
+2 tests completed, 1 failed, 1 skipped
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':core:test'.
+> There were failing tests. See the report at: file:///work/repo/core/build/reports/tests/test/index.html
+
+* Try:
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+
+BUILD FAILED in 7s
+3 actionable tasks: 3 executed

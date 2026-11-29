@@ -8,7 +8,8 @@
 //   Gradle's own name of the test (a method, or a method and its index: one per test of a round, where two dynamic
 //   tests may share a display name).
 // - Each test task that runs writes one line into $PROGON_TASKS_FILE when it starts:
-//   <task path> TAB <its project's directory from the root project's> TAB <1 when it has --tests patterns, else 0>
+//   <task path> TAB <its project's directory> TAB <1 when it has --tests patterns, else 0> TAB <its JUnit XML
+//   directory> (the directories from the root project's)
 // - A task with --tests patterns (the ones Gradle bound to it, abbreviations resolved) does not fail when they match
 //   none of its tests: the run is then "no test executed" when no task had one. Every other task keeps the project's
 //   own policy.
@@ -43,10 +44,12 @@ class ProgonTestLines implements TestListener {
 
 class ProgonTaskStart implements Action<Task> {
     private final String projectDir
+    private final String rootDir
     private final String file
 
-    ProgonTaskStart(String projectDir, String file) {
+    ProgonTaskStart(String projectDir, String rootDir, String file) {
         this.projectDir = projectDir
+        this.rootDir = rootDir
         this.file = file
     }
 
@@ -61,9 +64,16 @@ class ProgonTaskStart implements Action<Task> {
         if (narrowed) {
             test.filter.failOnNoMatchingTests = false
         }
+        String xml = ""
+        try {
+            File location = test.reports.junitXml.outputLocation.get().asFile
+            xml = new File(rootDir).toPath().relativize(location.toPath()).toString().replace(File.separator, "/")
+        } catch (Exception ignored) {
+            xml = ""  // a Gradle without the property: the report's task is told by its project's directory
+        }
         if (file) {
             synchronized (ProgonTaskStart) {
-                new File(file).append(task.path + "\t" + projectDir + "\t" + (narrowed ? "1" : "0") + "\n")
+                new File(file).append(task.path + "\t" + projectDir + "\t" + (narrowed ? "1" : "0") + "\t" + xml + "\n")
             }
         }
     }
@@ -76,6 +86,7 @@ gradle.allprojects { project ->
         task.reports.junitXml.required = true
         task.addTestListener(new ProgonTestLines(task.path))
         String relative = project.rootProject.projectDir.toPath().relativize(project.projectDir.toPath()).toString()
-        task.doFirst(new ProgonTaskStart(relative.replace(File.separator, "/"), progonTasksFile))
+        task.doFirst(new ProgonTaskStart(relative.replace(File.separator, "/"), project.rootProject.projectDir.path,
+                                         progonTasksFile))
     }
 }

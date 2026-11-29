@@ -318,7 +318,8 @@ def find_copy_fragment(find_args, report="$R", keep=None):
     lines[loop:loop + 1] = [
         "if ! find . -type f %s > \"%s.raw\" 2> \"%s\"; then { printf 'find failed:'; tr '\\n' ' ' < \"%s\"; "
         "printf '\\n'; } >> \"%s/%s\"; fi" % (" ".join(find_args), listing, errors, errors, report, JUNIT_FAILED),
-        "LC_ALL=C sort \"%s.raw\" > \"%s\"" % (listing, listing),
+        "LC_ALL=C sort \"%s.raw\" > \"%s\" || printf 'cannot sort the reports found\\n' >> \"%s/%s\""
+        % (listing, listing, report, JUNIT_FAILED),
         "while IFS= read -r j; do"]
     lines[lines.index("done")] = 'done < "%s"' % listing
     if keep:

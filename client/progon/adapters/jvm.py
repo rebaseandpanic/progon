@@ -5,8 +5,9 @@ a test its class), the same failure places (the frame of the test's class in its
 build differs in its command, its narrowing, its live progress and where its caches go.
 
 - Gradle: `<gradlew or gradle> --no-daemon --continue --init-script <progon's> <task [--tests P]...>`. The init
-  script changes no file of the project: it merges a test's retries into its one JUnit case when the task retries,
-  lets a task progon narrowed match no test, and prints one line per finished test for the live progress. The Gradle
+  script changes no file of the project: every execution of a test stays a JUnit case of its own (progon tells a
+  test's attempts by Gradle's own test name and executor), a task progon narrowed may match no test, and one line
+  per finished test feeds the live progress and the check of the reports. The Gradle
   user home is in the run's scratch directory.
 - Maven: `<mvnw or mvn> -B -fae <goals>` with the local repository in the run's scratch directory; a failed test does
   not stop the build, so Failsafe and the other modules still run. Surefire prints one line per finished test class
@@ -22,6 +23,7 @@ crashed or timed out, too many flaky tests) is a failed stage next to the test r
 import os
 import posixpath
 import re
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from .. import model
@@ -51,6 +53,8 @@ DEFAULT_ALLOW = ["tests", "modules"]
 BUILD_MESSAGE_LINES = 10
 STAGE_REASON_MAX = 300
 NO_TEST = "!*"  # Surefire's -Dtest that excludes every test
+# Maven options that take away the console lines progon checks the reports against (or send them elsewhere)
+MAVEN_QUIET = ("-q", "--quiet", "-l", "--log-file")
 # What the builds say of a step that failed for its tests (explained by the failed tests) or for compilation
 # (explained by the (build) failures).
 TEST_FAILURE_MARKS = ("There were failing tests", "There are test failures")
@@ -95,19 +99,23 @@ def _keep_function(report):
     """The runner's `progon_jvm_keep FILE`: true for a JUnit report the run wrote. It holds a `<testsuite` (not a
     resource file of that name), and it is newer than the mark made before the build, or was not there before it, or
     changed since (its `cksum`: a file rewritten in the mark's own clock tick is no newer than it). A file it cannot
-    read is listed in junit-failed.txt: the collection then fails rather than miss a report."""
+    read, or cannot sum, and a listing it cannot read, are listed in junit-failed.txt: the collection then fails
+    rather than miss a report. The path goes to awk through the environment, never as text awk would read escapes in."""
     before = "%s/%s" % (report, BEFORE)
+    failed = "%s/junit-failed.txt" % report
     return "\n".join([
         "progon_jvm_keep() {",
         "  grep -q '<testsuite' \"$1\"; progon_rc=$?",
-        '  if [ "$progon_rc" -gt 1 ]; then printf \'unreadable: %%s\\n\' "$1" >> "%s/junit-failed.txt"; return 1; fi'
-        % report,
+        '  if [ "$progon_rc" -gt 1 ]; then printf \'unreadable: %%s\\n\' "$1" >> "%s"; return 1; fi' % failed,
         '  [ "$progon_rc" -eq 0 ] || return 1',
         '  [ "$1" -nt "%s/%s" ] && return 0' % (report, START_MARK),
-        "  progon_was=$(awk -v p=\"$1\" '{c = $1 \" \" $2; $1 = \"\"; $2 = \"\"; sub(/^  /, \"\"); if ($0 == p) { print c; exit }}' "
-        '"%s")' % before,
+        "  if ! progon_was=$(PROGON_J=\"$1\" awk '{c = $1 \" \" $2; p = $0; sub(/^[^ ]+ [^ ]+ /, \"\", p); "
+        "if (p == ENVIRON[\"PROGON_J\"]) { print c; exit }}' \"%s\"); then" % before,
+        '    printf \'cannot read the listing of earlier reports for %%s\\n\' "$1" >> "%s"; return 1' % failed,
+        "  fi",
         '  [ -z "$progon_was" ] && return 0',
-        "  [ \"$progon_was\" != \"$(cksum < \"$1\" | awk '{print $1 \" \" $2}')\" ]",
+        '  if ! progon_now=$(cksum < "$1"); then printf \'cannot sum: %%s\\n\' "$1" >> "%s"; return 1; fi' % failed,
+        "  [ \"$progon_was\" != \"$(printf '%s\\n' \"$progon_now\" | awk '{print $1 \" \" $2}')\" ]",
         "}",
     ])
 
@@ -135,6 +143,10 @@ class JvmAdapter(Adapter):
                     fail(key, "must be a list of %s" % {"tasks": "Gradle tasks", "goals": "Maven goals and phases",
                                                         "args": "arguments of the build tool"}[key])
                 result[key] = list(value)
+        quiet = [a for a in result["args"] if a in MAVEN_QUIET or a.startswith(("--log-file=", "-l="))]
+        if quiet:
+            fail("args", "%s hides the console progon checks the reports against (each class Surefire and Failsafe "
+                         "ran); leave it out" % quiet[0])
         return result
 
     def validate_selection(self, selection, fail):
@@ -271,6 +283,15 @@ class JvmAdapter(Adapter):
                 break
         selection["sources"] = sources
         selection["source_prefix"] = prefix
+        if selection.get("build") == "maven":
+            config = base / ".mvn" / "maven.config"
+            if config.is_file():
+                words = config.read_text(errors="replace").split()
+                quiet = [w for w in words if w in MAVEN_QUIET or w.startswith(("--log-file=", "-l="))]
+                if quiet:
+                    raise UsageError("jvm: .mvn/maven.config has %s, which hides the console progon checks the "
+                                     "reports against (each class Surefire and Failsafe ran)" % quiet[0])
+            selection["maven_modules"] = _maven_modules(base)
         return {}
 
     def environment(self, profile, ctx):
@@ -370,9 +391,11 @@ class JvmAdapter(Adapter):
             stages += gradle_completeness(files, console, tasks, narrowing)
         else:
             tests = [t for _, cases in per_file for t in cases]
-            stages += maven_completeness(tests, console)
+            stages += maven_completeness(tests, console, [(sources.module_of(path), cases) for path, cases in per_file],
+                                         selection.get("maven_modules"))
         tests += console.builds
-        stages += console.stages(any(t["status"] == model.FAILED for t in tests if model.is_counted(t)))
+        stages += console.stages(any(t["status"] == model.FAILED for t in tests if model.is_counted(t)),
+                                 selection.get("maven_modules"))
         return tests, [model.new_stage("test", "fail", reason[:STAGE_REASON_MAX], stream) for reason in stages], None
 
 
@@ -384,14 +407,35 @@ def _items(name, value):
     return items
 
 
+def _maven_modules(base):
+    """{artifactId: the module's directory from the workdir ("" for the root)} of the snapshot's pom.xml files: the
+    console names a module by its artifactId, the reports lie in its directory."""
+    modules = {}
+    for root, dirs, files in os.walk(base):
+        dirs[:] = sorted(d for d in dirs if not d.startswith(".") and d not in ("build", "target", "node_modules", "src"))
+        if "pom.xml" not in files:
+            continue
+        try:
+            project = ET.parse(Path(root) / "pom.xml").getroot()
+        except (ET.ParseError, OSError):
+            continue
+        artifact = next((child.text for child in project if child.tag.rsplit("}", 1)[-1] == "artifactId"), None)
+        if artifact:
+            modules.setdefault(artifact.strip(), Path(root).relative_to(base).as_posix().strip(".").strip("/"))
+    return modules
+
+
 def _read_tasks(path):
-    """[(task path, project directory, narrowed)] of the Gradle test tasks that ran (the init script's lines)."""
+    """[(task path, project directory, narrowed, JUnit XML directory or "")] of the Gradle test tasks that ran (the
+    init script's lines; the directories from the root project's)."""
     tasks = []
     if Path(path).is_file():
         for row in Path(path).read_text(errors="replace").splitlines():
             parts = row.split("\t")
-            if len(parts) == 3:
-                tasks.append((parts[0], "" if parts[1] in ("", ".") else parts[1].strip("/"), parts[2] == "1"))
+            if len(parts) in (3, 4):
+                xml = parts[3].strip("/") if len(parts) == 4 else ""
+                tasks.append((parts[0], "" if parts[1] in ("", ".") else parts[1].strip("/"), parts[2] == "1",
+                              "" if xml in ("", ".") else xml))
     return tasks
 
 
@@ -414,12 +458,18 @@ class Sources:
         self.tasks = list(tasks)
 
     def task_of(self, report_path):
-        """The Gradle test task that wrote a report: the one of the innermost project directory holding it, by the
-        task's name in the path (`build/test-results/<name>/`) when the project ran several; None when unknown."""
+        """The Gradle test task that wrote a report: the one whose JUnit XML directory holds it (the innermost); else,
+        without such a directory, the one of the innermost project directory that holds it under its build/ (the
+        root project's `build/` only, never the whole tree), by the task's name in the path when the project ran
+        several; None when unknown."""
         path = _relative(report_path)
+        found = [(len(xml), task) for task, _, _, xml in self.tasks if xml and path.startswith(xml + "/")]
+        if found:
+            return max(found)[1]
         best = None
-        for task, directory, _ in self.tasks:
-            if directory == "" or path.startswith(directory + "/"):
+        for task, directory, _, _ in self.tasks:
+            head = directory + "/" if directory else ""
+            if path.startswith(head + "build/"):
                 if best is None or len(directory) > len(best[0]):
                     best = (directory, [])
                 if len(directory) == len(best[0]):
@@ -437,7 +487,7 @@ class Sources:
         directory of the project's own choosing): then no module's file is taken for its failures."""
         task = self.task_of(report_path)
         if task is not None:
-            return next(directory for path, directory, _ in self.tasks if path == task)
+            return next(directory for path, directory, _, _ in self.tasks if path == task)
         path = _relative(report_path)
         for module in sorted(self.owned, key=len, reverse=True):
             head = module + "/" if module else ""
@@ -476,8 +526,8 @@ def gradle_attempts(cases, executions):
     told apart by the listener's executions of that class in that task in the same order — each one's round (a test
     executor: a retry runs in a new one) and Gradle's own name of the test (a method and its index: unique in a
     round, where two dynamic tests may share a display name). The executions of one name in different rounds are the
-    attempts of one test: passed after a failed attempt it is a pass, `flaky`; failed on its last one, a failure; each
-    with its attempts. When the cases and the executions do not line up (a report the project merged itself, a
+    attempts of one test: passed after a failed attempt it is a pass, `flaky`; failed and not passed after (failed
+    again, or skipped on its retry), a failure; each with its attempts. When the cases and the executions do not line up (a report the project merged itself, a
     listener line missing), every case stays a result of its own."""
     by_class = {}
     for case in cases:
@@ -510,6 +560,10 @@ def gradle_attempts(cases, executions):
             if last["status"] == model.PASSED and model.FAILED in statuses:
                 extra["flaky"] = True
                 result.append(dict(last, rawStatus="flaky", extra=extra))
+            elif model.FAILED in statuses and last["status"] != model.FAILED:
+                # a failure only a pass takes back: a retry skipped (an assumption) leaves the failure, its place
+                failed = [c for c in ordered if c["status"] == model.FAILED][-1]
+                result.append(dict(failed, extra=dict(failed.get("extra") or {}, attempts=len(ordered))))
             else:
                 result.append(dict(last, extra=extra))
     return result
@@ -524,19 +578,22 @@ def gradle_completeness(files, console, tasks, narrowing):
     cases = {}
     for _, task, file_cases in files:
         for case in file_cases:
-            key = (task, case["suite"][0])
-            cases[key] = cases.get(key, 0) + 1
-    merged = {(task, case["suite"][0]) for _, task, file_cases in files for case in file_cases
-              if (case.get("extra") or {}).get("attempts")}
-    missing = {}
+            cases.setdefault((task, case["suite"][0]), []).append(case)
+    missing, merged = {}, {}
     for (task, name), runs in console.gradle.items():
-        found = cases.get((task, name), 0)
-        if found < len(runs) and not ((task, name) in merged and found):
-            missing.setdefault(task, []).append(name)
+        found = cases.get((task, name), [])
+        if len(found) == len(runs):
+            continue
+        if not _merged_attempts(found, runs):
+            (merged if any((c.get("extra") or {}).get("attempts") for c in found) else missing).setdefault(
+                task, []).append(name)
     for task, names in sorted(missing.items()):
         problems.append("the JUnit reports of task %s hold fewer cases than the tests it ran (%s): a report disabled "
                         "or written outside the project" % (task, ", ".join(sorted(names)[:5])))
-    narrowed = {task for task, _, flag in tasks if flag}
+    for task, names in sorted(merged.items()):
+        problems.append("the JUnit reports of task %s merge executions that are not attempts of one test (%s): the "
+                        "project's reports.junitXml.mergeReruns merges by display name" % (task, ", ".join(sorted(names)[:5])))
+    narrowed = {task for task, _, flag, _ in tasks if flag}
     if narrowing:
         ran = lambda wanted: [task for (task, _), runs in console.gradle.items() if wanted(task)
                               and any(status != "SKIPPED" for status, _, _ in runs)]
@@ -548,17 +605,61 @@ def gradle_completeness(files, console, tasks, narrowing):
     return problems
 
 
-def maven_completeness(tests, console):
+def _merged_attempts(cases, runs):
+    """Whether the cases of a report Gradle merged (the project's mergeReruns: a case per display name with its
+    attempts) answer for the listener's executions one by one: each case's attempts are the next executions, of one
+    test (one name), each in its own round, with the case's outcome as the last one's."""
+    index = 0
+    for case in cases:
+        count = (case.get("extra") or {}).get("attempts") or 1
+        taken = runs[index:index + count]
+        index += count
+        if len(taken) != count or len({test for _, _, test in taken}) != 1 or len({r for _, r, _ in taken}) != count:
+            return False
+        last = LISTENER_STATUS[taken[-1][0]]
+        if last != case["status"] and not (case["status"] == model.PASSED and last == model.PASSED):
+            return False
+    return index == len(runs)
+
+
+def maven_completeness(tests, console, files=None, modules=None):
     """The failed steps that a Maven run's reports do not answer for: a test class Surefire or Failsafe summed up with
-    no case in the reports, and fewer cases or failures in the reports than the plugins' totals ("Tests run: N,
+    no case in the reports of its own module (by the module's directory, `modules`: artifactId -> directory; a report
+    outside every module's target/ may be any module's), a module whose reports hold fewer cases than the tests its
+    executions ran, and fewer cases or failures in all the reports than the plugins' totals ("Tests run: N,
     Failures: F, Errors: E") of all their executions (a report disabled, overwritten by another execution, or written
     outside the tree)."""
     problems = []
-    suites = {t["suite"][0] for t in tests}
-    absent = sorted({name for _, name in console.maven_classes
-                     if not any(s == name or s.startswith(name + "$") for s in suites)})
+    modules = modules or {}
+    files = files if files is not None else [(None, tests)]
+    by_dir = {}
+    for directory, cases in files:
+        by_dir.setdefault(directory, []).extend(cases)
+
+    def reported(module):
+        directory = modules.get(module)
+        if directory is None:
+            return [c for cases in by_dir.values() for c in cases]  # its directory unknown: any report
+        return by_dir.get(directory, []) + by_dir.get(None, [])
+
+    def holds(name, cases):
+        # the class itself, a nested class of it, or a report name with a suffix (reportNameSuffix)
+        return any(c["suite"][0] == name or (c["suite"][0].startswith(name) and not re.match(
+            r"[\w.]", c["suite"][0][len(name)])) for c in cases)
+    absent = sorted({"%s (%s)" % (name, module) for module, name, _, _ in console.maven_classes
+                     if not holds(name, reported(module))})
     if absent:
-        problems.append("Maven ran test class(es) with no JUnit report: %s" % ", ".join(absent[:5]))
+        problems.append("Maven ran test class(es) with no JUnit report of their module: %s" % ", ".join(absent[:5]))
+    ran_by_module = {}
+    for module, _, ran, _ in console.maven_classes:
+        ran_by_module[module] = ran_by_module.get(module, 0) + ran
+    for module, ran in sorted(ran_by_module.items()):
+        directory = modules.get(module)
+        if directory is not None and None not in by_dir:
+            held = sum(1 for c in by_dir.get(directory, []) if c["name"] != "(build)")
+            if held < ran:
+                problems.append("the JUnit reports of module %s hold %d test(s), its executions ran %d: a report "
+                                "disabled or overwritten" % (module, held, ran))
     ran, failed = console.maven_totals
     cases = sum(1 for t in tests if t["name"] != "(build)")
     failures = sum(1 for t in tests if t["status"] == model.FAILED and t["name"] != "(build)")
@@ -575,27 +676,33 @@ class Console:
         self.builds = []          # (build) failures
         self.steps = []           # (kind, step, reason): a failed task or goal, or what Maven only logged
         self.gradle = {}          # (task, class) -> [(status, round, name)] of the listener's lines, in order
-        self.maven_classes = []   # (module, class) of each class summary
+        self.maven_classes = []   # (module, class, tests run, failures and errors) of each class's first summary in
+        #                           its execution
         self.maven_totals = (0, 0)  # tests run and failures + errors of the plugins' "Results:" totals
 
     def executions(self, task):
         return {name: runs for (t, name), runs in self.gradle.items() if t == task}
 
-    def stages(self, has_failures):
-        """The reasons of the failed steps no result explains: a test task's failing tests (when a test failed) and
-        a compilation whose module has a (build) failure; without a failed test, only what Maven merely logged (a
-        nonzero exit of the build is a failed stage already, with its own reason)."""
+    def stages(self, has_failures, modules=None):
+        """The reasons of the failed steps no result explains: a test task's failing tests (the listener saw a test of
+        that task fail; a Maven module whose classes had failures), a compilation whose own module has a (build)
+        failure (a Gradle project's directory; a Maven artifactId's, `modules`); without a failed test, only what
+        Maven merely logged (a nonzero exit of the build is a failed stage already, with its own reason)."""
+        modules = modules or {}
         built = {t["suite"][0] for t in self.builds}
+        failed_tasks = {task for (task, _), runs in self.gradle.items() if any(s == "FAILURE" for s, _, _ in runs)}
+        failed_modules = {module for module, _, _, bad in self.maven_classes if bad}
         reasons = []
         for kind, step, reason in self.steps:
             if kind != "logged":
                 if not has_failures:
                     continue
-                if any(mark in reason for mark in TEST_FAILURE_MARKS):
+                if step and any(mark in reason for mark in TEST_FAILURE_MARKS) and (
+                        step["name"] in failed_tasks if kind == "gradle" else step["module"] in failed_modules):
                     continue
-                if step and COMPILE_STEP_RE.search(step["name"]) and (
-                        step["module"] in built or step["module"] in {b.rsplit("/", 1)[-1] for b in built}):
-                    continue  # explained by the (build) failures of its own module (Maven names its artifactId)
+                if step and COMPILE_STEP_RE.search(step["name"].rsplit(":", 1)[-1]) and (
+                        (step["module"] if kind == "gradle" else modules.get(step["module"], "?") or ".") in built):
+                    continue  # explained by the (build) failures of its own module
             text = "%s: %s" % (step["label"], reason) if step else reason
             if text not in reasons:
                 reasons.append(text)
@@ -624,6 +731,8 @@ def read_console(stream):
     wrong = None
     goal = None  # a failed Maven goal whose reason is on the lines after it
     execution = None  # (plugin, module) of the Maven execution the lines are of
+    execution_number = 0
+    summed = set()
     results = False
     if not Path(stream).is_file():
         return console
@@ -691,6 +800,7 @@ def read_console(stream):
             found = MAVEN_EXECUTION_RE.match(text)
             if found:
                 execution = (found.group(1), found.group(3))
+                execution_number += 1
                 results = False
                 continue
             if text == "[INFO] Results:":
@@ -704,7 +814,11 @@ def read_console(stream):
                 continue
             found = MAVEN_CLASS_RE.search(text)
             if found and execution:
-                console.maven_classes.append((execution[1], found.group(5)))
+                key = (execution_number, found.group(5))
+                if key not in summed:  # the first summary of the class in its execution; a rerun's comes after
+                    summed.add(key)
+                    console.maven_classes.append((execution[1], found.group(5), int(found.group(1)),
+                                                  int(found.group(2)) + int(found.group(3))))
                 continue
             if text.startswith("[ERROR] Failed to execute goal "):
                 head = text[len("[ERROR] "):]
