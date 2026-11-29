@@ -929,11 +929,13 @@ class StrykerNetScopeTest(ModeCase):
         self.assertIn("Calc/Numbers.cs{167..170}{180..187}", targets)
 
     def test_mutate_in_the_args_is_refused_where_progon_chooses_the_files(self):
+        original = self.profile.read_text()  # each case starts from it, also after a failed one
+        self.addCleanup(self.profile.write_text, original)
         self.change("Numbers.cs")
         for key, value in (("args", '["--mutate", "**/Extra.cs"]'), ("args", '["-m:**/Extra.cs"]'),
                            ("command", '["dotnet", "stryker", "--mutate=**/Extra.cs"]')):
             with self.subTest(key=key, value=value):
-                text = self.profile.read_text()
+                text = original
                 self.profile.write_text(text.replace("[kind.mutation.options]\n",
                                                      "[kind.mutation.options]\n%s = %s\n" % (key, value)))
                 for args in ([], ["--since", "main"], ["Calc/Numbers.cs"]):
@@ -947,9 +949,11 @@ class StrykerNetScopeTest(ModeCase):
                 self.profile.write_text(text)
 
     def test_since_and_baseline_of_the_args_are_progons(self):
+        original = self.profile.read_text()  # each case starts from it, also after a failed one
+        self.addCleanup(self.profile.write_text, original)
         for value in ('["--since:main"]', '["--with-baseline"]', '["--with-baseline:main"]'):
             with self.subTest(value=value):
-                text = self.profile.read_text()
+                text = original
                 self.profile.write_text(text.replace("[kind.mutation.options]\n",
                                                      "[kind.mutation.options]\nargs = %s\n" % value))
                 self.assertEqual(self.check("--full")[0], EXIT_USAGE)
@@ -974,14 +978,16 @@ class StrykerNetScopeTest(ModeCase):
         self.config({"stryker-config": {"mutate": ["**/*.cs"]}})
         self.assertEqual(self.check()[0], EXIT_USAGE)  # in scope now: its lines cannot be spans
 
-    def test_every_form_of_the_config_file_and_test_project_options(self):
+    def test_every_form_of_the_config_file_option(self):
+        original = self.profile.read_text()  # each case starts from it, also after a failed one
+        self.addCleanup(self.profile.write_text, original)
         from progon import orchestrate
         self.change("Numbers.cs")
         self.config({"stryker-config": {"since": {"target": "main"}}}, name="custom.json")
         for form in ('"--config-file:custom.json"', '"--config-file=custom.json"', '"-f", "custom.json"',
                      '"--config-file", "/work/repo/Calc.Tests/custom.json"'):
             with self.subTest(form=form):
-                text = self.profile.read_text()
+                text = original
                 self.profile.write_text(text.replace("[kind.mutation.options]\n",
                                                      "[kind.mutation.options]\nargs = [%s]\n" % form))
                 run_dir = orchestrate.prepare(load_config(), *self.resolve("--full")[:3], {})
@@ -1174,6 +1180,24 @@ class StateOnlyForBaselineTest(ModeCase):
                         self.assert_used(adapter, args)
                 with self.subTest(adapter=adapter, key=baseline_key, args="--fresh"):
                     self.assert_used(adapter, ["--full", "--baseline", "--fresh"], fresh=True)
+
+    def test_a_ranged_target_after_a_full_run_gets_no_kept_results(self):
+        # The kept StrykerJS incremental file of a full run holds results of the whole file; a run of a range of it
+        # must measure that range alone, not take the file's kept results.
+        from progon import script
+        self.sample("stryker-js")
+        self.keep("stryker-js", self.kept_bytes("stryker-js"))
+        from progon import orchestrate, store
+        args = ["src/numbers.js:11-19"]
+        profile, tool, selection, _ = self.resolve(*args)
+        run_dir = orchestrate.prepare(load_config(), profile, tool, selection, cli._parse_run_args(args)[0])
+        self.assertFalse((run_dir / "src" / ".progon-run" / "state").exists())  # nothing of the kept state is sent
+        self.assertFalse((store.read_json(run_dir / "plan.json").get("state") or {}).get("files"))
+        paths = script.Paths(repo="/r", results="/out", scratch="/w")
+        argv = fragment_argv(tool.test_fragment(profile, selection, script.test_context(profile, "stryker-js",
+                                                                                         paths)))
+        self.assertEqual(argv[argv.index("--mutate") + 1], "src/numbers.js:11-19")
+        self.assertEqual(argv[argv.index("--incrementalFile") + 1], "/w/stryker-incremental-unused.json")
 
     def test_the_run_says_how_many_kept_results_it_dropped(self):
         from progon import orchestrate
