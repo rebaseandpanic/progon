@@ -25,6 +25,8 @@ from . import junit
 from .base import Adapter, check_allowed, quote, resource_text
 
 STREAM_FILE = "stream.log"
+PYTEST_EXIT_FILE = "pytest-exit.txt"  # pytest's own exit
+PYTEST_NO_TESTS = 5  # pytest.ExitCode.NO_TESTS_COLLECTED
 FILE_MARK = "PROGON-FILE "
 EXIT_MARK = "PROGON-EXIT "
 SEPARATOR = "=" * 70
@@ -140,8 +142,16 @@ class PythonAdapter(Adapter):
             if selection["keyword"]:
                 argv += ["-k", selection["keyword"]]
             argv += options["args"] + selection["paths"]
-            lines.append("{ %s 2>&1; printf '%%s\\n' \"$?\" > \"%s\"; } | progon_progress > \"%s/%s\""
-                         % (quote(argv), ctx.exit_file, report, STREAM_FILE))
+            raw = quote([report + "/" + PYTEST_EXIT_FILE])
+            junit_file = quote([report + "/junit.xml"])
+            lines += ["rm -f %s %s" % (raw, junit_file),"{ %s 2>&1; printf '%%s\\n' \"$?\" > %s; } | progon_progress > \"%s/%s\""
+                      % (quote(argv), raw, report, STREAM_FILE),
+                      'c=$(cat %s 2>/dev/null)' % raw,
+                      # pytest's exit 5 is "no tests collected" (none matched the selection): no test executed, not a
+                      # failure of the command, when its report holds no test; any other exit stays the run's
+                      "if [ \"$c\" = %d ] && [ -f %s ] && ! grep -q '<testcase' %s; then c=0; fi"
+                      % (PYTEST_NO_TESTS, junit_file, junit_file),
+                      "printf '%%s\\n' \"${c:-1}\" > %s" % quote([ctx.exit_file])]
             return "\n".join(lines)
         # unittest runs under progon's runner (python_unittest_runner.py): the same run and output, and each failure's
         # exception as unittest holds it, before it is formatted, in unittest-facts.jsonl

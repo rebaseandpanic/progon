@@ -30,11 +30,3 @@ passed = 0
 failed = 0
 skipped = 0
 versions = ["Python", "pytest"]
-[row.known]
-reason = "pytest's exit 5 (no test collected) is taken for an infrastructure failure, not for no test executed"
-mismatches = [
-    "verdict: expected NOT GREEN (no test executed), got INFRASTRUCTURE FAILURE",
-    "exit: expected 1, got 2",
-    "failed stages: expected none, got test",
-]
-evidence = "test command exited 5 without a failing test"

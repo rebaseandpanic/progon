@@ -2,10 +2,12 @@
 
 `unit/stream.log` is the unittest-files stream over `pkg/` with a 15 s per-file
 timeout; `pytest/junit.xml` and `pytest/stream.log` come from `pytest -v` over
-`pt/` (pytest 8.3). Line numbers are those of the sample files.
+`pt/` (pytest 8.3). Line numbers are those of the sample files. `pytest-none/` and `pytest-usage-error/` are the
+report directories of runs through progon (pytest 9.2.0, python:latest): `pt -k no_such_test`, and `--no-such-flag`.
 """
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -16,7 +18,7 @@ from pathlib import Path
 from progon import model
 from progon.adapters.python import FACTS_FILE, PythonAdapter, parse_stream, read_facts
 from progon.errors import UsageError
-from progon.script import _progress_function
+from progon.script import Paths, _progress_function, test_context
 
 FIXTURES = Path(__file__).parent / "fixtures" / "python"
 
@@ -146,6 +148,66 @@ class PytestTest(unittest.TestCase):
         tests, _, _ = PythonAdapter().collect(FIXTURES / "pytest", {"mode": "pytest"}, {})
         skipped = [t for t in tests if t["status"] == model.SKIPPED][0]
         self.assertEqual(skipped["message"], "pt/test_sample.py:13: not today")
+
+
+# A stand-in for python: as `python3 -m pytest`, it writes its JUnit report (FAKE_JUNIT, unless unset) where
+# --junit-xml says, prints a line and exits FAKE_EXIT.
+FAKE_PYTHON = r"""#!/bin/sh
+for a in "$@"; do case "$a" in --junit-xml=*) junit="${a#--junit-xml=}" ;; esac; done
+if [ -n "${FAKE_JUNIT+x}" ]; then printf '%s' "$FAKE_JUNIT" > "$junit"; fi
+echo "collecting ... collected 4 items / 4 deselected / 0 selected"
+exit "$FAKE_EXIT"
+"""
+
+
+class PytestExitTest(unittest.TestCase):
+    """pytest's exit 5 (no tests collected) is no test executed; any other exit without a failed test stays the run's."""
+
+    class Profile:
+        options = {"mode": "pytest", "python": "", "args": [], "timeout_plugin": False}
+        selection = {"default": ["pt"], "allow": ["paths", "-k"]}
+        workdir = "."
+        test_timeout_seconds = 60
+        cpu = 2
+
+    @unittest.skipUnless(shutil.which("sh") and shutil.which("grep"), "needs sh and grep")
+    def test_the_exit_the_run_reports(self):
+        empty = (FIXTURES / "pytest-none" / "junit.xml").read_text()  # pytest 9.2's report of a selection of none
+        one = (FIXTURES / "pytest" / "junit.xml").read_text()
+        cases = [({"FAKE_EXIT": "5", "FAKE_JUNIT": empty}, "0"),
+                 ({"FAKE_EXIT": "5", "FAKE_JUNIT": one}, "5"),  # a report with tests: not a selection of none
+                 ({"FAKE_EXIT": "5"}, "5"),  # no report
+                 ({"FAKE_EXIT": "4", "FAKE_JUNIT": empty}, "4"),  # a usage error
+                 ({"FAKE_EXIT": "2", "FAKE_JUNIT": empty}, "2"),  # interrupted (a collection error)
+                 ({"FAKE_EXIT": "1", "FAKE_JUNIT": one}, "1"), ({"FAKE_EXIT": "0", "FAKE_JUNIT": one}, "0")]
+        for env, expected in cases:
+            with self.subTest(env=env):
+                root = Path(tempfile.mkdtemp())
+                self.addCleanup(shutil.rmtree, root)
+                (root / "bin").mkdir()
+                (root / "bin" / "python").write_text(FAKE_PYTHON)
+                (root / "bin" / "python").chmod(0o755)
+                profile = self.Profile()
+                profile.options = dict(profile.options, python=str(root / "bin" / "python"))
+                ctx = test_context(profile, "python", Paths(repo=str(root), results=str(root / "results"),
+                                                            scratch=str(root / "W")))
+                (root / "results" / "progon").mkdir(parents=True)
+                (root / "results" / "python").mkdir(parents=True)
+                (root / "results" / "python" / "junit.xml").write_text(one)  # an earlier run's: never this run's
+                fragment = PythonAdapter().test_fragment(profile, {"paths": ["pt"], "keyword": "no_such_test"}, ctx)
+                result = subprocess.run(["sh", "-c", "progon_progress() { cat; }\n" + fragment], capture_output=True,
+                                        text=True, timeout=30, env=dict(os.environ, **env))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(Path(ctx.exit_file).read_text().strip(), expected)
+                self.assertEqual((root / "results" / "python" / "pytest-exit.txt").read_text().strip(),
+                                 env["FAKE_EXIT"])  # pytest's own exit, kept
+
+    def test_the_reports_of_the_real_runs(self):
+        self.assertEqual(PythonAdapter().collect(FIXTURES / "pytest-none", {"mode": "pytest"}, {})[:2], ([], []))
+        self.assertEqual((FIXTURES / "pytest-none" / "pytest-exit.txt").read_text().strip(), "5")
+        # a usage error leaves no report: no test, and the runner's rule makes the exit an infrastructure failure
+        self.assertEqual(PythonAdapter().collect(FIXTURES / "pytest-usage-error", {"mode": "pytest"}, {})[:2],
+                         ([], []))
 
 
 class NarrowingTest(unittest.TestCase):
