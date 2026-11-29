@@ -267,4 +267,5 @@ to local paths; see `gomutants.py`), and `split_units` when `--since` selects un
    narrowing, and its terse form in [project-setup.md](project-setup.md).
 5. Its project in the acceptance set ([e2e/README.md](../../e2e/README.md)): a profile `e2e/.progon/<name>.toml`
    that uses the tool's latest version and prints it, and `e2e/expect/<name>.toml` with the outcomes its tests are
-   designed to give, written before the first run. `e2e/run.sh` refuses to run while an adapter has no project.
+   designed to give, written before the first run, and each of its rows in `e2e/matrix.toml`. `e2e/run.sh` refuses
+   to run while an adapter has no project, or the matrix and the expectations disagree.
