@@ -16,3 +16,51 @@ prepare = [
 mode = "unittest-discover"
 start = "tests"
 pattern = "test_*.py"
+
+# the oldest Pythons the unittest modes take: python:2.7, unittest-discover
+[kind.py27]
+image = "python:2.7"
+prepare = [
+    '''v=$(python -c 'import platform; print(platform.python_version())') && echo "e2e-version: Python $v"''',
+]
+[kind.py27.options]
+mode = "unittest-discover"
+python = "python"
+start = "tests"
+pattern = "test_*.py"
+
+# the oldest Pythons the unittest modes take: python:2.7, unittest-files
+[kind.py27files]
+image = "python:2.7"
+prepare = [
+    '''v=$(python -c 'import platform; print(platform.python_version())') && echo "e2e-version: Python $v"''',
+]
+[kind.py27files.options]
+mode = "unittest-files"
+python = "python"
+start = "tests"
+pattern = "test_*.py"
+
+# the oldest Pythons the unittest modes take: python:3.6.15-slim-bullseye, unittest-discover
+[kind.py36]
+image = "python:3.6.15-slim-bullseye"
+prepare = [
+    '''v=$(python3 -c 'import platform; print(platform.python_version())') && echo "e2e-version: Python $v"''',
+]
+[kind.py36.options]
+mode = "unittest-discover"
+python = "python3"
+start = "tests"
+pattern = "test_*.py"
+
+# the oldest Pythons the unittest modes take: python:3.6.15-slim-bullseye, unittest-files
+[kind.py36files]
+image = "python:3.6.15-slim-bullseye"
+prepare = [
+    '''v=$(python3 -c 'import platform; print(platform.python_version())') && echo "e2e-version: Python $v"''',
+]
+[kind.py36files.options]
+mode = "unittest-files"
+python = "python3"
+start = "tests"
+pattern = "test_*.py"

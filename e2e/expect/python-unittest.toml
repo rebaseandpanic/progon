@@ -19,3 +19,75 @@ message = "e2e-pair"
 [[row.skip]]
 name = "CalcTest.test_skipped"
 reason = "not today"
+
+# on python:2.7, discover mode: the same results
+[[row]]
+kind = "py27"
+verdict = "FAILED"
+exit = 1
+passed = 2
+failed = 1
+skipped = 1
+versions = ["Python"]
+[[row.failure]]
+name = "CalcTest.test_pair"
+file = "tests/test_calc.py"
+line = 13
+message = "e2e-pair"
+[[row.skip]]
+name = "CalcTest.test_skipped"
+reason = "not today"
+
+# on python:2.7, files mode: the same results
+[[row]]
+kind = "py27files"
+verdict = "FAILED"
+exit = 1
+passed = 2
+failed = 1
+skipped = 1
+versions = ["Python"]
+[[row.failure]]
+name = "CalcTest.test_pair"
+file = "tests/test_calc.py"
+line = 13
+message = "e2e-pair"
+[[row.skip]]
+name = "CalcTest.test_skipped"
+reason = "not today"
+
+# on python:3.6.15-slim-bullseye, discover mode: the same results
+[[row]]
+kind = "py36"
+verdict = "FAILED"
+exit = 1
+passed = 2
+failed = 1
+skipped = 1
+versions = ["Python"]
+[[row.failure]]
+name = "CalcTest.test_pair"
+file = "tests/test_calc.py"
+line = 13
+message = "e2e-pair"
+[[row.skip]]
+name = "CalcTest.test_skipped"
+reason = "not today"
+
+# on python:3.6.15-slim-bullseye, files mode: the same results
+[[row]]
+kind = "py36files"
+verdict = "FAILED"
+exit = 1
+passed = 2
+failed = 1
+skipped = 1
+versions = ["Python"]
+[[row.failure]]
+name = "CalcTest.test_pair"
+file = "tests/test_calc.py"
+line = 13
+message = "e2e-pair"
+[[row.skip]]
+name = "CalcTest.test_skipped"
+reason = "not today"

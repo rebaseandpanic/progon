@@ -15,7 +15,13 @@ text is the one unittest formatted for its report, its frames are read from the 
 whose identity cannot be had so (no TestCase, a description unittest did not ask for) stops the records of its run,
 which then has no "done": the adapter reads that run's text. So does any record that cannot be made or written.
 A file whose tests run with a runner of their own writes none for those.
+
+It runs on every Python the unittest modes take, 2.7 and 3.6 included: nothing in it is newer than they are (no
+f-string, no keyword-only argument, no annotation, no `super()` without arguments, no `time_ns`). Should it still not
+install its result on a Python (anything at all going wrong while it does), unittest runs as it would without it and
+writes no records: the adapter reads the run's text.
 """
+import io
 import json
 import os
 import runpy
@@ -27,7 +33,8 @@ import unittest.suite
 
 FACTS = os.environ.get("PROGON_UNITTEST_FACTS")
 FILE = os.environ.get("PROGON_UNITTEST_FILE", "")
-PROC = "%d.%d" % (os.getpid(), time.time_ns())
+PROC = "%d.%d" % (os.getpid(), int(time.time() * 1000000))
+TEXT = (str, type(u""))  # a text on Python 2 may be either
 TEXT_MAX = 20000  # the error's text kept in a record; the report's own text has all of it
 # unittest's own classes for a subtest and a class or module fixture's error (a Python without them: no subtest or
 # fixture is recorded, its run's text is read)
@@ -40,8 +47,11 @@ def _file():
 
 
 def _write(record):
-    with open(FACTS, "a", encoding="utf-8") as handle:
-        handle.write(json.dumps(record) + "\n")
+    data = json.dumps(record) + "\n"
+    if not isinstance(data, type(u"")):
+        data = data.decode("ascii")  # Python 2's json.dumps gives ASCII bytes
+    with io.open(FACTS, "a", encoding="utf-8") as handle:
+        handle.write(data)
 
 
 def _frames(err):
@@ -58,9 +68,11 @@ def _frames(err):
         tb = tb.tb_next
     exc = None
     if err and isinstance(err[0], type):
-        module, qualname = err[0].__dict__.get("__module__"), err[0].__dict__.get("__qualname__")
-        if isinstance(qualname, str):
-            exc = qualname if module in ("builtins", "__main__", None) else "%s.%s" % (module, qualname)
+        # the name as traceback prints it; Python 2 has no __qualname__ and keeps the built-in ones in `exceptions`
+        module = err[0].__dict__.get("__module__")
+        qualname = err[0].__dict__.get("__qualname__") or err[0].__dict__.get("__name__") or err[0].__name__
+        if isinstance(qualname, TEXT):
+            exc = qualname if module in ("builtins", "exceptions", "__main__", None) else "%s.%s" % (module, qualname)
     return frames, last, exc
 
 
@@ -74,9 +86,9 @@ def _plain_id(test):
         return test.description  # unittest's own: "setUpClass (pkg.mod.Class)"
     if isinstance(test, unittest.TestCase) and not _is_subtest(test):
         method = test.__dict__.get("_testMethodName")
-        if isinstance(method, str):
+        if isinstance(method, TEXT):
             cls = type(test)
-            return "%s.%s.%s" % (cls.__module__, cls.__qualname__, method)
+            return "%s.%s.%s" % (cls.__module__, getattr(cls, "__qualname__", cls.__name__), method)
     return None
 
 
@@ -96,15 +108,15 @@ class FactsResult(unittest.TextTestResult):
         self._written = 0
         self._broken = not FACTS
         self._described = {}  # id(test object) -> (it, the description unittest asked for), for the test running
-        super().startTestRun()
+        unittest.TextTestResult.startTestRun(self)
 
     def stopTest(self, test):
-        super().stopTest(test)
+        unittest.TextTestResult.stopTest(self, test)
         # the descriptions are of the test that ran and its subtests: no test object is kept past its test
         self.__dict__.get("_described", {}).clear()
 
     def getDescription(self, test):
-        description = super().getDescription(test)
+        description = unittest.TextTestResult.getDescription(self, test)
         try:
             self.__dict__.setdefault("_described", {}).setdefault(id(test), (test, description))
         except Exception:
@@ -140,7 +152,7 @@ class FactsResult(unittest.TextTestResult):
                     return
             frames, last, exc = _frames(err)
             record = {"kind": "outcome", "proc": PROC, "run": self._run, "file": _file(), "id": own,
-                      "parent": parent_id, "outcome": outcome, "reason": reason if isinstance(reason, str) else None,
+                      "parent": parent_id, "outcome": outcome, "reason": reason if isinstance(reason, TEXT) else None,
                       "text": (text or "")[-TEXT_MAX:] or None, "frames": frames, "last": last, "exc": exc}
             _write(record)
             self._written += 1
@@ -153,7 +165,7 @@ class FactsResult(unittest.TextTestResult):
         return entries[-1][1] if entries and entries[-1][0] is test else None
 
     def stopTestRun(self):
-        super().stopTestRun()
+        unittest.TextTestResult.stopTestRun(self)
         if getattr(self, "_broken", True):
             return
         try:
@@ -163,31 +175,31 @@ class FactsResult(unittest.TextTestResult):
             self._broken = True
 
     def addSuccess(self, test):
-        super().addSuccess(test)
+        unittest.TextTestResult.addSuccess(self, test)
         self._record(test, "pass")
 
     def addFailure(self, test, err):
-        super().addFailure(test, err)
+        unittest.TextTestResult.addFailure(self, test, err)
         self._record(test, "fail", err, text=self._last_text(self.failures, test))
 
     def addError(self, test, err):
-        super().addError(test, err)
+        unittest.TextTestResult.addError(self, test, err)
         self._record(test, "error", err, text=self._last_text(self.errors, test))
 
     def addSkip(self, test, reason):
-        super().addSkip(test, reason)
+        unittest.TextTestResult.addSkip(self, test, reason)
         self._record(test, "skip", reason=reason)
 
     def addExpectedFailure(self, test, err):
-        super().addExpectedFailure(test, err)
+        unittest.TextTestResult.addExpectedFailure(self, test, err)
         self._record(test, "xfail", err, text=self._last_text(self.expectedFailures, test))
 
     def addUnexpectedSuccess(self, test):
-        super().addUnexpectedSuccess(test)
+        unittest.TextTestResult.addUnexpectedSuccess(self, test)
         self._record(test, "xpass")
 
     def addSubTest(self, test, subtest, err):
-        super().addSubTest(test, subtest, err)
+        unittest.TextTestResult.addSubTest(self, test, subtest, err)
         if err is not None:  # a subtest that passes has no result of its own: its test's stands for it
             failed = issubclass(err[0], test.failureException)
             entries = self.failures if failed else self.errors
@@ -195,7 +207,10 @@ class FactsResult(unittest.TextTestResult):
                          text=self._last_text(entries, subtest))
 
 
-unittest.TextTestRunner.resultclass = FactsResult
+try:
+    unittest.TextTestRunner.resultclass = FactsResult
+except Exception:  # unittest as it is, without records
+    FACTS = None
 
 if len(sys.argv) > 2 and sys.argv[1] == "--file":
     path = sys.argv[2]

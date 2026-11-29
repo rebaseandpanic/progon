@@ -18,3 +18,7 @@ class CalcTest(unittest.TestCase):
 
     def test_concat(self):
         self.assertEqual("a" + "b", "ab")
+
+
+if __name__ == "__main__":
+    unittest.main()
