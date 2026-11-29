@@ -5,7 +5,9 @@ root = "../.work/ext-go-uuid"
 [defaults]
 adapter = "go"
 image = "golang:latest"
-prepare = ['echo "e2e-version: $(go version)"']
+prepare = [
+    '''v=$(go env GOVERSION) && echo "e2e-version: go $v"''',
+]
 
 [kind.unit.selection]
 default = ["./..."]

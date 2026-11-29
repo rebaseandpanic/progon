@@ -1,5 +1,5 @@
 # .NET on Microsoft.Testing.Platform, client/tests/samples/dotnet-mtp-frameworks: as dotnet-vstest; TUnit also has
-# SlowPasses (Category Slow), so it has four passing tests.
+# SlowPasses (Category Slow), so it has four passing tests, and its assertion takes no message of the test's own.
 project = "dotnet-mtp"
 
 [[row]]
@@ -12,14 +12,16 @@ skipped = 1
 versions = ["dotnet", "TUnit"]
 [[row.failure]]
 name = "AddFails"
-file = "CalculatorTests.cs"
+file = "TUnitSample.Tests/CalculatorTests.cs"
 line = 17
 [[row.failure]]
 name = "DivideTheory*"
-file = "CalculatorTests.cs"
+file = "TUnitSample.Tests/CalculatorTests.cs"
 line = 25
 [[row.failure]]
 name = "Throws"
+file = "TUnitSample.Tests/CalculatorTests.cs"
+line = 8
 [[row.skip]]
 name = "Skipped"
 reason = "not today"
@@ -34,14 +36,17 @@ skipped = 1
 versions = ["dotnet", "NUnit", "NUnit3TestAdapter", "Microsoft.Testing.Extensions.TrxReport"]
 [[row.failure]]
 name = "AddFails"
-file = "CalculatorTests.cs"
+file = "NUnitMtpSample.Tests/CalculatorTests.cs"
 line = 17
+message = "e2e-add"
 [[row.failure]]
 name = "DivideTheory*"
-file = "CalculatorTests.cs"
+file = "NUnitMtpSample.Tests/CalculatorTests.cs"
 line = 24
 [[row.failure]]
 name = "Throws"
+file = "NUnitMtpSample.Tests/CalculatorTests.cs"
+line = 8
 [[row.skip]]
 name = "Skipped"
 reason = "not today"

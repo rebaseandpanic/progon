@@ -9,7 +9,9 @@ repo = "client/tests/samples/go-basic"
 adapter = "go"
 image = "golang:latest"
 test_timeout_seconds = 300
-prepare = ['echo "e2e-version: $(go version)"']
+prepare = [
+    '''v=$(go env GOVERSION) && echo "e2e-version: go $v"''',
+]
 
 [kind.unit.selection]
 default = ["./..."]

@@ -7,7 +7,7 @@ def test_passes():
 
 def test_fails():
     value = 2 + 2
-    assert value == 5
+    assert value == 5, "e2e-add"
 
 
 @pytest.mark.skip(reason="not today")

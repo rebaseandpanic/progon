@@ -1,11 +1,12 @@
 # The shell adapter over e2e/projects/shell.
-# exit: scripts/pass.sh exits 0, scripts/fail.sh exits 1; a script is one test named after it, its message starts
-#   with "exit <N>" (then its last lines); no line and no skip in this mode (client/docs/profiles.md, Shell adapter).
+# exit: scripts/pass.sh exits 0, scripts/fail.sh exits 1; a script is one test named after it at its path, its message
+#   starts with "exit <N>" (then its last lines); no line and no skip in this mode (client/docs/profiles.md).
 # tap: one script, three points: "adds" passes, "subtracts" fails with the diagnostic "expected 1, got 2", "divides"
-#   skips (TAP's skip reason is not kept).
+#   skips (TAP's skip reason is not kept); a point's place is its script.
 # junit: the report the script writes: test_adds passes, test_subtracts fails at calc/test_calc.py:12 ("expected 1,
 #   got 2"), test_divides skips ("not today").
-# broken: a preparation that exits 3: an infrastructure failure of stage preparation, exit 2.
+# broken: a preparation that exits 3 saying "failing on purpose": only that stage fails, no test runs, exit 2.
+# late: the script passes and leaves a JUnit report nobody may read: the collection after the tests fails, exit 2.
 project = "shell"
 
 [[row]]
@@ -19,6 +20,7 @@ versions = ["dash"]
 [[row.failure]]
 name = "fail.sh"
 suite = "scripts"
+file = "scripts/fail.sh"
 message = "exit 1"
 
 [[row]]
@@ -31,6 +33,7 @@ skipped = 1
 versions = ["dash"]
 [[row.failure]]
 name = "subtracts"
+file = "tap/points.sh"
 message = "expected 1, got 2"
 [[row.skip]]
 name = "divides"
@@ -56,4 +59,15 @@ reason = "not today"
 kind = "broken"
 verdict = "INFRASTRUCTURE FAILURE"
 exit = 2
-failed_stage = "preparation"
+passed = 0
+failed = 0
+skipped = 0
+failed_stages = ["preparation"]
+stage_reason = "failing on purpose"
+
+[[row]]
+kind = "late"
+verdict = "INFRASTRUCTURE FAILURE"
+exit = 2
+versions = ["dash"]
+failed_stages = ["collection"]

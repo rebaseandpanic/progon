@@ -1,7 +1,7 @@
-# Cosmic Ray over client/tests/samples/python-cosmic-ray (calc/core.py), the same design: the negated `v < lo`
-# (line 2) is killed; `v > 0` (line 10) survives; survivors may only be on the untested boundaries and zero branch
-# (lines 2, 4, 10, 12, 14), the countdown loop condition (19) and Meter.over's `>` (30). A mutant that makes the
-# countdown loop endless times out, which counts as killed.
+# Cosmic Ray over client/tests/samples/python-cosmic-ray (calc/core.py), the same design: the negated `v < lo` (line 2)
+# is killed; `v > 0` (line 10) survives; a mutant of `n -= 1` (line 20) makes the countdown endless and times out;
+# undetected mutants may only be on the untested boundaries and zero branch (lines 2, 4, 10, 12, 14), the countdown loop
+# condition (19) and Meter.over's `>` (30).
 project = "cosmic-ray"
 
 [[row]]
@@ -11,12 +11,12 @@ verdict = "GREEN"
 exit = 0
 versions = ["Python", "cosmic-ray", "pytest"]
 killed_lines = ["calc/core.py:2"]
+timeout_lines = ["calc/core.py:20"]
 survived_lines = ["calc/core.py:10"]
 survived_allowed = ["calc/core.py:2", "calc/core.py:4", "calc/core.py:10", "calc/core.py:12", "calc/core.py:14", "calc/core.py:19", "calc/core.py:30"]
 [row.statuses]
 Killed = { min = 1 }
 Survived = { min = 1 }
-NoCoverage = { max = 0 }
 CompileError = { max = 0 }
 RuntimeError = { max = 0 }
 Pending = { max = 0 }

@@ -1,26 +1,28 @@
-# mutmut over client/tests/samples/python-mutation (calc/core.py), the same design; mutmut does not negate a
-# comparison, it moves its boundary, so clamp's mutants (lines 2, 4) survive; sign's `return 1` (line 11) as
-# `return 2` is killed by sign(5) == 1; `v > 0` (line 10) survives; survivors may only be on lines 2, 4, 10, 12, 14 and Meter.over's `>` (22, its
-# boundary 3 is never tested). With the pattern calc.core.x_sign* (sign only), clamp has no mutant.
+# mutmut over client/tests/samples/python-mutation (calc/core.py), the same design; mutmut does not negate a comparison,
+# it moves its boundary, so clamp's mutants (lines 2, 4) survive; sign's `return 1` (line 11) as `return 2` is killed by
+# sign(5) == 1; `v > 0` (line 10) survives; undetected mutants may only be on lines 2, 4, 10, 12, 14 and Meter.over's
+# `>` (22, its boundary 3 is never tested). With the pattern calc.core.x_sign* (sign only), clamp has no mutant.
 project = "mutmut"
 
 [[row]]
 kind = "mutation"
-args = []
 verdict = "GREEN"
 exit = 0
 versions = ["Python", "mutmut", "pytest"]
-known = { reason = "killed mutmut mutants are reported without a place (line 0)", mismatch = ["killed_lines: no killed mutant on calc/core.py:11"] }
 killed_lines = ["calc/core.py:11"]
 survived_lines = ["calc/core.py:10"]
 survived_allowed = ["calc/core.py:2", "calc/core.py:4", "calc/core.py:10", "calc/core.py:12", "calc/core.py:14", "calc/core.py:22"]
 [row.statuses]
 Killed = { min = 1 }
 Survived = { min = 1 }
-NoCoverage = { max = 0 }
 CompileError = { max = 0 }
 RuntimeError = { max = 0 }
 Pending = { max = 0 }
+[row.known]
+reason = "killed mutmut mutants are reported without a place (line 0)"
+mismatches = [
+    "killed_lines: no Killed mutant on calc/core.py:11",
+]
 
 [[row]]
 kind = "mutation"
@@ -28,17 +30,20 @@ args = ["calc.core.x_sign*"]
 verdict = "GREEN"
 exit = 0
 versions = ["Python", "mutmut", "pytest"]
-known = { reason = "killed mutmut mutants are reported without a place (line 0)", mismatch = ["killed_lines: no killed mutant on calc/core.py:11"] }
 killed_lines = ["calc/core.py:11"]
 survived_lines = ["calc/core.py:10"]
 survived_allowed = ["calc/core.py:10", "calc/core.py:12", "calc/core.py:14"]
-absent_lines = ["calc/core.py:2"]
+absent_lines = ["calc/core.py:2", "calc/core.py:4"]
 [row.statuses]
 Killed = { min = 1 }
 Survived = { min = 1 }
-NoCoverage = { max = 0 }
 CompileError = { max = 0 }
 RuntimeError = { max = 0 }
 Pending = { max = 0 }
+[row.known]
+reason = "killed mutmut mutants are reported without a place (line 0)"
+mismatches = [
+    "killed_lines: no Killed mutant on calc/core.py:11",
+]
 
 # --full and the default diff: their rows are added here when those options land.

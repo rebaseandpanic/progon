@@ -8,7 +8,9 @@ repo = "e2e/projects/shell"
 [defaults]
 adapter = "shell"
 image = "python:latest"
-prepare = ['echo "e2e-version: dash $(dpkg-query -W -f="\${Version}" dash)"']
+prepare = [
+    '''v=$(dpkg-query -W -f='${Version}' dash) && echo "e2e-version: dash $v"''',
+]
 
 [kind.exit.selection]
 default = ["scripts/*.sh"]
@@ -26,3 +28,9 @@ default = ["junit/report.sh"]
 prepare = ["echo 'preparing, then failing on purpose' && exit 3"]
 [kind.broken.selection]
 default = ["scripts/pass.sh"]
+
+# A failure after the tests: the JUnit report the script writes cannot be read when the results are collected.
+[kind.late.options]
+junit = ["reports/junit.xml"]
+[kind.late.selection]
+default = ["late/unreadable.sh"]

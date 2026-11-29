@@ -1,7 +1,8 @@
 # .NET on VSTest, client/tests/samples/dotnet-frameworks: in each project AddPasses, DivideTheory(2, 1, 2) and
-# GreeterTests.Greets pass; AddFails (an assertion), DivideTheory(4, 2, 3) (an assertion) and Throws
-# (DivideByZeroException) fail; Skipped is ignored with "not today". The lines are those of the assertions in
-# CalculatorTests.cs of each project; Throws fails inside Calculator.Divide, so no line is expected for it.
+# GreeterTests.Greets pass; AddFails fails at its assertion, with the message "e2e-add" where the framework takes one
+# (NUnit, MSTest); DivideTheory(4, 2, 3) fails at its assertion; Throws fails in Calculator.Divide (the first frame in the
+# snapshot, line 8, or 9 in the xUnit project); Skipped skips ("not today"). xUnit's Assert.Equal takes no message, and
+# its first line is the framework's own text: no marker is expected there.
 project = "dotnet-vstest"
 
 [[row]]
@@ -14,14 +15,17 @@ skipped = 1
 versions = ["dotnet", "NUnit", "NUnit3TestAdapter", "Microsoft.NET.Test.Sdk"]
 [[row.failure]]
 name = "AddFails"
-file = "CalculatorTests.cs"
+file = "NUnitSample.Tests/CalculatorTests.cs"
 line = 17
+message = "e2e-add"
 [[row.failure]]
 name = "DivideTheory*"
-file = "CalculatorTests.cs"
+file = "NUnitSample.Tests/CalculatorTests.cs"
 line = 24
 [[row.failure]]
 name = "Throws"
+file = "NUnitSample.Tests/CalculatorTests.cs"
+line = 8
 [[row.skip]]
 name = "Skipped"
 reason = "not today"
@@ -36,16 +40,41 @@ skipped = 1
 versions = ["dotnet", "MSTest"]
 [[row.failure]]
 name = "AddFails"
-file = "CalculatorTests.cs"
+file = "MsTestSample.Tests/CalculatorTests.cs"
 line = 18
+message = "e2e-add"
 [[row.failure]]
 name = "DivideTheory*"
-file = "CalculatorTests.cs"
+file = "MsTestSample.Tests/CalculatorTests.cs"
 line = 26
 [[row.failure]]
 name = "Throws"
+file = "MsTestSample.Tests/CalculatorTests.cs"
+line = 8
 [[row.skip]]
 name = "Skipped"
 reason = "not today"
 
-# xUnit v3: in dotnet-mtp-xunit (see its profile).
+[[row]]
+kind = "xunit"
+verdict = "FAILED"
+exit = 1
+passed = 3
+failed = 3
+skipped = 1
+versions = ["dotnet", "xunit.v3.mtp-off", "xunit.runner.visualstudio", "Microsoft.NET.Test.Sdk"]
+[[row.failure]]
+name = "AddFails"
+file = "XunitV3Sample.Tests/CalculatorTests.cs"
+line = 18
+[[row.failure]]
+name = "DivideTheory*"
+file = "XunitV3Sample.Tests/CalculatorTests.cs"
+line = 26
+[[row.failure]]
+name = "Throws"
+file = "XunitV3Sample.Tests/CalculatorTests.cs"
+line = 9
+[[row.skip]]
+name = "Skipped"
+reason = "not today"

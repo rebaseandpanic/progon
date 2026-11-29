@@ -1,5 +1,6 @@
 # Vitest, client/tests/samples/js-vitest: "add > adds" and "passes" pass; "add > is wrong on purpose" fails at
-# src/math.test.js:11, "throws" at src/other.test.js:4 (JSON.parse); "add > is skipped" skips (Vitest records no reason).
+# src/math.test.js:11 with the message "e2e-add"; "throws" at src/other.test.js:4 (JSON.parse); "add > is skipped" skips
+# (Vitest records no reason).
 project = "js-vitest"
 
 [[row]]
@@ -14,6 +15,7 @@ versions = ["node", "vitest"]
 name = "add > is wrong on purpose"
 file = "src/math.test.js"
 line = 11
+message = "e2e-add"
 [[row.failure]]
 name = "throws"
 file = "src/other.test.js"

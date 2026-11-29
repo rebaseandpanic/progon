@@ -11,7 +11,7 @@ exit = 1
 passed = 2
 failed = 4
 skipped = 1
-versions = ["Python", "Robot"]
+versions = ["Python", "robotframework"]
 [[row.failure]]
 name = "Add Fails"
 file = "tests/calc.robot"

@@ -1,5 +1,5 @@
-# External: unjs/defu v6.1.7, Vitest (23 `it`/`test` in test/). Its own code and dependencies at the pinned commit, the latest toolchain image.
-# The lower bound is below the number of test functions in the pinned source (parameterized cases count more).
+# External: unjs/defu v6.1.7, Vitest (23 `it`/`test` in test/). Its own code at the pinned commit, its test tools raised to their latest versions,
+# the latest toolchain image. The lower bound is below the number of test functions in the pinned source.
 project = "ext-js-defu"
 
 [source]
@@ -10,5 +10,5 @@ commit = "80c0146afb11ebd86183a579ec469f3abd976695"
 kind = "unit"
 verdict = "GREEN"
 exit = 0
-min_passed = 20
 versions = ["node", "vitest"]
+min_passed = 20

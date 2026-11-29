@@ -7,40 +7,57 @@ versions of the test libraries and mutation tools, never pinned ones, and every 
 A break on a new version is a finding: the adapter is fixed, not the version pinned.
 
 ```sh
-e2e/run.sh                         # the whole set
+e2e/run.sh                         # the whole set, once over the pool
 e2e/run.sh go shell                # some projects (the names of e2e/expect/*.toml)
 e2e/run.sh --each-vm               # the whole set on each configured VM alone, one VM after the other
-PROGON_VM_ROOT=/srv/progon-staging e2e/run.sh   # another root of the same VMs, e.g. a staging server
+PROGON_VM_ROOT=/srv/progon-staging e2e/run.sh --each-vm   # another root of the same VMs, e.g. a staging server
 ```
 
 It runs the checkout's client (`client/bin/progon`) with the usual configuration (`client/docs/configuration.md`):
-the VMs, the root (`vm.root`, or `PROGON_VM_ROOT`), the owner. Each row starts in the background with its own
-profile file (`--profile e2e/.progon/<name>.toml`, never a search) and `--keep`, all rows are waited for with one
-`progon wait`, and the set prints a table `project · kind · expected · got · versions`, each row's mismatches and
-its run id. Exit 0: every row matches (or only known mismatches remain, below) and every configured VM ran a row of
-the whole set; 1: another mismatch; 2: the set cannot run (below). `--each-vm` runs the whole set once per VM with
-only that VM in `PROGON_VM_HOSTS` and exits with the worst result. The summaries of all runs are in `e2e/.work/wait.log`.
+the VMs, the root (`vm.root`, or `PROGON_VM_ROOT`), the owner; the configuration is read from the repository root,
+as the runs read it, and handed to every progon of the set as absolute settings. Each row starts in the background
+with its own profile file and `--keep`, all rows are waited for with one `progon wait`, and the set prints a table
+`project · kind · expected · got · versions`, each row's mismatches, its run id, VM and the images it ran.
+
+Exit 0: every row matches (known mismatches aside, below) and, for the whole set, the runner of at least one row
+started on every configured VM; 1: any other mismatch; 2: the set cannot run: not whole, an expectation not
+understood, an image whose current digest the registry does not tell, a row progon refused to start, no VM. The
+summaries of all runs are in `e2e/.work/wait.log` (`wait-vm<N>.log` with `--each-vm`).
 
 ## When it runs
 
-Before every release (RELEASING.md, step 2: a client release runs the set once over the pool, a server release
-runs it with `--each-vm` on a staging root of every VM) and when an adapter, the runner script or the protocol
-client changes; not per commit: a whole run takes as long as its slowest mutation row and the VMs' capacity allows.
+By hand, not per commit (a whole run takes as long as its slowest mutation row and the VMs' capacity allows):
+before a client release over the pool, before a server release with `--each-vm` on the staging root of every VM
+(RELEASING.md, step 2), and when an adapter, the runner script or the protocol client changes.
 
 ## Layout
 
 | Path | What |
 |---|---|
-| `e2e/.progon/<name>.toml` | the profile of a project: one `[[source]]` at `dest = "."` (so `--since` works); its `prepare` raises the test libraries to their latest versions where the project pins them and prints `e2e-version: <tool> <version>` lines |
+| `e2e/matrix.toml` | the rows of the set, `project kind [args]`: the set refuses to run while a row here has no expectation, or an expectation is not listed, or a row is listed twice |
+| `e2e/.progon/<name>.toml` | the profile of a project: one `[[source]]` at `dest = "."` (so `--since` works); its `prepare` raises the test libraries to their latest versions where the project pins them and prints `e2e-version: <tool> <version>` lines, each from a command that must succeed |
 | `e2e/expect/<name>.toml` | its expectations, one `[[row]]` per kind and arguments |
-| `e2e/projects/` | projects of its own: `shell` (exit codes, TAP, JUnit), `python-unittest` |
-| `client/tests/samples/` | the other projects: the samples the unit tests' fixtures came from, reused as they are |
-| `e2e/.work/` | not in git: external repositories, the copies `--since` rows run on, `wait.log` |
+| `e2e/projects/` | projects of its own: `shell` (exit codes, TAP, JUnit, a failed preparation, a failed collection), `python-unittest`, `stryker-net` (two production files, for `--since`) |
+| `client/tests/samples/` | the other projects: the samples the unit tests' fixtures came from, reused |
+| `e2e/.work/` | not in git: external repositories, the copies `--since` rows run on, the profiles with their images pinned, the logs |
 | `e2e/run.sh`, `client/scripts/e2e_check.py` | the entry point and the checker (its comparison is tested by `progon client unit`, `tests.test_e2e_check`) |
 
-The set refuses to run (exit 2) when an expectation has no profile or the reverse, when an adapter of progon
-(`progon.adapters`) has no project in it, or when an expectation is not understood: a new adapter is not done
-until it has its project here (client/docs/adapters.md).
+Before anything runs, the set must be whole: the matrix and the expectations agree, every adapter of progon
+(`progon.adapters`) is the adapter of at least one row (a new adapter is not done until it has its project here,
+client/docs/adapters.md), and every image with a tag is resolved to the digest its registry serves now; the rows
+run on copies of their profiles with that digest (`e2e/.work/profiles/`), so a VM's cached `:latest` is never what
+a run uses after a newer one is out.
+
+## What is compared
+
+For each row: the run is the row's (its run id, project, kind, adapter, a selection that names the row's
+arguments, the pinned commit of an external project) and finished; its runner started on a VM (a grant and a stage
+of the runner); the verdict on the first line of its summary and progon's exit; the summary's `total:` line and
+`FAIL` lines against the report; and the expectation's fields below. A mutation run's mutants are compared, one by
+one, with the tool's own report of the same run (StrykerJS and Stryker.NET's mutation-testing-elements JSON,
+gomutants' JSON, mutmut's results, Cosmic Ray's session dump): the same number of each status on each place (or
+mutant name, for mutmut), so a mutant lost, doubled or given another status is a mismatch whatever the tool's
+version and operators.
 
 ## Expectations
 
@@ -51,23 +68,23 @@ Written from the tests' design, before the project's first run, never copied fro
 | `kind`, `args` | what is run: `progon <name> <kind> <args>` |
 | `verdict`, `exit` | the label on the first line of the run's summary, and progon's exit code |
 | `passed`, `failed`, `skipped` | the counted tests (client/docs/model.md, "Counting"); `min_passed` a lower bound (external projects) |
-| `[[row.failure]]` | `name` (a `*` at its end: a prefix, for parameterized tests the frameworks name each their way), `suite` (a part of it), `file` (the end of the path), `line`, `message`: a marker the test itself puts on the first line of its failure message. With any failure listed, a failed test not listed is a mismatch |
+| `[[row.failure]]` | `name` (a `*` at its end: a prefix, for parameterized tests the frameworks name each their way), `suite` (a part of it), `file` (the path, compared by whole components from its end), `line`, `message`: a marker the test itself puts on the first line of its failure message. Each entry takes a failed test of its own; a failed test no entry takes is a mismatch |
 | `[[row.skip]]` | `name`, `reason` (a part of the skip reason, where the tool records one) |
-| `failed_stage` | the stage that must fail (an infrastructure row); without it any failed stage is a mismatch |
-| `versions` | the tools whose `e2e-version:` line the run must print, each with a version |
+| `failed_stages`, `stage_reason` | exactly the stages that must fail (none when not given), and a part of the reason or log tail one of them must show |
+| `versions` | the tools whose `e2e-version:` line the run must print, each with a version number |
 | `statuses` | bounds per mutant status: `Killed = { min = 1 }`, `CompileError = { max = 0 }` |
-| `killed_lines`, `survived_lines` | `file:line` where at least one mutant must be killed (or time out) / survive |
+| `killed_lines`, `timeout_lines`, `survived_lines` | `file:line` where at least one mutant must be Killed, time out, survive |
 | `survived_allowed` | the only lines where an undetected mutant (Survived or NoCoverage) may be: those the tests leave untested by design |
-| `absent_lines` | lines with no mutant that was run (a mutant the tool left out, `Ignored`, is not one): outside the targets or the `--since` change |
-| `known` | `{ reason, mismatch }`: a defect of progon already filed that this row shows; a mismatch that starts with one of `mismatch` is printed apart (`KNOWN`) and fails nothing, any other mismatch of the row does. The expectation itself stays what the design says; `known` goes when the defect is fixed (the set says when it is not seen any more) |
+| `absent_lines`, `absent_files` | lines, files with no mutant that was run (one the tool left out, `Ignored`, is not one): outside the targets or the `--since` change |
+| `known` | `{ reason, mismatches, evidence }`: a defect of progon already filed that this row shows. Each mismatch it names, word for word, is printed apart (`KNOWN`) and fails nothing; any other mismatch fails, and so does a named one that is not seen any more (the defect is gone or changed: the expectation must say so). `evidence`: a part of a failed stage's reason or log tail that must be there, so another failure with the same consequences is not taken for the known one |
 
 `[workspace]` (`copy`, `file`, `line`, `text`): the row runs on a copy of `copy` committed as a git base, with one
 line replaced after it, so `--since HEAD` selects exactly that change. `[source]` (`url`, `commit`): an external
-repository, cloned into `e2e/.work/<name>` at that commit: its code is pinned, the toolchain image and tools are
-the latest.
+repository, cloned into `e2e/.work/<name>` at that commit: its code is pinned, its test tools and the toolchain image
+are the latest.
 
-Where a mode records no line, no skip reason or no message of its own (a shell script judged by its exit code,
-TAP's skip, Jest's skip), the expectation does not ask for it.
+Where a mode records no line, no skip reason or no message of its own (a shell script judged by its exit code, TAP's
+skip, Jest's and xUnit's assertions, which take no message, Jest's skip), the expectation does not ask for it.
 
 Rows for `--full` and the default diff have a marked place at the end of each mutation expectation, to be filled
 when those options land.

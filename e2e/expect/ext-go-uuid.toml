@@ -1,5 +1,5 @@
-# External: github.com/google/uuid v1.6.0, `go test ./...` (40 `func Test` in its tests). Its own code and dependencies at the pinned commit, the latest toolchain image.
-# The lower bound is below the number of test functions in the pinned source (parameterized cases count more).
+# External: github.com/google/uuid v1.6.0, `go test ./...` (40 `func Test` in its tests). Its own code at the pinned commit, its test tools raised to their latest versions,
+# the latest toolchain image. The lower bound is below the number of test functions in the pinned source.
 project = "ext-go-uuid"
 
 [source]
@@ -10,5 +10,5 @@ commit = "0f11ee6918f41a04c201eceeadf612a377bc7fbc"
 kind = "unit"
 verdict = "GREEN"
 exit = 0
-min_passed = 35
 versions = ["go"]
+min_passed = 35

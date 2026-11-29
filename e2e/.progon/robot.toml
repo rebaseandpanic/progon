@@ -10,8 +10,11 @@ adapter = "robot"
 image = "python:latest"
 network = "grant"
 test_timeout_seconds = 120
-prepare = ["python3 -m pip install --user --quiet --disable-pip-version-check --upgrade robotframework",
-           'echo "e2e-version: $(python3 --version)"; echo "e2e-version: $(python3 -m robot --version 2>&1 | head -1)"']
+prepare = [
+    '''python3 -m pip install --user --quiet --disable-pip-version-check --upgrade robotframework''',
+    '''v=$(python3 -c 'import platform; print(platform.python_version())') && echo "e2e-version: Python $v"''',
+    '''v=$(python3 -c 'import importlib.metadata as m; print(m.version("robotframework"))') && echo "e2e-version: robotframework $v"''',
+]
 
 [kind.unit.selection]
 default = ["tests"]

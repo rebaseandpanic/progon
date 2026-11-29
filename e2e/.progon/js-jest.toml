@@ -9,7 +9,10 @@ repo = "client/tests/samples/js-jest"
 adapter = "js"
 image = "node:latest"
 network = "grant"
-prepare = ['echo "e2e-version: node $(node --version)"; echo "e2e-version: jest $(npx --no-install jest --version)"']
+prepare = [
+    '''v=$(node --version) && echo "e2e-version: node $v"''',
+    '''v=$(node -p 'require("./node_modules/jest/package.json").version') && echo "e2e-version: jest $v"''',
+]
 
 [kind.unit.options]
 runner = "jest"

@@ -10,7 +10,10 @@ adapter = "gomutants"
 image = "golang:latest"
 network = "grant"
 timeout_seconds = 1800
-prepare = ['echo "e2e-version: $(go version)"; echo "e2e-version: gomutants $(go version -m /work/.progon/go/bin/gomutants 2>/dev/null | sed -n "s/^[[:space:]]*mod[[:space:]]*[^[:space:]]*[[:space:]]*//p" | head -1)"']
+prepare = [
+    '''v=$(go env GOVERSION) && echo "e2e-version: go $v"''',
+    '''v=$(go version -m /work/.progon/go/bin/gomutants | awk '$1 == "mod" {print $3}') && [ -n "$v" ] && echo "e2e-version: gomutants $v"''',
+]
 
 [kind.mutation.options]
 version = "latest"

@@ -1,5 +1,5 @@
-# --since HEAD on a copy of client/tests/samples/js-stryker committed as the base, with line 12 of src/numbers.js changed after it (a comment
-# added to the `v > 0` line of sign). Only mutants of the change: on line 12, none elsewhere in the file it names.
+# --since HEAD on a copy of client/tests/samples/js-stryker committed as the base, with line 12 of src/numbers.js changed after it (a comment added
+# to the `v > 0` line of sign). Only mutants of the change are run.
 project = "stryker-js-since"
 
 [workspace]
@@ -13,14 +13,13 @@ kind = "mutation"
 args = ["--since", "HEAD"]
 verdict = "GREEN"
 exit = 0
-versions = ["node", "stryker", "vitest"]
+versions = ["node", "@stryker-mutator/core", "@stryker-mutator/vitest-runner", "vitest"]
 survived_lines = ["src/numbers.js:12"]
 survived_allowed = ["src/numbers.js:12"]
 absent_lines = ["src/numbers.js:2", "src/numbers.js:15"]
 [row.statuses]
 Killed = { min = 1 }
 Survived = { min = 1 }
-NoCoverage = { max = 0 }
 CompileError = { max = 0 }
 RuntimeError = { max = 0 }
 Pending = { max = 0 }

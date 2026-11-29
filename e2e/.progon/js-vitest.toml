@@ -9,7 +9,10 @@ repo = "client/tests/samples/js-vitest"
 adapter = "js"
 image = "node:latest"
 network = "grant"
-prepare = ['echo "e2e-version: node $(node --version)"; echo "e2e-version: vitest $(npx --no-install vitest --version)"']
+prepare = [
+    '''v=$(node --version) && echo "e2e-version: node $v"''',
+    '''v=$(node -p 'require("./node_modules/vitest/package.json").version') && echo "e2e-version: vitest $v"''',
+]
 
 [kind.unit.options]
 install = "npm install --no-audit --no-fund && npm install --no-audit --no-fund --no-save vitest@latest"

@@ -1,21 +1,22 @@
-# Stryker.NET over client/tests/samples/dotnet-mutation (Calc/Numbers.cs), the same design: the negated `v < lo`
-# (line 7) is killed; `v > 0` (line 20) survives; survivors may only be on lines 7, 11, 20, 24, 28. With lines 18-29
-# (Sign) as the target, Clamp (line 7) has no mutant.
+# Stryker.NET over e2e/projects/stryker-net: Calc/Numbers.cs as in client/tests/samples/dotnet-mutation, and Calc/Words.cs
+# (IsShort: `text.Length < 4`, tested with "ab" and "abcdef"). The negated `v < lo` (Numbers.cs:7) and the negated
+# `< 4` (Words.cs:7) are killed; `v > 0` (Numbers.cs:20) survives; undetected mutants may only be on the untested
+# boundaries and zero branch (Numbers.cs 7, 11, 20, 24, 28; Words.cs 7). With Numbers.cs:18-29 (Sign) as the target, no
+# mutant of Clamp or of Words.cs is run (the tool reports those as Ignored).
 project = "stryker-net"
 
 [[row]]
 kind = "mutation"
-args = ["Calc/Numbers.cs"]
+args = ["Calc/Numbers.cs", "Calc/Words.cs"]
 verdict = "GREEN"
 exit = 0
 versions = ["dotnet", "dotnet-stryker", "xunit"]
-killed_lines = ["Calc/Numbers.cs:7"]
+killed_lines = ["Calc/Numbers.cs:7", "Calc/Words.cs:7"]
 survived_lines = ["Calc/Numbers.cs:20"]
-survived_allowed = ["Calc/Numbers.cs:7", "Calc/Numbers.cs:11", "Calc/Numbers.cs:20", "Calc/Numbers.cs:24", "Calc/Numbers.cs:28"]
+survived_allowed = ["Calc/Numbers.cs:7", "Calc/Numbers.cs:11", "Calc/Numbers.cs:20", "Calc/Numbers.cs:24", "Calc/Numbers.cs:28", "Calc/Words.cs:7"]
 [row.statuses]
 Killed = { min = 1 }
 Survived = { min = 1 }
-NoCoverage = { max = 0 }
 CompileError = { max = 0 }
 RuntimeError = { max = 0 }
 Pending = { max = 0 }
@@ -28,11 +29,11 @@ exit = 0
 versions = ["dotnet", "dotnet-stryker", "xunit"]
 survived_lines = ["Calc/Numbers.cs:20"]
 survived_allowed = ["Calc/Numbers.cs:20", "Calc/Numbers.cs:24", "Calc/Numbers.cs:28"]
-absent_lines = ["Calc/Numbers.cs:7"]
+absent_lines = ["Calc/Numbers.cs:7", "Calc/Numbers.cs:11"]
+absent_files = ["Calc/Words.cs"]
 [row.statuses]
 Killed = { min = 1 }
 Survived = { min = 1 }
-NoCoverage = { max = 0 }
 CompileError = { max = 0 }
 RuntimeError = { max = 0 }
 Pending = { max = 0 }

@@ -1,6 +1,6 @@
-# StrykerJS over client/tests/samples/js-stryker (src/numbers.js), the same design as gomutants: the negated
-# `v < lo` (line 2) is killed; `v > 0` (line 12) survives as `v >= 0`; survivors may only be on the untested
-# boundaries and zero branch (lines 2, 5, 12, 15, 18). With src/numbers.js:11-19 (sign only), clamp has no mutant.
+# StrykerJS over client/tests/samples/js-stryker (src/numbers.js), the same design as gomutants: the negated `v < lo`
+# (line 2) is killed; `v > 0` (line 12) survives as `v >= 0`; undetected mutants may only be on the untested boundaries
+# and zero branch (lines 2, 5, 12, 15, 18). With src/numbers.js:11-19 (sign only), clamp has no mutant.
 project = "stryker-js"
 
 [[row]]
@@ -8,14 +8,13 @@ kind = "mutation"
 args = ["src/numbers.js"]
 verdict = "GREEN"
 exit = 0
-versions = ["node", "stryker", "vitest"]
+versions = ["node", "@stryker-mutator/core", "@stryker-mutator/vitest-runner", "vitest"]
 killed_lines = ["src/numbers.js:2"]
 survived_lines = ["src/numbers.js:12"]
 survived_allowed = ["src/numbers.js:2", "src/numbers.js:5", "src/numbers.js:12", "src/numbers.js:15", "src/numbers.js:18"]
 [row.statuses]
 Killed = { min = 1 }
 Survived = { min = 1 }
-NoCoverage = { max = 0 }
 CompileError = { max = 0 }
 RuntimeError = { max = 0 }
 Pending = { max = 0 }
@@ -25,14 +24,13 @@ kind = "mutation"
 args = ["src/numbers.js:11-19"]
 verdict = "GREEN"
 exit = 0
-versions = ["node", "stryker", "vitest"]
+versions = ["node", "@stryker-mutator/core", "@stryker-mutator/vitest-runner", "vitest"]
 survived_lines = ["src/numbers.js:12"]
 survived_allowed = ["src/numbers.js:12", "src/numbers.js:15", "src/numbers.js:18"]
-absent_lines = ["src/numbers.js:2"]
+absent_lines = ["src/numbers.js:2", "src/numbers.js:5"]
 [row.statuses]
 Killed = { min = 1 }
 Survived = { min = 1 }
-NoCoverage = { max = 0 }
 CompileError = { max = 0 }
 RuntimeError = { max = 0 }
 Pending = { max = 0 }

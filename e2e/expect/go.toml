@@ -1,7 +1,6 @@
 # Go tests of client/tests/samples/go-basic (sample/sample_test.go): TestAddPass, TestSub/ok and TestSlow pass;
-# a place is the path from the repository, as for every adapter.
 # TestAddFail fails at line 16 ("... want 5"), TestSub/bad at line 24 ("sub failure"); TestSkipped skips ("not today").
-# TestSub is a container of its subtests and does not count by itself.
+# TestSub is a container of its subtests and does not count by itself. A place is the path from the repository.
 project = "go"
 
 [[row]]
@@ -12,7 +11,12 @@ passed = 3
 failed = 2
 skipped = 1
 versions = ["go"]
-known = { reason = "the Go adapter places an assertion failure at the file name alone, not the path from the repository", mismatch = ["failure TestAddFail: file", "failure TestSub/bad: file"] }
+[row.known]
+reason = "the Go adapter places an assertion failure at the file name alone, not the path from the repository"
+mismatches = [
+    "failure TestAddFail: file expected sample/sample_test.go, got sample_test.go",
+    "failure TestSub/bad: file expected sample/sample_test.go, got sample_test.go",
+]
 [[row.failure]]
 name = "TestAddFail"
 file = "sample/sample_test.go"

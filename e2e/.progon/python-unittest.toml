@@ -8,7 +8,9 @@ repo = "e2e/projects/python-unittest"
 [defaults]
 adapter = "python"
 image = "python:latest"
-prepare = ['echo "e2e-version: $(python3 --version)"']
+prepare = [
+    '''v=$(python3 -c 'import platform; print(platform.python_version())') && echo "e2e-version: Python $v"''',
+]
 
 [kind.unit.options]
 mode = "unittest-discover"

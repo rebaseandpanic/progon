@@ -1,5 +1,6 @@
 # pytest over pt/ of client/tests/samples/python-basic: test_passes and TestGroup::test_in_class pass; test_fails fails
-# at pt/test_sample.py:10 (no message of its own: only its place is expected); test_skipped skips ("not today").
+# at pt/test_sample.py:10 with the message "e2e-add"; test_skipped skips ("not today"). With -k matching no test, no
+# test is collected: no test executed.
 project = "python-pytest"
 
 [[row]]
@@ -14,6 +15,17 @@ versions = ["Python", "pytest"]
 name = "test_fails"
 file = "pt/test_sample.py"
 line = 10
+message = "e2e-add"
 [[row.skip]]
 name = "test_skipped"
 reason = "not today"
+
+[[row]]
+kind = "unit"
+args = ["-k", "no_such_test"]
+verdict = "NOT GREEN (no test executed)"
+exit = 1
+passed = 0
+failed = 0
+skipped = 0
+versions = ["Python", "pytest"]

@@ -1,7 +1,33 @@
-# unittest files mode over pkg/skipall_test.py of client/tests/samples/python-basic: its one test skips without
-# SAMPLE_DATABASE_URL, and the file, having run no test that was not skipped, adds a skipped `(file)` record
-# (client/docs/profiles.md, Python adapter). No test executed: NOT GREEN, exit 1.
+# unittest files mode over client/tests/samples/python-basic.
+# calc: pkg/calc_test.py: test_add passes; test_add_wrong fails at line 13, test_error at 16 (a KeyError), the subtest
+#   value=2 of test_subtests at 25 (value=1 passes and is not reported); test_skipped skips ("not today").
+# unit: pkg/skipall_test.py: its one test skips without SAMPLE_DATABASE_URL, and the file, having run no test that was
+#   not skipped, adds a skipped `(file)` record (client/docs/profiles.md, Python adapter). NOT GREEN, exit 1.
 project = "python-files"
+
+[[row]]
+kind = "calc"
+verdict = "FAILED"
+exit = 1
+passed = 1
+failed = 3
+skipped = 1
+versions = ["Python"]
+[[row.failure]]
+name = "CalcTest.test_add_wrong"
+file = "pkg/calc_test.py"
+line = 13
+[[row.failure]]
+name = "CalcTest.test_error"
+file = "pkg/calc_test.py"
+line = 16
+[[row.failure]]
+name = "CalcTest.test_subtests (value=2)"
+file = "pkg/calc_test.py"
+line = 25
+[[row.skip]]
+name = "CalcTest.test_skipped"
+reason = "not today"
 
 [[row]]
 kind = "unit"

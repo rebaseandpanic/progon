@@ -8,7 +8,12 @@ adapter = "stryker-js"
 image = "node:latest"
 network = "grant"
 timeout_seconds = 1800
-prepare = ['echo "e2e-version: node $(node --version)"; echo "e2e-version: stryker $(npx --no-install stryker --version)"; echo "e2e-version: vitest $(npx --no-install vitest --version)"']
+prepare = [
+    '''v=$(node --version) && echo "e2e-version: node $v"''',
+    '''v=$(node -p 'require("./node_modules/@stryker-mutator/core/package.json").version') && echo "e2e-version: @stryker-mutator/core $v"''',
+    '''v=$(node -p 'require("./node_modules/@stryker-mutator/vitest-runner/package.json").version') && echo "e2e-version: @stryker-mutator/vitest-runner $v"''',
+    '''v=$(node -p 'require("./node_modules/vitest/package.json").version') && echo "e2e-version: vitest $v"''',
+]
 
 [kind.mutation.options]
 install = "npm install --no-audit --no-fund && npm install --no-audit --no-fund --no-save @stryker-mutator/core@latest @stryker-mutator/vitest-runner@latest vitest@latest"

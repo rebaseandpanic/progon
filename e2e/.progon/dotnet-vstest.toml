@@ -1,4 +1,4 @@
-# e2e: .NET on VSTest (NUnit, MSTest), client/tests/samples/dotnet-frameworks; every package of the
+# e2e: .NET on VSTest (NUnit, MSTest, xUnit v3), client/tests/samples/dotnet-frameworks; every package of the
 # project raised to its latest version before the run.
 schema = 1
 root = "../.."
@@ -13,7 +13,11 @@ network = "grant"
 nuget_cache = true
 memory_mib = 3072
 timeout_seconds = 1800
-prepare = ['''for p in $(find . -name '*.csproj' -o -name '*.fsproj'); do for n in $(sed -n 's/.*PackageReference Include="\([^"]*\)".*/\1/p' "$p"); do dotnet add "$p" package "$n" >/dev/null || exit 1; done; done''', '''echo "e2e-version: dotnet $(dotnet --version)"; for p in $(find . -name '*.csproj' -o -name '*.fsproj'); do sed -n 's/.*PackageReference Include="\([^"]*\)" Version="\([^"]*\)".*/e2e-version: \1 \2/p' "$p"; done''']
+prepare = [
+    '''for p in $(find . -name '*.csproj' -o -name '*.fsproj'); do for n in $(sed -n 's/.*PackageReference Include="\([^"]*\)".*/\1/p' "$p"); do dotnet add "$p" package "$n" >/dev/null || exit 1; done; done''',
+    '''v=$(dotnet --version) && echo "e2e-version: dotnet $v"''',
+    '''for p in $(find . -name '*.csproj' -o -name '*.fsproj'); do sed -n 's/.*PackageReference Include="\([^"]*\)" Version="\([^"]*\)".*/e2e-version: \1 \2/p' "$p"; done''',
+]
 
 [kind.nunit]
 workdir = "NUnitSample.Tests"
@@ -25,5 +29,16 @@ workdir = "MsTestSample.Tests"
 [kind.mstest.options]
 project = "MsTestSample.Tests.csproj"
 
-# xUnit v3 is in dotnet-mtp-xunit: its latest version is a Microsoft.Testing.Platform 2.x application, which the
-# .NET 10 SDK runs only in MTP mode (progon says so and asks for the global.json).
+
+# xUnit v3 on VSTest: its package xunit.v3 is a Microsoft.Testing.Platform application from 4.0 on; xunit.v3.mtp-off is
+# the same framework without MTP, which VSTest runs (xUnit v3 on MTP is in dotnet-mtp-xunit).
+[kind.xunit]
+workdir = "XunitV3Sample.Tests"
+prepare = [
+    '''dotnet remove package xunit.v3 >/dev/null && dotnet add package xunit.v3.mtp-off >/dev/null''',
+    '''for p in $(find . -name '*.csproj' -o -name '*.fsproj'); do for n in $(sed -n 's/.*PackageReference Include="\([^"]*\)".*/\1/p' "$p"); do dotnet add "$p" package "$n" >/dev/null || exit 1; done; done''',
+    '''v=$(dotnet --version) && echo "e2e-version: dotnet $v"''',
+    '''for p in $(find . -name '*.csproj' -o -name '*.fsproj'); do sed -n 's/.*PackageReference Include="\([^"]*\)" Version="\([^"]*\)".*/e2e-version: \1 \2/p' "$p"; done''',
+]
+[kind.xunit.options]
+project = "XunitV3Sample.Tests.csproj"

@@ -15,7 +15,7 @@ public class CalculatorTests
     public void AddPasses() => Assert.AreEqual(3, Calculator.Add(1, 2));
 
     [TestMethod]
-    public void AddFails() => Assert.AreEqual(5, Calculator.Add(2, 2));
+    public void AddFails() => Assert.AreEqual(5, Calculator.Add(2, 2), "e2e-add");
 
     [TestMethod, Ignore("not today")]
     public void Skipped() { }

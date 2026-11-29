@@ -1,9 +1,10 @@
-# e2e: Stryker.NET (latest), client/tests/samples/dotnet-mutation; the test packages raised to their latest versions.
+# e2e: Stryker.NET (latest), e2e/projects/stryker-net: the Numbers of client/tests/samples/dotnet-mutation and a second
+# production file, Words.cs, that a --since change of Numbers.cs must leave alone; test packages raised to their latest.
 schema = 1
 root = "../.."
 
 [[source]]
-repo = "client/tests/samples/dotnet-mutation"
+repo = "e2e/projects/stryker-net"
 
 [defaults]
 adapter = "stryker-net"
@@ -13,7 +14,12 @@ nuget_cache = true
 memory_mib = 3072
 timeout_seconds = 3600
 workdir = "Calc.Tests"
-prepare = ['''for p in $(find . -name '*.csproj' -o -name '*.fsproj'); do for n in $(sed -n 's/.*PackageReference Include="\([^"]*\)".*/\1/p' "$p"); do dotnet add "$p" package "$n" >/dev/null || exit 1; done; done''', '''echo "e2e-version: dotnet $(dotnet --version)"; for p in $(find . -name '*.csproj' -o -name '*.fsproj'); do sed -n 's/.*PackageReference Include="\([^"]*\)" Version="\([^"]*\)".*/e2e-version: \1 \2/p' "$p"; done; echo "e2e-version: dotnet-stryker $(dotnet tool list --local | sed -n "s/^dotnet-stryker[[:space:]]*\([^[:space:]]*\).*/\1/p")"''']
+prepare = [
+    '''for p in $(find . -name '*.csproj' -o -name '*.fsproj'); do for n in $(sed -n 's/.*PackageReference Include="\([^"]*\)".*/\1/p' "$p"); do dotnet add "$p" package "$n" >/dev/null || exit 1; done; done''',
+    '''v=$(dotnet --version) && echo "e2e-version: dotnet $v"''',
+    '''for p in $(find . -name '*.csproj' -o -name '*.fsproj'); do sed -n 's/.*PackageReference Include="\([^"]*\)" Version="\([^"]*\)".*/e2e-version: \1 \2/p' "$p"; done''',
+    '''v=$(dotnet tool list --local | awk '$1 == "dotnet-stryker" {print $2}') && [ -n "$v" ] && echo "e2e-version: dotnet-stryker $v"''',
+]
 
 [kind.mutation.options]
 install = "dotnet new tool-manifest --force && dotnet tool install dotnet-stryker"

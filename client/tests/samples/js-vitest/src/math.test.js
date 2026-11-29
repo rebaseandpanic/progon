@@ -8,7 +8,7 @@ describe("add", () => {
   });
 
   it("is wrong on purpose", () => {
-    expect(add(2, 2)).toBe(5);
+    expect(add(2, 2), "e2e-add").toBe(5);
   });
 
   it.skip("is skipped", () => {});
