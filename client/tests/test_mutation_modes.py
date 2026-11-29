@@ -551,7 +551,8 @@ class PlainMoveTest(ModeCase):
     def test_an_unstaged_move_with_an_insertion(self):
         self.sample("stryker-js", 'since_paths = ["src/"]')
         git(self.repo, "checkout", "-qb", "feature")
-        (self.repo / "README.md").write_text("an unrelated change\n")
+        package = (self.repo / "package.json").read_bytes()  # a file of the base, changed outside since_paths
+        (self.repo / "package.json").write_bytes(package + b"\n")
         os.rename(self.repo / "src" / "numbers.js", self.repo / "src" / "moved.js")
         path = self.repo / "src" / "moved.js"
         path.write_text(path.read_text() + "// one more line\n")
@@ -569,8 +570,48 @@ class PlainMoveTest(ModeCase):
         git(base, "apply", str(self.root / "since.patch"))
         self.assertEqual((base / "src" / "moved.js").read_text(), path.read_text())
         self.assertFalse((base / "src" / "numbers.js").exists())
-        self.assertNotIn("an unrelated change", (base / "README.md").read_text() if (base / "README.md").exists()
-                         else "")
+        self.assertEqual((base / "package.json").read_bytes(), package)  # the base's bytes, untouched
+
+    def compute(self):
+        from progon import since as since_module
+        return since_module.compute(self.resolve("--full")[0], "main")
+
+    def test_a_new_file_git_takes_for_binary_is_a_whole_new_file(self):
+        self.sample("stryker-js", 'since_paths = ["src/"]')
+        git(self.repo, "checkout", "-qb", "feature")
+        os.rename(self.repo / "src" / "numbers.js", self.repo / "src" / "moved.js")  # a move beside it
+        (self.repo / "src" / "wide.js").write_bytes("export const a = 1;\nexport const b = 2;".encode("utf-16"))
+        (self.repo / ".gitattributes").write_text("src/plain.js -diff\n")
+        (self.repo / "src" / "plain.js").write_text("export const c = 3;\nexport const d = 4;\n")
+        since = self.compute()
+        self.assertEqual(since["changes"]["src/wide.js"][0][0], 1)  # the whole file, not left out
+        self.assertEqual(since["changes"]["src/plain.js"], [[1, 2]])
+        self.assertEqual(since["renames"], {"src/moved.js": "src/numbers.js"})
+        self.assertNotIn("src/moved.js", since["changes"])  # moved as it was: no line of it changed
+
+    def test_a_failing_temporary_index_is_removed_and_the_repositorys_is_untouched(self):
+        import glob
+        import tempfile
+        from progon import since as since_module
+        from progon.errors import ProgonError
+        self.sample("stryker-js")
+        git(self.repo, "checkout", "-qb", "feature")
+        os.rename(self.repo / "src" / "numbers.js", self.repo / "src" / "moved.js")
+        index = (self.repo / ".git" / "index").read_bytes()
+        pattern = os.path.join(tempfile.gettempdir(), "progon-index-*")
+        before = set(glob.glob(pattern))
+        real = since_module._git
+
+        def failing(repo, *args, **kwargs):
+            if args[0] == "add":
+                raise ProgonError("snapshot", "git add failed")
+            return real(repo, *args, **kwargs)
+        with mock.patch.object(since_module, "_git", failing), self.assertRaises(ProgonError):
+            self.compute()
+        self.assertEqual(set(glob.glob(pattern)), before)
+        self.assertEqual((self.repo / ".git" / "index").read_bytes(), index)
+        self.compute()  # and after a run that worked
+        self.assertEqual(set(glob.glob(pattern)), before)
 
     def test_a_staged_move_that_only_removes_a_line_keeps_its_place_and_base_path(self):
         self.sample("stryker-js", 'since_paths = ["src/"]')
@@ -817,6 +858,9 @@ class StrykerNetScopeTest(ModeCase):
         _, _, selection, _ = self.resolve()
         self.assertEqual(selection["targets"], ["Calc/Numbers.cs{167..187}"])  # line 11 only, not Extra.cs
         self.assertNotIn("needs_patch", selection["since"])
+        from progon.adapters.stryker_net import posix_cksum
+        self.assertEqual(selection["since"]["span_sums"],  # of the bytes the spans were counted on
+                         {"Calc/Numbers.cs": "%d %d" % posix_cksum((self.repo / "Calc" / "Numbers.cs").read_bytes())})
         self.assertEqual(self.resolve("--since", "main")[2]["targets"], ["Calc/Numbers.cs{167..187}"])
         code, out, _ = self.check("--split", "2")
         self.assertEqual(code, EXIT_USAGE)  # one unit within the profile's targets, not two parts
@@ -922,11 +966,114 @@ class StrykerNetScopeTest(ModeCase):
         self.assertEqual(sorted(tuple(p["targets"]) for p in parts),
                          [("Calc/Extra.cs{45..90}", "!Calc/Model.Generated.cs"),
                           ("Calc/Numbers.cs{167..187}", "!Calc/Model.Generated.cs")])
-        # A ranged exclusion takes its characters out of the spans: 170..180 of line 11 (167..187).
-        self.profile.write_text(self.profile.read_text().replace('"!Calc/Model.Generated.cs"',
-                                                                 '"!Calc/Numbers.cs{170..180}"'))
-        targets = self.resolve()[2]["targets"]
-        self.assertIn("Calc/Numbers.cs{167..170}{180..187}", targets)
+        # A ranged exclusion is Stryker.NET's: passed on as it is, never subtracted (a mutant that only overlaps it
+        # stays); a span it holds whole is dropped beforehand. Line 11 is 167..187.
+        for exclusion, numbers in (("{170..180}", "Calc/Numbers.cs{167..187}"), ("{160..180}", "Calc/Numbers.cs{167..187}"),
+                                   ("{167..187}", None), ("{160..200}", None), ("{0..10}{160..200}", None)):
+            with self.subTest(exclusion=exclusion):
+                self.profile.write_text(re.sub(r'"!Calc/[^"]*"', '"!Calc/Numbers.cs%s"' % exclusion,
+                                               self.profile.read_text()))
+                expected = (["Calc/Extra.cs{45..90}", "Calc/Model.Generated.cs{45..79}"] + ([numbers] if numbers else [])
+                            + ["!Calc/Numbers.cs" + exclusion])
+                self.assertEqual(self.resolve()[2]["targets"], expected)
+
+    def test_the_configs_ranged_exclusion_is_passed_on_and_drops_only_what_it_holds_whole(self):
+        self.change("Numbers.cs")
+        for mutate, targets in ((["Numbers.cs", "!Numbers.cs{170..180}"], ["Calc/Numbers.cs{167..187}"]),
+                                (["**/*.cs", "!/work/repo/Calc/Numbers.cs{100..200}"], None),
+                                (["**/*.cs", "!Numbers.cs{160..175}", "!Numbers.cs{175..190}"],
+                                 ["Calc/Numbers.cs{167..187}"])):  # covered by two together, by neither alone
+            with self.subTest(mutate=mutate):
+                self.config({"stryker-config": {"mutate": mutate}})
+                if targets is None:
+                    self.assertIn(NOTHING, self.run_()[1])
+                    continue
+                _, _, selection, _ = self.resolve()
+                self.assertEqual(selection["targets"], targets)
+                self.assertEqual(selection["since"]["passthrough"], [p for p in mutate if p.startswith("!")])
+
+    def test_ranged_includes_cut_the_spans_on_both_paths_stryker_net_matches(self):
+        self.change("Numbers.cs", "Extra.cs")  # Numbers.cs line 11: 167..187; Extra.cs line 5: 45..90
+        for mutate, targets in (
+                (["/work/repo/Calc/Numbers.cs{150..175}"], ["Calc/Numbers.cs{167..175}"]),  # cut on the left
+                (["Numbers.cs{175..300}"], ["Calc/Numbers.cs{175..187}"]),  # cut on the right
+                (["Numbers.cs{160..170}{180..190}"], ["Calc/Numbers.cs{167..170}{180..187}"]),  # two pieces
+                (["Numbers.cs{0..167}"], None),  # touches the boundary only: nothing left
+                (["Numbers.cs{0..500}", "Extra.cs{50..60}"], ["Calc/Extra.cs{50..60}", "Calc/Numbers.cs{167..187}"])):
+            with self.subTest(mutate=mutate):
+                self.config({"stryker-config": {"mutate": mutate}})
+                if targets is None:
+                    self.assertIn(NOTHING, self.run_()[1])
+                else:
+                    self.assertEqual(self.resolve()[2]["targets"], targets)
+
+    def test_which_project_compiles_a_file_is_stryker_nets(self):
+        # A file of no project's directory, compiled by Calc through <Compile Include="../Shared/Numbers.cs">.
+        (self.repo / "Shared").mkdir()
+        (self.repo / "Shared" / "Numbers.cs").write_text((self.repo / "Calc" / "Numbers.cs").read_text())
+        csproj = self.repo / "Calc" / "Calc.csproj"
+        csproj.write_text(csproj.read_text().replace(
+            "</Project>", '  <ItemGroup><Compile Include="../Shared/Numbers.cs" Link="Shared.cs" /></ItemGroup>\n'
+                          "</Project>"))
+        git(self.repo, "checkout", "-q", "main")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "shared")
+        git(self.repo, "checkout", "-q", "feature")
+        git(self.repo, "merge", "-q", "main")
+        edit(self.repo / "Shared" / "Numbers.cs", "v > hi", "hi < v")
+        self.assertEqual(self.resolve()[2]["targets"], ["Shared/Numbers.cs{167..187}"])
+        self.assertEqual(self.resolve("--since", "main")[2]["targets"], ["Shared/Numbers.cs{167..187}"])
+        self.assertEqual(self.resolve("--since", "main", "Shared/Numbers.cs")[2]["targets"], ["Shared/Numbers.cs"])
+        # The config's mutate, from the compiling project (`../Shared/...` from Calc) or the full path.
+        for mutate, taken in ((["../Shared/*.cs"], True), (["/work/repo/Shared/*.cs"], True), (["Calc/*.cs"], False),
+                              (["**/*.cs", "!/work/repo/Shared/Numbers.cs"], False)):
+            with self.subTest(mutate=mutate):
+                self.config({"stryker-config": {"mutate": mutate}})
+                self.assertEqual(NOTHING in self.run_()[1], not taken)
+
+    def test_two_projects_in_one_directory_leave_the_choice_to_stryker_net(self):
+        # A test project next to the product's in one directory: their files cannot be told apart, both are kept.
+        (self.repo / "Calc" / "Calc.Tests.csproj").write_text("<Project/>\n")
+        self.profile.write_text(self.profile.read_text().replace('workdir = "Calc.Tests"', 'workdir = "Calc"'))
+        self.config({"stryker-config": {"test-projects": ["Calc.Tests.csproj"]}}, directory="Calc")
+        self.change("Numbers.cs")
+        self.assertEqual(self.resolve()[2]["targets"], ["Calc/Numbers.cs{167..187}"])
+        # Alone in its directory a test project's files are left out: only a test changed is nothing to mutate.
+        edit(self.repo / "Calc" / "Numbers.cs", "hi < v", "v > hi")
+        (self.repo / "Calc" / "Calc.Tests.csproj").unlink()
+        (self.repo / "Calc" / "stryker-config.json").unlink()
+        self.profile.write_text(self.profile.read_text().replace('workdir = "Calc"', 'workdir = "Calc.Tests"'))
+        self.change("NumbersTests.cs")
+        self.assertIn(NOTHING, self.run_()[1])
+
+    def test_test_project_and_config_file_belong_in_args(self):
+        for value in ('"--config-file", "custom.json"', '"-f:custom.json"', '"--test-project=X.csproj"',
+                      '"-tp", "X.csproj"'):
+            with self.subTest(value=value):
+                text = self.profile.read_text()
+                self.addCleanup(self.profile.write_text, text)
+                self.profile.write_text(text.replace("[kind.mutation.options]\n",
+                                                     '[kind.mutation.options]\ncommand = ["dotnet", "stryker", %s]\n'
+                                                     % value))
+                code, out, err = self.check("--full")
+                self.assertEqual(code, EXIT_USAGE)
+                self.assertIn("options.args", out + err)
+                self.profile.write_text(text)
+
+    def test_a_config_that_cannot_be_read_is_refused(self):
+        import pathlib
+        self.change("Numbers.cs")
+        self.config({"stryker-config": {}})
+        real = pathlib.Path.read_text
+
+        def refusing(path, *args, **kwargs):
+            if path.name == "stryker-config.json":
+                raise PermissionError(13, "Permission denied", str(path))
+            return real(path, *args, **kwargs)
+        with mock.patch.object(pathlib.Path, "read_text", refusing):
+            code, out, err = self.run_("Calc/Numbers.cs")
+        self.assertEqual(code, EXIT_USAGE)
+        self.assertIn("Permission denied", err)
 
     def test_mutate_in_the_args_is_refused_where_progon_chooses_the_files(self):
         original = self.profile.read_text()  # each case starts from it, also after a failed one
@@ -1008,6 +1155,15 @@ class StrykerNetScopeTest(ModeCase):
             '[kind.mutation.options]\nargs = ["--test-project:Calc.Tests/Calc.Tests.csproj"]\n'))
         self.config({"stryker-config": {"test-projects": ["Calc/Calc.csproj"]}}, directory=".")  # stale, overridden
         self.assertEqual(self.resolve()[2]["targets"], ["Calc/Numbers.cs{167..187}"])
+        # Every value of every form counts: a second test project's changed file is no product's either.
+        (self.repo / "Other.Tests").mkdir()
+        (self.repo / "Other.Tests" / "Other.Tests.csproj").write_text("<Project/>\n")
+        (self.repo / "Other.Tests" / "OtherTests.cs").write_text("class OtherTests {}\n")
+        for forms in ('"-tp", "Calc.Tests/Calc.Tests.csproj", "--test-project=Other.Tests/Other.Tests.csproj"',
+                      '"--test-project:Calc.Tests", "-tp=/work/repo/Other.Tests/Other.Tests.csproj"'):
+            with self.subTest(forms=forms):
+                self.profile.write_text(re.sub(r"args = \[.*\]", "args = [%s]" % forms, self.profile.read_text()))
+                self.assertEqual(self.resolve()[2]["targets"], ["Calc/Numbers.cs{167..187}"])
 
     def test_a_test_project_at_the_root_takes_only_its_own_files(self):
         self.change("Numbers.cs")
@@ -1215,6 +1371,9 @@ class StateOnlyForBaselineTest(ModeCase):
         reuse = [line for line in lines if line.startswith("incremental state:")]
         self.assertEqual(len(reuse), 1, lines)
         self.assertIn(" 5 ", reuse[0])  # the five survivors of the kept file, dropped before the run
+        import json
+        written = json.loads((run_dir / "report.json").read_text())  # the report as the run wrote it at the end
+        self.assertEqual(written["meta"]["state"]["dropped"], 5)
 
     def test_incremental_false_keeps_options_baseline_off_and_refuses_the_flag(self):
         self.sample("gomutants", "baseline = true")
@@ -1317,60 +1476,85 @@ class StateOnlyForBaselineTest(ModeCase):
         pending = ("select s.start_pos_row, s.operator_name from work_items w join mutation_specs s on s.job_id = "
                    "w.job_id where w.job_id not in (select job_id from work_results)")
         # `cosmic-ray`: init writes the fresh session; exec records the results and the pending work it finds.
+        # `cosmic-ray`: init writes the fresh session; exec records the kept results and the pending work it finds,
+        # then measures the pending work (a SURVIVED result for each), as the tool would.
+        (tools / "measure.py").write_text(textwrap.dedent("""\
+            import json, sqlite3, sys
+            session, seen, query, pending = sys.argv[1:]
+            c = sqlite3.connect(session)
+            waiting = c.execute(pending).fetchall()
+            json.dump([sorted(c.execute(query).fetchall()), sorted(waiting)], open(seen, "w"))
+            jobs = [j for (j,) in c.execute("select job_id from work_items where job_id not in "
+                                             "(select job_id from work_results)")]
+            c.executemany("insert into work_results (worker_outcome, output, test_outcome, diff, job_id) "
+                          "values ('NORMAL', '', 'SURVIVED', '', ?)", [(j,) for j in jobs])
+            c.commit()
+            """))
         (tools / "bin" / "cosmic-ray").write_text(
             '#!/bin/sh\nwhile [ "${1#-}" != "$1" ]; do shift; done\necho "$1" >> "$STUB_LOG"\ncase "$1" in\n'
             '  init) cp "$STUB_INIT" "$3" ;;\n'
-            '  exec) python3 -c \'import json, sqlite3, sys; c = sqlite3.connect(sys.argv[1]); '
-            'print(json.dumps([sorted(c.execute(q).fetchall()) for q in sys.argv[2:]]))\' '
-            '"$3" "$STUB_QUERY" "$STUB_PENDING" > "$STUB_SEEN" ;;\n'
+            '  exec) python3 "$STUB_MEASURE" "$3" "$STUB_SEEN" "$STUB_QUERY" "$STUB_PENDING" ;;\n'
             '  dump) case "$2" in *baseline*) printf \'%s\\n\' "$STUB_BASELINE" ;; esac ;;\nesac\nexit 0\n')
         (tools / "bin" / "cosmic-ray").chmod(0o755)
-        from progon import state as state_module
-        # The kept state of an earlier --full --baseline run; its fingerprint is of another version of the sources.
+        names = ("cosmic-ray-session.sqlite", "cosmic-ray-files.json")
         kept_dir = Path(os.environ["PROGON_HOME"]) / "state" / "demo" / "mutation"
         kept_dir.mkdir(parents=True)
-        for name in ("cosmic-ray-session.sqlite", "cosmic-ray-files.json"):
+
+        def run(case, args):
+            """Prepare the run and execute its generated runner script with `cosmic-ray` stubbed; returns the work
+            directory."""
+            profile, tool, selection, _ = self.resolve(*args)
+            profile.options["install"] = ""
+            run_dir = orchestrate.prepare(load_config(), profile, tool, selection, cli._parse_run_args(args)[0])
+            work = self.root / ("work-%s" % case)
+            paths = script.Paths(repo=str(run_dir / "src"), results=str(work / "results"), scratch=str(work / "W"))
+            (work / "run.sh").parent.mkdir(parents=True)
+            (work / "run.sh").write_text(script.generate(profile, tool, selection, run_dir.name, "cosmic-ray",
+                                                         paths=paths))
+            env = dict(os.environ, PATH="%s:%s" % (tools / "bin", os.environ["PATH"]),
+                       PYTHONPATH=str(tools / "lib"), STUB_LOG=str(work / "log"), STUB_INIT=str(fresh),
+                       STUB_SEEN=str(work / "seen.json"), STUB_QUERY=query, STUB_PENDING=pending,
+                       STUB_MEASURE=str(tools / "measure.py"),
+                       STUB_BASELINE=json.dumps(json.loads((fixture / "baseline.jsonl").read_text())))
+            result = subprocess.run(["sh", str(work / "run.sh")], env=env, capture_output=True, text=True,
+                                    timeout=120, cwd=str(run_dir / "src"))
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            return work
+
+        # stale: the kept state of an earlier run, its fingerprint of another version of the sources
+        for name in names:
             shutil.copyfile(fixture / name, kept_dir / name)
-        for case in ("baseline", "stale", "none"):
+        cases = [("stale", ["--full", "--baseline"]), ("none", ["--full"]), ("baseline", ["--full", "--baseline"])]
+        fresh_fingerprint = None
+        for case, args in cases:
             with self.subTest(case=case):
-                before = {n: (kept_dir / n).read_bytes() for n in ("cosmic-ray-session.sqlite", "cosmic-ray-files.json")}
-                args = ["--full"] if case == "none" else ["--full", "--baseline"]
-                profile, tool, selection, _ = self.resolve(*args)
-                run_dir = orchestrate.prepare(load_config(), profile, tool, selection, cli._parse_run_args(args)[0])
-                src = run_dir / "src"
-                work = self.root / ("work-%s" % case)
-                for name in ("W", "P", "results/progon", "state"):
-                    (work / name).mkdir(parents=True)
-                (work / "P" / "prepare.env").write_text("")
-                state_dir = None
-                if state_module.files(tool, profile, selection):  # as the runner decides it
-                    state_dir = str(work / "state")
-                    for name in ("cosmic-ray-session.sqlite", "cosmic-ray-files.json"):  # the runner's copy
-                        shutil.copyfile(src / ".progon-run" / "state" / name, work / "state" / name)
-                    if case == "baseline":
-                        # The kept session measured this very tree: its fingerprint is the one the run computes.
-                        with contextlib.redirect_stdout(io.StringIO()):
-                            cosmic_ray_run.fingerprint(str(src), str(src / ".progon-run" / "cosmic-ray-settings.json"),
-                                                       str(work / "P" / "prepare.env"),
-                                                       str(work / "state" / "cosmic-ray-files.json"))
-                paths = script.Paths(repo=str(src), results=str(work / "results"), scratch=str(work / "W"))
-                fragment = tool.test_fragment(profile, selection, script.test_context(profile, "cosmic-ray", paths,
-                                                                                      state_dir=state_dir))
-                seen = work / "seen.json"
-                env = dict(os.environ, PATH="%s:%s" % (tools / "bin", os.environ["PATH"]),
-                           PYTHONPATH=str(tools / "lib"), STUB_LOG=str(work / "log"), STUB_INIT=str(fresh),
-                           STUB_SEEN=str(seen), STUB_QUERY=query, STUB_PENDING=pending,
-                           STUB_BASELINE=json.dumps(json.loads((fixture / "baseline.jsonl").read_text())))
-                subprocess.run(["sh", "-c", "set -u; W=%s; P=%s; cd %s\n%s" % (work / "W", work / "P", src, fragment)],
-                               env=env, capture_output=True, timeout=60, check=True)
-                self.assertEqual((work / "log").read_text().split(), ["baseline", "dump", "init", "exec", "dump"])
-                carried, waiting = [sorted(tuple(r) for r in rows) for rows in json.loads(seen.read_text())]
+                if case == "baseline":
+                    # The kept session with the fingerprint a run of this very tree wrote (the stale run's).
+                    (kept_dir / "cosmic-ray-files.json").write_bytes(fresh_fingerprint)
+                before = {n: (kept_dir / n).read_bytes() for n in names}
+                work = run(case, args)
+                calls = (work / "log").read_text().split()
+                self.assertLess(calls.index("baseline"), calls.index("exec"))  # the run without a mutation first
+                carried, waiting = [sorted(tuple(r) for r in rows) for rows in
+                                    json.loads((work / "seen.json").read_text())]
                 if case == "baseline":
                     self.assertEqual(carried, kept_killed)  # every kept Killed result, before exec runs anything
                 else:
                     self.assertEqual(carried, [])  # another tree (stale) or no opt-in: nothing carried
-                self.assertIn(tuple(survived[:2]), waiting)  # the kept survivor is measured again
-                self.assertEqual({n: (kept_dir / n).read_bytes() for n in before}, before)  # the kept files stay
+                self.assertIn(tuple(survived[:2]), waiting)  # the kept survivor is measured again ...
+                self.assertEqual({n: (kept_dir / n).read_bytes() for n in names}, before)  # the kept files stay
+                state = work / "results" / "progon" / "state"
+                if case == "none":
+                    self.assertFalse(state.exists())
+                    continue
+                with sqlite3.connect(state / "cosmic-ray-session.sqlite") as connection:
+                    measured = connection.execute(
+                        "select r.test_outcome from work_results r join mutation_specs s on s.job_id = r.job_id "
+                        "where s.start_pos_row = ? and s.operator_name = ? and r.job_id like 'new-%'",
+                        survived[:2]).fetchall()
+                self.assertEqual(measured, [("SURVIVED",)])  # ... under its new job id, by exec
+                if case == "stale":
+                    fresh_fingerprint = (state / "cosmic-ray-files.json").read_bytes()
 
     def test_baseline_for_mutmut_is_refused(self):
         self.sample("mutmut")

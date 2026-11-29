@@ -191,20 +191,25 @@ def project_config(profile, files):
     return None, None
 
 
-def read_project_config(name, path):
-    """The settings of the project config `name` (local `path`); UsageError for YAML (progon has no YAML reader) or
-    a file that is not JSON: progon has to turn the config's own baseline off in every run, and its since in most."""
+def read_project_config(name, path, text=False):
+    """The settings of the project config `name` (local `path`), with its text when `text`; UsageError for YAML
+    (progon has no YAML reader), a file that is not JSON or cannot be read: progon has to turn the config's own
+    baseline off in every run, and its since in most."""
     try:
         if not name.endswith(".json"):
             raise ValueError("a YAML config, which progon cannot read")
-        section = config_section(read_json_config(Path(path).read_text(encoding="utf-8")))
+        try:
+            content = Path(path).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            raise ValueError("it cannot be read: %s" % (exc.strerror if isinstance(exc, OSError) else exc)) from None
+        section = config_section(read_json_config(content))
         if section is None:
             raise ValueError("not a Stryker.NET config object")
     except ValueError as exc:
         raise UsageError("%s: progon turns the config's own baseline (and in diff and --full runs its since) off for "
                          "the run and cannot read it (%s); give it as stryker-config.json (comments are fine)"
                          % (name, exc)) from None
-    return section
+    return (section, content) if text else section
 
 
 class StrykerNetAdapter(MutationAdapter):
@@ -222,6 +227,10 @@ class StrykerNetAdapter(MutationAdapter):
                        for name in OWN_MODE_OPTIONS):
                     fail(key, "%s is progon's to choose: `--since REF` on the command line, `--full --baseline` for a "
                               "baseline" % argument.split(":", 1)[0].split("=", 1)[0])
+        for names in (CONFIG_OPTION, TEST_PROJECT_OPTION):
+            if option_values(result["command"], names)[0]:
+                fail("command", "%s belongs in options.args, where progon reads it (the config progon changes, the test "
+                                "projects whose files are not the product's)" % names[0])
         return result
 
     def check_mode(self, selection, profile):
@@ -234,7 +243,8 @@ class StrykerNetAdapter(MutationAdapter):
             for key in ("args", "command"):
                 if option_values(profile.options[key], MUTATE_OPTION)[0]:
                     raise UsageError("stryker-net: mutate is chosen by progon in diff and target runs; remove --mutate "
-                                     "from options.%s, or use --full (or name the files in selection.default)" % key)
+                                     "from options.%s and move its patterns to selection.default or the config's "
+                                     "mutate, or run with --full" % key)
 
     def snapshot_extras(self, profile, selection, src):
         """The project's Stryker.NET config as progon's run needs it, and the check of the files a diff run names by
@@ -250,8 +260,7 @@ class StrykerNetAdapter(MutationAdapter):
         The spans were counted on the files as they were when the run was planned (`span_sums`, POSIX cksum): the
         snapshot must hold those very files, and the test fragment checks again after `prepare`.
         """
-        sums = (selection.get("since") or {}).get("span_sums") or {}
-        for path, expected in sums.items():
+        for path, expected in _part_sums(selection).items():
             if "%d %d" % posix_cksum((Path(src) / path).read_bytes()) != expected:
                 raise UsageError("stryker-net: %s changed while the run was prepared; start it again" % path)
         files = {name: Path(src) / name for name in _snapshot_names(src)}
@@ -260,11 +269,10 @@ class StrykerNetAdapter(MutationAdapter):
             return {}
         managed = selection.get("mode") in ("diff", "full")
         keep_since = not managed and (profile.options["config_since"] != "off" or bool(selection.get("since")))
-        section = read_project_config(name, path)
+        section, content = read_project_config(name, path, text=True)
         if keep_since and "baseline" not in section:
             return {}  # nothing to change
-        extras = {NO_SINCE_CONFIG: without_since(Path(path).read_text(encoding="utf-8"), name, since=keep_since,
-                                                 baseline=False)}
+        extras = {NO_SINCE_CONFIG: without_since(content, name, since=keep_since, baseline=False)}
         selection["config_file"] = "/work/repo/.progon-run/" + NO_SINCE_CONFIG  # for test_fragment
         return extras
 
@@ -284,38 +292,46 @@ class StrykerNetAdapter(MutationAdapter):
         return result, notes
 
     def changed_sources(self, since, profile):
-        """{repository-relative file: changed line ranges} of the changed source files of the product: not under
-        obj/ or bin/, in a project (a file no project file lies above is compiled by none; without any project file
-        in the sources nothing can be told and every file counts), and not in a test project (`test_project_dirs`).
+        """{repository-relative file: changed line ranges} of the changed `.cs`/`.fs` files that may be the product's:
+        not under obj/ or bin/ and not known to be a test project's. Which project compiles a file is Stryker.NET's
+        to decide (a project may compile a file outside its directory, `<Compile Include="../Shared/X.cs">`, and two
+        projects may share a directory): a file is left out only when its directory's nearest project file is the
+        only one there and is a test project (`test_project_dirs`); every other file is a candidate Stryker.NET's
+        mutate filter takes or leaves.
 
         The whole change set (already narrowed to `since_paths`), not only the workdir: Stryker.NET runs in the
         test project, and the project it mutates is next to it. A file whose lines were only removed has no range.
         """
         local = _local_files(profile)
-        projects = _project_dirs(local)
+        projects = _project_counts(local)
         tests = test_project_dirs(profile, local)
         found = {}
         for path, ranges in since["changes"].items():
             owner = _owner(path, projects)
-            if (path.endswith(SOURCE_EXTENSIONS) and not set(path.split("/")) & BUILD_DIRS
-                    and (owner is not None or not projects) and owner not in tests and ranges):
-                found[path] = ranges
+            if not (path.endswith(SOURCE_EXTENSIONS) and ranges) or set(path.split("/")) & BUILD_DIRS:
+                continue
+            if owner is not None and projects[owner] == 1 and owner in tests:
+                continue  # certainly a test project's file
+            found[path] = ranges
         return found
 
     def apply_since(self, selection, since, profile):
-        """A diff run without named targets (the default, or `--since REF`): each changed source file of the product
-        with `{a..b}` spans of its changed lines, so Stryker.NET's mutate filter keeps only the mutants that lie
-        inside them, whatever else changed (a test project's `.csproj` widens nothing).
+        """A diff run without named targets (the default, or `--since REF`): each candidate (`changed_sources`) with
+        `{a..b}` spans of its changed lines, absolute in the run, so Stryker.NET's mutate filter keeps only the mutants
+        that lie inside them in the project it mutates, whatever else changed (a test project's `.csproj` widens
+        nothing).
 
-        The profile's `selection.default` (repository-relative, as progon anchors it) and the `mutate` of the project
-        config (matched as Stryker.NET matches it: the full path and the path relative to the file's project) limit
-        it: only files they take, only the parts of the spans their ranged includes allow, never the parts their
-        exclusions name. A command-line `--mutate` replaces the config's list, so the config's exclusions go with
-        the spans. Named targets with `--since REF`: Stryker.NET's own `--since:` (files)."""
+        Includes limit it as Stryker.NET would: the profile's `selection.default` (repository-relative, as progon
+        anchors it) and the config's `mutate` (the full path, or the path from the project that compiles the file;
+        when that project is not known, from any project of the sources) take the files, and their ranged includes
+        cut the spans to where both allow. Exclusions go to Stryker.NET as they are, with the spans (a command-line
+        `--mutate` replaces the config's list, so progon passes the config's exclusions too): a candidate or a span
+        is dropped beforehand only when an exclusion certainly covers it whole. Named targets with `--since REF`:
+        Stryker.NET's own `--since:` (files)."""
         sources = self.changed_sources(since, profile)
         if not sources:
-            raise NothingToMutate("%s: no changed or added %s source lines of the product since %s (obj/, bin/, files "
-                                  "outside a project and the test projects left out)"
+            raise NothingToMutate("%s: no changed or added %s source lines that may be the product's since %s (obj/, "
+                                  "bin/ and the test projects left out)"
                                   % (self.name, "/".join(SOURCE_EXTENSIONS), since["ref"]))
         if selection.get("mode") == "targets":
             includes = [CHARACTER_SPAN_RE.sub("", t) for t in selection["targets"] if not t.startswith("!")]
@@ -330,27 +346,27 @@ class StrykerNetAdapter(MutationAdapter):
         if name is not None:
             config_mutate = [p for p in read_project_config(name, path).get("mutate") or [] if isinstance(p, str)]
         profile_patterns = list(selection["targets"])
-        projects = _project_dirs(local)
+        projects = _project_counts(local)
         targets, weights, sums = [], {}, {}
         for path, ranges in sorted(sources.items()):
-            owner = _owner(path, projects)
-            scopes = [(profile_patterns, (path,)),
-                      (config_mutate, ("/work/repo/" + path, path[len(owner) + 1:] if owner else path))]
-            if not all(_takes(patterns, names) for patterns, names in scopes):
+            certain, possible = _config_names(path, projects)
+            scopes = [(profile_patterns, (path,), (path,)), (config_mutate, certain, possible)]
+            if not all(_takes(patterns, sure, maybe) for patterns, sure, maybe in scopes):
                 continue  # out of scope: its lines are never read (a file that is not text may lie there)
             try:
-                allowed = [_span_numbers(character_span(local[path], first, last)) for first, last in ranges]
-            except (KeyError, ValueError) as exc:
+                data = Path(local[path]).read_bytes()
+                allowed = [_span_numbers(span) for span in character_spans(data, ranges)]
+            except (KeyError, OSError, ValueError) as exc:
                 raise UsageError("%s: the changed lines of %s cannot be told to Stryker.NET as character spans (%s); "
                                  "name the file as a target, or run with --full" % (self.name, path, exc)) from None
-            for patterns, names in scopes:
-                allowed = _cut(allowed, patterns, names)
+            for patterns, sure, maybe in scopes:
+                allowed = _covered_out(_cut(allowed, patterns, maybe), patterns, sure)
             if not allowed:
                 continue
             target = path + "".join("{%d..%d}" % span for span in allowed)
             targets.append(target)
             weights[target] = sum(last - first + 1 for first, last in ranges)
-            sums[path] = "%d %d" % posix_cksum(Path(local[path]).read_bytes())
+            sums[path] = "%d %d" % posix_cksum(data)  # the very bytes the spans were counted on
         if not targets:
             raise NothingToMutate("%s: none of the changed source lines since %s is in what the profile's "
                                   "selection.default and the config's mutate take (changed: %s)"
@@ -419,8 +435,8 @@ class StrykerNetAdapter(MutationAdapter):
         for pattern in (selection.get("since") or {}).get("passthrough") or []:
             argv += ["--mutate", pattern]  # the config's exclusions, which a command-line --mutate would drop
         argv += args
-        sums = (selection.get("since") or {}).get("span_sums") or {}
-        for path in sorted({t.split("{", 1)[0] for t in selection["targets"] if not t.startswith("!")} & set(sums)):
+        sums = _part_sums(selection)
+        for path in sorted(sums):
             # The spans of this part were counted on the file as uploaded: a file `prepare` rewrote would put them on
             # other code. Only the files of this part's spans are checked.
             lines.append("if [ \"$(cksum < %s | awk '{ print $1, $2 }')\" != %s ]; then printf 'progon: prepare "
@@ -507,9 +523,34 @@ def _snapshot_names(src):
 PROJECT_FILES = (".csproj", ".fsproj")
 
 
-def _project_dirs(files):
-    """The repository-relative directories ("" for the root) that hold a project file."""
-    return {posixpath.dirname(name) for name in files if name.endswith(PROJECT_FILES)}
+def _project_counts(files):
+    """{repository-relative directory ("" for the root): how many project files it holds}."""
+    counts = {}
+    for name in files:
+        if name.endswith(PROJECT_FILES):
+            directory = posixpath.dirname(name)
+            counts[directory] = counts.get(directory, 0) + 1
+    return counts
+
+
+def _config_names(path, projects):
+    """(the names Stryker.NET certainly matches the config's mutate against, the names it may): the full path, and
+    the path from the project that compiles the file. That project is known for certain only when the file's nearest
+    project directory holds one project file; otherwise the path from any project directory of the sources may be
+    the one (a linked `<Compile Include>`, two projects in a directory)."""
+    full = "/work/repo/" + path
+    owner = _owner(path, projects)
+    if owner is not None and projects[owner] == 1:
+        relative = path[len(owner) + 1:] if owner else path
+        return (full, relative), (full, relative)
+    return (full,), (full,) + tuple(sorted({posixpath.relpath(path, d or ".") for d in projects}))
+
+
+def _part_sums(selection):
+    """The checksums of the files whose spans are this selection's (a part's own, not its group's)."""
+    sums = (selection.get("since") or {}).get("span_sums") or {}
+    own = {t.split("{", 1)[0] for t in selection.get("targets") or [] if not t.startswith("!")}
+    return {path: value for path, value in sums.items() if path in own}
 
 
 def _owner(path, projects):
@@ -589,38 +630,35 @@ def _pattern_spans(pattern):
     return [_span_numbers(t) for t in re.findall(r"\{\d+\.\.\d+\}", pattern)]
 
 
-def _takes(patterns, names):
-    """Whether the mutate `patterns` take a file known by `names` at all: with includes, one of them matches; no
-    exclusion without spans matches."""
+def _takes(patterns, certain, possible):
+    """Whether the mutate `patterns` may take a file Stryker.NET certainly knows by the names `certain`, and maybe by
+    `possible`: no exclusion without spans matches a certain name, and without includes or with one matching a
+    possible name."""
     includes = [p for p in patterns if not p.startswith("!")]
-    if any(p.startswith("!") and not CHARACTER_SPAN_RE.search(p) and any(glob_matches(p, n) for n in names)
+    if any(p.startswith("!") and not CHARACTER_SPAN_RE.search(p) and any(glob_matches(p, n) for n in certain)
            for p in patterns):
         return False
-    return not includes or any(glob_matches(p, n) for p in includes for n in names)
+    return not includes or any(glob_matches(p, n) for p in includes for n in possible)
 
 
 def _cut(spans, patterns, names):
-    """The parts of `spans` (character intervals of one file `_takes` accepted) the mutate `patterns` allow: cut to
-    the spans of the matching includes when all of them have spans, less the spans of the matching exclusions."""
+    """`spans` (character intervals of one file `_takes` accepted) cut to the spans of the includes that match it
+    (`names`) when every one of them has spans: Stryker.NET keeps a mutant inside an include's span and a changed
+    line's span, which is a mutant inside their intersection."""
     matching = [p for p in patterns if not p.startswith("!") and any(glob_matches(p, n) for n in names)]
     if matching and all(CHARACTER_SPAN_RE.search(p) for p in matching):
         allowed = [s for p in matching for s in _pattern_spans(p)]
         spans = sorted({(max(a, c), min(b, d)) for a, b in spans for c, d in allowed if max(a, c) < min(b, d)})
-    for pattern in patterns:
-        if pattern.startswith("!") and CHARACTER_SPAN_RE.search(pattern) and any(glob_matches(pattern, n)
-                                                                                   for n in names):
-            for low, high in _pattern_spans(pattern):
-                pieces = []
-                for a, b in spans:
-                    if high <= a or b <= low:
-                        pieces.append((a, b))
-                        continue
-                    if a < low:
-                        pieces.append((a, low))
-                    if high < b:
-                        pieces.append((high, b))
-                spans = pieces
     return spans
+
+
+def _covered_out(spans, patterns, names):
+    """`spans` without those one ranged exclusion matching the file (`names`) holds whole: Stryker.NET would drop
+    every mutant in them. An exclusion is never subtracted from a span: a mutant that only overlaps it stays
+    Stryker.NET's (it passes the exclusion on)."""
+    exclusions = [s for p in patterns if p.startswith("!") and CHARACTER_SPAN_RE.search(p)
+                  and any(glob_matches(p, n) for n in names) for s in _pattern_spans(p)]
+    return [(a, b) for a, b in spans if not any(low <= a and b <= high for low, high in exclusions)]
 
 
 def _crc_table():
@@ -694,8 +732,13 @@ def character_span(path, first, last):
     inside the span. Lines end at `\n`, as git and editors number them. ValueError when the range is not lines of
     the file, or the file is not text Stryker.NET reads the same way.
     """
-    targets_module.check_line_range(first, last)
-    data = Path(path).read_bytes()
+    return character_spans(Path(path).read_bytes(), [(first, last)])[0]
+
+
+def character_spans(data, ranges):
+    """The spans (`character_span`) of the line `ranges` [(first, last)] of a file's bytes `data`, read once."""
+    for first, last in ranges:
+        targets_module.check_line_range(first, last)
     mark, encoding = next(((m, name) for m, name in BYTE_ORDER_MARKS if data.startswith(m)), (b"", "utf-8"))
     try:
         text = data[len(mark):].decode(encoding)
@@ -705,12 +748,15 @@ def character_span(path, first, last):
     lines = text.split("\n")
     if lines[-1] == "":
         lines.pop()  # the line break of the last line ends it, it starts no line
-    targets_module.check_line_range(first, last, len(lines))
     units = [_utf16_units(line) + 1 for line in lines]  # with the line's \n
-    if not text.endswith("\n"):
+    if not text.endswith("\n") and units:
         units[-1] -= 1
-    start = sum(units[:first - 1])
-    return "{%d..%d}" % (start, start + sum(units[first - 1:last]))
+    spans = []
+    for first, last in ranges:
+        targets_module.check_line_range(first, last, len(lines))
+        start = sum(units[:first - 1])
+        spans.append("{%d..%d}" % (start, start + sum(units[first - 1:last])))
+    return spans
 
 
 def _utf16_units(text):

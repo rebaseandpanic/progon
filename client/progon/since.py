@@ -140,19 +140,46 @@ def compute(profile, ref, secret=None, only=None):
                          "name another base with --since REF, or run with --full" % (ref, repo))
     base = fork.stdout.decode().strip()
     in_snapshot = set(n for n in list_files(repo) if not excluded(n, source["exclude"]))
+    # --no-renames: a moved file's old path is part of the change too, so the base keeps the file there.
+    tracked = [n for n in _git(repo, "diff", "--relative", "--no-renames", "--name-only", "-z", base).decode(
+        errors="surrogateescape").split("\0") if n]
     untracked = [n for n in _git(repo, "ls-files", "-z", "--others", "--exclude-standard").decode(
         errors="surrogateescape").split("\0") if n]
+    changed = sorted(n for n in tracked if n in in_snapshot or not (repo / n).exists() and not excluded(n, source["exclude"]))
     new_files = sorted(n for n in untracked if n in in_snapshot)
-    # The new files of the snapshot go into a copy of the index as intent-to-add, so git's diff sees them as files
-    # of the working tree: a file moved with plain `mv` (its old path gone, its new one untracked) is then a rename
-    # with only its edited lines, as after `git mv`. The repository's own index is never written.
+    if only is not None:
+        changed = [n for n in changed if n in only]
+        new_files = [n for n in new_files if n in only]
+    moved = _plain_moves(repo, base, [n for n in changed if not (repo / n).exists()], new_files)
+    with _intent_to_add_index(repo, sorted(moved)) as env:
+        return _compute(repo, ref, base, changed, new_files, moved, secret, env)
+
+
+def _plain_moves(repo, base, gone, new_files):
+    """{new path: (old path, identical)} of the files moved with plain `mv` (the old path gone, the new one
+    untracked) that git takes for renames, found in a temporary index where the new files are intent-to-add; the
+    repository's own index is never written. A new file git does not pair with a gone one stays a new file."""
+    if not gone or not new_files:
+        return {}
     with _intent_to_add_index(repo, new_files) as env:
-        return _compute(repo, source, ref, base, in_snapshot, only, secret, env)
+        out = _git(repo, "diff", "--relative", "--find-renames", "--name-status", "-z", base, "--", *gone, *new_files,
+                   env=env).decode(errors="surrogateescape").split("\0")
+    pairs, index = {}, 0
+    while index < len(out) and out[index]:
+        status = out[index]
+        if status.startswith(("R", "C")):
+            old, new = out[index + 1], out[index + 2]
+            if status.startswith("R") and old in gone and new in new_files:
+                pairs[new] = (old, status == "R100")
+            index += 3
+        else:
+            index += 2
+    return pairs
 
 
 class _intent_to_add_index:
     """A temporary copy of the repository's index with `names` added as intent-to-add; the environment that points
-    git at it ({} when there is nothing to add). Removed on exit."""
+    git at it ({} when there is nothing to add). Removed on exit, and when making it fails."""
 
     def __init__(self, repo, names):
         self.repo, self.names, self.path = repo, names, None
@@ -166,12 +193,16 @@ class _intent_to_add_index:
         index = (self.repo / index) if not os.path.isabs(index) else index
         handle, self.path = tempfile.mkstemp(prefix="progon-index-")
         os.close(handle)
-        if os.path.exists(index):
-            shutil.copyfile(index, self.path)
-        else:
-            os.unlink(self.path)  # git makes an empty index there
-        env = {"GIT_INDEX_FILE": self.path}
-        _git(self.repo, "add", "--intent-to-add", "--", *self.names, env=env)
+        try:
+            if os.path.exists(index):
+                shutil.copyfile(index, self.path)
+            else:
+                os.unlink(self.path)  # git makes an empty index there
+            env = {"GIT_INDEX_FILE": self.path}
+            _git(self.repo, "add", "--intent-to-add", "--", *self.names, env=env)
+        except BaseException:
+            self.__exit__()
+            raise
         return env
 
     def __exit__(self, *exc):
@@ -179,18 +210,7 @@ class _intent_to_add_index:
             os.unlink(self.path)
 
 
-def _compute(repo, source, ref, base, in_snapshot, only, secret, env):
-    # --no-renames: a moved file's old path is part of the change too, so the base keeps the file there.
-    tracked = [n for n in _git(repo, "diff", "--relative", "--no-renames", "--name-only", "-z", base, env=env).decode(
-        errors="surrogateescape").split("\0") if n]
-    untracked = [n for n in _git(repo, "ls-files", "-z", "--others", "--exclude-standard", env=env).decode(
-        errors="surrogateescape").split("\0") if n]
-    changed = sorted(n for n in tracked if n in in_snapshot or not (repo / n).exists() and not excluded(n, source["exclude"]))
-    new_files = sorted(n for n in untracked if n in in_snapshot)
-    if only is not None:
-        changed = [n for n in changed if n in only]
-        new_files = [n for n in new_files if n in only]
-
+def _compute(repo, ref, base, changed, new_files, moved, secret, env):
     if secret is not None:
         _refuse_secret_files(repo, changed + new_files, secret)
     patch = b""
@@ -199,11 +219,10 @@ def _compute(repo, source, ref, base, in_snapshot, only, secret, env):
     removed = {}
     renames = {}
     if changed:
-        patch += _git(repo, "diff", "--relative", "--no-renames", "--binary", "--full-index", base, "--", *changed,
-                      env=env)
+        patch += _git(repo, "diff", "--relative", "--no-renames", "--binary", "--full-index", base, "--", *changed)
         # The lines git reports in the repository: a moved file counts only its edited lines.
         unified = _git(repo, "-c", "core.quotePath=false", "diff", "--relative", "--find-renames", "--unified=0",
-                       "--no-color", "--no-ext-diff", base, "--", *changed, env=env)
+                       "--no-color", "--no-ext-diff", base, "--", *changed, *sorted(moved), env=env)
         old_path = current = None
         for raw in unified.split(b"\n"):
             if raw.startswith(b"--- "):
@@ -227,9 +246,13 @@ def _compute(repo, source, ref, base, in_snapshot, only, secret, env):
                         removed.setdefault(current, []).append([old_path, old_first, old_first + old_count - 1])
     for name in new_files:
         patch += _git(repo, "diff", "--binary", "--full-index", "--no-index", "--", "/dev/null", name, ok=(0, 1))
+        if name in moved and (moved[name][1] or name in changes):
+            continue  # its edited lines came with its rename (none for a file moved as it was)
+        # A new file, or a moved one git shows no lines of (a file it takes for binary): the whole file.
         with open(repo / name, "rb") as handle:
             lines = len(text_lines(handle.read())) or 1  # text after the last line break is a line too
         changes[name] = [[1, lines]]
+    renames.update((new, old) for new, (old, _) in moved.items())
     return {"ref": ref, "base": base, "changes": changes, "deletions": deletions, "removed": removed, "patch": patch,
             "changed": changed, "files": changed + new_files, "renames": renames}
 

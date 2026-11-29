@@ -823,6 +823,19 @@ class StrykerNetBaselineScriptTest(ScriptCase):
                     self.assertEqual(stages[-1], ["test", "done", "1"])
                     self.assertIn("sub/B.cs", (self.root / "results" / "stryker-net" / "stream.log").read_text())
 
+    def test_a_part_checks_at_the_snapshot_only_the_files_of_its_own_spans(self):
+        from progon.adapters.stryker_net import posix_cksum
+        from progon.errors import UsageError
+        (self.root / "repo" / "sub" / "A.cs").write_bytes(b"class A {}\n")
+        (self.root / "repo" / "sub" / "B.cs").write_bytes(b"class B { int changed; }\n")
+        sums = {"sub/A.cs": "%d %d" % posix_cksum(b"class A {}\n"), "sub/B.cs": "%d %d" % posix_cksum(b"class B {}\n")}
+        part_a = {"targets": ["sub/A.cs{0..11}", "!sub/B.cs"], "mode": "diff", "since": {"span_sums": sums}}
+        self.assertEqual(self.adapter.snapshot_extras(NetProfile(self.tool), part_a, self.root / "repo"), {})
+        part_b = {"targets": ["sub/B.cs{0..11}"], "mode": "diff", "since": {"span_sums": sums}}
+        with self.assertRaises(UsageError) as caught:
+            self.adapter.snapshot_extras(NetProfile(self.tool), part_b, self.root / "repo")
+        self.assertIn("sub/B.cs", str(caught.exception))
+
     def test_a_file_that_changed_after_the_spans_were_counted_is_refused_at_the_snapshot(self):
         from progon.adapters.stryker_net import posix_cksum
         from progon.errors import UsageError

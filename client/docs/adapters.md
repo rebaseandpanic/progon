@@ -38,6 +38,7 @@ live polling, the summary, `progon show`, exit codes. The result model is
 | `progress_awk()` | script generation | an awk program for live progress, or `None` |
 | `collect(report_dir, options, selection)` | after the run, locally | `(tests, stages, mutation)` |
 | `check_targets(selection, profile, files, hidden)` | mutation adapters, at the command line and in `progon check` | `(selection, notes)`; raise `UsageError` for a target that matches nothing in the snapshot |
+| `check_mode(selection, profile)` | mutation adapters, every run, right after the mode is known and before targets are checked and any diff is computed | raise `UsageError` for what the profile's options would change of the run's mode (`selection["mode"]`: `"diff"`, `"targets"` or `"full"`); default nothing |
 | `apply_since(selection, since, profile)` | mutation adapters, `--since` | the selection aimed at the change |
 | `split_units(selection, profile, explicit, since, files)` | mutation adapters, `--split` | `[(target, weight)]` to divide; raise `UsageError` when the units are not known without the tool |
 | `enumerate_units(selection, profile, files)` | mutation adapters, `--split` without targets and without `--since` | the default units, or `UsageError` (the default) |

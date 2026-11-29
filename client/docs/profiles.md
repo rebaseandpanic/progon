@@ -775,26 +775,32 @@ Notes per tool:
   and a changed test `.csproj` add nothing (Stryker.NET's own `--since` mutates every mutant of a
   changed file, and all of them when a non-C# file of the test project changed); a mutant whose
   node reaches past the changed lines (a removed block around them) is not kept, and lines that
-  were only removed select nothing. The profile's `selection.default` and the `mutate` of the project
-  config limit the diff: only the files they take, only the parts of the spans a ranged include allows,
-  never the parts a ranged exclusion names (an exclusion without spans drops its files). The profile's
-  patterns are matched against the repository-relative path, as progon anchors targets; the config's
-  as Stryker.NET matches them, against the full path (`/work/repo/...`) and the path relative to the
-  file's project. A file no project file lies above is compiled by no project and is left out. The
-  config's exclusions go to Stryker.NET with the spans (a command-line `--mutate`, which progon passes,
-  replaces the config's own list). The test projects are the args' `--test-project` (which replace the
-  config's list, as in Stryker.NET), else the config's `test-projects`, else `workdir` when its project
-  file lies directly in it; a file of a test project (its nearest project file is one of them) is never
-  mutated; without any every project's file counts as the product's. The spans are counted on the files
-  as the run was planned and recorded as POSIX `cksum`s: the snapshot must hold those very files, and
-  a part's file that `prepare` rewrites stops that part before Stryker.NET starts (exit 1, the file
-  named). A changed file whose character offsets cannot be read (not valid text) is a usage error.
+  were only removed select nothing. Which project compiles a file is Stryker.NET's to decide (a
+  project may compile a file outside its directory with `<Compile Include="../Shared/X.cs">`, two
+  projects may share a directory): every changed `.cs`/`.fs` file outside obj/ and bin/ is a candidate,
+  except a file that certainly is a test project's (the nearest project file of its directory is the only
+  one there and is a test project), and Stryker.NET mutates the candidates its project compiles. The test
+  projects are the args' `--test-project` (which replace the config's list, as in Stryker.NET), else the
+  config's `test-projects`, else `workdir` when its project file lies directly in it. The profile's
+  `selection.default` and the `mutate` of the project config limit the diff: only the files their
+  includes take, and the spans cut to where a ranged include allows. The profile's patterns are matched
+  against the repository-relative path, as progon anchors targets; the config's as Stryker.NET matches
+  them, against the full path (`/work/repo/...`) and the path from the project that compiles the file
+  (when that is not certain, from any project of the sources). Exclusions, of the profile and of the
+  config, go to Stryker.NET as they are, with the spans (a command-line `--mutate`, which progon
+  passes, replaces the config's own list): a mutant that only overlaps an excluded span stays, as in
+  Stryker.NET; progon drops a file or a span beforehand only when an exclusion holds it whole. The
+  spans are counted on the files as the run was planned and recorded as POSIX `cksum`s of the same
+  bytes: the snapshot must hold those very files, and a part's file that `prepare` rewrites stops that
+  part before Stryker.NET starts (exit 1, the file named); each part checks only its own files. A
+  changed file whose character offsets cannot be read (not valid text) is a usage error.
   With named targets, `--since` stays Stryker.NET's `--since:` against the base (file granularity, git
   in the image). What decides the run's files is progon's in a diff run and a run of named targets:
   `--mutate`/`-m` in `options.args` or `options.command` is refused there (`--full` takes it), and
   `--since` and `--with-baseline` are refused in them always (`--since REF` on progon's command line,
-  `--full --baseline`). The project config is the one Stryker.NET reads: `--config-file` (any of its
-  forms) of `args`, else the first of `stryker-config.json`, `.yml`, `.yaml` in `workdir`; JSON with
+  `--full --baseline`); `--config-file` and `--test-project` belong in `options.args`, where progon reads
+  them, and are refused in `options.command`. The project config is the one Stryker.NET reads:
+  `--config-file` (any of its forms) of `args`, else the first of `stryker-config.json`, `.yml`, `.yaml` in `workdir`; JSON with
   comments is read as Stryker.NET reads it. progon runs Stryker.NET with a copy of it: its own `baseline`
   left out unless the run is `--full --baseline` (progon passes `--with-baseline` then), and in a diff
   run without named targets and in a `--full` run also its own `since` turned off, so they neither
