@@ -350,7 +350,29 @@ class CollectNextestTest(unittest.TestCase):
             (directory / "doctests.log").write_text(text[:text.index("   Doc-tests words")])
             return directory
 
+        def corrupt_build(case):
+            # the first line cut: build-finished and the exits all there
+            directory = self.copy_of(case)
+            lines = (directory / "build.json").read_text().splitlines(True)
+            (directory / "build.json").write_text(lines[0][:len(lines[0]) // 2] + "\n" + "".join(lines[1:]))
+            return directory
+
+        def cut_ignored(case):
+            directory = self.copy_of(case)
+            text = (directory / "ignored.txt").read_text()
+            (directory / "ignored.txt").write_text(text.splitlines(True)[0])
+            return directory
+
+        def no_metadata(case):
+            # without cargo's metadata, and one crate's doctests gone: the crates expected are not known
+            directory = drop_doctests_block(case)
+            (directory / "metadata.json").unlink()
+            return directory
+
         cases = {"no build JSON": (without("nextest-doc-only", "build.json"), ["build"]),
+                 "a build JSON line cut": (corrupt_build("nextest-doc-only"), ["build"]),
+                 "a list of the ignored tests cut": (cut_ignored("nextest-full"), ["collection"]),
+                 "no metadata": (no_metadata("nextest-doc-only"), ["collection"]),
                  "a build JSON without its end": (cut_build("nextest-doc-only"), ["build"]),
                  "no list of the ignored tests": (without("nextest-full", "ignored.txt"), ["collection"]),
                  "no exit of the list": (without("nextest-full", "ignored-exit.txt"), ["collection"]),
@@ -367,6 +389,33 @@ class CollectNextestTest(unittest.TestCase):
                 directory = self.copy_of("nextest-full")
                 (directory / "doctests.log").write_text(text)
                 self.assertTrue(failed_stages(collect(None, directory=directory)[1]))
+
+    def test_a_package_glob_keeps_the_doctests_expected(self):
+        # -p 'cal*' with no filterset: the doctests' crates are what the glob matches, calc; an empty log is not whole
+        directory = self.copy_of("nextest-run-ignored-only")
+        (directory / "doctests-exit.txt").write_text("0\n")
+        (directory / "doctests.log").write_text("progon: cargo test --doc\n")
+        selection = {"packages": ["cal*"], "run_ignored": "only", "doctest_packages": ["cal*"]}
+        self.assertTrue(failed_stages(collect(None, directory=directory, selection=selection)[1]))
+
+    def test_a_summary_of_a_run_stopped_early(self):
+        # nextest's `N/M tests run`: the run stopped before its end, whatever the report holds
+        from progon.adapters.rust import _summary_mismatch
+        log = "     Summary [   0.310s] 5/21 tests run: 5 passed, 0 skipped\n"
+        tests = [{"name": "t%d" % i, "status": "passed"} for i in range(5)]
+        self.assertIn("5 of the 21", _summary_mismatch(log, tests, "0"))
+        self.assertIsNone(_summary_mismatch("     Summary [   0.310s] 5/5 tests run: 5 passed, 0 skipped\n", tests,
+                                            "0"))
+
+    def test_a_package_spec_with_its_version_keeps_the_doctests_expected(self):
+        # -p calc:0.1.0 (cargo's spec with a version): calc has doctests, so a doc step without its log is not whole
+        directory = self.copy_of("nextest-run-ignored-only")
+        (directory / "doctests-exit.txt").write_text("0\n")
+        doc_log = directory / "doctests.log"
+        if doc_log.exists():
+            doc_log.unlink()
+        selection = {"packages": ["calc:0.1.0"], "run_ignored": "only", "doctest_packages": ["calc:0.1.0"]}
+        self.assertTrue(failed_stages(collect(None, directory=directory, selection=selection)[1]))
 
     def test_the_nextest_configuration_nextest_cannot_read(self):
         # real runs: a .config/nextest.toml that does not parse, and one whose `profile` is no table
@@ -469,6 +518,16 @@ class CollectCargoTestTest(unittest.TestCase):
 
 
 class WorkspaceTest(unittest.TestCase):
+    def test_the_crates_whose_doctests_report(self):
+        # the package specs and exclusions cargo takes: names, versions, IDs, globs
+        workspace = Workspace.read(FIXTURES / "nextest-full" / "metadata.json")
+        self.assertEqual(sorted(workspace.doc_crates([])), ["calc", "words"])
+        for specs, args, expected in ((["calc:0.1.0"], (), ["calc"]), (["calc@0.1.0"], (), ["calc"]),
+                                      (["cal*"], (), ["calc"]), ([], ("--exclude", "word*"), ["calc"]),
+                                      ([], ("--exclude", "words@0.1.0"), ["calc"])):
+            with self.subTest(specs=specs, args=args):
+                self.assertEqual(workspace.doc_crates(specs, args), expected)
+
     def test_places_from_the_workspace_root(self):
         nested = Workspace.read(FIXTURES / "nextest-manifest-path" / "metadata.json")
         self.assertEqual(nested.place("crates/calc/src/lib.rs", 3), ("nested/crates/calc/src/lib.rs", 3))
@@ -529,8 +588,8 @@ class OptionsAndNarrowingTest(unittest.TestCase):
                 self.assertIn(key, self.refused(RustAdapter().validate_options, given))
         self.assertEqual(self.refused(RustAdapter().validate_options,
                                       {"args": ["--lib", "--features", "x", "--cargo-profile", "ci"],
-                                       "nextest_args": ["--retries", "2", "-j", "4", "--partition=count:1/2",
-                                                        "--no-capture"]}), [])
+                                       "nextest_args": ["--retries", "2", "-j", "4", "-j4", "--test-threads", "2",
+                                                        "--partition=count:1/2", "--no-capture"]}), [])
         for given, key in (({"default": "-p calc"}, "default"), ({"allow": ["--features"]}, "allow"),
                            ({"deny": []}, "deny")):
             with self.subTest(given=given):
@@ -580,7 +639,12 @@ class OptionsAndNarrowingTest(unittest.TestCase):
                  (["-E", "package(calc) | (package(words) & test(x))"], None),
                  # -p specs: a version kept, a glob not translated
                  (["-p", "calc@0.1.0", "-E", "package(calc) | package(words)"], ["calc@0.1.0"]),
-                 (["-p", "cal*", "-E", "package(calc)"], None)]
+                 (["-p", "cal*", "-E", "package(calc)"], None),
+                 # a package named and; separate -E with all() in either order
+                 (["-E", "package(and)"], ["and"]),
+                 (["-E", "package(calc) | (package(and) | package(words))"], ["calc", "and", "words"]),
+                 (["-E", "test(x)", "-E", "all()"], []), (["-E", "all()", "-E", "test(x)"], []),
+                 (["-E", "package(calc) and test(x)"], None)]
         for args, expected in cases:
             with self.subTest(args=args):
                 selection = narrowing(args, Profile())

@@ -127,7 +127,7 @@ PANIC_RE = re.compile(r"^thread '.*?'(?: \(\d+\))? panicked at (.+?):(\d+):(\d+)
 NO_PANIC_RE = re.compile(r"^note: test did not panic as expected(?: at (.+?):(\d+):(\d+))?$")
 NOTE_RE = re.compile(r"^note: run with `RUST_BACKTRACE=")
 # nextest's summary: `Summary [   1.025s] 21 tests run: 6 passed (1 flaky), 14 failed, 1 timed out, 2 skipped`
-SUMMARY_RE = re.compile(r"^\s*Summary \[[^]]*\] +(\d+)(?:/\d+)? tests? run: (.*)$")  # `5/21`: --max-fail stopped it
+SUMMARY_RE = re.compile(r"^\s*Summary \[[^]]*\] +(\d+)(?:/(\d+))? tests? run: (.*)$")  # `5/21`: stopped early
 # cargo's own error lines of a step that ran its tests: they say tests failed, nothing else (`--no-fail-fast` ends
 # with `error: 1 target failed:` and the targets)
 TEST_FAILED_RE = re.compile(r"^error: (doctest failed|test failed|\d+ targets? failed:)")
@@ -168,6 +168,9 @@ class RustAdapter(Adapter):
         while index < len(nextest_args):
             argument = nextest_args[index]
             flag, sep, _ = argument.partition("=")
+            if re.fullmatch(r"-j\d+", argument):  # nextest's -jN: the threads, fused as its own help writes it
+                index += 1
+                continue
             takes = NEXTEST_ARGS.get(flag)
             if flag in CARGO_FLAGS:
                 fail("nextest_args", "%s is cargo's: it goes in args (the build, the tests and the doctests take it)"
@@ -455,6 +458,10 @@ class RustAdapter(Adapter):
         workspace = Workspace.read(report_dir / METADATA_FILE)
         workspace.add_build(_read(report_dir / BUILD_FILE))
         build_code = _read(report_dir / BUILD_EXIT_FILE).strip()
+        if build_code == "0" and workspace.build_corrupt:
+            return [], [model.new_stage("build", "fail", "cargo test --no-run's JSON report has %d line(s) that are "
+                                        "not cargo's messages: it is not whole" % workspace.build_corrupt,
+                                        report_dir / BUILD_FILE)], None
         if build_code == "0" and not workspace.build_finished:
             # cargo ends its JSON with `build-finished`: without it, the binaries the build made are not all known
             return [], [model.new_stage("build", "fail", "cargo test --no-run exited 0, but its JSON report has no "
@@ -467,6 +474,11 @@ class RustAdapter(Adapter):
             return [], [model.new_stage("build", "fail", "cargo test --no-run exited %s: %s" % (
                 build_code or "with no code", _error_line(_read(report_dir / BUILD_LOG)) or "no output"),
                 report_dir / BUILD_LOG)], None
+        if not workspace.packages:
+            # the workspace's packages and targets are what the reports are checked against: without them, no
+            # report is known to be whole
+            return [], [model.new_stage("collection", "fail", "cargo metadata did not report the workspace (%s)" %
+                                        METADATA_FILE, report_dir / METADATA_FILE)], None
         if options["runner"] == "cargo-test":
             log_path = report_dir / LOG
             log = _read(log_path)
@@ -515,7 +527,13 @@ class RustAdapter(Adapter):
             if _read(report_dir / IGNORED_EXIT_FILE).strip() != "0" or not (report_dir / IGNORED_FILE).is_file():
                 return tests, [model.new_stage("collection", "fail", "the list of the run's ignored tests (cargo "
                                                "nextest list --run-ignored only) did not report", log_path)]
-            tests += ignored_tests(_read(report_dir / IGNORED_FILE))
+            listed = [l for l in _read(report_dir / IGNORED_FILE).splitlines() if l.strip()]
+            shown = [l[len(IGNORED_MARK):] for l in log.splitlines() if l.startswith(IGNORED_MARK)]
+            if listed != shown:
+                # the list as the run showed it and as its file holds it differ: one of them is cut
+                return tests, [model.new_stage("collection", "fail", "the list of the run's ignored tests holds %d, "
+                                               "the run showed %d" % (len(listed), len(shown)), log_path)]
+            tests += ignored_tests("\n".join(listed))
         return tests, []
 
     def _collect_doctests(self, report_dir, workspace, options, selection):
@@ -607,19 +625,32 @@ def _filterset_packages(filtersets):
     """The packages filtersets name, if each is a union (`|`, `+`, `or`, at any depth of parentheses) of `package(name)`
     and `all()` terms (several `-E` are one union too): [] when the union holds `all()`, else the names; None for any
     other expression."""
+    terms_of = [_union_terms(expression) for expression in filtersets]
+    if any(terms and "all()" in terms for terms in terms_of):
+        return []  # several -E are one union: all() in one is all of them, whatever the others
     names = []
-    for expression in filtersets:
-        terms = _union_terms(expression)
+    for terms in terms_of:
         if terms is None:
             return None
-        if "all()" in terms:
-            return []
         for term in terms:
             match = PACKAGE_TERM_RE.match(term)
             if not match or match.group(1).strip().startswith(("=", "~", "/", "#")):  # a matcher other than a name
                 return None
             names.append(match.group(1).strip())
     return names
+
+
+def _without_arguments(text):
+    """`text` with what is inside each outermost pair of parentheses taken out: `package(and)` → `package()`."""
+    out, depth = [], 0
+    for char in text:
+        if char == ")":
+            depth -= 1
+        if depth == 0:
+            out.append(char)
+        if char == "(":
+            depth += 1
+    return "".join(out)
 
 
 def _union_terms(expression):
@@ -646,7 +677,9 @@ def _union_terms(expression):
         term = _unwrapped(parts[0])
         if term != parts[0].strip():
             return _union_terms(term)
-        return None if re.search(r"[&]|\bnot\b|\band\b|\s-\s", term) or not re.fullmatch(r"\w+\(.*\)", term) \
+        # an operator outside a predicate's argument (`package(and)` is a package named and)
+        top = _without_arguments(term)
+        return None if re.search(r"[&]|\bnot\b|\band\b|\s-\s", top) or not re.fullmatch(r"\w+\(\)", top) \
             else [term]
     terms = []
     for part in parts:
@@ -793,7 +826,9 @@ def _summary_mismatch(log, tests, code):
         if not match:
             continue
         run, failing = int(match.group(1)), 0
-        for part in re.sub(r"\([^)]*\)", "", match.group(2)).split(","):
+        if match.group(2) and int(match.group(2)) > run:
+            return "nextest ran %d of the %s tests it was to run: the run stopped before its end" % (run, match.group(2))
+        for part in re.sub(r"\([^)]*\)", "", match.group(3)).split(","):
             count = re.match(r"\s*(\d+) (.+?)\s*$", part)
             if count and count.group(2) not in ("passed", "skipped"):
                 failing += int(count.group(1))
@@ -825,6 +860,7 @@ class Workspace:
     def __init__(self, prefix="", packages=None):
         self.prefix, self.packages = prefix, packages or []
         self.binaries, self.errors, self.tests, self.build_finished = {}, [], set(), False
+        self.build_corrupt = 0  # lines of the build's JSON that are not a JSON object
 
     @classmethod
     def read(cls, path):
@@ -851,13 +887,15 @@ class Workspace:
         level error."""
         import json
         for line in text.splitlines():
-            if not line.startswith("{"):
+            if not line.strip():
                 continue
             try:
                 message = json.loads(line)
             except ValueError:
-                continue
+                message = None
             if not isinstance(message, dict):
+                # cargo writes one JSON object a line, to this file alone: any other line is a report not whole
+                self.build_corrupt += 1
                 continue
             if message.get("reason") == "compiler-artifact" and message.get("executable"):
                 self.binaries[message["executable"]] = (message.get("package_id"), message.get("target") or {})
@@ -879,22 +917,19 @@ class Workspace:
         return {posixpath.basename(path) for path in self.tests}
 
     def doc_crates(self, specs, args=()):
-        """The crates whose doctests a doctest run of `specs` (`-p` specs; none: the workspace's members, less the
-        plain names `--exclude` of `args` gives) reports: `Doc-tests <crate>` each. None when it cannot be told (no
-        metadata, a glob or package ID in --exclude)."""
+        """The crates whose doctests a doctest run of `specs` (`-p` specs; none: the workspace's members, less what
+        `--exclude` of `args` names) reports: `Doc-tests <crate>` each. A spec is its package's name (`calc`,
+        `calc@0.1.0`, `calc:0.1.0`, a package ID) or a glob of names, as cargo matches them. None without metadata."""
         if not self.packages:
             return None
-        excluded = _excluded(list(args))
-        if any(not _plain_name(e) for e in excluded):
-            return None
+        excluded = [_package_name(e) for e in _excluded(list(args))]
         names = [_package_name(spec) for spec in specs]
-        if any(not _plain_name(n) for n in names):
-            return None
         crates = []
         for package in self.packages:
-            if names and package["name"] not in names:
+            name = package["name"] or ""
+            if names and not any(fnmatch.fnmatchcase(name, n) for n in names):
                 continue
-            if not names and (not package["member"] or package["name"] in excluded):
+            if not names and (not package["member"] or any(fnmatch.fnmatchcase(name, e) for e in excluded)):
                 continue
             for target in package["targets"]:
                 if target.get("doctest") and set(target.get("kind") or []) & {"lib", "rlib", "proc-macro"}:
@@ -943,7 +978,7 @@ class Workspace:
         doctests; True when the metadata is not known."""
         if not self.packages:
             return True
-        names = [spec.split("@", 1)[0] for spec in specs]
+        names = [_package_name(spec) for spec in specs]
         for package in self.packages:
             if names and not any(fnmatch.fnmatchcase(package["name"] or "", n) for n in names):
                 continue

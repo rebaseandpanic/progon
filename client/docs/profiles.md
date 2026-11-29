@@ -623,7 +623,7 @@ configuration's `term.quiet` would print a dot per test. Downloading crates need
 | `install` | nextest: the latest cargo-nextest binary when `cargo nextest` is not there or older than 0.9.131; cargo-test: `""` | shell run in preparation (`""` for none); with `PATH` holding `$CARGO_HOME/bin` |
 | `doctests` | `true` | nextest: run `cargo test --doc` after nextest; cargo-test: `false` adds `--tests` (no doctests) |
 | `args` | `[]` | cargo arguments for every step (`["--all-features"]`, `["--manifest-path", "rust/Cargo.toml"]`, `["--cargo-profile", "ci"]`: cargo's own commands get `--profile ci`, nextest's `--cargo-profile ci`); a target selection (`--lib`, `--tests`, ...) leaves the doctests out, as cargo does; progon's own flags (`--profile`/`-P`, `--tool-config-file`, `--color`, `--message-format`, `--no-tests`, `--status-level`, `--no-fail-fast`, `--doc`, `--format`, `-q`, `--`, ...), the narrowing (`-p`, `-E`, `--run-ignored`) and nextest's own flags are refused |
-| `nextest_args` | `[]` | `cargo nextest run` options, each in its own form (`["--retries", "2"]`, `["--config-file", "ci/nextest.toml"]`, `-j`, `--test-threads`, `--partition`, `--platform-filter`, `--ignore-default-filter`, `--flaky-result`, `--no-capture`, `--failure-output`, `--success-output`, `--build-jobs`, ...); nextest only; anything else is refused: cargo's flags (`--manifest-path`, `--features`, a target selection: they go in `args`), another form of a filter (`--filter-expr`, `-Eexpr`, a test name: the narrowing is the selection's), `--stress-count`/`--stress-duration` (a stress run is not one run's report), `--max-fail` (progon runs with `--no-fail-fast`); with `--partition`, the first partition runs the doctests, the others none |
+| `nextest_args` | `[]` | `cargo nextest run` options, each in its own form (`["--retries", "2"]`, `["--config-file", "ci/nextest.toml"]`, `-j`, `-j4`, `--test-threads`, `--partition`, `--platform-filter`, `--ignore-default-filter`, `--flaky-result`, `--no-capture`, `--failure-output`, `--success-output`, `--build-jobs`, ...); nextest only; anything else is refused: cargo's flags (`--manifest-path`, `--features`, a target selection: they go in `args`), another form of a filter (`--filter-expr`, `-Eexpr`, a test name: the narrowing is the selection's), `--stress-count`/`--stress-duration` (a stress run is not one run's report), `--max-fail` (progon runs with `--no-fail-fast`); with `--partition`, the first partition runs the doctests, the others none |
 
 `[kind.X.selection]`: `default` (narrowing arguments, default none: the whole workspace), `allow` (default all of
 `"filters"`, `"-p"`, `"-E"`, `"--run-ignored"`). Narrowing: `progon <project> <kind> -p words -E 'test(short) &
@@ -659,8 +659,9 @@ judged by its own exit and log: 4 (no test selected) is "no test executed"; any 
 `nextest` stage with nextest's error and its log (94: a filterset nextest cannot parse; 96: a `.config/nextest.toml`
 nextest cannot read); the doctests' 101 is their failed doctests only when cargo says nothing else (a `Caused by:`, an
 error), any other exit, exit 0 without a test result, or no exit of a planned step a failed `doctests` stage, the
-failed doctests kept. Every step's report must be whole: the build's JSON ends with cargo's `build-finished`; nextest's
-summary line is there (for exit 4 too) and matches the report; the list of the ignored tests reported; every crate's
+failed doctests kept. Every step's report must be whole: the build's JSON is cargo's messages only, one a line, and ends with
+`build-finished`; `cargo metadata` reported the workspace; nextest's summary line is there (for exit 4 too), counts the whole run (`5/21 tests run`: it
+stopped early) and matches the report; the list of the ignored tests reported, the same as the run showed it; every crate's
 doctests and (cargo test) every test binary the build made has its block, each block ends with its `test result:` and
 holds the tests it counts. Anything less fails the collection: a binary with `harness = false` whose output is not
 libtest's does too.
