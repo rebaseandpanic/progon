@@ -67,7 +67,8 @@ another status or replaced by a twin of its place is a mismatch whatever the too
 
 Latest versions: an npm, pip or Go tool is installed at its latest release; a NuGet package the profile adds is the
 latest the project's target framework takes (`dotnet add package`), and the Stryker.NET project's floating versions
-are resolved from the feed on every run (`--no-http-cache --force-evaluate`), never from a cache.
+have their versions resolved from the feed on every run (`--no-http-cache --force-evaluate`), not from NuGet's
+HTTP cache; the package of that version may come from the packages cache.
 
 ## Expectations
 
@@ -78,7 +79,7 @@ Written from the tests' design, before the project's first run, never copied fro
 | `kind`, `args` | what is run: `progon <name> <kind> <args>` |
 | `verdict`, `exit` | the label on the first line of the run's summary, and progon's exit code |
 | `passed`, `failed`, `skipped` | the counted tests (client/docs/model.md, "Counting"); `min_passed` a lower bound (external projects) |
-| `[[row.failure]]` | `name` (a `*` stands for any text: `DivideTheory*4*2*3*` is the case with those values, however a framework writes it), `suite` (a part of it), `file` (the path, compared by whole components from its end), `line`, `message`: a marker the test itself puts on the first line of its failure message. Each entry takes a failed test of its own; a failed test no entry takes is a mismatch |
+| `[[row.failure]]` | `name` (a `*` stands for any text: `DivideTheory*4*2*3*` is the case with those values, however a framework writes it; a number is whole, not the 4 of 14), `suite` (a part of it), `file` (the path, compared by whole components from its end), `line`, `message`: a marker the test itself puts on the first line of its failure message. Each entry takes a failed test of its own; a failed test no entry takes is a mismatch; `detail`: a marker the test puts in its message where the framework puts its own text first |
 | `[[row.skip]]` | `name`, `reason` (a part of the skip reason, where the tool records one) |
 | `failed_stages`, `stage_reason` | exactly the stages that must fail (none when not given), and a part of the reason or log tail one of them must show |
 | `versions` | the tools whose `e2e-version:` line the run must print, each with a version number |
@@ -87,7 +88,7 @@ Written from the tests' design, before the project's first run, never copied fro
 | `survived_allowed` | the only lines where an undetected mutant (Survived or NoCoverage) may be: those the tests leave untested by design |
 | `absent_lines`, `absent_files` | lines, files with no mutant that was run (one the tool left out, `Ignored`, or never ran, `Pending`, is not one): outside the targets or the `--since` change |
 | `scope`, `scope_names` | what the row selects, from its design: every mutant that ran is in a `file`, `file:line` or `file:first-last` (its start line) of `scope`, or, for mutmut, has a name `scope_names` matches |
-| `functions`, `killed_names` | mutmut: `{ "<function>" = "file:first-last" }`, where each mutant of a function (`<function>__mutmut_<n>`) must be placed; name patterns of which the tool itself must report a Killed mutant |
+| `killed_names` | mutmut: name patterns of which the tool itself must report a Killed mutant. Each mutmut mutant's place is compared with the place the tool gives it (`mutmut show`, kept as `located.json`); one it gives no place is told by its function, status and where the report puts it, whatever its number |
 | `selection` | the run's selection as progon shows it, word for word (a line range as Stryker.NET's characters, `--since` with its paths) |
 | `stages` | `{ <stage> = "ok", "fail" or "absent" }`: how a stage must have ended, or that it never started |
 | `known` | `{ reason, mismatches, evidence }`: a defect of progon already filed that this row shows. Each mismatch it names, word for word, is printed apart (`KNOWN`) and fails nothing; any other mismatch fails, and so does a named one that is not seen any more (the defect is gone or changed: the expectation must say so). `evidence`: a part of a failed stage's reason or log tail that must be there, so another failure with the same consequences is not taken for the known one |
