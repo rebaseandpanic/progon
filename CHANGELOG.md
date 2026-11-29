@@ -14,7 +14,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### 0.9.1 - 2026-11-29
 
-The first release with the Rust adapter: the tag `client-v0.9.0` was made, but its release stopped at its tests (the order fixed below), so 0.9.0 was never published; its entry stays for the record.
+0.9.0 was tagged but never published: a test failed in its release run (the order of retried tries, fixed in this release). 0.9.1 ships everything listed under 0.9.0. (progon-70)
 
 - Fixed: live progress lists the failed tries of retried tests (nextest, the shared JUnit layer) in the order they first failed, with every awk: they were in the awk's own array order, which gawk and busybox awk do not keep (progon-70)
 
