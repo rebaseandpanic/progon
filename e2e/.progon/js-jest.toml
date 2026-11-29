@@ -1,0 +1,16 @@
+# e2e: Jest, client/tests/samples/js-jest, with the latest Jest.
+schema = 1
+root = "../.."
+
+[[source]]
+repo = "client/tests/samples/js-jest"
+
+[defaults]
+adapter = "js"
+image = "node:latest"
+network = "grant"
+prepare = ['echo "e2e-version: node $(node --version)"; echo "e2e-version: jest $(npx --no-install jest --version)"']
+
+[kind.unit.options]
+runner = "jest"
+install = "npm install --no-audit --no-fund && npm install --no-audit --no-fund --no-save jest@latest"

@@ -1,0 +1,15 @@
+# e2e: Vitest, client/tests/samples/js-vitest, with the latest Vitest.
+schema = 1
+root = "../.."
+
+[[source]]
+repo = "client/tests/samples/js-vitest"
+
+[defaults]
+adapter = "js"
+image = "node:latest"
+network = "grant"
+prepare = ['echo "e2e-version: node $(node --version)"; echo "e2e-version: vitest $(npx --no-install vitest --version)"']
+
+[kind.unit.options]
+install = "npm install --no-audit --no-fund && npm install --no-audit --no-fund --no-save vitest@latest"

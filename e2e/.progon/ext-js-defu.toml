@@ -1,0 +1,12 @@
+# e2e, external: unjs/defu at a pinned commit, its own Vitest, the latest Node.
+schema = 1
+root = "../.work/ext-js-defu"
+
+[defaults]
+adapter = "js"
+image = "node:latest"
+network = "grant"
+prepare = ['echo "e2e-version: node $(node --version)"; echo "e2e-version: vitest $(npx --no-install vitest --version)"']
+
+[kind.unit.options]
+install = "npm install --no-audit --no-fund"

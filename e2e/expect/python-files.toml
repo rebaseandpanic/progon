@@ -1,0 +1,16 @@
+# unittest files mode over pkg/skipall_test.py of client/tests/samples/python-basic: its one test skips without
+# SAMPLE_DATABASE_URL, and the file, having run no test that was not skipped, adds a skipped `(file)` record
+# (client/docs/profiles.md, Python adapter). No test executed: NOT GREEN, exit 1.
+project = "python-files"
+
+[[row]]
+kind = "unit"
+verdict = "NOT GREEN (no test executed)"
+exit = 1
+passed = 0
+failed = 0
+skipped = 2
+versions = ["Python"]
+[[row.skip]]
+name = "NeedsDatabaseTest.test_query"
+reason = "SAMPLE_DATABASE_URL is not set"

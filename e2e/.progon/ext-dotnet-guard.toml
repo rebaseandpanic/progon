@@ -1,0 +1,15 @@
+# e2e, external: ardalis/GuardClauses at a pinned commit (its tests target net8.0), xUnit on VSTest.
+schema = 1
+root = "../.work/ext-dotnet-guard"
+
+[defaults]
+adapter = "dotnet"
+image = "mcr.microsoft.com/dotnet/sdk:8.0"
+network = "grant"
+nuget_cache = true
+memory_mib = 3072
+timeout_seconds = 1800
+prepare = ['echo "e2e-version: dotnet $(dotnet --version)"']
+
+[kind.unit.options]
+project = "test/GuardClauses.UnitTests/GuardClauses.UnitTests.csproj"

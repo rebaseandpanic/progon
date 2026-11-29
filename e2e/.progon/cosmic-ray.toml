@@ -1,0 +1,16 @@
+# e2e: Cosmic Ray (latest), client/tests/samples/python-cosmic-ray.
+schema = 1
+root = "../.."
+
+[[source]]
+repo = "client/tests/samples/python-cosmic-ray"
+
+[defaults]
+adapter = "cosmic-ray"
+image = "python:latest"
+network = "grant"
+timeout_seconds = 1800
+prepare = ['echo "e2e-version: $(python3 --version)"; echo "e2e-version: cosmic-ray $(python3 -m pip show cosmic-ray 2>/dev/null | sed -n "s/^Version: //p")"; echo "e2e-version: $(python3 -m pytest --version 2>&1)"']
+
+[kind.mutation.options]
+install = "python3 -m pip install --user --quiet --disable-pip-version-check --upgrade cosmic-ray pytest"

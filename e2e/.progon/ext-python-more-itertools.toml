@@ -1,0 +1,15 @@
+# e2e, external: more-itertools at a pinned commit, the latest pytest.
+schema = 1
+root = "../.work/ext-python-more-itertools"
+
+[defaults]
+adapter = "python"
+image = "python:latest"
+network = "grant"
+prepare = ["python3 -m pip install --user --quiet --disable-pip-version-check --upgrade pytest",
+           'echo "e2e-version: $(python3 --version)"; echo "e2e-version: $(python3 -m pytest --version 2>&1)"']
+
+[kind.unit.options]
+mode = "pytest"
+[kind.unit.selection]
+default = ["tests"]

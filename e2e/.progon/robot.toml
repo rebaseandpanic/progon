@@ -1,0 +1,17 @@
+# e2e: Robot Framework, the tests/ suites of client/tests/samples/robot-basic (not the hang), latest Robot Framework.
+schema = 1
+root = "../.."
+
+[[source]]
+repo = "client/tests/samples/robot-basic"
+
+[defaults]
+adapter = "robot"
+image = "python:latest"
+network = "grant"
+test_timeout_seconds = 120
+prepare = ["python3 -m pip install --user --quiet --disable-pip-version-check --upgrade robotframework",
+           'echo "e2e-version: $(python3 --version)"; echo "e2e-version: $(python3 -m robot --version 2>&1 | head -1)"']
+
+[kind.unit.selection]
+default = ["tests"]

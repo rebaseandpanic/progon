@@ -1,0 +1,18 @@
+# e2e: pytest, the pt/ tests of client/tests/samples/python-basic, with the latest pytest.
+schema = 1
+root = "../.."
+
+[[source]]
+repo = "client/tests/samples/python-basic"
+
+[defaults]
+adapter = "python"
+image = "python:latest"
+network = "grant"
+prepare = ["python3 -m pip install --user --quiet --disable-pip-version-check --upgrade pytest",
+           'echo "e2e-version: $(python3 --version)"; echo "e2e-version: $(python3 -m pytest --version 2>&1)"']
+
+[kind.unit.options]
+mode = "pytest"
+[kind.unit.selection]
+default = ["pt"]

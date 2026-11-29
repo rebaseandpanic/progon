@@ -1,0 +1,26 @@
+# Go tests of client/tests/samples/go-basic (sample/sample_test.go): TestAddPass, TestSub/ok and TestSlow pass;
+# TestAddFail fails at line 16 ("... want 5"), TestSub/bad at line 24 ("sub failure"); TestSkipped skips ("not today").
+# TestSub is a container of its subtests and does not count by itself.
+project = "go"
+
+[[row]]
+kind = "unit"
+verdict = "FAILED"
+exit = 1
+passed = 3
+failed = 2
+skipped = 1
+versions = ["go"]
+[[row.failure]]
+name = "TestAddFail"
+file = "sample/sample_test.go"
+line = 16
+message = "want 5"
+[[row.failure]]
+name = "TestSub/bad"
+file = "sample/sample_test.go"
+line = 24
+message = "sub failure"
+[[row.skip]]
+name = "TestSkipped"
+reason = "not today"

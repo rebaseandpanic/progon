@@ -1,0 +1,59 @@
+# The shell adapter over e2e/projects/shell.
+# exit: scripts/pass.sh exits 0, scripts/fail.sh exits 1; a script is one test named after it, its message starts
+#   with "exit <N>" (then its last lines); no line and no skip in this mode (client/docs/profiles.md, Shell adapter).
+# tap: one script, three points: "adds" passes, "subtracts" fails with the diagnostic "expected 1, got 2", "divides"
+#   skips (TAP's skip reason is not kept).
+# junit: the report the script writes: test_adds passes, test_subtracts fails at calc/test_calc.py:12 ("expected 1,
+#   got 2"), test_divides skips ("not today").
+# broken: a preparation that exits 3: an infrastructure failure of stage preparation, exit 2.
+project = "shell"
+
+[[row]]
+kind = "exit"
+verdict = "FAILED"
+exit = 1
+passed = 1
+failed = 1
+skipped = 0
+versions = ["dash"]
+[[row.failure]]
+name = "fail.sh"
+suite = "scripts"
+message = "exit 1"
+
+[[row]]
+kind = "tap"
+verdict = "FAILED"
+exit = 1
+passed = 1
+failed = 1
+skipped = 1
+versions = ["dash"]
+[[row.failure]]
+name = "subtracts"
+message = "expected 1, got 2"
+[[row.skip]]
+name = "divides"
+
+[[row]]
+kind = "junit"
+verdict = "FAILED"
+exit = 1
+passed = 1
+failed = 1
+skipped = 1
+versions = ["dash"]
+[[row.failure]]
+name = "test_subtracts"
+file = "calc/test_calc.py"
+line = 12
+message = "expected 1, got 2"
+[[row.skip]]
+name = "test_divides"
+reason = "not today"
+
+[[row]]
+kind = "broken"
+verdict = "INFRASTRUCTURE FAILURE"
+exit = 2
+failed_stage = "preparation"

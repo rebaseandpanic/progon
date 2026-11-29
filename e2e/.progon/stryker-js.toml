@@ -1,0 +1,16 @@
+# e2e: StrykerJS (latest, Vitest runner), client/tests/samples/js-stryker.
+schema = 1
+root = "../.."
+
+[[source]]
+repo = "client/tests/samples/js-stryker"
+
+[defaults]
+adapter = "stryker-js"
+image = "node:latest"
+network = "grant"
+timeout_seconds = 1800
+prepare = ['echo "e2e-version: node $(node --version)"; echo "e2e-version: stryker $(npx --no-install stryker --version)"; echo "e2e-version: vitest $(npx --no-install vitest --version)"']
+
+[kind.mutation.options]
+install = "npm install --no-audit --no-fund && npm install --no-audit --no-fund --no-save @stryker-mutator/core@latest @stryker-mutator/vitest-runner@latest vitest@latest"

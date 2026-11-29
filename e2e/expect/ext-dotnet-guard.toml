@@ -1,0 +1,14 @@
+# External: ardalis/GuardClauses, the last commit whose tests target net8.0 (410 [Fact]/[Theory]), xUnit on VSTest. Its own code and dependencies at the pinned commit, the latest toolchain image.
+# The lower bound is below the number of test functions in the pinned source (parameterized cases count more).
+project = "ext-dotnet-guard"
+
+[source]
+url = "https://github.com/ardalis/GuardClauses"
+commit = "7a0641fe2be10fe77cd9469292719a1e93091d47"
+
+[[row]]
+kind = "unit"
+verdict = "GREEN"
+exit = 0
+min_passed = 400
+versions = ["dotnet"]

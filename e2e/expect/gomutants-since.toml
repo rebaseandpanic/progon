@@ -1,0 +1,26 @@
+# --since HEAD on a copy of client/tests/samples/go-mutation committed as the base, with line 16 of calc/calc.go changed after it (a comment
+# added to the `v > 0` line of sign). Only mutants of the change: on line 16, none elsewhere in the file it names.
+project = "gomutants-since"
+
+[workspace]
+copy = "client/tests/samples/go-mutation"
+file = "calc/calc.go"
+line = 16
+text = "\tif v > 0 { // changed for --since"
+
+[[row]]
+kind = "mutation"
+args = ["--since", "HEAD"]
+verdict = "GREEN"
+exit = 0
+versions = ["go", "gomutants"]
+survived_lines = ["calc/calc.go:16"]
+survived_allowed = ["calc/calc.go:16"]
+absent_lines = ["calc/calc.go:5", "calc/calc.go:19"]
+[row.statuses]
+Killed = { min = 1 }
+Survived = { min = 1 }
+NoCoverage = { max = 0 }
+CompileError = { max = 0 }
+RuntimeError = { max = 0 }
+Pending = { max = 0 }

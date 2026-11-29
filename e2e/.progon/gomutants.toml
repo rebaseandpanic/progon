@@ -1,0 +1,16 @@
+# e2e: gomutants (latest), client/tests/samples/go-mutation.
+schema = 1
+root = "../.."
+
+[[source]]
+repo = "client/tests/samples/go-mutation"
+
+[defaults]
+adapter = "gomutants"
+image = "golang:latest"
+network = "grant"
+timeout_seconds = 1800
+prepare = ['echo "e2e-version: $(go version)"; echo "e2e-version: gomutants $(go version -m "$(command -v gomutants)" 2>/dev/null | sed -n "s/^[[:space:]]*mod[[:space:]]*//p" | head -1)"']
+
+[kind.mutation.options]
+version = "latest"

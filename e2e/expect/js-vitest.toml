@@ -1,0 +1,22 @@
+# Vitest, client/tests/samples/js-vitest: "add > adds" and "passes" pass; "add > is wrong on purpose" fails at
+# src/math.test.js:11, "throws" at src/other.test.js:4 (JSON.parse); "add > is skipped" skips (Vitest records no reason).
+project = "js-vitest"
+
+[[row]]
+kind = "unit"
+verdict = "FAILED"
+exit = 1
+passed = 2
+failed = 2
+skipped = 1
+versions = ["node", "vitest"]
+[[row.failure]]
+name = "add > is wrong on purpose"
+file = "src/math.test.js"
+line = 11
+[[row.failure]]
+name = "throws"
+file = "src/other.test.js"
+line = 4
+[[row.skip]]
+name = "add > is skipped"

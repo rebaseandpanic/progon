@@ -1,0 +1,31 @@
+# e2e: .NET on VSTest (NUnit, MSTest, xUnit v3), client/tests/samples/dotnet-frameworks; every package of the
+# project raised to its latest version before the run.
+schema = 1
+root = "../.."
+
+[[source]]
+repo = "client/tests/samples/dotnet-frameworks"
+
+[defaults]
+adapter = "dotnet"
+image = "mcr.microsoft.com/dotnet/sdk:10.0"
+network = "grant"
+nuget_cache = true
+memory_mib = 3072
+timeout_seconds = 1800
+prepare = ['''for p in $(find . -name '*.csproj' -o -name '*.fsproj'); do for n in $(sed -n 's/.*PackageReference Include="\([^"]*\)".*/\1/p' "$p"); do dotnet add "$p" package "$n" >/dev/null || exit 1; done; done''', '''echo "e2e-version: dotnet $(dotnet --version)"; for p in $(find . -name '*.csproj' -o -name '*.fsproj'); do sed -n 's/.*PackageReference Include="\([^"]*\)" Version="\([^"]*\)".*/e2e-version: \1 \2/p' "$p"; done''']
+
+[kind.nunit]
+workdir = "NUnitSample.Tests"
+[kind.nunit.options]
+project = "NUnitSample.Tests.csproj"
+
+[kind.mstest]
+workdir = "MsTestSample.Tests"
+[kind.mstest.options]
+project = "MsTestSample.Tests.csproj"
+
+[kind.xunit]
+workdir = "XunitV3Sample.Tests"
+[kind.xunit.options]
+project = "XunitV3Sample.Tests.csproj"

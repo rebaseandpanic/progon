@@ -1,0 +1,25 @@
+# --since HEAD on a copy of client/tests/samples/dotnet-mutation committed as the base, with line 20 of Calc/Numbers.cs changed after it (a comment
+# added to the `v > 0` line of sign). Only mutants of the change: on line 20. Stryker.NET selects changed files whole, so no line of Numbers.cs is expected without mutants.
+project = "stryker-net-since"
+
+[workspace]
+copy = "client/tests/samples/dotnet-mutation"
+file = "Calc/Numbers.cs"
+line = 20
+text = "        if (v > 0) // changed for --since"
+
+[[row]]
+kind = "mutation"
+args = ["--since", "HEAD"]
+verdict = "GREEN"
+exit = 0
+versions = ["dotnet", "dotnet-stryker", "xunit"]
+survived_lines = ["Calc/Numbers.cs:20"]
+survived_allowed = ["Calc/Numbers.cs:7", "Calc/Numbers.cs:11", "Calc/Numbers.cs:20", "Calc/Numbers.cs:24", "Calc/Numbers.cs:28"]
+[row.statuses]
+Killed = { min = 1 }
+Survived = { min = 1 }
+NoCoverage = { max = 0 }
+CompileError = { max = 0 }
+RuntimeError = { max = 0 }
+Pending = { max = 0 }

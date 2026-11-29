@@ -1,0 +1,14 @@
+# External: more-itertools v11.2.1, pytest over tests/ (761 `def test_`). Its own code and dependencies at the pinned commit, the latest toolchain image.
+# The lower bound is below the number of test functions in the pinned source (parameterized cases count more).
+project = "ext-python-more-itertools"
+
+[source]
+url = "https://github.com/more-itertools/more-itertools"
+commit = "4aeb4338ae1407d8da9723e86da99efeb446f719"
+
+[[row]]
+kind = "unit"
+verdict = "GREEN"
+exit = 0
+min_passed = 700
+versions = ["Python", "pytest"]

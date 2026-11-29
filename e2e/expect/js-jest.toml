@@ -1,0 +1,22 @@
+# Jest, client/tests/samples/js-jest: "add > adds" passes; "add > is wrong on purpose" fails at src/math.test.js:9;
+# src/broken.test.js does not load (a missing module): a `(file)` failure; "add > is skipped" skips (Jest records no
+# reason).
+project = "js-jest"
+
+[[row]]
+kind = "unit"
+verdict = "FAILED"
+exit = 1
+passed = 1
+failed = 2
+skipped = 1
+versions = ["node", "jest"]
+[[row.failure]]
+name = "add > is wrong on purpose"
+file = "src/math.test.js"
+line = 9
+[[row.failure]]
+name = "(file)"
+file = "src/broken.test.js"
+[[row.skip]]
+name = "add > is skipped"

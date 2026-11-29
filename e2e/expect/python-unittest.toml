@@ -1,0 +1,21 @@
+# unittest discover over e2e/projects/python-unittest/tests: test_add and test_concat pass; test_pair fails at
+# tests/test_calc.py:13 comparing tuples that carry the marker "e2e-pair" (unittest's first message line names both
+# tuples; the lines after it are a diff); test_skipped skips ("not today").
+project = "python-unittest"
+
+[[row]]
+kind = "unit"
+verdict = "FAILED"
+exit = 1
+passed = 2
+failed = 1
+skipped = 1
+versions = ["Python"]
+[[row.failure]]
+name = "CalcTest.test_pair"
+file = "tests/test_calc.py"
+line = 13
+message = "e2e-pair"
+[[row.skip]]
+name = "CalcTest.test_skipped"
+reason = "not today"

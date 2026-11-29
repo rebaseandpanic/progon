@@ -1,0 +1,26 @@
+# --since HEAD on a copy of client/tests/samples/python-cosmic-ray committed as the base, with line 10 of calc/core.py changed after it (a comment
+# added to the `v > 0` line of sign). Only mutants of the change: on line 10, none elsewhere in the file it names.
+project = "cosmic-ray-since"
+
+[workspace]
+copy = "client/tests/samples/python-cosmic-ray"
+file = "calc/core.py"
+line = 10
+text = "    if v > 0:  # changed for --since"
+
+[[row]]
+kind = "mutation"
+args = ["--since", "HEAD"]
+verdict = "GREEN"
+exit = 0
+versions = ["Python", "cosmic-ray", "pytest"]
+survived_lines = ["calc/core.py:10"]
+survived_allowed = ["calc/core.py:10"]
+absent_lines = ["calc/core.py:2", "calc/core.py:12"]
+[row.statuses]
+Killed = { min = 1 }
+Survived = { min = 1 }
+NoCoverage = { max = 0 }
+CompileError = { max = 0 }
+RuntimeError = { max = 0 }
+Pending = { max = 0 }

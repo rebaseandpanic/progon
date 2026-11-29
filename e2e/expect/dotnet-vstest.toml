@@ -1,0 +1,71 @@
+# .NET on VSTest, client/tests/samples/dotnet-frameworks: in each project AddPasses, DivideTheory(2, 1, 2) and
+# GreeterTests.Greets pass; AddFails (an assertion), DivideTheory(4, 2, 3) (an assertion) and Throws
+# (DivideByZeroException) fail; Skipped is ignored with "not today". The lines are those of the assertions in
+# CalculatorTests.cs of each project; Throws fails inside Calculator.Divide, so no line is expected for it.
+project = "dotnet-vstest"
+
+[[row]]
+kind = "nunit"
+verdict = "FAILED"
+exit = 1
+passed = 3
+failed = 3
+skipped = 1
+versions = ["dotnet", "NUnit", "NUnit3TestAdapter", "Microsoft.NET.Test.Sdk"]
+[[row.failure]]
+name = "AddFails"
+file = "CalculatorTests.cs"
+line = 17
+[[row.failure]]
+name = "DivideTheory*"
+file = "CalculatorTests.cs"
+line = 24
+[[row.failure]]
+name = "Throws"
+[[row.skip]]
+name = "Skipped"
+reason = "not today"
+
+[[row]]
+kind = "mstest"
+verdict = "FAILED"
+exit = 1
+passed = 3
+failed = 3
+skipped = 1
+versions = ["dotnet", "MSTest"]
+[[row.failure]]
+name = "AddFails"
+file = "CalculatorTests.cs"
+line = 18
+[[row.failure]]
+name = "DivideTheory*"
+file = "CalculatorTests.cs"
+line = 26
+[[row.failure]]
+name = "Throws"
+[[row.skip]]
+name = "Skipped"
+reason = "not today"
+
+[[row]]
+kind = "xunit"
+verdict = "FAILED"
+exit = 1
+passed = 3
+failed = 3
+skipped = 1
+versions = ["dotnet", "xunit.v3", "xunit.runner.visualstudio", "Microsoft.NET.Test.Sdk"]
+[[row.failure]]
+name = "AddFails"
+file = "CalculatorTests.cs"
+line = 18
+[[row.failure]]
+name = "DivideTheory*"
+file = "CalculatorTests.cs"
+line = 26
+[[row.failure]]
+name = "Throws"
+[[row.skip]]
+name = "Skipped"
+reason = "not today"

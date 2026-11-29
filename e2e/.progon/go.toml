@@ -1,0 +1,15 @@
+# e2e: Go tests (`go test`), client/tests/samples/go-basic.
+schema = 1
+root = "../.."
+
+[[source]]
+repo = "client/tests/samples/go-basic"
+
+[defaults]
+adapter = "go"
+image = "golang:latest"
+test_timeout_seconds = 300
+prepare = ['echo "e2e-version: $(go version)"']
+
+[kind.unit.selection]
+default = ["./..."]

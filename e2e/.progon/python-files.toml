@@ -1,0 +1,17 @@
+# e2e: unittest files mode where no test runs: pkg/skipall_test.py of client/tests/samples/python-basic, whose tests
+# skip without SAMPLE_DATABASE_URL. The verdict must be NOT GREEN (no test executed).
+schema = 1
+root = "../.."
+
+[[source]]
+repo = "client/tests/samples/python-basic"
+
+[defaults]
+adapter = "python"
+image = "python:latest"
+prepare = ['echo "e2e-version: $(python3 --version)"']
+
+[kind.unit.options]
+mode = "unittest-files"
+[kind.unit.selection]
+default = ["pkg/skipall_test.py"]

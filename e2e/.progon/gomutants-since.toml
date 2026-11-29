@@ -1,0 +1,14 @@
+# e2e, --since: gomutants (latest), client/tests/samples/go-mutation. A copy of the sample committed as the base, one line changed
+# after it (e2e/expect/gomutants-since.toml, `workspace`), run with --since HEAD.
+schema = 1
+root = "../.work/gomutants-since"
+
+[defaults]
+adapter = "gomutants"
+image = "golang:latest"
+network = "grant"
+timeout_seconds = 1800
+prepare = ['echo "e2e-version: $(go version)"; echo "e2e-version: gomutants $(go version -m "$(command -v gomutants)" 2>/dev/null | sed -n "s/^[[:space:]]*mod[[:space:]]*//p" | head -1)"']
+
+[kind.mutation.options]
+version = "latest"

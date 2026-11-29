@@ -4,3 +4,4 @@ dist/
 mutants/
 .mutmut-cache
 .progon/config.local.toml
+e2e/.work/

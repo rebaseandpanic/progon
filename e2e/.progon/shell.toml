@@ -1,0 +1,28 @@
+# e2e: the shell adapter: exit codes, TAP and JUnit, e2e/projects/shell.
+schema = 1
+root = "../.."
+
+[[source]]
+repo = "e2e/projects/shell"
+
+[defaults]
+adapter = "shell"
+image = "python:latest"
+prepare = ['echo "e2e-version: dash $(dpkg-query -W -f="\${Version}" dash)"']
+
+[kind.exit.selection]
+default = ["scripts/*.sh"]
+
+[kind.tap.selection]
+default = ["tap/*.sh"]
+
+[kind.junit.options]
+junit = ["reports/junit.xml"]
+[kind.junit.selection]
+default = ["junit/report.sh"]
+
+# A preparation that fails on purpose: an infrastructure failure, never a test failure or a green run.
+[kind.broken]
+prepare = ["echo 'preparing, then failing on purpose' && exit 3"]
+[kind.broken.selection]
+default = ["scripts/pass.sh"]

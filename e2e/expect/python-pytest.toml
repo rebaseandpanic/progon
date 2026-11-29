@@ -1,0 +1,19 @@
+# pytest over pt/ of client/tests/samples/python-basic: test_passes and TestGroup::test_in_class pass; test_fails fails
+# at pt/test_sample.py:10 (no message of its own: only its place is expected); test_skipped skips ("not today").
+project = "python-pytest"
+
+[[row]]
+kind = "unit"
+verdict = "FAILED"
+exit = 1
+passed = 2
+failed = 1
+skipped = 1
+versions = ["Python", "pytest"]
+[[row.failure]]
+name = "test_fails"
+file = "pt/test_sample.py"
+line = 10
+[[row.skip]]
+name = "test_skipped"
+reason = "not today"

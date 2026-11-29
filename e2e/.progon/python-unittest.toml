@@ -1,0 +1,16 @@
+# e2e: unittest (discover), e2e/projects/python-unittest.
+schema = 1
+root = "../.."
+
+[[source]]
+repo = "e2e/projects/python-unittest"
+
+[defaults]
+adapter = "python"
+image = "python:latest"
+prepare = ['echo "e2e-version: $(python3 --version)"']
+
+[kind.unit.options]
+mode = "unittest-discover"
+start = "tests"
+pattern = "test_*.py"

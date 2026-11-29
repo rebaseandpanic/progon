@@ -1,0 +1,17 @@
+# e2e, --since: Stryker.NET (latest), client/tests/samples/dotnet-mutation; the test packages raised to their latest versions. A copy of the sample committed as the base, one line changed
+# after it (e2e/expect/stryker-net-since.toml, `workspace`), run with --since HEAD.
+schema = 1
+root = "../.work/stryker-net-since"
+
+[defaults]
+adapter = "stryker-net"
+image = "mcr.microsoft.com/dotnet/sdk:10.0"
+network = "grant"
+nuget_cache = true
+memory_mib = 3072
+timeout_seconds = 3600
+workdir = "Calc.Tests"
+prepare = ['''for p in $(find . -name '*.csproj' -o -name '*.fsproj'); do for n in $(sed -n 's/.*PackageReference Include="\([^"]*\)".*/\1/p' "$p"); do dotnet add "$p" package "$n" >/dev/null || exit 1; done; done''', '''echo "e2e-version: dotnet $(dotnet --version)"; for p in $(find . -name '*.csproj' -o -name '*.fsproj'); do sed -n 's/.*PackageReference Include="\([^"]*\)" Version="\([^"]*\)".*/e2e-version: \1 \2/p' "$p"; done; echo "e2e-version: dotnet-stryker $(dotnet tool list --local | sed -n "s/^dotnet-stryker[[:space:]]*\([^[:space:]]*\).*/\1/p")"''']
+
+[kind.mutation.options]
+install = "dotnet new tool-manifest --force && dotnet tool install dotnet-stryker"

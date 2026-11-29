@@ -1,0 +1,34 @@
+# Robot Framework over tests/ of client/tests/samples/robot-basic without the `hang` tag: Add Works and Upper Works
+# pass; Add Fails (tests/calc.robot:10, its message "two and two is not five"), Divide By Zero (:15), Own Timeout
+# (:22, a 1 s [Timeout]) and Nested Keyword Fails (tests/strings.robot:10) fail; Not Today skips ("not today").
+project = "robot"
+
+[[row]]
+kind = "unit"
+args = ["--", "--exclude", "hang"]
+verdict = "FAILED"
+exit = 1
+passed = 2
+failed = 4
+skipped = 1
+versions = ["Python", "Robot"]
+[[row.failure]]
+name = "Add Fails"
+file = "tests/calc.robot"
+line = 10
+message = "two and two is not five"
+[[row.failure]]
+name = "Divide By Zero"
+file = "tests/calc.robot"
+line = 15
+[[row.failure]]
+name = "Own Timeout"
+file = "tests/calc.robot"
+line = 22
+[[row.failure]]
+name = "Nested Keyword Fails"
+file = "tests/strings.robot"
+line = 10
+[[row.skip]]
+name = "Not Today"
+reason = "not today"
