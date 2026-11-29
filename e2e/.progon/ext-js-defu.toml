@@ -9,4 +9,4 @@ network = "grant"
 prepare = ['echo "e2e-version: node $(node --version)"; echo "e2e-version: vitest $(npx --no-install vitest --version)"']
 
 [kind.unit.options]
-install = "npm install --no-audit --no-fund"
+install = "npm install --no-audit --no-fund --legacy-peer-deps"  # its lock file is pnpm's; npm refuses its peer ranges without it

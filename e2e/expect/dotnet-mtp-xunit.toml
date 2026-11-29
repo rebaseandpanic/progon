@@ -1,0 +1,26 @@
+# xUnit v3 on MTP, client/tests/samples/dotnet-mtp (Sample.Mtp.Tests), HangsForever left out by its trait:
+# AddPasses, DivideTheory(2, 1, 2) and GreeterTests.Greets pass; AddFails (CalculatorTests.cs:18), DivideTheory(4, 2, 3)
+# (:26) and Throws (DivideByZeroException, inside Calculator.Divide) fail; Skipped skips ("not today").
+project = "dotnet-mtp-xunit"
+
+[[row]]
+kind = "unit"
+verdict = "FAILED"
+exit = 1
+passed = 3
+failed = 3
+skipped = 1
+versions = ["dotnet", "xunit.v3.mtp-v2", "Microsoft.Testing.Extensions.HangDump"]
+[[row.failure]]
+name = "AddFails"
+file = "CalculatorTests.cs"
+line = 18
+[[row.failure]]
+name = "DivideTheory*"
+file = "CalculatorTests.cs"
+line = 26
+[[row.failure]]
+name = "Throws"
+[[row.skip]]
+name = "Skipped"
+reason = "not today"

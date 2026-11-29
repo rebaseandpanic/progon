@@ -1,10 +1,11 @@
-# e2e, external: ardalis/GuardClauses at a pinned commit (its tests target net8.0), xUnit on VSTest.
+# e2e, external: ardalis/GuardClauses at a pinned commit (its tests target net8.0), xUnit on VSTest, the latest SDK.
 schema = 1
 root = "../.work/ext-dotnet-guard"
 
 [defaults]
 adapter = "dotnet"
-image = "mcr.microsoft.com/dotnet/sdk:8.0"
+image = "mcr.microsoft.com/dotnet/sdk:10.0"
+env = { DOTNET_ROLL_FORWARD = "Major" }  # its tests target net8.0: run them on the runtime the latest SDK has
 network = "grant"
 nuget_cache = true
 memory_mib = 3072

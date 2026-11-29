@@ -48,24 +48,4 @@ name = "Throws"
 name = "Skipped"
 reason = "not today"
 
-[[row]]
-kind = "xunit"
-verdict = "FAILED"
-exit = 1
-passed = 3
-failed = 3
-skipped = 1
-versions = ["dotnet", "xunit.v3", "xunit.runner.visualstudio", "Microsoft.NET.Test.Sdk"]
-[[row.failure]]
-name = "AddFails"
-file = "CalculatorTests.cs"
-line = 18
-[[row.failure]]
-name = "DivideTheory*"
-file = "CalculatorTests.cs"
-line = 26
-[[row.failure]]
-name = "Throws"
-[[row.skip]]
-name = "Skipped"
-reason = "not today"
+# xUnit v3: in dotnet-mtp-xunit (see its profile).

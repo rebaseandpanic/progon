@@ -1,0 +1,21 @@
+# e2e: xUnit v3 on Microsoft.Testing.Platform, client/tests/samples/dotnet-mtp (its global.json selects MTP) without
+# the test of category Hang; every package raised to its latest version before the run.
+schema = 1
+root = "../.."
+
+[[source]]
+repo = "client/tests/samples/dotnet-mtp"
+
+[defaults]
+adapter = "dotnet"
+image = "mcr.microsoft.com/dotnet/sdk:10.0"
+network = "grant"
+nuget_cache = true
+memory_mib = 3072
+timeout_seconds = 1800
+workdir = "Sample.Mtp.Tests"
+prepare = ['''for p in $(find . -name '*.csproj' -o -name '*.fsproj'); do for n in $(sed -n 's/.*PackageReference Include="\([^"]*\)".*/\1/p' "$p"); do dotnet add "$p" package "$n" >/dev/null || exit 1; done; done''', '''echo "e2e-version: dotnet $(dotnet --version)"; for p in $(find . -name '*.csproj' -o -name '*.fsproj'); do sed -n 's/.*PackageReference Include="\([^"]*\)" Version="\([^"]*\)".*/e2e-version: \1 \2/p' "$p"; done''']
+
+[kind.unit.options]
+project = "Sample.Mtp.Tests.csproj"
+args = ["--filter-not-trait", "Category=Hang"]

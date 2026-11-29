@@ -1,8 +1,9 @@
 # gomutants over client/tests/samples/go-mutation (calc/calc.go). TestClamp checks 5, -1 and 2 against [0, 3], so
-# a negated `v < lo` (line 5) is killed while the boundaries (lines 5, 8: 0 and 3 are never tested) may survive;
-# TestSign never checks zero, so `v > 0` (line 16) as `v >= 0` survives, as may line 19 and `return 0` (22); Abs(0) is
-# never checked (line 27). Survivors anywhere else are mutants the tests should kill. With the target lines of
-# Sign only (15-23), Clamp (line 5) has no mutant.
+# a negated `v < lo` (line 5) is killed while the boundaries (lines 5, 8: 0 and 3 are never tested) may survive, and
+# `return lo` as `return 0` (line 6) is the same while lo is 0; TestSign never checks zero, so `v > 0` (line 16) as
+# `v >= 0` survives, as may line 19; Abs(0) is never checked (line 27). No test runs Sign(0) (`return 0`, line 22)
+# or Abs of a value that is not negative (`return v`, line 30): mutants there are NoCoverage. Undetected mutants
+# anywhere else are mutants the tests should kill. With the target lines of Sign only (15-23), Clamp has no mutant.
 project = "gomutants"
 
 [[row]]
@@ -13,11 +14,10 @@ exit = 0
 versions = ["go", "gomutants"]
 killed_lines = ["calc/calc.go:5"]
 survived_lines = ["calc/calc.go:16"]
-survived_allowed = ["calc/calc.go:5", "calc/calc.go:8", "calc/calc.go:16", "calc/calc.go:19", "calc/calc.go:22", "calc/calc.go:27"]
+survived_allowed = ["calc/calc.go:5", "calc/calc.go:6", "calc/calc.go:8", "calc/calc.go:16", "calc/calc.go:19", "calc/calc.go:22", "calc/calc.go:27", "calc/calc.go:30"]
 [row.statuses]
 Killed = { min = 1 }
 Survived = { min = 1 }
-NoCoverage = { max = 0 }
 CompileError = { max = 0 }
 RuntimeError = { max = 0 }
 Pending = { max = 0 }
@@ -34,7 +34,6 @@ absent_lines = ["calc/calc.go:5"]
 [row.statuses]
 Killed = { min = 1 }
 Survived = { min = 1 }
-NoCoverage = { max = 0 }
 CompileError = { max = 0 }
 RuntimeError = { max = 0 }
 Pending = { max = 0 }
