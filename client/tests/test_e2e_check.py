@@ -126,6 +126,16 @@ class CompareTest(unittest.TestCase):
             with self.subTest(wanted=wanted, found=found):
                 self.assertEqual(check.same_path(wanted, found), same)
 
+    def test_a_failures_file_is_the_path_from_the_repository_root_exactly(self):
+        for found in ("/work/repo/sample/sample_test.go", "sample_test.go", "other/sample/sample_test.go"):
+            with self.subTest(found=found):
+                problems = compare(row(failed=1, failure=[{"name": "TestBad", "file": "sample/sample_test.go"}]),
+                                   report([test("TestBad", model.FAILED, filePath=found, line=12)]))
+                self.assertIn("failure TestBad: file expected sample/sample_test.go, got %s" % found, problems)
+        self.assertNotIn("failure TestBad: file", " ".join(compare(
+            row(failed=1, failure=[{"name": "TestBad", "file": "sample/sample_test.go"}]),
+            report([test("TestBad", model.FAILED, filePath="sample/sample_test.go", line=12)]))))
+
     def test_the_message_is_looked_for_on_its_first_line_only(self):
         expected = row(failure=[{"name": "TestBad", "message": "more"}])  # on the second line only
         self.assertTrue(compare(expected, report(MIXED))[0].startswith("failure TestBad: first message"))

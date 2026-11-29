@@ -1,0 +1,122 @@
+# Go tests of client/tests/samples/go-work, a go.work over the modules svc and lib. svc/handler/handler_test.go:
+# TestGreetPasses and TestTable/ok pass; TestGreetFails fails at line 17 ("Greet(bob) = ..."), TestTable/bad at 23
+# ("sub failure"), TestHelperFails in its helper lib/check/check.go at 7 ("from the helper": the helper does not call
+# t.Helper); TestSkipped skips at 26 ("not today"). lib/util: TestPanics panics at line 7 (a nil map write).
+# lib/broken does not build (line 6, undefinedFunction). lib/initpanic panics in init at line 6 ("init failed"): a
+# (package) failure. lib/tagged builds only with -tags integration: TestTagged fails at line 8 ("tagged failure").
+# TestTable is a container of its subtests and does not count by itself. Every place is the path from the repository
+# root, exactly, whether go test runs from the root or from lib.
+project = "go-work"
+
+[[row]]
+kind = "root"
+verdict = "FAILED"
+exit = 1
+passed = 2
+failed = 6
+skipped = 1
+versions = ["go"]
+[[row.failure]]
+name = "TestGreetFails"
+file = "svc/handler/handler_test.go"
+line = 17
+message = "Greet(bob)"
+[[row.failure]]
+name = "TestTable/bad"
+file = "svc/handler/handler_test.go"
+line = 23
+message = "sub failure"
+[[row.failure]]
+name = "TestHelperFails"
+file = "lib/check/check.go"
+line = 7
+message = "from the helper"
+[[row.failure]]
+name = "TestPanics"
+file = "lib/util/util_test.go"
+line = 7
+message = "assignment to entry in nil map"
+[[row.failure]]
+name = "(build)"
+file = "lib/broken/broken_test.go"
+line = 6
+message = "undefined: undefinedFunction"
+[[row.failure]]
+name = "(package)"
+file = "lib/initpanic/initpanic_test.go"
+line = 6
+message = "init failed"
+[[row.skip]]
+name = "TestSkipped"
+reason = "not today"
+
+[[row]]
+kind = "tags"
+verdict = "FAILED"
+exit = 1
+passed = 2
+failed = 7
+skipped = 1
+versions = ["go"]
+[[row.failure]]
+name = "TestGreetFails"
+file = "svc/handler/handler_test.go"
+line = 17
+message = "Greet(bob)"
+[[row.failure]]
+name = "TestTable/bad"
+file = "svc/handler/handler_test.go"
+line = 23
+message = "sub failure"
+[[row.failure]]
+name = "TestHelperFails"
+file = "lib/check/check.go"
+line = 7
+message = "from the helper"
+[[row.failure]]
+name = "TestPanics"
+file = "lib/util/util_test.go"
+line = 7
+message = "assignment to entry in nil map"
+[[row.failure]]
+name = "(build)"
+file = "lib/broken/broken_test.go"
+line = 6
+message = "undefined: undefinedFunction"
+[[row.failure]]
+name = "(package)"
+file = "lib/initpanic/initpanic_test.go"
+line = 6
+message = "init failed"
+[[row.failure]]
+name = "TestTagged"
+file = "lib/tagged/tagged_test.go"
+line = 8
+message = "tagged failure"
+[[row.skip]]
+name = "TestSkipped"
+reason = "not today"
+
+[[row]]
+kind = "sub"
+verdict = "FAILED"
+exit = 1
+passed = 0
+failed = 3
+skipped = 0
+versions = ["go"]
+[[row.failure]]
+name = "TestPanics"
+file = "lib/util/util_test.go"
+line = 7
+message = "assignment to entry in nil map"
+[[row.failure]]
+name = "(build)"
+file = "lib/broken/broken_test.go"
+line = 6
+message = "undefined: undefinedFunction"
+[[row.failure]]
+name = "(package)"
+file = "lib/initpanic/initpanic_test.go"
+line = 6
+message = "init failed"

@@ -1,0 +1,75 @@
+{"ImportPath":"example.com/lib/broken [example.com/lib/broken.test]","Action":"build-output","Output":"# example.com/lib/broken [example.com/lib/broken.test]\n"}
+{"ImportPath":"example.com/lib/broken [example.com/lib/broken.test]","Action":"build-output","Output":"lib/broken/broken_test.go:6:2: undefined: undefinedFunction\n"}
+{"ImportPath":"example.com/lib/broken [example.com/lib/broken.test]","Action":"build-fail"}
+{"Time":"2026-11-29T02:36:49.686363609Z","Action":"start","Package":"example.com/svc/handler"}
+{"Time":"2026-11-29T02:36:49.687767036Z","Action":"run","Package":"example.com/svc/handler","Test":"TestGreetPasses"}
+{"Time":"2026-11-29T02:36:49.687807581Z","Action":"output","Package":"example.com/svc/handler","Test":"TestGreetPasses","Output":"=== RUN   TestGreetPasses\n","OutputType":"frame"}
+{"Time":"2026-11-29T02:36:49.687826468Z","Action":"output","Package":"example.com/svc/handler","Test":"TestGreetPasses","Output":"--- PASS: TestGreetPasses (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-11-29T02:36:49.687829222Z","Action":"pass","Package":"example.com/svc/handler","Test":"TestGreetPasses","Elapsed":0}
+{"Time":"2026-11-29T02:36:49.687833691Z","Action":"run","Package":"example.com/svc/handler","Test":"TestGreetFails"}
+{"Time":"2026-11-29T02:36:49.687835765Z","Action":"output","Package":"example.com/svc/handler","Test":"TestGreetFails","Output":"=== RUN   TestGreetFails\n","OutputType":"frame"}
+{"Time":"2026-11-29T02:36:49.687838349Z","Action":"output","Package":"example.com/svc/handler","Test":"TestGreetFails","Output":"    example.com/svc/handler/handler_test.go:17: Greet(bob) = \"hello, bob\", want \"hi, bob\"\n","OutputType":"error"}
+{"Time":"2026-11-29T02:36:49.687841666Z","Action":"output","Package":"example.com/svc/handler","Test":"TestGreetFails","Output":"--- FAIL: TestGreetFails (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-11-29T02:36:49.68784386Z","Action":"fail","Package":"example.com/svc/handler","Test":"TestGreetFails","Elapsed":0}
+{"Time":"2026-11-29T02:36:49.687846104Z","Action":"run","Package":"example.com/svc/handler","Test":"TestTable"}
+{"Time":"2026-11-29T02:36:49.687847937Z","Action":"output","Package":"example.com/svc/handler","Test":"TestTable","Output":"=== RUN   TestTable\n","OutputType":"frame"}
+{"Time":"2026-11-29T02:36:49.687850212Z","Action":"run","Package":"example.com/svc/handler","Test":"TestTable/ok"}
+{"Time":"2026-11-29T02:36:49.687851995Z","Action":"output","Package":"example.com/svc/handler","Test":"TestTable/ok","Output":"=== RUN   TestTable/ok\n","OutputType":"frame"}
+{"Time":"2026-11-29T02:36:49.687854549Z","Action":"output","Package":"example.com/svc/handler","Test":"TestTable/ok","Output":"--- PASS: TestTable/ok (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-11-29T02:36:49.687858115Z","Action":"pass","Package":"example.com/svc/handler","Test":"TestTable/ok","Elapsed":0}
+{"Time":"2026-11-29T02:36:49.687862213Z","Action":"run","Package":"example.com/svc/handler","Test":"TestTable/bad"}
+{"Time":"2026-11-29T02:36:49.687864027Z","Action":"output","Package":"example.com/svc/handler","Test":"TestTable/bad","Output":"=== RUN   TestTable/bad\n","OutputType":"frame"}
+{"Time":"2026-11-29T02:36:49.687866391Z","Action":"output","Package":"example.com/svc/handler","Test":"TestTable/bad","Output":"    example.com/svc/handler/handler_test.go:23: sub failure\n","OutputType":"error"}
+{"Time":"2026-11-29T02:36:49.687869246Z","Action":"output","Package":"example.com/svc/handler","Test":"TestTable/bad","Output":"--- FAIL: TestTable/bad (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-11-29T02:36:49.687871891Z","Action":"fail","Package":"example.com/svc/handler","Test":"TestTable/bad","Elapsed":0}
+{"Time":"2026-11-29T02:36:49.687874296Z","Action":"output","Package":"example.com/svc/handler","Test":"TestTable","Output":"--- FAIL: TestTable (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-11-29T02:36:49.68787675Z","Action":"fail","Package":"example.com/svc/handler","Test":"TestTable","Elapsed":0}
+{"Time":"2026-11-29T02:36:49.687878674Z","Action":"run","Package":"example.com/svc/handler","Test":"TestSkipped"}
+{"Time":"2026-11-29T02:36:49.687880467Z","Action":"output","Package":"example.com/svc/handler","Test":"TestSkipped","Output":"=== RUN   TestSkipped\n","OutputType":"frame"}
+{"Time":"2026-11-29T02:36:49.687882652Z","Action":"output","Package":"example.com/svc/handler","Test":"TestSkipped","Output":"    example.com/svc/handler/handler_test.go:26: not today\n"}
+{"Time":"2026-11-29T02:36:49.687887711Z","Action":"output","Package":"example.com/svc/handler","Test":"TestSkipped","Output":"--- SKIP: TestSkipped (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-11-29T02:36:49.687890085Z","Action":"skip","Package":"example.com/svc/handler","Test":"TestSkipped","Elapsed":0}
+{"Time":"2026-11-29T02:36:49.687892069Z","Action":"run","Package":"example.com/svc/handler","Test":"TestHelperFails"}
+{"Time":"2026-11-29T02:36:49.687894003Z","Action":"output","Package":"example.com/svc/handler","Test":"TestHelperFails","Output":"=== RUN   TestHelperFails\n","OutputType":"frame"}
+{"Time":"2026-11-29T02:36:49.687896186Z","Action":"output","Package":"example.com/svc/handler","Test":"TestHelperFails","Output":"    example.com/lib/check/check.go:7: from the helper\n","OutputType":"error"}
+{"Time":"2026-11-29T02:36:49.687899724Z","Action":"output","Package":"example.com/svc/handler","Test":"TestHelperFails","Output":"--- FAIL: TestHelperFails (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-11-29T02:36:49.687903972Z","Action":"fail","Package":"example.com/svc/handler","Test":"TestHelperFails","Elapsed":0}
+{"Time":"2026-11-29T02:36:49.687905995Z","Action":"output","Package":"example.com/svc/handler","Output":"FAIL\n","OutputType":"frame"}
+{"Time":"2026-11-29T02:36:49.688105858Z","Action":"output","Package":"example.com/svc/handler","Output":"FAIL\texample.com/svc/handler\t0.001s\n","OutputType":"frame"}
+{"Time":"2026-11-29T02:36:49.688113443Z","Action":"fail","Package":"example.com/svc/handler","Elapsed":0.002}
+{"Time":"2026-11-29T02:36:49.6887342Z","Action":"start","Package":"example.com/lib/broken"}
+{"Time":"2026-11-29T02:36:49.688740692Z","Action":"output","Package":"example.com/lib/broken","Output":"FAIL\texample.com/lib/broken [build failed]\n","OutputType":"frame"}
+{"Time":"2026-11-29T02:36:49.688743807Z","Action":"fail","Package":"example.com/lib/broken","Elapsed":0,"FailedBuild":"example.com/lib/broken [example.com/lib/broken.test]"}
+{"Time":"2026-11-29T02:36:49.688806764Z","Action":"start","Package":"example.com/lib/check"}
+{"Time":"2026-11-29T02:36:49.688811063Z","Action":"output","Package":"example.com/lib/check","Output":"?   \texample.com/lib/check\t[no test files]\n"}
+{"Time":"2026-11-29T02:36:49.688813557Z","Action":"skip","Package":"example.com/lib/check","Elapsed":0}
+{"Time":"2026-11-29T02:36:49.751087231Z","Action":"start","Package":"example.com/lib/initpanic"}
+{"Time":"2026-11-29T02:36:49.754180117Z","Action":"output","Package":"example.com/lib/initpanic","Output":"panic: init failed\n"}
+{"Time":"2026-11-29T02:36:49.754208891Z","Action":"output","Package":"example.com/lib/initpanic","Output":"\n"}
+{"Time":"2026-11-29T02:36:49.754212778Z","Action":"output","Package":"example.com/lib/initpanic","Output":"goroutine 1 [running]:\n"}
+{"Time":"2026-11-29T02:36:49.754216655Z","Action":"output","Package":"example.com/lib/initpanic","Output":"example.com/lib/initpanic.init.0()\n"}
+{"Time":"2026-11-29T02:36:49.754218719Z","Action":"output","Package":"example.com/lib/initpanic","Output":"\texample.com/lib/initpanic/initpanic_test.go:6 +0x25\n"}
+{"Time":"2026-11-29T02:36:49.754431156Z","Action":"output","Package":"example.com/lib/initpanic","Output":"FAIL\texample.com/lib/initpanic\t0.003s\n","OutputType":"frame"}
+{"Time":"2026-11-29T02:36:49.754441304Z","Action":"fail","Package":"example.com/lib/initpanic","Elapsed":0.003}
+{"Time":"2026-11-29T02:36:49.795584184Z","Action":"start","Package":"example.com/lib/util"}
+{"Time":"2026-11-29T02:36:49.796719991Z","Action":"run","Package":"example.com/lib/util","Test":"TestPanics"}
+{"Time":"2026-11-29T02:36:49.796748555Z","Action":"output","Package":"example.com/lib/util","Test":"TestPanics","Output":"=== RUN   TestPanics\n","OutputType":"frame"}
+{"Time":"2026-11-29T02:36:49.796757532Z","Action":"output","Package":"example.com/lib/util","Test":"TestPanics","Output":"--- FAIL: TestPanics (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-11-29T02:36:49.798852207Z","Action":"output","Package":"example.com/lib/util","Test":"TestPanics","Output":"panic: assignment to entry in nil map [recovered, repanicked]\n"}
+{"Time":"2026-11-29T02:36:49.798865142Z","Action":"output","Package":"example.com/lib/util","Test":"TestPanics","Output":"\n"}
+{"Time":"2026-11-29T02:36:49.798867286Z","Action":"output","Package":"example.com/lib/util","Test":"TestPanics","Output":"goroutine 19 [running]:\n"}
+{"Time":"2026-11-29T02:36:49.798873337Z","Action":"output","Package":"example.com/lib/util","Test":"TestPanics","Output":"testing.tRunner.func1.2({0x6b50d0, 0x6ecf10})\n"}
+{"Time":"2026-11-29T02:36:49.798875101Z","Action":"output","Package":"example.com/lib/util","Test":"TestPanics","Output":"\ttesting/testing.go:2125 +0x232\n"}
+{"Time":"2026-11-29T02:36:49.798876664Z","Action":"output","Package":"example.com/lib/util","Test":"TestPanics","Output":"testing.tRunner.func1()\n"}
+{"Time":"2026-11-29T02:36:49.798878146Z","Action":"output","Package":"example.com/lib/util","Test":"TestPanics","Output":"\ttesting/testing.go:2128 +0x329\n"}
+{"Time":"2026-11-29T02:36:49.798882534Z","Action":"output","Package":"example.com/lib/util","Test":"TestPanics","Output":"panic({0x6b50d0?, 0x6ecf10?})\n"}
+{"Time":"2026-11-29T02:36:49.79888525Z","Action":"output","Package":"example.com/lib/util","Test":"TestPanics","Output":"\truntime/panic.go:859 +0x125\n"}
+{"Time":"2026-11-29T02:36:49.798890589Z","Action":"output","Package":"example.com/lib/util","Test":"TestPanics","Output":"example.com/lib/util.TestPanics(0x2d54edcca248?)\n"}
+{"Time":"2026-11-29T02:36:49.798897643Z","Action":"output","Package":"example.com/lib/util","Test":"TestPanics","Output":"\texample.com/lib/util/util_test.go:7 +0x28\n"}
+{"Time":"2026-11-29T02:36:49.798899236Z","Action":"output","Package":"example.com/lib/util","Test":"TestPanics","Output":"testing.tRunner(0x2d54edcca248, 0x6d2b68)\n"}
+{"Time":"2026-11-29T02:36:49.79890158Z","Action":"output","Package":"example.com/lib/util","Test":"TestPanics","Output":"\ttesting/testing.go:2195 +0xea\n"}
+{"Time":"2026-11-29T02:36:49.798903934Z","Action":"output","Package":"example.com/lib/util","Test":"TestPanics","Output":"created by testing.(*T).Run in goroutine 1\n"}
+{"Time":"2026-11-29T02:36:49.798908953Z","Action":"output","Package":"example.com/lib/util","Test":"TestPanics","Output":"\ttesting/testing.go:2260 +0x4d4\n"}
+{"Time":"2026-11-29T02:36:49.799112705Z","Action":"fail","Package":"example.com/lib/util","Test":"TestPanics","Elapsed":0}
+{"Time":"2026-11-29T02:36:49.799120167Z","Action":"output","Package":"example.com/lib/util","Output":"FAIL\texample.com/lib/util\t0.003s\n","OutputType":"frame"}
+{"Time":"2026-11-29T02:36:49.799124114Z","Action":"fail","Package":"example.com/lib/util","Elapsed":0.004}

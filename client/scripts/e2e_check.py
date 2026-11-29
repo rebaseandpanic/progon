@@ -356,7 +356,7 @@ def compare(row, report, exit_code, summary, found_versions):
             if test is None:
                 problems.append("failure %s: not among the failed tests" % wanted["name"])
                 continue
-            if "file" in wanted and not same_path(wanted["file"], test.get("filePath")):
+            if "file" in wanted and posixpath.normpath(wanted["file"]) != test.get("filePath"):  # from the root
                 problems.append("failure %s: file expected %s, got %s" % (wanted["name"], wanted["file"],
                                                                            test.get("filePath")))
             if "line" in wanted and test.get("line") != wanted["line"]:

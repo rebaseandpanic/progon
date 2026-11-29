@@ -1,3 +1,5 @@
-example.com/svc/handler	/work/repo/svc/handler
-example.com/lib/broken	/work/repo/lib/broken
-example.com/lib/util	/work/repo/lib/util
+example.com/svc/handler	/work/repo/svc/handler	handler.go,,handler_test.go,
+example.com/lib/broken	/work/repo/lib/broken	,,broken_test.go,
+example.com/lib/check	/work/repo/lib/check	check.go,,,
+example.com/lib/initpanic	/work/repo/lib/initpanic	,,initpanic_test.go,
+example.com/lib/util	/work/repo/lib/util	,,util_test.go,

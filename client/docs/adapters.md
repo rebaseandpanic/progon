@@ -195,15 +195,22 @@ under `/work/.progon/go`; `GOTOOLCHAIN=local` keeps the image's Go.
 `preparation` adds `go mod download` when there is a `go.mod` and no `vendor/`,
 unless `mod_download = false`.
 
-**The test fragment**, here with `parallel = 1` and `test_timeout_seconds = 600`:
+**The test fragment**, here with `parallel = 1` and `test_timeout_seconds = 600` (the listing template shortened):
 
 ```sh
 mkdir -p "/work/results/go"
-{ go test -json -timeout 600s -p 1 -run TestSearch ./internal/search/ 2>"/work/results/go/stderr.txt"; printf '%s\n' "$?" > "/work/results/progon/test-exit"; } | progon_progress > "/work/results/go/test.jsonl"
+progon_fullpath=; if go help testflag 2>/dev/null | grep -q -e '-fullpath'; then progon_fullpath=-fullpath; fi
+{ go test -json $progon_fullpath -timeout 600s -p 1 -run TestSearch ./internal/search/ 2>"/work/results/go/stderr.txt"; printf '%s\n' "$?" > "/work/results/progon/test-exit"; } | progon_progress > "/work/results/go/test.jsonl"
+pwd > "/work/results/go/workdir.txt" 2>/dev/null || :
+go list -e -f '{{.ImportPath}}\t{{.Dir}}\t{{join .GoFiles ","}},...' ./internal/search/ > "/work/results/go/packages.tsv" 2>/dev/null || :
 ```
 
 `-timeout` is always set from `test_timeout_seconds`, so a hanging test costs
 one test binary's timeout, not the whole run; `-p` only when `parallel` is set.
+`-fullpath` (Go 1.21 and later) prints an assertion at its file's whole path, also when the file is in another
+package than the test (a helper without `t.Helper`). `pwd` and `go list` record where go test ran and where the
+packages and their files are: with a `wrapper` both run through it, and `go list` gets the flags that change which
+packages and files there are (`-tags`, `-mod`, `-modfile`), so they see what go test sees.
 
 **Progress.** `go_progress.awk` reads test2json events: a terminal event of a
 test updates its package's counts, a failure is appended to `failures.tsv`, a
@@ -212,7 +219,12 @@ counting rule as the model: a test with subtests counts only if it failed on
 its own.
 
 **Collection.** `parse_events` builds one CTRF record per test, with:
-- the assertion lines (`file.go:N: message`) as `message`, the first as `filePath`/`line`;
+- the assertion lines (`file.go:N: message`, as go test printed them) as `message`, the first as
+  `filePath`/`line`, a path from the repository root (`place_from_root`): an absolute path inside the snapshot
+  made relative, a `-trimpath` import path put in its package's directory, a file's name alone (an older go test)
+  put in its test's package directory when that package has a file of that name, a compiler error's path joined to
+  the directory go test ran in; a panic's place is its first frame inside the snapshot, for a `(package)` record (a
+  panic in `init` or `TestMain`) too;
 - for a panic or a `-timeout`, `trace` reduced to the panic header and the test's own
   goroutines (`own_goroutines`), and `rawStatus` `timeout` for the hung test;
 - `(build)` records with compiler output for packages that failed to build, and

@@ -149,7 +149,7 @@ class GoWrapperTest(unittest.TestCase):
         fake = type("P", (), {"options": options, "test_timeout_seconds": 60})()
         ctx = type("C", (), {"report_dir": "/r", "exit_file": "/e"})()
         text = adapter.test_fragment(fake, {"flags": ["-run=TestX"], "packages": ["./a"]}, ctx)
-        self.assertIn("sh scripts/it.sh go test -json -timeout 60s -run=TestX ./a", text)
+        self.assertIn("sh scripts/it.sh go test -json $progon_fullpath -timeout 60s -run=TestX ./a", text)
 
     def test_the_wrapper_must_be_a_command(self):
         failures = []

@@ -184,34 +184,102 @@ class NarrowingTest(unittest.TestCase):
             GoAdapter().parse_narrowing(["../other"], self.Profile())
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class PlaceFromRootTest(unittest.TestCase):
-    """A failure's place is a path from the repository root, whatever `go test` printed: an assertion at its file
-    name in the package directory, a compiler error relative to the directory go test ran in, a panic's frame
-    absolute. Real output of tests/samples/go-work (a go.work over the modules svc and lib), run from the root
-    (`./svc/... ./lib/...`) and from lib (`./...`), with the listing the runner keeps (packages.tsv, workdir.txt)."""
+    """A failure's place is a path from the repository root, whatever `go test` printed. Real output of
+    tests/samples/go-work (a go.work over the modules svc and lib), with the listing the runner keeps (packages.tsv,
+    workdir.txt): from the root (`./svc/... ./lib/...`, -fullpath), from lib (`./...`), with `-tags=integration`,
+    with `-trimpath`, through a wrapper that changes to lib, and with `-fullpath=false` (an assertion at its file's
+    name alone, as before Go 1.21)."""
+
+    ROOT = {
+        # handler_test.go: t.Errorf at 17, the subtest's t.Error at 23, t.Skip at 26; TestHelperFails: the helper's
+        # t.Error, in lib/check/check.go at 7 (it does not call t.Helper); util_test.go: the nil map write at 7;
+        # broken_test.go: the undefined call at 6; initpanic_test.go: init's panic at 6.
+        "TestGreetFails": ("svc/handler/handler_test.go", 17),
+        "TestTable/bad": ("svc/handler/handler_test.go", 23),
+        "TestSkipped": ("svc/handler/handler_test.go", 26),
+        "TestHelperFails": ("lib/check/check.go", 7),
+        "TestPanics": ("lib/util/util_test.go", 7),
+        "(build)": ("lib/broken/broken_test.go", 6),
+        "(package)": ("lib/initpanic/initpanic_test.go", 6),
+    }
+    LIB = {name: place for name, place in ROOT.items() if place[0].startswith(("lib/util", "lib/broken", "lib/init"))}
 
     def places(self, report):
         tests, _, _ = GoAdapter().collect(FIXTURES / report, {}, {})
-        return {t["name"]: (t.get("filePath"), t.get("line")) for t in tests if t["status"] != model.PASSED
-                and model.is_counted(t)}
+        return {t["name"]: (t.get("filePath"), t.get("line")) for t in tests
+                if t["status"] != model.PASSED and t["name"] != "TestTable"}
 
     def test_every_place_is_from_the_repository_root(self):
-        # handler_test.go: t.Errorf at line 13, the subtest's t.Error at 19, t.Skip at 22; util_test.go: the nil map
-        # write at 7; broken_test.go: the undefined call at 6.
-        self.assertEqual(self.places("work-report"), {
-            "TestGreetFails": ("svc/handler/handler_test.go", 13),
-            "TestTable/bad": ("svc/handler/handler_test.go", 19),
-            "TestSkipped": ("svc/handler/handler_test.go", 22),
-            "TestPanics": ("lib/util/util_test.go", 7),
-            "(build)": ("lib/broken/broken_test.go", 6),
-        })
+        self.assertEqual(self.places("work-report"), self.ROOT)
 
     def test_from_a_module_directory_too(self):
-        self.assertEqual(self.places("work-sub-report"), {
-            "TestPanics": ("lib/util/util_test.go", 7),
-            "(build)": ("lib/broken/broken_test.go", 6),
-        })
+        self.assertEqual(self.places("work-sub-report"), self.LIB)
+
+    def test_a_wrapper_that_changes_the_directory(self):
+        self.assertEqual(self.places("work-wrapper-report"), self.LIB)
+
+    def test_a_package_only_a_build_tag_selects(self):
+        self.assertEqual(self.places("work-tags-report"), dict(self.ROOT, TestTagged=("lib/tagged/tagged_test.go", 8)))
+
+    def test_trimmed_paths_are_read_by_the_listing(self):
+        self.assertEqual(self.places("work-trimpath-report"), self.ROOT)
+
+    def test_a_files_name_alone_goes_to_its_package_only_when_the_package_has_it(self):
+        # the helper's check.go is not a file of svc/handler: its name stays as printed, not svc/handler/check.go
+        self.assertEqual(self.places("work-names-report"), dict(self.ROOT, TestHelperFails=("check.go", 7)))
+
+
+class FragmentTest(unittest.TestCase):
+    """The runner's Go fragment, run by sh with a stand-in `go` that records where and how it is called."""
+
+    GO = """#!/bin/sh
+printf '%s|%s\\n' "$(pwd)" "$*" >> "$PROGON_GO_LOG"
+case "$1 $2" in
+  "help testflag") [ -n "$PROGON_GO_OLD" ] || echo '  -fullpath';;
+  "list -e") echo "example.com/m/a	$(pwd)/a	a.go,,a_test.go,";;
+esac
+"""
+
+    def run_fragment(self, options, selection, old=False):
+        import os, subprocess, tempfile
+        work = Path(tempfile.mkdtemp())
+        self.addCleanup(__import__("shutil").rmtree, work)
+        (work / "bin").mkdir()
+        (work / "sub").mkdir()
+        go = work / "bin" / "go"
+        go.write_text(self.GO)
+        go.chmod(0o755)
+        adapter = GoAdapter()
+        checked = adapter.validate_options(options, lambda key, msg: self.fail(msg))
+        profile = type("P", (), {"options": checked, "test_timeout_seconds": 60})()
+        ctx = type("C", (), {"report_dir": str(work / "r"), "exit_file": str(work / "exit")})()
+        script = "progon_progress() { cat; }\n" + adapter.test_fragment(profile, selection, ctx)
+        env = dict(os.environ, PATH="%s:%s" % (work / "bin", os.environ["PATH"]), PROGON_GO_LOG=str(work / "go.log"))
+        if old:
+            env["PROGON_GO_OLD"] = "1"
+        subprocess.run(["sh", "-c", script], cwd=str(work), env=env, check=True)
+        calls = [line.split("|", 1) for line in (work / "go.log").read_text().splitlines()]
+        return work, {args.split(" ", 1)[0]: (cwd, args) for cwd, args in calls if not args.startswith("help")}
+
+    def test_go_list_and_pwd_see_what_go_test_sees(self):
+        # the profile's flags in one token each, the narrowing's as parse_narrowing gives them
+        work, calls = self.run_fragment({"flags": ["-mod=vendor", "-count=1"],
+                                         "wrapper": ["sh", "-c", 'cd sub && exec "$@"', "wrap"]},
+                                        {"flags": ["-tags", "integration"], "packages": ["./..."]})
+        self.assertEqual(calls["test"], (str(work / "sub"), "test -json -fullpath -timeout 60s -mod=vendor -count=1 "
+                                                                "-tags integration ./..."))
+        self.assertEqual(calls["list"][0], str(work / "sub"))  # through the wrapper
+        self.assertTrue(calls["list"][1].endswith(" -mod=vendor -tags=integration ./..."), calls["list"][1])
+        self.assertEqual((work / "r" / "workdir.txt").read_text().strip(), str(work / "sub"))
+        self.assertTrue((work / "r" / "packages.tsv").read_text().startswith("example.com/m/a\t"))
+
+    def test_an_older_go_test_runs_without_fullpath(self):
+        work, calls = self.run_fragment({}, {"flags": [], "packages": ["./..."]}, old=True)
+        self.assertEqual(calls["test"], (str(work), "test -json -timeout 60s ./..."))
+        self.assertEqual((work / "r" / "workdir.txt").read_text().strip(), str(work))
+
+
+if __name__ == "__main__":
+    unittest.main()

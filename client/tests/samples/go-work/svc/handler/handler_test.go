@@ -1,6 +1,10 @@
 package handler
 
-import "testing"
+import (
+	"testing"
+
+	"example.com/lib/check"
+)
 
 func TestGreetPasses(t *testing.T) {
 	if Greet("ada") != "hello, ada" {
@@ -20,3 +24,5 @@ func TestTable(t *testing.T) {
 }
 
 func TestSkipped(t *testing.T) { t.Skip("not today") }
+
+func TestHelperFails(t *testing.T) { check.Fail(t, "from the helper") }

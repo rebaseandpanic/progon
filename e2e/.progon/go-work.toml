@@ -1,0 +1,28 @@
+# e2e: Go tests in a go.work (`go test`), client/tests/samples/go-work: run from the root, with a build tag, and from
+# the module directory lib (`workdir`).
+schema = 1
+root = "../.."
+
+[[source]]
+repo = "client/tests/samples/go-work"
+
+[defaults]
+adapter = "go"
+image = "golang:latest"
+test_timeout_seconds = 300
+prepare = [
+    '''v=$(go env GOVERSION) && echo "e2e-version: go $v"''',
+]
+
+[kind.root.selection]
+default = ["./svc/...", "./lib/..."]
+
+[kind.tags.selection]
+default = ["./svc/...", "./lib/..."]
+[kind.tags.options]
+flags = ["-tags=integration"]
+
+[kind.sub]
+workdir = "lib"
+[kind.sub.selection]
+default = ["./..."]
