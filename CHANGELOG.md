@@ -6,6 +6,10 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
+### Unreleased
+
+- Fixed: a stop of the test stage (a broker refusal with `broker_refusal = "fail"`, `progon cancel`, the run's timeout) keeps the project's reports the profile names: the runner copies them into the results as the end of the tests would have (the shell adapter's `junit` files, the jvm adapter's JUnit reports), within 4 s, before it stops, and the shell adapter's script the stop ended is a failure `<script> (stopped)` with the end of its output; the verdict stays what the stop makes it (progon-82)
+
 ### 0.12.1 - 2026-11-29
 
 - Fixed: a VM the network kept from answering (a connection reset or refused, as sshd's MaxStartups does when many runs start at once) no longer ends a quota wait at once with `no_server_reachable`: it is asked again, or probed after its backoff, until a VM grants or the wait ends; an acquire it did not answer is asked again on it (progon-79)

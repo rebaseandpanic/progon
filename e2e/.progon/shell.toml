@@ -22,6 +22,16 @@ default = ["tap/*.sh"]
 [kind.links.selection]
 default = ["links/check.sh"]
 
+# A run stopped by a broker refusal (broker_refusal = "fail") while its script runs: the JUnit report the script
+# wrote before is in the results and its test case counts.
+[kind.stopped]
+broker = true
+broker_refusal = "fail"
+[kind.stopped.options]
+junit = ["stopped/reports/*.xml"]
+[kind.stopped.selection]
+default = ["stopped/refused.sh"]
+
 [kind.junit.options]
 junit = ["reports/junit.xml"]
 [kind.junit.selection]

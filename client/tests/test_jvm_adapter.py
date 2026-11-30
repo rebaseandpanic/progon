@@ -1085,5 +1085,33 @@ exit "${PROGON_TOOL_EXIT:-0}"
             junit.parse_copied(work / "r")
 
 
+class StopTest(unittest.TestCase):
+    """A stop of the test stage: the reports the build wrote before it are copied as at the fragment's end."""
+
+    def test_the_reports_written_before_the_stop_are_copied_once_the_build_had_begun(self):
+        work = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, work)
+        report = work / "r"
+        report.mkdir()
+        tree = work / "tree"
+        (tree / "core" / "build" / "test-results" / "test").mkdir(parents=True)
+        old = tree / "core" / "build" / "test-results" / "test" / "TEST-old.xml"
+        old.write_text('<testsuite name="old"><testcase name="t"/></testsuite>\n')
+        listed = subprocess.run(["cksum", "./core/build/test-results/test/TEST-old.xml"], cwd=tree,
+                                capture_output=True, text=True, check=True).stdout
+        (report / jvm.BEFORE).write_text(listed)  # the build had not begun: the earlier report is listed
+        (report / jvm.START_MARK).write_text("")
+        ctx = types.SimpleNamespace(report_dir=str(report))
+        lines = "\n".join(JvmAdapter().stop_fragment(None, {}, ctx))
+        subprocess.run(["sh", "-c", lines], cwd=tree, check=True)
+        self.assertFalse((report / "junit").exists())  # no stream yet: the build had not begun, nothing is taken
+        (report / jvm.STREAM_FILE).write_text("")
+        new = tree / "core" / "build" / "test-results" / "test" / "TEST-new.xml"
+        new.write_text('<testsuite name="new"><testcase name="before_the_stop"/></testsuite>\n')
+        subprocess.run(["sh", "-c", lines], cwd=tree, check=True)
+        self.assertEqual((report / "junit.tsv").read_text(), "1\t./core/build/test-results/test/TEST-new.xml\n")
+        self.assertIn("before_the_stop", (report / "junit" / "1.xml").read_text())
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -239,7 +239,12 @@ retries a refused request then keeps the run going until `timeout_seconds`. With
 released), and the verdict is an infrastructure failure, exit 2:
 `infrastructure failure: stage=<stage> reason=broker refused unsafe_network 403: POST /containers/create:
 Host networking is forbidden log=<stage log>`, the stage being the runner stage (`fixture`,
-`preparation`, `test`, ...) the run was in when the broker refused; its log shows what the code did about it. A refusal that comes
+`preparation`, `test`, ...) the run was in when the broker refused; its log shows what the code did about it. A stop of
+the test stage (this one, `progon cancel`, the run's `timeout_seconds`) still puts into the results what the adapter
+would have copied there at its end: the reports the profile names (the shell adapter's `junit` files, the jvm
+adapter's JUnit reports) that the tests wrote before the stop, with a bound of 4 s, and `progon show <run> --failed`
+shows their tests; the shell adapter's script the stop ended is a failure `<script> (stopped)` whose message is the
+end of its own output. The verdict stays what the stop makes it. A refusal that comes
 after the last read during the run fails the run too, also one that would be green, red or timed out.
 Set it in the kind's table when some kinds of the profile have no broker: `progon check` refuses it
 (exit 64) on a kind without one.

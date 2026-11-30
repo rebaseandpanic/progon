@@ -163,6 +163,15 @@ class Adapter:
         """POSIX shell that runs the selected tests."""
         raise NotImplementedError
 
+    def stop_fragment(self, profile, selection, ctx):
+        """Shell lines that put into `ctx.report_dir` what the test fragment would have copied there at its end (the
+        project's reports the profile names), run when a stop (`docker stop`: a cancel, the run's timeout, a broker
+        refusal that fails the run) ends the test stage: the fragment is gone, its shell functions and variables with
+        it, so the lines are self-contained. They run in the workdir with a bound of their own (script.STOP_COLLECT_
+        SECONDS) and must take nothing a run that has not begun its tests could leave there (reports of the snapshot).
+        Empty when the fragment copies nothing: what the tool writes into `ctx.report_dir` itself stays as it is."""
+        return []
+
     def progress_awk(self):
         """An awk program reading the test command's stdout, or None.
 

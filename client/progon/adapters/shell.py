@@ -29,6 +29,10 @@ from .base import Adapter, quote
 
 RESULTS_FILE = "shell.tsv"
 LOG_DIR = "out"
+# The script that runs now (path, log number, start), for a stop to name it: a row of RESULTS_FILE with the code
+# STOPPED instead of an exit.
+RUNNING_FILE = "running.tsv"
+STOPPED = "stopped"
 NOT_FOUND_EXIT = 127
 TARGET_RE = re.compile(r"^[A-Za-z0-9_./*?\[\]+@%=,-]+$")  # a path or a glob: no spaces, quotes or `$`
 TAP_RE = re.compile(r"^(not )?ok\b[ \t]*(\d+)?[ \t]*-?[ \t]*(.*)$")
@@ -98,17 +102,19 @@ class ShellAdapter(Adapter):
         lines = [
             'R="%s"' % report,
             'mkdir -p "$R/%s" "$P"' % LOG_DIR,
-            ': > "$R/%s"; : > "$P/failures.tsv"' % RESULTS_FILE,
         ]
         if junit_globs:
             # Reports left in the snapshot are not this run's: only files the scripts write count.
             lines.append(junit.clear_fragment(profile.options["junit"]))
         lines += [
+            # after the clear: a stop finds the table only when no report of the snapshot is left (stop_fragment)
+            ': > "$R/%s"; : > "$P/failures.tsv"' % RESULTS_FILE,
             "progon_shell_counts() { printf '%s\\t%d\\t%d\\t0\\t%d\\n' scripts \"$1\" \"$2\" \"$3\" > " + counts + "; }",
             "pass=0; fail=0; n=0; worst=0",
             "progon_shell_counts 0 0 0",
             "for f in %s; do" % patterns,
             "  n=$((n + 1)); log=\"$R/%s/$n.log\"; t0=$(date +%%s)" % LOG_DIR,
+            "  printf '%%s\\t%%s\\t%%s\\n' \"$f\" \"$n\" \"$t0\" > \"$R/%s\"" % RUNNING_FILE,
             "  if [ ! -f \"$f\" ]; then",
             "    printf 'script not found: %s\\n' \"$f\" > \"$log\"; rc=127",
             "  elif command -v timeout >/dev/null 2>&1; then",
@@ -123,6 +129,7 @@ class ShellAdapter(Adapter):
             "  progon_shell_counts \"$pass\" \"$fail\" 0",
             "  printf '%s: exit %s\\n' \"$f\" \"$rc\"",
             "done",
+            "rm -f \"$R/%s\"" % RUNNING_FILE,
             "progon_shell_counts \"$pass\" \"$fail\" 1",
             "if [ \"$n\" -eq 0 ]; then printf 'no script matches: %s\\n'" + " %s; worst=1; fi" % quote([patterns]),
         ]
@@ -130,6 +137,23 @@ class ShellAdapter(Adapter):
             lines += junit.copy_fragment(profile.options["junit"])
         lines.append("printf '%%s\\n' \"$worst\" > \"%s\"" % ctx.exit_file)
         return "\n".join(lines)
+
+    def stop_fragment(self, profile, selection, ctx):
+        """The script the stop ended, as a row of the table with the code STOPPED (its output is a test's message),
+        and the JUnit files the scripts wrote before the stop, copied as at the end of the fragment; only once the
+        fragment has cleared the snapshot's (its table is there)."""
+        table = quote(["%s/%s" % (ctx.report_dir, RESULTS_FILE)])
+        running = quote(["%s/%s" % (ctx.report_dir, RUNNING_FILE)])
+        lines = [
+            "if [ -f %s ]; then" % table,
+            "  if IFS='\t' read -r progon_f progon_n progon_t0 < %s; then" % running,
+            "    printf '%%s\\t%s\\t%%s\\t%%s\\n' \"$progon_f\" \"$(( $(date +%%s) - progon_t0 ))\" \"$progon_n\" >> %s"
+            % (STOPPED, table),
+            "  fi",
+        ]
+        if profile.options["junit"]:
+            lines += ["  " + line for line in junit.copy_fragment(profile.options["junit"], ctx.report_dir)]
+        return lines + ["fi"]
 
     def collect(self, report_dir, options, selection):
         report_dir = Path(report_dir)
@@ -144,7 +168,7 @@ class ShellAdapter(Adapter):
             script, code, seconds, number = parts
             log = report_dir / LOG_DIR / (number + ".log")
             text = log.read_text(errors="replace") if log.is_file() else ""
-            scripts.append((script, int(code), int(seconds) * 1000, text))
+            scripts.append((script, code if code == STOPPED else int(code), int(seconds) * 1000, text))
         timeout = options.get("script_timeout_seconds")
         if not options.get("junit"):
             tests = []
@@ -162,7 +186,10 @@ def junit_tests(report_dir, globs, scripts, timeout_seconds=None):
         tests.append(model.new_test("(junit)", model.FAILED, ["scripts"], message="no JUnit file matches %s after the "
                                     "scripts ran" % " ".join(globs), rawStatus="no-report"))
     for script, code, duration_ms, text in scripts:
-        if code in (TIMEOUT_EXIT, NOT_FOUND_EXIT) or (code != 0 and not failed):
+        if code == STOPPED:
+            tests.append(_script_failure(script.rsplit("/", 1)[-1] + " (stopped)", script, code, text,
+                                         timeout_seconds, duration_ms))
+        elif code in (TIMEOUT_EXIT, NOT_FOUND_EXIT) or (code != 0 and not failed):
             name = script.rsplit("/", 1)[-1] + (" (timeout)" if code == TIMEOUT_EXIT else " (exit %d)" % code)
             tests.append(_script_failure(name, script, code, text, timeout_seconds, duration_ms))
     return tests
@@ -174,7 +201,9 @@ def parse_script(script, code, duration_ms, text, timeout_seconds=None):
     if points:
         tests = [model.new_test(name, status, [script], message=message, filePath=script, rawStatus="tap")
                  for name, status, message in points]
-        if code != 0 and not any(t["status"] == model.FAILED for t in tests):
+        if code == STOPPED:
+            tests.append(_script_failure("(stopped)", script, code, text, timeout_seconds, duration_ms))
+        elif code != 0 and not any(t["status"] == model.FAILED for t in tests):
             tests.append(_script_failure("(exit %d)" % code, script, code, text, timeout_seconds, duration_ms))
         elif code == TIMEOUT_EXIT:
             tests.append(_script_failure("(timeout)", script, code, text, timeout_seconds, duration_ms))
@@ -189,7 +218,13 @@ def parse_script(script, code, duration_ms, text, timeout_seconds=None):
 
 
 def _script_failure(name, script, code, text, timeout_seconds, duration_ms):
-    if code == TIMEOUT_EXIT:
+    if code == STOPPED:
+        # a stop of the run (a cancel, its timeout, a broker refusal that fails it) ended the script: its output
+        # says how far it came
+        tail = [l for l in text.splitlines() if l.strip()][-TAIL_LINES:]
+        message = "the run was stopped while the script ran%s" % ((":\n" + "\n".join(tail)) if tail else "")
+        raw = STOPPED
+    elif code == TIMEOUT_EXIT:
         message = "the script did not finish in %s s" % (timeout_seconds or "the test timeout")
         raw = "timeout"
     else:

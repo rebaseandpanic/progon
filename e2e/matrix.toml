@@ -163,6 +163,7 @@ rows = [
     "shell junit",
     "shell broken",
     "shell late",
+    "shell stopped",
     "stryker-js mutation src/numbers.js",
     "stryker-js mutation src/numbers.js:11-19",
     "stryker-js mutation --full",

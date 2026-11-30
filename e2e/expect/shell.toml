@@ -9,6 +9,11 @@
 #   is progon's "exit 3: " and the output's last line), the test stage never starts, no test counts, exit 2.
 # late: the script passes and leaves a JUnit report nobody may read: the test stage ends ok, then the collection fails
 #   because the runner could not copy reports/junit.xml; no test counts, exit 2.
+# stopped: stopped/refused.sh writes a JUnit report with one passing case, then asks the broker to connect the run
+#   container to `bridge`, which it refuses (runner_protected 403); broker_refusal = "fail" stops the run while the
+#   script still sleeps: the test stage fails with the refusal, exit 2, and the report written before the stop is in
+#   the results, its one case passed; the script the stop ended is a failure "refused.sh (stopped)" whose message
+#   ("the run was stopped while the script ran:") goes on with the script's own output.
 # links: links/check.sh reads through links/file-link -> data/value.txt, links/dir-link -> data and links/chain ->
 #   dir-link/sub/inner.txt, each a link in the run, with the contents links/data has: six points pass.
 project = "shell"
@@ -81,6 +86,21 @@ versions = ["dash"]
 failed_stages = ["collection"]
 stage_reason = "JUnit file(s) the runner could not copy: reports/junit.xml"
 stages = { test = "ok", collection = "fail" }
+
+[[row]]
+kind = "stopped"
+verdict = "INFRASTRUCTURE FAILURE"
+exit = 2
+passed = 1
+failed = 1
+skipped = 0
+versions = ["dash"]
+failed_stages = ["test"]
+stage_reason = "broker refused runner_protected 403"
+[[row.failure]]
+name = "refused.sh (stopped)"
+file = "stopped/refused.sh"
+message = "the run was stopped while the script ran"
 
 [[row]]
 kind = "links"

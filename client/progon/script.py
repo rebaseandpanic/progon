@@ -65,6 +65,10 @@ FIXTURE_REMOVE_SECONDS = 5
 FIXTURE_CHECK_SECONDS = 60
 # Seconds the processes of a stopped runner get between TERM and KILL; docker stop allows 10 s in all.
 STOP_GRACE_SECONDS = 3
+# Seconds a stop of the test stage gives the adapter's collection of what its fragment would have copied into the
+# results at its end (Adapter.stop_fragment), then TERM and, 2 s later, KILL (progon_bounded): with the grace, within
+# the 10 s of docker stop.
+STOP_COLLECT_SECONDS = 4
 
 # Stopped by TERM (`docker stop`) or INT: every other process of the runner's process group (the step, the tool and
 # its children, the watchers) gets TERM, then KILL after the grace, before the stage gets a `stopped` row naming the
@@ -98,6 +102,8 @@ STOP_LINES = [
     "  else",
     '    for progon_p in $progon_child $progon_watcher $progon_test_watcher; do kill "$progon_p" 2>/dev/null; done',
     "  fi",
+    # the project's reports a stopped test stage wrote, into the results as its end would have put them
+    '  if [ "$PROGON_STAGE" = test ]; then progon_stop_collect; fi',
     '  if [ "$PROGON_STAGE" != none ]; then',
     # To runner.log: a test stage's progon/test.log would stand in for its tool's stream as the stage's log.
     "    printf 'progon: the runner was stopped (SIG%s) during stage %s\\n' \"$2\" \"$PROGON_STAGE\"",
@@ -203,6 +209,7 @@ def generate(profile, adapter, selection, run_id, report_dir, baseline_patch=Non
         '  if [ "$rc" -ne 0 ]; then stage_fail "$rc"; fi',
         "}",
     ] + PROGON_RUN + PROGON_BOUNDED + STOP_LINES
+    lines += _stop_collect_lines(adapter.stop_fragment(profile, selection, ctx))
     lines += _progress_function(adapter)
     uses_broker = bool(profile.fixture) or bool(getattr(profile, "broker", False))
     if uses_broker:
@@ -300,6 +307,22 @@ def generate(profile, adapter, selection, run_id, report_dir, baseline_patch=Non
     lines += ["", "printf '%s\\n' > \"$P/phase.txt\"" % PHASE_DONE,
               'case "$test_exit" in 0) exit 0 ;; unknown) exit %d ;; *) exit 1 ;; esac' % STAGE_FAILED_EXIT, ""]
     return "\n".join(lines)
+
+
+def _stop_collect_lines(fragment):
+    """`progon_stop_collect`, which `progon_stop` calls when a stop ends the test stage: the adapter's stop fragment
+    in the background, bounded by STOP_COLLECT_SECONDS (progon_bounded), with TERM and INT back to their defaults
+    (`progon_stop` ignores them, and a subshell would inherit that: the bound's TERM could not end it). Its output
+    goes to runner.log, as `progon_stop`'s own lines do."""
+    if not fragment:
+        return ["progon_stop_collect() { :; }"]
+    return (["progon_collect_stopped() {", "  trap - TERM INT"] + ["  " + line for line in fragment] + ["}",
+             "progon_stop_collect() {",
+             '  progon_bounded "$(( $(date +%%s) + %d ))" progon_collect_stopped' % STOP_COLLECT_SECONDS,
+             '  if [ -f "$W/bounded-stopped" ]; then printf %s; fi'
+             % q("progon: the collection of the stopped test stage's reports was stopped after %d s\\n"
+                 % STOP_COLLECT_SECONDS),
+             "}"])
 
 
 def _waited(fragment):

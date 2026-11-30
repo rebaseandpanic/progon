@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import tempfile
 import textwrap
+import time
 import unittest
 from pathlib import Path
 
@@ -349,6 +350,33 @@ class ShellJunitTest(unittest.TestCase):
     def test_a_script_that_fails_before_writing_a_file_is_reported_beside_the_missing_file(self):
         names, _ = self.run_scripts({"it.sh": "echo cannot start the stand >&2; exit 4\n"})
         self.assertEqual(names, [("(junit)", "failed"), ("it.sh (exit 4)", "failed")])
+
+    def test_a_stopped_run_s_reports_are_its_tests(self):
+        # a stop ends the scripts before the fragment copies: the runner runs stop_fragment instead, and the reports
+        # the scripts wrote are the run's tests, not a missing file
+        fake = type("P", (), {"options": self.options, "test_timeout_seconds": 20})()
+        ctx = type("C", (), {"report_dir": str(self.root / "report"), "exit_file": str(self.root / "exit")})()
+        (self.root / "report" / "out").mkdir(parents=True)
+        (self.root / "report" / "shell.tsv").write_text("")  # the fragment began; its script was stopped
+        (self.root / "report" / "running.tsv").write_text("tests/it.sh\t1\t%d\n" % (int(time.time()) - 5))
+        (self.root / "report" / "out" / "1.log").write_text("stand up\nstep 3 of 5: the broker refused it\n")
+        (self.root / "artifacts" / "test-results").mkdir(parents=True)
+        (self.root / "artifacts" / "test-results" / "stand.xml").write_text(JUNIT_REPORT % ("0", ""))
+        done = subprocess.run(["sh", "-c", "\n".join(self.adapter.stop_fragment(fake, {}, ctx))], cwd=self.root,
+                              capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        tests, _, _ = self.adapter.collect(self.root / "report", self.options, {})
+        self.assertEqual(sorted((t["name"], t["status"]) for t in tests),
+                         [("Later", "skipped"), ("Reads", "passed"), ("Writes", "passed"), ("it.sh (stopped)", "failed")])
+        stopped = next(t for t in tests if t["name"] == "it.sh (stopped)")
+        self.assertIn("step 3 of 5: the broker refused it", stopped["message"])  # how far the script came
+        self.assertEqual(stopped["filePath"], "tests/it.sh")
+        self.assertGreaterEqual(stopped["duration"], 5000)
+        # before the fragment began (no table yet), nothing is taken: what is there may be the snapshot's
+        (self.root / "report" / "shell.tsv").unlink()
+        shutil.rmtree(self.root / "report" / "junit")
+        subprocess.run(["sh", "-c", "\n".join(self.adapter.stop_fragment(fake, {}, ctx))], cwd=self.root, check=True)
+        self.assertFalse((self.root / "report" / "junit").exists())
 
     def test_a_report_left_in_the_snapshot_is_not_counted(self):
         stale = self.root / "artifacts" / "test-results"

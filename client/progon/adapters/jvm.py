@@ -371,6 +371,14 @@ class JvmAdapter(Adapter):
             % (env, quote(argv), ctx.exit_file, report, STREAM_FILE),
         ] + junit.find_copy_fragment(_report_files(), report, keep='progon_jvm_keep "$j"'))
 
+    def stop_fragment(self, profile, selection, ctx):
+        """The reports the build wrote before the stop, found and copied as at the end of the fragment; only once the
+        build had begun (its stream file is there), so the list of the earlier reports is whole."""
+        report = ctx.report_dir
+        return (["if [ -f %s ]; then" % quote(["%s/%s" % (report, STREAM_FILE)]), "  " + _keep_function(report)]
+                + ["  " + line for line in junit.find_copy_fragment(_report_files(), report,
+                                                                    keep='progon_jvm_keep "$j"')] + ["fi"])
+
     def progress_awk(self):
         return resource_text(PROGRESS_AWK)
 
