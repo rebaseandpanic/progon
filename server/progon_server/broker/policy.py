@@ -1137,17 +1137,20 @@ class _Session:
         aliases = preparation.image_aliases(self.root, self.grant.gid)
         if ref in aliases:
             tag = aliases[ref]
+            gone = False
             if not any(name != ref and other == tag for name, other in aliases.items()):
                 # Its last name: the grant-local tag goes first, and the name only once the daemon removed it. Never
                 # pruning: an untagged parent of the grant's image may be another's, whatever the caller asked.
+                image = self.docker.get_or_none(f"/images/{quote(tag)}/json") or {}
                 status, value = self.docker.call("DELETE", f"/images/{quote(tag)}?noprune=1")
                 if status >= 400 and status != 404:
                     # Docker's own answer (a container uses the image: 409), under the name the run gave.
                     if isinstance(value, dict) and isinstance(value.get("message"), str):
                         value = dict(value, message=value["message"].replace(tag, ref))
                     return Reply(status, value)
+                gone = self.image_gone(image.get("Id"))
             preparation.remove_alias(self.root, self.grant.gid, ref)
-            return Reply(200, [{"Untagged": ref}])
+            return Reply(200, [{"Untagged": ref}] + ([{"Deleted": image["Id"]}] if gone else []))
         _, image = self.resolve_image(ref)
         if _names_by_id(ref, image):
             return self.delete_own_image(image)
@@ -1180,7 +1183,6 @@ class _Session:
             kind, forced = ("running", "cannot") if running else ("stopped", "must")
             return Reply(409, {"message": f"conflict: unable to delete {short} ({forced} be forced) - image is being "
                                           f"used by {kind} container {(running or users)[0]['Id'][:12]}"})
-        deleted = False
         # Never pruning: an untagged parent of the grant's image may be another's, whatever the caller asked.
         for target in local or [image_id]:
             status, value = self.docker.call("DELETE", f"/images/{quote(target)}?noprune=1")
@@ -1188,11 +1190,16 @@ class _Session:
                 continue
             if status >= 400:
                 return Reply(status, value)
-            deleted = deleted or any(isinstance(entry, dict) and entry.get("Deleted") == image_id
-                                     for entry in value or ())
         for name in names:
             preparation.remove_alias(self.root, self.grant.gid, name)
+        deleted = self.image_gone(image_id)
         return Reply(200, [{"Untagged": name} for name in names] + ([{"Deleted": image_id}] if deleted else []))
+
+    def image_gone(self, image_id):
+        """Whether the daemon no longer has the image `image_id`: the answer's `Deleted` is what an inspect after the
+        removal finds, not what the removal's answer said."""
+        return isinstance(image_id, str) and bool(image_id) and self.docker.get_or_none(
+            f"/images/{quote(image_id)}/json") is None
 
     # -------------------------------------------------------- networks
 

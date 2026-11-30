@@ -346,7 +346,7 @@ named by the request answers 400 (`not_found`).
 
 Removing images (`DELETE /images/{name}`), never forced (`force` is refused, `unsafe_image_delete`) and never pruning
 (the daemon is asked with `noprune=1`, whatever the run asked: an untagged parent may be another's). A name the run
-gave one of its images (a tag of its build, commit or load) is untagged; its grant-local tag goes with its last such
+gave one of its images (a tag of its build, commit or load) is untagged (`Untagged`, and `Deleted` when the image went with it); its grant-local tag goes with its last such
 name, and the name only once the daemon has removed that tag: when the daemon refuses (a container uses the image),
 its answer is the run's, under the name the run gave (409 `conflict: unable to delete <name> (must be forced) -
 container <cid12> is using its referenced image <id12>`), and the name stays. An id (in full, with or without `sha256:`, or a prefix the daemon resolves, unless the image has a tag of that
@@ -360,7 +360,7 @@ forced) ... running container` for a running or paused one). Those conflicts are
 `broker_refusal` event, and nothing changes. The daemon removes the grant-local tags, never the image by id, so a tag
 another grant has on the same image stays (the answer then has no `Deleted`); an image of the grant that nothing names
 goes by its id. Any other image (the VM's cache, the runner image), by name or by id, is refused 409 `shared_image`;
-one the grant cannot see is `not_found`.
+one the grant cannot see is `not_found`. `Deleted` is in an answer when an inspect after the removal no longer finds the image, whatever the daemon's own answer said.
 
 Errors: a request the broker refuses before answering gets an HTTP error status (400 usage, 403
 ownership, 409 state or capacity, 503 infrastructure, unless a code names its own, e.g. 413) with

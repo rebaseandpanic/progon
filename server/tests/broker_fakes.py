@@ -91,6 +91,9 @@ class FakeDocker(DockerClient):
         self.networks = {}
         self.volumes = {}
         self.execs = {}
+        # True: a removal that takes the image's last name answers only `Untagged`, though the image is gone (as Moby's
+        # source reads for a removal by name on the containerd store; Docker 29.9.1 on a VM answered `Deleted` too).
+        self.untag_answers_only = False
         self.info = {"ID": "HOST-ID", "Name": "vm1.internal", "DockerRootDir": "/var/lib/docker",
                      "Labels": ["site=secret"], "NCPU": 64, "MemTotal": 512 * 1024**3, "Containers": 99,
                      "Images": 500, "ServerVersion": "27.1.1", "OSType": "linux", "Architecture": "x86_64",
@@ -152,7 +155,7 @@ class FakeDocker(DockerClient):
                 name = name.rsplit(":", 1)[0]
             return next((image for image in self.images.values()
                          if f"{name}@{digest}" in (image.get("RepoDigests") or ())), None)
-        if re.fullmatch(r"[0-9a-f]{1,64}", ref):
+        if re.fullmatch(r"[0-9a-f]{4,64}", ref):  # a shorter one is a name to the daemon (`1a:latest`)
             found = {image["Id"]: image for image in self.images.values() if image["Id"][7:].startswith(ref)}
             return next(iter(found.values())) if len(found) == 1 else None
         return None
@@ -162,7 +165,15 @@ class FakeDocker(DockerClient):
         return [ref for ref, image in self.images.items() if image["Id"] == iid and not ref.startswith("<untagged")]
 
     def _shown_image(self, image):
-        return dict(json.loads(json.dumps(image)), RepoTags=self._tags(image["Id"]))
+        """The image as inspect and the list give it: RepoTags every tag of it, RepoDigests also `<repo>@<digest>` of
+        each tag's repository, as the containerd image store reports a local image (the digest here its id)."""
+        tags = self._tags(image["Id"])
+        digests = list(image.get("RepoDigests") or [])
+        for tag in tags:
+            repo = tag.rsplit(":", 1)[0] if ":" in tag.rsplit("/", 1)[-1] else tag
+            if not any(digest.startswith(repo + "@") for digest in digests):
+                digests.append(f"{repo}@{image['Id']}")
+        return dict(json.loads(json.dumps(image)), RepoTags=tags, RepoDigests=digests)
 
     def _delete_image(self, ref):
         """DELETE /images/{ref} as Docker 29 answers it unforced (the answers taken from a real daemon): a tag is
@@ -192,7 +203,8 @@ class FakeDocker(DockerClient):
         if not self._tags(iid):
             for key in [key for key, value in self.images.items() if value["Id"] == iid]:
                 del self.images[key]
-            answer.append({"Deleted": iid})
+            if not self.untag_answers_only:
+                answer.append({"Deleted": iid})
         return 200, answer
 
     def _network(self, ref):

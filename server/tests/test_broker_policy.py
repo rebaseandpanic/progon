@@ -1461,8 +1461,18 @@ class ImageRemoveByIdTest(PolicyCase):
             f"{iid[7:19]}")}))
         self.assertEqual(self.handle("GET", "/images/own:1/json").body["Id"], iid)
         self.handle("DELETE", "/containers/app")
-        self.assertEqual(self.handle("DELETE", "/images/own:1").body, [{"Untagged": "own:1"}])
+        self.assertEqual(self.handle("DELETE", "/images/own:1").body, [{"Untagged": "own:1"}, {"Deleted": iid}])
         self.assertEqual(self.refused("GET", "/images/own:1/json").code, "not_found")
+
+    def test_deleted_says_what_the_daemon_has_after_the_removal_whatever_its_answer_said(self):
+        for untag_only in (False, True):
+            for how in ("by id", "by name"):
+                with self.subTest(daemon_answers_only_untagged=untag_only, how=how):
+                    self.docker.untag_answers_only = untag_only
+                    iid = self.build("own:1")
+                    reply = self.handle("DELETE", "/images/" + (iid if how == "by id" else "own:1"))
+                    self.assertEqual((reply.status, reply.body), (200, [{"Untagged": "own:1"}, {"Deleted": iid}]))
+                    self.assertIsNone(self.docker._image(iid))
 
     def test_an_image_of_the_grant_without_a_name_goes_by_its_id(self):
         iid = self.build()
@@ -1528,7 +1538,8 @@ class ImageLoadTest(PolicyCase):
         save = self.handle("GET", "/v1.51/images/get?names=own:1")
         self.assertEqual(save.path, "/v1.51/images/get?names=" + urllib.parse.quote(tags[0], safe=""))
         self.handle("DELETE", "/containers/app")  # Docker refuses to untag the last name of an image a container uses
-        self.assertEqual(self.handle("DELETE", "/images/own:1?noprune=0").body, [{"Untagged": "own:1"}])
+        named = self.docker.images[tags[0]]["Id"]
+        self.assertEqual(self.handle("DELETE", "/images/own:1?noprune=0").body, [{"Untagged": "own:1"}, {"Deleted": named}])
         self.assertNotIn(tags[0], self.docker.images)
         # The daemon is asked not to remove untagged parents, which may be another owner's, whatever the run asked.
         deletes = [path for method, path, _ in self.docker.requests if method == "DELETE" and path.startswith("/images/")]
