@@ -556,6 +556,9 @@ class _Session:
         the grant pulled is the image its pull answered (a container's image), not where the tag points now."""
         if not isinstance(ref, str) or not ref or ref.startswith("-") or len(ref) > 512:
             raise _refuse("invalid_image", "Image reference required")
+        if _other_grants_ref(ref, self.grant.gid):
+            # Another grant's namespace is that grant's alone, though its image is one this grant sees (same content).
+            raise BrokerError("not_found", f"No such image: {ref}", EXIT_STATE, http_status=404)
         aliases = preparation.image_aliases(self.root, self.grant.gid)
         actual = aliases.get(ref, ref)
         if as_pulled and ref not in aliases and not imageid.is_digest_ref(ref) and "@" not in ref:
@@ -577,13 +580,30 @@ class _Session:
     def present_image(self, image):
         image = dict(image)
         aliases = preparation.image_aliases(self.root, self.grant.gid)
+        own = image_namespace(self.grant.gid) + "/"
+        tags = [tag for tag in image.get("RepoTags") or [] if isinstance(tag, str)]
         shown = []
-        for tag in image.get("RepoTags") or []:
-            if tag.startswith(image_namespace(self.grant.gid) + "/"):
+        for tag in tags:
+            if tag.removeprefix("docker.io/").startswith(own):
                 shown.extend(requested for requested, actual in aliases.items() if actual == tag)
-            elif not _GRANT_TAG.match(tag):  # another grant's tag of the same image is that grant's alone
+            elif not _other_grants_ref(tag, self.grant.gid):  # another grant's tag of the same image is its alone
                 shown.append(tag)
         image["RepoTags"] = shown
+        # The digest references alike: one of the grant's own repository is the run's under the names it gave the
+        # tags of that repository on this image (`own@<digest>` for `own:1`), another grant's is left out.
+        digests = []
+        for reference in image.get("RepoDigests") or []:
+            if not isinstance(reference, str) or "@" not in reference:
+                continue
+            repo, _, digest = reference.partition("@")
+            if repo.removeprefix("docker.io/").startswith(own):
+                for requested, actual in aliases.items():
+                    if actual in tags and _repository(actual) == repo.removeprefix("docker.io/"):
+                        digests.append(f"{_repository(requested)}@{digest}")
+            elif not _other_grants_ref(reference, self.grant.gid):
+                digests.append(reference)
+        if "RepoDigests" in image:
+            image["RepoDigests"] = list(dict.fromkeys(digests))
         return image
 
     # -------------------------------------------------------- presentation
@@ -1142,12 +1162,11 @@ class _Session:
                 # Its last name: the grant-local tag goes first, and the name only once the daemon removed it. Never
                 # pruning: an untagged parent of the grant's image may be another's, whatever the caller asked.
                 image = self.docker.get_or_none(f"/images/{quote(tag)}/json") or {}
-                status, value = self.docker.call("DELETE", f"/images/{quote(tag)}?noprune=1")
+                status, _ = self.docker.call("DELETE", f"/images/{quote(tag)}?noprune=1")
+                if status == 409:  # a container uses the image
+                    return self.in_use(ref, image.get("Id"), by_name=True)
                 if status >= 400 and status != 404:
-                    # Docker's own answer (a container uses the image: 409), under the name the run gave.
-                    if isinstance(value, dict) and isinstance(value.get("message"), str):
-                        value = dict(value, message=value["message"].replace(tag, ref))
-                    return Reply(status, value)
+                    raise DockerError(status, "image removal failed")
                 gone = self.image_gone(image.get("Id"))
             preparation.remove_alias(self.root, self.grant.gid, ref)
             return Reply(200, [{"Untagged": ref}] + ([{"Deleted": image["Id"]}] if gone else []))
@@ -1170,30 +1189,55 @@ class _Session:
                           or image_id not in preparation.made_image_ids(self.root, self.grant.gid)):
             # Only an image nothing names may go by its id: that is never another's tag or digest reference.
             raise _refuse("shared_image", "Shared cached images cannot be removed", EXIT_OWNERSHIP, http_status=409)
-        names = [name for name, tag in preparation.image_aliases(self.root, self.grant.gid).items() if tag in local]
+        aliases = preparation.image_aliases(self.root, self.grant.gid)
+        names = [name for name, tag in aliases.items() if tag in local]
         short = image_id.removeprefix("sha256:")[:12]
         if len(names) + len(shared) > 1:
             return Reply(409, {"message": f"conflict: unable to delete {short} (must be forced) - image is referenced "
                                           "in multiple repositories"})
         if shared:
             raise _refuse("shared_image", "Shared cached images cannot be removed", EXIT_OWNERSHIP, http_status=409)
-        users = [item for item in self.held_containers() if item.get("ImageID") == image_id]
-        running = [item for item in users if item.get("State") in ("running", "paused", "restarting")]
-        if users:
-            kind, forced = ("running", "cannot") if running else ("stopped", "must")
-            return Reply(409, {"message": f"conflict: unable to delete {short} ({forced} be forced) - image is being "
-                                          f"used by {kind} container {(running or users)[0]['Id'][:12]}"})
+        if any(item.get("ImageID") == image_id for item in self.held_containers()):
+            return self.in_use(short, image_id, by_name=False)
         # Never pruning: an untagged parent of the grant's image may be another's, whatever the caller asked.
+        removed = []
         for target in local or [image_id]:
-            status, value = self.docker.call("DELETE", f"/images/{quote(target)}?noprune=1")
+            status, _ = self.docker.call("DELETE", f"/images/{quote(target)}?noprune=1")
             if status == 404:
+                removed.append(target)
                 continue
             if status >= 400:
-                return Reply(status, value)
-        for name in names:
-            preparation.remove_alias(self.root, self.grant.gid, name)
+                # Another grant's container uses the image (409): the daemon refused its last tag. The names of the
+                # tags removed before it went with them.
+                self.drop_names([name for name in names if aliases[name] in removed])
+                if status == 409:
+                    return self.in_use(short, image_id, by_name=False)
+                raise DockerError(status, "image removal failed")
+            removed.append(target)
+        self.drop_names(names)
         deleted = self.image_gone(image_id)
         return Reply(200, [{"Untagged": name} for name in names] + ([{"Deleted": image_id}] if deleted else []))
+
+    def drop_names(self, names):
+        for name in names:
+            preparation.remove_alias(self.root, self.grant.gid, name)
+
+    def in_use(self, subject, image_id, by_name):
+        """Docker's 409 for a removal of an image a container uses, told from what the grant sees: its own container
+        by its id (12), as Docker names it; another grant's container, which the daemon names, never."""
+        short = str(image_id or "").removeprefix("sha256:")[:12]
+        users = [item for item in self.held_containers() if image_id and item.get("ImageID") == image_id]
+        running = [item for item in users if item.get("State") in ("running", "paused", "restarting")]
+        if not users:
+            message = f"conflict: unable to delete {subject} (must be forced) - image is being used by a container"
+        elif by_name:
+            message = (f"conflict: unable to delete {subject} (must be forced) - container "
+                       f"{(running or users)[0]['Id'][:12]} is using its referenced image {short}")
+        else:
+            kind, forced = ("running", "cannot") if running else ("stopped", "must")
+            message = (f"conflict: unable to delete {subject} ({forced} be forced) - image is being used by {kind} "
+                       f"container {(running or users)[0]['Id'][:12]}")
+        return Reply(409, {"message": message})
 
     def image_gone(self, image_id):
         """Whether the daemon no longer has the image `image_id`: the answer's `Deleted` is what an inspect after the
@@ -1415,6 +1459,18 @@ def _container_create(session):
     query = urllib.parse.urlencode({"name": session.actual(name)})
     status, value = session.docker.call("POST", f"{version}/containers/create?{query}", out)
     return Reply(status, value)
+
+
+def _other_grants_ref(ref, gid):
+    """Whether `ref` (a name, a tag, `repo@digest`) is in the image namespace of a grant other than `gid`."""
+    name = ref.removeprefix("docker.io/")
+    return bool(_GRANT_TAG.match(name)) and not name.startswith(image_namespace(gid) + "/")
+
+
+def _repository(reference):
+    """The repository of a tag reference (`own:1` -> `own`, `host:5000/a/b:2` -> `host:5000/a/b`)."""
+    last = reference.rsplit("/", 1)[-1]
+    return reference.rsplit(":", 1)[0] if ":" in last else reference
 
 
 def _names_by_id(ref, image):

@@ -325,7 +325,9 @@ the compose plugin. Policy: an allow-list of Docker API calls, a create policy, 
 containers, and the grant's labels on every object. The broker hides foreign images
 (`/images/json` lists only images in use or pulled by the grant, plus the runner image) and
 filters `/info`. An image's `RepoTags` (list and inspect) are the names the run gave its own images and the VM's
-shared tags: never a tag of another grant's namespace (`pg-<12>/`), though that grant built the same image.
+shared tags, its `RepoDigests` the VM's shared ones and `<repository of a name the run gave>@<digest>` for those of
+the grant's own repositories: never a reference of another grant's namespace (`pg-<12>/`), though that grant made the
+same image. A reference in another grant's namespace is `not_found` to the run (inspect, removal, create, save).
 
 `gateway` and `relay` need `broker: true` and `network: grant`; either one starts the
 relay. With `gateway`, `ExtraHosts: NAME:host-gateway` resolves to the gateway of
@@ -346,21 +348,29 @@ named by the request answers 400 (`not_found`).
 
 Removing images (`DELETE /images/{name}`), never forced (`force` is refused, `unsafe_image_delete`) and never pruning
 (the daemon is asked with `noprune=1`, whatever the run asked: an untagged parent may be another's). A name the run
-gave one of its images (a tag of its build, commit or load) is untagged (`Untagged`, and `Deleted` when the image went with it); its grant-local tag goes with its last such
-name, and the name only once the daemon has removed that tag: when the daemon refuses (a container uses the image),
-its answer is the run's, under the name the run gave (409 `conflict: unable to delete <name> (must be forced) -
-container <cid12> is using its referenced image <id12>`), and the name stays. An id (in full, with or without `sha256:`, or a prefix the daemon resolves, unless the image has a tag of that
-name) of the grant's own image (built, committed or loaded by it) is answered as Docker 29 answers an unforced
-removal by id, counting only the names the run sees on it (its own and those of the VM's cache; another grant's are
-not seen): one name, it is untagged and the image goes, `[{"Untagged": "<name>"}, {"Deleted": "<id>"}]` (no
-`Untagged` for an image the run never named); several names, 409 `{"message": "conflict: unable to delete <id12>
-(must be forced) - image is referenced in multiple repositories"}`; an image a container of the grant uses, 409
-`conflict: unable to delete <id12> (must be forced) - image is being used by stopped container <cid12>` (`(cannot be
-forced) ... running container` for a running or paused one). Those conflicts are Docker's answers, not refusals: no
-`broker_refusal` event, and nothing changes. The daemon removes the grant-local tags, never the image by id, so a tag
-another grant has on the same image stays (the answer then has no `Deleted`); an image of the grant that nothing names
-goes by its id. Any other image (the VM's cache, the runner image), by name or by id, is refused 409 `shared_image`;
-one the grant cannot see is `not_found`. `Deleted` is in an answer when an inspect after the removal no longer finds the image, whatever the daemon's own answer said.
+gave one of its images (a tag of its build, commit or load) is untagged; its grant-local tag goes with its last such
+name, and the name only once the daemon has removed that tag. An id (in full, with or without `sha256:`, or a prefix
+of at least 4 the daemon resolves, unless the image has a tag of that name) of the grant's own image (built,
+committed or loaded by it) is answered as Docker 29 answers an unforced removal by id, counting only the names the
+run sees on it (its own and those of the VM's cache; another grant's are not seen): one name, it is untagged and the
+image goes; several names, 409 `{"message": "conflict: unable to delete <id12> (must be forced) - image is
+referenced in multiple repositories"}`. The answer of a removal is `[{"Untagged": "<name>"}]` for the name the run
+gave, followed by `{"Deleted": "<id>"}` when an inspect after the removal no longer finds the image (whatever the
+daemon's own answer said); a tag another grant has on the same image keeps it, and the answer then has no `Deleted`.
+The daemon removes the grant-local tags, never the image by id, so another grant's tag stays.
+
+An image a container uses is Docker's 409 conflict, told from what the grant sees and never the daemon's text
+(which may name another grant's container or the grant-local tag): a container of the grant by its id, as Docker
+names it (by name: `conflict: unable to delete <name> (must be forced) - container <cid12> is using its referenced
+image <id12>`; by id: `conflict: unable to delete <id12> (must be forced) - image is being used by stopped container
+<cid12>`, `(cannot be forced) ... running container` for a running or paused one); another grant's container
+without anything of it: `conflict: unable to delete <name or id12> (must be forced) - image is being used by a
+container`. Conflicts are Docker's answers, not refusals: no `broker_refusal` event, and nothing changes, but for a
+removal by id whose image has several grant-local tags: the names of the tags the daemon removed before it refused
+the last one go with them. Any other failure of the daemon is its status with the message `Docker API <status>: image
+removal failed`, nothing of the daemon's text. Any other
+image (the VM's cache, the runner image), by name or by id, is refused 409 `shared_image`; one the grant cannot see
+is `not_found`.
 
 Errors: a request the broker refuses before answering gets an HTTP error status (400 usage, 403
 ownership, 409 state or capacity, 503 infrastructure, unless a code names its own, e.g. 413) with

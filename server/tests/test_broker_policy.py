@@ -1493,9 +1493,36 @@ class ImageRemoveByIdTest(PolicyCase):
         same = self.docker.images[self.local(iid)]
         self.docker.images["pg-ffffffffffff/build:x"] = dict(same)  # another grant built the same image
         self.docker.images["cache:1"] = dict(same)  # and the VM's cache has it under a shared tag
-        self.assertEqual(sorted(self.handle("GET", "/images/own:1/json").body["RepoTags"]), ["cache:1", "own:1"])
-        listed = {item["Id"]: item["RepoTags"] for item in self.handle("GET", "/images/json").body}
-        self.assertEqual(sorted(listed[iid]), ["cache:1", "own:1"])
+        inspected = self.handle("GET", "/images/own:1/json").body
+        listed = next(item for item in self.handle("GET", "/images/json").body if item["Id"] == iid)
+        for shown in (inspected, listed):
+            self.assertEqual(sorted(shown["RepoTags"]), ["cache:1", "own:1"])
+            # As the containerd store reports a local image, a digest reference per repository of its tags.
+            self.assertEqual(sorted(shown["RepoDigests"]), [f"cache@{iid}", f"own@{iid}"])
+
+    def test_another_grants_name_of_the_same_image_is_not_the_runs(self):
+        iid = self.build("own:1")
+        self.docker.images["pg-ffffffffffff/build:x"] = dict(self.docker.images[self.local(iid)])
+        for ref in ("pg-ffffffffffff/build:x", "docker.io/pg-ffffffffffff/build:x", f"pg-ffffffffffff/build@{iid}"):
+            with self.subTest(ref):
+                self.assertEqual(self.refused("GET", f"/images/{ref}/json").code, "not_found")
+                start = len(self.docker.requests)
+                self.assertEqual(self.refused("DELETE", f"/images/{ref}").code, "not_found")
+                self.assertEqual(self.deletes_since(start), [])
+        self.assertEqual(self.docker._image("pg-ffffffffffff/build:x")["Id"], iid)
+
+    def test_a_container_of_another_grant_on_the_image_is_a_conflict_that_names_nothing_of_it(self):
+        iid = self.build("own:1")
+        local = self.local(iid)
+        cid = self.docker.add_container("pg-ffffffffffff-app", foreign_labels(), state="exited", image=local)
+        for ref, subject in (("own:1", "own:1"), (iid, iid[7:19])):
+            with self.subTest(ref):
+                reply = self.handle("DELETE", f"/images/{ref}")
+                self.assertEqual((reply.status, reply.body), (409, {"message": (
+                    f"conflict: unable to delete {subject} (must be forced) - image is being used by a container")}))
+                self.assertNotIn(cid[:12], reply.body["message"])
+                self.assertNotIn("pg-", reply.body["message"])
+                self.assertEqual(self.handle("GET", "/images/own:1/json").body["Id"], iid)
 
     def test_what_is_not_the_grants_stays_refused_and_force_stays_refused(self):
         foreign = self.docker.add_image("pg-ffffffffffff/build:x", "f")["Id"]
