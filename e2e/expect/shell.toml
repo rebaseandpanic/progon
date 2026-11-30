@@ -18,6 +18,10 @@
 #   unforced `docker rmi <id>`: by full and by short id the image's one name is untagged and the image deleted; an image
 #   under two names, or one a stopped container uses, is Docker's conflict and stays. Four points pass; with
 #   broker_refusal = "fail" a refusal of any of them would stop the run instead.
+# image-ref: broker/image-ref.sh pulls alpine:latest through the broker and creates containers of it: one by
+#   `alpine:latest@<its digest>` shows that reference as `Config.Image` (inspect) and `Image` (`docker ps --no-trunc`),
+#   one by the image's id shows the id, as Docker 29 shows them; `docker compose up -d` a second time keeps the
+#   container the first started. Four points pass.
 # links: links/check.sh reads through links/file-link -> data/value.txt, links/dir-link -> data and links/chain ->
 #   dir-link/sub/inner.txt, each a link in the run, with the contents links/data has: six points pass.
 project = "shell"
@@ -108,6 +112,15 @@ message = "the run was stopped while the script ran"
 
 [[row]]
 kind = "rmi"
+verdict = "GREEN"
+exit = 0
+passed = 4
+failed = 0
+skipped = 0
+versions = ["dash"]
+
+[[row]]
+kind = "image-ref"
 verdict = "GREEN"
 exit = 0
 passed = 4

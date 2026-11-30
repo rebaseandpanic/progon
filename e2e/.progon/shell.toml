@@ -41,6 +41,15 @@ broker_memory_mib = 512
 [kind.rmi.selection]
 default = ["broker/rmi.sh"]
 
+# A container's image as its create named it (tag@digest, id) in inspect and the list; compose keeps its container.
+[kind.image-ref]
+broker = true
+broker_refusal = "fail"
+broker_cpu = 1
+broker_memory_mib = 512
+[kind.image-ref.selection]
+default = ["broker/image-ref.sh"]
+
 [kind.junit.options]
 junit = ["reports/junit.xml"]
 [kind.junit.selection]
