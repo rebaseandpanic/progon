@@ -23,7 +23,7 @@ point() { # number name output pattern
     esac
 }
 
-echo "1..4"
+echo "1..5"
 
 id=$(build rmi-one:1)
 point 1 "rmi by id untags the run's name and deletes the image" "$(docker rmi "$id" 2>&1)" \
@@ -41,6 +41,13 @@ docker rmi rmi-a:1 rmi-b:1 > /dev/null
 
 id=$(build rmi-used:1)
 docker create --name rmi-used rmi-used:1 /f > /dev/null
-point 4 "rmi by id of an image a container uses is Docker's conflict, then goes once it is free" \
+by_name=$(docker rmi rmi-used:1 2>&1)
+case "$by_name" in
+    *pg-*) echo "not ok 4 - rmi of the run's name of an image a container uses names it as the run did"
+        printf '%s\n' "$by_name" | sed 's/^/# /' ;;
+    *) point 4 "rmi of the run's name of an image a container uses names it as the run did" "$by_name" \
+        "unable to delete rmi-used:1 (must be forced) - container * is using its referenced image" ;;
+esac
+point 5 "rmi by id of an image a container uses is Docker's conflict, then goes once it is free" \
     "$(docker rmi "$id" 2>&1; docker rm rmi-used > /dev/null; docker rmi "$id" 2>&1)" \
     "image is being used by stopped container*Untagged: rmi-used:1*Deleted: $id"

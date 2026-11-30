@@ -41,9 +41,19 @@ networks:
     name: "\${PROGON_NETWORK}"
     external: true
 EOF
-docker compose -p e2eref -f "$dir/compose.yaml" up -d > "$dir/up1.log" 2>&1 || cat "$dir/up1.log" >&2
-first=$(docker compose -p e2eref -f "$dir/compose.yaml" ps -q app)
-docker compose -p e2eref -f "$dir/compose.yaml" up -d > "$dir/up2.log" 2>&1 || cat "$dir/up2.log" >&2
-second=$(docker compose -p e2eref -f "$dir/compose.yaml" ps -q app)
-point 4 "compose up a second time keeps the container" "$second" "${first:-(the first up started none)}"
+ups=""
+for n in 1 2; do
+    if docker compose -p e2eref -f "$dir/compose.yaml" up -d > "$dir/up$n.log" 2>&1; then
+        ups="$ups $(docker compose -p e2eref -f "$dir/compose.yaml" ps -q app)"
+    else
+        ups="$ups (up $n failed: $(tail -n 3 "$dir/up$n.log" | tr '\n' ' '))"
+    fi
+done
+set -- $ups
+if [ $# -eq 2 ] && [ -n "$1" ]; then
+    point 4 "compose up a second time succeeds and keeps the container" "$2" "$1"
+else
+    echo "not ok 4 - compose up a second time succeeds and keeps the container"
+    echo "# got:$ups"
+fi
 docker compose -p e2eref -f "$dir/compose.yaml" down -t 1 > /dev/null 2>&1
