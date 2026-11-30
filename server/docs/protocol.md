@@ -267,8 +267,10 @@ root only, and measures the filesystem of the root only. No server queue: the cl
   inspect keep the tag's own meaning). The container still shows the image as its create named it (a tag,
   `tag@digest`, a digest, an id as given, the name the run gave an image of its own), as Docker shows it: `Image` of
   its `GET /containers/json` entry and `Config.Image` of its inspect; the id is `ImageID` and inspect's `Image`. The
-  broker keeps that reference in the container's label `progon.image`, which list and inspect leave out; a container
-  without it (created by a server before this) shows the daemon's value, the id. A pull stopped at its deadline
+  server keeps that reference in the grant record (`container_images`: container id -> reference, at most 1000, the
+  oldest dropped first; a removed container's entry goes with it), never in a Docker label, which events, filters and
+  commits would carry; a container without an entry (created by a server before this, or dropped) shows the daemon's
+  value, whatever labels it has. A pull stopped at its deadline
   leaves the daemon's own pull running maybe: it may move the tag after the reply; the run, started from the id it
   was answered, is not moved, a later `image` checks again.
 - Under the flock, before a job is published: recovery (below), then one pending job per

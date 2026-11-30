@@ -67,7 +67,7 @@ class CreatePolicyTest(PolicyCase):
         host = sent["HostConfig"]
         self.assertEqual(self.docker.created_name(), PREFIX + "db")
         self.assertEqual(sent["Labels"],
-                         {"app": "db", "progon.grant": GID, "progon.owner": OWNER, "progon.image": RUNNER_IMAGE})
+                         {"app": "db", "progon.grant": GID, "progon.owner": OWNER})
         self.assertEqual(self.docker.effective_caps(reply.body["Id"]), {"CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"})
         self.assertFalse(host.get("CapAdd"))
         self.assertEqual(host["SecurityOpt"], ["no-new-privileges"])
@@ -1359,13 +1359,25 @@ class ContainerImageTest(PolicyCase):
                 self.assertEqual((listed["Image"], listed["ImageID"]), (reference, iid))
                 self.assertEqual((inspected["Config"]["Labels"], listed["Labels"]), (shown_labels, shown_labels))
 
-    def test_a_container_created_without_the_reference_shows_the_daemons_image(self):
-        cid = self.docker.add_container(PREFIX + "old", own_labels(), state="exited")
-        self.docker.containers[cid]["Config"]["Image"] = image_id("a")  # an older server created it by the id
-        inspected = self.handle("GET", f"/containers/{cid}/json").body
-        listed = next(item for item in self.handle("GET", "/containers/json?all=1").body if item["Id"] == cid)
-        self.assertEqual((inspected["Config"]["Image"], listed["Image"]), (image_id("a"), image_id("a")))
-        self.assertEqual(listed["Labels"], own_labels())
+    def test_the_reference_is_no_label_the_run_could_find_the_container_by(self):
+        cid = self.create({"Image": RUNNER_IMAGE, "HostConfig": {"NanoCpus": 100_000_000, "Memory": 64 * MIB}},
+                          name="app").body["Id"]
+        # Docker carries a container's labels into its events and its commits, and filters by them.
+        self.assertEqual(self.docker.containers[cid]["Config"]["Labels"], own_labels())
+        filters = urllib.parse.quote(json.dumps({"label": ["progon.image"]}))
+        self.assertEqual(self.handle("GET", f"/containers/json?all=1&filters={filters}").body, [])
+
+    def test_a_container_without_a_reference_of_the_server_shows_the_daemons_image(self):
+        cases = {"none": own_labels(),
+                 # a label of that name the image carried (Docker gives a container its image's labels)
+                 "inherited progon.image label": dict(own_labels(), **{"progon.image": "evil:1"})}
+        for number, (label, labels) in enumerate(cases.items()):
+            with self.subTest(label):
+                cid = self.docker.add_container(PREFIX + f"old{number}", labels, state="exited")
+                self.docker.containers[cid]["Config"]["Image"] = image_id("a")  # an older server created it by the id
+                inspected = self.handle("GET", f"/containers/{cid}/json").body
+                listed = next(item for item in self.handle("GET", "/containers/json?all=1").body if item["Id"] == cid)
+                self.assertEqual((inspected["Config"]["Image"], listed["Image"]), (image_id("a"), image_id("a")))
 
 
 class ImageRemoveByIdTest(PolicyCase):

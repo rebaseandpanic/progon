@@ -493,6 +493,37 @@ def append_container_state(root, gid, info):
         write_grant(root, grant)
 
 
+# The image references the grant record keeps for the broker (`container_images`), the oldest dropped past this.
+CONTAINER_IMAGES_KEPT = 1000
+
+
+def record_container_image(root, gid, container_id, reference):
+    """Keep the image reference a container's create gave, by the container's id, in a stored grant under its lock:
+    the broker shows it back as the container's image (it created the container from the image's id)."""
+    with grant_lock(root, gid):
+        grant = read_grant(root, gid)
+        if grant is None:
+            return
+        kept = grant.get("container_images")
+        images = {key: value for key, value in (kept.items() if isinstance(kept, dict) else ()) if key != container_id}
+        images[container_id] = reference
+        while len(images) > CONTAINER_IMAGES_KEPT:
+            images.pop(next(iter(images)))
+        grant["container_images"] = images
+        write_grant(root, grant)
+
+
+def forget_container_image(root, gid, container_id):
+    """Drop a removed container's image reference from a stored grant under its lock."""
+    with grant_lock(root, gid):
+        grant = read_grant(root, gid)
+        kept = (grant or {}).get("container_images")
+        if not isinstance(kept, dict) or container_id not in kept:
+            return
+        del kept[container_id]
+        write_grant(root, grant)
+
+
 def append_event_once(root, gid, event):
     """append_event, unless the grant's kept events already have one of `event`'s kind. Returns whether it did."""
     with grant_lock(root, gid):

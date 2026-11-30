@@ -217,7 +217,10 @@ class FakeDocker(DockerClient):
     def _label_filter(query):
         filters = json.loads(query.get("filters", ["{}"])[0] or "{}")
         selectors = filters.get("label", [])
-        return lambda labels: all((labels or {}).get(s.partition("=")[0]) == s.partition("=")[2] for s in selectors)
+        # `key=value` matches that value, a bare `key` any value of it (as Docker's label filter does)
+        return lambda labels: all(
+            (labels or {}).get(s.partition("=")[0]) == s.partition("=")[2] if "=" in s else s in (labels or {})
+            for s in selectors)
 
     def summary(self, container):
         return {"Id": container["Id"], "Names": [container["Name"]], "Labels": container["Config"]["Labels"],

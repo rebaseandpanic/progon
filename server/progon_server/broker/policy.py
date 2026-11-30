@@ -34,7 +34,6 @@ from progon_server.broker.context import (
     CONTAINER_WORKDIR,
     GRANT_LABEL,
     HIDDEN_ROLES,
-    IMAGE_LABEL,
     OWNER_LABEL,
     BIND_VOLUMES,
     ROLE_LABEL,
@@ -353,6 +352,7 @@ class _Session:
         self.request = request
         self.prefix = grant.prefix
         self._labelled = None
+        self._container_images = None
         self._default_network = None
         self._bind_volumes = {}
         self._bind_roots_pinned = False
@@ -425,6 +425,13 @@ class _Session:
             return None
         name = self.shown(daemon_name.lstrip("/"))
         return name if _VALID_NAME.fullmatch(name) else None
+
+    def container_images(self):
+        """{container id: the image reference its create gave}, from the grant record (read once a request)."""
+        if self._container_images is None:
+            kept = load_grant_record(self.root, self.grant.gid).get("container_images")
+            self._container_images = kept if isinstance(kept, dict) else {}
+        return self._container_images
 
     def keep_state(self, container):
         """Record a container's last state for the grant diagnostics before it is removed (best effort)."""
@@ -637,17 +644,15 @@ class _Session:
         if isinstance(container.get("Names"), list):
             container["Names"] = [self.shown(name) for name in container["Names"]]
         # The image as the create named it, as Docker shows it (`Image` of a list entry, `Config.Image` of inspect); the
-        # daemon has the id the broker created it from. A container without the label keeps what the daemon says.
-        # The image's id stays in `ImageID` (list) and `Image` (inspect).
-        if isinstance(container.get("Labels"), dict):  # a list entry
-            reference = container["Labels"].pop(IMAGE_LABEL, None)
-            if isinstance(reference, str):
-                container["Image"] = reference
-        config = container.get("Config")
-        if isinstance(config, dict) and isinstance(config.get("Labels"), dict):  # inspect
-            reference = config["Labels"].pop(IMAGE_LABEL, None)
-            if isinstance(reference, str):
+        # daemon has the id the broker created it from. The reference is the grant record's, by the container's id: a
+        # container without one there keeps what the daemon says. The id stays in `ImageID` (list), `Image` (inspect).
+        reference = self.container_images().get(container.get("Id"))
+        if isinstance(reference, str):
+            config = container.get("Config")
+            if isinstance(config, dict):  # inspect
                 config["Image"] = reference
+            elif "Image" in container:  # a list entry
+                container["Image"] = reference
         host = container.get("HostConfig")
         if isinstance(host, dict) and isinstance(host.get("NetworkMode"), str):
             host["NetworkMode"] = self.shown(host["NetworkMode"])
@@ -928,7 +933,13 @@ class _Session:
             return self.changed(self.call("POST", f"/containers/{cid}{tail}", timeout=LIFECYCLE_TIMEOUT))
         if method == "DELETE" and tail == "":
             self.keep_state(container)
-            return self.changed(self.call("DELETE", f"/containers/{cid}", timeout=LIFECYCLE_TIMEOUT))
+            reply = self.changed(self.call("DELETE", f"/containers/{cid}", timeout=LIFECYCLE_TIMEOUT))
+            if reply.status < 400 and cid in self.container_images():
+                try:
+                    store.forget_container_image(self.root, self.grant.gid, cid)
+                except Exception:
+                    logging.getLogger("progon.broker").exception("container image reference not dropped")
+            return reply
         if method == "POST" and tail == "/rename":
             name = self.actual(self.request.one("name"))
             return self.call("POST", f"/containers/{cid}/rename", query={"name": name})
@@ -1434,8 +1445,7 @@ def _container_create(session):
     out = {k: v for k, v in body.items() if k not in ("Name", "HostConfig", "NetworkingConfig", "Volumes")}
     # the image checked here, by its id: a tag another grant's check moves meanwhile is not what the container gets
     out["Image"] = image["Id"]
-    # ... and the reference the run gave, which list and inspect show as Docker does (`present_container`).
-    out["Labels"] = dict(labels, **{IMAGE_LABEL: body["Image"]})
+    out["Labels"] = labels
     if exposed:
         out["ExposedPorts"] = exposed
     out["HostConfig"] = {
@@ -1458,6 +1468,13 @@ def _container_create(session):
         version = "/v%d.%d" % SUBPATH_API  # the daemon refuses a subpath at an older version of the caller
     query = urllib.parse.urlencode({"name": session.actual(name)})
     status, value = session.docker.call("POST", f"{version}/containers/create?{query}", out)
+    if status < 400 and isinstance(value, dict) and isinstance(value.get("Id"), str):
+        # The reference the run gave, which list and inspect show as Docker does (`present_container`), kept by the
+        # server by the container's id: never a label, which the run would see in events, filters and commits.
+        try:
+            store.record_container_image(session.root, grant.gid, value["Id"], body["Image"])
+        except Exception:
+            logging.getLogger("progon.broker").exception("container image reference not recorded")
     return Reply(status, value)
 
 
