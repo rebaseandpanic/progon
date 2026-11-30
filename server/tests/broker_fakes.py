@@ -147,6 +147,8 @@ class FakeDocker(DockerClient):
         a unique prefix of that, or `name[:tag]@sha256:...` by the image's RepoDigests."""
         if ref in self.images:
             return self.images[ref]
+        if "@" not in ref and ":" not in ref.rsplit("/", 1)[-1] and ref + ":latest" in self.images:
+            return self.images[ref + ":latest"]  # a name without a tag is its `latest`, before any id
         for image in self.images.values():
             if ref == image["Id"]:
                 return image

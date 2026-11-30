@@ -1592,6 +1592,22 @@ class ImageRemoveByIdTest(PolicyCase):
                 self.assertNotIn("pg-", reply.body["message"])
                 self.assertEqual(self.handle("GET", "/images/own:1/json").body["Id"], iid)
 
+    def test_a_reference_that_is_no_id_of_the_grants_image_removes_nothing(self):
+        own = self.build("own:1")
+        self.docker.add_image("other:1", "d")["Id"] = "sha256:" + "d" * 8 + "e" * 56  # sharing a prefix with own's
+        self.docker.images["dddd:latest"] = dict(self.docker.images[self.local(own)])  # a shared name, hex as an id is
+        self.docker.images[RUNNER_IMAGE]["RepoDigests"] = ["python@sha256:" + "a" * 64]
+        cases = [("a prefix two ids share", "/images/ddddd", "not_found"),
+                 ("a prefix shorter than 4: a name to Docker", "/images/ddd", "not_found"),
+                 ("a hex name of the image: a name before an id", "/images/dddd", "shared_image"),
+                 ("a digest reference of a shared image", "/images/python@sha256:" + "a" * 64, "shared_image")]
+        for label, target, code in cases:
+            with self.subTest(label):
+                start = len(self.docker.requests)
+                self.assertEqual(self.refused("DELETE", target).code, code)
+                self.assertEqual(self.deletes_since(start), [])
+        self.assertEqual(self.handle("GET", "/images/own:1/json").body["Id"], own)
+
     def test_what_is_not_the_grants_stays_refused_and_force_stays_refused(self):
         foreign = self.docker.add_image("pg-ffffffffffff/build:x", "f")["Id"]
         own = self.build("own:1")
