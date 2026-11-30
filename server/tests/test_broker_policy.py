@@ -1478,6 +1478,15 @@ class ImageRemoveByIdTest(PolicyCase):
         self.assertEqual(self.docker._image("pg-ffffffffffff/build:x")["Id"], iid)
         self.assertEqual(self.refused("GET", "/images/own:1/json").code, "not_found")
 
+    def test_the_image_shows_the_names_of_the_run_and_of_the_cache_never_another_grants(self):
+        iid = self.build("own:1")
+        same = self.docker.images[self.local(iid)]
+        self.docker.images["pg-ffffffffffff/build:x"] = dict(same)  # another grant built the same image
+        self.docker.images["cache:1"] = dict(same)  # and the VM's cache has it under a shared tag
+        self.assertEqual(sorted(self.handle("GET", "/images/own:1/json").body["RepoTags"]), ["cache:1", "own:1"])
+        listed = {item["Id"]: item["RepoTags"] for item in self.handle("GET", "/images/json").body}
+        self.assertEqual(sorted(listed[iid]), ["cache:1", "own:1"])
+
     def test_what_is_not_the_grants_stays_refused_and_force_stays_refused(self):
         foreign = self.docker.add_image("pg-ffffffffffff/build:x", "f")["Id"]
         own = self.build("own:1")

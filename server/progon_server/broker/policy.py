@@ -579,8 +579,10 @@ class _Session:
         aliases = preparation.image_aliases(self.root, self.grant.gid)
         shown = []
         for tag in image.get("RepoTags") or []:
-            mapped = [requested for requested, actual in aliases.items() if actual == tag]
-            shown.extend(mapped if tag.startswith(f"pg-{self.grant.gid[:12]}/") else [tag])
+            if tag.startswith(image_namespace(self.grant.gid) + "/"):
+                shown.extend(requested for requested, actual in aliases.items() if actual == tag)
+            elif not _GRANT_TAG.match(tag):  # another grant's tag of the same image is that grant's alone
+                shown.append(tag)
         image["RepoTags"] = shown
         return image
 

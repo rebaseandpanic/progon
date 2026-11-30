@@ -324,7 +324,8 @@ liveness by pid + `/proc` start time + cmdline; stopped by `release`/expiry. Soc
 the compose plugin. Policy: an allow-list of Docker API calls, a create policy, Σ caps over the grant's
 containers, and the grant's labels on every object. The broker hides foreign images
 (`/images/json` lists only images in use or pulled by the grant, plus the runner image) and
-filters `/info`.
+filters `/info`. An image's `RepoTags` (list and inspect) are the names the run gave its own images and the VM's
+shared tags: never a tag of another grant's namespace (`pg-<12>/`), though that grant built the same image.
 
 `gateway` and `relay` need `broker: true` and `network: grant`; either one starts the
 relay. With `gateway`, `ExtraHosts: NAME:host-gateway` resolves to the gateway of
