@@ -351,32 +351,92 @@ class ShellJunitTest(unittest.TestCase):
         names, _ = self.run_scripts({"it.sh": "echo cannot start the stand >&2; exit 4\n"})
         self.assertEqual(names, [("(junit)", "failed"), ("it.sh (exit 4)", "failed")])
 
-    def test_a_stopped_run_s_reports_are_its_tests(self):
-        # a stop ends the scripts before the fragment copies: the runner runs stop_fragment instead, and the reports
-        # the scripts wrote are the run's tests, not a missing file
-        fake = type("P", (), {"options": self.options, "test_timeout_seconds": 20})()
+    def stopped(self, table="", running="tests/it.sh\t1\t%d\n", log="stand up\nstep 3 of 5: the broker refused it\n",
+                options=None):
+        """The report directory of a stopped run as the fragment left it (its table, the script it ran, its log), then
+        the stop fragment run in the workdir; the collected tests."""
+        options = options or self.options
+        fake = type("P", (), {"options": options, "test_timeout_seconds": 20})()
         ctx = type("C", (), {"report_dir": str(self.root / "report"), "exit_file": str(self.root / "exit")})()
-        (self.root / "report" / "out").mkdir(parents=True)
-        (self.root / "report" / "shell.tsv").write_text("")  # the fragment began; its script was stopped
-        (self.root / "report" / "running.tsv").write_text("tests/it.sh\t1\t%d\n" % (int(time.time()) - 5))
-        (self.root / "report" / "out" / "1.log").write_text("stand up\nstep 3 of 5: the broker refused it\n")
-        (self.root / "artifacts" / "test-results").mkdir(parents=True)
-        (self.root / "artifacts" / "test-results" / "stand.xml").write_text(JUNIT_REPORT % ("0", ""))
+        (self.root / "report" / "out").mkdir(parents=True, exist_ok=True)
+        (self.root / "report" / "shell.tsv").write_text(table)  # the fragment began
+        if running:
+            (self.root / "report" / "running.tsv").write_text(running % (int(time.time()) - 5)
+                                                              if "%d" in running else running)
+        (self.root / "report" / "out" / "1.log").write_text(log)
         done = subprocess.run(["sh", "-c", "\n".join(self.adapter.stop_fragment(fake, {}, ctx))], cwd=self.root,
                               capture_output=True, text=True)
         self.assertEqual(done.returncode, 0, done.stderr)
-        tests, _, _ = self.adapter.collect(self.root / "report", self.options, {})
+        tests, _, _ = self.adapter.collect(self.root / "report", options, {})
+        return tests
+
+    def test_a_stopped_run_s_reports_are_its_tests_and_its_script_a_failure_with_its_output(self):
+        (self.root / "artifacts" / "test-results").mkdir(parents=True)
+        (self.root / "artifacts" / "test-results" / "stand.xml").write_text(JUNIT_REPORT % ("0", ""))
+        tests = self.stopped()
         self.assertEqual(sorted((t["name"], t["status"]) for t in tests),
                          [("Later", "skipped"), ("Reads", "passed"), ("Writes", "passed"), ("it.sh (stopped)", "failed")])
         stopped = next(t for t in tests if t["name"] == "it.sh (stopped)")
         self.assertIn("step 3 of 5: the broker refused it", stopped["message"])  # how far the script came
-        self.assertEqual(stopped["filePath"], "tests/it.sh")
+        self.assertEqual((stopped["filePath"], stopped["rawStatus"]), ("tests/it.sh", "stopped"))
         self.assertGreaterEqual(stopped["duration"], 5000)
-        # before the fragment began (no table yet), nothing is taken: what is there may be the snapshot's
-        (self.root / "report" / "shell.tsv").unlink()
-        shutil.rmtree(self.root / "report" / "junit")
+
+    def test_before_the_fragment_cleared_the_snapshot_s_reports_nothing_is_taken(self):
+        fake = type("P", (), {"options": self.options, "test_timeout_seconds": 20})()
+        ctx = type("C", (), {"report_dir": str(self.root / "report"), "exit_file": str(self.root / "exit")})()
+        (self.root / "artifacts" / "test-results").mkdir(parents=True)
+        (self.root / "artifacts" / "test-results" / "old.xml").write_text(JUNIT_REPORT % ("0", ""))
+        (self.root / "report").mkdir()  # no table yet
         subprocess.run(["sh", "-c", "\n".join(self.adapter.stop_fragment(fake, {}, ctx))], cwd=self.root, check=True)
-        self.assertFalse((self.root / "report" / "junit").exists())
+        self.assertFalse((self.root / "report" / "stopped").exists())
+
+    def test_a_report_the_stop_cut_off_is_named_and_the_others_are_kept(self):
+        reports = self.root / "artifacts" / "test-results"
+        reports.mkdir(parents=True)
+        (reports / "a.xml").write_text(JUNIT_REPORT % ("0", ""))
+        (reports / "b.xml").write_text(JUNIT_REPORT[:120])  # written when the stop came
+        tests = self.stopped()
+        names = sorted((t["name"], t["status"]) for t in tests)
+        self.assertEqual(names, [("(report) artifacts/test-results/b.xml", "failed"), ("Later", "skipped"),
+                                 ("Reads", "passed"), ("Writes", "passed"), ("it.sh (stopped)", "failed")])
+        cut = next(t for t in tests if t["name"].startswith("(report)"))
+        self.assertEqual(cut["rawStatus"], "stopped")
+
+    def test_a_script_that_had_ended_is_not_taken_for_the_stopped_one(self):
+        # the stop came after the script's row, before the next script began: no script ran any more
+        (self.root / "artifacts" / "test-results").mkdir(parents=True)
+        (self.root / "artifacts" / "test-results" / "stand.xml").write_text(JUNIT_REPORT % ("0", ""))
+        tests = self.stopped(table="tests/it.sh\t0\t1\t1\n", running="tests/it.sh\t1\t0\n")
+        self.assertNotIn("it.sh (stopped)", [t["name"] for t in tests])
+        self.assertEqual(len((self.root / "report" / "shell.tsv").read_text().splitlines()), 1)
+
+    def test_a_stopped_script_is_named_so_in_every_mode(self):
+        plain = self.adapter.validate_options({}, lambda k, m: self.fail(m))
+        for mode, log, expected in (
+                ("plain", "step 3\n", [("it.sh (stopped)", "failed")]),
+                ("tap", "ok 1 - first\nnot ok 2 - second\n# why\n", [("first", "passed"), ("it.sh (stopped)", "failed"),
+                                                                       ("second", "failed")])):
+            with self.subTest(mode=mode):
+                shutil.rmtree(self.root / "report", ignore_errors=True)
+                tests = self.stopped(log=log, options=plain)
+                self.assertEqual(sorted((t["name"], t["status"]) for t in tests), expected)
+                stopped = next(t for t in tests if t["name"] == "it.sh (stopped)")
+                self.assertIn(log.splitlines()[0], stopped["message"])
+
+    def test_a_copy_the_stop_cut_short_keeps_what_the_end_of_the_scripts_copied(self):
+        # the scripts' end had copied its reports; the stop's own copy did not finish: the published pair stays
+        from progon.adapters import junit
+        report = self.root / "report"
+        (report / "junit").mkdir(parents=True)
+        (report / "junit" / "1.xml").write_text(JUNIT_REPORT % ("0", ""))
+        (report / "junit.tsv").write_text("1\tartifacts/test-results/stand.xml\n")
+        (report / "stopped" / "junit").mkdir(parents=True)
+        (report / "stopped" / "junit.tsv").write_text("")  # cut short before its first file; no `done`
+        tests, paths = junit.parse_copied(report)
+        self.assertEqual((len(tests), paths), (3, ["artifacts/test-results/stand.xml"]))
+        # a stop's copy that ran to its end is the one taken
+        (report / "stopped" / "done").write_text("")
+        self.assertEqual(junit.parse_copied(report), ([], []))
 
     def test_a_report_left_in_the_snapshot_is_not_counted(self):
         stale = self.root / "artifacts" / "test-results"

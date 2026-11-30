@@ -1104,13 +1104,20 @@ class StopTest(unittest.TestCase):
         ctx = types.SimpleNamespace(report_dir=str(report))
         lines = "\n".join(JvmAdapter().stop_fragment(None, {}, ctx))
         subprocess.run(["sh", "-c", lines], cwd=tree, check=True)
-        self.assertFalse((report / "junit").exists())  # no stream yet: the build had not begun, nothing is taken
+        self.assertFalse((report / "stopped").exists())  # no stream yet: the build had not begun, nothing is taken
         (report / jvm.STREAM_FILE).write_text("")
         new = tree / "core" / "build" / "test-results" / "test" / "TEST-new.xml"
         new.write_text('<testsuite name="new"><testcase name="before_the_stop"/></testsuite>\n')
         subprocess.run(["sh", "-c", lines], cwd=tree, check=True)
-        self.assertEqual((report / "junit.tsv").read_text(), "1\t./core/build/test-results/test/TEST-new.xml\n")
-        self.assertIn("before_the_stop", (report / "junit" / "1.xml").read_text())
+        copied = report / "stopped"
+        self.assertEqual((copied / "junit.tsv").read_text(), "1\t./core/build/test-results/test/TEST-new.xml\n")
+        self.assertIn("before_the_stop", (copied / "junit" / "1.xml").read_text())
+        self.assertTrue((copied / "done").exists())
+        # what the collection reads is the stop's copy
+        from progon.adapters import junit
+        tests, paths = junit.parse_copied(report)
+        self.assertEqual(([t["name"] for t in tests], paths),
+                         (["before_the_stop"], ["./core/build/test-results/test/TEST-new.xml"]))
 
 
 if __name__ == "__main__":

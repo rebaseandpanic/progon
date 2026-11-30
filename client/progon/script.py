@@ -40,15 +40,15 @@ PROGON_RUN = [
 ]
 PROGON_BOUNDED = [
     # `progon_bounded DEADLINE CMD...`: CMD in the background, waited for as run_step does, and stopped at DEADLINE
-    # (seconds since the epoch, at least one second from now): TERM, then KILL 2 s later; its exit status.
-    # $W/bounded-stopped tells the caller that the deadline stopped it.
+    # (seconds since the epoch, at least one second from now): TERM, then KILL $progon_kill_after (2) s later; its exit
+    # status. $W/bounded-stopped tells the caller that the deadline stopped it.
     "progon_bounded() {",
     "  progon_left=$(( $1 - $(date +%s) )); shift",
     '  if [ "$progon_left" -lt 1 ]; then progon_left=1; fi',
     '  rm -f "$W/bounded-stopped"',
     '  "$@" &',
     "  progon_child=$!",
-    '  ( sleep "$progon_left"; : > "$W/bounded-stopped"; kill -TERM "$progon_child"; sleep 2;'
+    '  ( sleep "$progon_left"; : > "$W/bounded-stopped"; kill -TERM "$progon_child"; sleep "${progon_kill_after:-2}";'
     ' kill -KILL "$progon_child" ) >/dev/null 2>&1 &',
     "  progon_killer=$!",
     # Without the shell's own "Terminated" for a stopped command: it would be the last line of the log.
@@ -63,37 +63,53 @@ PROGON_BOUNDED = [
 FIXTURE_REMOVE_SECONDS = 5
 # Seconds a check that a fixture without `ready` runs may take (docker inspect, logs through the broker).
 FIXTURE_CHECK_SECONDS = 60
-# Seconds the processes of a stopped runner get between TERM and KILL; docker stop allows 10 s in all.
+# A stop (TERM from `docker stop`, INT) has this long, from its arrival, for all it does before the runner exits: the
+# grace of the tool, the collection of the stopped test stage's reports, the removal of the fixtures. docker stop
+# KILLs the runner 10 s after its TERM; the last second is left for the exit itself.
+STOP_BUDGET_SECONDS = 9
+# Seconds of the budget the processes of a stopped runner get between TERM and KILL.
 STOP_GRACE_SECONDS = 3
-# Seconds a stop of the test stage gives the adapter's collection of what its fragment would have copied into the
-# results at its end (Adapter.stop_fragment), then TERM and, 2 s later, KILL (progon_bounded): with the grace, within
-# the 10 s of docker stop.
+# Seconds of the budget the collection of a stopped test stage's reports (Adapter.stop_fragment) may take at most; it
+# ends earlier when less of the budget is left (a run with fixtures keeps FIXTURE_STOP_SECONDS for their removal).
 STOP_COLLECT_SECONDS = 4
+# Seconds of the budget a stop keeps for the removal of the fixtures, after the collection.
+FIXTURE_STOP_SECONDS = 2
 
-# Stopped by TERM (`docker stop`) or INT: every other process of the runner's process group (the step, the tool and
-# its children, the watchers) gets TERM, then KILL after the grace, before the stage gets a `stopped` row naming the
-# exit and the EXIT trap (fixture_cleanup) runs, so no tool works while its fixtures are removed. The group is read
-# from /proc (a runner is a Linux container; without /proc only the direct children are signalled). A KILL of the
-# runner itself ends it with none of this.
+# Stopped by TERM (`docker stop`) or INT: every other process of the runner's session (the step, the tool and its
+# children, the watchers, and what put itself in a process group of its own: `timeout` does) gets TERM, then KILL after
+# the grace, so that nothing writes the reports any more; a stop of the test stage then collects them
+# (progon_stop_collect), and KILLs whatever the collection left; then the stage gets a `stopped` row naming the exit and
+# the EXIT trap (fixture_cleanup) runs, so no tool works while its fixtures are removed. All of it within the stop's
+# budget ($progon_stop_end). The session is read from /proc (a runner is a Linux container; without /proc only the
+# direct children are signalled). A KILL of the runner itself ends it with none of this.
 STOP_LINES = [
-    "# `progon_signal_group SIG` (TERM, KILL, 0): SIG to every live process of the runner's process group but the",
-    "# runner; true when there was one.",
+    "# `progon_signal_group SIG` (TERM, KILL, 0): SIG to every live process of the runner's session but the runner;",
+    "# true when there was one.",
     "progon_signal_group() {",
     '  { read -r progon_stat < "/proc/$$/stat"; } 2>/dev/null || return 1',
     '  set -- "$1" ${progon_stat##*) }',
-    "  progon_sig=$1; progon_pgrp=$4; progon_hit=1",
+    "  progon_sig=$1; progon_sid=$5; progon_hit=1",
     "  for progon_dir in /proc/[0-9]*; do",
     '    progon_p=${progon_dir#/proc/}',
     '    [ "$progon_p" = "$$" ] && continue',
     '    { read -r progon_stat < "$progon_dir/stat"; } 2>/dev/null || continue',
     "    set -- ${progon_stat##*) }",
-    '    [ "$1" != Z ] && [ "$3" = "$progon_pgrp" ] || continue',
+    '    [ "$1" != Z ] && [ "$4" = "$progon_sid" ] || continue',
     '    kill "-$progon_sig" "$progon_p" 2>/dev/null && progon_hit=0',
     "  done",
     '  return "$progon_hit"',
     "}",
+    "# `progon_until SECONDS`: progon_t is SECONDS from now, or the end of a stop's budget less what progon_bounded",
+    "# adds before its KILL, when that comes first.",
+    "progon_until() {",
+    "  progon_t=$(( $(date +%s) + $1 ))",
+    '  if [ -n "${progon_stop_end:-}" ] && [ "$progon_t" -gt $(( progon_stop_end - progon_kill_after )) ]; then'
+    " progon_t=$(( progon_stop_end - progon_kill_after )); fi",
+    "}",
     "progon_stop() {",
     "  trap '' TERM INT",
+    "  progon_stop_end=$(( $(date +%%s) + %d ))" % STOP_BUDGET_SECONDS,
+    "  progon_kill_after=1  # what a stop runs bounded gets 1 s between TERM and KILL: all of it within the budget",
     "  if progon_signal_group TERM; then",
     "    progon_i=0",
     '    while [ "$progon_i" -lt %d ] && progon_signal_group 0; do sleep 1; progon_i=$((progon_i + 1)); done'
@@ -102,8 +118,9 @@ STOP_LINES = [
     "  else",
     '    for progon_p in $progon_child $progon_watcher $progon_test_watcher; do kill "$progon_p" 2>/dev/null; done',
     "  fi",
-    # the project's reports a stopped test stage wrote, into the results as its end would have put them
-    '  if [ "$PROGON_STAGE" = test ]; then progon_stop_collect; fi',
+    # the project's reports a stopped test stage wrote, into the results as its end would have put them; then
+    # nothing the collection started is left (a cp or find its bound did not reach)
+    '  if [ "$PROGON_STAGE" = test ]; then progon_stop_collect; progon_signal_group KILL; fi',
     '  if [ "$PROGON_STAGE" != none ]; then',
     # To runner.log: a test stage's progon/test.log would stand in for its tool's stream as the stage's log.
     "    printf 'progon: the runner was stopped (SIG%s) during stage %s\\n' \"$2\" \"$PROGON_STAGE\"",
@@ -318,10 +335,15 @@ def _stop_collect_lines(fragment):
         return ["progon_stop_collect() { :; }"]
     return (["progon_collect_stopped() {", "  trap - TERM INT"] + ["  " + line for line in fragment] + ["}",
              "progon_stop_collect() {",
-             '  progon_bounded "$(( $(date +%%s) + %d ))" progon_collect_stopped' % STOP_COLLECT_SECONDS,
+             # at most STOP_COLLECT_SECONDS, less when the budget left (less the fixtures' share) is shorter
+             "  progon_until %d" % STOP_COLLECT_SECONDS,
+             '  if [ -n "${PROGON_FIXTURES:-}" ] && [ "$progon_t" -gt $(( progon_stop_end - progon_kill_after - %d )) ];'
+             " then progon_t=$(( progon_stop_end - progon_kill_after - %d )); fi"
+             % (FIXTURE_STOP_SECONDS, FIXTURE_STOP_SECONDS),
+             '  progon_bounded "$progon_t" progon_collect_stopped',
              '  if [ -f "$W/bounded-stopped" ]; then printf %s; fi'
-             % q("progon: the collection of the stopped test stage's reports was stopped after %d s\\n"
-                 % STOP_COLLECT_SECONDS),
+             % q("progon: the collection of the stopped test stage's reports was stopped at the end of its time; "
+                 "the reports it had copied are kept\\n"),
              "}"])
 
 
@@ -614,9 +636,14 @@ def _fixture_functions(profile, run_id):
         "",
         "PROGON_FIXTURES=%s" % q(names),
         "fixture_cleanup() {",
-        # Bounded: a broker that does not answer must not hold the runner's end (docker stop allows 10 s in all).
-        "  for c in $PROGON_FIXTURES; do progon_bounded \"$(( $(date +%%s) + %d ))\" docker rm -f -v \"$c\""
-        " >/dev/null 2>&1; done" % FIXTURE_REMOVE_SECONDS,
+        # Bounded: a broker that does not answer must not hold the runner's end. After a stop, within what is left of
+        # its budget (docker stop KILLs the runner 10 s after its TERM); with none left, the grant's release removes
+        # the fixture.
+        "  for c in $PROGON_FIXTURES; do",
+        "    progon_until %d" % FIXTURE_REMOVE_SECONDS,
+        '    if [ -n "${progon_stop_end:-}" ] && [ "$progon_t" -le "$(date +%s)" ]; then continue; fi',
+        '    progon_bounded "$progon_t" docker rm -f -v "$c" >/dev/null 2>&1',
+        "  done",
         "}",
         "trap fixture_cleanup EXIT",
         # A fixture that is not running cannot become ready: fail at once, with its exit code

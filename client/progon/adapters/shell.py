@@ -146,13 +146,23 @@ class ShellAdapter(Adapter):
         running = quote(["%s/%s" % (ctx.report_dir, RUNNING_FILE)])
         lines = [
             "if [ -f %s ]; then" % table,
+            # the script that ran, unless it had ended (its row is in the table: the stop came before the next began)
             "  if IFS='\t' read -r progon_f progon_n progon_t0 < %s; then" % running,
-            "    printf '%%s\\t%s\\t%%s\\t%%s\\n' \"$progon_f\" \"$(( $(date +%%s) - progon_t0 ))\" \"$progon_n\" >> %s"
+            "    progon_ended=",
+            "    while IFS='\t' read -r progon_a progon_b progon_c progon_d; do"
+            ' [ "$progon_d" = "$progon_n" ] && progon_ended=1; done < %s' % table,
+            '    if [ -z "$progon_ended" ]; then',
+            "      printf '%%s\\t%s\\t%%s\\t%%s\\n' \"$progon_f\" \"$(( $(date +%%s) - progon_t0 ))\" \"$progon_n\" >> %s"
             % (STOPPED, table),
+            "    fi",
             "  fi",
         ]
         if profile.options["junit"]:
-            lines += ["  " + line for line in junit.copy_fragment(profile.options["junit"], ctx.report_dir)]
+            # into a directory of its own (junit.STOP_DIR), marked done at its end: a copy the bound cuts short takes
+            # nothing away from what the end of the scripts had copied
+            stopped = "%s/%s" % (ctx.report_dir, junit.STOP_DIR)
+            lines += ["  " + line for line in junit.copy_fragment(profile.options["junit"], stopped, ctx.report_dir)]
+            lines.append("  : > %s" % quote(["%s/%s" % (stopped, junit.STOP_DONE)]))
         return lines + ["fi"]
 
     def collect(self, report_dir, options, selection):
@@ -187,8 +197,7 @@ def junit_tests(report_dir, globs, scripts, timeout_seconds=None):
                                     "scripts ran" % " ".join(globs), rawStatus="no-report"))
     for script, code, duration_ms, text in scripts:
         if code == STOPPED:
-            tests.append(_script_failure(script.rsplit("/", 1)[-1] + " (stopped)", script, code, text,
-                                         timeout_seconds, duration_ms))
+            tests.append(_script_failure(_stopped_name(script), script, code, text, timeout_seconds, duration_ms))
         elif code in (TIMEOUT_EXIT, NOT_FOUND_EXIT) or (code != 0 and not failed):
             name = script.rsplit("/", 1)[-1] + (" (timeout)" if code == TIMEOUT_EXIT else " (exit %d)" % code)
             tests.append(_script_failure(name, script, code, text, timeout_seconds, duration_ms))
@@ -202,7 +211,7 @@ def parse_script(script, code, duration_ms, text, timeout_seconds=None):
         tests = [model.new_test(name, status, [script], message=message, filePath=script, rawStatus="tap")
                  for name, status, message in points]
         if code == STOPPED:
-            tests.append(_script_failure("(stopped)", script, code, text, timeout_seconds, duration_ms))
+            tests.append(_script_failure(_stopped_name(script), script, code, text, timeout_seconds, duration_ms))
         elif code != 0 and not any(t["status"] == model.FAILED for t in tests):
             tests.append(_script_failure("(exit %d)" % code, script, code, text, timeout_seconds, duration_ms))
         elif code == TIMEOUT_EXIT:
@@ -212,9 +221,15 @@ def parse_script(script, code, duration_ms, text, timeout_seconds=None):
     suite = script.rsplit("/", 1)[0] if "/" in script else "."
     if code == 0:
         return [model.new_test(base, model.PASSED, [suite], duration_ms, filePath=script)]
-    failure = _script_failure(base, script, code, text, timeout_seconds, duration_ms)
+    failure = _script_failure(_stopped_name(script) if code == STOPPED else base, script, code, text, timeout_seconds,
+                              duration_ms)
     failure["suite"] = [suite]
     return [failure]
+
+
+def _stopped_name(script):
+    """`<script> (stopped)`: the test of a script a stop ended, in every mode."""
+    return script.rsplit("/", 1)[-1] + " (stopped)"
 
 
 def _script_failure(name, script, code, text, timeout_seconds, duration_ms):

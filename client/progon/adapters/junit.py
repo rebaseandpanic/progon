@@ -26,6 +26,7 @@ prints per test, which keeps counts.tsv and failures.tsv; the JUnit files themse
 """
 
 import re
+import shlex
 import xml.etree.ElementTree as ET
 from collections import namedtuple
 from pathlib import Path
@@ -38,6 +39,12 @@ REPO_PREFIX = "/work/repo/"
 JUNIT_DIR = "junit"
 JUNIT_TABLE = "junit.tsv"
 JUNIT_FAILED = "junit-failed.txt"  # the matching files that could not be copied
+JUNIT_STALE = "junit-stale.txt"  # reports of the snapshot the clear could not remove: nothing is copied then
+# What a stop copied (Adapter.stop_fragment): a directory of its own, so that a copy the stop's bound cuts short never
+# takes away what the end of the tests had already put into the results; STOP_DONE when it copied to its end.
+STOP_DIR = "stopped"
+STOP_DONE = "done"
+STOPPED = "stopped"  # rawStatus of what a stop ended: a report it cut off, a script it ended
 
 SKIPPED_STATUSES = ("disabled", "notrun", "skipped", "ignored")
 PANIC_HEADER_RE = re.compile(r"^thread '.*'(?: \(\d+\))? panicked at ")  # Rust 1.89+ adds the thread's id
@@ -261,13 +268,32 @@ def parse_files(paths, **kwargs):
 
 
 def _parse_all(files, kwargs):
+    kwargs = dict(kwargs)
+    cut_off = kwargs.pop("_cut_off", False)
     parsed = []
     for local, shown in files:
         try:
             parsed += parse_file(local, **kwargs)
         except ET.ParseError as exc:
-            raise ValueError("%s: invalid JUnit XML: %s" % (shown, exc)) from None
+            if not cut_off:
+                raise ValueError("%s: invalid JUnit XML: %s" % (shown, exc)) from None
+            # copied after a stop: the stop came while the tool wrote it
+            parsed.append(model.new_test("(report) %s" % shown, model.FAILED, [shown], filePath=shown,
+                                         message="not a whole JUnit report: the run was stopped while it was written "
+                                                 "(%s)" % exc, rawStatus=STOPPED))
     return parsed
+
+
+def copied_dir(report_dir):
+    """(the directory whose `junit/` and `junit.tsv` hold the run's reports, whether a stop copied them): the stop's
+    copy when it copied to its end, or when the end of the tests copied nothing (what the stop copied before its bound
+    is all there is); else what the end of the tests copied."""
+    report_dir = Path(report_dir)
+    stopped = report_dir / STOP_DIR
+    if (stopped / STOP_DONE).is_file() or (not (report_dir / JUNIT_TABLE).is_file()
+                                           and (stopped / JUNIT_TABLE).is_file()):
+        return stopped, True
+    return report_dir, False
 
 
 def parse_dir(directory, pattern="*.xml", **kwargs):
@@ -277,25 +303,34 @@ def parse_dir(directory, pattern="*.xml", **kwargs):
 
 # --- Collecting the files a tool wrote ------------------------------------------------------------------------------
 
-def clear_fragment(globs):
+def clear_fragment(globs, report="$R"):
     """A runner line that removes the files matching `globs` (relative to the working directory) before the tool runs:
-    reports left in the snapshot are not this run's. `globs` are paths or globs without spaces, quotes or `..`."""
-    return "for j in %s; do if [ -f \"$j\" ] || [ -L \"$j\" ]; then rm -f \"$j\"; fi; done" % " ".join(globs)
+    reports left in the snapshot are not this run's. One it cannot remove (a directory the run may not write) is listed
+    in `<report>/junit-stale.txt`: then no report is copied (`copy_fragment`) and `parse_copied` says why, rather than
+    take it for the run's. `globs` are paths or globs without spaces, quotes or `..`."""
+    return ("for j in %s; do if [ -f \"$j\" ] || [ -L \"$j\" ]; then rm -f \"$j\"; fi;"
+            " if [ -f \"$j\" ] || [ -L \"$j\" ]; then printf '%%s\\n' \"$j\" >> \"%s/%s\"; fi; done"
+            % (" ".join(globs), report, JUNIT_STALE))
 
 
-def copy_fragment(globs, report="$R"):
+def copy_fragment(globs, report="$R", stale=None):
     """Runner lines that copy every regular file matching `globs` into `<report>/junit/<n>.xml` (never a link), list
     them in `<report>/junit.tsv` (n, path) and print how many there were; a file that cannot be copied is listed in
-    `<report>/junit-failed.txt`, which makes `parse_copied` fail."""
+    `<report>/junit-failed.txt`, which makes `parse_copied` fail. Nothing is copied when the clear left a report of the
+    snapshot (`<stale>/junit-stale.txt`, `stale` defaulting to `report`)."""
+    stale = "%s/%s" % (stale or report, JUNIT_STALE)
     return [
         'mkdir -p "%s/%s"; : > "%s/%s"; : > "%s/%s"; k=0' % (report, JUNIT_DIR, report, JUNIT_TABLE, report,
                                                            JUNIT_FAILED),
+        'if [ -s "%s" ]; then printf %s; else' % (stale, shlex.quote("JUnit files: none copied, the snapshot's "
+                                                                     "reports could not all be removed\\n")),
         "for j in %s; do" % " ".join(globs),
         "  if [ -f \"$j\" ] && [ ! -L \"$j\" ]; then",
         "    if cp \"$j\" \"%s/%s/$((k + 1)).xml\"; then k=$((k + 1)); printf '%%s\\t%%s\\n' \"$k\" \"$j\" >> \"%s/%s\";"
         " else printf '%%s\\n' \"$j\" >> \"%s/%s\"; fi" % (report, JUNIT_DIR, report, JUNIT_TABLE, report, JUNIT_FAILED),
         "  fi",
         "done",
+        "fi",
         "printf 'JUnit files: %s\\n' \"$k\"",
     ]
 
@@ -333,8 +368,20 @@ def parse_copied(report_dir, kwargs_for=None, by_file=False, **kwargs):
     they came from, in order. `kwargs_for(path)`, when given, adds options for the file that came from `path` (a hook
     that depends on the file's module). A row that is not `<n><TAB><path>` with n a positive number naming a regular
     file of `junit/`, a file the runner could not copy, or an invalid file, raises ValueError. With `by_file`, the
-    tests come as [(path, tests of that file)] instead."""
+    tests come as [(path, tests of that file)] instead.
+
+    A report of the snapshot the clear could not remove (`junit-stale.txt`) raises ValueError naming it: no report of
+    the run can be told from it. After a stop (copied_dir), the files are the stop's copy: an invalid file there is
+    one the stop cut off while it was written, a failed test `(report) <path>` beside the tests of the others."""
     report_dir = Path(report_dir)
+    stale_file = report_dir / JUNIT_STALE
+    stale = [l for l in stale_file.read_text(errors="replace").splitlines() if l] if stale_file.is_file() else []
+    if stale:
+        raise ValueError("report(s) of the snapshot the runner could not remove, so none of the run's is taken: %s"
+                         % ", ".join(stale[:5]))
+    report_dir, stopped = copied_dir(report_dir)
+    if stopped:
+        kwargs = dict(kwargs, _cut_off=True)
     failed = report_dir / JUNIT_FAILED
     lost = [l for l in failed.read_text(errors="replace").splitlines() if l] if failed.is_file() else []
     if lost:

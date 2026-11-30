@@ -45,6 +45,7 @@ case "$1" in
   logs) echo "starting"; echo "FATAL: data directory has wrong ownership" ;;
   network) echo "$*" >> "${DOCKER_STUB_NET_LOG:-/dev/null}" ;;
   rm) if [ -n "${DOCKER_STUB_RM_LOG:-}" ]; then echo "$*" >> "$DOCKER_STUB_RM_LOG"; fi
+      if [ -n "${DOCKER_STUB_RM_HANG:-}" ]; then trap '' TERM; sleep 60; fi
       # A tool still at work while its fixture is removed: DOCKER_STUB_TOOL_PID names the file with its pid.
       if [ -n "${DOCKER_STUB_TOOL_PID:-}" ] && [ -s "$DOCKER_STUB_TOOL_PID" ]; then
         state=$(cut -d' ' -f3 "/proc/$(cat "$DOCKER_STUB_TOOL_PID")/stat" 2>/dev/null)
@@ -736,24 +737,26 @@ class ScriptTest(ScriptCase):
     # A stop of the test stage (a cancel, the run's timeout, a broker refusal that fails the run: all `docker stop`)
     # still puts into the results what the adapter would have copied there at its end: the project's reports.
 
-    def shell_run(self, script):
-        """The shell adapter on `scripts/run.sh` with option junit = ["out/*.xml"], a report of an earlier run left in
-        the snapshot; started, and waited for until the script wrote its marker."""
+    def shell_run(self, script, junit=("out/*.xml",), profile=None, setup=None):
+        """The shell adapter on `scripts/run.sh` with option junit (["out/*.xml"]), a report of an earlier run left in
+        the snapshot at out/stale.xml; started, and waited for until the script wrote its marker `began`."""
         from progon.adapters.shell import ShellAdapter
         sub = self.root / "repo" / "sub"
         (sub / "scripts").mkdir()
         (sub / "out").mkdir()
         (sub / "out" / "stale.xml").write_text("<testsuite name='stale'/>")  # not this run's
         (sub / "scripts" / "run.sh").write_text(script)
-        profile = Profile()
-        profile.options = {"shell": ["sh"], "script_timeout_seconds": None, "junit": ["out/*.xml"]}
+        if setup:
+            setup(sub)
+        profile = profile or Profile()
+        profile.options = {"shell": ["sh"], "script_timeout_seconds": None, "junit": list(junit)}
         profile.test_timeout_seconds = 300
         return self.start(profile, ShellAdapter(), sub / "began", selection={"targets": ["scripts/run.sh"]})
 
     REPORT_THEN_SLEEP = ("printf '<testsuite name=\"s\"><testcase name=\"before_the_stop\"/></testsuite>' > out/new.xml\n"
                          ": > began\nexec sleep 300\n")
 
-    @unittest.skipUnless(os.path.isdir("/proc/self"), "the stop reads the runner's process group from /proc")
+    @unittest.skipUnless(os.path.isdir("/proc/self"), "the stop reads the runner's session from /proc")
     def test_a_stop_of_the_test_stage_still_puts_the_project_s_reports_into_the_results(self):
         for sig, code in ((signal.SIGTERM, 143), (signal.SIGINT, 130)):
             with self.subTest(signal=sig.name):
@@ -761,12 +764,50 @@ class ScriptTest(ScriptCase):
                 process = self.shell_run(self.REPORT_THEN_SLEEP)
                 exit_code, stages, _ = self.stop(process, sig)
                 self.assertEqual((exit_code, stages[-1]), (code, ["test", STAGE_STOPPED, str(code)]))
-                report = self.root / "results" / "fake"
-                self.assertEqual((report / "junit.tsv").read_text(), "1\tout/new.xml\n")  # this run's only
-                self.assertIn("before_the_stop", (report / "junit" / "1.xml").read_text())
-                self.assertEqual((report / "junit-failed.txt").read_text(), "")
+                copied = self.root / "results" / "fake" / "stopped"
+                self.assertEqual((copied / "junit.tsv").read_text(), "1\tout/new.xml\n")  # this run's only
+                self.assertIn("before_the_stop", (copied / "junit" / "1.xml").read_text())
+                self.assertEqual((copied / "junit-failed.txt").read_text(), "")
+                self.assertTrue((copied / "done").exists())
+                # the script the stop ended is in the table, as the runner noted it (its path, its log)
+                rows = [r.split("\t") for r in (self.root / "results" / "fake" / "shell.tsv").read_text().splitlines()]
+                self.assertEqual([(r[0], r[1], r[3]) for r in rows], [("scripts/run.sh", "stopped", "1")])
 
-    @unittest.skipUnless(os.path.isdir("/proc/self"), "the stop reads the runner's process group from /proc")
+    @unittest.skipUnless(os.path.isdir("/proc/self"), "the stop reads the runner's session from /proc")
+    def test_a_script_in_a_process_group_of_its_own_has_stopped_writing_before_the_copy(self):
+        # `timeout` (the shell adapter runs each script under it) puts the script in a process group of its own: the
+        # stop must end it too before it copies, else the copy reads a report still being written
+        script = ("echo $$ > %s\n: > began\nn=0\nwhile :; do n=$((n + 1))\n"
+                  "  printf '<testsuite name=\"s\"><testcase name=\"t%%s\"/></testsuite>' \"$n\" > out/new.xml.tmp\n"
+                  "  mv out/new.xml.tmp out/new.xml; done\n" % shlex.quote(str(self.root / "tool.pid")))
+        process = self.shell_run(script)
+        exit_code, stages, _ = self.stop(process, signal.SIGTERM)
+        self.assertEqual((exit_code, stages[-1]), (143, ["test", STAGE_STOPPED, "143"]))
+        self.assertFalse(self.tool_alive())  # the writer is gone
+        sub = self.root / "repo" / "sub" / "out"
+        copied = self.root / "results" / "fake" / "stopped" / "junit" / "1.xml"
+        self.assertEqual(copied.read_text(), (sub / "new.xml").read_text())  # nothing written after the copy
+
+    @unittest.skipUnless(os.path.isdir("/proc/self"), "the stop reads the runner's session from /proc")
+    @unittest.skipIf(os.geteuid() == 0, "root removes what the snapshot's read-only directory holds")
+    def test_a_snapshot_report_that_cannot_be_removed_takes_no_report_and_says_why(self):
+        from progon.adapters.junit import parse_copied
+
+        def read_only(sub):
+            (sub / "old").mkdir()
+            (sub / "old" / "stale.xml").write_text("<testsuite name='old'><testcase name='from_before'/></testsuite>")
+            (sub / "old").chmod(0o555)
+            self.addCleanup((sub / "old").chmod, 0o755)
+        process = self.shell_run(self.REPORT_THEN_SLEEP, junit=("out/*.xml", "old/*.xml"), setup=read_only)
+        self.stop(process, signal.SIGTERM)
+        report = self.root / "results" / "fake"
+        self.assertEqual((report / "junit-stale.txt").read_text(), "old/stale.xml\n")
+        self.assertEqual(sorted(p.name for p in (report / "stopped" / "junit").iterdir()), [])  # nothing copied
+        with self.assertRaises(ValueError) as caught:
+            parse_copied(report)
+        self.assertIn("old/stale.xml", str(caught.exception))
+
+    @unittest.skipUnless(os.path.isdir("/proc/self"), "the stop reads the runner's session from /proc")
     def test_a_stop_before_the_test_stage_takes_no_report(self):
         marker = self.root / "began"
         profile = Profile()
@@ -779,21 +820,76 @@ class ScriptTest(ScriptCase):
         process = self.start(profile, ShellAdapter(), marker, selection={"targets": ["scripts/run.sh"]})
         exit_code, stages, _ = self.stop(process, signal.SIGTERM)
         self.assertEqual((exit_code, stages[-1]), (143, ["preparation", STAGE_STOPPED, "143"]))
-        self.assertFalse((self.root / "results" / "fake" / "junit").exists())
+        self.assertFalse((self.root / "results" / "fake" / "stopped").exists())
 
-    @unittest.skipUnless(os.path.isdir("/proc/self"), "the stop reads the runner's process group from /proc")
-    def test_a_collection_that_hangs_is_stopped_at_its_bound_and_the_stop_goes_on(self):
-        from progon.script import STOP_COLLECT_SECONDS, STOP_GRACE_SECONDS
+    @unittest.skipUnless(os.path.isdir("/proc/self"), "the stop reads the runner's session from /proc")
+    @unittest.skipUnless(shutil.which("git") or shutil.which("patch"), "the baseline reverts its patch with git or patch")
+    def test_a_stop_during_the_baseline_leaves_the_run_s_own_reports(self):
+        # the baseline runs the scripts again into a report directory of its own; a stop there must not collect into
+        # the run's: its globs would take what the baseline's scripts wrote
+        script = ("if [ ! -f dummy.txt ]; then  # the baseline reverted the patch that adds it\n"
+                  "  printf '<testsuite name=\"b\"><testcase name=\"baseline\"/></testsuite>' > out/base.xml\n"
+                  "  : > began; exec sleep 300\nfi\n"
+                  "printf '<testsuite name=\"m\"><testcase name=\"main\"/></testsuite>' > out/main.xml\n")
+        (self.root / "repo" / "sub" / "dummy.txt").write_text("x\n")
+        patch = self.root / "baseline.patch"
+        patch.write_text("diff --git a/sub/dummy.txt b/sub/dummy.txt\nnew file mode 100644\n--- /dev/null\n"
+                         "+++ b/sub/dummy.txt\n@@ -0,0 +1 @@\n+x\n")
+        from progon.adapters.shell import ShellAdapter
+        sub = self.root / "repo" / "sub"
+        (sub / "scripts").mkdir()
+        (sub / "out").mkdir()
+        (sub / "scripts" / "run.sh").write_text(script)
+        profile = Profile()
+        profile.options = {"shell": ["sh"], "script_timeout_seconds": None, "junit": ["out/*.xml"]}
+        profile.test_timeout_seconds = 300
+        bin_dir = self.root / "bin"
+        bin_dir.mkdir()
+        (bin_dir / "docker").write_text(DOCKER_STUB)
+        (bin_dir / "docker").chmod(0o755)
+        text = generate(profile, ShellAdapter(), {"targets": ["scripts/run.sh"]}, "demo-unit-20260101-000000-abcd",
+                        "fake", baseline_patch=str(patch), paths=self.paths)
+        (self.root / "run.sh").write_text(text)
+        env = dict(os.environ, PATH="%s:%s" % (bin_dir, os.environ["PATH"]))
+        process = subprocess.Popen(["sh", str(self.root / "run.sh")], stdout=subprocess.DEVNULL,
+                                   stderr=subprocess.DEVNULL, env=env, start_new_session=True)
+        self.addCleanup(self.kill_group, process)
+        deadline = time.monotonic() + HANG_GUARD_SECONDS
+        while not (sub / "began").exists():
+            self.assertIsNone(process.poll(), "the runner ended before the baseline began")
+            self.assertLess(time.monotonic(), deadline, "the baseline did not begin")
+            time.sleep(0.05)
+        exit_code, stages, _ = self.stop(process, signal.SIGTERM)
+        self.assertEqual((exit_code, stages[-1]), (143, ["baseline", STAGE_STOPPED, "143"]))
+        report = self.root / "results" / "fake"
+        self.assertEqual((report / "junit.tsv").read_text(), "1\tout/main.xml\n")  # the run's own, as its end copied
+        self.assertFalse((report / "stopped").exists())
 
-        class Hanging(SleepingAdapter):
+    @unittest.skipUnless(os.path.isdir("/proc/self"), "the stop reads the runner's session from /proc")
+    def test_a_stop_ends_within_docker_stop_s_ten_seconds_even_when_everything_holds_it_up(self):
+        # A tool that ignores TERM, a collection whose copy ignores TERM, a fixture whose removal hangs: docker stop
+        # KILLs the runner 10 s after its TERM (its documented default), so the runner must have exited by then, and
+        # nothing the collection started may be left.
+        child_pid = self.root / "collector-child.pid"
+
+        class Stubborn(SleepingAdapter):
+            def test_fragment(self, profile, selection, ctx):
+                tool = "echo $$ > %s; trap '' TERM; : > %s/began; while :; do sleep 1; done" % (
+                    shlex.quote(str(self.pid_file)), ctx.report_dir)
+                return "\n".join(['mkdir -p "%s"' % ctx.report_dir, "sh -c %s" % shlex.quote(tool)])
+
             def stop_fragment(self, profile, selection, ctx):
-                return ["trap '' TERM", "exec sleep 300"]  # a copy that never ends, and ignores TERM
-        process = self.start(Profile(), Hanging(self.root / "tool.pid"), self.root / "results/fake/began")
+                return ["sh -c %s" % shlex.quote("echo $$ > %s; trap '' TERM; exec sleep 300" % shlex.quote(
+                    str(child_pid)))]
+        profile = self.fixture_profile()
+        process = self.start(profile, Stubborn(self.root / "tool.pid"), self.root / "results/fake/began",
+                             {"DOCKER_STUB_RM_HANG": "1"})
         exit_code, stages, elapsed = self.stop(process, signal.SIGTERM)
         self.assertEqual((exit_code, stages[-1]), (143, ["test", STAGE_STOPPED, "143"]))
-        # the grace, the bound, then KILL 2 s later: well within the 10 s docker stop gives
-        self.assertLess(elapsed, STOP_GRACE_SECONDS + STOP_COLLECT_SECONDS + 2 + 1)
-        self.assertTrue((self.root / "scratch" / "bounded-stopped").exists())
+        self.assertLess(elapsed, 10)
+        self.assertFalse(self.tool_alive())
+        state = Path("/proc/%s/stat" % child_pid.read_text().strip())
+        self.assertFalse(state.exists() and state.read_text().rpartition(")")[2].split()[0] != "Z")
 
     def test_a_prepare_step_cannot_redirect_the_runner_through_its_environment_file(self):
         profile = Profile()

@@ -375,9 +375,13 @@ class JvmAdapter(Adapter):
         """The reports the build wrote before the stop, found and copied as at the end of the fragment; only once the
         build had begun (its stream file is there), so the list of the earlier reports is whole."""
         report = ctx.report_dir
+        # into a directory of its own, marked done at its end (junit.STOP_DIR): a copy the bound cuts short takes
+        # nothing away from what the end of the build had copied
+        stopped = "%s/%s" % (report, junit.STOP_DIR)
         return (["if [ -f %s ]; then" % quote(["%s/%s" % (report, STREAM_FILE)]), "  " + _keep_function(report)]
-                + ["  " + line for line in junit.find_copy_fragment(_report_files(), report,
-                                                                    keep='progon_jvm_keep "$j"')] + ["fi"])
+                + ["  " + line for line in junit.find_copy_fragment(_report_files(), stopped,
+                                                                    keep='progon_jvm_keep "$j"')]
+                + ["  : > %s" % quote(["%s/%s" % (stopped, junit.STOP_DONE)]), "fi"])
 
     def progress_awk(self):
         return resource_text(PROGRESS_AWK)

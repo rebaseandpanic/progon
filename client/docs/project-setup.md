@@ -238,7 +238,9 @@ the request's Docker as its own, `docker run own:1` then works; `--resource` is 
 above). A file written to `/work/results` comes back to `<home>/runs/<run>/results/`; a green run keeps it only with
 `--keep`.
 Code that retries what the broker refuses (`--network host`, sysctls) would run until the timeout: `broker_refusal = "fail"`
-ends the run at the first refusal, exit 2 `reason=broker refused <code> <status>: <message>`.
+ends the run at the first refusal, exit 2 `reason=broker refused <code> <status>: <message>`. A stopped run (this,
+`progon cancel`, the timeout) keeps the JUnit reports the tests wrote before the stop; `progon show <run> --failed`
+lists the shell script the stop ended as `<script> (stopped)` with the end of its output.
 
 Private modules or packages (Go `GOPRIVATE`, a private pip index or npm registry): add `netrc = true` to the
 kind and point `run.netrc_file` (or `PROGON_NETRC_FILE`) in your progon config at a netrc file on your

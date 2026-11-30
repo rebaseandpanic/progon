@@ -242,9 +242,14 @@ Host networking is forbidden log=<stage log>`, the stage being the runner stage 
 `preparation`, `test`, ...) the run was in when the broker refused; its log shows what the code did about it. A stop of
 the test stage (this one, `progon cancel`, the run's `timeout_seconds`) still puts into the results what the adapter
 would have copied there at its end: the reports the profile names (the shell adapter's `junit` files, the jvm
-adapter's JUnit reports) that the tests wrote before the stop, with a bound of 4 s, and `progon show <run> --failed`
-shows their tests; the shell adapter's script the stop ended is a failure `<script> (stopped)` whose message is the
-end of its own output. The verdict stays what the stop makes it. A refusal that comes
+adapter's JUnit reports) that the tests wrote before the stop. The tests are stopped first (every process of the
+runner, also a script `timeout` runs in a group of its own), then the reports are copied within the stop's time:
+docker stop KILLs the runner 10 s after its TERM, and the runner's grace for the tests, this copy (at most 4 s) and the
+removal of the fixtures all fit in it. The summary counts the reports' tests; `progon show <run> --failed` lists the
+failed ones, a report the stop cut off while it was written as `(report) <path>`, and the shell adapter's script the
+stop ended as `<script> (stopped)`, in every mode, with the end of its own output as the message. A report of the
+snapshot the run could not remove (a directory it may not write) takes every report out of the run's results: the
+collection fails naming it, rather than count it as the run's. The verdict stays what the stop makes it. A refusal that comes
 after the last read during the run fails the run too, also one that would be green, red or timed out.
 Set it in the kind's table when some kinds of the profile have no broker: `progon check` refuses it
 (exit 64) on a kind without one.
