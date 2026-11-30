@@ -1235,6 +1235,29 @@ Notes per tool:
   test file) match nothing; when none matches, mutmut stops (`Filtered for specific mutants, but nothing matches`)
   and the run is "no mutant measured" with that reason (only that assertion with exit 1: a wrapper's 70/71 or another
   failure stays). With `--split` each pattern is a unit.
+- mutmut, memory: with mutmut 3.8.1's default `process_isolation = "fork"` the stats, clean-test and forced-fail
+  pytest sessions run inside the `mutmut` process itself, and every mutant is an `os.fork()` of that grown process
+  running a new pytest session. For a run killed for memory (OOM), set in the project's mutmut config
+  (`[tool.mutmut]` in `pyproject.toml`, or `[mutmut]` in `setup.cfg`):
+
+  ```toml
+  [tool.mutmut]
+  process_isolation = "forkserver"
+  forkserver_warmup = "none"
+  only_mutate = ["src/pkg/module.py"]
+  pytest_add_cli_args_test_selection = ["tests/unit"]
+  ```
+
+  `forkserver` runs those sessions in forks that exit and forks the mutants from a small server; `"none"` keeps the
+  server from importing the tests beforehand (the default, `"collect"`, runs `pytest --collect-only` in it).
+  `only_mutate` (patterns ending in `*` or `.py`) limits which files are mutated; the other files are copied
+  unchanged. `pytest_add_cli_args_test_selection` limits the tests of the stats run, the forced-fail run (the whole
+  selection with `-x`, until a test calls mutated code) and the test listing. Mutant names (targets, `--since`) do not
+  narrow generation or the stats run; they select the mutants and the clean-test run. A mutant whose process is
+  killed by SIGKILL (the OOM killer among others) or SIGSEGV gets mutmut's status `segfault`, which progon reports as
+  `RuntimeError`: in the summary it is part of `N not measured (the tool's errors: progon show <run> --errors)`,
+  `--errors` lists it with `(the tool gave no reason)`, and a run where no mutant was measured names it as
+  `N RuntimeError (they crashed the tool's run)`.
 - Cosmic Ray, in this order: `cosmic-ray baseline` (and its dump); only when it passed `cosmic-ray init`,
   `cr-filter-git` with `--since`, progon's copy of the kept results, `cosmic-ray exec`, `cosmic-ray dump`; with a
   configuration made from the project's own (read with Cosmic Ray's loader in the

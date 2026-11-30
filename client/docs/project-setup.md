@@ -279,7 +279,11 @@ TUnit, which has no VSTest adapter; on MTP, after one test times out during per-
 process that loads the mutated assembly, Stryker.NET marks the later tests Dubious and their mutants end as Timeout:
 [stryker-net issue 3871](https://github.com/stryker-mutator/stryker-net/issues/3871)).
 mutmut with `--since` selects the mutants of the changed functions and methods (`options.since_granularity =
-"file"`: of the changed files), never lines; give no targets with it. Cosmic Ray reads the project's
+"file"`: of the changed files), never lines; give no targets with it. A mutmut run killed for memory (OOM): set
+`process_isolation = "forkserver"` and `forkserver_warmup = "none"` in the project's mutmut config (`[tool.mutmut]`
+in `pyproject.toml`), and narrow it with `only_mutate` and `pytest_add_cli_args_test_selection`. A mutant killed for
+memory shows as `RuntimeError`, counted in `not measured` (`progon show <run> --errors`). Details: "mutmut,
+memory" in `progon help profiles`. Cosmic Ray reads the project's
 `cosmic-ray.toml` (`options.config`; targets are module paths that replace `module-path`), tests one mutant at a
 time (divide with `--split`), filters the diff by line with `cr-filter-git` (git in the image) and, in a
 `--full --baseline` run, reuses the kept session's Killed results only while no file, file mode, link, setting,
