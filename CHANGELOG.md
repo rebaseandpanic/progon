@@ -157,6 +157,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 ### Unreleased
 
 - Fixed: `docker rmi <id>` through the broker (the id in full, with or without `sha256:`, or short) of an image the run built, committed or loaded removes it as Docker does, answering `Untagged` for the name the run gave it and `Deleted`; it was refused as `shared_image`, and with `broker_refusal = "fail"` that stopped the run. Like Docker unforced, an image the run sees under several names, or one a container uses, is Docker's 409 conflict and stays; an id of an image that is not the grant's stays refused, as does `force` (progon-84)
+- Fixed: `docker rmi <name>` of a name the run gave its image, refused by Docker because a container uses the image, kept the name no longer: the broker dropped it before the daemon answered and then failed the request; the name now goes only once the daemon removed the image's tag, and Docker's 409 conflict is the run's answer, under that name (progon-84)
 - Fixed: a container the run creates through the broker shows its image as the create named it (a tag, `tag@digest`, a digest, an id), as Docker does: `Image` in `docker ps` / `GET /containers/json` and `Config.Image` in inspect were the image's id, so a tool comparing them with the image it asked for recreated the container on every pass; the container still runs the image the broker checked, by its id (`ImageID`) (progon-86)
 
 ### 0.7.2 - 2026-11-29

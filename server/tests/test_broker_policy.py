@@ -1452,6 +1452,18 @@ class ImageRemoveByIdTest(PolicyCase):
                 self.assertEqual(self.deletes_since(start), [])
                 self.assertEqual(self.handle("GET", "/images/own:1/json").body["Id"], iid)
 
+    def test_a_name_the_daemon_refuses_to_untag_stays_and_the_refusal_is_dockers(self):
+        iid = self.build("own:1")
+        cid = self.create({"Image": "own:1"}, name="app").body["Id"]
+        reply = self.handle("DELETE", "/images/own:1")
+        self.assertEqual((reply.status, reply.body), (409, {"message": (
+            f"conflict: unable to delete own:1 (must be forced) - container {cid[:12]} is using its referenced image "
+            f"{iid[7:19]}")}))
+        self.assertEqual(self.handle("GET", "/images/own:1/json").body["Id"], iid)
+        self.handle("DELETE", "/containers/app")
+        self.assertEqual(self.handle("DELETE", "/images/own:1").body, [{"Untagged": "own:1"}])
+        self.assertEqual(self.refused("GET", "/images/own:1/json").code, "not_found")
+
     def test_an_image_of_the_grant_without_a_name_goes_by_its_id(self):
         iid = self.build()
         reply = self.handle("DELETE", f"/images/{iid}")

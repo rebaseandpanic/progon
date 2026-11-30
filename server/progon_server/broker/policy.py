@@ -1132,14 +1132,19 @@ class _Session:
     def image_delete(self, ref):
         if self.request.one("force", "0").lower() not in ("0", "false"):
             raise _refuse("unsafe_image_delete", "Forced image removal is refused", EXIT_OWNERSHIP)
-        actual = preparation.remove_alias(self.root, self.grant.gid, ref)
-        if actual is not None:
-            # Never pruning: an untagged parent of the grant's image may be another's, whatever the caller asked.
-            status, value = self.docker.call("DELETE", f"/images/{quote(actual)}?noprune=1")
-            if status >= 400 and status != 404:
-                raise DockerError(status, "image removal failed")
-            return Reply(200, [{"Untagged": ref}])
-        if preparation.image_aliases(self.root, self.grant.gid).get(ref):
+        aliases = preparation.image_aliases(self.root, self.grant.gid)
+        if ref in aliases:
+            tag = aliases[ref]
+            if not any(name != ref and other == tag for name, other in aliases.items()):
+                # Its last name: the grant-local tag goes first, and the name only once the daemon removed it. Never
+                # pruning: an untagged parent of the grant's image may be another's, whatever the caller asked.
+                status, value = self.docker.call("DELETE", f"/images/{quote(tag)}?noprune=1")
+                if status >= 400 and status != 404:
+                    # Docker's own answer (a container uses the image: 409), under the name the run gave.
+                    if isinstance(value, dict) and isinstance(value.get("message"), str):
+                        value = dict(value, message=value["message"].replace(tag, ref))
+                    return Reply(status, value)
+            preparation.remove_alias(self.root, self.grant.gid, ref)
             return Reply(200, [{"Untagged": ref}])
         _, image = self.resolve_image(ref)
         if _names_by_id(ref, image):
