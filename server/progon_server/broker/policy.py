@@ -256,6 +256,8 @@ class Broker:
         # Requests are served in threads: a budget check and the create or start it admits happen under this lock,
         # so two of them never both count the same room.
         self.budget_lock = threading.RLock()
+        # Image removals of the grant one at a time: the bindings of names to images are rewritten only by them.
+        self.alias_lock = threading.Lock()
 
     def grant(self):
         return Grant.from_record(load_grant_record(self.root, self.gid))
@@ -1165,11 +1167,16 @@ class _Session:
     def image_delete(self, ref):
         if self.request.one("force", "0").lower() not in ("0", "false"):
             raise _refuse("unsafe_image_delete", "Forced image removal is refused", EXIT_OWNERSHIP)
-        aliases = preparation.image_aliases(self.root, self.grant.gid)
-        if ref in aliases:
-            tag = aliases[ref]
+        # One removal of the grant at a time: each reads the names, asks the daemon, then drops the bindings it read.
+        with self.broker.alias_lock:
+            return self.remove_image(ref)
+
+    def remove_image(self, ref):
+        bindings = preparation.image_bindings(self.root, self.grant.gid)
+        if ref in bindings:
+            tag = bindings[ref]["tag"]
             gone = False
-            if not any(name != ref and other == tag for name, other in aliases.items()):
+            if not any(name != ref and other["tag"] == tag for name, other in bindings.items()):
                 # Its last name: the grant-local tag goes first, and the name only once the daemon removed it. Never
                 # pruning: an untagged parent of the grant's image may be another's, whatever the caller asked.
                 image = self.docker.get_or_none(f"/images/{quote(tag)}/json") or {}
@@ -1179,7 +1186,8 @@ class _Session:
                 if status >= 400 and status != 404:
                     raise DockerError(status, "image removal failed")
                 gone = self.image_gone(image.get("Id"))
-            preparation.remove_alias(self.root, self.grant.gid, ref)
+            # That binding, not the name: a build or load of the grant may have given the name again meanwhile.
+            preparation.remove_alias(self.root, self.grant.gid, ref, bindings[ref]["job_id"])
             return Reply(200, [{"Untagged": ref}] + ([{"Deleted": image["Id"]}] if gone else []))
         _, image = self.resolve_image(ref)
         if _names_by_id(ref, image):
@@ -1206,8 +1214,8 @@ class _Session:
             # cleanup of the grant takes what is left of the grant's own.
             return Reply(409, {"message": f"conflict: unable to delete {image_id.removeprefix('sha256:')[:12]} (must "
                                           "be forced) - image has no name of this run's to remove"})
-        aliases = preparation.image_aliases(self.root, self.grant.gid)
-        names = [name for name, tag in aliases.items() if tag in local]
+        bindings = preparation.image_bindings(self.root, self.grant.gid)
+        names = [name for name, binding in bindings.items() if binding["tag"] in local]
         short = image_id.removeprefix("sha256:")[:12]
         if len(names) + len(shared) > 1:
             return Reply(409, {"message": f"conflict: unable to delete {short} (must be forced) - image is referenced "
@@ -1226,18 +1234,19 @@ class _Session:
             if status >= 400:
                 # Another grant's container uses the image (409): the daemon refused its last tag. The names of the
                 # tags removed before it went with them.
-                self.drop_names([name for name in names if aliases[name] in removed])
+                self.drop_bindings({name: bindings[name] for name in names if bindings[name]["tag"] in removed})
                 if status == 409:
                     return self.in_use(short, image_id, by_name=False)
                 raise DockerError(status, "image removal failed")
             removed.append(target)
-        self.drop_names(names)
+        self.drop_bindings({name: bindings[name] for name in names})
         deleted = self.image_gone(image_id)
         return Reply(200, [{"Untagged": name} for name in names] + ([{"Deleted": image_id}] if deleted else []))
 
-    def drop_names(self, names):
-        for name in names:
-            preparation.remove_alias(self.root, self.grant.gid, name)
+    def drop_bindings(self, bindings):
+        """Drop each binding read before the removal (its job's), never a name given again since."""
+        for name, binding in bindings.items():
+            preparation.remove_alias(self.root, self.grant.gid, name, binding["job_id"])
 
     def in_use(self, subject, image_id, by_name):
         """Docker's 409 for a removal of an image a container uses, told from what the grant sees: its own container

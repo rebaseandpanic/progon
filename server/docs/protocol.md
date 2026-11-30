@@ -351,7 +351,10 @@ named by the request answers 400 (`not_found`).
 Removing images (`DELETE /images/{name}`), never forced (`force` is refused, `unsafe_image_delete`) and never pruning
 (the daemon is asked with `noprune=1`, whatever the run asked: an untagged parent may be another's). A name the run
 gave one of its images (a tag of its build, commit or load) is untagged; its grant-local tag goes with its last such
-name, and the name only once the daemon has removed that tag. An id (in full, with or without `sha256:`, or a prefix
+name, and the name only once the daemon has removed that tag. What goes is the binding the removal read (the name
+as the job that gave it recorded it), so a build or load that gives the name again meanwhile keeps it; like a Docker
+tag, a name is the image the grant's latest job gave it, and once removed it does not go back to an image an earlier
+job gave it. The grant's removals run one at a time. An id (in full, with or without `sha256:`, or a prefix
 of at least 4 the daemon resolves, unless the image has a tag of that name) of the grant's own image (built,
 committed or loaded by it) is answered as Docker 29 answers an unforced removal by id, counting only the names the
 run sees on it (its own and those of the VM's cache; another grant's are not seen): one name, it is untagged and the

@@ -180,16 +180,21 @@ def _next_seq(root):
     return 1 + max((job_order(job)[1] for job in list_jobs(root)), default=0)
 
 
-def image_aliases(root, gid):
-    """Caller tag -> grant-local image tag, from the grant's succeeded builds, commits and loads."""
-    aliases = {}
-    jobs = sorted(grant_jobs(root, gid), key=job_order)
-    for job in jobs:
+def image_bindings(root, gid):
+    """Caller tag -> {job_id, tag}: the binding of each name the run gave, from the grant's succeeded builds, commits
+    and loads. As a Docker tag moves to the image last given it, a name is the latest job's that gave it; when that
+    binding was removed the name is gone, and an earlier job's binding of it does not come back."""
+    latest = {}
+    for job in sorted(grant_jobs(root, gid), key=job_order):
         removed = set(job.get("removed_tags") or ())
         for requested, tag in _job_tags(job):
-            if requested not in removed:
-                aliases[requested] = tag
-    return aliases
+            latest[requested] = None if requested in removed else {"job_id": job["job_id"], "tag": tag}
+    return {name: binding for name, binding in latest.items() if binding is not None}
+
+
+def image_aliases(root, gid):
+    """Caller tag -> grant-local image tag (`image_bindings`)."""
+    return {name: binding["tag"] for name, binding in image_bindings(root, gid).items()}
 
 
 def pulled_images(root, gid):
@@ -248,20 +253,20 @@ def held_reservation(root, gid):
     return cpu, memory
 
 
-def remove_alias(root, gid, requested):
-    """Drop a caller tag. Returns the grant-local tag when no alias points at it any more."""
-    for job in reversed(sorted(grant_jobs(root, gid), key=job_order)):
-        removed = list(job.get("removed_tags") or ())
-        tags = [tag for name, tag in _job_tags(job) if name == requested]
-        if not tags or requested in removed:
+def remove_alias(root, gid, requested, job_id):
+    """Drop the binding of the caller tag `requested` that job `job_id` made (not whatever the name means by now: a
+    later job may have given it again). Returns whether that job's record had it and now has it removed. A terminal
+    record is only ever rewritten here, by its own grant's broker, which serializes its removals: no flock needed."""
+    for job in grant_jobs(root, gid):
+        if job.get("job_id") != job_id:
             continue
-        removed.append(requested)
-        job["removed_tags"] = removed
-        # A terminal record is only ever rewritten by its own grant's broker: no flock needed.
+        removed = list(job.get("removed_tags") or ())
+        if requested in removed or requested not in (name for name, _ in _job_tags(job)):
+            return False
+        job["removed_tags"] = removed + [requested]
         _write_job(root, job)
-        still_used = any(tag == tags[0] for tag in image_aliases(root, gid).values())
-        return None if still_used else tags[0]
-    return None
+        return True
+    return False
 
 
 # ---------------------------------------------------------------- flock and recovery

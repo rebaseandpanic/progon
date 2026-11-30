@@ -1486,6 +1486,33 @@ class ImageRemoveByIdTest(PolicyCase):
                     self.assertEqual((reply.status, reply.body), (200, [{"Untagged": "own:1"}, {"Deleted": iid}]))
                     self.assertIsNone(self.docker._image(iid))
 
+    def test_a_name_given_again_while_its_old_image_is_removed_stays_on_the_new_one(self):
+        for how in ("by name", "by id"):
+            with self.subTest(how):
+                old = self.build("own:1")
+                old_tag = self.local(old)
+                built = []
+
+                def build_again():
+                    self.docker.before_image_delete = None
+                    built.append(self.build("own:1"))  # the run's build of the same name, at the same moment
+
+                self.docker.before_image_delete = build_again
+                reply = self.handle("DELETE", "/images/" + ("own:1" if how == "by name" else old))
+                self.assertEqual(reply.status, 200)
+                self.assertNotIn(old_tag, self.docker.images)
+                new_tag = next(tag for tag in self.docker.images if tag.startswith("pg-0123456789ab/"))
+                self.assertEqual(preparation.image_aliases(self.root, GID), {"own:1": new_tag})
+                self.assertEqual(self.handle("GET", "/images/own:1/json").body["Id"], built[0])
+                self.handle("DELETE", "/images/own:1")
+
+    def test_a_removed_name_does_not_come_back_on_the_image_it_named_before(self):
+        self.build("own:1")
+        self.build("own:1")  # the name moves to the second build, as a Docker tag does
+        self.assertEqual(self.handle("DELETE", "/images/own:1").status, 200)
+        self.assertEqual(self.refused("GET", "/images/own:1/json").code, "not_found")
+        self.assertEqual(preparation.image_aliases(self.root, GID), {})
+
     def test_an_image_of_the_grant_without_a_name_goes_by_its_id(self):
         iid = self.build()
         reply = self.handle("DELETE", f"/images/{iid}")

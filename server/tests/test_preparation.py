@@ -940,7 +940,21 @@ class BuildTest(unittest.TestCase):
         options = preparation.parse_build_query({"t": ["myapp:1"]})
         result = preparation.build(self.root, self.grant, self.context, options, native=self.native,
                                    caps=lambda: (1.0, 512 * 1024 * 1024), network="n", on_output=lambda _: None)
-        self.assertEqual(preparation.remove_alias(self.root, GID, "myapp:1"), result["image_tag"])
+        self.assertTrue(preparation.remove_alias(self.root, GID, "myapp:1", result["job_id"]))
+        self.assertEqual(preparation.image_aliases(self.root, GID), {})
+        self.assertFalse(preparation.remove_alias(self.root, GID, "myapp:1", result["job_id"]))
+
+    def test_a_name_given_again_is_the_latest_binding_and_its_removal_brings_no_older_back(self):
+        options = preparation.parse_build_query({"t": ["myapp:1"]})
+        first, second = (preparation.build(self.root, self.grant, self.context, options, native=self.native,
+                                           caps=lambda: (1.0, 512 * 1024 * 1024), network="n", on_output=lambda _: None)
+                         for _ in range(2))
+        self.assertEqual(preparation.image_aliases(self.root, GID), {"myapp:1": second["image_tag"]})
+        # The older binding's removal leaves the name where the later build put it.
+        self.assertTrue(preparation.remove_alias(self.root, GID, "myapp:1", first["job_id"]))
+        self.assertEqual(preparation.image_aliases(self.root, GID), {"myapp:1": second["image_tag"]})
+        # The later one's removal takes the name: like a Docker tag, it does not go back to the image it named before.
+        self.assertTrue(preparation.remove_alias(self.root, GID, "myapp:1", second["job_id"]))
         self.assertEqual(preparation.image_aliases(self.root, GID), {})
 
     def test_context_refusals(self):

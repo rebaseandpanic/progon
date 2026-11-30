@@ -94,6 +94,7 @@ class FakeDocker(DockerClient):
         # True: a removal that takes the image's last name answers only `Untagged`, though the image is gone (as Moby's
         # source reads for a removal by name on the containerd store; Docker 29.9.1 on a VM answered `Deleted` too).
         self.untag_answers_only = False
+        self.before_image_delete = None  # callable run as an image removal reaches the daemon
         self.info = {"ID": "HOST-ID", "Name": "vm1.internal", "DockerRootDir": "/var/lib/docker",
                      "Labels": ["site=secret"], "NCPU": 64, "MemTotal": 512 * 1024**3, "Containers": 99,
                      "Images": 500, "ServerVersion": "27.1.1", "OSType": "linux", "Architecture": "x86_64",
@@ -178,6 +179,8 @@ class FakeDocker(DockerClient):
     def _delete_image(self, ref):
         """DELETE /images/{ref} as Docker 29 answers it unforced (the answers taken from a real daemon): a tag is
         untagged, an id removes its one tag; an image of several tags by id, or one a container uses, is a conflict."""
+        if self.before_image_delete:
+            self.before_image_delete()  # something else happening while the removal is on its way
         image = self._image(ref)
         if image is None:
             return 404, {"message": f"No such image: {ref}"}
