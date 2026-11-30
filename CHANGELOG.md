@@ -6,7 +6,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
-### Unreleased
+### 0.12.2 - 2026-11-30
 
 - Fixed: a stop of the test stage (a broker refusal with `broker_refusal = "fail"`, `progon cancel`, the run's timeout) keeps the project's reports the profile names: the runner stops every process of the tests (also a script `timeout` runs in a group of its own), then copies the reports into the results as the end of the tests would have (the shell adapter's `junit` files, the jvm adapter's JUnit reports), all of it with the removal of the fixtures within the 10 s of docker stop; a report the stop cut off is a failure `(report) <path>` beside the others, the shell adapter's script the stop ended a failure `<script> (stopped)` with the end of its output; a report of the snapshot the run could not remove fails the collection instead of counting as the run's; the verdict stays what the stop makes it (progon-82)
 
