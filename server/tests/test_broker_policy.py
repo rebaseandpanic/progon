@@ -66,7 +66,8 @@ class CreatePolicyTest(PolicyCase):
         sent = self.docker.last_create()
         host = sent["HostConfig"]
         self.assertEqual(self.docker.created_name(), PREFIX + "db")
-        self.assertEqual(sent["Labels"], {"app": "db", "progon.grant": GID, "progon.owner": OWNER})
+        self.assertEqual(sent["Labels"],
+                         {"app": "db", "progon.grant": GID, "progon.owner": OWNER, "progon.image": RUNNER_IMAGE})
         self.assertEqual(self.docker.effective_caps(reply.body["Id"]), {"CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"})
         self.assertFalse(host.get("CapAdd"))
         self.assertEqual(host["SecurityOpt"], ["no-new-privileges"])
@@ -1327,6 +1328,44 @@ class ImageEndpointsTest(PolicyCase):
 
     def test_shared_images_cannot_be_removed(self):
         self.assertEqual(self.refused("DELETE", f"/images/{RUNNER_IMAGE}").code, "shared_image")
+
+
+class ContainerImageTest(PolicyCase):
+    """A container's image in list and inspect is what its create named, as a real Docker 29.9.1 daemon shows it:
+    `Image` of `GET /containers/json` and `Config.Image` of inspect; the id is `ImageID` and inspect's `Image`."""
+
+    def test_list_and_inspect_show_the_image_as_the_create_named_it(self):
+        runner, digest = image_id("a"), "sha256:" + "a" * 64
+        self.docker.images[RUNNER_IMAGE]["RepoDigests"] = ["python@" + digest]
+        stream = self.handle("POST", "/v1.43/build?t=own%3A1&dockerfile=Dockerfile",
+                             tar_bytes([("Dockerfile", "file", b"FROM scratch\n")]))
+        stream.produce(lambda chunk: None)
+        cases = [("tag", RUNNER_IMAGE, runner),
+                 ("tag@digest", f"{RUNNER_IMAGE}@{digest}", runner),
+                 ("digest", f"python@{digest}", runner),
+                 ("id", runner, runner),
+                 ("short id", runner[7:19], runner),
+                 ("the name the run gave its build", "own:1", image_id("d"))]
+        shown_labels = {"app": "x", "progon.grant": GID, "progon.owner": OWNER}
+        for number, (label, reference, iid) in enumerate(cases):
+            with self.subTest(label):
+                body = {"Image": reference, "Labels": {"app": "x"},
+                        "HostConfig": {"NanoCpus": 100_000_000, "Memory": 64 * MIB}}
+                cid = self.create(body, name=f"c{number}").body["Id"]
+                self.assertEqual(self.docker.last_create()["Image"], iid)  # it runs the image checked, by its id
+                inspected = self.handle("GET", f"/containers/{cid}/json").body
+                self.assertEqual((inspected["Config"]["Image"], inspected["Image"]), (reference, iid))
+                listed = next(item for item in self.handle("GET", "/containers/json?all=1").body if item["Id"] == cid)
+                self.assertEqual((listed["Image"], listed["ImageID"]), (reference, iid))
+                self.assertEqual((inspected["Config"]["Labels"], listed["Labels"]), (shown_labels, shown_labels))
+
+    def test_a_container_created_without_the_reference_shows_the_daemons_image(self):
+        cid = self.docker.add_container(PREFIX + "old", own_labels(), state="exited")
+        self.docker.containers[cid]["Config"]["Image"] = image_id("a")  # an older server created it by the id
+        inspected = self.handle("GET", f"/containers/{cid}/json").body
+        listed = next(item for item in self.handle("GET", "/containers/json?all=1").body if item["Id"] == cid)
+        self.assertEqual((inspected["Config"]["Image"], listed["Image"]), (image_id("a"), image_id("a")))
+        self.assertEqual(listed["Labels"], own_labels())
 
 
 class ImageRemoveByIdTest(PolicyCase):

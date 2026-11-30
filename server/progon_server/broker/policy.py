@@ -34,6 +34,7 @@ from progon_server.broker.context import (
     CONTAINER_WORKDIR,
     GRANT_LABEL,
     HIDDEN_ROLES,
+    IMAGE_LABEL,
     OWNER_LABEL,
     BIND_VOLUMES,
     ROLE_LABEL,
@@ -613,6 +614,18 @@ class _Session:
             container["Name"] = self.shown(container["Name"])
         if isinstance(container.get("Names"), list):
             container["Names"] = [self.shown(name) for name in container["Names"]]
+        # The image as the create named it, as Docker shows it (`Image` of a list entry, `Config.Image` of inspect); the
+        # daemon has the id the broker created it from. A container without the label keeps what the daemon says.
+        # The image's id stays in `ImageID` (list) and `Image` (inspect).
+        if isinstance(container.get("Labels"), dict):  # a list entry
+            reference = container["Labels"].pop(IMAGE_LABEL, None)
+            if isinstance(reference, str):
+                container["Image"] = reference
+        config = container.get("Config")
+        if isinstance(config, dict) and isinstance(config.get("Labels"), dict):  # inspect
+            reference = config["Labels"].pop(IMAGE_LABEL, None)
+            if isinstance(reference, str):
+                config["Image"] = reference
         host = container.get("HostConfig")
         if isinstance(host, dict) and isinstance(host.get("NetworkMode"), str):
             host["NetworkMode"] = self.shown(host["NetworkMode"])
@@ -1363,7 +1376,8 @@ def _container_create(session):
     out = {k: v for k, v in body.items() if k not in ("Name", "HostConfig", "NetworkingConfig", "Volumes")}
     # the image checked here, by its id: a tag another grant's check moves meanwhile is not what the container gets
     out["Image"] = image["Id"]
-    out["Labels"] = labels
+    # ... and the reference the run gave, which list and inspect show as Docker does (`present_container`).
+    out["Labels"] = dict(labels, **{IMAGE_LABEL: body["Image"]})
     if exposed:
         out["ExposedPorts"] = exposed
     out["HostConfig"] = {

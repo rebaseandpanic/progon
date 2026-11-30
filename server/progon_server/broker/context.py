@@ -18,6 +18,9 @@ from progon_server.broker.errors import EXIT_STATE, EXIT_USAGE, BrokerError
 GRANT_LABEL = "progon.grant"
 OWNER_LABEL = "progon.owner"
 ROLE_LABEL = "progon.role"
+# The image reference a container's create gave (the broker creates it from the image's id): shown back as its image
+# in list and inspect, the label itself hidden (broker/policy.py).
+IMAGE_LABEL = "progon.image"
 # The role of the bind-type volumes that carry the run's binds below the grant workdir (broker/policy.py), and
 # their names after the grant's prefix by the directory they stand for. The core mounts these directories into the
 # run container as mounts of their own (runs.py), so the run can neither rename nor replace them.

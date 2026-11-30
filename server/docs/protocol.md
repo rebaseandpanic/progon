@@ -264,9 +264,13 @@ root only, and measures the filesystem of the root only. No server queue: the cl
   the image it checked by its id (`Image` of the create body), not the reference; a tag the grant
   pulled is the image that pull answered (its job's `image_id`, the grant's last pull of the tag),
   while the daemon has it, though another grant's check moved the tag meanwhile (`docker save` and
-  inspect keep the tag's own meaning). A pull stopped at its deadline leaves the daemon's own pull
-  running maybe: it may move the tag after the reply; the run, started from the id it was answered,
-  is not moved, a later `image` checks again.
+  inspect keep the tag's own meaning). The container still shows the image as its create named it (a tag,
+  `tag@digest`, a digest, an id as given, the name the run gave an image of its own), as Docker shows it: `Image` of
+  its `GET /containers/json` entry and `Config.Image` of its inspect; the id is `ImageID` and inspect's `Image`. The
+  broker keeps that reference in the container's label `progon.image`, which list and inspect leave out; a container
+  without it (created by a server before this) shows the daemon's value, the id. A pull stopped at its deadline
+  leaves the daemon's own pull running maybe: it may move the tag after the reply; the run, started from the id it
+  was answered, is not moved, a later `image` checks again.
 - Under the flock, before a job is published: recovery (below), then one pending job per
   root (`preparation_pending`), then the disk floor: the root's filesystem must have
   5 GiB plus the grant's disk budget free, else `insufficient_disk` (exit 10,

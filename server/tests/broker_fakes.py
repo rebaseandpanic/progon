@@ -209,6 +209,7 @@ class FakeDocker(DockerClient):
 
     def summary(self, container):
         return {"Id": container["Id"], "Names": [container["Name"]], "Labels": container["Config"]["Labels"],
+                "Image": container["Config"]["Image"],
                 "State": container["State"]["Status"], "ImageID": container["Image"],
                 "Ports": [{"PublicPort": int(b["HostPort"]), "Type": port.split("/")[1]}
                           for port, bindings in (container["NetworkSettings"].get("Ports") or {}).items()
