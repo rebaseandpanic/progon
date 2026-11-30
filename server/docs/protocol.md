@@ -339,6 +339,22 @@ saying why. On `POST /containers/create` only a missing image answers 404: the D
 404 from create for a missing image and pulls it again, so a missing network, volume or container
 named by the request answers 400 (`not_found`).
 
+Removing images (`DELETE /images/{name}`), never forced (`force` is refused, `unsafe_image_delete`) and never pruning
+(the daemon is asked with `noprune=1`, whatever the run asked: an untagged parent may be another's). A name the run
+gave one of its images (a tag of its build, commit or load) is untagged; its grant-local tag goes with its last such
+name. An id (in full, with or without `sha256:`, or a prefix the daemon resolves, unless the image has a tag of that
+name) of the grant's own image (built, committed or loaded by it) is answered as Docker 29 answers an unforced
+removal by id, counting only the names the run sees on it (its own and those of the VM's cache; another grant's are
+not seen): one name, it is untagged and the image goes, `[{"Untagged": "<name>"}, {"Deleted": "<id>"}]` (no
+`Untagged` for an image the run never named); several names, 409 `{"message": "conflict: unable to delete <id12>
+(must be forced) - image is referenced in multiple repositories"}`; an image a container of the grant uses, 409
+`conflict: unable to delete <id12> (must be forced) - image is being used by stopped container <cid12>` (`(cannot be
+forced) ... running container` for a running or paused one). Those conflicts are Docker's answers, not refusals: no
+`broker_refusal` event, and nothing changes. The daemon removes the grant-local tags, never the image by id, so a tag
+another grant has on the same image stays (the answer then has no `Deleted`); an image of the grant that nothing names
+goes by its id. Any other image (the VM's cache, the runner image), by name or by id, is refused 409 `shared_image`;
+one the grant cannot see is `not_found`.
+
 Errors: a request the broker refuses before answering gets an HTTP error status (400 usage, 403
 ownership, 409 state or capacity, 503 infrastructure, unless a code names its own, e.g. 413) with
 the body `{"message": "<code>: <message>", "code", "details"}`. A streamed answer (pull, build,

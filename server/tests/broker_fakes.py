@@ -139,12 +139,61 @@ class FakeDocker(DockerClient):
         return None
 
     def _image(self, ref):
+        """The image a reference names, as the daemon resolves it: a tag (a key), its id, its id without `sha256:` or
+        a unique prefix of that, or `name[:tag]@sha256:...` by the image's RepoDigests."""
         if ref in self.images:
             return self.images[ref]
         for image in self.images.values():
             if ref == image["Id"]:
                 return image
+        if "@" in ref:
+            name, _, digest = ref.partition("@")
+            if ":" in name.rsplit("/", 1)[-1]:
+                name = name.rsplit(":", 1)[0]
+            return next((image for image in self.images.values()
+                         if f"{name}@{digest}" in (image.get("RepoDigests") or ())), None)
+        if re.fullmatch(r"[0-9a-f]{1,64}", ref):
+            found = {image["Id"]: image for image in self.images.values() if image["Id"][7:].startswith(ref)}
+            return next(iter(found.values())) if len(found) == 1 else None
         return None
+
+    def _tags(self, iid):
+        """Every tag of the image `iid`, as RepoTags reports them (a `<untagged...>` key is no tag)."""
+        return [ref for ref, image in self.images.items() if image["Id"] == iid and not ref.startswith("<untagged")]
+
+    def _shown_image(self, image):
+        return dict(json.loads(json.dumps(image)), RepoTags=self._tags(image["Id"]))
+
+    def _delete_image(self, ref):
+        """DELETE /images/{ref} as Docker 29 answers it unforced (the answers taken from a real daemon): a tag is
+        untagged, an id removes its one tag; an image of several tags by id, or one a container uses, is a conflict."""
+        image = self._image(ref)
+        if image is None:
+            return 404, {"message": f"No such image: {ref}"}
+        iid = image["Id"]
+        tags = self._tags(iid)
+        users = [c for c in self.containers.values() if c["Image"] == iid]
+        by_name = ref in tags
+        if not by_name and len(tags) > 1:
+            return 409, {"message": f"conflict: unable to delete {iid[7:19]} (must be forced) - image is referenced in "
+                                    "multiple repositories"}
+        if users and (not by_name or len(tags) == 1):
+            running = [c for c in users if c["State"]["Running"]]
+            if by_name:
+                return 409, {"message": f"conflict: unable to delete {ref} (must be forced) - container "
+                                        f"{(running or users)[0]['Id'][:12]} is using its referenced image {iid[7:19]}"}
+            kind, hard = ("running", "cannot") if running else ("stopped", "must")
+            return 409, {"message": f"conflict: unable to delete {iid[7:19]} ({hard} be forced) - image is being used "
+                                    f"by {kind} container {(running or users)[0]['Id'][:12]}"}
+        answer = []
+        for tag in [ref] if by_name else tags:
+            del self.images[tag]
+            answer.append({"Untagged": tag})
+        if not self._tags(iid):
+            for key in [key for key, value in self.images.items() if value["Id"] == iid]:
+                del self.images[key]
+            answer.append({"Deleted": iid})
+        return 200, answer
 
     def _network(self, ref):
         for network in self.networks.values():
@@ -236,14 +285,14 @@ class FakeDocker(DockerClient):
         if match and method == "GET":
             return (200, self.execs[match.group(1)]) if match.group(1) in self.execs else missing
         if method == "GET" and route == "/images/json":
-            return 200, [dict(image) for image in {i["Id"]: i for i in self.images.values()}.values()]
+            return 200, [self._shown_image(image) for image in {i["Id"]: i for i in self.images.values()}.values()]
         match = re.fullmatch(r"/images/(.+)/json", route)
         if match and method == "GET":
             image = self._image(match.group(1))
-            return (200, json.loads(json.dumps(image))) if image else missing
+            return (200, self._shown_image(image)) if image else missing
         match = re.fullmatch(r"/images/(.+)", route)
         if match and method == "DELETE":
-            return (200, [{"Untagged": match.group(1)}]) if self.images.pop(match.group(1), None) else missing
+            return self._delete_image(match.group(1))
         if method == "GET" and route == "/networks":
             selected = self._label_filter(query)
             return 200, [dict(n) for n in self.networks.values() if selected(n["Labels"])]

@@ -1329,6 +1329,119 @@ class ImageEndpointsTest(PolicyCase):
         self.assertEqual(self.refused("DELETE", f"/images/{RUNNER_IMAGE}").code, "shared_image")
 
 
+class ImageRemoveByIdTest(PolicyCase):
+    """`docker rmi <id>` (protocol §6 "Removing images"). The answers expected are a real Docker 29.9.1 daemon's
+    (containerd image store) to the same removals, unforced."""
+
+    def build(self, *tags):
+        query = "".join(f"t={urllib.parse.quote(tag, safe='')}&" for tag in tags)
+        stream = self.handle("POST", f"/v1.43/build?{query}dockerfile=Dockerfile",
+                             tar_bytes([("Dockerfile", "file", b"FROM scratch\n")]))
+        stream.produce(lambda chunk: None)
+        return image_id("d")  # what the fake daemon's builds make
+
+    def commit(self):
+        if self.docker._container(PREFIX + "app") is None:
+            self.create({}, name="app")
+        self.assertEqual(self.handle("POST", "/commit?container=app&repo=own&tag=1").status, 201)
+        return image_id("e")
+
+    def load(self):
+        stream = self.handle("POST", "/v1.51/images/load?quiet=0", oci_archive(["docker.io/library/own:1"]))
+        stream.produce(lambda chunk: None)
+        return self.handle("GET", "/images/own:1/json").body["Id"]
+
+    def local(self, iid):
+        """The daemon's tag of the grant for the image `iid` (the run knows it by its alias)."""
+        return next(tag for tag, image in self.docker.images.items()
+                    if image["Id"] == iid and tag.startswith("pg-0123456789ab/"))
+
+    def deletes_since(self, start):
+        return [path for method, path, _ in self.docker.requests[start:] if method == "DELETE"]
+
+    def test_the_grants_own_image_goes_by_its_id_with_its_name_as_docker_removes_it(self):
+        makers = {"build": lambda: self.build("own:1"), "commit": self.commit, "load": self.load}
+        for kind, make in makers.items():
+            for form in ("full", "hex", "short"):
+                with self.subTest(kind=kind, form=form):
+                    iid = make()
+                    local = self.local(iid)
+                    ref = {"full": iid, "hex": iid[7:], "short": iid[7:19]}[form]
+                    start = len(self.docker.requests)
+                    reply = self.handle("DELETE", f"/images/{ref}")
+                    self.assertEqual((reply.status, reply.body), (200, [{"Untagged": "own:1"}, {"Deleted": iid}]))
+                    # The daemon removed the grant's tag, never pruning: an untagged parent may be another's.
+                    self.assertEqual(self.deletes_since(start),
+                                     ["/images/" + urllib.parse.quote(local, safe="") + "?noprune=1"])
+                    self.assertEqual(self.refused("GET", "/images/own:1/json").code, "not_found")
+                    self.assertIsNone(self.docker._image(iid))
+
+    def test_an_image_the_run_sees_under_two_names_is_dockers_conflict_and_stays(self):
+        def cached_too():
+            iid = self.build("own:1")
+            self.docker.images["cache:1"] = dict(self.docker.images[self.local(iid)])  # a pull of the same image
+            return ["own:1", "cache:1"]
+
+        cases = {"two names the run gave": lambda: (self.build("own:1", "other:1"), ["own:1", "other:1"])[1],
+                 "a name of the run and one of the VM's cache": cached_too}
+        for label, make in cases.items():
+            with self.subTest(label):
+                names = make()
+                iid = image_id("d")
+                start = len(self.docker.requests)
+                reply = self.handle("DELETE", f"/images/{iid[7:19]}")
+                self.assertEqual((reply.status, reply.body), (409, {"message": (
+                    f"conflict: unable to delete {iid[7:19]} (must be forced) - image is referenced in multiple "
+                    "repositories")}))
+                self.assertEqual(self.deletes_since(start), [])
+                for name in names:
+                    self.assertEqual(self.handle("GET", f"/images/{name}/json").body["Id"], iid)
+
+    def test_an_image_a_container_uses_is_dockers_conflict_and_keeps_its_name(self):
+        iid = self.build("own:1")
+        cid = self.create({"Image": "own:1"}, name="app").body["Id"]
+        for state, message in (("stopped", f"conflict: unable to delete {iid[7:19]} (must be forced) - image is being "
+                                           f"used by stopped container {cid[:12]}"),
+                               ("running", f"conflict: unable to delete {iid[7:19]} (cannot be forced) - image is "
+                                           f"being used by running container {cid[:12]}")):
+            with self.subTest(state):
+                if state == "running":
+                    self.assertEqual(self.handle("POST", "/containers/app/start").status, 204)
+                start = len(self.docker.requests)
+                reply = self.handle("DELETE", f"/images/{iid}")
+                self.assertEqual((reply.status, reply.body), (409, {"message": message}))
+                self.assertEqual(self.deletes_since(start), [])
+                self.assertEqual(self.handle("GET", "/images/own:1/json").body["Id"], iid)
+
+    def test_an_image_of_the_grant_without_a_name_goes_by_its_id(self):
+        iid = self.build()
+        reply = self.handle("DELETE", f"/images/{iid}")
+        self.assertEqual((reply.status, reply.body), (200, [{"Deleted": iid}]))
+        self.assertIsNone(self.docker._image(iid))
+
+    def test_another_grants_tag_of_the_same_image_stays(self):
+        iid = self.build("own:1")
+        self.docker.images["pg-ffffffffffff/build:x"] = dict(self.docker.images[self.local(iid)])  # its own build
+        reply = self.handle("DELETE", f"/images/{iid}")
+        self.assertEqual((reply.status, reply.body), (200, [{"Untagged": "own:1"}]))
+        self.assertEqual(self.docker._image("pg-ffffffffffff/build:x")["Id"], iid)
+        self.assertEqual(self.refused("GET", "/images/own:1/json").code, "not_found")
+
+    def test_what_is_not_the_grants_stays_refused_and_force_stays_refused(self):
+        foreign = self.docker.add_image("pg-ffffffffffff/build:x", "f")["Id"]
+        own = self.build("own:1")
+        cases = [("the runner image by id", f"/images/{image_id('a')}", "shared_image"),
+                 ("the runner image by short id", f"/images/{image_id('a')[7:19]}", "shared_image"),
+                 ("another grant's image by id", f"/images/{foreign}", "not_found"),
+                 ("the grant's own, forced", f"/images/{own}?force=1", "unsafe_image_delete")]
+        for label, target, code in cases:
+            with self.subTest(label):
+                start = len(self.docker.requests)
+                self.assertEqual(self.refused("DELETE", target).code, code)
+                self.assertEqual(self.deletes_since(start), [])
+        self.assertEqual(self.handle("GET", "/images/own:1/json").body["Id"], own)
+
+
 class ImageLoadTest(PolicyCase):
     """`docker load` / `buildx --load` (protocol §6 "Loading images"): the archive's images become the grant's."""
 
@@ -1354,10 +1467,11 @@ class ImageLoadTest(PolicyCase):
         self.assertEqual(listed[self.docker.images[tags[0]]["Id"]], ["own:1"])
         save = self.handle("GET", "/v1.51/images/get?names=own:1")
         self.assertEqual(save.path, "/v1.51/images/get?names=" + urllib.parse.quote(tags[0], safe=""))
+        self.handle("DELETE", "/containers/app")  # Docker refuses to untag the last name of an image a container uses
         self.assertEqual(self.handle("DELETE", "/images/own:1?noprune=0").body, [{"Untagged": "own:1"}])
         self.assertNotIn(tags[0], self.docker.images)
         # The daemon is asked not to remove untagged parents, which may be another owner's, whatever the run asked.
-        deletes = [path for method, path, _ in self.docker.requests if method == "DELETE"]
+        deletes = [path for method, path, _ in self.docker.requests if method == "DELETE" and path.startswith("/images/")]
         self.assertEqual(deletes, ["/images/" + urllib.parse.quote(tags[0], safe="") + "?noprune=1"])
 
     def test_an_archive_saved_by_the_grant_loads_under_the_names_the_run_gave(self):

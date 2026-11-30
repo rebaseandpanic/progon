@@ -119,6 +119,8 @@ SECURITY_OPT_CHOICES = {"label=disable": "label", "no-new-privileges=false": "ne
 ENDPOINT_MUST_BE_EMPTY = ("IPAMConfig", "Links", "DriverOpts", "MacAddress", "LinkLocalIPs")
 
 _VALID_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,150}")
+# A tag in some grant's own namespace (`pg-<first 12 of its id>/`): never a name the VM's cache shares.
+_GRANT_TAG = re.compile(r"pg-[0-9a-f]{12}/")
 _EXEC_USER = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}(:[A-Za-z0-9_][A-Za-z0-9_.-]{0,63})?")
 _VERSION_PREFIX = re.compile(r"^(/v[0-9]+(?:\.[0-9]+)*)(/.*)$")
 
@@ -1126,8 +1128,51 @@ class _Session:
             return Reply(200, [{"Untagged": ref}])
         if preparation.image_aliases(self.root, self.grant.gid).get(ref):
             return Reply(200, [{"Untagged": ref}])
-        self.resolve_image(ref)
+        _, image = self.resolve_image(ref)
+        if _names_by_id(ref, image):
+            return self.delete_own_image(image)
         raise _refuse("shared_image", "Shared cached images cannot be removed", EXIT_OWNERSHIP, http_status=409)
+
+    def delete_own_image(self, image):
+        """`docker rmi <id>` of the grant's own image (built, committed or loaded), unforced, answered as Docker answers
+        it: the image goes with the one name the run sees on it, which is untagged; several names, or a container of
+        it, are Docker's conflict and nothing changes. The daemon removes the grant-local tags (`noprune=1`), never the
+        image by id: another grant's tag of the same image stays. Any other image is not the grant's to remove."""
+        image_id = image["Id"]
+        namespace = image_namespace(self.grant.gid) + "/"
+        tags = [tag for tag in image.get("RepoTags") or () if isinstance(tag, str)]
+        local = [tag for tag in tags if tag.startswith(namespace)]
+        shared = [tag for tag in tags if not _GRANT_TAG.match(tag)]
+        if not local and (tags or image.get("RepoDigests")
+                          or image_id not in preparation.made_image_ids(self.root, self.grant.gid)):
+            # Only an image nothing names may go by its id: that is never another's tag or digest reference.
+            raise _refuse("shared_image", "Shared cached images cannot be removed", EXIT_OWNERSHIP, http_status=409)
+        names = [name for name, tag in preparation.image_aliases(self.root, self.grant.gid).items() if tag in local]
+        short = image_id.removeprefix("sha256:")[:12]
+        if len(names) + len(shared) > 1:
+            return Reply(409, {"message": f"conflict: unable to delete {short} (must be forced) - image is referenced "
+                                          "in multiple repositories"})
+        if shared:
+            raise _refuse("shared_image", "Shared cached images cannot be removed", EXIT_OWNERSHIP, http_status=409)
+        users = [item for item in self.held_containers() if item.get("ImageID") == image_id]
+        running = [item for item in users if item.get("State") in ("running", "paused", "restarting")]
+        if users:
+            kind, forced = ("running", "cannot") if running else ("stopped", "must")
+            return Reply(409, {"message": f"conflict: unable to delete {short} ({forced} be forced) - image is being "
+                                          f"used by {kind} container {(running or users)[0]['Id'][:12]}"})
+        deleted = False
+        # Never pruning: an untagged parent of the grant's image may be another's, whatever the caller asked.
+        for target in local or [image_id]:
+            status, value = self.docker.call("DELETE", f"/images/{quote(target)}?noprune=1")
+            if status == 404:
+                continue
+            if status >= 400:
+                return Reply(status, value)
+            deleted = deleted or any(isinstance(entry, dict) and entry.get("Deleted") == image_id
+                                     for entry in value or ())
+        for name in names:
+            preparation.remove_alias(self.root, self.grant.gid, name)
+        return Reply(200, [{"Untagged": name} for name in names] + ([{"Deleted": image_id}] if deleted else []))
 
     # -------------------------------------------------------- networks
 
@@ -1342,6 +1387,16 @@ def _container_create(session):
     query = urllib.parse.urlencode({"name": session.actual(name)})
     status, value = session.docker.call("POST", f"{version}/containers/create?{query}", out)
     return Reply(status, value)
+
+
+def _names_by_id(ref, image):
+    """Whether `ref` named the image by its id, as Docker takes it: the id, without `sha256:` too, or a prefix of it,
+    unless the image has a tag of that name (Docker looks a reference up as a name first)."""
+    digits = ref.removeprefix("sha256:")
+    if not re.fullmatch(r"[0-9a-f]{1,64}", digits) or not str(image.get("Id", "")).removeprefix(
+            "sha256:").startswith(digits):
+        return False
+    return not any(tag in (ref, ref + ":latest") for tag in image.get("RepoTags") or ())
 
 
 def _clean_target(target):

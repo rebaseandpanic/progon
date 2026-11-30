@@ -225,6 +225,18 @@ def grant_image_ids(root, gid):
     return ids
 
 
+def made_image_ids(root, gid):
+    """Image ids the grant built, committed or loaded: its own images (a pull's is the VM's cache)."""
+    ids = set()
+    for job in grant_jobs(root, gid):
+        if job.get("state") != "succeeded" or job.get("kind") not in ("build", "commit", "load"):
+            continue
+        ids.update(image.get("id") for image in job.get("images") or () if isinstance(image.get("id"), str))
+        if isinstance(job.get("image_id"), str):
+            ids.add(job["image_id"])
+    return ids
+
+
 def held_reservation(root, gid):
     """CPU and memory still held by the grant's builds that have not reached a terminal state."""
     cpu, memory = 0.0, 0

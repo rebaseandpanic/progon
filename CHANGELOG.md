@@ -154,6 +154,10 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ## Server
 
+### Unreleased
+
+- Fixed: `docker rmi <id>` through the broker (the id in full, with or without `sha256:`, or short) of an image the run built, committed or loaded removes it as Docker does, answering `Untagged` for the name the run gave it and `Deleted`; it was refused as `shared_image`, and with `broker_refusal = "fail"` that stopped the run. Like Docker unforced, an image the run sees under several names, or one a container uses, is Docker's 409 conflict and stays; an id of an image that is not the grant's stays refused, as does `force` (progon-84)
+
 ### 0.7.2 - 2026-11-29
 
 - Fixed: a run's client that closed its socket before the broker's answer (a test harness tearing down) got the broker to record a `broker_refusal` 503 "Request not completed (BrokenPipeError)", which `broker_refusal = "fail"` ended the run with; it is now a `broker_client_gone` event, no refusal, as is a request the client left unfinished, unless the daemon had failed the request (500 or above: that stays a `docker_api_error` refusal). A build whose client goes away goes on to its end. A failed connection to the Docker daemon is refused 503 with `details.side = "daemon"`: a `GET` or `HEAD` whose connection could not be made is tried once more, a request that may have reached the daemon is never sent again, and a relayed request the daemon closes without an answer is refused instead of ending in silence. (progon-80)
