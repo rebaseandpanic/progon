@@ -1190,16 +1190,22 @@ class _Session:
         """`docker rmi <id>` of the grant's own image (built, committed or loaded), unforced, answered as Docker answers
         it: the image goes with the one name the run sees on it, which is untagged; several names, or a container of
         it, are Docker's conflict and nothing changes. The daemon removes the grant-local tags (`noprune=1`), never the
-        image by id: another grant's tag of the same image stays. Any other image is not the grant's to remove."""
+        image by id (not even one with no tag of the grant): another grant's tag of the same image stays. Any other
+        image is not the grant's to remove."""
         image_id = image["Id"]
         namespace = image_namespace(self.grant.gid) + "/"
         tags = [tag for tag in image.get("RepoTags") or () if isinstance(tag, str)]
         local = [tag for tag in tags if tag.startswith(namespace)]
         shared = [tag for tag in tags if not _GRANT_TAG.match(tag)]
-        if not local and (tags or image.get("RepoDigests")
-                          or image_id not in preparation.made_image_ids(self.root, self.grant.gid)):
-            # Only an image nothing names may go by its id: that is never another's tag or digest reference.
+        if not local and image_id not in preparation.made_image_ids(self.root, self.grant.gid):
             raise _refuse("shared_image", "Shared cached images cannot be removed", EXIT_OWNERSHIP, http_status=409)
+        if not local:
+            # The grant's image without a tag of the grant: never removed by its id. Docker has no conditional
+            # removal, so a reference another grant or a pull puts on it between a check and the removal would go
+            # with it. A conflict like Docker's, no refusal; whatever still names it keeps it, and the server's
+            # cleanup of the grant takes what is left of the grant's own.
+            return Reply(409, {"message": f"conflict: unable to delete {image_id.removeprefix('sha256:')[:12]} (must "
+                                          "be forced) - image has no name of this run's to remove"})
         aliases = preparation.image_aliases(self.root, self.grant.gid)
         names = [name for name, tag in aliases.items() if tag in local]
         short = image_id.removeprefix("sha256:")[:12]
@@ -1212,7 +1218,7 @@ class _Session:
             return self.in_use(short, image_id, by_name=False)
         # Never pruning: an untagged parent of the grant's image may be another's, whatever the caller asked.
         removed = []
-        for target in local or [image_id]:
+        for target in local:
             status, _ = self.docker.call("DELETE", f"/images/{quote(target)}?noprune=1")
             if status == 404:
                 removed.append(target)

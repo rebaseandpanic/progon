@@ -1492,6 +1492,35 @@ class ImageRemoveByIdTest(PolicyCase):
         self.assertEqual((reply.status, reply.body), (200, [{"Deleted": iid}]))
         self.assertIsNone(self.docker._image(iid))
 
+    def test_an_image_without_a_tag_of_the_grant_is_never_removed_by_its_id(self):
+        def made_then_untagged():
+            iid = self.build("own:1")
+            self.docker.images[f"<untagged>@{iid}"] = self.docker.images.pop(self.local(iid))  # the tag went, not it
+            return iid
+
+        def pulled_then_untagged():
+            stream = self.handle("POST", "/images/create?fromImage=alpine&tag=3")
+            stream.produce(lambda chunk: None)
+            iid = self.docker._image("alpine:3")["Id"]
+            self.docker.images[f"<untagged>@{iid}"] = self.docker.images.pop("alpine:3")  # a dangling image of the VM
+            return iid
+
+        cases = [("the grant's own", made_then_untagged, 409, None),
+                 ("the VM's cache, seen by the grant's pull", pulled_then_untagged, None, "shared_image")]
+        for label, make, status, code in cases:
+            with self.subTest(label):
+                iid = make()
+                start = len(self.docker.requests)
+                if code:
+                    self.assertEqual(self.refused("DELETE", f"/images/{iid}").code, code)
+                else:
+                    reply = self.handle("DELETE", f"/images/{iid}")
+                    self.assertEqual((reply.status, reply.body), (status, {"message": (
+                        f"conflict: unable to delete {iid[7:19]} (must be forced) - image has no name of this run's "
+                        "to remove")}))
+                self.assertEqual(self.deletes_since(start), [])
+                self.assertEqual(self.docker._image(iid)["Id"], iid)
+
     def test_another_grants_tag_of_the_same_image_stays(self):
         iid = self.build("own:1")
         self.docker.images["pg-ffffffffffff/build:x"] = dict(self.docker.images[self.local(iid)])  # its own build

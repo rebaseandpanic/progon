@@ -359,7 +359,11 @@ image goes; several names, 409 `{"message": "conflict: unable to delete <id12> (
 referenced in multiple repositories"}`. The answer of a removal is `[{"Untagged": "<name>"}]` for the name the run
 gave, followed by `{"Deleted": "<id>"}` when an inspect after the removal no longer finds the image (whatever the
 daemon's own answer said); a tag another grant has on the same image keeps it, and the answer then has no `Deleted`.
-The daemon removes the grant-local tags, never the image by id, so another grant's tag stays.
+The daemon removes the grant-local tags, never the image by id, so another grant's tag stays. An image of the grant
+with no grant-local tag left is not removed by id either: Docker has no conditional removal, and a reference another
+grant or a pull put on it between a check and the removal would go with it. It answers 409 `{"message": "conflict:
+unable to delete <id12> (must be forced) - image has no name of this run's to remove"}`, a conflict like Docker's
+(no refusal, nothing changes); whatever still names the image keeps it.
 
 An image a container uses is Docker's 409 conflict, told from what the grant sees and never the daemon's text
 (which may name another grant's container or the grant-local tag): a container of the grant by its id, as Docker
