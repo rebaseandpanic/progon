@@ -14,6 +14,10 @@
 #   script still sleeps: the test stage fails with the refusal, exit 2, and the report written before the stop is in
 #   the results, its one case passed; the script the stop ended is a failure "refused.sh (stopped)" whose message
 #   ("the run was stopped while the script ran:") goes on with the script's own output.
+# rmi: broker/rmi.sh builds images of its own through the broker and removes them by id, as Docker 29 answers an
+#   unforced `docker rmi <id>`: by full and by short id the image's one name is untagged and the image deleted; an image
+#   under two names, or one a stopped container uses, is Docker's conflict and stays. Four points pass; with
+#   broker_refusal = "fail" a refusal of any of them would stop the run instead.
 # links: links/check.sh reads through links/file-link -> data/value.txt, links/dir-link -> data and links/chain ->
 #   dir-link/sub/inner.txt, each a link in the run, with the contents links/data has: six points pass.
 project = "shell"
@@ -101,6 +105,15 @@ stage_reason = "broker refused runner_protected 403"
 name = "refused.sh (stopped)"
 file = "stopped/refused.sh"
 message = "the run was stopped while the script ran"
+
+[[row]]
+kind = "rmi"
+verdict = "GREEN"
+exit = 0
+passed = 4
+failed = 0
+skipped = 0
+versions = ["dash"]
 
 [[row]]
 kind = "links"

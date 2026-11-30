@@ -32,6 +32,15 @@ junit = ["stopped/reports/*.xml"]
 [kind.stopped.selection]
 default = ["stopped/refused.sh"]
 
+# `docker rmi <id>` of the run's own images through the broker, as Docker answers it; a refusal would stop the run.
+[kind.rmi]
+broker = true
+broker_refusal = "fail"
+broker_cpu = 1
+broker_memory_mib = 512
+[kind.rmi.selection]
+default = ["broker/rmi.sh"]
+
 [kind.junit.options]
 junit = ["reports/junit.xml"]
 [kind.junit.selection]
