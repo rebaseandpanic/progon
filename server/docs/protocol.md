@@ -377,9 +377,8 @@ without anything of it: `conflict: unable to delete <name or id12> (must be forc
 container`. Conflicts are Docker's answers, not refusals: no `broker_refusal` event, and nothing changes, but for a
 removal by id whose image has several grant-local tags: the names of the tags the daemon removed before it refused
 the last one go with them. Any other failure of the daemon is its status with the message `Docker API <status>: image
-removal failed`, nothing of the daemon's text. Any other
-image (the VM's cache, the runner image), by name or by id, is refused 409 `shared_image`; one the grant cannot see
-is `not_found`.
+removal failed`, nothing of the daemon's text. Any other image (the VM's cache, the runner image), by name or by id,
+is refused 409 `shared_image`; one the grant cannot see, or a reference in another grant's namespace, is `not_found`.
 
 Errors: a request the broker refuses before answering gets an HTTP error status (400 usage, 403
 ownership, 409 state or capacity, 503 infrastructure, unless a code names its own, e.g. 413) with
