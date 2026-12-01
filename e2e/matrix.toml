@@ -183,4 +183,6 @@ rows = [
     "stryker-net mutation --full",
     "stryker-net-since mutation --since HEAD",
     "stryker-net-since mutation",
+    "stryker-net-oom mutation Calc/Alloc.cs",
+    "stryker-net-oom mutationslow Calc/Slow.cs --timeout 600",
 ]

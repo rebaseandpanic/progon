@@ -1,0 +1,40 @@
+# e2e: Stryker.NET (latest), e2e/projects/stryker-net-oom: e2e/projects/stryker-net with the faults of runs that die
+# (e2e/README.md): Calc/Alloc.cs, whose loop mutants run the test host out of native memory; Calc/Slow.cs, whose tests
+# under `mutationslow` (E2E_SLOW_AFTER, a long additional-timeout) sleep into Stryker.NET's own timeout after the
+# first few runs, so `--timeout` ends the run on the way. Its test packages are at floating versions, as stryker-net's.
+schema = 1
+root = "../.."
+
+[[source]]
+repo = "e2e/projects/stryker-net-oom"
+
+[defaults]
+adapter = "stryker-net"
+image = "mcr.microsoft.com/dotnet/sdk:10.0"
+network = "grant"
+nuget_cache = false  # floating versions resolve from the feed, not from a packages folder that satisfies them
+memory_mib = 3072
+timeout_seconds = 3600
+workdir = "Calc.Tests"
+prepare = [
+    '''v=$(dotnet --version) && echo "e2e-version: dotnet $v"''',
+    '''dotnet restore --no-http-cache --force-evaluate >/dev/null && dotnet list package | awk '$1 == ">" {print "e2e-version: " $2 " " $NF}'''',
+    '''v=$(dotnet tool list --local | awk '$1 == "dotnet-stryker" {print $2}') && [ -n "$v" ] && echo "e2e-version: dotnet-stryker $v"''',
+]
+
+[kind.mutation.options]
+install = "dotnet new tool-manifest --force && dotnet tool install dotnet-stryker"
+workers = 1
+
+# Slow's tests sleep after the first runs; each mutant then waits a minute for Stryker.NET's timeout
+[kind.mutationslow]
+env = { E2E_SLOW_AFTER = "6" }
+prepare = [
+    '''printf '{"stryker-config": {"additional-timeout": 60000}}\n' > stryker-config.json''',
+    '''v=$(dotnet --version) && echo "e2e-version: dotnet $v"''',
+    '''dotnet restore --no-http-cache --force-evaluate >/dev/null && dotnet list package | awk '$1 == ">" {print "e2e-version: " $2 " " $NF}'''',
+    '''v=$(dotnet tool list --local | awk '$1 == "dotnet-stryker" {print $2}') && [ -n "$v" ] && echo "e2e-version: dotnet-stryker $v"''',
+]
+[kind.mutationslow.options]
+install = "dotnet new tool-manifest --force && dotnet tool install dotnet-stryker"
+workers = 1

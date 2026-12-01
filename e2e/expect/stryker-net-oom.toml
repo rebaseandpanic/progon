@@ -1,0 +1,34 @@
+# Stryker.NET over e2e/projects/stryker-net-oom. Calc/Alloc.cs (Fill: 64 MiB blocks of native memory, tested with 2):
+# its loop mutants (`i--`, `j -= 4096`) run the test host out of memory, which VSTest reports as a Timeout of the
+# mutant (and of the others of its group) and a crashed test host in its trace. No crash is proven a kill for memory
+# of one mutant's attempt (the Stryker.NET spike: no victim is bound), so progon changes no status: the run is
+# NOT GREEN (incomplete mutants), with the warning that results may be affected by signal kills.
+project = "stryker-net-oom"
+
+# A test host out of memory: the statuses as the tool gives them, the run not green.
+[[row]]
+kind = "mutation"
+args = ["Calc/Alloc.cs"]
+verdict = "NOT GREEN (incomplete mutants)"
+exit = 1
+versions = ["dotnet", "dotnet-stryker", "xunit", "xunit.runner.visualstudio", "Microsoft.NET.Test.Sdk"]
+selection = "Calc/Alloc.cs"
+scope = ["Calc/Alloc.cs"]
+completeness = "complete"
+[row.statuses]
+Timeout = { min = 1 }
+Pending = { max = 0 }
+CompileError = { max = 0 }
+
+# --timeout ends the run after the first mutants of Slow were measured: the first HTML report and its events read on
+# the way, partial, M from that report. The number measured is not fixed (the VM's pace): at least one.
+[[row]]
+kind = "mutationslow"
+args = ["Calc/Slow.cs", "--timeout", "600"]
+verdict = "TIMEOUT"
+exit = 3
+versions = ["dotnet", "dotnet-stryker", "xunit", "xunit.runner.visualstudio", "Microsoft.NET.Test.Sdk"]
+cause = "timeout"
+completeness = "partial"
+measured = { min = 1 }
+plan_size = { min = 1 }
