@@ -497,13 +497,22 @@ def read_cache(path, stream, restored=None, reused=None):
                                         name, entry.get("type") or "?", status, line, column, entry.get("replacement")))
         unmatched.append((rel, line, column, entry.get("original"), entry.get("replacement")))
     seen = {}
+    ambiguous = 0
     for match in map(PROGRESS_RE.match, stream.splitlines()):
         if not match:
             continue
         rel, line, column = match.group(4), int(match.group(5)), int(match.group(6))
         change = (match.group(7) or "").strip()
-        # the cache entry of this console line: same place, same edit (several mutants share a place)
-        fits = [e for e in unmatched if e[:3] == (rel, line, column) and _change_fits(change, e[3], e[4])]
+        infra = match.group(3) == INFRA_ERROR
+        # the cache entry of this console line: same place, same edit (several mutants share a place); an INFRA ERROR
+        # is never cached, so no entry is its
+        fits = [] if infra else [e for e in unmatched if e[:3] == (rel, line, column)
+                                 and _change_fits(change, e[3], e[4])]
+        if len({e[3:] for e in fits}) > 1:
+            # two edits the line could be (an edit of several lines shows its first line alone): which one this is
+            # and whether the other's result is lost is not known; no entry is taken for it
+            ambiguous += 1
+            continue
         if fits:
             unmatched.remove(fits[0])  # equal edits at one place are one mutant's
             continue
@@ -512,7 +521,6 @@ def read_cache(path, stream, restored=None, reused=None):
         key = (rel, line, column, change)
         seen[key] = seen.get(key, 0) + 1
         name = _full_path(rel, paths)
-        infra = match.group(3) == INFRA_ERROR
         replacement = change.split(ARROW, 1)[1] if ARROW in change else None
         mutant = model.new_mutant("%s:%d:%d:%s#%d" % (name, line, column, change, seen[key]), name, "?",
                                   "RuntimeError" if infra else "Pending", line, column, replacement,
@@ -524,9 +532,11 @@ def read_cache(path, stream, restored=None, reused=None):
         mutants.append(mutant)
     plan = plan_size(stream)
     unlisted = max(0, plan - len(mutants)) if plan is not None else 0
+    why = "the run ended before gomutants' reports: read from its cache"
+    if ambiguous:
+        why += "; %d console result(s) could not be told from another edit of their place" % ambiguous
     return model.new_mutation("gomutants", mutants, model.PARTIAL, "per-mutant", plan_size=plan, unlisted=unlisted,
-                              unreadable=unreadable,
-                              incomplete_reason="the run ended before gomutants' reports: read from its cache")
+                              unreadable=unreadable, incomplete_reason=why)
 
 
 INFRA_ERROR = "INFRA ERROR"
@@ -566,6 +576,8 @@ def _change_fits(change, original, replacement):
 
 
 def _mutant_fits(mutant, rel, line, column, change):
+    if "consoleChange" in mutant:  # a mutant made from a console line: that line's change, exactly
+        return _same_place(mutant, rel, line, column) and mutant["consoleChange"] == change
     return _same_place(mutant, rel, line, column) and _change_fits(change, None, mutant.get("replacement"))
 
 
@@ -579,12 +591,15 @@ def bind_kills(mutants, stream):
              for m in map(PROGRESS_RE.match, stream.splitlines()) if m and m.group(3) == INFRA_ERROR]
     errors = [m for m in mutants if m["status"] == "RuntimeError"]
     bound = []
+    unbound = False
     for line in lines:
         # the line binds the one RuntimeError of its place and edit; two that fit it (an edit of several lines, whose
-        # replacement the console does not show) leave the kill unbound
+        # replacement the console does not show) or none leave the kill unbound
         fits = [m for m in errors if m not in bound and _mutant_fits(m, *line)]
         if len(fits) == 1:
             bound.append(fits[0])
+        else:
+            unbound = True
     for mutant in bound:
         start = mutant.get("location", {}).get("start", {})
         mutant["status"] = "Pending"
@@ -593,7 +608,7 @@ def bind_kills(mutants, stream):
             start.get("line"), start.get("column"))
     for mutant in mutants:
         mutant.pop("consoleChange", None)
-    return any(m not in bound for m in errors)
+    return unbound or any(m not in bound for m in errors)
 
 
 def read_counter(path, problems):

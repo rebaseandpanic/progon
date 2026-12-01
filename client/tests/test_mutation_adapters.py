@@ -157,6 +157,17 @@ class GomutantsSourcesTest(GomutantsPartialCase):
                 and m["status"] != "Pending"]
         self.assertEqual([(m["replacement"], m["status"]) for m in kept], [(">=", "Killed")])
 
+    def test_a_console_line_two_edits_of_its_place_fit_takes_neither(self):
+        # calc.go:5:12: an edit of several lines, its console line `{` alone; a second edit of the same first line
+        report = self.copy(GOMUTANTS_SIGTERM, without=["mutation.json", "gomutants.json"])
+        cache = json.loads((report / "gomutants-run-cache.json").read_text())
+        branch = next(e for e in cache["entries"] if (e["line"], e["col"]) == (5, 12))
+        cache["entries"].append(dict(branch, replacement="{ _ = 1 }", type="BRANCH_IF_OTHER"))
+        (report / "gomutants-run-cache.json").write_text(json.dumps(cache))
+        mutation = self.collect(report)
+        self.assertIn("could not be told from another edit", mutation["incomplete_reason"])
+        self.assertNotIn("result lost", {m.get("pendingReason") for m in mutation["mutants"]})
+
     def test_a_run_that_died_before_its_first_mutant_measured_none_of_a_known_plan(self):
         report = self.copy(GOMUTANTS_SIGTERM, without=["mutation.json", "gomutants.json"])
         cache = json.loads((report / "gomutants-run-cache.json").read_text())
@@ -290,6 +301,14 @@ class GomutantsKillTest(GomutantsPartialCase):
         statuses = {m["id"]: (m["status"], m.get("pendingReason")) for m in self.collect(report)["mutants"]}
         self.assertEqual(statuses["calc/calc.go:Probe:INTEGER_INCREMENT#1"], ("Pending", "signal"))
         self.assertEqual(statuses["calc/calc.go:Probe:INTEGER_DECREMENT#1"], ("RuntimeError", None))
+
+    def test_an_infra_error_line_no_mutant_takes_leaves_the_kill_unbound(self):
+        report = self.copy(GOMUTANTS_ACTS)
+        with open(report / "stream.log", "a") as handle:
+            handle.write("  [42/41] INFRA ERROR calc.go:5:7 < \u2192 <= (200ms)\n")  # a Survived mutant's place
+        mutation = self.collect(report)
+        self.assertTrue(mutation["unbound_signal"])
+        self.assertEqual(self.counts(mutation)[("Pending", "signal")], 7)  # the bound ones as before
 
     def test_without_kills_nothing_changes(self):
         mutation = self.collect(self.copy(GOMUTANTS_SIGTERM))
