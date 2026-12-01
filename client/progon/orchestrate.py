@@ -1199,7 +1199,7 @@ def _keep_state(report, run_dir, plan, adapter, results_whole=False):
     # The run itself timed out or was cancelled (not one test's own timeout in a run that ended).
     stopped = next(("timed out" if s.get("timeout") else "was cancelled" for s in report["stages"]
                     if s.get("timeout") or s.get("cancelled")), None)
-    unbound = bool((report.get("mutation") or {}).get("unbound_oom"))
+    unbound = bool(report["meta"].get("unbound_oom") or (report.get("mutation") or {}).get("unbound_oom"))
     refused = []
     if finished and produced and stopped:
         refused = ["%s: not kept, the run %s" % (n, stopped) for n in kept["files"]]

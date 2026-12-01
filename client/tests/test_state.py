@@ -888,10 +888,27 @@ class DropUnmeasuredStateTest(StateAfterKillsCase):
                 self.assertIn(STATE_NAME, report["meta"]["state"]["refused"][0])
                 self.assertEqual(self.kept_results(), EARLIER)
 
-    def test_without_the_adapter_s_filter_the_pending_results_would_be_kept(self):
-        # the control: the base contract drops nothing, and the Pending mutants are in the kept file
-        self.finish(self.partial(), Adapter())
-        self.assertIn("c", self.kept_results()["results"])
+    def test_an_adapter_that_cannot_drop_keeps_no_state_with_a_pending_mutant(self):
+        # the base contract drops nothing: with a Pending mutant the entry is not kept, never kept as measured
+        report = self.finish(self.partial(), Adapter())
+        self.assertEqual(report["meta"]["state"]["saved"], [])
+        self.assertEqual(self.kept_results(), EARLIER)
+        # without one there is nothing to drop
+        measured = model.new_mutation("t", [m for m in self.mutants() if m["status"] != "Pending"], model.COMPLETE,
+                                      "final", plan_size=2)
+        self.setUp()
+        self.assertEqual(self.finish(measured, Adapter())["meta"]["state"]["saved"], [STATE_NAME])
+
+    def test_a_run_with_test_records_only_keeps_no_state_after_unbound_kills(self):
+        # no mutation part (the tool's initial test run failed): the kernel's kills during the tests still count
+        self.journal(0, 1)
+        from progon import memory
+        report = model.new_report({"run_id": "demo-mutation-1", "project": "demo", "kind": "mutation"})
+        report["results"]["tests"] = [model.new_test("test_a", model.FAILED, ["t"], rawStatus="initial-run")]
+        memory.apply(report, self.results)
+        _keep_state(report, self.run_dir, self.plan, Adapter(), True)
+        self.assertEqual(report["meta"]["state"]["saved"], [])
+        self.assertEqual(self.kept_results(), EARLIER)
 
 
 class Profile:

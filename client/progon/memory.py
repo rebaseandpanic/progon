@@ -72,11 +72,15 @@ def unbound_oom(runner_memory, mutation):
 
 
 def apply(report, results):
-    """meta.runner_memory, and the mutation part's `unbound_oom`, after the adapter's collect and before the verdict
-    and the kept state."""
+    """meta.runner_memory and meta.unbound_oom, after the adapter's collect and before the verdict and the kept state;
+    the decision does not need a mutation part (a run that left test records only keeps no state after such kills
+    either), and the mutation part, when there is one, carries it too."""
     runner_memory = read(results)
     if runner_memory is not None:
         report["meta"]["runner_memory"] = runner_memory
     mutation = report.get("mutation")
+    unbound = unbound_oom(runner_memory, mutation)
+    if unbound:
+        report["meta"]["unbound_oom"] = True
     if mutation is not None:
-        mutation["unbound_oom"] = unbound_oom(runner_memory, mutation)
+        mutation["unbound_oom"] = unbound

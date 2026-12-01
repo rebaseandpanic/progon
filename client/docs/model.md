@@ -133,7 +133,8 @@ none; `oom_kills`, the kernel's OOM kills in the runner's cgroup over its life (
 `oom_kills_test` those during the test stage: the growth of `oom_kill` from `phase test begin` to `phase test end`, or
 to the last reading when the stage did not end; null when not known.
 
-`mutation.unbound_oom` is true when `oom_kills_test` is more than `bound_kernel_oom`: each attempt the adapter binds to
+`meta.unbound_oom` (present only when true; `mutation.unbound_oom` of a run with a mutation part) is true when `oom_kills_test` is more
+than `bound_kernel_oom` (0 without a mutation part); such a run keeps no state, whatever its results: each attempt the adapter binds to
 a kernel OOM kill explains one kill, the cgroup's count says nothing of which process the kernel killed, and kills
 before the test stage (the preparation) do not count.
 

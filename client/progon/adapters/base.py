@@ -236,8 +236,9 @@ class Adapter:
         """Before the state entry `name` (the local copy at `path`) is kept: drop from it every mutant this run did not
         measure (`mutants`: the run's normalized mutants; a Pending one, of any reason, is tested again by the next
         run). STATE_OK when the entry may be kept, STATE_FAILED when it must not be (the core keeps it out, as for an
-        exception). Default: STATE_OK (an adapter without state, or one whose state holds no unmeasured result)."""
-        return STATE_OK
+        exception). Default, for an adapter that cannot drop anything: STATE_OK when no mutant is Pending, else
+        STATE_FAILED, so an unmeasured result is never kept as measured; an adapter with state overrides it."""
+        return STATE_FAILED if any(m.get("status") == "Pending" for m in mutants) else STATE_OK
 
     def memory_advice(self, profile):
         """One line of advice printed with the runner memory line when processes were killed for memory, or None."""
