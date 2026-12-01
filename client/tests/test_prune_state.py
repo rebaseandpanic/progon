@@ -106,6 +106,15 @@ class GomutantsDropUnmeasuredTest(PruneCase):
         path = self.copy("gomutants-cache.json", document)
         self.assertEqual(GomutantsAdapter().drop_unmeasured_state("gomutants-cache.json", path, [place]), "failed")
 
+    def test_a_pending_mutant_without_its_place_keeps_nothing(self):
+        # gomutants.json named the mutant but not its place: no cache entry can be found to be dropped
+        source = Path(__file__).parent / "fixtures" / "mutation" / "gomutants-sigterm"
+        path = self.copy("gomutants-cache.json", json.loads((source / "gomutants-run-cache.json").read_text()))
+        placeless = {"id": "calc/calc.go:Clamp:CONDITIONALS_BOUNDARY#1", "file": "calc/calc.go", "status": "Pending",
+                     "location": {"start": {"line": 0}}, "replacement": "<=", "mutatorName": "CONDITIONALS_BOUNDARY"}
+        self.assertEqual(GomutantsAdapter().drop_unmeasured_state("gomutants-cache.json", path, [placeless]),
+                         "failed")
+
     def test_a_cache_that_cannot_be_rewritten_is_not_kept(self):
         path = self.copy("gomutants-cache.json", {"entries": "not a list"})
         pending = [{"status": "Pending", "file": "calc/calc.go", "location": {"start": {"line": 5, "column": 7}}}]

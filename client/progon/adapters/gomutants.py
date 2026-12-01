@@ -192,6 +192,8 @@ class GomutantsAdapter(MutationAdapter):
         pending = [m for m in mutants if m.get("status") == "Pending"]
         if not pending:
             return STATE_OK
+        if any(not (m.get("location") or {}).get("start", {}).get("line") for m in pending):
+            return STATE_FAILED  # a mutant without its place: its entry cannot be found to be dropped
         try:
             document = json.loads(Path(path).read_text(encoding="utf-8"))
             entries = document.get("entries") if isinstance(document, dict) else None

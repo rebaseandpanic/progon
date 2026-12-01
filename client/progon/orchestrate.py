@@ -1233,6 +1233,9 @@ def _keep_state(report, run_dir, plan, adapter, results_whole=False):
     # A signal kill no evidence binds to an attempt (`unbound_signal`): the result it made (a Killed of a test process
     # that passed, a Timeout of a test host's neighbour) is not known, so none is kept for the next run to reuse.
     signal = bool((report.get("mutation") or {}).get("unbound_signal"))
+    # Mutants of the plan the report could not identify (unlisted) or records it could not read (unreadable): no
+    # adapter can drop their entries, so a result the run did not establish could be kept as measured.
+    unknown = (report.get("mutation") or {}).get("unlisted") or (report.get("mutation") or {}).get("unreadable")
     refused = []
     if finished and produced and stopped:
         refused = ["%s: not kept, the run %s" % (n, stopped) for n in kept["files"]]
@@ -1241,6 +1244,8 @@ def _keep_state(report, run_dir, plan, adapter, results_whole=False):
     elif finished and produced and unbound:
         refused = ["%s: not kept, processes were killed for memory during the mutations without evidence bound to a "
                    "mutant" % n for n in kept["files"]]
+    elif finished and produced and unknown:
+        refused = ["%s: not kept, mutants of the run could not be identified or read" % n for n in kept["files"]]
     elif finished and produced and signal:
         refused = ["%s: not kept, processes were killed by a signal during the mutations without evidence bound to a "
                    "mutant" % n for n in kept["files"]]

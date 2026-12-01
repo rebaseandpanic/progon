@@ -885,6 +885,21 @@ class UnboundSignalStateTest(StateAfterKillsCase):
         self.assertEqual(second["meta"]["state"]["saved"], [STATE_NAME])
 
 
+class UnidentifiedMutantsStateTest(StateAfterKillsCase):
+    """Mutants the report could not identify or read: their entries cannot be dropped, so nothing is kept."""
+
+    def test_an_unlisted_or_unreadable_mutant_keeps_the_earlier_state(self):
+        self.journal(0, 0)
+        mutants = [m for m in self.mutants() if m["status"] != "Pending"]
+        for extra in ({"unlisted": 1}, {"unreadable": 1}):
+            with self.subTest(**extra):
+                self.setUp()
+                self.journal(0, 0)
+                report = self.finish(model.new_mutation("t", mutants, model.PARTIAL, "final", plan_size=3, **extra))
+                self.assertEqual(report["meta"]["state"]["saved"], [])
+                self.assertEqual(self.kept_results(), EARLIER)  # what the next run without --fresh restores
+
+
 class DropUnmeasuredStateTest(StateAfterKillsCase):
     """No Pending mutant is kept as measured: each state file goes through the adapter's drop_unmeasured_state."""
 
