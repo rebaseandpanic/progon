@@ -136,7 +136,7 @@ summary of about ten lines when green. The exit code is the verdict:
 | Exit | Meaning | Next |
 |---|---|---|
 | 0 | green | done |
-| 1 | tests failed, none ran, tests incomplete, no mutant measured, or a baseline not confirmed; or `NOT GREEN (nothing to mutate)`: a diff mutation run had nothing to mutate and no run was made | `progon show <run> --failed` (assertion, stack, last output per test); for nothing to mutate there is no run: `--full` mutates everything |
+| 1 | tests failed, none ran, tests incomplete, no mutant measured, mutants incomplete (`NOT GREEN (incomplete mutants)`: a mutant not measured, or kills no evidence binds to a mutant), or a baseline not confirmed; or `NOT GREEN (nothing to mutate)`: a diff mutation run had nothing to mutate and no run was made | `progon show <run> --failed` (assertion, stack, last output per test); for incomplete mutants the summary's `mutation: measured N of M` line and its `cause of death` say what is missing, `progon show <run> --survived` lists the survivors measured; for nothing to mutate there is no run: `--full` mutates everything |
 | 2 | infrastructure or cancelled: `infrastructure failure: stage=<stage> reason=<...>` (or `cancelled: ...`), with `log=<path>` when the stage has a log | `progon show <run> --infra`; table below |
 | 3 | timeout | raise `timeout_seconds` in the profile, or narrow the run |
 | 64 | usage or configuration: no run started (a run whose local checks passed may have asked the VMs `hello`; an installed package a VM refuses stops here with its upgrade command), or a run's verdict `CONFIGURATION ERROR` (stage `config`: a VM refuses this client's protocol, no `ssh`) | the message names the key or the command |

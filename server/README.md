@@ -31,6 +31,12 @@ other failure after the walk drained a VM leaves that VM drained by the walk and
 a failure before that (the pool check, §7 of docs/install.md) changes nothing. Host requirements, a commented `server.toml`,
 verification, a second VM and upgrades: [docs/install.md](docs/install.md).
 
+A run's results are its `results/`; a run started with declared exports (`export_paths`, patterns under `repo/`:
+the files a tool writes in the project as it goes) also gets those files of `repo/`, under `.progon-export/repo/`,
+with the marker `.progon-export/export.json` last: what was declared, taken, skipped or changed while read, and
+whether a limit cut the walk. `acquire` names the capability in `features`, and a client sends the key only to a
+server that names it, so clients and servers of either age work together (protocol §3, "Declared exports").
+
 `reclaim_image` and `buildkit_image` are tags on the host that anyone may remove:
 the server pulls them (`linux/amd64`, the host's registry credentials) when they
 are absent (protocol §3, §6).

@@ -76,3 +76,87 @@ added source changes them.
 | `python-cosmic-ray` | `cosmic-ray` with `install` of `cosmic-ray==8.9.0 pytest==8.3.4`, `network = "grant"`, `--full --baseline` | survivors on the lines of `clamp`, `sign`, `over` and the `countdown` loop condition, one Timeout on `n -= 1`, live `done/total, survived`; a second run: `48 killed result(s) reused`; after adding a test: `kept state not reused ... tests/test_core.py`; a failing test: FAILED `[initial-run]`, mutation not run |
 | `python-cosmic-ray` | `--since HEAD~1` after a commit that changes line 14 (`return 0`); `--split 2` with a second module added | `--since`: only the mutants of line 14, the note counts those left out; split: one part per module, the group's mutation line equals the unsplit one |
 | `robot-basic` | `robot` with `prepare` installing `robotframework==7.5.1` (and once 6.1.1), `default = ["tests"]`, `-- --exclude hang`; `-- --include hang` with `test_timeout_seconds = 20`; `-- --test Nope` | 2 passed, 4 failed (with `file:line` and the failed keywords), 1 skipped, per-test live progress; hang: `Hangs Forever` timeout, exit 3; no match: NOT GREEN (no test executed) |
+
+## Mutation runs that die
+
+The acceptance set kills mutants' test processes and ends runs by `--timeout` (the `*-death` and `stryker-net-oom`
+rows); the ways of dying below, the mixed pools of server versions and the state of a run killed for memory are
+checked by hand, on a staging root of the VMs (`server/docs/install.md`), once before a release that changes the
+runner, the death report or an adapter's partial results. Each check is written down with its run id and what was
+observed. A check that cannot be made even by hand is recorded as such, with why.
+
+The five tools run from their death samples, the e2e profiles `e2e/.progon/cosmic-ray-death.toml`,
+`gomutants-death.toml`, `mutmut-death.toml`, `stryker-js-death.toml` and `stryker-net-oom.toml`, kind
+`mutationslow` (from its first mutants on, every test sleeps into the tool's own timeout, so the run lasts while
+the step is made), with the arguments of its row in `e2e/matrix.toml` but without `--timeout`, from the repository
+root:
+
+```sh
+client/bin/progon mutmut-death mutationslow --full --profile e2e/.progon/mutmut-death.toml --keep
+```
+
+The run prints its VM and grant. On that VM, as its SSH user, the run's container and the tool's process are:
+
+```sh
+docker ps -q --filter label=progon.grant=<grant> --filter label=progon.role=run          # <container>
+docker exec <container> cat /work/results/progon/test-exit.status.pid                     # <tool pid>, while it runs
+```
+
+Make the step after the live line shows the first mutants measured (`done K of M`, K > 0). Then
+`progon show <run> --json` and the summary give what is checked in every cell: the line `cause of death: ...`
+(`meta.death.cause`), `mutation: measured N of M ...` with N and M by the definitions of
+[model.md](model.md) ("Partial results"), the data's completeness, and the verdict (never GREEN). The tool's own
+files of the same run (cosmic-ray's session, gomutants' cache, mutmut's `.meta`, StrykerJS's events, Stryker.NET's
+events) are the reference for N: every mutant they hold measured is measured in the report, with its status.
+
+| Way of dying | Step | Expected cause | Also observed |
+|---|---|---|---|
+| the tool's process killed by a signal | `docker exec <container> kill -9 <tool pid>` | `tool killed by signal 9` (from the process's own wait status); without one, `undetermined (exit N)` | partial data; nothing of the tool's later mutants |
+| the tool's process killed for memory, the runner alive | `docker exec <container> sh -c 'echo 1000 > /proc/<tool pid>/oom_score_adj'`, then `docker exec <container> sh -c 'head -c 64G /dev/zero \| tail'` (`tail` holds a line with no end until the cgroup's limit) | `tool killed by signal 9` | the observation `processes killed for memory`; the memory line `runner memory: peak X of Y, K process(es) killed for memory`; no mutant `Pending`, `memory` without evidence bound to its own attempt, and no cause says memory (no evidence names the kernel's victim) |
+| `docker kill` of the container | `docker kill <container>` | `undetermined (exit 137)` | the memory line `runner memory: last known peak X of Y` (no count of kills), or `memory measurement unavailable` |
+| OOM of the container (its PID 1) | `docker exec <container> sh -c 'echo 1000 > /proc/1/oom_score_adj'`, then the `head \| tail` above | `undetermined (exit N)` | `processes killed for memory` when the journal saw the kill; a runner that died at once: its last known peak and limit, no count of kills |
+| cancel | `progon cancel <run>` | `cancelled` | the stop's observation when the tool had ended first |
+| timeout | the acceptance set's `mutationslow ... --timeout` rows | `timeout` | — |
+| a stop by the broker | the profile with `broker = true` and `broker_refusal = "fail"`; then one request the broker refuses: `docker exec <container> sh -c 'curl -s --unix-socket "${DOCKER_HOST#unix://}" -H Content-Type:application/json -d "{\"Image\":\"alpine:3.20\",\"HostConfig\":{\"NetworkMode\":\"host\"}}" http://docker/containers/create'` | `stopped by the broker` | `show --infra`: the refusal (`unsafe_network`) |
+
+Two more runs, each with one tool that keeps state (cosmic-ray) and one that does not (mutmut):
+
+- a test process killed for memory and then the tool killed by a signal: raise the `oom_score_adj` of a test
+  process of the tool (a child of `<tool pid>`, `ps -o pid,ppid,args` in the container), the `head | tail` step,
+  then `kill -9 <tool pid>`: the cause is the signal, `processes killed for memory` an observation;
+- a test process killed for memory while the tool goes on and exits 0 (the first step of the item above, without
+  the kill): no cause of death; the warning `Killed/Timeout results may be affected by memory kills` and the
+  verdict `NOT GREEN (incomplete mutants)`.
+
+The memory line (SC-003): while the run goes on, read the runner's own numbers, `docker exec <container> cat
+/sys/fs/cgroup/memory.peak /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory.events` (cgroup v2 with the
+container's own cgroup namespace). After a kill for memory with the runner alive, the line's peak, limit and number
+of processes killed equal `memory.peak`, `memory.max` and `oom_kill` of `memory.events` read last; after the
+container died at once, the line gives the last known peak and the limit and no count.
+
+### Servers of two versions
+
+A client that sends the declared exports only to a server whose grant names them works with an older server, and an
+older client with a newer one. Three roots are needed: one with the server of the release before the change (the
+old one), one with the new server, and two VMs of those two versions under one root path (`vm.root` is one value).
+Check each root with `python3 <root>/bin/progon-server.pyz hello --protocol 1` (`server_version`).
+
+| Check | Run | Expected |
+|---|---|---|
+| a new client, the old server | the `mutationslow` runs of mutmut and StrykerJS with `--timeout`, `vm.root` the old server's root | no `.progon-export/` under the run's `results/`; data `counter` (done K of M); mutmut's reason says the server does not take declared exports; the run is otherwise as before |
+| the latest released client, the new server | the client of the latest release (`progon version` names it) against the new server's root, any mutation row | an ordinary run; no `.progon-export/` under its `results/` |
+| a mixed pool | `vm.hosts` of both VMs, the root they share, the same runs a few times, `--quota-wait` so both VMs take runs | each run as its VM's server decides (the grant's `features`): `.progon-export/` and per-mutant partial data on the new server's VM, the counter on the old one's; the VM is named by the run's first lines |
+
+### State after a run killed for memory (SC-009)
+
+cosmic-ray and Stryker.NET, `--full --baseline` twice without `--fresh`, the first with a test process killed for
+memory that no evidence binds to a mutant (the memory step above on a test process, the tool going on):
+
+1. Before the first run, note the size and time of the kept files under `<home>/state/<project>/<kind>/`
+   (cosmic-ray's session and its files list, Stryker.NET's `stryker-net-baseline.json`), or that there are none.
+2. The first run: the warning `Killed/Timeout results may be affected by memory kills`, one line per file `<file>:
+   not kept, processes were killed for memory during the mutations without evidence bound to a mutant`, the kept
+   files unchanged.
+3. The second run, without memory kills: it starts from the file noted in step 1 (the same size and time before it),
+   and a mutant that was `Pending` in the first run is measured again: its status in the second report is the tool's
+   own, not a reused one (cosmic-ray: tested in this session; Stryker.NET: not `Result based on previous run`).

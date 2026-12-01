@@ -126,6 +126,9 @@ A failed test adds one line, `FAIL <suite> <test>: <first assertion line>`, and
 - One-line live status, with done/total and time left for mutation runs
 - Mutation on the diff by default (to the main branch, or `--since REF`; `--full` for everything), split across
   VMs (`--split N|auto`) with one combined score
+- A mutation run that dies (timeout, cancel, a killed runner) keeps what its tool measured: `measured N of M`, the
+  data's completeness and the cause of death, never green; a mutant whose tests are proven to have died of a signal
+  is not counted as killed, and kills no evidence binds to a mutant are flagged
 - `--baseline-without fix.patch`: proves the new tests fail without the fix
 - Profile and targets checked before any VM is used (`progon check`)
 - Fixtures (databases, queues, stubs) and `docker` / `docker compose` / `docker build` inside the run through a per-grant Docker broker
@@ -189,6 +192,8 @@ so a client needs one address.
   sandbox for untrusted code.
 - There is no server-side queue: waiting for room is the client polling, up to
   `--quota-wait`.
+- Which process the kernel killed for memory is not known to progon: such a kill is reported with the runner's
+  memory, and the Killed and Timeout results it may have affected are flagged, not changed.
 
 ## Documentation
 
