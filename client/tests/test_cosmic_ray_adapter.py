@@ -425,6 +425,20 @@ class SessionCollectTest(PartialCase):
                                             channel="disabled: the test-command of x is not a string progon can wrap"))
         self.assertEqual(len(mutation["mutants"]), 63)
 
+    def test_a_session_not_used_that_changed_leaves_the_dump_whole(self):
+        marker = {"declared": [], "exported": 0, "skipped": [], "limit_hit": None, "failed": None,
+                  "changed": ["results/cosmic-ray/cosmic-ray-session.sqlite"]}
+        mutation = self.collect(self.report("carry"), Export(sent=True, marker=marker))
+        self.assertEqual(mutation["completeness"], "complete")
+
+    def test_a_reused_count_that_changed_while_read_is_claimed_nowhere(self):
+        marker = {"declared": [], "exported": 0, "skipped": [], "limit_hit": None, "failed": None,
+                  "changed": ["results/cosmic-ray/reused.txt"]}
+        mutation = CosmicRayAdapter().collect(self.report("carry"), {}, {"targets": [], "baseline": True},
+                                              Export(sent=True, marker=marker))[2]
+        self.assertIsNone(mutation["reused"])
+        self.assertFalse([n for n in mutation.get("notes") or [] if "reused" in n])
+
     def test_a_session_that_changed_while_the_server_read_it_is_partial(self):
         report = self.report("signal-and-timeout", without=["attempts.jsonl", "dump.jsonl"])
         marker = {"declared": [], "exported": 0, "skipped": [], "changed": ["results/cosmic-ray/cosmic-ray-session.sqlite"],

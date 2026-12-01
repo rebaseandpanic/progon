@@ -278,7 +278,9 @@ class GomutantsAdapter(MutationAdapter):
         except (OSError, ValueError) as exc:
             mutants = None
             problems.append("its Stryker report cannot be read: %s" % exc)
+        used = []  # the inputs the result was read from: only their change while read makes it incomplete
         if mutants is not None:
+            used.append(REPORT)
             # the whole plan, M what it lists, checked against the console's `N found`
             pending_lost(mutants)
             plan, unlisted = plan_of(mutants, 0, plan_size(stream) if FOUND_RE.search(stream) else None)
@@ -288,6 +290,7 @@ class GomutantsAdapter(MutationAdapter):
         else:
             try:
                 result = read_own_report(report_dir / OWN_REPORT)
+                used.append(OWN_REPORT)
             except (OSError, ValueError) as exc:
                 problems.append("its own report cannot be read: %s" % exc)
         baseline = bool((selection or {}).get("baseline"))
@@ -298,16 +301,18 @@ class GomutantsAdapter(MutationAdapter):
                 count = REUSED_RE.search(stream)
                 result = read_cache(report_dir.parent / STATE_RESULTS / CACHE, stream, restored_entries(restored),
                                     int(count.group(1)) if count else None)
+                used.append("../" + STATE_RESULTS + "/" + CACHE)
             except (OSError, ValueError) as exc:
                 problems.append("the kept cache cannot be read: %s" % exc)
         elif result is None:
             try:
                 result = read_cache(report_dir / RUN_CACHE, stream)
+                used.append(RUN_CACHE)
             except (OSError, ValueError) as exc:
                 problems.append("the run's cache cannot be read: %s" % exc)
         # every input the server read while the runner still wrote it: what it holds is not known to be whole
-        changed = changed_inputs(export, report_dir, [REPORT, OWN_REPORT, RUN_CACHE, STREAM,
-                                                      "../" + STATE_RESULTS + "/" + CACHE])
+        # (the console is always used: the plan, R, the evidence of killed test runs)
+        changed = changed_inputs(export, report_dir, used + [STREAM])
         if changed and result is not None:
             problems.append("changed while it was read: %s" % ", ".join(changed))
         if result is not None:

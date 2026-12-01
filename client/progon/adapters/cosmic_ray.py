@@ -325,11 +325,12 @@ class CosmicRayAdapter(MutationAdapter):
             return tests, [], None
         mutants = None
         problems = []
+        source_used = None
         dump = report_dir / DUMP
         if dump.is_file():
             try:
                 mutants, filtered = parse_dump(dump, prefix)
-                source = "final"
+                source, source_used = "final", "dump"
             except ValueError as exc:
                 problems.append(str(exc))
         decision, reason = channel_decision(report_dir)
@@ -345,13 +346,17 @@ class CosmicRayAdapter(MutationAdapter):
             if session is not None:
                 try:
                     mutants, filtered = read_session(session, prefix)
-                    source = "per-mutant"
+                    source, source_used = "per-mutant", "session"
                 except SessionError as exc:
                     problems.append(str(exc))
         # every input the server read while the runner still wrote it: what it holds is not known to be whole
-        changed = changed_inputs(export, report_dir, [DUMP, SESSION, SESSION + "-journal", ATTEMPTS, REUSED,
-                                                      "../" + STATE_RESULTS + "/" + SESSION,
-                                                      "../" + STATE_RESULTS + "/" + SESSION + "-journal"])
+        # the inputs the result was read from: only their change while read makes it incomplete (the attempts and
+        # the reused count are evidence of any result)
+        used = [DUMP] if source_used == "dump" else []
+        if source_used == "session":
+            name = SESSION if session.parent == report_dir else "../" + STATE_RESULTS + "/" + SESSION
+            used += [name, name + "-journal"]
+        changed = changed_inputs(export, report_dir, used + [ATTEMPTS, REUSED])
         if changed:
             problems.append("changed while it was read: %s" % ", ".join(changed))
         attempts = read_attempts(report_dir / ATTEMPTS)
@@ -401,10 +406,9 @@ class CosmicRayAdapter(MutationAdapter):
         if selection and selection.get("since"):
             notes.append("cosmic-ray: --since %s: %d mutant(s) meet the changed lines; %d outside them left out "
                          "(cr-filter-git)" % (selection["since"]["ref"], len(mutants), filtered))
-        reused = report_dir / REUSED
-        if reused.is_file() and reused.read_text().strip() not in ("", "0"):
-            notes.append("cosmic-ray: %s killed result(s) reused from the kept session; survivors were tested "
-                         "again" % reused.read_text().strip())
+        if reused:  # the count read and not changed while read (R), never the file again
+            notes.append("cosmic-ray: %d killed result(s) reused from the kept session; survivors were tested "
+                         "again" % reused)
         if notes:
             result["notes"] = notes
         return tests, [], result

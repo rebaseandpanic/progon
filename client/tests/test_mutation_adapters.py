@@ -262,6 +262,13 @@ class GomutantsSourcesTest(GomutantsPartialCase):
                 self.assertEqual((mutation["completeness"], mutation["mutants"]), ("none", []))
                 self.assertTrue(mutation["incomplete_reason"])
 
+    def test_an_input_not_used_that_changed_leaves_the_final_report_whole(self):
+        from progon.adapters.base import Export
+        report = self.copy(FIXTURES / "gomutants")
+        marker = {"declared": [], "exported": 0, "skipped": [], "limit_hit": None, "failed": None,
+                  "changed": ["results/gomutants/gomutants-run-cache.json", "results/gomutants/gomutants.json"]}
+        self.assertEqual(model.completeness(self.collect(report, Export(sent=True, marker=marker))), "complete")
+
     def test_r_is_what_gomutants_took_from_its_cache(self):
         report = self.copy(GOMUTANTS_SIGTERM)
         (report / "progon-channel.txt").write_text("enabled\n")
