@@ -345,6 +345,13 @@ class InfraDataTest(unittest.TestCase):
         self.assertLess(second, third)
         self.assertIn("2", lines[third])
 
+    def test_patterns_that_matched_nothing_are_a_note_not_an_incomplete_export(self):
+        marker = {"declared": ["repo/a/**", "repo/b/*.meta"], "exported": 1, "unmatched": ["repo/b/*.meta"],
+                  "skipped": [], "skipped_total": 0, "changed": [], "limit_hit": None, "failed": None}
+        lines = self.infra(model.new_export(["repo/a/**", "repo/b/*.meta"], marker=marker))
+        self.assertTrue(any("repo/b/*.meta" in l for l in lines))
+        self.assertFalse([l for l in lines if "export incomplete" in l])
+
     def test_a_whole_export_adds_no_line(self):
         marker = {"declared": ["repo/**"], "exported": 1, "skipped": [], "skipped_total": 0, "changed": [],
                   "limit_hit": None, "failed": None}

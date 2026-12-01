@@ -332,6 +332,10 @@ def data_lines(report):
         reason = Export(sent=True, marker=export.get("marker")).incomplete_reason()
         if reason:
             lines.append("declared export incomplete: %s" % reason)
+    unmatched = ((export or {}).get("marker") or {}).get("unmatched") or []
+    if unmatched:
+        # a note, not an incomplete export: the adapter's patterns do not say which must match
+        lines.append("declared export: %d pattern(s) matched nothing: %s" % (len(unmatched), ", ".join(unmatched)))
     if export and export.get("server_unsupported"):
         lines.append("declared export not sent: the server does not take declared exports (%d pattern(s))"
                      % len(export.get("declared") or []))

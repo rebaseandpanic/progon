@@ -155,9 +155,9 @@ or left for the next command, nothing when there is none; stdout (a `--json` doc
    `--json` gives the complete records.
    `--infra` prints where the run ran and its cleanup state, each failed stage
    with the last 50 lines of its log, a mutation run's cause of death, then, in this
-   order, data that is not complete, a declared export that did not arrive whole, a
-   server that does not take declared exports, and records the adapter could not
-   read; then the broker's refused requests and the last
+   order, data that is not complete, a declared export that did not arrive whole (and,
+   as a note, its patterns that matched nothing), a server that does not take declared
+   exports, and records the adapter could not read; then the broker's refused requests and the last
    recorded state of the grant's containers; a group's, part by part. `--json` gives any view as JSON.
 
 **While a run is going** (for an agent that started it with `--background` and
