@@ -78,10 +78,11 @@ A mutation run whose data is not complete shows, in place of the score line, `mu
 <completeness> (<why>); survivors: progon show <run> --survived` (or `done K of M` for a counter), its counts as
 client/docs/model.md defines them, computed here; a run with a cause of death has the line `cause of death:
 <cause>` too, and only such a run. A mutant the report has `Pending` for memory or a signal, with the adapter's
-evidence, matches the tool's own `Killed`, `Timeout` or `RuntimeError` of the same mutant (the reclassified, SC-004
-of progon's design; any other difference is a mismatch). On a row with `cause` the tool may have died before its
-own report: without one nothing is compared with it, and with one only the mutants it measured are (those it left
-`Pending` the run may have measured on the way).
+evidence, matches the tool's own `Killed`, `Timeout` or `RuntimeError` of the same mutant when the row names it in
+`reclassified` (the reclassified, SC-004 of progon's design; any other difference is a mismatch). On a row with
+`cause` the tool may have died before its own report: without one nothing is compared with it, and with one only the
+mutants it measured are (those it left `Pending` the run may have measured on the way), also when the report has no
+mutant at all.
 
 Rows on runs that die use samples of their own, never the existing ones (their results are the control the whole set
 is compared with): `client/tests/samples/<tool sample>-death/` (or `e2e/projects/<name>-oom/` for a project), each
@@ -130,7 +131,8 @@ Written from the tests' design, before the project's first run, never copied fro
 | `cause` | a row on a run that dies: its cause of death (`meta.death.cause`, client/docs/model.md, "Cause of death"), word for word: `timeout`, `cancelled`, `tool killed by signal 9`, `undetermined (exit 137)` |
 | `completeness` | the completeness of the run's mutation data: `complete`, `partial`, `counter` or `none` (a report without the field: `partial` with a Pending mutant, else `complete`) |
 | `measured`, `plan_size` | N, the mutants of the plan measured (Killed, Survived, Timeout, NoCoverage, one result per mutant), and M, the plan's size: a number or `{ min, max }` |
-| `pending_reasons` | bounds of the Pending mutants per reason: `{ signal = 1, "not reached" = { min = 1 } }` |
+| `pending_reasons` | bounds of the Pending mutants per reason: `{ signal = 1, "not reached" = { min = 1 } }`; with a counter or no data the numbers are not known, a mismatch |
+| `reclassified` | the mutants the sample's fault hits (an id pattern, or `file:line`): only they may be `Pending` for memory or a signal where the tool says `Killed`, `Timeout` or `RuntimeError` |
 | `known` | `{ reason, mismatches, evidence }`: a defect of progon already filed that this row shows. Each mismatch it names, word for word, is printed apart (`KNOWN`) and fails nothing; any other mismatch fails, and so does a named one that is not seen any more (the defect is gone or changed: the expectation must say so). `evidence`: a part of a failed stage's reason or log tail that must be there, so another failure with the same consequences is not taken for the known one |
 
 `[workspace]` (`copy`, `file`, `line`, `text`): the row runs on a copy of `copy` committed as a git base on `main`,

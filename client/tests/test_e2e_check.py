@@ -607,6 +607,55 @@ class NativeReportTest(unittest.TestCase):
         self.assertEqual(problems, ["mutants: the tool's own report of the run is not in its results"])
 
 
+class DeathRowTest(unittest.TestCase):
+    """Rows on runs that die: the tool's own report when there is one, the reclassified, unknown Pending counts."""
+
+    MTE = {"files": {"src/numbers.js": {"mutants": [
+        {"id": "1", "status": "Killed", "location": {"start": {"line": 2, "column": 7}}},
+        {"id": "2", "status": "Survived", "location": {"start": {"line": 12, "column": 7}}}]}}}
+
+    def setUp(self):
+        self.results = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.results)
+
+    def write_native(self):
+        path = self.results / "stryker-js" / "mutation.json"
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps(self.MTE))
+
+    def ours(self, first):
+        return [first, mutant("Survived", 12, file="src/numbers.js", ident="2", column=7)]
+
+    def test_a_death_row_without_a_mutant_is_still_compared_with_the_tool_s_measured_ones(self):
+        died = row(cause="timeout")
+        self.assertEqual(check.compare_native("stryker-js", report(mutants=[]), self.results, died), [])  # no report
+        self.write_native()
+        problems = check.compare_native("stryker-js", report(mutants=[]), self.results, died)
+        self.assertTrue(problems)
+        self.assertTrue(problems[0].startswith("mutants not in the report as the tool reported them"))
+
+    def test_a_reclassified_mutant_matches_only_where_the_row_names_it(self):
+        self.write_native()
+        pending = dict(mutant("Pending", 2, file="src/numbers.js", ident="1", column=7), pendingReason="signal")
+        mutants = self.ours(pending)
+        self.assertTrue(check.compare_native("stryker-js", report(mutants=mutants), self.results, row()))
+        self.assertEqual(check.compare_native("stryker-js", report(mutants=mutants), self.results,
+                                              row(reclassified=["1"])), [])
+        # a reason that is no evidence of a killed test process is no reclassification, named or not
+        lost = dict(pending, pendingReason="result lost")
+        self.assertTrue(check.compare_native("stryker-js", report(mutants=self.ours(lost)), self.results,
+                                             row(reclassified=["1"])))
+
+    def test_pending_counts_of_a_counter_or_no_data_are_not_known(self):
+        for completeness in ("counter", "none"):
+            with self.subTest(completeness=completeness):
+                data = report(mutants=[])
+                data["mutation"]["completeness"] = completeness
+                problems = check.compare(row(verdict="TIMEOUT", exit=3, versions=["x"], pending_reasons={"signal": 0}),
+                                         data, exit_code=3, summary="")
+                self.assertTrue(any(p.startswith("pending signal") for p in problems), problems)
+
+
 class KnownTest(unittest.TestCase):
     KNOWN = {"reason": "a filed defect", "mismatches": ["failure TestBad: line expected 99, got 12"]}
 

@@ -72,7 +72,7 @@ ROW_KEYS = {"kind", "args", "verdict", "exit", "passed", "failed", "skipped", "m
             "failed_stages", "stage_reason", "versions", "statuses", "killed_lines", "timeout_lines",
             "survived_lines", "survived_allowed", "absent_lines", "absent_files", "known", "note", "selection",
             "scope", "scope_names", "killed_names", "stages", "functions", "suite_min_passed", "test", "baseline", "console",
-            "stable", "cause", "completeness", "measured", "plan_size", "pending_reasons"}
+            "stable", "cause", "completeness", "measured", "plan_size", "pending_reasons", "reclassified"}
 # A row on a run that dies (client/docs/model.md, "Cause of death", "Partial results"): the values it expects.
 COMPLETENESS = ("complete", "partial", "counter", "none")
 PENDING_REASONS = ("not reached", "result lost", "memory", "signal")
@@ -142,7 +142,8 @@ def parse_expectations(document, where):
         if not isinstance(row.get("exit"), int):
             raise SetError("%s: `exit` is required" % here)
         for key in ("args", "versions", "killed_lines", "timeout_lines", "survived_lines", "survived_allowed",
-                    "absent_lines", "absent_files", "failed_stages", "scope", "scope_names", "killed_names", "console"):
+                    "absent_lines", "absent_files", "failed_stages", "scope", "scope_names", "killed_names", "console",
+                    "reclassified"):
             _strings(row, key, here)
         if "baseline" in row:
             _check_keys(row["baseline"], BASELINE_KEYS, here + ": baseline")
@@ -642,7 +643,12 @@ def _compare_death(row, report):
         if key in row and not _bounded(counts.get(label), row[key]):
             problems.append("%s: expected %s, got %s" % (key, row[key], counts.get(label)))
     for reason, bound in sorted(row.get("pending_reasons", {}).items()):
-        got = (counts.get("reasons") or {}).get(reason, 0)
+        if "reasons" not in counts:
+            # a counter or no data lists no mutant: how many are Pending for a reason is not known, never 0
+            problems.append("pending %s: expected %s, not known (data %s)" % (
+                reason, bound, data_completeness(mutation) if mutation is not None else "none"))
+            continue
+        got = counts["reasons"].get(reason, 0)
         if not _bounded(got, bound):
             problems.append("pending %s: expected %s, got %d" % (reason, bound, got))
     return problems
@@ -886,9 +892,9 @@ def compare_native(adapter, report, results, row=None):
     mutant of the same place and status takes its count, whatever the tool's version and operators. `killed_names`
     of the row: a mutant of each pattern the tool itself reports Killed. [] when they agree; a mismatch when the
     tool's report is missing or cannot be read."""
-    if not _mutants(report):
-        return []
     died = "cause" in (row or {})  # a row on a run that dies: the tool may have had no time for its own report
+    if not _mutants(report) and not died:
+        return []  # (a row on a run that dies is compared also without a mutant: the tool's report may have them)
     targets = ((report or {}).get("meta") or {}).get("targets") or []
     try:
         native = native_mutants(adapter, results, targets)
@@ -918,10 +924,13 @@ def compare_native(adapter, report, results, row=None):
         theirs = Counter({key: n for key, n in theirs.items() if key[1] != "Pending"})
         measured = {identity for identity, _ in theirs}
         ours = Counter({key: n for key, n in ours.items() if key[0] in measured})
-    # the reclassified (SC-004): Pending for memory or a signal, with evidence, where the tool says Killed, Timeout or
-    # RuntimeError of the same mutant
+    # the reclassified (SC-004): Pending for memory or a signal, where the tool says Killed, Timeout or RuntimeError of
+    # the same mutant, and only a mutant the row's design names in `reclassified` (the one its sample's fault hits)
     for mutant in _mutants(report):
         if mutant.get("status") != "Pending" or mutant.get("pendingReason") not in ("memory", "signal"):
+            continue
+        if not any(_pattern(wanted).fullmatch(mutant.get("id") or "") or _on(wanted, _place(mutant))
+                   for wanted in (row or {}).get("reclassified", [])):
             continue
         identity = _identity(mutant, by_name)
         native_status = next((status for status in RECLASSIFIED_FROM if theirs[(identity, status)] > 0), None)
