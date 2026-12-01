@@ -1072,7 +1072,13 @@ class ScriptTest(ScriptCase):
                 continue
             fields = stat.rsplit(")", 1)[1].split()
             if fields[0] != "Z" and fields[3] == str(session) and script in cmdline.split(b"\0"):
-                found.append(int(entry))
+                # what it is, for the failure message: pid, state, parent, the command lines of it and its children
+                try:
+                    children = [Path("/proc/%s/cmdline" % child).read_bytes().replace(b"\0", b" ").decode()
+                                for child in Path("/proc/%s/task/%s/children" % (entry, entry)).read_text().split()]
+                except (OSError, UnicodeDecodeError):
+                    children = ["?"]
+                found.append((int(entry), fields[0], int(fields[1]), children))
         return found
 
     @unittest.skipUnless(os.path.isdir("/proc/self"), "the runner's processes are read from /proc")
