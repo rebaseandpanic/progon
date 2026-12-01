@@ -94,5 +94,38 @@ class WriterReaderTest(ScriptCase):
                                                         oom_kills_test=2))
 
 
+@unittest.skipUnless(shutil.which("sh"), "the journal's lines run in sh")
+class MonitorStopTest(unittest.TestCase):
+    """The monitor is stopped for every line of the runner and at its end, also when a TERM would not stop it: dash
+    forks the monitor with the runner's TERM trap still set and drops a TERM that comes before the child clears it
+    (jobs.c forkshell, trap.c onsig/clear_traps/dotrap), so a stop right after a restart left it running and the EXIT
+    trap waiting for it until the run's timeout."""
+
+    def test_a_monitor_a_term_does_not_stop_neither_holds_the_end_nor_keeps_the_final_line(self):
+        import subprocess
+        from progon import script
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        cgroup = directory / "cgroup"
+        cgroup.mkdir()
+        (cgroup / "memory.peak").write_text("1000\n")
+        (cgroup / "memory.max").write_text("2000\n")
+        (cgroup / "memory.events").write_text("oom 0\noom_kill 0\n")
+        (directory / "self").write_text("0::/\n")
+        text = "\n".join(
+            ["set -u", "P=%s" % (directory / "progon"), "progon_cg=%s" % cgroup, "progon_cg_self=%s" % (directory / "self"),
+             'mkdir -p "$P"'] + script.MEMORY_LINES + script.PROGON_BOUNDED + [
+                # the monitor as the lost TERM leaves it: running on, whatever TERM it gets
+                "progon_mem_monitor() { trap '' TERM; while :; do sleep 1; done; }",
+                "progon_mem_start",
+                "trap progon_on_exit EXIT",
+                "progon_mem_line phase test end",
+                "exit 0"])
+        finished = subprocess.run(["sh", "-c", text], capture_output=True, timeout=60)
+        self.assertEqual(finished.returncode, 0, finished.stderr)
+        lines = (directory / "progon" / "memory.tsv").read_text().splitlines()
+        self.assertEqual([line.split("\t")[0] for line in lines], ["cgroup", "phase", "final"])
+
+
 if __name__ == "__main__":
     unittest.main()

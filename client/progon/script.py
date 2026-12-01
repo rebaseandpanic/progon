@@ -173,9 +173,13 @@ MEMORY_LINES = [
     "  done",
     "  printf '%s\\n' \"$progon_mem_out\" >> \"$P/" + MEMORY_FILE + "\"",
     "}",
+    # KILL, not TERM: dash forks the monitor with the runner's TERM trap still set, and a TERM that comes before the
+    # child clears it is dropped (the child records it, then finds no trap for it), so a stop right after a restart
+    # would leave the monitor running and this wait, the EXIT trap's too, without an end. KILL is never lost; the
+    # monitor appends each line in one write, so none is cut.
     "progon_mem_stop_monitor() {",
     '  if [ -n "$progon_mem_pid" ]; then',
-    '    kill "$progon_mem_pid" 2>/dev/null',
+    '    kill -KILL "$progon_mem_pid" 2>/dev/null',
     '    progon_wait "$progon_mem_pid"',
     "    progon_mem_pid=",
     "  fi",
