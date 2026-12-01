@@ -912,6 +912,19 @@ class StrykerJsEventIdentityTest(StrykerJsEventsCase):
         self.assertEqual(statuses, {("RuntimeError", None)})
 
 
+class ReuseCountTest(StrykerJsEventsCase):
+    """R: 0 where no state is restored; unknown, and said, where StrykerJS's incremental file may have given results."""
+
+    def test_stryker_js_r_on_every_source(self):
+        for report in (True, False):
+            with self.subTest(report=report):
+                out, export = self.run_dir(report=report)
+                self.assertEqual(self.collect(out, export)["reused"], 0)
+                mutation = self.collect(out, export, dict(SJS_SELECTION, baseline=True))
+                self.assertIsNone(mutation["reused"])
+                self.assertEqual(len([n for n in mutation["notes"] if "R unknown" in n]), 1)
+
+
 class StrykerJsEventPlacesTest(unittest.TestCase):
     def test_under_a_workdir_events_name_files_as_the_report_does(self):
         # StrykerJS keys its report relative to its working directory (src/numbers.js); its events name files
@@ -1301,6 +1314,12 @@ class MutmutMetaTest(MutmutMetaCase):
         mutation = self.collect(*self.run_dir("acts-3.8.1", version="3.8.1"))
         self.assertEqual({m["location"]["start"]["line"] for m in mutation["mutants"]}, {0})
         self.assertEqual(len([n for n in mutation["notes"] if "without a source line" in n]), 1)
+
+    def test_mutmut_reuses_nothing(self):
+        # mutmut keeps no state: R is 0 on either source
+        for results in (True, False):
+            with self.subTest(results_txt=results):
+                self.assertEqual(self.collect(*self.run_dir(results=results))["reused"], 0)
 
     def test_no_meta_at_all_is_no_plan(self):
         report, export = self.run_dir()

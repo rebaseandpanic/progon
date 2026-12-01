@@ -280,7 +280,7 @@ class StrykerJsAdapter(MutationAdapter):
             if changed:
                 result.update(completeness=model.PARTIAL,
                               incomplete_reason="changed while it was read: %s" % ", ".join(changed))
-            return tests, [], bind_signals(result)
+            return tests, [], with_reuse(bind_signals(result), selection)
         # this run's incremental records (a --baseline run) complete the events' results; never the plan: the file
         # holds what StrykerJS had written, not every mutant of the run
         incremental = read_incremental(report_dir, selection, export)
@@ -301,6 +301,8 @@ class StrykerJsAdapter(MutationAdapter):
                                                                        .is_file()) else None
         elif problems:
             result["incomplete_reason"] = "; ".join(problems + [result.get("incomplete_reason") or ""]).strip("; ")
+        if result is not None and result.get("mutants"):
+            with_reuse(result, selection)
         return tests, [], result
 
 
@@ -342,6 +344,18 @@ def events_lines(selection, ctx):
 # StrykerJS's reason for a mutant whose test runner crashed: the signal its child process died of, in the mutant's own
 # record (one per mutant, also with several runners at once).
 CRASH_SIGNAL_RE = re.compile(r"Child process \[pid \d+\] exited unexpectedly with exit code null \((SIG[A-Z0-9]+)\)")
+
+
+def with_reuse(result, selection):
+    """R: 0 for a run that restores no state (its incremental file is a new one); with --baseline StrykerJS does not
+    say which results its incremental file gave, so R is unknown, and one note says so."""
+    if (selection or {}).get("baseline"):
+        result["reused"] = None
+        result.setdefault("notes", []).append(
+            "stryker-js: R unknown: StrykerJS does not say which results its incremental file gave")
+    else:
+        result["reused"] = 0
+    return result
 
 
 def _primary_reason(reason):

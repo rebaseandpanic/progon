@@ -289,7 +289,8 @@ class MutmutAdapter(MutationAdapter):
                 codes = meta_codes(report_dir, export) if codes is None else codes
                 unbound = bind_signal(mutant, codes.get(name)) or unbound
             mutants.append(mutant)
-        result = {"tool": "mutmut", "mutants": mutants, "bound_kernel_oom": 0, "unbound_signal": unbound}
+        # R 0: mutmut keeps no state, so nothing is reused
+        result = {"tool": "mutmut", "mutants": mutants, "bound_kernel_oom": 0, "unbound_signal": unbound, "reused": 0}
         decision, reason = channel_decision(report_dir)
         if decision == DISABLED:
             result["notes"] = ["mutmut: no result of a mutant is kept on the way (%s): a run that dies before its "
@@ -410,7 +411,7 @@ def read_meta(report_dir, export, selection):
         "mutmut", mutants, model.COMPLETE if complete else model.PARTIAL, "per-mutant", plan_size=plan,
         incomplete_reason=None if complete else
         "; ".join(["the run ended before mutmut's results: read from its .meta"] + problems),
-        bound_kernel_oom=0, unbound_signal=unbound)
+        bound_kernel_oom=0, unbound_signal=unbound, reused=0)
     unlocated = sum(1 for m in mutants if not m["location"]["start"]["line"])
     if unlocated:
         result["notes"] = ["mutmut: %d mutant(s) without a source line (their .meta keeps no span: mutmut 3.8)"
