@@ -10,7 +10,9 @@ import (
 
 // With E2E_SLOW_AFTER=N set (the gomutants-death mutationslow row), every go test process after the first N sleeps:
 // from then on each mutant runs into gomutants' own deadline, so the run outlives its --timeout after a few mutants
-// were measured, whatever order gomutants takes them in. gomutants' coverage and baseline runs count too.
+// were measured, whatever order gomutants takes them in. gomutants' coverage and baseline runs count too. The first N
+// take three seconds each: gomutants' deadline grows with its baseline (a baseline of 200 ms gave a ceiling of 2 s, and
+// the 37 mutants on two workers ended the run in 64 s, before the row's --timeout).
 func TestMain(m *testing.M) {
 	if after, err := strconv.Atoi(os.Getenv("E2E_SLOW_AFTER")); err == nil {
 		const counter = "/tmp/e2e-gomutants-runs"
@@ -22,6 +24,7 @@ func TestMain(m *testing.M) {
 		if seen >= after {
 			time.Sleep(time.Hour)
 		}
+		time.Sleep(3 * time.Second)
 	}
 	os.Exit(m.Run())
 }

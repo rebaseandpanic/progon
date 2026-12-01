@@ -32,6 +32,11 @@ CompileError = { max = 0 }
 [[row]]
 kind = "mutationslow"
 args = ["Calc/Slow.cs", "--timeout", "600"]
+# the run timeout stops the test stage, which fails with its reason (as every run timeout does); the
+# selection is the profile's (`--timeout` takes a value, which names no target)
+selection = "Calc/Slow.cs"
+failed_stages = ["test"]
+stage_reason = "run exceeded timeout_seconds=600"
 verdict = "TIMEOUT"
 exit = 3
 versions = ["dotnet", "dotnet-stryker 5.2.0", "xunit", "xunit.runner.visualstudio", "Microsoft.NET.Test.Sdk"]

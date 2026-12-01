@@ -33,6 +33,12 @@ RuntimeError = { max = 0 }
 [[row]]
 kind = "mutationslow"
 args = ["--full", "--timeout", "150"]
+# the run timeout stops the test stage, which fails with its reason (as every run timeout does); the
+# selection is the profile's (`--timeout` takes a value, which names no target)
+selection = ""
+failed_stages = ["test"]
+stage_reason = "run exceeded timeout_seconds=150"
+reclassified = ["calc/core.py:34"]  # the sample's fault, when it runs before the cut
 verdict = "TIMEOUT"
 exit = 3
 versions = ["Python", "cosmic-ray 8.9.0", "pytest"]

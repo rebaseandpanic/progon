@@ -30,6 +30,12 @@ RuntimeError = { max = 0 }
 [[row]]
 kind = "mutationslow"
 args = ["src/numbers.js", "--timeout", "240"]
+# the run timeout stops the test stage, which fails with its reason (as every run timeout does); the
+# selection is the profile's (`--timeout` takes a value, which names no target)
+selection = "src/numbers.js"
+failed_stages = ["test"]
+stage_reason = "run exceeded timeout_seconds=240"
+reclassified = ["src/numbers.js:22", "src/numbers.js:23"]  # the sample's fault, when it runs before the cut
 verdict = "TIMEOUT"
 exit = 3
 versions = ["node", "@stryker-mutator/core 10.1.1", "@stryker-mutator/vitest-runner 10.1.1", "vitest 5.1.2"]

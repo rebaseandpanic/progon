@@ -26,13 +26,14 @@ prepare = [
 install = "dotnet new tool-manifest --force && dotnet tool install dotnet-stryker --version 5.2.0"
 workers = 1
 
-# Slow's tests sleep after the first runs; each mutant then waits a minute for Stryker.NET's timeout
+# Slow's tests sleep after the first runs; each mutant then waits two minutes for Stryker.NET's timeout (its seven
+# mutants on one worker outlast the row's --timeout 600; with one minute the run ended in 451 s)
 [kind.mutationslow]
 env = { E2E_SLOW_AFTER = "6" }
 # below the row's --timeout, which it must be under; no mutation tool's adapter uses it
 test_timeout_seconds = 60
 prepare = [
-    '''printf '{"stryker-config": {"additional-timeout": 60000}}\n' > stryker-config.json''',
+    '''printf '{"stryker-config": {"additional-timeout": 120000}}\n' > stryker-config.json''',
     '''v=$(dotnet --version) && echo "e2e-version: dotnet $v"''',
     '''dotnet restore --no-http-cache --force-evaluate >/dev/null && dotnet list package | awk '$1 == ">" {print "e2e-version: " $2 " " $NF}'''',
     '''v=$(dotnet tool list --local | awk '$1 == "dotnet-stryker" {print $2}') && [ -n "$v" ] && echo "e2e-version: dotnet-stryker $v"''',

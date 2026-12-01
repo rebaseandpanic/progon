@@ -30,6 +30,12 @@ RuntimeError = { max = 0 }
 [[row]]
 kind = "mutationslow"
 args = ["--full", "--timeout", "300"]
+# the run timeout stops the test stage, which fails with its reason (as every run timeout does); the
+# selection is the profile's (`--timeout` takes a value, which names no target)
+selection = ""
+failed_stages = ["test"]
+stage_reason = "run exceeded timeout_seconds=300"
+reclassified = ["calc.core.x_probe__mutmut_*"]  # the sample's fault, when it runs before the cut
 verdict = "TIMEOUT"
 exit = 3
 versions = ["Python", "mutmut 3.9.0", "pytest 8.3.5"]

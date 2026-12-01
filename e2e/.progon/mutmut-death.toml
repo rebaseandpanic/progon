@@ -22,9 +22,17 @@ prepare = [
 [kind.mutation.options]
 install = "python3 -m pip install --user --quiet --disable-pip-version-check --upgrade mutmut==3.9.0 pytest==8.3.5"
 
-# the first tests run, then every test sleeps into mutmut's timeout; one mutant at a time
+# the first tests run, then every test sleeps into mutmut's timeout; one mutant at a time. mutmut's timeout is
+# (the tests' duration + timeout_constant) * timeout_multiplier (15): with the default constant of 1 s the slow
+# mutants ended the run in 167 s, before the row's --timeout; 4 s makes each of them about a minute
 [kind.mutationslow]
 env = { E2E_SLOW_AFTER = "40" }
+prepare = [
+    '''printf 'timeout_constant = 4.0\n' >> setup.cfg''',
+    '''v=$(python3 -c 'import platform; print(platform.python_version())') && echo "e2e-version: Python $v"''',
+    '''v=$(python3 -c 'import importlib.metadata as m; print(m.version("mutmut"))') && echo "e2e-version: mutmut $v"''',
+    '''v=$(python3 -c 'import importlib.metadata as m; print(m.version("pytest"))') && echo "e2e-version: pytest $v"''',
+]
 # below the row's --timeout, which it must be under; no mutation tool's adapter uses it
 test_timeout_seconds = 60
 [kind.mutationslow.options]
