@@ -1139,6 +1139,10 @@ Notes per tool:
   is `Pending`, `result lost`; a file not whole or a gap in their numbering is a loss with its reason. A `--full
   --baseline` run that died is read from the incremental file it wrote, when it is not the one it was given. A
   JavaScript config, a command of the project's own or another version run as before, with one line.
+- StrykerJS, a test runner that dies: its mutant's RuntimeError names the signal (`Test runner crashed ... exited
+  unexpectedly with exit code null (SIGKILL)`), in that mutant's own record also with several runners at once: the
+  mutant is `Pending`, `signal`, the run `NOT GREEN (incomplete mutants)`. A kill for memory looks the same: no
+  mutant is `Pending` for memory. A `--full --baseline` run drops its `Pending` mutants from the kept incremental file.
 - StrykerJS: reporters are set to `json,progress-append-only` for the run. Its Vitest runner runs the tests in
   the pool its own option `vitest.pool` names, `threads` by default, while Vitest itself defaults to `forks`: a
   test that passes under `vitest` and fails in the initial test run may depend on its process (observed: a test

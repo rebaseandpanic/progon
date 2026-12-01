@@ -41,7 +41,8 @@ from pathlib import Path
 from .. import model
 from .. import targets as targets_module
 from ..errors import NothingToMutate, UsageError
-from .base import CHANNEL_FILE, DISABLED, MUTANTS_FILE, changed_inputs, channel_decision, quote, resource_text
+from .base import (CHANNEL_FILE, DISABLED, MUTANTS_FILE, STATE_FAILED, STATE_OK, changed_inputs, channel_decision,
+                   quote, resource_text)
 from .mutation import (REPO_PREFIX, MutationAdapter, initial_failure, mte_mutants, prune_json, prune_mte_report,
                        read_report_or_none, read_stream, string_option, tool_pipeline)
 
@@ -180,6 +181,28 @@ class StrykerJsAdapter(MutationAdapter):
     def state_files(self, profile):
         return [INCREMENTAL]
 
+    def drop_unmeasured_state(self, name, path, mutants):
+        """The kept incremental file loses the mutants this run did not measure (Pending), so the next run tests them
+        again; the measured ones stay. A file that cannot be rewritten is not kept."""
+        if name != INCREMENTAL:
+            return STATE_OK
+        pending = {str(m["id"]) for m in mutants if m.get("status") == "Pending"}
+        if not pending:
+            return STATE_OK
+        try:
+            document = json.loads(Path(path).read_text(encoding="utf-8"))
+            files = document.get("files") if isinstance(document, dict) else None
+            if not isinstance(files, dict) or not all(isinstance(f, dict) and isinstance(f.get("mutants"), list)
+                                                      for f in files.values()):
+                return STATE_FAILED
+            for entry in files.values():
+                entry["mutants"] = [m for m in entry["mutants"]
+                                    if not (isinstance(m, dict) and str(m.get("id")) in pending)]
+            Path(path).write_text(json.dumps(document), encoding="utf-8")
+        except (OSError, ValueError):
+            return STATE_FAILED
+        return STATE_OK
+
     def prune_state(self, name, path):
         return prune_json(path, prune_mte_report) if name == INCREMENTAL else 0
 
@@ -231,8 +254,10 @@ class StrykerJsAdapter(MutationAdapter):
             if changed:
                 result.update(completeness=model.PARTIAL,
                               incomplete_reason="changed while it was read: %s" % ", ".join(changed))
-            return tests, [], result
+            return tests, [], bind_signals(result)
         result = read_incremental(report_dir, selection, export) or read_events(report_dir, selection, export)
+        if result is not None:
+            bind_signals(result)
         if result is None:
             decision, reason = channel_decision(report_dir)
             why = problems + (["its results were not kept on the way (%s)" % (reason or "no reason given")]
@@ -273,6 +298,30 @@ def events_lines(selection, ctx):
                                                                              quote([channel])),
     ]
     return lines
+
+
+# StrykerJS's reason for a mutant whose test runner crashed: the signal its child process died of, in the mutant's own
+# record (one per mutant, also with several runners at once).
+CRASH_SIGNAL_RE = re.compile(r"Child process \[pid \d+\] exited unexpectedly with exit code null \((SIG[A-Z0-9]+)\)")
+
+
+def bind_signals(result):
+    """A RuntimeError whose own reason names the signal its test runner died of is Pending, `signal`: only that mutant
+    (its record). A kill for memory looks the same (no kill is proven the kernel's for memory, so none is `memory`).
+    Other RuntimeErrors stay."""
+    for mutant in result["mutants"]:
+        if mutant["status"] != "RuntimeError":
+            continue
+        found = CRASH_SIGNAL_RE.search(mutant.get("statusReason") or "")
+        if found:
+            mutant["status"] = "Pending"
+            mutant["pendingReason"] = "signal"
+            mutant["statusReason"] = "its test runner died of %s (StrykerJS: %s)" % (
+                found.group(1), (mutant.get("statusReason") or "").split(". Last part", 1)[0])
+    if any(m["status"] == "Pending" for m in result["mutants"]) and result.get("completeness") == model.COMPLETE:
+        result["completeness"] = model.PARTIAL
+    result["bound_kernel_oom"] = 0
+    return result
 
 
 def _version(report_dir):
