@@ -48,7 +48,8 @@ from .. import model
 from .. import since as since_module
 from .. import targets as targets_module
 from ..errors import NothingToMutate, UsageError
-from .base import (CHANNEL_FILE, DISABLED, ENABLED, STATE_FAILED, STATE_OK, changed_inputs, channel_decision, quote,
+from . import cosmic_ray_run
+from .base import (CHANNEL_FILE, DISABLED, STATE_FAILED, STATE_OK, changed_inputs, channel_decision, quote,
                    resource_text)
 from .mutation import MutationAdapter, initial_failure, status_file, string_option
 
@@ -334,14 +335,16 @@ class CosmicRayAdapter(MutationAdapter):
             except ValueError as exc:
                 problems.append(str(exc))
         decision, reason = channel_decision(report_dir)
-        # the session's schema and statuses are read as Cosmic Ray 8.9.0 writes them: only from that version
-        checked = decision == ENABLED or (decision == DISABLED and not reason.startswith("cosmic-ray "))
+        # the session's schema and statuses are read as Cosmic Ray 8.9.0 writes them: only from that version, as the
+        # helper recorded it apart from any reason, and only when that record was read whole
+        checked = (installed_version(report_dir) in cosmic_ray_run.SUPPORTED_VERSIONS
+                   and not changed_inputs(export, report_dir, [cosmic_ray_run.VERSION_FILE, CHANNEL_FILE]))
         if mutants is None:
             session = next((p for p in (report_dir / SESSION, report_dir.parent / STATE_RESULTS / SESSION)
                             if p.is_file()), None)
             if session is not None and not checked:
                 problems.append("the session of a Cosmic Ray version progon did not check is not read (%s)"
-                                % (reason or "no version was checked"))
+                                % (installed_version(report_dir) or "no version was recorded"))
                 session = None
             if session is not None:
                 try:
@@ -363,6 +366,8 @@ class CosmicRayAdapter(MutationAdapter):
         plan_known = True
         if mutants is None:
             if not attempts.jobs:
+                if decision == DISABLED:
+                    problems.append("its results were not kept on the way (%s)" % (reason or "no reason given"))
                 if not problems:
                     return tests, [], None  # the run never got to its session nor to a test run
                 # no identity is known: no mutant is made up, only why
@@ -406,7 +411,7 @@ class CosmicRayAdapter(MutationAdapter):
         notes = []
         if decision == DISABLED:
             notes.append("cosmic-ray: the test runs are not followed one by one (%s): a test process killed by a "
-                         "signal stays as Cosmic Ray counts it" % reason)
+                         "signal stays as Cosmic Ray counts it" % (reason or "no reason given"))
         if selection and selection.get("since"):
             notes.append("cosmic-ray: --since %s: %d mutant(s) meet the changed lines; %d outside them left out "
                          "(cr-filter-git)" % (selection["since"]["ref"], len(mutants), filtered))
@@ -487,6 +492,14 @@ def _diff_lines(diff):
 def _reason(output):
     lines = [line for line in (output or "").splitlines() if line.strip()]
     return lines[-1].strip() if lines else None
+
+
+def installed_version(report_dir):
+    """The Cosmic Ray version the helper recorded before the run, None when there is none."""
+    try:
+        return (Path(report_dir) / cosmic_ray_run.VERSION_FILE).read_text(encoding="utf-8").strip() or None
+    except OSError:
+        return None
 
 
 class Attempts:

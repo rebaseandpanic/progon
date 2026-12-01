@@ -287,15 +287,17 @@ UNBOUND = "59f0ac828d524b568afcb7678e06c3a9"
 
 
 class PartialCase(unittest.TestCase):
-    def report(self, case, without=(), sql=None, channel="enabled"):
+    def report(self, case, without=(), sql=None, channel="enabled", version="8.9.0"):
         """A copy of a fixture's report directory without the files `without`, its session changed by `sql`; the
-        channel decision the runner wrote (the fixtures' runs: Cosmic Ray 8.9.0, followed)."""
+        channel decision and the version the helper wrote (the fixtures' runs: Cosmic Ray 8.9.0, followed)."""
         directory = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, directory)
         report = directory / "cosmic-ray"
         shutil.copytree(PARTIAL / case, report)
         if channel is not None:
             (report / "progon-channel.txt").write_text(channel + "\n")
+        if version is not None:
+            (report / "cosmic-ray-version.txt").write_text(version + "\n")
         for name in without:
             (report / name).unlink()
         if sql:
@@ -414,16 +416,28 @@ class SessionCollectTest(PartialCase):
         self.assertIsNone(mutation["reused"])
 
     def test_the_session_of_a_version_progon_did_not_check_is_not_read(self):
-        for channel in ("disabled: cosmic-ray 8.10.0 is not a version progon reads on the way (8.9.0)", None):
-            with self.subTest(channel=channel):
+        # the version as the helper recorded it, never read out of a reason's words
+        for channel, version in (("disabled: cosmic-ray 8.10.0 is not a version progon reads on the way (8.9.0)",
+                                  "8.10.0"), ("enabled", None), ("disabled: cosmic-ray 8.9.0 sounds right", "")):
+            with self.subTest(channel=channel, version=version):
                 mutation = self.collect(self.report("signal-and-timeout", without=["dump.jsonl", "attempts.jsonl"],
-                                                    channel=channel))
+                                                    channel=channel, version=version))
                 self.assertEqual((mutation["mutants"], mutation["completeness"]), ([], "none"))
                 self.assertIn("did not check", mutation["incomplete_reason"])
         # 8.9.0 with a test-command progon cannot wrap: the session is read, no run followed
         mutation = self.collect(self.report("signal-and-timeout", without=["dump.jsonl", "attempts.jsonl"],
                                             channel="disabled: the test-command of x is not a string progon can wrap"))
         self.assertEqual(len(mutation["mutants"]), 63)
+
+    def test_a_decision_cut_after_disabled_does_not_stop_the_collection(self):
+        mutation = self.collect(self.report("carry", channel="disabled:"))
+        self.assertEqual(len(mutation["mutants"]), 63)
+        # and with nothing else left, the decision is the reason given
+        mutation = self.collect(self.report("carry", without=["dump.jsonl", "attempts.jsonl",
+                                                              "cosmic-ray-session.sqlite"],
+                                            channel="disabled: cosmic-ray 8.10.0 is not a version progon reads"))
+        self.assertEqual(mutation["completeness"], "none")
+        self.assertIn("8.10.0", mutation["incomplete_reason"])
 
     def test_a_session_not_used_that_changed_leaves_the_dump_whole(self):
         marker = {"declared": [], "exported": 0, "skipped": [], "limit_hit": None, "failed": None,
@@ -565,6 +579,7 @@ class ChannelTest(unittest.TestCase):
     def test_a_known_version_and_a_string_command_run_through_the_wrapper(self):
         command, decision = self.config("8.9.0", "python3 -m pytest -x tests")
         self.assertEqual(decision, "enabled")
+        self.assertEqual((self.directory / "cosmic-ray-version.txt").read_text().strip(), "8.9.0")
         self.assertIn(" attempt ", command)
         self.assertTrue(command.endswith("python3 -m pytest -x tests"))
 

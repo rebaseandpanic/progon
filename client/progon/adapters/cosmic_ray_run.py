@@ -61,6 +61,7 @@ import time
 POLL_SECONDS = 2
 # The Cosmic Ray versions whose session and test runs progon reads on the way (their schema and distributor checked).
 SUPPORTED_VERSIONS = ("8.9.0",)
+VERSION_FILE = "cosmic-ray-version.txt"  # next to the channel decision: the installed version, empty when unknown
 KEY_COLUMNS = ("module_path", "operator_name", "operator_args", "occurrence", "start_pos_row", "start_pos_col",
                "end_pos_row", "end_pos_col")
 
@@ -79,6 +80,9 @@ def write_config(source, out, module_paths, branch, attempts=None, channel=None)
     if channel:
         with open(channel, "w", encoding="utf-8") as handle:
             handle.write(decision + "\n")
+        # the version itself, apart from the reason: collect reads the session only of a version it knows
+        with open(os.path.join(os.path.dirname(channel), VERSION_FILE), "w", encoding="utf-8") as handle:
+            handle.write((installed_version() or "") + "\n")
     if module_paths:
         config["module-path"] = list(module_paths)
     distributor = config.get("distributor") or {}
@@ -94,13 +98,17 @@ def write_config(source, out, module_paths, branch, attempts=None, channel=None)
         handle.write(serialize_config(config))
 
 
-def channel_decision():
-    """`enabled`, or `disabled: <reason>`, by the installed Cosmic Ray's version."""
+def installed_version():
     import importlib.metadata
     try:
-        version = importlib.metadata.version("cosmic-ray")
+        return importlib.metadata.version("cosmic-ray")
     except importlib.metadata.PackageNotFoundError:
-        version = None
+        return None
+
+
+def channel_decision():
+    """`enabled`, or `disabled: <reason>`, by the installed Cosmic Ray's version."""
+    version = installed_version()
     if version in SUPPORTED_VERSIONS:
         return "enabled"
     return "disabled: cosmic-ray %s is not a version progon reads on the way (%s)" % (
