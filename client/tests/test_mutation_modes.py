@@ -1553,7 +1553,7 @@ class StateOnlyForBaselineTest(ModeCase):
         (results / "progon" / "state-manifest" / (self.STATE[adapter] + ".txt")).write_text("file\n")  # the runner's
         report = model.new_report({"run_id": run_dir.name, "project": "demo", "kind": "mutation"})
         report["mutation"] = {"tool": adapter, "mutants": []}
-        orchestrate._keep_state(report, run_dir, plan, True)
+        orchestrate._keep_state(report, run_dir, plan, tool, True)
         return plan, sent, report
 
     def assert_used(self, adapter, args, fresh=False):

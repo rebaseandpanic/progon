@@ -2,7 +2,7 @@
 
 import unittest
 
-from progon import model, summary
+from progon import death, model, summary
 from progon.errors import EXIT_GREEN, EXIT_INFRASTRUCTURE, EXIT_TESTS_FAILED, EXIT_TIMEOUT
 from progon.summary import error_lines, infra_lines, skipped_lines, summary_lines, survivor_lines, timeout_lines, verdict
 
@@ -237,6 +237,42 @@ class MemoryAdviceTest(unittest.TestCase):
         # without kills, no advice either
         data["meta"]["runner_memory"] = model.new_runner_memory("final", 1500 * MIB, 2048 * MIB, 0, 0)
         self.assertFalse([l for l in summary_lines(data)[0] if "use forkserver" in l])
+
+
+class ThreeLinesTest(unittest.TestCase):
+    """SC-005: a run that died, with unbound kills, the runner's memory and an incomplete channel says at most three
+    lines more than the same report without the new fields; the warnings and the memory share one line."""
+
+    def mutants(self):
+        return [model.new_mutant("k", "a.go", "X", "Killed", 1), model.new_mutant("s", "a.go", "X", "Survived", 2),
+                model.new_mutant("p", "a.go", "X", "Pending", 3, pending_reason="result lost")]
+
+    def died(self):
+        data = report(mutation=model.new_mutation("t", self.mutants(), model.PARTIAL, "per-mutant", plan_size=3,
+                                                  incomplete_reason="the event channel broke"))
+        data["stages"] = [dict(model.new_stage("test", "fail", "run exceeded timeout_seconds=60"), timeout=True)]
+        data["meta"]["death"] = model.new_death("timeout", [death.MEMORY_OBSERVATION])
+        data["meta"]["runner_memory"] = model.new_runner_memory("final", 1500 * MIB, 2048 * MIB, 2, 2)
+        data["mutation"]["unbound_oom"] = True
+        data["mutation"]["unbound_signal"] = True
+        return data
+
+    def before(self):
+        """The same run as a report without the new fields reads: the mutants, and the score line."""
+        data = report(mutation={"tool": "t", "mutants": [m for m in self.mutants() if m["status"] != "Pending"]})
+        data["stages"] = [dict(model.new_stage("test", "fail", "run exceeded timeout_seconds=60"), timeout=True)]
+        return data
+
+    def test_at_most_three_lines_more_and_the_warnings_with_the_memory(self):
+        lines = summary_lines(self.died())[0]
+        self.assertLessEqual(len(lines) - len(summary_lines(self.before())[0]), 3)
+        partial = next(l for l in lines if l.startswith("mutation:"))
+        self.assertIn("the event channel broke", partial)  # the reason of the incompleteness, in that line
+        memory = [l for l in lines if "runner memory" in l]
+        self.assertEqual(len(memory), 1)
+        self.assertIn("memory kills", memory[0])
+        self.assertIn("signal kills", memory[0])
+        self.assertFalse([l for l in lines if ("memory kills" in l or "signal kills" in l) and l not in memory])
 
 
 class InfraDataTest(unittest.TestCase):

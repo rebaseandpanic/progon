@@ -16,6 +16,7 @@ from pathlib import Path
 from unittest import mock
 
 from progon import model, script, state, store
+from progon.adapters.base import STATE_FAILED, STATE_OK, Adapter
 from progon.adapters.gomutants import GomutantsAdapter
 from progon.adapters.stryker_js import StrykerJsAdapter
 from progon.config import Config
@@ -546,7 +547,7 @@ class KeepDirectoryStateTest(unittest.TestCase):
         self.note("cache.json", "link")
         report = model.new_report({"run_id": "demo-mutation-1", "project": "demo", "kind": "mutation"})
         report["mutation"] = {"tool": "t", "mutants": []}
-        _keep_state(report, self.run_dir, self.plan, True)
+        _keep_state(report, self.run_dir, self.plan, Adapter(), True)
         meta = report["meta"]
         self.assertEqual(meta["state"]["saved"], ["mutants.out/", "other.out/"])
         self.assertEqual(len(meta["state"]["refused"]), 1)
@@ -588,7 +589,7 @@ class KeepDirectoryStateTest(unittest.TestCase):
         report = model.new_report({"run_id": "demo-mutation-1", "project": "demo", "kind": "mutation"})
         report["mutation"] = {"tool": "t", "mutants": []}
         report["stages"] += list(stages)
-        _keep_state(report, self.run_dir, self.plan, results_whole)
+        _keep_state(report, self.run_dir, self.plan, Adapter(), results_whole)
         return report["meta"]
 
     def test_a_name_with_a_line_break_the_export_dropped_is_seen(self):
@@ -728,21 +729,169 @@ class KeepStateTest(unittest.TestCase):
 
     def test_finished_run_with_a_report_replaces_kept_state(self):
         report = self.report("done", with_report=True)
-        _keep_state(report, self.run_dir, self.plan, True)
+        _keep_state(report, self.run_dir, self.plan, Adapter(), True)
         self.assertEqual((self.kept / "gomutants-cache.json").read_bytes(), b"cache rewritten by this run\n")
         self.assertEqual(report["meta"]["state"], {"restored": ["gomutants-cache.json"], "dropped": 0,
                                                    "saved": ["gomutants-cache.json"]})
 
     def test_run_without_a_report_keeps_the_earlier_state(self):
         report = self.report("done", with_report=False)
-        _keep_state(report, self.run_dir, self.plan, True)
+        _keep_state(report, self.run_dir, self.plan, Adapter(), True)
         self.assertEqual((self.kept / "gomutants-cache.json").read_bytes(), CACHE)
         self.assertEqual(report["meta"]["state"]["saved"], [])
 
     def test_unfinished_test_stage_keeps_the_earlier_state(self):
         report = self.report("fail", with_report=True)
-        _keep_state(report, self.run_dir, self.plan, True)
+        _keep_state(report, self.run_dir, self.plan, Adapter(), True)
         self.assertEqual((self.kept / "gomutants-cache.json").read_bytes(), CACHE)
+
+
+class DroppingAdapter(Adapter):
+    """A mutation adapter whose state file is `{"results": {id: status}}`: drop_unmeasured_state answers `answer`
+    and, when that is ok, keeps only the results of mutants this run measured."""
+    kind = "mutation"
+
+    def __init__(self, answer=STATE_OK):
+        self.answer = answer
+        self.calls = []
+
+    def drop_unmeasured_state(self, name, path, mutants):
+        self.calls.append(name)
+        if self.answer == "raise":
+            raise ValueError("unreadable state")
+        if self.answer == STATE_OK:
+            pending = {m["id"] for m in mutants if m["status"] == "Pending"}
+            document = json.loads(Path(path).read_text())
+            document["results"] = {k: v for k, v in document["results"].items() if k not in pending}
+            Path(path).write_text(json.dumps(document))
+        return self.answer
+
+
+STATE_NAME = "results.json"
+EARLIER = {"results": {"a": "Killed"}}  # the state an earlier run kept
+
+
+class StateAfterKillsCase(unittest.TestCase):
+    """A run of a mutation adapter with state, finished, its state file and memory journal in the results."""
+
+    def setUp(self):
+        self.run_dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.run_dir)
+        self.kept = self.run_dir / "home-state"
+        self.kept.mkdir()
+        (self.kept / STATE_NAME).write_text(json.dumps(EARLIER))
+        self.results = self.run_dir / "results"
+        progon = self.results / "progon"
+        (progon / "state").mkdir(parents=True)
+        (progon / "state-manifest").mkdir()
+        (progon / "state-manifest" / (STATE_NAME + ".txt")).write_text("file\n")
+        (progon / "stages.tsv").write_text("test\tstart\t\t1\ntest\tdone\t0\t2\n")
+        (progon / "state" / STATE_NAME).write_text(json.dumps(
+            {"results": {"a": "Killed", "b": "Survived", "c": "Pending", "d": "Pending"}}))
+        self.plan = {"state": {"files": [STATE_NAME], "dir": str(self.kept), "restored": [STATE_NAME],
+                               "fresh": False}}
+
+    def mutants(self):
+        return [model.new_mutant("a", "x.py", "M", "Killed", 1), model.new_mutant("b", "x.py", "M", "Survived", 2),
+                model.new_mutant("c", "x.py", "M", "Pending", 3, pending_reason="memory"),
+                model.new_mutant("d", "x.py", "M", "Pending", 4, pending_reason="result lost")]
+
+    def journal(self, prepare_kills, test_kills):
+        """The runner's journal: `prepare_kills` kernel OOM kills in the preparation, `test_kills` in the tests."""
+        rows = [("phase\tpreparation\tbegin", 0), ("phase\tpreparation\tend", prepare_kills),
+                ("phase\ttest\tbegin", prepare_kills), ("phase\ttest\tend", prepare_kills + test_kills),
+                ("final", prepare_kills + test_kills)]
+        (self.results / "progon" / "memory.tsv").write_text("cgroup\tv2\n" + "".join(
+            "%s\t1700000000\t100\t4000\t%d\t%d\n" % (label, kills, kills) for label, kills in rows))
+
+    def finish(self, mutation, adapter=None):
+        """The core's steps after collect: the journal read back, then the state kept."""
+        from progon import memory
+        report = model.new_report({"run_id": "demo-mutation-1", "project": "demo", "kind": "mutation", "vm": "vm1",
+                                   "seconds": 1})
+        report["mutation"] = mutation
+        memory.apply(report, self.results)
+        _keep_state(report, self.run_dir, self.plan, adapter or DroppingAdapter(), True)
+        return report
+
+    def kept_results(self):
+        return json.loads((self.kept / STATE_NAME).read_text())
+
+
+class UnboundOomStateTest(StateAfterKillsCase):
+    """A kernel OOM kill during the mutations is explained only by evidence the adapter bound to an attempt
+    (bound_kernel_oom, one kill each); otherwise the run is incomplete and keeps no state."""
+
+    def measured(self, bound):
+        mutants = [m for m in self.mutants() if m["status"] != "Pending"]
+        return model.new_mutation("t", mutants, model.COMPLETE, "final", plan_size=2, bound_kernel_oom=bound)
+
+    def test_each_kill_explained_by_bound_evidence_is_no_unbound_kill_and_the_state_is_kept(self):
+        self.journal(0, 1)
+        report = self.finish(self.measured(1))
+        self.assertIs(report["mutation"]["unbound_oom"], False)
+        self.assertEqual(report["meta"]["state"]["saved"], [STATE_NAME])
+
+    def test_an_unexplained_kill_keeps_the_statuses_fails_the_verdict_and_keeps_no_state(self):
+        from progon.summary import summary_lines, verdict
+        # managed-heap evidence is no kernel kill (bound 0); two kills against one evidence
+        for bound, kills in ((0, 1), (1, 2)):
+            with self.subTest(bound=bound, kills=kills):
+                self.setUp()
+                self.journal(0, kills)
+                report = self.finish(self.measured(bound))
+                self.assertIs(report["mutation"]["unbound_oom"], True)
+                self.assertEqual(verdict(report), (1, "NOT GREEN (incomplete mutants)"))
+                self.assertEqual([m["status"] for m in report["mutation"]["mutants"]], ["Killed", "Survived"])
+                self.assertTrue(any("memory kills" in l for l in summary_lines(report)[0]))
+                self.assertEqual(report["meta"]["state"]["saved"], [])
+                self.assertIn(STATE_NAME, report["meta"]["state"]["refused"][0])
+                self.assertEqual(self.kept_results(), EARLIER)  # the next run gets the earlier state
+
+    def test_kills_count_by_attempt_not_by_mutant_records(self):
+        # two records of one retried attempt, bound once, against one kill: explained; the same against two kills: not
+        retried = self.mutants()[:2] + [model.new_mutant("c", "x.py", "M", "Pending", 3, pending_reason="memory")] * 2
+        for kills, unbound in ((1, False), (2, True)):
+            with self.subTest(kills=kills):
+                self.setUp()
+                self.journal(0, kills)
+                mutation = model.new_mutation("t", retried, model.PARTIAL, "per-mutant", plan_size=3,
+                                              bound_kernel_oom=1)
+                self.assertIs(self.finish(mutation)["mutation"]["unbound_oom"], unbound)
+
+    def test_kills_only_in_the_preparation_are_not_unbound(self):
+        self.journal(2, 0)
+        report = self.finish(self.measured(0))
+        self.assertIs(report["mutation"]["unbound_oom"], False)
+        self.assertEqual(report["meta"]["state"]["saved"], [STATE_NAME])
+
+
+class DropUnmeasuredStateTest(StateAfterKillsCase):
+    """No Pending mutant is kept as measured: each state file goes through the adapter's drop_unmeasured_state."""
+
+    def partial(self):
+        return model.new_mutation("t", self.mutants(), model.PARTIAL, "per-mutant", plan_size=4)
+
+    def test_a_file_the_adapter_cleaned_is_kept_with_the_measured_results_only(self):
+        adapter = DroppingAdapter()
+        report = self.finish(self.partial(), adapter)
+        self.assertEqual(adapter.calls, [STATE_NAME])
+        self.assertEqual(report["meta"]["state"]["saved"], [STATE_NAME])
+        self.assertEqual(self.kept_results(), {"results": {"a": "Killed", "b": "Survived"}})
+
+    def test_a_file_the_adapter_could_not_clean_is_not_kept(self):
+        for answer in (STATE_FAILED, "raise"):
+            with self.subTest(answer=answer):
+                self.setUp()
+                report = self.finish(self.partial(), DroppingAdapter(answer))
+                self.assertEqual(report["meta"]["state"]["saved"], [])
+                self.assertIn(STATE_NAME, report["meta"]["state"]["refused"][0])
+                self.assertEqual(self.kept_results(), EARLIER)
+
+    def test_without_the_adapter_s_filter_the_pending_results_would_be_kept(self):
+        # the control: the base contract drops nothing, and the Pending mutants are in the kept file
+        self.finish(self.partial(), Adapter())
+        self.assertIn("c", self.kept_results()["results"])
 
 
 class Profile:
