@@ -1416,15 +1416,36 @@ class MutmutSignalTest(MutmutMetaCase):
         self.assertEqual(len([n for n in mutation["notes"] if "3.10.0" in n]), 1)
 
     def test_records_that_disagree_bind_nothing(self):
+        # a.py.meta sorts before core.py.meta: its code 0 comes first, core's -11 last
         for results in (False, True):
             with self.subTest(results_txt=results):
                 report, export = self.run_dir(results=results)
-                other = export.root / "mutants" / "calc" / "other.py.meta"
+                other = export.root / "mutants" / "calc" / "a.py.meta"
                 other.write_text(json.dumps({"exit_code_by_key": {"calc.core.x_clamp__mutmut_1": 0}}))
                 mutation = self.collect(report, export)
                 clamp = next(m for m in mutation["mutants"] if m["id"] == "calc.core.x_clamp__mutmut_1")
                 self.assertNotEqual(clamp.get("pendingReason"), "signal")
                 self.assertTrue(mutation["unbound_signal"])
+
+    def test_a_dispute_is_an_unbound_kill_only_with_a_signal_in_it(self):
+        from progon.adapters.mutmut import Conflict, bind_signal
+        mutant = model.new_mutant("k", "calc/core.py", "mutmut", "Killed", 1)
+        self.assertFalse(bind_signal(dict(mutant), Conflict([0, 1])))
+        self.assertTrue(bind_signal(dict(mutant), Conflict([0, -11])))
+        self.assertFalse(bind_signal(dict(mutant), Conflict([[1], {"x": 1}])))  # any JSON value, never a crash
+
+    def test_meta_records_that_disagree_are_no_result(self):
+        # .meta alone: two files give mutant sign_2 0 and 1; none of them is its result, and no signal is in dispute
+        report, export = self.run_dir()
+        other = export.root / "mutants" / "calc" / "a.py.meta"
+        other.write_text(json.dumps({"exit_code_by_key": {"calc.core.x_sign__mutmut_2": 1}}))
+        mutation = self.collect(report, export)
+        sign = next(m for m in mutation["mutants"] if m["id"] == "calc.core.x_sign__mutmut_2")
+        self.assertEqual((sign["status"], sign["pendingReason"]), ("Pending", "result lost"))
+        self.assertEqual(len([m for m in mutation["mutants"] if m["id"] == "calc.core.x_sign__mutmut_2"]), 1)
+        # (clamp_1's -11 is still a bound signal and sign_1's -9 an unbound one: only the dispute is checked here)
+        dispute_only = dict(mutation, mutants=[sign])
+        self.assertEqual(model.completeness(dispute_only), "partial")
 
     def test_a_segfault_without_its_meta_binds_nothing(self):
         from progon.adapters.base import Export

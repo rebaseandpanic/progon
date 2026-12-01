@@ -345,7 +345,7 @@ def read_meta(report_dir, export, selection):
                             "export of mutmut's .meta was cut")
     targets = (selection or {}).get("targets") or []
     problems, mutants, whole, unbound = [], [], True, False
-    seen, clash = {}, set()
+    seen, clash = {}, {}
     why = export.incomplete_reason()
     if why:
         problems.append(why)
@@ -376,34 +376,31 @@ def read_meta(report_dir, export, selection):
         for key, code in sorted(codes.items()):
             if key in seen:
                 # the same mutant in two files: one record of it, none if they disagree
-                if seen[key] != code:
-                    clash.add(key)
+                if seen[key][0] != code:
+                    clash.setdefault(key, [seen[key][0]]).append(code)
                 continue
-            seen[key] = code
-            if targets and not _selected(key, targets):
-                continue  # outside the run's names: not selected
             span = spans.get(key)
-            line = span[0] if isinstance(span, list) and span and isinstance(span[0], int) else 0
-            if code is None or code == INTERRUPTED:
-                # not checked (or its test run interrupted): nothing shows its attempt did not start (mutmut runs
-                # several at once and writes a result only when one ends)
-                mutant = model.new_mutant(key, source, "mutmut", "Pending", line, pending_reason="result lost")
-                mutant["statusReason"] = "mutmut wrote no result of it before the run ended"
-            else:
-                mapped = EXIT_STATUSES.get(code, "RuntimeError") if isinstance(code, int) else "RuntimeError"
-                mutant = model.new_mutant(key, source, "mutmut", mapped, line,
-                                          status_reason="mutmut exit code %s" % code)
-                if code in SIGNAL_CODES:
-                    unbound = bind_signal(mutant, code) or unbound
-            mutants.append(mutant)
-    for mutant in mutants:
-        if mutant["id"] in clash:
-            # records that disagree: no status of them is evidence; a signal kill of it is bound to nothing
-            if mutant["status"] == "Pending" and mutant.get("pendingReason") == "signal":
-                mutant.update(status="RuntimeError", pendingReason=None)
-                mutant.pop("pendingReason")
+            seen[key] = (code, source, span[0] if isinstance(span, list) and span and isinstance(span[0], int) else 0)
+    for key, (code, source, line) in seen.items():
+        if targets and not _selected(key, targets):
+            continue  # outside the run's names: not selected
+        if key in clash:
+            # records that disagree: none of them is its result; a signal among them is a kill bound to nothing
+            mutant = model.new_mutant(key, source, "mutmut", "Pending", line, pending_reason="result lost")
             mutant["statusReason"] = "mutmut's .meta files disagree on it"
-            unbound = True
+            if any(c in SIGNAL_CODES for c in clash[key]):
+                unbound = True
+        elif code is None or code == INTERRUPTED:
+            # not checked (or its test run interrupted): nothing shows its attempt did not start (mutmut runs
+            # several at once and writes a result only when one ends)
+            mutant = model.new_mutant(key, source, "mutmut", "Pending", line, pending_reason="result lost")
+            mutant["statusReason"] = "mutmut wrote no result of it before the run ended"
+        else:
+            mapped = EXIT_STATUSES.get(code, "RuntimeError") if isinstance(code, int) else "RuntimeError"
+            mutant = model.new_mutant(key, source, "mutmut", mapped, line, status_reason="mutmut exit code %s" % code)
+            if code in SIGNAL_CODES:
+                unbound = bind_signal(mutant, code) or unbound
+        mutants.append(mutant)
     if clash:
         problems.append("%d mutant(s) whose .meta records disagree" % len(clash))
         whole = False
@@ -425,7 +422,11 @@ SIGSEGV = -11  # mutmut never sends SIGSEGV: the test process died of it by itse
 SIGNAL_CODES = (-11, -9)  # mutmut's `segfault`: a test process ended by a signal
 
 
-CONFLICT = object()  # a key whose records disagree: no code of it is evidence
+class Conflict:
+    """The codes of a key whose records disagree: none of them is evidence of its result."""
+
+    def __init__(self, codes):
+        self.codes = list(codes)  # a code may be any JSON value
 
 
 def meta_readable(report_dir, export):
@@ -439,7 +440,7 @@ def meta_readable(report_dir, export):
 
 def meta_codes(report_dir, export):
     """{mutant key: exit code} of the .meta files that arrived whole, only from a run whose .meta may be read (empty
-    otherwise); a key two records give different codes maps to CONFLICT."""
+    otherwise); a key two records give different codes maps to a Conflict of them."""
     codes = {}
     if not meta_readable(report_dir, export):
         return codes
@@ -452,13 +453,20 @@ def meta_codes(report_dir, export):
             document = None
         found = document.get("exit_code_by_key") if isinstance(document, dict) else None
         for key, code in (found if isinstance(found, dict) else {}).items():
-            codes[key] = code if codes.get(key, code) == code else CONFLICT
+            known = codes.get(key, code)
+            if isinstance(known, Conflict):
+                known.codes.append(code)
+            elif known != code:
+                codes[key] = Conflict((known, code))
+            else:
+                codes[key] = code
     return codes
 
 
 def bind_signal(mutant, code):
-    if code is CONFLICT:
-        return True  # records that disagree prove nothing
+    if isinstance(code, Conflict):
+        # records that disagree prove nothing of it; a signal among them is a kill bound to no attempt
+        return any(c in SIGNAL_CODES for c in code.codes)
     return _bind_signal(mutant, code)
 
 
