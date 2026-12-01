@@ -173,6 +173,18 @@ class GomutantsSourcesTest(GomutantsPartialCase):
         self.assertEqual(mutation["completeness"], "partial")
         self.assertIn("changed while it was read", mutation["incomplete_reason"])
 
+    def test_a_final_report_that_changed_while_read_is_partial(self):
+        from progon.adapters.base import Export
+        report = self.copy(FIXTURES / "gomutants")
+        self.assertEqual(model.completeness(self.collect(report)), "complete")
+        for name in ("mutation.json", "stream.log"):
+            with self.subTest(changed=name):
+                marker = {"declared": [], "exported": 0, "skipped": [], "limit_hit": None, "failed": None,
+                          "changed": ["results/gomutants/" + name]}
+                mutation = self.collect(report, Export(sent=True, marker=marker))
+                self.assertEqual(mutation["completeness"], "partial")
+                self.assertIn(name, mutation["incomplete_reason"])
+
     def test_r_is_what_gomutants_took_from_its_cache(self):
         report = self.copy(GOMUTANTS_SIGTERM)
         (report / "progon-channel.txt").write_text("enabled\n")
@@ -371,6 +383,26 @@ class SnetLiveTest(SnetCase):
         mutation = self.collect(self.report(), Export(sent=True, marker=marker))
         self.assertEqual(mutation["completeness"], "partial")
         self.assertIn("changed while it was read", mutation["incomplete_reason"])
+
+    def test_the_final_report_or_the_events_changed_while_read_are_partial(self):
+        from progon.adapters.base import Export
+        for name, json_report in (("stryker/reports/mutation-report.json", True), ("stryker-net-events.txt", False)):
+            with self.subTest(changed=name):
+                report = self.report(json_report=json_report)
+                self.assertEqual(model.completeness(self.collect(report)), "complete")
+                marker = {"declared": [], "exported": 0, "skipped": [], "limit_hit": None, "failed": None,
+                          "changed": ["results/stryker-net/" + name]}
+                mutation = self.collect(report, Export(sent=True, marker=marker))
+                self.assertEqual(model.completeness(mutation), "partial")
+                self.assertIn(name, mutation["incomplete_reason"])
+
+    def test_a_connection_log_that_changed_while_read_does_not_show_the_channel_whole(self):
+        from progon.adapters.base import Export
+        marker = {"declared": [], "exported": 0, "skipped": [], "limit_hit": None, "failed": None,
+                  "changed": ["results/stryker-net/stryker-net-channel.log"]}
+        mutation = self.collect(self.report(SNET / "channel-drop"), Export(sent=True, marker=marker))
+        pending = {v for v in self.statuses(mutation).values() if v[0] == "Pending"}
+        self.assertEqual(pending, {("Pending", "result lost")})
 
     def test_a_death_before_the_first_mutant_measured_none_of_a_known_plan(self):
         report = self.report(events=None)

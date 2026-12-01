@@ -48,7 +48,8 @@ from .. import model
 from .. import since as since_module
 from .. import targets as targets_module
 from ..errors import NothingToMutate, UsageError
-from .base import CHANNEL_FILE, DISABLED, STATE_FAILED, STATE_OK, channel_decision, quote, resource_text
+from .base import (CHANNEL_FILE, DISABLED, STATE_FAILED, STATE_OK, changed_inputs, channel_decision, quote,
+                   resource_text)
 from .mutation import MutationAdapter, initial_failure, status_file, string_option
 
 STREAM = "stream.log"
@@ -339,10 +340,12 @@ class CosmicRayAdapter(MutationAdapter):
                     source = "per-mutant"
                 except SessionError as exc:
                     problems.append(str(exc))
-                if export is not None and export.result_changed(
-                        "%s/%s" % (session.parent.relative_to(report_dir.parent).as_posix(), SESSION)):
-                    # the server read it while the runner still wrote it: what it holds is not known to be whole
-                    problems.append("the session changed while it was read")
+        # every input the server read while the runner still wrote it: what it holds is not known to be whole
+        changed = changed_inputs(export, report_dir, [DUMP, SESSION, SESSION + "-journal", ATTEMPTS, REUSED,
+                                                      "../" + STATE_RESULTS + "/" + SESSION,
+                                                      "../" + STATE_RESULTS + "/" + SESSION + "-journal"])
+        if changed:
+            problems.append("changed while it was read: %s" % ", ".join(changed))
         attempts = read_attempts(report_dir / ATTEMPTS)
         if mutants is None:
             if not attempts.jobs:
@@ -358,7 +361,9 @@ class CosmicRayAdapter(MutationAdapter):
         unbound = apply_attempts(mutants, attempts)
         reused_path = report_dir / REUSED
         reused = None
-        if reused_path.is_file():
+        if any(c.endswith("/" + REUSED) for c in changed):
+            reused = None  # cut while it was read
+        elif reused_path.is_file():
             try:
                 reused = int(reused_path.read_text().strip() or 0)
             except ValueError:

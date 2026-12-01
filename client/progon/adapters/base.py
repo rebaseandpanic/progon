@@ -9,6 +9,7 @@ The core never looks inside a stack's reports, and an adapter never talks to
 a VM. See docs/adapters.md.
 """
 
+import posixpath
 import shlex
 from importlib import resources
 from pathlib import Path
@@ -119,6 +120,19 @@ class Export:
     def result_changed(self, path):
         """Whether results/`path` changed while the server read it (known only with the marker)."""
         return "results/" + path in self._paths("changed")
+
+
+def changed_inputs(export, report_dir, names):
+    """Of the files `names` (relative to `report_dir`, `../progon/...` for the runner's), those the server read while
+    they changed: data read from them is not known to be whole. Each is named relative to the results directory."""
+    if export is None:
+        return []
+    found = []
+    for name in names:
+        relative = posixpath.normpath("%s/%s" % (Path(report_dir).name, name))
+        if export.result_changed(relative):
+            found.append(relative)
+    return found
 
     def incomplete_reason(self):
         """One line on why the declared files did not all arrive whole, or None."""

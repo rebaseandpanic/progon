@@ -47,7 +47,8 @@ from .. import since as since_module
 from .. import targets as targets_module
 from .. import model
 from ..errors import NothingToMutate, UsageError
-from .base import (CHANNEL_FILE, DISABLED, ENABLED, MUTANTS_FILE, STATE_FAILED, STATE_OK, channel_decision, quote,
+from .base import (CHANNEL_FILE, DISABLED, ENABLED, MUTANTS_FILE, STATE_FAILED, STATE_OK, changed_inputs,
+                   channel_decision, quote,
                    resource_text)
 from .go import GoAdapter
 from .mutation import (MutationAdapter, initial_failure, prune_json, read_report_or_none, read_stream, string_option,
@@ -285,8 +286,10 @@ class GomutantsAdapter(MutationAdapter):
                 result = read_cache(report_dir / RUN_CACHE, stream)
             except (OSError, ValueError) as exc:
                 problems.append("the run's cache cannot be read: %s" % exc)
-            if result is not None and export_changed(export, report_dir, RUN_CACHE):
-                problems.append("the run's cache changed while it was read")
+        # every input the server read while the runner still wrote it: what it holds is not known to be whole
+        changed = changed_inputs(export, report_dir, [REPORT, OWN_REPORT, RUN_CACHE, STREAM])
+        if changed and result is not None:
+            problems.append("changed while it was read: %s" % ", ".join(changed))
         if result is not None:
             reused = REUSED_RE.search(stream)
             # R: what gomutants says it took from the cache; a run's own cache is new, so none is taken from it
@@ -506,13 +509,6 @@ def read_counter(path, problems):
         return model.new_mutation("gomutants", [], model.NONE, "per-mutant", incomplete_reason="; ".join(problems))
     return model.new_mutation("gomutants", [], model.COUNTER, "counter", plan_size=total, done=done,
                               incomplete_reason="the run ended before gomutants' reports: only its counter is left")
-
-
-def export_changed(export, report_dir, name):
-    """Whether the server read the results file `name` while it changed (the export's marker)."""
-    if export is None:
-        return False
-    return export.result_changed("%s/%s" % (Path(report_dir).name, name))
 
 
 def _own_cache(args):

@@ -362,6 +362,17 @@ class SessionCollectTest(PartialCase):
                 self.assertEqual({(m["status"], m.get("pendingReason")) for m in mutation["mutants"]},
                                  {("Pending", "result lost")})
 
+    def test_a_dump_or_attempts_that_changed_while_the_server_read_them_are_partial(self):
+        for name in ("dump.jsonl", "attempts.jsonl"):
+            with self.subTest(changed=name):
+                report = self.report("carry")
+                marker = {"declared": [], "exported": 0, "skipped": [], "limit_hit": None, "failed": None,
+                          "changed": ["results/cosmic-ray/" + name]}
+                self.assertEqual(self.collect(report)["completeness"], "complete")
+                mutation = self.collect(report, Export(sent=True, marker=marker))
+                self.assertEqual(mutation["completeness"], "partial")
+                self.assertIn(name, mutation["incomplete_reason"])
+
     def test_a_session_that_changed_while_the_server_read_it_is_partial(self):
         report = self.report("signal-and-timeout", without=["attempts.jsonl", "dump.jsonl"])
         marker = {"declared": [], "exported": 0, "skipped": [], "changed": ["results/cosmic-ray/cosmic-ray-session.sqlite"],

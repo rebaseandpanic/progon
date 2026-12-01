@@ -46,7 +46,8 @@ from pathlib import Path
 from .. import model
 from .. import targets as targets_module
 from ..errors import NothingToMutate, UsageError
-from .base import (CHANNEL_FILE, DISABLED, MUTANTS_FILE, STATE_FAILED, STATE_OK, channel_decision, quote,
+from .base import (CHANNEL_FILE, DISABLED, MUTANTS_FILE, STATE_FAILED, STATE_OK, changed_inputs, channel_decision,
+                   quote,
                    resource_text)
 from .mutation import (MutationAdapter, initial_failure, mte_mutants, prune_json, prune_mte_report, read_report_or_none,
                        read_stream, tool_pipeline)
@@ -587,6 +588,11 @@ class StrykerNetAdapter(MutationAdapter):
             mutants = result["mutants"]
         else:
             result = {"tool": "stryker-net", "mutants": mutants}
+            changed = changed_inputs(export, report_dir, [REPORT])
+            if changed:
+                # the tool's own report, read while it was written: what it holds is not known to be whole
+                result.update(completeness=model.PARTIAL,
+                              incomplete_reason="changed while it was read: %s" % ", ".join(changed))
         if testhost_crashed(mutants, Path(report_dir) / "stryker" / "logs"):
             # no crash is bound to a mutant's own attempt as a kill for memory: the statuses stay, the run warns
             result["unbound_signal"] = True
@@ -771,8 +777,10 @@ def read_live(report_dir, export):
     except (OSError, ValueError) as exc:
         return model.new_mutation("stryker-net", [], model.NONE, "per-mutant",
                                   incomplete_reason="the first HTML report cannot be read: %s" % exc)
-    if export is not None and export.result_changed("%s/%s" % (report_dir.name, START_HTML)):
-        problems.append("the first HTML report changed while it was read")
+    changed = changed_inputs(export, report_dir, [START_HTML, EVENTS, CHANNEL_LOG])
+    if changed:
+        # read while the runner still wrote them: what they hold is not known to be whole
+        problems.append("changed while it was read: %s" % ", ".join(changed))
     plan = [m for m in mutants if m["status"] != "Ignored"]
     frames, cut, unreadable = read_events(report_dir / EVENTS)
     tested = {}
@@ -799,7 +807,8 @@ def read_live(report_dir, export):
                                   unreadable=unreadable)
     if not any(m["status"] == "Pending" for m in mutants):
         problems.append("the JSON report is missing: read from the last HTML report")
-    whole = channel_whole(report_dir / CHANNEL_LOG)
+    # a connection log read while it changed does not show the channel whole
+    whole = channel_whole(report_dir / CHANNEL_LOG) and not changed
     if not whole:
         problems.append("the channel of events was late or broken: a mutant without its event may have been tested")
     for mutant in mutants:
