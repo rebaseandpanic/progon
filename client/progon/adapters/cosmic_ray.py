@@ -238,9 +238,9 @@ class CosmicRayAdapter(MutationAdapter):
         steps = ["%s config %s %s %s || return 1" % (helper, quote([profile.options["config"]]), config,
                                                      quote(overrides)),
                  # with the channel enabled `exec` runs through the helper, which gives each test run its job id
-                 'progon_cr_exec=cosmic-ray',
+                 'progon_cr_follow=',
                  'if { read -r progon_cr_channel < "%s/%s"; } 2>/dev/null && [ "$progon_cr_channel" = enabled ]; then'
-                 ' progon_cr_exec="%s cosmic-ray"; fi' % (report, CHANNEL_FILE, helper)]
+                 ' progon_cr_follow=1; fi' % (report, CHANNEL_FILE)]
         if ctx.state_dir:
             # Before the baseline, which may write into the tree (a test cache).
             steps.append('%s fingerprint %s "%s%s%s" "$P/prepare.env" "$W/%s" || return 1'
@@ -273,8 +273,11 @@ class CosmicRayAdapter(MutationAdapter):
             'printf \'test: mutants\\n\' > "$P/phase.txt"',
             '%s progress "%s" "$P" %s &' % (helper, session, quote([prefix])),
             "progon_monitor=$!",
-            'progon_tool "%s" main $progon_cr_exec %s exec %s "%s"; progon_rc=$?' % (
-                status_file(ctx), quote(profile.options["args"]), config, session),
+            # each word as it is (an interpreter path may hold a space): one call per way of running exec
+            'if [ -n "$progon_cr_follow" ]; then progon_tool "%s" main %s cosmic-ray %s exec %s "%s"; '
+            'else progon_tool "%s" main %s exec %s "%s"; fi; progon_rc=$?' % (
+                status_file(ctx), helper, quote(profile.options["args"]), config, session,
+                status_file(ctx), tool, config, session),
             'kill "$progon_monitor" 2>/dev/null',
             'cosmic-ray dump "%s" > "%s/%s" || return 1' % (session, report, DUMP),
             'return "$progon_rc"',

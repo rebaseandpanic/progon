@@ -554,9 +554,9 @@ class RunnerTest(unittest.TestCase):
         self.kept = self.directory / "state" / "cosmic-ray-session.sqlite"
         self.kept.write_text("the kept session")
 
-    def run_fragment(self, baseline, state=True, extra_env=None):
+    def run_fragment(self, baseline, state=True, extra_env=None, options=""):
         path = self.directory / "sample.toml"
-        path.write_text(textwrap.dedent(PROFILE % ""))
+        path.write_text(textwrap.dedent(PROFILE % options))
         profile = load_profile(path, "mutation")
         ctx = TestContext(str(self.directory / "repo"), str(self.directory / "report"), str(self.directory / "exit"),
                           str(self.directory / "W"), str(self.directory), 1, repo_dir=str(self.directory / "repo"),
@@ -574,6 +574,33 @@ class RunnerTest(unittest.TestCase):
         subprocess.run(["sh", "-c", script], env=env, capture_output=True, check=True, timeout=60)
         log = (self.directory / "log").read_text().split() if (self.directory / "log").is_file() else []
         return log, (self.directory / "exit").read_text().strip()
+
+    def test_an_interpreter_path_with_a_space_runs_exec_through_the_helper(self):
+        # Cosmic Ray 8.9.0 as far as the helper's `cosmic-ray` needs it: its cli records the subcommand it was given
+        lib = self.directory / "lib"
+        (lib / "cosmic_ray-8.9.0.dist-info").mkdir()
+        (lib / "cosmic_ray-8.9.0.dist-info" / "METADATA").write_text(
+            "Metadata-Version: 2.1\nName: cosmic-ray\nVersion: 8.9.0\n")
+        (lib / "cosmic_ray" / "distribution").mkdir()
+        (lib / "cosmic_ray" / "distribution" / "__init__.py").write_text("")
+        (lib / "cosmic_ray" / "distribution" / "local.py").write_text("class LocalDistributor:\n    pass\n")
+        (lib / "cosmic_ray" / "mutating.py").write_text("def mutate_and_test(**kwargs):\n    return None\n")
+        (lib / "cosmic_ray" / "cli.py").write_text(textwrap.dedent("""\
+            import os, sys
+
+
+            def main():
+                with open(os.environ["STUB_LOG"], "a") as handle:
+                    handle.write("helper-" + sys.argv[1] + "\\n")
+                return 0
+            """))
+        interpreter = self.directory / "py thon" / "python3"
+        interpreter.parent.mkdir()
+        interpreter.symlink_to(shutil.which("python3"))
+        baseline = json.loads((FIXTURES / "cosmic-ray" / "baseline.jsonl").read_text())
+        log, code = self.run_fragment(baseline, state=False, options='options = { python = "%s" }' % interpreter)
+        self.assertEqual((log, code), (["baseline", "dump", "init", "helper-exec", "dump"], "0"))
+        self.assertEqual((self.directory / "report" / "progon-channel.txt").read_text().strip(), "enabled")
 
     def test_an_incompetent_baseline_stops_the_run_and_keeps_the_state(self):
         baseline = [{"job_id": "baseline", "mutations": []},
