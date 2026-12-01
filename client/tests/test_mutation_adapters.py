@@ -1260,6 +1260,25 @@ class MutmutSignalTest(MutmutMetaCase):
         self.assertEqual((statuses["calc.core.x_sign__mutmut_2"], statuses["calc.core.x_sign__mutmut_3"]),
                          ("Timeout", "Timeout"))
 
+    def test_a_version_progon_does_not_know_binds_nothing_from_its_meta(self):
+        report, export = self.run_dir(results=True, version="3.10.0")
+        mutation = self.collect(report, export)
+        clamp = next(m for m in mutation["mutants"] if m["id"] == "calc.core.x_clamp__mutmut_1")
+        self.assertEqual(clamp["status"], "RuntimeError")
+        self.assertTrue(mutation["unbound_signal"])
+        self.assertEqual(len([n for n in mutation["notes"] if "3.10.0" in n]), 1)
+
+    def test_records_that_disagree_bind_nothing(self):
+        for results in (False, True):
+            with self.subTest(results_txt=results):
+                report, export = self.run_dir(results=results)
+                other = export.root / "mutants" / "calc" / "other.py.meta"
+                other.write_text(json.dumps({"exit_code_by_key": {"calc.core.x_clamp__mutmut_1": 0}}))
+                mutation = self.collect(report, export)
+                clamp = next(m for m in mutation["mutants"] if m["id"] == "calc.core.x_clamp__mutmut_1")
+                self.assertNotEqual(clamp.get("pendingReason"), "signal")
+                self.assertTrue(mutation["unbound_signal"])
+
     def test_a_segfault_without_its_meta_binds_nothing(self):
         from progon.adapters.base import Export
         report, _ = self.run_dir(results=True)
@@ -1282,16 +1301,19 @@ class MutmutChannelTest(MutmutMetaCase):
     def test_the_runner_records_the_version_and_its_decision(self):
         from progon import script
         for version, decision in (("3.9.0", "enabled"), ("3.8.1", "enabled"), ("3.10.0", "disabled: mutmut 3.10.0 ")):
+            # (the launcher's interpreter answers `version`; options.python would say 3.9.0 every time)
             with self.subTest(version=version):
                 directory = Path(tempfile.mkdtemp())
                 self.addCleanup(shutil.rmtree, directory)
                 for name in ("repo", "results/progon", "W", "bin"):
                     (directory / name).mkdir(parents=True)
+                # mutmut's launcher names its interpreter, whose mutmut is the one run; options.python is another
                 (directory / "bin" / "py").write_text("#!/bin/sh\nprintf '%s\\n' \"$STUB_VERSION\"\n")
-                (directory / "bin" / "mutmut").write_text("#!/bin/sh\nexit 0\n")
-                for name in ("py", "mutmut"):
+                (directory / "bin" / "other-py").write_text("#!/bin/sh\nprintf '3.9.0\\n'\n")
+                (directory / "bin" / "mutmut").write_text("#!%s\nexit 0\n" % (directory / "bin" / "py"))
+                for name in ("py", "other-py", "mutmut"):
                     (directory / "bin" / name).chmod(0o755)
-                options = MutmutAdapter().validate_options({"python": str(directory / "bin" / "py")},
+                options = MutmutAdapter().validate_options({"python": str(directory / "bin" / "other-py")},
                                                            lambda key, msg: self.fail(msg))
                 profile = type("P", (), {"options": options, "workdir": ".", "cpu": 1, "memory_mib": 2048})()
                 paths = script.Paths(repo=str(directory / "repo"), results=str(directory / "results"),

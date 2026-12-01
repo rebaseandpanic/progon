@@ -57,7 +57,8 @@ from pathlib import Path
 from .. import model
 from .. import targets as targets_module
 from ..errors import NothingToMutate, ProgonError, UsageError
-from .base import (CHANNEL_FILE, FENCE_FINALIZE, MUTANTS_FILE, changed_inputs, channel_decision, quote,
+from .base import (CHANNEL_FILE, DISABLED, ENABLED, FENCE_FINALIZE, MUTANTS_FILE, changed_inputs, channel_decision,
+                   quote,
                    resource_text, wrapper_option)
 from .mutation import MutationAdapter, initial_failure, read_stream, string_option, tool_pipeline
 
@@ -198,8 +199,12 @@ class MutmutAdapter(MutationAdapter):
             'mkdir -p "%s"' % report,
             'export PATH="$HOME/.local/bin:$PATH"',
             # the version, apart from the decision: collect reads .meta only of a version it knows
-            "progon_mm_version=$(%s -c 'import importlib.metadata as m; print(m.version(\"mutmut\"))' 2>/dev/null)"
-            % quote([profile.options["python"]]),
+            # the version of the mutmut the run starts (the PATH's), read by the interpreter of its launcher
+            'progon_mm_python=; progon_mm_bin=$(command -v mutmut 2>/dev/null)',
+            'if [ -n "$progon_mm_bin" ] && { IFS= read -r progon_mm_line < "$progon_mm_bin"; } 2>/dev/null; then'
+            ' case "$progon_mm_line" in "#!"*) progon_mm_python=${progon_mm_line#??} ;; esac; fi',
+            "progon_mm_version=; if [ -n \"$progon_mm_python\" ]; then progon_mm_version=$($progon_mm_python -c "
+            "'import importlib.metadata as m; print(m.version(\"mutmut\"))' 2>/dev/null); fi",
             "printf '%%s\\n' \"$progon_mm_version\" > \"%s/%s\"" % (report, VERSION_FILE),
             'case "$progon_mm_version" in %s) printf \'enabled\\n\' > "%s" ;;' % ("|".join(SUPPORTED_VERSIONS), channel),
             "  *) printf 'disabled: mutmut %%s is not a version whose .meta progon reads (%s)\\n' "
@@ -281,10 +286,14 @@ class MutmutAdapter(MutationAdapter):
                                       pending_reason="result lost" if (mapped or "Pending") == "Pending" else None)
             if status == "segfault":
                 # a test process ended by a signal: which one, only mutmut's .meta says
-                codes = meta_codes(export) if codes is None else codes
+                codes = meta_codes(report_dir, export) if codes is None else codes
                 unbound = bind_signal(mutant, codes.get(name)) or unbound
             mutants.append(mutant)
         result = {"tool": "mutmut", "mutants": mutants, "bound_kernel_oom": 0, "unbound_signal": unbound}
+        decision, reason = channel_decision(report_dir)
+        if decision == DISABLED:
+            result["notes"] = ["mutmut: no result of a mutant is kept on the way (%s): a run that dies before its "
+                               "results leaves only the counter" % (reason or "no reason given")]
         problems = (["changed while it was read: %s" % ", ".join(changed)] if changed else []) + (
             ["mutmut's results.txt is empty or cut, and no .meta is left to read instead"] if not whole else [])
         if problems:
@@ -321,7 +330,8 @@ def read_meta(report_dir, export, selection):
     version = _version(report_dir)
     if decision is None and version is None and not (report_dir.parent / MUTANTS_FILE).is_file():
         return None  # the run never got to mutmut: nothing to say of its mutants
-    if version not in SUPPORTED_VERSIONS or changed_inputs(export, report_dir, [VERSION_FILE, CHANNEL_FILE]):
+    if version not in SUPPORTED_VERSIONS or decision != ENABLED or changed_inputs(export, report_dir,
+                                                                                    [VERSION_FILE, CHANNEL_FILE]):
         return read_counter(report_dir.parent / MUTANTS_FILE, "the run ended before mutmut's results, and its .meta "
                             "are not read (%s)" % (reason or "mutmut %s" % (version or "of an unknown version")))
     if export is None or not export.sent:
@@ -332,6 +342,7 @@ def read_meta(report_dir, export, selection):
                             "export of mutmut's .meta was cut")
     targets = (selection or {}).get("targets") or []
     problems, mutants, whole, unbound = [], [], True, False
+    seen, clash = {}, set()
     why = export.incomplete_reason()
     if why:
         problems.append(why)
@@ -357,6 +368,12 @@ def read_meta(report_dir, export, selection):
             continue
         spans = document.get("source_span_by_key") if isinstance(document.get("source_span_by_key"), dict) else {}
         for key, code in sorted(codes.items()):
+            if key in seen:
+                # the same mutant in two files: one record of it, none if they disagree
+                if seen[key] != code:
+                    clash.add(key)
+                continue
+            seen[key] = code
             if targets and not _selected(key, targets):
                 continue  # outside the run's names: not selected
             span = spans.get(key)
@@ -373,6 +390,17 @@ def read_meta(report_dir, export, selection):
                 if code in SIGNAL_CODES:
                     unbound = bind_signal(mutant, code) or unbound
             mutants.append(mutant)
+    for mutant in mutants:
+        if mutant["id"] in clash:
+            # records that disagree: no status of them is evidence; a signal kill of it is bound to nothing
+            if mutant["status"] == "Pending" and mutant.get("pendingReason") == "signal":
+                mutant.update(status="RuntimeError", pendingReason=None)
+                mutant.pop("pendingReason")
+            mutant["statusReason"] = "mutmut's .meta files disagree on it"
+            unbound = True
+    if clash:
+        problems.append("%d mutant(s) whose .meta records disagree" % len(clash))
+        whole = False
     plan = sum(1 for m in mutants if m["status"] != "Ignored") if whole else None
     complete = whole and not any(m["status"] == "Pending" for m in mutants)
     result = model.new_mutation(
@@ -391,10 +419,23 @@ SIGSEGV = -11  # mutmut never sends SIGSEGV: the test process died of it by itse
 SIGNAL_CODES = (-11, -9)  # mutmut's `segfault`: a test process ended by a signal
 
 
-def meta_codes(export):
-    """{mutant key: exit code} of the .meta files that arrived whole (empty without the export)."""
+CONFLICT = object()  # a key whose records disagree: no code of it is evidence
+
+
+def meta_readable(report_dir, export):
+    """Whether this run's .meta may be read: the runner recorded a version progon knows, its channel decision says
+    enabled, neither changed while read, and the declared exports came whole enough to have a marker."""
+    decision, _ = channel_decision(report_dir)
+    return (decision == ENABLED and _version(report_dir) in SUPPORTED_VERSIONS
+            and not changed_inputs(export, report_dir, [VERSION_FILE, CHANNEL_FILE])
+            and export is not None and export.sent and export.marker is not None and export.root is not None)
+
+
+def meta_codes(report_dir, export):
+    """{mutant key: exit code} of the .meta files that arrived whole, only from a run whose .meta may be read (empty
+    otherwise); a key two records give different codes maps to CONFLICT."""
     codes = {}
-    if export is None or not export.sent or export.marker is None or export.root is None:
+    if not meta_readable(report_dir, export):
         return codes
     root = Path(export.root)
     for path in sorted(root.rglob("*.meta")):
@@ -404,11 +445,18 @@ def meta_codes(export):
         except (OSError, ValueError):
             document = None
         found = document.get("exit_code_by_key") if isinstance(document, dict) else None
-        codes.update(found if isinstance(found, dict) else {})
+        for key, code in (found if isinstance(found, dict) else {}).items():
+            codes[key] = code if codes.get(key, code) == code else CONFLICT
     return codes
 
 
 def bind_signal(mutant, code):
+    if code is CONFLICT:
+        return True  # records that disagree prove nothing
+    return _bind_signal(mutant, code)
+
+
+def _bind_signal(mutant, code):
     """What a signal code of a test run proves (only evidence bound to the mutant's own run changes a status): SIGSEGV
     is never mutmut's, so the mutant is Pending, `signal`; SIGKILL mutmut sends itself (its CPU limit, from factors of
     the project's config progon does not read), so it stays as mutmut gives it. Returns True for a kill bound to no
