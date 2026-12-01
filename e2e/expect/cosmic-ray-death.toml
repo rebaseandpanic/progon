@@ -12,7 +12,7 @@ kind = "mutation"
 args = ["--full"]
 verdict = "NOT GREEN (incomplete mutants)"
 exit = 1
-versions = ["Python", "cosmic-ray", "pytest"]
+versions = ["Python", "cosmic-ray 8.9.0", "pytest"]
 scope = ["calc/core.py"]
 killed_lines = ["calc/core.py:2", "calc/core.py:38"]
 timeout_lines = ["calc/core.py:20"]
@@ -35,11 +35,11 @@ kind = "mutationslow"
 args = ["--full", "--timeout", "150"]
 verdict = "TIMEOUT"
 exit = 3
-versions = ["Python", "cosmic-ray", "pytest"]
+versions = ["Python", "cosmic-ray 8.9.0", "pytest"]
 cause = "timeout"
 completeness = "partial"
 measured = { min = 1 }
-plan_size = { min = 64 }
+plan_native = true  # M: the work items of its session, as Cosmic Ray wrote them
 
 # A test process run out of memory (E2E_OOM, memory_mib 512): the kernel kills pytest; Docker marks the runner container
 # OOM-killed, which the run reports as an infrastructure failure of its test stage (that verdict goes first). The
@@ -50,7 +50,7 @@ kind = "mutationoom"
 args = ["--full"]
 verdict = "INFRASTRUCTURE FAILURE"
 exit = 2
-versions = ["Python", "cosmic-ray", "pytest"]
+versions = ["Python", "cosmic-ray 8.9.0", "pytest"]
 failed_stages = ["test"]
 stage_reason = "OOM-killed"
 scope = ["calc/core.py"]

@@ -671,6 +671,36 @@ class UnboundTest(unittest.TestCase):
         self.assertFalse([p for p in problems if p.startswith("unbound")], problems)
 
 
+class NativePlanTest(unittest.TestCase):
+    """`plan_native`: M of the report against the plan the tool itself wrote during the run."""
+
+    FIXTURES = Path(__file__).parent / "fixtures" / "mutation"
+
+    def setUp(self):
+        self.results = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.results)
+
+    def compare(self, adapter, plan_size):
+        data = report(mutants=[])
+        data["mutation"].update(completeness="partial", plan_size=plan_size)
+        return check.compare_native_plan(adapter, data, self.results, {"plan_native": True})
+
+    def test_each_tool_s_own_plan(self):
+        sources = {"cosmic-ray": ("cosmic-ray-partial/signal-and-timeout/cosmic-ray-session.sqlite",
+                                  "cosmic-ray/cosmic-ray-session.sqlite", 63),
+                   "gomutants": ("gomutants-sigterm/stream.log", "gomutants/stream.log", 44),
+                   "stryker-net": ("stryker-net-channel/initial.html", "stryker-net/stryker-net-start.html", 48)}
+        for adapter, (source, target, plan) in sources.items():
+            with self.subTest(adapter=adapter):
+                self.assertEqual(self.compare(adapter, plan), ["plan_size: the tool's own plan of the run is not in "
+                                                               "its results"])
+                (self.results / target).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(self.FIXTURES / source, self.results / target)
+                self.assertEqual(self.compare(adapter, plan), [])
+                self.assertEqual(self.compare(adapter, plan - 1),
+                                 ["plan_size: expected %d, the tool's own plan, got %d" % (plan, plan - 1)])
+
+
 class KnownTest(unittest.TestCase):
     KNOWN = {"reason": "a filed defect", "mismatches": ["failure TestBad: line expected 99, got 12"]}
 

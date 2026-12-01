@@ -72,7 +72,8 @@ ROW_KEYS = {"kind", "args", "verdict", "exit", "passed", "failed", "skipped", "m
             "failed_stages", "stage_reason", "versions", "statuses", "killed_lines", "timeout_lines",
             "survived_lines", "survived_allowed", "absent_lines", "absent_files", "known", "note", "selection",
             "scope", "scope_names", "killed_names", "stages", "functions", "suite_min_passed", "test", "baseline", "console",
-            "stable", "cause", "completeness", "measured", "plan_size", "pending_reasons", "reclassified", "unbound"}
+            "stable", "cause", "completeness", "measured", "plan_size", "pending_reasons", "reclassified", "unbound",
+            "plan_native"}
 # A row on a run that dies (client/docs/model.md, "Cause of death", "Partial results"): the values it expects.
 COMPLETENESS = ("complete", "partial", "counter", "none")
 PENDING_REASONS = ("not reached", "result lost", "memory", "signal")
@@ -189,6 +190,8 @@ def parse_expectations(document, where):
                 if not isinstance(row[key], dict):
                     raise SetError("%s: `%s` is a number or {min, max}" % (here, key))
                 _check_keys(row[key], BOUND_KEYS, "%s: %s" % (here, key))
+        if "plan_native" in row and row["plan_native"] is not True:
+            raise SetError("%s: `plan_native` is true or absent" % here)
         unbound = row.get("unbound", [])
         if not isinstance(unbound, list) or any(kind not in UNBOUND for kind in unbound):
             raise SetError("%s: `unbound` is a list of %s" % (here, ", ".join(UNBOUND)))
@@ -775,6 +778,63 @@ def _read(path):
     return Path(path).read_text(encoding="utf-8")
 
 
+FOUND_RE = re.compile(r"Discovering mutants\.\.\. (\d+) found")
+
+
+def native_plan(adapter, results):
+    """M as the tool itself wrote its plan during the run, read here from its raw files, not by the adapter: Cosmic Ray's
+    session (its work items but those its filters skipped), gomutants' console (`N found`), Stryker.NET's first HTML
+    report (its mutants but the Ignored). None when the run kept no such file; ValueError or OSError when it cannot be
+    read."""
+    results = Path(results)
+    if adapter == "cosmic-ray":
+        path = results / "cosmic-ray" / "cosmic-ray-session.sqlite"
+        if not path.is_file():
+            return None
+        import sqlite3
+        connection = sqlite3.connect("file:%s?mode=ro" % path, uri=True)
+        try:
+            (count,) = connection.execute(
+                "select count(*) from work_items w left join work_results r on r.job_id = w.job_id "
+                "where r.worker_outcome is null or r.worker_outcome != 'SKIPPED'").fetchone()
+        except sqlite3.Error as exc:
+            raise ValueError(str(exc)) from None
+        finally:
+            connection.close()
+        return count
+    if adapter == "gomutants":
+        path = results / "gomutants" / "stream.log"
+        found = FOUND_RE.search(path.read_text(errors="replace")) if path.is_file() else None
+        return int(found.group(1)) if found else None
+    if adapter == "stryker-net":
+        path = results / "stryker-net" / "stryker-net-start.html"
+        if not path.is_file():
+            return None
+        text = path.read_text(errors="replace")
+        index = text.find("app.report = ")
+        if index < 0:
+            raise ValueError("%s has no app.report" % path)
+        document, _ = json.JSONDecoder().raw_decode(text, index + len("app.report = "))
+        return sum(1 for info in document["files"].values() for mutant in info["mutants"]
+                   if mutant.get("status") != "Ignored")
+    raise ValueError("no plan of %s is read" % adapter)
+
+
+def compare_native_plan(adapter, report, results, row):
+    """`plan_native`: the report's M against the plan the tool wrote (native_plan)."""
+    if not row.get("plan_native"):
+        return []
+    try:
+        native = native_plan(adapter, results)
+    except (ValueError, KeyError, TypeError, AttributeError, OSError) as exc:
+        return ["plan_size: the tool's own plan of the run cannot be read: %s: %s" % (type(exc).__name__, exc)]
+    if native is None:
+        return ["plan_size: the tool's own plan of the run is not in its results"]
+    mutation = (report or {}).get("mutation")
+    got = partial_counts(mutation).get("plan_size") if mutation is not None else None
+    return [] if got == native else ["plan_size: expected %d, the tool's own plan, got %s" % (native, got)]
+
+
 def native_mutants(adapter, results, targets=()):
     """[(identity, status)] of the mutants the tool's own report of the run lists, its statuses mapped as the model
     names them (client/docs/model.md, "Mutants"). The identity is the mutant's id with its place, `id file:line:column`
@@ -1283,7 +1343,8 @@ def collect(runs_dir, project, row, run_id, adapter, source=None, hosts=None):
     problems = (unreadable + identity(row, project, run_id, report, state, adapter, source, hosts)
                 + compare(row, report, state.get("exit"), summary, found)
                 + compare_console(row, run_dir / "results")
-                + (compare_native(adapter, report, run_dir / "results", row) if report is not None else []))
+                + (compare_native(adapter, report, run_dir / "results", row) if report is not None else [])
+                + compare_native_plan(adapter, report, run_dir / "results", row))
     known, problems = split_known(row, problems)
     problems += known_evidence(row, report) if known else []
     return {"project": project, "row": row, "run_id": run_id, "report": report, "summary": summary,

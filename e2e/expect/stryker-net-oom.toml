@@ -13,7 +13,7 @@ kind = "mutation"
 args = ["Calc/Alloc.cs"]
 verdict = "INFRASTRUCTURE FAILURE"
 exit = 2
-versions = ["dotnet", "dotnet-stryker", "xunit", "xunit.runner.visualstudio", "Microsoft.NET.Test.Sdk"]
+versions = ["dotnet", "dotnet-stryker 5.2.0", "xunit", "xunit.runner.visualstudio", "Microsoft.NET.Test.Sdk"]
 selection = "Calc/Alloc.cs"
 scope = ["Calc/Alloc.cs"]
 failed_stages = ["test"]
@@ -32,8 +32,8 @@ kind = "mutationslow"
 args = ["Calc/Slow.cs", "--timeout", "600"]
 verdict = "TIMEOUT"
 exit = 3
-versions = ["dotnet", "dotnet-stryker", "xunit", "xunit.runner.visualstudio", "Microsoft.NET.Test.Sdk"]
+versions = ["dotnet", "dotnet-stryker 5.2.0", "xunit", "xunit.runner.visualstudio", "Microsoft.NET.Test.Sdk"]
 cause = "timeout"
 completeness = "partial"
 measured = { min = 1 }
-plan_size = { min = 1 }
+plan_native = true  # M: the first HTML report's mutants but the Ignored

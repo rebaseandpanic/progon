@@ -10,7 +10,7 @@ kind = "mutation"
 args = ["--full"]
 verdict = "NOT GREEN (incomplete mutants)"
 exit = 1
-versions = ["go", "gomutants"]
+versions = ["go", "gomutants v0.7.4"]
 scope = ["calc/calc.go"]
 killed_lines = ["calc/calc.go:5"]
 survived_lines = ["calc/calc.go:16"]
@@ -31,8 +31,8 @@ kind = "mutationslow"
 args = ["--full", "--timeout", "300"]
 verdict = "TIMEOUT"
 exit = 3
-versions = ["go", "gomutants"]
+versions = ["go", "gomutants v0.7.4"]
 cause = "timeout"
 completeness = "partial"
 measured = { min = 1 }
-plan_size = { min = 1 }
+plan_native = true  # M: `N found` of its console

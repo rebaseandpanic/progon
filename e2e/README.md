@@ -102,6 +102,8 @@ latest the project's target framework takes (`dotnet add package`), and the Stry
 have their versions resolved from the feed on every run: those rows run without the packages cache
 (`nuget_cache = false`, whose packages NuGet would take for a floating version they satisfy) and restore with
 `--no-http-cache --force-evaluate`.
+The rows on runs that die pin the tool to the version progon reads on the way (Cosmic Ray 8.9.0, gomutants
+v0.7.4, dotnet-stryker 5.2.0): a later release runs without that channel, which those rows do not test.
 
 ## Expectations
 
@@ -132,6 +134,7 @@ Written from the tests' design, before the project's first run, never copied fro
 | `completeness` | the completeness of the run's mutation data: `complete`, `partial`, `counter` or `none` (a report without the field: `partial` with a Pending mutant, else `complete`) |
 | `measured`, `plan_size` | N, the mutants of the plan measured (Killed, Survived, Timeout, NoCoverage, one result per mutant), and M, the plan's size: a number or `{ min, max }` |
 | `pending_reasons` | bounds of the Pending mutants per reason: `{ signal = 1, "not reached" = { min = 1 } }`; with a counter or no data the numbers are not known, a mismatch |
+| `plan_native` | `true`: M of the report equals the plan the tool itself wrote during the run, read from its raw files (Cosmic Ray's session, gomutants' `N found`, Stryker.NET's first HTML report) |
 | `unbound` | the kills during the mutations no evidence binds to a mutant's attempt that the run must report: `oom` (`unbound_oom`, a kernel OOM kill), `signal` (`unbound_signal`), as the summary warns of them |
 | `reclassified` | the mutants the sample's fault hits (an id pattern, or `file:line`): only they may be `Pending` for memory or a signal where the tool says `Killed`, `Timeout` or `RuntimeError` |
 | `known` | `{ reason, mismatches, evidence }`: a defect of progon already filed that this row shows. Each mismatch it names, word for word, is printed apart (`KNOWN`) and fails nothing; any other mismatch fails, and so does a named one that is not seen any more (the defect is gone or changed: the expectation must say so). `evidence`: a part of a failed stage's reason or log tail that must be there, so another failure with the same consequences is not taken for the known one |
