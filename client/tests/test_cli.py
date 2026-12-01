@@ -230,6 +230,19 @@ class ShowIncompleteDataTest(ShowMutationCase):
         self.assertEqual(survivors["completeness"], "partial")
         self.assertTrue(survivors["mutants"])
 
+    def test_survivors_of_a_run_still_going_are_the_view_object_of_partial_data(self):
+        run_dir = self.config.runs_dir / "demo-mutation-1"
+        run_dir.mkdir()
+        (run_dir / "plan.json").write_text(json.dumps({"run_id": "demo-mutation-1", "project": "demo",
+                                                       "kind": "mutation"}))
+        (run_dir / "state.json").write_text(json.dumps({"status": "running"}))
+        (run_dir / "live-state.json").write_text(json.dumps({
+            "updated": "10:00:00", "mutants": {"done": 3, "total": 8, "survived": 1},
+            "survivors": [{"file": "a.go", "line": 3, "mutator": "M", "replacement": "r"}]}))
+        document = json.loads(self.show("demo-mutation-1", "--survived", "--json"))
+        self.assertEqual((document["completeness"], document["done"], document["plan_size"]), ("partial", 3, 8))
+        self.assertEqual([m["file"] for m in document["mutants"]], ["a.go"])
+
     def test_an_old_complete_report_is_shown_as_before(self):
         mutation_run(self.config, "demo-mutation-1", {"tool": "t", "mutants": [mutant("k", "Killed")]})
         self.assertEqual(self.show("demo-mutation-1", "--survived"), "no survivors\n")

@@ -266,7 +266,10 @@ class GroupCountsTest(unittest.TestCase):
         run_dir = self.runs / run_id
         run_dir.mkdir()
         store.write_json(run_dir / "plan.json", {"run_id": run_id, "project": "demo", "kind": "mutation"})
-        store.write_json(run_dir / "state.json", {"status": "finished" if finished else "running", "pid": None})
+        import os
+        state = ({"status": "finished"} if finished else  # a part still going: its supervisor is this process
+                 {"status": "running", "pid": os.getpid(), "pid_identity": store.process_identity(os.getpid())})
+        store.write_json(run_dir / "state.json", state)
         if finished:
             report = model.new_report({"run_id": run_id, "project": "demo", "kind": "mutation"})
             report["mutation"] = mutation
@@ -321,6 +324,68 @@ class GroupCountsTest(unittest.TestCase):
         line = next(l for l in lines if l.startswith("mutation"))
         self.assertIn("measured 2 of 3", line)
         self.assertIn("data partial", line)
+
+    def show(self, *args):
+        import contextlib
+        import io
+        import json
+        from progon.cli import cmd_show
+        directory = self.groups / "demo-mutation-1"
+        directory.mkdir(exist_ok=True)
+        (directory / "group.json").write_text(json.dumps(self.info))
+
+        class Config:
+            runs_dir = self.runs
+            groups_dir = self.groups
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            cmd_show(Config, ["demo-mutation-1", *args])
+        return out.getvalue()
+
+    def test_the_group_summary_names_each_part_s_death_and_memory(self):
+        import json
+        self.add_part(self.per_mutant(["Killed"], 1, model.COMPLETE))
+        dead = self.per_mutant(["Killed", "Survived"], 2, model.COMPLETE)
+        self.add_part(dead, runner_memory=model.new_runner_memory("final", 100 * 1024 * 1024, 512 * 1024 * 1024, 1, 1))
+        report_path = self.runs / "demo-mutation-1-p2" / "report.json"
+        report = json.loads(report_path.read_text())
+        report["meta"]["death"] = model.new_death("tool killed by signal 9")
+        report["meta"]["unbound_oom"] = True
+        report["mutation"]["unbound_oom"] = True
+        report_path.write_text(json.dumps(report))
+
+        class Config:
+            runs_dir = self.runs
+        lines, _ = group.summary_lines(self.info, group.parts_of(Config, self.info))
+        part2 = [l for l in lines if l.startswith("part 2: ")]
+        self.assertTrue(any("cause of death: tool killed by signal 9" in l for l in part2), lines)
+        self.assertTrue(any("runner memory" in l and "memory kills" in l for l in part2), lines)
+        self.assertFalse([l for l in lines if l.startswith("part 1: ") and ("cause of death" in l or "memory" in l)])
+
+    def test_a_group_still_going_never_says_no_survivors(self):
+        self.add_part(self.per_mutant(["Killed"], 1, model.COMPLETE))
+        self.add_part(finished=False)
+        out = self.show("--survived")
+        self.assertNotIn("no survivors", out)
+        self.assertIn("partial", out)
+
+    def test_a_group_without_a_mutation_result_says_its_data_is_none(self):
+        self.add_part(None)
+        for view in ("--timeouts", "--errors"):
+            out = self.show(view)
+            self.assertNotIn("no mutation results", out)
+            self.assertIn("none", out)
+        self.assertIn("none", self.show("--survived", "--new"))
+
+    def test_infra_json_of_a_group_is_an_object_per_part(self):
+        import json
+        self.add_part(self.per_mutant(["Killed"], 1, model.COMPLETE),
+                      runner_memory=model.new_runner_memory("final", 100 * 1024 * 1024, 512 * 1024 * 1024, 0, 0))
+        self.add_part(finished=False)
+        document = json.loads(self.show("--infra", "--json"))
+        self.assertEqual(document["group_id"], "demo-mutation-1")
+        self.assertEqual(document["parts"][0]["infra"]["runner_memory"]["peak"], 100 * 1024 * 1024)
+        self.assertIsNone(document["parts"][1]["infra"])
 
     def test_infra_shows_each_part_s_memory_and_no_sum(self):
         import contextlib

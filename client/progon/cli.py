@@ -457,6 +457,13 @@ def _show_running(run_dir, selector, as_json):
         file_filter, _ = _survived_args(selector)
         if file_filter:
             rows = [r for r in rows if file_filter in r["file"]]
+    if as_json and key == "survivors":
+        # the view's object: data of a run still going is partial; done of M as the progress counts them
+        from .summary import view_object
+        counted = state.get("mutants") or {}
+        _emit(json.dumps(view_object(("partial", "the run is still going", counted.get("done"), counted.get("total")),
+                                     rows, running=True, as_of=state.get("updated")), indent=1))
+        return 0
     if as_json:
         _emit(json.dumps({"running": True, "as_of": state.get("updated"), key: rows}, indent=1))
         return 0
@@ -509,13 +516,15 @@ def _show_timeouts(mutation, selector, as_json, view=None):
     """`--timeouts` of a run's mutation part (a group's merged one, with its `view`); None: no mutation results."""
     from .summary import incomplete_line, mutation_view, timeout_lines, timeouts_of, view_object
     file_filter = selector.one_value("--timeouts")
+    group_view = view is not None
     view = view or mutation_view(mutation)
     mutants = (mutation or {}).get("mutants") or []
     if as_json:
         _emit(json.dumps(view_object(view, timeouts_of(mutants, file_filter)), indent=1, ensure_ascii=False))
         return 0
     if mutation is None:
-        _emit("no mutation results")
+        # a group's parts without a mutation result: its data is none, not a run without mutation results
+        _emit(incomplete_line(view[0], view[1]) if group_view else "no mutation results")
         return 0
     for line in timeout_lines(mutants, file_filter, incomplete_line(view[0], view[1])):
         _emit(line)
@@ -526,13 +535,14 @@ def _show_errors(mutation, selector, as_json, view=None):
     """`--errors`, as `--timeouts`."""
     from .summary import error_lines, errors_of, incomplete_line, mutation_view, view_object
     file_filter = selector.one_value("--errors")
+    group_view = view is not None
     view = view or mutation_view(mutation)
     mutants = (mutation or {}).get("mutants") or []
     if as_json:
         _emit(json.dumps(view_object(view, errors_of(mutants, file_filter)), indent=1, ensure_ascii=False))
         return 0
     if mutation is None:
-        _emit("no mutation results")
+        _emit(incomplete_line(view[0], view[1]) if group_view else "no mutation results")
         return 0
     for line in error_lines(mutants, file_filter, incomplete_line(view[0], view[1])):
         _emit(line)
@@ -593,17 +603,9 @@ def cmd_show(config, args):
     if "--errors" in selector.views:
         return _show_errors(report.get("mutation"), selector, as_json)
     if selector.only("--infra"):
-        from .summary import infra_lines, mutation_view
+        from .summary import infra_lines
         if as_json:
-            meta = report["meta"]
-            completeness, reason, done, plan_size = mutation_view(report.get("mutation"))
-            _emit(json.dumps({"vm": meta.get("vm"), "grant_id": meta.get("grant_id"), "cleanup": meta.get("cleanup"),
-                              "stages": [s for s in report["stages"] if s["status"] == "fail"],
-                              "broker": meta.get("broker"), "death": meta.get("death"),
-                              "completeness": completeness, "incomplete_reason": reason,
-                              "unreadable": (report.get("mutation") or {}).get("unreadable"),
-                              "export": meta.get("export"), "runner_memory": meta.get("runner_memory")},
-                             indent=1, ensure_ascii=False))
+            _emit(json.dumps(_infra_object(report), indent=1, ensure_ascii=False))
             return 0
         for line in infra_lines(report):
             _emit(line)
@@ -649,6 +651,19 @@ def cmd_show(config, args):
     return 0
 
 
+def _infra_object(report):
+    """`show --infra --json` of a finished run."""
+    from .summary import mutation_view
+    meta = report["meta"]
+    completeness, reason, _, _ = mutation_view(report.get("mutation"))
+    return {"vm": meta.get("vm"), "grant_id": meta.get("grant_id"), "cleanup": meta.get("cleanup"),
+            "stages": [s for s in report["stages"] if s["status"] == "fail"],
+            "broker": meta.get("broker"), "death": meta.get("death"),
+            "completeness": completeness, "incomplete_reason": reason,
+            "unreadable": (report.get("mutation") or {}).get("unreadable"),
+            "export": meta.get("export"), "runner_memory": meta.get("runner_memory")}
+
+
 def _show_group(config, group_dir, selector, as_json):
     from . import group
     from .summary import live_survivor_line, survivor_line, test_detail_lines
@@ -683,7 +698,8 @@ def _show_group(config, group_dir, selector, as_json):
                                              known=compared[KNOWN], nothing_to_compare=compared[NOTHING_TO_COMPARE]),
                                  indent=1))
                 return 0
-            for line in survivor_lines({"mutation": merged or {"mutants": []}}, file_filter, compared, previous_id):
+            for line in survivor_lines({"mutation": merged or {"mutants": [], "completeness": aggregate["completeness"]}},
+                                       file_filter, compared, previous_id):
                 _emit(line)
             return 0
         if not running and not as_json:
@@ -707,7 +723,9 @@ def _show_group(config, group_dir, selector, as_json):
         for row in rows:
             _emit(live_survivor_line(row) if row.get("running") else survivor_line(row))
         if not rows:
-            _emit("no survivors")
+            # parts still going: the data is not complete, and an empty list is no "no survivors"
+            from .summary import incomplete_line
+            _emit(incomplete_line(aggregate["completeness"]) or "no survivors")
         return 0
     if "--timeouts" in selector.views or "--errors" in selector.views:
         aggregate = group.counts(parts)
@@ -717,6 +735,11 @@ def _show_group(config, group_dir, selector, as_json):
     if selector.only("--infra"):
         from .summary import infra_lines
         # each part's own: memory and exports are per part, never summed
+        if as_json:
+            _emit(json.dumps({"group_id": info["group_id"], "parts": [
+                dict(row, infra=_infra_object(part.report) if part.report is not None else None)
+                for row, part in zip(group.part_rows(parts), parts)]}, indent=1, ensure_ascii=False))
+            return 0
         for part in parts:
             if part.report is None:
                 _emit("part %d %s: no report (%s)" % (part.number, part.run_id, part.status))

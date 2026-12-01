@@ -141,7 +141,10 @@ or left for the next command, nothing when there is none; stdout (a `--json` doc
    say `data incomplete: <completeness> (<why>)` first, and an empty list is never
    "no survivors"; with `--json` each gives `{completeness, incomplete_reason, done,
    plan_size, mutants}` (a group's also `group_id` and `parts`; `--new` also
-   `compared_with`, `known`, `nothing_to_compare`), not a bare list.
+   `compared_with`, `known`, `nothing_to_compare`; a run still going, `partial` with
+   `running` and `as_of`), not a bare list. A group's summary names each part's cause
+   of death and memory line, part by part; `show <group> --infra --json` gives
+   `{group_id, parts}` with each part's `infra`.
    `--timeouts [<file>]` lists the mutants that timed out, like survivors; the
    summary warns when they are more than a fifth of the measured mutants, since
    the score counts them as detected.
