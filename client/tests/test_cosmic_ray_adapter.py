@@ -28,6 +28,7 @@ from progon.adapters.base import TestContext
 from progon.adapters.cosmic_ray import CosmicRayAdapter, initial_failures, parse_dump, python_glob_match
 from progon.errors import NothingToMutate, ProgonError, UsageError
 from progon.profile import load_profile
+from progon.script import PROGON_TOOL
 
 FIXTURES = Path(__file__).parent / "fixtures" / "mutation"
 SAMPLE = Path(__file__).parent / "samples" / "python-cosmic-ray"
@@ -285,12 +286,18 @@ def serialize_config(config):
     return json.dumps(config)
 """
 
-# `cosmic-ray`: records its subcommand; `dump` of the baseline session prints $STUB_BASELINE (or fails when unset).
+# `cosmic-ray`: records its subcommand; `dump` of the baseline session prints $STUB_BASELINE (or fails when unset);
+# `dump` of any other session copies $STUB_STATUS (the runner's status file) as it is then to $STUB_LOG.at-dump;
+# `exec` with STUB_EXEC=kill dies of SIGKILL.
 STUB = """#!/bin/sh
 while [ "${1#-}" != "$1" ]; do shift; done
 echo "$1" >> "$STUB_LOG"
 case "$1" in
-  dump) case "$2" in *baseline*) [ -n "${STUB_BASELINE:-}" ] || exit 1; printf '%s\\n' "$STUB_BASELINE" ;; esac ;;
+  dump) case "$2" in
+          *baseline*) [ -n "${STUB_BASELINE:-}" ] || exit 1; printf '%s\\n' "$STUB_BASELINE" ;;
+          *) if [ -n "${STUB_STATUS:-}" ]; then cat "$STUB_STATUS" > "$STUB_LOG.at-dump"; fi ;;
+        esac ;;
+  exec) if [ "${STUB_EXEC:-}" = kill ]; then kill -KILL $$; fi ;;
 esac
 exit 0
 """
@@ -314,18 +321,21 @@ class RunnerTest(unittest.TestCase):
         self.kept = self.directory / "state" / "cosmic-ray-session.sqlite"
         self.kept.write_text("the kept session")
 
-    def run_fragment(self, baseline, state=True):
+    def run_fragment(self, baseline, state=True, extra_env=None):
         path = self.directory / "sample.toml"
         path.write_text(textwrap.dedent(PROFILE % ""))
         profile = load_profile(path, "mutation")
         ctx = TestContext(str(self.directory / "repo"), str(self.directory / "report"), str(self.directory / "exit"),
                           str(self.directory / "W"), str(self.directory), 1, repo_dir=str(self.directory / "repo"),
                           state_dir=str(self.directory / "state") if state else None)
-        script = "\n".join(["set -u", "W=%s" % (self.directory / "W"), "P=%s" % (self.directory / "P"),
-                            "cd %s" % (self.directory / "repo"),
-                            CosmicRayAdapter().test_fragment(profile, {"targets": []}, ctx)])
+        # the runner's own functions the fragment uses: progon_tool
+        script = "\n".join(["set -u", "W=%s" % (self.directory / "W"), "P=%s" % (self.directory / "P")]
+                           + PROGON_TOOL + ["cd %s" % (self.directory / "repo"),
+                                            CosmicRayAdapter().test_fragment(profile, {"targets": []}, ctx)])
         env = dict(os.environ, PATH="%s:%s" % (self.directory / "bin", os.environ.get("PATH", "")),
-                   PYTHONPATH=str(self.directory / "lib"), STUB_LOG=str(self.directory / "log"))
+                   PYTHONPATH=str(self.directory / "lib"), STUB_LOG=str(self.directory / "log"),
+                   STUB_STATUS=str(self.directory / "exit.status"))
+        env.update(extra_env or {})
         if baseline is not None:
             env["STUB_BASELINE"] = json.dumps(baseline)
         subprocess.run(["sh", "-c", script], env=env, capture_output=True, check=True, timeout=60)
@@ -349,6 +359,18 @@ class RunnerTest(unittest.TestCase):
         baseline = json.loads((FIXTURES / "cosmic-ray" / "baseline.jsonl").read_text())
         log, code = self.run_fragment(baseline, state=False)
         self.assertEqual((log, code), (["baseline", "dump", "init", "exec", "dump"], "0"))
+
+    @unittest.skipUnless(os.path.isdir("/proc/self"), "the status is read from /proc")
+    def test_the_status_of_baseline_and_exec_is_recorded_apart_before_the_dump(self):
+        # exec dies of SIGKILL: the session's status says so, the baseline's says exit 0, both before the session's
+        # dump; the function's own exit (137) and the dumps add no line.
+        baseline = json.loads((FIXTURES / "cosmic-ray" / "baseline.jsonl").read_text())
+        log, code = self.run_fragment(baseline, state=False, extra_env={"STUB_EXEC": "kill"})
+        self.assertEqual((log, code), (["baseline", "dump", "init", "exec", "dump"], "137"))
+        status = [line.split("\t")[:3] for line in (self.directory / "exit.status").read_text().splitlines()]
+        self.assertEqual(status, [["baseline", "exit", "0"], ["main", "signal", "9"]])
+        at_dump = [line.split("\t")[:3] for line in (self.directory / "log.at-dump").read_text().splitlines()]
+        self.assertEqual(at_dump, status)
 
 
 class ProgressTest(unittest.TestCase):

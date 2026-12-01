@@ -13,6 +13,7 @@ from pathlib import Path
 from unittest import mock
 
 from progon.adapters.base import Adapter
+from progon.adapters.mutation import tool_pipeline
 from progon.profile import Fixture
 from progon.script import STAGE_FAILED_EXIT, STAGE_STOPPED, Paths, generate
 
@@ -176,6 +177,46 @@ class SleepingAdapter(FakeAdapter):
         tool = "echo $$ > %s; : > %s/began; exec sleep 20" % (shlex.quote(str(self.pid_file)), ctx.report_dir)
         return "\n".join(['mkdir -p "%s"' % ctx.report_dir,
                           "{ sh -c %s; printf '0\\n' > \"%s\"; } | cat" % (shlex.quote(tool), ctx.exit_file)])
+
+
+class CgroupAdapter(FakeAdapter):
+    """Tests that move the readings of a fake cgroup: each of `peaks` is written to its memory.peak once the journal
+    holds a `periodic` line with the one before (so the monitor saw every change), then `quiet` seconds pass without
+    a change. With `marker`, the tests then mark it and sleep in a pipeline (their pid in `pid_file`) until stopped."""
+
+    def __init__(self, cgroup, peaks, quiet=0, marker=None, pid_file=None):
+        super().__init__(0)
+        self.cgroup, self.peaks, self.quiet, self.marker, self.pid_file = cgroup, peaks, quiet, marker, pid_file
+
+    def test_fragment(self, profile, selection, ctx):
+        lines = ['mkdir -p "%s"' % ctx.report_dir]
+        for peak in self.peaks:
+            lines += [
+                "printf '%s\\n' > %s" % (peak, shlex.quote(str(self.cgroup / "memory.peak"))),
+                "n=0; until awk -F'\\t' -v p=%s '$1 == \"periodic\" && $3 == p { f = 1 } END { exit !f }'"
+                ' "$P/memory.tsv"; do n=$((n + 1)); [ "$n" -lt 6000 ] || exit 7; sleep 0.1; done' % peak,
+            ]
+            if self.quiet:
+                lines.append("sleep %d" % self.quiet)
+        if self.marker is None:
+            lines.append("printf '0\\n' > \"%s\"" % ctx.exit_file)
+        else:
+            tool = "echo $$ > %s; : > %s; exec sleep 300" % (shlex.quote(str(self.pid_file)),
+                                                           shlex.quote(str(self.marker)))
+            lines.append("{ sh -c %s; printf '0\\n' > \"%s\"; } | cat" % (shlex.quote(tool), ctx.exit_file))
+        return "\n".join(lines)
+
+
+class StatusAdapter(FakeAdapter):
+    """A mutation tool run as the mutation adapters run theirs (tool_pipeline): `sh -c BODY`."""
+
+    def __init__(self, body):
+        super().__init__(0)
+        self.body = body
+
+    def test_fragment(self, profile, selection, ctx):
+        return "\n".join(['mkdir -p "%s"' % ctx.report_dir,
+                          tool_pipeline(["sh", "-c", self.body], ctx, ctx.report_dir + "/stream.log")])
 
 
 class EnvAdapter(FakeAdapter):
@@ -890,6 +931,95 @@ class ScriptTest(ScriptCase):
         self.assertFalse(self.tool_alive())
         state = Path("/proc/%s/stat" % child_pid.read_text().strip())
         self.assertFalse(state.exists() and state.read_text().rpartition(")")[2].split()[0] != "Z")
+
+    # The memory journal (progon/memory.tsv) read from a cgroup of the test's own (Paths.cgroup).
+    def fake_cgroup(self, peak=1000, limit="2000", oom_kill=0, files=("memory.peak", "memory.max", "memory.events")):
+        cgroup = self.root / "cgroup"
+        cgroup.mkdir(exist_ok=True)
+        contents = {"memory.peak": "%s\n" % peak, "memory.max": "%s\n" % limit,
+                    "memory.events": "low 0\nhigh 0\nmax 0\noom %d\noom_kill %d\noom_group_kill 0\n" % (oom_kill,
+                                                                                                         oom_kill)}
+        for name in files:
+            (cgroup / name).write_text(contents[name])
+        self.paths = Paths(repo=self.paths.repo, results=self.paths.results, scratch=self.paths.scratch,
+                           cgroup=str(cgroup))
+        return cgroup
+
+    def journal(self):
+        return [line.split("\t") for line in (self.root / "results/progon/memory.tsv").read_text().splitlines()]
+
+    @staticmethod
+    def label(line):
+        return " ".join(line[:3]) if line[0] == "phase" else line[0]
+
+    def test_the_memory_journal_records_changes_stage_boundaries_and_a_last_final_reading(self):
+        cgroup = self.fake_cgroup()
+        code, stages = self.run_script(Profile(), CgroupAdapter(cgroup, ["1500", "1700"], quiet=5))
+        self.assertEqual((code, stages[-1]), (0, ["test", "done", "0"]))
+        journal = self.journal()
+        self.assertEqual(journal[0], ["cgroup", "v2"])
+        # one periodic line per change; the quiet seconds after each, with nothing changed, add none
+        self.assertEqual([self.label(line) for line in journal[1:]],
+                         ["phase test begin", "periodic", "periodic", "phase test end", "final"])
+        self.assertEqual([line[2] for line in journal if line[0] == "periodic"], ["1500", "1700"])
+        self.assertEqual(journal[1][4:], ["1000", "2000", "0", "0"])  # peak, max, oom_kill, oom when the tests began
+        self.assertEqual(journal[-1][2:], ["1700", "2000", "0", "0"])
+        self.assertTrue(all(len(line) == (8 if line[0] == "phase" else 6) for line in journal[1:]))
+
+    def test_an_oom_kill_in_the_preparation_is_recorded_within_its_stage(self):
+        cgroup = self.fake_cgroup()
+        profile = Profile()
+        events = "low 0\\nhigh 0\\nmax 3\\noom 1\\noom_kill 1\\noom_group_kill 0\\n"
+        profile.prepare = ["printf '%s' > %s" % (events, shlex.quote(str(cgroup / "memory.events")))]
+        code, _ = self.run_script(profile, FakeAdapter(0))
+        self.assertEqual(code, 0)
+        phases = {(line[1], line[2]): line for line in self.journal() if line[0] == "phase"}
+        self.assertEqual(phases[("preparation", "begin")][6:], ["0", "0"])
+        self.assertEqual(phases[("preparation", "end")][6:], ["1", "1"])
+        self.assertEqual(self.journal()[-1][0], "final")
+
+    def test_without_cgroup_v2_memory_files_the_journal_says_none_and_the_run_goes_on(self):
+        for name, files in {"no cgroup": None, "no memory.peak": ("memory.max", "memory.events")}.items():
+            with self.subTest(case=name):
+                self.setUp()
+                if files is None:
+                    self.paths = Paths(repo=self.paths.repo, results=self.paths.results, scratch=self.paths.scratch,
+                                       cgroup=str(self.root / "no-such-cgroup"))
+                else:
+                    self.fake_cgroup(files=files)
+                code, stages = self.run_script(Profile(), FakeAdapter(0))
+                self.assertEqual((code, stages[-1]), (0, ["test", "done", "0"]))
+                self.assertEqual((self.root / "results/progon/memory.tsv").read_text(), "cgroup\tnone\n")
+
+    @unittest.skipUnless(os.path.isdir("/proc/self"), "the stop reads the runner's session from /proc")
+    def test_a_stop_writes_the_final_reading_after_the_monitor_and_the_tools_were_stopped(self):
+        cgroup = self.fake_cgroup()
+        marker = self.root / "results/fake/began"
+        process = self.start(Profile(), CgroupAdapter(cgroup, ["1500"], marker=marker,
+                                                     pid_file=self.root / "tool.pid"), marker)
+        (cgroup / "memory.peak").write_text("1900\n")  # a reading the stop's final line takes, the monitor maybe too
+        exit_code, stages, _ = self.stop(process, signal.SIGTERM)
+        self.assertEqual((exit_code, stages[-1]), (143, ["test", STAGE_STOPPED, "143"]))
+        self.assertFalse(self.tool_alive())
+        labels = [self.label(line) for line in self.journal()]
+        self.assertEqual(labels.count("final"), 1)
+        self.assertEqual(labels[-1], "final")  # after the last periodic line, and nothing after it
+        self.assertEqual(self.journal()[-1][2], "1900")
+
+    @unittest.skipUnless(os.path.isdir("/proc/self"), "the status is read from /proc")
+    def test_the_status_of_the_tool_s_process_tells_a_signal_from_an_exit_code(self):
+        cases = {"killed by SIGKILL": ("kill -KILL $$", ["main", "signal", "9"], "137"),
+                 "exit 137": ("exit 137", ["main", "exit", "137"], "137"),
+                 "exit 3": ("echo out; exit 3", ["main", "exit", "3"], "3"),
+                 "exit 0": ("exit 0", ["main", "exit", "0"], "0")}
+        for name, (body, status, exit_code) in cases.items():
+            with self.subTest(case=name):
+                self.setUp()
+                self.run_script(Profile(), StatusAdapter(body))
+                lines = (self.root / "results/progon/test-exit.status").read_text().splitlines()
+                self.assertEqual([line.split("\t")[:3] for line in lines], [status])
+                self.assertRegex(lines[0].split("\t")[3], r"^[0-9]+$")
+                self.assertEqual((self.root / "results/progon/test-exit").read_text().strip(), exit_code)
 
     def test_a_prepare_step_cannot_redirect_the_runner_through_its_environment_file(self):
         profile = Profile()

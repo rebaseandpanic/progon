@@ -16,6 +16,7 @@ import subprocess
 import tempfile
 import textwrap
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from progon.adapters.gomutants import GomutantsAdapter
@@ -495,6 +496,58 @@ class MutationProgressTest(unittest.TestCase):
                '[10:00:03 DBG] Test run for "1: Equality mutation" is "failed"\n')
         result = subprocess.run(["awk", "-f", str(program)], input=log, capture_output=True, text=True, check=True)
         self.assertEqual(result.stdout, "3\t3\t\n")
+
+
+# A mutation tool for the fragments below: `results` (mutmut's second command) succeeds; otherwise it dies of SIGKILL
+# with STUB_MODE=signal, else exits 3.
+TOOL_STUB = """#!/bin/sh
+[ "${1:-}" = results ] && exit 0
+if [ "${STUB_MODE:-}" = signal ]; then kill -KILL $$; fi
+exit 3
+"""
+
+
+@unittest.skipUnless(shutil.which("sh") and os.path.isdir("/proc/self"), "the fragments run in sh, the status is "
+                     "read from /proc")
+class ToolPipelineTest(unittest.TestCase):
+    """gomutants, StrykerJS, Stryker.NET and mutmut start their tool alike: the status of its process, through the
+    runner's progon_tool, says a signal ended it or what it exited with."""
+
+    def run_fragment(self, adapter, raw_options, mode):
+        from progon import script
+        from progon.adapters import gomutants
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        for name in ("repo", "results/progon", "W", "home", "bin"):
+            (directory / name).mkdir(parents=True)
+        stub = directory / "bin" / "tool"
+        stub.write_text(TOOL_STUB)
+        stub.chmod(0o755)
+        (directory / "bin" / "mutmut").symlink_to(stub)
+        options = adapter.validate_options({key: ([str(stub)] if value == "STUB" else value)
+                                            for key, value in raw_options.items()}, lambda key, msg: self.fail(msg))
+        profile = type("P", (), {"options": options, "workdir": ".", "cpu": 1, "memory_mib": 2048})()
+        paths = script.Paths(repo=str(directory / "repo"), results=str(directory / "results"),
+                             scratch=str(directory / "W"))
+        ctx = script.test_context(profile, adapter.name, paths)
+        with mock.patch.object(gomutants, "BINARY", str(stub)):
+            fragment = adapter.test_fragment(profile, {"targets": []}, ctx)
+        text = "\n".join(["set -u", "P=%s" % paths.progon, "W=%s" % paths.scratch, "progon_progress() { cat; }"]
+                         + script.PROGON_TOOL + ["cd %s" % paths.repo, fragment])
+        env = dict(os.environ, PATH="%s:%s" % (directory / "bin", os.environ.get("PATH", "")),
+                   HOME=str(directory / "home"), STUB_MODE=mode)
+        subprocess.run(["sh", "-c", text], env=env, capture_output=True, timeout=120)
+        status = (directory / "results/progon/test-exit.status").read_text().splitlines()
+        return [line.split("\t")[:3] for line in status], (directory / "results/progon/test-exit").read_text().strip()
+
+    def test_each_adapter_records_a_signal_and_an_exit_code_alike(self):
+        adapters = {"gomutants": (GomutantsAdapter(), {}), "stryker-js": (StrykerJsAdapter(), {"command": "STUB"}),
+                    "stryker-net": (StrykerNetAdapter(), {"command": "STUB"}), "mutmut": (MutmutAdapter(), {})}
+        expected = {"signal": ([["main", "signal", "9"]], "137"), "exit": ([["main", "exit", "3"]], "3")}
+        for name, (adapter, raw_options) in adapters.items():
+            for mode, outcome in expected.items():
+                with self.subTest(adapter=name, tool=mode):
+                    self.assertEqual(self.run_fragment(adapter, raw_options, mode), outcome)
 
 
 class InitialTestRunTest(unittest.TestCase):
