@@ -418,7 +418,7 @@ def parse_dump(path, prefix=""):
                 mutants.append(model.new_mutant(
                     item.get("job_id"), prefix + mutation.get("module_path", "?"), operator, status, row or 0,
                     column + 1 if column is not None else None, replacement, reason,
-                    source_line=original if status in ("Survived", "NoCoverage") else None))
+                    source_line=original))  # of every mutant: a survivor is matched by it across runs
     return mutants, filtered
 
 

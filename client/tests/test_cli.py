@@ -317,6 +317,18 @@ class ShowNewSurvivorsTest(ShowMutationCase):
         self.assertTrue(document["comparison_unavailable"])
         self.assertIn("x", self.show("demo-mutation-2", "--survived", "--new"))
 
+    def test_an_earlier_record_without_its_source_line_is_no_proof_the_survivor_is_new(self):
+        # an earlier report kept no source line of a Pending or failed mutant: the same file, mutator and
+        # replacement may be the survivor now
+        for status in ("Pending", "RuntimeError"):
+            with self.subTest(status=status):
+                self.setUp()
+                old = model.new_mutant("x", "a.go", "M", status, 1, replacement="r")
+                previous = {"tool": "t", "mutants": [old, mutant("k", "Killed", source="k")]}
+                now = model.new_mutation("t", [mutant("x", "Survived", source="x")], model.COMPLETE, "final")
+                result = self.classify(previous, now)
+                self.assertEqual((result["mutants"], result["nothing_to_compare"]), ([], ["x"]))
+
     def test_an_identity_two_mutants_share_is_nothing_to_compare(self):
         twins = [mutant("x1", "Survived", source="same"), mutant("x2", "Survived", source="same")]
         previous = model.new_mutation("t", [mutant("x", "Killed", source="same")], model.COMPLETE, "final")

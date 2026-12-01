@@ -620,13 +620,17 @@ def compare_survivors(rows, previous):
     """Each of `rows` (survivors now) by what the previous run measured of the same mutant (survivor_key): `new` (it
     was measured and not a survivor, or it was not there while the previous data was complete), `known` (a survivor
     then), `nothing to compare` (Pending or an error then, absent from incomplete previous data, no previous mutation
-    result, or more than one mutant with that identity). {class: [rows]}."""
+    result, more than one mutant with that identity, or an earlier record of the same file, mutator and replacement
+    without its source line, which may be this one). {class: [rows]}."""
     result = {NEW: [], KNOWN: [], NOTHING_TO_COMPARE: []}
     mutation = (previous or {}).get("mutation")
     before = {}
+    legacy = set()  # (file, mutator, replacement) of earlier records without their source line
     if mutation:
         for mutant in _plan(mutation["mutants"]):
             before.setdefault(survivor_key(mutant), []).append(mutant)
+            if not (mutant.get("sourceLine") or "").strip():
+                legacy.add(survivor_key(mutant)[:3])
     now = {}
     for row in rows:
         now[survivor_key(row)] = now.get(survivor_key(row), 0) + 1
@@ -637,7 +641,8 @@ def compare_survivors(rows, previous):
         if not mutation or now[key] > 1 or len(then) > 1:
             kind = NOTHING_TO_COMPARE
         elif not then:
-            kind = NEW if complete else NOTHING_TO_COMPARE
+            # absent from complete data is new, unless an earlier record without its source line may be this mutant
+            kind = NEW if complete and key[:3] not in legacy else NOTHING_TO_COMPARE
         elif then[0]["status"] in UNDETECTED:
             kind = KNOWN
         elif then[0]["status"] in ("Killed", "Timeout"):
