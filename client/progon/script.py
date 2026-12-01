@@ -237,16 +237,6 @@ MEMORY_LINES = [
 
 # `progon_run CMD...`: CMD in the background, waited for (as run_step does, so a stop acts at once): its exit status.
 PROGON_RUN = [
-    # `progon_wait PID`: `wait PID`, again while a trap only interrupted it (the process still there): its exit status.
-    "progon_wait() {",
-    '  wait "$1" 2>/dev/null',
-    "  progon_wait_rc=$?",
-    '  while [ "$progon_wait_rc" -gt 128 ] && kill -0 "$1" 2>/dev/null; do',
-    '    wait "$1" 2>/dev/null',
-    "    progon_wait_rc=$?",
-    "  done",
-    '  return "$progon_wait_rc"',
-    "}",
     "progon_run() {",
     '  "$@" &',
     "  progon_child=$!",
@@ -257,6 +247,16 @@ PROGON_RUN = [
     "}",
 ]
 PROGON_BOUNDED = [
+    # `progon_wait PID`: `wait PID`, again while a trap only interrupted it (the process still there): its exit status.
+    "progon_wait() {",
+    '  wait "$1" 2>/dev/null',
+    "  progon_wait_rc=$?",
+    '  while [ "$progon_wait_rc" -gt 128 ] && kill -0 "$1" 2>/dev/null; do',
+    '    wait "$1" 2>/dev/null',
+    "    progon_wait_rc=$?",
+    "  done",
+    '  return "$progon_wait_rc"',
+    "}",
     # `progon_bounded DEADLINE CMD...`: CMD in the background, waited for as run_step does, and stopped at DEADLINE
     # (seconds since the epoch, at least one second from now): TERM, then KILL $progon_kill_after (2) s later; its exit
     # status. $W/bounded-stopped tells the caller that the deadline stopped it.
