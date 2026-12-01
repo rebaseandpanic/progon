@@ -1,0 +1,63 @@
+
+event:mutant-tested
+data:{"id":"1","mutatorName":"Equality mutation","description":null,"replacement":"i \u003E n","location":{"end":{"column":30,"line":15},"start":{"column":25,"line":15}},"status":"Killed","statusReason":null,"static":false,"coveredBy":["fc83e1a4-5bc1-a85f-487e-f83b030db95f"],"killedBy":["fc83e1a4-5bc1-a85f-487e-f83b030db95f"],"testsCompleted":null,"duration":null}
+
+
+
+event:mutant-tested
+data:{"id":"16","mutatorName":"Equality mutation","description":null,"replacement":"i \u003E n","location":{"end":{"column":30,"line":13},"start":{"column":25,"line":13}},"status":"Killed","statusReason":null,"static":false,"coveredBy":["4a0eae80-f4a6-41a8-ecb4-67c2cac5907d"],"killedBy":["4a0eae80-f4a6-41a8-ecb4-67c2cac5907d"],"testsCompleted":null,"duration":null}
+
+
+
+event:mutant-tested
+data:{"id":"28","mutatorName":"Equality mutation","description":null,"replacement":"n \u003E 0","location":{"end":{"column":18,"line":28},"start":{"column":13,"line":28}},"status":"Killed","statusReason":null,"static":false,"coveredBy":["82ab23ee-4851-4156-b447-743557c81bf8"],"killedBy":["82ab23ee-4851-4156-b447-743557c81bf8"],"testsCompleted":null,"duration":null}
+
+
+
+event:mutant-tested
+data:{"id":"95","mutatorName":"Equality mutation","description":null,"replacement":"i \u003E n","location":{"end":{"column":30,"line":9},"start":{"column":25,"line":9}},"status":"Killed","statusReason":null,"static":false,"coveredBy":["bc088079-8057-27be-9725-8dae5a9ed15d"],"killedBy":["bc088079-8057-27be-9725-8dae5a9ed15d"],"testsCompleted":null,"duration":null}
+
+
+
+event:mutant-tested
+data:{"id":"2","mutatorName":"Equality mutation","description":null,"replacement":"i \u003C= n","location":{"end":{"column":30,"line":15},"start":{"column":25,"line":15}},"status":"Killed","statusReason":null,"static":false,"coveredBy":["fc83e1a4-5bc1-a85f-487e-f83b030db95f"],"killedBy":["fc83e1a4-5bc1-a85f-487e-f83b030db95f"],"testsCompleted":null,"duration":null}
+
+
+
+event:mutant-tested
+data:{"id":"17","mutatorName":"Equality mutation","description":null,"replacement":"i \u003C= n","location":{"end":{"column":30,"line":13},"start":{"column":25,"line":13}},"status":"Killed","statusReason":null,"static":false,"coveredBy":["4a0eae80-f4a6-41a8-ecb4-67c2cac5907d"],"killedBy":["4a0eae80-f4a6-41a8-ecb4-67c2cac5907d"],"testsCompleted":null,"duration":null}
+
+
+
+event:mutant-tested
+data:{"id":"29","mutatorName":"Equality mutation","description":null,"replacement":"n \u003C= 0","location":{"end":{"column":18,"line":28},"start":{"column":13,"line":28}},"status":"Survived","statusReason":null,"static":false,"coveredBy":["82ab23ee-4851-4156-b447-743557c81bf8"],"killedBy":[],"testsCompleted":null,"duration":null}
+
+
+
+event:mutant-tested
+data:{"id":"96","mutatorName":"Equality mutation","description":null,"replacement":"i \u003C= n","location":{"end":{"column":30,"line":9},"start":{"column":25,"line":9}},"status":"Killed","statusReason":null,"static":false,"coveredBy":["bc088079-8057-27be-9725-8dae5a9ed15d"],"killedBy":["bc088079-8057-27be-9725-8dae5a9ed15d"],"testsCompleted":null,"duration":null}
+
+
+
+event:mutant-tested
+data:{"id":"97","mutatorName":"PostIncrementExpression to PostDecrementExpression mutation","description":null,"replacement":"i--","location":{"end":{"column":35,"line":9},"start":{"column":32,"line":9}},"status":"Timeout","statusReason":null,"static":false,"coveredBy":["bc088079-8057-27be-9725-8dae5a9ed15d"],"killedBy":[],"testsCompleted":null,"duration":null}
+
+
+
+event:mutant-tested
+data:{"id":"18","mutatorName":"PostIncrementExpression to PostDecrementExpression mutation","description":null,"replacement":"i--","location":{"end":{"column":35,"line":13},"start":{"column":32,"line":13}},"status":"Killed","statusReason":null,"static":false,"coveredBy":["4a0eae80-f4a6-41a8-ecb4-67c2cac5907d"],"killedBy":["4a0eae80-f4a6-41a8-ecb4-67c2cac5907d"],"testsCompleted":null,"duration":null}
+
+
+
+event:mutant-tested
+data:{"id":"30","mutatorName":"Negate expression","description":null,"replacement":"!(n \u003C 0)","location":{"end":{"column":18,"line":28},"start":{"column":13,"line":28}},"status":"Killed","statusReason":null,"static":false,"coveredBy":["82ab23ee-4851-4156-b447-743557c81bf8"],"killedBy":["82ab23ee-4851-4156-b447-743557c81bf8"],"testsCompleted":null,"duration":null}
+
+
+
+event:mutant-tested
+data:{"id":"3","mutatorName":"PostIncrementExpression to PostDecrementExpression mutation","description":null,"replacement":"i--","location":{"end":{"column":35,"line":15},"start":{"column":32,"line":15}},"status":"Timeout","statusReason":null,"static":false,"coveredBy":["fc83e1a4-5bc1-a85f-487e-f83b030db95f"],"killedBy":[],"testsCompleted":null,"duration":null}
+
+
+
+event:mutant-tested
+data:{"id":"5","mutatorName":"Arithmetic mutation","description":null,"replacement":"64 * 1024 / 1024","location":{"end":{"column":40,"line":17},"start":{"column":24,"line":17}},"status":"Survived","statusReason":null,"static":false,"coveredBy":["fc83e1a4-

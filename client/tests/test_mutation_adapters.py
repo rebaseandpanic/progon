@@ -20,6 +20,7 @@ import unittest
 from unittest import mock
 from pathlib import Path
 
+from progon import model
 from progon.adapters.gomutants import GomutantsAdapter
 from progon.adapters.mutmut import MutmutAdapter
 from progon.adapters.stryker_js import StrykerJsAdapter
@@ -235,6 +236,236 @@ class GomutantsChannelTest(unittest.TestCase):
         cache, channel, _ = self.run_fragment("gomutants v0.7.4", args=["--cache=own.json"])
         self.assertEqual(cache, ["--cache=own.json"])
         self.assertIn("--cache=own.json", channel)
+
+
+SNET = FIXTURES / "stryker-net-channel"  # dotnet-stryker 5.2.0 (VsTest unless named): the HTML report's live channel
+# The top level: a whole run, 101 mutants, 53 Ignored, 48 tested (40 Killed, 8 Survived), its reader connected late.
+SNET_PLAN = 48
+
+
+class SnetCase(unittest.TestCase):
+    def report(self, fixture=SNET, events="events.sse", json_report=False, log="connect 1\n", start="initial.html"):
+        """A results directory of a run: the first HTML report and the events as the runner keeps them."""
+        from progon.adapters import stryker_net
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        report = directory / "stryker-net"
+        report.mkdir()
+        if start:
+            shutil.copyfile(fixture / start, report / stryker_net.START_HTML)
+        if events:
+            shutil.copyfile(fixture / events, report / stryker_net.EVENTS)
+        if log is not None:
+            (report / stryker_net.CHANNEL_LOG).write_text(log)
+        if json_report:
+            (report / "stryker" / "reports").mkdir(parents=True)
+            shutil.copyfile(fixture / "mutation-report.json", report / "stryker" / "reports" / "mutation-report.json")
+        return report
+
+    def collect(self, report, export=None):
+        return StrykerNetAdapter().collect(report, {}, {"targets": []}, export)[2]
+
+    @staticmethod
+    def statuses(mutation):
+        return {m["id"]: (m["status"], m.get("pendingReason")) for m in mutation["mutants"]}
+
+    @staticmethod
+    def final(fixture=SNET):
+        from progon.adapters.mutation import parse_mte
+        return {m["id"]: (m["status"], None) for m in parse_mte(fixture / "mutation-report.json")}
+
+
+class SnetLiveTest(SnetCase):
+    """What a run that died before its JSON report left: the first HTML report and its events (D6)."""
+
+    def test_the_json_report_goes_first(self):
+        report = self.report(json_report=True)
+        events = (report / "stryker-net-events.txt").read_text().replace('"status":"Killed"', '"status":"Survived"')
+        (report / "stryker-net-events.txt").write_text(events)
+        mutation = self.collect(report)
+        self.assertEqual(self.statuses(mutation), self.final())
+
+    def test_the_first_report_with_every_event_gives_the_tool_s_statuses(self):
+        # the reader connected late: Stryker.NET kept the events until then
+        mutation = self.collect(self.report())
+        self.assertEqual(self.statuses(mutation), self.final())
+        self.assertEqual((mutation["completeness"], mutation["plan_size"], mutation["source"]),
+                         ("complete", SNET_PLAN, "per-mutant"))
+        self.assertEqual(SNET_PLAN, len([m for m in mutation["mutants"] if m["status"] != "Ignored"]))
+
+    def test_a_last_report_without_the_json_is_partial_with_the_reason(self):
+        mutation = self.collect(self.report(start="overwritten.html", events=None))
+        self.assertEqual(self.statuses(mutation), self.final())
+        self.assertEqual(mutation["completeness"], "partial")
+        self.assertIn("JSON report is missing", mutation["incomplete_reason"])
+
+    def test_an_event_cut_off_loses_its_mutant_s_result_and_one_without_an_id_is_unreadable(self):
+        fixture = SNET / "oom-vstest"
+        report = self.report(fixture, events="events-truncated.sse")  # 12 whole events, the 13th (id 5) cut
+        mutation = self.collect(report)
+        statuses = self.statuses(mutation)
+        self.assertEqual(statuses["5"], ("Pending", "result lost"))
+        final = self.final(fixture)
+        measured = {k for k, v in statuses.items() if v[0] in ("Killed", "Survived", "Timeout")}
+        self.assertEqual(len(measured), 12)  # one per whole event, each as the tool's report has it
+        self.assertEqual({k: statuses[k] for k in measured}, {k: final[k] for k in measured})
+        with open(report / "stryker-net-events.txt", "a") as handle:
+            handle.write("\n\n\r\nevent:mutant-tested\r\ndata:{\"mutatorName\":")  # cut before its id
+        self.assertEqual(self.collect(report)["unreadable"], 1)
+
+    def test_repeated_ids_in_the_first_report_leave_only_a_count(self):
+        from progon.adapters import stryker_net
+        report = self.report()
+        text = (report / stryker_net.START_HTML).read_text()
+        index = text.index("app.report = ") + len("app.report = ")
+        document, end = json.JSONDecoder().raw_decode(text, index)
+        first = next(iter(document["files"].values()))
+        first["mutants"].append(dict(first["mutants"][0]))
+        (report / stryker_net.START_HTML).write_text(text[:index] + json.dumps(document) + text[end:])
+        mutation = self.collect(report)
+        self.assertEqual((mutation["completeness"], mutation["mutants"]), ("counter", []))
+        self.assertIn("repeat", mutation["incomplete_reason"])
+
+    def test_a_first_report_that_changed_while_read_is_partial(self):
+        from progon.adapters.base import Export
+        marker = {"declared": [], "exported": 0, "skipped": [], "limit_hit": None, "failed": None,
+                  "changed": ["results/stryker-net/stryker-net-start.html"]}
+        mutation = self.collect(self.report(), Export(sent=True, marker=marker))
+        self.assertEqual(mutation["completeness"], "partial")
+        self.assertIn("changed while it was read", mutation["incomplete_reason"])
+
+    def test_a_death_before_the_first_mutant_measured_none_of_a_known_plan(self):
+        report = self.report(events=None)
+        (report / "stryker-net-events.txt").write_text("")
+        mutation = self.collect(report)
+        counts = model.measured_counts(mutation)
+        self.assertEqual((counts["measured"], counts["plan_size"]), (0, SNET_PLAN))
+        self.assertEqual(counts["pending_reasons"], {"not reached": SNET_PLAN})
+
+
+class SnetChannelStateTest(SnetCase):
+    """Not reached only with the channel whole from its start; else result lost, partial, the reason."""
+
+    def test_a_whole_channel_makes_a_mutant_without_its_event_not_reached(self):
+        mutation = self.collect(self.report(SNET / "channel-drop"))  # the first 5 events
+        pending = {v for v in self.statuses(mutation).values() if v[0] == "Pending"}
+        self.assertEqual(pending, {("Pending", "not reached")})
+
+    def test_a_broken_or_never_made_connection_loses_the_results_without_an_event(self):
+        for log in ("connect 1\nexit 0 9\nconnect 19\n", None):
+            with self.subTest(log=log):
+                mutation = self.collect(self.report(SNET / "channel-drop", log=log))
+                pending = {v for v in self.statuses(mutation).values() if v[0] == "Pending"}
+                self.assertEqual(pending, {("Pending", "result lost")})
+                self.assertEqual(mutation["completeness"], "partial")
+                self.assertIn("late or broken", mutation["incomplete_reason"])
+
+    def test_a_broken_channel_of_a_run_that_ended_takes_the_json_report(self):
+        mutation = self.collect(self.report(log="connect 1\nexit 0 9\nconnect 19\n", json_report=True))
+        self.assertEqual(self.statuses(mutation), self.final())
+        self.assertEqual(model.completeness(mutation), "complete")
+
+    def test_without_curl_a_run_that_died_leaves_the_counter_and_one_line(self):
+        report = self.report(start=None, events=None, log=None)
+        (report / "progon-channel.txt").write_text("disabled: curl is not in the image\n")
+        (report.parent / "progon").mkdir()
+        (report.parent / "progon" / "mutants.tsv").write_text("12\t48\t\n")
+        mutation = self.collect(report)
+        self.assertEqual((mutation["completeness"], mutation["done"], mutation["plan_size"]), ("counter", 12, 48))
+        self.assertIn("curl is not in the image", mutation["incomplete_reason"])
+        self.assertFalse(mutation.get("notes"))  # the reason is the one line
+        (report.parent / "progon" / "mutants.tsv").unlink()
+        self.assertIsNone(self.collect(report))
+
+
+class SnetChannelChoiceTest(unittest.TestCase):
+    """Only a known version and no reporters of the project's own: the project's own reporters are left as they are, and the run is as before, with one line."""
+
+    def fragment(self, command=("dotnet", "stryker"), args=(), config=None):
+        from progon.script import Paths, test_context
+        options = StrykerNetAdapter().validate_options({"command": list(command), "args": list(args)},
+                                                       lambda key, msg: self.fail(msg))
+        profile = type("P", (), {"options": options, "workdir": ".", "cpu": 1, "memory_mib": 2048})()
+        selection = {"targets": []}
+        if config:
+            selection["config_channel"] = config
+        return StrykerNetAdapter().test_fragment(profile, selection, test_context(profile, "stryker-net", Paths()))
+
+    def test_the_project_s_reporters_turn_the_channel_off_and_stay(self):
+        cases = {"--reporter in args": dict(args=["--reporter", "cleartext"]),
+                 "--open-report in args": dict(args=["--open-report:html"]),
+                 "-r in the command": dict(command=["dotnet", "stryker", "-r", "markdown"]),
+                 "reporters in the config": dict(config={"reporters": True}),
+                 "open-report in the config": dict(config={"open_report": True}),
+                 "another command": dict(command=["dotnet", "tool", "run", "dotnet-stryker"])}
+        for name, case in cases.items():
+            with self.subTest(case=name):
+                fragment = self.fragment(**case)
+                self.assertIn("disabled: ", fragment)
+                self.assertNotIn("--open-report:html\"", fragment)
+                self.assertNotIn("curl -sN", fragment)
+                for given in case.get("args", []):
+                    self.assertIn(given, fragment)
+
+    def test_a_full_report_with_the_channel_off_keeps_its_result_and_says_so_once(self):
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        (directory / "stryker" / "reports").mkdir(parents=True)
+        shutil.copyfile(SNET / "mutation-report.json", directory / "stryker" / "reports" / "mutation-report.json")
+        (directory / "progon-channel.txt").write_text("disabled: the profile's command line sets --reporter\n")
+        mutation = StrykerNetAdapter().collect(directory, {}, {"targets": []})[2]
+        self.assertEqual(len(mutation["mutants"]), 101)
+        self.assertEqual(len([n for n in mutation["notes"] if "--reporter" in n]), 1)
+
+
+class SnetTesthostTest(SnetCase):
+    """A crashed test host is seen, never proven a kill for memory of one mutant's attempt (the spike's
+    branch "no"): the statuses stay, the run warns; a managed heap that runs out stays Killed."""
+
+    def run_report(self, fixture, logs=()):
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        (directory / "stryker" / "reports").mkdir(parents=True)
+        (directory / "stryker" / "logs").mkdir()
+        shutil.copyfile(fixture / "mutation-report.json", directory / "stryker" / "reports" / "mutation-report.json")
+        for name in logs:
+            shutil.copyfile(fixture / name, directory / "stryker" / "logs" / Path(name).name)
+        return StrykerNetAdapter().collect(directory, {}, {"targets": []})[2]
+
+    def test_a_vstest_crash_keeps_the_timeouts_and_warns(self):
+        mutation = self.run_report(SNET / "oom-vstest", logs=["logs/vstest-runner-0.txt"])
+        statuses = self.statuses(mutation)
+        # 3 and 9 ran their test host out of memory, 97 shared a group with 3; 18 and 28 threw OutOfMemoryException
+        self.assertEqual([statuses[k][0] for k in ("3", "9", "97", "18", "28")],
+                         ["Timeout", "Timeout", "Timeout", "Killed", "Killed"])
+        self.assertTrue(mutation["unbound_signal"])
+        self.assertFalse(mutation.get("bound_kernel_oom"))
+        self.assertNotIn("Pending", {v[0] for v in statuses.values()})
+
+    def test_an_mtp_crash_keeps_its_runtime_errors_and_warns(self):
+        mutation = self.run_report(SNET / "oom-mtp")
+        self.assertEqual([self.statuses(mutation)[k][0] for k in ("3", "9")], ["RuntimeError", "RuntimeError"])
+        self.assertTrue(mutation["unbound_signal"])
+
+    def test_a_managed_heap_out_of_memory_stays_killed_without_a_warning(self):
+        heap = SNET / "managed-heap"
+        mutation = self.run_report(heap, logs=sorted(p.name for p in heap.glob("Runner*.txt")))
+        self.assertEqual([self.statuses(mutation)[k][0] for k in ("18", "28")], ["Killed", "Killed"])
+        self.assertFalse(mutation.get("unbound_signal"))
+
+    def test_the_kept_baseline_report_keeps_only_what_was_measured(self):
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        path = directory / "stryker-net-baseline.json"
+        shutil.copyfile(SNET / "mutation-report.json", path)
+        mutants = [{"id": "1", "status": "Pending"}, {"id": "2", "status": "Killed"}]
+        self.assertEqual(StrykerNetAdapter().drop_unmeasured_state("stryker-net-baseline.json", path, mutants), "ok")
+        kept = {m["id"] for f in json.loads(path.read_text())["files"].values() for m in f["mutants"]}
+        self.assertNotIn("1", kept)
+        self.assertIn("2", kept)
+        path.write_text('{"files": []}')
+        self.assertEqual(StrykerNetAdapter().drop_unmeasured_state("stryker-net-baseline.json", path, mutants),
+                         "failed")
 
 
 class StrykerJsTest(unittest.TestCase):

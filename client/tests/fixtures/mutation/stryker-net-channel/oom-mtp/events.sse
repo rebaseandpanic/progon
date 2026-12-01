@@ -1,0 +1,150 @@
+
+event:mutant-tested
+data:{"id":"1","mutatorName":"Equality mutation","description":null,"replacement":"i \u003E n","location":{"end":{"column":30,"line":15},"start":{"column":25,"line":15}},"status":"Killed","statusReason":null,"static":false,"coveredBy":["Calc.MtpTests.NumbersTests.1.1.Fill.1.1.0"],"killedBy":["Calc.MtpTests.NumbersTests.1.1.Fill.1.1.0"],"testsCompleted":null,"duration":null}
+
+
+
+event:mutant-tested
+data:{"id":"2","mutatorName":"Equality mutation","description":null,"replacement":"i \u003C= n","location":{"end":{"column":30,"line":15},"start":{"column":25,"line":15}},"status":"Killed","statusReason":null,"static":false,"coveredBy":["Calc.MtpTests.NumbersTests.1.1.Fill.1.1.0"],"killedBy":["Calc.MtpTests.NumbersTests.1.1.Fill.1.1.0"],"testsCompleted":null,"duration":null}
+
+
+
+event:mutant-tested
+data:{"id":"3","mutatorName":"PostIncrementExpression to PostDecrementExpression mutation","description":null,"replacement":"i--","location":{"end":{"column":35,"line":15},"start":{"column":32,"line":15}},"status":"RuntimeError","statusReason":"The test host crashed or became unreachable while testing this mutant","static":false,"coveredBy":["Calc.MtpTests.NumbersTests.1.1.Fill.1.1.0"],"killedBy":[],"testsCompleted":null,"duration":null}
+
+
+
+event:mutant-tested
+data:{"id":"5","mutatorName":"Arithmetic mutation","description":null,"replacement":"64 * 1024 / 1024","location":{"end":{"column":40,"line":17},"start":{"column":24,"line":17}},"status":"Survived","statusReason":null,"static":false,"coveredBy":["Calc.MtpTests.NumbersTests.1.1.Fill.1.1.0"],"killedBy":[],"testsCompleted":null,"duration":null}
+
+
+
+event:mutant-tested
+data:{"id":"6","mutatorName":"Arithmetic mutation","description":null,"replacement":"64 / 1024","location":{"end":{"column":33,"line":17},"start":{"column":24,"line":17}},"status":"Survived","statusReason":null,"static":false,"coveredBy":["Calc.MtpTests.NumbersTests.1.1.Fill.1.1.0"],"killedBy":[],"testsCompleted":null,"duration":null}
+
+
+
+event:mutant-tested
+data:{"id":"7","mutatorName":"Equality mutation","description":null,"replacement":"j \u003E size","location":{"end":{"column":37,"line":19},"start":{"column":29,"line":19}},"status":"Survived","statusReason":null,"static":false,"coveredBy":["Calc.MtpTests.NumbersTests.1.1.Fill.1.1.0"],"killedBy":[],"testsCompleted":null,"duration":null}
+
+
+
+event:mutant-tested
+data:{"id":"8","mutatorName":"Equality mutation","description":null,"replacement":"j \u003C= size","location":{"end":{"column":37,"line":19},"start":{"column":29,"line":19}},"status":"Survived","statusReason":null,"static":false,"coveredBy":["Calc.MtpTests.NumbersTests.1.1.Fill.1.1.0"],"killedBy":[],"testsCompleted":null,"duration":null}
+
+
+
+event:mutant-tested
+data:{"id":"9","mutatorName":"AddAssignmentExpression to SubtractAssignmentExpression mutation","description":null,"replacement":"j -= 4096","location":{"end":{"column":48,"line":19},"start":{"column":39,"line":19}},"status":"RuntimeError","statusReason":"The test host crashed or became unreachable while testing this mutant","static":false,"coveredBy":["Calc.MtpTests.NumbersTests.1.1.Fill.1.1.0"],"killedBy":[],"testsCompleted":null,"duration":null}
+
+
+
+event:mutant-tested
+data:{"id":"11","mutatorName":"Statement mutation","description":null,"replacement":";","location":{"end":{"column":48,"line":21},"start":{"column":17,"line":21}},"status":"Survived","statusReason":null,"static":false,"coveredBy":["Calc.MtpTests.NumbersTests.1.1.Fill.1.1.0"],"killedBy":[],"testsCompleted":null,"duration":null}
+
+
+
+event:mutant-tested
+data:{"id":"12","mutatorName":"Statement mutation","description":null,"replacement":";","location":{"end":{"column":31,"line":23},"start":{"column":13,"line":23}},"status":"Killed","statusReason":null,"static":false,"coveredBy":["Calc.MtpTests.NumbersTests.1.1.Fill.1.1.0"],"killedBy":["Calc.MtpTests.NumbersTests.1.1.Fill.1.1.0"],"testsCompleted":null,"duration":null}
+
+
+
+event:mutant-tested
+data:{"id":"14","mutatorName":"Statement mutation","description":null,"replacement":";","location":{"end":{"column":40,"line":27},"start":{"column":13,"line":27}},"status":"Survived","statusReason":null,"static":false,"coveredBy":["Calc.MtpTests.NumbersTests.1.1.Fill.1.1.0"],"killedBy":[],"testsCompleted":null,"duration":null}
+
+
+
+event:mutant-tested
+data:{"id":"16","mutatorName":"Equality mutation","description":null,"replacement":"i \u003E n","location":{"end":{"column":30,"line":13},"start":{"column":25,"line":13}},"status":"Killed","statusReason":null,"static":false,"coveredBy":["Calc.MtpTests.NumbersTests.1.1.Keep.1.1.0"],"killedBy":["Calc.MtpTests.NumbersTests.1.1.Keep.1.1.0"],"testsCompleted":null,"duration":null}
+
+
+
+event:mutant-tested
+data:{"id":"17","mutatorName":"Equality mutation","description":null,"replacement":"i \u003C= n","location":{"end":{"column":30,"line":13},"start":{"column":25,"line":13}},"status":"Killed","statusReason":null,"static":false,"coveredBy":["Calc.MtpTests.NumbersTests.1.1.Keep.1.1.0"],"killedBy":["Calc.MtpTests.NumbersTests.1.1.Keep.1.1.0"],"testsCompleted":null,"duration":null}
+
+
+
+event:mutant-tested
+data:{"id":"18","mutatorName":"PostIncrementExpression to PostDecrementExpression mutation","description":null,"replacement":"i--","location":{"end":{"column":35,"line":13},"start":{"column":32,"line":13}},"status":"Killed","statusReason":null,"static":false,"coveredBy":["Calc.MtpTests.NumbersTests.1.1.Keep.1.1.0"],"killedBy":["Calc.MtpTests.NumbersTests.1.1.Keep.1.1.0"],"testsCompleted":null,"duration":null}
+
+
+
+event:mutant-tested
+data:{"id":"20","mutatorName":"Arithmetic mutation","description":null,"replacement":"64 * 1024 / 1024","location":{"end":{"column":46,"line":15},"start":{"column":30,"line":15}},"status":"Survived","statusReason":null,"static":false,"coveredBy":["Calc.MtpTests.NumbersTests.1.1.Keep.1.1.0"],"killedBy":[],"testsCompleted":null,"duration":null}
+
+
+
+event:mutant-tested
+data:{"id":"21","mutatorName":"Arithmetic mutation","description":null,"replacement":"64 / 1024","location":{"end":{"column":39,"line":15},"start":{"column":30,"line":15}},"status":"Survived","statusReason":null,"static":false,"coveredBy":["Calc.MtpTests.NumbersTests.1.1.Keep.1.1.0"],"killedBy":[],"testsCompleted":null,"duration":null}
+
+
+
+event:mutant-tested
+data:{"id":"22","mutatorName":"Equality mutation","description":null,"replacement":"j \u003E a.Length","location":{"end":{"column":41,"line":16},"start":{"column":29,"line":16}},"status":"Survived","statusReason":null,"static":false,"coveredBy":["Calc.MtpTests.NumbersTests.1.1.Keep.1.1.0"],"killedBy":[],"testsCompleted":null,"duration":null}
+
+
+
+event:mutant-tested
+data:{"id":"23","mutatorName":"Equality mutation","description":null,"replacement":"j \u003C= a.Length","location":{"end":{"column":41,"line":16},"start":{"column":29,"line":16}},"status":"Killed","statusReason":null,"static":false,"coveredBy":["Calc.MtpTests.NumbersTests.1.1.Keep.1.1.0"],"killedBy":["Calc.MtpTests.NumbersTests.1.1.Keep.1.1.0"],"testsCompleted":null,"duration":null}
+
+
+
+event:mutant-tested
+data:{"id":"24","mutatorName":"AddAssignmentExpression to SubtractAssignmentExpression mutation","description":null,"replacement":"j -= 4096","location":{"end":{"column":52,"line":16},"start":{"column":43,"line":16}},"status":"Killed","statusReason":null,"static":false,"coveredBy":["Calc.MtpTests.NumbersTests.1.1.Keep.1.1.0"],"killedBy":["Calc.MtpTests.NumbersTests.1.1.Keep.1.1.0"],"testsCompleted":null,"duration":null}
+
+
+
+event:mutant-tested
+data:{"id":"25","mutatorName":"Block removal mutation","description":null,"replacement":"{}","location":{"end":{"column":14,"line":19},"start":{"column":13,"line":17}},"status":"Survived","statusReason":null,"static":false,"coveredBy":["Calc.MtpTests.NumbersTests.1.1.Keep.1.1.0"],"killedBy":[],"testsCompleted":null,"duration":null}
+
+
+
+event:mutant-tested
+data:{"id":"26","mutatorName":"Statement mutation","description":null,"replacement":";","location":{"end":{"column":27,"line":20},"start":{"column":13,"line":20}},"status":"Killed","statusReason":null,"static":false,"coveredBy":["Calc.MtpTests.NumbersTests.1.1.Keep.1.1.0"],"killedBy":["Calc.MtpTests.NumbersTests.1.1.Keep.1.1.0"],"testsCompleted":null,"duration":null}
+
+
+
+event:mutant-tested
+data:{"id":"28","mutatorName":"Equality mutation","description":null,"replacement":"n \u003E 0","location":{"end":{"column":18,"line":28},"start":{"column":13,"line":28}},"status":"Killed","statusReason":null,"static":false,"coveredBy":["Calc.MtpTests.NumbersTests.1.1.Guard.1.1.0"],"killedBy":["Calc.MtpTests.NumbersTests.1.1.Guard.1.1.0"],"testsCompleted":null,"duration":null}
+
+
+
+event:mutant-tested
+data:{"id":"29","mutatorName":"Equality mutation","description":null,"replacement":"n \u003C= 0","location":{"end":{"column":18,"line":28},"start":{"column":13,"line":28}},"status":"Survived","statusReason":null,"static":false,"coveredBy":["Calc.MtpTests.NumbersTests.1.1.Guard.1.1.0"],"killedBy":[],"testsCompleted":null,"duration":null}
+
+
+
+event:mutant-tested
+data:{"id":"30","mutatorName":"Negate expression","description":null,"replacement":"!(n \u003C 0)","location":{"end":{"column":18,"line":28},"start":{"column":13,"line":28}},"status":"Killed","statusReason":null,"static":false,"coveredBy":["Calc.MtpTests.NumbersTests.1.1.Guard.1.1.0"],"killedBy":["Calc.MtpTests.NumbersTests.1.1.Guard.1.1.0"],"testsCompleted":null,"duration":null}
+
+
+
+event:mutant-tested
+data:{"id":"95","mutatorName":"Equality mutation","description":null,"replacement":"i \u003E n","location":{"end":{"column":30,"line":9},"start":{"column":25,"line":9}},"status":"Killed","statusReason":null,"static":false,"coveredBy":["Calc.MtpTests.NumbersTests.1.1.Count.1.1.0"],"killedBy":["Calc.MtpTests.NumbersTests.1.1.Count.1.1.0"],"testsCompleted":null,"duration":null}
+
+
+
+event:mutant-tested
+data:{"id":"96","mutatorName":"Equality mutation","description":null,"replacement":"i \u003C= n","location":{"end":{"column":30,"line":9},"start":{"column":25,"line":9}},"status":"Killed","statusReason":null,"static":false,"coveredBy":["Calc.MtpTests.NumbersTests.1.1.Count.1.1.0"],"killedBy":["Calc.MtpTests.NumbersTests.1.1.Count.1.1.0"],"testsCompleted":null,"duration":null}
+
+
+
+event:mutant-tested
+data:{"id":"97","mutatorName":"PostIncrementExpression to PostDecrementExpression mutation","description":null,"replacement":"i--","location":{"end":{"column":35,"line":9},"start":{"column":32,"line":9}},"status":"Killed","statusReason":null,"static":false,"coveredBy":["Calc.MtpTests.NumbersTests.1.1.Count.1.1.0"],"killedBy":["Calc.MtpTests.NumbersTests.1.1.Count.1.1.0"],"testsCompleted":null,"duration":null}
+
+
+
+event:mutant-tested
+data:{"id":"99","mutatorName":"Statement mutation","description":null,"replacement":";","location":{"end":{"column":17,"line":11},"start":{"column":13,"line":11}},"status":"Killed","statusReason":null,"static":false,"coveredBy":["Calc.MtpTests.NumbersTests.1.1.Count.1.1.0"],"killedBy":["Calc.MtpTests.NumbersTests.1.1.Count.1.1.0"],"testsCompleted":null,"duration":null}
+
+
+
+event:mutant-tested
+data:{"id":"100","mutatorName":"PostIncrementExpression to PostDecrementExpression mutation","description":null,"replacement":"c--","location":{"end":{"column":16,"line":11},"start":{"column":13,"line":11}},"status":"Killed","statusReason":null,"static":false,"coveredBy":["Calc.MtpTests.NumbersTests.1.1.Count.1.1.0"],"killedBy":["Calc.MtpTests.NumbersTests.1.1.Count.1.1.0"],"testsCompleted":null,"duration":null}
+
+
+
+event:finished
+data:""
+
+

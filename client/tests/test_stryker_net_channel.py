@@ -1,0 +1,119 @@
+"""Stryker.NET's live channel in the runner: the generated fragment in sh, with stand-ins for `dotnet` and `curl`.
+
+The stand-in `dotnet` answers `tool list --local` with $STUB_VERSION and, as `dotnet stryker`, records its arguments
+and where `xdg-open` is found, writes the first HTML report of a real run (with the address of its events) where the
+HTML reporter writes it, waits until the events were read and dies without its JSON report. The stand-in `curl` sends
+the events of that real run and stays connected, as the report's server does.
+"""
+
+import os
+import shutil
+import subprocess
+import tempfile
+import textwrap
+import unittest
+from pathlib import Path
+
+from progon import script
+from progon.adapters import stryker_net
+from progon.adapters.stryker_net import StrykerNetAdapter
+
+CHANNEL = Path(__file__).parent / "fixtures" / "mutation" / "stryker-net-channel"
+
+DOTNET = textwrap.dedent("""\
+    #!/bin/sh
+    if [ "$1" = tool ]; then
+      printf 'Package Id          Version      Commands           Manifest\\n'
+      printf 'dotnet-stryker      %s       dotnet-stryker     /work/repo/.config/dotnet-tools.json\\n' "$STUB_VERSION"
+      exit 0
+    fi
+    printf '%s\\n' "$@" > "$STUB_SEEN/argv"
+    command -v xdg-open > "$STUB_SEEN/xdg-open" || echo none > "$STUB_SEEN/xdg-open"
+    out=
+    prev=
+    for a in "$@"; do [ "$prev" = --output ] && out=$a; prev=$a; done
+    mkdir -p "$out/reports"
+    cp "$STUB_HTML" "$out/reports/mutation-report.html"
+    case " $* " in *" --open-report:html "*) ;; *) exit 0 ;; esac
+    i=0
+    while [ ! -s "$STUB_EVENTS_READ" ] && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+    sleep 0.5
+    kill -KILL $$
+    """)
+
+CURL = textwrap.dedent("""\
+    #!/bin/sh
+    cat "$STUB_EVENTS"
+    exec sleep 60
+    """)
+
+
+@unittest.skipUnless(shutil.which("sh") and shutil.which("awk"), "the fragment runs in sh")
+class ChannelRunnerTest(unittest.TestCase):
+    def run_fragment(self, version="5.2.0", curl=True):
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        for name in ("repo", "results/progon", "W", "bin", "seen"):
+            (directory / name).mkdir(parents=True)
+        for name, text in (("dotnet", DOTNET), ("curl", CURL)) if curl else (("dotnet", DOTNET),):
+            (directory / "bin" / name).write_text(text)
+            (directory / "bin" / name).chmod(0o755)
+        # the image's programs the runner uses, each by itself: a `curl` next to them would be found too
+        (directory / "sys").mkdir()
+        for program in ("sh", "awk", "sed", "grep", "head", "cat", "cp", "mkdir", "mv", "date", "sleep", "chmod",
+                        "rm", "tr"):
+            found = shutil.which(program)
+            if found:
+                (directory / "sys" / program).symlink_to(found)
+        tools = [str(directory / "bin"), str(directory / "sys")]
+        options = StrykerNetAdapter().validate_options({}, lambda _key, msg: self.fail(msg))
+        profile = type("P", (), {"options": options, "workdir": ".", "cpu": 1, "memory_mib": 2048})()
+        paths = script.Paths(repo=str(directory / "repo"), results=str(directory / "results"),
+                             scratch=str(directory / "W"))
+        ctx = script.test_context(profile, "stryker-net", paths)
+        fragment = StrykerNetAdapter().test_fragment(profile, {"targets": []}, ctx)
+        text = "\n".join(["set -u", "P=%s" % paths.progon, "W=%s" % paths.scratch, "progon_progress() { cat; }"]
+                         + script.PROGON_TOOL + ["cd %s" % paths.repo, fragment,
+                                                 'command -v xdg-open > "%s/xdg-open-after" || '
+                                                 'echo none > "%s/xdg-open-after"' % (directory / "seen",
+                                                                                      directory / "seen")])
+        report = directory / "results" / "stryker-net"
+        env = {"PATH": os.pathsep.join(tools), "HOME": str(directory), "STUB_VERSION": version,
+               "STUB_SEEN": str(directory / "seen"), "STUB_HTML": str(CHANNEL / "initial.html"),
+               "STUB_EVENTS": str(CHANNEL / "events.sse"),
+               "STUB_EVENTS_READ": str(report / stryker_net.EVENTS)}
+        subprocess.run(["sh", "-c", text], env=env, capture_output=True, timeout=120)
+        return directory, report
+
+    def test_a_known_version_gets_the_html_reporter_the_stub_and_the_events_collect_reads(self):
+        directory, report = self.run_fragment()
+        argv = (directory / "seen" / "argv").read_text().splitlines()
+        self.assertEqual(argv[argv.index("--reporter", argv.index("progress")) + 1], "html")
+        self.assertIn("--open-report:html", argv)
+        self.assertEqual((report / "progon-channel.txt").read_text().strip(), "enabled")
+        # the stub is on Stryker.NET's PATH only
+        self.assertEqual((directory / "seen" / "xdg-open").read_text().strip(),
+                         str(directory / "W" / "progon-bin" / "xdg-open"))
+        self.assertEqual((directory / "seen" / "xdg-open-after").read_text().strip(), "none")
+        mutation = StrykerNetAdapter().collect(report, {}, {"targets": []})[2]
+        statuses = {m["status"] for m in mutation["mutants"]}
+        self.assertNotIn("Pending", statuses)  # every event of the run was read
+        self.assertEqual(mutation["source"], "per-mutant")
+
+    def test_another_version_runs_as_before_and_says_so(self):
+        directory, report = self.run_fragment(version="5.3.0")
+        argv = (directory / "seen" / "argv").read_text().splitlines()
+        self.assertNotIn("html", argv)
+        self.assertNotIn("--open-report:html", argv)
+        self.assertTrue((report / "progon-channel.txt").read_text().startswith("disabled: dotnet-stryker 5.3.0 "))
+        self.assertFalse((report / stryker_net.START_HTML).exists())
+
+    def test_without_curl_the_run_is_as_before_and_says_so(self):
+        directory, report = self.run_fragment(curl=False)
+        argv = (directory / "seen" / "argv").read_text().splitlines()
+        self.assertNotIn("--open-report:html", argv)
+        self.assertEqual((report / "progon-channel.txt").read_text().strip(), "disabled: curl is not in the image")
+
+
+if __name__ == "__main__":
+    unittest.main()
