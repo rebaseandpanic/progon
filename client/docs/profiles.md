@@ -1110,7 +1110,9 @@ Notes per tool:
   `args` is the project's, and progon adds none (one line too). Live progress counts only the mutants
   tested in this run, not the outcomes taken from the cache.
 - gomutants, a run that dies: the results come from the Stryker report, else gomutants' own report (`-o`; both are
-  written on SIGTERM, the unmeasured mutants `Pending`), else the run's cache (after a SIGKILL: gomutants writes it
+  written on SIGTERM, the unmeasured mutants `Pending`), else the run's cache (with `--full --baseline` the kept
+  cache it updated, without the entries it was given: a reused result is counted in R, from the console, not listed;
+  progon reads either only from a version it knows, v0.7.3 or v0.7.4) (after a SIGKILL: gomutants writes it
   every 10 s, so the last batch may be missing: a mutant of a `[N/M] STATUS file:line:col` console line with no
   cache entry is `Pending`, `result lost`; the plan's other mutants are counted as not measured, unlisted; M is the
   `N found` of the console), else the live counter (K of M, no mutant).

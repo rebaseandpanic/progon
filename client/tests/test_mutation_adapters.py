@@ -58,7 +58,7 @@ class GomutantsPartialCase(unittest.TestCase):
     def copy(self, fixture, without=()):
         directory = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, directory)
-        report = directory / "gomutants"
+        report = directory / "results" / "gomutants"  # as in a run directory: results/, src/ next to it
         shutil.copytree(fixture, report)
         for name in without:
             (report / name).unlink()
@@ -185,6 +185,27 @@ class GomutantsSourcesTest(GomutantsPartialCase):
                 self.assertEqual(mutation["completeness"], "partial")
                 self.assertIn(name, mutation["incomplete_reason"])
 
+    def test_a_baseline_run_that_died_reads_its_entries_of_the_kept_cache(self):
+        # results/progon/state/gomutants-cache.json: five entries restored from the last run (reused, so not on the
+        # console), thirteen this run wrote
+        report = self.copy(GOMUTANTS_SIGTERM, without=["mutation.json", "gomutants.json", "gomutants-run-cache.json"])
+        cache = json.loads((GOMUTANTS_SIGTERM / "gomutants-run-cache.json").read_text())
+        restored = dict(cache, entries=cache["entries"][:5])
+        (report.parent / "progon" / "state").mkdir(parents=True)
+        (report.parent / "progon" / "state" / "gomutants-cache.json").write_text(json.dumps(cache))
+        snapshot = report.parent.parent / "src" / ".progon-run" / "state"
+        snapshot.mkdir(parents=True)
+        (snapshot / "gomutants-cache.json").write_text(json.dumps(restored))
+        places = {"%s:%d:%d " % (e["rel_file"], e["line"], e["col"]) for e in restored["entries"]}
+        lines = (report / "stream.log").read_text().splitlines(keepends=True)
+        (report / "stream.log").write_text("".join(l for l in lines if not any(p in l for p in places)))
+        (report / "progon-channel.txt").write_text("enabled\n")
+        mutation = GomutantsAdapter().collect(report, {}, {"targets": [], "baseline": True})[2]
+        self.assertEqual((mutation["source"], mutation["completeness"]), ("per-mutant", "partial"))
+        self.assertEqual(len([m for m in mutation["mutants"] if m["status"] != "Pending"]), 13)
+        self.assertEqual(mutation["plan_size"], 44)
+        self.assertIsNone(mutation["reused"])  # the console does not say how many were reused
+
     def test_r_is_what_gomutants_took_from_its_cache(self):
         report = self.copy(GOMUTANTS_SIGTERM)
         (report / "progon-channel.txt").write_text("enabled\n")
@@ -241,7 +262,7 @@ class GomutantsChannelTest(unittest.TestCase):
         printf '%s\\n' "$@" > "$STUB_ARGS"
         """)
 
-    def run_fragment(self, version, args=()):
+    def run_fragment(self, version, args=(), state=None):
         from progon import script
         from progon.adapters import gomutants
         directory = Path(tempfile.mkdtemp())
@@ -255,7 +276,7 @@ class GomutantsChannelTest(unittest.TestCase):
         profile = type("P", (), {"options": options, "workdir": ".", "cpu": 1, "memory_mib": 2048})()
         paths = script.Paths(repo=str(directory / "repo"), results=str(directory / "results"),
                              scratch=str(directory / "W"))
-        ctx = script.test_context(profile, "gomutants", paths)
+        ctx = script.test_context(profile, "gomutants", paths, state_dir=state and str(directory / state))
         with mock.patch.object(gomutants, "BINARY", str(stub)):
             fragment = GomutantsAdapter().test_fragment(profile, {"targets": ["./..."]}, ctx)
         text = "\n".join(["set -u", "P=%s" % paths.progon, "W=%s" % paths.scratch, "progon_progress() { cat; }"]
@@ -281,6 +302,13 @@ class GomutantsChannelTest(unittest.TestCase):
         mutation = GomutantsAdapter().collect(report, {}, {"targets": []})[2]
         self.assertEqual(len(mutation["mutants"]), 44)  # the tool's whole report as before
         self.assertEqual(len([n for n in mutation["notes"] if "v0.8.0" in n]), 1)
+
+    def test_a_baseline_run_keeps_its_cache_and_says_whether_progon_reads_it(self):
+        for version, decision in (("gomutants v0.7.4", "enabled"), ("gomutants v0.8.0", "disabled: ")):
+            with self.subTest(version=version):
+                cache, channel, report = self.run_fragment(version, state="state")
+                self.assertEqual(cache, ["--cache=%s/state/gomutants-cache.json" % report.parent.parent])
+                self.assertTrue(channel.startswith(decision))
 
     def test_a_cache_of_the_args_is_the_project_s(self):
         cache, channel, _ = self.run_fragment("gomutants v0.7.4", args=["--cache=own.json"])

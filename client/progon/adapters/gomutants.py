@@ -60,6 +60,8 @@ STREAM = "stream.log"
 CACHE = "gomutants-cache.json"
 RUN_CACHE = "gomutants-run-cache.json"  # the cache of a run without --baseline: read when the run died, never reused
 OWN_REPORT = "gomutants.json"
+STATE_RESULTS = "progon/state"  # the state directory under the results (progon.state.RESULTS_DIR)
+SNAPSHOT_STATE = ".progon-run/state"  # the state the run was given, in the local snapshot
 SUPPORTED_VERSIONS = ("v0.7.3", "v0.7.4")  # versions whose cache progon reads (gomutants --version)
 CACHE_MARK = "--cache=@PROGON_GM_CACHE@"
 
@@ -226,17 +228,17 @@ class GomutantsAdapter(MutationAdapter):
             lines.append("printf '%%s\\n' %s > \"%s\"" % (
                 quote(["disabled: the profile's args set %s: the project's cache, not one progon reads" % own]),
                 channel))
-        elif ctx.state_dir:
-            cache = ["--cache=" + ctx.state_dir + "/" + CACHE]
         else:
-            # the run's own cache only for a version whose cache progon reads; the decision for collect
-            cache = [CACHE_MARK]
+            # the run's results on the way only from a version whose cache progon reads: a run's own cache, or with
+            # --baseline the kept one (always given: it is the run's state); the decision for collect
+            kept = ctx.state_dir + "/" + CACHE if ctx.state_dir else None
+            cache = ["--cache=" + kept] if kept else [CACHE_MARK]
             versions = "|".join('"gomutants %s"|"gomutants %s "*' % (v, v) for v in SUPPORTED_VERSIONS)
             lines += ['progon_gm_cache=off',
                       'progon_gm_version=$(%s --version 2>/dev/null | head -n 1)' % BINARY,
                       'case "$progon_gm_version" in',
-                      '  %s) progon_gm_cache="%s/%s"; echo enabled > "%s" ;;' % (versions, ctx.report_dir, RUN_CACHE,
-                                                                             channel),
+                      '  %s) progon_gm_cache="%s"; echo enabled > "%s" ;;' % (
+                          versions, kept or ctx.report_dir + "/" + RUN_CACHE, channel),
                       "  *) printf 'disabled: %%s is not a version whose cache progon reads (%s)\\n' "
                       '"${progon_gm_version:-gomutants of an unknown version}" > "%s" ;;' % (
                           ", ".join(SUPPORTED_VERSIONS), channel),
@@ -281,19 +283,30 @@ class GomutantsAdapter(MutationAdapter):
                 result = read_own_report(report_dir / OWN_REPORT)
             except (OSError, ValueError) as exc:
                 problems.append("its own report cannot be read: %s" % exc)
-        if result is None:
+        baseline = bool((selection or {}).get("baseline"))
+        if result is None and baseline and decision == ENABLED:
+            # the kept cache this run updated: its entries but the restored ones (sent with the snapshot) are this
+            # run's; a restored entry it reused is counted in R by the console, not listed
+            restored = report_dir.parent.parent / "src" / SNAPSHOT_STATE / CACHE
+            try:
+                result = read_cache(report_dir.parent / STATE_RESULTS / CACHE, stream, restored_entries(restored))
+            except (OSError, ValueError) as exc:
+                problems.append("the kept cache cannot be read: %s" % exc)
+        elif result is None:
             try:
                 result = read_cache(report_dir / RUN_CACHE, stream)
             except (OSError, ValueError) as exc:
                 problems.append("the run's cache cannot be read: %s" % exc)
         # every input the server read while the runner still wrote it: what it holds is not known to be whole
-        changed = changed_inputs(export, report_dir, [REPORT, OWN_REPORT, RUN_CACHE, STREAM])
+        changed = changed_inputs(export, report_dir, [REPORT, OWN_REPORT, RUN_CACHE, STREAM,
+                                                      "../" + STATE_RESULTS + "/" + CACHE])
         if changed and result is not None:
             problems.append("changed while it was read: %s" % ", ".join(changed))
         if result is not None:
             reused = REUSED_RE.search(stream)
             # R: what gomutants says it took from the cache; a run's own cache is new, so none is taken from it
-            result["reused"] = int(reused.group(1)) if reused else (0 if decision == ENABLED else None)
+            result["reused"] = int(reused.group(1)) if reused else (0 if decision == ENABLED and not baseline
+                                                                    else None)
             result["unbound_signal"] = bind_kills(result["mutants"], stream)
             if any(m["status"] == "Pending" for m in result["mutants"]):
                 result["completeness"] = model.PARTIAL
@@ -390,10 +403,21 @@ def _full_path(rel, paths):
     return found[0] if len(found) == 1 else rel
 
 
-def read_cache(path, stream):
-    """What a run that died left in its cache: a mutant per entry; a mutant of a `[N/M]` console line with no entry
-    (gomutants writes the cache in batches) is Pending, result lost, identified by that line; the plan's other mutants
-    are unlisted. None when there is no cache; ValueError when it is not one."""
+def restored_entries(path):
+    """The entries of the cache the run was given (its copy in the snapshot): none when there was none."""
+    try:
+        document = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    entries = document.get("entries") if isinstance(document, dict) else None
+    return entries if isinstance(entries, list) else []
+
+
+def read_cache(path, stream, restored=()):
+    """What a run that died left in its cache: a mutant per entry (but the `restored` ones, given to the run); a
+    mutant of a `[N/M]` console line with no entry (gomutants writes the cache in batches) is Pending, result lost,
+    identified by that line; the plan's other mutants are unlisted. None when there is no cache; ValueError when it is
+    not one."""
     path = Path(path)
     if not path.is_file():
         return None
@@ -401,6 +425,8 @@ def read_cache(path, stream):
     entries = cache.get("entries") if isinstance(cache, dict) else None
     if not isinstance(entries, list):
         raise ValueError("%s: not a gomutants cache (no entries)" % path)
+    given = {json.dumps(e, sort_keys=True) for e in restored}
+    entries = [e for e in entries if json.dumps(e, sort_keys=True) not in given]
     paths = _module_paths(cache)
     mutants, unreadable, unmatched = [], 0, []
     for entry in entries:

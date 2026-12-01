@@ -962,8 +962,9 @@ class AdapterStateTest(unittest.TestCase):
         adapter = GomutantsAdapter()
         profile = Profile({"version": "v0.7.3"})
         selection = {"targets": ["./..."], "since": None}
-        with_state = command(adapter.test_fragment(profile, selection, self.ctx(self.STATE)), "gomutants")
-        self.assertIn("--cache=%s/gomutants-cache.json" % self.STATE, with_state)
+        fragment = adapter.test_fragment(profile, selection, self.ctx(self.STATE))
+        run = next(line for line in fragment.splitlines() if "progon_tool" in line)  # not the version probe
+        self.assertIn("--cache=%s/gomutants-cache.json" % self.STATE, run)
         # without state: the run's own cache, or off, as the runner decides by the version (GomutantsChannelTest)
         fragment = adapter.test_fragment(profile, selection, self.ctx(None))
         run = next(line for line in fragment.splitlines() if "progon_tool" in line)  # not the version probe
