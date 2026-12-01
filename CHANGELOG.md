@@ -6,7 +6,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
-### Unreleased
+### 0.13.0 - 2026-12-01
 
 - Added: the runner keeps a journal of its cgroup's memory in `results/progon/memory.tsv`: `cgroup v2` (or `cgroup none` and nothing more), a `periodic` line every 2 s when peak, limit or the OOM counts changed, `phase <stage> begin|end` lines, and a `final` line once its processes were stopped, also when a stage fails or a stop ends it; only appended to (client/docs/model.md) (progon-95)
 - Added: the runner records the raw wait status of the process it starts for a mutation tool (gomutants, mutmut, StrykerJS, Stryker.NET, and Cosmic Ray's `baseline` and `exec` apart) in `results/progon/test-exit.status`: `exit <code>`, `signal <N>` or `unknown`, read from the process while it is a zombie, so a death by a signal is no longer only an exit code of 128+N (client/docs/adapters.md) (progon-95)
@@ -19,6 +19,12 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 - Changed (incompatible): `progon show <run|group> --survived | --timeouts | --errors --json` gives an object `{completeness, incomplete_reason, done, plan_size, mutants}` instead of a bare list of mutants, so an empty list of incomplete data is told from a complete one (client/docs/model.md) (progon-95)
 - Added: the acceptance set runs each mutation tool on a project made to die: a test process killed by a signal, `--timeout`, a test host out of memory (e2e/README.md) (progon-95)
 - Docs: a mutmut run killed for memory: `process_isolation = "forkserver"` and `forkserver_warmup = "none"` in the project's mutmut config, narrowing with `only_mutate` and `pytest_add_cli_args_test_selection`, and how a mutant killed for memory shows in the summary (`RuntimeError`, not measured) (progon-87)
+
+#### Upgrade notes
+
+- This release breaks a contract (RELEASING.md: a `MAJOR` change, which bumps `MINOR` while the version is 0.x): `progon show <run|group> --survived | --timeouts | --errors --json` prints an object `{completeness, incomplete_reason, done, plan_size, mutants}` instead of a bare list; a script that read the list reads `.mutants` now, and `completeness` tells an empty list of incomplete data from a complete one (progon-95)
+- Kept tool state of an earlier client is used as it is, with no migration; a `--baseline` run of this client keeps no state after kills no evidence binds to a mutant, or with mutants it could not identify or read (progon-95)
+- A server older than 0.8.0 takes no declared exports: a mutation run that dies there keeps the live counter only, and says so; install server 0.8.0 for per-mutant partial results (progon-95)
 
 ### 0.12.2 - 2026-11-30
 
@@ -164,7 +170,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ## Server
 
-### Unreleased
+### 0.8.0 - 2026-12-01
 
 - Added: the runner spec takes `export_paths`, 0..64 patterns of files under the run's `repo/` (`*`, `?`, `**`; no absolute path, no `..`), checked at `start` (`invalid_spec` with `field` and `index`) and part of the spec's fingerprint; `acquire` answers `features: ["export_paths"]`, fresh and on a replay, so a client knows before `start` whether the server takes the key (protocol 1, additive) (progon-95)
 - Added: `results` of a run started with `export_paths` also carries the matching files of `repo/` under `.progon-export/repo/` and, last, `.progon-export/export.json` (patterns matched, files exported, what was skipped and why, files that changed while read, the limit reached, a failed step); the server walks `repo/` with descriptors and `O_NOFOLLOW`, never takes a symlink, a hard link or a `.netrc`, copies through `state/uploads/<gid>/`, and stops at 500 000 entries, 100 000 files or 256 MiB; a failed export leaves `results/` whole, and without the key the archive is as before (progon-95)
