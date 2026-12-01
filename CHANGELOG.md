@@ -8,6 +8,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
+- Added: the runner keeps a journal of its cgroup's memory in `results/progon/memory.tsv`: `cgroup v2` (or `cgroup none` and nothing more), a `periodic` line every 2 s when peak, limit or the OOM counts changed, `phase <stage> begin|end` lines, and a `final` line once its processes were stopped, also when a stage fails or a stop ends it; only appended to (client/docs/model.md) (progon-95)
 - Docs: a mutmut run killed for memory: `process_isolation = "forkserver"` and `forkserver_warmup = "none"` in the project's mutmut config, narrowing with `only_mutate` and `pytest_add_cli_args_test_selection`, and how a mutant killed for memory shows in the summary (`RuntimeError`, not measured) (progon-87)
 
 ### 0.12.2 - 2026-11-30

@@ -5,7 +5,8 @@ features. It records each stage in `progon/stages.tsv` under /work/results:
 `stage<TAB>start|ok|fail<TAB>exit<TAB>epoch-seconds`, and the current stage
 in `progon/phase.txt`. `progon/activity.txt` holds one line on what the
 current stage is doing (the last line of its log while a step runs, or the
-state of a fixture's readiness wait); it is emptied when a stage begins. Fixtures are started through the grant's Docker broker
+state of a fixture's readiness wait); it is emptied when a stage begins. `progon/memory.tsv` is the journal of the
+runner's cgroup memory (MEMORY_LINES). Fixtures are started through the grant's Docker broker
 and removed on exit, failure and interruption.
 """
 
@@ -26,6 +27,80 @@ STAGE_FAILED_EXIT = 90
 PHASE_DONE = "done"  # the last line of progon/phase.txt once the script reached its end, after every stage
 # The status of the stages.tsv row the runner writes when a TERM or INT stops it, with the exit it ends with.
 STAGE_STOPPED = "stopped"
+# The runner's cgroup v2 (cgroupns: its own cgroup is the root of the mount) and the journal of its memory.
+CGROUP = "/sys/fs/cgroup"
+MEMORY_FILE = "memory.tsv"  # in progon/
+MEMORY_PERIOD_SECONDS = 2  # the monitor's period (docs/research T002 (d): a reading costs about 1 ms)
+
+# The memory journal, `progon/memory.tsv` (client/docs/model.md): appended only, one complete line per write. Its first
+# line is `cgroup<TAB>v2`, or `cgroup<TAB>none` and nothing more when the cgroup's memory.peak, memory.max or
+# memory.events cannot be read. Then lines `<label...><TAB>epoch<TAB>peak<TAB>max<TAB>oom_kill<TAB>oom`: `periodic`
+# from the monitor, only when a value changed since its last line; `phase<TAB><stage><TAB>begin|end` at the stage
+# boundaries; `final`, once every other process of the runner was stopped (the monitor killed and waited for first),
+# after which nothing is written.
+MEMORY_LINES = [
+    "progon_mem_on=0",
+    "progon_mem_pid=",
+    "progon_mem=",
+    "# `progon_mem_read`: progon_mem = `peak max oom_kill oom` of the cgroup; false when a file cannot be read.",
+    "progon_mem_read() {",
+    '  { read -r progon_mem_peak < "$C/memory.peak"; } 2>/dev/null || return 1',
+    '  { read -r progon_mem_max < "$C/memory.max"; } 2>/dev/null || return 1',
+    "  progon_mem_kill=; progon_mem_oom=",
+    "  { while read -r progon_mem_k progon_mem_v; do",
+    '      case "$progon_mem_k" in oom_kill) progon_mem_kill=$progon_mem_v ;; oom) progon_mem_oom=$progon_mem_v ;; esac',
+    '    done < "$C/memory.events"; } 2>/dev/null || return 1',
+    '  [ -n "$progon_mem_peak" ] && [ -n "$progon_mem_max" ] && [ -n "$progon_mem_kill" ] && [ -n "$progon_mem_oom" ]'
+    " || return 1",
+    '  progon_mem="$progon_mem_peak $progon_mem_max $progon_mem_kill $progon_mem_oom"',
+    "}",
+    "# `progon_mem_write LABEL...`: one line of LABEL fields, the time and $progon_mem, in one append.",
+    "progon_mem_write() {",
+    "  progon_mem_out=",
+    '  for progon_mem_f in "$@" "$(date +%s)" $progon_mem; do',
+    '    progon_mem_out="$progon_mem_out${progon_mem_out:+\t}$progon_mem_f"',
+    "  done",
+    "  printf '%s\\n' \"$progon_mem_out\" >> \"$P/" + MEMORY_FILE + "\"",
+    "}",
+    "# `progon_mem_line LABEL...`: a line of the reading now, while the journal is open.",
+    "progon_mem_line() {",
+    '  [ "$progon_mem_on" = 1 ] || return 0',
+    "  progon_mem_read || return 0",
+    '  progon_mem_write "$@"',
+    "}",
+    "progon_mem_monitor() {",
+    "  progon_mem_last=$progon_mem",
+    "  while :; do",
+    "    sleep %d" % MEMORY_PERIOD_SECONDS,
+    "    progon_mem_read || continue",
+    '    [ "$progon_mem" = "$progon_mem_last" ] && continue',
+    "    progon_mem_last=$progon_mem",
+    "    progon_mem_write periodic",
+    "  done",
+    "}",
+    "# The header, and the monitor (its output nowhere: an orphaned `sleep` of it holds no pipe of the runner's).",
+    "progon_mem_start() {",
+    "  if progon_mem_read; then",
+    "    printf 'cgroup\\tv2\\n' > \"$P/" + MEMORY_FILE + "\"",
+    "    progon_mem_on=1",
+    "    progon_mem_monitor > /dev/null 2>&1 &",
+    "    progon_mem_pid=$!",
+    "  else",
+    "    printf 'cgroup\\tnone\\n' > \"$P/" + MEMORY_FILE + "\"",
+    "  fi",
+    "}",
+    "# `progon_mem_final`: the monitor stopped and waited for, then the `final` line; the journal is closed after it.",
+    "progon_mem_final() {",
+    '  [ "$progon_mem_on" = 1 ] || return 0',
+    '  if [ -n "$progon_mem_pid" ]; then',
+    '    kill "$progon_mem_pid" 2>/dev/null',
+    '    wait "$progon_mem_pid" 2>/dev/null',
+    "    progon_mem_pid=",
+    "  fi",
+    "  progon_mem_line final",
+    "  progon_mem_on=0",
+    "}",
+]
 
 # `progon_run CMD...`: CMD in the background, waited for (as run_step does, so a stop acts at once): its exit status.
 PROGON_RUN = [
@@ -116,11 +191,14 @@ STOP_LINES = [
     % STOP_GRACE_SECONDS,
     "    progon_signal_group KILL",
     "  else",
-    '    for progon_p in $progon_child $progon_watcher $progon_test_watcher; do kill "$progon_p" 2>/dev/null; done',
+    '    for progon_p in $progon_child $progon_watcher $progon_test_watcher $progon_mem_pid; do'
+    ' kill "$progon_p" 2>/dev/null; done',
     "  fi",
     # the project's reports a stopped test stage wrote, into the results as its end would have put them; then
     # nothing the collection started is left (a cp or find its bound did not reach)
     '  if [ "$PROGON_STAGE" = test ]; then progon_stop_collect; progon_signal_group KILL; fi',
+    # the memory journal's last line, once no other process of the runner is left (the monitor went with the group)
+    "  progon_mem_final",
     '  if [ "$PROGON_STAGE" != none ]; then',
     # To runner.log: a test stage's progon/test.log would stand in for its tool's stream as the stage's log.
     "    printf 'progon: the runner was stopped (SIG%s) during stage %s\\n' \"$2\" \"$PROGON_STAGE\"",
@@ -143,11 +221,12 @@ def q(value):
 class Paths:
     """Container paths the script uses. The defaults are the progon-server runner layout (/work, /work/repo, /work/results)."""
 
-    def __init__(self, repo=REPO, results=RESULTS, scratch=SCRATCH):
+    def __init__(self, repo=REPO, results=RESULTS, scratch=SCRATCH, cgroup=CGROUP):
         self.repo = repo
         self.results = results
         self.progon = results + "/progon"
         self.scratch = scratch
+        self.cgroup = cgroup  # where the runner reads its memory (a test points it at a directory of its own)
 
 
 def container_workdir(profile, paths):
@@ -176,22 +255,28 @@ def generate(profile, adapter, selection, run_id, report_dir, baseline_patch=Non
         "R=%s" % q(paths.results),
         "P=%s" % q(paths.progon),
         "W=%s" % q(paths.scratch),
+        "C=%s" % q(paths.cgroup),
         'mkdir -p "$P" "$W" || exit %d' % STAGE_FAILED_EXIT,
         ': > "$P/stages.tsv"',
         "PROGON_STAGE=none",
         "",
+    ] + MEMORY_LINES + [
         "stage_begin() {",
         '  PROGON_STAGE=$1',
         "  : > \"$P/activity.txt\"",
         "  printf '%s\\n' \"$1\" > \"$P/phase.txt\"",
         "  printf '%s\\tstart\\t\\t%s\\n' \"$1\" \"$(date +%s)\" >> \"$P/stages.tsv\"",
+        '  progon_mem_line phase "$1" begin',
         "}",
         "stage_ok() {",
         "  printf '%s\\tok\\t0\\t%s\\n' \"$PROGON_STAGE\" \"$(date +%s)\" >> \"$P/stages.tsv\"",
+        '  progon_mem_line phase "$PROGON_STAGE" end',
         "}",
         "stage_fail() {",
         "  printf '%s\\tfail\\t%s\\t%s\\n' \"$PROGON_STAGE\" \"$1\" \"$(date +%s)\" >> \"$P/stages.tsv\"",
         "  printf '%s failed\\n' \"$PROGON_STAGE\" > \"$P/phase.txt\"",
+        '  progon_mem_line phase "$PROGON_STAGE" end',
+        "  progon_mem_final",
         "  exit %d" % STAGE_FAILED_EXIT,
         "}",
         "activity() {",
@@ -234,6 +319,7 @@ def generate(profile, adapter, selection, run_id, report_dir, baseline_patch=Non
     if getattr(profile, "internal_network", False):
         lines += _internal_network_function(run_id)
     lines += _fixture_functions(profile, run_id)
+    lines += ["", "# The memory journal from here to the end of the runner (stop included)", "progon_mem_start"]
     lines += ["", "# Environment"]
     env = dict(adapter.environment(profile, ctx))
     env.update(profile.env)
@@ -295,7 +381,8 @@ def generate(profile, adapter, selection, run_id, report_dir, baseline_patch=Non
         lines += ['kill "$progon_test_watcher" 2>/dev/null', "progon_test_watcher="]
     lines += ['test_exit=$(cat "$P/test-exit" 2>/dev/null || printf unknown)']
     lines += _state_check_lines(state_files, paths, state_dir)
-    lines += ["printf 'test\\tdone\\t%s\\t%s\\n' \"$test_exit\" \"$(date +%s)\" >> \"$P/stages.tsv\""]
+    lines += ["printf 'test\\tdone\\t%s\\t%s\\n' \"$test_exit\" \"$(date +%s)\" >> \"$P/stages.tsv\"",
+              "progon_mem_line phase test end"]
     finalize = adapter.finalize_fragment(profile)
     if finalize:
         lines += [""] + finalize
@@ -319,9 +406,10 @@ def generate(profile, adapter, selection, run_id, report_dir, baseline_patch=Non
         lines += [
             'base_exit=$(cat %s 2>/dev/null || printf unknown)' % q(base_ctx.exit_file),
             "printf 'baseline\\tdone\\t%s\\t%s\\n' \"$base_exit\" \"$(date +%s)\" >> \"$P/stages.tsv\"",
+            "progon_mem_line phase baseline end",
         ]
 
-    lines += ["", "printf '%s\\n' > \"$P/phase.txt\"" % PHASE_DONE,
+    lines += ["", "progon_mem_final", "printf '%s\\n' > \"$P/phase.txt\"" % PHASE_DONE,
               'case "$test_exit" in 0) exit 0 ;; unknown) exit %d ;; *) exit 1 ;; esac' % STAGE_FAILED_EXIT, ""]
     return "\n".join(lines)
 
