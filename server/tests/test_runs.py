@@ -682,6 +682,32 @@ class ExportResultsTest(unittest.TestCase):
         self.assertEqual(reasons["repo/a.txt"], "symlink")
         self.assertTrue(reasons["repo/sub"].startswith("unreadable"))
 
+    def test_a_directory_moved_out_of_repo_while_a_file_of_it_is_copied_is_not_exported(self):
+        def populate(repo, results):
+            (repo / "sub").mkdir()
+            (repo / "sub" / "secret.txt").write_bytes(b"secret")
+            (repo / "kept.txt").write_bytes(b"kept")
+            self.repo = repo
+
+        real_read = os.read
+        moved = []
+
+        def read(fd, count):
+            try:
+                target = os.readlink("/proc/self/fd/%d" % fd)
+            except OSError:
+                target = ""
+            if target.endswith("/repo/sub/secret.txt") and not moved:
+                moved.append(True)  # the run moves the directory the walk has open out of repo/
+                os.rename(self.repo / "sub", self.repo.parent / "moved-out")
+            return real_read(fd, count)
+
+        code, contents, _, marker, _ = self.run_export(["repo/**/*.txt"], populate, mock.patch("os.read", read))
+        self.assertEqual(code, 0)
+        self.assertTrue(moved)
+        self.assertEqual(self.exported(contents), {"repo/kept.txt": b"kept"})
+        self.assertEqual([(s["path"], s["reason"]) for s in marker["skipped"]], [("repo/sub/secret.txt", "moved")])
+
     def test_each_limit_stops_the_export_with_its_kind_and_keeps_what_came_before(self):
         def populate(repo, results):
             for name in ("a0", "a1", "a2", "f0", "f1", "f2", "g0"):

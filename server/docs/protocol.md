@@ -199,7 +199,9 @@ Declared exports (`results` of a run started with `export_paths`), in two steps:
    (never mounted), at most the size it had when its budget was checked; after the copy its size, mtime, ctime
    and link count are compared with that check, and its name must still be the file copied: any difference lists
    it in `changed`.
-   Nothing outside `repo/` is reached: not the `.owner` marker, `home/` or the runner's other directories.
+   Nothing outside `repo/` is reached: not the `.owner` marker, `home/` or the runner's other directories. After each
+   copy every directory on the way down must still be the entry of its parent it was opened as: a file read through
+   a directory the run moved meanwhile (out of `repo/` too) is not taken (`skipped`, reason `moved`).
 2. The archive: `results/` as without the key, except that the run's own `results/.progon-export` is left out
    and every file goes through a copy too; then the copies under `.progon-export/repo/<path>`; then, as the last
    member, `.progon-export/export.json`. The staging directory is removed in any case.
@@ -210,7 +212,7 @@ one stops the walk: the archive keeps the files taken before it. An empty `expor
 
 `export.json`: `declared` (the patterns), `matched_per_pattern` ({pattern: files matched, taken or skipped}),
 `unmatched` (patterns that matched nothing), `exported` (files in the archive), `skipped` ([{path, reason}],
-at most 1000; `reason` is `netrc`, `symlink`, `hard link`, `not a regular file` or `unreadable: <error>`),
+at most 1000; `reason` is `netrc`, `symlink`, `hard link`, `not a regular file`, `moved` or `unreadable: <error>`),
 `skipped_total`, `changed` (paths, `repo/...` and `results/...`, of files that changed while they were copied:
 what was read is archived, never padded), `limit_hit` (`scan`, `files`, `bytes` or null), `failed` (null, or why
 the export failed: step 1, the staging directory that could not be made or opened, or a copy into it that failed;

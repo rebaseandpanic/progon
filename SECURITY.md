@@ -116,7 +116,8 @@ trusted users, not a determined attacker with a shell on the VM.
   `O_NOFOLLOW|O_DIRECTORY` below its parent, and takes a file only when it
   opens with `O_NOFOLLOW` as a regular file with a single link and is not a
   `.netrc` at any depth: a symlink, a hard link, a file or directory the run
-  swaps for a symlink during the walk, the workdir's `.owner` marker, `home/`
+  swaps for a symlink during the walk, a file read through a directory the run
+  moves meanwhile (checked after each copy), the workdir's `.owner` marker, `home/`
   and every other place outside `repo/` stay out. The copy goes into a
   directory of the server first (`state/uploads/<gid>/`, never mounted),
   bounded in entries scanned, files and bytes; a file that changes while it

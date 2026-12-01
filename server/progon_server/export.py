@@ -148,6 +148,7 @@ class Export:
         self.failed = None
         self.scanned = 0
         self.bytes = 0
+        self.chain = []  # (parent fd, name, fd) of every directory open on the way down
 
     def skip(self, path, reason):
         self.skipped_total += 1
@@ -224,10 +225,20 @@ class Export:
             # a symlink put in place of the directory meanwhile (ELOOP, ENOTDIR) is not followed
             self.skip(_path(parts), "unreadable: %s" % (exc.strerror or exc.__class__.__name__))
             return
+        self.chain.append((parent_fd, parts[-1], fd))
         try:
             self._walk(fd, parts, staging_fd)
         finally:
+            self.chain.pop()
             os.close(fd)
+
+    def _in_place(self):
+        """Whether every directory open on the way down is still the entry of its parent it was opened as: one moved
+        meanwhile (out of repo/, too) is no longer, and what was read through it is not taken."""
+        for parent_fd, name, fd in self.chain:
+            if not same_file(parent_fd, name, fd):
+                return False
+        return True
 
     def _take(self, dir_fd, name, path, staging_fd):
         try:
@@ -257,6 +268,11 @@ class Export:
                 with contextlib.suppress(OSError):
                     os.unlink(staged, dir_fd=staging_fd)
                 self.skip(path, "unreadable: %s" % (exc.strerror or "error"))
+                return
+            if not self._in_place():
+                with contextlib.suppress(OSError):
+                    os.unlink(staged, dir_fd=staging_fd)
+                self.skip(path, "moved")
                 return
             self.bytes += size
             self.files.append((PREFIX + "/" + path, staged, size))
