@@ -652,7 +652,7 @@ class DeathRowTest(unittest.TestCase):
                 data = report(mutants=[])
                 data["mutation"]["completeness"] = completeness
                 problems = check.compare(row(verdict="TIMEOUT", exit=3, versions=["x"], pending_reasons={"signal": 0}),
-                                         data, exit_code=3, summary="")
+                                         data, exit_code=3, summary="", found_versions={})
                 self.assertTrue(any(p.startswith("pending signal") for p in problems), problems)
 
 

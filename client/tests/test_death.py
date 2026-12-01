@@ -13,8 +13,9 @@ UNKNOWN = ("1700000010", "unknown")  # ... found nothing that orders the two
 
 
 def decide(run_state="timeout", stop_confirmed=True, stop=RUNNING, tool_status=None, tool_exit=None,
-           container_exit=143, test_done=False, oom_seen=False):
-    return death.decide(run_state, stop_confirmed, stop, tool_status, tool_exit, container_exit, test_done, oom_seen)
+           container_exit=143, test_done=False, oom_seen=False, open_stage=False):
+    return death.decide(run_state, stop_confirmed, stop, tool_status, tool_exit, container_exit, test_done, oom_seen,
+                        open_stage=open_stage)
 
 
 class CauseTest(unittest.TestCase):
