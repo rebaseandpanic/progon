@@ -287,7 +287,8 @@ memory" in `progon help profiles`. Cosmic Ray reads the project's
 `cosmic-ray.toml` (`options.config`; targets are module paths that replace `module-path`), tests one mutant at a
 time (divide with `--split`), filters the diff by line with `cr-filter-git` (git in the image) and, in a
 `--full --baseline` run, reuses the kept session's Killed results only while no file, file mode, link, setting,
-`$PROGON_ENV` value or tool version changed:
+`$PROGON_ENV` value or tool version changed; a run that dies keeps what its session holds (Cosmic Ray 8.9.0 is
+followed per test run; another version runs as before):
 
 ```toml
 [kind.mutation]

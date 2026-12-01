@@ -1279,7 +1279,12 @@ Notes per tool:
   own; a mutant that ran past it is `Timeout`. Live progress reads the session every 2 s (Cosmic Ray prints
   nothing per mutant): done and total without the mutants `cr-filter-git` skipped, survivors as they come (`progon
   show <run> --survived` while it runs). Mutants outside the change are left out of the report, and the summary
-  says how many.
+  says how many. The session (Cosmic Ray writes each work item's result into it as it goes) is in the run's results
+  (`results/cosmic-ray/cosmic-ray-session.sqlite`; with `--full --baseline`, the kept one): a run that died before
+  the dump keeps the results the session holds, read from a copy of it (`data partial`; M is the session's work items
+  without those `cr-filter-git` or another filter skipped); a session of another schema or one that cannot be read
+  gives no mutant, only why (`data none`). The runner checks the Cosmic Ray version before the run
+  (`importlib.metadata`): progon follows the test runs of 8.9.0; another version runs as before, with one line.
 
 ### Incremental state
 

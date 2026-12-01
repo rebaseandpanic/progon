@@ -1,7 +1,7 @@
 """Runs inside the runner, with the python that has Cosmic Ray installed: the steps around `cosmic-ray`.
 
 Usage:
-  python3 cosmic_ray_run.py config <project config> <out> [--module-path P]... [--git-branch REF]
+  python3 cosmic_ray_run.py config <project config> <out> [--module-path P]... [--git-branch REF] [--channel FILE]
   python3 cosmic_ray_run.py baseline-check <baseline dump>
   python3 cosmic_ray_run.py fingerprint <repository> <settings> <prepare env> <out>
   python3 cosmic_ray_run.py carry <kept session> <session> <kept fingerprint> <fingerprint> <note file>
@@ -9,7 +9,10 @@ Usage:
 
 `config` writes the configuration of the run: the project's own, read with Cosmic Ray's loader, with
 `module-path` replaced by the targets, the distributor set to `local` (the run has no HTTP workers) and,
-for `--since`, `filters.git-filter.branch` set to the base of the change, which `cr-filter-git` reads.
+for `--since`, `filters.git-filter.branch` set to the base of the change, which `cr-filter-git` reads. With
+`--channel`, it writes progon's decision on reading the run on the way (`enabled`, or `disabled: <reason>`): the
+installed Cosmic Ray must be a version progon knows (SUPPORTED_VERSIONS); the session itself is Cosmic Ray's and is
+written whatever the decision.
 
 `baseline-check` exits 0 only when the dump of `cosmic-ray baseline` holds exactly one result, normal and
 survived (the tests passed without a mutation). `cosmic-ray baseline` itself fails only on a killed
@@ -40,6 +43,8 @@ import sys
 import time
 
 POLL_SECONDS = 2
+# The Cosmic Ray versions whose session and test runs progon reads on the way (their schema and distributor checked).
+SUPPORTED_VERSIONS = ("8.9.0",)
 KEY_COLUMNS = ("module_path", "operator_name", "operator_args", "occurrence", "start_pos_row", "start_pos_col",
                "end_pos_row", "end_pos_col")
 
@@ -60,6 +65,22 @@ def write_config(source, out, module_paths, branch):
         config["filters"] = filters
     with open(out, "w", encoding="utf-8") as handle:
         handle.write(serialize_config(config))
+
+
+def write_channel(path):
+    """progon's decision on the channel of results on the way, by the installed Cosmic Ray's version."""
+    import importlib.metadata
+    try:
+        version = importlib.metadata.version("cosmic-ray")
+    except importlib.metadata.PackageNotFoundError:
+        version = None
+    if version in SUPPORTED_VERSIONS:
+        line = "enabled"
+    else:
+        line = "disabled: cosmic-ray %s is not a version progon reads on the way (%s)" % (
+            version or "of an unknown version", ", ".join(SUPPORTED_VERSIONS))
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(line + "\n")
 
 
 def _connect(path):
@@ -241,7 +262,7 @@ def main(argv):
     command = argv[0]
     if command == "config":
         source, out = argv[1], argv[2]
-        module_paths, branch = [], None
+        module_paths, branch, channel = [], None, None
         rest = argv[3:]
         while rest:
             flag, value, rest = rest[0], rest[1], rest[2:]
@@ -249,8 +270,12 @@ def main(argv):
                 module_paths.append(value)
             elif flag == "--git-branch":
                 branch = value
+            elif flag == "--channel":
+                channel = value
             else:
                 raise SystemExit("unknown argument %s" % flag)
+        if channel:
+            write_channel(channel)
         write_config(source, out, module_paths, branch)
     elif command == "baseline-check":
         sys.exit(baseline_check(argv[1]))

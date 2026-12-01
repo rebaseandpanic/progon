@@ -47,7 +47,7 @@ from .. import model
 from .. import since as since_module
 from .. import targets as targets_module
 from ..errors import NothingToMutate, UsageError
-from .base import quote, resource_text
+from .base import CHANNEL_FILE, quote, resource_text
 from .mutation import MutationAdapter, initial_failure, status_file, string_option
 
 STREAM = "stream.log"
@@ -60,6 +60,7 @@ SETTINGS = "cosmic-ray-settings.json"
 HELPER = "cosmic_ray_run.py"
 FILTERED_GIT = "Filtered git"
 TOOLING = ".progon-run/"
+STATE_RESULTS = "progon/state"  # under results/: the state entries a --baseline run exports (state.RESULTS_DIR)
 UNFILTERABLE = (" ", "\t", "\n", '"', "\\")  # in a path, git's diff header no longer is `+++ b/<path>`
 
 
@@ -221,13 +222,16 @@ class CosmicRayAdapter(MutationAdapter):
         helper = '%s "$W/%s"' % (quote([profile.options["python"]]), HELPER)
         config = '"$W/cosmic-ray.toml"'
         prefix = targets_module.workdir_prefix(profile)
-        session = ctx.state_dir + "/" + SESSION if ctx.state_dir else "$W/" + SESSION
+        # The session: the kept one with --baseline, else in the report directory, so the results of a run that died
+        # before its dump come back with the results (collect reads a copy of it)
+        session = ctx.state_dir + "/" + SESSION if ctx.state_dir else report + "/" + SESSION
         tool = quote(["cosmic-ray"] + profile.options["args"])
         overrides = []
         for target in selection["targets"]:
             overrides += ["--module-path", target]
         if selection.get("since"):
             overrides += ["--git-branch", since_module.BASE_TAG]
+        overrides += ["--channel", report + "/" + CHANNEL_FILE]
         steps = ["%s config %s %s %s || return 1" % (helper, quote([profile.options["config"]]), config,
                                                      quote(overrides))]
         if ctx.state_dir:
@@ -281,14 +285,51 @@ class CosmicRayAdapter(MutationAdapter):
         return "\n".join(lines)
 
     def collect(self, report_dir, options, selection, export=None):
+        """The tool's dump, else (the run died before it) a copy of its session, which Cosmic Ray writes after each
+        work item; a session of another schema or one that cannot be read gives no mutant, completeness none."""
         report_dir = Path(report_dir)
         prefix = (selection or {}).get("workdir_prefix", "")
         tests = initial_failures(report_dir / BASELINE)
-        dump = report_dir / DUMP
-        if tests or not dump.is_file():
+        if tests:
             return tests, [], None
-        mutants, filtered = parse_dump(dump, prefix)
-        result = {"tool": "cosmic-ray", "mutants": mutants}
+        mutants = None
+        problems = []
+        dump = report_dir / DUMP
+        if dump.is_file():
+            try:
+                mutants, filtered = parse_dump(dump, prefix)
+                source = "final"
+            except ValueError as exc:
+                problems.append(str(exc))
+        if mutants is None:
+            session = next((p for p in (report_dir / SESSION, report_dir.parent / STATE_RESULTS / SESSION)
+                            if p.is_file()), None)
+            if session is None and not problems:
+                return tests, [], None  # the run never got to its session
+            if session is not None:
+                try:
+                    mutants, filtered = read_session(session, prefix)
+                    source = "per-mutant"
+                except SessionError as exc:
+                    problems.append(str(exc))
+        if mutants is None:
+            # no identity is known: no mutant is made up, only why
+            return tests, [], model.new_mutation("cosmic-ray", [], model.NONE, "per-mutant",
+                                                 incomplete_reason="; ".join(problems))
+        reused_path = report_dir / REUSED
+        reused = None
+        if reused_path.is_file():
+            try:
+                reused = int(reused_path.read_text().strip() or 0)
+            except ValueError:
+                reused = None
+        elif not (selection or {}).get("baseline"):
+            reused = 0  # only a --full --baseline run reuses results
+        result = model.new_mutation(
+            "cosmic-ray", mutants, model.PARTIAL if any(m["status"] == "Pending" for m in mutants) else model.COMPLETE,
+            source, plan_size=sum(1 for m in mutants if m["status"] != "Ignored"), reused=reused,
+            incomplete_reason=None if source == "final" else "the run ended before cosmic-ray's dump: read from its "
+                                                             "session")
         notes = []
         if selection and selection.get("since"):
             notes.append("cosmic-ray: --since %s: %d mutant(s) meet the changed lines; %d outside them left out "
@@ -373,6 +414,102 @@ def _reason(output):
     return lines[-1].strip() if lines else None
 
 
+class SessionError(Exception):
+    """A session progon cannot read: its schema is not the one it knows, or the file is not whole."""
+
+
+# The schema of a Cosmic Ray 8.9.0 session (the tables and columns progon reads).
+SESSION_SCHEMA = {
+    "work_items": {"job_id"},
+    "mutation_specs": {"job_id", "module_path", "operator_name", "operator_args", "occurrence", "start_pos_row",
+                       "start_pos_col"},
+    "work_results": {"job_id", "worker_outcome", "test_outcome", "output", "diff"},
+}
+
+
+def read_session(path, prefix=""):
+    """A Cosmic Ray session (SQLite) → (mutants, how many cr-filter-git left out), as parse_dump reads a dump. It is
+    read from a copy, with its rollback journal if the tool left one (a transaction it did not finish is rolled back
+    there, never in the results). Enums are stored by name (NORMAL, KILLED) where the dump has their values."""
+    import shutil
+    import sqlite3
+    import tempfile
+    path = Path(path)
+    with tempfile.TemporaryDirectory() as directory:
+        copy = Path(directory) / path.name
+        shutil.copyfile(path, copy)
+        journal = path.with_name(path.name + "-journal")
+        if journal.is_file():
+            shutil.copyfile(journal, copy.with_name(copy.name + "-journal"))
+        try:
+            connection = sqlite3.connect(copy)
+            try:
+                for table, columns in SESSION_SCHEMA.items():
+                    found = {row[1] for row in connection.execute("PRAGMA table_info(%s)" % table)}
+                    if not columns <= found:
+                        raise SessionError("the session is not of a schema progon reads (%s: %s)" % (
+                            table, ", ".join(sorted(columns - found)) if found else "no such table"))
+                rows = connection.execute(
+                    "SELECT w.job_id, s.module_path, s.operator_name, s.operator_args, s.start_pos_row, "
+                    "s.start_pos_col, r.worker_outcome, r.test_outcome, r.output, r.diff FROM work_items w "
+                    "LEFT JOIN mutation_specs s ON s.job_id = w.job_id "
+                    "LEFT JOIN work_results r ON r.job_id = w.job_id ORDER BY w.rowid").fetchall()
+            finally:
+                connection.close()
+        except sqlite3.Error as exc:
+            raise SessionError("the session cannot be read: %s" % exc) from None
+    mutants = []
+    filtered = 0
+    for job_id, module, operator, args, row, column, worker, test, output, diff in rows:
+        try:
+            args = json.loads(args) if isinstance(args, str) else args
+        except ValueError:
+            args = None
+        result = None if worker is None else {
+            "worker_outcome": worker.lower().replace("_", "-"), "test_outcome": (test or "").lower() or None,
+            "output": output, "diff": diff}
+        item = {"job_id": job_id, "mutations": [] if module is None else [
+            {"module_path": module, "operator_name": operator, "operator_args": args, "start_pos": [row, column]}]}
+        found, skipped = _item_mutants(item, result, prefix)
+        mutants += found
+        filtered += skipped
+    return mutants, filtered
+
+
+def _item_mutants(item, result, prefix):
+    """The mutants of one work item and its result (a dump line, or a session's rows): (mutants, 1 when cr-filter-git
+    left it out else 0)."""
+    result = result or {}
+    worker, test, output = result.get("worker_outcome"), result.get("test_outcome"), result.get("output")
+    if worker == "skipped" and (output or "").startswith(FILTERED_GIT):
+        return [], 1
+    reason = None
+    if worker is None:
+        status = "Pending"
+    elif worker == "normal" and test == "survived":
+        status = "Survived"
+    elif worker == "normal" and test == "killed":
+        status = "Timeout" if output == "timeout" else "Killed"
+    elif worker == "normal":
+        status, reason = "RuntimeError", "test outcome %s: %s" % (test, _reason(output))
+    elif worker in ("skipped", "no-test"):
+        status, reason = "Ignored", "worker outcome %s%s" % (worker, ": " + output if output else "")
+    else:
+        status, reason = "RuntimeError", "worker outcome %s: %s" % (worker, _reason(output))
+    original, replacement = _diff_lines(result.get("diff"))
+    mutants = []
+    for mutation in item.get("mutations") or []:
+        operator = mutation.get("operator_name") or "?"
+        if mutation.get("operator_args"):
+            operator += " " + json.dumps(mutation["operator_args"], sort_keys=True)
+        row, column = (mutation.get("start_pos") or [0, 0])[:2]
+        mutants.append(model.new_mutant(
+            item.get("job_id"), prefix + mutation.get("module_path", "?"), operator, status, row or 0,
+            column + 1 if column is not None else None, replacement, reason,
+            source_line=original))  # of every mutant: a survivor is matched by it across runs
+    return mutants, 0
+
+
 def parse_dump(path, prefix=""):
     """`cosmic-ray dump` JSON lines → (mutants, how many cr-filter-git left out).
 
@@ -391,34 +528,9 @@ def parse_dump(path, prefix=""):
                 item, result = json.loads(line)
             except ValueError:
                 raise ValueError("%s:%d: not a cosmic-ray dump line" % (path, number)) from None
-            result = result or {}
-            worker, test, output = result.get("worker_outcome"), result.get("test_outcome"), result.get("output")
-            if worker == "skipped" and (output or "").startswith(FILTERED_GIT):
-                filtered += 1
-                continue
-            reason = None
-            if worker is None:
-                status = "Pending"
-            elif worker == "normal" and test == "survived":
-                status = "Survived"
-            elif worker == "normal" and test == "killed":
-                status = "Timeout" if output == "timeout" else "Killed"
-            elif worker == "normal":
-                status, reason = "RuntimeError", "test outcome %s: %s" % (test, _reason(output))
-            elif worker in ("skipped", "no-test"):
-                status, reason = "Ignored", "worker outcome %s%s" % (worker, ": " + output if output else "")
-            else:
-                status, reason = "RuntimeError", "worker outcome %s: %s" % (worker, _reason(output))
-            original, replacement = _diff_lines(result.get("diff"))
-            for mutation in item.get("mutations") or []:
-                operator = mutation.get("operator_name") or "?"
-                if mutation.get("operator_args"):
-                    operator += " " + json.dumps(mutation["operator_args"], sort_keys=True)
-                row, column = (mutation.get("start_pos") or [0, 0])[:2]
-                mutants.append(model.new_mutant(
-                    item.get("job_id"), prefix + mutation.get("module_path", "?"), operator, status, row or 0,
-                    column + 1 if column is not None else None, replacement, reason,
-                    source_line=original))  # of every mutant: a survivor is matched by it across runs
+            found, skipped = _item_mutants(item, result, prefix)
+            mutants += found
+            filtered += skipped
     return mutants, filtered
 
 
