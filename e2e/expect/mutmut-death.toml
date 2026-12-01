@@ -10,7 +10,7 @@ kind = "mutation"
 args = ["--full"]
 verdict = "NOT GREEN (incomplete mutants)"
 exit = 1
-versions = ["Python", "mutmut 3.9.0", "pytest"]
+versions = ["Python", "mutmut 3.9.0", "pytest 8.3.5"]
 killed_names = ["calc.core.x_sign__mutmut_*"]
 killed_lines = ["calc/core.py:11", "calc/core.py:19"]
 timeout_lines = ["calc/core.py:36"]
@@ -32,7 +32,7 @@ kind = "mutationslow"
 args = ["--full", "--timeout", "300"]
 verdict = "TIMEOUT"
 exit = 3
-versions = ["Python", "mutmut 3.9.0", "pytest"]
+versions = ["Python", "mutmut 3.9.0", "pytest 8.3.5"]
 cause = "timeout"
 completeness = "partial"
 measured = { min = 1 }

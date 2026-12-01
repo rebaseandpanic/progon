@@ -1,5 +1,5 @@
 # StrykerJS over client/tests/samples/js-stryker-death (src/numbers.js): js-stryker's design (e2e/expect/stryker-js.toml),
-# plus probe (line 23), whose every mutant makes the "probe" test kill its own test process with SIGKILL. StrykerJS
+# plus probe (its block from line 22, its return on 23), whose every mutant makes the "probe" test kill its own test process with SIGKILL. StrykerJS
 # reports each as a RuntimeError whose reason names the signal its test runner died of, in that mutant's own record;
 # progon makes it Pending, `signal`.
 project = "stryker-js-death"
@@ -10,7 +10,7 @@ kind = "mutation"
 args = ["src/numbers.js"]
 verdict = "NOT GREEN (incomplete mutants)"
 exit = 1
-versions = ["node", "@stryker-mutator/core 10.1.1", "@stryker-mutator/vitest-runner 10.1.1", "vitest"]
+versions = ["node", "@stryker-mutator/core 10.1.1", "@stryker-mutator/vitest-runner 10.1.1", "vitest 5.1.2"]
 selection = "src/numbers.js"
 scope = ["src/numbers.js"]
 killed_lines = ["src/numbers.js:2"]
@@ -18,7 +18,7 @@ survived_lines = ["src/numbers.js:12"]
 survived_allowed = ["src/numbers.js:2", "src/numbers.js:5", "src/numbers.js:12", "src/numbers.js:15", "src/numbers.js:18"]
 completeness = "partial"
 pending_reasons = { signal = { min = 1 }, "result lost" = { max = 0 }, "not reached" = { max = 0 } }
-reclassified = ["src/numbers.js:23"]
+reclassified = ["src/numbers.js:22", "src/numbers.js:23"]
 [row.statuses]
 Killed = { min = 1 }
 Survived = { min = 1 }
@@ -32,7 +32,7 @@ kind = "mutationslow"
 args = ["src/numbers.js", "--timeout", "240"]
 verdict = "TIMEOUT"
 exit = 3
-versions = ["node", "@stryker-mutator/core 10.1.1", "@stryker-mutator/vitest-runner 10.1.1", "vitest"]
+versions = ["node", "@stryker-mutator/core 10.1.1", "@stryker-mutator/vitest-runner 10.1.1", "vitest 5.1.2"]
 cause = "timeout"
 completeness = "partial"
 measured = { min = 1 }

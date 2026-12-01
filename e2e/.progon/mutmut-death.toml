@@ -20,11 +20,11 @@ prepare = [
 ]
 
 [kind.mutation.options]
-install = "python3 -m pip install --user --quiet --disable-pip-version-check --upgrade mutmut==3.9.0 pytest"
+install = "python3 -m pip install --user --quiet --disable-pip-version-check --upgrade mutmut==3.9.0 pytest==8.3.5"
 
 # the first tests run, then every test sleeps into mutmut's timeout; one mutant at a time
 [kind.mutationslow]
 env = { E2E_SLOW_AFTER = "40" }
 [kind.mutationslow.options]
-install = "python3 -m pip install --user --quiet --disable-pip-version-check --upgrade mutmut==3.9.0 pytest"
+install = "python3 -m pip install --user --quiet --disable-pip-version-check --upgrade mutmut==3.9.0 pytest==8.3.5"
 workers = 1
