@@ -907,6 +907,31 @@ class StrykerJsEventIdentityTest(StrykerJsEventsCase):
         self.assertEqual(statuses, {("RuntimeError", None)})
 
 
+class StrykerJsEventPlacesTest(unittest.TestCase):
+    def test_under_a_workdir_events_name_files_as_the_report_does(self):
+        # StrykerJS keys its report relative to its working directory (src/numbers.js); its events name files
+        # absolutely (/work/repo/js/src/numbers.js under workdir js): both must give the same file
+        from progon.adapters.base import Export
+        from progon.adapters.mutation import parse_mte
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        out = directory / "results" / "stryker-js"
+        out.mkdir(parents=True)
+        (out / "stryker-js-version.txt").write_text("10.1.1\n")
+        (out / "progon-channel.txt").write_text("enabled\n")
+        events = directory / "results" / ".progon-export" / "repo" / "js" / "reports" / "mutation" / "events"
+        events.mkdir(parents=True)
+        for path in sorted((SJS / "acts-1runner" / "events").glob("*.json")):
+            (events / path.name).write_text(path.read_text().replace("/work/repo/src/", "/work/repo/js/src/"))
+        export = Export(sent=True, root=directory / "results" / ".progon-export" / "repo", marker={
+            "declared": [], "exported": 1, "skipped": [], "changed": [], "limit_hit": None, "failed": None})
+        selection = {"targets": [], "events": {"dir": "reports/mutation/events"}, "workdir_prefix": "js/"}
+        mutation = StrykerJsAdapter().collect(out, {}, selection, export)[2]
+        final = {(m["id"], m["file"], m["location"]["start"]["line"])
+                 for m in parse_mte(SJS / "acts-1runner" / "mutation.json")}
+        self.assertEqual({(m["id"], m["file"], m["location"]["start"]["line"]) for m in mutation["mutants"]}, final)
+
+
 class StrykerJsChannelChoiceTest(unittest.TestCase):
     """Only the default command, no reporters of the profile's own, and a JSON config whose events stay in workdir."""
 
