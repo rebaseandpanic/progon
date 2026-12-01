@@ -47,7 +47,8 @@ from .. import since as since_module
 from .. import targets as targets_module
 from .. import model
 from ..errors import NothingToMutate, UsageError
-from .base import CHANNEL_FILE, DISABLED, MUTANTS_FILE, channel_decision, quote, resource_text
+from .base import (CHANNEL_FILE, DISABLED, MUTANTS_FILE, STATE_FAILED, STATE_OK, channel_decision, quote,
+                   resource_text)
 from .go import GoAdapter
 from .mutation import (MutationAdapter, initial_failure, prune_json, read_report_or_none, read_stream, string_option,
                        tool_pipeline)
@@ -179,6 +180,26 @@ class GomutantsAdapter(MutationAdapter):
     def prune_state(self, name, path):
         return prune_json(path, _prune_cache) if name == CACHE else 0
 
+    def drop_unmeasured_state(self, name, path, mutants):
+        """The kept cache loses the entries at the places of the mutants this run did not measure (Pending), so the
+        next run tests them again; a cache that cannot be rewritten is not kept."""
+        if name != CACHE:
+            return STATE_OK
+        pending = [m for m in mutants if m.get("status") == "Pending"]
+        if not pending:
+            return STATE_OK
+        try:
+            document = json.loads(Path(path).read_text(encoding="utf-8"))
+            entries = document.get("entries") if isinstance(document, dict) else None
+            if not isinstance(entries, list):
+                return STATE_FAILED
+            document["entries"] = [e for e in entries if not (isinstance(e, dict) and any(
+                _same_place(m, str(e.get("rel_file") or ""), e.get("line"), e.get("col")) for m in pending))]
+            Path(path).write_text(json.dumps(document), encoding="utf-8")
+        except (OSError, ValueError):
+            return STATE_FAILED
+        return STATE_OK
+
     def test_fragment(self, profile, selection, ctx):
         from .mutation import workers
         channel = ctx.report_dir + "/" + CHANNEL_FILE
@@ -251,6 +272,10 @@ class GomutantsAdapter(MutationAdapter):
                 problems.append("the run's cache cannot be read: %s" % exc)
             if result is not None and export_changed(export, report_dir, RUN_CACHE):
                 problems.append("the run's cache changed while it was read")
+        if result is not None:
+            result["unbound_signal"] = bind_kills(result["mutants"], stream)
+            if any(m["status"] == "Pending" for m in result["mutants"]):
+                result["completeness"] = model.PARTIAL
         if result is None:
             result = read_counter(report_dir.parent / MUTANTS_FILE, problems)
         elif problems and result["completeness"] == model.COMPLETE:
@@ -358,18 +383,55 @@ def read_cache(path, stream):
         key = (match.group(4), int(match.group(5)), int(match.group(6)))
         seen[key] = seen.get(key, 0) + 1
         if seen[key] > cached.get(key, 0):
-            # measured on the console, gone with the batch the cache had not written yet
+            # measured on the console, gone with the batch the cache had not written yet (an INFRA ERROR is never
+            # cached: bind_kills makes it a signal)
             name = _full_path(key[0], paths)
             change = (match.group(7) or "").strip()
+            infra = match.group(3) == INFRA_ERROR
             mutant = model.new_mutant("%s:%d:%d:%s#%d" % (name, key[1], key[2], change, seen[key]), name, "?",
-                                      "Pending", key[1], key[2], pending_reason="result lost")
-            mutant["statusReason"] = "gomutants reported %s, which its cache had not written yet" % match.group(3)
+                                      "RuntimeError" if infra else "Pending", key[1], key[2],
+                                      pending_reason=None if infra else "result lost")
+            if not infra:
+                mutant["statusReason"] = "gomutants reported %s, which its cache had not written yet" % match.group(3)
             mutants.append(mutant)
     plan = plan_size(stream)
     unlisted = max(0, plan - len(mutants)) if plan is not None else 0
     return model.new_mutation("gomutants", mutants, model.PARTIAL, "per-mutant", plan_size=plan, unlisted=unlisted,
                               unreadable=unreadable,
                               incomplete_reason="the run ended before gomutants' reports: read from its cache")
+
+
+INFRA_ERROR = "INFRA ERROR"
+
+
+def _same_place(mutant, rel, line, column):
+    name = mutant.get("file") or ""
+    start = mutant.get("location", {}).get("start", {})
+    return (name == rel or name.endswith("/" + rel)) and start.get("line") == line and start.get("column") == column
+
+
+def bind_kills(mutants, stream):
+    """gomutants reports `INFRA ERROR` (a RuntimeError, with no reason) for a mutant whose `go test` was killed by a
+    SIGKILL it did not send (its own memory limit and deadline give TIMED OUT): the console line names the mutant's
+    place, which binds the kill to that mutant's own test run. Such a mutant is Pending, `signal`; a kill for memory
+    looks the same (no kill is proven the kernel's for memory, so none is `memory`). A RuntimeError without its console
+    line keeps its status, and the run says signal kills may have affected it: returns True then."""
+    lines = [m for m in map(PROGRESS_RE.match, stream.splitlines()) if m and m.group(3) == INFRA_ERROR]
+    unbound = False
+    for mutant in mutants:
+        if mutant["status"] != "RuntimeError":
+            continue
+        start = mutant.get("location", {}).get("start", {})
+        line = next((m for m in lines if _same_place(mutant, m.group(4), int(m.group(5)), int(m.group(6)))), None)
+        if line is None:
+            unbound = True
+            continue
+        lines.remove(line)
+        mutant["status"] = "Pending"
+        mutant["pendingReason"] = "signal"
+        mutant["statusReason"] = "its go test was killed by a signal gomutants did not send (INFRA ERROR at %s:%s)" % (
+            start.get("line"), start.get("column"))
+    return unbound
 
 
 def read_counter(path, problems):

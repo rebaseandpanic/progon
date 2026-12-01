@@ -1114,6 +1114,11 @@ Notes per tool:
   every 10 s, so the last batch may be missing: a mutant of a `[N/M] STATUS file:line:col` console line with no
   cache entry is `Pending`, `result lost`; the plan's other mutants are counted as not measured, unlisted; M is the
   `N found` of the console), else the live counter (K of M, no mutant).
+- gomutants, a test process killed: gomutants reports `INFRA ERROR` (a RuntimeError without a reason) for a mutant
+  whose `go test` died of a SIGKILL it did not send; with that console line at the mutant's place progon makes it
+  `Pending`, `signal`, and the run `NOT GREEN (incomplete mutants)`. A kill for memory looks the same: no mutant is
+  `Pending` for memory. A RuntimeError without its console line keeps its status, with the warning that results may
+  be affected by signal kills. A `--full --baseline` run drops the cache entries of its `Pending` mutants.
 - gomutants, `file.go:first-last` (lines, 1-based, inclusive; several = several targets): gomutants has
   no filter by line, only `--changed-since`, which keeps a mutant when git reports its start line as added
   or changed. progon runs the file's package with `--changed-since` a synthetic base that differs from the
