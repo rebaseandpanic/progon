@@ -966,6 +966,24 @@ class ScriptTest(ScriptCase):
         self.assertEqual(journal[-1][2:], ["1700", "2000", "0", "0"])
         self.assertTrue(all(len(line) == (8 if line[0] == "phase" else 6) for line in journal[1:]))
 
+    def test_a_variable_of_the_profile_or_the_preparation_does_not_move_the_journal(self):
+        # `C` (or any name the runner does not reserve) is the project's: the journal reads its own cgroup still.
+        for name in ("env", "prepare"):
+            with self.subTest(set_by=name):
+                self.setUp()
+                self.fake_cgroup()
+                profile = Profile()
+                if name == "env":
+                    profile.env = {"C": str(self.root / "elsewhere")}
+                else:
+                    profile.prepare = ["printf 'C=%s\\n' >> \"$PROGON_ENV\"" % (self.root / "elsewhere")]
+                code, _ = self.run_script(profile, FakeAdapter(0))
+                self.assertEqual(code, 0)
+                labels = [self.label(line) for line in self.journal()]
+                self.assertIn("phase test begin", labels)
+                self.assertIn("phase test end", labels)
+                self.assertEqual(labels[-1], "final")
+
     def test_an_oom_kill_in_the_preparation_is_recorded_within_its_stage(self):
         cgroup = self.fake_cgroup()
         profile = Profile()
