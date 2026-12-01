@@ -1131,6 +1131,14 @@ Notes per tool:
   before the range is not kept even when it reaches into it (a removed `if` block counts on the `if` line).
   Stage `since-repo` runs gomutants' own `git diff` and fails when it reports other lines than the selected
   ones (a selected file that `prepare` rewrites). The summary names the selected lines.
+- StrykerJS, results on the way: with the default command, no `--reporters` of the profile's own, a JSON config (or
+  none) of the names StrykerJS looks for, whose `eventReporter.baseDir` stays inside workdir (default
+  `reports/mutation/events`), that `prepare` does not change, and @stryker-mutator/core 10.1.1, the runner adds the
+  `event-recorder` reporter and progon declares its event files for the results archive. A run without its JSON
+  report is read from them: the plan's mutants (M: but the Ignored), each tested one's status; one without its event
+  is `Pending`, `result lost`; a file not whole or a gap in their numbering is a loss with its reason. A `--full
+  --baseline` run that died is read from the incremental file it wrote, when it is not the one it was given. A
+  JavaScript config, a command of the project's own or another version run as before, with one line.
 - StrykerJS: reporters are set to `json,progress-append-only` for the run. Its Vitest runner runs the tests in
   the pool its own option `vitest.pool` names, `threads` by default, while Vitest itself defaults to `forks`: a
   test that passes under `vitest` and fails in the initial test run may depend on its process (observed: a test

@@ -18,6 +18,13 @@ changed, so the client drops every kept result other than Killed and Timeout bef
 which runs every mutant and rewrites the file. Any other run gets `--incrementalFile` of a new file in the
 scratch directory, so a project config with `incremental: true` reuses nothing either.
 
+Results on the way: with the default command, no `--reporters` of the profile's own, a JSON config (or none) whose
+`eventReporter.baseDir` stays inside workdir, and @stryker-mutator/core of a version progon reads, the runner adds
+the `event-recorder` reporter; its events (`NNNNN-<event>.json` in that directory, under repo/) come back through the
+declared exports. A run without its JSON report is read from them: the plan (`onMutationTestingPlanReady`, M its
+mutants but the Ignored), each mutant tested (`onMutantTested`). Anything else, or a config `prepare` changed,
+leaves the run as before, with one line.
+
 `--split` divides the `--mutate` patterns the caller names, or the
 `file:first-last` entries of `--since`, weighted by their line count. The
 config's own `mutate` set is not listed (a config can be JavaScript), so a
@@ -26,13 +33,17 @@ go to every part.
 """
 
 import fnmatch
+import json
+import posixpath
+import re
 from pathlib import Path
 
+from .. import model
 from .. import targets as targets_module
 from ..errors import NothingToMutate, UsageError
-from .base import quote, resource_text
-from .mutation import (MutationAdapter, initial_failure, prune_json, prune_mte_report, read_report_or_none, read_stream,
-                       string_option, tool_pipeline)
+from .base import CHANNEL_FILE, DISABLED, MUTANTS_FILE, changed_inputs, channel_decision, quote, resource_text
+from .mutation import (REPO_PREFIX, MutationAdapter, initial_failure, mte_mutants, prune_json, prune_mte_report,
+                       read_report_or_none, read_stream, string_option, tool_pipeline)
 
 REPORT = "mutation.json"
 STREAM = "stream.log"
@@ -42,6 +53,16 @@ ISOLATED_INCREMENTAL = "stryker-incremental-unused.json"  # under the scratch di
 # StrykerJS also mutates the scripts inside HTML, Vue and Svelte files (its instrumenter parses them).
 SOURCE_EXTENSIONS = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts", ".html", ".htm", ".vue", ".svelte")
 TEST_PATTERNS = ("*.test.*", "*.spec.*", "*/__tests__/*", "*/test/*", "*.d.ts")
+DEFAULT_COMMAND = ["npx", "--no-install", "stryker", "run"]
+REPORTERS = "json,progress-append-only"
+REPORTERS_MARK = REPORTERS + "@PROGON_SJS_EVENTS@"
+SUPPORTED_VERSIONS = ("10.1.1",)  # @stryker-mutator/core versions whose events progon reads
+VERSION_FILE = "stryker-js-version.txt"
+# The config files StrykerJS looks for in its working directory, in no order progon relies on: one of them, at most.
+CONFIG_NAMES = tuple("%s.%s" % (stem, ext) for stem in ("stryker.conf", ".stryker.conf", "stryker.config",
+                                                         ".stryker.config") for ext in ("json", "js", "mjs", "cjs"))
+DEFAULT_EVENTS = "reports/mutation/events"  # eventReporter.baseDir's default, relative to the working directory
+EVENT_RE = re.compile(r"^(\d+)-(\w+)\.json$")
 
 
 def _bool_option(value, fail, key):
@@ -65,7 +86,7 @@ def _range_lines(entry):
 class StrykerJsAdapter(MutationAdapter):
     name = "stryker-js"
     default_install = "npm ci --no-audit --no-fund"
-    extra_options = {"command": (_command_option, ["npx", "--no-install", "stryker", "run"]),
+    extra_options = {"command": (_command_option, list(DEFAULT_COMMAND)),
                      "config": (string_option, None), "report": (string_option, "reports/mutation/mutation.json"),
                      "force": (_bool_option, False)}
 
@@ -112,6 +133,50 @@ class StrykerJsAdapter(MutationAdapter):
     def environment(self, profile, ctx):
         return {"npm_config_cache": ctx.scratch_dir + "/npm", "CI": "true", "NO_COLOR": "1", "FORCE_COLOR": "0"}
 
+    def snapshot_extras(self, profile, selection, src):
+        """Notes in `selection` for the run: `workdir_prefix`, and `events`, the channel of results on the way as the
+        snapshot allows it: its directory (workdir-relative) and the config files as they were (their POSIX cksum, or
+        absent), which the runner checks again after `prepare`; or why there is none."""
+        from .stryker_net import posix_cksum
+        prefix = targets_module.workdir_prefix(profile)
+        selection["workdir_prefix"] = prefix
+        given = profile.options["command"] + profile.options["args"]
+        names = [profile.options["config"]] if profile.options["config"] else list(CONFIG_NAMES)
+        found = {name: Path(src) / prefix / name for name in names if (Path(src) / prefix / name).is_file()}
+        refused, directory = None, DEFAULT_EVENTS
+        if any(a == "--reporters" or a.startswith("--reporters=") for a in given):
+            refused = "the profile's command line sets --reporters"
+        elif profile.options["command"] != DEFAULT_COMMAND:
+            refused = "the command is the project's own, which progon does not see into"
+        elif len(found) > 1:
+            refused = "workdir has several Stryker configs (%s)" % ", ".join(sorted(found))
+        elif found:
+            name, path = next(iter(found.items()))
+            if not name.endswith(".json"):
+                refused = "the config %s is JavaScript, which progon does not run to read" % name
+            else:
+                try:
+                    config = json.loads(path.read_text(encoding="utf-8"))
+                    base = (config.get("eventReporter") or {}).get("baseDir", DEFAULT_EVENTS)
+                    if not isinstance(base, str) or not base:
+                        raise ValueError("eventReporter.baseDir is not a path")
+                except (OSError, ValueError, AttributeError) as exc:
+                    refused = "the config %s cannot be read (%s)" % (name, exc)
+                else:
+                    directory = posixpath.normpath(base)
+                    if base.startswith("/") or directory == ".." or directory.startswith("../"):
+                        refused = "the config's eventReporter.baseDir %s is outside workdir" % base
+        expected = {name: ("%d %d" % posix_cksum(path.read_bytes())) if path.is_file() else "absent"
+                    for name, path in ((n, Path(src) / prefix / n) for n in names)}
+        selection["events"] = {"refused": refused, "dir": None if refused else directory, "configs": expected}
+        return {}
+
+    def export_paths(self, profile, selection, ctx):
+        events = (selection or {}).get("events") or {}
+        if not events.get("dir"):
+            return []
+        return ["repo/%s%s/*.json" % ((selection or {}).get("workdir_prefix", ""), events["dir"])]
+
     def state_files(self, profile):
         return [INCREMENTAL]
 
@@ -123,7 +188,7 @@ class StrykerJsAdapter(MutationAdapter):
         argv = list(profile.options["command"])
         if profile.options["config"]:
             argv.append(profile.options["config"])
-        argv += ["--concurrency", workers(profile), "--reporters", "json,progress-append-only"]
+        argv += ["--concurrency", workers(profile), "--reporters", REPORTERS_MARK]
         isolated = None
         if ctx.state_dir:
             argv += ["--incremental", "--incrementalFile", ctx.state_dir + "/" + INCREMENTAL]
@@ -138,11 +203,12 @@ class StrykerJsAdapter(MutationAdapter):
         if selection["targets"]:
             argv += ["--mutate", ",".join(selection["targets"])]
         argv += profile.options["args"]
-        lines = ['mkdir -p "%s"' % ctx.report_dir]
+        lines = ['mkdir -p "%s"' % ctx.report_dir] + events_lines(selection, ctx)
         if isolated:
             lines.append("rm -f %s" % quote([isolated]))
         return "\n".join(lines + [
-            tool_pipeline(argv, ctx, ctx.report_dir + "/" + STREAM),
+            tool_pipeline(argv, ctx, ctx.report_dir + "/" + STREAM).replace(
+                REPORTERS_MARK, '"%s$progon_sjs_events"' % REPORTERS, 1),
             "if [ -f %s ]; then cp %s \"%s/%s\"; fi" % (quote([profile.options["report"]]),
                                                          quote([profile.options["report"]]), ctx.report_dir, REPORT),
         ])
@@ -151,9 +217,204 @@ class StrykerJsAdapter(MutationAdapter):
         return resource_text("stryker_js_progress.awk")
 
     def collect(self, report_dir, options, selection, export=None):
-        mutants = read_report_or_none(Path(report_dir) / REPORT)
-        tests = initial_failures(read_stream(Path(report_dir) / STREAM))
-        return tests, [], None if mutants is None else {"tool": "stryker-js", "mutants": mutants}
+        report_dir = Path(report_dir)
+        tests = initial_failures(read_stream(report_dir / STREAM))
+        problems = []
+        try:
+            mutants = read_report_or_none(report_dir / REPORT)
+        except (OSError, ValueError) as exc:
+            mutants = None
+            problems.append("the JSON report cannot be read (%s)" % exc)
+        if mutants is not None:
+            result = {"tool": "stryker-js", "mutants": mutants}
+            changed = changed_inputs(export, report_dir, [REPORT])
+            if changed:
+                result.update(completeness=model.PARTIAL,
+                              incomplete_reason="changed while it was read: %s" % ", ".join(changed))
+            return tests, [], result
+        result = read_incremental(report_dir, selection, export) or read_events(report_dir, selection, export)
+        if result is None:
+            decision, reason = channel_decision(report_dir)
+            why = problems + (["its results were not kept on the way (%s)" % (reason or "no reason given")]
+                              if decision == DISABLED else [])
+            result = read_counter(report_dir.parent / MUTANTS_FILE, "; ".join(
+                ["the run ended before StrykerJS's report"] + why)) if (why or (report_dir.parent / MUTANTS_FILE)
+                                                                       .is_file()) else None
+        elif problems:
+            result["incomplete_reason"] = "; ".join(problems + [result.get("incomplete_reason") or ""]).strip("; ")
+        return tests, [], result
+
+
+def events_lines(selection, ctx):
+    """Shell lines before StrykerJS: the channel decision (progon-channel.txt), the version (stryker-js-version.txt)
+    and $progon_sjs_events, the reporter added when the channel is on. The snapshot's verdict first; then the config
+    files as `prepare` left them (any change turns the channel off); then the version of @stryker-mutator/core."""
+    channel, version = ctx.report_dir + "/" + CHANNEL_FILE, ctx.report_dir + "/" + VERSION_FILE
+    events = selection.get("events") or {}
+    lines = ["progon_sjs_events="]
+    if events.get("refused") or not events.get("dir"):
+        reason = events.get("refused") or "no channel was planned for the run"
+        return lines + ["printf '%%s\\n' %s > %s" % (quote(["disabled: " + reason]), quote([channel]))]
+    lines.append("progon_sjs_own=")
+    for name, expected in sorted((events.get("configs") or {}).items()):
+        lines.append(
+            "if [ -f %s ]; then progon_sjs_sum=$(cksum < %s | awk '{ print $1, $2 }'); else progon_sjs_sum=absent; "
+            "fi; [ \"$progon_sjs_sum\" = %s ] || progon_sjs_own=%s"
+            % (quote([name]), quote([name]), quote([expected]), quote(["the config %s changed in prepare" % name])))
+    lines += [
+        "progon_sjs_version=$(node -p 'require(\"./node_modules/@stryker-mutator/core/package.json\").version' "
+        "2>/dev/null)",
+        "printf '%%s\\n' \"$progon_sjs_version\" > %s" % quote([version]),
+        'if [ -n "$progon_sjs_own" ]; then printf \'disabled: %%s\\n\' "$progon_sjs_own" > %s' % quote([channel]),
+        'else case "$progon_sjs_version" in %s) progon_sjs_events=,event-recorder; printf \'enabled\\n\' > %s ;;'
+        % ("|".join(SUPPORTED_VERSIONS), quote([channel])),
+        "  *) printf 'disabled: @stryker-mutator/core %%s is not a version whose events progon reads (%s)\\n' "
+        '"${progon_sjs_version:-of an unknown version}" > %s ;; esac; fi' % (", ".join(SUPPORTED_VERSIONS),
+                                                                             quote([channel])),
+    ]
+    return lines
+
+
+def _version(report_dir):
+    try:
+        return (Path(report_dir) / VERSION_FILE).read_text(encoding="utf-8").strip() or None
+    except OSError:
+        return None
+
+
+def read_incremental(report_dir, selection, export):
+    """A --baseline run that died: the incremental file StrykerJS wrote at its end, when it is not the one the run was
+    given (sent with the snapshot): then it is this run's whole report. None otherwise."""
+    if not (selection or {}).get("baseline"):
+        return None
+    written = report_dir.parent / "progon" / "state" / INCREMENTAL
+    given = report_dir.parent.parent / "src" / ".progon-run" / "state" / INCREMENTAL
+    try:
+        data = written.read_bytes()
+    except OSError:
+        return None
+    try:
+        if given.is_file() and given.read_bytes() == data:
+            return None  # what the run was given: nothing of this run
+        mutants = mte_mutants(json.loads(data.decode("utf-8")), INCREMENTAL)
+    except (OSError, ValueError):
+        return None
+    result = {"tool": "stryker-js", "mutants": mutants}
+    changed = changed_inputs(export, report_dir, ["../progon/state/" + INCREMENTAL])
+    if changed:
+        result.update(completeness=model.PARTIAL, incomplete_reason="changed while it was read: %s" % changed[0])
+    return result
+
+
+ID_RE = re.compile(r'"id"\s*:\s*"([^"]+)"')
+
+
+def read_events(report_dir, selection, export):
+    """A run without its JSON report: the event-recorder's files of it (declared exports), only from a version progon
+    knows. The plan's mutants (M: but the Ignored), each with its tested status; one without its event is Pending,
+    `result lost` (StrykerJS tests several at once: nothing shows its attempt did not start). A file that cannot be
+    read, skipped or changed while read, or a gap in the numbering, loses what it held. None without the events."""
+    events = (selection or {}).get("events") or {}
+    decision, _ = channel_decision(report_dir)
+    if not events.get("dir") or decision == DISABLED or _version(report_dir) not in SUPPORTED_VERSIONS:
+        return None
+    if export is None or not export.sent or export.root is None or export.marker is None:
+        return None
+    prefix = (selection or {}).get("workdir_prefix", "")
+    directory = "%s%s" % (prefix, events["dir"])
+    root = Path(export.root) / directory
+    files = sorted(root.glob("*.json")) if root.is_dir() else []
+    if not files:
+        return None
+    problems, cut, unreadable, plan, tested, numbers = [], set(), 0, None, {}, []
+    why = export.incomplete_reason()
+    if why:
+        problems.append(why)
+    if changed_inputs(export, report_dir, [VERSION_FILE, CHANNEL_FILE]):
+        return None
+    for path in files:
+        match = EVENT_RE.match(path.name)
+        if not match:
+            continue
+        numbers.append(int(match.group(1)))
+        local = export.file("%s/%s" % (directory, path.name))
+        try:
+            if local is None:
+                raise ValueError("not whole")
+            document = json.loads(Path(local).read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            found = ID_RE.search(path.read_text(encoding="utf-8", errors="replace")) \
+                if match.group(2) == "onMutantTested" else None
+            if found:
+                cut.add(found.group(1))
+            else:
+                unreadable += 1
+            problems.append("%s: %s" % (path.name, exc))
+            continue
+        if match.group(2) == "onMutationTestingPlanReady":
+            plan = document.get("mutantPlans") if isinstance(document, dict) else None
+        elif match.group(2) == "onMutantTested" and isinstance(document, dict) and document.get("id") is not None:
+            tested[str(document["id"])] = document
+    if sorted(numbers) != list(range(len(numbers))):
+        problems.append("the events are not numbered without a gap: one or more are missing")
+        unreadable += 1
+    strip = REPO_PREFIX + prefix
+    mutants = []
+    known = set()
+    for entry in plan or []:
+        mutant = (entry or {}).get("mutant") or {}
+        key = str(mutant.get("id"))
+        known.add(key)
+        result = tested.get(key)
+        if result is not None and result.get("status") in model.MUTANT_STATUSES and result["status"] != "Pending":
+            mutants.append(_event_mutant(result, strip, 0, result["status"]))
+        elif entry.get("plan") != "Run" and mutant.get("status") in model.MUTANT_STATUSES:
+            mutants.append(_event_mutant(mutant, strip, 1, mutant["status"]))  # an early result, known before tests
+        else:
+            item = _event_mutant(mutant, strip, 1, "Pending", "result lost")
+            item["statusReason"] = ("the record of its test run is incomplete" if key in cut else
+                                    "StrykerJS wrote no result of it before the run ended")
+            mutants.append(item)
+    unknown = [k for k in tested if k not in known]
+    if plan is None:
+        problems.append("the plan of the run is not among its events")
+        for key, result in tested.items():
+            if result.get("status") in model.MUTANT_STATUSES:
+                mutants.append(_event_mutant(result, strip, 0, result["status"]))
+    elif unknown:
+        problems.append("%d tested mutant(s) not in the plan" % len(unknown))
+        unreadable += len(unknown)
+    pending = any(m["status"] == "Pending" for m in mutants)
+    return model.new_mutation(
+        "stryker-js", mutants, model.PARTIAL if pending or problems or plan is None else model.COMPLETE, "per-mutant",
+        plan_size=sum(1 for m in mutants if m["status"] != "Ignored") if plan is not None else None,
+        reused=None if (selection or {}).get("baseline") else 0, unreadable=unreadable,
+        incomplete_reason="; ".join(["the run ended before StrykerJS's report: read from its events"] + problems))
+
+
+def _event_mutant(mutant, strip, shift, status, pending_reason=None):
+    """A mutant of an event: its file relative to workdir; a plan's place is 0-based (`shift` 1), a result's 1-based."""
+    name = str(mutant.get("fileName") or "?")
+    if name.startswith(strip):
+        name = name[len(strip):]
+    start = (mutant.get("location") or {}).get("start") or {}
+    line = start.get("line") if isinstance(start.get("line"), int) else -shift
+    column = start.get("column") if isinstance(start.get("column"), int) else None
+    item = model.new_mutant(mutant.get("id"), name, mutant.get("mutatorName") or "?", status, line + shift,
+                            None if column is None else column + shift, mutant.get("replacement"),
+                            mutant.get("statusReason"), pending_reason=pending_reason)
+    return item
+
+
+def read_counter(path, reason):
+    """The live counter when nothing per mutant is left: K of M; no data, why, without one."""
+    try:
+        fields = Path(path).read_text(encoding="utf-8").strip().split("\t")
+        done, total = int(fields[0]), int(fields[1]) if len(fields) > 1 and fields[1] else None
+    except (OSError, ValueError, IndexError):
+        return model.new_mutation("stryker-js", [], model.NONE, "per-mutant", incomplete_reason=reason)
+    return model.new_mutation("stryker-js", [], model.COUNTER, "counter", plan_size=total, done=done,
+                              incomplete_reason=reason)
 
 
 INITIAL_HEADER = "One or more tests failed in the initial test run:"
