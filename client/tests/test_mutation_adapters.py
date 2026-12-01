@@ -205,9 +205,10 @@ class GomutantsSourcesTest(GomutantsPartialCase):
                 self.assertEqual(mutation["completeness"], "partial")
                 self.assertIn(name, mutation["incomplete_reason"])
 
-    def test_a_baseline_run_that_died_reads_its_entries_of_the_kept_cache(self):
-        # results/progon/state/gomutants-cache.json: five entries restored from the last run (reused, so not on the
-        # console), thirteen this run wrote
+    def baseline_death(self, reused_line, retested=False, restored_text=None):
+        """A --baseline run that died: results/progon/state/gomutants-cache.json holds five entries of the cache it
+        was given (in the snapshot) and thirteen it wrote. Unless `retested`, the console shows only the thirteen;
+        `reused_line`, gomutants' own count of what it reused."""
         report = self.copy(GOMUTANTS_SIGTERM, without=["mutation.json", "gomutants.json", "gomutants-run-cache.json"])
         cache = json.loads((GOMUTANTS_SIGTERM / "gomutants-run-cache.json").read_text())
         restored = dict(cache, entries=cache["entries"][:5])
@@ -215,16 +216,40 @@ class GomutantsSourcesTest(GomutantsPartialCase):
         (report.parent / "progon" / "state" / "gomutants-cache.json").write_text(json.dumps(cache))
         snapshot = report.parent.parent / "src" / ".progon-run" / "state"
         snapshot.mkdir(parents=True)
-        (snapshot / "gomutants-cache.json").write_text(json.dumps(restored))
-        places = {"%s:%d:%d " % (e["rel_file"], e["line"], e["col"]) for e in restored["entries"]}
+        (snapshot / "gomutants-cache.json").write_text(restored_text or json.dumps(restored))
         lines = (report / "stream.log").read_text().splitlines(keepends=True)
-        (report / "stream.log").write_text("".join(l for l in lines if not any(p in l for p in places)))
+        if not retested:
+            # the console lines of the five given entries' edits (reused, so not tested)
+            # (an edit of several lines shows its first line alone)
+            given = [("%s:%d:%d %s \u2192 %s " % (e["rel_file"], e["line"], e["col"], e["original"], e["replacement"]))
+                     if "\n" not in e["original"] else
+                     "%s:%d:%d %s\n" % (e["rel_file"], e["line"], e["col"], e["original"].splitlines()[0])
+                     for e in restored["entries"]]
+            lines = [l for l in lines if not any(g in l for g in given)]
+        if reused_line:
+            lines.insert(5, reused_line + "\n")
+        (report / "stream.log").write_text("".join(lines))
         (report / "progon-channel.txt").write_text("enabled\n")
-        mutation = GomutantsAdapter().collect(report, {}, {"targets": [], "baseline": True})[2]
-        self.assertEqual((mutation["source"], mutation["completeness"]), ("per-mutant", "partial"))
-        self.assertEqual(len([m for m in mutation["mutants"] if m["status"] != "Pending"]), 13)
-        self.assertEqual(mutation["plan_size"], 44)
-        self.assertIsNone(mutation["reused"])  # the console does not say how many were reused
+        return GomutantsAdapter().collect(report, {}, {"targets": [], "baseline": True})[2]
+
+    def test_a_baseline_run_that_died_counts_the_results_gomutants_says_it_reused(self):
+        mutation = self.baseline_death("Cache: 5 mutant outcomes reused")
+        counts = model.measured_counts(mutation)
+        self.assertEqual((counts["measured"], counts["plan_size"], mutation["reused"]), (18, 44, 5))
+        self.assertEqual(counts["not_measured"], 26)
+
+    def test_a_result_tested_again_and_equal_to_a_given_one_is_this_run_s(self):
+        mutation = self.baseline_death("Cache: 0 mutant outcomes reused", retested=True)
+        self.assertNotIn("result lost", {m.get("pendingReason") for m in mutation["mutants"]})
+        self.assertEqual(model.measured_counts(mutation)["measured"], 18)
+
+    def test_a_baseline_run_whose_reuse_cannot_be_told_gives_no_counts(self):
+        for reused_line, restored_text in ((None, None), ("Cache: 3 mutant outcomes reused", None),
+                                           ("Cache: 5 mutant outcomes reused", "{not json")):
+            with self.subTest(reused=reused_line, restored=restored_text):
+                mutation = self.baseline_death(reused_line, restored_text=restored_text)
+                self.assertEqual((mutation["completeness"], mutation["mutants"]), ("none", []))
+                self.assertTrue(mutation["incomplete_reason"])
 
     def test_r_is_what_gomutants_took_from_its_cache(self):
         report = self.copy(GOMUTANTS_SIGTERM)

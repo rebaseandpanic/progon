@@ -1111,8 +1111,9 @@ Notes per tool:
   tested in this run, not the outcomes taken from the cache.
 - gomutants, a run that dies: the results come from the Stryker report, else gomutants' own report (`-o`; both are
   written on SIGTERM, the unmeasured mutants `Pending`), else the run's cache (with `--full --baseline` the kept
-  cache it updated, without the entries it was given: a reused result is counted in R, from the console, not listed;
-  progon reads either only from a version it knows, v0.7.3 or v0.7.4) (after a SIGKILL: gomutants writes it
+  cache it updated: an entry the console shows tested is this run's; the given entries left are the reused ones, R,
+  only when gomutants' `Cache: N mutant outcomes reused` names exactly that many, else no data, with why; progon
+  reads either only from a version it knows, v0.7.3 or v0.7.4) (after a SIGKILL: gomutants writes it
   every 10 s, so the last batch may be missing: a mutant of a `[N/M] STATUS file:line:col` console line with no
   cache entry is `Pending`, `result lost`; the plan's other mutants are counted as not measured, unlisted; M is the
   `N found` of the console), else the live counter (K of M, no mutant).

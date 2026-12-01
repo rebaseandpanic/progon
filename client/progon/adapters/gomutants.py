@@ -292,11 +292,12 @@ class GomutantsAdapter(MutationAdapter):
                 problems.append("its own report cannot be read: %s" % exc)
         baseline = bool((selection or {}).get("baseline"))
         if result is None and baseline and decision == ENABLED:
-            # the kept cache this run updated: its entries but the restored ones (sent with the snapshot) are this
-            # run's; a restored entry it reused is counted in R by the console, not listed
+            # the kept cache this run updated, against the one it was given (sent with the snapshot): read_cache
             restored = report_dir.parent.parent / "src" / SNAPSHOT_STATE / CACHE
             try:
-                result = read_cache(report_dir.parent / STATE_RESULTS / CACHE, stream, restored_entries(restored))
+                count = REUSED_RE.search(stream)
+                result = read_cache(report_dir.parent / STATE_RESULTS / CACHE, stream, restored_entries(restored),
+                                    int(count.group(1)) if count else None)
             except (OSError, ValueError) as exc:
                 problems.append("the kept cache cannot be read: %s" % exc)
         elif result is None:
@@ -438,21 +439,32 @@ def _full_path(rel, paths):
     return found[0] if len(found) == 1 else rel
 
 
+UNREADABLE = "unreadable"
+
+
 def restored_entries(path):
-    """The entries of the cache the run was given (its copy in the snapshot): none when there was none."""
+    """The entries of the cache the run was given (its copy in the snapshot): None when it was given none (no copy),
+    UNREADABLE when the copy cannot be read."""
+    path = Path(path)
+    if not path.exists():
+        return None
     try:
-        document = json.loads(Path(path).read_text(encoding="utf-8"))
+        document = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return []
+        return UNREADABLE
     entries = document.get("entries") if isinstance(document, dict) else None
-    return entries if isinstance(entries, list) else []
+    return entries if isinstance(entries, list) else UNREADABLE
 
 
-def read_cache(path, stream, restored=()):
-    """What a run that died left in its cache: a mutant per entry (but the `restored` ones, given to the run); a
-    mutant of a `[N/M]` console line with no entry (gomutants writes the cache in batches) is Pending, result lost,
-    identified by that line; the plan's other mutants are unlisted. None when there is no cache; ValueError when it is
-    not one."""
+def read_cache(path, stream, restored=None, reused=None):
+    """What a run that died left in its cache: a mutant per entry; a mutant of a `[N/M]` console line with no entry
+    (gomutants writes the cache in batches) is Pending, result lost, identified by that line; the plan's other mutants
+    are unlisted. None when there is no cache; ValueError when it is not one.
+
+    `restored`: the entries the run was given (a --baseline run), UNREADABLE when not known. An entry the console
+    shows tested is this run's, also when it equals a given one; the given entries left are the results gomutants
+    reused only when their number is the console's `reused` count, exactly: they are listed then (R). Otherwise which
+    of them belong to this run's plan is not known, and neither are the counts: no data, why."""
     path = Path(path)
     if not path.is_file():
         return None
@@ -460,8 +472,17 @@ def read_cache(path, stream, restored=()):
     entries = cache.get("entries") if isinstance(cache, dict) else None
     if not isinstance(entries, list):
         raise ValueError("%s: not a gomutants cache (no entries)" % path)
-    given = {json.dumps(e, sort_keys=True) for e in restored}
-    entries = [e for e in entries if json.dumps(e, sort_keys=True) not in given]
+    if restored == UNREADABLE:
+        return model.new_mutation("gomutants", [], model.NONE, "per-mutant", incomplete_reason=(
+            "the cache the run was given cannot be read: which results of the kept cache are this run's is not known"))
+    given = {json.dumps(e, sort_keys=True) for e in restored or ()}
+    tested = _console_entries(entries, stream)
+    candidates = [e for i, e in enumerate(entries) if i not in tested and json.dumps(e, sort_keys=True) in given]
+    if candidates:
+        if reused != len(candidates):
+            return model.new_mutation("gomutants", [], model.NONE, "per-mutant", incomplete_reason=(
+                "the kept cache holds %d result(s) the run was given and gomutants says it reused %s: which are this "
+                "run's is not known" % (len(candidates), "an unknown number" if reused is None else reused)))
     paths = _module_paths(cache)
     mutants, unreadable, unmatched = [], 0, []
     for entry in entries:
@@ -516,6 +537,22 @@ def _same_place(mutant, rel, line, column):
     name = mutant.get("file") or ""
     start = mutant.get("location", {}).get("start", {})
     return (name == rel or name.endswith("/" + rel)) and start.get("line") == line and start.get("column") == column
+
+
+def _console_entries(entries, stream):
+    """The indexes of the cache entries the console's `[N/M]` lines show tested in this run (place and edit)."""
+    taken = set()
+    for match in map(PROGRESS_RE.match, stream.splitlines()):
+        if not match or match.group(3) == INFRA_ERROR:
+            continue
+        place = (match.group(4), int(match.group(5)), int(match.group(6)))
+        change = (match.group(7) or "").strip()
+        fits = [i for i, e in enumerate(entries) if i not in taken and isinstance(e, dict)
+                and (e.get("rel_file"), e.get("line"), e.get("col")) == place
+                and _change_fits(change, e.get("original"), e.get("replacement"))]
+        if fits:
+            taken.add(fits[0])
+    return taken
 
 
 def _change_fits(change, original, replacement):
