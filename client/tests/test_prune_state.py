@@ -68,6 +68,33 @@ class GomutantsCacheTest(PruneCase):
         self.assertEqual(path.read_bytes(), before)
 
 
+class GomutantsDropUnmeasuredTest(PruneCase):
+    """A --full --baseline run keeps no cache entry of a mutant it did not measure (Pending)."""
+
+    def test_only_the_entries_of_pending_mutants_go(self):
+        source = Path(__file__).parent / "fixtures" / "mutation" / "gomutants-sigterm"
+        document = json.loads((source / "gomutants-run-cache.json").read_text())
+        path = self.copy("gomutants-cache.json", document)
+        report = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, report)
+        shutil.copyfile(source / "stream.log", report / "stream.log")
+        shutil.copyfile(source / "gomutants-run-cache.json", report / "gomutants-run-cache.json")
+        mutants = GomutantsAdapter().collect(report, {}, {"targets": []})[2]["mutants"]
+        unmeasured = mutants[0]
+        unmeasured.update(status="Pending", pendingReason="signal")
+        self.assertEqual(GomutantsAdapter().drop_unmeasured_state("gomutants-cache.json", path, mutants), "ok")
+        kept = json.loads(path.read_text())["entries"]
+        self.assertEqual(len(kept), len(document["entries"]) - 1)
+        start = unmeasured["location"]["start"]
+        self.assertNotIn((start["line"], start["column"], unmeasured["replacement"]),
+                         [(e["line"], e["col"], e["replacement"]) for e in kept])
+
+    def test_a_cache_that_cannot_be_rewritten_is_not_kept(self):
+        path = self.copy("gomutants-cache.json", {"entries": "not a list"})
+        pending = [{"status": "Pending", "file": "calc/calc.go", "location": {"start": {"line": 5, "column": 7}}}]
+        self.assertEqual(GomutantsAdapter().drop_unmeasured_state("gomutants-cache.json", path, pending), "failed")
+
+
 class MteStateTest(PruneCase):
     CASES = (
         # adapter, kept file, a Killed (file, id), a Survived (file, id), Killed and Survived in the run, and the file

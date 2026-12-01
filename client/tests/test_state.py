@@ -945,8 +945,11 @@ class AdapterStateTest(unittest.TestCase):
         selection = {"targets": ["./..."], "since": None}
         with_state = command(adapter.test_fragment(profile, selection, self.ctx(self.STATE)), "gomutants")
         self.assertIn("--cache=%s/gomutants-cache.json" % self.STATE, with_state)
-        without = command(adapter.test_fragment(profile, selection, self.ctx(None)), "gomutants")
-        self.assertIn("--cache=off", without)
+        # without state: the run's own cache, or off, as the runner decides by the version (GomutantsChannelTest)
+        fragment = adapter.test_fragment(profile, selection, self.ctx(None))
+        self.assertIn("--cache=$progon_gm_cache", command(fragment, "gomutants"))
+        self.assertIn("progon_gm_cache=off", fragment)
+        self.assertNotIn(self.STATE, fragment)
 
     def test_stryker_js_runs_incrementally_only_with_state(self):
         adapter = StrykerJsAdapter()

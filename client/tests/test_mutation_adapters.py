@@ -9,6 +9,7 @@ Each sample tests its `sign`/`Sign` function without the zero case and its
 clamp boundaries without equal values, so the boundary mutants there survive.
 """
 
+import json
 import os
 import shlex
 import shutil
@@ -46,6 +47,194 @@ class GomutantsTest(unittest.TestCase):
         directory = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, directory)
         self.assertIsNone(GomutantsAdapter().collect(directory, {}, {})[2])
+
+
+GOMUTANTS_SIGTERM = FIXTURES / "gomutants-sigterm"  # gomutants v0.7.4, SIGTERM after 18 of 41 mutants were tested
+GOMUTANTS_ACTS = FIXTURES / "gomutants-acts"  # gomutants v0.7.4: 7 go test processes killed by SIGKILL (INFRA ERROR)
+
+
+class GomutantsPartialCase(unittest.TestCase):
+    def copy(self, fixture, without=()):
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        report = directory / "gomutants"
+        shutil.copytree(fixture, report)
+        for name in without:
+            (report / name).unlink()
+        return report
+
+    def collect(self, report, export=None):
+        return GomutantsAdapter().collect(report, {}, {"targets": []}, export)[2]
+
+    @staticmethod
+    def counts(mutation):
+        result = {}
+        for mutant in mutation["mutants"]:
+            key = (mutant["status"], mutant.get("pendingReason"))
+            result[key] = result.get(key, 0) + 1
+        return result
+
+
+class GomutantsSourcesTest(GomutantsPartialCase):
+    """The Stryker report, else gomutants' own report, else the run's cache, else the counter (D1)."""
+
+    def test_the_stryker_report_goes_first(self):
+        report = self.copy(GOMUTANTS_SIGTERM)
+        own = json.loads((report / "gomutants.json").read_text())
+        for entry in own["files"]:
+            for item in entry["mutations"]:
+                item["status"] = "KILLED"
+        (report / "gomutants.json").write_text(json.dumps(own))
+        mutation = self.collect(report)
+        self.assertEqual((mutation["source"], mutation["completeness"]), ("final", "partial"))
+        self.assertEqual(self.counts(mutation), {("Pending", None): 23, ("Killed", None): 12, ("Survived", None): 6,
+                                                 ("NoCoverage", None): 3})
+
+    def test_gomutants_own_report_with_pending_mutants_is_partial(self):
+        mutation = self.collect(self.copy(GOMUTANTS_SIGTERM, without=["mutation.json"]))
+        self.assertEqual((mutation["source"], mutation["completeness"]), ("final", "partial"))
+        self.assertEqual(self.counts(mutation)[("Pending", None)], 23)
+        self.assertEqual({m["file"] for m in mutation["mutants"]}, {"calc/calc.go"})
+
+    def test_the_cache_gives_what_was_measured_and_the_plan_from_the_console(self):
+        mutation = self.collect(self.copy(GOMUTANTS_SIGTERM, without=["mutation.json", "gomutants.json"]))
+        self.assertEqual((mutation["source"], mutation["completeness"]), ("per-mutant", "partial"))
+        self.assertEqual(self.counts(mutation), {("Killed", None): 12, ("Survived", None): 6})
+        self.assertEqual((mutation["plan_size"], mutation["unlisted"]), (44, 26))  # `44 found`
+        self.assertEqual({m["file"] for m in mutation["mutants"]}, {"calc/calc.go"})
+
+    def test_a_console_result_the_cache_had_not_written_is_lost_with_its_identity(self):
+        report = self.copy(GOMUTANTS_SIGTERM, without=["mutation.json", "gomutants.json"])
+        cache = json.loads((report / "gomutants-run-cache.json").read_text())
+        gone = cache["entries"][-2:]
+        cache["entries"] = cache["entries"][:-2]
+        (report / "gomutants-run-cache.json").write_text(json.dumps(cache))
+        mutation = self.collect(report)
+        lost = [m for m in mutation["mutants"] if m.get("pendingReason") == "result lost"]
+        self.assertEqual(sorted((m["location"]["start"]["line"], m["location"]["start"]["column"]) for m in lost),
+                         sorted((e["line"], e["col"]) for e in gone))
+        self.assertEqual({m["file"] for m in lost}, {"calc/calc.go"})
+        self.assertEqual(mutation["unlisted"], 44 - 18)
+
+    def test_a_run_that_died_before_its_first_mutant_measured_none_of_a_known_plan(self):
+        report = self.copy(GOMUTANTS_SIGTERM, without=["mutation.json", "gomutants.json"])
+        cache = json.loads((report / "gomutants-run-cache.json").read_text())
+        cache["entries"] = []
+        (report / "gomutants-run-cache.json").write_text(json.dumps(cache))
+        stream = (report / "stream.log").read_text()
+        (report / "stream.log").write_text(stream[:stream.index("  [1/41]")])
+        mutation = self.collect(report)
+        self.assertEqual((mutation["mutants"], mutation["plan_size"], mutation["unlisted"]), ([], 44, 44))
+        self.assertEqual(mutation["completeness"], "partial")
+
+    def test_without_reports_and_cache_the_counter_is_left(self):
+        report = self.copy(GOMUTANTS_SIGTERM, without=["mutation.json", "gomutants.json", "gomutants-run-cache.json"])
+        (report.parent / "progon").mkdir()
+        (report.parent / "progon" / "mutants.tsv").write_text("18\t41\t6\n")
+        mutation = self.collect(report)
+        self.assertEqual((mutation["completeness"], mutation["done"], mutation["plan_size"]), ("counter", 18, 41))
+
+    def test_a_cache_that_changed_while_read_is_partial_with_the_reason(self):
+        from progon.adapters.base import Export
+        report = self.copy(GOMUTANTS_SIGTERM, without=["mutation.json", "gomutants.json"])
+        marker = {"declared": [], "exported": 0, "skipped": [], "limit_hit": None, "failed": None,
+                  "changed": ["results/gomutants/gomutants-run-cache.json"]}
+        mutation = self.collect(report, Export(sent=True, marker=marker))
+        self.assertEqual(mutation["completeness"], "partial")
+        self.assertIn("changed while it was read", mutation["incomplete_reason"])
+
+    def test_r_is_what_gomutants_took_from_its_cache(self):
+        report = self.copy(GOMUTANTS_SIGTERM)
+        (report / "progon-channel.txt").write_text("enabled\n")
+        self.assertEqual(self.collect(report)["reused"], 0)  # the run's own cache is new
+        with open(report / "stream.log", "a") as handle:
+            handle.write("Cache: 7 mutant outcomes reused\n")
+        self.assertEqual(self.collect(report)["reused"], 7)
+
+
+class GomutantsKillTest(GomutantsPartialCase):
+    """INFRA ERROR: a go test killed by a SIGKILL gomutants did not send, bound by the console line at the mutant's
+    place (only bound evidence changes a status)."""
+
+    def test_each_killed_test_process_makes_its_mutant_pending_signal(self):
+        mutation = self.collect(self.copy(GOMUTANTS_ACTS))
+        self.assertEqual(self.counts(mutation)[("Pending", "signal")], 7)
+        self.assertNotIn(("RuntimeError", None), self.counts(mutation))
+        self.assertEqual((mutation["completeness"], mutation["bound_kernel_oom"], mutation["unbound_signal"]),
+                         ("partial", 0, False))
+
+    def test_only_the_mutant_whose_run_was_killed_is_reclassified(self):
+        # two of the mutants ran side by side: the console names one INFRA ERROR place; the other keeps its status
+        report = self.copy(GOMUTANTS_ACTS)
+        lines = (report / "stream.log").read_text().splitlines(keepends=True)
+        dropped = next(line for line in lines if "INFRA ERROR" in line)
+        (report / "stream.log").write_text("".join(line for line in lines if line is not dropped))
+        mutation = self.collect(report)
+        self.assertEqual(self.counts(mutation)[("Pending", "signal")], 6)
+        self.assertEqual(self.counts(mutation)[("RuntimeError", None)], 1)
+        self.assertTrue(mutation["unbound_signal"])  # a RuntimeError no line binds: the run warns
+
+    def test_without_kills_nothing_changes(self):
+        mutation = self.collect(self.copy(GOMUTANTS_SIGTERM))
+        self.assertEqual(self.counts(mutation)[("Pending", None)], 23)
+        self.assertFalse(mutation["unbound_signal"])
+
+
+@unittest.skipUnless(shutil.which("sh"), "the fragment runs in sh")
+class GomutantsChannelTest(unittest.TestCase):
+    """The run's own cache only for a gomutants version whose cache progon reads; a --cache of the args is left."""
+
+    STUB = textwrap.dedent("""\
+        #!/bin/sh
+        if [ "$1" = --version ]; then printf '%s\\n' "$STUB_VERSION"; exit 0; fi
+        printf '%s\\n' "$@" > "$STUB_ARGS"
+        """)
+
+    def run_fragment(self, version, args=()):
+        from progon import script
+        from progon.adapters import gomutants
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        for name in ("repo", "results/progon", "W", "bin"):
+            (directory / name).mkdir(parents=True)
+        stub = directory / "bin" / "gomutants"
+        stub.write_text(self.STUB)
+        stub.chmod(0o755)
+        options = GomutantsAdapter().validate_options({"args": list(args)}, lambda key, msg: self.fail(msg))
+        profile = type("P", (), {"options": options, "workdir": ".", "cpu": 1, "memory_mib": 2048})()
+        paths = script.Paths(repo=str(directory / "repo"), results=str(directory / "results"),
+                             scratch=str(directory / "W"))
+        ctx = script.test_context(profile, "gomutants", paths)
+        with mock.patch.object(gomutants, "BINARY", str(stub)):
+            fragment = GomutantsAdapter().test_fragment(profile, {"targets": ["./..."]}, ctx)
+        text = "\n".join(["set -u", "P=%s" % paths.progon, "W=%s" % paths.scratch, "progon_progress() { cat; }"]
+                         + script.PROGON_TOOL + ["cd %s" % paths.repo, fragment])
+        env = dict(os.environ, STUB_VERSION=version, STUB_ARGS=str(directory / "args"))
+        subprocess.run(["sh", "-c", text], env=env, capture_output=True, timeout=60, check=True)
+        report = directory / "results" / "gomutants"
+        argv = (directory / "args").read_text().splitlines()
+        return [a for a in argv if a.startswith("--cache")], (report / "progon-channel.txt").read_text().strip(), report
+
+    def test_a_known_version_writes_the_run_s_cache_into_the_results(self):
+        for version in ("gomutants v0.7.3 (commit: none, built: unknown)", "gomutants v0.7.4"):
+            with self.subTest(version=version):
+                cache, channel, report = self.run_fragment(version)
+                self.assertEqual((cache, channel), (["--cache=%s/gomutants-run-cache.json" % report], "enabled"))
+
+    def test_another_version_runs_without_a_cache_and_says_so_once(self):
+        cache, channel, report = self.run_fragment("gomutants v0.8.0")
+        self.assertEqual(cache, ["--cache=off"])
+        self.assertTrue(channel.startswith("disabled: gomutants v0.8.0 "))
+        shutil.copyfile(GOMUTANTS_SIGTERM / "mutation.json", report / "mutation.json")
+        shutil.copyfile(GOMUTANTS_SIGTERM / "stream.log", report / "stream.log")
+        mutation = GomutantsAdapter().collect(report, {}, {"targets": []})[2]
+        self.assertEqual(len(mutation["mutants"]), 44)  # the tool's whole report as before
+        self.assertEqual(len([n for n in mutation["notes"] if "v0.8.0" in n]), 1)
+
+    def test_a_cache_of_the_args_is_the_project_s(self):
+        cache, channel, _ = self.run_fragment("gomutants v0.7.4", args=["--cache=own.json"])
+        self.assertEqual(cache, ["--cache=own.json"])
+        self.assertIn("--cache=own.json", channel)
 
 
 class StrykerJsTest(unittest.TestCase):

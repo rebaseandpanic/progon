@@ -1,0 +1,35 @@
+gomutants v0.7.4
+
+Target: [./...]
+Workers: 1 | Mutations: 28 types enabled
+
+Resolving packages... done (1 packages)
+Collecting coverage...ok  	example.com/mgo/calc	2.405s	coverage: 86.7% of statements
+ done (5.2s)
+Measuring baseline... done (2.6s, ceiling: 26s)
+Discovering mutants... 44 found (3 not covered, 41 to test)
+Building per-test coverage map... done
+  [1/41] LIVED calc.go:5:7 < → <= (3.473s)
+  [2/41] KILLED calc.go:5:7 < → >= (995ms)
+  [3/41] KILLED calc.go:5:12 {
+		return lo
+	} → { _ = 0 } (1.003s)
+  [4/41] LIVED calc.go:6:10 lo → 0 (3.391s)
+  [5/41] LIVED calc.go:8:7 > → >= (3.405s)
+  [6/41] KILLED calc.go:8:7 > → <= (995ms)
+  [7/41] KILLED calc.go:8:12 {
+		return hi
+	} → { _ = 0 } (1.002s)
+  [8/41] KILLED calc.go:9:10 hi → 0 (999ms)
+  [9/41] KILLED calc.go:11:9 v → 0 (998ms)
+  [10/41] LIVED calc.go:16:7 > → >= (3.403s)
+  [11/41] KILLED calc.go:16:7 > → <= (1.009s)
+  [12/41] LIVED calc.go:16:9 0 → -1 (3.388s)
+  [13/41] LIVED calc.go:16:9 0 → 1 (3.4s)
+  [14/41] KILLED calc.go:16:11 {
+		return 1
+	} → { _ = 0 } (997ms)
+  [15/41] KILLED calc.go:17:10 1 → 0 (998ms)
+  [16/41] KILLED calc.go:17:10 1 → 2 (1.004s)
+  [17/41] KILLED calc.go:17:10 1 → 0 (944ms)
+  [18/41] KILLED calc.go:19:7 < → <= (1.968s)

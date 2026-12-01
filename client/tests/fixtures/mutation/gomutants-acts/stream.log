@@ -1,0 +1,78 @@
+gomutants v0.7.4
+
+Target: [./...]
+Workers: 1 | Mutations: 28 types enabled
+
+Resolving packages... done (1 packages)
+Collecting coverage...ok  	example.com/mgo/calc	2.405s	coverage: 86.7% of statements
+ done (5.4s)
+Measuring baseline... done (2.6s, ceiling: 26s)
+Discovering mutants... 44 found (3 not covered, 41 to test)
+Building per-test coverage map... done
+  [1/41] LIVED calc.go:5:7 < → <= (3.491s)
+  [2/41] KILLED calc.go:5:7 < → >= (989ms)
+  [3/41] KILLED calc.go:5:12 {
+		return lo
+	} → { _ = 0 } (986ms)
+  [4/41] LIVED calc.go:6:10 lo → 0 (3.389s)
+  [5/41] LIVED calc.go:8:7 > → >= (3.421s)
+  [6/41] KILLED calc.go:8:7 > → <= (999ms)
+  [7/41] KILLED calc.go:8:12 {
+		return hi
+	} → { _ = 0 } (996ms)
+  [8/41] KILLED calc.go:9:10 hi → 0 (991ms)
+  [9/41] KILLED calc.go:11:9 v → 0 (1.014s)
+  [10/41] LIVED calc.go:16:7 > → >= (3.393s)
+  [11/41] KILLED calc.go:16:7 > → <= (1.023s)
+  [12/41] LIVED calc.go:16:9 0 → -1 (3.448s)
+  [13/41] LIVED calc.go:16:9 0 → 1 (3.432s)
+  [14/41] KILLED calc.go:16:11 {
+		return 1
+	} → { _ = 0 } (983ms)
+  [15/41] KILLED calc.go:17:10 1 → 0 (994ms)
+  [16/41] KILLED calc.go:17:10 1 → 2 (1s)
+  [17/41] KILLED calc.go:17:10 1 → 0 (976ms)
+  [18/41] LIVED calc.go:19:7 < → <= (3.437s)
+  [19/41] KILLED calc.go:19:7 < → >= (985ms)
+  [20/41] LIVED calc.go:19:9 0 → -1 (3.395s)
+  [21/41] LIVED calc.go:19:9 0 → 1 (3.412s)
+  [22/41] KILLED calc.go:19:11 {
+		return -1
+	} → { _ = 0 } (989ms)
+  [23/41] KILLED calc.go:20:10 - → + (1.003s)
+  [24/41] KILLED calc.go:20:10 -1 → 0 (997ms)
+  [25/41] KILLED calc.go:20:11 1 → 0 (994ms)
+  [26/41] KILLED calc.go:20:11 1 → 2 (1.011s)
+  [27/41] LIVED calc.go:27:7 < → <= (3.409s)
+  [28/41] KILLED calc.go:27:7 < → >= (989ms)
+  [29/41] LIVED calc.go:27:9 0 → -1 (3.406s)
+  [30/41] LIVED calc.go:27:9 0 → 1 (3.407s)
+  [31/41] KILLED calc.go:27:11 {
+		return -v
+	} → { _ = 0 } (1.012s)
+  [32/41] KILLED calc.go:28:10 - → + (1.054s)
+  [33/41] KILLED calc.go:28:10 -v → 0 (1.003s)
+  [34/41] INFRA ERROR calc.go:35:9 n + 1 → 0 (208ms)
+  [35/41] INFRA ERROR calc.go:35:11 + → - (240ms)
+  [36/41] INFRA ERROR calc.go:35:13 1 → 0 (260ms)
+  [37/41] INFRA ERROR calc.go:35:13 1 → 2 (222ms)
+  [38/41] INFRA ERROR calc.go:40:9 n * 1 → 0 (521ms)
+  [39/41] LIVED calc.go:40:11 * → / (2.738s)
+  [40/41] INFRA ERROR calc.go:40:13 1 → 0 (436ms)
+  [41/41] INFRA ERROR calc.go:40:13 1 → 2 (564ms)
+
+  Killed:       21  (61.8%)
+  Lived:        13  (38.2%)
+  Not covered:  3
+  Not viable:   0
+  Timed out:    0
+  Infra errors: 7  (environment failure, not a mutant result — rerun to confirm)
+  Re-checked:   13  (0 killed by tests the coverage map missed)
+  Efficacy:     61.76%
+
+Re-check a survivor: re-run the same command, adding before the packages
+  --run-mutant-id '<id>' --threshold-efficacy 100
+
+Report: /work/results/gomutants/gomutants.json
+Stryker report: /work/results/gomutants/mutation.json
+gomutants: 7 of 44 mutants ended in INFRA ERROR (host resource or I/O failure); they are excluded from both threshold gates and were not cached — rerun once the host is healthy for a complete measurement
