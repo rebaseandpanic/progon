@@ -1,0 +1,98 @@
+"""The runner's memory journal read back (docs/model.md, "Runner memory")."""
+
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+
+from progon import memory, model
+from tests import test_script
+from tests.test_script import CgroupAdapter, Profile, ScriptCase
+
+MIB = 1024 * 1024
+
+
+def reading(label, peak, limit, kills, epoch=1700000000):
+    return "\t".join(list(label) + [str(epoch), str(peak), str(limit), str(kills), str(kills)])
+
+
+class ReadTest(unittest.TestCase):
+    def setUp(self):
+        self.results = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.results)
+        (self.results / "progon").mkdir()
+
+    def read(self, *lines):
+        (self.results / "progon" / "memory.tsv").write_text("".join(line + "\n" for line in lines))
+        return memory.read(self.results)
+
+    def test_a_journal_with_its_final_reading(self):
+        state = self.read("cgroup\tv2",
+                          reading(("phase", "preparation", "begin"), 100, 4000, 0),
+                          reading(("phase", "preparation", "end"), 300, 4000, 1),  # a kill in the preparation
+                          reading(("phase", "test", "begin"), 300, 4000, 1),
+                          reading(("periodic",), 900, 4000, 2),
+                          reading(("phase", "test", "end"), 1200, 4000, 3),
+                          reading(("final",), 1250, 4000, 3))
+        self.assertEqual(state, {"state": "final", "peak": 1250, "limit": 4000, "oom_kills": 3,
+                                 "oom_kills_test": 2})
+
+    def test_a_runner_that_died_before_its_final_reading_has_its_last_known_one_without_a_count(self):
+        state = self.read("cgroup\tv2", reading(("phase", "test", "begin"), 300, 4000, 0),
+                          reading(("periodic",), 900, 4000, 1))
+        self.assertEqual((state["state"], state["peak"], state["limit"], state["oom_kills"]),
+                         ("last_known", 900, 4000, None))
+        self.assertEqual(state["oom_kills_test"], 1)  # to the last reading: the test stage did not end
+
+    def test_a_journal_begun_without_a_reading_is_unavailable(self):
+        self.assertEqual(self.read("cgroup\tv2")["state"], "unavailable")
+
+    def test_no_cgroup_is_none_and_no_journal_is_no_state(self):
+        self.assertEqual(self.read("cgroup\tnone")["state"], "none")
+        (self.results / "progon" / "memory.tsv").unlink()
+        self.assertIsNone(memory.read(self.results))
+
+    def test_no_limit_reads_max(self):
+        state = self.read("cgroup\tv2", reading(("final",), 1250, "max", 0))
+        self.assertEqual(state["limit"], "max")
+
+    def test_kills_only_in_the_preparation_are_not_the_test_s(self):
+        state = self.read("cgroup\tv2",
+                          reading(("phase", "preparation", "begin"), 100, 4000, 0),
+                          reading(("phase", "preparation", "end"), 300, 4000, 2),
+                          reading(("phase", "test", "begin"), 300, 4000, 2),
+                          reading(("phase", "test", "end"), 400, 4000, 2),
+                          reading(("final",), 400, 4000, 2))
+        self.assertEqual((state["oom_kills"], state["oom_kills_test"]), (2, 0))
+
+    def test_a_line_cut_off_is_not_read(self):
+        state = self.read("cgroup\tv2", reading(("final",), 1250, 4000, 1), "periodic\t1700000001\t13")
+        self.assertEqual((state["state"], state["peak"]), ("final", 1250))
+
+
+class WriterReaderTest(ScriptCase):
+    """The journal the real runner writes on a fake cgroup, read back by memory.py: the same window, the same final."""
+
+    fake_cgroup = test_script.ScriptTest.fake_cgroup  # by the module: its tests are not run here again
+
+    def test_the_runner_s_journal_reads_back_with_its_test_window_and_final(self):
+        cgroup = self.fake_cgroup(peak=1000, limit="2000", oom_kill=0)
+        events = "low 0\\nhigh 0\\nmax 0\\noom %d\\noom_kill %d\\noom_group_kill 0\\n"
+        profile = Profile()
+        # one kill in the preparation, two more in the test stage, where the peak reaches 1700
+        profile.prepare = ["printf '%s' > %s" % (events % (1, 1), cgroup / "memory.events")]
+
+        class Killing(CgroupAdapter):
+            def test_fragment(self, profile, selection, ctx):
+                return "\n".join(["printf '%s' > %s" % (events % (3, 3), cgroup / "memory.events"),
+                                  super().test_fragment(profile, selection, ctx)])
+
+        code, stages = self.run_script(profile, Killing(cgroup, ["1700"]))
+        self.assertEqual((code, stages[-1]), (0, ["test", "done", "0"]))
+        state = memory.read(self.root / "results")
+        self.assertEqual(state, model.new_runner_memory("final", peak=1700, limit=2000, oom_kills=3,
+                                                        oom_kills_test=2))
+
+
+if __name__ == "__main__":
+    unittest.main()

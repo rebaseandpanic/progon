@@ -165,6 +165,80 @@ class PartialResultLineTest(unittest.TestCase):
                 self.assertEqual((labelled(line, "measured"), labelled(line, "of")), ("0", of))
 
 
+MIB = 1024 * 1024
+
+
+class RunnerMemoryLineTest(unittest.TestCase):
+    """US-3: the runner's memory in the summary only when the kernel killed for memory, in --infra always."""
+
+    def data(self, runner_memory, death=None, advice=None):
+        data = report(passing(1))
+        data["meta"]["runner_memory"] = runner_memory
+        if death:
+            data["meta"]["death"] = model.new_death(death)
+        if advice:
+            data["meta"]["memory_advice"] = advice
+        return data
+
+    def memory_lines(self, lines):
+        return [l for l in lines if "runner memory" in l or summary.MEMORY_UNAVAILABLE in l]
+
+    def test_kills_give_one_line_with_the_cgroup_s_numbers(self):
+        lines, _ = summary_lines(self.data(model.new_runner_memory("final", 1500 * MIB, 2048 * MIB, 3, 2)))
+        self.assertEqual(self.memory_lines(lines), ["runner memory: peak 1500 MiB of 2048 MiB, 3 process(es) killed for memory"])
+
+    def test_without_kills_no_line_in_the_summary_and_one_in_infra(self):
+        data = self.data(model.new_runner_memory("final", 1500 * MIB, 2048 * MIB, 0, 0))
+        self.assertEqual(self.memory_lines(summary_lines(data)[0]), [])
+        infra = self.memory_lines(infra_lines(data))
+        self.assertEqual(len(infra), 1)
+        self.assertIn("1500 MiB", infra[0])
+
+    def test_a_last_known_reading_has_its_peak_marked_and_no_count(self):
+        lines = self.memory_lines(summary_lines(self.data(model.new_runner_memory("last_known", 900 * MIB,
+                                                                                  2048 * MIB)))[0])
+        self.assertEqual(len(lines), 1)
+        self.assertIn("900 MiB", lines[0])
+        self.assertIn("last known", lines[0])
+        self.assertNotIn("killed", lines[0])
+
+    def test_unavailable_only_next_to_a_cause_of_death(self):
+        unavailable = model.new_runner_memory("unavailable")
+        self.assertEqual(self.memory_lines(summary_lines(self.data(unavailable))[0]), [])
+        lines = summary_lines(self.data(unavailable, death="undetermined (exit 137)"))[0]
+        self.assertEqual(self.memory_lines(lines), [summary.MEMORY_UNAVAILABLE])
+        self.assertTrue(any(l.startswith("cause of death:") for l in lines))
+
+    def test_no_cgroup_says_nothing_in_the_summary_and_is_in_infra(self):
+        data = self.data(model.new_runner_memory("none"))
+        self.assertEqual(self.memory_lines(summary_lines(data)[0]), [])
+        self.assertEqual(len(self.memory_lines(infra_lines(data))), 1)
+
+    def test_no_limit_reads_unlimited(self):
+        lines = self.memory_lines(summary_lines(self.data(model.new_runner_memory("final", 1500 * MIB, "max", 1,
+                                                                                  1)))[0])
+        self.assertIn("of unlimited", lines[0])
+
+
+class MemoryAdviceTest(unittest.TestCase):
+    def test_mutmut_advises_forkserver_and_no_other_adapter_says_the_same(self):
+        from progon.adapters import get_adapter
+        advice = get_adapter("mutmut").memory_advice(None)
+        self.assertIn("forkserver", advice)
+        for name in ("gomutants", "cosmic-ray", "stryker-js", "stryker-net"):
+            self.assertNotEqual(get_adapter(name).memory_advice(None), advice, name)
+
+    def test_the_advice_goes_with_the_memory_line(self):
+        data = report(passing(1))
+        data["meta"]["runner_memory"] = model.new_runner_memory("final", 1500 * MIB, 2048 * MIB, 1, 1)
+        data["meta"]["memory_advice"] = "use forkserver"
+        line = next(l for l in summary_lines(data)[0] if "runner memory" in l)
+        self.assertIn("use forkserver", line)
+        # without kills, no advice either
+        data["meta"]["runner_memory"] = model.new_runner_memory("final", 1500 * MIB, 2048 * MIB, 0, 0)
+        self.assertFalse([l for l in summary_lines(data)[0] if "use forkserver" in l])
+
+
 class InfraDataTest(unittest.TestCase):
     """show --infra of a mutation run's data: incomplete data, an export not whole, a server without exports,
     unreadable records, in this order."""
