@@ -23,7 +23,9 @@ Results on the way: with the default command, no `--reporters` of the profile's 
 the `event-recorder` reporter; its events (`NNNNN-<event>.json` in that directory, under repo/) come back through the
 declared exports. A run without its JSON report is read from them: the plan (`onMutationTestingPlanReady`, M its
 mutants but the Ignored), each mutant tested (`onMutantTested`). Anything else, or a config `prepare` changed,
-leaves the run as before, with one line.
+leaves the run as before, with one line. StrykerJS 10.1.1's recorder writes its events without waiting for them
+(only its wrap-up does): a run killed outright may lose the last of them without a gap in their numbering; their
+mutants are then without an event, `Pending`, `result lost`, like any untested one.
 
 `--split` divides the `--mutate` patterns the caller names, or the
 `file:first-last` entries of `--since`, weighted by their line count. The
@@ -41,7 +43,7 @@ from pathlib import Path
 from .. import model
 from .. import targets as targets_module
 from ..errors import NothingToMutate, UsageError
-from .base import (CHANNEL_FILE, DISABLED, MUTANTS_FILE, STATE_FAILED, STATE_OK, changed_inputs, channel_decision,
+from .base import (CHANNEL_FILE, DISABLED, ENABLED, MUTANTS_FILE, STATE_FAILED, STATE_OK, changed_inputs, channel_decision,
                    quote, resource_text)
 from .mutation import (REPO_PREFIX, MutationAdapter, initial_failure, mte_mutants, prune_json, prune_mte_report,
                        read_report_or_none, read_stream, string_option, tool_pipeline)
@@ -405,8 +407,8 @@ def read_events(report_dir, selection, export, incremental=None):
     read, skipped or changed while read, or a gap in the numbering, loses what it held. None without the events."""
     events = (selection or {}).get("events") or {}
     decision, _ = channel_decision(report_dir)
-    if not events.get("dir") or decision == DISABLED or _version(report_dir) not in SUPPORTED_VERSIONS:
-        return None
+    if not events.get("dir") or decision != ENABLED or _version(report_dir) not in SUPPORTED_VERSIONS:
+        return None  # only a channel the runner recorded as on
     if export is None or not export.sent or export.root is None or export.marker is None:
         return None
     prefix = (selection or {}).get("workdir_prefix", "")

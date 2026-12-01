@@ -1137,7 +1137,9 @@ Notes per tool:
   when the recorder starts), that `prepare` does not change, and @stryker-mutator/core 10.1.1, the runner adds the
   `event-recorder` reporter and progon declares its event files for the results archive. A run without its JSON
   report is read from them: the plan's mutants (M: but the Ignored), each tested one's status; one without its event
-  is `Pending`, `result lost`; a file not whole or a gap in their numbering is a loss with its reason. A `--full
+  is `Pending`, `result lost`; a file not whole or a gap in their numbering is a loss with its reason. The
+  recorder writes without waiting: a run killed outright may lose its last events unseen (those mutants are
+  `result lost` too). Events are read only when the runner recorded the channel as on. A `--full
   --baseline` run that died is read from the incremental file it wrote, when it is not the one it was given. A
   JavaScript config, a command of the project's own or another version run as before, with one line.
 - StrykerJS, a test runner that dies: its mutant's RuntimeError names the signal (`Test runner crashed ... exited

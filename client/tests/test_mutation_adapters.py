@@ -825,6 +825,11 @@ class StrykerJsEventsTest(StrykerJsEventsCase):
         mutation = self.baseline_cancel(events=False, given=True)
         self.assertNotEqual(len((mutation or {}).get("mutants") or []), 25)
 
+    def test_without_the_runner_s_decision_the_events_are_not_read(self):
+        out, export = self.run_dir()
+        (out / "progon-channel.txt").unlink()
+        self.assertIsNone(self.collect(out, export))
+
     def test_another_version_leaves_the_counter_with_why(self):
         out, export = self.run_dir(version="11.0.0")
         mutation = self.collect(out, export)
