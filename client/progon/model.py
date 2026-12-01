@@ -125,11 +125,18 @@ def new_mutation(tool, mutants, completeness, source, plan_size=None, done=None,
 
 def completeness(mutation):
     """The completeness of a mutation part; one without the field (a report of an earlier progon, an adapter that does
-    not say) is `partial` when a mutant is Pending, else `complete`."""
-    value = mutation.get("completeness")
-    if value is not None:
+    not say) is `partial` when a mutant is Pending, else `complete`. `complete` stands only for data that is: a Pending
+    or unlisted mutant of the plan, or a known M the plan's mutants do not add up to, makes it `partial`."""
+    value = mutation.get("completeness") or COMPLETE
+    if value != COMPLETE:
         return value
-    return PARTIAL if any(m["status"] == "Pending" for m in mutation.get("mutants") or ()) else COMPLETE
+    plan = [m for m in outcomes(mutation.get("mutants") or ()) if m["status"] != "Ignored"]
+    unlisted = int(mutation.get("unlisted") or 0)
+    plan_size = mutation.get("plan_size")
+    if any(m["status"] == "Pending" for m in plan) or unlisted or (
+            plan_size is not None and plan_size != len(plan) + unlisted):
+        return PARTIAL
+    return COMPLETE
 
 
 def outcomes(mutants):

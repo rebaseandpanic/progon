@@ -65,9 +65,10 @@ INCOMPLETE_MUTANTS = "NOT GREEN (incomplete mutants)"
 
 
 def incomplete_mutants(mutation):
-    """A mutant of the plan was not measured: Pending (any reason), or known only by count (`unlisted`)."""
-    plan = [m for m in model.outcomes(mutation["mutants"]) if m["status"] != "Ignored"]
-    return any(m["status"] == "Pending" for m in plan) or bool(mutation.get("unlisted"))
+    """The mutation data is not complete (model.completeness, the rule the summary's line follows too): a mutant of
+    the plan not measured (Pending, unlisted), a known M the plan does not add up to, or data said to be partial, a
+    counter or none."""
+    return model.completeness(mutation) != model.COMPLETE
 
 
 UNMEASURED_CAUSES = {

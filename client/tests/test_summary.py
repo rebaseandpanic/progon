@@ -84,6 +84,25 @@ class MutationVerdictTest(unittest.TestCase):
         ignored = self.PLAN_WITH_PENDING[:2] + [model.new_mutant("4", "a.go", "X", "Ignored", 6)]
         self.assertEqual(verdict(report(mutation={"mutants": ignored}))[0], EXIT_GREEN)
 
+    def test_incomplete_data_without_a_pending_mutant_is_not_green(self):
+        # data the adapter says is partial (a channel lost on the way) with only measured records, and data said to
+        # be complete whose known M the records do not add up to: neither is complete (docs/model.md, a partial result never looks complete)
+        killed = [model.new_mutant("1", "a.go", "X", "Killed", 3)]
+        for name, mutation in (("partial, measured only", model.new_mutation("t", killed, model.PARTIAL, "per-mutant")),
+                               ("complete, one of two", model.new_mutation("t", killed, model.COMPLETE, "final",
+                                                                          plan_size=2))):
+            with self.subTest(case=name):
+                data = report(mutation=mutation)
+                self.assertEqual(verdict(data), (EXIT_TESTS_FAILED, "NOT GREEN (incomplete mutants)"))
+                line = next(l for l in summary_lines(data)[0] if l.startswith("mutation:"))
+                self.assertIn("data partial", line)
+
+    def test_data_said_complete_with_a_pending_mutant_shows_the_partial_line(self):
+        mutation = model.new_mutation("t", self.PLAN_WITH_PENDING, model.COMPLETE, "final", plan_size=3)
+        line = next(l for l in summary_lines(report(mutation=mutation))[0] if l.startswith("mutation:"))
+        self.assertIn("measured 2 of 3", line)
+        self.assertNotIn("score", line)
+
     def test_heavier_verdicts_go_before_incomplete_mutants(self):
         mutation = {"mutants": self.PLAN_WITH_PENDING}
         timeout = model.new_stage("test", "fail", "run exceeded timeout_seconds")
