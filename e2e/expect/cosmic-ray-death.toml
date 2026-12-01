@@ -41,15 +41,20 @@ completeness = "partial"
 measured = { min = 1 }
 plan_size = { min = 64 }
 
-# A test process run out of memory: killed by a signal like armed()'s, both Pending (signal), the run not green.
+# A test process run out of memory (E2E_OOM, memory_mib 512): the kernel kills pytest; Docker marks the runner container
+# OOM-killed, which the run reports as an infrastructure failure of its test stage (that verdict goes first). The
+# mutants stay as measured: armed()'s and chunk()'s Pending (signal) — no kill is proven the kernel's for one mutant's
+# attempt, so none is Pending for memory — and the run says its kill for memory is bound to no mutant (unbound oom).
 [[row]]
 kind = "mutationoom"
 args = ["--full"]
-verdict = "NOT GREEN (incomplete mutants)"
-exit = 1
+verdict = "INFRASTRUCTURE FAILURE"
+exit = 2
 versions = ["Python", "cosmic-ray", "pytest"]
+failed_stages = ["test"]
+stage_reason = "OOM-killed"
 scope = ["calc/core.py"]
-completeness = "partial"
+unbound = ["oom"]
 pending_reasons = { signal = 2, "result lost" = { max = 0 }, "not reached" = { max = 0 } }
 reclassified = ["calc/core.py:34", "calc/core.py:38"]
 [row.statuses]

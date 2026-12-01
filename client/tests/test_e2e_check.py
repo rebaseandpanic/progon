@@ -656,6 +656,21 @@ class DeathRowTest(unittest.TestCase):
                 self.assertTrue(any(p.startswith("pending signal") for p in problems), problems)
 
 
+class UnboundTest(unittest.TestCase):
+    """`unbound`: the kills no evidence binds that the run must say it saw."""
+
+    def test_each_named_kind_must_be_in_the_report(self):
+        data = report(mutants=[])
+        expected = row(verdict="NOT GREEN (incomplete mutants)", exit=1, versions=["x"], unbound=["oom", "signal"])
+        problems = check.compare(expected, data, exit_code=1, summary="", found_versions={})
+        self.assertIn("unbound oom: expected, the report does not say so", problems)
+        self.assertIn("unbound signal: expected, the report does not say so", problems)
+        data["meta"]["unbound_oom"] = True
+        data["mutation"]["unbound_signal"] = True
+        problems = check.compare(expected, data, exit_code=1, summary="", found_versions={})
+        self.assertFalse([p for p in problems if p.startswith("unbound")], problems)
+
+
 class KnownTest(unittest.TestCase):
     KNOWN = {"reason": "a filed defect", "mismatches": ["failure TestBad: line expected 99, got 12"]}
 

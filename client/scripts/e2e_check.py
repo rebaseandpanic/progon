@@ -72,10 +72,12 @@ ROW_KEYS = {"kind", "args", "verdict", "exit", "passed", "failed", "skipped", "m
             "failed_stages", "stage_reason", "versions", "statuses", "killed_lines", "timeout_lines",
             "survived_lines", "survived_allowed", "absent_lines", "absent_files", "known", "note", "selection",
             "scope", "scope_names", "killed_names", "stages", "functions", "suite_min_passed", "test", "baseline", "console",
-            "stable", "cause", "completeness", "measured", "plan_size", "pending_reasons", "reclassified"}
+            "stable", "cause", "completeness", "measured", "plan_size", "pending_reasons", "reclassified", "unbound"}
 # A row on a run that dies (client/docs/model.md, "Cause of death", "Partial results"): the values it expects.
 COMPLETENESS = ("complete", "partial", "counter", "none")
 PENDING_REASONS = ("not reached", "result lost", "memory", "signal")
+# Kills during the mutations no evidence binds to an attempt (client/docs/model.md): the run's own flags.
+UNBOUND = ("oom", "signal")
 # A mutant the report has Pending for memory or a signal, with the adapter's evidence, is one the tool itself reported
 # with one of these statuses (SC-004): the reclassified, compared by this rule.
 RECLASSIFIED_FROM = ("Killed", "Timeout", "RuntimeError")
@@ -187,6 +189,9 @@ def parse_expectations(document, where):
                 if not isinstance(row[key], dict):
                     raise SetError("%s: `%s` is a number or {min, max}" % (here, key))
                 _check_keys(row[key], BOUND_KEYS, "%s: %s" % (here, key))
+        unbound = row.get("unbound", [])
+        if not isinstance(unbound, list) or any(kind not in UNBOUND for kind in unbound):
+            raise SetError("%s: `unbound` is a list of %s" % (here, ", ".join(UNBOUND)))
         for reason, bound in row.get("pending_reasons", {}).items():
             if reason not in PENDING_REASONS:
                 raise SetError("%s: unknown pending reason %r (known: %s)" % (here, reason, ", ".join(PENDING_REASONS)))
@@ -642,6 +647,11 @@ def _compare_death(row, report):
     for key, label in (("measured", "measured"), ("plan_size", "plan_size")):
         if key in row and not _bounded(counts.get(label), row[key]):
             problems.append("%s: expected %s, got %s" % (key, row[key], counts.get(label)))
+    for kind in row.get("unbound", []):
+        # the run must say its Killed and Timeout results may not be the tests' (the summary's warning)
+        flag = "unbound_" + kind
+        if not ((mutation or {}).get(flag) or (kind == "oom" and meta.get(flag))):
+            problems.append("unbound %s: expected, the report does not say so" % kind)
     for reason, bound in sorted(row.get("pending_reasons", {}).items()):
         if "reasons" not in counts:
             # a counter or no data lists no mutant: how many are Pending for a reason is not known, never 0
