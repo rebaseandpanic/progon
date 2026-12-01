@@ -1140,7 +1140,10 @@ Notes per tool:
   is `Pending`, `result lost`; a file not whole or a gap in their numbering is a loss with its reason. The
   recorder writes without waiting: a run killed outright may lose its last events unseen (those mutants are
   `result lost` too). Events are read only when the runner recorded the channel as on. A `--full
-  --baseline` run that died is read from the incremental file it wrote, when it is not the one it was given. A
+  --baseline` run that died is read from the incremental file it wrote, when it is not the one it was given. R, the
+  results reused, is 0 without `--baseline` and with `force` (StrykerJS's `--force` tests every mutant again); with
+  `--baseline` otherwise R is unknown (StrykerJS does not say which results its incremental file gave), and one
+  line says so, also for an empty result (not for the live counter, whose line has no R). A
   JavaScript config, a command of the project's own or another version run as before, with one line.
 - StrykerJS, a test runner that dies: its mutant's RuntimeError names the signal (`Test runner crashed ... exited
   unexpectedly with exit code null (SIGKILL)`), in that mutant's own record also with several runners at once: the

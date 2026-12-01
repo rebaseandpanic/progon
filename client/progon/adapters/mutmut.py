@@ -497,9 +497,10 @@ def read_counter(path, reason):
         fields = Path(path).read_text(encoding="utf-8").strip().split("\t")
         done, total = int(fields[0]), int(fields[1]) if len(fields) > 1 and fields[1] else None
     except (OSError, ValueError, IndexError):
-        return model.new_mutation("mutmut", [], model.NONE, "per-mutant", incomplete_reason=reason)
+        return model.new_mutation("mutmut", [], model.NONE, "per-mutant", incomplete_reason=reason, reused=0)
+    # R 0 on every path: mutmut keeps no state
     return model.new_mutation("mutmut", [], model.COUNTER, "counter", plan_size=total, done=done,
-                              incomplete_reason=reason)
+                              incomplete_reason=reason, reused=0)
 
 
 PYTEST_FAILED_RE = re.compile(r"^(?:FAILED|ERROR) (\S+?)(?:::(\S+))?(?: - (.*))?$")

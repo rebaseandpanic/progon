@@ -20,7 +20,7 @@ import unittest
 from unittest import mock
 from pathlib import Path
 
-from progon import model
+from progon import model, summary
 from progon.adapters.gomutants import GomutantsAdapter
 from progon.adapters.mutmut import MutmutAdapter
 from progon.adapters.stryker_js import StrykerJsAdapter
@@ -1022,6 +1022,47 @@ class ReuseCountTest(StrykerJsEventsCase):
                 mutation = self.collect(out, export, dict(SJS_SELECTION, baseline=True))
                 self.assertIsNone(mutation["reused"])
                 self.assertEqual(len([n for n in mutation["notes"] if "R unknown" in n]), 1)
+                self.assertNotIn("(reused", summary.partial_line(mutation, "r"))
+
+    def test_stryker_js_r_is_0_when_force_tests_every_mutant_again(self):
+        # StrykerJS's --force runs every mutant, its incremental file notwithstanding: nothing is reused
+        for report in (True, False):
+            with self.subTest(report=report):
+                out, export = self.run_dir(report=report)
+                mutation = StrykerJsAdapter().collect(out, {"force": True}, dict(SJS_SELECTION, baseline=True),
+                                                      export)[2]
+                self.assertEqual(mutation["reused"], 0)
+                self.assertFalse([n for n in mutation.get("notes", []) if "R unknown" in n])
+                self.assertIn("(reused 0)", summary.partial_line(dict(mutation, completeness="partial"), "r"))
+
+    def test_stryker_js_an_empty_baseline_result_still_says_r_is_unknown(self):
+        names = [p.name for p in (SJS / "acts-1runner" / "events").glob("*.json")]
+        out, export = self.run_dir(drop=names)
+        state = out.parent / "progon" / "state"
+        state.mkdir(parents=True)
+        (state / "stryker-incremental.json").write_text('{"files": {}}')
+        mutation = self.collect(out, export, dict(SJS_SELECTION, baseline=True))
+        self.assertEqual(mutation["mutants"], [])
+        self.assertIsNone(mutation["reused"])
+        self.assertEqual(len([n for n in mutation["notes"] if "R unknown" in n]), 1)
+
+    def test_a_counter_has_no_r_note(self):
+        names = [p.name for p in (SJS / "acts-1runner" / "events").glob("*.json")]
+        out, export = self.run_dir(drop=names)
+        (out.parent / "progon").mkdir(exist_ok=True)
+        (out.parent / "progon" / "mutants.tsv").write_text("3\t27\n")
+        mutation = self.collect(out, export, dict(SJS_SELECTION, baseline=True))
+        self.assertEqual(mutation["completeness"], "counter")
+        self.assertFalse([n for n in mutation.get("notes", []) if "R unknown" in n])
+
+    def test_mutmut_r_is_0_for_the_counter_and_no_data(self):
+        from progon.adapters import mutmut
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        counter = directory / "mutants.tsv"
+        self.assertEqual(mutmut.read_counter(counter, "why")["reused"], 0)  # no counter: no data
+        counter.write_text("3\t9\t1\n")
+        self.assertEqual(mutmut.read_counter(counter, "why")["reused"], 0)
 
 
 class StrykerJsEventPlacesTest(unittest.TestCase):

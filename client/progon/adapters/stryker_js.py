@@ -286,7 +286,7 @@ class StrykerJsAdapter(MutationAdapter):
             if changed:
                 result.update(completeness=model.PARTIAL, incomplete_reason="; ".join(filter(None, [
                     result.get("incomplete_reason"), "changed while it was read: %s" % ", ".join(changed)])))
-            return tests, [], with_reuse(bind_signals(result), selection)
+            return tests, [], with_reuse(bind_signals(result), selection, options)
         # this run's incremental records (a --baseline run) complete the events' results; never the plan: the file
         # holds what StrykerJS had written, not every mutant of the run
         incremental = read_incremental(report_dir, selection, export)
@@ -307,8 +307,8 @@ class StrykerJsAdapter(MutationAdapter):
                                                                        .is_file()) else None
         elif problems:
             result["incomplete_reason"] = "; ".join(problems + [result.get("incomplete_reason") or ""]).strip("; ")
-        if result is not None and result.get("mutants"):
-            with_reuse(result, selection)
+        if result is not None:
+            with_reuse(result, selection, options)
         return tests, [], result
 
 
@@ -356,13 +356,18 @@ def events_lines(selection, ctx):
 CRASH_SIGNAL_RE = re.compile(r"Child process \[pid \d+\] exited unexpectedly with exit code null \((SIG[A-Z0-9]+)\)")
 
 
-def with_reuse(result, selection):
-    """R: 0 for a run that restores no state (its incremental file is a new one); with --baseline StrykerJS does not
-    say which results its incremental file gave, so R is unknown, and one note says so."""
-    if (selection or {}).get("baseline"):
+def with_reuse(result, selection, options=None):
+    """R: 0 for a run that restores no state (its incremental file is a new one) or tests every mutant again (`force`:
+    StrykerJS's --force ignores the incremental file); with --baseline otherwise StrykerJS does not say which results
+    its incremental file gave, so R is unknown, and one note says so where R is shown (not for the counter alone or no
+    data, whose line has no R)."""
+    if (selection or {}).get("baseline") and not (options or {}).get("force"):
         result["reused"] = None
-        result.setdefault("notes", []).append(
-            "stryker-js: R unknown: StrykerJS does not say which results its incremental file gave")
+        if result.get("completeness") not in (model.COUNTER, model.NONE):
+            notes = result.setdefault("notes", [])
+            note = "stryker-js: R unknown: StrykerJS does not say which results its incremental file gave"
+            if note not in notes:
+                notes.append(note)
     else:
         result["reused"] = 0
     return result
@@ -603,7 +608,7 @@ def read_events(report_dir, selection, export, incremental=None):
     return model.new_mutation(
         "stryker-js", mutants, model.PARTIAL if pending or problems or plan is None else model.COMPLETE, "per-mutant",
         plan_size=sum(1 for m in mutants if m["status"] != "Ignored") + nameless if plan is not None else None,
-        unlisted=nameless, reused=None if (selection or {}).get("baseline") else 0, unreadable=unreadable,
+        unlisted=nameless, unreadable=unreadable,
         unbound_signal=unbound,
         incomplete_reason="; ".join(["the run ended before StrykerJS's report: read from its events"] + problems))
 
