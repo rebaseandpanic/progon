@@ -47,7 +47,7 @@ from .. import since as since_module
 from .. import targets as targets_module
 from .. import model
 from ..errors import NothingToMutate, UsageError
-from .base import (CHANNEL_FILE, DISABLED, MUTANTS_FILE, STATE_FAILED, STATE_OK, channel_decision, quote,
+from .base import (CHANNEL_FILE, DISABLED, ENABLED, MUTANTS_FILE, STATE_FAILED, STATE_OK, channel_decision, quote,
                    resource_text)
 from .go import GoAdapter
 from .mutation import (MutationAdapter, initial_failure, prune_json, read_report_or_none, read_stream, string_option,
@@ -273,6 +273,9 @@ class GomutantsAdapter(MutationAdapter):
             if result is not None and export_changed(export, report_dir, RUN_CACHE):
                 problems.append("the run's cache changed while it was read")
         if result is not None:
+            reused = REUSED_RE.search(stream)
+            # R: what gomutants says it took from the cache; a run's own cache is new, so none is taken from it
+            result["reused"] = int(reused.group(1)) if reused else (0 if decision == ENABLED else None)
             result["unbound_signal"] = bind_kills(result["mutants"], stream)
             if any(m["status"] == "Pending" for m in result["mutants"]):
                 result["completeness"] = model.PARTIAL
@@ -293,6 +296,7 @@ class GomutantsAdapter(MutationAdapter):
 # gomutants' statuses (gomutants.json, the cache, the console) as the report model's
 STATUSES = {"KILLED": "Killed", "LIVED": "Survived", "NOT COVERED": "NoCoverage", "TIMED OUT": "Timeout",
             "NOT VIABLE": "CompileError", "INFRA ERROR": "RuntimeError", "EQUIVALENT": "Ignored", "PENDING": "Pending"}
+REUSED_RE = re.compile(r"Cache: (\d+) mutant outcomes reused")
 FOUND_RE = re.compile(r"Discovering mutants\.\.\. (\d+) found")
 PROGRESS_RE = re.compile(r"^\s*\[(\d+)/(\d+)\] ([A-Z][A-Z ]*?) (\S+?):(\d+):(\d+)(?: (.*?))?(?: \([^()]*\))?$")
 
