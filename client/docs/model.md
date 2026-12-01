@@ -230,7 +230,9 @@ is only appended to, a whole line at a time, by one writer at a time (the monito
 written), so its lines are in the order of their readings; tab-separated:
 
 - the first line `cgroup v2`, or `cgroup none` and nothing more when those files cannot be read (cgroup v1, an
-  older kernel without `memory.peak`): no measurement then, and that is not an error;
+  older kernel without `memory.peak`) or the mount is not the runner's own cgroup (`/proc/self/cgroup` other than
+  `0::/`: a Docker daemon whose containers share the host's cgroup namespace, where the mount's root is another
+  cgroup): no measurement then, and that is not an error;
 - `periodic <epoch> <peak> <max> <oom_kill> <oom>` every 2 s while a value changed since the monitor's last line;
 - `phase <stage> begin|end <epoch> <peak> <max> <oom_kill> <oom>` when a stage begins and ends (the test stage
   and the baseline end when the tests are done);

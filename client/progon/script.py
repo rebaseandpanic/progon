@@ -29,6 +29,8 @@ PHASE_DONE = "done"  # the last line of progon/phase.txt once the script reached
 STAGE_STOPPED = "stopped"
 # The runner's cgroup v2 (cgroupns: its own cgroup is the root of the mount) and the journal of its memory.
 CGROUP = "/sys/fs/cgroup"
+# The runner's cgroup as /proc names it: `0::/` when the mount above is its own cgroup (a private cgroup namespace).
+PROC_CGROUP = "/proc/self/cgroup"
 MEMORY_FILE = "memory.tsv"  # in progon/
 MEMORY_PERIOD_SECONDS = 2  # the monitor's period (docs/research T002 (d): a reading costs about 1 ms)
 
@@ -182,9 +184,11 @@ MEMORY_LINES = [
     "    progon_mem_write periodic",
     "  done",
     "}",
-    "# The header, and the monitor.",
+    "# The header, and the monitor. Only when the cgroup mount is the runner's own cgroup (a private cgroup",
+    "# namespace: /proc names its cgroup `0::/`): with the host's namespace the mount's root is another cgroup.",
     "progon_mem_start() {",
-    "  if progon_mem_read; then",
+    '  { read -r progon_mem_self < "$progon_cg_self"; } 2>/dev/null || progon_mem_self=',
+    '  if [ "$progon_mem_self" = "0::/" ] && progon_mem_read; then',
     "    printf 'cgroup\\tv2\\n' > \"$P/" + MEMORY_FILE + "\"",
     "    progon_mem_on=1",
     "    progon_mem_start_monitor",
@@ -328,12 +332,14 @@ def q(value):
 class Paths:
     """Container paths the script uses. The defaults are the progon-server runner layout (/work, /work/repo, /work/results)."""
 
-    def __init__(self, repo=REPO, results=RESULTS, scratch=SCRATCH, cgroup=CGROUP):
+    def __init__(self, repo=REPO, results=RESULTS, scratch=SCRATCH, cgroup=CGROUP, proc_cgroup=PROC_CGROUP):
         self.repo = repo
         self.results = results
         self.progon = results + "/progon"
         self.scratch = scratch
-        self.cgroup = cgroup  # where the runner reads its memory (a test points it at a directory of its own)
+        # where the runner reads its memory, and which cgroup it is in (a test points both at files of its own)
+        self.cgroup = cgroup
+        self.proc_cgroup = proc_cgroup
 
 
 def container_workdir(profile, paths):
@@ -363,6 +369,7 @@ def generate(profile, adapter, selection, run_id, report_dir, baseline_patch=Non
         "P=%s" % q(paths.progon),
         "W=%s" % q(paths.scratch),
         "progon_cg=%s" % q(paths.cgroup),
+        "progon_cg_self=%s" % q(paths.proc_cgroup),
         'mkdir -p "$P" "$W" || exit %d' % STAGE_FAILED_EXIT,
         ': > "$P/stages.tsv"',
         "PROGON_STAGE=none",

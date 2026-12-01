@@ -943,8 +943,10 @@ class ScriptTest(ScriptCase):
                                                                                                          oom_kill)}
         for name in files:
             (cgroup / name).write_text(contents[name])
+        proc_cgroup = self.root / "proc-self-cgroup"  # a private cgroup namespace: the runner's cgroup is its root
+        proc_cgroup.write_text("0::/\n")
         self.paths = Paths(repo=self.paths.repo, results=self.paths.results, scratch=self.paths.scratch,
-                           cgroup=str(cgroup))
+                           cgroup=str(cgroup), proc_cgroup=str(proc_cgroup))
         return cgroup
 
     def journal(self):
@@ -1010,6 +1012,14 @@ class ScriptTest(ScriptCase):
                 code, stages = self.run_script(Profile(), FakeAdapter(0))
                 self.assertEqual((code, stages[-1]), (0, ["test", "done", "0"]))
                 self.assertEqual((self.root / "results/progon/memory.tsv").read_text(), "cgroup\tnone\n")
+
+    def test_a_runner_in_the_host_s_cgroup_namespace_keeps_no_journal(self):
+        # /proc names another cgroup than the mount's root: the files there are not the runner's, whatever they say.
+        self.fake_cgroup()
+        (self.root / "proc-self-cgroup").write_text("0::/system.slice/docker-0123456789ab.scope\n")
+        code, stages = self.run_script(Profile(), FakeAdapter(0))
+        self.assertEqual((code, stages[-1]), (0, ["test", "done", "0"]))
+        self.assertEqual((self.root / "results/progon/memory.tsv").read_text(), "cgroup\tnone\n")
 
     @unittest.skipUnless(os.path.isdir("/proc/self"), "the stop reads the runner's session from /proc")
     def test_a_stop_writes_the_final_reading_after_the_monitor_and_the_tools_were_stopped(self):
