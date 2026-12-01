@@ -534,16 +534,21 @@ class ExportSpecTest(unittest.TestCase):
         self.grant = self.site.grant()
 
     def test_export_paths_outside_the_contract_are_refused_with_the_field(self):
-        cases = {"dotdot": ["repo/../home/x"], "dot": ["repo/./x"], "absolute": ["/repo/x"],
-                 "not under repo": ["results/x"], "repo alone": ["repo"], "trailing slash": ["repo/x/"],
-                 "empty": [""], "65 patterns": ["repo/f%d" % i for i in range(65)], "513 characters": ["repo/" + "a" * 508],
-                 "not a list": "repo/x", "not a string": [3], "class": ["repo/[ab].txt"], "braces": ["repo/{a,b}"],
-                 "star pair in a name": ["repo/a**b"]}
-        for name, value in cases.items():
+        # A pattern outside the contract is named by its index: each goes second, after a valid one.
+        patterns = {"dotdot": "repo/../home/x", "dot": "repo/./x", "absolute": "/repo/x", "not under repo": "results/x",
+                    "repo alone": "repo", "trailing slash": "repo/x/", "empty": "", "513 characters": "repo/" + "a" * 508,
+                    "not a string": 3, "class": "repo/[ab].txt", "braces": "repo/{a,b}", "star pair in a name": "repo/a**b"}
+        for name, pattern in patterns.items():
+            with self.subTest(case=name):
+                code, document, _ = self.site.start(self.grant, export_paths=["repo/ok.txt", pattern])
+                self.assertEqual((code, document["error"]["code"]), (2, "invalid_spec"))
+                self.assertEqual(document["error"]["details"], {"field": "export_paths", "index": 1})
+        # The list itself: no index.
+        for name, value in {"65 patterns": ["repo/f%d" % i for i in range(65)], "not a list": "repo/x"}.items():
             with self.subTest(case=name):
                 code, document, _ = self.site.start(self.grant, export_paths=value)
                 self.assertEqual((code, document["error"]["code"]), (2, "invalid_spec"))
-                self.assertEqual(document["error"]["details"]["field"], "export_paths")
+                self.assertEqual(document["error"]["details"], {"field": "export_paths"})
         self.assertEqual(self.site.docker.created, [])
 
     def test_export_paths_at_the_limits_are_taken(self):
