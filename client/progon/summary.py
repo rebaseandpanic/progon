@@ -50,7 +50,9 @@ def verdict(report):
         counts, _ = model.mutation_counts(mutation["mutants"])
         if counts["Killed"] + counts["Survived"] + counts["Timeout"] == 0:
             return EXIT_TESTS_FAILED, "NOT GREEN (no mutant measured)"
-        if incomplete_mutants(mutation):
+        if incomplete_mutants(mutation) or mutation.get("unbound_oom") or mutation.get("unbound_signal"):
+            # a mutant not measured, or kills during the mutations no evidence binds to an attempt: the Killed and
+            # Timeout results may not be what the tests did
             return EXIT_TESTS_FAILED, INCOMPLETE_MUTANTS
     if overall["other"]:
         return EXIT_TESTS_FAILED, "NOT GREEN (incomplete tests)"
@@ -217,6 +219,9 @@ def summary_lines(report):
             lines.append(warning + "; list: progon show %s --timeouts" % meta["run_id"])
         if initial:
             lines.append("mutation results are affected: tests failed in the tool's initial test run")
+    line = memory_line(report)
+    if line:
+        lines.append(line)
 
     baseline = report.get("baseline")
     if baseline:
@@ -370,6 +375,22 @@ def mutation_line(mutants):
         if counts["CompileError"] + counts["RuntimeError"]:
             text += " (the tool's errors: progon show <run> --errors)"
     return text
+
+
+MEMORY_KILLS_WARNING = "Killed/Timeout results may be affected by memory kills"
+SIGNAL_KILLS_WARNING = "Killed/Timeout results may be affected by signal kills"
+
+
+def memory_line(report):
+    """One line, or None: the warnings of kills no evidence binds to a mutant's attempt (the kernel's OOM kills during
+    the mutations, a signal kill), together."""
+    mutation = report.get("mutation") or {}
+    parts = []
+    if mutation.get("unbound_oom"):
+        parts.append(MEMORY_KILLS_WARNING)
+    if mutation.get("unbound_signal"):
+        parts.append(SIGNAL_KILLS_WARNING)
+    return "WARNING: " + "; ".join(parts) if parts else None
 
 
 def death_line(death):

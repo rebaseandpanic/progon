@@ -125,8 +125,13 @@ container's. No cause names memory without a proven victim: a kernel OOM kill se
 oom_kills_test}`. `state` is `final` (the reading after every process of the runner was stopped), `last_known` (the
 runner died before that: the last reading it wrote), `unavailable` (the journal was begun, no reading was written) or
 `none` (no cgroup v2 memory files: nothing measured). `peak` and `limit` in bytes, `limit` `max` when the container has
-none; `oom_kills`, the kernel's OOM kills in the runner's cgroup over its life, `oom_kills_test` those during the test
-stage; null when not known.
+none; `oom_kills`, the kernel's OOM kills in the runner's cgroup over its life (from the `final` reading only),
+`oom_kills_test` those during the test stage: the growth of `oom_kill` from `phase test begin` to `phase test end`, or
+to the last reading when the stage did not end; null when not known.
+
+`mutation.unbound_oom` is true when `oom_kills_test` is more than `bound_kernel_oom`: each attempt the adapter binds to
+a kernel OOM kill explains one kill, the cgroup's count says nothing of which process the kernel killed, and kills
+before the test stage (the preparation) do not count.
 
 `meta.export`, the files the adapter declared out of `repo/` for the server's archive: `{declared, server_unsupported,
 marker}`: the patterns, whether the server does not take them (none were sent), and the server's
@@ -325,8 +330,11 @@ In this order, the first that applies:
 4. a test run (no `mutation`) without a passed test: `NOT GREEN (no test executed)` (1);
 5. a mutation run without a measured mutant (Killed, Survived or Timeout):
    `NOT GREEN (no mutant measured)` (1);
-6. a mutation run with a mutant of its plan not measured (`Pending`, of any reason, or `unlisted`):
-   `NOT GREEN (incomplete mutants)` (1): a partial result never looks complete;
+6. a mutation run with a mutant of its plan not measured (`Pending`, of any reason, or `unlisted`), or with kills
+   during the mutations no evidence binds to a mutant's attempt (`unbound_oom`, `unbound_signal`): `NOT GREEN
+   (incomplete mutants)` (1): a partial result never looks complete, and no status is changed for such kills; the
+   summary says `WARNING: Killed/Timeout results may be affected by memory kills` (and `... by signal kills`, on
+   the same line);
 7. incomplete tests (`other`): `NOT GREEN (incomplete tests)` (1);
 8. a baseline that does not hold: `BASELINE NOT CONFIRMED` (1); one that cannot tell:
    `BASELINE NOT CONFIRMED (cannot tell)` (1);
