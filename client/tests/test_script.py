@@ -185,6 +185,21 @@ class SleepingAdapter(FakeAdapter):
                           "{ sh -c %s; printf '0\\n' > \"%s\"; } | cat" % (shlex.quote(tool), ctx.exit_file)])
 
 
+class StatusWritingAdapter(FakeAdapter):
+    """Tests that leave `lines` in the tool's status file as progon_tool writes it, mark `began` and sleep until the
+    runner is stopped."""
+
+    def __init__(self, lines):
+        super().__init__(0)
+        self.lines = lines
+
+    def test_fragment(self, profile, selection, ctx):
+        return "\n".join(['mkdir -p "%s"' % ctx.report_dir,
+                          "printf %s > %s" % (shlex.quote(self.lines), shlex.quote(ctx.exit_file + ".status")),
+                          ': > "%s/began"' % ctx.report_dir,
+                          "{ sleep 20; printf '0\\n' > \"%s\"; } | cat" % ctx.exit_file])
+
+
 class CgroupAdapter(FakeAdapter):
     """Tests that move the readings of a fake cgroup: each of `peaks` is written to its memory.peak once the journal
     holds a `periodic` line with the one before (so the monitor saw every change), then `quiet` seconds pass without
@@ -1104,6 +1119,22 @@ class ScriptTest(ScriptCase):
         return found
 
     @unittest.skipUnless(os.path.isdir("/proc/self"), "the runner's processes are read from /proc")
+    @unittest.skipUnless(os.path.isdir("/proc/self"), "the stop reads the runner's session from /proc")
+    def test_the_stop_first_writes_whether_the_tool_s_main_process_had_ended(self):
+        # stop.txt: when, and whether a `main` line of the tool's status was there; a `baseline` line alone is the
+        # tool still at work (its main phase not begun or not ended)
+        for lines, expected in (("", "running"), ("baseline\texit\t0\t1700000001\n", "running"),
+                                ("baseline\texit\t0\t1700000001\nmain\tsignal\t9\t1700000002\n", "exited")):
+            with self.subTest(lines=lines):
+                self.setUp()
+                process = self.start(Profile(), StatusWritingAdapter(lines), self.root / "results/fake/began")
+                process.send_signal(signal.SIGTERM)
+                process.wait(timeout=HANG_GUARD_SECONDS)
+                fields = (self.root / "results/progon/stop.txt").read_text().split()
+                self.assertEqual(len(fields), 2)
+                self.assertRegex(fields[0], r"^[0-9]+$")
+                self.assertEqual(fields[1], expected)
+
     def test_each_fixture_removal_gets_term_at_its_default_and_leaves_no_watchdog(self):
         # A removal started by the EXIT trap does not inherit an ignored TERM (the bound's TERM must end it), and
         # each bound's watchdog is gone when the runner ends: none is left to write the marker or signal a pid later.

@@ -13,7 +13,7 @@ from pathlib import Path
 from unittest import mock
 
 from progon import model
-from progon.cli import _parse_run_args, _show_skipped, cmd_list, cmd_wait, main
+from progon.cli import _parse_run_args, _show_skipped, cmd_list, cmd_show, cmd_wait, main
 from progon.errors import EXIT_INFRASTRUCTURE, EXIT_USAGE, UsageError
 
 
@@ -131,6 +131,217 @@ class ListAndWaitTest(unittest.TestCase):
 
     def test_wait_all_with_nothing_going(self):
         self.assertEqual(self.output(cmd_wait, ["--all"]), (0, ["no run is going"]))
+
+
+GOMUTANTS_SIGTERM = Path(__file__).parent / "fixtures" / "mutation" / "gomutants-sigterm"
+
+
+def mutant(mutant_id, status, reason=None, source=None, file="a.go"):
+    return model.new_mutant(mutant_id, file, "M", status, 1, replacement="r", source_line=source or mutant_id,
+                            pending_reason=reason)
+
+
+def mutation_run(config, run_id, mutation, kind="mutation", age=0):
+    """A finished run of project demo with `mutation` as its mutation part; `age` seconds older than now."""
+    import time
+    run_dir = config.runs_dir / run_id
+    run_dir.mkdir()
+    (run_dir / "plan.json").write_text(json.dumps({"run_id": run_id, "project": "demo", "kind": kind}))
+    (run_dir / "state.json").write_text(json.dumps({"status": "finished", "exit": 0}))
+    report = model.new_report({"run_id": run_id, "project": "demo", "kind": kind, "seconds": 1})
+    report["mutation"] = mutation
+    model.write_report(run_dir / "report.json", report)
+    (run_dir / "summary.txt").write_text("summary\n")
+    stamp = time.time() - 1000 + age * -1
+    os.utime(run_dir / "plan.json", (stamp, stamp))
+    return run_dir
+
+
+class ShowMutationCase(unittest.TestCase):
+    def setUp(self):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root)
+        self.config = Config(root)
+
+    def show(self, *args):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(cmd_show(self.config, list(args)), 0)
+        return out.getvalue()
+
+
+def gomutants_after_sigterm():
+    """The final report gomutants wrote when it was stopped: Pending mutants it never ran (an old-style mutation part,
+    without completeness)."""
+    from progon.adapters.gomutants import GomutantsAdapter
+    _, _, mutation = GomutantsAdapter().collect(GOMUTANTS_SIGTERM, {}, {})
+    return mutation
+
+
+class ShowIncompleteDataTest(ShowMutationCase):
+    """SC-008: --survived, --timeouts, --errors never say "none" for data that is not complete."""
+
+    VIEWS = ("--survived", "--timeouts", "--errors")
+
+    def inputs(self):
+        return {
+            "partial, empty": model.new_mutation("t", [mutant("p", "Pending", "not reached")], model.PARTIAL,
+                                                 "per-mutant", plan_size=1),
+            "counter": model.new_mutation("t", [], model.COUNTER, "counter", plan_size=8, done=3),
+            "none": model.new_mutation("t", [], model.NONE, "final"),
+            "old partial": {"tool": "t", "mutants": [mutant("k", "Killed"), mutant("p", "Pending")]},
+        }
+
+    def complete_empty(self, view):
+        mutation_run(self.config, "demo-mutation-0", model.new_mutation("t", [mutant("k", "Killed")], model.COMPLETE,
+                                                                        "final", plan_size=1))
+        return self.show("demo-mutation-0", view)
+
+    def test_text_of_incomplete_data_differs_from_a_complete_empty_list_and_names_the_completeness(self):
+        for view in self.VIEWS:
+            empty = self.complete_empty(view)
+            for number, (name, mutation) in enumerate(self.inputs().items(), 1):
+                with self.subTest(view=view, input=name):
+                    run_id = "demo-mutation-%d%s" % (number, view.strip("-"))
+                    mutation_run(self.config, run_id, mutation)
+                    out = self.show(run_id, view)
+                    self.assertNotEqual(out, empty)
+                    self.assertIn(model.completeness(mutation) if "completeness" in mutation else "partial", out)
+            shutil.rmtree(self.config.runs_dir)
+            self.config.runs_dir.mkdir()
+
+    def test_a_partial_result_lists_what_it_has(self):
+        mutation = model.new_mutation("t", [mutant("s", "Survived"), mutant("t", "Timeout"),
+                                            mutant("e", "RuntimeError"), mutant("m", "Pending", "memory")],
+                                      model.PARTIAL, "per-mutant", plan_size=4)
+        mutation_run(self.config, "demo-mutation-1", mutation)
+        rows = {view: [m["id"] for m in json.loads(self.show("demo-mutation-1", view, "--json"))["mutants"]]
+                for view in self.VIEWS}
+        self.assertEqual(rows, {"--survived": ["s"], "--timeouts": ["t"], "--errors": ["e", "m"]})
+        self.assertIn("partial", self.show("demo-mutation-1", "--survived"))
+
+    def test_the_final_report_of_a_stopped_gomutants_run_is_partial(self):
+        mutation = gomutants_after_sigterm()
+        self.assertTrue(any(m["status"] == "Pending" for m in mutation["mutants"]))
+        mutation_run(self.config, "demo-mutation-1", mutation)
+        out = self.show("demo-mutation-1", "--survived")
+        self.assertIn("partial", out)
+        survivors = json.loads(self.show("demo-mutation-1", "--survived", "--json"))
+        self.assertEqual(survivors["completeness"], "partial")
+        self.assertTrue(survivors["mutants"])
+
+    def test_an_old_complete_report_is_shown_as_before(self):
+        mutation_run(self.config, "demo-mutation-1", {"tool": "t", "mutants": [mutant("k", "Killed")]})
+        self.assertEqual(self.show("demo-mutation-1", "--survived"), "no survivors\n")
+        self.assertEqual(self.show("demo-mutation-1", "--timeouts"), "no mutant timed out\n")
+
+    def test_json_is_an_object_that_tells_the_kinds_of_empty_apart(self):
+        cases = dict(self.inputs(), **{"complete, empty": model.new_mutation(
+            "t", [mutant("k", "Killed")], model.COMPLETE, "final", plan_size=1)})
+        seen = {}
+        for number, (name, mutation) in enumerate(cases.items(), 1):
+            run_id = "demo-mutation-%d" % number
+            mutation_run(self.config, run_id, mutation)
+            for view in self.VIEWS:
+                document = json.loads(self.show(run_id, view, "--json"))
+                self.assertLessEqual({"completeness", "done", "plan_size", "mutants"}, set(document), (name, view))
+                seen[(name, view)] = (document["completeness"], document["done"], document["plan_size"])
+        for view in self.VIEWS:
+            kinds = {seen[(name, view)] for name in ("partial, empty", "counter", "none", "complete, empty")}
+            self.assertEqual(len(kinds), 4, view)
+        self.assertEqual(seen[("counter", "--survived")], ("counter", 3, 8))
+
+
+class ShowNewSurvivorsTest(ShowMutationCase):
+    """--new: each survivor new, known, or with nothing to compare against the previous finished run."""
+
+    def classify(self, previous, current):
+        if previous is not None:
+            mutation_run(self.config, "demo-mutation-1", previous, age=10)
+        mutation_run(self.config, "demo-mutation-2", current)
+        document = json.loads(self.show("demo-mutation-2", "--survived", "--new", "--json"))
+        return {key: sorted(m["id"] for m in document[key]) for key in ("mutants", "known", "nothing_to_compare")}
+
+    def test_each_case_of_the_previous_run(self):
+        now = model.new_mutation("t", [mutant("x", "Survived", source="x")], model.COMPLETE, "final", plan_size=1)
+        complete = lambda *mutants: model.new_mutation("t", list(mutants), model.COMPLETE, "final")
+        partial = lambda *mutants: model.new_mutation("t", list(mutants), model.PARTIAL, "per-mutant")
+        cases = {
+            "killed then": (complete(mutant("x", "Killed", source="x")), "mutants"),
+            "absent from complete data": (complete(mutant("y", "Killed", source="y")), "mutants"),
+            "a survivor then": (complete(mutant("x", "Survived", source="x")), "known"),
+            "absent from incomplete data": (partial(mutant("y", "Killed", source="y")), "nothing_to_compare"),
+            "pending then": (partial(mutant("x", "Pending", "not reached", source="x")), "nothing_to_compare"),
+            "an error then": (complete(mutant("x", "RuntimeError", source="x")), "nothing_to_compare"),
+            "no mutation then": (None, "nothing_to_compare"),
+        }
+        for name, (previous, expected) in cases.items():
+            with self.subTest(case=name):
+                self.setUp()
+                if name == "no mutation then":
+                    mutation_run(self.config, "demo-mutation-1", None, age=10)
+                    previous_given = None
+                else:
+                    previous_given = previous
+                result = self.classify(previous_given, now)
+                self.assertEqual(result[expected], ["x"], result)
+
+    def test_no_earlier_run_is_nothing_to_compare_not_an_error(self):
+        now = model.new_mutation("t", [mutant("x", "Survived")], model.COMPLETE, "final")
+        self.assertEqual(self.classify(None, now)["nothing_to_compare"], ["x"])
+        self.assertIn("x", self.show("demo-mutation-2", "--survived", "--new"))
+
+    def test_an_identity_two_mutants_share_is_nothing_to_compare(self):
+        twins = [mutant("x1", "Survived", source="same"), mutant("x2", "Survived", source="same")]
+        previous = model.new_mutation("t", [mutant("x", "Killed", source="same")], model.COMPLETE, "final")
+        result = self.classify(previous, model.new_mutation("t", twins, model.COMPLETE, "final"))
+        self.assertEqual(result["nothing_to_compare"], ["x1", "x2"])
+
+
+def group_dir(config, group_id, kind, parts, created):
+    """A split group of project demo whose parts are finished runs ({run_id: mutation})."""
+    directory = config.groups_dir / group_id
+    directory.mkdir()
+    rows = []
+    for number, (run_id, mutation) in enumerate(parts.items(), 1):
+        mutation_run(config, run_id, mutation, kind=kind)
+        rows.append({"part": number, "run_id": run_id, "selection_text": "part %d" % number})
+    (directory / "group.json").write_text(json.dumps({"group_id": group_id, "project": "demo", "kind": kind,
+                                                      "adapter": "t", "parts": rows, "created": created}))
+    return directory
+
+
+class ShowGroupTest(ShowMutationCase):
+    def test_json_of_a_group_is_the_same_object_with_its_parts(self):
+        group_dir(self.config, "demo-mutation-g1", "mutation", {
+            "demo-mutation-g1-p1": model.new_mutation("t", [mutant("s", "Survived")], model.COMPLETE, "final",
+                                                      plan_size=1),
+            "demo-mutation-g1-p2": model.new_mutation("t", [], model.COUNTER, "counter", plan_size=4, done=2)}, 100)
+        document = json.loads(self.show("demo-mutation-g1", "--survived", "--json"))
+        self.assertEqual((document["completeness"], document["done"], document["plan_size"]), ("partial", 2, 5))
+        self.assertEqual([m["id"] for m in document["mutants"]], ["s"])
+        self.assertEqual(len(document["parts"]), 2)
+
+    def test_new_compares_with_the_previous_group_of_the_same_kind(self):
+        group_dir(self.config, "demo-mutation-g1", "mutation", {
+            "demo-mutation-g1-p1": model.new_mutation("t", [mutant("x", "Killed", source="x")], model.COMPLETE,
+                                                      "final")}, 100)
+        # a newer group of another kind, whose x was a survivor: not the one to compare with
+        group_dir(self.config, "demo-other-g2", "other", {
+            "demo-other-g2-p1": model.new_mutation("t", [mutant("x", "Survived", source="x")], model.COMPLETE,
+                                                   "final")}, 200)
+        group_dir(self.config, "demo-mutation-g3", "mutation", {
+            "demo-mutation-g3-p1": model.new_mutation("t", [mutant("x", "Survived", source="x")], model.COMPLETE,
+                                                      "final")}, 300)
+        document = json.loads(self.show("demo-mutation-g3", "--survived", "--new", "--json"))
+        self.assertEqual((document["compared_with"], [m["id"] for m in document["mutants"]]),
+                         ("demo-mutation-g1", ["x"]))
+
+    def test_new_without_a_previous_group_is_nothing_to_compare(self):
+        group_dir(self.config, "demo-mutation-g1", "mutation", {
+            "demo-mutation-g1-p1": model.new_mutation("t", [mutant("x", "Survived")], model.COMPLETE, "final")}, 100)
+        document = json.loads(self.show("demo-mutation-g1", "--survived", "--new", "--json"))
+        self.assertEqual(([m["id"] for m in document["nothing_to_compare"]], document["compared_with"]), (["x"], None))
 
 
 TRACEBACK_ENV = "PROGON_TRACEBACK"  # documented in docs/configuration.md

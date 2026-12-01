@@ -101,6 +101,14 @@ class CallTest(unittest.TestCase):
         self.assertEqual(caught.exception.code, "client_outdated")
         self.assertTrue(caught.exception.line().endswith("; update with: progon update"))
 
+    def test_a_wait_of_0_seconds_asks_for_the_state_at_once(self):
+        # after a stop the client reads the container's end without waiting (protocol §3: wait --seconds 0..300)
+        transport = FakeTransport({("h1", "wait"): ok(state="exited", exit_code=137, oom_killed=False,
+                                                      finished_at="f")})
+        Grant(servers(transport, 1)[0], "g1", "secret").wait(0)
+        argv = transport.calls[0][1]
+        self.assertEqual(argv[argv.index("--seconds") + 1], "0")
+
     def test_stream_command_error_comes_on_stderr(self):
         transport = FakeTransport({("h1", "upload"): fail("upload_too_large", 4, stream=True)})
         grant = Grant(servers(transport, 1)[0], "g1", "secret")

@@ -60,11 +60,155 @@ class MutationVerdictTest(unittest.TestCase):
         data = report(mutation={"mutants": mutants})
         self.assertEqual(verdict(data), (EXIT_TESTS_FAILED, "NOT GREEN (no mutant measured)"))
         lines, _ = summary_lines(data)
-        self.assertIn("mutation: score n/a, 0 killed, 0 survived, 0 timeout, 0 no coverage, 3 not measured", lines)
+        # Pending mutants: the data is partial, said with N of M (docs/model.md, "Partial results")
+        line = next(l for l in lines if l.startswith("mutation:"))
+        self.assertIn("measured 0 of 3", line)
+        self.assertIn("not measured 3", line)
+        self.assertIn("data partial", line)
 
     def test_survivors_alone_do_not_fail_the_run(self):
         mutants = [model.new_mutant("1", "a.go", "X", "Survived", 3)]
         self.assertEqual(verdict(report(mutation={"mutants": mutants}))[0], EXIT_GREEN)
+
+    PLAN_WITH_PENDING = [model.new_mutant("1", "a.go", "X", "Killed", 3), model.new_mutant("2", "a.go", "X", "Survived", 4),
+                         model.new_mutant("3", "a.go", "X", "Pending", 5, pending_reason="result lost")]
+
+    def test_a_pending_mutant_of_the_plan_is_incomplete_mutants(self):
+        self.assertEqual(verdict(report(mutation={"mutants": self.PLAN_WITH_PENDING})),
+                         (EXIT_TESTS_FAILED, "NOT GREEN (incomplete mutants)"))
+        # a mutant of the plan known only by count is not measured either
+        unlisted = model.new_mutation("t", self.PLAN_WITH_PENDING[:2], model.PARTIAL, "per-mutant", plan_size=3,
+                                      unlisted=1)
+        self.assertEqual(verdict(report(mutation=unlisted))[1], "NOT GREEN (incomplete mutants)")
+        # an Ignored mutant is not of the plan
+        ignored = self.PLAN_WITH_PENDING[:2] + [model.new_mutant("4", "a.go", "X", "Ignored", 6)]
+        self.assertEqual(verdict(report(mutation={"mutants": ignored}))[0], EXIT_GREEN)
+
+    def test_heavier_verdicts_go_before_incomplete_mutants(self):
+        mutation = {"mutants": self.PLAN_WITH_PENDING}
+        timeout = model.new_stage("test", "fail", "run exceeded timeout_seconds")
+        timeout["timeout"] = True
+        cancelled = model.new_stage("test", "fail", "cancelled")
+        cancelled["cancelled"] = True
+        infra = model.new_stage("test", "fail", "the runner exited during stage test")
+        failed = [model.new_test("TestA", model.FAILED, ["p"])]
+        for stages, tests, expected in (([timeout], [], (EXIT_TIMEOUT, "TIMEOUT")),
+                                        ([cancelled], [], (EXIT_INFRASTRUCTURE, "CANCELLED")),
+                                        ([infra], [], (EXIT_INFRASTRUCTURE, "INFRASTRUCTURE FAILURE")),
+                                        ([], failed, (EXIT_TESTS_FAILED, "FAILED"))):
+            with self.subTest(expected=expected):
+                self.assertEqual(verdict(report(tests, stages, mutation=mutation)), expected)
+
+    def test_kills_no_evidence_binds_make_it_incomplete_without_a_pending_mutant(self):
+        for flag in ("unbound_oom", "unbound_signal"):
+            with self.subTest(flag=flag):
+                mutation = model.new_mutation("t", self.PLAN_WITH_PENDING[:2], model.COMPLETE, "final", plan_size=2)
+                mutation[flag] = True
+                data = report(mutation=mutation)
+                self.assertEqual(verdict(data), (EXIT_TESTS_FAILED, "NOT GREEN (incomplete mutants)"))
+                self.assertEqual([m["status"] for m in data["mutation"]["mutants"]], ["Killed", "Survived"])
+
+
+def labelled(line, label):
+    """The value written before `label` (`3 killed`) or after it (`measured 3`, `errors 0`) in a summary line."""
+    import re
+    match = re.search(r"(\S+) %s\b" % re.escape(label), line) if label in ("killed", "survived", "timeout",
+                                                                         "no coverage") else None
+    if match:
+        return match.group(1)
+    match = re.search(r"\b%s ([^\s,;:()]+)" % re.escape(label), line)
+    return match.group(1) if match else None
+
+
+class PartialResultLineTest(unittest.TestCase):
+    """US-1: what a run that died says of its mutants: N of M with each status, and how complete that is."""
+
+    def died(self, mutation):
+        data = report(mutation=mutation)
+        data["meta"]["death"] = model.new_death("tool killed by signal 9", ["stop requested (timeout)"])
+        return data
+
+    def test_the_line_of_a_partial_result_names_n_of_m_each_status_and_the_completeness(self):
+        mutants = [model.new_mutant("k1", "a.go", "X", "Killed", 1), model.new_mutant("k2", "a.go", "X", "Killed", 2),
+                   model.new_mutant("s", "a.go", "X", "Survived", 3), model.new_mutant("t", "a.go", "X", "Timeout", 4),
+                   model.new_mutant("n", "a.go", "X", "NoCoverage", 5),
+                   model.new_mutant("e", "a.go", "X", "RuntimeError", 6),
+                   model.new_mutant("p", "a.go", "X", "Pending", 7, pending_reason="not reached")]
+        mutation = model.new_mutation("t", mutants, model.PARTIAL, "per-mutant", plan_size=9, reused=2, unlisted=2,
+                                      incomplete_reason="the channel broke")
+        lines, _ = summary_lines(self.died(mutation))
+        self.assertTrue(any(l.startswith("cause of death: tool killed by signal 9") for l in lines))
+        line = next(l for l in lines if l.startswith("mutation:"))
+        expected = {"measured": "5", "of": "9", "reused": "2", "killed": "2", "survived": "1", "timeout": "1",
+                    "no coverage": "1", "errors": "1", "not measured": "3", "data": "partial"}
+        self.assertEqual({label: labelled(line, label) for label in expected}, expected)
+        self.assertIn("the channel broke", line)
+        self.assertIn("progon show demo-unit-1 --survived", line)
+
+    def test_unknown_numbers_are_question_marks_and_a_counter_says_done_k_of_m(self):
+        counter = model.new_mutation("t", [], model.COUNTER, "counter", plan_size=10, done=4)
+        line = next(l for l in summary_lines(self.died(counter))[0] if l.startswith("mutation:"))
+        self.assertEqual((labelled(line, "done"), labelled(line, "of"), labelled(line, "data")), ("4", "10", "counter"))
+        self.assertIsNone(labelled(line, "measured"))  # N is not known from a counter
+        nothing = model.new_mutation("t", [], model.NONE, "final")
+        line = next(l for l in summary_lines(self.died(nothing))[0] if l.startswith("mutation:"))
+        self.assertEqual((labelled(line, "measured"), labelled(line, "of"), labelled(line, "data")), ("?", "?", "none"))
+
+    def test_a_run_that_died_before_its_first_attempt(self):
+        # the plan written: N = 0 of a known M; not written: M is not known
+        for plan_size, of in ((5, "5"), (None, "?")):
+            with self.subTest(plan_size=plan_size):
+                pending = [model.new_mutant(str(i), "a.go", "X", "Pending", i, pending_reason="not reached")
+                           for i in range(plan_size or 0)]
+                mutation = model.new_mutation("t", pending, model.PARTIAL, "per-mutant", plan_size=plan_size)
+                line = next(l for l in summary_lines(self.died(mutation))[0] if l.startswith("mutation:"))
+                self.assertEqual((labelled(line, "measured"), labelled(line, "of")), ("0", of))
+
+
+class InfraDataTest(unittest.TestCase):
+    """show --infra of a mutation run's data: incomplete data, an export not whole, a server without exports,
+    unreadable records, in this order."""
+
+    def infra(self, export):
+        mutation = model.new_mutation("t", [model.new_mutant("p", "a.go", "X", "Pending", 1,
+                                                             pending_reason="result lost")],
+                                      model.PARTIAL, "per-mutant", plan_size=1, unreadable=2,
+                                      incomplete_reason="records cut off")
+        data = report(mutation=mutation)
+        data["meta"]["export"] = export
+        return infra_lines(data)
+
+    def order(self, lines, *needles):
+        found = [next((i for i, l in enumerate(lines) if needle in l), None) for needle in needles]
+        self.assertNotIn(None, found, lines)
+        return found
+
+    def test_an_incomplete_export_follows_the_incomplete_data(self):
+        marker = {"declared": ["repo/**"], "exported": 1, "skipped": [], "skipped_total": 0, "changed": [],
+                  "limit_hit": None, "failed": None}
+        for case, export in (("skipped", dict(marker, skipped=[{"path": "repo/x", "reason": "symlink"}],
+                                              skipped_total=1)),
+                             ("failed", dict(marker, failed="OSError: no space")),
+                             ("limit", dict(marker, limit_hit="bytes")),
+                             ("no marker", None)):
+            with self.subTest(case=case):
+                lines = self.infra(model.new_export(["repo/**"], marker=export))
+                first, second, third = self.order(lines, "records cut off", "export", "unreadable")
+                self.assertLess(first, second)
+                self.assertLess(second, third)
+
+    def test_a_server_without_declared_exports_comes_between(self):
+        lines = self.infra(model.new_export(["repo/**"], server_unsupported=True))
+        first, second, third = self.order(lines, "records cut off", "does not take declared exports", "unreadable")
+        self.assertLess(first, second)
+        self.assertLess(second, third)
+        self.assertIn("2", lines[third])
+
+    def test_a_whole_export_adds_no_line(self):
+        marker = {"declared": ["repo/**"], "exported": 1, "skipped": [], "skipped_total": 0, "changed": [],
+                  "limit_hit": None, "failed": None}
+        lines = self.infra(model.new_export(["repo/**"], marker=marker))
+        self.assertFalse([l for l in lines if "export" in l])
 
 
 class SurvivorViewTest(unittest.TestCase):
@@ -86,9 +230,12 @@ class SurvivorViewTest(unittest.TestCase):
     def test_new_survivors_ignore_moved_lines(self):
         previous = report(mutation={"mutants": self.mutants()[:2]})
         current = report(mutation={"mutants": self.mutants(shift=4)})
-        lines = survivor_lines(current, previous=previous, previous_id="demo-1")
-        self.assertEqual(lines, ["1 new survivor(s) compared with demo-1 (2 in total)",
-                                 "pkg/b.go: 1 survived", '  3 Remove: return x -> "{}"'])
+        compared = summary.compare_survivors(summary.survivors_of(current), previous)
+        self.assertEqual([m["id"] for m in compared[summary.KNOWN]], ["1"])  # the same mutant, moved 4 lines
+        lines = survivor_lines(current, compared=compared, previous_id="demo-1")
+        self.assertEqual(lines[0], "1 new survivor(s) compared with demo-1 (2 in total, 1 known, "
+                                   "0 with nothing to compare)")
+        self.assertEqual(lines[1:], ["pkg/b.go: 1 survived", '  3 Remove: return x -> "{}"'])
 
 
 class SummaryTest(unittest.TestCase):
@@ -325,6 +472,17 @@ class ErrorLinesTest(unittest.TestCase):
         out, _ = summary_lines(report(mutation={"mutants": mutants}))
         self.assertTrue(any("2 not measured (the tool's errors: progon show demo-unit-1 --errors)" in l or
                             "2 not measured (the tool's errors: progon show <run> --errors)" in l for l in out))
+
+    def test_mutants_whose_tests_died_are_listed_with_their_reason(self):
+        mutants = [model.new_mutant("m", "a.py", "X", "Pending", 3, pending_reason="memory"),
+                   model.new_mutant("s", "a.py", "X", "Pending", 4, pending_reason="signal"),
+                   model.new_mutant("n", "a.py", "X", "Pending", 5, pending_reason="not reached"),
+                   model.new_mutant("l", "a.py", "X", "Pending", 6, pending_reason="result lost")]
+        self.assertEqual([m["id"] for m in summary.errors_of(mutants)], ["m", "s"])
+        lines = error_lines(mutants)
+        self.assertTrue(any("memory" in l and "mutant m" in l for l in lines))
+        self.assertTrue(any("signal" in l and "mutant s" in l for l in lines))
+        self.assertFalse(any("mutant n" in l or "mutant l" in l for l in lines))
 
 
 def skipped(name, suite, message=None):

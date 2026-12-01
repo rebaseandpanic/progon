@@ -16,7 +16,7 @@ from progon.adapters.base import Export
 from progon.adapters.go import GoAdapter
 from progon.adapters.mutation import MutationAdapter
 from progon.config import Config
-from progon.errors import EXIT_GREEN, EXIT_INFRASTRUCTURE, EXIT_TIMEOUT, EXIT_USAGE
+from progon.errors import EXIT_GREEN, EXIT_INFRASTRUCTURE, EXIT_TESTS_FAILED, EXIT_TIMEOUT, EXIT_USAGE
 from progon.orchestrate import CALLS_LOG, supervise
 from progon.summary import verdict
 
@@ -84,12 +84,14 @@ class FakeServer:
         self.calls = []
         self.stdin = {}
         self.bodies = {}  # every body sent, per command, in order
+        self.argvs = []  # every command line, in order
         self.on_wait = None
         self.argv_of_release = []
 
     def run(self, host, argv, stdin=None, stdout=None, timeout=60, interrupt=None):
         command = argv[2]
         self.calls.append((host, command))
+        self.argvs.append(list(argv))
         if command == "release":
             self.argv_of_release.append(list(argv))
         if stdin is not None:
@@ -113,6 +115,10 @@ class FakeServer:
 
     def commands(self):
         return [c for _, c in self.calls]
+
+    def wait_seconds(self):
+        """The --seconds of each wait, in order."""
+        return [argv[argv.index("--seconds") + 1] for argv in self.argvs if argv[2] == "wait"]
 
 
 def default_replies():
@@ -449,8 +455,10 @@ class RunFlowTest(RunFlowCase):
         fake.on_wait = lambda: os.kill(os.getpid(), signal.SIGTERM)
         code, report = self.run_with(fake)
         self.assertEqual(verdict(report), (EXIT_INFRASTRUCTURE, "CANCELLED"))
-        self.assertEqual(fake.commands().count("wait"), 1)
-        self.assertIn("stop", fake.commands())
+        # one wait of the loop, then the stop and a wait of 0 s for the container's end
+        self.assertEqual(fake.wait_seconds()[1:], ["0"])
+        self.assertEqual(len(fake.wait_seconds()), 2)
+        self.assertLess(fake.commands().index("stop"), len(fake.commands()) - fake.commands()[::-1].index("wait"))
         self.assertEqual(fake.commands()[-2:], ["release", "diagnostics"])  # the final diagnostics follow the release
 
     def test_no_capacity_is_the_quota_stage_without_a_grant(self):
@@ -549,7 +557,8 @@ class BrokerRefusalTest(RunFlowCase):
                                   "Host networking is forbidden"))
         self.assertTrue(stage["log"].endswith("results/runner.log"))  # the test stage's log; the sample has no stream
         commands = fake.commands()
-        self.assertEqual(commands.count("wait"), 1)  # stopped on the first diagnostics read, not at the timeout
+        # stopped on the first diagnostics read, not at the timeout; the stop is followed by a wait of 0 s
+        self.assertEqual(fake.wait_seconds(), ["15", "0"])
         self.assertLess(commands.index("stop"), commands.index("results"))
         self.assertEqual(commands[-2:], ["release", "diagnostics"])  # the final diagnostics follow the release
         self.assertIn('stopping: broker refused unsafe_network 403: POST /containers/create: Host networking is '
@@ -845,9 +854,10 @@ class ExportCollectTest(RunFlowCase):
 MUTMUT = Path(__file__).parent / "fixtures" / "mutation" / "mutmut"
 
 
-def mutmut_part_results(test_exit="0"):
+def mutmut_part_results(test_exit="0", own_pending=True):
     """The results of part 1 of a split mutmut run (targets `calc.core.x_sign*`): the part's own mutants, one it
-    never ran, and a mutant of the other part, which `mutmut results --all true` lists as not checked too."""
+    never ran (without `own_pending`, none), and a mutant of the other part, which `mutmut results --all true` lists
+    as not checked too."""
     tree = Path(tempfile.mkdtemp())
     try:
         (tree / "progon").mkdir()
@@ -855,8 +865,9 @@ def mutmut_part_results(test_exit="0"):
         (tree / "progon" / "phase.txt").write_text("done\n")
         shutil.copytree(MUTMUT, tree / "mutmut")
         own = [l for l in (MUTMUT / "results.txt").read_text().splitlines() if ".x_sign__" in l]
-        (tree / "mutmut" / "results.txt").write_text("\n".join(own + ["    calc.core.x_sign__mutmut_9: not checked",
-                                                                     "    calc.core.x_clamp__mutmut_1: not checked"])
+        pending = ["    calc.core.x_sign__mutmut_9: not checked"] if own_pending else []
+        (tree / "mutmut" / "results.txt").write_text("\n".join(own + pending
+                                                               + ["    calc.core.x_clamp__mutmut_1: not checked"])
                                                     + "\n")
         buffer = io.BytesIO()
         archive.pack(tree, buffer)
@@ -874,13 +885,13 @@ def containers_reply(*containers):
 class SplitPartOomTest(RunFlowCase):
     """A part of a split mutmut run under the broker, end to end through `supervise`, without --keep."""
 
-    def run_part(self, live, final, test_exit="0", container_exit=0):
+    def run_part(self, live, final, test_exit="0", container_exit=0, own_pending=True):
         plan = dict(PLAN, run_id="demo-g-p1", kind="mutation", adapter="mutmut", keep=False,
                     selection={"targets": ["calc.core.x_sign*"]}, selection_text="calc.core.x_sign*",
                     group={"id": "demo-g", "part": 1, "parts": 2})
         store.write_json(self.run_dir / "plan.json", plan)
         replies = default_replies()
-        replies["results"] = (0, mutmut_part_results(test_exit), b"")
+        replies["results"] = (0, mutmut_part_results(test_exit, own_pending), b"")
         replies["diagnostics"] = [live, final]
         replies["wait"] = [ok(state="running"), ok(state="exited", exit_code=container_exit, oom_killed=False,
                                                    finished_at="f")]
@@ -907,7 +918,7 @@ class SplitPartOomTest(RunFlowCase):
                     selection={"targets": ["calc.core.x_sign*"]}, selection_text="calc.core.x_sign*")
         store.write_json(self.run_dir / "plan.json", plan)
         replies = default_replies()
-        replies["results"] = (0, mutmut_part_results(), b"")
+        replies["results"] = (0, mutmut_part_results(own_pending=False), b"")  # complete: green, as the case needs
         replies["diagnostics"] = [plain, fail("busy", 10), plain]
         fake = FakeServer(self.clock, replies)
         code, _ = self.run_with(fake, dict(SPEC, runner=dict(RUNNER, broker=True, network="grant")))
@@ -947,12 +958,122 @@ class SplitPartOomTest(RunFlowCase):
         self.assertTrue((self.run_dir / "results" / "mutmut" / "stream.log").is_file())
 
     def test_the_same_part_without_an_oom_kill_is_green_and_drops_its_results(self):
+        # the other part's mutant, not checked here, does not lower the part's verdict
         plain = containers_reply({"name": "run", "exit_code": 0, "oom_killed": False},
                                   {"name": "stopped-by-a-test", "exit_code": 137, "oom_killed": False})
-        code, report = self.run_part(plain, plain)
+        code, report = self.run_part(plain, plain, own_pending=False)
         self.assertEqual(code, EXIT_GREEN)
         self.assertNotIn("calc.core.x_clamp__mutmut_1", {m["id"] for m in report["mutation"]["mutants"]})
         self.assertFalse((self.run_dir / "results").exists())
+
+    def test_a_mutant_of_the_part_left_unmeasured_makes_it_incomplete_and_keeps_its_results(self):
+        plain = containers_reply({"name": "run", "exit_code": 0, "oom_killed": False})
+        code, report = self.run_part(plain, plain)
+        self.assertEqual(verdict(report), (EXIT_TESTS_FAILED, "NOT GREEN (incomplete mutants)"))
+        self.assertEqual(code, EXIT_TESTS_FAILED)
+        self.assertIn("calc.core.x_sign__mutmut_9", {m["id"] for m in report["mutation"]["mutants"]})
+        self.assertTrue((self.run_dir / "results").exists())
+
+
+def died_results(stop="1700000010\trunning\n", stages="test\tstart\t\t1\n"):
+    """The results of a mutation run stopped in its test stage: the stage begun, not ended, and the runner's stop.txt
+    (None: none written)."""
+    tree = Path(tempfile.mkdtemp())
+    try:
+        (tree / "progon").mkdir()
+        (tree / "progon" / "stages.tsv").write_text(stages)
+        if stop is not None:
+            (tree / "progon" / "stop.txt").write_text(stop)
+        (tree / "fake").mkdir()
+        (tree / "runner.log").write_text("runner output\n")
+        buffer = io.BytesIO()
+        archive.pack(tree, buffer)
+        return buffer.getvalue()
+    finally:
+        shutil.rmtree(tree)
+
+
+class DeathFlowTest(RunFlowCase):
+    """A mutation run that ended before its tool: the stop, the wait of 0 s after it, meta.death."""
+
+    def run_mutation(self, replies, plan=None):
+        store.write_json(self.run_dir / "plan.json", dict(PLAN, kind="mutation", adapter="fake", options={},
+                                                          selection={"targets": []}, **(plan or {})))
+        fake = FakeServer(self.clock, replies)
+        with mock.patch("progon.orchestrate.get_adapter", return_value=RecordingMutation()):
+            _, report = self.run_with(fake)
+        return fake, report
+
+    def cancelled(self, wait_after_stop=None, stop=None):
+        replies = default_replies()
+        replies["wait"] = [ok(state="running")] + ([wait_after_stop] if wait_after_stop is not None else [])
+        replies["results"] = (0, died_results(), b"")
+        if stop is not None:
+            replies["stop"] = stop
+        return replies
+
+    def test_a_cancel_stops_then_reads_the_container_s_end_with_a_wait_of_0(self):
+        replies = self.cancelled(ok(state="exited", exit_code=143, oom_killed=False, finished_at="2026-12-01T05:00:00Z"))
+        fake = FakeServer(self.clock, replies)
+        fake.on_wait = lambda: os.kill(os.getpid(), signal.SIGTERM)
+        store.write_json(self.run_dir / "plan.json", dict(PLAN, kind="mutation", adapter="fake", options={},
+                                                          selection={"targets": []}))
+        with mock.patch("progon.orchestrate.get_adapter", return_value=RecordingMutation()):
+            _, report = self.run_with(fake)
+        commands = fake.commands()
+        stop = commands.index("stop")
+        self.assertEqual(fake.wait_seconds()[-1], "0")
+        self.assertEqual(commands[stop + 1], "wait")
+        # after the stop: nothing but wait, results, release and diagnostics
+        self.assertLessEqual(set(commands[stop + 1:]), {"wait", "results", "release", "diagnostics"})
+        died = report["meta"]["death"]
+        self.assertEqual(died["cause"], "cancelled")
+        self.assertEqual((died["container_exit"], died["finished_at"]), (143, "2026-12-01T05:00:00Z"))
+        self.assertEqual(died["tool_exit"], "unknown")  # no exit file: apart from the container's code
+
+    def test_a_wait_after_the_stop_that_says_running_or_gets_no_answer_leaves_the_end_unknown(self):
+        for after in (ok(state="running"), (255, b"", b"ssh: connect to host h1 port 22: Connection timed out")):
+            with self.subTest(after=after[1][:20]):
+                self.setUp()
+                replies = self.cancelled(after)
+                fake = FakeServer(self.clock, replies)
+                fake.on_wait = lambda: os.kill(os.getpid(), signal.SIGTERM)
+                store.write_json(self.run_dir / "plan.json", dict(PLAN, kind="mutation", adapter="fake", options={},
+                                                                  selection={"targets": []}))
+                with mock.patch("progon.orchestrate.get_adapter", return_value=RecordingMutation()):
+                    _, report = self.run_with(fake)
+                died = report["meta"]["death"]
+                self.assertEqual((died["container_exit"], died["finished_at"]), ("unknown", "unknown"))
+
+    def test_a_stop_without_an_answer_is_not_the_cause(self):
+        replies = self.cancelled(stop=(255, b"", b"ssh: connect to host h1 port 22: Connection timed out"))
+        fake = FakeServer(self.clock, replies)
+        fake.on_wait = lambda: os.kill(os.getpid(), signal.SIGTERM)
+        store.write_json(self.run_dir / "plan.json", dict(PLAN, kind="mutation", adapter="fake", options={},
+                                                          selection={"targets": []}))
+        with mock.patch("progon.orchestrate.get_adapter", return_value=RecordingMutation()):
+            _, report = self.run_with(fake)
+        died = report["meta"]["death"]
+        self.assertNotEqual(died["cause"], "cancelled")
+        self.assertEqual(len(died["observations"]), 1)
+
+    def test_a_broker_refusal_that_stopped_the_run_is_its_cause(self):
+        replies = default_replies()
+        replies["diagnostics"] = diagnostics_reply(HOST_NETWORK)
+        replies["wait"] = [ok(state="running"), ok(state="exited", exit_code=143, oom_killed=False, finished_at="f")]
+        replies["results"] = (0, died_results(), b"")
+        _, report = self.run_mutation(replies, {"broker_refusal": "fail"})
+        self.assertEqual(report["meta"]["death"]["cause"], "stopped by the broker")
+
+    def test_a_broker_refusal_without_a_stop_is_no_cause(self):
+        # broker_refusal = "warn": the refusal is reported as before and the run goes on to its end
+        replies = default_replies()
+        replies["diagnostics"] = diagnostics_reply(HOST_NETWORK)
+        replies["results"] = (0, died_results(None, "test\tstart\t\t1\ntest\tdone\t0\t5\n"), b"")
+        fake, report = self.run_mutation(replies)
+        self.assertNotIn("stop", fake.commands())
+        self.assertNotIn("death", report["meta"])
+        self.assertEqual(report["meta"]["broker"]["refused"], 1)
 
 
 if __name__ == "__main__":

@@ -212,6 +212,61 @@ class FinalizeTest(unittest.TestCase):
         self.assertEqual([m["id"] for m in report["mutation"]["mutants"]], ["m1"])
         self.assertEqual((self.failed_stage(report)["name"], verdict(report)[0]), ("preparation", EXIT_INFRASTRUCTURE))
 
+    def test_results_written_before_and_after_the_stop_count_and_a_mutant_without_one_is_pending(self):
+        # the adapter's records: one written before stop.txt, one after it while the tool was dying, one never
+        class Stopped(MutationAdapter):
+            name = "fake"
+            default_install = ""
+
+            def collect(self, report_dir, options, selection, export=None):
+                mutants = [model.new_mutant("before", "a.py", "M", "Killed", 1),
+                           model.new_mutant("after", "a.py", "M", "Survived", 2),
+                           model.new_mutant("never", "a.py", "M", "Pending", 3, pending_reason="not reached")]
+                return [], [], model.new_mutation("fake", mutants, model.PARTIAL, "per-mutant", plan_size=3)
+
+        self.summary(run_state="timeout", container_exit=143, stop_confirmed=True)
+        self.stages(("test", "start", "", "1"), done=False)
+        (self.run_dir / "results" / "progon" / "stop.txt").write_text("1700000010\trunning\n")
+        report = model.new_report({"run_id": "demo-mutation-1", "project": "demo", "kind": "mutation", "seconds": 60})
+        _finalize(report, self.run_dir, PLAN, Stopped(), self.outcome, False, None, None)
+        self.assertEqual(report["meta"]["death"]["cause"], "timeout")
+        counts = model.measured_counts(report["mutation"])
+        self.assertEqual((counts["measured"], counts["not_measured"], counts["plan_size"]), (2, 1, 3))
+        self.assertEqual(verdict(report), (EXIT_TIMEOUT, "TIMEOUT"))
+
+    def test_a_run_that_died_with_nothing_per_mutant_counts_by_its_progress(self):
+        # the adapter found nothing to read; progon's own count of done mutants is what is known: done K of M
+        class Nothing(MutationAdapter):
+            name = "fake"
+            default_install = ""
+
+            def collect(self, report_dir, options, selection, export=None):
+                return [], [], None
+
+        self.summary(run_state="timeout", container_exit=143, stop_confirmed=True)
+        self.stages(("test", "start", "", "1"), done=False)
+        (self.run_dir / "results" / "progon" / "mutants.tsv").write_text("3\t8\t1\n")
+        report = model.new_report({"run_id": "demo-mutation-1", "project": "demo", "kind": "mutation", "seconds": 60})
+        _finalize(report, self.run_dir, PLAN, Nothing(), self.outcome, False, None, None)
+        counts = model.measured_counts(report["mutation"])
+        self.assertEqual((counts["completeness"], counts["done"], counts["plan_size"], counts["measured"]),
+                         ("counter", 3, 8, None))
+        line = next(l for l in summary_lines(report)[0] if l.startswith("mutation:"))
+        self.assertIn("done 3 of 8", line)
+
+    def test_a_cancel_after_the_tests_ended_is_the_cause_and_the_final_report_is_complete(self):
+        self.summary(run_state="interrupted", container_exit=143, stop_confirmed=True)
+        self.stages(("test", "start", "", "1"), ("test", "done", "0", "40"))
+        (self.run_dir / "results" / "progon" / "stop.txt").write_text("1700000050\trunning\n")
+        shutil.rmtree(self.run_dir / "results" / "mutmut", ignore_errors=True)
+        shutil.copytree(MUTMUT, self.run_dir / "results" / "mutmut")
+        from progon.adapters.mutmut import MutmutAdapter
+        report = model.new_report({"run_id": "demo-mutation-1", "project": "demo", "kind": "mutation", "seconds": 60})
+        _finalize(report, self.run_dir, PLAN, MutmutAdapter(), self.outcome, True, None, None)
+        self.assertEqual(report["meta"]["death"]["cause"], "cancelled")
+        self.assertEqual(model.completeness(report["mutation"]), model.COMPLETE)
+        self.assertEqual(verdict(report)[1], "CANCELLED")
+
     def test_reports_of_a_shape_the_adapter_does_not_expect_are_a_collection_failure(self):
         class Broken(GoAdapter):
             def collect(self, report_dir, options, selection):
@@ -332,8 +387,8 @@ class FinalizeTest(unittest.TestCase):
                                       "    calc.core.x_more__mutmut_2: not checked\n")
         failed = self.failed_stage(report)
         self.assertEqual(failed["name"], "test")
-        self.assertIn("the tool exited 1 with 2 mutant(s) not run", failed["reason"])
         self.assertTrue(failed["log"].endswith("stream.log"))
+        self.assertEqual(sum(1 for m in report["mutation"]["mutants"] if m["status"] == "Pending"), 2)
         self.assertEqual(verdict(report)[0], EXIT_INFRASTRUCTURE)
 
     def test_a_mutation_run_without_a_usable_tool_exit_is_an_infrastructure_failure(self):
@@ -364,12 +419,15 @@ class FinalizeTest(unittest.TestCase):
         self.assertEqual(verdict(report), (EXIT_TESTS_FAILED, "FAILED"))
 
     def test_a_mutation_run_the_tool_finished_stays_green(self):
-        for exit_code, extra in (("0", "    calc.core.x_more__mutmut_1: not checked\n"), ("1", "")):
+        # a mutant of the plan the tool did not run (mutmut's `not checked`) makes the run incomplete, not failed
+        for exit_code, extra, expected in (("0", "    calc.core.x_more__mutmut_1: not checked\n",
+                                            (EXIT_TESTS_FAILED, "NOT GREEN (incomplete mutants)")),
+                                           ("1", "", (0, "GREEN"))):
             with self.subTest(exit_code=exit_code):
                 self.summary(container_exit=int(exit_code))
                 report = self.mutmut_run(exit_code, extra)
                 self.assertEqual([s for s in report["stages"] if s["status"] == "fail"], [])
-                self.assertEqual(verdict(report)[0], 0)
+                self.assertEqual(verdict(report), expected)
 
     def diagnostics(self, *containers):
         records = [dict({"container_id": "c%d" % n, "image": "python:3.12", "state": "exited", "recorded_at": "t",
@@ -448,7 +506,6 @@ class FinalizeTest(unittest.TestCase):
         report = self.mutmut_run("1", "    calc.core.x_more__mutmut_1: not checked\n")
         self.assertEqual([n for n, _ in self.failures(report)], ["test", "test"])
         self.assertTrue(self.failures(report)[0][1].startswith("container mutant-worker was OOM-killed (exit 137)"))
-        self.assertIn("the tool exited 1 with 1 mutant(s) not run", self.failures(report)[1][1])
         self.summary(run_state="timeout", oom_containers={"mutant-worker": 137})
         self.stages(("test", "start", "", "1"))
         self.assertEqual(verdict(self.finalize()), (EXIT_INFRASTRUCTURE, "INFRASTRUCTURE FAILURE"))

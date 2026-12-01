@@ -251,6 +251,102 @@ class GroupResultTest(unittest.TestCase):
         self.assertTrue(any(line.startswith("infrastructure failure: part=2 stage=collection") for line in lines))
 
 
+class GroupCountsTest(unittest.TestCase):
+    """The group's counts from its parts: incomplete when a part is, sums over the parts that know them."""
+
+    def setUp(self):
+        self.runs = temp_dir(self)
+        self.groups = temp_dir(self)
+        self.info = {"group_id": "demo-mutation-1", "project": "demo", "kind": "mutation", "adapter": "t",
+                     "parts": [], "created": 1}
+
+    def add_part(self, mutation=None, finished=True, runner_memory=None):
+        number = len(self.info["parts"]) + 1
+        run_id = "demo-mutation-1-p%d" % number
+        run_dir = self.runs / run_id
+        run_dir.mkdir()
+        store.write_json(run_dir / "plan.json", {"run_id": run_id, "project": "demo", "kind": "mutation"})
+        store.write_json(run_dir / "state.json", {"status": "finished" if finished else "running", "pid": None})
+        if finished:
+            report = model.new_report({"run_id": run_id, "project": "demo", "kind": "mutation"})
+            report["mutation"] = mutation
+            if runner_memory:
+                report["meta"]["runner_memory"] = runner_memory
+            model.write_report(run_dir / "report.json", report)
+        self.info["parts"].append({"part": number, "run_id": run_id, "selection_text": "./p%d" % number})
+
+    def counts(self):
+        class Config:
+            runs_dir = self.runs
+        return group.counts(group.parts_of(Config, self.info))
+
+    def per_mutant(self, statuses, plan_size, completeness=model.PARTIAL):
+        mutants = [model.new_mutant("m%d" % n, "a.go", "X", status, n,
+                                    pending_reason="not reached" if status == "Pending" else None)
+                   for n, status in enumerate(statuses)]
+        return model.new_mutation("t", mutants, completeness, "per-mutant", plan_size=plan_size)
+
+    def test_an_incomplete_part_makes_the_group_incomplete_and_known_numbers_add_up(self):
+        self.add_part(self.per_mutant(["Killed", "Survived", "Pending"], 3))
+        self.add_part(self.per_mutant(["Killed"], 1, model.COMPLETE))
+        counts = self.counts()
+        self.assertEqual((counts["completeness"], counts["measured"], counts["not_measured"], counts["plan_size"]),
+                         ("partial", 3, 1, 4))
+
+    def test_a_part_with_only_a_counter_leaves_n_unknown(self):
+        self.add_part(self.per_mutant(["Killed"], 1, model.COMPLETE))
+        self.add_part(model.new_mutation("t", [], model.COUNTER, "counter", plan_size=6, done=2))
+        counts = self.counts()
+        self.assertEqual((counts["completeness"], counts["measured"], counts["done"], counts["plan_size"]),
+                         ("partial", None, 2, 7))
+
+    def test_a_part_without_a_report_leaves_m_unknown(self):
+        self.add_part(self.per_mutant(["Killed"], 1, model.COMPLETE))
+        self.add_part(finished=False)
+        counts = self.counts()
+        self.assertEqual((counts["completeness"], counts["plan_size"]), ("partial", None))
+
+    def test_every_part_complete_is_complete(self):
+        self.add_part(self.per_mutant(["Killed"], 1, model.COMPLETE))
+        self.add_part(self.per_mutant(["Survived"], 1, model.COMPLETE))
+        self.assertEqual((self.counts()["completeness"], self.counts()["measured"]), ("complete", 2))
+
+    def test_the_group_summary_says_an_incomplete_group_with_n_of_m(self):
+        self.add_part(self.per_mutant(["Killed", "Pending"], 2))
+        self.add_part(self.per_mutant(["Killed"], 1, model.COMPLETE))
+
+        class Config:
+            runs_dir = self.runs
+        lines, _ = group.summary_lines(self.info, group.parts_of(Config, self.info))
+        line = next(l for l in lines if l.startswith("mutation"))
+        self.assertIn("measured 2 of 3", line)
+        self.assertIn("data partial", line)
+
+    def test_infra_shows_each_part_s_memory_and_no_sum(self):
+        import contextlib
+        import io
+        import json
+        from progon.cli import cmd_show
+        self.add_part(self.per_mutant(["Killed"], 1, model.COMPLETE),
+                      runner_memory=model.new_runner_memory("final", 100 * 1024 * 1024, 512 * 1024 * 1024, 1, 1))
+        self.add_part(self.per_mutant(["Killed"], 1, model.COMPLETE),
+                      runner_memory=model.new_runner_memory("final", 300 * 1024 * 1024, 512 * 1024 * 1024, 2, 2))
+        (self.groups / "demo-mutation-1").mkdir()
+        (self.groups / "demo-mutation-1" / "group.json").write_text(json.dumps(self.info))
+
+        class Config:
+            runs_dir = self.runs
+            groups_dir = self.groups
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            cmd_show(Config, ["demo-mutation-1", "--infra"])
+        memory = [l for l in out.getvalue().splitlines() if "runner memory" in l]
+        self.assertEqual(len(memory), 2)
+        self.assertIn("100 MiB", memory[0])
+        self.assertIn("300 MiB", memory[1])
+        self.assertFalse([l for l in memory if "400 MiB" in l or "3 process" in l])
+
+
 class ResolveTest(unittest.TestCase):
     def setUp(self):
         home = temp_dir(self)
