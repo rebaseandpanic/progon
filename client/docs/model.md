@@ -219,8 +219,8 @@ A run that died among its mutants keeps what the tool wrote on the way. The muta
 
 A report without `completeness` (from an earlier progon) is `partial` when a mutant is `Pending`, else `complete`; read
 back, it gets the field by that rule. Without `plan_size` its records are the plan. `complete` stands only for data
-that is: a `Pending` or `unlisted` mutant of the plan, or a known M the plan's mutants do not add up to, reads
-`partial`, for the verdict and the summary alike.
+that is: a `Pending` or `unlisted` mutant of the plan, a record that could not be read (`unreadable`), or a known M
+the plan's mutants do not add up to, reads `partial`, for the verdict and the summary alike.
 
 The counts (`model.measured_counts`): one result per mutant `id` (of several records, the last one that is not
 `Pending`, else the last); N, the measured mutants of the plan (`Killed`, `Survived`, `Timeout`, `NoCoverage`, results
