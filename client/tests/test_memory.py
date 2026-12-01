@@ -70,6 +70,50 @@ class ReadTest(unittest.TestCase):
         self.assertEqual((state["state"], state["peak"]), ("final", 1250))
 
 
+class JournalEdgesTest(unittest.TestCase):
+    """The journal as the reader takes it whatever came of it: damaged lines among good ones, the test window."""
+
+    def setUp(self):
+        self.results = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.results)
+        (self.results / "progon").mkdir()
+
+    def journal(self, *lines, raw=b""):
+        (self.results / "progon" / "memory.tsv").write_bytes("\n".join(lines).encode() + b"\n" + raw)
+        return memory.read(self.results)
+
+    def test_a_damaged_line_among_good_ones_is_skipped_not_the_end(self):
+        got = self.journal("cgroup\tv2", reading(("phase", "test", "begin"), 10, 100, 0), "periodic\t1",
+                           "periodic\t1\tx\t100\t0\t0", reading(("phase", "test", "end"), 20, 100, 1),
+                           reading(("final",), 30, 100, 2), raw=b"periodic\t\xff\n")
+        self.assertEqual((got["state"], got["peak"], got["oom_kills"], got["oom_kills_test"]), ("final", 30, 2, 1))
+
+    def test_the_test_window_ends_at_the_test_stage_s_end_line(self):
+        # kills after the tests (another stage, the final reading) are not the tests'
+        got = self.journal("cgroup\tv2", reading(("phase", "test", "begin"), 10, 100, 0),
+                           reading(("phase", "test", "end"), 20, 100, 1), reading(("phase", "baseline", "begin"), 20,
+                                                                                 100, 1),
+                           reading(("final",), 30, 100, 3))
+        self.assertEqual(got["oom_kills_test"], 1)
+
+    def test_no_test_stage_counts_no_kill_of_the_tests(self):
+        got = self.journal("cgroup\tv2", reading(("phase", "preparation", "begin"), 10, 100, 0),
+                           reading(("final",), 30, 100, 2))
+        self.assertEqual((got["oom_kills"], got["oom_kills_test"]), (2, 0))
+
+    def test_an_empty_journal_is_no_journal(self):
+        (self.results / "progon" / "memory.tsv").write_text("")
+        self.assertIsNone(memory.read(self.results))
+
+    def test_apply_puts_the_reading_into_the_report_and_nothing_without_one(self):
+        report = {"meta": {}, "mutation": None}
+        memory.apply(report, self.results)
+        self.assertNotIn("runner_memory", report["meta"])
+        self.journal("cgroup\tv2", reading(("final",), 30, 100, 0))
+        memory.apply(report, self.results)
+        self.assertEqual(report["meta"]["runner_memory"]["peak"], 30)
+
+
 class WriterReaderTest(ScriptCase):
     """The journal the real runner writes on a fake cgroup, read back by memory.py: the same window, the same final."""
 

@@ -38,12 +38,44 @@ class EndedShortTest(unittest.TestCase):
         self.assertEqual((died["cause"], died["observations"]),
                          ("undetermined (exit 1)", [death.MEMORY_OBSERVATION]))
 
+    def test_the_code_comes_from_the_status_else_the_exit_file_and_the_fields_are_kept(self):
+        died = death.ended_short(("exit", "137"), None, 1, self.mutation("result lost"), False, "2026-12-01T00:00:00Z")
+        self.assertEqual(died, {"cause": "undetermined (exit 137)", "observations": [], "tool_exit": "unknown",
+                                "tool_status": "exit 137", "container_exit": 1, "finished_at": "2026-12-01T00:00:00Z"})
+        died = death.ended_short(("unknown", "-"), "2", None, self.mutation("result lost"), False)
+        self.assertEqual((died["cause"], died["tool_exit"], died["tool_status"], died["container_exit"],
+                          died["finished_at"]), ("undetermined (exit 2)", "2", "unknown", "unknown", "unknown"))
+
+    def test_unlisted_and_unrun_mutants_add_up(self):
+        died = death.ended_short(("exit", "1"), "1", 1, self.mutation("result lost", unlisted=1), False)
+        self.assertEqual(died["cause"], "undetermined (exit 1)")
+
     def test_no_cause_for_an_exit_0_a_whole_plan_or_attempts_that_died(self):
         self.assertIsNone(death.ended_short(("exit", "0"), "0", 0, self.mutation("result lost"), False))
         self.assertIsNone(death.ended_short(("exit", "1"), "1", 1, self.mutation(), False))
         # a mutant whose tests died of a signal or memory was run: its attempt is the tool's, not an end of it
         self.assertIsNone(death.ended_short(("exit", "1"), "1", 1, self.mutation("signal", "memory"), False))
         self.assertIsNone(death.ended_short(("exit", "137"), "137", 1, None, False))
+
+
+class ToolEndTest(unittest.TestCase):
+    """The tool's end without a signal: its status's exit code, else its exit file, else the container's."""
+
+    def test_each_source_in_its_order(self):
+        for status, tool_exit, cause in ((("exit", "2"), None, "undetermined (exit 2)"),
+                                         (None, "1", "undetermined (exit 1)"),
+                                         (None, None, "undetermined (exit 137)")):
+            with self.subTest(status=status, tool_exit=tool_exit):
+                died = decide("exited", stop=None, tool_status=status, tool_exit=tool_exit, container_exit=137,
+                              test_done=None, open_stage=True)
+                self.assertEqual(died["cause"], cause)
+
+    def test_an_unknown_status_is_unknown_in_the_death(self):
+        died = decide("exited", stop=None, tool_status=("unknown", "-"), container_exit=137, test_done=None,
+                      open_stage=True)
+        self.assertEqual(died["tool_status"], "unknown")
+        died = decide("exited", stop=None, tool_status=("signal", "9"), container_exit=137, test_done=True)
+        self.assertEqual(died["tool_status"], "signal 9")
 
 
 class CauseTest(unittest.TestCase):
@@ -178,6 +210,21 @@ class FilesTest(unittest.TestCase):
             with self.subTest(line=line):
                 (self.progon / "test-exit.status").write_text(line)
                 self.assertEqual(death.read_tool_status(self.progon), status)
+
+    def test_bytes_that_are_no_text_do_not_stop_the_reading(self):
+        # the runner writes these files; a byte that is no UTF-8 (a cut or damaged write) is read past, never raised
+        (self.progon / "stop.txt").write_bytes(b"1700000010\trunning\xff\n")
+        (self.progon / "test-exit.status").write_bytes(b"main\tsignal\t9\t1700000009\xff\n")
+        (self.progon / "test-exit").write_bytes(b"137\xff\n")
+        self.assertIsNone(death.read_stop(self.progon))  # its state word is damaged: no stop is read from it
+        self.assertEqual(death.read_tool_status(self.progon), ("signal", "9"))
+        self.assertEqual(death.read_tool_exit(self.progon), "137�")
+
+    def test_a_cut_line_is_skipped_and_main_wins_over_an_earlier_phase(self):
+        (self.progon / "test-exit.status").write_text("baseline\tsignal\t9\t1\nmain\texit\t0\t2\nmain\n")
+        self.assertEqual(death.read_tool_status(self.progon), ("exit", "0"))
+        (self.progon / "test-exit.status").write_text("main\tunknown\t-\t1700000009\n")
+        self.assertEqual(death.read_tool_status(self.progon), ("unknown", "-"))
 
     def test_missing_or_cut_files_are_unknown(self):
         self.assertEqual((death.read_stop(self.progon), death.read_tool_status(self.progon),

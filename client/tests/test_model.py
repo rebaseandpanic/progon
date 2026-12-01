@@ -71,6 +71,40 @@ class MeasuredCountsTest(unittest.TestCase):
         self.assertEqual((counts["completeness"], counts["measured"], counts["done"]), (model.NONE, None, None))
 
 
+class MutationFieldsTest(unittest.TestCase):
+    """The fields of a mutation part, its counts and its export as docs/model.md names them."""
+
+    def test_a_counter_s_counts_have_every_key_with_its_source(self):
+        counts = model.measured_counts(model.new_mutation("t", [], model.COUNTER, "counter", plan_size=9, done=3))
+        self.assertEqual({k: counts[k] for k in ("completeness", "source", "done", "plan_size", "unlisted",
+                                                 "pending_reasons")},
+                         {"completeness": "counter", "source": "counter", "done": 3, "plan_size": 9, "unlisted": None,
+                          "pending_reasons": None})
+
+    def test_records_without_m_and_unlisted_mutants_make_m(self):
+        mutation = {"tool": "t", "mutants": [mutant("a", "Killed"), mutant("b", "Pending", "result lost")],
+                    "unlisted": 2, "completeness": "partial"}
+        self.assertEqual(model.measured_counts(mutation)["plan_size"], 4)
+
+    def test_unlisted_mutants_make_complete_looking_data_partial(self):
+        mutation = model.new_mutation("t", [mutant("a", "Killed")], model.COMPLETE, "per-mutant", plan_size=None,
+                                      unlisted=1)  # (no M to fall short of: only the unlisted mutant says partial)
+        self.assertEqual(model.completeness(mutation), "partial")
+
+    def test_the_part_s_keys(self):
+        mutation = model.new_mutation("t", [], model.PARTIAL, "per-mutant", notes=["n"])
+        self.assertEqual((mutation["tool"], mutation["unbound_oom"], mutation["notes"]), ("t", False, ["n"]))
+        self.assertNotIn("notes", model.new_mutation("t", [], model.PARTIAL, "per-mutant"))
+        self.assertEqual(model.new_export(("repo/a/*",), marker={"exported": 1}),
+                         {"declared": ["repo/a/*"], "server_unsupported": False, "marker": {"exported": 1}})
+
+    def test_a_pending_reason_only_on_a_pending_mutant(self):
+        with self.assertRaises(ValueError):
+            model.new_mutant("a", "f", "m", "Killed", 1, pending_reason="signal")
+        self.assertEqual(model.new_mutant("a", "f", "m", "Pending", 1, pending_reason="signal")["pendingReason"],
+                         "signal")
+
+
 class FinalReportPlanTest(unittest.TestCase):
     def test_m_of_a_final_report_leaves_ignored_mutants_out(self):
         # a report of an earlier progon: no plan_size, its records (but Ignored) are the plan

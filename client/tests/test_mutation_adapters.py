@@ -2080,5 +2080,41 @@ class InitialTestRunTest(unittest.TestCase):
             self.assertEqual(tests, [], adapter.name)
 
 
+class MteSourceLineTest(unittest.TestCase):
+    def test_the_first_and_the_last_line_have_their_source_and_line_0_none(self):
+        from progon.adapters.mutation import mte_mutants
+        document = {"files": {"a.js": {"source": "first\nmiddle\nlast", "mutants": [
+            {"id": str(n), "status": "Killed", "location": {"start": {"line": line, "column": 1}}}
+            for n, line in enumerate((1, 3, 0))]}}}
+        self.assertEqual([m.get("sourceLine") for m in mte_mutants(document, "r")], ["first", "last", None])
+
+
+class ChannelAndExportTest(unittest.TestCase):
+    """base.channel_decision and Export as an adapter's collect reads them (docs/adapters.md, "Partial results")."""
+
+    def setUp(self):
+        self.directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.directory)
+
+    def test_a_decision_with_bytes_that_are_no_text_is_still_read(self):
+        from progon.adapters.base import CHANNEL_FILE, DISABLED, channel_decision
+        (self.directory / CHANNEL_FILE).write_bytes(b"disabled: mutmut \xff is no version\n")
+        self.assertEqual(channel_decision(self.directory), (DISABLED, "mutmut � is no version"))
+
+    def test_a_file_that_did_not_arrive_is_none(self):
+        from progon.adapters.base import Export
+        (self.directory / "a.meta").write_text("{}")
+        export = Export(sent=True, root=self.directory, marker={"changed": [], "skipped": []})
+        self.assertEqual(export.file("a.meta"), self.directory / "a.meta")
+        self.assertIsNone(export.file("missing.meta"))
+
+    def test_only_a_changed_file_of_repo_makes_the_export_incomplete(self):
+        from progon.adapters.base import Export
+        repo = Export(sent=True, root=self.directory, marker={"changed": [{"path": "repo/a.meta"}]})
+        self.assertEqual(repo.incomplete_reason(), "1 declared file(s) changed while they were read")
+        results = Export(sent=True, root=self.directory, marker={"changed": [{"path": "results/x"}]})
+        self.assertIsNone(results.incomplete_reason())
+
+
 if __name__ == "__main__":
     unittest.main()

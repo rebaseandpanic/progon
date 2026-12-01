@@ -306,6 +306,75 @@ class ThreeLinesTest(unittest.TestCase):
         self.assertFalse([l for l in lines if ("memory kills" in l or "signal kills" in l) and l not in memory])
 
 
+class PartialViewsTest(unittest.TestCase):
+    """What the views of a mutation run carry about its death, memory and incomplete data."""
+
+    @staticmethod
+    def mutant(ident, status, line=1, reason=None, replacement="r", source="x = 1"):
+        m = model.new_mutant(ident, "a.go", "X", status, line, replacement=replacement, source_line=source,
+                             pending_reason=reason)
+        return m
+
+    def mutation(self, *mutants, **fields):
+        fields.setdefault("completeness", model.PARTIAL)
+        return model.new_mutation("t", list(mutants), fields.pop("completeness"), "per-mutant",
+                                  incomplete_reason=fields.pop("incomplete_reason", "records cut off"), **fields)
+
+    def test_infra_data_lines_carry_the_death_the_test_kills_and_the_incomplete_data(self):
+        data = report(mutation=self.mutation(self.mutant("p", "Pending", reason="result lost")))
+        data["meta"]["death"] = model.new_death("timeout", ["stop requested (timeout)"])
+        data["meta"]["runner_memory"] = model.new_runner_memory("final", peak=1 << 20, limit=2 << 20, oom_kills=2,
+                                                                oom_kills_test=1)
+        lines = summary.data_lines(data)
+        self.assertEqual(lines[0], "cause of death: timeout; stop requested (timeout)")
+        self.assertTrue(lines[1].endswith("2 process(es) killed for memory, 1 of them during the tests"), lines)
+        self.assertIn("data incomplete: partial (records cut off)", lines)
+        # a runner that died: its last reading, no count of the tests' kills
+        data["meta"]["runner_memory"] = model.new_runner_memory("last_known", peak=1 << 20, limit=2 << 20,
+                                                                oom_kills_test=1)
+        self.assertFalse(any("during the tests" in l for l in summary.data_lines(data)))
+
+    def test_a_server_without_exports_is_said_once_not_as_a_cut_export(self):
+        data = report(mutation=self.mutation(self.mutant("k", "Killed"), completeness=model.COMPLETE))
+        data["meta"]["export"] = model.new_export(["repo/a"], server_unsupported=True)
+        lines = summary.data_lines(data)
+        self.assertFalse(any(l.startswith("declared export incomplete") for l in lines), lines)
+        self.assertTrue(any(l.startswith("declared export not sent") for l in lines), lines)
+
+    def test_the_warning_and_the_advice_follow_the_kills(self):
+        def line(memory, **mutation_fields):
+            data = report(mutation=dict(self.mutation(self.mutant("k", "Killed")), **mutation_fields))
+            data["meta"]["runner_memory"] = memory
+            data["meta"]["memory_advice"] = "ADVICE"
+            return summary.memory_line(data) or ""
+        quiet = model.new_runner_memory("final", peak=1 << 20, limit=2 << 20, oom_kills=0, oom_kills_test=0)
+        self.assertTrue(line(None, unbound_oom=True).startswith("WARNING: "))
+        self.assertIn("ADVICE", line(None, unbound_oom=True))
+        self.assertTrue(line(quiet, unbound_signal=True).startswith("WARNING: "))
+        self.assertNotIn("ADVICE", line(quiet, unbound_signal=True))  # no kill for memory: no memory advice
+
+    def test_the_json_view_names_why_the_data_is_incomplete(self):
+        view = summary.view_object(summary.mutation_view(self.mutation()), [])
+        self.assertEqual((view["completeness"], view["incomplete_reason"]), ("partial", "records cut off"))
+
+    def test_new_survivors_against_an_earlier_run(self):
+        row = self.mutant("s", "Survived")
+        def kind(*earlier):
+            previous = {"mutation": self.mutation(*earlier, completeness=model.COMPLETE, incomplete_reason=None)}
+            compared = summary.compare_survivors([row], previous)
+            return next(k for k, rows in compared.items() if rows)
+        self.assertEqual(kind(self.mutant("s", "Timeout")), summary.NEW)  # detected then, a survivor now
+        self.assertEqual(kind(self.mutant("s", "Ignored"), self.mutant("o", "Killed", source="y")), summary.NEW)
+        self.assertEqual(kind(self.mutant("s", "Killed"), self.mutant("t", "Survived")), summary.NOTHING_TO_COMPARE)
+
+    def test_the_timeouts_and_errors_of_incomplete_data_start_with_it(self):
+        header = summary.incomplete_line("partial", "records cut off")
+        timeout = self.mutant("t", "Timeout")
+        error = self.mutant("e", "RuntimeError")
+        self.assertEqual(timeout_lines([timeout], incomplete=header)[0], header)
+        self.assertEqual(error_lines([error], incomplete=header)[0], header)
+
+
 class InfraDataTest(unittest.TestCase):
     """show --infra of a mutation run's data: incomplete data, an export not whole, a server without exports,
     unreadable records, in this order."""
