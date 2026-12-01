@@ -1141,7 +1141,8 @@ Notes per tool:
   recorder writes without waiting: a run killed outright may lose its last events unseen (those mutants are
   `result lost` too). Events are read only when the runner recorded the channel as on. A `--full
   --baseline` run that died is read from the incremental file it wrote, when it is not the one it was given. R, the
-  results reused, is 0 without `--baseline` and with `force` (StrykerJS's `--force` tests every mutant again); with
+  results reused, is 0 without `--baseline` and with `force` and no targets (StrykerJS's `--force` tests every
+  mutant in scope again; with `--mutate` its report takes the others from the incremental file); with
   `--baseline` otherwise R is unknown (StrykerJS does not say which results its incremental file gave), and one
   line says so, also for an empty result (not for the live counter, whose line has no R). A
   JavaScript config, a command of the project's own or another version run as before, with one line.

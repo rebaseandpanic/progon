@@ -357,11 +357,13 @@ CRASH_SIGNAL_RE = re.compile(r"Child process \[pid \d+\] exited unexpectedly wit
 
 
 def with_reuse(result, selection, options=None):
-    """R: 0 for a run that restores no state (its incremental file is a new one) or tests every mutant again (`force`:
-    StrykerJS's --force ignores the incremental file); with --baseline otherwise StrykerJS does not say which results
-    its incremental file gave, so R is unknown, and one note says so where R is shown (not for the counter alone or no
-    data, whose line has no R)."""
-    if (selection or {}).get("baseline") and not (options or {}).get("force"):
+    """R: 0 for a run that restores no state (its incremental file is a new one) or tests every mutant again (`force`
+    without targets: StrykerJS's --force reruns every mutant in scope, and with --mutate its report still takes the
+    others from the incremental file); with --baseline otherwise StrykerJS does not say which results its incremental
+    file gave, so R is unknown, and one note says so where R is shown (not for the counter alone or no data, whose line
+    has no R)."""
+    every = (options or {}).get("force") and not (selection or {}).get("targets")
+    if (selection or {}).get("baseline") and not every:
         result["reused"] = None
         if result.get("completeness") not in (model.COUNTER, model.NONE):
             notes = result.setdefault("notes", [])

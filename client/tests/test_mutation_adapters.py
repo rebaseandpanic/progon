@@ -1034,6 +1034,10 @@ class ReuseCountTest(StrykerJsEventsCase):
                 self.assertEqual(mutation["reused"], 0)
                 self.assertFalse([n for n in mutation.get("notes", []) if "R unknown" in n])
                 self.assertIn("(reused 0)", summary.partial_line(dict(mutation, completeness="partial"), "r"))
+                # with targets, StrykerJS takes the mutants outside them from its incremental file: R unknown
+                targeted = StrykerJsAdapter().collect(out, {"force": True}, dict(
+                    SJS_SELECTION, baseline=True, targets=["src/numbers.js"]), export)[2]
+                self.assertIsNone(targeted["reused"])
 
     def test_stryker_js_an_empty_baseline_result_still_says_r_is_unknown(self):
         names = [p.name for p in (SJS / "acts-1runner" / "events").glob("*.json")]
