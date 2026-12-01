@@ -517,6 +517,29 @@ def _export(run_dir, outcome):
     return Export(sent=sent, root=root if sent and root.is_dir() else None, marker=marker), meta
 
 
+def _died_without_results(report, results, adapter):
+    """A mutation run that died with nothing per mutant: progon's own count of done mutants, when the progress kept
+    one (it says how many were done, never which: nothing is measured by it), else no data at all, `none`, with the
+    numbers unknown. After the stages are decided, so a run without the tool's report keeps its failed stage."""
+    mutation = report.get("mutation")
+    if adapter.kind != "mutation" or report["meta"].get("death") is None:
+        return
+    if mutation is not None and (mutation["mutants"] or model.completeness(mutation) != model.NONE):
+        return
+    path = results / MUTANTS_FILE
+    try:
+        counted = parse_mutants(path.read_text(errors="replace")) if path.is_file() else None
+    except OSError:
+        counted = None
+    if counted is not None:
+        report["mutation"] = model.new_mutation(
+            adapter.name, [], model.COUNTER, "counter", plan_size=counted[1], done=counted[0],
+            incomplete_reason=(mutation or {}).get("incomplete_reason"), notes=(mutation or {}).get("notes"))
+    elif mutation is None:
+        report["mutation"] = model.new_mutation(adapter.name, [], model.NONE, "final",
+                                                incomplete_reason="no result of the tool arrived")
+
+
 def _runner_oom_seen(outcome, results):
     """Whether the kernel killed for memory in the runner's own scope: its journal counted a kill (over its life, or
     during the tests when it died before its final reading), or Docker marked the runner container OOM-killed. The
@@ -534,16 +557,6 @@ def _collect_mutation(report, results, plan, adapter, export):
     except Exception as exc:  # noqa: BLE001 - a report of a shape the adapter does not expect is no verdict
         report["stages"].append(model.new_stage("collection", "fail", _parse_failure("reports", exc)))
         return None
-    if report["meta"].get("death") is not None and (
-            mutation is None or (not mutation["mutants"] and model.completeness(mutation) == model.NONE)):
-        # A run that died with nothing per mutant: progon's own count of done mutants, if the progress kept one (it
-        # says how many were done, never which, so nothing is measured by it).
-        path = results / MUTANTS_FILE
-        counted = parse_mutants(path.read_text(errors="replace")) if path.is_file() else None
-        if counted is not None:
-            mutation = model.new_mutation(
-                adapter.name, [], model.COUNTER, "counter", plan_size=counted[1], done=counted[0],
-                incomplete_reason=(mutation or {}).get("incomplete_reason"), notes=(mutation or {}).get("notes"))
     report["results"]["tests"] = tests
     report["mutation"] = mutation
     report["stages"].extend(extra_stages)
@@ -857,6 +870,7 @@ def _finalize(report, run_dir, plan, adapter, outcome, cancelled, activity=None,
     if outcome and outcome.get("image"):
         report["meta"]["image"] = dict(outcome["image"])
     _finalize_results(report, run_dir, plan, adapter, outcome, cancelled, activity)
+    _died_without_results(report, run_dir / "results", adapter)
     # the runner's memory journal, and the OOM kills of the mutations no evidence explains: before the verdict and
     # before the state is kept (a run with such kills keeps no state)
     memory.apply(report, run_dir / "results")

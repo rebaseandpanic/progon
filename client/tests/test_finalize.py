@@ -284,6 +284,34 @@ class FinalizeTest(unittest.TestCase):
         line = next(l for l in summary_lines(report)[0] if l.startswith("mutation:"))
         self.assertIn("done 3 of 8", line)
 
+    def test_a_run_that_died_with_no_result_at_all_has_data_none_and_keeps_its_failed_stage(self):
+        class Nothing(MutationAdapter):
+            name = "fake"
+            default_install = ""
+
+            def collect(self, report_dir, options, selection, export=None):
+                return [], [], None
+
+        # died in the tests, stopped by the timeout: no report, no progress count
+        self.summary(run_state="timeout", container_exit=143, stop_confirmed=True)
+        self.stages(("test", "start", "", "1"), done=False)
+        report = model.new_report({"run_id": "demo-mutation-1", "project": "demo", "kind": "mutation", "seconds": 60})
+        _finalize(report, self.run_dir, PLAN, Nothing(), self.outcome, False, None, None)
+        counts = model.measured_counts(report["mutation"])
+        self.assertEqual((counts["completeness"], counts["measured"], counts["plan_size"]), ("none", None, None))
+        line = next(l for l in summary_lines(report)[0] if l.startswith("mutation:"))
+        self.assertIn("data none", line)
+        self.assertEqual(verdict(report), (EXIT_TIMEOUT, "TIMEOUT"))
+        # the tool killed by a signal, the stage ended: the failed stage of a run without a report stays
+        self.summary(container_exit=1)
+        self.stages(("test", "start", "", "1"), ("test", "done", "137", "5"))
+        (self.run_dir / "results" / "progon" / "test-exit.status").write_text("main\tsignal\t9\t1700000009\n")
+        report = model.new_report({"run_id": "demo-mutation-1", "project": "demo", "kind": "mutation", "seconds": 60})
+        _finalize(report, self.run_dir, PLAN, Nothing(), self.outcome, False, None, None)
+        self.assertEqual(report["meta"]["death"]["cause"], "tool killed by signal 9")
+        self.assertEqual(model.completeness(report["mutation"]), "none")
+        self.assertEqual((self.failed_stage(report)["name"], verdict(report)[0]), ("test", EXIT_INFRASTRUCTURE))
+
     def test_a_cancel_after_the_tests_ended_is_the_cause_and_the_final_report_is_complete(self):
         self.summary(run_state="interrupted", container_exit=143, stop_confirmed=True)
         self.stages(("test", "start", "", "1"), ("test", "done", "0", "40"))
