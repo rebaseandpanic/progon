@@ -73,6 +73,16 @@ def may_hold(pattern, directory):
     return fnmatch.fnmatchcase(directory[0], pattern[0]) and may_hold(pattern[1:], directory[1:])
 
 
+def write_all(fd, data):
+    """Write all of `data`: os.write may take fewer bytes than given; a write that takes none is an error."""
+    view = memoryview(data)
+    while view:
+        written = os.write(fd, view)
+        if written <= 0:
+            raise OSError(errno.EIO, "a write of the staged copy took no byte")
+        view = view[written:]
+
+
 def copy_file(src_fd, staging_fd, name):
     """Copy the open regular file `src_fd` into `name` below `staging_fd`: (bytes copied, changed). At most the size
     the file had when it was opened; changed when its size or mtime differs after the copy or it gave fewer bytes."""
@@ -84,8 +94,10 @@ def copy_file(src_fd, staging_fd, name):
             data = os.read(src_fd, min(CHUNK, before.st_size - copied))
             if not data:
                 break
-            os.write(out, data)
+            write_all(out, data)
             copied += len(data)
+        if os.fstat(out).st_size != copied:
+            raise OSError(errno.EIO, "the staged copy has %d bytes, not %d" % (os.fstat(out).st_size, copied))
     finally:
         os.close(out)
     after = os.fstat(src_fd)

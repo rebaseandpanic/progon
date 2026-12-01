@@ -725,6 +725,29 @@ class ExportResultsTest(unittest.TestCase):
         self.assertEqual(contents[".progon-export/repo/grow.txt"], b"x" * 400)
         self.assertEqual(contents["report.xml"], b"y" * 400)
 
+    def test_short_writes_of_the_staged_copies_lose_no_byte(self):
+        # os.write may take fewer bytes than it is given: the copies are whole, never padded.
+        data = bytes(range(256)) * 40
+
+        def populate(repo, results):
+            (repo / "a.txt").write_bytes(data)
+            (results / "report.xml").write_bytes(data)
+
+        real_write = os.write
+
+        def write(fd, chunk):
+            try:
+                staged = "/.export-" in os.readlink("/proc/self/fd/%d" % fd)
+            except OSError:
+                staged = False
+            return real_write(fd, bytes(chunk[:7]) if staged else chunk)
+
+        code, contents, _, marker, _ = self.run_export(["repo/*.txt"], populate, mock.patch("os.write", write))
+        self.assertEqual(code, 0)
+        self.assertEqual(contents[".progon-export/repo/a.txt"], data)
+        self.assertEqual(contents["report.xml"], data)
+        self.assertEqual((marker["changed"], marker["failed"]), ([], None))
+
     def test_the_runs_own_progon_export_is_not_archived_and_the_marker_comes_last(self):
         def populate(repo, results):
             (repo / "a.txt").write_bytes(b"a")
