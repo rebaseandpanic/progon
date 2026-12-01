@@ -129,8 +129,9 @@ Two more runs, each with one tool that keeps state (cosmic-ray) and one that doe
   process of the tool (a child of `<tool pid>`, `ps -o pid,ppid,args` in the container), the `head | tail` step,
   then `kill -9 <tool pid>`: the cause is the signal, `processes killed for memory` an observation;
 - a test process killed for memory while the tool goes on and exits 0 (the first step of the item above, without
-  the kill): no cause of death; the warning `Killed/Timeout results may be affected by memory kills` and the
-  verdict `NOT GREEN (incomplete mutants)`.
+  the kill): no cause of death; the warning `Killed/Timeout results may be affected by memory kills`; never GREEN:
+  `INFRASTRUCTURE FAILURE` (container OOM-killed) when Docker marked the runner container so, which goes first, else
+  `NOT GREEN (incomplete mutants)`.
 
 The memory line (SC-003): while the run goes on, read the runner's own numbers, `docker exec <container> cat
 /sys/fs/cgroup/memory.peak /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory.events` (cgroup v2 with the
