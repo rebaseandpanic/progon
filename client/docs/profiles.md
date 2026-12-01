@@ -1284,7 +1284,15 @@ Notes per tool:
   the dump keeps the results the session holds, read from a copy of it (`data partial`; M is the session's work items
   without those `cr-filter-git` or another filter skipped); a session of another schema or one that cannot be read
   gives no mutant, only why (`data none`). The runner checks the Cosmic Ray version before the run
-  (`importlib.metadata`): progon follows the test runs of 8.9.0; another version runs as before, with one line.
+  (`importlib.metadata`): with 8.9.0 and a `test-command` that is a string, progon follows each test run of a work
+  item (`results/cosmic-ray/attempts.jsonl`, its start and end with the work item's job id, which progon's copy of the
+  local distributor hands to the test command): a test process killed by a signal is `Pending`, `signal`, not
+  `Killed` (Cosmic Ray counts any failing run as killed), and the run is `NOT GREEN (incomplete mutants)`; a run
+  Cosmic Ray stopped for its own timeout stays `Timeout`; a run whose wrapper was killed with it and whose output is
+  not `timeout` keeps its status, with the warning that results may be affected by signal kills. No status is set
+  for memory: an OOM kill of a test process shows as its signal, the kill as an observation. Another version, or a
+  `test-command` of another type, runs as before, with one line. A `--full --baseline` run keeps no result of a
+  `Pending` mutant in the session: the next run tests it again.
 
 ### Incremental state
 

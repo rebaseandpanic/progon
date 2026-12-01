@@ -40,6 +40,7 @@ are tested again: a strengthened test must be able to kill a survivor.
 import fnmatch
 import json
 import posixpath
+import re
 import tomllib
 from pathlib import Path
 
@@ -47,13 +48,14 @@ from .. import model
 from .. import since as since_module
 from .. import targets as targets_module
 from ..errors import NothingToMutate, UsageError
-from .base import CHANNEL_FILE, quote, resource_text
+from .base import CHANNEL_FILE, DISABLED, STATE_FAILED, STATE_OK, channel_decision, quote, resource_text
 from .mutation import MutationAdapter, initial_failure, status_file, string_option
 
 STREAM = "stream.log"
 DUMP = "dump.jsonl"
 BASELINE = "baseline.jsonl"
 REUSED = "reused.txt"
+ATTEMPTS = "attempts.jsonl"  # the test runs of the work items, as the helper's `attempt` wrote them
 SESSION = "cosmic-ray-session.sqlite"
 FILES = "cosmic-ray-files.json"
 SETTINGS = "cosmic-ray-settings.json"
@@ -231,9 +233,13 @@ class CosmicRayAdapter(MutationAdapter):
             overrides += ["--module-path", target]
         if selection.get("since"):
             overrides += ["--git-branch", since_module.BASE_TAG]
-        overrides += ["--channel", report + "/" + CHANNEL_FILE]
+        overrides += ["--channel", report + "/" + CHANNEL_FILE, "--attempts", report + "/" + ATTEMPTS]
         steps = ["%s config %s %s %s || return 1" % (helper, quote([profile.options["config"]]), config,
-                                                     quote(overrides))]
+                                                     quote(overrides)),
+                 # with the channel enabled `exec` runs through the helper, which gives each test run its job id
+                 'progon_cr_exec=cosmic-ray',
+                 'if { read -r progon_cr_channel < "%s/%s"; } 2>/dev/null && [ "$progon_cr_channel" = enabled ]; then'
+                 ' progon_cr_exec="%s cosmic-ray"; fi' % (report, CHANNEL_FILE, helper)]
         if ctx.state_dir:
             # Before the baseline, which may write into the tree (a test cache).
             steps.append('%s fingerprint %s "%s%s%s" "$P/prepare.env" "$W/%s" || return 1'
@@ -266,7 +272,8 @@ class CosmicRayAdapter(MutationAdapter):
             'printf \'test: mutants\\n\' > "$P/phase.txt"',
             '%s progress "%s" "$P" %s &' % (helper, session, quote([prefix])),
             "progon_monitor=$!",
-            'progon_tool "%s" main %s exec %s "%s"; progon_rc=$?' % (status_file(ctx), tool, config, session),
+            'progon_tool "%s" main $progon_cr_exec %s exec %s "%s"; progon_rc=$?' % (
+                status_file(ctx), quote(profile.options["args"]), config, session),
             'kill "$progon_monitor" 2>/dev/null',
             'cosmic-ray dump "%s" > "%s/%s" || return 1' % (session, report, DUMP),
             'return "$progon_rc"',
@@ -283,6 +290,26 @@ class CosmicRayAdapter(MutationAdapter):
             "{ progon_cosmic_ray 2>&1; printf '%%s\\n' \"$?\" > \"%s\"; } > \"%s/%s\"" % (ctx.exit_file, report, STREAM),
         ]
         return "\n".join(lines)
+
+    def drop_unmeasured_state(self, name, path, mutants):
+        """The kept session loses the results of the mutants this run did not measure (Pending, of any reason: a
+        reclassified one still has Cosmic Ray's KILLED there), so the next run tests them again."""
+        if name != SESSION:
+            return STATE_OK  # the fingerprint holds no result
+        jobs = sorted({m["id"] for m in mutants if m["status"] == "Pending"})
+        if not jobs:
+            return STATE_OK
+        import sqlite3
+        try:
+            connection = sqlite3.connect(path)
+            try:
+                with connection:
+                    connection.executemany("DELETE FROM work_results WHERE job_id = ?", [(job,) for job in jobs])
+            finally:
+                connection.close()
+        except sqlite3.Error:
+            return STATE_FAILED
+        return STATE_OK
 
     def collect(self, report_dir, options, selection, export=None):
         """The tool's dump, else (the run died before it) a copy of its session, which Cosmic Ray writes after each
@@ -312,10 +339,19 @@ class CosmicRayAdapter(MutationAdapter):
                     source = "per-mutant"
                 except SessionError as exc:
                     problems.append(str(exc))
+        attempts = read_attempts(report_dir / ATTEMPTS)
         if mutants is None:
-            # no identity is known: no mutant is made up, only why
-            return tests, [], model.new_mutation("cosmic-ray", [], model.NONE, "per-mutant",
-                                                 incomplete_reason="; ".join(problems))
+            if not attempts.jobs:
+                # no identity is known: no mutant is made up, only why
+                return tests, [], model.new_mutation("cosmic-ray", [], model.NONE, "per-mutant",
+                                                     incomplete_reason="; ".join(problems),
+                                                     unreadable=attempts.unreadable)
+            # the work items the attempts name: their results are lost with the session
+            mutants = [model.new_mutant(job, "?", "?", "Pending", 0, pending_reason="result lost")
+                       for job in attempts.jobs]
+            filtered, source = 0, "per-mutant"
+            problems.append("the work items are known only by the test runs that started")
+        unbound = apply_attempts(mutants, attempts)
         reused_path = report_dir / REUSED
         reused = None
         if reused_path.is_file():
@@ -325,12 +361,17 @@ class CosmicRayAdapter(MutationAdapter):
                 reused = None
         elif not (selection or {}).get("baseline"):
             reused = 0  # only a --full --baseline run reuses results
+        why = "; ".join(problems) or (None if source == "final" else
+                                      "the run ended before cosmic-ray's dump: read from its session")
         result = model.new_mutation(
             "cosmic-ray", mutants, model.PARTIAL if any(m["status"] == "Pending" for m in mutants) else model.COMPLETE,
             source, plan_size=sum(1 for m in mutants if m["status"] != "Ignored"), reused=reused,
-            incomplete_reason=None if source == "final" else "the run ended before cosmic-ray's dump: read from its "
-                                                             "session")
+            incomplete_reason=why, unbound_signal=unbound, unreadable=attempts.unreadable)
         notes = []
+        decision, reason = channel_decision(report_dir)
+        if decision == DISABLED:
+            notes.append("cosmic-ray: the test runs are not followed one by one (%s): a test process killed by a "
+                         "signal stays as Cosmic Ray counts it" % reason)
         if selection and selection.get("since"):
             notes.append("cosmic-ray: --since %s: %d mutant(s) meet the changed lines; %d outside them left out "
                          "(cr-filter-git)" % (selection["since"]["ref"], len(mutants), filtered))
@@ -412,6 +453,86 @@ def _diff_lines(diff):
 def _reason(output):
     lines = [line for line in (output or "").splitlines() if line.strip()]
     return lines[-1].strip() if lines else None
+
+
+class Attempts:
+    """The test runs `attempt` recorded (cosmic_ray_run.py): per job id, whether one started, the return codes of
+    those that ended; the job ids of lines cut off in the middle; how many lines could not be read at all. Runs
+    without a job id (the baseline's) are none of these."""
+
+    def __init__(self):
+        self.started = set()
+        self.ends = {}
+        self.cut = set()
+        self.unreadable = 0
+
+    @property
+    def jobs(self):
+        return sorted(self.started | set(self.ends) | self.cut)
+
+
+JOB_RE = re.compile(r'"job":\s*"([^"]+)"')
+
+
+def read_attempts(path):
+    attempts = Attempts()
+    try:
+        lines = Path(path).read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return attempts
+    for line in lines:
+        if not line.strip():
+            continue
+        try:
+            entry = json.loads(line)
+            job, event = entry.get("job"), entry.get("event")
+        except (ValueError, AttributeError):
+            match = JOB_RE.search(line)
+            if match:
+                attempts.cut.add(match.group(1))  # a line cut off: that run's result is not known
+            else:
+                attempts.unreadable += 1
+            continue
+        if not job or job == "baseline":
+            continue
+        if event == "start":
+            attempts.started.add(job)
+        elif event == "end" and isinstance(entry.get("returncode"), int):
+            attempts.ends.setdefault(job, []).append(entry["returncode"])
+        else:
+            attempts.unreadable += 1
+    return attempts
+
+
+def apply_attempts(mutants, attempts):
+    """What the test runs prove of each mutant (only evidence bound to its own run changes a status): a run that
+    ended by a signal → Pending, `signal` (Cosmic Ray counts any failed run as killed); a Pending mutant whose run
+    started → `result lost`, one without a run → `not reached`; records of one run that disagree, or a line cut off
+    → `result lost`. A run that started and has no end was killed with its wrapper: Cosmic Ray's own timeout when its
+    output says so (Timeout stays), else nothing binds it (the status stays; returns True: an unbound signal)."""
+    unbound = False
+    for mutant in mutants:
+        job = mutant["id"]
+        ends = attempts.ends.get(job, [])
+        started = job in attempts.started or job in attempts.cut or bool(ends)
+        if mutant["status"] == "Pending":
+            mutant["pendingReason"] = "result lost" if started else "not reached"
+            continue
+        if not started:
+            continue  # carried over from the kept session, or no run of this one: as the tool gives it
+        if job in attempts.cut or len(set(ends)) > 1:
+            _pending(mutant, "result lost", "the record of its test run is incomplete or contradictory")
+        elif ends and ends[-1] < 0:
+            _pending(mutant, "signal", "its test process was killed by signal %d" % -ends[-1])
+        elif not ends and mutant["status"] != "Timeout":
+            unbound = True
+    return unbound
+
+
+def _pending(mutant, reason, why):
+    mutant["status"] = "Pending"
+    mutant["pendingReason"] = reason
+    mutant["statusReason"] = why
 
 
 class SessionError(Exception):

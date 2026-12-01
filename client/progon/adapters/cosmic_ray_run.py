@@ -2,6 +2,9 @@
 
 Usage:
   python3 cosmic_ray_run.py config <project config> <out> [--module-path P]... [--git-branch REF] [--channel FILE]
+                                   [--attempts FILE]
+  python3 cosmic_ray_run.py cosmic-ray <cosmic-ray arguments>...
+  python3 cosmic_ray_run.py attempt <attempts file> <test command>...
   python3 cosmic_ray_run.py baseline-check <baseline dump>
   python3 cosmic_ray_run.py fingerprint <repository> <settings> <prepare env> <out>
   python3 cosmic_ray_run.py carry <kept session> <session> <kept fingerprint> <fingerprint> <note file>
@@ -12,7 +15,19 @@ Usage:
 for `--since`, `filters.git-filter.branch` set to the base of the change, which `cr-filter-git` reads. With
 `--channel`, it writes progon's decision on reading the run on the way (`enabled`, or `disabled: <reason>`): the
 installed Cosmic Ray must be a version progon knows (SUPPORTED_VERSIONS); the session itself is Cosmic Ray's and is
-written whatever the decision.
+written whatever the decision. With `--attempts` too, and an `enabled` decision, the test command (a string, as
+Cosmic Ray splits it) runs through `attempt`; a test command of another type keeps the run as before
+(`disabled: ...`).
+
+`cosmic-ray` is Cosmic Ray's own command line with its local distributor (8.9.0's `LocalDistributor.__call__`)
+putting the job id of each work item into the environment ($PROGON_CR_JOB) while that item's test command runs:
+Cosmic Ray copies the environment into the test command and gives it nothing else that names the item.
+
+`attempt` runs the test command as its child and appends to the attempts file a whole JSON line before it
+(`{"event": "start", "job": ...}`) and after it ended (`{"event": "end", "job": ..., "returncode": ...}`, a negative
+code the signal), each written and synced before it goes on; it exits as the child did (128+N for signal N). Cosmic
+Ray's own timeout kills the wrapper's whole process group: then there is no `end` line, and the result's output
+says `timeout`. A test run without a job id (the baseline's) is written with `"job": null`.
 
 `baseline-check` exits 0 only when the dump of `cosmic-ray baseline` holds exactly one result, normal and
 survived (the tests passed without a mutation). `cosmic-ray baseline` itself fails only on a killed
@@ -38,6 +53,7 @@ Only the standard library besides Cosmic Ray itself (`config` uses `cosmic_ray.c
 import json
 import os
 import platform
+import shlex
 import sqlite3
 import sys
 import time
@@ -49,9 +65,20 @@ KEY_COLUMNS = ("module_path", "operator_name", "operator_args", "occurrence", "s
                "end_pos_row", "end_pos_col")
 
 
-def write_config(source, out, module_paths, branch):
+def write_config(source, out, module_paths, branch, attempts=None, channel=None):
     from cosmic_ray.config import load_config, serialize_config
     config = load_config(source)
+    decision = channel_decision()
+    if decision == "enabled" and attempts:
+        command = config.get("test-command")
+        if isinstance(command, str):
+            config["test-command"] = "%s %s attempt %s %s" % (
+                shlex.quote(sys.executable), shlex.quote(os.path.abspath(__file__)), shlex.quote(attempts), command)
+        else:
+            decision = "disabled: the test-command of %s is not a string progon can wrap" % source
+    if channel:
+        with open(channel, "w", encoding="utf-8") as handle:
+            handle.write(decision + "\n")
     if module_paths:
         config["module-path"] = list(module_paths)
     distributor = config.get("distributor") or {}
@@ -67,20 +94,55 @@ def write_config(source, out, module_paths, branch):
         handle.write(serialize_config(config))
 
 
-def write_channel(path):
-    """progon's decision on the channel of results on the way, by the installed Cosmic Ray's version."""
+def channel_decision():
+    """`enabled`, or `disabled: <reason>`, by the installed Cosmic Ray's version."""
     import importlib.metadata
     try:
         version = importlib.metadata.version("cosmic-ray")
     except importlib.metadata.PackageNotFoundError:
         version = None
     if version in SUPPORTED_VERSIONS:
-        line = "enabled"
-    else:
-        line = "disabled: cosmic-ray %s is not a version progon reads on the way (%s)" % (
-            version or "of an unknown version", ", ".join(SUPPORTED_VERSIONS))
-    with open(path, "w", encoding="utf-8") as handle:
-        handle.write(line + "\n")
+        return "enabled"
+    return "disabled: cosmic-ray %s is not a version progon reads on the way (%s)" % (
+        version or "of an unknown version", ", ".join(SUPPORTED_VERSIONS))
+
+
+def run_cosmic_ray(argv):
+    """Cosmic Ray's command line, its local distributor giving each work item's job id to the test command."""
+    import cosmic_ray.distribution.local as local
+    from cosmic_ray.mutating import mutate_and_test
+
+    def call(self, pending_work, test_command, timeout, _distributor_config, on_task_complete):
+        for work_item in pending_work:
+            os.environ["PROGON_CR_JOB"] = work_item.job_id
+            try:
+                result = mutate_and_test(mutations=work_item.mutations, test_command=test_command, timeout=timeout)
+            finally:
+                os.environ.pop("PROGON_CR_JOB", None)
+            on_task_complete(work_item.job_id, result)
+
+    local.LocalDistributor.__call__ = call
+    from cosmic_ray.cli import main as cosmic_ray_main
+    sys.argv = ["cosmic-ray"] + list(argv)
+    sys.exit(cosmic_ray_main())
+
+
+def _record(path, entry):
+    with open(path, "a", encoding="utf-8") as handle:
+        handle.write(json.dumps(entry, sort_keys=True) + "\n")
+        handle.flush()
+        os.fsync(handle.fileno())
+
+
+def attempt(path, command):
+    """One test run of a work item, its start and its end in the attempts file; exits as the test run did."""
+    import subprocess
+    job = os.environ.get("PROGON_CR_JOB")
+    _record(path, {"event": "start", "job": job, "t": round(time.time(), 3)})
+    child = subprocess.Popen(command)
+    code = child.wait()
+    _record(path, {"event": "end", "job": job, "returncode": code, "t": round(time.time(), 3)})
+    sys.exit(128 - code if code < 0 else code)
 
 
 def _connect(path):
@@ -262,7 +324,7 @@ def main(argv):
     command = argv[0]
     if command == "config":
         source, out = argv[1], argv[2]
-        module_paths, branch, channel = [], None, None
+        module_paths, branch, channel, attempts = [], None, None, None
         rest = argv[3:]
         while rest:
             flag, value, rest = rest[0], rest[1], rest[2:]
@@ -272,11 +334,15 @@ def main(argv):
                 branch = value
             elif flag == "--channel":
                 channel = value
+            elif flag == "--attempts":
+                attempts = value
             else:
                 raise SystemExit("unknown argument %s" % flag)
-        if channel:
-            write_channel(channel)
-        write_config(source, out, module_paths, branch)
+        write_config(source, out, module_paths, branch, attempts, channel)
+    elif command == "cosmic-ray":
+        run_cosmic_ray(argv[1:])
+    elif command == "attempt":
+        attempt(argv[1], argv[2:])
     elif command == "baseline-check":
         sys.exit(baseline_check(argv[1]))
     elif command == "fingerprint":
