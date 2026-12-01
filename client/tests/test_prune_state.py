@@ -121,6 +121,20 @@ class GomutantsDropUnmeasuredTest(PruneCase):
         self.assertEqual(GomutantsAdapter().drop_unmeasured_state("gomutants-cache.json", path, pending), "failed")
 
 
+class StrykerJsDropUnmeasuredTest(PruneCase):
+    def test_only_the_pending_mutants_leave_the_kept_incremental_file(self):
+        source = Path(__file__).parent / "fixtures" / "mutation" / "stryker-js-events" / "cancel" / "incremental.json"
+        document = json.loads(source.read_text())
+        ids = [m["id"] for f in document["files"].values() for m in f["mutants"]]
+        path = self.copy("stryker-incremental.json", document)
+        mutants = [{"id": ids[0], "status": "Pending"}, {"id": ids[1], "status": "Killed"}]
+        self.assertEqual(StrykerJsAdapter().drop_unmeasured_state("stryker-incremental.json", path, mutants), "ok")
+        kept = [m["id"] for f in json.loads(path.read_text())["files"].values() for m in f["mutants"]]
+        self.assertEqual(sorted(kept), sorted(ids[1:]))
+        path = self.copy("stryker-incremental.json", {"files": []})
+        self.assertEqual(StrykerJsAdapter().drop_unmeasured_state("stryker-incremental.json", path, mutants), "failed")
+
+
 class MteStateTest(PruneCase):
     CASES = (
         # adapter, kept file, a Killed (file, id), a Survived (file, id), Killed and Survived in the run, and the file

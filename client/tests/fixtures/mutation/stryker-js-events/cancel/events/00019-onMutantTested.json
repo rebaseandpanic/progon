@@ -1,0 +1,1 @@
+{"fileName":"/work/repo/src/numbers.js","id":"17","location":{"end":{"column":12,"line":15},"start":{"column":7,"line":15}},"mutatorName":"ConditionalExpression","replacement":"true","status":"Survived","coveredBy":["src/numbers.test.js#sign"],"static":false,"testsCompleted":1,"duration":752.7158120000022}

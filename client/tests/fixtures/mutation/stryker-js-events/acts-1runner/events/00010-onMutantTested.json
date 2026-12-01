@@ -1,0 +1,1 @@
+{"fileName":"/work/repo/src/numbers.js","id":"8","location":{"end":{"column":13,"line":5},"start":{"column":7,"line":5}},"mutatorName":"EqualityOperator","replacement":"v >= hi","status":"Survived","coveredBy":["src/numbers.test.js#clamp"],"static":false,"testsCompleted":1,"duration":751.6482479999995}

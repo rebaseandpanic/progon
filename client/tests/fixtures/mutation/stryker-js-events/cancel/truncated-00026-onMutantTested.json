@@ -1,0 +1,1 @@
+{"fileName":"/work/repo/src/numbers.js","id":"24","location":{"end":{"column":15,"line":23},"start":{"column":10,"line":23}},"mutatorName":"ArithmeticOperator","replacement":"n - 1","statusReason":"Test runner crashed. Tried twice to restart it without any luck. Last time the error message was: Erro

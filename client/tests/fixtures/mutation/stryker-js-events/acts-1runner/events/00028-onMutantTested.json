@@ -1,0 +1,1 @@
+{"fileName":"/work/repo/src/numbers.js","id":"26","location":{"end":{"column":15,"line":28},"start":{"column":10,"line":28}},"mutatorName":"ArithmeticOperator","replacement":"n / 1","status":"Survived","coveredBy":["src/probe.test.js#hog"],"static":false,"testsCompleted":1,"duration":751.925545}

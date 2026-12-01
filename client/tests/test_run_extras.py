@@ -160,8 +160,11 @@ class StrykerJsCommandTest(unittest.TestCase):
         fake = type("P", (), {"options": options, "workers": 2, "cpu": 2, "memory_mib": 4096})()
         ctx = type("C", (), {"report_dir": "/r", "exit_file": "/e", "state_dir": None, "scratch_dir": "/s"})()
         text = adapter.test_fragment(fake, {"targets": ["src/a.ts:1-9"]}, ctx)
-        self.assertIn("node scripts/mutation-diff.mjs --concurrency 2 --reporters json,progress-append-only"
+        # the reporters as before; the event-recorder only through $progon_sjs_events, never set for a project command
+        self.assertIn("node scripts/mutation-diff.mjs --concurrency 2 --reporters "
+                      "\"json,progress-append-only$progon_sjs_events\""
                       " --incrementalFile /s/stryker-incremental-unused.json --mutate src/a.ts:1-9", text)
+        self.assertNotIn("event-recorder", text)
         self.assertNotIn("npx", text)
 
 

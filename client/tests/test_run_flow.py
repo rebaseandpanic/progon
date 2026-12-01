@@ -911,6 +911,56 @@ class MutmutExportFlowTest(RunFlowCase):
         self.assertIsNone(report["meta"]["export"]["marker"])
 
 
+SJS_EVENTS = Path(__file__).parent / "fixtures" / "mutation" / "stryker-js-events" / "cancel" / "events"
+
+
+def stryker_js_died_results():
+    """The results of a StrykerJS run cancelled at 25 of 27: its version and decision, the counter, and the
+    event-recorder's files in the declared exports, the server's marker last."""
+    tree = Path(tempfile.mkdtemp())
+    try:
+        (tree / "progon").mkdir()
+        (tree / "progon" / "stages.tsv").write_text("test\tstart\t\t1\ntest\tdone\t143\t5\n")
+        (tree / "progon" / "phase.txt").write_text("done\n")
+        (tree / "progon" / "mutants.tsv").write_text("25\t27\t5\n")
+        (tree / "stryker-js").mkdir()
+        (tree / "stryker-js" / "stryker-js-version.txt").write_text("10.1.1\n")
+        (tree / "stryker-js" / "progon-channel.txt").write_text("enabled\n")
+        shutil.copytree(SJS_EVENTS, tree / ".progon-export" / "repo" / "reports" / "mutation" / "events")
+        (tree / ".progon-export" / "export.json").write_text(json.dumps(
+            {"declared": ["repo/reports/mutation/events/*.json"], "matched_per_pattern": {}, "unmatched": [],
+             "exported": 27, "skipped": [], "skipped_total": 0, "changed": [], "limit_hit": None, "failed": None}))
+        buffer = io.BytesIO()
+        archive.pack(tree, buffer)
+        return buffer.getvalue()
+    finally:
+        shutil.rmtree(tree)
+
+
+class StrykerJsExportFlowTest(RunFlowCase):
+    """D3 through the client: StrykerJS's events of a run that died reach the real adapter's collect."""
+
+    def run_stryker_js(self, features=True):
+        plan = dict(PLAN, kind="mutation", adapter="stryker-js", options={}, selection={
+            "targets": [], "events": {"refused": None, "dir": "reports/mutation/events"}, "workdir_prefix": ""})
+        store.write_json(self.run_dir / "plan.json", plan)
+        replies = default_replies()
+        replies["results"] = (0, stryker_js_died_results(), b"")
+        if features:
+            replies["acquire"] = FEATURES
+        _, report = self.run_with(FakeServer(self.clock, replies),
+                                  dict(SPEC, export_paths=["repo/reports/mutation/events/*.json"]))
+        return report["mutation"]
+
+    def test_the_events_in_the_archive_give_the_report_its_mutants(self):
+        mutation = self.run_stryker_js()
+        self.assertEqual((mutation["source"], mutation["plan_size"], len(mutation["mutants"])), ("per-mutant", 27, 27))
+
+    def test_a_server_without_declared_exports_leaves_the_counter(self):
+        mutation = self.run_stryker_js(features=False)
+        self.assertEqual((mutation["completeness"], mutation["done"], mutation["mutants"]), ("counter", 25, []))
+
+
 MUTMUT = Path(__file__).parent / "fixtures" / "mutation" / "mutmut"
 
 
