@@ -338,7 +338,9 @@ Run the tool with `tool_pipeline(argv, ctx, stream, phase="main", filters=())`: 
 `progon_progress` into `stream`, and starts it through the runner's `progon_tool`, which appends the raw
 status of that process (the one progon starts: a wrapper, the `dotnet` muxer) to `<ctx.exit_file>.status`,
 one line per run, tab-separated: `phase exit <code> <epoch>`, `phase signal <N> <epoch>`, or
-`phase unknown - <epoch>` when it cannot be read (no `/proc`; the exit file then holds 125). Only the
+`phase unknown - <epoch>` when it cannot be read: without `/proc` the tool runs as a plain child and the exit
+file holds its exit code as before; when the status of a process started through the holder could not be read
+afterwards (its zombie gone, e.g. the runner being stopped), the exit file holds 125. Only the
 process's wait status makes a `signal` line: an `exit 137` is `exit 137`, never signal 9. A tool run in
 several steps names each (`cosmic_ray.py`: `progon_tool "<status>" baseline ...` and `... main ...`, before
 their dumps); nothing else writes the file. The start is bounded (about 30 s): one that does not come through (the
