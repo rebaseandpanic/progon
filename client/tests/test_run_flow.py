@@ -11,7 +11,10 @@ import unittest
 from unittest import mock
 from pathlib import Path
 
-from progon import archive, install, model, reach, store
+from progon import archive, install, model, orchestrate, reach, store
+from progon.adapters.base import Export
+from progon.adapters.go import GoAdapter
+from progon.adapters.mutation import MutationAdapter
 from progon.config import Config
 from progon.errors import EXIT_GREEN, EXIT_INFRASTRUCTURE, EXIT_TIMEOUT, EXIT_USAGE
 from progon.orchestrate import CALLS_LOG, supervise
@@ -20,7 +23,7 @@ from progon.summary import verdict
 ROOT = "/srv/progon"
 # The keys protocol §3 allows in the runner spec of `start`.
 RUNNER_KEYS = {"image", "command", "cpu", "memory_mib", "pids_limit", "environment", "network", "broker", "gateway",
-               "relay", "nuget_cache", "timeout_seconds"}
+               "relay", "nuget_cache", "timeout_seconds", "export_paths"}
 RUNNER = {"image": "golang:1.24", "command": ["sh", "/work/repo/.progon/run.sh"], "cpu": 2, "memory_mib": 2048,
           "environment": {}, "network": "none", "broker": False, "gateway": False, "relay": False,
           "nuget_cache": False, "timeout_seconds": 60}
@@ -80,6 +83,7 @@ class FakeServer:
         self.replies = {k: list(v) if isinstance(v, list) else [v] for k, v in replies.items()}
         self.calls = []
         self.stdin = {}
+        self.bodies = {}  # every body sent, per command, in order
         self.on_wait = None
         self.argv_of_release = []
 
@@ -90,6 +94,7 @@ class FakeServer:
             self.argv_of_release.append(list(argv))
         if stdin is not None:
             self.stdin[command] = stdin if isinstance(stdin, bytes) else stdin.read()
+            self.bodies.setdefault(command, []).append(self.stdin[command])
         if command == "status":
             room = {"h1": {"cpu": 8, "memory_mib": 16384, "disk_mib": 100000},
                     "h2": {"cpu": 8, "memory_mib": 8192, "disk_mib": 100000}}[host.split("@")[-1]]
@@ -677,6 +682,164 @@ class VmChoiceNotesTest(RunFlowCase):
         self.assertEqual((code, report["meta"]["vm"]), (EXIT_GREEN, "vm2"))
         self.assertNotIn("u@h1", [h for h, _ in fake.calls])
         self.assertRegex(self.summary()[1], r"^vm1 skipped: unreachable since \d\d:\d\d, next probe \d\d:\d\d UTC$")
+
+
+DECLARED = ["repo/mutants/**/*.meta"]
+FEATURES = ok(grant_id="g-1", token="tok-SECRET-1", workdir=ROOT + "/runs/g-1", activation_deadline="d",
+              features=["export_paths"])
+
+
+class DeclaringGo(GoAdapter):
+    """The Go adapter declaring files under repo/; records what it was asked with."""
+
+    def __init__(self):
+        self.asked = []
+
+    def export_paths(self, profile, selection, ctx):
+        self.asked.append((profile.kind, selection, ctx.repo_dir))
+        return list(DECLARED)
+
+
+class DeclaredExportsTest(RunFlowCase):
+    """The declared files of a run: asked when it is prepared, sent only to a server that takes them."""
+
+    def test_prepare_asks_the_adapter_and_keeps_its_patterns_with_the_spec(self):
+        from progon.profile import load_profile
+        project = self.home / "proj"
+        project.mkdir()
+        (project / "a.go").write_text("package p\n")
+        (self.home / "demo.toml").write_text('schema = 1\nroot = "proj"\n[defaults]\nadapter = "go"\n'
+                                             'image = "golang:1.24"\n[kind.unit]\n')
+        profile = load_profile(self.home / "demo.toml", "unit")
+        adapter = DeclaringGo()
+        selection = adapter.parse_narrowing([], profile)
+        run_dir = orchestrate.prepare(self.config, profile, adapter, selection, {}, run_id="demo-unit-2")
+        self.assertEqual(store.read_json(run_dir / "run.json")["export_paths"], DECLARED)
+        self.assertEqual(adapter.asked, [("unit", selection, "/work/repo")])
+
+    def spec(self):
+        return dict(SPEC, export_paths=list(DECLARED))
+
+    def test_a_server_that_takes_them_gets_the_patterns_in_every_start_of_the_run(self):
+        replies = default_replies()
+        replies["acquire"] = FEATURES
+        fake = FakeServer(self.clock, replies)
+        _, report = self.run_with(fake, self.spec())
+        bodies = [json.loads(body) for body in fake.bodies["start"]]
+        self.assertTrue(bodies)
+        for body in bodies:
+            self.assertEqual(body, dict(RUNNER, export_paths=DECLARED))
+        self.assertIs(report["meta"]["export"]["server_unsupported"], False)
+
+    def test_a_server_without_the_feature_gets_the_spec_without_the_key(self):
+        fake = FakeServer(self.clock, default_replies())
+        _, report = self.run_with(fake, self.spec())
+        self.assertEqual([json.loads(body) for body in fake.bodies["start"]], [RUNNER])
+        self.assertIs(report["meta"]["export"]["server_unsupported"], True)
+
+    def test_in_a_mixed_pool_the_vm_that_grants_the_run_decides(self):
+        # vm1 (more room) is chosen unless it is skipped; only one of the two names the feature
+        for featured, skip_h1, sent in (("u@h1", False, True), ("u@h1", True, False),
+                                        ("u@h2", False, False), ("u@h2", True, True)):
+            with self.subTest(featured=featured, skip_h1=skip_h1):
+                self.setUp()
+                if skip_h1:
+                    memory = reach.HostMemory(self.home)
+                    memory.failed("u@h1", memory.now(), "timeout")
+                fake = PerHostServer(self.clock, default_replies(), featured, {"acquire": FEATURES})
+                _, report = self.run_with(fake, self.spec())
+                self.assertEqual(report["meta"]["vm"], "vm2" if skip_h1 else "vm1")
+                body = json.loads(fake.bodies["start"][-1])
+                self.assertEqual("export_paths" in body, sent)
+
+
+def exported_results(marker=None, files=(), own=False):
+    """The results of a mutation run whose archive also has declared files: `.progon-export/repo/<path>` for each
+    of `files` ({path: bytes}) and, unless None, the marker last. `own`: the tree is the run's own results/ copied by
+    an older server (the same names)."""
+    tree = Path(tempfile.mkdtemp())
+    try:
+        (tree / "progon").mkdir()
+        (tree / "progon" / "stages.tsv").write_text("test\tstart\t\t1\ntest\tdone\t0\t5\n")
+        (tree / "progon" / "phase.txt").write_text("done\n")
+        (tree / "fake").mkdir()
+        (tree / "runner.log").write_text("runner output\n")
+        for path, data in dict(files).items():
+            target = tree / ".progon-export" / "repo" / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+        if marker is not None:
+            (tree / ".progon-export" / "export.json").write_text(json.dumps(marker))
+        buffer = io.BytesIO()
+        archive.pack(tree, buffer)
+        return buffer.getvalue()
+    finally:
+        shutil.rmtree(tree)
+
+
+class RecordingMutation(MutationAdapter):
+    """A mutation adapter that keeps the Export its collect got."""
+    name = "fake"
+    default_install = ""
+
+    def __init__(self):
+        self.exports = []
+
+    def collect(self, report_dir, options, selection, export=None):
+        self.exports.append(export)
+        return [], [], model.new_mutation("fake", [], model.NONE, "final")
+
+
+class ExportCollectTest(RunFlowCase):
+    MARKER = {"declared": DECLARED, "matched_per_pattern": {DECLARED[0]: 3}, "unmatched": [], "exported": 2,
+              "skipped": [{"path": "repo/mutants/c.meta", "reason": "symlink"}], "skipped_total": 1,
+              "changed": ["repo/mutants/b.meta"], "limit_hit": None, "failed": None}
+    FILES = {"mutants/a.meta": b"a whole", "mutants/b.meta": b"b changed"}
+
+    def collected(self, results, features=True):
+        plan = dict(PLAN, kind="mutation", adapter="fake", options={}, selection={"targets": []})
+        store.write_json(self.run_dir / "plan.json", plan)
+        replies = default_replies()
+        replies["results"] = (0, results, b"")
+        if features:
+            replies["acquire"] = FEATURES
+        adapter = RecordingMutation()
+        with mock.patch("progon.orchestrate.get_adapter", return_value=adapter):
+            _, report = self.run_with(FakeServer(self.clock, replies), dict(SPEC, export_paths=list(DECLARED)))
+        self.assertEqual(len(adapter.exports), 1)
+        return adapter.exports[0], report
+
+    def test_skipped_and_changed_files_reach_collect_and_the_report(self):
+        export, report = self.collected(exported_results(self.MARKER, self.FILES))
+        self.assertIsInstance(export, Export)
+        self.assertEqual(export.file("mutants/a.meta").read_bytes(), b"a whole")
+        self.assertIsNone(export.file("mutants/b.meta"))  # changed while the server read it: not whole
+        self.assertIsNone(export.file("mutants/c.meta"))  # skipped
+        self.assertIsNotNone(export.incomplete_reason())
+        self.assertEqual(report["meta"]["export"]["marker"], self.MARKER)
+
+    def test_a_failed_or_limited_export_is_incomplete(self):
+        for change in ({"failed": "OSError: No space left on device", "exported": 0}, {"limit_hit": "files"}):
+            with self.subTest(change=change):
+                self.setUp()
+                marker = dict(self.MARKER, skipped=[], skipped_total=0, changed=[], **change)
+                export, report = self.collected(exported_results(marker, {"mutants/a.meta": b"a"}))
+                self.assertIsNotNone(export.incomplete_reason())
+                self.assertEqual(report["meta"]["export"]["marker"], marker)
+
+    def test_an_export_without_its_marker_is_cut_and_nothing_of_it_is_whole(self):
+        export, report = self.collected(exported_results(None, self.FILES))
+        self.assertIsNone(export.file("mutants/a.meta"))
+        self.assertIsNotNone(export.incomplete_reason())
+        self.assertIsNone(report["meta"]["export"]["marker"])
+
+    def test_without_the_feature_the_same_archive_is_not_read(self):
+        # an older server copies the run's own results/.progon-export: nothing of it is taken
+        export, report = self.collected(exported_results(self.MARKER, self.FILES), features=False)
+        self.assertFalse(export.sent)
+        self.assertIsNone(export.file("mutants/a.meta"))
+        self.assertEqual((report["meta"]["export"]["server_unsupported"], report["meta"]["export"]["marker"]),
+                         (True, None))
 
 
 MUTMUT = Path(__file__).parent / "fixtures" / "mutation" / "mutmut"

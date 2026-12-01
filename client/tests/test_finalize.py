@@ -8,6 +8,7 @@ from pathlib import Path
 
 from progon import model
 from progon.adapters.go import GoAdapter
+from progon.adapters.mutation import MutationAdapter
 from progon.errors import EXIT_INFRASTRUCTURE, EXIT_TESTS_FAILED, EXIT_TIMEOUT
 from progon.orchestrate import CALLS_LOG, DIAGNOSTICS_FILE, _finalize, new_outcome
 from progon.script import STAGE_STOPPED
@@ -193,6 +194,23 @@ class FinalizeTest(unittest.TestCase):
         self.assertEqual(self.failures(report), [("test", "the runner was stopped by a signal during stage test "
                                                           "(it exited 143; container exit 143)")])
         self.assertEqual(verdict(report), (EXIT_INFRASTRUCTURE, "INFRASTRUCTURE FAILURE"))
+
+    def test_a_mutation_tool_s_results_are_read_when_the_runner_died_before_the_test_stage(self):
+        # What the tool wrote on the way is the partial result of a run that died, whatever stage it reached.
+        class Partial(MutationAdapter):
+            name = "fake"
+            default_install = ""
+
+            def collect(self, report_dir, options, selection, export=None):
+                mutant = model.new_mutant("m1", "a.py", "M", "Pending", 1, pending_reason="not reached")
+                return [], [], model.new_mutation("fake", [mutant], model.PARTIAL, "per-mutant", plan_size=1)
+
+        self.summary(container_exit=137, results_whole=True)
+        self.stages(("preparation", "start", "", "1"), done=False)
+        report = model.new_report({"run_id": "demo-mutation-1", "project": "demo", "kind": "mutation", "seconds": None})
+        _finalize(report, self.run_dir, PLAN, Partial(), self.outcome, False, None, None)
+        self.assertEqual([m["id"] for m in report["mutation"]["mutants"]], ["m1"])
+        self.assertEqual((self.failed_stage(report)["name"], verdict(report)[0]), ("preparation", EXIT_INFRASTRUCTURE))
 
     def test_reports_of_a_shape_the_adapter_does_not_expect_are_a_collection_failure(self):
         class Broken(GoAdapter):
