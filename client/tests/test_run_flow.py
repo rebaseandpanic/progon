@@ -712,11 +712,16 @@ class DeclaringGo(GoAdapter):
 class DeclaredExportsTest(RunFlowCase):
     """The declared files of a run: asked when it is prepared, sent only to a server that takes them."""
 
+    @unittest.skipUnless(shutil.which("git"), "git is not installed in this environment")
     def test_prepare_asks_the_adapter_and_keeps_its_patterns_with_the_spec(self):
+        import subprocess
         from progon.profile import load_profile
         project = self.home / "proj"
         project.mkdir()
         (project / "a.go").write_text("package p\n")
+        for args in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "init"]):  # the snapshot is a git tree's
+            subprocess.run(["git", "-C", str(project), "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                            *args], check=True, capture_output=True)
         (self.home / "demo.toml").write_text('schema = 1\nroot = "proj"\n[defaults]\nadapter = "go"\n'
                                              'image = "golang:1.24"\n[kind.unit]\n')
         profile = load_profile(self.home / "demo.toml", "unit")
