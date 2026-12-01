@@ -1136,11 +1136,17 @@ Notes per tool:
   `reports/mutation/events`; never workdir itself, and absent, also after `prepare`: StrykerJS cleans it when the
   recorder starts, so progon makes it itself, fresh, just before the run), that `prepare` does not change, and @stryker-mutator/core 10.1.1, the runner adds the
   `event-recorder` reporter and progon declares its event files for the results archive. A run without its JSON
-  report is read from them: the plan's mutants (M: but the Ignored), each tested one's status; one without its event
-  is `Pending`, `result lost`; a file not whole or a gap in their numbering is a loss with its reason. The
-  recorder writes without waiting: a run killed outright may lose its last events unseen (those mutants are
-  `result lost` too). Events are read only when the runner recorded the channel as on. A `--full
-  --baseline` run that died is read from the incremental file it wrote, when it is not the one it was given. R, the
+  report is read from them: the plan's mutants (M: but the Ignored), each tested one's status; a file not whole or a
+  gap in their numbering is a loss with its reason, and results of one mutant that disagree are none (`result
+  lost`). The recorder writes without waiting (StrykerJS 10.1.1 queues its writes and waits for them only when the
+  run ends): a run killed outright may lose its last events with no gap left to show it. This is the one place where
+  a result may not be on disk before the next attempts of that runner: such a mutant is `Pending`, `result lost`,
+  the data partial and the run NOT GREEN, never a result made up. Events are read only when the runner recorded the
+  channel as on. A `--full --baseline` run that died also has the incremental file it wrote (when it is not the one
+  it was given): the events' plan is M; a mutant whose event is missing takes its record of that file, else it is
+  `result lost`; without the plan's event, the events' results and the file's records of the other mutants are the
+  data, M unknown; the file alone is the data, M unknown. A record of the file that disagrees with an event, or with
+  another record of its mutant, is none of them. R, the
   results reused, is 0 without `--baseline` and with `force` and no targets (StrykerJS's `--force` tests every
   mutant in scope again; with `--mutate` its report takes the others from the incremental file); with
   `--baseline` otherwise R is unknown (StrykerJS does not say which results its incremental file gave), and one
@@ -1149,7 +1155,8 @@ Notes per tool:
 - StrykerJS, a test runner that dies: its mutant's RuntimeError names the signal (`Test runner crashed ... exited
   unexpectedly with exit code null (SIGKILL)`), in that mutant's own record also with several runners at once: the
   mutant is `Pending`, `signal`, the run `NOT GREEN (incomplete mutants)`. A kill for memory looks the same: no
-  mutant is `Pending` for memory. A `--full --baseline` run drops its `Pending` mutants from the kept incremental file.
+  mutant is `Pending` for memory. A `--full --baseline` run keeps of its incremental file only the records of
+  mutants it measured, with the status it gives them; a record of no id, or of another status, keeps no state.
 - StrykerJS: reporters are set to `json,progress-append-only` for the run. Its Vitest runner runs the tests in
   the pool its own option `vitest.pool` names, `threads` by default, while Vitest itself defaults to `forks`: a
   test that passes under `vitest` and fails in the initial test run may depend on its process (observed: a test

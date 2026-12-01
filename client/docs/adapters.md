@@ -388,7 +388,10 @@ A mutant whose identity is not known is never made up: it counts in `unlisted`. 
 an event, an incomplete JSON) is not read; an unreadable record of a known mutant makes it `Pending`, `result lost`,
 and counts in `unreadable`. Of several records of one mutant, the result is the last attempt with a reliable result;
 two reliable records of the same attempt that disagree make it `result lost`. The final report goes before the
-results on the way, and those go before the counter.
+results on the way, and those go before the counter. A tool that does not write a result before its next attempts
+(a cache written in batches, a channel that may lose events, a writer that queues its writes) may lose the last
+results with no trace: each such loss is the adapter's documented limit (`profiles.md`), and a mutant of the plan
+without its result is `result lost`, never a result inferred.
 
 A mutant becomes `Pending` with `memory` or `signal` only on evidence bound to its own attempt: its tests died for
 memory, or of a signal the tool did not send for its own timeout. Without such evidence its result stays as the tool
