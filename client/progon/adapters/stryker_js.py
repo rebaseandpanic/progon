@@ -248,8 +248,12 @@ class StrykerJsAdapter(MutationAdapter):
         except (OSError, ValueError) as exc:
             mutants = None
             problems.append("the JSON report cannot be read (%s)" % exc)
+        decision, reason = channel_decision(report_dir)
         if mutants is not None:
             result = {"tool": "stryker-js", "mutants": mutants}
+            if decision == DISABLED:
+                result["notes"] = ["stryker-js: no result of a mutant is kept on the way (%s): a run that dies before "
+                                   "its report leaves only the counter" % (reason or "no reason given")]
             changed = changed_inputs(export, report_dir, [REPORT])
             if changed:
                 result.update(completeness=model.PARTIAL,
@@ -259,7 +263,6 @@ class StrykerJsAdapter(MutationAdapter):
         if result is not None:
             bind_signals(result)
         if result is None:
-            decision, reason = channel_decision(report_dir)
             why = problems + (["its results were not kept on the way (%s)" % (reason or "no reason given")]
                               if decision == DISABLED else [])
             result = read_counter(report_dir.parent / MUTANTS_FILE, "; ".join(
