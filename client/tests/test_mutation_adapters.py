@@ -577,6 +577,21 @@ class SnetChannelStateTest(SnetCase):
         self.assertEqual({v for v in self.statuses(mutation).values() if v[0] == "Pending"},
                          {("Pending", "result lost")})
 
+    def test_an_answer_without_a_file_of_events_rules_out_nothing(self):
+        mutation = self.collect(self.report(SNET / "channel-drop", events=None))
+        self.assertEqual({v for v in self.statuses(mutation).values() if v[0] == "Pending"},
+                         {("Pending", "result lost")})
+
+    def test_an_event_of_no_mutant_of_the_first_report_leaves_no_mutant_not_reached(self):
+        for identity in ('""', "null", '"9999"'):
+            with self.subTest(id=identity):
+                report = self.report(SNET / "channel-drop")
+                with open(report / "stryker-net-events.txt", "a") as handle:
+                    handle.write('\r\nevent:mutant-tested\r\ndata:{"id":%s,"status":"Killed"}\r\n\n\n' % identity)
+                mutation = self.collect(report)
+                self.assertEqual({v for v in self.statuses(mutation).values() if v[0] == "Pending"},
+                                 {("Pending", "result lost")})
+
     def test_a_broken_channel_of_a_run_that_ended_takes_the_json_report(self):
         mutation = self.collect(self.report(log="connect 1\nexit 0 9\nconnect 19\n", json_report=True))
         self.assertEqual(self.statuses(mutation), self.final())

@@ -39,6 +39,7 @@ or `--since` is refused.
 """
 
 import json
+import os
 import posixpath
 import re
 from pathlib import Path
@@ -854,6 +855,7 @@ def read_live(report_dir, export):
         problems.append("changed while it was read: %s" % ", ".join(changed))
     plan = [m for m in mutants if m["status"] != "Ignored"]
     frames, cut, unreadable = read_events(report_dir / EVENTS)
+    known = {m["id"] for m in mutants}
     tested = {}
     for event, data in frames:
         if event != "mutant-tested":
@@ -868,6 +870,11 @@ def read_live(report_dir, export):
             else:
                 unreadable += 1
             continue
+        if item["id"] is None or key not in known:
+            # an event of no mutant of the first report (no id, an empty or a foreign one): whose result it was is
+            # not known
+            unreadable += 1
+            continue
         tested.setdefault(key, []).append((status, item.get("statusReason")))
     ids = [m["id"] for m in mutants]
     if len(set(ids)) != len(ids):
@@ -880,7 +887,10 @@ def read_live(report_dir, export):
         problems.append("the JSON report is missing: read from the last HTML report")
     # a connection log read while it changed does not show the channel whole
     # an event that could not be read, its mutant not known, may be any mutant's: no gap can be ruled out then
-    whole = channel_whole(report_dir / CHANNEL_LOG, report_dir / CHANNEL_HEADERS) and not changed and not unreadable
+    # ... and the events must be there to be read: an answer with no readable file of them shows no gap ruled out
+    events_read = (report_dir / EVENTS).is_file() and os.access(report_dir / EVENTS, os.R_OK)
+    whole = (channel_whole(report_dir / CHANNEL_LOG, report_dir / CHANNEL_HEADERS) and not changed and not unreadable
+             and events_read)
     if not whole:
         problems.append("the channel of events was late or broken: a mutant without its event may have been tested")
     for mutant in mutants:
