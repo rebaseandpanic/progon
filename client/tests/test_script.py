@@ -189,15 +189,18 @@ class StatusWritingAdapter(FakeAdapter):
     """Tests that leave `lines` in the tool's status file as progon_tool writes it, mark `began` and sleep until the
     runner is stopped."""
 
-    def __init__(self, lines):
+    def __init__(self, lines, hand_over=False):
         super().__init__(0)
         self.lines = lines
+        self.hand_over = hand_over
 
     def test_fragment(self, profile, selection, ctx):
+        # with hand_over, the sleeping process's pid is where progon_tool hands the tool's over
+        pid = ' echo "$!" > %s;' % shlex.quote(ctx.exit_file + ".status.pid") if self.hand_over else ""
         return "\n".join(['mkdir -p "%s"' % ctx.report_dir,
                           "printf %s > %s" % (shlex.quote(self.lines), shlex.quote(ctx.exit_file + ".status")),
-                          ': > "%s/began"' % ctx.report_dir,
-                          "{ sleep 20; printf '0\\n' > \"%s\"; } | cat" % ctx.exit_file])
+                          "{ sleep 20 &%s : > \"%s/began\"; wait \"$!\"; printf '0\\n' > \"%s\"; } | cat"
+                          % (pid, ctx.report_dir, ctx.exit_file)])
 
 
 class CgroupAdapter(FakeAdapter):
@@ -1121,13 +1124,16 @@ class ScriptTest(ScriptCase):
     @unittest.skipUnless(os.path.isdir("/proc/self"), "the runner's processes are read from /proc")
     @unittest.skipUnless(os.path.isdir("/proc/self"), "the stop reads the runner's session from /proc")
     def test_the_stop_first_writes_whether_the_tool_s_main_process_had_ended(self):
-        # stop.txt: when, and whether a `main` line of the tool's status was there; a `baseline` line alone is the
-        # tool still at work (its main phase not begun or not ended)
-        for lines, expected in (("", "running"), ("baseline\texit\t0\t1700000001\n", "running"),
-                                ("baseline\texit\t0\t1700000001\nmain\tsignal\t9\t1700000002\n", "exited")):
-            with self.subTest(lines=lines):
+        # stop.txt: when, and the tool's process: `exited` with a `main` status line, `running` when its handed-over
+        # pid is alive, else `unknown`; a `baseline` line alone is no end
+        for lines, hand_over, expected in (("", False, "unknown"), ("baseline\texit\t0\t1700000001\n", False, "unknown"),
+                                           ("baseline\texit\t0\t1700000001\n", True, "running"),
+                                           ("baseline\texit\t0\t1700000001\nmain\tsignal\t9\t1700000002\n", False,
+                                            "exited")):
+            with self.subTest(lines=lines, hand_over=hand_over):
                 self.setUp()
-                process = self.start(Profile(), StatusWritingAdapter(lines), self.root / "results/fake/began")
+                process = self.start(Profile(), StatusWritingAdapter(lines, hand_over),
+                                     self.root / "results/fake/began")
                 process.send_signal(signal.SIGTERM)
                 process.wait(timeout=HANG_GUARD_SECONDS)
                 fields = (self.root / "results/progon/stop.txt").read_text().split()

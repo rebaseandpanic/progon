@@ -7,8 +7,9 @@ from pathlib import Path
 
 from progon import death
 
-RUNNING = ("1700000010", False)  # stop.txt: the stop found the tool's process still running
-EXITED = ("1700000010", True)  # ... found it ended
+RUNNING = ("1700000010", "running")  # stop.txt: the stop found the tool's process still running
+EXITED = ("1700000010", "exited")  # ... found it ended
+UNKNOWN = ("1700000010", "unknown")  # ... found nothing that orders the two
 
 
 def decide(run_state="timeout", stop_confirmed=True, stop=RUNNING, tool_status=None, tool_exit=None,
@@ -56,9 +57,15 @@ class CauseTest(unittest.TestCase):
 
     def test_the_same_second_in_stop_txt_and_the_status_decides_nothing(self):
         # the order comes from what the stop found, never from comparing epochs
-        for stop, cause in ((("1700000010", False), "timeout"), (("1700000010", True), "tool killed by signal 9")):
+        for stop, cause in ((RUNNING, "timeout"), (EXITED, "tool killed by signal 9")):
             with self.subTest(stop=stop):
                 self.assertEqual(decide(stop=stop, tool_status=("signal", "9"))["cause"], cause)
+
+    def test_a_stop_that_found_nothing_to_order_is_not_the_cause(self):
+        # `unknown`: the tool's process was neither seen alive nor ended (its status row not written yet)
+        died = decide("timeout", stop=UNKNOWN, tool_status=None, tool_exit=None)
+        self.assertEqual(died["cause"], "undetermined (exit 143)")
+        self.assertIn("timeout", died["observations"][0])
 
     def test_a_signal_comes_only_from_the_wait_status(self):
         # exit 137 is no signal 9 by itself
@@ -125,7 +132,7 @@ class FilesTest(unittest.TestCase):
         (self.progon / "stop.txt").write_text("1700000010\trunning\n")
         (self.progon / "test-exit.status").write_text("baseline\texit\t0\t1700000001\nmain\tsignal\t9\t1700000009\n")
         (self.progon / "test-exit").write_text("137\n")
-        self.assertEqual(death.read_stop(self.progon), ("1700000010", False))
+        self.assertEqual(death.read_stop(self.progon), ("1700000010", "running"))
         self.assertEqual(death.read_tool_status(self.progon), ("signal", "9"))
         self.assertEqual(death.read_tool_exit(self.progon), "137")
 

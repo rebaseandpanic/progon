@@ -342,9 +342,16 @@ STOP_LINES = [
     # and INT at their defaults
     "progon_stop() {",
     "  trap : TERM INT",
-    # First of all, what the stop found (death.py): when, and whether the tool's process had ended (a `main` line of
-    # its status file; a `baseline` line while `main` runs is no end)
-    "  progon_stop_tool=running",
+    # First of all, what the stop found (death.py): when, and the tool's process: `exited` (a `main` line of its
+    # status file, or its process a zombie whose line is not written yet), `running` (its process, by the pid
+    # progon_tool handed over, is alive and not a zombie), else `unknown` (no evidence orders the two). A `baseline`
+    # line while `main` runs is no end.
+    "  progon_stop_tool=unknown",
+    '  if [ -f "$P/test-exit.status.pid" ] && { read -r progon_stop_pid < "$P/test-exit.status.pid"; } 2>/dev/null'
+    ' && [ -n "$progon_stop_pid" ] && { read -r progon_stop_st < "/proc/$progon_stop_pid/stat"; } 2>/dev/null; then',
+    "    progon_stop_st=${progon_stop_st##*) }  # not `set --`: $1 and $2 are this function's exit code and signal",
+    '    if [ "${progon_stop_st%% *}" = Z ]; then progon_stop_tool=exited; else progon_stop_tool=running; fi',
+    "  fi",
     '  if [ -f "$P/test-exit.status" ]; then',
     '    while IFS=\'\t\' read -r progon_stop_phase progon_stop_rest; do',
     '      if [ "$progon_stop_phase" = main ]; then progon_stop_tool=exited; fi',

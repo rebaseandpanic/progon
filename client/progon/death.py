@@ -17,21 +17,27 @@ BROKER = "stopped by the broker"
 STOP_CAUSES = {"timeout": TIMEOUT, "interrupted": CANCELLED, "broker_refused": BROKER}
 MEMORY_OBSERVATION = "processes killed for memory"
 
-STOP_FILE = "stop.txt"  # under results/progon: `<epoch>\t<running|exited>`, written first by the runner's stop trap
+STOP_FILE = "stop.txt"  # under results/progon: `<epoch>\t<running|exited|unknown>`, the runner's stop trap's first
 EXIT_FILE = "test-exit"  # under results/progon: the tool's exit code; `.status`: its process's raw status per phase
 STATUS_SUFFIX = ".status"
 MAIN_PHASE = "main"
 
 
+RUNNING = "running"
+EXITED = "exited"
+UNKNOWN = "unknown"
+
+
 def read_stop(progon_dir):
-    """(epoch, tool_ended) from stop.txt, or None when the runner wrote none (the stop did not reach it)."""
+    """(epoch, what the stop found of the tool's process: RUNNING, EXITED or UNKNOWN) from stop.txt, or None when the
+    runner wrote none (the stop did not reach it)."""
     try:
         fields = (Path(progon_dir) / STOP_FILE).read_text(errors="replace").split()
     except OSError:
         return None
-    if len(fields) != 2 or fields[1] not in ("running", "exited"):
+    if len(fields) != 2 or fields[1] not in (RUNNING, EXITED, UNKNOWN):
         return None
-    return fields[0], fields[1] == "exited"
+    return fields[0], fields[1]
 
 
 def read_tool_status(progon_dir):
@@ -79,9 +85,11 @@ def decide(run_state, stop_confirmed, stop, tool_status, tool_exit, container_ex
     observations = []
     tool_death = _tool_death(tool_status, tool_exit, container_exit)
     if requested is not None:
+        # the stop came first only on evidence: the tests had ended, the stop found the tool's process alive, or it
+        # found it ended with 0; `unknown` orders nothing
         stop_first = stop_confirmed and (
-            test_done or (stop is not None and not stop[1])
-            or (stop is not None and tool_status == ("exit", "0")))
+            test_done or (stop is not None and stop[1] == RUNNING)
+            or (stop is not None and stop[1] == EXITED and tool_status == ("exit", "0")))
         if stop_first:
             cause = requested
         else:

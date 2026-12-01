@@ -1050,6 +1050,18 @@ class DeathFlowTest(RunFlowCase):
                 died = report["meta"]["death"]
                 self.assertEqual((died["container_exit"], died["finished_at"]), ("unknown", "unknown"))
 
+    def test_a_stop_the_server_did_not_make_is_not_the_cause(self):
+        # `stopped: false`: the run had already ended when the stop came
+        replies = self.cancelled(ok(state="exited", exit_code=1, oom_killed=False, finished_at="f"),
+                                 stop=ok(stopped=False, state="exited"))
+        fake = FakeServer(self.clock, replies)
+        fake.on_wait = lambda: os.kill(os.getpid(), signal.SIGTERM)
+        store.write_json(self.run_dir / "plan.json", dict(PLAN, kind="mutation", adapter="fake", options={},
+                                                          selection={"targets": []}))
+        with mock.patch("progon.orchestrate.get_adapter", return_value=RecordingMutation()):
+            _, report = self.run_with(fake)
+        self.assertNotEqual(report["meta"]["death"]["cause"], "cancelled")
+
     def test_a_stop_without_an_answer_is_not_the_cause(self):
         replies = self.cancelled(stop=(255, b"", b"ssh: connect to host h1 port 22: Connection timed out"))
         fake = FakeServer(self.clock, replies)

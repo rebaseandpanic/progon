@@ -726,8 +726,8 @@ def _stop(grant, outcome):
     """Stop the runner; whether the server confirmed it, and the container's end as `wait --seconds 0` then says
     (death.py: a lost answer leaves them unknown)."""
     try:
-        grant.stop()
-        outcome["stop_confirmed"] = True
+        # confirmed only when the server says it stopped the container: `stopped: false` is a run already ended
+        outcome["stop_confirmed"] = grant.stop().get("stopped") is True
     except server.ServerError as exc:
         outcome["error"] = outcome["error"] or _server_error("collection", exc)
         return

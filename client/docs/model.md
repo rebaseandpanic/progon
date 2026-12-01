@@ -118,8 +118,10 @@ A mutation run has `meta.death` when the client stopped it (timeout, cancel, a b
 `broker_refusal = "fail"`), its runner died during or before the test stage (in a stage it had begun and not ended),
 or the tool's process died of a signal (the runner then still ends the stage). A runner that died without a memory
 journal at all gets `memory measurement unavailable` next to the cause. The main cause: the client's stop, when the
-server confirmed it and the stop found the tool still running (`progon/stop.txt`, which the runner's stop writes first:
-`<epoch>\t<running|exited>`, "exited" when the tool's process had ended), the tool had ended with 0, or the test stage
+server confirmed it (its answer says `stopped: true`) and the stop found the tool still running (`progon/stop.txt`, which
+the runner's stop writes first: `<epoch>\t<running|exited|unknown>`: `running` when the tool's process, by the pid it
+handed over, is alive, `exited` when it has a `main` status line or is a zombie, else `unknown`, which orders
+nothing), the tool had ended with 0, or the test stage
 had ended (a timeout or cancel after the tests is still `timeout` or `cancelled`). Otherwise, when the tool died first
 (a signal, a non-zero exit), the stop found nothing, or its outcome is not known (no answer to `stop`), the cause is the
 tool's end, and the stop is an observation. The tool's end is `tool killed by signal <N>` only from its process's wait
