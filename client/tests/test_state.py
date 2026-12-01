@@ -866,6 +866,25 @@ class UnboundOomStateTest(StateAfterKillsCase):
         self.assertEqual(report["meta"]["state"]["saved"], [STATE_NAME])
 
 
+class UnboundSignalStateTest(StateAfterKillsCase):
+    """A signal kill no evidence binds to an attempt (Cosmic Ray's test process killed with its wrapper, a VSTest
+    test host crash): the statuses stay, but no result of that run is kept for the next run to reuse."""
+
+    def test_the_next_run_gets_the_state_kept_before(self):
+        self.journal(0, 0)
+        mutants = [m for m in self.mutants() if m["status"] != "Pending"]
+        first = self.finish(model.new_mutation("t", mutants, model.COMPLETE, "final", plan_size=2,
+                                               unbound_signal=True))
+        self.assertEqual(first["meta"]["state"]["saved"], [])
+        self.assertIn("killed by a signal", first["meta"]["state"]["refused"][0])
+        self.assertEqual(self.kept_results(), EARLIER)  # a second run without --fresh restores this, not "b"
+        # the same run without the unbound kill keeps its measured results
+        self.setUp()
+        self.journal(0, 0)
+        second = self.finish(model.new_mutation("t", mutants, model.COMPLETE, "final", plan_size=2))
+        self.assertEqual(second["meta"]["state"]["saved"], [STATE_NAME])
+
+
 class DropUnmeasuredStateTest(StateAfterKillsCase):
     """No Pending mutant is kept as measured: each state file goes through the adapter's drop_unmeasured_state."""
 

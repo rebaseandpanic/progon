@@ -68,8 +68,8 @@ named in `line`, which says it does not hold. When either run has a test named o
 earlier one (`restored`), how many kept results other than Killed and Timeout were dropped from them before the run
 (`dropped`: the client's count, for gomutants, StrykerJS and Stryker.NET; Cosmic Ray carries only its killed results
 over in the runner, timeouts among them, and says how many in its stream), and the files kept from it (`saved`); `refused` lists the entries not kept and why (a state directory that did not arrive whole, a failed collection, a run
-in which processes were killed for memory during the mutations without evidence bound to a mutant (`unbound_oom`): the
-next run starts from the state kept before, an entry whose mutants this run did not measure the adapter could not
+in which processes were killed for memory during the mutations without evidence bound to a mutant (`unbound_oom`), or
+by a signal no evidence binds to an attempt (`unbound_signal`): the next run starts from the state kept before, an entry whose mutants this run did not measure the adapter could not
 drop). A `Pending` mutant is never kept as measured: the adapter drops it from each entry before it is kept, and the
 next run tests it again.
 

@@ -1212,7 +1212,8 @@ def _keep_state(report, run_dir, plan, adapter, results_whole=False):
     Only from results fetched and unpacked to the end (`results_whole`), and never after a run that timed out or was
     cancelled: a file cut off in the archive would replace the kept one. Never after a run in which the kernel killed
     for memory during the mutations without evidence bound to a mutant (`unbound_oom`): its Killed and Timeout results
-    may not be the tests'; the next run starts from the state kept before. Each file kept has first had the mutants
+    may not be the tests'; the next run starts from the state kept before. The same after a signal kill no evidence
+    binds (`unbound_signal`): no adapter can name the results it made. Each file kept has first had the mutants
     this run did not measure dropped by the adapter (`drop_unmeasured_state`): one it could not clean is not kept."""
     kept = plan.get("state") or {}
     if not kept.get("files"):
@@ -1229,6 +1230,9 @@ def _keep_state(report, run_dir, plan, adapter, results_whole=False):
     stopped = next(("timed out" if s.get("timeout") else "was cancelled" for s in report["stages"]
                     if s.get("timeout") or s.get("cancelled")), None)
     unbound = bool(report["meta"].get("unbound_oom") or (report.get("mutation") or {}).get("unbound_oom"))
+    # A signal kill no evidence binds to an attempt (`unbound_signal`): the result it made (a Killed of a test process
+    # that passed, a Timeout of a test host's neighbour) is not known, so none is kept for the next run to reuse.
+    signal = bool((report.get("mutation") or {}).get("unbound_signal"))
     refused = []
     if finished and produced and stopped:
         refused = ["%s: not kept, the run %s" % (n, stopped) for n in kept["files"]]
@@ -1236,6 +1240,9 @@ def _keep_state(report, run_dir, plan, adapter, results_whole=False):
         refused = ["%s: not kept, the results did not arrive whole" % n for n in kept["files"]]
     elif finished and produced and unbound:
         refused = ["%s: not kept, processes were killed for memory during the mutations without evidence bound to a "
+                   "mutant" % n for n in kept["files"]]
+    elif finished and produced and signal:
+        refused = ["%s: not kept, processes were killed by a signal during the mutations without evidence bound to a "
                    "mutant" % n for n in kept["files"]]
     elif finished and produced:
         mutants = (report.get("mutation") or {}).get("mutants") or []
