@@ -718,17 +718,20 @@ class ExportResultsTest(unittest.TestCase):
             for name in ("a0", "a1", "a2", "f0", "f1", "f2", "g0"):
                 (repo / name).write_bytes(b"0123456789")
         cases = {
-            # unmatched entries count too: a0, a1, a2 and f0 make 4
-            "scan": (export.Limits(scan=4, files=100, bytes=10 ** 6), ["repo/f*"], ["repo/f0"]),
+            # unmatched entries count too: of the first 4 entries the directory gives, only the matching f* are taken
+            "scan": (export.Limits(scan=4, files=100, bytes=10 ** 6), ["repo/f*"], None),
             # one limit over all patterns together
             "files": (export.Limits(scan=100, files=2, bytes=10 ** 6), ["repo/f*", "repo/g*"], ["repo/f0", "repo/f1"]),
             "bytes": (export.Limits(scan=100, files=100, bytes=25), ["repo/f*"], ["repo/f0", "repo/f1"]),
         }
         for kind, (limits, patterns, kept) in cases.items():
             with self.subTest(limit=kind):
-                code, contents, _, marker, _ = self.run_export(patterns, populate,
-                                                                 mock.patch.object(export, "LIMITS", limits),
-                                                                 key="request-" + kind)
+                pulled = []
+                with mock.patch.object(export, "LIMITS", limits):
+                    code, contents, _, marker, _ = self.run_export(patterns, populate, self.counting_scandir(pulled),
+                                                                     key="request-" + kind)
+                if kept is None:
+                    kept = sorted("repo/" + name for name in pulled[:4] if name.startswith("f"))
                 self.assertEqual(code, 0)
                 self.assertEqual(marker["limit_hit"], kind)
                 self.assertEqual(sorted(self.exported(contents)), kept)
@@ -819,10 +822,10 @@ class ExportResultsTest(unittest.TestCase):
             (results / "report.xml").write_bytes(b"<testsuite/>")
         real_copy = export.copy_file
 
-        def copy_file(src_fd, staging_fd, name):
+        def copy_file(src_fd, staging_fd, name, before=None):
             if name.startswith("r"):  # the copies of results/ files
                 raise OSError(28, "No space left on device")
-            return real_copy(src_fd, staging_fd, name)
+            return real_copy(src_fd, staging_fd, name, before)
 
         code, contents, names, marker, _ = self.run_export(["repo/*.txt"], populate,
                                                          mock.patch.object(export, "copy_file", copy_file))
