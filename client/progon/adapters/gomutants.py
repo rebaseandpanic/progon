@@ -181,8 +181,9 @@ class GomutantsAdapter(MutationAdapter):
         return prune_json(path, _prune_cache) if name == CACHE else 0
 
     def drop_unmeasured_state(self, name, path, mutants):
-        """The kept cache loses the entries at the places of the mutants this run did not measure (Pending), so the
-        next run tests them again; a cache that cannot be rewritten is not kept."""
+        """The kept cache loses the entries of the mutants this run did not measure (Pending: its place, and its
+        replacement where the mutant has one), so the next run tests them again; a cache that cannot be rewritten is
+        not kept."""
         if name != CACHE:
             return STATE_OK
         pending = [m for m in mutants if m.get("status") == "Pending"]
@@ -194,7 +195,8 @@ class GomutantsAdapter(MutationAdapter):
             if not isinstance(entries, list):
                 return STATE_FAILED
             document["entries"] = [e for e in entries if not (isinstance(e, dict) and any(
-                _same_place(m, str(e.get("rel_file") or ""), e.get("line"), e.get("col")) for m in pending))]
+                _same_place(m, str(e.get("rel_file") or ""), e.get("line"), e.get("col"))
+                and m.get("replacement") in (None, e.get("replacement")) for m in pending))]
             Path(path).write_text(json.dumps(document), encoding="utf-8")
         except (OSError, ValueError):
             return STATE_FAILED
