@@ -67,7 +67,11 @@ named in `line`, which says it does not hold. When either run has a test named o
 [profiles.md](profiles.md#incremental-state)): the files given to this run from an
 earlier one (`restored`), how many kept results other than Killed and Timeout were dropped from them before the run
 (`dropped`: the client's count, for gomutants, StrykerJS and Stryker.NET; Cosmic Ray carries only its killed results
-over in the runner, timeouts among them, and says how many in its stream), and the files kept from it (`saved`); `refused` lists the entries not kept and why (a state directory that did not arrive whole, a failed collection).
+over in the runner, timeouts among them, and says how many in its stream), and the files kept from it (`saved`); `refused` lists the entries not kept and why (a state directory that did not arrive whole, a failed collection, a run
+in which processes were killed for memory during the mutations without evidence bound to a mutant (`unbound_oom`): the
+next run starts from the state kept before, an entry whose mutants this run did not measure the adapter could not
+drop). A `Pending` mutant is never kept as measured: the adapter drops it from each entry before it is kept, and the
+next run tests it again.
 
 `meta.broker` is a digest of the grant diagnostics progon reads with the
 server's `diagnostics` once it has released the grant, when the release has

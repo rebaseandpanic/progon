@@ -22,7 +22,7 @@ from pathlib import Path
 from . import VERSION, archive, death, debts, diagnostics, memory, model, policy, reach, script, server, state, store
 from . import since as since_module
 from .adapters import get_adapter
-from .adapters.base import Export
+from .adapters.base import STATE_OK, Export
 from .config import read_netrc
 from .errors import EXIT_GREEN, ProgonError
 from .adapters.base import MUTANTS_FILE
@@ -261,7 +261,7 @@ def supervise(config, run_dir, emit, transport=None, clock=time):
         report["meta"]["seconds"] = int(clock.monotonic() - started)
         try:
             _finalize(report, run_dir, plan, adapter, outcome, terminate["requested"], activity, live_broker)
-            _keep_state(report, run_dir, plan, bool(outcome and outcome.get("results_whole")))
+            _keep_state(report, run_dir, plan, adapter, bool(outcome and outcome.get("results_whole")))
         except Exception as exc:  # noqa: BLE001 - the run still ends: a report, a summary, the state `finished`
             report["stages"].append(model.new_stage("collection", "fail", _internal_text("while finishing the run",
                                                                                          exc)))
@@ -1173,11 +1173,14 @@ def _container_oom_failure(report, run_dir, adapter, broker, outcome):
     stages.insert(index, stage)
 
 
-def _keep_state(report, run_dir, plan, results_whole=False):
+def _keep_state(report, run_dir, plan, adapter, results_whole=False):
     """After a run whose test stage finished with a report, keep the state files it exported for the next run.
 
     Only from results fetched and unpacked to the end (`results_whole`), and never after a run that timed out or was
-    cancelled: a file cut off in the archive would replace the kept one."""
+    cancelled: a file cut off in the archive would replace the kept one. Never after a run in which the kernel killed
+    for memory during the mutations without evidence bound to a mutant (`unbound_oom`): its Killed and Timeout results
+    may not be the tests'; the next run starts from the state kept before. Each file kept has first had the mutants
+    this run did not measure dropped by the adapter (`drop_unmeasured_state`): one it could not clean is not kept."""
     kept = plan.get("state") or {}
     if not kept.get("files"):
         return
@@ -1192,15 +1195,28 @@ def _keep_state(report, run_dir, plan, results_whole=False):
     # The run itself timed out or was cancelled (not one test's own timeout in a run that ended).
     stopped = next(("timed out" if s.get("timeout") else "was cancelled" for s in report["stages"]
                     if s.get("timeout") or s.get("cancelled")), None)
+    unbound = bool((report.get("mutation") or {}).get("unbound_oom"))
     refused = []
     if finished and produced and stopped:
         refused = ["%s: not kept, the run %s" % (n, stopped) for n in kept["files"]]
     elif finished and produced and not collected:
         refused = ["%s: not kept, the results did not arrive whole" % n for n in kept["files"]]
+    elif finished and produced and unbound:
+        refused = ["%s: not kept, processes were killed for memory during the mutations without evidence bound to a "
+                   "mutant" % n for n in kept["files"]]
     elif finished and produced:
+        mutants = (report.get("mutation") or {}).get("mutants") or []
         names = []
         for name in kept["files"]:
             problem = state.export_problem(results, name)
+            if not problem:
+                try:
+                    dropped = adapter.drop_unmeasured_state(name, results / state.RESULTS_DIR / name.rstrip("/"),
+                                                            mutants)
+                except Exception as exc:  # noqa: BLE001 - a file the adapter could not clean is not kept
+                    dropped = "%s: %s" % (type(exc).__name__, exc)
+                if dropped != STATE_OK:
+                    problem = "its mutants not measured could not be dropped (%s)" % dropped
             if problem:
                 refused.append("%s: not kept, %s" % (name, problem))
             else:
