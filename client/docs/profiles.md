@@ -1235,7 +1235,9 @@ Notes per tool:
   test file) match nothing; when none matches, mutmut stops (`Filtered for specific mutants, but nothing matches`)
   and the run is "no mutant measured" with that reason (only that assertion with exit 1: a wrapper's 70/71 or another
   failure stays). With `--split` each pattern is a unit.
-- mutmut, memory: with mutmut 3.8.1's default `process_isolation = "fork"` the stats, clean-test and forced-fail
+- mutmut, memory: when the kernel killed processes of the runner for memory, the summary's line
+  `runner memory: peak X of Y, N process(es) killed for memory` ends with this advice (forkserver, memory, split).
+  With mutmut 3.8.1's default `process_isolation = "fork"` the stats, clean-test and forced-fail
   pytest sessions run inside the `mutmut` process itself, and every mutant is an `os.fork()` of that grown process
   running a new pytest session. For a run killed for memory (OOM), set in the project's mutmut config
   (`[tool.mutmut]` in `pyproject.toml`, or `[mutmut]` in `setup.cfg`):

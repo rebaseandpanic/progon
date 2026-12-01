@@ -194,6 +194,11 @@ class MutmutAdapter(MutationAdapter):
     def progress_awk(self):
         return resource_text("mutmut_progress.awk")
 
+    def memory_advice(self, profile):
+        return ("mutmut forks every mutant from its grown process: set process_isolation = \"forkserver\" and "
+                "forkserver_warmup = \"none\" in the project's mutmut config (docs/profiles.md, \"mutmut, memory\"), "
+                "or give the runner more memory_mib, or --split")
+
     def collect(self, report_dir, options, selection, export=None):
         report_dir = Path(report_dir)
         results = report_dir / RESULTS

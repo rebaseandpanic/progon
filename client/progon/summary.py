@@ -313,6 +313,13 @@ def data_lines(report):
     lines = []
     if meta.get("death"):
         lines.append(death_line(meta["death"]))
+    runner_memory = meta.get("runner_memory")
+    if runner_memory:
+        # always, when there is a journal: also without kills, and `none`
+        text = runner_memory_text(runner_memory) or "runner memory: not measured (no cgroup v2 memory files)"
+        if runner_memory["state"] == "final" and runner_memory.get("oom_kills_test") is not None:
+            text += ", %d of them during the tests" % runner_memory["oom_kills_test"]
+        lines.append(text)
     if mutation:
         line = incomplete_line(model.completeness(mutation), mutation.get("incomplete_reason"))
         if line:
@@ -381,16 +388,51 @@ MEMORY_KILLS_WARNING = "Killed/Timeout results may be affected by memory kills"
 SIGNAL_KILLS_WARNING = "Killed/Timeout results may be affected by signal kills"
 
 
+MEMORY_UNAVAILABLE = "memory measurement unavailable"
+
+
+def _mib(value):
+    return "unlimited" if value == "max" else "?" if value is None else "%d MiB" % (int(value) // (1024 * 1024))
+
+
+def runner_memory_text(runner_memory):
+    """The runner's memory as the summary and `show --infra` say it, by the journal's state; None for `none`."""
+    state = runner_memory["state"]
+    if state == "final":
+        return "runner memory: peak %s of %s, %d process(es) killed for memory" % (
+            _mib(runner_memory["peak"]), _mib(runner_memory["limit"]), runner_memory["oom_kills"] or 0)
+    if state == "last_known":
+        # the runner died before its final reading: no count of the processes killed is made up
+        return "runner memory: last known peak %s of %s" % (_mib(runner_memory["peak"]), _mib(runner_memory["limit"]))
+    if state == "unavailable":
+        return MEMORY_UNAVAILABLE
+    return None
+
+
 def memory_line(report):
-    """One line, or None: the warnings of kills no evidence binds to a mutant's attempt (the kernel's OOM kills during
-    the mutations, a signal kill), together."""
+    """One line, or None: the runner's memory when processes were killed for memory (or the last reading of a runner
+    that died before its final one; "memory measurement unavailable" only next to a cause of death), the warnings of
+    kills no evidence binds to a mutant's attempt, and the adapter's advice, together."""
+    meta = report["meta"]
     mutation = report.get("mutation") or {}
+    runner_memory = meta.get("runner_memory")
     parts = []
+    killed = False
+    if runner_memory:
+        state = runner_memory["state"]
+        killed = state == "final" and bool(runner_memory["oom_kills"])
+        if killed or state == "last_known" or (state == "unavailable" and meta.get("death")):
+            parts.append(runner_memory_text(runner_memory))
     if mutation.get("unbound_oom"):
         parts.append(MEMORY_KILLS_WARNING)
     if mutation.get("unbound_signal"):
         parts.append(SIGNAL_KILLS_WARNING)
-    return "WARNING: " + "; ".join(parts) if parts else None
+    if not parts:
+        return None
+    if (killed or mutation.get("unbound_oom")) and meta.get("memory_advice"):
+        parts.append(meta["memory_advice"])
+    warned = mutation.get("unbound_oom") or mutation.get("unbound_signal")
+    return ("WARNING: " if warned else "") + "; ".join(parts)
 
 
 def death_line(death):

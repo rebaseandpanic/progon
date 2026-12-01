@@ -113,7 +113,11 @@ or left for the next command, nothing when there is none; stdout (a `--json` doc
    `report.json` (`meta.death`: `timeout`, `cancelled`, `stopped by the broker`, `tool killed by signal <N>`,
    `undetermined (exit <code>)`, with what went with it; [docs/model.md](docs/model.md)): the summary prints it, and
    for data that is not complete, `mutation: measured N of M ... data <completeness>` with
-   `progon show <run> --survived` in place of the score line.
+   `progon show <run> --survived` in place of the score line. When the kernel killed processes of the
+   runner for memory, one line `runner memory: peak X of Y, N process(es) killed for memory` with the
+   adapter's advice (a runner that died before its last reading: `last known peak X of Y`, no count;
+   none at all: `memory measurement unavailable`, next to the cause of death); `show --infra` always has
+   the runner's memory when it was measured.
 3. **Details on request**: `progon show <run> <test>` prints the assertion
    lines, the stack of the test's own goroutine or thread for a panic or a
    timeout, and the last output lines. `--failed` shows every failure that way.

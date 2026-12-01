@@ -148,6 +148,8 @@ def prepare(config, profile, adapter, selection, run_options, run_id=None, group
                       "restored_from": restored_from, "dropped": dropped, "fresh": bool(run_options.get("fresh"))},
             "snapshot": snapshot_meta,
             "created": time.time(),
+            # the adapter's line of advice for a run whose processes were killed for memory (the summary has no profile)
+            "memory_advice": adapter.memory_advice(profile),
         }
         if group:
             plan["group"] = group
@@ -849,6 +851,8 @@ def _finalize(report, run_dir, plan, adapter, outcome, cancelled, activity=None,
     # the runner's memory journal, and the OOM kills of the mutations no evidence explains: before the verdict and
     # before the state is kept (a run with such kills keeps no state)
     memory.apply(report, run_dir / "results")
+    if plan.get("memory_advice"):
+        report["meta"]["memory_advice"] = plan["memory_advice"]
     cleanup = report["meta"].get("cleanup") or ""
     if cleanup.startswith(RELEASE_FAILED):
         # The grant may still hold containers, images or disk on the VM: not a verdict the tests can make green.
