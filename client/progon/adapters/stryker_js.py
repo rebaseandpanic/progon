@@ -259,7 +259,16 @@ class StrykerJsAdapter(MutationAdapter):
                 result.update(completeness=model.PARTIAL,
                               incomplete_reason="changed while it was read: %s" % ", ".join(changed))
             return tests, [], bind_signals(result)
-        result = read_incremental(report_dir, selection, export) or read_events(report_dir, selection, export)
+        # this run's incremental records (a --baseline run) complete the events' results; never the plan: the file
+        # holds what StrykerJS had written, not every mutant of the run
+        incremental = read_incremental(report_dir, selection, export)
+        result = read_events(report_dir, selection, export, incremental)
+        if result is None and incremental is not None:
+            mutants, changed = incremental
+            result = model.new_mutation(
+                "stryker-js", mutants, model.PARTIAL, "per-mutant", plan_size=None,
+                incomplete_reason="; ".join(["the run ended before StrykerJS's report: only its incremental file is "
+                                             "left, the plan of the run is not known"] + changed))
         if result is not None:
             bind_signals(result)
         if result is None:
@@ -335,8 +344,9 @@ def _version(report_dir):
 
 
 def read_incremental(report_dir, selection, export):
-    """A --baseline run that died: the incremental file StrykerJS wrote at its end, when it is not the one the run was
-    given (sent with the snapshot): then it is this run's whole report. None otherwise."""
+    """A --baseline run that died: the records of the incremental file StrykerJS wrote, when it is not the one the run
+    was given (sent with the snapshot): (mutants, [why they may not be whole]). Not the run's plan: StrykerJS writes
+    what it has. None otherwise."""
     if not (selection or {}).get("baseline"):
         return None
     written = report_dir.parent / "progon" / "state" / INCREMENTAL
@@ -351,17 +361,14 @@ def read_incremental(report_dir, selection, export):
         mutants = mte_mutants(json.loads(data.decode("utf-8")), INCREMENTAL)
     except (OSError, ValueError):
         return None
-    result = {"tool": "stryker-js", "mutants": mutants}
     changed = changed_inputs(export, report_dir, ["../progon/state/" + INCREMENTAL])
-    if changed:
-        result.update(completeness=model.PARTIAL, incomplete_reason="changed while it was read: %s" % changed[0])
-    return result
+    return mutants, ["changed while it was read: %s" % changed[0]] if changed else []
 
 
 ID_RE = re.compile(r'"id"\s*:\s*"([^"]+)"')
 
 
-def read_events(report_dir, selection, export):
+def read_events(report_dir, selection, export, incremental=None):
     """A run without its JSON report: the event-recorder's files of it (declared exports), only from a version progon
     knows. The plan's mutants (M: but the Ignored), each with its tested status; one without its event is Pending,
     `result lost` (StrykerJS tests several at once: nothing shows its attempt did not start). A file that cannot be
@@ -413,13 +420,20 @@ def read_events(report_dir, selection, export):
     strip = REPO_PREFIX + prefix
     mutants = []
     known = set()
+    # this run's incremental records, by their file and id: a result whose event is missing
+    written = {(m["file"], m["id"]): m for m in (incremental[0] if incremental else []) if m["status"] != "Pending"}
+    if incremental:
+        problems += incremental[1]
     for entry in plan or []:
         mutant = (entry or {}).get("mutant") or {}
         key = str(mutant.get("id"))
         known.add(key)
         result = tested.get(key)
+        record = written.get((_event_file(mutant, strip), key))
         if result is not None and result.get("status") in model.MUTANT_STATUSES and result["status"] != "Pending":
             mutants.append(_event_mutant(result, strip, 0, result["status"]))
+        elif record is not None:
+            mutants.append(record)  # its event is not here; the incremental file StrykerJS wrote has its result
         elif entry.get("plan") != "Run" and mutant.get("status") in model.MUTANT_STATUSES:
             mutants.append(_event_mutant(mutant, strip, 1, mutant["status"]))  # an early result, known before tests
         else:
@@ -444,11 +458,15 @@ def read_events(report_dir, selection, export):
         incomplete_reason="; ".join(["the run ended before StrykerJS's report: read from its events"] + problems))
 
 
+def _event_file(mutant, strip):
+    """An event's file as StrykerJS's report keys it: relative to its working directory (workdir)."""
+    name = str(mutant.get("fileName") or "?")
+    return name[len(strip):] if name.startswith(strip) else name
+
+
 def _event_mutant(mutant, strip, shift, status, pending_reason=None):
     """A mutant of an event: its file relative to workdir; a plan's place is 0-based (`shift` 1), a result's 1-based."""
-    name = str(mutant.get("fileName") or "?")
-    if name.startswith(strip):
-        name = name[len(strip):]
+    name = _event_file(mutant, strip)
     start = (mutant.get("location") or {}).get("start") or {}
     line = start.get("line") if isinstance(start.get("line"), int) else -shift
     column = start.get("column") if isinstance(start.get("column"), int) else None

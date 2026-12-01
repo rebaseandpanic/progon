@@ -795,18 +795,35 @@ class StrykerJsEventsTest(StrykerJsEventsCase):
         counts = model.measured_counts(self.collect(*self.run_dir(drop=drop)))
         self.assertEqual((counts["measured"], counts["plan_size"]), (0, 27))
 
-    def test_a_baseline_run_reads_the_incremental_file_it_wrote_not_the_one_it_was_given(self):
+    def baseline_cancel(self, events=True, given=False):
+        """The cancel at 25 of 27 as a --baseline run: the incremental file it wrote (25 records) in its state."""
         out, export = self.run_dir("cancel")
+        if not events:
+            shutil.rmtree(export.root / "reports")
         state = out.parent / "progon" / "state"
         state.mkdir(parents=True)
         shutil.copyfile(SJS / "cancel" / "incremental.json", state / "stryker-incremental.json")
-        selection = dict(SJS_SELECTION, baseline=True)
-        mutation = self.collect(out, export, selection)
-        self.assertEqual(len(mutation["mutants"]), 25)  # the incremental file of the run, before its events
-        given = out.parent.parent / "src" / ".progon-run" / "state"
-        given.mkdir(parents=True)
-        shutil.copyfile(SJS / "cancel" / "incremental.json", given / "stryker-incremental.json")
-        self.assertEqual(len(self.collect(out, export, selection)["mutants"]), 27)  # the given one is not this run's
+        if given:
+            snapshot = out.parent.parent / "src" / ".progon-run" / "state"
+            snapshot.mkdir(parents=True)
+            shutil.copyfile(SJS / "cancel" / "incremental.json", snapshot / "stryker-incremental.json")
+        return self.collect(out, export, dict(SJS_SELECTION, baseline=True))
+
+    def test_an_incremental_file_never_stands_for_the_plan(self):
+        # 27 planned, 25 in the file StrykerJS wrote: M is the plan's, the two others are lost
+        mutation = self.baseline_cancel()
+        self.assertEqual((mutation["plan_size"], len(mutation["mutants"])), (27, 27))
+        self.assertEqual(len([v for v in self.statuses(mutation).values() if v == ("Pending", "result lost")]), 2)
+        self.assertEqual(mutation["completeness"], "partial")
+
+    def test_an_incremental_file_alone_is_partial_with_m_unknown(self):
+        mutation = self.baseline_cancel(events=False)
+        self.assertEqual((mutation["plan_size"], mutation["completeness"], len(mutation["mutants"])),
+                         (None, "partial", 25))
+
+    def test_the_incremental_file_the_run_was_given_is_not_this_run_s(self):
+        mutation = self.baseline_cancel(events=False, given=True)
+        self.assertNotEqual(len((mutation or {}).get("mutants") or []), 25)
 
     def test_another_version_leaves_the_counter_with_why(self):
         out, export = self.run_dir(version="11.0.0")
