@@ -341,17 +341,33 @@ def read_own_report(path):
     files = document.get("files") if isinstance(document, dict) else None
     if not isinstance(files, list):
         raise ValueError("%s: not a gomutants report (no files)" % path)
-    mutants, unreadable = [], 0
+    mutants, unreadable, unlisted = [], 0, 0
     for entry in files:
         for item in (entry or {}).get("mutations") or []:
+            item = item if isinstance(item, dict) else {}
             status = STATUSES.get(item.get("status"))
-            if status is None or not item.get("id") or not isinstance(item.get("line"), int):
-                unreadable += 1
+            if not item.get("id"):
+                # a mutant of the plan whose identity is not known: counted, not measured
+                unreadable, unlisted = unreadable + 1, unlisted + 1
                 continue
             name = str(item["id"]).split(":", 1)[0]
-            mutants.append(model.new_mutant(item["id"], name, item.get("type") or "?", status, item["line"],
-                                            item.get("column"), item.get("replacement")))
-    return _whole(mutants, "final", None, unreadable=unreadable)
+            line = item["line"] if isinstance(item.get("line"), int) else 0
+            column = item["column"] if isinstance(item.get("column"), int) else None
+            if status is None or line == 0:
+                # its record cannot be read: the mutant is known, its result is not
+                unreadable += 1
+                mutant = model.new_mutant(item["id"], name, item.get("type") or "?", "Pending", line, column,
+                                          item.get("replacement"), pending_reason="result lost")
+                mutant["statusReason"] = "its record in gomutants' report cannot be read"
+                mutants.append(mutant)
+                continue
+            mutants.append(model.new_mutant(item["id"], name, item.get("type") or "?", status, line, column,
+                                            item.get("replacement")))
+    result = _whole(mutants, "final", None, unreadable=unreadable, unlisted=unlisted)
+    if unreadable:
+        result["completeness"] = model.PARTIAL
+        result["incomplete_reason"] = "%d record(s) of gomutants' report cannot be read" % unreadable
+    return result
 
 
 def _module_paths(cache):

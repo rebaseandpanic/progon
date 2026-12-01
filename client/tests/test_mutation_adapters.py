@@ -97,6 +97,22 @@ class GomutantsSourcesTest(GomutantsPartialCase):
         self.assertEqual(self.counts(mutation)[("Pending", None)], 23)
         self.assertEqual({m["file"] for m in mutation["mutants"]}, {"calc/calc.go"})
 
+    def test_an_unreadable_record_of_gomutants_own_report_is_a_known_loss(self):
+        report = self.copy(GOMUTANTS_SIGTERM, without=["mutation.json"])
+        own = json.loads((report / "gomutants.json").read_text())
+        mutations = own["files"][0]["mutations"]
+        for item in mutations:
+            if item["status"] == "PENDING":
+                item["status"] = "LIVED"  # a whole run: its records all measured
+        mutations[0]["status"] = "NO SUCH STATUS"
+        del mutations[1]["id"]
+        (report / "gomutants.json").write_text(json.dumps(own))
+        mutation = self.collect(report)
+        self.assertEqual(mutation["completeness"], "partial")
+        statuses = {m["id"]: (m["status"], m.get("pendingReason")) for m in mutation["mutants"]}
+        self.assertEqual(statuses[mutations[0]["id"]], ("Pending", "result lost"))
+        self.assertEqual((mutation["unlisted"], mutation["unreadable"]), (1, 2))
+
     def test_the_cache_gives_what_was_measured_and_the_plan_from_the_console(self):
         mutation = self.collect(self.copy(GOMUTANTS_SIGTERM, without=["mutation.json", "gomutants.json"]))
         self.assertEqual((mutation["source"], mutation["completeness"]), ("per-mutant", "partial"))
