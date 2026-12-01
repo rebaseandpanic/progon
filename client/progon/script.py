@@ -40,6 +40,7 @@ MEMORY_PERIOD_SECONDS = 2  # the monitor's period (docs/research T002 (d): a rea
 # continued only once the holder is `sleep`, so no shell reaps it before it is read (a shell that waits for any other
 # command would). The holder is then killed and the zombie goes to PID 1, the runner, which reaps it. 128+N alone never
 # says "signal": `exit 137` stays `exit 137` (docs/research T002 (a)).
+PROGON_TOOL_START_POLLS = 600  # looks, 0.05 s apart, for the tool's process to be ready: about 30 s at most
 PROGON_TOOL = [
     "progon_state() {",
     "  progon_s=",
@@ -55,23 +56,44 @@ PROGON_TOOL = [
     '    return "$progon_tool_rc"',
     "  fi",
     '  rm -f "$progon_tool_sf.pid"',
+    # the holder: a pid it cannot hand over ends its stopped child and itself, never a sleep with a child no one sees
     "  ( sh -c 'kill -STOP $$; exec \"$@\"' sh \"$@\" &",
-    '    printf \'%s\\n\' "$!" > "$progon_tool_sf.pid"',
+    '    printf \'%s\\n\' "$!" > "$progon_tool_sf.pid" || { kill -KILL "$!"; exit 1; }',
     "    exec sleep 2147483647 ) &",
     "  progon_tool_holder=$!",
     "  progon_tool_pid=",
-    # the holder is `sleep` and its child stopped: continue the child (one gone already is read as it is)
-    "  while :; do",
+    "  progon_tool_started=",
+    "  progon_tool_n=0",
+    # the holder is `sleep` and its child stopped: continue the child; at most PROGON_TOOL_START_POLLS looks
+    '  while [ "$progon_tool_n" -lt %d ]; do' % PROGON_TOOL_START_POLLS,
+    "    progon_tool_n=$((progon_tool_n + 1))",
     '    { read -r progon_tool_comm < "/proc/$progon_tool_holder/comm"; } 2>/dev/null || break',
     '    if [ "$progon_tool_comm" = sleep ] && [ -z "$progon_tool_pid" ]; then',
     '      { read -r progon_tool_pid < "$progon_tool_sf.pid"; } 2>/dev/null',
     "    fi",
-    '    if [ -n "$progon_tool_pid" ] && progon_state "$progon_tool_pid"; then',
-    '      if [ "$progon_s" = T ]; then kill -CONT "$progon_tool_pid"; break; fi',
-    '      [ "$progon_s" = Z ] && break',
+    '    if [ -n "$progon_tool_pid" ] && progon_state "$progon_tool_pid" && [ "$progon_s" = T ]; then',
+    '      kill -CONT "$progon_tool_pid" && progon_tool_started=1',
+    "      break",
     "    fi",
     "    sleep 0.05",
     "  done",
+    '  if [ -z "$progon_tool_started" ]; then',
+    # The start did not come through (the holder failed, or never got there): nothing of the tool ran, as its process
+    # stops before it execs it. That process and the holder go (found by its parent when its pid is not known), and
+    # the tool runs as a plain child, its status unknown.
+    '    if [ -n "$progon_tool_pid" ]; then kill -KILL "$progon_tool_pid" 2>/dev/null; fi',
+    "    for progon_tool_dir in /proc/[0-9]*; do",
+    '      { read -r progon_st < "$progon_tool_dir/stat"; } 2>/dev/null || continue',
+    "      set -- ${progon_st##*) }",
+    '      if [ "$2" = "$progon_tool_holder" ]; then kill -KILL "${progon_tool_dir#/proc/}" 2>/dev/null; fi',
+    "    done",
+    '    kill -KILL "$progon_tool_holder" 2>/dev/null',
+    '    wait "$progon_tool_holder" 2>/dev/null',
+    '    rm -f "$progon_tool_sf.pid" 2>/dev/null',
+    '    "$@"; progon_tool_rc=$?',
+    "    printf '%s\\tunknown\\t-\\t%s\\n' \"$progon_tool_phase\" \"$(date +%s)\" >> \"$progon_tool_sf\"",
+    '    return "$progon_tool_rc"',
+    "  fi",
     "  progon_tool_raw=",
     '  if [ -n "$progon_tool_pid" ]; then',
     "    while :; do",

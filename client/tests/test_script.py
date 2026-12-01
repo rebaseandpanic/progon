@@ -1052,6 +1052,18 @@ class ScriptTest(ScriptCase):
                 self.assertRegex(lines[0].split("\t")[3], r"^[0-9]+$")
                 self.assertEqual((self.root / "results/progon/test-exit").read_text().strip(), exit_code)
 
+    @unittest.skipUnless(os.path.isdir("/proc/self"), "the status is read from /proc")
+    def test_a_start_whose_handover_fails_runs_the_tool_with_an_unknown_status(self):
+        # The holder cannot write the pid (its file is a directory): no stopped process is left waiting, the tool runs
+        # all the same and its exit code stays what it was; only the status is unknown.
+        (self.root / "results/progon/test-exit.status.pid").mkdir(parents=True)
+        code, _ = self.run_script(Profile(), StatusAdapter("echo out; exit 3"))
+        self.assertEqual(code, 1)
+        lines = (self.root / "results/progon/test-exit.status").read_text().splitlines()
+        self.assertEqual([line.split("\t")[:3] for line in lines], [["main", "unknown", "-"]])
+        self.assertEqual((self.root / "results/progon/test-exit").read_text().strip(), "3")
+        self.assertIn("out", (self.root / "results/fake/stream.log").read_text())
+
     def test_a_prepare_step_cannot_redirect_the_runner_through_its_environment_file(self):
         profile = Profile()
         profile.buildkit = True  # progon-server sets BUILDX_BUILDER for the run's own BuildKit daemon
