@@ -126,8 +126,9 @@ had ended (a timeout or cancel after the tests is still `timeout` or `cancelled`
 (a signal, a non-zero exit), the stop found nothing, or its outcome is not known (no answer to `stop`), the cause is the
 tool's end, and the stop is an observation. The tool's end is `tool killed by signal <N>` only from its process's wait
 status, never from an exit code of 128+N; else `undetermined (exit <code>)`, the tool's exit code, else the
-container's. No cause names memory without a proven victim: a kernel OOM kill seen in the run is the observation
-`processes killed for memory`. The verdict and the exit code do not change.
+container's. No cause names memory without a proven victim: a kernel OOM kill in the runner's own scope (its memory
+journal counted one, or Docker marked the runner container OOM-killed) is the observation `processes killed for
+memory`; an OOM kill of another container of the grant (a fixture) stays in the infrastructure diagnostics. The verdict and the exit code do not change.
 
 `meta.runner_memory`, the runner's memory journal (below, `memory.tsv`) read back: `{state, peak, limit, oom_kills,
 oom_kills_test}`. `state` is `final` (the reading after every process of the runner was stopped), `last_known` (the

@@ -237,6 +237,33 @@ class FinalizeTest(unittest.TestCase):
         self.assertEqual((counts["measured"], counts["not_measured"], counts["plan_size"]), (2, 1, 3))
         self.assertEqual(verdict(report), (EXIT_TIMEOUT, "TIMEOUT"))
 
+    def test_the_runner_s_own_oom_kills_go_with_the_cause_and_a_fixture_s_do_not(self):
+        # a test child killed for memory, then the tool killed by a signal: the signal is the cause, the kill an
+        # observation, from the runner's journal; a fixture's OOM kill in the grant is not the runner's
+        class Signalled(MutationAdapter):
+            name = "fake"
+            default_install = ""
+
+            def collect(self, report_dir, options, selection, export=None):
+                return [], [], model.new_mutation("fake", [model.new_mutant("k", "a.py", "M", "Killed", 1)],
+                                                  model.PARTIAL, "per-mutant", plan_size=2)
+
+        progon = self.run_dir / "results" / "progon"
+        (progon / "test-exit.status").write_text("main\tsignal\t9\t1700000009\n")
+        for journal, containers, observed in (
+                ("phase\ttest\tbegin\t1\t100\t4000\t0\t0\nperiodic\t2\t200\t4000\t1\t1\n", {}, True),
+                ("phase\ttest\tbegin\t1\t100\t4000\t0\t0\n", {"progon-1-pg": 137}, False)):
+            with self.subTest(observed=observed):
+                self.summary(container_exit=137, oom_containers=containers)
+                self.stages(("test", "start", "", "1"), done=False)
+                (progon / "memory.tsv").write_text("cgroup\tv2\n" + journal)
+                report = model.new_report({"run_id": "demo-mutation-1", "project": "demo", "kind": "mutation",
+                                           "seconds": 1})
+                _finalize(report, self.run_dir, PLAN, Signalled(), self.outcome, False, None, None)
+                died = report["meta"]["death"]
+                self.assertEqual(died["cause"], "tool killed by signal 9")
+                self.assertEqual("processes killed for memory" in died["observations"], observed)
+
     def test_a_run_that_died_with_nothing_per_mutant_counts_by_its_progress(self):
         # the adapter found nothing to read; progon's own count of done mutants is what is known: done K of M
         class Nothing(MutationAdapter):

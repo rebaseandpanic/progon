@@ -517,6 +517,15 @@ def _export(run_dir, outcome):
     return Export(sent=sent, root=root if sent and root.is_dir() else None, marker=marker), meta
 
 
+def _runner_oom_seen(outcome, results):
+    """Whether the kernel killed for memory in the runner's own scope: its journal counted a kill (over its life, or
+    during the tests when it died before its final reading), or Docker marked the runner container OOM-killed. The
+    grant's other containers (fixtures) are another scope: their OOM kills stay in the infrastructure diagnostics."""
+    runner_memory = memory.read(results) or {}
+    return bool(outcome["oom_killed"] or (runner_memory.get("oom_kills") or 0) > 0
+                or (runner_memory.get("oom_kills_test") or 0) > 0)
+
+
 def _collect_mutation(report, results, plan, adapter, export):
     """The mutation adapter's collect, after the results came: its part of the report, or a failed collection."""
     try:
@@ -943,7 +952,7 @@ def _finalize_results(report, run_dir, plan, adapter, outcome, cancelled, activi
         died = death.decide(outcome["run_state"], outcome.get("stop_confirmed"), death.read_stop(progon_dir),
                             death.read_tool_status(progon_dir), death.read_tool_exit(progon_dir),
                             outcome["container_exit"], None if test is None else test["status"] == "done",
-                            bool(outcome["oom_killed"] or outcome["oom_containers"] or outcome.get("oom_total")),
+                            _runner_oom_seen(outcome, results),
                             outcome.get("finished_at"),
                             open_stage=any(info["status"] == "start" for info in runner_stages.values()))
         if died is not None:
