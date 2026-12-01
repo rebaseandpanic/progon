@@ -10,6 +10,7 @@ import tarfile
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 from progon_server import export, runs, store
@@ -717,21 +718,15 @@ class ExportResultsTest(unittest.TestCase):
         def populate(repo, results):
             for name in ("a0", "a1", "a2", "f0", "f1", "f2", "g0"):
                 (repo / name).write_bytes(b"0123456789")
-        cases = {
-            # unmatched entries count too: of the first 4 entries the directory gives, only the matching f* are taken
-            "scan": (export.Limits(scan=4, files=100, bytes=10 ** 6), ["repo/f*"], None),
+        cases = {  # the scan limit: test_the_scan_limit_stops_reading_the_directory
             # one limit over all patterns together
             "files": (export.Limits(scan=100, files=2, bytes=10 ** 6), ["repo/f*", "repo/g*"], ["repo/f0", "repo/f1"]),
             "bytes": (export.Limits(scan=100, files=100, bytes=25), ["repo/f*"], ["repo/f0", "repo/f1"]),
         }
         for kind, (limits, patterns, kept) in cases.items():
             with self.subTest(limit=kind):
-                pulled = []
                 with mock.patch.object(export, "LIMITS", limits):
-                    code, contents, _, marker, _ = self.run_export(patterns, populate, self.counting_scandir(pulled),
-                                                                     key="request-" + kind)
-                if kept is None:
-                    kept = sorted("repo/" + name for name in pulled[:4] if name.startswith("f"))
+                    code, contents, _, marker, _ = self.run_export(patterns, populate, key="request-" + kind)
                 self.assertEqual(code, 0)
                 self.assertEqual(marker["limit_hit"], kind)
                 self.assertEqual(sorted(self.exported(contents)), kept)
@@ -767,15 +762,43 @@ class ExportResultsTest(unittest.TestCase):
             return Counting(iterator) if isinstance(path, int) else iterator
         return mock.patch("os.scandir", scandir)
 
+    @staticmethod
+    def listing_in_order(order, pulled):
+        """os.scandir that gives the directory holding exactly the names in `order` in that order (a directory order
+        the test fixes), recording in `pulled` every entry read from it; other directories as they are."""
+        real = os.scandir
+
+        class Recording(_Listing):
+            def __next__(self):
+                entry = next(self.entries)
+                pulled.append(entry.name)
+                return entry
+
+        def scandir(path):
+            with real(path) as iterator:
+                entries = list(iterator)
+            if sorted(entry.name for entry in entries) != sorted(order):
+                return _Listing(entries)
+            by_name = {entry.name: entry for entry in entries}
+            return Recording([by_name[name] for name in order])
+
+        return mock.patch("os.scandir", scandir)
+
     def test_the_scan_limit_stops_reading_the_directory(self):
+        # scan 4: a0 f0 a1 a2 are counted (f0, after an entry that matches nothing, is taken), f1 is the one that tells
+        # the limit is reached; f1 is not taken, and nothing after it is read.
+        order = ["a0", "f0", "a1", "a2", "f1", "f2", "a3"]
+
         def populate(repo, results):
-            for i in range(50):
-                (repo / ("f%02d" % i)).write_bytes(b"x")
+            for name in order:
+                (repo / name).write_bytes(b"x")
         pulled = []
         with mock.patch.object(export, "LIMITS", export.Limits(scan=4, files=100, bytes=10 ** 6)):
-            code, _, _, marker, _ = self.run_export(["repo/f*"], populate, self.counting_scandir(pulled))
+            code, contents, _, marker, _ = self.run_export(["repo/f*"], populate, self.listing_in_order(order, pulled))
         self.assertEqual((code, marker["limit_hit"]), (0, "scan"))
-        self.assertLessEqual(len(pulled), 5)  # the 4 counted and the one that tells the limit is reached
+        self.assertEqual(sorted(self.exported(contents)), ["repo/f0"])
+        self.assertEqual(marker["exported"], 1)
+        self.assertEqual(pulled, ["a0", "f0", "a1", "a2", "f1"])
 
     def test_an_empty_declaration_reads_nothing_of_repo(self):
         def populate(repo, results):
@@ -935,12 +958,13 @@ class ExportResultsTest(unittest.TestCase):
                 target = os.readlink("/proc/self/fd/%d" % fd)
             except OSError:
                 target = ""
+            result = real_fstat(fd)
             if target.endswith("/repo/grow.txt"):
                 seen.append(fd)
-                if len(seen) == 2:  # after the budget check: the runner appends to the file
+                if len(seen) == 1:  # right after the budget check's status, before any byte is read
                     with open(target, "ab") as handle:
                         handle.write(b"y" * 1000)
-            return real_fstat(fd)
+            return result
 
         limits = mock.patch.object(export, "LIMITS", export.Limits(scan=100, files=100, bytes=1000))
         with limits:
@@ -949,7 +973,60 @@ class ExportResultsTest(unittest.TestCase):
         self.assertEqual(contents[".progon-export/repo/grow.txt"], b"x" * 1000)
         self.assertEqual(marker["changed"], ["repo/grow.txt"])
 
+    def fstat_after_the_check(self, name, change):
+        """os.fstat whose statuses of repo/`name` after its first (the budget check's) are `change(first)`: what the
+        copy's checks of the open file see, one field at a time, whatever happened to the file."""
+        real_fstat = os.fstat
+        watched = {}
+
+        def fstat(fd):
+            result = real_fstat(fd)
+            if watched.get("fd") == fd and watched["left"] > 0:  # the status after the copy, then same_file's
+                watched["left"] -= 1
+                return change(watched["first"])
+            try:
+                target = os.readlink("/proc/self/fd/%d" % fd)
+            except OSError:
+                target = ""
+            if "fd" not in watched and target.endswith("/repo/" + name):
+                watched.update(fd=fd, first=result, left=2)
+            return result
+
+        return mock.patch("os.fstat", fstat)
+
+    @staticmethod
+    def status_with(**fields):
+        """change for fstat_after_the_check: the first status with `fields` moved by the given amounts."""
+        def change(first):
+            values = {key: getattr(first, key) for key in dir(first) if key.startswith("st_")}
+            for key, delta in fields.items():
+                values[key] += delta
+            return SimpleNamespace(**values)
+        return change
+
+    def test_a_file_whose_ctime_alone_changed_while_it_was_copied_is_changed(self):
+        def populate(repo, results):
+            (repo / "a.txt").write_bytes(b"x" * 100)
+        code, contents, _, marker, _ = self.run_export(["repo/*.txt"], populate,
+                                                         self.fstat_after_the_check("a.txt",
+                                                                                    self.status_with(st_ctime_ns=1)))
+        self.assertEqual(code, 0)
+        self.assertEqual(contents[".progon-export/repo/a.txt"], b"x" * 100)
+        self.assertEqual(marker["changed"], ["repo/a.txt"])
+
+    def test_a_file_whose_link_count_alone_changed_while_it_was_copied_is_changed(self):
+        def populate(repo, results):
+            (repo / "a.txt").write_bytes(b"x" * 100)
+        code, contents, _, marker, _ = self.run_export(["repo/*.txt"], populate,
+                                                         self.fstat_after_the_check("a.txt",
+                                                                                    self.status_with(st_nlink=1)))
+        self.assertEqual(code, 0)
+        self.assertEqual(contents[".progon-export/repo/a.txt"], b"x" * 100)
+        self.assertEqual(marker["changed"], ["repo/a.txt"])
+
     def test_a_file_replaced_while_it_is_copied_is_changed(self):
+        # The open file's own status is shown unchanged after the copy (as a replacement that left it as it was
+        # would): only the name now naming another file tells.
         def populate(repo, results):
             (repo / "swap.txt").write_bytes(b"x" * 100)
 
@@ -969,7 +1046,9 @@ class ExportResultsTest(unittest.TestCase):
                 os.rename(fresh, target)  # same size, a new inode under the same name
             return real_read(fd, count)
 
-        code, _, _, marker, _ = self.run_export(["repo/*.txt"], populate, mock.patch("os.read", read))
+        unchanged = self.fstat_after_the_check("swap.txt", lambda first: first)
+        with unchanged:
+            code, _, _, marker, _ = self.run_export(["repo/*.txt"], populate, mock.patch("os.read", read))
         self.assertEqual(code, 0)
         self.assertTrue(replaced)
         self.assertEqual(marker["changed"], ["repo/swap.txt"])
