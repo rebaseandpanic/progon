@@ -117,7 +117,9 @@ runner container's exit code, `finished_at` when it ended; each one is `unknown`
 
 A mutation run has `meta.death` when the client stopped it (timeout, cancel, a broker refusal with
 `broker_refusal = "fail"`), its runner died during or before the test stage (in a stage it had begun and not ended),
-or the tool's process died of a signal (the runner then still ends the stage). A runner that died without a memory
+the tool's process died of a signal (the runner then still ends the stage), or the test stage ended with the tool's
+exit other than 0 while mutants of the plan were not run (`not reached` or `result lost`, or unlisted): the cause is
+then `undetermined (exit <code>)` (a launcher, `npx` or `dotnet`, passes its child's death on as an exit code). A runner that died without a memory
 journal at all gets `memory measurement unavailable` next to the cause. The main cause: the client's stop, when the
 server confirmed it (its answer says `stopped: true`) and the stop found the tool still running (`progon/stop.txt`, which
 the runner's stop writes first: `<epoch>\t<running|exited|unknown>`: `running` when the tool's process, by the pid it

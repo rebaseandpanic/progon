@@ -107,6 +107,30 @@ def decide(run_state, stop_confirmed, stop, tool_status, tool_exit, container_ex
         finished_at=finished_at or model.UNKNOWN)
 
 
+UNRUN_REASONS = ("not reached", "result lost")
+
+
+def ended_short(tool_status, tool_exit, container_exit, mutation, oom_seen, finished_at=None):
+    """meta.death of a run whose test stage ended while its tool had not run its plan: the tool exited with another
+    code than 0 and mutants of the plan were not run (Pending as not reached or result lost, or unlisted). Its process
+    died of no signal it reported (a launcher passes its child's end on as an exit code), so the cause is undetermined
+    (SC-001). None otherwise; `decide` goes first (a signal, a stop, a runner that died)."""
+    code = tool_status[1] if tool_status is not None and tool_status[0] == "exit" else tool_exit
+    if code is None or str(code).strip() in ("0", "") or not mutation:
+        return None
+    unrun = int(mutation.get("unlisted") or 0) + sum(
+        1 for m in mutation.get("mutants") or () if m.get("status") == "Pending"
+        and m.get("pendingReason") in UNRUN_REASONS)
+    if not unrun:
+        return None
+    return model.new_death(
+        "undetermined (exit %s)" % code, [MEMORY_OBSERVATION] if oom_seen else [],
+        tool_exit=tool_exit if tool_exit is not None else model.UNKNOWN,
+        tool_status="%s %s" % tool_status if tool_status and tool_status[0] != "unknown" else model.UNKNOWN,
+        container_exit=container_exit if container_exit is not None else model.UNKNOWN,
+        finished_at=finished_at or model.UNKNOWN)
+
+
 def _tool_death(tool_status, tool_exit, container_exit):
     """The cause by the tool's own end: a signal only from its process's wait status, never from 128+N."""
     if tool_status is not None and tool_status[0] == "signal":

@@ -18,6 +18,34 @@ def decide(run_state="timeout", stop_confirmed=True, stop=RUNNING, tool_status=N
                         open_stage=open_stage)
 
 
+class EndedShortTest(unittest.TestCase):
+    """The test stage ended, the tool's plan not run (SC-001): the tool exited with another code than 0 (a launcher,
+    npx or dotnet, passes its child's death on so) while mutants of the plan were not run."""
+
+    @staticmethod
+    def mutation(*reasons, unlisted=0):
+        mutants = [{"id": "a", "status": "Timeout"}] + [
+            {"id": str(n), "status": "Pending", "pendingReason": reason} for n, reason in enumerate(reasons)]
+        return {"mutants": mutants, "unlisted": unlisted}
+
+    def test_a_non_zero_exit_with_mutants_not_run_is_undetermined(self):
+        for reason in ("result lost", "not reached"):
+            with self.subTest(reason=reason):
+                died = death.ended_short(("exit", "137"), "137", 1, self.mutation(reason), False)
+                self.assertEqual((died["cause"], died["tool_status"], died["observations"]),
+                                 ("undetermined (exit 137)", "exit 137", []))
+        died = death.ended_short(None, "1", 1, self.mutation(unlisted=2), True)
+        self.assertEqual((died["cause"], died["observations"]),
+                         ("undetermined (exit 1)", [death.MEMORY_OBSERVATION]))
+
+    def test_no_cause_for_an_exit_0_a_whole_plan_or_attempts_that_died(self):
+        self.assertIsNone(death.ended_short(("exit", "0"), "0", 0, self.mutation("result lost"), False))
+        self.assertIsNone(death.ended_short(("exit", "1"), "1", 1, self.mutation(), False))
+        # a mutant whose tests died of a signal or memory was run: its attempt is the tool's, not an end of it
+        self.assertIsNone(death.ended_short(("exit", "1"), "1", 1, self.mutation("signal", "memory"), False))
+        self.assertIsNone(death.ended_short(("exit", "137"), "137", 1, None, False))
+
+
 class CauseTest(unittest.TestCase):
     def test_a_confirmed_stop_that_found_the_tool_running_is_the_cause(self):
         for run_state, cause in (("timeout", "timeout"), ("interrupted", "cancelled"),

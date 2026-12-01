@@ -1021,6 +1021,13 @@ def _finalize_results(report, run_dir, plan, adapter, outcome, cancelled, activi
         if tests is None or "test" not in runner_stages:
             return
         mutation = report["mutation"]
+        if run_state == "exited" and not report["meta"].get("death"):
+            # the stage ended, its tool not: a non-zero exit with mutants of the plan not run (SC-001)
+            short = death.ended_short(death.read_tool_status(results / "progon"),
+                                      death.read_tool_exit(results / "progon"), outcome["container_exit"], mutation,
+                                      _runner_oom_seen(outcome, results), outcome.get("finished_at"))
+            if short is not None:
+                report["meta"]["death"] = short
     elif "test" in runner_stages:
         try:
             tests, extra_stages, mutation = adapter.collect(results / adapter.name, plan["options"], plan["selection"])
