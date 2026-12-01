@@ -181,9 +181,9 @@ class GomutantsAdapter(MutationAdapter):
         return prune_json(path, _prune_cache) if name == CACHE else 0
 
     def drop_unmeasured_state(self, name, path, mutants):
-        """The kept cache loses the entries of the mutants this run did not measure (Pending: its place, and its
-        replacement where the mutant has one), so the next run tests them again; a cache that cannot be rewritten is
-        not kept."""
+        """The kept cache loses the entries of the mutants this run did not measure (Pending: its place, replacement
+        and type), so the next run tests them again; a cache that cannot be rewritten, or a Pending mutant that cannot be
+        told from another entry, is not kept."""
         if name != CACHE:
             return STATE_OK
         pending = [m for m in mutants if m.get("status") == "Pending"]
@@ -194,9 +194,22 @@ class GomutantsAdapter(MutationAdapter):
             entries = document.get("entries") if isinstance(document, dict) else None
             if not isinstance(entries, list):
                 return STATE_FAILED
-            document["entries"] = [e for e in entries if not (isinstance(e, dict) and any(
-                _same_place(m, str(e.get("rel_file") or ""), e.get("line"), e.get("col"))
-                and m.get("replacement") in (None, e.get("replacement")) for m in pending))]
+            dropped = []
+            for mutant in pending:
+                # the entry of this mutant: its place, its replacement and, where the mutant names it, its type; a
+                # mutant that cannot be told from another entry would leave a result of an unmeasured mutant kept
+                fits = [e for e in entries if isinstance(e, dict) and e not in dropped
+                        and _same_place(mutant, str(e.get("rel_file") or ""), e.get("line"), e.get("col"))
+                        and mutant.get("replacement") is not None and e.get("replacement") == mutant["replacement"]
+                        and mutant.get("mutatorName") in ("?", None, e.get("type"))]
+                if mutant.get("replacement") is None and any(
+                        isinstance(e, dict) and _same_place(mutant, str(e.get("rel_file") or ""), e.get("line"),
+                                                            e.get("col")) for e in entries):
+                    return STATE_FAILED
+                if len({(e.get("type"), e.get("original")) for e in fits}) > 1:
+                    return STATE_FAILED
+                dropped += fits
+            document["entries"] = [e for e in entries if e not in dropped]
             Path(path).write_text(json.dumps(document), encoding="utf-8")
         except (OSError, ValueError):
             return STATE_FAILED
@@ -370,7 +383,7 @@ def read_cache(path, stream):
     if not isinstance(entries, list):
         raise ValueError("%s: not a gomutants cache (no entries)" % path)
     paths = _module_paths(cache)
-    mutants, unreadable, cached = [], 0, {}
+    mutants, unreadable, unmatched = [], 0, []
     for entry in entries:
         status = STATUSES.get((entry or {}).get("status"))
         rel, line, column = (entry or {}).get("rel_file"), (entry or {}).get("line"), (entry or {}).get("col")
@@ -381,25 +394,33 @@ def read_cache(path, stream):
         mutants.append(model.new_mutant("%s:%d:%d:%s:%s" % (name, line, column, entry.get("type"),
                                                             entry.get("replacement")),
                                         name, entry.get("type") or "?", status, line, column, entry.get("replacement")))
-        cached[(rel, line, column)] = cached.get((rel, line, column), 0) + 1
+        unmatched.append((rel, line, column, entry.get("original"), entry.get("replacement")))
     seen = {}
     for match in map(PROGRESS_RE.match, stream.splitlines()):
         if not match:
             continue
-        key = (match.group(4), int(match.group(5)), int(match.group(6)))
+        rel, line, column = match.group(4), int(match.group(5)), int(match.group(6))
+        change = (match.group(7) or "").strip()
+        # the cache entry of this console line: same place, same edit (several mutants share a place)
+        fits = [e for e in unmatched if e[:3] == (rel, line, column) and _change_fits(change, e[3], e[4])]
+        if fits:
+            unmatched.remove(fits[0])  # equal edits at one place are one mutant's
+            continue
+        # measured on the console, gone with the batch the cache had not written yet (an INFRA ERROR is never
+        # cached: bind_kills makes it a signal)
+        key = (rel, line, column, change)
         seen[key] = seen.get(key, 0) + 1
-        if seen[key] > cached.get(key, 0):
-            # measured on the console, gone with the batch the cache had not written yet (an INFRA ERROR is never
-            # cached: bind_kills makes it a signal)
-            name = _full_path(key[0], paths)
-            change = (match.group(7) or "").strip()
-            infra = match.group(3) == INFRA_ERROR
-            mutant = model.new_mutant("%s:%d:%d:%s#%d" % (name, key[1], key[2], change, seen[key]), name, "?",
-                                      "RuntimeError" if infra else "Pending", key[1], key[2],
-                                      pending_reason=None if infra else "result lost")
-            if not infra:
-                mutant["statusReason"] = "gomutants reported %s, which its cache had not written yet" % match.group(3)
-            mutants.append(mutant)
+        name = _full_path(rel, paths)
+        infra = match.group(3) == INFRA_ERROR
+        replacement = change.split(ARROW, 1)[1] if ARROW in change else None
+        mutant = model.new_mutant("%s:%d:%d:%s#%d" % (name, line, column, change, seen[key]), name, "?",
+                                  "RuntimeError" if infra else "Pending", line, column, replacement,
+                                  pending_reason=None if infra else "result lost")
+        if infra:
+            mutant["consoleChange"] = change
+        else:
+            mutant["statusReason"] = "gomutants reported %s, which its cache had not written yet" % match.group(3)
+        mutants.append(mutant)
     plan = plan_size(stream)
     unlisted = max(0, plan - len(mutants)) if plan is not None else 0
     return model.new_mutation("gomutants", mutants, model.PARTIAL, "per-mutant", plan_size=plan, unlisted=unlisted,
@@ -408,6 +429,7 @@ def read_cache(path, stream):
 
 
 INFRA_ERROR = "INFRA ERROR"
+ARROW = " \u2192 "  # gomutants' console: `<original> → <replacement>`, a multi-line original's first line alone
 
 
 def _same_place(mutant, rel, line, column):
@@ -416,28 +438,45 @@ def _same_place(mutant, rel, line, column):
     return (name == rel or name.endswith("/" + rel)) and start.get("line") == line and start.get("column") == column
 
 
+def _change_fits(change, original, replacement):
+    """Whether a console line's change can be the edit `original` → `replacement` (either may be unknown: None).
+    gomutants prints `<original> → <replacement>`; of an original of several lines only its first line, alone."""
+    if ARROW not in change:
+        return original is None or (isinstance(original, str) and "\n" in original
+                                    and original.splitlines()[0].strip() == change)
+    before, after = change.split(ARROW, 1)
+    return (replacement is None or after == replacement) and (original is None or before == original)
+
+
+def _mutant_fits(mutant, rel, line, column, change):
+    return _same_place(mutant, rel, line, column) and _change_fits(change, None, mutant.get("replacement"))
+
+
 def bind_kills(mutants, stream):
     """gomutants reports `INFRA ERROR` (a RuntimeError, with no reason) for a mutant whose `go test` was killed by a
     SIGKILL it did not send (its own memory limit and deadline give TIMED OUT): the console line names the mutant's
     place, which binds the kill to that mutant's own test run. Such a mutant is Pending, `signal`; a kill for memory
     looks the same (no kill is proven the kernel's for memory, so none is `memory`). A RuntimeError without its console
     line keeps its status, and the run says signal kills may have affected it: returns True then."""
-    lines = [m for m in map(PROGRESS_RE.match, stream.splitlines()) if m and m.group(3) == INFRA_ERROR]
-    unbound = False
-    for mutant in mutants:
-        if mutant["status"] != "RuntimeError":
-            continue
+    lines = [(m.group(4), int(m.group(5)), int(m.group(6)), (m.group(7) or "").strip())
+             for m in map(PROGRESS_RE.match, stream.splitlines()) if m and m.group(3) == INFRA_ERROR]
+    errors = [m for m in mutants if m["status"] == "RuntimeError"]
+    bound = []
+    for line in lines:
+        # the line binds the one RuntimeError of its place and edit; two that fit it (an edit of several lines, whose
+        # replacement the console does not show) leave the kill unbound
+        fits = [m for m in errors if m not in bound and _mutant_fits(m, *line)]
+        if len(fits) == 1:
+            bound.append(fits[0])
+    for mutant in bound:
         start = mutant.get("location", {}).get("start", {})
-        line = next((m for m in lines if _same_place(mutant, m.group(4), int(m.group(5)), int(m.group(6)))), None)
-        if line is None:
-            unbound = True
-            continue
-        lines.remove(line)
         mutant["status"] = "Pending"
         mutant["pendingReason"] = "signal"
         mutant["statusReason"] = "its go test was killed by a signal gomutants did not send (INFRA ERROR at %s:%s)" % (
             start.get("line"), start.get("column"))
-    return unbound
+    for mutant in mutants:
+        mutant.pop("consoleChange", None)
+    return any(m not in bound for m in errors)
 
 
 def read_counter(path, problems):

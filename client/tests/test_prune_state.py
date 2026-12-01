@@ -89,6 +89,23 @@ class GomutantsDropUnmeasuredTest(PruneCase):
         self.assertNotIn((start["line"], start["column"], unmeasured["replacement"]),
                          [(e["line"], e["col"], e["replacement"]) for e in kept])
 
+    def test_a_place_of_two_mutants_loses_only_the_pending_one_s_entry_or_nothing_is_kept(self):
+        source = Path(__file__).parent / "fixtures" / "mutation" / "gomutants-sigterm"
+        document = json.loads((source / "gomutants-run-cache.json").read_text())
+        at_5_7 = sorted(e["replacement"] for e in document["entries"] if (e["line"], e["col"]) == (5, 7))
+        self.assertEqual(at_5_7, ["<=", ">="])
+        place = {"file": "calc/calc.go", "location": {"start": {"line": 5, "column": 7}}, "status": "Pending",
+                 "mutatorName": "CONDITIONALS_BOUNDARY"}
+        path = self.copy("gomutants-cache.json", document)
+        self.assertEqual(GomutantsAdapter().drop_unmeasured_state("gomutants-cache.json", path,
+                                                                  [dict(place, replacement="<=")]), "ok")
+        left = sorted(e["replacement"] for e in json.loads(path.read_text())["entries"]
+                      if (e["line"], e["col"]) == (5, 7))
+        self.assertEqual(left, [">="])
+        # a Pending mutant of that place without its edit cannot be told from the other: nothing is kept
+        path = self.copy("gomutants-cache.json", document)
+        self.assertEqual(GomutantsAdapter().drop_unmeasured_state("gomutants-cache.json", path, [place]), "failed")
+
     def test_a_cache_that_cannot_be_rewritten_is_not_kept(self):
         path = self.copy("gomutants-cache.json", {"entries": "not a list"})
         pending = [{"status": "Pending", "file": "calc/calc.go", "location": {"start": {"line": 5, "column": 7}}}]

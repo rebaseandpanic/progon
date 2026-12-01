@@ -117,6 +117,19 @@ class GomutantsSourcesTest(GomutantsPartialCase):
         self.assertEqual({m["file"] for m in lost}, {"calc/calc.go"})
         self.assertEqual(mutation["unlisted"], 44 - 18)
 
+    def test_a_lost_result_is_the_edit_the_cache_lacks_at_a_place_of_two(self):
+        # calc.go:5:7 has `< → <=` (printed first) and `< → >=`; the cache lost the first one's entry
+        report = self.copy(GOMUTANTS_SIGTERM, without=["mutation.json", "gomutants.json"])
+        cache = json.loads((report / "gomutants-run-cache.json").read_text())
+        cache["entries"] = [e for e in cache["entries"] if (e["line"], e["col"], e["replacement"]) != (5, 7, "<=")]
+        (report / "gomutants-run-cache.json").write_text(json.dumps(cache))
+        mutation = self.collect(report)
+        lost = [m for m in mutation["mutants"] if m.get("pendingReason") == "result lost"]
+        self.assertEqual([(m["location"]["start"]["line"], m.get("replacement")) for m in lost], [(5, "<=")])
+        kept = [m for m in mutation["mutants"] if m["location"]["start"] == {"line": 5, "column": 7}
+                and m["status"] != "Pending"]
+        self.assertEqual([(m["replacement"], m["status"]) for m in kept], [(">=", "Killed")])
+
     def test_a_run_that_died_before_its_first_mutant_measured_none_of_a_known_plan(self):
         report = self.copy(GOMUTANTS_SIGTERM, without=["mutation.json", "gomutants.json"])
         cache = json.loads((report / "gomutants-run-cache.json").read_text())
@@ -174,6 +187,15 @@ class GomutantsKillTest(GomutantsPartialCase):
         self.assertEqual(self.counts(mutation)[("Pending", "signal")], 6)
         self.assertEqual(self.counts(mutation)[("RuntimeError", None)], 1)
         self.assertTrue(mutation["unbound_signal"])  # a RuntimeError no line binds: the run warns
+
+    def test_of_two_mutants_at_one_place_the_line_binds_the_one_of_its_edit(self):
+        # calc.go:35:13 has `1 → 0` (INTEGER_DECREMENT) and `1 → 2` (INTEGER_INCREMENT); only the second's line is left
+        report = self.copy(GOMUTANTS_ACTS)
+        lines = (report / "stream.log").read_text().splitlines(keepends=True)
+        (report / "stream.log").write_text("".join(l for l in lines if "calc.go:35:13 1 \u2192 0 " not in l))
+        statuses = {m["id"]: (m["status"], m.get("pendingReason")) for m in self.collect(report)["mutants"]}
+        self.assertEqual(statuses["calc/calc.go:Probe:INTEGER_INCREMENT#1"], ("Pending", "signal"))
+        self.assertEqual(statuses["calc/calc.go:Probe:INTEGER_DECREMENT#1"], ("RuntimeError", None))
 
     def test_without_kills_nothing_changes(self):
         mutation = self.collect(self.copy(GOMUTANTS_SIGTERM))
