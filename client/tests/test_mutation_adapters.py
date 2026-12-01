@@ -423,6 +423,15 @@ class SnetLiveTest(SnetCase):
         self.assertEqual(mutation["completeness"], "partial")
         self.assertIn("changed while it was read", mutation["incomplete_reason"])
 
+    def test_a_json_report_cut_off_gives_way_to_the_live_channel(self):
+        report = self.report(json_report=True)
+        path = report / "stryker" / "reports" / "mutation-report.json"
+        path.write_bytes(path.read_bytes()[:5000])  # the run died while Stryker.NET wrote it
+        mutation = self.collect(report)
+        self.assertEqual(self.statuses(mutation), self.final())  # every event and the first report were there
+        self.assertEqual((mutation["source"], mutation["completeness"]), ("per-mutant", "partial"))
+        self.assertIn("JSON report cannot be read", mutation["incomplete_reason"])
+
     def test_r_is_zero_without_baseline_and_unknown_with_it(self):
         for json_report in (True, False):
             with self.subTest(json_report=json_report):

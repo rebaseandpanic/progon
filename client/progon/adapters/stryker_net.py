@@ -564,7 +564,12 @@ class StrykerNetAdapter(MutationAdapter):
 
     def collect(self, report_dir, options, selection, export=None):
         # A linked file is keyed by its project's path joined with `../` (`/work/repo/Calc/../Shared/X.cs`).
-        mutants = read_report_or_none(Path(report_dir) / REPORT, lambda key, mutant: posixpath.normpath(key))
+        broken = None
+        try:
+            mutants = read_report_or_none(Path(report_dir) / REPORT, lambda key, mutant: posixpath.normpath(key))
+        except (OSError, ValueError) as exc:
+            # a report cut off (the run died while Stryker.NET wrote it): the live channel may still have it all
+            mutants, broken = None, "the JSON report cannot be read (%s)" % exc
         logs = sorted((Path(report_dir) / "stryker" / "logs").glob("log-*.txt"))
         # The trace log has the initial run's output; the console says when Stryker.NET stopped over it.
         tests = initial_failures("\n".join(read_stream(path) for path in logs + [Path(report_dir) / STREAM]))
@@ -581,8 +586,14 @@ class StrykerNetAdapter(MutationAdapter):
                                       "the run ended before Stryker.NET's report" + (
                                           " and its results were not kept on the way (%s)" % reason
                                           if decision == DISABLED else ""))
+            if result is None and broken:
+                result = model.new_mutation("stryker-net", [], model.NONE, "per-mutant", incomplete_reason=broken)
             if result is None:
                 return tests, [], None
+            if broken:
+                result["incomplete_reason"] = "; ".join(filter(None, [broken, result.get("incomplete_reason")]))
+                if result["completeness"] == model.COMPLETE:
+                    result["completeness"] = model.PARTIAL
             if result["completeness"] == model.COUNTER:
                 channel_notes = []  # its reason says why
             mutants = result["mutants"]
