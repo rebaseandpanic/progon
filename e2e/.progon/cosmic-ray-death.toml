@@ -1,0 +1,36 @@
+# e2e: Cosmic Ray (latest), client/tests/samples/python-cosmic-ray-death: python-cosmic-ray with the faults of runs that
+# die (e2e/README.md): armed()'s mutant kills its test process with SIGKILL; under `mutationoom` (E2E_OOM, a small
+# memory_mib) chunk()'s mutant runs its test process out of memory; under `mutationslow` (E2E_SLOW_AFTER) every
+# pytest session after the first four is held past Cosmic Ray's timeout, so `--timeout` ends the run on the way.
+schema = 1
+root = "../.."
+
+[[source]]
+repo = "client/tests/samples/python-cosmic-ray-death"
+
+[defaults]
+adapter = "cosmic-ray"
+image = "python:latest"
+network = "grant"
+timeout_seconds = 1800
+prepare = [
+    '''v=$(python3 -c 'import platform; print(platform.python_version())') && echo "e2e-version: Python $v"''',
+    '''v=$(python3 -c 'import importlib.metadata as m; print(m.version("cosmic-ray"))') && echo "e2e-version: cosmic-ray $v"''',
+    '''v=$(python3 -c 'import importlib.metadata as m; print(m.version("pytest"))') && echo "e2e-version: pytest $v"''',
+]
+
+[kind.mutation.options]
+install = "python3 -m pip install --user --quiet --disable-pip-version-check --upgrade cosmic-ray pytest"
+
+# the baseline and three mutants run, then each pytest session sleeps into Cosmic Ray's timeout
+[kind.mutationslow]
+env = { E2E_SLOW_AFTER = "4" }
+[kind.mutationslow.options]
+install = "python3 -m pip install --user --quiet --disable-pip-version-check --upgrade cosmic-ray pytest"
+
+# chunk()'s mutant that returns 2 holds a GiB in its test process: more than the run's memory
+[kind.mutationoom]
+env = { E2E_OOM = "1" }
+memory_mib = 512
+[kind.mutationoom.options]
+install = "python3 -m pip install --user --quiet --disable-pip-version-check --upgrade cosmic-ray pytest"

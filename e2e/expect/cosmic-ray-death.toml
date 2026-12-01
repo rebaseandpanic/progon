@@ -1,0 +1,57 @@
+# Cosmic Ray over client/tests/samples/python-cosmic-ray-death (calc/core.py): python-cosmic-ray's design, plus
+# armed() (line 34), whose one mutant (True -> False) makes test_armed kill its own test process with SIGKILL, and
+# chunk() (line 38), whose mutants test_chunk kills by its assertion (and, under E2E_OOM, the one returning 2 runs
+# its test process out of memory). Cosmic Ray alone counts a killed test process as a killed mutant; progon follows
+# each test run and makes it Pending, `signal`. A kill for memory is a signal too: no test process's kill is proven
+# to be the kernel's for memory, so no mutant is Pending for memory.
+project = "cosmic-ray-death"
+
+# A test process killed by a signal: its mutant Pending (signal), the others measured, the run not green.
+[[row]]
+kind = "mutation"
+args = ["--full"]
+verdict = "NOT GREEN (incomplete mutants)"
+exit = 1
+versions = ["Python", "cosmic-ray", "pytest"]
+scope = ["calc/core.py"]
+killed_lines = ["calc/core.py:2", "calc/core.py:38"]
+timeout_lines = ["calc/core.py:20"]
+survived_lines = ["calc/core.py:10"]
+survived_allowed = ["calc/core.py:2", "calc/core.py:4", "calc/core.py:10", "calc/core.py:12", "calc/core.py:14", "calc/core.py:19", "calc/core.py:30"]
+completeness = "partial"
+pending_reasons = { signal = 1, "result lost" = { max = 0 }, "not reached" = { max = 0 } }
+reclassified = ["calc/core.py:34"]
+[row.statuses]
+Killed = { min = 1 }
+Survived = { min = 1 }
+Pending = { min = 1, max = 1 }
+CompileError = { max = 0 }
+RuntimeError = { max = 0 }
+
+# --timeout ends the run after the first mutants were measured: the data read on the way, partial. The number
+# measured is not fixed (the VM's pace): at least one.
+[[row]]
+kind = "mutationslow"
+args = ["--full", "--timeout", "150"]
+verdict = "TIMEOUT"
+exit = 3
+versions = ["Python", "cosmic-ray", "pytest"]
+cause = "timeout"
+completeness = "partial"
+measured = { min = 1 }
+plan_size = { min = 64 }
+
+# A test process run out of memory: killed by a signal like armed()'s, both Pending (signal), the run not green.
+[[row]]
+kind = "mutationoom"
+args = ["--full"]
+verdict = "NOT GREEN (incomplete mutants)"
+exit = 1
+versions = ["Python", "cosmic-ray", "pytest"]
+scope = ["calc/core.py"]
+completeness = "partial"
+pending_reasons = { signal = 2, "result lost" = { max = 0 }, "not reached" = { max = 0 } }
+reclassified = ["calc/core.py:34", "calc/core.py:38"]
+[row.statuses]
+Killed = { min = 1 }
+Pending = { min = 2, max = 2 }
