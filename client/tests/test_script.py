@@ -48,6 +48,10 @@ case "$1" in
   rm) if [ -n "${DOCKER_STUB_RM_LOG:-}" ]; then echo "$*" >> "$DOCKER_STUB_RM_LOG"; fi
       # the removal moves a fake cgroup's reading: DOCKER_STUB_RM_PEAK is `<file> <value>`
       if [ -n "${DOCKER_STUB_RM_PEAK:-}" ]; then printf '%s\n' "${DOCKER_STUB_RM_PEAK#* }" > "${DOCKER_STUB_RM_PEAK%% *}"; fi
+      # the signals the removal was started with ignoring (SigIgn of /proc/<pid>/status)
+      if [ -n "${DOCKER_STUB_RM_SIGIGN:-}" ]; then grep SigIgn "/proc/$$/status" >> "$DOCKER_STUB_RM_SIGIGN"; fi
+      # the first removal marks DOCKER_STUB_RM_SLOW and takes a second
+      if [ -n "${DOCKER_STUB_RM_SLOW:-}" ] && ! [ -e "$DOCKER_STUB_RM_SLOW" ]; then : > "$DOCKER_STUB_RM_SLOW"; sleep 1; fi
       if [ -n "${DOCKER_STUB_RM_HANG:-}" ]; then trap '' TERM; sleep 60; fi
       # A tool still at work while its fixture is removed: DOCKER_STUB_TOOL_PID names the file with its pid.
       if [ -n "${DOCKER_STUB_TOOL_PID:-}" ] && [ -s "$DOCKER_STUB_TOOL_PID" ]; then
@@ -1046,6 +1050,66 @@ class ScriptTest(ScriptCase):
         journal = self.journal()
         self.assertEqual([self.label(line) for line in journal].count("final"), 1)
         self.assertEqual((journal[-1][0], journal[-1][2]), ("final", "2500"))
+
+    def two_fixtures_profile(self):
+        profile = self.fixture_profile()
+        profile.fixture.append(Fixture({"name": "cache", "image": "redis:8-alpine", "cpu": 1, "memory_mib": 128,
+                                        "env": {}, "command": [], "ready": [], "ready_timeout_seconds": 5, "init": [],
+                                        "pull": False, "tmpfs": []}))
+        return profile
+
+    def runner_processes(self, session):
+        """The live processes of the runner's session that run its script (the runner's subshells: its watchdogs)."""
+        script = str(self.root / "run.sh").encode()
+        found = []
+        for entry in os.listdir("/proc"):
+            if not entry.isdigit():
+                continue
+            try:
+                stat = Path("/proc/%s/stat" % entry).read_text()
+                cmdline = Path("/proc/%s/cmdline" % entry).read_bytes()
+            except OSError:
+                continue
+            fields = stat.rsplit(")", 1)[1].split()
+            if fields[0] != "Z" and fields[3] == str(session) and script in cmdline.split(b"\0"):
+                found.append(int(entry))
+        return found
+
+    @unittest.skipUnless(os.path.isdir("/proc/self"), "the runner's processes are read from /proc")
+    def test_each_fixture_removal_gets_term_at_its_default_and_leaves_no_watchdog(self):
+        # A removal started by the EXIT trap does not inherit an ignored TERM (the bound's TERM must end it), and
+        # each bound's watchdog is gone when the runner ends: none is left to write the marker or signal a pid later.
+        marker = self.root / "results/fake/seen.txt"
+        process = self.start(self.two_fixtures_profile(), FakeAdapter(0), marker,
+                             {"DOCKER_STUB_RM_SIGIGN": str(self.root / "sigign")})
+        self.assertEqual(process.wait(timeout=HANG_GUARD_SECONDS), 0)
+        self.assertEqual(self.runner_processes(process.pid), [])
+        self.assertEqual(len((self.root / "rm.log").read_text().splitlines()), 2)
+        masks = [int(line.split()[1], 16) for line in (self.root / "sigign").read_text().splitlines()]
+        self.assertEqual(len(masks), 2)
+        for mask in masks:
+            self.assertEqual(mask & (1 << (signal.SIGTERM - 1)), 0)
+            self.assertEqual(mask & (1 << (signal.SIGINT - 1)), 0)
+
+    @unittest.skipUnless(os.path.isdir("/proc/self"), "the runner's processes are read from /proc")
+    def test_a_term_during_the_fixtures_removal_cuts_nothing_short(self):
+        # TERM while the first of two fixtures is removed: both are removed, the final line is the journal's last and
+        # only one, and no watchdog is left.
+        self.fake_cgroup()
+        marker = self.root / "results/fake/seen.txt"
+        slow = self.root / "rm-began"
+        process = self.start(self.two_fixtures_profile(), FakeAdapter(0), marker, {"DOCKER_STUB_RM_SLOW": str(slow)})
+        deadline = time.monotonic() + HANG_GUARD_SECONDS
+        while not slow.exists():
+            self.assertLess(time.monotonic(), deadline, "the removal did not begin")
+            time.sleep(0.05)
+        process.send_signal(signal.SIGTERM)
+        self.assertEqual(process.wait(timeout=HANG_GUARD_SECONDS), 0)
+        self.assertEqual(self.runner_processes(process.pid), [])
+        self.assertEqual(len((self.root / "rm.log").read_text().splitlines()), 2)
+        journal = self.journal()
+        self.assertEqual([self.label(line) for line in journal].count("final"), 1)
+        self.assertEqual(self.label(journal[-1]), "final")
 
     @unittest.skipUnless(os.path.isdir("/proc/self"), "the status is read from /proc")
     def test_the_status_of_the_tool_s_process_tells_a_signal_from_an_exit_code(self):

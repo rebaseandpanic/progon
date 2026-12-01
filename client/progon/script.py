@@ -176,7 +176,7 @@ MEMORY_LINES = [
     "progon_mem_stop_monitor() {",
     '  if [ -n "$progon_mem_pid" ]; then',
     '    kill "$progon_mem_pid" 2>/dev/null',
-    '    wait "$progon_mem_pid" 2>/dev/null',
+    '    progon_wait "$progon_mem_pid"',
     "    progon_mem_pid=",
     "  fi",
     "}",
@@ -225,9 +225,11 @@ MEMORY_LINES = [
     "}",
     "# The EXIT trap, on every end of the script (its end, a failed stage, a stop): the fixtures removed, then the",
     "# journal's final line, so the reading is the one after every other process of the runner; a TERM or INT now",
-    "# changes nothing (the runner is ending), so neither step is cut short.",
+    "# changes nothing (the runner is ending), so neither step is cut short. Caught, not ignored: what the steps start",
+    "# gets TERM and INT at their defaults (an ignored one would be inherited, and a bound's TERM could not end it), and",
+    "# their waits (progon_wait) go on when the trap interrupts them.",
     "progon_on_exit() {",
-    "  trap '' TERM INT",
+    "  trap : TERM INT",
     "  if command -v fixture_cleanup > /dev/null 2>&1; then fixture_cleanup; fi",
     "  progon_mem_final",
     "}",
@@ -235,6 +237,16 @@ MEMORY_LINES = [
 
 # `progon_run CMD...`: CMD in the background, waited for (as run_step does, so a stop acts at once): its exit status.
 PROGON_RUN = [
+    # `progon_wait PID`: `wait PID`, again while a trap only interrupted it (the process still there): its exit status.
+    "progon_wait() {",
+    '  wait "$1" 2>/dev/null',
+    "  progon_wait_rc=$?",
+    '  while [ "$progon_wait_rc" -gt 128 ] && kill -0 "$1" 2>/dev/null; do',
+    '    wait "$1" 2>/dev/null',
+    "    progon_wait_rc=$?",
+    "  done",
+    '  return "$progon_wait_rc"',
+    "}",
     "progon_run() {",
     '  "$@" &',
     "  progon_child=$!",
@@ -254,14 +266,20 @@ PROGON_BOUNDED = [
     '  rm -f "$W/bounded-stopped"',
     '  "$@" &',
     "  progon_child=$!",
-    '  ( sleep "$progon_left"; : > "$W/bounded-stopped"; kill -TERM "$progon_child"; sleep "${progon_kill_after:-2}";'
-    ' kill -KILL "$progon_child" ) >/dev/null 2>&1 &',
+    # The watchdog: a TERM ends it and the `sleep` it waits for, so the caller retires it before it returns. Its
+    # sleep is `$!` from the moment it is started; progon_ws is the `$!` that is not one (inherited, or waited for).
+    "  ( progon_ws=${!:-}; trap 'if [ \"${!:-}\" != \"$progon_ws\" ]; then kill \"$!\" 2>/dev/null; fi; exit 0' TERM",
+    '    sleep "$progon_left" & wait "$!"; progon_ws=$!',
+    '    : > "$W/bounded-stopped"; kill -TERM "$progon_child"',
+    '    sleep "${progon_kill_after:-2}" & wait "$!"; progon_ws=$!',
+    '    kill -KILL "$progon_child" ) >/dev/null 2>&1 &',
     "  progon_killer=$!",
     # Without the shell's own "Terminated" for a stopped command: it would be the last line of the log.
-    '  wait "$progon_child" 2>/dev/null',
+    '  progon_wait "$progon_child"',
     "  progon_rc=$?",
     "  progon_child=",
     '  kill "$progon_killer" 2>/dev/null',
+    '  progon_wait "$progon_killer"',
     '  return "$progon_rc"',
     "}",
 ]
@@ -313,8 +331,10 @@ STOP_LINES = [
     '  if [ -n "${progon_stop_end:-}" ] && [ "$progon_t" -gt $(( progon_stop_end - progon_kill_after )) ]; then'
     " progon_t=$(( progon_stop_end - progon_kill_after )); fi",
     "}",
+    # caught, not ignored, as in progon_on_exit: what the stop starts (the collection, the bounds' watchdogs) gets TERM
+    # and INT at their defaults
     "progon_stop() {",
-    "  trap '' TERM INT",
+    "  trap : TERM INT",
     "  progon_stop_end=$(( $(date +%%s) + %d ))" % STOP_BUDGET_SECONDS,
     "  progon_kill_after=1  # what a stop runs bounded gets 1 s between TERM and KILL: all of it within the budget",
     "  if progon_signal_group TERM; then",
@@ -549,9 +569,9 @@ def generate(profile, adapter, selection, run_id, report_dir, baseline_patch=Non
 
 def _stop_collect_lines(fragment):
     """`progon_stop_collect`, which `progon_stop` calls when a stop ends the test stage: the adapter's stop fragment
-    in the background, bounded by STOP_COLLECT_SECONDS (progon_bounded), with TERM and INT back to their defaults
-    (`progon_stop` ignores them, and a subshell would inherit that: the bound's TERM could not end it). Its output
-    goes to runner.log, as `progon_stop`'s own lines do."""
+    in the background, bounded by STOP_COLLECT_SECONDS (progon_bounded), with TERM and INT at their defaults (`progon_stop` catches
+    them; the collection says so itself as well, so the bound's TERM ends it whatever it inherited). Its output goes
+    to runner.log, as `progon_stop`'s own lines do."""
     if not fragment:
         return ["progon_stop_collect() { :; }"]
     return (["progon_collect_stopped() {", "  trap - TERM INT"] + ["  " + line for line in fragment] + ["}",
