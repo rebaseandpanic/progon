@@ -1121,7 +1121,6 @@ class ScriptTest(ScriptCase):
                 found.append((int(entry), fields[0], int(fields[1]), children))
         return found
 
-    @unittest.skipUnless(os.path.isdir("/proc/self"), "the runner's processes are read from /proc")
     @unittest.skipUnless(os.path.isdir("/proc/self"), "the stop reads the runner's session from /proc")
     def test_the_stop_first_writes_whether_the_tool_s_main_process_had_ended(self):
         # stop.txt: when, and the tool's process: `exited` with a `main` status line, `running` when its handed-over
@@ -1141,6 +1140,7 @@ class ScriptTest(ScriptCase):
                 self.assertRegex(fields[0], r"^[0-9]+$")
                 self.assertEqual(fields[1], expected)
 
+    @unittest.skipUnless(os.path.isdir("/proc/self"), "the runner's processes are read from /proc")
     def test_each_fixture_removal_gets_term_at_its_default_and_leaves_no_watchdog(self):
         # A removal started by the EXIT trap does not inherit an ignored TERM (the bound's TERM must end it), and
         # each bound's watchdog is gone when the runner ends: none is left to write the marker or signal a pid later.
