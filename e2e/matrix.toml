@@ -112,6 +112,8 @@ rows = [
     "mutmut mutation calc.core.x_sign*",
     "mutmut-since mutation --since HEAD",
     "mutmut-since mutation",
+    "mutmut-death mutation --full",
+    "mutmut-death mutationslow --full --timeout 300",
     "python-baseline files --baseline-without e2e/projects/python-baseline/fix.patch",
     "python-baseline unit --baseline-without e2e/projects/python-baseline/fix.patch -- test_page_review.PageReview test_page_review.SharedDoc test_page_review.Diagnostics test_page_review.Labels",
     "php-broken unit",

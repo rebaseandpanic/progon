@@ -1,0 +1,30 @@
+# e2e: mutmut 3.9.0 (a version whose .meta progon reads), client/tests/samples/python-mutation-death: python-mutation
+# with the faults of runs that die (e2e/README.md): probe's mutants end their test process with SIGSEGV; under
+# `mutationslow` (E2E_SLOW_AFTER) every test after the first ones sleeps into mutmut's own timeout, so `--timeout` ends
+# the run on the way and its results come from mutmut's .meta (declared exports).
+schema = 1
+root = "../.."
+
+[[source]]
+repo = "client/tests/samples/python-mutation-death"
+
+[defaults]
+adapter = "mutmut"
+image = "python:latest"
+network = "grant"
+timeout_seconds = 1800
+prepare = [
+    '''v=$(python3 -c 'import platform; print(platform.python_version())') && echo "e2e-version: Python $v"''',
+    '''v=$(python3 -c 'import importlib.metadata as m; print(m.version("mutmut"))') && echo "e2e-version: mutmut $v"''',
+    '''v=$(python3 -c 'import importlib.metadata as m; print(m.version("pytest"))') && echo "e2e-version: pytest $v"''',
+]
+
+[kind.mutation.options]
+install = "python3 -m pip install --user --quiet --disable-pip-version-check --upgrade mutmut==3.9.0 pytest"
+
+# the first tests run, then every test sleeps into mutmut's timeout; one mutant at a time
+[kind.mutationslow]
+env = { E2E_SLOW_AFTER = "40" }
+[kind.mutationslow.options]
+install = "python3 -m pip install --user --quiet --disable-pip-version-check --upgrade mutmut==3.9.0 pytest"
+workers = 1

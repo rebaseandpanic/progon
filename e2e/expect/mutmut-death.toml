@@ -1,0 +1,39 @@
+# mutmut over client/tests/samples/python-mutation-death (calc/core.py): python-mutation's design (e2e/expect/mutmut.toml),
+# plus probe (line 67), whose every mutant makes test_probe end its own test process with SIGSEGV. mutmut reports
+# them as segfault (RuntimeError); SIGSEGV is a signal mutmut never sends (it sends SIGKILL past its CPU limit), so
+# progon makes each Pending, `signal`.
+project = "mutmut-death"
+
+# Test processes ended by SIGSEGV: their mutants Pending (signal), the others measured, the run not green.
+[[row]]
+kind = "mutation"
+args = ["--full"]
+verdict = "NOT GREEN (incomplete mutants)"
+exit = 1
+versions = ["Python", "mutmut 3.9.0", "pytest"]
+killed_names = ["calc.core.x_sign__mutmut_*"]
+killed_lines = ["calc/core.py:11", "calc/core.py:19"]
+timeout_lines = ["calc/core.py:36"]
+survived_lines = ["calc/core.py:10"]
+survived_allowed = ["calc/core.py:2", "calc/core.py:4", "calc/core.py:10", "calc/core.py:12", "calc/core.py:14", "calc/core.py:22", "calc/core.py:28", "calc/core.py:30", "calc/core.py:42", "calc/core.py:43", "calc/core.py:44", "calc/core.py:45", "calc/core.py:62"]
+completeness = "partial"
+pending_reasons = { signal = { min = 1 }, "result lost" = { max = 0 }, "not reached" = { max = 0 } }
+reclassified = ["calc.core.x_probe__mutmut_*"]
+[row.statuses]
+Killed = { min = 1 }
+Survived = { min = 1 }
+CompileError = { max = 0 }
+RuntimeError = { max = 0 }
+
+# --timeout ends the run before `mutmut results`: the results of mutmut's .meta (declared exports), partial. The number
+# measured is not fixed (the VM's pace): at least one; M is mutmut's own plan, the keys of its .meta.
+[[row]]
+kind = "mutationslow"
+args = ["--full", "--timeout", "300"]
+verdict = "TIMEOUT"
+exit = 3
+versions = ["Python", "mutmut 3.9.0", "pytest"]
+cause = "timeout"
+completeness = "partial"
+measured = { min = 1 }
+plan_native = true
