@@ -1318,8 +1318,9 @@ Notes per tool:
   says how many. The session (Cosmic Ray writes each work item's result into it as it goes) is in the run's results
   (`results/cosmic-ray/cosmic-ray-session.sqlite`; with `--full --baseline`, the kept one): a run that died before
   the dump keeps the results the session holds, read from a copy of it (`data partial`; M is the session's work items
-  without those `cr-filter-git` or another filter skipped); a session of another schema or one that cannot be read
-  gives no mutant, only why (`data none`). The runner checks the Cosmic Ray version before the run
+  without those `cr-filter-git` or another filter skipped), only from Cosmic Ray 8.9.0, the version whose session
+  progon reads; a session of another schema or one that cannot be read gives no mutant, only why (`data none`),
+  except the work items whose test runs the attempts name: those are `Pending`, `result lost`, M unknown. The runner checks the Cosmic Ray version before the run
   (`importlib.metadata`): with 8.9.0 and a `test-command` that is a string, progon follows each test run of a work
   item (`results/cosmic-ray/attempts.jsonl`, its start and end with the work item's job id, which progon's copy of the
   local distributor hands to the test command): a test process killed by a signal is `Pending`, `signal`, not

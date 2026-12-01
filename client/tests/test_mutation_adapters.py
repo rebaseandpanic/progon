@@ -175,6 +175,15 @@ class GomutantsSourcesTest(GomutantsPartialCase):
         mutation = self.collect(report)
         self.assertEqual((mutation["completeness"], mutation["done"], mutation["plan_size"]), ("counter", 18, 41))
 
+    def test_with_nothing_kept_on_the_way_and_nothing_left_the_reason_stays(self):
+        report = self.copy(GOMUTANTS_SIGTERM, without=["mutation.json", "gomutants.json", "gomutants-run-cache.json"])
+        (report / "progon-channel.txt").write_text("disabled: gomutants v0.8.0 is not a version whose cache progon "
+                                                   "reads (v0.7.3, v0.7.4)\n")
+        mutation = self.collect(report)
+        self.assertEqual((mutation["completeness"], mutation["mutants"]), ("none", []))
+        self.assertIn("v0.8.0", mutation["incomplete_reason"])
+        self.assertFalse(mutation.get("notes"))  # one line
+
     def test_a_cache_that_changed_while_read_is_partial_with_the_reason(self):
         from progon.adapters.base import Export
         report = self.copy(GOMUTANTS_SIGTERM, without=["mutation.json", "gomutants.json"])
@@ -532,7 +541,9 @@ class SnetChannelStateTest(SnetCase):
         self.assertIn("curl is not in the image", mutation["incomplete_reason"])
         self.assertFalse(mutation.get("notes"))  # the reason is the one line
         (report.parent / "progon" / "mutants.tsv").unlink()
-        self.assertIsNone(self.collect(report))
+        mutation = self.collect(report)  # nothing left but why
+        self.assertEqual((mutation["completeness"], mutation["mutants"]), ("none", []))
+        self.assertIn("curl is not in the image", mutation["incomplete_reason"])
 
 
 class SnetChannelChoiceTest(unittest.TestCase):

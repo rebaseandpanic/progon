@@ -48,7 +48,7 @@ from .. import model
 from .. import since as since_module
 from .. import targets as targets_module
 from ..errors import NothingToMutate, UsageError
-from .base import (CHANNEL_FILE, DISABLED, STATE_FAILED, STATE_OK, changed_inputs, channel_decision, quote,
+from .base import (CHANNEL_FILE, DISABLED, ENABLED, STATE_FAILED, STATE_OK, changed_inputs, channel_decision, quote,
                    resource_text)
 from .mutation import MutationAdapter, initial_failure, status_file, string_option
 
@@ -332,9 +332,16 @@ class CosmicRayAdapter(MutationAdapter):
                 source = "final"
             except ValueError as exc:
                 problems.append(str(exc))
+        decision, reason = channel_decision(report_dir)
+        # the session's schema and statuses are read as Cosmic Ray 8.9.0 writes them: only from that version
+        checked = decision == ENABLED or (decision == DISABLED and not reason.startswith("cosmic-ray "))
         if mutants is None:
             session = next((p for p in (report_dir / SESSION, report_dir.parent / STATE_RESULTS / SESSION)
                             if p.is_file()), None)
+            if session is not None and not checked:
+                problems.append("the session of a Cosmic Ray version progon did not check is not read (%s)"
+                                % (reason or "no version was checked"))
+                session = None
             if session is not None:
                 try:
                     mutants, filtered = read_session(session, prefix)
@@ -364,7 +371,6 @@ class CosmicRayAdapter(MutationAdapter):
             filtered, source, plan_known = 0, "per-mutant", False
             problems.append("the work items are known only by the test runs that started")
         # `not reached` needs a journal of every run: written (the channel not off) and read whole
-        decision, reason = channel_decision(report_dir)
         journal = (decision != DISABLED and (report_dir / ATTEMPTS).is_file()
                    and not any(c.endswith("/" + ATTEMPTS) for c in changed))
         unbound = apply_attempts(mutants, attempts, journal)

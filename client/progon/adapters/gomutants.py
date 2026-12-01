@@ -316,10 +316,15 @@ class GomutantsAdapter(MutationAdapter):
             if any(m["status"] == "Pending" for m in result["mutants"]):
                 result["completeness"] = model.PARTIAL
         if result is None:
+            if decision == DISABLED:
+                # nothing was kept on the way: the line that says why stays with whatever is left
+                problems.append("the run ended before gomutants' reports and its results were not kept on the way "
+                                "(%s)" % reason)
+                notes = [n for n in notes if not n.startswith("gomutants: no result of a mutant is kept")]
             result = read_counter(report_dir.parent / MUTANTS_FILE, problems)
         elif problems and result["completeness"] == model.COMPLETE:
             result["completeness"] = model.PARTIAL
-        if problems:
+        if problems and result is not None and "; ".join(problems) not in (result.get("incomplete_reason") or ""):
             why = "; ".join(problems)
             result["incomplete_reason"] = "; ".join(filter(None, [result.get("incomplete_reason"), why]))
         if result is None:
@@ -562,7 +567,8 @@ def read_counter(path, problems):
             return None
         return model.new_mutation("gomutants", [], model.NONE, "per-mutant", incomplete_reason="; ".join(problems))
     return model.new_mutation("gomutants", [], model.COUNTER, "counter", plan_size=total, done=done,
-                              incomplete_reason="the run ended before gomutants' reports: only its counter is left")
+                              incomplete_reason="; ".join(problems) or "the run ended before gomutants' reports: only "
+                                                                       "its counter is left")
 
 
 def _own_cache(args):

@@ -287,12 +287,15 @@ UNBOUND = "59f0ac828d524b568afcb7678e06c3a9"
 
 
 class PartialCase(unittest.TestCase):
-    def report(self, case, without=(), sql=None):
-        """A copy of a fixture's report directory without the files `without`, its session changed by `sql`."""
+    def report(self, case, without=(), sql=None, channel="enabled"):
+        """A copy of a fixture's report directory without the files `without`, its session changed by `sql`; the
+        channel decision the runner wrote (the fixtures' runs: Cosmic Ray 8.9.0, followed)."""
         directory = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, directory)
         report = directory / "cosmic-ray"
         shutil.copytree(PARTIAL / case, report)
+        if channel is not None:
+            (report / "progon-channel.txt").write_text(channel + "\n")
         for name in without:
             (report / name).unlink()
         if sql:
@@ -409,6 +412,18 @@ class SessionCollectTest(PartialCase):
         (report / "reused.txt").write_text("")  # the run died before carry wrote its count
         mutation = CosmicRayAdapter().collect(report, {}, {"targets": [], "baseline": True})[2]
         self.assertIsNone(mutation["reused"])
+
+    def test_the_session_of_a_version_progon_did_not_check_is_not_read(self):
+        for channel in ("disabled: cosmic-ray 8.10.0 is not a version progon reads on the way (8.9.0)", None):
+            with self.subTest(channel=channel):
+                mutation = self.collect(self.report("signal-and-timeout", without=["dump.jsonl", "attempts.jsonl"],
+                                                    channel=channel))
+                self.assertEqual((mutation["mutants"], mutation["completeness"]), ([], "none"))
+                self.assertIn("did not check", mutation["incomplete_reason"])
+        # 8.9.0 with a test-command progon cannot wrap: the session is read, no run followed
+        mutation = self.collect(self.report("signal-and-timeout", without=["dump.jsonl", "attempts.jsonl"],
+                                            channel="disabled: the test-command of x is not a string progon can wrap"))
+        self.assertEqual(len(mutation["mutants"]), 63)
 
     def test_a_session_that_changed_while_the_server_read_it_is_partial(self):
         report = self.report("signal-and-timeout", without=["attempts.jsonl", "dump.jsonl"])

@@ -587,15 +587,18 @@ class StrykerNetAdapter(MutationAdapter):
                                       "the run ended before Stryker.NET's report" + (
                                           " and its results were not kept on the way (%s)" % reason
                                           if decision == DISABLED else ""))
-            if result is None and broken:
-                result = model.new_mutation("stryker-net", [], model.NONE, "per-mutant", incomplete_reason=broken)
+            if result is None and (broken or decision == DISABLED):
+                # nothing left but why: the report cut off, or results not kept on the way
+                result = model.new_mutation("stryker-net", [], model.NONE, "per-mutant", incomplete_reason=broken or (
+                    "the run ended before Stryker.NET's report and its results were not kept on the way (%s)"
+                    % reason))
             if result is None:
                 return tests, [], None
-            if broken:
+            if broken and broken not in (result.get("incomplete_reason") or ""):
                 result["incomplete_reason"] = "; ".join(filter(None, [broken, result.get("incomplete_reason")]))
                 if result["completeness"] == model.COMPLETE:
                     result["completeness"] = model.PARTIAL
-            if result["completeness"] == model.COUNTER:
+            if result["completeness"] in (model.COUNTER, model.NONE):
                 channel_notes = []  # its reason says why
             mutants = result["mutants"]
         else:
