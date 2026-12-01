@@ -768,7 +768,7 @@ def _in_scope(entry, mutant):
 # -- the tool's own report ------------------------------------------------------------------------------------------
 
 GOMUTANTS_STATUS = {"KILLED": "Killed", "LIVED": "Survived", "NOT COVERED": "NoCoverage", "NOT VIABLE": "CompileError",
-                    "TIMED OUT": "Timeout", "SKIPPED": "Ignored"}
+                    "TIMED OUT": "Timeout", "SKIPPED": "Ignored", "INFRA ERROR": "RuntimeError"}
 # As the mutmut adapter maps its statuses (adapters/mutmut.py): `suspicious` (a slow mutant, or an exit code mutmut
 # has no name for) is not a timeout; a status not in the table is Pending, as the adapter takes it.
 MUTMUT_STATUS = {"killed": "Killed", "survived": "Survived", "no tests": "NoCoverage", "timeout": "Timeout",

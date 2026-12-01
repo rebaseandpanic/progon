@@ -646,6 +646,18 @@ class DeathRowTest(unittest.TestCase):
         self.assertTrue(check.compare_native("stryker-js", report(mutants=self.ours(lost)), self.results,
                                              row(reclassified=["1"])))
 
+    def test_a_gomutants_infra_error_is_a_runtime_error_a_signal_reclassifies(self):
+        # gomutants reports a go test process killed by a signal as INFRA ERROR, its RuntimeError (adapters/gomutants.py)
+        path = self.results / "gomutants" / "gomutants.json"
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps({"files": [{"file_name": "calc.go", "mutations": [
+            {"id": "calc/calc.go:Probe:RETURN_ZERO#1", "status": "INFRA_ERROR", "line": 35, "column": 9}]}]}))
+        probe = mutant("Pending", 35, ident="calc/calc.go:Probe:RETURN_ZERO#1", column=9)
+        self.assertEqual(check.compare_native("gomutants", report(mutants=[dict(probe, pendingReason="signal")]),
+                                              self.results, row(reclassified=["calc/calc.go:35"])), [])
+        self.assertEqual(check.compare_native("gomutants", report(mutants=[dict(probe, status="RuntimeError")]),
+                                              self.results, row()), [])
+
     def test_pending_counts_of_a_counter_or_no_data_are_not_known(self):
         for completeness in ("counter", "none"):
             with self.subTest(completeness=completeness):
