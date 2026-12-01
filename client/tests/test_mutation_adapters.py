@@ -1153,6 +1153,30 @@ class MutmutMetaTest(MutmutMetaCase):
         mutation = self.collect(report, export)
         self.assertIn(("Survived", None), self.counts(mutation))  # results.txt's, not the edited .meta's
 
+    def test_a_results_txt_that_changed_while_read_is_partial(self):
+        report, export = self.run_dir(results=True, marker={"changed": ["results/mutmut/results.txt"]})
+        mutation = self.collect(report, export)
+        self.assertEqual(mutation["completeness"], "partial")
+        self.assertIn("results.txt", mutation["incomplete_reason"])
+
+    def test_an_empty_or_cut_results_txt_gives_way_to_meta(self):
+        text = (MUTMUT_META / "acts-3.9.0" / "results.txt").read_text()
+        for cut in ("", text[:len(text) // 2]):
+            with self.subTest(length=len(cut)):
+                report, export = self.run_dir(results=True)
+                (report / "results.txt").write_text(cut)
+                mutation = self.collect(report, export)
+                self.assertEqual((mutation["plan_size"], mutation["completeness"]), (36, "partial"))
+                self.assertIn("empty or cut", mutation["incomplete_reason"])
+
+    def test_a_selected_mutant_not_checked_in_results_txt_is_result_lost(self):
+        report, export = self.run_dir(results=True)
+        with open(report / "results.txt", "a") as handle:
+            handle.write("    calc.core.x_sign__mutmut_9: not checked\n")
+        mutation = self.collect(report, export)
+        lost = [m for m in mutation["mutants"] if m["id"] == "calc.core.x_sign__mutmut_9"]
+        self.assertEqual([(m["status"], m["pendingReason"]) for m in lost], [("Pending", "result lost")])
+
     def test_without_results_txt_the_exit_codes_of_meta_as_mutmut_maps_them(self):
         mutation = self.collect(*self.run_dir())
         # mutmut 3.9.0 over the sample: -11 and -9 are segfault, -24 timeout, 5 no tests (spike T005's table)

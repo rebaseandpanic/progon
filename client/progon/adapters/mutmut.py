@@ -237,9 +237,25 @@ class MutmutAdapter(MutationAdapter):
         if not results.is_file():
             # the run died before `mutmut results`: what mutmut's .meta files hold, else the counter
             return tests, [], read_meta(report_dir, export, selection)
+        text = results.read_text(errors="replace")
+        rows = [line.strip().rpartition(": ") for line in text.splitlines() if line.strip()]
+        whole = bool(rows) and text.endswith("\n") and all(sep and name and status in STATUSES
+                                                            for name, sep, status in rows)
+        changed = changed_inputs(export, report_dir, [RESULTS])
+        if not whole:
+            # the redirection made the file before mutmut wrote it: empty, or cut, it is not the run's result
+            fallback = read_meta(report_dir, export, selection)
+            if fallback is not None:
+                fallback["incomplete_reason"] = "; ".join(filter(None, [
+                    "mutmut's results.txt is empty or cut", fallback.get("incomplete_reason")]))
+                if fallback["completeness"] == model.COMPLETE:
+                    fallback["completeness"] = model.PARTIAL
+                return tests, [], fallback
         located = {}
         path = report_dir / LOCATED
-        if path.is_file() and path.stat().st_size:
+        if changed_inputs(export, report_dir, [LOCATED]):
+            path = None  # read while the helper wrote it: no place is taken from it
+        if path is not None and path.is_file() and path.stat().st_size:
             try:
                 located = json.loads(path.read_text())
             except ValueError:
@@ -248,9 +264,10 @@ class MutmutAdapter(MutationAdapter):
         mutants = []
         codes = None
         unbound = False
-        for line in results.read_text(errors="replace").splitlines():
-            name, sep, status = line.strip().rpartition(": ")
+        malformed = 0
+        for name, sep, status in rows:
             if not sep or not name:
+                malformed += 1
                 continue
             if status == "not checked" and targets and not _selected(name, targets):
                 continue  # outside the run's names: not selected, rather than not measured
@@ -260,13 +277,19 @@ class MutmutAdapter(MutationAdapter):
                                       "mutmut", mapped or "Pending", info.get("line") or 0,
                                       replacement=info.get("replacement"),
                                       status_reason=None if mapped else "mutmut status %r" % status,
-                                      source_line=info.get("source"))
+                                      source_line=info.get("source"),
+                                      pending_reason="result lost" if (mapped or "Pending") == "Pending" else None)
             if status == "segfault":
                 # a test process ended by a signal: which one, only mutmut's .meta says
                 codes = meta_codes(export) if codes is None else codes
                 unbound = bind_signal(mutant, codes.get(name)) or unbound
             mutants.append(mutant)
         result = {"tool": "mutmut", "mutants": mutants, "bound_kernel_oom": 0, "unbound_signal": unbound}
+        problems = (["changed while it was read: %s" % ", ".join(changed)] if changed else []) + (
+            ["mutmut's results.txt is empty or cut, and no .meta is left to read instead"] if not whole else [])
+        if problems:
+            result.update(completeness=model.PARTIAL, incomplete_reason="; ".join(problems),
+                          unreadable=malformed + (0 if whole else 1))
         since = (selection or {}).get("since")
         if since:
             result.setdefault("notes", [])
