@@ -1143,7 +1143,7 @@ Notes per tool:
   `mutation-report.html`) holds every mutant, one event per mutant tested follows. A run that dies before the JSON
   report keeps those (`results/stryker-net/stryker-net-start.html`, `stryker-net-events.txt`): each Pending mutant
   of the first report takes its event's status; an event cut off is a result lost; M is every mutant of that report
-  but the Ignored. A mutant without its event is `not reached` when the reader held one connection from the start
+  but the Ignored. A mutant without its event is `not reached` when the reader held one answered connection from the start, every event read,
   (Stryker.NET keeps the events until it connects), else, the connection broken or never made, `result lost`, the
   data partial with the reason. R, the results reused, is 0 without `--baseline`; with it R is unknown (Stryker.NET
   does not say which results its baseline gave), and one line says so. Without the channel (no `curl`, another

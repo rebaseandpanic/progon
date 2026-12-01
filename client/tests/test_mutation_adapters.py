@@ -333,7 +333,10 @@ SNET_PLAN = 48
 
 
 class SnetCase(unittest.TestCase):
-    def report(self, fixture=SNET, events="events.sse", json_report=False, log="connect 1\n", start="initial.html"):
+    ANSWERED = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n"  # what curl -D keeps of the answer
+
+    def report(self, fixture=SNET, events="events.sse", json_report=False, log="connect 1\n", start="initial.html",
+               headers=ANSWERED):
         """A results directory of a run: the first HTML report and the events as the runner keeps them."""
         from progon.adapters import stryker_net
         directory = Path(tempfile.mkdtemp())
@@ -346,6 +349,8 @@ class SnetCase(unittest.TestCase):
             shutil.copyfile(fixture / events, report / stryker_net.EVENTS)
         if log is not None:
             (report / stryker_net.CHANNEL_LOG).write_text(log)
+        if headers is not None:
+            (report / stryker_net.CHANNEL_HEADERS).write_text(headers)
         if json_report:
             (report / "stryker" / "reports").mkdir(parents=True)
             shutil.copyfile(fixture / "mutation-report.json", report / "stryker" / "reports" / "mutation-report.json")
@@ -497,6 +502,20 @@ class SnetChannelStateTest(SnetCase):
                 self.assertEqual(pending, {("Pending", "result lost")})
                 self.assertEqual(mutation["completeness"], "partial")
                 self.assertIn("late or broken", mutation["incomplete_reason"])
+
+    def test_a_connection_never_answered_proves_no_channel(self):
+        # `connect` is written before curl starts: a run killed then leaves it with nothing answered
+        mutation = self.collect(self.report(SNET / "channel-drop", headers=None))
+        self.assertEqual({v for v in self.statuses(mutation).values() if v[0] == "Pending"},
+                         {("Pending", "result lost")})
+
+    def test_an_event_that_cannot_be_read_leaves_no_mutant_not_reached(self):
+        report = self.report(SNET / "channel-drop")
+        with open(report / "stryker-net-events.txt", "a") as handle:
+            handle.write("\r\nevent:mutant-tested\r\ndata:{\"mutatorName\":\n\n")  # a whole event, no id
+        mutation = self.collect(report)
+        self.assertEqual({v for v in self.statuses(mutation).values() if v[0] == "Pending"},
+                         {("Pending", "result lost")})
 
     def test_a_broken_channel_of_a_run_that_ended_takes_the_json_report(self):
         mutation = self.collect(self.report(log="connect 1\nexit 0 9\nconnect 19\n", json_report=True))

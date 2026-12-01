@@ -66,6 +66,7 @@ SUPPORTED_VERSIONS = ("4.16.0", "5.2.0")  # dotnet-stryker versions whose channe
 START_HTML = "stryker-net-start.html"
 EVENTS = "stryker-net-events.txt"
 CHANNEL_LOG = "stryker-net-channel.log"  # `connect <epoch>` and `exit <curl status> <epoch>` per connection
+CHANNEL_HEADERS = "stryker-net-channel.headers"  # the headers of the events' response (curl -D)
 HTML_DEFAULT_NAME = "mutation-report"
 REPORTER_OPTION = ("--reporter", "-r")
 OPEN_REPORT_OPTION = ("--open-report", "-o")
@@ -679,7 +680,8 @@ def channel_lines(profile, selection, ctx, output):
     if refused:
         return lines + ["printf '%%s\\n' %s > %s" % (quote(["disabled: " + refused]), quote([channel]))]
     html = "%s/reports/%s.html" % (output, config.get("report_file_name") or HTML_DEFAULT_NAME)
-    start, events, log = (ctx.report_dir + "/" + name for name in (START_HTML, EVENTS, CHANNEL_LOG))
+    start, events, log, headers = (ctx.report_dir + "/" + name for name in (START_HTML, EVENTS, CHANNEL_LOG,
+                                                                             CHANNEL_HEADERS))
     versions = "|".join(SUPPORTED_VERSIONS)
     return lines + [
         'progon_snet_version=$(dotnet tool list --local 2>/dev/null | awk \'$1 == "dotnet-stryker" { print $2; exit }\')',
@@ -703,7 +705,9 @@ def channel_lines(profile, selection, ctx, output):
         '      done',
         '      while :; do',
         '        printf \'connect %%s\\n\' "$(date -u +%%s)" >> %s' % quote([log]),
-        '        curl -sN "http://localhost:$progon_port/" >> %s 2>/dev/null &' % quote([events]),
+        # -D: the response's headers as they come, the proof the reader was answered
+        '        curl -sN -D %s "http://localhost:$progon_port/" >> %s 2>/dev/null &' % (quote([headers]),
+                                                                                       quote([events])),
         '        echo $! > "$W/progon-curl.pid"',
         '        wait $!',
         '        printf \'exit %%s %%s\\n\' "$?" "$(date -u +%%s)" >> %s' % quote([log]),
@@ -762,16 +766,19 @@ def _start_report(path):
     return document
 
 
-def channel_whole(path):
+def channel_whole(path, headers):
     """Whether the reader of the events held one connection from its start to the end of the run: exactly one
     `connect` and no `exit` (curl ended while Stryker.NET still sent; a reconnection may miss the event that was on
-    its way). Stryker.NET keeps the events until a reader connects, so a late connection loses none. No log: the
-    reader never connected."""
+    its way), and the server answered it (`headers`: a 2xx status line; `connect` is written before curl starts).
+    Stryker.NET keeps the events until a reader connects, so a late connection loses none. No log: the reader never
+    connected."""
     try:
         lines = Path(path).read_text(encoding="utf-8", errors="replace").split()
+        status = Path(headers).read_text(encoding="utf-8", errors="replace").split(None, 2)
     except OSError:
         return False
-    return lines.count("connect") == 1 and "exit" not in lines
+    answered = len(status) >= 2 and status[0].startswith("HTTP/") and status[1].startswith("2")
+    return answered and lines.count("connect") == 1 and "exit" not in lines
 
 
 def read_counter(path, reason):
@@ -799,7 +806,7 @@ def read_live(report_dir, export):
     except (OSError, ValueError) as exc:
         return model.new_mutation("stryker-net", [], model.NONE, "per-mutant",
                                   incomplete_reason="the first HTML report cannot be read: %s" % exc)
-    changed = changed_inputs(export, report_dir, [START_HTML, EVENTS, CHANNEL_LOG])
+    changed = changed_inputs(export, report_dir, [START_HTML, EVENTS, CHANNEL_LOG, CHANNEL_HEADERS])
     if changed:
         # read while the runner still wrote them: what they hold is not known to be whole
         problems.append("changed while it was read: %s" % ", ".join(changed))
@@ -830,7 +837,8 @@ def read_live(report_dir, export):
     if not any(m["status"] == "Pending" for m in mutants):
         problems.append("the JSON report is missing: read from the last HTML report")
     # a connection log read while it changed does not show the channel whole
-    whole = channel_whole(report_dir / CHANNEL_LOG) and not changed
+    # an event that could not be read, its mutant not known, may be any mutant's: no gap can be ruled out then
+    whole = channel_whole(report_dir / CHANNEL_LOG, report_dir / CHANNEL_HEADERS) and not changed and not unreadable
     if not whole:
         problems.append("the channel of events was late or broken: a mutant without its event may have been tested")
     for mutant in mutants:
