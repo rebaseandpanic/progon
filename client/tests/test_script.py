@@ -978,7 +978,7 @@ class ScriptTest(ScriptCase):
                 self.fake_cgroup()
                 profile = Profile()
                 if name == "env":
-                    profile.env = {"C": str(self.root / "elsewhere")}
+                    profile.env = dict(Profile.env, C=str(self.root / "elsewhere"))
                 else:
                     profile.prepare = ["printf 'C=%s\\n' >> \"$PROGON_ENV\"" % (self.root / "elsewhere")]
                 code, _ = self.run_script(profile, FakeAdapter(0))
