@@ -1093,9 +1093,8 @@ class ScriptTest(ScriptCase):
         self.assertEqual(len((self.root / "rm.log").read_text().splitlines()), 2)
         masks = [int(line.split()[1], 16) for line in (self.root / "sigign").read_text().splitlines()]
         self.assertEqual(len(masks), 2)
-        for mask in masks:
+        for mask in masks:  # TERM, the bound's signal (INT is ignored by every background command of sh: POSIX)
             self.assertEqual(mask & (1 << (signal.SIGTERM - 1)), 0)
-            self.assertEqual(mask & (1 << (signal.SIGINT - 1)), 0)
 
     @unittest.skipUnless(os.path.isdir("/proc/self"), "the runner's processes are read from /proc")
     def test_a_term_during_the_fixtures_removal_cuts_nothing_short(self):
