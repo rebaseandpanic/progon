@@ -41,7 +41,8 @@ def read_stop(progon_dir):
 
 
 def read_tool_status(progon_dir):
-    """The raw status of the tool's process: (kind, value) of the last `main` line, else of the last line; kind is
+    """The raw status of the tool's process: (kind, value) of the last `main` line, else of the last line of an
+    earlier phase that did not end with 0 (one that did says nothing of the tool's end); kind is
     `exit`, `signal` or `unknown`. None without a status file."""
     try:
         lines = (Path(progon_dir) / (EXIT_FILE + STATUS_SUFFIX)).read_text(errors="replace").splitlines()
@@ -49,10 +50,13 @@ def read_tool_status(progon_dir):
         return None
     rows = [line.split("\t") for line in lines]
     rows = [row for row in rows if len(row) >= 3 and row[1] in ("exit", "signal", "unknown")]
+    main = [row for row in rows if row[0] == MAIN_PHASE]
+    # without a `main` line, an earlier phase that ended with 0 (Cosmic Ray's baseline) says nothing of how the tool
+    # ended: the main phase may have been running when the runner died
+    rows = main or [row for row in rows if (row[1], row[2]) != ("exit", "0")]
     if not rows:
         return None
-    main = [row for row in rows if row[0] == MAIN_PHASE]
-    row = (main or rows)[-1]
+    row = rows[-1]
     return row[1], row[2]
 
 

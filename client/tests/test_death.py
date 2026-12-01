@@ -165,6 +165,20 @@ class FilesTest(unittest.TestCase):
         self.assertEqual(death.read_tool_status(self.progon), ("signal", "9"))
         self.assertEqual(death.read_tool_exit(self.progon), "137")
 
+    def test_an_earlier_phase_that_ended_with_0_is_no_end_of_the_tool(self):
+        # Cosmic Ray's baseline ended, its exec (main) was running when the container was killed: its end is not known
+        (self.progon / "test-exit.status").write_text("baseline\texit\t0\t1700000001\n")
+        self.assertIsNone(death.read_tool_status(self.progon))
+        died = decide("exited", stop=None, tool_status=death.read_tool_status(self.progon), container_exit=137,
+                      test_done=None, open_stage=True)
+        self.assertEqual(died["cause"], "undetermined (exit 137)")
+        # an earlier phase that failed or died is the tool's end (its main phase never ran)
+        for line, status in (("baseline\tsignal\t9\t1700000001\n", ("signal", "9")),
+                             ("baseline\texit\t2\t1700000001\n", ("exit", "2"))):
+            with self.subTest(line=line):
+                (self.progon / "test-exit.status").write_text(line)
+                self.assertEqual(death.read_tool_status(self.progon), status)
+
     def test_missing_or_cut_files_are_unknown(self):
         self.assertEqual((death.read_stop(self.progon), death.read_tool_status(self.progon),
                           death.read_tool_exit(self.progon)), (None, None, None))
