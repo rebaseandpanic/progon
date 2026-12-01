@@ -212,7 +212,9 @@ def summary_lines(report):
         uncovered = since_uncovered(meta.get("since_files"), mutation["mutants"])
         if uncovered:
             lines.append(uncovered)
-        if none_ran(mutation["mutants"]):
+        if none_ran(mutation["mutants"]) and model.completeness(mutation) == model.COMPLETE:
+            # why none ran, only from complete data: a counter or no data lists no mutant, and a Pending one of
+            # incomplete data may have run (its result lost, its tests killed)
             lines.append(unmeasured_reason(mutation["mutants"]))
         lines += mutation.get("notes") or []
         warning = timeout_warning(mutation["mutants"])

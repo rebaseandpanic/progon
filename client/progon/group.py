@@ -192,7 +192,7 @@ def summary_lines(group, parts):
         if len(measured) < len(parts):
             text = text.replace("mutation:", "mutation (%d of %d parts):" % (len(measured), len(parts)), 1)
         lines.append(text)
-        if none_ran(mutants):
+        if none_ran(mutants) and aggregate["completeness"] == model.COMPLETE:
             lines.append(unmeasured_reason(mutants))
         for part in measured:
             lines += ["part %d: %s" % (part.number, note) for note in part.report["mutation"].get("notes") or []]

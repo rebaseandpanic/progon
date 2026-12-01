@@ -173,6 +173,18 @@ class PartialResultLineTest(unittest.TestCase):
         line = next(l for l in summary_lines(self.died(nothing))[0] if l.startswith("mutation:"))
         self.assertEqual((labelled(line, "measured"), labelled(line, "of"), labelled(line, "data")), ("?", "?", "none"))
 
+    def test_a_counter_no_data_or_pending_killed_tests_make_up_no_reason_why_none_ran(self):
+        # no list of mutants is no "the tool generated 0 mutants"; a Pending mutant whose tests died did run
+        cases = [model.new_mutation("t", [], model.COUNTER, "counter", plan_size=8, done=3),
+                 model.new_mutation("t", [], model.NONE, "final")]
+        cases += [model.new_mutation("t", [model.new_mutant("m", "a.go", "X", "Pending", 1, pending_reason=reason)],
+                                     model.PARTIAL, "per-mutant", plan_size=1)
+                  for reason in ("memory", "signal", "result lost")]
+        for mutation in cases:
+            with self.subTest(completeness=mutation["completeness"], mutants=len(mutation["mutants"])):
+                lines = summary_lines(self.died(mutation))[0]
+                self.assertFalse([l for l in lines if l.startswith("no mutant measured:")], lines)
+
     def test_a_run_that_died_before_its_first_attempt(self):
         # the plan written: N = 0 of a known M; not written: M is not known
         for plan_size, of in ((5, "5"), (None, "?")):

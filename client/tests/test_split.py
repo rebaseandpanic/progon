@@ -362,6 +362,15 @@ class GroupCountsTest(unittest.TestCase):
         self.assertTrue(any("runner memory" in l and "memory kills" in l for l in part2), lines)
         self.assertFalse([l for l in lines if l.startswith("part 1: ") and ("cause of death" in l or "memory" in l)])
 
+    def test_a_group_of_counters_makes_up_no_reason_why_none_ran(self):
+        self.add_part(model.new_mutation("t", [], model.COUNTER, "counter", plan_size=4, done=2))
+        self.add_part(model.new_mutation("t", [], model.NONE, "final"))
+
+        class Config:
+            runs_dir = self.runs
+        lines, _ = group.summary_lines(self.info, group.parts_of(Config, self.info))
+        self.assertFalse([l for l in lines if l.startswith("no mutant measured:")], lines)
+
     def test_a_group_still_going_never_says_no_survivors(self):
         self.add_part(self.per_mutant(["Killed"], 1, model.COMPLETE))
         self.add_part(finished=False)
