@@ -109,6 +109,9 @@ or left for the next command, nothing when there is none; stdout (a `--json` doc
    10:12, next probe 10:27 UTC`) or that gave no reply to `acquire` (`vm1 did not
    answer acquire; ran on vm2 (the grant it made on vm1 is released)`); see
    [docs/configuration.md](docs/configuration.md#unreachable-vms), "Unreachable VMs". A green run's summary is at most about ten lines.
+   A mutation run that ended before its tool (stopped, or its runner died) also has its cause of death in
+   `report.json` (`meta.death`: `timeout`, `cancelled`, `stopped by the broker`, `tool killed by signal <N>`,
+   `undetermined (exit <code>)`, with what went with it; [docs/model.md](docs/model.md)).
 3. **Details on request**: `progon show <run> <test>` prints the assertion
    lines, the stack of the test's own goroutine or thread for a panic or a
    timeout, and the last output lines. `--failed` shows every failure that way.

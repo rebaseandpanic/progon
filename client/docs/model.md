@@ -110,6 +110,17 @@ finished_at}`. `cause` is one of `timeout`, `cancelled`, `stopped by the broker`
 tool's exit code, `tool_status` the raw status of its process (`exit <code>`, `signal <N>`), `container_exit` the
 runner container's exit code, `finished_at` when it ended; each one is `unknown` when the run could not establish it.
 
+A mutation run has `meta.death` when the client stopped it (timeout, cancel, a broker refusal with
+`broker_refusal = "fail"`) or its runner ended during the test stage. The main cause: the client's stop, when the
+server confirmed it and the stop found the tool still running (`progon/stop.txt`, which the runner's stop writes first:
+`<epoch>\t<running|exited>`, "exited" when the tool's process had ended), the tool had ended with 0, or the test stage
+had ended (a timeout or cancel after the tests is still `timeout` or `cancelled`). Otherwise, when the tool died first
+(a signal, a non-zero exit), the stop found nothing, or its outcome is not known (no answer to `stop`), the cause is the
+tool's end, and the stop is an observation. The tool's end is `tool killed by signal <N>` only from its process's wait
+status, never from an exit code of 128+N; else `undetermined (exit <code>)`, the tool's exit code, else the
+container's. No cause names memory without a proven victim: a kernel OOM kill seen in the run is the observation
+`processes killed for memory`. The verdict and the exit code do not change.
+
 `meta.runner_memory`, the runner's memory journal (below, `memory.tsv`) read back: `{state, peak, limit, oom_kills,
 oom_kills_test}`. `state` is `final` (the reading after every process of the runner was stopped), `last_known` (the
 runner died before that: the last reading it wrote), `unavailable` (the journal was begun, no reading was written) or

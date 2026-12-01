@@ -19,7 +19,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import VERSION, archive, debts, diagnostics, model, policy, reach, script, server, state, store
+from . import VERSION, archive, death, debts, diagnostics, model, policy, reach, script, server, state, store
 from . import since as since_module
 from .adapters import get_adapter
 from .adapters.base import Export
@@ -310,7 +310,9 @@ def new_outcome():
             "containers_dropped": False,
             # The server's own count of OOM-killed containers of the grant and the latest one's name; None from a
             # server without them (progon-server older than the fields).
-            "oom_total": None, "last_oom": None}
+            "oom_total": None, "last_oom": None,
+            # The client's stop: confirmed by the server; when the container ended, as a wait after it said.
+            "stop_confirmed": False, "finished_at": None}
 
 
 def _error(stage, reason):
@@ -612,7 +614,7 @@ def _follow(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, sta
             break
         problems = []
         try:
-            reply = grant.wait(min(interval, remaining), interrupt=interrupted)
+            reply = grant.wait(max(1, min(interval, remaining)), interrupt=interrupted)
             failures = 0
         except server.Interrupted:
             continue
@@ -632,6 +634,7 @@ def _follow(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, sta
             outcome["run_state"] = "exited"
             outcome["container_exit"] = reply.get("exit_code")
             outcome["oom_killed"] = bool(reply.get("oom_killed"))
+            outcome["finished_at"] = reply.get("finished_at")
             break
         files, problem = snapshot(grant)
         live = None
@@ -707,10 +710,22 @@ def _live_errors(run_dir, problems):
 
 
 def _stop(grant, outcome):
+    """Stop the runner; whether the server confirmed it, and the container's end as `wait --seconds 0` then says
+    (death.py: a lost answer leaves them unknown)."""
     try:
         grant.stop()
+        outcome["stop_confirmed"] = True
     except server.ServerError as exc:
         outcome["error"] = outcome["error"] or _server_error("collection", exc)
+        return
+    try:
+        reply = grant.wait(0)
+    except server.ServerError:
+        return
+    if reply.get("state") == "exited":
+        outcome["container_exit"] = reply.get("exit_code")
+        outcome["finished_at"] = reply.get("finished_at")
+        outcome["oom_killed"] = outcome["oom_killed"] or bool(reply.get("oom_killed"))
 
 
 RELEASE_FAILED = "release failed:"
@@ -904,6 +919,16 @@ def _finalize_results(report, run_dir, plan, adapter, outcome, cancelled, activi
     export, export_meta = _export(run_dir, outcome)
     if export_meta is not None:
         report["meta"]["export"] = export_meta
+    if adapter.kind == "mutation":
+        progon_dir = results / "progon"
+        test = runner_stages.get("test")
+        died = death.decide(outcome["run_state"], outcome.get("stop_confirmed"), death.read_stop(progon_dir),
+                            death.read_tool_status(progon_dir), death.read_tool_exit(progon_dir),
+                            outcome["container_exit"], None if test is None else test["status"] == "done",
+                            bool(outcome["oom_killed"] or outcome["oom_containers"] or outcome.get("oom_total")),
+                            outcome.get("finished_at"))
+        if died is not None:
+            report["meta"]["death"] = died
     # A mutation tool's results are read whenever the results came, whatever stage the runner reached: what the tool
     # wrote on the way is the partial result of a run that died.
     mutation_results = adapter.kind == "mutation" and outcome.get("results_whole")

@@ -1,0 +1,102 @@
+"""Why a mutation run ended before its tool (docs/model.md, "Cause of death").
+
+A closed list of causes and one rule to pick the main one; what else is known goes into `observations`. Only facts
+count: the client's own stop (asked, and whether the server confirmed it), what the runner wrote when the stop reached
+it (`progon/stop.txt`: when, and whether the tool's process had ended), the raw status of the tool's process
+(`<exit file>.status`), and the exit codes. A second-resolution time never orders two events, and 128+N is no signal.
+The verdict and the exit code stay as `summary.verdict` decides them.
+"""
+
+from pathlib import Path
+
+from . import model
+
+TIMEOUT = "timeout"
+CANCELLED = "cancelled"
+BROKER = "stopped by the broker"
+STOP_CAUSES = {"timeout": TIMEOUT, "interrupted": CANCELLED, "broker_refused": BROKER}
+MEMORY_OBSERVATION = "processes killed for memory"
+
+STOP_FILE = "stop.txt"  # under results/progon: `<epoch>\t<running|exited>`, written first by the runner's stop trap
+EXIT_FILE = "test-exit"  # under results/progon: the tool's exit code; `.status`: its process's raw status per phase
+STATUS_SUFFIX = ".status"
+MAIN_PHASE = "main"
+
+
+def read_stop(progon_dir):
+    """(epoch, tool_ended) from stop.txt, or None when the runner wrote none (the stop did not reach it)."""
+    try:
+        fields = (Path(progon_dir) / STOP_FILE).read_text(errors="replace").split()
+    except OSError:
+        return None
+    if len(fields) != 2 or fields[1] not in ("running", "exited"):
+        return None
+    return fields[0], fields[1] == "exited"
+
+
+def read_tool_status(progon_dir):
+    """The raw status of the tool's process: (kind, value) of the last `main` line, else of the last line; kind is
+    `exit`, `signal` or `unknown`. None without a status file."""
+    try:
+        lines = (Path(progon_dir) / (EXIT_FILE + STATUS_SUFFIX)).read_text(errors="replace").splitlines()
+    except OSError:
+        return None
+    rows = [line.split("\t") for line in lines]
+    rows = [row for row in rows if len(row) >= 3 and row[1] in ("exit", "signal", "unknown")]
+    if not rows:
+        return None
+    main = [row for row in rows if row[0] == MAIN_PHASE]
+    row = (main or rows)[-1]
+    return row[1], row[2]
+
+
+def read_tool_exit(progon_dir):
+    try:
+        value = (Path(progon_dir) / EXIT_FILE).read_text(errors="replace").strip()
+    except OSError:
+        return None
+    return value or None
+
+
+def decide(run_state, stop_confirmed, stop, tool_status, tool_exit, container_exit, test_done, oom_seen,
+           finished_at=None):
+    """meta.death, or None when the run did not end before its tool.
+
+    `run_state`: how the client's wait ended (`timeout`, `interrupted`, `broker_refused`, `exited`); `stop_confirmed`:
+    the server answered the stop (False: the answer was lost or refused); `stop`: read_stop; `tool_status`:
+    read_tool_status; `tool_exit`: read_tool_exit; `test_done`: the test stage ended; `oom_seen`: a kernel OOM kill was
+    seen in the run (no victim proven)."""
+    requested = STOP_CAUSES.get(run_state)
+    if requested is None and (run_state != "exited" or test_done is not False):
+        return None  # the runner ended its tests itself, or never began them: no death of the tool to explain
+    observations = []
+    tool_death = _tool_death(tool_status, tool_exit, container_exit)
+    if requested is not None:
+        stop_first = stop_confirmed and (
+            test_done or (stop is not None and not stop[1])
+            or (stop is not None and tool_status == ("exit", "0")))
+        if stop_first:
+            cause = requested
+        else:
+            cause = tool_death
+            observations.append("stop requested (%s)%s" % (requested, "" if stop_confirmed else ", its outcome unknown"))
+    else:
+        cause = tool_death
+    if oom_seen:
+        observations.append(MEMORY_OBSERVATION)
+    return model.new_death(
+        cause, observations,
+        tool_exit=tool_exit if tool_exit is not None else model.UNKNOWN,
+        tool_status="%s %s" % tool_status if tool_status and tool_status[0] != "unknown" else model.UNKNOWN,
+        container_exit=container_exit if container_exit is not None else model.UNKNOWN,
+        finished_at=finished_at or model.UNKNOWN)
+
+
+def _tool_death(tool_status, tool_exit, container_exit):
+    """The cause by the tool's own end: a signal only from its process's wait status, never from 128+N."""
+    if tool_status is not None and tool_status[0] == "signal":
+        return "tool killed by signal %s" % tool_status[1]
+    if tool_status is not None and tool_status[0] == "exit":
+        return "undetermined (exit %s)" % tool_status[1]
+    code = tool_exit if tool_exit is not None else container_exit
+    return "undetermined (exit %s)" % (code if code is not None else model.UNKNOWN)

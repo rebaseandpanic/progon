@@ -397,7 +397,8 @@ class Grant:
         return self._call("start", stdin=json.dumps(runner, sort_keys=True).encode())
 
     def wait(self, seconds, interrupt=None):
-        seconds = max(1, min(int(seconds), WAIT_MAX_SECONDS))
+        """`wait --seconds S`: 0 answers at once (the state after a stop)."""
+        seconds = max(0, min(int(seconds), WAIT_MAX_SECONDS))
         return self._call("wait", ["--seconds", str(seconds)], interrupt=interrupt, timeout=seconds + WAIT_SLACK)
 
     def live(self, files, max_bytes):

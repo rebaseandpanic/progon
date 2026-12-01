@@ -342,6 +342,15 @@ STOP_LINES = [
     # and INT at their defaults
     "progon_stop() {",
     "  trap : TERM INT",
+    # First of all, what the stop found (death.py): when, and whether the tool's process had ended (a `main` line of
+    # its status file; a `baseline` line while `main` runs is no end)
+    "  progon_stop_tool=running",
+    '  if [ -f "$P/test-exit.status" ]; then',
+    '    while IFS=\'\t\' read -r progon_stop_phase progon_stop_rest; do',
+    '      if [ "$progon_stop_phase" = main ]; then progon_stop_tool=exited; fi',
+    '    done < "$P/test-exit.status"',
+    "  fi",
+    "  printf '%s\\t%s\\n' \"$(date +%s)\" \"$progon_stop_tool\" > \"$P/stop.txt\" 2>/dev/null",
     "  progon_stop_end=$(( $(date +%%s) + %d ))" % STOP_BUDGET_SECONDS,
     "  progon_kill_after=1  # what a stop runs bounded gets 1 s between TERM and KILL: all of it within the budget",
     "  if progon_signal_group TERM; then",
