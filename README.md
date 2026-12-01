@@ -127,7 +127,7 @@ A failed test adds one line, `FAIL <suite> <test>: <first assertion line>`, and
 - Mutation on the diff by default (to the main branch, or `--since REF`; `--full` for everything), split across
   VMs (`--split N|auto`) with one combined score
 - A mutation run that dies (timeout, cancel, a killed runner) keeps what its tool measured: `measured N of M`, the
-  data's completeness and the cause of death, never green; a mutant whose tests are proven to have died of a signal
+  data's completeness and the cause of death, never green while data is missing; a mutant whose tests are proven to have died of a signal
   is not counted as killed, and kills no evidence binds to a mutant are flagged
 - `--baseline-without fix.patch`: proves the new tests fail without the fix
 - Profile and targets checked before any VM is used (`progon check`)

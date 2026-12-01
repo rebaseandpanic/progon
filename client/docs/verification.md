@@ -106,17 +106,21 @@ That process is the tool for Cosmic Ray, gomutants and mutmut; for StrykerJS (`n
 a launcher, and `<tool pid>` is its child that runs Stryker (`/proc/<pid>/cmdline`). Killing only the launcher leaves
 the tool running to its own report: the run is then complete, with the launcher's death as its cause.
 
-Make the step after the live line shows the first mutants measured (`done K of M`, K > 0). Then
-`progon show <run> --json` and the summary give what is checked in every cell: the line `cause of death: ...`
-(`meta.death.cause`), `mutation: measured N of M ...` with N and M by the definitions of
-[model.md](model.md) ("Partial results"), the data's completeness, and the verdict (never GREEN). The tool's own
+Make the step once the tool has measured mutants: for Cosmic Ray, gomutants, StrykerJS and Stryker.NET when the
+live line shows them (`done K of M`, K > 0); mutmut writes no live counter before its end, so for it when a key of a
+`.meta` under `mutants/` in the container has an exit code (`docker exec <container> grep -l '": [0-9-]' -r
+/work/repo/mutants`), about a minute into its test stage. Then `progon show <run> --json` and the summary give what
+is checked in every cell: the line `cause of death: ...` (`meta.death.cause`), `mutation: measured N of M ...` with N
+and M by the definitions of [model.md](model.md) ("Partial results"), the data's completeness, and the verdict: not
+GREEN when the data is partial (a run whose tool lived on to its own report is complete, and may be GREEN with the
+cause it saw). The tool's own
 files of the same run (cosmic-ray's session, gomutants' cache, mutmut's `.meta`, StrykerJS's events, Stryker.NET's
 events) are the reference for N: every mutant they hold measured is measured in the report, with its status.
 
 | Way of dying | Step | Expected cause | Also observed |
 |---|---|---|---|
-| the tool's process killed by a signal | `docker exec <container> kill -9 <tool pid>` | `tool killed by signal 9` (from the process's own wait status); without one, `undetermined (exit N)` | partial data; nothing of the tool's later mutants |
-| the tool's process killed for memory, the runner alive | `docker exec <container> sh -c 'echo 1000 > /proc/<tool pid>/oom_score_adj'`, then `docker exec <container> sh -c 'head -c 64G /dev/zero \| tail'` (`tail` holds a line with no end until the cgroup's limit) | `tool killed by signal 9` | the observation `processes killed for memory`; the memory line `runner memory: peak X of Y, K process(es) killed for memory`; no mutant `Pending`, `memory` without evidence bound to its own attempt, and no cause says memory (no evidence names the kernel's victim) |
+| the tool's process killed by a signal | `docker exec <container> kill -9 <tool pid>` | by the status of the process progon started: `tool killed by signal 9` when that is the tool (Cosmic Ray, gomutants, mutmut); under a launcher, which passes the end on as an exit code (Stryker.NET's `dotnet`), `undetermined (exit 137)`; killing only a launcher (StrykerJS's `npx`) leaves Stryker to its own report: complete data with `tool killed by signal 9` | partial data, nothing of the tool's later mutants (but the launcher case) |
+| the tool's process killed for memory, the runner alive | `docker exec <container> sh -c 'echo 1000 > /proc/<tool pid>/oom_score_adj'`, then `docker exec <container> sh -c 'head -c 64G /dev/zero \| tail'` (`tail` holds a line with no end until the cgroup's limit) | as above by the started process's status: `tool killed by signal 9`, under Stryker.NET's launcher `undetermined (exit 137)` | the observation `processes killed for memory`; the memory line `runner memory: peak X of Y, K process(es) killed for memory`; no mutant `Pending`, `memory` without evidence bound to its own attempt, and no cause says memory (no evidence names the kernel's victim) |
 | `docker kill` of the container | `docker kill <container>` | `undetermined (exit 137)` | the memory line `runner memory: last known peak X of Y` (no count of kills), or `memory measurement unavailable` |
 | OOM of the container (its PID 1) | `docker exec <container> sh -c 'echo 1000 > /proc/1/oom_score_adj'`, then the `head \| tail` above | `undetermined (exit N)` | `processes killed for memory` when the journal saw the kill; a runner that died at once: its last known peak and limit, no count of kills |
 | cancel | `progon cancel <run>` | `cancelled` | the stop's observation when the tool had ended first |
@@ -148,20 +152,26 @@ Check each root with `python3 <root>/bin/progon-server.pyz hello --protocol 1` (
 
 | Check | Run | Expected |
 |---|---|---|
-| a new client, the old server | the `mutationslow` runs of mutmut and StrykerJS with `--timeout`, `vm.root` the old server's root | no `.progon-export/` under the run's `results/`; data `counter` (done K of M); mutmut's reason says the server does not take declared exports; the run is otherwise as before |
+| a new client, the old server | the `mutationslow` runs of mutmut and StrykerJS with `--timeout`, `vm.root` the old server's root | no `.progon-export/` under the run's `results/`; StrykerJS: data `counter` (done K of M); mutmut: data `counter` only when its live counter was written, else `none`, its reason saying the server does not take declared exports; the run is otherwise as before |
 | the latest released client, the new server | the client of the latest release (`progon version` names it) against the new server's root, any mutation row | an ordinary run; no `.progon-export/` under its `results/` |
 | a mixed pool | `vm.hosts` of both VMs, the root they share, the same runs a few times, `--quota-wait` so both VMs take runs | each run as its VM's server decides (the grant's `features`): `.progon-export/` and per-mutant partial data on the new server's VM, the counter on the old one's; the VM is named by the run's first lines |
 
 ### State after a run killed for memory (SC-009)
 
-cosmic-ray and Stryker.NET, `--full --baseline` twice without `--fresh`, the first with a test process killed for
-memory that no evidence binds to a mutant (the memory step above on a test process, the tool going on):
+cosmic-ray and Stryker.NET, three `--full --baseline` runs of one project and kind without `--fresh` (the kept
+state is per project and kind): the first makes the state, the second has a kill for memory that no evidence binds
+to a mutant, the third has none. The unbound kill: the memory step above on a test process of the tool, the tool
+going on; or, reproducibly, a process the profile's last `prepare` step leaves behind, which a few seconds into the
+test stage raises its own `oom_score_adj` and fills the memory (`(sleep 8; echo 1000 > /proc/self/oom_score_adj; head
+-c 64G /dev/zero | tail) > /dev/null 2>&1 &`): the kernel kills it, a process of no mutant. A sample whose own fault
+runs a test host out of memory (`stryker-net-oom`) kills for memory in every run and never keeps state.
 
-1. Before the first run, note the size and time of the kept files under `<home>/state/<project>/<kind>/`
-   (cosmic-ray's session and its files list, Stryker.NET's `stryker-net-baseline.json`), or that there are none.
-2. The first run: the warning `Killed/Timeout results may be affected by memory kills`, one line per file `<file>:
+1. After the first run, note the size and time of the kept files under `<home>/state/<project>/<kind>/`
+   (cosmic-ray's session and its files list, Stryker.NET's `stryker-net-baseline.json`).
+2. The second run: the warning `Killed/Timeout results may be affected by memory kills`, one line per file `<file>:
    not kept, processes were killed for memory during the mutations without evidence bound to a mutant`, the kept
-   files unchanged.
-3. The second run, without memory kills: it starts from the file noted in step 1 (the same size and time before it),
-   and a mutant that was `Pending` in the first run is measured again: its status in the second report is the tool's
-   own, not a reused one (cosmic-ray: tested in this session; Stryker.NET: not `Result based on previous run`).
+   files the same as after step 1.
+3. The third run starts from the state of the first: the files of step 1 are restored, and what it reuses can only
+   come from them (cosmic-ray: `N killed result(s) reused from the kept session`; Stryker.NET: `Result based on
+   previous run`). An unbound kill leaves the statuses as the tool gave them, so the second run may have no `Pending`
+   mutant; a `Pending` mutant measured again is the check of a kill bound to its attempt (the signal rows above).
