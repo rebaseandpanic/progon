@@ -3,7 +3,7 @@
 [![PyPI](https://img.shields.io/pypi/v/progon)](https://pypi.org/project/progon/)
 [![Python](https://img.shields.io/pypi/pyversions/progon)](https://pypi.org/project/progon/)
 [![Client release](https://img.shields.io/github/v/release/rebaseandpanic/progon?filter=client-v*&label=client)](https://github.com/rebaseandpanic/progon/releases/latest)
-[![Server release](https://img.shields.io/github/v/release/rebaseandpanic/progon?filter=server-v*&label=server)](https://github.com/rebaseandpanic/progon/releases?q=server-v&expanded=true)
+[![Server release](https://img.shields.io/github/v/release/rebaseandpanic/progon?filter=server-v*&label=server)](RELEASING.md#release-artifacts)
 [![CI](https://github.com/rebaseandpanic/progon/actions/workflows/ci.yml/badge.svg)](https://github.com/rebaseandpanic/progon/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/github/license/rebaseandpanic/progon)](LICENSE)
 
