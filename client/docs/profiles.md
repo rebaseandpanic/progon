@@ -1274,6 +1274,13 @@ Notes per tool:
   test file) match nothing; when none matches, mutmut stops (`Filtered for specific mutants, but nothing matches`)
   and the run is "no mutant measured" with that reason (only that assertion with exit 1: a wrapper's 70/71 or another
   failure stays). With `--split` each pattern is a unit.
+- mutmut, a run that dies before `mutmut results`: progon declares mutmut's per-file data
+  (`repo/<workdir>/mutants/**/*.meta`) for the results archive and reads each mutant's exit code there, as mutmut
+  3.8.1 and 3.9.0 map them; a mutant not checked is `Pending`, `result lost` (nothing shows its attempt did not
+  start); M is the selected mutants of the files that arrived whole (a file skipped, changed while read, or cut, as
+  mutmut writes it in place, leaves M unknown); a mutant without a line (3.8.1 keeps no span) is noted. The runner
+  records the version (`importlib.metadata`): another version, or a server without declared exports, leaves the
+  live counter, with one line.
 - mutmut, memory: when the kernel killed processes of the runner for memory, the summary's line
   `runner memory: peak X of Y, N process(es) killed for memory` ends with this advice (forkserver, memory, split).
   With mutmut 3.8.1's default `process_isolation = "fork"` the stats, clean-test and forced-fail

@@ -33,6 +33,12 @@ own per-file data (`mutants/<file>.meta`) and its line from the same data
 the definition the mutant's name means. A mutant without a line, or whose file
 only its name tells, is named in a note.
 
+A run that dies before `mutmut results` leaves mutmut's own per-file data, `mutants/<file>.meta`, in the run's
+repo/: progon declares them for the results archive (export_paths) and, without results.txt, reads each mutant's
+exit code there (`exit_code_by_key`, as mutmut 3.8.1 and 3.9.0 map them), M being the selected keys. Only for those
+two versions, recorded by the runner (mutmut-version.txt, with the decision in progon-channel.txt); from a server
+without declared exports, or another version, the live counter is what is left.
+
 No incremental state is kept: mutmut 3.8.1 keeps a cached verdict when a test
 changes, so reused state would hide a strengthened test (docs/profiles.md,
 "Incremental state").
@@ -51,7 +57,8 @@ from pathlib import Path
 from .. import model
 from .. import targets as targets_module
 from ..errors import NothingToMutate, ProgonError, UsageError
-from .base import FENCE_FINALIZE, quote, resource_text, wrapper_option
+from .base import (CHANNEL_FILE, FENCE_FINALIZE, MUTANTS_FILE, changed_inputs, channel_decision, quote,
+                   resource_text, wrapper_option)
 from .mutation import MutationAdapter, initial_failure, read_stream, string_option, tool_pipeline
 
 GRANULARITIES = ("function", "file")
@@ -78,6 +85,18 @@ STATUSES = {
     "caught by type check": "CompileError",
     "not checked": "Pending",
 }
+
+
+SUPPORTED_VERSIONS = ("3.8.1", "3.9.0")  # versions whose .meta progon reads (their exit codes are the same)
+VERSION_FILE = "mutmut-version.txt"  # the installed mutmut version, written by the runner before the run
+# `exit_code_by_key` of mutants/<file>.meta → mutation-testing-elements statuses, as mutmut 3.8.1 and 3.9.0 map the
+# codes (`status_by_exit_code`, mutmut/stats.py): 1, 3 killed; 0 survived; 5, 33 no tests; 34 skipped; 36, -24, 24,
+# 152, 255 timeout; 37 caught by type check; -11, -9 segfault; 35 and any other code suspicious. 2 is an interrupted
+# test run: no result. None is a mutant mutmut has not checked.
+EXIT_STATUSES = {1: "Killed", 3: "Killed", 0: "Survived", 5: "NoCoverage", 33: "NoCoverage", 34: "Ignored",
+                 36: "Timeout", -24: "Timeout", 24: "Timeout", 152: "Timeout", 255: "Timeout", 37: "CompileError",
+                 -11: "RuntimeError", -9: "RuntimeError", 35: "RuntimeError"}
+INTERRUPTED = 2
 
 
 def _selected(name, targets):
@@ -159,6 +178,10 @@ class MutmutAdapter(MutationAdapter):
     def environment(self, profile, ctx):
         return {"PYTHONDONTWRITEBYTECODE": "1"}
 
+    def export_paths(self, profile, selection, ctx):
+        # mutmut's per-file data, written as it goes in workdir/mutants/: what a run that dies leaves per mutant
+        return ["repo/%smutants/**/*.meta" % targets_module.workdir_prefix(profile)]
+
     def preparation(self, profile, ctx):
         commands = super().preparation(profile, ctx)
         return ['export PATH="$HOME/.local/bin:$PATH"; ' + c for c in commands]
@@ -170,9 +193,17 @@ class MutmutAdapter(MutationAdapter):
         if profile.options["wrapper"]:
             argv = list(profile.options["wrapper"]) + ["--"] + argv  # the wrapper launches the unchanged tool
         helper = resource_text("mutmut_locate.py")
+        channel = report + "/" + CHANNEL_FILE
         return "\n".join([
             'mkdir -p "%s"' % report,
             'export PATH="$HOME/.local/bin:$PATH"',
+            # the version, apart from the decision: collect reads .meta only of a version it knows
+            "progon_mm_version=$(%s -c 'import importlib.metadata as m; print(m.version(\"mutmut\"))' 2>/dev/null)"
+            % quote([profile.options["python"]]),
+            "printf '%%s\\n' \"$progon_mm_version\" > \"%s/%s\"" % (report, VERSION_FILE),
+            'case "$progon_mm_version" in %s) printf \'enabled\\n\' > "%s" ;;' % ("|".join(SUPPORTED_VERSIONS), channel),
+            "  *) printf 'disabled: mutmut %%s is not a version whose .meta progon reads (%s)\\n' "
+            '"${progon_mm_version:-of an unknown version}" > "%s" ;; esac' % (", ".join(SUPPORTED_VERSIONS), channel),
             # mutmut redraws its counter with carriage returns; one line per redraw for the filter.
             tool_pipeline(argv, ctx, report + "/" + STREAM, filters=["tr '\\r' '\\n'"]),
         ] + ([
@@ -204,7 +235,8 @@ class MutmutAdapter(MutationAdapter):
         results = report_dir / RESULTS
         tests = initial_failures(read_stream(report_dir / STREAM))
         if not results.is_file():
-            return tests, [], None
+            # the run died before `mutmut results`: what mutmut's .meta files hold, else the counter
+            return tests, [], read_meta(report_dir, export, selection)
         located = {}
         path = report_dir / LOCATED
         if path.is_file() and path.stat().st_size:
@@ -248,6 +280,97 @@ class MutmutAdapter(MutationAdapter):
                 % (len(unlocated), ", ".join(unlocated[:3]), ", ..." if len(unlocated) > 3 else "", reason,
                    "; the file of %d of them is only guessed from its name" % guessed if guessed else ""))
         return tests, [], result
+
+
+def read_meta(report_dir, export, selection):
+    """The mutants of mutmut's per-file data a run that died left (its .meta files, through the declared exports):
+    each selected key with its exit code's status, a key not checked Pending; M the selected keys of the files read
+    whole. A file skipped, changed while read or not JSON is not whole: its mutants are not known (M unknown). Without
+    a version progon knows, or a server that takes declared exports, the live counter, with why."""
+    decision, reason = channel_decision(report_dir)
+    version = _version(report_dir)
+    if decision is None and version is None and not (report_dir.parent / MUTANTS_FILE).is_file():
+        return None  # the run never got to mutmut: nothing to say of its mutants
+    if version not in SUPPORTED_VERSIONS or changed_inputs(export, report_dir, [VERSION_FILE, CHANNEL_FILE]):
+        return read_counter(report_dir.parent / MUTANTS_FILE, "the run ended before mutmut's results, and its .meta "
+                            "are not read (%s)" % (reason or "mutmut %s" % (version or "of an unknown version")))
+    if export is None or not export.sent:
+        return read_counter(report_dir.parent / MUTANTS_FILE, "the run ended before mutmut's results, and the server "
+                            "does not take declared exports (mutmut's .meta)")
+    if export.marker is None or export.root is None:
+        return read_counter(report_dir.parent / MUTANTS_FILE, "the run ended before mutmut's results, and the "
+                            "export of mutmut's .meta was cut")
+    targets = (selection or {}).get("targets") or []
+    problems, mutants, whole = [], [], True
+    why = export.incomplete_reason()
+    if why:
+        problems.append(why)
+        whole = False
+    root = Path(export.root)
+    for path in sorted(root.rglob("*.meta")):
+        relative = path.relative_to(root).as_posix()
+        if "/mutants/" not in "/" + relative:
+            continue
+        source = relative.split("mutants/", 1)[1][:-len(".meta")]  # workdir-relative, as mutmut names its file
+        local = export.file(relative)
+        try:
+            if local is None:
+                raise ValueError("not whole (skipped or changed while read)")
+            document = json.loads(Path(local).read_text(encoding="utf-8"))
+            codes = document["exit_code_by_key"]
+            if not isinstance(codes, dict):
+                raise ValueError("no exit codes")
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            # a file mutmut was rewriting (it does not write it atomically): its mutants are not known
+            problems.append("%s: %s" % (relative, exc))
+            whole = False
+            continue
+        spans = document.get("source_span_by_key") if isinstance(document.get("source_span_by_key"), dict) else {}
+        for key, code in sorted(codes.items()):
+            if targets and not _selected(key, targets):
+                continue  # outside the run's names: not selected
+            span = spans.get(key)
+            line = span[0] if isinstance(span, list) and span and isinstance(span[0], int) else 0
+            if code is None or code == INTERRUPTED:
+                # not checked (or its test run interrupted): nothing shows its attempt did not start (mutmut runs
+                # several at once and writes a result only when one ends)
+                mutant = model.new_mutant(key, source, "mutmut", "Pending", line, pending_reason="result lost")
+                mutant["statusReason"] = "mutmut wrote no result of it before the run ended"
+            else:
+                mapped = EXIT_STATUSES.get(code, "RuntimeError") if isinstance(code, int) else "RuntimeError"
+                mutant = model.new_mutant(key, source, "mutmut", mapped, line,
+                                          status_reason="mutmut exit code %s" % code)
+            mutants.append(mutant)
+    plan = sum(1 for m in mutants if m["status"] != "Ignored") if whole else None
+    complete = whole and not any(m["status"] == "Pending" for m in mutants)
+    result = model.new_mutation(
+        "mutmut", mutants, model.COMPLETE if complete else model.PARTIAL, "per-mutant", plan_size=plan,
+        incomplete_reason=None if complete else
+        "; ".join(["the run ended before mutmut's results: read from its .meta"] + problems))
+    unlocated = sum(1 for m in mutants if not m["location"]["start"]["line"])
+    if unlocated:
+        result["notes"] = ["mutmut: %d mutant(s) without a source line (their .meta keeps no span: mutmut 3.8)"
+                           % unlocated]
+    return result
+
+
+def _version(report_dir):
+    try:
+        return (Path(report_dir) / VERSION_FILE).read_text(encoding="utf-8").strip() or None
+    except OSError:
+        return None
+
+
+def read_counter(path, reason):
+    """The live counter (`done<TAB>total<TAB>survived`) when nothing per mutant is left: K of M; no data, why, without
+    one."""
+    try:
+        fields = Path(path).read_text(encoding="utf-8").strip().split("\t")
+        done, total = int(fields[0]), int(fields[1]) if len(fields) > 1 and fields[1] else None
+    except (OSError, ValueError, IndexError):
+        return model.new_mutation("mutmut", [], model.NONE, "per-mutant", incomplete_reason=reason)
+    return model.new_mutation("mutmut", [], model.COUNTER, "counter", plan_size=total, done=done,
+                              incomplete_reason=reason)
 
 
 PYTEST_FAILED_RE = re.compile(r"^(?:FAILED|ERROR) (\S+?)(?:::(\S+))?(?: - (.*))?$")
