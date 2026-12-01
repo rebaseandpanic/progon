@@ -37,7 +37,10 @@ live polling, the summary, `progon show`, exit codes. The result model is
 | `finalize_fragment(profile)` | script generation; optional | shell lines of a `finalize` stage after the test stage (the fenced wrapper's checks, `base.FENCE_FINALIZE`); default none |
 | `stop_fragment(profile, selection, ctx)` | script generation; optional | self-contained shell lines that put into `ctx.report_dir` what `test_fragment` copies there at its end (reports the build writes elsewhere), run in the workdir when a stop (`docker stop`: cancel, timeout, a failing broker refusal) ends the test stage, bounded by `script.STOP_COLLECT_SECONDS`; they take nothing before the fragment has cleared the snapshot's reports; default none (what the tool writes into `ctx.report_dir` itself stays as it is) |
 | `progress_awk()` | script generation | an awk program for live progress, or `None` |
-| `collect(report_dir, options, selection)` | after the run, locally | `(tests, stages, mutation)` |
+| `collect(report_dir, options, selection, export=None)` | after the run, locally; only reads files | `(tests, stages, mutation)`; `export` (mutation adapters only): the `base.Export` of the declared files |
+| `export_paths(profile, selection, ctx)` | run preparation; optional | patterns of files under the run's `repo/` for the results archive (below, "Partial results"); default none |
+| `drop_unmeasured_state(name, path, mutants)` | before a state entry is kept, on its local copy | drop every mutant this run did not measure; `base.STATE_OK`, or `base.STATE_FAILED` when the entry must not be kept (an exception counts as failed); default `STATE_OK` |
+| `memory_advice(profile)` | the summary, when processes were killed for memory | one line of advice, or `None` (default) |
 | `check_targets(selection, profile, files, hidden)` | mutation adapters, at the command line and in `progon check` | `(selection, notes)`; raise `UsageError` for a target that matches nothing in the snapshot |
 | `check_mode(selection, profile)` | mutation adapters, every run, right after the mode is known and before targets are checked and any diff is computed | raise `UsageError` for what the profile's options would change of the run's mode (`selection["mode"]`: `"diff"`, `"targets"` or `"full"`); default nothing |
 | `apply_since(selection, since, profile)` | mutation adapters, `--since` | the selection aimed at the change |
@@ -348,6 +351,52 @@ before it execs the tool, and ends by itself once the holder that started it is 
 through (the pid not handed over, the holder lost) ends the holder, waits until that process is gone, so nothing of
 it holds the tool's pipeline, and runs the tool as a plain child instead, `unknown`, with its exit code in the exit
 file.
+
+### Partial results
+
+A run can die among its mutants. What the tool wrote on the way is all there is: `collect` only reads files, nothing
+runs after the runner died. The tool writes its results on the way (its own format) where the adapter turned that on,
+and only where the tool's version and the project's settings allow it: the fragment decides before it starts the tool
+and writes the decision to `<report_dir>/progon-channel.txt` (`base.CHANNEL_FILE`), one line, `enabled` or
+`disabled: <reason>`; read back with `base.channel_decision(report_dir)`. A configuration the adapter does not know runs
+the tool as before, without the channel, and `collect` says in one line that no partial result per mutant is
+available. A project's own reporters and the ordinary run never break.
+
+What the tool writes outside the report directory, under `repo/`, the adapter declares with `export_paths`: the
+server adds those files to the results archive (`server/docs/protocol.md`, "Declared exports"). `collect` gets them as
+an `Export`: `export.file("<path under repo/>")` is the local copy of a file that arrived whole, `None` for one that
+was not exported, was skipped, or changed while the server read it; `export.result_changed(path)` says the same of a
+file of `results/`; `export.incomplete_reason()` is the line for an export that did not arrive whole (a server that
+does not take declared exports, a cut export, a limit reached, skipped or changed files).
+
+`collect` returns `model.new_mutation(...)`: `completeness`, `source`, `plan_size` (M), `reused` (R), each mutant's
+`pendingReason`, `bound_kernel_oom`, `unbound_signal`, `unreadable` and `incomplete_reason` (`model.md`, "Partial
+results"). Every adapter handles each class of input:
+
+| Input | `collect` returns |
+|---|---|
+| the tool's final report, every mutant with a result | `complete` |
+| the tool's final report with `Pending` mutants | `partial` |
+| results per mutant written on the way | `partial`, with M from the tool's plan |
+| the plan was not written | `plan_size: null`; `counter` (progon's count of done mutants) or `none` |
+| a source that cannot be read, without identities | no mutant records, `none`, with the reason |
+| an attempt was made, its result is lost | the mutant `Pending`, `result lost` |
+| no attempt was made | the mutant `Pending`, `not reached` |
+| nothing | `none` |
+
+A mutant whose identity is not known is never made up: it counts in `unlisted`. A record cut in the middle (a line of
+an event, an incomplete JSON) is not read; an unreadable record of a known mutant makes it `Pending`, `result lost`,
+and counts in `unreadable`. Of several records of one mutant, the result is the last attempt with a reliable result;
+two reliable records of the same attempt that disagree make it `result lost`. The final report goes before the
+results on the way, and those go before the counter.
+
+A mutant becomes `Pending` with `memory` or `signal` only on evidence bound to its own attempt: its tests died for
+memory, or of a signal the tool did not send for its own timeout. Without such evidence its result stays as the tool
+gave it. `bound_kernel_oom` is how many attempts have bound evidence of a kernel OOM kill: one such evidence explains
+exactly one kill by the kernel; evidence that a managed heap ran out does not count and explains no kernel kill;
+retries of one attempt count once. The core compares it with the kernel's OOM kills the runner journaled during the
+mutations (`unbound_oom`). `unbound_signal` is true when a signal kill was seen that no attempt is bound to; the summary
+then says that Killed and Timeout results may be affected by signal kills.
 
 For a diff run (a run without targets, `--since` and `--full`, or `--since REF`), `apply_since` receives
 `{"ref", "base", "changes", "deletions", "implicit"}`

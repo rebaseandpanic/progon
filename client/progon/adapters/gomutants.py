@@ -179,7 +179,7 @@ class GomutantsAdapter(MutationAdapter):
     def progress_awk(self):
         return resource_text("gomutants_progress.awk")
 
-    def collect(self, report_dir, options, selection):
+    def collect(self, report_dir, options, selection, export=None):
         def file_of(key, mutant):
             path = str(mutant.get("id") or "").split(":", 1)[0]
             # gomutants cuts the prefix the files of a run share from the key ("internal/auth" -> "z/authz.go"),

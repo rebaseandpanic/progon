@@ -194,7 +194,7 @@ class MutmutAdapter(MutationAdapter):
     def progress_awk(self):
         return resource_text("mutmut_progress.awk")
 
-    def collect(self, report_dir, options, selection):
+    def collect(self, report_dir, options, selection, export=None):
         report_dir = Path(report_dir)
         results = report_dir / RESULTS
         tests = initial_failures(read_stream(report_dir / STREAM))

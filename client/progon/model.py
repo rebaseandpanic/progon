@@ -96,12 +96,14 @@ def new_mutant(mutant_id, file, mutator, status, line, column=None, replacement=
 
 
 def new_mutation(tool, mutants, completeness, source, plan_size=None, done=None, reused=None, unlisted=0,
-                 incomplete_reason=None, bound_kernel_oom=0, notes=None):
+                 incomplete_reason=None, bound_kernel_oom=0, unbound_signal=False, unreadable=0, notes=None):
     """The mutation part of a report. `plan_size` is M, None when the tool did not write its plan; `done` is K of a
     counter (completeness "counter" only); `reused` is R, the mutants whose result came from the incremental state,
     None when the adapter cannot tell; `unlisted`, the mutants of the plan whose identity is not known (each one not
-    measured); `incomplete_reason`, one line on why the data is not complete; `bound_kernel_oom`, how many kernel OOM
-    kills the adapter's evidence binds to an attempt of a mutant. `unbound_oom` is the core's (docs/model.md)."""
+    measured); `incomplete_reason`, one line on why the data is not complete; `bound_kernel_oom`, how many attempts
+    the adapter's evidence binds to a kernel OOM kill (one each, retries of an attempt once; a managed heap running out
+    is not one); `unbound_signal`, a signal kill was seen that no attempt is bound to; `unreadable`, how many records
+    could not be read. `unbound_oom` is the core's (docs/model.md)."""
     if completeness not in COMPLETENESS:
         raise ValueError("invalid completeness: %s" % completeness)
     if source not in SOURCES:
@@ -110,7 +112,8 @@ def new_mutation(tool, mutants, completeness, source, plan_size=None, done=None,
         raise ValueError("done is given exactly for a counter")
     mutation = {"tool": tool, "mutants": list(mutants), "completeness": completeness, "source": source,
                 "plan_size": plan_size, "reused": reused, "unlisted": int(unlisted),
-                "bound_kernel_oom": int(bound_kernel_oom), "unbound_oom": False}
+                "bound_kernel_oom": int(bound_kernel_oom), "unbound_oom": False, "unbound_signal": bool(unbound_signal),
+                "unreadable": int(unreadable)}
     if done is not None:
         mutation["done"] = int(done)
     if incomplete_reason:

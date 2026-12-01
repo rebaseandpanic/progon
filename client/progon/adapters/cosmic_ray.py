@@ -280,7 +280,7 @@ class CosmicRayAdapter(MutationAdapter):
         ]
         return "\n".join(lines)
 
-    def collect(self, report_dir, options, selection):
+    def collect(self, report_dir, options, selection, export=None):
         report_dir = Path(report_dir)
         prefix = (selection or {}).get("workdir_prefix", "")
         tests = initial_failures(report_dir / BASELINE)

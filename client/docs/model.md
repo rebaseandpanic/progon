@@ -185,7 +185,9 @@ A run that died among its mutants keeps what the tool wrote on the way. The muta
 | `reused` | R, the mutants whose result was reused from the incremental state; `null` when the adapter cannot tell |
 | `unlisted` | mutants of the plan whose identity is not known: each one is not measured |
 | `incomplete_reason` | one line on why the data is not complete |
-| `bound_kernel_oom` | how many kernel OOM kills the adapter's evidence binds to an attempt of a mutant |
+| `bound_kernel_oom` | how many attempts the adapter's evidence binds to a kernel OOM kill (one kill each; retries of an attempt once; a managed heap running out is not one) |
+| `unbound_signal` | a signal kill was seen that no attempt is bound to |
+| `unreadable` | how many records of the tool could not be read |
 | `unbound_oom` | the runner saw a kernel OOM kill during the mutations that no such evidence explains (the core's, from the runner's memory journal) |
 
 A report without `completeness` (from an earlier progon) is `partial` when a mutant is `Pending`, else `complete`; read

@@ -516,7 +516,7 @@ class StrykerNetAdapter(MutationAdapter):
         ] + saved
         return "\n".join(lines)
 
-    def collect(self, report_dir, options, selection):
+    def collect(self, report_dir, options, selection, export=None):
         # A linked file is keyed by its project's path joined with `../` (`/work/repo/Calc/../Shared/X.cs`).
         mutants = read_report_or_none(Path(report_dir) / REPORT, lambda key, mutant: posixpath.normpath(key))
         logs = sorted((Path(report_dir) / "stryker" / "logs").glob("log-*.txt"))

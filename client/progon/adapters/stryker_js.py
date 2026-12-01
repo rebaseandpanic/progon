@@ -150,7 +150,7 @@ class StrykerJsAdapter(MutationAdapter):
     def progress_awk(self):
         return resource_text("stryker_js_progress.awk")
 
-    def collect(self, report_dir, options, selection):
+    def collect(self, report_dir, options, selection, export=None):
         mutants = read_report_or_none(Path(report_dir) / REPORT)
         tests = initial_failures(read_stream(Path(report_dir) / STREAM))
         return tests, [], None if mutants is None else {"tool": "stryker-js", "mutants": mutants}

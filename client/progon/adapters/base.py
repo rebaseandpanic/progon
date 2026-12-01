@@ -11,6 +11,7 @@ a VM. See docs/adapters.md.
 
 import shlex
 from importlib import resources
+from pathlib import Path
 
 from ..errors import UsageError
 
@@ -63,6 +64,79 @@ TOTAL_FILE = "progon/total.tsv"
 MUTANTS_FILE = "progon/mutants.tsv"
 # Survivors known while a mutation run is going: `file<TAB>line<TAB>mutator<TAB>replacement`, appended.
 SURVIVORS_FILE = "progon/survivors.tsv"
+
+
+# `drop_unmeasured_state` answers: the entry may be kept, or it must not be.
+STATE_OK = "ok"
+STATE_FAILED = "failed"
+# The runner's decision on a mutation tool's channel of results written on the way, in the report directory: one line,
+# `enabled` or `disabled: <reason>` (docs/adapters.md, "Partial results").
+CHANNEL_FILE = "progon-channel.txt"
+ENABLED = "enabled"
+DISABLED = "disabled"
+
+
+def channel_decision(report_dir):
+    """The channel decision the test fragment wrote: (ENABLED, None), (DISABLED, reason), or (None, None) when there
+    is none (the fragment did not get so far, or the adapter has no channel)."""
+    path = Path(report_dir) / CHANNEL_FILE
+    try:
+        line = path.read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return None, None
+    if line == ENABLED:
+        return ENABLED, None
+    if line.startswith(DISABLED + ":"):
+        return DISABLED, line[len(DISABLED) + 1:].strip() or None
+    return None, None
+
+
+class Export:
+    """What reached the client of the files an adapter declared (`Adapter.export_paths`), given to a mutation
+    adapter's `collect`. `sent`: the patterns went to a server that takes them; `root`: the local directory with the
+    exported files at their paths under repo/, None when none came; `marker`: the server's export.json, None when the
+    archive did not have it (the export was cut). Nothing is whole without the marker."""
+
+    def __init__(self, sent=False, root=None, marker=None):
+        self.sent = sent
+        self.root = root
+        self.marker = marker
+
+    def _paths(self, key):
+        entries = (self.marker or {}).get(key) or []
+        return {e["path"] if isinstance(e, dict) else e for e in entries}
+
+    def file(self, path):
+        """The local copy of repo/`path` when it arrived whole; None when it was not exported, skipped, or changed
+        while the server read it."""
+        if not self.sent or self.marker is None or self.root is None:
+            return None
+        if "repo/" + path in self._paths("changed"):
+            return None
+        local = Path(self.root) / path
+        return local if local.is_file() else None
+
+    def result_changed(self, path):
+        """Whether results/`path` changed while the server read it (known only with the marker)."""
+        return "results/" + path in self._paths("changed")
+
+    def incomplete_reason(self):
+        """One line on why the declared files did not all arrive whole, or None."""
+        if not self.sent:
+            return "the server does not take declared exports"
+        if self.marker is None:
+            return "the export was cut (no export.json)"
+        if self.marker.get("failed"):
+            return "the export failed: %s" % self.marker["failed"]
+        if self.marker.get("limit_hit"):
+            return "the export reached its %s limit" % self.marker["limit_hit"]
+        skipped = self.marker.get("skipped_total") or len(self.marker.get("skipped") or [])
+        if skipped:
+            return "%d declared file(s) skipped" % skipped
+        changed = [p for p in self._paths("changed") if p.startswith("repo/")]
+        if changed:
+            return "%d declared file(s) changed while they were read" % len(changed)
+        return None
 
 
 class TestContext:
@@ -151,6 +225,24 @@ class Adapter:
         copy. Default: nothing to drop."""
         return 0
 
+    def export_paths(self, profile, selection, ctx):
+        """Patterns of files under the run's repo/ the server adds to the results archive (`repo/...`, `*`, `?`, `**`;
+        server/docs/protocol.md, "Declared exports"): what the tool writes on the way outside the report directory.
+        Asked when the run is prepared (`ctx`: the test stage's TestContext); sent only to a server that takes them.
+        Default: none."""
+        return []
+
+    def drop_unmeasured_state(self, name, path, mutants):
+        """Before the state entry `name` (the local copy at `path`) is kept: drop from it every mutant this run did not
+        measure (`mutants`: the run's normalized mutants; a Pending one, of any reason, is tested again by the next
+        run). STATE_OK when the entry may be kept, STATE_FAILED when it must not be (the core keeps it out, as for an
+        exception). Default: STATE_OK (an adapter without state, or one whose state holds no unmeasured result)."""
+        return STATE_OK
+
+    def memory_advice(self, profile):
+        """One line of advice printed with the runner memory line when processes were killed for memory, or None."""
+        return None
+
     def snapshot_extras(self, profile, selection, src):
         """Files the adapter adds to the run's tooling directory (`/work/repo/.progon-run/<name>`): {name: bytes}.
 
@@ -180,12 +272,14 @@ class Adapter:
         """
         return None
 
-    def collect(self, report_dir, options, selection):
+    def collect(self, report_dir, options, selection, export=None):
         """Parse the exported reports in `report_dir` (the local copy of the fragment's report_dir).
 
-        `options` and `selection` are the validated values from the plan.
+        `options` and `selection` are the validated values from the plan; `export` (mutation adapters only) is the
+        Export of the declared files. Only reads files: nothing runs after the runner died.
         Returns (tests, stages, mutation): CTRF test records, extra stage
-        records, and a mutation result {"mutants": [...]} or None. A mutation
+        records, and a mutation result (model.new_mutation: completeness, source, M, R, pendingReason,
+        bound_kernel_oom, unbound_signal; docs/adapters.md, "Partial results") or None. A mutation
         result may carry "notes": lines the summary prints under the mutation
         line, e.g. why the tool measured no mutant.
         """
