@@ -857,6 +857,56 @@ class StrykerJsUnknownIdentityTest(StrykerJsEventsCase):
         self.assertEqual(self.collect(out, export)["unreadable"], 1)  # the core keeps no state for it
 
 
+class StrykerJsEventIdentityTest(StrykerJsEventsCase):
+    """A result is its mutant's only by its id and its file; records that disagree prove nothing."""
+
+    def add_event(self, export, document):
+        events = export.root / "reports" / "mutation" / "events"
+        number = max(int(p.name[:5]) for p in events.glob("*.json")) + 1
+        (events / ("%05d-onMutantTested.json" % number)).write_text(json.dumps(document))
+
+    def first_tested(self):
+        return json.loads((SJS / "acts-1runner" / "events" / "00002-onMutantTested.json").read_text())
+
+    def test_records_of_one_mutant_that_disagree_lose_its_result(self):
+        out, export = self.run_dir()
+        first = self.first_tested()
+        self.add_event(export, dict(first, status="Survived", statusReason=None))
+        mutation = self.collect(out, export)
+        self.assertEqual(self.statuses(mutation)[first["id"]], ("Pending", "result lost"))
+
+    def test_a_disagreement_naming_a_signal_is_an_unbound_kill(self):
+        out, export = self.run_dir()
+        first = self.first_tested()
+        self.add_event(export, dict(first, status="RuntimeError", statusReason="Test runner crashed. Last time the "
+                                    "error message was: Error: Child process [pid 9] exited unexpectedly with exit "
+                                    "code null (SIGKILL). Last part of stdout and stderr was: x"))
+        self.assertTrue(self.collect(out, export)["unbound_signal"])
+
+    def test_a_result_of_no_id_or_of_another_file_is_counted_not_taken(self):
+        out, export = self.run_dir()
+        first = self.first_tested()
+        nameless = dict(first)
+        nameless.pop("id")
+        self.add_event(export, nameless)
+        self.add_event(export, dict(first, fileName="/work/repo/src/other.js", status="Survived"))
+        mutation = self.collect(out, export)
+        self.assertEqual(self.statuses(mutation)[first["id"]], (first["status"], None))
+        self.assertGreaterEqual(mutation["unreadable"], 2)
+
+    def test_a_signal_only_in_the_runner_s_output_binds_nothing(self):
+        out, export = self.run_dir(report=True)
+        report = json.loads((out / "mutation.json").read_text())
+        for entry in report["files"].values():
+            for mutant in entry["mutants"]:
+                if mutant["status"] == "RuntimeError":
+                    mutant["statusReason"] = ("Error: the runner failed. Last part of stdout and stderr was: Child "
+                                              "process [pid 3] exited unexpectedly with exit code null (SIGKILL)")
+        (out / "mutation.json").write_text(json.dumps(report))
+        statuses = {v for v in self.statuses(self.collect(out, export)).values() if v[0] not in ("Killed", "Survived")}
+        self.assertEqual(statuses, {("RuntimeError", None)})
+
+
 class StrykerJsChannelChoiceTest(unittest.TestCase):
     """Only the default command, no reporters of the profile's own, and a JSON config whose events stay in workdir."""
 

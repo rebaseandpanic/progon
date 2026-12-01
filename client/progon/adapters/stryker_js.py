@@ -342,6 +342,11 @@ def events_lines(selection, ctx):
 CRASH_SIGNAL_RE = re.compile(r"Child process \[pid \d+\] exited unexpectedly with exit code null \((SIG[A-Z0-9]+)\)")
 
 
+def _primary_reason(reason):
+    """StrykerJS's own words of a crash, without the test runner's output it appends (which may name anything)."""
+    return (reason or "").split(". Last part of stdout and stderr was:", 1)[0]
+
+
 def bind_signals(result):
     """A RuntimeError whose own reason names the signal its test runner died of is Pending, `signal`: only that mutant
     (its record). A kill for memory looks the same (no kill is proven the kernel's for memory, so none is `memory`).
@@ -349,7 +354,7 @@ def bind_signals(result):
     for mutant in result["mutants"]:
         if mutant["status"] != "RuntimeError":
             continue
-        found = CRASH_SIGNAL_RE.search(mutant.get("statusReason") or "")
+        found = CRASH_SIGNAL_RE.search(_primary_reason(mutant.get("statusReason")))
         if found:
             mutant["status"] = "Pending"
             mutant["pendingReason"] = "signal"
@@ -441,8 +446,12 @@ def read_events(report_dir, selection, export, incremental=None):
                 plan = None
                 unreadable += 1  # a plan event without the plan
                 problems.append("%s holds no plan" % path.name)
-        elif match.group(2) == "onMutantTested" and isinstance(document, dict) and document.get("id") is not None:
-            tested[str(document["id"])] = document
+        elif match.group(2) == "onMutantTested":
+            if not isinstance(document, dict) or document.get("id") in (None, ""):
+                unreadable += 1  # a result of no mutant: counted, never made up
+                problems.append("%s names no mutant" % path.name)
+                continue
+            tested.setdefault(str(document["id"]), []).append(document)
     if sorted(numbers) != list(range(len(numbers))):
         problems.append("the events are not numbered without a gap: one or more are missing")
         unreadable += 1
@@ -450,6 +459,7 @@ def read_events(report_dir, selection, export, incremental=None):
     mutants = []
     known = set()
     nameless = 0
+    unbound = False
     # this run's incremental records, by their file and id: a result whose event is missing
     written = {(m["file"], m["id"]): m for m in (incremental[0] if incremental else []) if m["status"] != "Pending"}
     if incremental:
@@ -462,7 +472,17 @@ def read_events(report_dir, selection, export, incremental=None):
             continue
         key = str(mutant.get("id"))
         known.add(key)
-        result = tested.get(key)
+        # its results: of this file and id; equal records are one, records that disagree are none
+        results = tested.get(key, [])
+        own = [r for r in results if _event_file(r, strip) == _event_file(mutant, strip)]
+        if len(own) != len(results):
+            unreadable += len(results) - len(own)  # a result of another file under this id
+        outcomes = {(r.get("status"), _primary_reason(r.get("statusReason"))) for r in own}
+        result = own[-1] if len(outcomes) == 1 else None
+        if len(outcomes) > 1:
+            cut.add(key)
+            if any(CRASH_SIGNAL_RE.search(reason or "") for _, reason in outcomes):
+                unbound = True  # a signal kill no single record binds
         record = written.get((_event_file(mutant, strip), key))
         if result is not None and result.get("status") in model.MUTANT_STATUSES and result["status"] != "Pending":
             mutants.append(_event_mutant(result, strip, 0, result["status"]))
@@ -478,9 +498,12 @@ def read_events(report_dir, selection, export, incremental=None):
     unknown = [k for k in tested if k not in known]
     if plan is None:
         problems.append("the plan of the run is not among its events")
-        for key, result in tested.items():
-            if result.get("status") in model.MUTANT_STATUSES:
-                mutants.append(_event_mutant(result, strip, 0, result["status"]))
+        for key, results in tested.items():
+            if len({(r.get("status"), _event_file(r, strip)) for r in results}) != 1:
+                unreadable += len(results)  # records of one id that disagree
+                continue
+            if results[-1].get("status") in model.MUTANT_STATUSES:
+                mutants.append(_event_mutant(results[-1], strip, 0, results[-1]["status"]))
     elif unknown:
         problems.append("%d tested mutant(s) not in the plan" % len(unknown))
         unreadable += len(unknown)
@@ -489,6 +512,7 @@ def read_events(report_dir, selection, export, incremental=None):
         "stryker-js", mutants, model.PARTIAL if pending or problems or plan is None else model.COMPLETE, "per-mutant",
         plan_size=sum(1 for m in mutants if m["status"] != "Ignored") + nameless if plan is not None else None,
         unlisted=nameless, reused=None if (selection or {}).get("baseline") else 0, unreadable=unreadable,
+        unbound_signal=unbound,
         incomplete_reason="; ".join(["the run ended before StrykerJS's report: read from its events"] + problems))
 
 
