@@ -277,7 +277,12 @@ class GomutantsAdapter(MutationAdapter):
             mutants = None
             problems.append("its Stryker report cannot be read: %s" % exc)
         if mutants is not None:
-            result = _whole(mutants, "final", None)  # the whole plan, its M the report's own
+            # the whole plan, M what it lists, checked against the console's `N found`
+            pending_lost(mutants)
+            plan, unlisted = plan_of(mutants, 0, plan_size(stream) if FOUND_RE.search(stream) else None)
+            result = _whole(mutants, "final", plan, unlisted=unlisted)
+            if unlisted:
+                result["completeness"] = model.PARTIAL
         else:
             try:
                 result = read_own_report(report_dir / OWN_REPORT)
@@ -338,6 +343,25 @@ def _whole(mutants, source, plan, **extra):
                               plan_size=plan, **extra)
 
 
+def pending_lost(mutants):
+    """A final report's Pending mutant (gomutants stopped by SIGTERM) has no reason of its own: nothing shows its
+    attempt did not start (gomutants runs several at once), so its result is lost, not `not reached`."""
+    for mutant in mutants:
+        if mutant["status"] == "Pending" and not mutant.get("pendingReason"):
+            mutant["pendingReason"] = "result lost"
+            mutant.setdefault("statusReason", "the run stopped before its result was written")
+
+
+def plan_of(mutants, unlisted, total):
+    """(M, unlisted): the plan's mutants a report lists (not Ignored) and those it names without an identity,
+    checked against a count of the plan (`total`, the tool's own) where there is one; a count below what the
+    report lists is not taken."""
+    listed = sum(1 for m in mutants if m["status"] != "Ignored") + unlisted
+    if isinstance(total, int) and not isinstance(total, bool) and total >= listed:
+        return total, unlisted + total - listed
+    return listed, unlisted
+
+
 def plan_size(stream):
     """M: the mutants gomutants found (`Discovering mutants... N found`, the not covered with them), else the M of its
     `[N/M]` lines (those it tests), else None."""
@@ -379,7 +403,11 @@ def read_own_report(path):
                 continue
             mutants.append(model.new_mutant(item["id"], name, item.get("type") or "?", status, line, column,
                                             item.get("replacement")))
-    result = _whole(mutants, "final", None, unreadable=unreadable, unlisted=unlisted)
+    pending_lost(mutants)
+    plan, unlisted = plan_of(mutants, unlisted, document.get("mutants_total"))
+    result = _whole(mutants, "final", plan, unreadable=unreadable, unlisted=unlisted)
+    if unlisted:
+        result["completeness"] = model.PARTIAL
     if unreadable:
         result["completeness"] = model.PARTIAL
         result["incomplete_reason"] = "%d record(s) of gomutants' report cannot be read" % unreadable

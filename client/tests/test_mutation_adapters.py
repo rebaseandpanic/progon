@@ -88,14 +88,25 @@ class GomutantsSourcesTest(GomutantsPartialCase):
         (report / "gomutants.json").write_text(json.dumps(own))
         mutation = self.collect(report)
         self.assertEqual((mutation["source"], mutation["completeness"]), ("final", "partial"))
-        self.assertEqual(self.counts(mutation), {("Pending", None): 23, ("Killed", None): 12, ("Survived", None): 6,
-                                                 ("NoCoverage", None): 3})
+        # a SIGTERM's unmeasured mutants: nothing shows their attempts did not start (gomutants runs several at once)
+        self.assertEqual(self.counts(mutation), {("Pending", "result lost"): 23, ("Killed", None): 12,
+                                                 ("Survived", None): 6, ("NoCoverage", None): 3})
+        self.assertEqual(mutation["plan_size"], 44)  # `44 found`, the 44 the report lists
 
     def test_gomutants_own_report_with_pending_mutants_is_partial(self):
         mutation = self.collect(self.copy(GOMUTANTS_SIGTERM, without=["mutation.json"]))
         self.assertEqual((mutation["source"], mutation["completeness"]), ("final", "partial"))
-        self.assertEqual(self.counts(mutation)[("Pending", None)], 23)
+        self.assertEqual(self.counts(mutation)[("Pending", "result lost")], 23)
         self.assertEqual({m["file"] for m in mutation["mutants"]}, {"calc/calc.go"})
+        self.assertEqual(mutation["plan_size"], 44)  # its mutants_total
+
+    def test_m_of_gomutants_own_report_counts_what_it_does_not_list(self):
+        report = self.copy(GOMUTANTS_SIGTERM, without=["mutation.json"])
+        own = json.loads((report / "gomutants.json").read_text())
+        own["files"][0]["mutations"] = own["files"][0]["mutations"][:40]  # mutants_total stays 44
+        (report / "gomutants.json").write_text(json.dumps(own))
+        mutation = self.collect(report)
+        self.assertEqual((mutation["plan_size"], mutation["unlisted"], mutation["completeness"]), (44, 4, "partial"))
 
     def test_an_unreadable_record_of_gomutants_own_report_is_a_known_loss(self):
         report = self.copy(GOMUTANTS_SIGTERM, without=["mutation.json"])
@@ -248,7 +259,7 @@ class GomutantsKillTest(GomutantsPartialCase):
 
     def test_without_kills_nothing_changes(self):
         mutation = self.collect(self.copy(GOMUTANTS_SIGTERM))
-        self.assertEqual(self.counts(mutation)[("Pending", None)], 23)
+        self.assertEqual(self.counts(mutation)[("Pending", "result lost")], 23)
         self.assertFalse(mutation["unbound_signal"])
 
 
@@ -411,6 +422,17 @@ class SnetLiveTest(SnetCase):
         mutation = self.collect(self.report(), Export(sent=True, marker=marker))
         self.assertEqual(mutation["completeness"], "partial")
         self.assertIn("changed while it was read", mutation["incomplete_reason"])
+
+    def test_a_final_report_s_pending_mutant_is_result_lost_and_m_is_its_plan(self):
+        report = self.report(json_report=True)
+        path = report / "stryker" / "reports" / "mutation-report.json"
+        document = json.loads(path.read_text())
+        first = next(m for f in document["files"].values() for m in f["mutants"] if m["status"] == "Killed")
+        first["status"] = "Pending"  # a report written as the run stopped
+        path.write_text(json.dumps(document))
+        mutation = self.collect(report)
+        self.assertEqual(self.statuses(mutation)[first["id"]], ("Pending", "result lost"))
+        self.assertEqual(mutation["plan_size"], SNET_PLAN)
 
     def test_the_final_report_or_the_events_changed_while_read_are_partial(self):
         from progon.adapters.base import Export

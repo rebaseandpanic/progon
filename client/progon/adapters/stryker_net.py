@@ -587,7 +587,12 @@ class StrykerNetAdapter(MutationAdapter):
                 channel_notes = []  # its reason says why
             mutants = result["mutants"]
         else:
-            result = {"tool": "stryker-net", "mutants": mutants}
+            for mutant in mutants:
+                if mutant["status"] == "Pending" and not mutant.get("pendingReason"):
+                    # the report of a run stopped on the way: nothing shows its attempt did not start
+                    mutant["pendingReason"] = "result lost"
+            result = {"tool": "stryker-net", "mutants": mutants,
+                      "plan_size": sum(1 for m in mutants if m["status"] != "Ignored")}
             changed = changed_inputs(export, report_dir, [REPORT])
             if changed:
                 # the tool's own report, read while it was written: what it holds is not known to be whole
