@@ -103,6 +103,25 @@ While a run is going, progon reads the same diagnostics after a `wait` and a
 `live` read, at most every `max(progress_interval_seconds, 30)` seconds, and keeps
 the digest in the run's live state, under `broker`.
 
+`meta.death`, for a run that ended before its tool: `{cause, observations, tool_exit, tool_status, container_exit,
+finished_at}`. `cause` is one of `timeout`, `cancelled`, `stopped by the broker`, `runner killed for memory`,
+`tool killed for memory`, `tool killed by signal <N>`, `undetermined (exit <code>)`; `observations`, what went with it
+(a stop that came after the tool's own end, processes killed for memory without a proven victim). `tool_exit` is the
+tool's exit code, `tool_status` the raw status of its process (`exit <code>`, `signal <N>`), `container_exit` the
+runner container's exit code, `finished_at` when it ended; each one is `unknown` when the run could not establish it.
+
+`meta.runner_memory`, the runner's memory journal (below, `memory.tsv`) read back: `{state, peak, limit, oom_kills,
+oom_kills_test}`. `state` is `final` (the reading after every process of the runner was stopped), `last_known` (the
+runner died before that: the last reading it wrote), `unavailable` (the journal was begun, no reading was written) or
+`none` (no cgroup v2 memory files: nothing measured). `peak` and `limit` in bytes, `limit` `max` when the container has
+none; `oom_kills`, the kernel's OOM kills in the runner's cgroup over its life, `oom_kills_test` those during the test
+stage; null when not known.
+
+`meta.export`, the files the adapter declared out of `repo/` for the server's archive: `{declared, server_unsupported,
+marker}`: the patterns, whether the server does not take them (none were sent), and the server's
+`.progon-export/export.json` as read (`server/docs/protocol.md`, "Declared exports"), `null` when the archive did not
+have it.
+
 ## Tests
 
 Test records follow [CTRF](https://ctrf.io) test objects. Every record has
@@ -147,6 +166,36 @@ schema keeps as a key of `files`); optional: `location.start.column`,
 Score, in percent: 100 × detected / (detected + undetected), where
 detected = Killed + Timeout and undetected = Survived + NoCoverage, as the schema
 defines it; `n/a` when the denominator is 0.
+
+A `Pending` mutant may say why in `pendingReason`: `not reached` (no attempt was made), `result lost` (an attempt was
+made and its result is not known: an unreadable or contradictory record, a loss in the export or in the tool's
+channel), `memory` or `signal` (its tests died for memory, or of a signal the tool did not send for its own timeout,
+and the adapter has evidence bound to that attempt).
+
+### Partial results
+
+A run that died among its mutants keeps what the tool wrote on the way. The mutation part says how much that is:
+
+| Field | Meaning |
+|---|---|
+| `completeness` | `complete` (every mutant of the plan has a result other than `Pending`, and no loss is known), `partial` (results per mutant, some `Pending` or lost), `counter` (only "done K of M" is known), `none` (nothing) |
+| `source` | where the results came from: `final` (the tool's final report), `incremental` (a report the tool rewrote on the way), `per-mutant` (one record per mutant as it was measured), `counter` (progon's own progress count, `progon/mutants.tsv`) |
+| `plan_size` | M, the size of the plan: the mutants the tool chose to test in this run (after `--since`, targets and the split's part), without `Ignored`; `null` when the tool had not written its plan. From a final report: its mutants without `Ignored` and those not selected; per mutant: the tool's plan (each adapter, `adapters.md`); from the counter: the total of `progon/mutants.tsv`. Each part of a split has its own |
+| `done` | K of a counter (only with `counter`) |
+| `reused` | R, the mutants whose result was reused from the incremental state; `null` when the adapter cannot tell |
+| `unlisted` | mutants of the plan whose identity is not known: each one is not measured |
+| `incomplete_reason` | one line on why the data is not complete |
+| `bound_kernel_oom` | how many kernel OOM kills the adapter's evidence binds to an attempt of a mutant |
+| `unbound_oom` | the runner saw a kernel OOM kill during the mutations that no such evidence explains (the core's, from the runner's memory journal) |
+
+A report without `completeness` (from an earlier progon) is `partial` when a mutant is `Pending`, else `complete`; read
+back, it gets the field by that rule. Without `plan_size` its records are the plan.
+
+The counts (`model.measured_counts`): one result per mutant `id` (of several records, the last one that is not
+`Pending`, else the last); N, the measured mutants of the plan (`Killed`, `Survived`, `Timeout`, `NoCoverage`, results
+of this run and reused ones alike); errors (`CompileError`, `RuntimeError`); not measured (`Pending`, by reason, and
+`unlisted`). When M is known, N + errors + not measured = M. A counter gives only "done K of M": the other numbers
+are unknown, never 0.
 
 ## Stages
 

@@ -36,6 +36,24 @@ MUTANT_STATUSES = (
     "Ignored",
     "Pending",
 )
+# A mutant of the plan with one of these statuses is measured (N); with one of ERROR_STATUSES it is an error.
+MEASURED_STATUSES = ("Killed", "Survived", "Timeout", "NoCoverage")
+ERROR_STATUSES = ("CompileError", "RuntimeError")
+# Why a mutant is Pending (`pendingReason`): no attempt was made; an attempt was made and its result is not known; its
+# tests died for memory, or of a signal the tool did not send for its own timeout (an evidence bound to that attempt).
+PENDING_REASONS = ("not reached", "result lost", "memory", "signal")
+
+# How complete the mutation data of a run is, apart from where it came from (docs/model.md, "Partial results").
+COMPLETE = "complete"
+PARTIAL = "partial"
+COUNTER = "counter"
+NONE = "none"
+COMPLETENESS = (COMPLETE, PARTIAL, COUNTER, NONE)
+SOURCES = ("final", "incremental", "per-mutant", "counter")
+
+# A value of meta.death the run could not establish.
+UNKNOWN = "unknown"
+RUNNER_MEMORY_STATES = ("final", "last_known", "unavailable", "none")
 
 
 def new_test(name, status, suite, duration_ms=0, **fields):
@@ -56,9 +74,11 @@ def new_test(name, status, suite, duration_ms=0, **fields):
 
 
 def new_mutant(mutant_id, file, mutator, status, line, column=None, replacement=None, status_reason=None,
-               source_line=None):
+               source_line=None, pending_reason=None):
     if status not in MUTANT_STATUSES:
         raise ValueError("invalid mutant status: %s" % status)
+    if pending_reason is not None and (status != "Pending" or pending_reason not in PENDING_REASONS):
+        raise ValueError("invalid pending reason %r for status %s" % (pending_reason, status))
     start = {"line": int(line)}
     if column is not None:
         start["column"] = int(column)
@@ -70,7 +90,113 @@ def new_mutant(mutant_id, file, mutator, status, line, column=None, replacement=
         mutant["statusReason"] = status_reason
     if source_line is not None:
         mutant["sourceLine"] = source_line
+    if pending_reason is not None:
+        mutant["pendingReason"] = pending_reason
     return mutant
+
+
+def new_mutation(tool, mutants, completeness, source, plan_size=None, done=None, reused=None, unlisted=0,
+                 incomplete_reason=None, bound_kernel_oom=0, notes=None):
+    """The mutation part of a report. `plan_size` is M, None when the tool did not write its plan; `done` is K of a
+    counter (completeness "counter" only); `reused` is R, the mutants whose result came from the incremental state,
+    None when the adapter cannot tell; `unlisted`, the mutants of the plan whose identity is not known (each one not
+    measured); `incomplete_reason`, one line on why the data is not complete; `bound_kernel_oom`, how many kernel OOM
+    kills the adapter's evidence binds to an attempt of a mutant. `unbound_oom` is the core's (docs/model.md)."""
+    if completeness not in COMPLETENESS:
+        raise ValueError("invalid completeness: %s" % completeness)
+    if source not in SOURCES:
+        raise ValueError("invalid mutation source: %s" % source)
+    if (done is not None) != (completeness == COUNTER):
+        raise ValueError("done is given exactly for a counter")
+    mutation = {"tool": tool, "mutants": list(mutants), "completeness": completeness, "source": source,
+                "plan_size": plan_size, "reused": reused, "unlisted": int(unlisted),
+                "bound_kernel_oom": int(bound_kernel_oom), "unbound_oom": False}
+    if done is not None:
+        mutation["done"] = int(done)
+    if incomplete_reason:
+        mutation["incomplete_reason"] = incomplete_reason
+    if notes:
+        mutation["notes"] = list(notes)
+    return mutation
+
+
+def completeness(mutation):
+    """The completeness of a mutation part; one without the field (a report of an earlier progon, an adapter that does
+    not say) is `partial` when a mutant is Pending, else `complete`."""
+    value = mutation.get("completeness")
+    if value is not None:
+        return value
+    return PARTIAL if any(m["status"] == "Pending" for m in mutation.get("mutants") or ()) else COMPLETE
+
+
+def outcomes(mutants):
+    """One record per mutant `id`, in the order the ids first appear: the last record with a result (not Pending),
+    else the last one."""
+    chosen = {}
+    for mutant in mutants:
+        held = chosen.get(mutant["id"])
+        if held is None or mutant["status"] != "Pending" or held["status"] == "Pending":
+            chosen[mutant["id"]] = mutant
+    return list(chosen.values())
+
+
+def measured_counts(mutation):
+    """The counts of a mutation part (docs/model.md, "Partial results"): N `measured` (Killed, Survived, Timeout,
+    NoCoverage) with each of the four, `errors` (CompileError, RuntimeError), `not_measured` (Pending, by
+    `pending_reasons`, plus `unlisted`), M `plan_size`, R `reused`, and `consistent`: whether N + errors + not measured
+    is M, None when M is not known. A counter gives only `done` K of M (every other count None); `none` gives no count.
+    One mutant, one result: records of the same id count once. The plan leaves Ignored out."""
+    kind = completeness(mutation)
+    counts = {"completeness": kind, "source": mutation.get("source"), "plan_size": mutation.get("plan_size"),
+              "reused": mutation.get("reused"), "done": None, "measured": None, "killed": None, "survived": None,
+              "timeout": None, "no_coverage": None, "errors": None, "not_measured": None, "unlisted": None,
+              "pending_reasons": None, "consistent": None}
+    if kind == COUNTER:
+        counts["done"] = mutation.get("done")
+        return counts
+    if kind == NONE:
+        return counts
+    plan = [m for m in outcomes(mutation.get("mutants") or ()) if m["status"] != "Ignored"]
+    unlisted = int(mutation.get("unlisted") or 0)
+    by_status = {status: 0 for status in MUTANT_STATUSES}
+    reasons = {}
+    for mutant in plan:
+        by_status[mutant["status"]] += 1
+        if mutant["status"] == "Pending":
+            reason = mutant.get("pendingReason")
+            reasons[reason] = reasons.get(reason, 0) + 1
+    counts.update(killed=by_status["Killed"], survived=by_status["Survived"], timeout=by_status["Timeout"],
+                  no_coverage=by_status["NoCoverage"], unlisted=unlisted, pending_reasons=reasons,
+                  measured=sum(by_status[s] for s in MEASURED_STATUSES),
+                  errors=sum(by_status[s] for s in ERROR_STATUSES),
+                  not_measured=by_status["Pending"] + unlisted)
+    if "plan_size" not in mutation:
+        # a report without the field (an earlier progon, an adapter that does not say): its records are the plan
+        counts["plan_size"] = len(plan) + unlisted
+    if counts["plan_size"] is not None:
+        counts["consistent"] = counts["measured"] + counts["errors"] + counts["not_measured"] == counts["plan_size"]
+    return counts
+
+
+def new_death(cause, observations=(), tool_exit=UNKNOWN, tool_status=UNKNOWN, container_exit=UNKNOWN,
+              finished_at=UNKNOWN):
+    """meta.death: why a run ended before its tool (docs/model.md, "Cause of death"); each value may be "unknown"."""
+    return {"cause": cause, "observations": list(observations), "tool_exit": tool_exit, "tool_status": tool_status,
+            "container_exit": container_exit, "finished_at": finished_at}
+
+
+def new_runner_memory(state, peak=None, limit=None, oom_kills=None, oom_kills_test=None):
+    """meta.runner_memory: the runner's memory journal read back (docs/model.md, "Runner memory")."""
+    if state not in RUNNER_MEMORY_STATES:
+        raise ValueError("invalid runner memory state: %s" % state)
+    return {"state": state, "peak": peak, "limit": limit, "oom_kills": oom_kills, "oom_kills_test": oom_kills_test}
+
+
+def new_export(declared, server_unsupported=False, marker=None):
+    """meta.export: the files the adapter declared out of repo/ for the server's archive (docs/model.md, "Declared
+    exports"): `declared` the patterns, `server_unsupported` when the server does not take them (so none were sent),
+    `marker` the server's export.json as read, None when it was not in the archive."""
+    return {"declared": list(declared), "server_unsupported": bool(server_unsupported), "marker": marker}
 
 
 def new_stage(name, status, reason=None, log=None, seconds=None):
@@ -145,4 +271,7 @@ def read_report(path):
         report = json.load(handle)
     if report.get("schema") != SCHEMA:
         raise ValueError("%s: unsupported report schema %r" % (path, report.get("schema")))
+    mutation = report.get("mutation")
+    if mutation is not None and "completeness" not in mutation:
+        mutation["completeness"] = completeness(mutation)
     return report
