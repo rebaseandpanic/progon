@@ -1281,6 +1281,11 @@ Notes per tool:
   mutmut writes it in place, leaves M unknown); a mutant without a line (3.8.1 keeps no span) is noted. The runner
   records the version (`importlib.metadata`): another version, or a server without declared exports, leaves the
   live counter, with one line.
+- mutmut, a test process ended by a signal (`segfault`): by its exit code in `.meta`, SIGSEGV (`-11`), which mutmut
+  never sends, makes the mutant `Pending`, `signal`; SIGKILL (`-9`) mutmut sends itself past its CPU limit, which
+  the project's `timeout_multiplier` and `timeout_constant` set, so that mutant stays `RuntimeError` and the run warns
+  that results may be affected by signal kills (as without the `.meta`). mutmut's own timeouts (`-24`, `36`) stay
+  `Timeout`. No mutant is `Pending` for memory: an OOM kill of a test process is a SIGKILL like any other.
 - mutmut, memory: when the kernel killed processes of the runner for memory, the summary's line
   `runner memory: peak X of Y, N process(es) killed for memory` ends with this advice (forkserver, memory, split).
   With mutmut 3.8.1's default `process_isolation = "fork"` the stats, clean-test and forced-fail

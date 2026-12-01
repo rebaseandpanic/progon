@@ -246,6 +246,8 @@ class MutmutAdapter(MutationAdapter):
                 located = {}  # the helper stopped half way; every mutant is then without a place, and says so
         targets = (selection or {}).get("targets") or []
         mutants = []
+        codes = None
+        unbound = False
         for line in results.read_text(errors="replace").splitlines():
             name, sep, status = line.strip().rpartition(": ")
             if not sep or not name:
@@ -254,12 +256,17 @@ class MutmutAdapter(MutationAdapter):
                 continue  # outside the run's names: not selected, rather than not measured
             mapped = STATUSES.get(status)
             info = located.get(name) or {}
-            mutants.append(model.new_mutant(name, info.get("file") or module_file(name),
-                                            "mutmut", mapped or "Pending", info.get("line") or 0,
-                                            replacement=info.get("replacement"),
-                                            status_reason=None if mapped else "mutmut status %r" % status,
-                                            source_line=info.get("source")))
-        result = {"tool": "mutmut", "mutants": mutants}
+            mutant = model.new_mutant(name, info.get("file") or module_file(name),
+                                      "mutmut", mapped or "Pending", info.get("line") or 0,
+                                      replacement=info.get("replacement"),
+                                      status_reason=None if mapped else "mutmut status %r" % status,
+                                      source_line=info.get("source"))
+            if status == "segfault":
+                # a test process ended by a signal: which one, only mutmut's .meta says
+                codes = meta_codes(export) if codes is None else codes
+                unbound = bind_signal(mutant, codes.get(name)) or unbound
+            mutants.append(mutant)
+        result = {"tool": "mutmut", "mutants": mutants, "bound_kernel_oom": 0, "unbound_signal": unbound}
         since = (selection or {}).get("since")
         if since:
             result.setdefault("notes", [])
@@ -301,7 +308,7 @@ def read_meta(report_dir, export, selection):
         return read_counter(report_dir.parent / MUTANTS_FILE, "the run ended before mutmut's results, and the "
                             "export of mutmut's .meta was cut")
     targets = (selection or {}).get("targets") or []
-    problems, mutants, whole = [], [], True
+    problems, mutants, whole, unbound = [], [], True, False
     why = export.incomplete_reason()
     if why:
         problems.append(why)
@@ -340,18 +347,55 @@ def read_meta(report_dir, export, selection):
                 mapped = EXIT_STATUSES.get(code, "RuntimeError") if isinstance(code, int) else "RuntimeError"
                 mutant = model.new_mutant(key, source, "mutmut", mapped, line,
                                           status_reason="mutmut exit code %s" % code)
+                if code in SIGNAL_CODES:
+                    unbound = bind_signal(mutant, code) or unbound
             mutants.append(mutant)
     plan = sum(1 for m in mutants if m["status"] != "Ignored") if whole else None
     complete = whole and not any(m["status"] == "Pending" for m in mutants)
     result = model.new_mutation(
         "mutmut", mutants, model.COMPLETE if complete else model.PARTIAL, "per-mutant", plan_size=plan,
         incomplete_reason=None if complete else
-        "; ".join(["the run ended before mutmut's results: read from its .meta"] + problems))
+        "; ".join(["the run ended before mutmut's results: read from its .meta"] + problems),
+        bound_kernel_oom=0, unbound_signal=unbound)
     unlocated = sum(1 for m in mutants if not m["location"]["start"]["line"])
     if unlocated:
         result["notes"] = ["mutmut: %d mutant(s) without a source line (their .meta keeps no span: mutmut 3.8)"
                            % unlocated]
     return result
+
+
+SIGSEGV = -11  # mutmut never sends SIGSEGV: the test process died of it by itself or another's hand
+SIGNAL_CODES = (-11, -9)  # mutmut's `segfault`: a test process ended by a signal
+
+
+def meta_codes(export):
+    """{mutant key: exit code} of the .meta files that arrived whole (empty without the export)."""
+    codes = {}
+    if export is None or not export.sent or export.marker is None or export.root is None:
+        return codes
+    root = Path(export.root)
+    for path in sorted(root.rglob("*.meta")):
+        local = export.file(path.relative_to(root).as_posix())
+        try:
+            document = json.loads(Path(local).read_text(encoding="utf-8")) if local else None
+        except (OSError, ValueError):
+            document = None
+        found = document.get("exit_code_by_key") if isinstance(document, dict) else None
+        codes.update(found if isinstance(found, dict) else {})
+    return codes
+
+
+def bind_signal(mutant, code):
+    """What a signal code of a test run proves (only evidence bound to the mutant's own run changes a status): SIGSEGV
+    is never mutmut's, so the mutant is Pending, `signal`; SIGKILL mutmut sends itself (its CPU limit, from factors of
+    the project's config progon does not read), so it stays as mutmut gives it. Returns True for a kill bound to no
+    attempt (the run then warns)."""
+    if code == SIGSEGV:
+        mutant["status"] = "Pending"
+        mutant["pendingReason"] = "signal"
+        mutant["statusReason"] = "its test process died of SIGSEGV, a signal mutmut does not send"
+        return False
+    return True
 
 
 def _version(report_dir):
