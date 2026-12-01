@@ -43,11 +43,12 @@ import posixpath
 import re
 from pathlib import Path
 
+from .. import model
 from .. import targets as targets_module
 from ..errors import NothingToMutate, UsageError
-from .base import quote, resource_text
-from .mutation import (MutationAdapter, initial_failure, prune_json, prune_mte_report, read_report_or_none, read_stream,
-                       tool_pipeline)
+from .base import CHANNEL_FILE, DISABLED, channel_decision, quote, resource_text
+from .mutation import (MutationAdapter, initial_failure, mte_mutants, prune_json, prune_mte_report, read_report_or_none,
+                       read_stream, tool_pipeline)
 
 REPORT = "stryker/reports/mutation-report.json"
 # The baseline of a full run with --baseline (Stryker.NET's --with-baseline, disk provider): the state file progon
@@ -56,6 +57,17 @@ BASELINE_STATE = "stryker-net-baseline.json"
 BASELINE_BRANCH = "progon"
 BASELINE_ROOT = "progon-baseline-root"  # the tag of an empty root commit: every file differs from it
 STREAM = "stream.log"
+# The live channel of Stryker.NET's HTML report (`--reporter html --open-report:html`): the report written before the
+# first test holds every mutant (`app.report`) and the address of its server-sent events, one `mutant-tested` event
+# per mutant tested. progon keeps a copy of that first report and the events as they come.
+SUPPORTED_VERSIONS = ("4.16.0", "5.2.0")  # dotnet-stryker versions whose channel progon reads (`dotnet tool list`)
+START_HTML = "stryker-net-start.html"
+EVENTS = "stryker-net-events.txt"
+CHANNEL_LOG = "stryker-net-channel.log"  # `connect <epoch>` and `exit <curl status> <epoch>` per connection
+HTML_DEFAULT_NAME = "mutation-report"
+REPORTER_OPTION = ("--reporter", "-r")
+OPEN_REPORT_OPTION = ("--open-report", "-o")
+CHANNEL_ARGS_MARK = "@PROGON_SNET_CHANNEL@"
 SOURCE_EXTENSIONS = (".cs", ".fs")
 BUILD_DIRS = {"obj", "bin"}
 
@@ -271,6 +283,10 @@ class StrykerNetAdapter(MutationAdapter):
         # with --since progon decides the mutants (changed lines) for named targets too
         keep_since = not managed and not selection.get("since") and profile.options["config_since"] != "off"
         section, content = read_project_config(name, path, text=True)
+        # what the live channel needs of it (test_fragment): the project's own reporters, the report's file name
+        selection["config_channel"] = {"reporters": "reporters" in section, "open_report": "open-report" in section,
+                                       "report_file_name": section.get("report-file-name")
+                                       if isinstance(section.get("report-file-name"), str) else None}
         if keep_since and "baseline" not in section:
             return {}  # nothing to change
         extras = {NO_SINCE_CONFIG: without_since(content, name, since=keep_since, baseline=False)}
@@ -447,9 +463,9 @@ class StrykerNetAdapter(MutationAdapter):
         from .mutation import workers
         output = ctx.report_dir + "/stryker"
         argv = list(profile.options["command"]) + ["--concurrency", workers(profile), "--reporter", "json",
-                                                   "--reporter", "progress", "--log-to-file", "--output", output,
-                                                   "--skip-version-check"]
-        lines = ['mkdir -p "%s"' % output]
+                                                   "--reporter", "progress", CHANNEL_ARGS_MARK, "--log-to-file",
+                                                   "--output", output, "--skip-version-check"]
+        lines = ['mkdir -p "%s"' % output] + channel_lines(profile, selection, ctx, output)
         saved = []
         if ctx.state_dir:
             lines += baseline_lines(ctx.repo_dir, output, ctx.state_dir + "/" + BASELINE_STATE,
@@ -511,8 +527,14 @@ class StrykerNetAdapter(MutationAdapter):
             "    sleep 5",
             "  done ) &",
             "progon_monitor=$!",
-            tool_pipeline(argv, ctx, ctx.report_dir + "/" + STREAM),
+            # the xdg-open stub of the channel on Stryker.NET's PATH only
+            'progon_snet_saved_path=$PATH; PATH=$progon_snet_path; export PATH',
+            tool_pipeline(argv, ctx, ctx.report_dir + "/" + STREAM).replace(" " + CHANNEL_ARGS_MARK,
+                                                                              " $progon_snet_args", 1),
+            'PATH=$progon_snet_saved_path; export PATH',
             "kill \"$progon_monitor\" 2>/dev/null",
+            'if [ -n "$progon_snet_channel" ]; then kill "$progon_snet_channel" 2>/dev/null; '
+            'if [ -f "$W/progon-curl.pid" ]; then kill "$(cat "$W/progon-curl.pid")" 2>/dev/null; fi; fi',
         ] + saved
         return "\n".join(lines)
 
@@ -522,16 +544,201 @@ class StrykerNetAdapter(MutationAdapter):
         logs = sorted((Path(report_dir) / "stryker" / "logs").glob("log-*.txt"))
         # The trace log has the initial run's output; the console says when Stryker.NET stopped over it.
         tests = initial_failures("\n".join(read_stream(path) for path in logs + [Path(report_dir) / STREAM]))
+        channel_notes = []
+        decision, reason = channel_decision(report_dir)
+        if decision == DISABLED:
+            channel_notes.append("stryker-net: no result of a mutant is kept on the way (%s): a run that dies before "
+                                 "its report leaves only the counter" % reason)
         if mutants is None:
-            return tests, [], None
-        result = {"tool": "stryker-net", "mutants": mutants}
-        notes = list((selection.get("since") or {}).get("notes") or [])
+            result = read_live(Path(report_dir), export)
+            if result is None:
+                return tests, [], None
+            mutants = result["mutants"]
+        else:
+            result = {"tool": "stryker-net", "mutants": mutants}
+        notes = channel_notes + list(result.get("notes") or []) + list((selection.get("since") or {}).get("notes")
+                                                                        or [])
         note = unmatched_note(mutants, selection.get("targets") or [], selection.get("character_spans") or [])
         if note:
             notes.append(note)
         if notes:
             result["notes"] = notes
         return tests, [], result
+
+
+def _given(args, names):
+    """The first option of `names` in `args`, in any form (`--name`, `--name value`, `--name:value`), or None."""
+    for argument in args:
+        for name in names:
+            if argument == name or argument.startswith(name + ":") or argument.startswith(name + "="):
+                return argument
+    return None
+
+
+def channel_lines(profile, selection, ctx, output):
+    """Shell lines before Stryker.NET: the channel decision into progon-channel.txt and, when enabled, the xdg-open stub
+    ($progon_snet_path), the arguments of the HTML reporter ($progon_snet_args) and the background reader of the
+    report's events ($progon_snet_channel). The channel needs Stryker.NET's own reporters (a --reporter of the command
+    line replaces the config's), a dotnet-stryker version progon reads (`dotnet tool list --local`, from workdir) and
+    curl; anything else runs as before, with the reason."""
+    channel = ctx.report_dir + "/" + CHANNEL_FILE
+    lines = ['progon_snet_args=', 'progon_snet_path=$PATH', 'progon_snet_channel=']
+    given = list(profile.options["command"]) + list(profile.options["args"])
+    config = selection.get("config_channel") or {}
+    refused = None
+    own = _given(given, REPORTER_OPTION) or _given(given, OPEN_REPORT_OPTION)
+    if own:
+        refused = "the profile's command line sets %s" % own.split(":", 1)[0].split("=", 1)[0]
+    elif config.get("reporters") or config.get("open_report"):
+        refused = "the project's config sets %s" % ("reporters" if config.get("reporters") else "open-report")
+    elif list(profile.options["command"]) != ["dotnet", "stryker"]:
+        refused = "the command is not `dotnet stryker`, whose version progon reads"
+    if refused:
+        return lines + ["printf '%%s\\n' %s > %s" % (quote(["disabled: " + refused]), quote([channel]))]
+    html = "%s/reports/%s.html" % (output, config.get("report_file_name") or HTML_DEFAULT_NAME)
+    start, events, log = (ctx.report_dir + "/" + name for name in (START_HTML, EVENTS, CHANNEL_LOG))
+    versions = "|".join(SUPPORTED_VERSIONS)
+    return lines + [
+        'progon_snet_version=$(dotnet tool list --local 2>/dev/null | awk \'$1 == "dotnet-stryker" { print $2; exit }\')',
+        'if ! command -v curl >/dev/null 2>&1; then',
+        "  printf 'disabled: curl is not in the image\\n' > %s" % quote([channel]),
+        'else case "$progon_snet_version" in',
+        '  %s)' % versions,
+        '    mkdir -p "$W/progon-bin" && printf \'#!/bin/sh\\nexit 0\\n\' > "$W/progon-bin/xdg-open" && '
+        'chmod +x "$W/progon-bin/xdg-open"',
+        '    progon_snet_args="--reporter html --open-report:html"; progon_snet_path="$W/progon-bin:$PATH"',
+        '    printf \'enabled\\n\' > %s' % quote([channel]),
+        # the first report, whole, names the port of its events; a copy is kept: the last report replaces it
+        '    ( progon_port=',
+        '      while [ -z "$progon_port" ]; do',
+        '        if [ -f %s ] && grep -q "</html>" %s 2>/dev/null; then' % (quote([html]), quote([html])),
+        '          progon_port=$(sed -n \'s/.*sse="http:\\/\\/localhost:\\([0-9][0-9]*\\)\\/".*/\\1/p\' %s | head -n 1)'
+        % quote([html]),
+        '          if [ -n "$progon_port" ]; then cp %s %s; fi' % (quote([html]), quote([start])),
+        '        fi',
+        '        [ -n "$progon_port" ] || sleep 1',
+        '      done',
+        '      while :; do',
+        '        printf \'connect %%s\\n\' "$(date -u +%%s)" >> %s' % quote([log]),
+        '        curl -sN "http://localhost:$progon_port/" >> %s 2>/dev/null &' % quote([events]),
+        '        echo $! > "$W/progon-curl.pid"',
+        '        wait $!',
+        '        printf \'exit %%s %%s\\n\' "$?" "$(date -u +%%s)" >> %s' % quote([log]),
+        '        sleep 1',
+        '      done ) &',
+        '    progon_snet_channel=$! ;;',
+        "  *) printf 'disabled: dotnet-stryker %%s is not a version whose report progon reads on the way (%s)\\n' "
+        '"${progon_snet_version:-of an unknown version}" > %s ;;' % (", ".join(SUPPORTED_VERSIONS), quote([channel])),
+        'esac; fi',
+    ]
+
+
+SSE_LINE_RE = re.compile(r"\r\n|\n|\r")
+EVENT_ID_RE = re.compile(r'"id"\s*:\s*"([^"]+)"')
+
+
+def read_events(path):
+    """The server-sent events Stryker.NET's HTML report sends, as the WHATWG rules read them (a line ends with CRLF,
+    LF or CR; an empty line dispatches the event; Stryker.NET mixes CRLF and LF): ([(event, data)], the ids of an event
+    cut off before its end, how many such events name no id)."""
+    try:
+        text = Path(path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return [], set(), 0
+    parts = SSE_LINE_RE.split(text)
+    remainder = parts.pop()  # after the last line end: a line not finished
+    frames, event, data, cut, unreadable = [], None, [], set(), 0
+    for line in parts:
+        if line == "":
+            if data:
+                frames.append((event or "message", "\n".join(data)))
+            event, data = None, []
+            continue
+        field, _, value = line.partition(":")
+        value = value[1:] if value.startswith(" ") else value
+        if field == "event":
+            event = value
+        elif field == "data":
+            data.append(value)
+    if data or remainder or event:
+        found = EVENT_ID_RE.search("\n".join(data + [remainder]))
+        if found:
+            cut.add(found.group(1))
+        else:
+            unreadable += 1
+    return frames, cut, unreadable
+
+
+def _start_report(path):
+    """The `app.report` object of Stryker.NET's HTML report. ValueError when the page has none or it is cut."""
+    text = Path(path).read_text(encoding="utf-8", errors="replace")
+    index = text.find("app.report = ")
+    if index < 0:
+        raise ValueError("no app.report in it")
+    document, _ = json.JSONDecoder().raw_decode(text, index + len("app.report = "))
+    return document
+
+
+def read_live(report_dir, export):
+    """A run without Stryker.NET's JSON report: the mutants of the first HTML report (all of the plan: Pending the
+    ones to test), each Pending one given the status of its event. None when there is no first report."""
+    path = report_dir / START_HTML
+    if not path.is_file():
+        return None
+    problems = []
+    try:
+        document = _start_report(path)
+        mutants = mte_mutants(document, START_HTML, lambda key, mutant: posixpath.normpath(key))
+    except (OSError, ValueError) as exc:
+        return model.new_mutation("stryker-net", [], model.NONE, "per-mutant",
+                                  incomplete_reason="the first HTML report cannot be read: %s" % exc)
+    if export is not None and export.result_changed("%s/%s" % (report_dir.name, START_HTML)):
+        problems.append("the first HTML report changed while it was read")
+    plan = [m for m in mutants if m["status"] != "Ignored"]
+    frames, cut, unreadable = read_events(report_dir / EVENTS)
+    tested = {}
+    for event, data in frames:
+        if event != "mutant-tested":
+            continue
+        try:
+            item = json.loads(data)
+            key, status = str(item["id"]), item["status"]
+        except (ValueError, KeyError, TypeError):
+            found = EVENT_ID_RE.search(data)
+            if found:
+                cut.add(found.group(1))
+            else:
+                unreadable += 1
+            continue
+        tested.setdefault(key, []).append((status, item.get("statusReason")))
+    ids = [m["id"] for m in mutants]
+    if len(set(ids)) != len(ids):
+        # an event could not be told which mutant it is
+        return model.new_mutation("stryker-net", [], model.COUNTER, "counter", plan_size=len(plan),
+                                  done=len(set(tested) | cut),
+                                  incomplete_reason="the ids of the first HTML report repeat: only a count is kept",
+                                  unreadable=unreadable)
+    if not any(m["status"] == "Pending" for m in mutants):
+        problems.append("the JSON report is missing: read from the last HTML report")
+    for mutant in mutants:
+        if mutant["status"] != "Pending":
+            continue
+        results = tested.get(mutant["id"], [])
+        statuses = {status for status, _ in results}
+        if mutant["id"] in cut or len(statuses) > 1 or (statuses and not statuses <= set(model.MUTANT_STATUSES)):
+            mutant["pendingReason"] = "result lost"
+        elif statuses and statuses != {"Pending"}:
+            mutant["status"] = statuses.pop()
+            if results[-1][1]:
+                mutant["statusReason"] = results[-1][1]
+        else:
+            mutant["pendingReason"] = "not reached"
+    pending = any(m["status"] == "Pending" for m in mutants)
+    return model.new_mutation(
+        "stryker-net", mutants, model.PARTIAL if pending or problems else model.COMPLETE, "per-mutant",
+        plan_size=len(plan), unreadable=unreadable,
+        incomplete_reason="; ".join(problems) or "the run ended before Stryker.NET's JSON report: read from its HTML "
+                                                 "report and its events")
 
 
 def prune_baseline_report(document):

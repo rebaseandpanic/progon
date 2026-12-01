@@ -277,7 +277,9 @@ from each other), so DB-backed tests run under the tool too; with one shared dat
 unless the profile passes `--test-runner mtp` or its `stryker-config.json` sets `"test-runner": "mtp"` (needed for
 TUnit, which has no VSTest adapter; on MTP, after one test times out during per-test coverage capture or starts a child
 process that loads the mutated assembly, Stryker.NET marks the later tests Dubious and their mutants end as Timeout:
-[stryker-net issue 3871](https://github.com/stryker-mutator/stryker-net/issues/3871)).
+[stryker-net issue 3871](https://github.com/stryker-mutator/stryker-net/issues/3871)). A Stryker.NET run that dies keeps
+the mutants tested so far when the image has `curl`, the tool is dotnet-stryker 4.16.0 or 5.2.0 and the project sets
+no reporters of its own (progon reads its HTML report's live events); otherwise one line says why not.
 mutmut with `--since` selects the mutants of the changed functions and methods (`options.since_granularity =
 "file"`: of the changed files), never lines; give no targets with it. A mutmut run killed for memory (OOM): set
 `process_isolation = "forkserver"` and `forkserver_warmup = "none"` in the project's mutmut config (`[tool.mutmut]`

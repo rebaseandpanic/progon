@@ -55,6 +55,12 @@ def parse_mte(path, file_of=None):
     """Read a mutation-testing-elements report. `file_of(key, mutant)` may fix up a file path."""
     with open(path, encoding="utf-8") as handle:
         document = json.load(handle)
+    return mte_mutants(document, path, file_of)
+
+
+def mte_mutants(document, where, file_of=None):
+    """The mutants of a mutation-testing-elements report already read (`where` names it in errors)."""
+    path = where
     if not isinstance(document, dict) or not isinstance(document.get("files"), dict):
         raise ValueError("%s: not a mutation-testing-elements report (no files)" % path)
     mutants = []
