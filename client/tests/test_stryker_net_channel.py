@@ -33,7 +33,7 @@ DOTNET = textwrap.dedent("""\
     prev=
     for a in "$@"; do [ "$prev" = --output ] && out=$a; prev=$a; done
     mkdir -p "$out/reports"
-    cp "$STUB_HTML" "$out/reports/mutation-report.html"
+    cp "$STUB_HTML" "$out/reports/${STUB_HTML_NAME:-mutation-report}.html"
     case " $* " in *" --open-report:html "*) ;; *) exit 0 ;; esac
     i=0
     while [ ! -s "$STUB_EVENTS_READ" ] && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
@@ -50,11 +50,14 @@ CURL = textwrap.dedent("""\
 
 @unittest.skipUnless(shutil.which("sh") and shutil.which("awk"), "the fragment runs in sh")
 class ChannelRunnerTest(unittest.TestCase):
-    def run_fragment(self, version="5.2.0", curl=True):
+    def run_fragment(self, version="5.2.0", curl=True, config=None, html_name=None):
         directory = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, directory)
         for name in ("repo", "results/progon", "W", "bin", "seen"):
             (directory / name).mkdir(parents=True)
+        if config is not None:
+            # written by the profile's `prepare`, after the run was planned: the snapshot had none
+            (directory / "repo" / "stryker-config.json").write_text(config)
         for name, text in (("dotnet", DOTNET), ("curl", CURL)) if curl else (("dotnet", DOTNET),):
             (directory / "bin" / name).write_text(text)
             (directory / "bin" / name).chmod(0o755)
@@ -82,6 +85,8 @@ class ChannelRunnerTest(unittest.TestCase):
                "STUB_SEEN": str(directory / "seen"), "STUB_HTML": str(CHANNEL / "initial.html"),
                "STUB_EVENTS": str(CHANNEL / "events.sse"),
                "STUB_EVENTS_READ": str(report / stryker_net.EVENTS)}
+        if html_name:
+            env["STUB_HTML_NAME"] = html_name
         subprocess.run(["sh", "-c", text], env=env, capture_output=True, timeout=120)
         return directory, report
 
@@ -99,6 +104,18 @@ class ChannelRunnerTest(unittest.TestCase):
         statuses = {m["status"] for m in mutation["mutants"]}
         self.assertNotIn("Pending", statuses)  # every event of the run was read
         self.assertEqual(mutation["source"], "per-mutant")
+
+    def test_a_config_prepare_wrote_with_its_own_reporters_turns_the_channel_off(self):
+        directory, report = self.run_fragment(config='{"stryker-config": {"reporters": ["cleartext"]}}')
+        argv = (directory / "seen" / "argv").read_text().splitlines()
+        self.assertNotIn("--open-report:html", argv)
+        self.assertTrue((report / "progon-channel.txt").read_text().startswith("disabled: the config "))
+
+    def test_a_report_file_name_prepare_wrote_names_the_html_report_read(self):
+        directory, report = self.run_fragment(config='{"stryker-config": {"report-file-name": "custom"}}',
+                                              html_name="custom")
+        self.assertEqual((report / "progon-channel.txt").read_text().strip(), "enabled")
+        self.assertTrue((report / stryker_net.START_HTML).is_file())  # custom.html, found and kept
 
     def test_another_version_runs_as_before_and_says_so(self):
         directory, report = self.run_fragment(version="5.3.0")

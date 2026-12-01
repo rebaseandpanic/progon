@@ -1137,9 +1137,9 @@ Notes per tool:
   the Stryker config to run the tests as Vitest does.
 - Stryker.NET, results on the way: with `dotnet stryker` of a version progon reads (`dotnet tool list --local` in
   `workdir`: 4.16.0, 5.2.0), `curl` in the image and no reporter of the project's own (`--reporter`/`--open-report` in
-  `args` or `command`, `reporters`/`open-report` in the config), progon adds `--reporter html --open-report:html`,
+  `args` or `command`, `reporters`/`open-report` in the config Stryker.NET reads, as it is after `prepare`), progon adds `--reporter html --open-report:html`,
   puts a do-nothing `xdg-open` first on Stryker.NET's `PATH` and reads the report's server-sent events with
-  `curl -sN` in the background: the first HTML report (`<report-file-name>.html` of the config, else
+  `curl -sN` in the background: the first HTML report (`<report-file-name>.html` of that config, else
   `mutation-report.html`) holds every mutant, one event per mutant tested follows. A run that dies before the JSON
   report keeps those (`results/stryker-net/stryker-net-start.html`, `stryker-net-events.txt`): each Pending mutant
   of the first report takes its event's status; an event cut off is a result lost; M is every mutant of that report

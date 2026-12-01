@@ -686,9 +686,34 @@ def channel_lines(profile, selection, ctx, output):
     start, events, log, headers = (ctx.report_dir + "/" + name for name in (START_HTML, EVENTS, CHANNEL_LOG,
                                                                              CHANNEL_HEADERS))
     versions = "|".join(SUPPORTED_VERSIONS)
-    return lines + [
+    # The config Stryker.NET reads, as it is after `prepare` (which may write it): progon's copy, the args'
+    # --config-file, else the first of its names in workdir. Its reporters turn the channel off; its report-file-name
+    # names the HTML report.
+    given_config = selection.get("config_file") or config_file_argument(profile.options["args"])[0]
+    if given_config:
+        find = ["progon_snet_cfg=%s" % quote([given_config])]
+    else:
+        find = ["progon_snet_cfg=",
+                "for progon_f in %s; do if [ -f \"$progon_f\" ]; then progon_snet_cfg=$progon_f; break; fi; done"
+                % " ".join(CONFIG_NAMES)]
+    effective = find + [
+        "progon_snet_own=",
+        "progon_snet_html=%s" % quote([html]),
+        'if [ -n "$progon_snet_cfg" ] && [ -f "$progon_snet_cfg" ]; then case "$progon_snet_cfg" in',
+        '  *.json)',
+        '    if grep -Eq \'"(reporters|open-report)"[[:space:]]*:\' "$progon_snet_cfg"; then'
+        ' progon_snet_own="the config $progon_snet_cfg sets reporters of its own"; fi',
+        '    progon_snet_name=$(sed -n \'s/.*"report-file-name"[[:space:]]*:[[:space:]]*"\\([^"]*\\)".*/\\1/p\''
+        ' "$progon_snet_cfg" | head -n 1)',
+        '    if [ -n "$progon_snet_name" ]; then progon_snet_html="%s/reports/$progon_snet_name.html"; fi ;;' % output,
+        '  *) progon_snet_own="the config $progon_snet_cfg is not JSON, which progon reads" ;;',
+        'esac; fi',
+    ]
+    return lines + effective + [
         'progon_snet_version=$(dotnet tool list --local 2>/dev/null | awk \'$1 == "dotnet-stryker" { print $2; exit }\')',
-        'if ! command -v curl >/dev/null 2>&1; then',
+        'if [ -n "$progon_snet_own" ]; then',
+        '  printf \'disabled: %%s\\n\' "$progon_snet_own" > %s' % quote([channel]),
+        'elif ! command -v curl >/dev/null 2>&1; then',
         "  printf 'disabled: curl is not in the image\\n' > %s" % quote([channel]),
         'else case "$progon_snet_version" in',
         '  %s)' % versions,
@@ -699,10 +724,10 @@ def channel_lines(profile, selection, ctx, output):
         # the first report, whole, names the port of its events; a copy is kept: the last report replaces it
         '    ( progon_port=',
         '      while [ -z "$progon_port" ]; do',
-        '        if [ -f %s ] && grep -q "</html>" %s 2>/dev/null; then' % (quote([html]), quote([html])),
-        '          progon_port=$(sed -n \'s/.*sse="http:\\/\\/localhost:\\([0-9][0-9]*\\)\\/".*/\\1/p\' %s | head -n 1)'
-        % quote([html]),
-        '          if [ -n "$progon_port" ]; then cp %s %s; fi' % (quote([html]), quote([start])),
+        '        if [ -f "$progon_snet_html" ] && grep -q "</html>" "$progon_snet_html" 2>/dev/null; then',
+        '          progon_port=$(sed -n \'s/.*sse="http:\\/\\/localhost:\\([0-9][0-9]*\\)\\/".*/\\1/p\''
+        ' "$progon_snet_html" | head -n 1)',
+        '          if [ -n "$progon_port" ]; then cp "$progon_snet_html" %s; fi' % quote([start]),
         '        fi',
         '        [ -n "$progon_port" ] || sleep 1',
         '      done',
