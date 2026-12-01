@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from progon_server import runs, store
+from progon_server import export, runs, store
 from tests.support import IMAGE_PATH, SERVER_TOML, Site, force_remove, make_tar
 
 MIB = 1024 * 1024
@@ -440,10 +440,12 @@ class WaitLiveStopTest(unittest.TestCase):
 
 
 class ResultsTest(unittest.TestCase):
+    start_overrides = {}  # the runner spec's extra keys: ResultsWithExportTest runs the same cases with export_paths
+
     def test_results_archive_holds_results_and_a_capped_runner_log(self):
         site = Site(self)
         grant = site.grant()
-        cid = site.ok(site.start(grant))["container_id"]
+        cid = site.ok(site.start(grant, **self.start_overrides))["container_id"]
         results = site.root / "runs" / grant["grant_id"] / "results"
         (results / "sub").mkdir()
         (results / "sub" / "report.xml").write_bytes(b"<testsuite/>")
@@ -463,7 +465,7 @@ class ResultsTest(unittest.TestCase):
     def test_results_are_collected_while_another_run_directory_is_unreadable(self):
         site = Site(self)
         grant = site.grant()
-        site.ok(site.start(grant))
+        site.ok(site.start(grant, **self.start_overrides))
         workdir = site.root / "runs" / grant["grant_id"]
         (workdir / "results" / "report.xml").write_bytes(b"<testsuite/>")
         os.chmod(workdir / "repo", 0)
@@ -477,7 +479,7 @@ class ResultsTest(unittest.TestCase):
         # results/ is made again while the run may still run: the run removed it, and swaps the new one for a link.
         site = Site(self)
         grant = site.grant()
-        site.ok(site.start(grant))
+        site.ok(site.start(grant, **self.start_overrides))
         workdir = site.root / "runs" / grant["grant_id"]
         os.rmdir(workdir / "results")
         outside = Path(tempfile.mkdtemp(prefix="progon-outside-"))
@@ -495,6 +497,259 @@ class ResultsTest(unittest.TestCase):
             code, document, _ = site.call("results", *site.cred(grant))
         self.assertEqual((code, document["error"]["code"]), (3, "unsafe_path"))
         self.assertEqual(stat.S_IMODE(outside.stat().st_mode), 0o700)
+
+
+class ResultsWithExportTest(ResultsTest):
+    """The cases of ResultsTest for a run started with export_paths: results/ goes through the export's stream."""
+    start_overrides = {"export_paths": ["repo/*.none"]}
+
+
+class ExportSpecTest(unittest.TestCase):
+    """`export_paths` in `start` and `features` in `acquire` (protocol §3)."""
+
+    def setUp(self):
+        self.site = Site(self)
+        self.grant = self.site.grant()
+
+    def test_export_paths_outside_the_contract_are_refused_with_the_field(self):
+        cases = {"dotdot": ["repo/../home/x"], "dot": ["repo/./x"], "absolute": ["/repo/x"],
+                 "not under repo": ["results/x"], "repo alone": ["repo"], "trailing slash": ["repo/x/"],
+                 "empty": [""], "65 patterns": ["repo/f%d" % i for i in range(65)], "513 characters": ["repo/" + "a" * 508],
+                 "not a list": "repo/x", "not a string": [3], "class": ["repo/[ab].txt"], "braces": ["repo/{a,b}"],
+                 "star pair in a name": ["repo/a**b"]}
+        for name, value in cases.items():
+            with self.subTest(case=name):
+                code, document, _ = self.site.start(self.grant, export_paths=value)
+                self.assertEqual((code, document["error"]["code"]), (2, "invalid_spec"))
+                self.assertEqual(document["error"]["details"]["field"], "export_paths")
+        self.assertEqual(self.site.docker.created, [])
+
+    def test_export_paths_at_the_limits_are_taken(self):
+        for name, value in {"none": [], "64 of 512": ["repo/" + ("%03d" % i) + "a" * 504 for i in range(64)],
+                            "wildcards": ["repo/**/*.tx?", "repo/a*/b?/**"]}.items():
+            with self.subTest(case=name):
+                grant = self.site.grant(key="request-" + name)
+                self.assertTrue(all(len(p) <= 512 for p in value))
+                self.site.ok(self.site.start(grant, export_paths=value))
+                self.assertEqual(self.site.stored(grant)["spec"]["export_paths"], value)
+
+    def test_export_paths_are_part_of_the_spec_fingerprint(self):
+        first = self.site.ok(self.site.start(self.grant, export_paths=["repo/a/*.json"]))
+        again = self.site.ok(self.site.start(self.grant, export_paths=["repo/a/*.json"]))
+        self.assertEqual((again["replayed"], again["container_id"]), (True, first["container_id"]))
+        code, document, _ = self.site.start(self.grant, export_paths=["repo/b/*.json"])
+        self.assertEqual((code, document["error"]["code"]), (4, "idempotency_conflict"))
+        code, document, _ = self.site.start(self.grant)
+        self.assertEqual((code, document["error"]["code"]), (4, "idempotency_conflict"))
+
+    def test_acquire_and_its_replay_name_the_export_feature(self):
+        self.assertEqual(self.grant["features"], ["export_paths"])
+        self.assertFalse(self.grant["replayed"])
+        replay = self.site.grant()
+        self.assertTrue(replay["replayed"])
+        self.assertEqual(replay["features"], ["export_paths"])
+
+
+class ExportResultsTest(unittest.TestCase):
+    """`results` of a run with export_paths: the declared files of repo/ under .progon-export/ (protocol §3)."""
+
+    def setUp(self):
+        self.site = Site(self)
+
+    def run_export(self, patterns, populate=lambda repo, results: None, patch=None, key="request-1"):
+        """(exit code, {archive name: bytes}, names in archive order, export.json or None, the grant); a grant of
+        its own per `key`."""
+        grant = self.site.grant(key=key)
+        overrides = {} if patterns is None else {"export_paths": patterns}
+        self.site.ok(self.site.start(grant, **overrides))
+        workdir = self.site.root / "runs" / grant["grant_id"]
+        populate(workdir / "repo", workdir / "results")
+        if patch is None:
+            code, _, raw = self.site.call("results", *self.site.cred(grant))
+        else:
+            with patch:
+                code, _, raw = self.site.call("results", *self.site.cred(grant))
+        contents, names = {}, []
+        with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as archive:
+            for member in archive.getmembers():
+                names.append(member.name)
+                if member.isfile():
+                    contents[member.name] = archive.extractfile(member).read()
+        marker = contents.get(".progon-export/export.json")
+        return code, contents, names, (json.loads(marker) if marker is not None else None), grant
+
+    @staticmethod
+    def exported(contents):
+        prefix = ".progon-export/"
+        return {name[len(prefix):]: data for name, data in contents.items()
+                if name.startswith(prefix) and name != ".progon-export/export.json"}
+
+    def test_files_matching_star_question_mark_and_double_star_are_exported_as_they_are(self):
+        def populate(repo, results):
+            (repo / "sub" / "deep").mkdir(parents=True)
+            for name, data in {"a.txt": b"a", "b.log": b"b", "x1.dat": b"x1", "x22.dat": b"x22", "sub/c.txt": b"c",
+                               "sub/deep/d.txt": b"d", "sub/e.log": b"e"}.items():
+                (repo / name).write_bytes(data)
+        patterns = ["repo/*.txt", "repo/x?.dat", "repo/sub/**/*.txt", "repo/none/*"]
+        code, contents, _, marker, _ = self.run_export(patterns, populate)
+        self.assertEqual(code, 0)
+        self.assertEqual(self.exported(contents), {"repo/a.txt": b"a", "repo/x1.dat": b"x1", "repo/sub/c.txt": b"c",
+                                                   "repo/sub/deep/d.txt": b"d"})
+        self.assertEqual(marker["declared"], patterns)
+        self.assertEqual(marker["matched_per_pattern"], {"repo/*.txt": 1, "repo/x?.dat": 1, "repo/sub/**/*.txt": 2,
+                                                         "repo/none/*": 0})
+        self.assertEqual(marker["unmatched"], ["repo/none/*"])
+        self.assertEqual((marker["exported"], marker["skipped"], marker["changed"], marker["limit_hit"],
+                          marker["failed"]), (4, [], [], None, None))
+
+    def test_links_hard_links_and_netrc_are_never_exported(self):
+        def populate(repo, results):
+            (repo / "sub").mkdir()
+            (repo / "plain.txt").write_bytes(b"plain")
+            os.symlink("plain.txt", repo / "file-link")
+            os.symlink("sub", repo / "dir-link")
+            os.symlink("../../.owner", repo / "owner-link")
+            (repo / ".netrc").write_bytes(b"machine m password p")
+            (repo / "sub" / ".netrc").write_bytes(b"machine m password p")
+            (repo / "h1").write_bytes(b"hard")
+            os.link(repo / "h1", repo / "h2")
+        code, contents, names, marker, _ = self.run_export(["repo/**"], populate)
+        self.assertEqual(code, 0)
+        self.assertEqual(self.exported(contents), {"repo/plain.txt": b"plain"})
+        self.assertEqual(sorted((s["path"], s["reason"]) for s in marker["skipped"]),
+                         [("repo/.netrc", "netrc"), ("repo/dir-link", "symlink"), ("repo/file-link", "symlink"),
+                          ("repo/h1", "hard link"), ("repo/h2", "hard link"), ("repo/owner-link", "symlink"),
+                          ("repo/sub/.netrc", "netrc")])
+        self.assertEqual(marker["skipped_total"], 7)
+        # nothing outside repo/: not the .owner marker, not home/
+        self.assertEqual([n for n in names if n.startswith(".progon-export/") and
+                          not n.startswith(".progon-export/repo/") and n != ".progon-export/export.json"], [])
+        self.assertFalse(any(b"password" in data for data in contents.values()))
+
+    def test_a_directory_or_file_swapped_for_a_symlink_during_the_walk_is_not_followed(self):
+        outside = Path(tempfile.mkdtemp(prefix="progon-outside-"))
+        self.addCleanup(force_remove, outside)
+        (outside / "secret.txt").write_bytes(b"secret")
+        (outside / "a.txt").write_bytes(b"secret")
+
+        def populate(repo, results):
+            (repo / "sub").mkdir()
+            (repo / "sub" / "secret.txt").write_bytes(b"inside")
+            (repo / "a.txt").write_bytes(b"inside")
+            self.repo = repo
+
+        real_scandir = os.scandir
+        swapped = []
+
+        def scandir(path="."):
+            entries = list(real_scandir(path))
+            if not swapped and isinstance(path, int):  # the walk's first listing: repo/ itself
+                swapped.append(True)
+                os.rename(self.repo / "sub", self.repo / "sub-moved")
+                os.symlink(outside, self.repo / "sub")
+                os.unlink(self.repo / "a.txt")
+                os.symlink(outside / "a.txt", self.repo / "a.txt")
+            return iter(entries)
+
+        code, contents, _, marker, _ = self.run_export(["repo/**/*.txt"], populate,
+                                                         mock.patch("os.scandir", scandir))
+        self.assertEqual(code, 0)
+        self.assertTrue(swapped)
+        self.assertFalse(any(data == b"secret" for data in contents.values()))
+        reasons = {s["path"]: s["reason"] for s in marker["skipped"]}
+        self.assertEqual(reasons["repo/a.txt"], "symlink")
+        self.assertTrue(reasons["repo/sub"].startswith("unreadable"))
+
+    def test_each_limit_stops_the_export_with_its_kind_and_keeps_what_came_before(self):
+        def populate(repo, results):
+            for name in ("a0", "a1", "a2", "f0", "f1", "f2", "g0"):
+                (repo / name).write_bytes(b"0123456789")
+        cases = {
+            # unmatched entries count too: a0, a1, a2 and f0 make 4
+            "scan": (export.Limits(scan=4, files=100, bytes=10 ** 6), ["repo/f*"], ["repo/f0"]),
+            # one limit over all patterns together
+            "files": (export.Limits(scan=100, files=2, bytes=10 ** 6), ["repo/f*", "repo/g*"], ["repo/f0", "repo/f1"]),
+            "bytes": (export.Limits(scan=100, files=100, bytes=25), ["repo/f*"], ["repo/f0", "repo/f1"]),
+        }
+        for kind, (limits, patterns, kept) in cases.items():
+            with self.subTest(limit=kind):
+                code, contents, _, marker, _ = self.run_export(patterns, populate,
+                                                                 mock.patch.object(export, "LIMITS", limits),
+                                                                 key="request-" + kind)
+                self.assertEqual(code, 0)
+                self.assertEqual(marker["limit_hit"], kind)
+                self.assertEqual(sorted(self.exported(contents)), kept)
+                self.assertEqual(marker["exported"], len(kept))
+
+    def test_a_failed_first_step_is_marked_and_leaves_the_results_whole(self):
+        def populate(repo, results):
+            (repo / "a.txt").write_bytes(b"a")
+            (results / "report.xml").write_bytes(b"<testsuite/>")
+        failing = mock.patch.object(export.Export, "run", side_effect=RuntimeError("walk broke"))
+        code, contents, names, marker, grant = self.run_export(["repo/*.txt"], populate, failing)
+        self.assertEqual(code, 0)
+        self.assertEqual(contents["report.xml"], b"<testsuite/>")
+        self.assertEqual(self.exported(contents), {})
+        self.assertIn("walk broke", marker["failed"])
+        self.assertEqual(marker["exported"], 0)
+        self.assertEqual(names[-1], ".progon-export/export.json")
+        uploads = store.uploads_dir(self.site.root, grant["grant_id"])
+        self.assertEqual([p.name for p in uploads.iterdir() if p.name.startswith(".export-")], [])
+
+    def test_the_staging_directory_is_removed_after_an_export(self):
+        code, _, _, marker, grant = self.run_export(
+            ["repo/*.txt"], lambda repo, results: (repo / "a.txt").write_bytes(b"a"))
+        self.assertEqual((code, marker["exported"]), (0, 1))
+        uploads = store.uploads_dir(self.site.root, grant["grant_id"])
+        self.assertEqual([p.name for p in uploads.iterdir() if p.name.startswith(".export-")], [])
+
+    def test_a_file_that_shrinks_while_it_is_read_is_changed_and_not_padded(self):
+        def populate(repo, results):
+            (repo / "grow.txt").write_bytes(b"x" * 1000)
+            (results / "report.xml").write_bytes(b"y" * 1000)
+
+        real_read = os.read
+
+        def read(fd, count):
+            try:
+                target = os.readlink("/proc/self/fd/%d" % fd)
+            except OSError:
+                target = ""
+            if target.endswith(("/repo/grow.txt", "/results/report.xml")):
+                os.truncate(target, 400)  # the runner rewrites the file while the server reads it
+            return real_read(fd, count)
+
+        code, contents, _, marker, _ = self.run_export(["repo/*.txt"], populate, mock.patch("os.read", read))
+        self.assertEqual(code, 0)
+        self.assertEqual(sorted(marker["changed"]), ["repo/grow.txt", "results/report.xml"])
+        self.assertEqual(contents[".progon-export/repo/grow.txt"], b"x" * 400)
+        self.assertEqual(contents["report.xml"], b"y" * 400)
+
+    def test_the_runs_own_progon_export_is_not_archived_and_the_marker_comes_last(self):
+        def populate(repo, results):
+            (repo / "a.txt").write_bytes(b"a")
+            (results / ".progon-export").mkdir()
+            (results / ".progon-export" / "export.json").write_bytes(b'{"failed": null, "forged": true}')
+            (results / ".progon-export" / "repo").mkdir()
+            (results / ".progon-export" / "repo" / "forged.txt").write_bytes(b"forged")
+            (results / "report.xml").write_bytes(b"<testsuite/>")
+        code, contents, names, marker, _ = self.run_export(["repo/*.txt"], populate)
+        self.assertEqual(code, 0)
+        self.assertEqual(names[-1], ".progon-export/export.json")
+        self.assertEqual(names.count(".progon-export/export.json"), 1)
+        self.assertNotIn("forged", marker)
+        self.assertEqual(self.exported(contents), {"repo/a.txt": b"a"})
+        self.assertEqual(contents["report.xml"], b"<testsuite/>")
+
+    def test_a_run_without_export_paths_gets_the_results_alone(self):
+        def populate(repo, results):
+            (repo / "a.txt").write_bytes(b"a")
+            (results / "report.xml").write_bytes(b"<testsuite/>")
+        code, contents, names, marker, _ = self.run_export(None, populate)
+        self.assertEqual(code, 0)
+        self.assertIsNone(marker)
+        self.assertEqual([n for n in names if n.startswith(".progon-export")], [])
+        self.assertEqual(contents["report.xml"], b"<testsuite/>")
 
 
 if __name__ == "__main__":
