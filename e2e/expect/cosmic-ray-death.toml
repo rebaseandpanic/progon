@@ -54,7 +54,9 @@ versions = ["Python", "cosmic-ray 8.9.0", "pytest"]
 failed_stages = ["test"]
 stage_reason = "OOM-killed"
 scope = ["calc/core.py"]
+completeness = "partial"
 unbound = ["oom"]
+summary_lines = ["process(es) killed for memory", "Killed/Timeout results may be affected by memory kills"]
 pending_reasons = { signal = 2, "result lost" = { max = 0 }, "not reached" = { max = 0 } }
 reclassified = ["calc/core.py:34", "calc/core.py:38"]
 [row.statuses]

@@ -134,6 +134,7 @@ Written from the tests' design, before the project's first run, never copied fro
 | `completeness` | the completeness of the run's mutation data: `complete`, `partial`, `counter` or `none` (a report without the field: `partial` with a Pending mutant, else `complete`) |
 | `measured`, `plan_size` | N, the mutants of the plan measured (Killed, Survived, Timeout, NoCoverage, one result per mutant), and M, the plan's size: a number or `{ min, max }` |
 | `pending_reasons` | bounds of the Pending mutants per reason: `{ signal = 1, "not reached" = { min = 1 } }`; with a counter or no data the numbers are not known, a mismatch |
+| `summary_lines` | texts the summary must hold, each a part of one of its lines: what a person sees (the runner's memory reading, a warning) |
 | `plan_native` | `true`: M of the report equals the plan the tool itself wrote during the run, read from its raw files (Cosmic Ray's session, gomutants' `N found`, Stryker.NET's first HTML report) |
 | `unbound` | the kills during the mutations no evidence binds to a mutant's attempt that the run must report: `oom` (`unbound_oom`, a kernel OOM kill), `signal` (`unbound_signal`), as the summary warns of them |
 | `reclassified` | the mutants the sample's fault hits (an id pattern, or `file:line`): only they may be `Pending` for memory or a signal where the tool says `Killed`, `Timeout` or `RuntimeError` |

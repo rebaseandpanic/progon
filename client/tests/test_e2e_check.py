@@ -671,6 +671,17 @@ class UnboundTest(unittest.TestCase):
         self.assertFalse([p for p in problems if p.startswith("unbound")], problems)
 
 
+class SummaryLinesTest(unittest.TestCase):
+    def test_each_wanted_text_must_be_in_a_line_of_the_summary(self):
+        expected = row(verdict="FAILED", exit=1, versions=["x"],
+                       summary_lines=["process(es) killed for memory", "may be affected by memory kills"])
+        summary = ("progon demo unit: FAILED (vm1, 1s)\n"
+                   "runner memory: peak 512 MiB of 512 MiB, 1 process(es) killed for memory\n")
+        problems = check.compare(expected, report(), exit_code=1, summary=summary, found_versions={})
+        self.assertEqual([p for p in problems if p.startswith("summary:")],
+                         ["summary: no line says 'may be affected by memory kills'"])
+
+
 class NativePlanTest(unittest.TestCase):
     """`plan_native`: M of the report against the plan the tool itself wrote during the run."""
 

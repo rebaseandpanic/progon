@@ -73,7 +73,7 @@ ROW_KEYS = {"kind", "args", "verdict", "exit", "passed", "failed", "skipped", "m
             "survived_lines", "survived_allowed", "absent_lines", "absent_files", "known", "note", "selection",
             "scope", "scope_names", "killed_names", "stages", "functions", "suite_min_passed", "test", "baseline", "console",
             "stable", "cause", "completeness", "measured", "plan_size", "pending_reasons", "reclassified", "unbound",
-            "plan_native"}
+            "plan_native", "summary_lines"}
 # A row on a run that dies (client/docs/model.md, "Cause of death", "Partial results"): the values it expects.
 COMPLETENESS = ("complete", "partial", "counter", "none")
 PENDING_REASONS = ("not reached", "result lost", "memory", "signal")
@@ -190,6 +190,9 @@ def parse_expectations(document, where):
                 if not isinstance(row[key], dict):
                     raise SetError("%s: `%s` is a number or {min, max}" % (here, key))
                 _check_keys(row[key], BOUND_KEYS, "%s: %s" % (here, key))
+        lines = row.get("summary_lines", [])
+        if not isinstance(lines, list) or not all(isinstance(line, str) and line for line in lines):
+            raise SetError("%s: `summary_lines` is a list of texts" % here)
         if "plan_native" in row and row["plan_native"] is not True:
             raise SetError("%s: `plan_native` is true or absent" % here)
         unbound = row.get("unbound", [])
@@ -383,6 +386,10 @@ def compare(row, report, exit_code, summary, found_versions):
     if report is None:
         return ["no report: the run left no report.json (exit %s)" % exit_code]
     problems = []
+    for wanted in row.get("summary_lines", []):
+        # what the summary must say (a part of one of its lines): the reading and the warnings a person sees
+        if not any(wanted in line for line in (summary or "").splitlines()):
+            problems.append("summary: no line says %r" % wanted)
     label = summary_label(summary)
     if label != row["verdict"]:
         problems.append("verdict: expected %s, got %s" % (row["verdict"], label))

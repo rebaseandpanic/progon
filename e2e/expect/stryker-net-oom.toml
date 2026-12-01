@@ -19,6 +19,8 @@ scope = ["Calc/Alloc.cs"]
 failed_stages = ["test"]
 stage_reason = "OOM-killed"
 unbound = ["oom", "signal"]
+summary_lines = ["process(es) killed for memory", "Killed/Timeout results may be affected by memory kills",
+                 "Killed/Timeout results may be affected by signal kills"]
 completeness = "complete"
 [row.statuses]
 Timeout = { min = 1 }
