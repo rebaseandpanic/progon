@@ -1141,7 +1141,11 @@ Notes per tool:
   `mutation-report.html`) holds every mutant, one event per mutant tested follows. A run that dies before the JSON
   report keeps those (`results/stryker-net/stryker-net-start.html`, `stryker-net-events.txt`): each Pending mutant
   of the first report takes its event's status; an event cut off is a result lost; M is every mutant of that report
-  but the Ignored. Otherwise the run is as before, with one line. The JSON report, when there is one, is the result.
+  but the Ignored. A mutant without its event is `not reached` when the reader held one connection from the start
+  (Stryker.NET keeps the events until it connects), else, the connection broken or never made, `result lost`, the
+  data partial with the reason. Without the channel (no `curl`, another version, the project's own reporters) a run
+  that dies before its report leaves the live counter, or no data. Otherwise the run is as before, with one line. The
+  JSON report, when there is one, is the result.
 - Stryker.NET, a test host that dies (out of memory, a signal): Microsoft Testing Platform gives the mutant a
   RuntimeError ("The test host crashed or became unreachable while testing this mutant"), VSTest a Timeout, and its
   trace says `Test host process crashed` (with exit code 0, whatever the cause); VSTest tests mutants in groups, so the

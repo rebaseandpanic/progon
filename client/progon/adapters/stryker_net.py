@@ -46,7 +46,8 @@ from pathlib import Path
 from .. import model
 from .. import targets as targets_module
 from ..errors import NothingToMutate, UsageError
-from .base import CHANNEL_FILE, DISABLED, STATE_FAILED, STATE_OK, channel_decision, quote, resource_text
+from .base import (CHANNEL_FILE, DISABLED, MUTANTS_FILE, STATE_FAILED, STATE_OK, channel_decision, quote,
+                   resource_text)
 from .mutation import (MutationAdapter, initial_failure, mte_mutants, prune_json, prune_mte_report, read_report_or_none,
                        read_stream, tool_pipeline)
 
@@ -574,7 +575,15 @@ class StrykerNetAdapter(MutationAdapter):
         if mutants is None:
             result = read_live(Path(report_dir), export)
             if result is None:
+                # no first report: what the live counter holds, with why
+                result = read_counter(Path(report_dir).parent / MUTANTS_FILE,
+                                      "the run ended before Stryker.NET's report" + (
+                                          " and its results were not kept on the way (%s)" % reason
+                                          if decision == DISABLED else ""))
+            if result is None:
                 return tests, [], None
+            if result["completeness"] == model.COUNTER:
+                channel_notes = []  # its reason says why
             mutants = result["mutants"]
         else:
             result = {"tool": "stryker-net", "mutants": mutants}
@@ -725,6 +734,30 @@ def _start_report(path):
     return document
 
 
+def channel_whole(path):
+    """Whether the reader of the events held one connection from its start to the end of the run: exactly one
+    `connect` and no `exit` (curl ended while Stryker.NET still sent; a reconnection may miss the event that was on
+    its way). Stryker.NET keeps the events until a reader connects, so a late connection loses none. No log: the
+    reader never connected."""
+    try:
+        lines = Path(path).read_text(encoding="utf-8", errors="replace").split()
+    except OSError:
+        return False
+    return lines.count("connect") == 1 and "exit" not in lines
+
+
+def read_counter(path, reason):
+    """The live counter (`done<TAB>total<TAB>survived`) of a run without a report: K of M, no mutant; None when there
+    is no counter either."""
+    try:
+        fields = Path(path).read_text(encoding="utf-8").strip().split("\t")
+        done, total = int(fields[0]), int(fields[1]) if len(fields) > 1 and fields[1] else None
+    except (OSError, ValueError, IndexError):
+        return None
+    return model.new_mutation("stryker-net", [], model.COUNTER, "counter", plan_size=total, done=done,
+                              incomplete_reason=reason)
+
+
 def read_live(report_dir, export):
     """A run without Stryker.NET's JSON report: the mutants of the first HTML report (all of the plan: Pending the
     ones to test), each Pending one given the status of its event. None when there is no first report."""
@@ -766,6 +799,9 @@ def read_live(report_dir, export):
                                   unreadable=unreadable)
     if not any(m["status"] == "Pending" for m in mutants):
         problems.append("the JSON report is missing: read from the last HTML report")
+    whole = channel_whole(report_dir / CHANNEL_LOG)
+    if not whole:
+        problems.append("the channel of events was late or broken: a mutant without its event may have been tested")
     for mutant in mutants:
         if mutant["status"] != "Pending":
             continue
@@ -778,7 +814,8 @@ def read_live(report_dir, export):
             if results[-1][1]:
                 mutant["statusReason"] = results[-1][1]
         else:
-            mutant["pendingReason"] = "not reached"
+            # with the channel whole from the start an untested mutant has no event; with gaps its result is not known
+            mutant["pendingReason"] = "not reached" if whole else "result lost"
     pending = any(m["status"] == "Pending" for m in mutants)
     return model.new_mutation(
         "stryker-net", mutants, model.PARTIAL if pending or problems else model.COMPLETE, "per-mutant",
