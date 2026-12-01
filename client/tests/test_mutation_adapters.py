@@ -423,6 +423,15 @@ class SnetLiveTest(SnetCase):
         self.assertEqual(mutation["completeness"], "partial")
         self.assertIn("changed while it was read", mutation["incomplete_reason"])
 
+    def test_r_is_zero_without_baseline_and_unknown_with_it(self):
+        for json_report in (True, False):
+            with self.subTest(json_report=json_report):
+                report = self.report(json_report=json_report)
+                self.assertEqual(self.collect(report)["reused"], 0)
+                mutation = StrykerNetAdapter().collect(report, {}, {"targets": [], "baseline": True})[2]
+                self.assertIsNone(mutation["reused"])
+                self.assertEqual(len([n for n in mutation["notes"] if "R unknown" in n]), 1)
+
     def test_a_final_report_s_pending_mutant_is_result_lost_and_m_is_its_plan(self):
         report = self.report(json_report=True)
         path = report / "stryker" / "reports" / "mutation-report.json"

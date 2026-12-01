@@ -1145,7 +1145,9 @@ Notes per tool:
   of the first report takes its event's status; an event cut off is a result lost; M is every mutant of that report
   but the Ignored. A mutant without its event is `not reached` when the reader held one connection from the start
   (Stryker.NET keeps the events until it connects), else, the connection broken or never made, `result lost`, the
-  data partial with the reason. Without the channel (no `curl`, another version, the project's own reporters) a run
+  data partial with the reason. R, the results reused, is 0 without `--baseline`; with it R is unknown (Stryker.NET
+  does not say which results its baseline gave), and one line says so. Without the channel (no `curl`, another
+  version, the project's own reporters) a run
   that dies before its report leaves the live counter, or no data. Otherwise the run is as before, with one line. The
   JSON report, when there is one, is the result.
 - Stryker.NET, a test host that dies (out of memory, a signal): Microsoft Testing Platform gives the mutant a

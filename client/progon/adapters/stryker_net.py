@@ -598,6 +598,12 @@ class StrykerNetAdapter(MutationAdapter):
                 # the tool's own report, read while it was written: what it holds is not known to be whole
                 result.update(completeness=model.PARTIAL,
                               incomplete_reason="changed while it was read: %s" % ", ".join(changed))
+        if (selection or {}).get("baseline"):
+            # Stryker.NET's baseline gives kept results without saying which: R is not known (never made up)
+            result["reused"] = None
+            channel_notes.append("stryker-net: R unknown: Stryker.NET does not say which results its baseline gave")
+        else:
+            result["reused"] = 0  # only --full --baseline reuses results
         if testhost_crashed(mutants, Path(report_dir) / "stryker" / "logs"):
             # no crash is bound to a mutant's own attempt as a kill for memory: the statuses stay, the run warns
             result["unbound_signal"] = True
