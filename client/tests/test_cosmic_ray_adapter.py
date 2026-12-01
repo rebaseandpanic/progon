@@ -461,7 +461,9 @@ class ChannelTest(unittest.TestCase):
         source = self.directory / "project.toml"
         source.write_text('[cosmic-ray]\nmodule-path = "calc"\ntimeout = 10.0\ntest-command = %s\n'
                           % json.dumps(command))
-        helper = Path(cosmic_ray_run.__file__)
+        # alone, as the runner puts it in $W: next to the adapters, `cosmic_ray` would be adapters/cosmic_ray.py
+        helper = self.directory / "cosmic_ray_run.py"
+        shutil.copyfile(cosmic_ray_run.__file__, helper)
         out, channel, attempts = (self.directory / n for n in ("run.toml", "channel.txt", "attempts.jsonl"))
         subprocess.run(["python3", str(helper), "config", str(source), str(out), "--channel", str(channel),
                         "--attempts", str(attempts)], env=dict(os.environ, PYTHONPATH=str(self.directory / "lib")),

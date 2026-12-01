@@ -947,7 +947,8 @@ class AdapterStateTest(unittest.TestCase):
         self.assertIn("--cache=%s/gomutants-cache.json" % self.STATE, with_state)
         # without state: the run's own cache, or off, as the runner decides by the version (GomutantsChannelTest)
         fragment = adapter.test_fragment(profile, selection, self.ctx(None))
-        self.assertIn("--cache=$progon_gm_cache", command(fragment, "gomutants"))
+        run = next(line for line in fragment.splitlines() if "progon_tool" in line)  # not the version probe
+        self.assertIn('"--cache=$progon_gm_cache"', run)
         self.assertIn("progon_gm_cache=off", fragment)
         self.assertNotIn(self.STATE, fragment)
 
