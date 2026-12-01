@@ -8,7 +8,16 @@ the tool needs Go 1.26 or newer in the project. `--since REF` maps to
 A full run with `--baseline` keeps the incremental cache (`--cache <file>`) between runs as state:
 gomutants skips mutants whose source package and covering tests are byte-identical to the cached run.
 Before a run the client drops every cached outcome other than KILLED and TIMED OUT (`prune_state`), so
-survivors are tested again. Any other run is `--cache=off`.
+survivors are tested again. Any other run writes a cache of its own to `results/gomutants/gomutants-run-cache.json`
+(never reused), when the runner finds a gomutants version whose cache progon reads (SUPPORTED_VERSIONS, by
+`gomutants --version`), else `--cache=off`; the decision is `progon-channel.txt`. A `--cache` of the profile's `args`
+is the project's own: progon adds none.
+
+The results, in order: the tool's Stryker report (`mutation.json`), its own report (`gomutants.json`, both written on
+SIGTERM, with PENDING mutants), the run's cache (what a SIGKILL left: gomutants writes it every
+`--checkpoint-interval`, 10 s by default, so the last batch may be lost), the live counter (`progon/mutants.tsv`).
+From the cache a `[N/M] STATUS file:line:col` line of the console with no cache entry is a result lost; the plan's
+other mutants, whose identity is not known, are `unlisted`.
 
 gomutants keys report files by base name (`calc.go`); the mutant id starts
 with the module-relative path (`calc/calc.go:Clamp:...`), which is used instead.
@@ -29,14 +38,16 @@ their packages' non-test files; with `--since` the selection keeps only the chan
 lines. Each `--split` part keeps the lines of its own packages.
 """
 
+import json
 import posixpath
 import re
 from pathlib import Path
 
 from .. import since as since_module
 from .. import targets as targets_module
+from .. import model
 from ..errors import NothingToMutate, UsageError
-from .base import resource_text
+from .base import CHANNEL_FILE, DISABLED, MUTANTS_FILE, channel_decision, quote, resource_text
 from .go import GoAdapter
 from .mutation import (MutationAdapter, initial_failure, prune_json, read_report_or_none, read_stream, string_option,
                        tool_pipeline)
@@ -45,6 +56,10 @@ BINARY = "/work/.progon/go/bin/gomutants"
 REPORT = "mutation.json"
 STREAM = "stream.log"
 CACHE = "gomutants-cache.json"
+RUN_CACHE = "gomutants-run-cache.json"  # the cache of a run without --baseline: read when the run died, never reused
+OWN_REPORT = "gomutants.json"
+SUPPORTED_VERSIONS = ("v0.7.3", "v0.7.4")  # versions whose cache progon reads (gomutants --version)
+CACHE_MARK = "--cache=@PROGON_GM_CACHE@"
 
 
 class GomutantsAdapter(MutationAdapter):
@@ -166,14 +181,36 @@ class GomutantsAdapter(MutationAdapter):
 
     def test_fragment(self, profile, selection, ctx):
         from .mutation import workers
-        cache = ctx.state_dir + "/" + CACHE if ctx.state_dir else "off"
-        argv = [BINARY, "-w", workers(profile), "-v", "--cache=" + cache, "-o", ctx.report_dir + "/gomutants.json",
-                "--stryker-output", ctx.report_dir + "/" + REPORT]
+        channel = ctx.report_dir + "/" + CHANNEL_FILE
         lines = ['mkdir -p "%s"' % ctx.report_dir]
+        own = _own_cache(profile.options["args"])
+        if own:
+            cache = []
+            lines.append("printf '%%s\\n' %s > \"%s\"" % (
+                quote(["disabled: the profile's args set %s: the project's cache, not one progon reads" % own]),
+                channel))
+        elif ctx.state_dir:
+            cache = ["--cache=" + ctx.state_dir + "/" + CACHE]
+        else:
+            # the run's own cache only for a version whose cache progon reads; the decision for collect
+            cache = [CACHE_MARK]
+            versions = "|".join('"gomutants %s"|"gomutants %s "*' % (v, v) for v in SUPPORTED_VERSIONS)
+            lines += ['progon_gm_cache=off',
+                      'progon_gm_version=$(%s --version 2>/dev/null | head -n 1)' % BINARY,
+                      'case "$progon_gm_version" in',
+                      '  %s) progon_gm_cache="%s/%s"; echo enabled > "%s" ;;' % (versions, ctx.report_dir, RUN_CACHE,
+                                                                             channel),
+                      "  *) printf 'disabled: %%s is not a version whose cache progon reads (%s)\\n' "
+                      '"${progon_gm_version:-gomutants of an unknown version}" > "%s" ;;' % (
+                          ", ".join(SUPPORTED_VERSIONS), channel),
+                      'esac']
+        argv = [BINARY, "-w", workers(profile), "-v"] + cache + ["-o", ctx.report_dir + "/" + OWN_REPORT,
+                                                                 "--stryker-output", ctx.report_dir + "/" + REPORT]
         if selection.get("since") or selection.get("lines"):
             argv += ["--changed-since", since_module.BASE_TAG]
         argv += profile.options["args"] + selection["targets"]
-        lines.append(tool_pipeline(argv, ctx, ctx.report_dir + "/" + STREAM))
+        lines.append(tool_pipeline(argv, ctx, ctx.report_dir + "/" + STREAM).replace(
+            CACHE_MARK, '"--cache=$progon_gm_cache"', 1))
         return "\n".join(lines)
 
     def progress_awk(self):
@@ -185,14 +222,182 @@ class GomutantsAdapter(MutationAdapter):
             # gomutants cuts the prefix the files of a run share from the key ("internal/auth" -> "z/authz.go"),
             # so the key is a tail of the full path the id names, not always from a directory boundary.
             return path if path.endswith(".go") and path.endswith(key) else key
-        mutants = read_report_or_none(Path(report_dir) / REPORT, file_of)
-        tests = initial_failures(read_stream(Path(report_dir) / STREAM))
-        if mutants is None:
+        report_dir = Path(report_dir)
+        stream = read_stream(report_dir / STREAM)
+        tests = initial_failures(stream)
+        notes = [lines_note(selection)] if selection.get("lines") else []
+        decision, reason = channel_decision(report_dir)
+        if decision == DISABLED:
+            notes.append("gomutants: no result of a mutant is kept on the way (%s): a run that dies before its "
+                         "reports leaves only the counter" % reason)
+        problems = []
+        result = None
+        try:
+            mutants = read_report_or_none(report_dir / REPORT, file_of)
+        except (OSError, ValueError) as exc:
+            mutants = None
+            problems.append("its Stryker report cannot be read: %s" % exc)
+        if mutants is not None:
+            result = _whole(mutants, "final", None)  # the whole plan, its M the report's own
+        else:
+            try:
+                result = read_own_report(report_dir / OWN_REPORT)
+            except (OSError, ValueError) as exc:
+                problems.append("its own report cannot be read: %s" % exc)
+        if result is None:
+            try:
+                result = read_cache(report_dir / RUN_CACHE, stream)
+            except (OSError, ValueError) as exc:
+                problems.append("the run's cache cannot be read: %s" % exc)
+            if result is not None and export_changed(export, report_dir, RUN_CACHE):
+                problems.append("the run's cache changed while it was read")
+        if result is None:
+            result = read_counter(report_dir.parent / MUTANTS_FILE, problems)
+        elif problems and result["completeness"] == model.COMPLETE:
+            result["completeness"] = model.PARTIAL
+        if problems:
+            why = "; ".join(problems)
+            result["incomplete_reason"] = "; ".join(filter(None, [result.get("incomplete_reason"), why]))
+        if result is None:
             return tests, [], None
-        result = {"tool": "gomutants", "mutants": mutants}
-        if selection.get("lines"):
-            result["notes"] = [lines_note(selection)]
+        if notes:
+            result["notes"] = notes
         return tests, [], result
+
+
+# gomutants' statuses (gomutants.json, the cache, the console) as the report model's
+STATUSES = {"KILLED": "Killed", "LIVED": "Survived", "NOT COVERED": "NoCoverage", "TIMED OUT": "Timeout",
+            "NOT VIABLE": "CompileError", "INFRA ERROR": "RuntimeError", "EQUIVALENT": "Ignored", "PENDING": "Pending"}
+FOUND_RE = re.compile(r"Discovering mutants\.\.\. (\d+) found")
+PROGRESS_RE = re.compile(r"^\s*\[(\d+)/(\d+)\] ([A-Z][A-Z ]*?) (\S+?):(\d+):(\d+)(?: (.*?))?(?: \([^()]*\))?$")
+
+
+def _whole(mutants, source, plan, **extra):
+    pending = any(m["status"] == "Pending" for m in mutants)
+    return model.new_mutation("gomutants", mutants, model.PARTIAL if pending else model.COMPLETE, source,
+                              plan_size=plan, **extra)
+
+
+def plan_size(stream):
+    """M: the mutants gomutants found (`Discovering mutants... N found`, the not covered with them), else the M of its
+    `[N/M]` lines (those it tests), else None."""
+    found = FOUND_RE.search(stream)
+    if found:
+        return int(found.group(1))
+    totals = [int(m.group(2)) for m in map(PROGRESS_RE.match, stream.splitlines()) if m]
+    return totals[-1] if totals else None
+
+
+def read_own_report(path):
+    """gomutants' own report (`-o`): None when there is none; ValueError when it is not one."""
+    path = Path(path)
+    if not path.is_file():
+        return None
+    document = json.loads(path.read_text(encoding="utf-8"))
+    files = document.get("files") if isinstance(document, dict) else None
+    if not isinstance(files, list):
+        raise ValueError("%s: not a gomutants report (no files)" % path)
+    mutants, unreadable = [], 0
+    for entry in files:
+        for item in (entry or {}).get("mutations") or []:
+            status = STATUSES.get(item.get("status"))
+            if status is None or not item.get("id") or not isinstance(item.get("line"), int):
+                unreadable += 1
+                continue
+            name = str(item["id"]).split(":", 1)[0]
+            mutants.append(model.new_mutant(item["id"], name, item.get("type") or "?", status, item["line"],
+                                            item.get("column"), item.get("replacement")))
+    return _whole(mutants, "final", None, unreadable=unreadable)
+
+
+def _module_paths(cache):
+    """The module-relative paths of the files the cache's coverage profile names (`<module>/<path>:...`)."""
+    module = str(cache.get("go_module") or "")
+    paths = set()
+    for line in str(cache.get("coverage_profile") or "").splitlines()[1:]:
+        name = line.split(":", 1)[0]
+        if module and name.startswith(module + "/"):
+            paths.add(name[len(module) + 1:])
+    return paths
+
+
+def _full_path(rel, paths):
+    """gomutants cuts the prefix the run's files share: the one module path that ends with `rel`, else `rel`."""
+    found = [p for p in paths if p == rel or p.endswith("/" + rel)]
+    return found[0] if len(found) == 1 else rel
+
+
+def read_cache(path, stream):
+    """What a run that died left in its cache: a mutant per entry; a mutant of a `[N/M]` console line with no entry
+    (gomutants writes the cache in batches) is Pending, result lost, identified by that line; the plan's other mutants
+    are unlisted. None when there is no cache; ValueError when it is not one."""
+    path = Path(path)
+    if not path.is_file():
+        return None
+    cache = json.loads(path.read_text(encoding="utf-8"))
+    entries = cache.get("entries") if isinstance(cache, dict) else None
+    if not isinstance(entries, list):
+        raise ValueError("%s: not a gomutants cache (no entries)" % path)
+    paths = _module_paths(cache)
+    mutants, unreadable, cached = [], 0, {}
+    for entry in entries:
+        status = STATUSES.get((entry or {}).get("status"))
+        rel, line, column = (entry or {}).get("rel_file"), (entry or {}).get("line"), (entry or {}).get("col")
+        if status is None or not rel or not isinstance(line, int) or not isinstance(column, int):
+            unreadable += 1
+            continue
+        name = _full_path(rel, paths)
+        mutants.append(model.new_mutant("%s:%d:%d:%s:%s" % (name, line, column, entry.get("type"),
+                                                            entry.get("replacement")),
+                                        name, entry.get("type") or "?", status, line, column, entry.get("replacement")))
+        cached[(rel, line, column)] = cached.get((rel, line, column), 0) + 1
+    seen = {}
+    for match in map(PROGRESS_RE.match, stream.splitlines()):
+        if not match:
+            continue
+        key = (match.group(4), int(match.group(5)), int(match.group(6)))
+        seen[key] = seen.get(key, 0) + 1
+        if seen[key] > cached.get(key, 0):
+            # measured on the console, gone with the batch the cache had not written yet
+            name = _full_path(key[0], paths)
+            change = (match.group(7) or "").strip()
+            mutant = model.new_mutant("%s:%d:%d:%s#%d" % (name, key[1], key[2], change, seen[key]), name, "?",
+                                      "Pending", key[1], key[2], pending_reason="result lost")
+            mutant["statusReason"] = "gomutants reported %s, which its cache had not written yet" % match.group(3)
+            mutants.append(mutant)
+    plan = plan_size(stream)
+    unlisted = max(0, plan - len(mutants)) if plan is not None else 0
+    return model.new_mutation("gomutants", mutants, model.PARTIAL, "per-mutant", plan_size=plan, unlisted=unlisted,
+                              unreadable=unreadable,
+                              incomplete_reason="the run ended before gomutants' reports: read from its cache")
+
+
+def read_counter(path, problems):
+    """The live counter (`done<TAB>total<TAB>survived`) when nothing else is left: K of M, no mutant."""
+    try:
+        fields = Path(path).read_text(encoding="utf-8").strip().split("\t")
+        done, total = int(fields[0]), int(fields[1]) if fields[1] else None
+    except (OSError, ValueError, IndexError):
+        if not problems:
+            return None
+        return model.new_mutation("gomutants", [], model.NONE, "per-mutant", incomplete_reason="; ".join(problems))
+    return model.new_mutation("gomutants", [], model.COUNTER, "counter", plan_size=total, done=done,
+                              incomplete_reason="the run ended before gomutants' reports: only its counter is left")
+
+
+def export_changed(export, report_dir, name):
+    """Whether the server read the results file `name` while it changed (the export's marker)."""
+    if export is None:
+        return False
+    return export.result_changed("%s/%s" % (Path(report_dir).name, name))
+
+
+def _own_cache(args):
+    """The `--cache` the profile's args set, if any."""
+    for arg in args:
+        if arg == "--cache" or arg.startswith("--cache="):
+            return arg
+    return None
 
 
 # Cache entries (`entries[].status`) a later run may reuse: the mutant was detected. gomutants also reuses LIVED,
