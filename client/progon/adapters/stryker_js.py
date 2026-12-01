@@ -188,22 +188,33 @@ class StrykerJsAdapter(MutationAdapter):
         return [INCREMENTAL]
 
     def drop_unmeasured_state(self, name, path, mutants):
-        """The kept incremental file loses the mutants this run did not measure (Pending), so the next run tests them
-        again; the measured ones stay. A file that cannot be rewritten is not kept."""
+        """The kept incremental file keeps only the results this run established: a record whose file and id are a
+        mutant the run measured, with the same status (a Pending one, of any reason, is tested again by the next
+        run). A record without an id, one that disagrees with the run, or a file that cannot be rewritten: not kept."""
         if name != INCREMENTAL:
             return STATE_OK
-        pending = {str(m["id"]) for m in mutants if m.get("status") == "Pending"}
-        if not pending:
-            return STATE_OK
+        # the results this run established, by file and id: only those are kept, each as the run measured it
+        measured = {(m.get("file"), str(m.get("id"))): m.get("status") for m in mutants
+                    if m.get("status") != "Pending" and m.get("id") not in (None, "None")}
         try:
             document = json.loads(Path(path).read_text(encoding="utf-8"))
             files = document.get("files") if isinstance(document, dict) else None
             if not isinstance(files, dict) or not all(isinstance(f, dict) and isinstance(f.get("mutants"), list)
                                                       for f in files.values()):
                 return STATE_FAILED
-            for entry in files.values():
-                entry["mutants"] = [m for m in entry["mutants"]
-                                    if not (isinstance(m, dict) and str(m.get("id")) in pending)]
+            for key, entry in files.items():
+                name = key[len(REPO_PREFIX):] if key.startswith(REPO_PREFIX) else key
+                kept = []
+                for record in entry["mutants"]:
+                    if not isinstance(record, dict) or record.get("id") in (None, ""):
+                        return STATE_FAILED  # a record of no known mutant
+                    status = measured.get((name, str(record["id"])))
+                    if status is None:
+                        continue  # not a result this run established
+                    if record.get("status") != status:
+                        return STATE_FAILED  # the file and the run disagree
+                    kept.append(record)
+                entry["mutants"] = kept
             Path(path).write_text(json.dumps(document), encoding="utf-8")
         except (OSError, ValueError):
             return STATE_FAILED
@@ -257,6 +268,9 @@ class StrykerJsAdapter(MutationAdapter):
         decision, reason = channel_decision(report_dir)
         if mutants is not None:
             result = {"tool": "stryker-js", "mutants": mutants}
+            nameless = sum(1 for m in mutants if m["id"] in ("None", ""))
+            if nameless:
+                result["unreadable"] = nameless  # mutants of no identity: nothing of the run's state can be kept
             if decision == DISABLED:
                 result["notes"] = ["stryker-js: no result of a mutant is kept on the way (%s): a run that dies before "
                                    "its report leaves only the counter" % (reason or "no reason given")]
@@ -423,6 +437,10 @@ def read_events(report_dir, selection, export, incremental=None):
             continue
         if match.group(2) == "onMutationTestingPlanReady":
             plan = document.get("mutantPlans") if isinstance(document, dict) else None
+            if not isinstance(plan, list):
+                plan = None
+                unreadable += 1  # a plan event without the plan
+                problems.append("%s holds no plan" % path.name)
         elif match.group(2) == "onMutantTested" and isinstance(document, dict) and document.get("id") is not None:
             tested[str(document["id"])] = document
     if sorted(numbers) != list(range(len(numbers))):
@@ -431,12 +449,17 @@ def read_events(report_dir, selection, export, incremental=None):
     strip = REPO_PREFIX + prefix
     mutants = []
     known = set()
+    nameless = 0
     # this run's incremental records, by their file and id: a result whose event is missing
     written = {(m["file"], m["id"]): m for m in (incremental[0] if incremental else []) if m["status"] != "Pending"}
     if incremental:
         problems += incremental[1]
     for entry in plan or []:
-        mutant = (entry or {}).get("mutant") or {}
+        mutant = (entry or {}).get("mutant") if isinstance(entry, dict) else None
+        if not isinstance(mutant, dict) or mutant.get("id") in (None, ""):
+            unreadable += 1  # a planned mutant of no identity: counted (unlisted), never made up
+            nameless += 1
+            continue
         key = str(mutant.get("id"))
         known.add(key)
         result = tested.get(key)
@@ -464,8 +487,8 @@ def read_events(report_dir, selection, export, incremental=None):
     pending = any(m["status"] == "Pending" for m in mutants)
     return model.new_mutation(
         "stryker-js", mutants, model.PARTIAL if pending or problems or plan is None else model.COMPLETE, "per-mutant",
-        plan_size=sum(1 for m in mutants if m["status"] != "Ignored") if plan is not None else None,
-        reused=None if (selection or {}).get("baseline") else 0, unreadable=unreadable,
+        plan_size=sum(1 for m in mutants if m["status"] != "Ignored") + nameless if plan is not None else None,
+        unlisted=nameless, reused=None if (selection or {}).get("baseline") else 0, unreadable=unreadable,
         incomplete_reason="; ".join(["the run ended before StrykerJS's report: read from its events"] + problems))
 
 

@@ -109,7 +109,8 @@ def prune_json(path, prune):
 
 
 def prune_mte_report(document):
-    """Drop every mutant of a mutation-testing-elements report whose status is not in REUSED_STATUSES. ValueError for
+    """Drop every mutant of a mutation-testing-elements report whose status is not in REUSED_STATUSES, or that has no
+    id. ValueError for
     a document that is not such a report (`files` not an object of files with a list of mutants)."""
     files = document.get("files")
     if not isinstance(files, dict) or not all(isinstance(entry, dict) and isinstance(entry.get("mutants"), list)
@@ -117,7 +118,9 @@ def prune_mte_report(document):
         raise ValueError("not a mutation-testing-elements report")  # its schema requires a list of mutants per file
     dropped = 0
     for entry in files.values():
-        kept = [m for m in entry["mutants"] if isinstance(m, dict) and m.get("status") in REUSED_STATUSES]
+        # a record of no id is no known mutant's: never reused
+        kept = [m for m in entry["mutants"] if isinstance(m, dict) and m.get("status") in REUSED_STATUSES
+                and m.get("id") not in (None, "")]
         dropped += len(entry["mutants"]) - len(kept)
         entry["mutants"] = kept
     return dropped

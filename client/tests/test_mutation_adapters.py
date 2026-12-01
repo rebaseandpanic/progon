@@ -832,6 +832,31 @@ class StrykerJsEventsTest(StrykerJsEventsCase):
         self.assertIn("11.0.0", mutation["incomplete_reason"])
 
 
+class StrykerJsUnknownIdentityTest(StrykerJsEventsCase):
+    """A mutant of no identity is never made up: counted unreadable (and unlisted when planned), so no state is kept."""
+
+    def test_a_plan_event_without_its_plan_or_a_planned_mutant_of_no_id(self):
+        out, export = self.run_dir()
+        plan_path = export.root / "reports" / "mutation" / "events" / "00001-onMutationTestingPlanReady.json"
+        plan = json.loads(plan_path.read_text())
+        plan["mutantPlans"][0]["mutant"].pop("id")
+        plan_path.write_text(json.dumps(plan))
+        mutation = self.collect(out, export)
+        self.assertEqual((mutation["unlisted"], mutation["plan_size"]), (1, 27))
+        self.assertGreaterEqual(mutation["unreadable"], 1)
+        plan_path.write_text(json.dumps({"something": "else"}))
+        mutation = self.collect(out, export)
+        self.assertEqual(mutation["plan_size"], None)
+        self.assertGreaterEqual(mutation["unreadable"], 1)
+
+    def test_a_report_mutant_of_no_id_keeps_no_state(self):
+        out, export = self.run_dir(report=True)
+        report = json.loads((out / "mutation.json").read_text())
+        next(iter(report["files"].values()))["mutants"][0].pop("id")
+        (out / "mutation.json").write_text(json.dumps(report))
+        self.assertEqual(self.collect(out, export)["unreadable"], 1)  # the core keeps no state for it
+
+
 class StrykerJsChannelChoiceTest(unittest.TestCase):
     """Only the default command, no reporters of the profile's own, and a JSON config whose events stay in workdir."""
 

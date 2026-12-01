@@ -135,6 +135,47 @@ class StrykerJsDropUnmeasuredTest(PruneCase):
         self.assertEqual(StrykerJsAdapter().drop_unmeasured_state("stryker-incremental.json", path, mutants), "failed")
 
 
+class StrykerJsKeepsOnlyWhatTheRunEstablishedTest(PruneCase):
+    """The kept incremental file: a record the run did not establish, of no id, or that disagrees, is not reused."""
+
+    SOURCE = Path(__file__).parent / "fixtures" / "mutation" / "stryker-js-events" / "acts-1runner" / "mutation.json"
+
+    def report_mutants(self):
+        from progon.adapters.mutation import parse_mte
+        return parse_mte(self.SOURCE)
+
+    def test_a_record_the_run_did_not_establish_is_dropped(self):
+        document = json.loads(self.SOURCE.read_text())
+        entry = next(iter(document["files"].values()))
+        entry["mutants"].append(dict(entry["mutants"][0], id="extra", status="Killed"))
+        path = self.copy("stryker-incremental.json", document)
+        self.assertEqual(StrykerJsAdapter().drop_unmeasured_state("stryker-incremental.json", path,
+                                                                  self.report_mutants()), "ok")
+        kept = [m["id"] for f in json.loads(path.read_text())["files"].values() for m in f["mutants"]]
+        self.assertNotIn("extra", kept)
+        self.assertEqual(len(kept), 27)
+
+    def test_a_record_of_no_id_or_that_disagrees_keeps_nothing(self):
+        for change in ({"id": None}, {"status": "Survived"}):
+            with self.subTest(change=change):
+                document = json.loads(self.SOURCE.read_text())
+                entry = next(iter(document["files"].values()))
+                killed = next(m for m in entry["mutants"] if m["status"] == "Killed")
+                killed.update(change)
+                path = self.copy("stryker-incremental.json", document)
+                self.assertEqual(StrykerJsAdapter().drop_unmeasured_state("stryker-incremental.json", path,
+                                                                          self.report_mutants()), "failed")
+
+
+class MteRecordWithoutIdTest(PruneCase):
+    def test_a_killed_record_of_no_id_is_not_reused(self):
+        path = self.copy("stryker-incremental.json", {"files": {"src/a.js": {"mutants": [
+            {"id": "1", "status": "Killed"}, {"status": "Killed"}, {"id": "", "status": "Timeout"}]}}})
+        StrykerJsAdapter().prune_state("stryker-incremental.json", path)
+        kept = json.loads(path.read_text())["files"]["src/a.js"]["mutants"]
+        self.assertEqual(kept, [{"id": "1", "status": "Killed"}])
+
+
 class MteStateTest(PruneCase):
     CASES = (
         # adapter, kept file, a Killed (file, id), a Survived (file, id), Killed and Survived in the run, and the file
