@@ -120,6 +120,7 @@ class GomutantsSourcesTest(GomutantsPartialCase):
         for e in json.loads((report / "gomutants-run-cache.json").read_text())["entries"]:
             types.setdefault((e["line"], e["col"], e["replacement"]), set()).add(e["type"])
         mutation = self.collect(report)
+        self.assertEqual(self.counts(mutation), {("Killed", None): 12, ("Survived", None): 6})  # the cache's 18
         for mutant in mutation["mutants"]:
             start = mutant["location"]["start"]
             self.assertIn(mutant["mutatorName"], types[(start["line"], start["column"], mutant["replacement"])])
@@ -2189,6 +2190,10 @@ class StrykerJsFieldsTest(StrykerJsEventsCase):
         mutation = self.collect(out, export)
         self.assertEqual(mutation["tool"], "stryker-js")
         final = {m["id"]: m for m in parse_mte(SJS / "acts-1runner" / "mutation.json")}
+        measured = {m["id"] for m in mutation["mutants"] if m["status"] != "Pending"}
+        killed = {i for i, m in final.items() if m["status"] == "Killed"}
+        self.assertTrue(killed)
+        self.assertLessEqual(killed, measured)  # every mutant the tool killed is among those compared
         for mutant in mutation["mutants"]:
             if mutant["status"] == "Pending":
                 continue
@@ -2284,8 +2289,6 @@ class StrykerJsFieldsTest(StrykerJsEventsCase):
 
 class StrykerJsChannelFieldsTest(unittest.TestCase):
     def test_reporters_given_as_one_argument_turn_the_channel_off_and_a_refused_channel_says_why(self):
-        from progon import script
-        from progon.adapters.stryker_js import events_lines
         directory = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, directory)
         adapter = StrykerJsAdapter()
@@ -2297,13 +2300,7 @@ class StrykerJsChannelFieldsTest(unittest.TestCase):
         adapter.snapshot_extras(profile, selection, directory)
         self.assertTrue(selection["events"]["refused"])
         self.assertEqual(selection["workdir_prefix"], "js/")
-        paths = script.Paths(repo="/work/repo", results="/work/results", scratch="/work/W")
-        ctx = script.test_context(profile, "stryker-js", paths)
-        text = "\n".join(events_lines(selection, ctx))
-        self.assertIn("command line sets --reporters", text)  # the refusal's reason, not the planned-nothing one
-        self.assertNotIn("event-recorder", text)
-        fragment = adapter.test_fragment(profile, selection, ctx)
-        self.assertIn("%s/stream.log" % ctx.report_dir, fragment)
+        # (the fragment of a refused channel is run in test_stryker_js_channel)
 
 
 class MteSourceLineTest(unittest.TestCase):

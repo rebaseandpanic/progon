@@ -14,13 +14,13 @@ from progon.adapters.stryker_js import StrykerJsAdapter
 
 @unittest.skipUnless(shutil.which("sh") and shutil.which("awk") and shutil.which("cksum"), "the fragment runs in sh")
 class EventsRunnerTest(unittest.TestCase):
-    def run_fragment(self, version="10.1.1", configs=None, prepared=None, made=None):
+    def run_fragment(self, version="10.1.1", configs=None, prepared=None, made=None, args=(), refused=None):
         directory = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, directory)
         for name in ("repo", "results/progon", "W", "bin"):
             (directory / name).mkdir(parents=True)
         (directory / "bin" / "node").write_text("#!/bin/sh\nprintf '%s\\n' \"$STUB_VERSION\"\n")
-        (directory / "bin" / "npx").write_text("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$STUB_ARGS\"\n")
+        (directory / "bin" / "npx").write_text("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$STUB_ARGS\"\necho stub-ran\n")
         for name in ("node", "npx"):
             (directory / "bin" / name).chmod(0o755)
         for name, text in (prepared or {}).items():  # what `prepare` left in workdir
@@ -29,11 +29,11 @@ class EventsRunnerTest(unittest.TestCase):
         if made:
             made(directory / "repo")
         self.repo = directory / "repo"
-        options = StrykerJsAdapter().validate_options({}, lambda key, msg: self.fail(msg))
+        options = StrykerJsAdapter().validate_options({"args": list(args)}, lambda key, msg: self.fail(msg))
         profile = type("P", (), {"options": options, "workdir": ".", "cpu": 1, "memory_mib": 2048})()
         paths = script.Paths(repo=str(directory / "repo"), results=str(directory / "results"),
                              scratch=str(directory / "W"))
-        selection = {"targets": [], "events": {"refused": None, "dir": "reports/mutation/events",
+        selection = {"targets": [], "events": {"refused": refused, "dir": "reports/mutation/events",
                                                "configs": configs or {"stryker.config.json": "absent"}}}
         fragment = StrykerJsAdapter().test_fragment(profile, selection, script.test_context(profile, "stryker-js",
                                                                                             paths))
@@ -43,8 +43,16 @@ class EventsRunnerTest(unittest.TestCase):
                    STUB_VERSION=version, STUB_ARGS=str(directory / "args"))
         subprocess.run(["sh", "-c", text], env=env, capture_output=True, timeout=60)
         report = directory / "results" / "stryker-js"
+        self.stream = (report / "stream.log").read_text() if (report / "stream.log").is_file() else ""
         argv = (directory / "args").read_text().splitlines()
         return argv[argv.index("--reporters") + 1], (report / "progon-channel.txt").read_text().strip()
+
+    def test_reporters_of_the_profile_run_the_tool_without_the_recorder_and_say_why(self):
+        reporters, channel = self.run_fragment(args=["--reporters=clear-text"],
+                                               refused="the profile's command line sets --reporters")
+        self.assertEqual(reporters, "json,progress-append-only")
+        self.assertEqual(channel, "disabled: the profile's command line sets --reporters")
+        self.assertIn("stub-ran", self.stream)  # the tool's output reaches the stream the progress reads
 
     def test_a_known_version_adds_the_event_recorder(self):
         self.assertEqual(self.run_fragment(), ("json,progress-append-only,event-recorder", "enabled"))
