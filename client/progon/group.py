@@ -172,7 +172,13 @@ def summary_lines(group, parts):
     measured = [p for p in parts if p.report is not None and p.report.get("mutation")]
     if measured:
         mutants = [m for p in measured for m in p.report["mutation"]["mutants"]]
-        text = mutation_line(mutants)
+        aggregate = counts(parts)
+        if aggregate["completeness"] != model.COMPLETE:
+            # a part's data is not complete: the group's is not either
+            from .summary import partial_text
+            text = partial_text(aggregate, None, group["group_id"])
+        else:
+            text = mutation_line(mutants)
         if len(measured) < len(parts):
             text = text.replace("mutation:", "mutation (%d of %d parts):" % (len(measured), len(parts)), 1)
         lines.append(text)
@@ -232,6 +238,68 @@ def status_lines(group, parts):
                 text += "; " + live
         lines.append("  part %d %s: %s" % (part.number, part.run_id, text))
     return lines
+
+
+COUNT_KEYS = ("measured", "killed", "survived", "timeout", "no_coverage", "errors", "not_measured")
+
+
+def counts(parts):
+    """The group's counts, as model.measured_counts of one run: the completeness is complete only when every part is
+    (all counter, all none, else partial); N and the other counts are the sums over the parts that know them, unknown
+    when a part has only a counter; `done` the sum of the counters' done; M the sum when every part knows its M."""
+    per = [model.measured_counts(p.report["mutation"]) if (p.report or {}).get("mutation") else None for p in parts]
+    kinds = [c["completeness"] if c else model.NONE for c in per]
+    if all(kind == model.COMPLETE for kind in kinds):
+        completeness = model.COMPLETE
+    elif len(set(kinds)) == 1:
+        completeness = kinds[0]
+    else:
+        completeness = model.PARTIAL
+    known = [c for c in per if c is not None]
+    result = {"completeness": completeness, "source": None, "unlisted": None, "pending_reasons": None,
+              "consistent": None}
+    counter = any(c["completeness"] == model.COUNTER for c in known)
+    for key in COUNT_KEYS:
+        values = [c[key] for c in known if c[key] is not None]
+        result[key] = None if counter or not values else sum(values)
+    done = [c["done"] for c in known if c["done"] is not None]
+    result["done"] = sum(done) if done else None
+    result["plan_size"] = (sum(c["plan_size"] for c in per) if per and all(c and c["plan_size"] is not None for c in per)
+                           else None)
+    result["reused"] = (sum(c["reused"] for c in per) if per and all(c and c["reused"] is not None for c in per)
+                        else None)
+    return result
+
+
+def merged_mutation(parts):
+    """The parts' mutants as one mutation part with the group's completeness (counts), or None without any."""
+    measured = [p for p in parts if (p.report or {}).get("mutation")]
+    if not measured:
+        return None
+    return {"mutants": [m for p in measured for m in p.report["mutation"]["mutants"]],
+            "completeness": counts(parts)["completeness"]}
+
+
+def previous_group(config, group):
+    """(group id, parts) of the newest group of the same project and kind created before `group` whose parts have all
+    ended, or None."""
+    groups_dir = Path(config.groups_dir)
+    found = []
+    for path in groups_dir.iterdir() if groups_dir.is_dir() else ():
+        if not (path / GROUP_FILE).is_file() or path.name == group["group_id"]:
+            continue
+        other = load(path)
+        if (other.get("project"), other.get("kind")) != (group["project"], group["kind"]):
+            continue
+        if other.get("created", 0) >= group.get("created", 0):
+            continue
+        parts = parts_of(config, other)
+        if all(p.done for p in parts):
+            found.append((other.get("created", 0), other["group_id"], parts))
+    if not found:
+        return None
+    _, group_id, parts = max(found, key=lambda item: item[0])
+    return group_id, parts
 
 
 def part_rows(parts):

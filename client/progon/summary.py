@@ -286,6 +286,7 @@ def infra_lines(report):
             tail = stage.get("tail") or []
             lines.append("log %s, its last %d line(s):" % (stage["log"], len(tail)))
             lines += ["  " + line for line in stage_tail(stage, SHOW_TAIL_LINES, drop_reason=False)]
+    lines += data_lines(report)
     broker = meta.get("broker")
     if broker is None:
         lines.append("no grant diagnostics (the server keeps them only for a run that got a grant)")
@@ -295,6 +296,32 @@ def infra_lines(report):
         if diagnostics.benign_line(broker):
             lines.append(diagnostics.benign_line(broker))
         lines += diagnostics.containers_lines(broker)
+    return lines
+
+
+def data_lines(report):
+    """What `show --infra` says of a mutation run's data, in this order: data that is not complete, an export of the
+    declared files that did not arrive whole, a server that does not take them, records the adapter could not read."""
+    from .adapters.base import Export
+    meta = report["meta"]
+    mutation = report.get("mutation")
+    lines = []
+    if meta.get("death"):
+        lines.append(death_line(meta["death"]))
+    if mutation:
+        line = incomplete_line(model.completeness(mutation), mutation.get("incomplete_reason"))
+        if line:
+            lines.append(line)
+    export = meta.get("export")
+    if export and not export.get("server_unsupported"):
+        reason = Export(sent=True, marker=export.get("marker")).incomplete_reason()
+        if reason:
+            lines.append("declared export incomplete: %s" % reason)
+    if export and export.get("server_unsupported"):
+        lines.append("declared export not sent: the server does not take declared exports (%d pattern(s))"
+                     % len(export.get("declared") or []))
+    if mutation and mutation.get("unreadable"):
+        lines.append("unreadable records of the tool: %d" % mutation["unreadable"])
     return lines
 
 
@@ -358,7 +385,11 @@ def partial_line(mutation, run_id):
     """`mutation: measured N of M (reused R): K killed, S survived, T timeout, C no coverage, errors E, not measured U;
     data <completeness> (<why>); survivors: progon show <run> --survived`, with `?` for what is not known; a counter
     gives `done K of M` only."""
-    counts = model.measured_counts(mutation)
+    return partial_text(model.measured_counts(mutation), mutation.get("incomplete_reason"), run_id)
+
+
+def partial_text(counts, reason, ref):
+    """partial_line from counts (model.measured_counts, or a group's: group.counts)."""
     if counts["completeness"] == model.COUNTER:
         text = "mutation: done %s of %s" % (_known(counts["done"]), _known(counts["plan_size"]))
     else:
@@ -368,9 +399,9 @@ def partial_line(mutation, run_id):
         text += ": %s killed, %s survived, %s timeout, %s no coverage, errors %s, not measured %s" % tuple(
             _known(counts[key]) for key in ("killed", "survived", "timeout", "no_coverage", "errors", "not_measured"))
     text += "; data %s" % counts["completeness"]
-    if mutation.get("incomplete_reason"):
-        text += " (%s)" % mutation["incomplete_reason"]
-    return text + "; survivors: progon show %s --survived" % run_id
+    if reason:
+        text += " (%s)" % reason
+    return text + "; survivors: progon show %s --survived" % ref
 
 
 def find_tests(report, ref):
@@ -469,9 +500,38 @@ def skipped_lines(report, suite_filter=None):
 UNDETECTED = ("Survived", "NoCoverage")
 
 
+def incomplete_line(completeness, reason=None):
+    """`data incomplete: <completeness> (<why>)`, the line before a list of mutants whose data is not complete, or
+    None: an empty list then never reads as "none"."""
+    if completeness == model.COMPLETE:
+        return None
+    return "data incomplete: %s" % completeness + (" (%s)" % reason if reason else "")
+
+
+def mutation_view(mutation):
+    """(completeness, why incomplete, done, plan_size) of a run's mutation part; a run without one has `none`."""
+    if not mutation:
+        return model.NONE, None, None, None
+    counts = model.measured_counts(mutation)
+    return counts["completeness"], mutation.get("incomplete_reason"), counts["done"], counts["plan_size"]
+
+
+def view_object(view, rows, **more):
+    """`show --survived|--timeouts|--errors --json`: the completeness of the data with the mutants listed, so an empty
+    complete list, an empty incomplete one, a counter and no data are told apart."""
+    completeness, reason, done, plan_size = view
+    return dict({"completeness": completeness, "incomplete_reason": reason, "done": done, "plan_size": plan_size,
+                 "mutants": rows}, **more)
+
+
+def _plan(mutants):
+    """The mutants of the plan, one record each (model.outcomes), without Ignored."""
+    return [m for m in model.outcomes(mutants) if m["status"] != "Ignored"]
+
+
 def survivors_of(report, file_filter=None):
     mutation = report.get("mutation") or {"mutants": []}
-    rows = [m for m in mutation["mutants"] if m["status"] in UNDETECTED]
+    rows = [m for m in _plan(mutation["mutants"]) if m["status"] in UNDETECTED]
     if file_filter:
         rows = [m for m in rows if file_filter in m["file"]]
     return rows
@@ -482,25 +542,46 @@ def survivor_key(mutant):
     return (mutant["file"], mutant["mutatorName"], mutant.get("replacement"), (mutant.get("sourceLine") or "").strip())
 
 
-def new_survivors(report, previous):
-    known = {survivor_key(m) for m in survivors_of(previous)}
-    return [m for m in survivors_of(report) if survivor_key(m) not in known]
+NEW = "new"
+KNOWN = "known"
+NOTHING_TO_COMPARE = "nothing to compare"
 
 
-def survivor_lines(report, file_filter=None, previous=None, previous_id=None):
+def compare_survivors(rows, previous):
+    """Each of `rows` (survivors now) by what the previous run measured of the same mutant (survivor_key): `new` (it
+    was measured and not a survivor, or it was not there while the previous data was complete), `known` (a survivor
+    then), `nothing to compare` (Pending or an error then, absent from incomplete previous data, no previous mutation
+    result, or more than one mutant with that identity). {class: [rows]}."""
+    result = {NEW: [], KNOWN: [], NOTHING_TO_COMPARE: []}
+    mutation = (previous or {}).get("mutation")
+    before = {}
+    if mutation:
+        for mutant in _plan(mutation["mutants"]):
+            before.setdefault(survivor_key(mutant), []).append(mutant)
+    now = {}
+    for row in rows:
+        now[survivor_key(row)] = now.get(survivor_key(row), 0) + 1
+    complete = bool(mutation) and model.completeness(mutation) == model.COMPLETE
+    for row in rows:
+        key = survivor_key(row)
+        then = before.get(key, [])
+        if not mutation or now[key] > 1 or len(then) > 1:
+            kind = NOTHING_TO_COMPARE
+        elif not then:
+            kind = NEW if complete else NOTHING_TO_COMPARE
+        elif then[0]["status"] in UNDETECTED:
+            kind = KNOWN
+        elif then[0]["status"] in ("Killed", "Timeout"):
+            kind = NEW
+        else:
+            kind = NOTHING_TO_COMPARE
+        result[kind].append(row)
+    return result
+
+
+def _by_file_lines(rows):
     """Survivors grouped by file: a header with counts, then `line mutator: source -> replacement`."""
-    if not report.get("mutation"):
-        return ["no mutation results in this run"]
-    rows = survivors_of(report, file_filter)
     lines = []
-    if previous is not None:
-        rows_new = new_survivors(report, previous)
-        if file_filter:
-            rows_new = [m for m in rows_new if file_filter in m["file"]]
-        lines.append("%d new survivor(s) compared with %s (%d in total)" % (len(rows_new), previous_id, len(rows)))
-        rows = rows_new
-    if not rows:
-        return lines + ["no survivors" + (" in files matching %r" % file_filter if file_filter else "")]
     by_file = {}
     for mutant in rows:
         by_file.setdefault(mutant["file"], []).append(mutant)
@@ -516,6 +597,29 @@ def survivor_lines(report, file_filter=None, previous=None, previous_id=None):
     return lines
 
 
+def survivor_lines(report, file_filter=None, compared=None, previous_id=None):
+    """Survivors grouped by file. Data that is not complete says so first, and an empty list then is not "no
+    survivors". `compared` (compare_survivors, for --new): the new ones, then those with nothing to compare."""
+    if not report.get("mutation"):
+        return ["no mutation results in this run"]
+    completeness, reason, _, _ = mutation_view(report["mutation"])
+    header = incomplete_line(completeness, reason)
+    lines = [header] if header else []
+    rows = survivors_of(report, file_filter)
+    if compared is not None:
+        against = previous_id or "no earlier finished run"
+        lines.append("%d new survivor(s) compared with %s (%d in total, %d known, %d with nothing to compare)"
+                     % (len(compared[NEW]), against, len(rows), len(compared[KNOWN]), len(compared[NOTHING_TO_COMPARE])))
+        lines += _by_file_lines(compared[NEW])
+        if compared[NOTHING_TO_COMPARE]:
+            lines.append("nothing to compare (%d):" % len(compared[NOTHING_TO_COMPARE]))
+            lines += _by_file_lines(compared[NOTHING_TO_COMPARE])
+        return lines
+    if not rows:
+        return lines if header else ["no survivors" + (" in files matching %r" % file_filter if file_filter else "")]
+    return lines + _by_file_lines(rows)
+
+
 def _mutant_text(mutant):
     """`  line mutator: source -> replacement` of one mutant, as listed under its file."""
     text = "  %s %s" % (mutant["location"]["start"]["line"], mutant["mutatorName"])
@@ -529,15 +633,17 @@ def _mutant_text(mutant):
 
 
 def timeouts_of(mutants, file_filter=None):
-    return [m for m in mutants if m["status"] == "Timeout" and (not file_filter or file_filter in m["file"])]
+    return [m for m in _plan(mutants) if m["status"] == "Timeout" and (not file_filter or file_filter in m["file"])]
 
 
-def timeout_lines(mutants, file_filter=None):
-    """Mutants that timed out, grouped by file like survivors: a loop the mutant made, or a slow runner."""
+def timeout_lines(mutants, file_filter=None, incomplete=None):
+    """Mutants that timed out, grouped by file like survivors: a loop the mutant made, or a slow runner. `incomplete`
+    (incomplete_line) goes first, and an empty list then says nothing more."""
     rows = timeouts_of(mutants, file_filter)
     if not rows:
-        return ["no mutant timed out" + (" in files matching %r" % file_filter if file_filter else "")]
-    lines = []
+        return [incomplete] if incomplete else ["no mutant timed out" + (" in files matching %r" % file_filter
+                                                                         if file_filter else "")]
+    lines = [incomplete] if incomplete else []
     by_file = {}
     for mutant in rows:
         by_file.setdefault(mutant["file"], []).append(mutant)
@@ -552,16 +658,26 @@ ERROR_STATUSES = ("RuntimeError", "CompileError")
 ERROR_REASON_LINES = 12  # lines of the tool's own error kept per mutant
 
 
+KILLED_TESTS = ("memory", "signal")  # pendingReason of a mutant whose tests died (bound evidence): listed with errors
+
+
 def errors_of(mutants, file_filter=None):
-    return [m for m in mutants if m["status"] in ERROR_STATUSES and (not file_filter or file_filter in m["file"])]
+    """Mutants the tool could not measure (RuntimeError, CompileError), and those Pending because their tests died for
+    memory or of a signal."""
+    return [m for m in _plan(mutants)
+            if (m["status"] in ERROR_STATUSES or (m["status"] == "Pending" and m.get("pendingReason") in KILLED_TESTS))
+            and (not file_filter or file_filter in m["file"])]
 
 
-def error_lines(mutants, file_filter=None):
-    """Mutants the tool could not measure (RuntimeError, CompileError), with the error the tool reported for each."""
+def error_lines(mutants, file_filter=None, incomplete=None):
+    """Mutants the tool could not measure (RuntimeError, CompileError) with the error the tool reported for each, and
+    those whose tests died (Pending, memory or signal). `incomplete` (incomplete_line) goes first, and an empty list
+    then says nothing more."""
     rows = errors_of(mutants, file_filter)
     if not rows:
-        return ["no mutant ended with an error" + (" in files matching %r" % file_filter if file_filter else "")]
-    lines = []
+        return [incomplete] if incomplete else ["no mutant ended with an error" + (" in files matching %r" % file_filter
+                                                                                   if file_filter else "")]
+    lines = [incomplete] if incomplete else []
     by_file = {}
     for mutant in rows:
         by_file.setdefault(mutant["file"], []).append(mutant)
@@ -569,7 +685,8 @@ def error_lines(mutants, file_filter=None):
         group = sorted(by_file[file], key=lambda m: (m["location"]["start"]["line"], m["mutatorName"]))
         lines.append("%s: %d with an error" % (file, len(group)))
         for mutant in group:
-            lines.append(_mutant_text(mutant) + " [%s, mutant %s]" % (mutant["status"], mutant["id"]))
+            status = mutant["status"] + (", " + mutant["pendingReason"] if mutant.get("pendingReason") else "")
+            lines.append(_mutant_text(mutant) + " [%s, mutant %s]" % (status, mutant["id"]))
             reason = [l.rstrip() for l in (mutant.get("statusReason") or "").splitlines() if l.strip()]
             lines += ["      " + l for l in reason[:ERROR_REASON_LINES]] or ["      (the tool gave no reason)"]
             if len(reason) > ERROR_REASON_LINES:

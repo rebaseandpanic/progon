@@ -69,8 +69,9 @@ def parse_mte(path, file_of=None):
                 file = file[len(REPO_PREFIX):]
             start = (mutant.get("location") or {}).get("start") or {}
             line = start.get("line") or 0
-            # The source line, for the undetected mutants a reader looks at; the report carries the file.
-            text = source[line - 1].strip() if status in ("Survived", "NoCoverage") and 0 < line <= len(source) else None
+            # The source line of every mutant: a survivor is matched by it across runs (`show --survived --new`), also
+            # against a mutant that was not a survivor then; the report carries the file.
+            text = source[line - 1].strip() if 0 < line <= len(source) else None
             mutants.append(model.new_mutant(mutant.get("id"), file, mutant.get("mutatorName") or "?", status,
                                             line, start.get("column"), mutant.get("replacement"),
                                             mutant.get("statusReason"), source_line=text))

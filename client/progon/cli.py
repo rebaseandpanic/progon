@@ -4,7 +4,7 @@
     progon <project> <kind> --split N|auto [options] [targets...]   # mutation kinds: N runs, one group
     progon show <run> [<test> | --failed | --infra | --skipped [<suite>] | --survived [<file>] [--new] |
                       --timeouts [<file>] | --errors [<file>]] [--json] [-- <value>]
-    progon show <group> [--failed | --survived [<file>] | --timeouts [<file>] | --errors [<file>]] [--json]
+    progon show <group> [--failed | --survived [<file>] [--new] | --timeouts [<file>] | --errors [<file>] | --infra] [--json]
                         [-- <value>]
     progon status <run|group> [--json]
     progon wait <run|group>... | --all
@@ -476,53 +476,65 @@ def _survived_args(selector):
 
 
 def _show_survivors(config, run_dir, report, selector, as_json):
-    from .summary import new_survivors, survivor_lines, survivors_of
+    from .summary import (KNOWN, NEW, NOTHING_TO_COMPARE, compare_survivors, mutation_view, survivor_lines,
+                          survivors_of, view_object)
     file_filter, only_new = _survived_args(selector)
-    previous = previous_id = None
-    if only_new:
-        plan = store.read_json(run_dir / "plan.json")
-        found = store.previous_run(config.runs_dir, run_dir, lambda p: p.get("project") == plan["project"]
-                                   and p.get("kind") == plan["kind"])
-        if found is None:
-            raise UsageError("--new: no earlier finished run of %s %s" % (plan["project"], plan["kind"]))
-        previous, previous_id = model.read_report(found / "report.json"), found.name
-        if not previous.get("mutation"):
-            raise UsageError("--new: the earlier run %s has no mutation results" % previous_id)
-    if as_json:
-        rows = new_survivors(report, previous) if only_new else survivors_of(report)
-        if file_filter:
-            rows = [m for m in rows if file_filter in m["file"]]
-        _emit(json.dumps(rows, indent=1, ensure_ascii=False))
+    rows = survivors_of(report, file_filter)
+    view = mutation_view(report.get("mutation"))
+    if not only_new:
+        if as_json:
+            _emit(json.dumps(view_object(view, rows), indent=1, ensure_ascii=False))
+            return 0
+        for line in survivor_lines(report, file_filter):
+            _emit(line)
         return 0
-    for line in survivor_lines(report, file_filter, previous, previous_id):
+    # --new: each survivor against the previous finished run of the project and kind; without one, or without its
+    # mutation results, there is nothing to compare
+    plan = store.read_json(run_dir / "plan.json")
+    found = store.previous_run(config.runs_dir, run_dir, lambda p: p.get("project") == plan["project"]
+                               and p.get("kind") == plan["kind"])
+    previous = model.read_report(found / "report.json") if found is not None else None
+    previous_id = found.name if found is not None else None
+    compared = compare_survivors(rows, previous)
+    if as_json:
+        _emit(json.dumps(view_object(view, compared[NEW], compared_with=previous_id, known=compared[KNOWN],
+                                     nothing_to_compare=compared[NOTHING_TO_COMPARE]), indent=1, ensure_ascii=False))
+        return 0
+    for line in survivor_lines(report, file_filter, compared, previous_id):
         _emit(line)
     return 0
 
 
-def _show_timeouts(mutants, selector, as_json):
-    from .summary import timeout_lines, timeouts_of
+def _show_timeouts(mutation, selector, as_json, view=None):
+    """`--timeouts` of a run's mutation part (a group's merged one, with its `view`); None: no mutation results."""
+    from .summary import incomplete_line, mutation_view, timeout_lines, timeouts_of, view_object
     file_filter = selector.one_value("--timeouts")
-    if mutants is None:
+    view = view or mutation_view(mutation)
+    mutants = (mutation or {}).get("mutants") or []
+    if as_json:
+        _emit(json.dumps(view_object(view, timeouts_of(mutants, file_filter)), indent=1, ensure_ascii=False))
+        return 0
+    if mutation is None:
         _emit("no mutation results")
         return 0
-    if as_json:
-        _emit(json.dumps(timeouts_of(mutants, file_filter), indent=1, ensure_ascii=False))
-        return 0
-    for line in timeout_lines(mutants, file_filter):
+    for line in timeout_lines(mutants, file_filter, incomplete_line(view[0], view[1])):
         _emit(line)
     return 0
 
 
-def _show_errors(mutants, selector, as_json):
-    from .summary import error_lines, errors_of
+def _show_errors(mutation, selector, as_json, view=None):
+    """`--errors`, as `--timeouts`."""
+    from .summary import error_lines, errors_of, incomplete_line, mutation_view, view_object
     file_filter = selector.one_value("--errors")
-    if mutants is None:
+    view = view or mutation_view(mutation)
+    mutants = (mutation or {}).get("mutants") or []
+    if as_json:
+        _emit(json.dumps(view_object(view, errors_of(mutants, file_filter)), indent=1, ensure_ascii=False))
+        return 0
+    if mutation is None:
         _emit("no mutation results")
         return 0
-    if as_json:
-        _emit(json.dumps(errors_of(mutants, file_filter), indent=1, ensure_ascii=False))
-        return 0
-    for line in error_lines(mutants, file_filter):
+    for line in error_lines(mutants, file_filter, incomplete_line(view[0], view[1])):
         _emit(line)
     return 0
 
@@ -577,16 +589,21 @@ def cmd_show(config, args):
     if "--skipped" in selector.views:
         return _show_skipped(report, selector, as_json)
     if "--timeouts" in selector.views:
-        return _show_timeouts((report.get("mutation") or {}).get("mutants"), selector, as_json)
+        return _show_timeouts(report.get("mutation"), selector, as_json)
     if "--errors" in selector.views:
-        return _show_errors((report.get("mutation") or {}).get("mutants"), selector, as_json)
+        return _show_errors(report.get("mutation"), selector, as_json)
     if selector.only("--infra"):
-        from .summary import infra_lines
+        from .summary import infra_lines, mutation_view
         if as_json:
             meta = report["meta"]
+            completeness, reason, done, plan_size = mutation_view(report.get("mutation"))
             _emit(json.dumps({"vm": meta.get("vm"), "grant_id": meta.get("grant_id"), "cleanup": meta.get("cleanup"),
                               "stages": [s for s in report["stages"] if s["status"] == "fail"],
-                              "broker": meta.get("broker")}, indent=1, ensure_ascii=False))
+                              "broker": meta.get("broker"), "death": meta.get("death"),
+                              "completeness": completeness, "incomplete_reason": reason,
+                              "unreadable": (report.get("mutation") or {}).get("unreadable"),
+                              "export": meta.get("export"), "runner_memory": meta.get("runner_memory")},
+                             indent=1, ensure_ascii=False))
             return 0
         for line in infra_lines(report):
             _emit(line)
@@ -639,22 +656,46 @@ def _show_group(config, group_dir, selector, as_json):
     parts = group.parts_of(config, info)
     running = [p for p in parts if not p.done]
     if "--survived" in selector.views:
+        from .summary import (KNOWN, NEW, NOTHING_TO_COMPARE, compare_survivors, survivor_lines, survivors_of,
+                              view_object)
         file_filter, only_new = _survived_args(selector)
-        if only_new:
-            raise UsageError("--new compares one run with its previous run; give a part's run id")
         rows = group.survivors(parts)
         if file_filter:
             rows = [r for r in rows if file_filter in r["file"]]
+        aggregate = group.counts(parts)
+        view = (aggregate["completeness"], None, aggregate["done"], aggregate["plan_size"])
+        merged = group.merged_mutation(parts)
+        if only_new:
+            # the parts together against the previous group of the project and kind whose parts have all ended
+            if running:
+                raise UsageError("--new compares a finished group; %d of %d parts are still running"
+                                 % (len(running), len(parts)))
+            found = group.previous_group(config, info)
+            previous = previous_id = None
+            if found is not None:
+                previous_id, previous_parts = found
+                previous = {"mutation": group.merged_mutation(previous_parts)}
+            rows = [r for r in rows if not r.get("running")]
+            compared = compare_survivors(rows, previous)
+            if as_json:
+                _emit(json.dumps(view_object(view, compared[NEW], group_id=info["group_id"],
+                                             parts=group.part_rows(parts), compared_with=previous_id,
+                                             known=compared[KNOWN], nothing_to_compare=compared[NOTHING_TO_COMPARE]),
+                                 indent=1))
+                return 0
+            for line in survivor_lines({"mutation": merged or {"mutants": []}}, file_filter, compared, previous_id):
+                _emit(line)
+            return 0
         if not running and not as_json:
             for part in parts:
                 if not (part.report or {}).get("mutation"):
                     _emit("part %d %s: no mutation result (%s)" % (part.number, part.run_id, part.label))
-            from .summary import survivor_lines
-            for line in survivor_lines({"mutation": {"mutants": rows}}):
+            for line in survivor_lines({"mutation": merged or {"mutants": [], "completeness": aggregate["completeness"]}},
+                                       file_filter):
                 _emit(line)
             return 0
         if as_json:
-            _emit(json.dumps({"group_id": info["group_id"], "parts": group.part_rows(parts), "survivors": rows},
+            _emit(json.dumps(view_object(view, rows, group_id=info["group_id"], parts=group.part_rows(parts)),
                              indent=1))
             return 0
         if running:
@@ -668,14 +709,22 @@ def _show_group(config, group_dir, selector, as_json):
         if not rows:
             _emit("no survivors")
         return 0
-    if "--timeouts" in selector.views:
-        mutants = [m for p in parts if (p.report or {}).get("mutation") for m in p.report["mutation"]["mutants"]]
-        return _show_timeouts(mutants if any((p.report or {}).get("mutation") for p in parts) else None, selector,
-                              as_json)
-    if "--errors" in selector.views:
-        mutants = [m for p in parts if (p.report or {}).get("mutation") for m in p.report["mutation"]["mutants"]]
-        return _show_errors(mutants if any((p.report or {}).get("mutation") for p in parts) else None, selector,
-                            as_json)
+    if "--timeouts" in selector.views or "--errors" in selector.views:
+        aggregate = group.counts(parts)
+        view = (aggregate["completeness"], None, aggregate["done"], aggregate["plan_size"])
+        show = _show_timeouts if "--timeouts" in selector.views else _show_errors
+        return show(group.merged_mutation(parts), selector, as_json, view)
+    if selector.only("--infra"):
+        from .summary import infra_lines
+        # each part's own: memory and exports are per part, never summed
+        for part in parts:
+            if part.report is None:
+                _emit("part %d %s: no report (%s)" % (part.number, part.run_id, part.status))
+                continue
+            _emit("part %d %s:" % (part.number, part.run_id))
+            for line in infra_lines(part.report):
+                _emit("  " + line)
+        return 0
     if selector.only("--failed"):
         tests, stages = group.failures(parts)
         if as_json:
@@ -700,7 +749,7 @@ def _show_group(config, group_dir, selector, as_json):
             _emit("no failures")
         return 0
     if selector:
-        raise UsageError("show <group>: expected --failed, --survived, --timeouts or --errors")
+        raise UsageError("show <group>: expected --failed, --survived, --timeouts, --errors or --infra")
     if running:
         raise UsageError("group %s is still running: only --failed and --survived are available until all parts end"
                          % info["group_id"])

@@ -15,7 +15,7 @@ progon <project> mutation --split 4 <targets...>    # the targets in 4 runs, eac
 progon <project> mutation --split auto              # the diff, in as many runs as the time limit needs
 progon show <run> [<test> | --failed | --infra | --skipped [<suite>] | --survived [<file>] [--new] |
                    --timeouts [<file>] | --errors [<file>]] [--json] [-- <value>]   # a value that starts with -
-progon show <group> [--failed | --survived [<file>] | --timeouts [<file>] | --errors [<file>]] [--json] [-- <value>]
+progon show <group> [--failed | --survived [<file>] [--new] | --timeouts [<file>] | --errors [<file>] | --infra] [--json] [-- <value>]
 progon status <run|group>     progon wait <run|group>... | --all     progon cancel <run|group>
 progon list [--limit N]                            # newest first: id, kind, verdict, seconds, VM
 progon check <project> <kind> [narrowing...]       # validate the profile, no VM contact
@@ -125,19 +125,33 @@ or left for the next command, nothing when there is none; stdout (a `--json` doc
    suites whose name contains `<suite>`; the summary's skip warning names this view.
    `--survived` lists surviving and uncovered mutants grouped by file, each with
    its line, mutator, source line and replacement; `--survived <file>` keeps the
-   files whose path contains `<file>`; `--survived --new` keeps only survivors
-   absent from the previous finished run of the same project and kind (matched
-   by file, mutator, replacement and source text, so moved lines still match).
+   files whose path contains `<file>`; `--survived --new` compares each survivor
+   with the previous finished run of the same project and kind (matched by file,
+   mutator, replacement and source text, so moved lines still match) and lists
+   the new ones (measured then and not a survivor, or absent from complete data)
+   and apart those with nothing to compare (Pending or an error then, absent from
+   incomplete data, no earlier run or no mutation result in it, an identity two
+   mutants share); a group compares all its parts with the previous group of the
+   project and kind whose parts have all ended.
+   When the mutation data is not complete, `--survived`, `--timeouts` and `--errors`
+   say `data incomplete: <completeness> (<why>)` first, and an empty list is never
+   "no survivors"; with `--json` each gives `{completeness, incomplete_reason, done,
+   plan_size, mutants}` (a group's also `group_id` and `parts`; `--new` also
+   `compared_with`, `known`, `nothing_to_compare`), not a bare list.
    `--timeouts [<file>]` lists the mutants that timed out, like survivors; the
    summary warns when they are more than a fifth of the measured mutants, since
    the score counts them as detected.
    `--errors [<file>]` lists the mutants the tool could not measure (RuntimeError,
    CompileError) with the error text the tool reported for each (`statusReason` of
-   its report, e.g. the Vitest error behind a Stryker "worker restarted"); `--json`
-   gives the complete records.
+   its report, e.g. the Vitest error behind a Stryker "worker restarted"), and those
+   `Pending` because their tests died for memory or of a signal, with that reason;
+   `--json` gives the complete records.
    `--infra` prints where the run ran and its cleanup state, each failed stage
-   with the last 50 lines of its log, the broker's refused requests and the last
-   recorded state of the grant's containers. `--json` gives any view as JSON.
+   with the last 50 lines of its log, a mutation run's cause of death, then, in this
+   order, data that is not complete, a declared export that did not arrive whole, a
+   server that does not take declared exports, and records the adapter could not
+   read; then the broker's refused requests and the last
+   recorded state of the grant's containers; a group's, part by part. `--json` gives any view as JSON.
 
 **While a run is going** (for an agent that started it with `--background` and
 went on with its work): `progon status <run>` prints one line, e.g.
@@ -170,9 +184,10 @@ a run starts, progon compares its estimate (the same speed as `--split auto`) wi
 the mutation targets into N parts and starts one background run per part, each
 its own grant, under one group id (the parts are `<group>-p1` ...).
 Without `--background` it then waits like `progon wait <group>`. `progon status`,
-`wait`, `show --survived | --failed | --json` and `cancel` take the group id and
+`wait`, `show --survived | --failed | --infra | --json` and `cancel` take the group id and
 combine the parts: one summary with a line per part, the mutants of all parts in
-one score, one exit code (the worst part: infrastructure, then timeout, then not
+one score (the group's data is incomplete when a part's is: N and M are sums over
+the parts that know them, unknown when a part has only a counter), one exit code (the worst part: infrastructure, then timeout, then not
 green). A part that fails is named with its part number and stage, and the group
 is not green. `progon check <project> <kind> --split N` shows the parts without
 contacting a VM. `--split auto` picks N: each part is aimed at 60% of `timeout_seconds`

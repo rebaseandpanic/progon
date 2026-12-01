@@ -210,6 +210,12 @@ of this run and reused ones alike); errors (`CompileError`, `RuntimeError`); not
 `unlisted`). When M is known, N + errors + not measured = M. A counter gives only "done K of M": the other numbers
 are unknown, never 0.
 
+`progon show --survived | --timeouts | --errors --json` gives `{completeness, incomplete_reason, done, plan_size,
+mutants}`: a run without a mutation part is `none`. A split group's completeness is `complete` when every part's is,
+the parts' common value when they agree (all `counter`, all `none`), else `partial`; N and the status counts are sums
+over the parts that know them, unknown when a part has only a counter; `done` the sum of the counters'; M the sum when
+every part knows its M.
+
 ## Stages
 
 `name` is one of, in the order of a run: `config`, `profile`, `snapshot`,

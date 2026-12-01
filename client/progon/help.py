@@ -27,7 +27,7 @@ COMMAND_HELP = {
     "show": """\
 progon show <run> [<test> | --failed | --infra | --skipped [<suite>] | --survived [<file>] [--new] |
                    --timeouts [<file>] | --errors [<file>]] [--json] [-- <value>]
-progon show <group> [--failed | --survived [<file>] | --timeouts [<file>] | --errors [<file>]] [--json] [-- <value>]
+progon show <group> [--failed | --survived [<file>] [--new] | --timeouts [<file>] | --errors [<file>] | --infra] [--json] [-- <value>]
 
 Details of a run or of a group (--split); without a view, its summary.
   <test>                 every test whose name contains it: status, assertion, stack, last output
