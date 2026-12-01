@@ -499,6 +499,28 @@ class ResultsTest(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(outside.stat().st_mode), 0o700)
 
 
+class _Listing:
+    """A directory listing read beforehand, used as os.scandir's iterator is (iterated, closed, `with`)."""
+
+    def __init__(self, entries):
+        self.entries = iter(entries)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return None
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        return next(self.entries)
+
+    def close(self):
+        return None
+
+
 class ResultsWithExportTest(ResultsTest):
     """The cases of ResultsTest for a run started with export_paths: results/ goes through the export's stream."""
     start_overrides = {"export_paths": ["repo/*.none"]}
@@ -649,7 +671,7 @@ class ExportResultsTest(unittest.TestCase):
                 os.symlink(outside, self.repo / "sub")
                 os.unlink(self.repo / "a.txt")
                 os.symlink(outside / "a.txt", self.repo / "a.txt")
-            return iter(entries)
+            return _Listing(entries)
 
         code, contents, _, marker, _ = self.run_export(["repo/**/*.txt"], populate,
                                                          mock.patch("os.scandir", scandir))
@@ -680,6 +702,58 @@ class ExportResultsTest(unittest.TestCase):
                 self.assertEqual(marker["limit_hit"], kind)
                 self.assertEqual(sorted(self.exported(contents)), kept)
                 self.assertEqual(marker["exported"], len(kept))
+
+    def counting_scandir(self, pulled):
+        """os.scandir that records every entry read from a descriptor's listing in `pulled`."""
+        real = os.scandir
+
+        class Counting:
+            def __init__(self, iterator):
+                self.iterator = iterator
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                self.iterator.close()
+
+            def __iter__(self):
+                return self
+
+            def __next__(self):
+                entry = next(self.iterator)
+                pulled.append(entry.name)
+                return entry
+
+            def close(self):
+                self.iterator.close()
+
+        def scandir(path="."):
+            iterator = real(path)
+            return Counting(iterator) if isinstance(path, int) else iterator
+        return mock.patch("os.scandir", scandir)
+
+    def test_the_scan_limit_stops_reading_the_directory(self):
+        def populate(repo, results):
+            for i in range(50):
+                (repo / ("f%02d" % i)).write_bytes(b"x")
+        pulled = []
+        with mock.patch.object(export, "LIMITS", export.Limits(scan=4, files=100, bytes=10 ** 6)):
+            code, _, _, marker, _ = self.run_export(["repo/f*"], populate, self.counting_scandir(pulled))
+        self.assertEqual((code, marker["limit_hit"]), (0, "scan"))
+        self.assertLessEqual(len(pulled), 5)  # the 4 counted and the one that tells the limit is reached
+
+    def test_an_empty_declaration_reads_nothing_of_repo(self):
+        def populate(repo, results):
+            for name in ("a", "b", "c"):
+                (repo / name).write_bytes(b"x")
+        pulled = []
+        with mock.patch.object(export, "LIMITS", export.Limits(scan=1, files=100, bytes=10 ** 6)):
+            code, contents, _, marker, _ = self.run_export([], populate, self.counting_scandir(pulled))
+        self.assertEqual(code, 0)
+        self.assertEqual(pulled, [])
+        self.assertEqual((marker["limit_hit"], marker["exported"], marker["failed"]), (None, 0, None))
+        self.assertEqual(self.exported(contents), {})
 
     def test_a_failed_first_step_is_marked_and_leaves_the_results_whole(self):
         def populate(repo, results):

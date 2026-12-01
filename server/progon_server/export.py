@@ -26,6 +26,7 @@ O_FILE = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
 O_COPY = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
 CHUNK = 1024 * 1024
 SKIPPED_LISTED = 1000  # skipped entries named in the marker; `skipped_total` counts them all
+MATCH_CACHE = 4096  # entries kept by each of the matchers' caches
 
 
 @dataclass(frozen=True)
@@ -50,7 +51,7 @@ def split(pattern):
     return tuple(pattern.split("/")[1:])
 
 
-@functools.lru_cache(maxsize=None)
+@functools.lru_cache(maxsize=MATCH_CACHE)
 def matches(pattern, path):
     """Whether the components `path` match the components `pattern` (`*`, `?` within a component, `**` any number
     of whole components)."""
@@ -61,7 +62,7 @@ def matches(pattern, path):
     return bool(path) and fnmatch.fnmatchcase(path[0], pattern[0]) and matches(pattern[1:], path[1:])
 
 
-@functools.lru_cache(maxsize=None)
+@functools.lru_cache(maxsize=MATCH_CACHE)
 def may_hold(pattern, directory):
     """Whether a path below the directory `directory` (its components) can match `pattern`."""
     if not directory:
@@ -136,24 +137,37 @@ class Export:
         self.files = []
 
     def run(self, repo_fd, staging_fd):
+        if not self.patterns:
+            return  # nothing declared: repo/ is not walked
         try:
             self._walk(repo_fd, (), staging_fd)
         except LimitHit as hit:
             self.limit_hit = hit.kind
+
+    def _list(self, dir_fd):
+        """The entries of a directory, each counted against the scan limit as it is read, in name order: at most the
+        limit's remainder is read (and held), plus one that tells the limit was reached (`full`)."""
+        entries, full = [], False
+        with os.scandir(dir_fd) as iterator:
+            for entry in iterator:
+                if self.scanned >= self.limits.scan:
+                    full = True
+                    break
+                self.scanned += 1
+                entries.append(entry)
+        entries.sort(key=lambda e: e.name)
+        return entries, full
 
     def _matching(self, parts):
         return [p for p, s in zip(self.patterns, self.split) if matches(s, parts)]
 
     def _walk(self, dir_fd, parts, staging_fd):
         try:
-            entries = sorted(os.scandir(dir_fd), key=lambda e: e.name)
+            entries, full = self._list(dir_fd)
         except OSError as exc:
             self.skip(_path(parts), "unreadable: %s" % (exc.strerror or exc.__class__.__name__))
             return
         for entry in entries:
-            self.scanned += 1
-            if self.scanned > self.limits.scan:
-                raise LimitHit("scan")
             here = parts + (entry.name,)
             try:
                 is_link = entry.is_symlink()
@@ -176,6 +190,8 @@ class Export:
                 self.skip(path, "symlink")
             else:
                 self._take(dir_fd, entry.name, path, staging_fd)
+        if full:
+            raise LimitHit("scan")  # the entries counted were looked at; the rest of the directory was not read
 
     def _descend(self, parent_fd, parts, staging_fd):
         try:

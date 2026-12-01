@@ -202,8 +202,9 @@ Declared exports (`results` of a run started with `export_paths`), in two steps:
    and every file goes through a copy too; then the copies under `.progon-export/repo/<path>`; then, as the last
    member, `.progon-export/export.json`. The staging directory is removed in any case.
 
-Limits of step 1 (one export, all patterns together): 500 000 entries listed (every entry counts, matched or
-not), 100 000 files, 256 MiB. Reaching one stops the walk: the archive keeps the files taken before it.
+Limits of step 1 (one export, all patterns together): 500 000 entries listed (every entry counts as it is read
+from its directory, matched or not, and no directory is read past the limit), 100 000 files, 256 MiB. Reaching
+one stops the walk: the archive keeps the files taken before it. An empty `export_paths` reads nothing of `repo/`.
 
 `export.json`: `declared` (the patterns), `matched_per_pattern` ({pattern: files matched, taken or skipped}),
 `unmatched` (patterns that matched nothing), `exported` (files in the archive), `skipped` ([{path, reason}],
