@@ -857,6 +857,60 @@ class ExportCollectTest(RunFlowCase):
                          (True, None))
 
 
+MUTMUT_META = Path(__file__).parent / "fixtures" / "mutation" / "mutmut-meta-partial" / "acts-3.9.0"
+
+
+def mutmut_died_results(marker=True):
+    """The results of a mutmut run that died before `mutmut results`: its version and decision, the counter, and
+    mutmut's .meta in the declared exports (with the server's marker unless not `marker`)."""
+    tree = Path(tempfile.mkdtemp())
+    try:
+        (tree / "progon").mkdir()
+        (tree / "progon" / "stages.tsv").write_text("test\tstart\t\t1\ntest\tdone\t137\t5\n")
+        (tree / "progon" / "phase.txt").write_text("done\n")
+        (tree / "progon" / "mutants.tsv").write_text("20\t36\t5\n")
+        (tree / "mutmut").mkdir()
+        (tree / "mutmut" / "mutmut-version.txt").write_text("3.9.0\n")
+        (tree / "mutmut" / "progon-channel.txt").write_text("enabled\n")
+        shutil.copytree(MUTMUT_META / "mutants", tree / ".progon-export" / "repo" / "mutants")
+        if marker:
+            (tree / ".progon-export" / "export.json").write_text(json.dumps(
+                {"declared": ["repo/mutants/**/*.meta"], "matched_per_pattern": {"repo/mutants/**/*.meta": 2},
+                 "unmatched": [], "exported": 2, "skipped": [], "skipped_total": 0, "changed": [],
+                 "limit_hit": None, "failed": None}))
+        buffer = io.BytesIO()
+        archive.pack(tree, buffer)
+        return buffer.getvalue()
+    finally:
+        shutil.rmtree(tree)
+
+
+class MutmutExportFlowTest(RunFlowCase):
+    """D3 through the client: the declared .meta of a mutmut run that died reach the real adapter's collect."""
+
+    def run_mutmut(self, results):
+        plan = dict(PLAN, kind="mutation", adapter="mutmut", options={}, selection={"targets": []})
+        store.write_json(self.run_dir / "plan.json", plan)
+        replies = default_replies()
+        replies["results"] = (0, results, b"")
+        replies["acquire"] = FEATURES
+        _, report = self.run_with(FakeServer(self.clock, replies),
+                                  dict(SPEC, export_paths=["repo/mutants/**/*.meta"]))
+        return report
+
+    def test_the_meta_in_the_archive_give_the_report_its_mutants(self):
+        mutation = self.run_mutmut(mutmut_died_results())["mutation"]
+        self.assertEqual((mutation["source"], mutation["plan_size"], len(mutation["mutants"])), ("per-mutant", 36, 36))
+        self.assertIn("calc.core.x_clamp__mutmut_2", {m["id"] for m in mutation["mutants"]})
+
+    def test_an_export_without_its_marker_is_seen_cut(self):
+        report = self.run_mutmut(mutmut_died_results(marker=False))
+        mutation = report["mutation"]
+        self.assertEqual((mutation["completeness"], mutation["mutants"]), ("counter", []))
+        self.assertIn("export", mutation["incomplete_reason"])
+        self.assertIsNone(report["meta"]["export"]["marker"])
+
+
 MUTMUT = Path(__file__).parent / "fixtures" / "mutation" / "mutmut"
 
 

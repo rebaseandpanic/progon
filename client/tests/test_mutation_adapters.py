@@ -865,6 +865,191 @@ MUTMUT_PLACES = {
 STATUS_WORDS = {"Survived": "survived", "Killed": "killed", "Timeout": "timeout", "NoCoverage": "no tests"}
 
 
+MUTMUT_META = FIXTURES / "mutmut-meta-partial"  # mutmut 3.9.0 and 3.8.1 runs over calc/core.py, 36 mutants
+
+
+class MutmutMetaCase(unittest.TestCase):
+    """A mutmut run's results/mutmut and its declared exports, as the client has them after the run."""
+
+    def run_dir(self, case="acts-3.9.0", results=False, version="3.9.0", marker=None, edit=None, prefix=""):
+        from progon.adapters.base import Export
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        report = directory / "results" / "mutmut"
+        report.mkdir(parents=True)
+        if results:
+            shutil.copyfile(MUTMUT_META / case / "results.txt", report / "results.txt")
+        if version is not None:
+            (report / "mutmut-version.txt").write_text(version + "\n")
+            supported = version in ("3.8.1", "3.9.0")
+            (report / "progon-channel.txt").write_text(
+                "enabled\n" if supported else "disabled: mutmut %s is not a version whose .meta progon reads\n"
+                % version)
+        root = directory / "results" / ".progon-export" / "repo"
+        shutil.copytree(MUTMUT_META / case / "mutants", root / prefix / "mutants")
+        if edit:
+            path = root / prefix / "mutants" / "calc" / "core.py.meta"
+            document = json.loads(path.read_text())
+            edit(document)
+            path.write_text(json.dumps(document))
+        files = sorted(p.relative_to(root).as_posix() for p in root.rglob("*.meta"))
+        export = Export(sent=True, root=root, marker=dict(
+            {"declared": ["repo/%smutants/**/*.meta" % prefix], "exported": len(files), "skipped": [],
+             "changed": [], "limit_hit": None, "failed": None}, **(marker or {})))
+        return report, export
+
+    def collect(self, report, export, targets=()):
+        return MutmutAdapter().collect(report, {}, {"targets": list(targets)}, export)[2]
+
+    @staticmethod
+    def counts(mutation):
+        found = {}
+        for m in mutation["mutants"]:
+            key = (m["status"], m.get("pendingReason"))
+            found[key] = found.get(key, 0) + 1
+        return found
+
+
+class MutmutMetaTest(MutmutMetaCase):
+    """A run that died before `mutmut results`: mutmut's .meta files, through the declared exports (D1, D3)."""
+
+    def test_results_txt_goes_first(self):
+        report, export = self.run_dir(results=True, edit=lambda d: d["exit_code_by_key"].update(
+            {k: 1 for k in d["exit_code_by_key"]}))
+        mutation = self.collect(report, export)
+        self.assertIn(("Survived", None), self.counts(mutation))  # results.txt's, not the edited .meta's
+
+    def test_without_results_txt_the_exit_codes_of_meta_as_mutmut_maps_them(self):
+        mutation = self.collect(*self.run_dir())
+        # mutmut 3.9.0 over the sample: -11 and -9 are segfault, -24 timeout, 5 no tests (spike T005's table)
+        self.assertEqual(self.counts(mutation), {("Killed", None): 18, ("Survived", None): 10, ("NoCoverage", None): 3,
+                                                 ("Timeout", None): 2, ("RuntimeError", None): 2,
+                                                 ("Pending", "signal"): 1})
+        self.assertEqual((mutation["plan_size"], mutation["source"]), (36, "per-mutant"))
+        clamp = next(m for m in mutation["mutants"] if m["id"] == "calc.core.x_clamp__mutmut_2")
+        self.assertEqual((clamp["file"], clamp["location"]["start"]["line"]), ("calc/core.py", 4))
+
+    def test_a_mutant_not_checked_is_pending_result_lost(self):
+        # mutmut killed after 18 results: the 18 others are null; one in flight is null too, so none is not reached
+        mutation = self.collect(*self.run_dir("sigkill"))
+        self.assertEqual(self.counts(mutation)[("Pending", "result lost")], 18)
+        self.assertEqual((mutation["plan_size"], mutation["completeness"]), (36, "partial"))
+
+    def test_a_death_before_the_first_result_measured_none_of_a_known_plan(self):
+        report, export = self.run_dir(edit=lambda d: d["exit_code_by_key"].update(
+            {k: None for k in d["exit_code_by_key"]}))
+        counts = model.measured_counts(self.collect(report, export))
+        self.assertEqual((counts["measured"], counts["plan_size"]), (0, 36))
+
+    def test_a_meta_skipped_changed_or_cut_leaves_m_unknown(self):
+        for marker in ({"changed": ["repo/mutants/calc/core.py.meta"]},
+                       {"skipped": [{"path": "repo/mutants/calc/core.py.meta", "reason": "symlink"}],
+                        "skipped_total": 1}):
+            with self.subTest(marker=marker):
+                mutation = self.collect(*self.run_dir(marker=marker))
+                self.assertEqual((mutation["plan_size"], mutation["completeness"]), (None, "partial"))
+        # mutmut rewrites a .meta in place: a cancel left it empty
+        mutation = self.collect(*self.run_dir("cancel"))
+        self.assertEqual((mutation["plan_size"], mutation["completeness"]), (None, "partial"))
+        self.assertIn("core.py.meta", mutation["incomplete_reason"])
+
+    def test_m_is_the_keys_the_run_selected(self):
+        mutation = self.collect(*self.run_dir(), targets=["calc.core.x_sign*"])
+        self.assertTrue(mutation["mutants"])
+        self.assertEqual({m["id"].split("__mutmut_")[0] for m in mutation["mutants"]}, {"calc.core.x_sign"})
+        self.assertEqual(mutation["plan_size"], len([m for m in mutation["mutants"] if m["status"] != "Ignored"]))
+
+    def test_mutmut_3_8_1_keeps_no_lines_and_says_so(self):
+        mutation = self.collect(*self.run_dir("acts-3.8.1", version="3.8.1"))
+        self.assertEqual({m["location"]["start"]["line"] for m in mutation["mutants"]}, {0})
+        self.assertEqual(len([n for n in mutation["notes"] if "without a source line" in n]), 1)
+
+    def test_a_server_without_declared_exports_leaves_the_counter(self):
+        from progon.adapters.base import Export
+        report, _ = self.run_dir()
+        (report.parent / "progon").mkdir()
+        (report.parent / "progon" / "mutants.tsv").write_text("20\t36\t5\n")
+        mutation = self.collect(report, Export(sent=False))
+        self.assertEqual((mutation["completeness"], mutation["done"], mutation["plan_size"]), ("counter", 20, 36))
+        self.assertIn("declared exports", mutation["incomplete_reason"])
+
+    def test_export_paths_name_mutants_under_workdir(self):
+        profile = type("P", (), {"workdir": "py"})()
+        self.assertEqual(MutmutAdapter().export_paths(profile, {}, None), ["repo/py/mutants/**/*.meta"])
+        report, export = self.run_dir(prefix="py")
+        self.assertEqual(self.collect(report, export)["plan_size"], 36)
+
+
+class MutmutSignalTest(MutmutMetaCase):
+    """Only a code mutmut never sends binds a signal to the mutant (the spike: mutmut sends SIGKILL past its CPU
+    limit, never SIGSEGV)."""
+
+    def test_sigsegv_is_pending_signal_sigkill_stays_and_the_run_warns(self):
+        for results in (False, True):
+            with self.subTest(results_txt=results):
+                mutation = self.collect(*self.run_dir(results=results))
+                statuses = {m["id"]: (m["status"], m.get("pendingReason")) for m in mutation["mutants"]}
+                self.assertEqual(statuses["calc.core.x_clamp__mutmut_1"], ("Pending", "signal"))  # -11
+                self.assertEqual(statuses["calc.core.x_sign__mutmut_1"], ("RuntimeError", None))  # -9
+                self.assertTrue(mutation["unbound_signal"])
+                self.assertEqual(mutation["bound_kernel_oom"], 0)
+                self.assertNotIn("memory", {m.get("pendingReason") for m in mutation["mutants"]})
+
+    def test_mutmut_s_own_timeouts_stay_timeout(self):
+        report, export = self.run_dir(edit=lambda d: d["exit_code_by_key"].update(
+            {"calc.core.x_sign__mutmut_2": 36, "calc.core.x_sign__mutmut_3": -24}))
+        statuses = {m["id"]: m["status"] for m in self.collect(report, export)["mutants"]}
+        self.assertEqual((statuses["calc.core.x_sign__mutmut_2"], statuses["calc.core.x_sign__mutmut_3"]),
+                         ("Timeout", "Timeout"))
+
+    def test_a_segfault_without_its_meta_binds_nothing(self):
+        from progon.adapters.base import Export
+        report, _ = self.run_dir(results=True)
+        mutation = self.collect(report, Export(sent=False))
+        self.assertEqual({m["status"] for m in mutation["mutants"] if m["id"] == "calc.core.x_clamp__mutmut_1"},
+                         {"RuntimeError"})
+        self.assertTrue(mutation["unbound_signal"])
+
+
+class MutmutChannelTest(MutmutMetaCase):
+    """Only a version progon knows: its .meta are read; another runs as before, with one line."""
+
+    def test_another_version_leaves_the_counter_and_says_why(self):
+        report, export = self.run_dir(version="3.10.0")
+        mutation = self.collect(report, export)
+        self.assertEqual((mutation["completeness"], mutation["mutants"]), ("none", []))
+        self.assertIn("3.10.0", mutation["incomplete_reason"])
+
+    @unittest.skipUnless(shutil.which("sh"), "the fragment runs in sh")
+    def test_the_runner_records_the_version_and_its_decision(self):
+        from progon import script
+        for version, decision in (("3.9.0", "enabled"), ("3.8.1", "enabled"), ("3.10.0", "disabled: mutmut 3.10.0 ")):
+            with self.subTest(version=version):
+                directory = Path(tempfile.mkdtemp())
+                self.addCleanup(shutil.rmtree, directory)
+                for name in ("repo", "results/progon", "W", "bin"):
+                    (directory / name).mkdir(parents=True)
+                (directory / "bin" / "py").write_text("#!/bin/sh\nprintf '%s\\n' \"$STUB_VERSION\"\n")
+                (directory / "bin" / "mutmut").write_text("#!/bin/sh\nexit 0\n")
+                for name in ("py", "mutmut"):
+                    (directory / "bin" / name).chmod(0o755)
+                options = MutmutAdapter().validate_options({"python": str(directory / "bin" / "py")},
+                                                           lambda key, msg: self.fail(msg))
+                profile = type("P", (), {"options": options, "workdir": ".", "cpu": 1, "memory_mib": 2048})()
+                paths = script.Paths(repo=str(directory / "repo"), results=str(directory / "results"),
+                                     scratch=str(directory / "W"))
+                fragment = MutmutAdapter().test_fragment(profile, {"targets": []},
+                                                         script.test_context(profile, "mutmut", paths))
+                text = "\n".join(["set -u", "P=%s" % paths.progon, "W=%s" % paths.scratch,
+                                  "progon_progress() { cat; }"] + script.PROGON_TOOL + ["cd %s" % paths.repo, fragment])
+                env = dict(os.environ, PATH="%s:%s" % (directory / "bin", os.environ.get("PATH", "")),
+                           HOME=str(directory), STUB_VERSION=version)
+                subprocess.run(["sh", "-c", text], env=env, capture_output=True, timeout=60)
+                report = directory / "results" / "mutmut"
+                self.assertEqual((report / "mutmut-version.txt").read_text().strip(), version)
+                self.assertTrue((report / "progon-channel.txt").read_text().startswith(decision))
+
+
 class MutmutTest(unittest.TestCase):
     def test_every_measured_mutant_has_its_file_and_line(self):
         _, _, mutation = MutmutAdapter().collect(FIXTURES / "mutmut", {}, {})

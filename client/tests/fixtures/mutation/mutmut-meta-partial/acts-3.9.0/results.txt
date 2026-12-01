@@ -1,0 +1,36 @@
+    calc.core.x_clamp__mutmut_1: segfault
+    calc.core.x_clamp__mutmut_2: survived
+    calc.core.x_sign__mutmut_1: segfault
+    calc.core.x_sign__mutmut_2: survived
+    calc.core.x_sign__mutmut_3: killed
+    calc.core.x_sign__mutmut_4: survived
+    calc.core.x_sign__mutmut_5: survived
+    calc.core.x_sign__mutmut_6: killed
+    calc.core.x_sign__mutmut_7: killed
+    calc.core.x_sign__mutmut_8: survived
+    calc.core.xǁMeterǁ__init____mutmut_1: killed
+    calc.core.xǁMeterǁover__mutmut_1: survived
+    calc.core.x_scale__mutmut_1: no tests
+    calc.core.x_scale__mutmut_2: no tests
+    calc.core.x_countdown__mutmut_1: killed
+    calc.core.x_countdown__mutmut_2: killed
+    calc.core.x_countdown__mutmut_3: killed
+    calc.core.x_countdown__mutmut_4: killed
+    calc.core.x_countdown__mutmut_5: timeout
+    calc.core.x_countdown__mutmut_6: timeout
+    calc.core.x_countdown__mutmut_7: killed
+    calc.core.x_countdown__mutmut_8: killed
+    calc.core.x_countdown__mutmut_9: killed
+    calc.core.x_countdown__mutmut_10: killed
+    calc.core.x_cap_twice__mutmut_1: segfault
+    calc.core.x_cap_twice__mutmut_2: survived
+    calc.core.x_cap_twice__mutmut_3: killed
+    calc.core.x_cap_twice__mutmut_4: survived
+    calc.core.x_cap_twice__mutmut_5: killed
+    calc.core.x_cap_twice__mutmut_6: killed
+    calc.core.x_cap_twice__mutmut_7: survived
+    calc.core.x_cap_twice__mutmut_8: survived
+    calc.core.x_cap_twice__mutmut_9: killed
+    calc.core.x_cap_twice__mutmut_10: killed
+    calc.core.x_cap_twice__mutmut_11: killed
+    calc.core.x_twice__mutmut_1: no tests
