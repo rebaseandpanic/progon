@@ -46,6 +46,8 @@ case "$1" in
   logs) echo "starting"; echo "FATAL: data directory has wrong ownership" ;;
   network) echo "$*" >> "${DOCKER_STUB_NET_LOG:-/dev/null}" ;;
   rm) if [ -n "${DOCKER_STUB_RM_LOG:-}" ]; then echo "$*" >> "$DOCKER_STUB_RM_LOG"; fi
+      # the removal moves a fake cgroup's reading: DOCKER_STUB_RM_PEAK is `<file> <value>`
+      if [ -n "${DOCKER_STUB_RM_PEAK:-}" ]; then printf '%s\n' "${DOCKER_STUB_RM_PEAK#* }" > "${DOCKER_STUB_RM_PEAK%% *}"; fi
       if [ -n "${DOCKER_STUB_RM_HANG:-}" ]; then trap '' TERM; sleep 60; fi
       # A tool still at work while its fixture is removed: DOCKER_STUB_TOOL_PID names the file with its pid.
       if [ -n "${DOCKER_STUB_TOOL_PID:-}" ] && [ -s "$DOCKER_STUB_TOOL_PID" ]; then
@@ -1023,6 +1025,17 @@ class ScriptTest(ScriptCase):
         self.assertEqual(labels.count("final"), 1)
         self.assertEqual(labels[-1], "final")  # after the last periodic line, and nothing after it
         self.assertEqual(self.journal()[-1][2], "1900")
+
+    def test_the_final_reading_comes_after_the_fixtures_were_removed(self):
+        # The fixture's removal moves the peak to 2500: the final line, the runner's last, has it.
+        cgroup = self.fake_cgroup()
+        marker = self.root / "results/fake/seen.txt"
+        process = self.start(self.fixture_profile(), FakeAdapter(0), marker,
+                             {"DOCKER_STUB_RM_PEAK": "%s 2500" % (cgroup / "memory.peak")})
+        self.assertEqual(process.wait(timeout=HANG_GUARD_SECONDS), 0)
+        journal = self.journal()
+        self.assertEqual([self.label(line) for line in journal].count("final"), 1)
+        self.assertEqual((journal[-1][0], journal[-1][2]), ("final", "2500"))
 
     @unittest.skipUnless(os.path.isdir("/proc/self"), "the status is read from /proc")
     def test_the_status_of_the_tool_s_process_tells_a_signal_from_an_exit_code(self):

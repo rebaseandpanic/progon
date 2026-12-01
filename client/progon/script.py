@@ -130,11 +130,25 @@ MEMORY_LINES = [
     "  done",
     "  printf '%s\\n' \"$progon_mem_out\" >> \"$P/" + MEMORY_FILE + "\"",
     "}",
-    "# `progon_mem_line LABEL...`: a line of the reading now, while the journal is open.",
+    "progon_mem_stop_monitor() {",
+    '  if [ -n "$progon_mem_pid" ]; then',
+    '    kill "$progon_mem_pid" 2>/dev/null',
+    '    wait "$progon_mem_pid" 2>/dev/null',
+    "    progon_mem_pid=",
+    "  fi",
+    "}",
+    "# The monitor from the reading in $progon_mem (its output nowhere: an orphaned `sleep` of it holds no pipe).",
+    "progon_mem_start_monitor() {",
+    "  progon_mem_monitor > /dev/null 2>&1 &",
+    "  progon_mem_pid=$!",
+    "}",
+    "# `progon_mem_line LABEL...`: a line of the reading now, while the journal is open. One writer at a time: the",
+    "# monitor is stopped (and waited for) while it is read and written, then goes on from that reading.",
     "progon_mem_line() {",
     '  [ "$progon_mem_on" = 1 ] || return 0',
-    "  progon_mem_read || return 0",
-    '  progon_mem_write "$@"',
+    "  progon_mem_stop_monitor",
+    '  progon_mem_read && progon_mem_write "$@"',
+    "  progon_mem_start_monitor",
     "}",
     "progon_mem_monitor() {",
     "  progon_mem_last=$progon_mem",
@@ -146,27 +160,31 @@ MEMORY_LINES = [
     "    progon_mem_write periodic",
     "  done",
     "}",
-    "# The header, and the monitor (its output nowhere: an orphaned `sleep` of it holds no pipe of the runner's).",
+    "# The header, and the monitor.",
     "progon_mem_start() {",
     "  if progon_mem_read; then",
     "    printf 'cgroup\\tv2\\n' > \"$P/" + MEMORY_FILE + "\"",
     "    progon_mem_on=1",
-    "    progon_mem_monitor > /dev/null 2>&1 &",
-    "    progon_mem_pid=$!",
+    "    progon_mem_start_monitor",
     "  else",
     "    printf 'cgroup\\tnone\\n' > \"$P/" + MEMORY_FILE + "\"",
     "  fi",
     "}",
-    "# `progon_mem_final`: the monitor stopped and waited for, then the `final` line; the journal is closed after it.",
+    "# `progon_mem_final`: the journal closed, the monitor stopped and waited for, then the `final` line. Called once, by",
+    "# the EXIT trap (progon_on_exit).",
     "progon_mem_final() {",
     '  [ "$progon_mem_on" = 1 ] || return 0',
-    '  if [ -n "$progon_mem_pid" ]; then',
-    '    kill "$progon_mem_pid" 2>/dev/null',
-    '    wait "$progon_mem_pid" 2>/dev/null',
-    "    progon_mem_pid=",
-    "  fi",
-    "  progon_mem_line final",
     "  progon_mem_on=0",
+    "  progon_mem_stop_monitor",
+    "  progon_mem_read && progon_mem_write final",
+    "}",
+    "# The EXIT trap, on every end of the script (its end, a failed stage, a stop): the fixtures removed, then the",
+    "# journal's final line, so the reading is the one after every other process of the runner; a TERM or INT now",
+    "# changes nothing (the runner is ending), so neither step is cut short.",
+    "progon_on_exit() {",
+    "  trap '' TERM INT",
+    "  if command -v fixture_cleanup > /dev/null 2>&1; then fixture_cleanup; fi",
+    "  progon_mem_final",
     "}",
 ]
 
@@ -222,7 +240,8 @@ FIXTURE_STOP_SECONDS = 2
 # children, the watchers, and what put itself in a process group of its own: `timeout` does) gets TERM, then KILL after
 # the grace, so that nothing writes the reports any more; a stop of the test stage then collects them
 # (progon_stop_collect), and KILLs whatever the collection left; then the stage gets a `stopped` row naming the exit and
-# the EXIT trap (fixture_cleanup) runs, so no tool works while its fixtures are removed. All of it within the stop's
+# the EXIT trap (progon_on_exit: fixture_cleanup, then the memory journal's final line) runs, so no tool works while its
+# fixtures are removed. All of it within the stop's
 # budget ($progon_stop_end). The session is read from /proc (a runner is a Linux container; without /proc only the
 # direct children are signalled). A KILL of the runner itself ends it with none of this.
 STOP_LINES = [
@@ -265,8 +284,6 @@ STOP_LINES = [
     # the project's reports a stopped test stage wrote, into the results as its end would have put them; then
     # nothing the collection started is left (a cp or find its bound did not reach)
     '  if [ "$PROGON_STAGE" = test ]; then progon_stop_collect; progon_signal_group KILL; fi',
-    # the memory journal's last line, once no other process of the runner is left (the monitor went with the group)
-    "  progon_mem_final",
     '  if [ "$PROGON_STAGE" != none ]; then',
     # To runner.log: a test stage's progon/test.log would stand in for its tool's stream as the stage's log.
     "    printf 'progon: the runner was stopped (SIG%s) during stage %s\\n' \"$2\" \"$PROGON_STAGE\"",
@@ -344,7 +361,6 @@ def generate(profile, adapter, selection, run_id, report_dir, baseline_patch=Non
         "  printf '%s\\tfail\\t%s\\t%s\\n' \"$PROGON_STAGE\" \"$1\" \"$(date +%s)\" >> \"$P/stages.tsv\"",
         "  printf '%s failed\\n' \"$PROGON_STAGE\" > \"$P/phase.txt\"",
         '  progon_mem_line phase "$PROGON_STAGE" end',
-        "  progon_mem_final",
         "  exit %d" % STAGE_FAILED_EXIT,
         "}",
         "activity() {",
@@ -387,7 +403,8 @@ def generate(profile, adapter, selection, run_id, report_dir, baseline_patch=Non
     if getattr(profile, "internal_network", False):
         lines += _internal_network_function(run_id)
     lines += _fixture_functions(profile, run_id)
-    lines += ["", "# The memory journal from here to the end of the runner (stop included)", "progon_mem_start"]
+    lines += ["", "# The memory journal from here to the end of the runner (stop included)", "progon_mem_start",
+              "trap progon_on_exit EXIT"]
     lines += ["", "# Environment"]
     env = dict(adapter.environment(profile, ctx))
     env.update(profile.env)
@@ -477,7 +494,7 @@ def generate(profile, adapter, selection, run_id, report_dir, baseline_patch=Non
             "progon_mem_line phase baseline end",
         ]
 
-    lines += ["", "progon_mem_final", "printf '%s\\n' > \"$P/phase.txt\"" % PHASE_DONE,
+    lines += ["", "printf '%s\\n' > \"$P/phase.txt\"" % PHASE_DONE,
               'case "$test_exit" in 0) exit 0 ;; unknown) exit %d ;; *) exit 1 ;; esac' % STAGE_FAILED_EXIT, ""]
     return "\n".join(lines)
 
@@ -801,7 +818,6 @@ def _fixture_functions(profile, run_id):
         '    progon_bounded "$progon_t" docker rm -f -v "$c" >/dev/null 2>&1',
         "  done",
         "}",
-        "trap fixture_cleanup EXIT",
         # A fixture that is not running cannot become ready: fail at once, with its exit code
         # and the tail of its log; the last line of fixture.log is the stage's one-line reason.
         # `fixture_alive CONTAINER NAME DEADLINE`: its calls to the broker end by DEADLINE too. A check cut short by it

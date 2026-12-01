@@ -226,16 +226,17 @@ readiness wait `fixture <name>: waiting for ready, <elapsed>/<limit> s, last:
 
 From its start to its end, the runner keeps a journal of its memory in `/work/results/progon/memory.tsv`, read
 from its own cgroup v2 (`memory.peak`, `memory.max`, `memory.events`: the container's, every stage of it). The file
-is only appended to, a whole line at a time, tab-separated:
+is only appended to, a whole line at a time, by one writer at a time (the monitor pauses while a stage line is
+written), so its lines are in the order of their readings; tab-separated:
 
 - the first line `cgroup v2`, or `cgroup none` and nothing more when those files cannot be read (cgroup v1, an
   older kernel without `memory.peak`): no measurement then, and that is not an error;
 - `periodic <epoch> <peak> <max> <oom_kill> <oom>` every 2 s while a value changed since the monitor's last line;
 - `phase <stage> begin|end <epoch> <peak> <max> <oom_kill> <oom>` when a stage begins and ends (the test stage
   and the baseline end when the tests are done);
-- `final <epoch> <peak> <max> <oom_kill> <oom>`, the reading once every other process of the runner was stopped:
-  at the end of the script, when a stage fails, and when a stop (`docker stop`, a cancel, the timeout) ends the
-  runner, after its processes were stopped; nothing follows it.
+- `final <epoch> <peak> <max> <oom_kill> <oom>`, once, as the runner exits (at the end of the script, when a stage
+  fails, when a stop — `docker stop`, a cancel, the timeout — ends it): after its processes were stopped and its
+  fixtures removed; nothing follows it.
 
 `peak` and `max` are bytes (`max` is `max` when the container has no limit), `oom_kill` and `oom` the counts of
 `memory.events` since the container started. A runner killed at once (by the kernel or `docker kill`) has no
