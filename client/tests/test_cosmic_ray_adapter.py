@@ -326,6 +326,23 @@ class SessionCollectTest(PartialCase):
         self.assertEqual((mutation["source"], mutation["completeness"]), ("final", "complete"))
         self.assertEqual(self.by_status(mutation), {"Killed": 47, "Survived": 15, "Timeout": 1})
 
+    def test_the_part_s_fields_on_complete_data_and_on_no_data(self):
+        report = self.report("signal-and-timeout", without=["attempts.jsonl"], sql="delete from work_results")
+        mutation = self.collect(report)
+        self.assertEqual((mutation["tool"], mutation.get("incomplete_reason"), mutation["reused"]),
+                         ("cosmic-ray", None, 0))
+        # --baseline without carry's count: R is not known
+        self.assertIsNone(self.collect(report, selection={"targets": [], "baseline": True})["reused"])
+        nothing = self.collect(self.report("signal-and-timeout", channel="disabled: a version progon does not follow",
+                                           without=["attempts.jsonl", "dump.jsonl", "cosmic-ray-session.sqlite"]))
+        self.assertEqual((nothing["tool"], nothing["completeness"]), ("cosmic-ray", "none"))
+
+    def test_a_mutant_the_journal_binds_says_why(self):
+        mutation = self.collect(self.report("signal-and-timeout", without=["dump.jsonl"]))
+        killed = next(m for m in mutation["mutants"] if m["id"] == SIGKILLED)
+        self.assertEqual((killed["status"], killed["pendingReason"]), ("Pending", "signal"))
+        self.assertTrue(killed.get("statusReason"))
+
     def test_without_the_dump_the_session_s_results_are_read(self):
         mutation = self.collect(self.report("signal-and-timeout", without=["attempts.jsonl", "dump.jsonl"],
                                             sql="delete from work_results where job_id in "

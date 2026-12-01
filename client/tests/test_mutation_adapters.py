@@ -100,6 +100,39 @@ class GomutantsSourcesTest(GomutantsPartialCase):
         self.assertEqual({m["file"] for m in mutation["mutants"]}, {"calc/calc.go"})
         self.assertEqual(mutation["plan_size"], 44)  # its mutants_total
 
+    def test_gomutants_own_report_gives_each_mutant_its_edit(self):
+        report = self.copy(GOMUTANTS_SIGTERM, without=["mutation.json"])
+        own = {m["id"]: m for m in json.loads((report / "gomutants.json").read_text())["files"][0]["mutations"]}
+        mutation = self.collect(report)
+        self.assertTrue(mutation["mutants"])
+        for mutant in mutation["mutants"]:
+            self.assertEqual(mutant.get("replacement"), own[mutant["id"]]["replacement"], mutant["status"])
+
+    def test_the_plan_leaves_ignored_mutants_out(self):
+        from progon.adapters.gomutants import plan_of
+        mutants = [{"status": "Killed"}, {"status": "Ignored"}, {"status": "Survived"}]
+        self.assertEqual(plan_of(mutants, 0, 2), (2, 0))
+        self.assertEqual(plan_of(mutants, 1, None), (3, 1))
+
+    def test_the_cache_and_the_console_give_the_edit_the_type_and_errors(self):
+        report = self.copy(GOMUTANTS_SIGTERM, without=["mutation.json", "gomutants.json"])
+        types = {}  # (place, edit): the types of its entries (two mutators can make one edit at one place)
+        for e in json.loads((report / "gomutants-run-cache.json").read_text())["entries"]:
+            types.setdefault((e["line"], e["col"], e["replacement"]), set()).add(e["type"])
+        mutation = self.collect(report)
+        for mutant in mutation["mutants"]:
+            start = mutant["location"]["start"]
+            self.assertIn(mutant["mutatorName"], types[(start["line"], start["column"], mutant["replacement"])])
+        allowed = {"id", "file", "mutatorName", "status", "location", "replacement", "statusReason", "sourceLine",
+                   "pendingReason"}
+        self.assertEqual({k for m in mutation["mutants"] for k in m} - allowed, set())  # no working field leaks
+        # the console's INFRA ERROR results the cache did not have: RuntimeErrors, then the killed test runs' signal
+        acts = self.collect(self.copy(GOMUTANTS_ACTS, without=["mutation.json", "gomutants.json"]))
+        self.assertEqual(acts["source"], "per-mutant")
+        self.assertTrue(any(m["status"] in ("RuntimeError", "Pending") and m.get("pendingReason") != "result lost"
+                            for m in acts["mutants"]), self.counts(acts))
+        self.assertEqual({k for m in acts["mutants"] for k in m} - allowed, set())
+
     def test_m_of_gomutants_own_report_counts_what_it_does_not_list(self):
         report = self.copy(GOMUTANTS_SIGTERM, without=["mutation.json"])
         own = json.loads((report / "gomutants.json").read_text())
@@ -122,6 +155,8 @@ class GomutantsSourcesTest(GomutantsPartialCase):
         self.assertEqual(mutation["completeness"], "partial")
         statuses = {m["id"]: (m["status"], m.get("pendingReason")) for m in mutation["mutants"]}
         self.assertEqual(statuses[mutations[0]["id"]], ("Pending", "result lost"))
+        lost = next(m for m in mutation["mutants"] if m["id"] == mutations[0]["id"])
+        self.assertIn("statusReason", lost)  # why it is lost, with the mutant
         self.assertEqual((mutation["unlisted"], mutation["unreadable"]), (1, 2))
 
     def test_the_cache_gives_what_was_measured_and_the_plan_from_the_console(self):
@@ -363,6 +398,15 @@ class GomutantsChannelTest(unittest.TestCase):
             with self.subTest(version=version):
                 cache, channel, report = self.run_fragment(version)
                 self.assertEqual((cache, channel), (["--cache=%s/gomutants-run-cache.json" % report], "enabled"))
+
+    def test_the_stryker_report_goes_to_the_results_and_a_cache_of_the_args_turns_the_channel_off(self):
+        _, _, report = self.run_fragment("gomutants v0.7.4")
+        argv = (report.parent.parent / "args").read_text().splitlines()
+        self.assertEqual(argv[argv.index("--stryker-output") + 1], "%s/mutation.json" % report)
+        for args in (["--cache", "own.json"], ["--cache=own.json"]):
+            with self.subTest(args=args):
+                cache, channel, _ = self.run_fragment("gomutants v0.7.4", args)
+                self.assertTrue(channel.startswith("disabled: the profile's args set --cache"), channel)
 
     def test_another_version_runs_without_a_cache_and_says_so_once(self):
         cache, channel, report = self.run_fragment("gomutants v0.8.0")
@@ -1555,6 +1599,53 @@ class MutmutSignalTest(MutmutMetaCase):
         dispute_only = dict(mutation, mutants=[sign])
         self.assertEqual(model.completeness(dispute_only), "partial")
 
+    def test_meta_mutants_say_why_they_are_lost_and_ignored_ones_are_not_the_plan(self):
+        def edit(document):
+            codes = document["exit_code_by_key"]
+            codes["calc.core.x_sign__mutmut_4"] = None  # not checked
+            codes["calc.core.x_sign__mutmut_5"] = 34  # skipped: Ignored
+        report, export = self.run_dir(edit=edit)
+        other = export.root / "mutants" / "calc" / "a.py.meta"
+        other.write_text(json.dumps({"exit_code_by_key": {"calc.core.x_sign__mutmut_2": 1}}))
+        mutation = self.collect(report, export)
+        by_id = {m["id"]: m for m in mutation["mutants"]}
+        for name in ("calc.core.x_sign__mutmut_4", "calc.core.x_sign__mutmut_2"):
+            self.assertEqual(by_id[name]["status"], "Pending")
+            self.assertIn("statusReason", by_id[name])
+        self.assertEqual(by_id["calc.core.x_sign__mutmut_5"]["status"], "Ignored")
+
+    def test_the_plan_of_whole_meta_leaves_ignored_out(self):
+        def edit(document):
+            codes = document["exit_code_by_key"]
+            for key in codes:
+                codes[key] = 1
+            codes["calc.core.x_sign__mutmut_5"] = 34
+        report, export = self.run_dir(edit=edit)
+        mutation = self.collect(report, export)
+        self.assertEqual(mutation["plan_size"], len(mutation["mutants"]) - 1)
+
+    def test_a_cut_results_txt_over_whole_meta_is_partial_with_both_reasons(self):
+        def edit(document):
+            for key in document["exit_code_by_key"]:
+                document["exit_code_by_key"][key] = 1
+        report, export = self.run_dir(edit=edit)
+        (report / "results.txt").write_text("    calc.core.x_clamp__mutmut_1: killed\n    calc.core.x_cl")
+        mutation = self.collect(report, export)
+        self.assertEqual(mutation["completeness"], "partial")
+        self.assertIn("results.txt is empty or cut", mutation["incomplete_reason"])
+
+    def test_a_whole_run_takes_each_mutant_s_file_and_source_from_its_place(self):
+        report, export = self.run_dir(results=True)
+        (report / "located.json").write_text(json.dumps({"calc.core.x_clamp__mutmut_2": {
+            "file": "calc/elsewhere.py", "line": 7, "source": "return lo", "replacement": "return None"}}))
+        (report / "results.txt").write_bytes((report / "results.txt").read_bytes()
+                                             + b"    calc.core.x_\xffodd__mutmut_1: killed\n")
+        mutation = self.collect(report, export)
+        clamp = next(m for m in mutation["mutants"] if m["id"] == "calc.core.x_clamp__mutmut_2")
+        self.assertEqual((clamp["file"], clamp["mutatorName"], clamp.get("sourceLine")),
+                         ("calc/elsewhere.py", "mutmut", "return lo"))
+        self.assertIn("calc.core.x_�odd__mutmut_1", {m["id"] for m in mutation["mutants"]})
+
     def test_a_segfault_without_its_meta_binds_nothing(self):
         from progon.adapters.base import Export
         report, _ = self.run_dir(results=True)
@@ -2078,6 +2169,141 @@ class InitialTestRunTest(unittest.TestCase):
         for adapter in (StrykerJsAdapter(), GomutantsAdapter(), MutmutAdapter(), StrykerNetAdapter()):
             tests, _, _ = adapter.collect(FIXTURES / adapter.name, {}, {"targets": []})
             self.assertEqual(tests, [], adapter.name)
+
+
+class StrykerJsFieldsTest(StrykerJsEventsCase):
+    """The fields StrykerJS's partial results give each mutant and the run, and the events' names."""
+
+    def events(self, export):
+        return export.root / "reports" / "mutation" / "events"
+
+    def add(self, export, name, document):
+        events = self.events(export)
+        number = max(int(p.name[:5]) for p in events.glob("*.json")) + 1
+        (events / ("%05d-%s.json" % (number, name))).write_text(json.dumps(document))
+        return events / ("%05d-%s.json" % (number, name))
+
+    def test_event_mutants_carry_the_tool_s_column_and_edit_and_the_part_its_tool(self):
+        from progon.adapters.mutation import parse_mte
+        out, export = self.run_dir()
+        mutation = self.collect(out, export)
+        self.assertEqual(mutation["tool"], "stryker-js")
+        final = {m["id"]: m for m in parse_mte(SJS / "acts-1runner" / "mutation.json")}
+        for mutant in mutation["mutants"]:
+            if mutant["status"] == "Pending":
+                continue
+            self.assertEqual((mutant["location"]["start"].get("column"), mutant.get("replacement")),
+                             (final[mutant["id"]]["location"]["start"].get("column"),
+                              final[mutant["id"]].get("replacement")), mutant["id"])
+        report, export = self.run_dir(report=True)
+        self.assertEqual(self.collect(report, export)["tool"], "stryker-js")
+
+    def test_a_bound_signal_says_why_with_the_mutant(self):
+        mutation = self.collect(*self.run_dir())
+        signal = [m for m in mutation["mutants"] if m.get("pendingReason") == "signal"]
+        self.assertTrue(signal)
+        self.assertTrue(all("SIGKILL" in m.get("statusReason", "") for m in signal))
+
+    def test_a_reader_without_a_workdir_prefix_takes_none(self):
+        out, export = self.run_dir()
+        selection = {k: v for k, v in SJS_SELECTION.items() if k != "workdir_prefix"}
+        self.assertEqual({m["file"] for m in self.collect(out, export, selection)["mutants"]}, {"src/numbers.js"})
+
+    def test_cut_and_damaged_events_by_their_kind(self):
+        # a cut result names its mutant (its result is lost, not an unreadable record); a cut plan is a plan seen
+        out, export = self.run_dir()
+        first = json.loads((SJS / "acts-1runner" / "events" / "00002-onMutantTested.json").read_text())
+        (self.events(export) / "00002-onMutantTested.json").write_bytes(
+            b'{"id": "%s", "status": "Kil\xff' % first["id"].encode())
+        mutation = self.collect(out, export)
+        self.assertEqual(self.statuses(mutation)[first["id"]], ("Pending", "result lost"))
+        self.assertEqual(mutation["unreadable"], 0)
+        out, export = self.run_dir()
+        (self.events(export) / "00001-onMutationTestingPlanReady.json").write_text('{"mutantPlans": [')
+        self.assertEqual(self.collect(out, export)["unreadable"], 1)  # the cut plan, not also a missing one
+        out, export = self.run_dir()
+        self.add(export, "onMutantTested", dict(first, id=""))
+        self.assertEqual(self.collect(out, export)["unreadable"], 1)
+        out, export = self.run_dir()
+        self.add(export, "onMutantTested", dict(first, location={"start": "1:1", "end": None}))
+        self.assertGreaterEqual(self.collect(out, export)["unreadable"], 1)
+
+    def test_without_the_plan_a_pending_event_or_a_disagreeing_record_is_no_result(self):
+        names = [p.name for p in (SJS / "cancel" / "events").glob("*.json") if "PlanReady" in p.name]
+        out, export = self.run_dir("cancel", drop=names)
+        first = json.loads((self.events(export) / "00002-onMutantTested.json").read_text())
+        (self.events(export) / "00002-onMutantTested.json").write_text(json.dumps(dict(first, status="Pending")))
+        state = out.parent / "progon" / "state"
+        state.mkdir(parents=True)
+        incremental = json.loads((SJS / "cancel" / "incremental.json").read_text())
+        entry = next(iter(incremental["files"].values()))
+        record = next(m for m in entry["mutants"] if m["id"] == first["id"])
+        record["status"] = "Survived" if record["status"] != "Survived" else "Killed"
+        (state / "stryker-incremental.json").write_text(json.dumps(incremental))
+        mutation = self.collect(out, export, dict(SJS_SELECTION, baseline=True))
+        self.assertNotIn(first["id"], {m["id"] for m in mutation["mutants"] if m["status"] != "Pending"})
+
+    def test_a_pending_incremental_record_is_no_result(self):
+        out, export = self.run_dir("cancel", drop=["00002-onMutantTested.json"])
+        first = json.loads((SJS / "cancel" / "events" / "00002-onMutantTested.json").read_text())
+        incremental = json.loads((SJS / "cancel" / "incremental.json").read_text())
+        entry = next(iter(incremental["files"].values()))
+        next(m for m in entry["mutants"] if m["id"] == first["id"])["status"] = "Pending"
+        state = out.parent / "progon" / "state"
+        state.mkdir(parents=True)
+        (state / "stryker-incremental.json").write_text(json.dumps(incremental))
+        mutation = self.collect(out, export, dict(SJS_SELECTION, baseline=True))
+        self.assertEqual(self.statuses(mutation)[first["id"]], ("Pending", "result lost"))
+
+    def test_a_changed_incremental_file_makes_its_data_partial(self):
+        names = [p.name for p in (SJS / "cancel" / "events").glob("*.json")]
+        out, export = self.run_dir("cancel", drop=names, marker={"changed": [
+            {"path": "results/progon/state/stryker-incremental.json"}]})
+        state = out.parent / "progon" / "state"
+        state.mkdir(parents=True)
+        shutil.copyfile(SJS / "cancel" / "incremental.json", state / "stryker-incremental.json")
+        mutation = self.collect(out, export, dict(SJS_SELECTION, baseline=True))
+        self.assertIn("changed while it was read", mutation["incomplete_reason"])
+
+    def test_a_report_mutant_of_an_empty_id_is_not_measured(self):
+        out, export = self.run_dir(report=True)
+        report = json.loads((out / "mutation.json").read_text())
+        next(iter(report["files"].values()))["mutants"][0]["id"] = ""
+        (out / "mutation.json").write_text(json.dumps(report))
+        self.assertEqual(self.collect(out, export)["unreadable"], 1)
+
+    def test_an_incremental_record_of_an_empty_id_keeps_no_state(self):
+        from progon.adapters.base import STATE_FAILED
+        document = json.loads((SJS / "cancel" / "incremental.json").read_text())
+        next(iter(document["files"].values()))["mutants"][0]["id"] = ""
+        path = Path(tempfile.mkdtemp()) / "stryker-incremental.json"
+        self.addCleanup(shutil.rmtree, path.parent)
+        path.write_text(json.dumps(document))
+        self.assertEqual(StrykerJsAdapter().drop_unmeasured_state("stryker-incremental.json", path, []), STATE_FAILED)
+
+
+class StrykerJsChannelFieldsTest(unittest.TestCase):
+    def test_reporters_given_as_one_argument_turn_the_channel_off_and_a_refused_channel_says_why(self):
+        from progon import script
+        from progon.adapters.stryker_js import events_lines
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        adapter = StrykerJsAdapter()
+        profile = type("P", (), {"options": adapter.validate_options({"args": ["--reporters=clear-text"]},
+                                                                     lambda key, msg: self.fail(msg)),
+                                 "workdir": "js", "cpu": 1, "memory_mib": 2048})()
+        (directory / "js").mkdir()
+        selection = {"targets": []}
+        adapter.snapshot_extras(profile, selection, directory)
+        self.assertTrue(selection["events"]["refused"])
+        self.assertEqual(selection["workdir_prefix"], "js/")
+        paths = script.Paths(repo="/work/repo", results="/work/results", scratch="/work/W")
+        ctx = script.test_context(profile, "stryker-js", paths)
+        text = "\n".join(events_lines(selection, ctx))
+        self.assertIn("command line sets --reporters", text)  # the refusal's reason, not the planned-nothing one
+        self.assertNotIn("event-recorder", text)
+        fragment = adapter.test_fragment(profile, selection, ctx)
+        self.assertIn("%s/stream.log" % ctx.report_dir, fragment)
 
 
 class MteSourceLineTest(unittest.TestCase):

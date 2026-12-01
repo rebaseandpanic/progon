@@ -106,6 +106,29 @@ class GomutantsDropUnmeasuredTest(PruneCase):
         path = self.copy("gomutants-cache.json", document)
         self.assertEqual(GomutantsAdapter().drop_unmeasured_state("gomutants-cache.json", path, [place]), "failed")
 
+    def test_the_mutant_s_type_picks_its_entry_and_an_unknown_type_fits_any(self):
+        # two entries of one place and edit, of other types: the Pending mutant's type picks its own; a mutant whose
+        # type is not known ("?") fits its place and edit alone, here one entry
+        source = Path(__file__).parent / "fixtures" / "mutation" / "gomutants-sigterm"
+        document = json.loads((source / "gomutants-run-cache.json").read_text())
+        entry = next(e for e in document["entries"] if (e["line"], e["col"], e["replacement"]) == (5, 7, "<="))
+        twin = dict(copy.deepcopy(entry), type="OTHER_TYPE", original="<x")
+        document["entries"].append(twin)
+        place = {"file": "calc/calc.go", "location": {"start": {"line": 5, "column": 7}}, "status": "Pending",
+                 "replacement": "<="}
+        path = self.copy("gomutants-cache.json", document)
+        self.assertEqual(GomutantsAdapter().drop_unmeasured_state(
+            "gomutants-cache.json", path, [dict(place, mutatorName=entry["type"])]), "ok")
+        left = [e["type"] for e in json.loads(path.read_text())["entries"]
+                if (e["line"], e["col"], e["replacement"]) == (5, 7, "<=")]
+        self.assertEqual(left, ["OTHER_TYPE"])
+        document["entries"].remove(twin)
+        path = self.copy("gomutants-cache.json", document)
+        self.assertEqual(GomutantsAdapter().drop_unmeasured_state(
+            "gomutants-cache.json", path, [dict(place, mutatorName="?")]), "ok")
+        self.assertNotIn((5, 7, "<="), [(e["line"], e["col"], e["replacement"])
+                                        for e in json.loads(path.read_text())["entries"]])
+
     def test_a_pending_mutant_without_its_place_keeps_nothing(self):
         # gomutants.json named the mutant but not its place: no cache entry can be found to be dropped
         source = Path(__file__).parent / "fixtures" / "mutation" / "gomutants-sigterm"
