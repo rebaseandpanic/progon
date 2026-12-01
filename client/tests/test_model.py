@@ -106,6 +106,12 @@ class OldReportCompletenessTest(unittest.TestCase):
             with self.subTest(expected=expected, mutants=len(mutants)):
                 self.assertEqual(self.read({"tool": "t", "mutants": mutants})["completeness"], expected)
 
+    def test_a_record_that_could_not_be_read_is_never_complete_data(self):
+        mutation = {"tool": "t", "mutants": [{"id": "a", "status": "Killed", "location": {"start": {"line": 1}}}],
+                    "completeness": "complete", "unreadable": 1}
+        self.assertEqual(model.completeness(mutation), "partial")
+        self.assertEqual(model.completeness(dict(mutation, unreadable=0)), "complete")
+
     def test_the_field_wins_over_the_rule(self):
         mutation = {"tool": "t", "mutants": [{"id": "a", "status": "Pending"}], "completeness": "counter"}
         self.assertEqual(self.read(mutation)["completeness"], "counter")

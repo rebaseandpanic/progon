@@ -272,17 +272,19 @@ class StrykerJsAdapter(MutationAdapter):
             problems.append("the JSON report cannot be read (%s)" % exc)
         decision, reason = channel_decision(report_dir)
         if mutants is not None:
-            result = {"tool": "stryker-js", "mutants": mutants}
             nameless = sum(1 for m in mutants if m["id"] in ("None", ""))
+            mutants = [m for m in mutants if m["id"] not in ("None", "")]  # of no identity: not counted as measured
+            result = {"tool": "stryker-js", "mutants": mutants}
             if nameless:
-                result["unreadable"] = nameless  # mutants of no identity: nothing of the run's state can be kept
+                result.update(unreadable=nameless, completeness=model.PARTIAL,
+                              incomplete_reason="%d mutant(s) of the report name no id" % nameless)
             if decision == DISABLED:
                 result["notes"] = ["stryker-js: no result of a mutant is kept on the way (%s): a run that dies before "
                                    "its report leaves only the counter" % (reason or "no reason given")]
             changed = changed_inputs(export, report_dir, [REPORT])
             if changed:
-                result.update(completeness=model.PARTIAL,
-                              incomplete_reason="changed while it was read: %s" % ", ".join(changed))
+                result.update(completeness=model.PARTIAL, incomplete_reason="; ".join(filter(None, [
+                    result.get("incomplete_reason"), "changed while it was read: %s" % ", ".join(changed)])))
             return tests, [], with_reuse(bind_signals(result), selection)
         # this run's incremental records (a --baseline run) complete the events' results; never the plan: the file
         # holds what StrykerJS had written, not every mutant of the run
@@ -480,7 +482,18 @@ def read_events(report_dir, selection, export, incremental=None):
     nameless = 0
     unbound = False
     # this run's incremental records, by their file and id: a result whose event is missing
-    written = {(m["file"], m["id"]): m for m in (incremental[0] if incremental else []) if m["status"] != "Pending"}
+    written, clashing = {}, set()
+    for m in (incremental[0] if incremental else []):
+        key = (m["file"], m["id"])
+        if key in written and written[key]["status"] != m["status"]:
+            clashing.add(key)  # two records of one mutant that disagree: neither is taken
+        written.setdefault(key, m)
+    for key in clashing:
+        written.pop(key, None)
+    written = {k: m for k, m in written.items() if m["status"] != "Pending"}
+    if clashing:
+        unreadable += len(clashing)
+        problems.append("%d mutant(s) whose incremental records disagree" % len(clashing))
     if incremental:
         problems += incremental[1]
     for entry in plan or []:
@@ -496,13 +509,18 @@ def read_events(report_dir, selection, export, incremental=None):
         own = [r for r in results if _event_file(r, strip) == _event_file(mutant, strip)]
         if len(own) != len(results):
             unreadable += len(results) - len(own)  # a result of another file under this id
+            problems.append("%d result(s) under the id %s name another file" % (len(results) - len(own), key))
         outcomes = {(r.get("status"), _primary_reason(r.get("statusReason"))) for r in own}
         result = own[-1] if len(outcomes) == 1 else None
-        if len(outcomes) > 1:
+        disputed = len(outcomes) > 1
+        if disputed:
             cut.add(key)
+            unreadable += 1
+            problems.append("the results of mutant %s disagree" % key)
             if any(CRASH_SIGNAL_RE.search(reason or "") for _, reason in outcomes):
                 unbound = True  # a signal kill no single record binds
-        record = written.get((_event_file(mutant, strip), key))
+        # a disputed result is lost: the incremental file does not settle what the events dispute
+        record = None if disputed else written.get((_event_file(mutant, strip), key))
         if result is not None and result.get("status") in model.MUTANT_STATUSES and result["status"] != "Pending":
             mutants.append(_event_mutant(result, strip, 0, result["status"]))
         elif record is not None:

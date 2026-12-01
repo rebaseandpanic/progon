@@ -854,12 +854,16 @@ class StrykerJsUnknownIdentityTest(StrykerJsEventsCase):
         self.assertEqual(mutation["plan_size"], None)
         self.assertGreaterEqual(mutation["unreadable"], 1)
 
-    def test_a_report_mutant_of_no_id_keeps_no_state(self):
+    def test_a_report_mutant_of_no_id_is_not_measured_and_keeps_no_state(self):
         out, export = self.run_dir(report=True)
         report = json.loads((out / "mutation.json").read_text())
         next(iter(report["files"].values()))["mutants"][0].pop("id")
         (out / "mutation.json").write_text(json.dumps(report))
-        self.assertEqual(self.collect(out, export)["unreadable"], 1)  # the core keeps no state for it
+        mutation = self.collect(out, export)
+        self.assertEqual(mutation["unreadable"], 1)  # the core keeps no state for it
+        self.assertEqual(len(mutation["mutants"]), 26)  # not counted as measured
+        self.assertNotIn("None", {m["id"] for m in mutation["mutants"]})
+        self.assertEqual(model.completeness(mutation), "partial")
 
 
 class StrykerJsEventIdentityTest(StrykerJsEventsCase):
@@ -887,6 +891,39 @@ class StrykerJsEventIdentityTest(StrykerJsEventsCase):
                                     "error message was: Error: Child process [pid 9] exited unexpectedly with exit "
                                     "code null (SIGKILL). Last part of stdout and stderr was: x"))
         self.assertTrue(self.collect(out, export)["unbound_signal"])
+
+    def test_a_disputed_result_is_lost_even_with_an_incremental_record(self):
+        # the events dispute mutant 0; the incremental file this run wrote has it Killed: the dispute stands
+        out, export = self.run_dir("cancel")
+        events = export.root / "reports" / "mutation" / "events"
+        first = json.loads((events / "00002-onMutantTested.json").read_text())
+        self.add_event(export, dict(first, status="Survived", statusReason=None))
+        state = out.parent / "progon" / "state"
+        state.mkdir(parents=True)
+        shutil.copyfile(SJS / "cancel" / "incremental.json", state / "stryker-incremental.json")
+        mutation = self.collect(out, export, dict(SJS_SELECTION, baseline=True))
+        self.assertEqual(self.statuses(mutation)[first["id"]], ("Pending", "result lost"))
+        self.assertEqual(model.completeness(mutation), "partial")
+
+    def test_incremental_records_of_one_mutant_that_disagree_are_not_taken(self):
+        out, export = self.run_dir("cancel", drop=["00002-onMutantTested.json"])
+        incremental = json.loads((SJS / "cancel" / "incremental.json").read_text())
+        entry = next(iter(incremental["files"].values()))
+        first = json.loads((SJS / "cancel" / "events" / "00002-onMutantTested.json").read_text())
+        record = next(m for m in entry["mutants"] if m["id"] == first["id"])
+        entry["mutants"].append(dict(record, status="Survived" if record["status"] != "Survived" else "Killed"))
+        state = out.parent / "progon" / "state"
+        state.mkdir(parents=True)
+        (state / "stryker-incremental.json").write_text(json.dumps(incremental))
+        mutation = self.collect(out, export, dict(SJS_SELECTION, baseline=True))
+        self.assertEqual(self.statuses(mutation)[first["id"]], ("Pending", "result lost"))
+
+    def test_a_result_of_another_file_makes_the_data_partial(self):
+        out, export = self.run_dir()
+        self.add_event(export, dict(self.first_tested(), fileName="/work/repo/src/other.js", status="Survived"))
+        mutation = self.collect(out, export)
+        self.assertEqual(model.completeness(mutation), "partial")
+        self.assertIn("another file", mutation["incomplete_reason"])
 
     def test_a_result_of_no_id_or_of_another_file_is_counted_not_taken(self):
         out, export = self.run_dir()
