@@ -172,9 +172,10 @@ class StrykerJsAdapter(MutationAdapter):
         if not refused and directory in (".", ""):
             refused = "eventReporter.baseDir is workdir itself, which StrykerJS would clean"
         events_dir = Path(src) / prefix / directory
-        if not refused and events_dir.exists() and (not events_dir.is_dir() or any(events_dir.iterdir())):
-            # StrykerJS 10.1.1 cleans the directory when its event-recorder starts: never one that holds files
-            refused = "eventReporter.baseDir %s holds files of the project, which StrykerJS would clean" % directory
+        if not refused and (events_dir.exists() or events_dir.is_symlink()):
+            # StrykerJS 10.1.1 cleans the directory when its event-recorder starts: progon makes it itself, fresh;
+            # one the project has (of any kind) is never given to it
+            refused = "eventReporter.baseDir %s is in the project, which StrykerJS would clean" % directory
         expected = {name: ("%d %d" % posix_cksum(path.read_bytes())) if path.is_file() else "absent"
                     for name, path in ((n, Path(src) / prefix / n) for n in names)}
         selection["events"] = {"refused": refused, "dir": None if refused else directory, "configs": expected}
@@ -327,18 +328,22 @@ def events_lines(selection, ctx):
             "if [ -f %s ]; then progon_sjs_sum=$(cksum < %s | awk '{ print $1, $2 }'); else progon_sjs_sum=absent; "
             "fi; [ \"$progon_sjs_sum\" = %s ] || progon_sjs_own=%s"
             % (quote([name]), quote([name]), quote([expected]), quote(["the config %s changed in prepare" % name])))
-    # ... and the events' directory as prepare left it: absent or empty, so StrykerJS's cleaning of it removes nothing
-    lines.append("if [ -e %s ] && { [ ! -d %s ] || [ -n \"$(ls -A %s 2>/dev/null)\" ]; }; then progon_sjs_own=%s; fi"
-                 % (quote([events["dir"]]), quote([events["dir"]]), quote([events["dir"]]),
-                    quote(["eventReporter.baseDir %s holds files after prepare, which StrykerJS would clean"
+    # ... and the events' directory: nothing may be there after prepare (a file, a link, a directory of any kind):
+    # StrykerJS cleans it when its recorder starts, so progon makes it itself, fresh, just before the run
+    lines.append("if [ -e %s ] || [ -L %s ]; then progon_sjs_own=%s; fi"
+                 % (quote([events["dir"]]), quote([events["dir"]]),
+                    quote(["eventReporter.baseDir %s exists after prepare; progon makes it itself, fresh"
                            % events["dir"]])))
     lines += [
         "progon_sjs_version=$(node -p 'require(\"./node_modules/@stryker-mutator/core/package.json\").version' "
         "2>/dev/null)",
         "printf '%%s\\n' \"$progon_sjs_version\" > %s" % quote([version]),
         'if [ -n "$progon_sjs_own" ]; then printf \'disabled: %%s\\n\' "$progon_sjs_own" > %s' % quote([channel]),
-        'else case "$progon_sjs_version" in %s) progon_sjs_events=,event-recorder; printf \'enabled\\n\' > %s ;;'
-        % ("|".join(SUPPORTED_VERSIONS), quote([channel])),
+        'else case "$progon_sjs_version" in %s)' % "|".join(SUPPORTED_VERSIONS),
+        '    if mkdir -p %s 2>/dev/null; then progon_sjs_events=,event-recorder; printf \'enabled\\n\' > %s;'
+        % (quote([events["dir"]]), quote([channel])),
+        "    else printf 'disabled: the events directory %%s cannot be made\\n' %s > %s; fi ;;"
+        % (quote([events["dir"]]), quote([channel])),
         "  *) printf 'disabled: @stryker-mutator/core %%s is not a version whose events progon reads (%s)\\n' "
         '"${progon_sjs_version:-of an unknown version}" > %s ;; esac; fi' % (", ".join(SUPPORTED_VERSIONS),
                                                                              quote([channel])),

@@ -1017,7 +1017,9 @@ class StrykerJsChannelChoiceTest(unittest.TestCase):
                  "two configs": dict(files={"stryker.conf.json": "{}", "stryker.config.json": "{}"}),
                  "workdir itself": dict(files={"stryker.conf.json": '{"eventReporter": {"baseDir": "."}}'}),
                  "a directory of the project": dict(files={"stryker.conf.json": '{"eventReporter": {"baseDir": "s"}}',
-                                                          "s/a.js": "export const a = 1;"})}
+                                                          "s/a.js": "export const a = 1;"}),
+                 "an empty one the project has": dict(files={"stryker.conf.json": '{"eventReporter": {"baseDir": "e"}}',
+                                                             "e/.keep": ""})}
         for name, case in cases.items():
             with self.subTest(case=name):
                 events, paths = self.decide(**case)

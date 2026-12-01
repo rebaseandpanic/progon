@@ -14,7 +14,7 @@ from progon.adapters.stryker_js import StrykerJsAdapter
 
 @unittest.skipUnless(shutil.which("sh") and shutil.which("awk") and shutil.which("cksum"), "the fragment runs in sh")
 class EventsRunnerTest(unittest.TestCase):
-    def run_fragment(self, version="10.1.1", configs=None, prepared=None):
+    def run_fragment(self, version="10.1.1", configs=None, prepared=None, made=None):
         directory = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, directory)
         for name in ("repo", "results/progon", "W", "bin"):
@@ -26,6 +26,9 @@ class EventsRunnerTest(unittest.TestCase):
         for name, text in (prepared or {}).items():  # what `prepare` left in workdir
             (directory / "repo" / name).parent.mkdir(parents=True, exist_ok=True)
             (directory / "repo" / name).write_text(text)
+        if made:
+            made(directory / "repo")
+        self.repo = directory / "repo"
         options = StrykerJsAdapter().validate_options({}, lambda key, msg: self.fail(msg))
         profile = type("P", (), {"options": options, "workdir": ".", "cpu": 1, "memory_mib": 2048})()
         paths = script.Paths(repo=str(directory / "repo"), results=str(directory / "results"),
@@ -51,11 +54,25 @@ class EventsRunnerTest(unittest.TestCase):
         self.assertEqual(reporters, "json,progress-append-only")
         self.assertTrue(channel.startswith("disabled: @stryker-mutator/core 11.0.0 "))
 
-    def test_an_events_directory_prepare_filled_turns_the_channel_off(self):
-        # StrykerJS cleans eventReporter.baseDir when its recorder starts: never over files of the project
-        reporters, channel = self.run_fragment(prepared={"reports/mutation/events/keep.txt": "the project's"})
-        self.assertEqual(reporters, "json,progress-append-only")
-        self.assertTrue(channel.startswith("disabled: eventReporter.baseDir reports/mutation/events holds files"))
+    def test_anything_at_the_events_directory_after_prepare_turns_the_channel_off(self):
+        # StrykerJS cleans eventReporter.baseDir when its recorder starts: progon makes it itself, so whatever prepare
+        # left there (a directory with files, an empty one, a file, a link) is never given to it
+        for name, made in (("files", lambda r: (r / "reports/mutation/events").mkdir(parents=True) or
+                            (r / "reports/mutation/events/keep.txt").write_text("the project's")),
+                           ("empty", lambda r: (r / "reports/mutation/events").mkdir(parents=True)),
+                           ("a file", lambda r: (r / "reports/mutation").mkdir(parents=True) or
+                            (r / "reports/mutation/events").write_text("x")),
+                           ("a link", lambda r: (r / "reports/mutation").mkdir(parents=True) or
+                            (r / "reports/mutation/events").symlink_to(r / "elsewhere"))):
+            with self.subTest(case=name):
+                reporters, channel = self.run_fragment(made=made)
+                self.assertEqual(reporters, "json,progress-append-only")
+                self.assertTrue(channel.startswith("disabled: eventReporter.baseDir reports/mutation/events exists"))
+
+    def test_the_events_directory_is_made_fresh_when_the_channel_is_on(self):
+        reporters, channel = self.run_fragment()
+        self.assertEqual(channel, "enabled")
+        self.assertTrue(self.repo.joinpath("reports/mutation/events").is_dir())
 
     def test_a_config_prepare_wrote_or_changed_turns_the_channel_off(self):
         reporters, channel = self.run_fragment(prepared={"stryker.config.json": '{"eventReporter": {"baseDir": "x"}}'})
