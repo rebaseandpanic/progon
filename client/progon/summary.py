@@ -419,6 +419,9 @@ def memory_line(report):
     runner_memory = meta.get("runner_memory")
     parts = []
     killed = False
+    if runner_memory is None and meta.get("death"):
+        # a runner that died without a journal at all: nothing was measured (a journal that says `none` stays silent)
+        parts.append(MEMORY_UNAVAILABLE)
     if runner_memory:
         state = runner_memory["state"]
         killed = state == "final" and bool(runner_memory["oom_kills"])

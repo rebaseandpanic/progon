@@ -81,7 +81,17 @@ class CauseTest(unittest.TestCase):
 
     def test_a_run_that_ended_its_tests_or_never_began_them_has_no_death(self):
         self.assertIsNone(decide("exited", stop=None, tool_status=("exit", "0"), test_done=True))
-        self.assertIsNone(decide("exited", stop=None, test_done=None))
+        self.assertIsNone(decide("exited", stop=None, tool_status=("exit", "3"), test_done=True))
+        self.assertIsNone(decide("exited", stop=None, test_done=None))  # a stage that failed and ended
+
+    def test_a_tool_killed_by_a_signal_is_a_death_though_the_runner_ended_the_stage(self):
+        died = decide("exited", stop=None, tool_status=("signal", "9"), tool_exit="137", test_done=True,
+                      container_exit=1)
+        self.assertEqual(died["cause"], "tool killed by signal 9")
+
+    def test_a_runner_that_died_before_the_test_stage_has_a_cause(self):
+        died = decide("exited", stop=None, test_done=None, container_exit=137, open_stage=True)
+        self.assertEqual(died["cause"], "undetermined (exit 137)")
 
 
 class MemoryTest(unittest.TestCase):

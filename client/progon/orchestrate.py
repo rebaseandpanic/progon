@@ -944,7 +944,8 @@ def _finalize_results(report, run_dir, plan, adapter, outcome, cancelled, activi
                             death.read_tool_status(progon_dir), death.read_tool_exit(progon_dir),
                             outcome["container_exit"], None if test is None else test["status"] == "done",
                             bool(outcome["oom_killed"] or outcome["oom_containers"] or outcome.get("oom_total")),
-                            outcome.get("finished_at"))
+                            outcome.get("finished_at"),
+                            open_stage=any(info["status"] == "start" for info in runner_stages.values()))
         if died is not None:
             report["meta"]["death"] = died
     # A mutation tool's results are read whenever the results came, whatever stage the runner reached: what the tool

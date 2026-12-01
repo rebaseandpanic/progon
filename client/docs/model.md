@@ -115,7 +115,9 @@ tool's exit code, `tool_status` the raw status of its process (`exit <code>`, `s
 runner container's exit code, `finished_at` when it ended; each one is `unknown` when the run could not establish it.
 
 A mutation run has `meta.death` when the client stopped it (timeout, cancel, a broker refusal with
-`broker_refusal = "fail"`) or its runner ended during the test stage. The main cause: the client's stop, when the
+`broker_refusal = "fail"`), its runner died during or before the test stage (in a stage it had begun and not ended),
+or the tool's process died of a signal (the runner then still ends the stage). A runner that died without a memory
+journal at all gets `memory measurement unavailable` next to the cause. The main cause: the client's stop, when the
 server confirmed it and the stop found the tool still running (`progon/stop.txt`, which the runner's stop writes first:
 `<epoch>\t<running|exited>`, "exited" when the tool's process had ended), the tool had ended with 0, or the test stage
 had ended (a timeout or cancel after the tests is still `timeout` or `cancelled`). Otherwise, when the tool died first

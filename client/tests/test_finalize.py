@@ -211,6 +211,9 @@ class FinalizeTest(unittest.TestCase):
         _finalize(report, self.run_dir, PLAN, Partial(), self.outcome, False, None, None)
         self.assertEqual([m["id"] for m in report["mutation"]["mutants"]], ["m1"])
         self.assertEqual((self.failed_stage(report)["name"], verdict(report)[0]), ("preparation", EXIT_INFRASTRUCTURE))
+        # its cause, and no measurement of the runner's memory: it left no journal
+        self.assertEqual(report["meta"]["death"]["cause"], "undetermined (exit 137)")
+        self.assertIn("memory measurement unavailable", summary_lines(report)[0])
 
     def test_results_written_before_and_after_the_stop_count_and_a_mutant_without_one_is_pending(self):
         # the adapter's records: one written before stop.txt, one after it while the tool was dying, one never

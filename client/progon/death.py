@@ -59,16 +59,23 @@ def read_tool_exit(progon_dir):
 
 
 def decide(run_state, stop_confirmed, stop, tool_status, tool_exit, container_exit, test_done, oom_seen,
-           finished_at=None):
+           finished_at=None, open_stage=False):
     """meta.death, or None when the run did not end before its tool.
 
     `run_state`: how the client's wait ended (`timeout`, `interrupted`, `broker_refused`, `exited`); `stop_confirmed`:
     the server answered the stop (False: the answer was lost or refused); `stop`: read_stop; `tool_status`:
-    read_tool_status; `tool_exit`: read_tool_exit; `test_done`: the test stage ended; `oom_seen`: a kernel OOM kill was
-    seen in the run (no victim proven)."""
+    read_tool_status; `tool_exit`: read_tool_exit; `test_done`: the test stage ended (None: it never began); `oom_seen`:
+    a kernel OOM kill was seen in the run (no victim proven); `open_stage`: the runner exited in a stage it had begun
+    and not ended (it died there, before the test stage when that never began)."""
     requested = STOP_CAUSES.get(run_state)
-    if requested is None and (run_state != "exited" or test_done is not False):
-        return None  # the runner ended its tests itself, or never began them: no death of the tool to explain
+    killed = tool_status is not None and tool_status[0] == "signal"
+    if requested is None:
+        if run_state != "exited":
+            return None
+        # A death: the runner died during the tests or before them, or the tool's process died of a signal (the
+        # runner then went on and ended the stage, so test_done is no proof the tool finished)
+        if not (test_done is False or killed or (test_done is None and open_stage)):
+            return None
     observations = []
     tool_death = _tool_death(tool_status, tool_exit, container_exit)
     if requested is not None:
