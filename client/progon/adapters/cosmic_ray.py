@@ -497,10 +497,12 @@ def read_attempts(path):
             continue
         if event == "start":
             attempts.started.add(job)
-        elif event == "end" and isinstance(entry.get("returncode"), int):
-            attempts.ends.setdefault(job, []).append(entry["returncode"])
-        else:
-            attempts.unreadable += 1
+        elif event == "end":
+            if isinstance(entry.get("returncode"), int):
+                attempts.ends.setdefault(job, []).append(entry["returncode"])
+            else:
+                attempts.cut.add(job)  # an end that says nothing of how the run ended: its result is not known
+        # another event of a whole line (a wrapper may record more) proves nothing either way
     return attempts
 
 
