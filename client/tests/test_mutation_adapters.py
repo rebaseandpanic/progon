@@ -1051,7 +1051,9 @@ MUTMUT_PLACES = {
 STATUS_WORDS = {"Survived": "survived", "Killed": "killed", "Timeout": "timeout", "NoCoverage": "no tests"}
 
 
-MUTMUT_META = FIXTURES / "mutmut-meta-partial"  # mutmut 3.9.0 and 3.8.1 runs over calc/core.py, 36 mutants
+# mutmut 3.9.0 and 3.8.1 runs over calc/core.py, 36 mutants; each run's mutants/ is kept as meta/ (the repository
+# ignores mutants/, mutmut's working directory)
+MUTMUT_META = FIXTURES / "mutmut-meta-partial"
 
 
 class MutmutMetaCase(unittest.TestCase):
@@ -1072,7 +1074,7 @@ class MutmutMetaCase(unittest.TestCase):
                 "enabled\n" if supported else "disabled: mutmut %s is not a version whose .meta progon reads\n"
                 % version)
         root = directory / "results" / ".progon-export" / "repo"
-        shutil.copytree(MUTMUT_META / case / "mutants", root / prefix / "mutants")
+        shutil.copytree(MUTMUT_META / case / "meta", root / prefix / "mutants")
         if edit:
             path = root / prefix / "mutants" / "calc" / "core.py.meta"
             document = json.loads(path.read_text())

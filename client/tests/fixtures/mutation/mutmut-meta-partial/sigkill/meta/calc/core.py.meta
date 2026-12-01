@@ -1,0 +1,315 @@
+{
+    "exit_code_by_key": {
+        "calc.core.x_clamp__mutmut_1": null,
+        "calc.core.x_clamp__mutmut_2": null,
+        "calc.core.x_sign__mutmut_1": null,
+        "calc.core.x_sign__mutmut_2": null,
+        "calc.core.x_sign__mutmut_3": null,
+        "calc.core.x_sign__mutmut_4": null,
+        "calc.core.x_sign__mutmut_5": null,
+        "calc.core.x_sign__mutmut_6": null,
+        "calc.core.x_sign__mutmut_7": null,
+        "calc.core.x_sign__mutmut_8": null,
+        "calc.core.x\u01c1Meter\u01c1__init____mutmut_1": null,
+        "calc.core.x\u01c1Meter\u01c1over__mutmut_1": null,
+        "calc.core.x_scale__mutmut_1": 33,
+        "calc.core.x_scale__mutmut_2": 33,
+        "calc.core.x_countdown__mutmut_1": 1,
+        "calc.core.x_countdown__mutmut_2": 1,
+        "calc.core.x_countdown__mutmut_3": 1,
+        "calc.core.x_countdown__mutmut_4": 1,
+        "calc.core.x_countdown__mutmut_5": null,
+        "calc.core.x_countdown__mutmut_6": null,
+        "calc.core.x_countdown__mutmut_7": null,
+        "calc.core.x_countdown__mutmut_8": null,
+        "calc.core.x_countdown__mutmut_9": null,
+        "calc.core.x_countdown__mutmut_10": null,
+        "calc.core.x_cap_twice__mutmut_1": 0,
+        "calc.core.x_cap_twice__mutmut_2": 0,
+        "calc.core.x_cap_twice__mutmut_3": 1,
+        "calc.core.x_cap_twice__mutmut_4": 0,
+        "calc.core.x_cap_twice__mutmut_5": 1,
+        "calc.core.x_cap_twice__mutmut_6": 1,
+        "calc.core.x_cap_twice__mutmut_7": 0,
+        "calc.core.x_cap_twice__mutmut_8": 0,
+        "calc.core.x_cap_twice__mutmut_9": 1,
+        "calc.core.x_cap_twice__mutmut_10": 1,
+        "calc.core.x_cap_twice__mutmut_11": 1,
+        "calc.core.x_twice__mutmut_1": 33
+    },
+    "hash_by_function_name": {
+        "x_clamp": "cc13e600aa89",
+        "x_sign": "32f2baa55668",
+        "x\u01c1Meter\u01c1__init__": "916300d0fff5",
+        "x\u01c1Meter\u01c1over": "6e257df8bf32",
+        "x_scale": "7e1d92e70d69",
+        "x_countdown": "2e0e137ed058",
+        "x_cap_twice": "cd07ed123482",
+        "x_twice": "488c941a2b4a"
+    },
+    "type_check_error_by_key": {},
+    "durations_by_key": {
+        "calc.core.x_cap_twice__mutmut_1": 1.022688,
+        "calc.core.x_cap_twice__mutmut_2": 1.025332,
+        "calc.core.x_cap_twice__mutmut_3": 1.026269,
+        "calc.core.x_cap_twice__mutmut_4": 1.022577,
+        "calc.core.x_cap_twice__mutmut_5": 1.026342,
+        "calc.core.x_cap_twice__mutmut_6": 1.025611,
+        "calc.core.x_cap_twice__mutmut_7": 1.022842,
+        "calc.core.x_cap_twice__mutmut_8": 1.026293,
+        "calc.core.x_cap_twice__mutmut_9": 1.026406,
+        "calc.core.x_cap_twice__mutmut_10": 1.026968,
+        "calc.core.x_cap_twice__mutmut_11": 1.025895,
+        "calc.core.x_countdown__mutmut_1": 1.024673,
+        "calc.core.x_countdown__mutmut_2": 1.026323,
+        "calc.core.x_countdown__mutmut_3": 1.026689,
+        "calc.core.x_countdown__mutmut_4": 1.025329
+    },
+    "estimated_durations_by_key": {
+        "calc.core.x_scale__mutmut_1": 0,
+        "calc.core.x_scale__mutmut_2": 0,
+        "calc.core.x_twice__mutmut_1": 0,
+        "calc.core.x_cap_twice__mutmut_1": 3.4603988751769066e-05,
+        "calc.core.x_cap_twice__mutmut_2": 3.4603988751769066e-05,
+        "calc.core.x_cap_twice__mutmut_3": 3.4603988751769066e-05,
+        "calc.core.x_cap_twice__mutmut_4": 3.4603988751769066e-05,
+        "calc.core.x_cap_twice__mutmut_5": 3.4603988751769066e-05,
+        "calc.core.x_cap_twice__mutmut_6": 3.4603988751769066e-05,
+        "calc.core.x_cap_twice__mutmut_7": 3.4603988751769066e-05,
+        "calc.core.x_cap_twice__mutmut_8": 3.4603988751769066e-05,
+        "calc.core.x_cap_twice__mutmut_9": 3.4603988751769066e-05,
+        "calc.core.x_cap_twice__mutmut_10": 3.4603988751769066e-05,
+        "calc.core.x_cap_twice__mutmut_11": 3.4603988751769066e-05,
+        "calc.core.x_countdown__mutmut_1": 3.783998545259237e-05,
+        "calc.core.x_countdown__mutmut_2": 3.783998545259237e-05,
+        "calc.core.x_countdown__mutmut_3": 3.783998545259237e-05,
+        "calc.core.x_countdown__mutmut_4": 3.783998545259237e-05,
+        "calc.core.x_countdown__mutmut_5": 3.783998545259237e-05
+    },
+    "source_span_by_key": {
+        "calc.core.x_clamp__mutmut_1": [
+            2,
+            8,
+            2,
+            13
+        ],
+        "calc.core.x_clamp__mutmut_2": [
+            4,
+            8,
+            4,
+            13
+        ],
+        "calc.core.x_sign__mutmut_1": [
+            10,
+            8,
+            10,
+            12
+        ],
+        "calc.core.x_sign__mutmut_2": [
+            10,
+            11,
+            10,
+            12
+        ],
+        "calc.core.x_sign__mutmut_3": [
+            11,
+            15,
+            11,
+            16
+        ],
+        "calc.core.x_sign__mutmut_4": [
+            12,
+            8,
+            12,
+            12
+        ],
+        "calc.core.x_sign__mutmut_5": [
+            12,
+            11,
+            12,
+            12
+        ],
+        "calc.core.x_sign__mutmut_6": [
+            13,
+            15,
+            13,
+            17
+        ],
+        "calc.core.x_sign__mutmut_7": [
+            13,
+            16,
+            13,
+            17
+        ],
+        "calc.core.x_sign__mutmut_8": [
+            14,
+            11,
+            14,
+            12
+        ],
+        "calc.core.x\u01c1Meter\u01c1__init____mutmut_1": [
+            19,
+            8,
+            19,
+            26
+        ],
+        "calc.core.x\u01c1Meter\u01c1over__mutmut_1": [
+            22,
+            20,
+            22,
+            33
+        ],
+        "calc.core.x_scale__mutmut_1": [
+            28,
+            15,
+            28,
+            25
+        ],
+        "calc.core.x_scale__mutmut_2": [
+            30,
+            11,
+            30,
+            19
+        ],
+        "calc.core.x_countdown__mutmut_1": [
+            34,
+            4,
+            34,
+            13
+        ],
+        "calc.core.x_countdown__mutmut_2": [
+            34,
+            12,
+            34,
+            13
+        ],
+        "calc.core.x_countdown__mutmut_3": [
+            35,
+            11,
+            35,
+            15
+        ],
+        "calc.core.x_countdown__mutmut_4": [
+            35,
+            14,
+            35,
+            15
+        ],
+        "calc.core.x_countdown__mutmut_5": [
+            36,
+            8,
+            36,
+            14
+        ],
+        "calc.core.x_countdown__mutmut_6": [
+            36,
+            8,
+            36,
+            14
+        ],
+        "calc.core.x_countdown__mutmut_7": [
+            36,
+            13,
+            36,
+            14
+        ],
+        "calc.core.x_countdown__mutmut_8": [
+            37,
+            8,
+            37,
+            18
+        ],
+        "calc.core.x_countdown__mutmut_9": [
+            37,
+            8,
+            37,
+            18
+        ],
+        "calc.core.x_countdown__mutmut_10": [
+            37,
+            17,
+            37,
+            18
+        ],
+        "calc.core.x_cap_twice__mutmut_1": [
+            42,
+            8,
+            42,
+            13
+        ],
+        "calc.core.x_cap_twice__mutmut_2": [
+            42,
+            11,
+            42,
+            13
+        ],
+        "calc.core.x_cap_twice__mutmut_3": [
+            43,
+            8,
+            43,
+            14
+        ],
+        "calc.core.x_cap_twice__mutmut_4": [
+            43,
+            12,
+            43,
+            14
+        ],
+        "calc.core.x_cap_twice__mutmut_5": [
+            44,
+            4,
+            44,
+            13
+        ],
+        "calc.core.x_cap_twice__mutmut_6": [
+            44,
+            8,
+            44,
+            13
+        ],
+        "calc.core.x_cap_twice__mutmut_7": [
+            44,
+            12,
+            44,
+            13
+        ],
+        "calc.core.x_cap_twice__mutmut_8": [
+            45,
+            8,
+            45,
+            13
+        ],
+        "calc.core.x_cap_twice__mutmut_9": [
+            45,
+            11,
+            45,
+            13
+        ],
+        "calc.core.x_cap_twice__mutmut_10": [
+            46,
+            8,
+            46,
+            14
+        ],
+        "calc.core.x_cap_twice__mutmut_11": [
+            46,
+            12,
+            46,
+            14
+        ],
+        "calc.core.x_twice__mutmut_1": [
+            62,
+            11,
+            62,
+            16
+        ]
+    },
+    "removed_span_by_key": {
+        "calc.core.x_cap_twice__mutmut_5": [
+            44,
+            8,
+            44,
+            13
+        ]
+    }
+}

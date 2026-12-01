@@ -701,7 +701,7 @@ class NativePlanTest(unittest.TestCase):
                                   "cosmic-ray/cosmic-ray-session.sqlite", 63),
                    "gomutants": ("gomutants-sigterm/stream.log", "gomutants/stream.log", 44),
                    "stryker-net": ("stryker-net-channel/initial.html", "stryker-net/stryker-net-start.html", 48),
-                   "mutmut": ("mutmut-meta-partial/acts-3.9.0/mutants/calc/core.py.meta",
+                   "mutmut": ("mutmut-meta-partial/acts-3.9.0/meta/calc/core.py.meta",
                               ".progon-export/repo/mutants/calc/core.py.meta", 36),
                    "stryker-js": ("stryker-js-events/cancel/events/00001-onMutationTestingPlanReady.json",
                                   ".progon-export/repo/reports/mutation/events/00001-onMutationTestingPlanReady.json",

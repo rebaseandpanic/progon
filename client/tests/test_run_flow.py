@@ -872,7 +872,7 @@ def mutmut_died_results(marker=True):
         (tree / "mutmut").mkdir()
         (tree / "mutmut" / "mutmut-version.txt").write_text("3.9.0\n")
         (tree / "mutmut" / "progon-channel.txt").write_text("enabled\n")
-        shutil.copytree(MUTMUT_META / "mutants", tree / ".progon-export" / "repo" / "mutants")
+        shutil.copytree(MUTMUT_META / "meta", tree / ".progon-export" / "repo" / "mutants")
         if marker:
             (tree / ".progon-export" / "export.json").write_text(json.dumps(
                 {"declared": ["repo/mutants/**/*.meta"], "matched_per_pattern": {"repo/mutants/**/*.meta": 2},
