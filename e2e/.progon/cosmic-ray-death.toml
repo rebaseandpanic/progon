@@ -25,6 +25,8 @@ install = "python3 -m pip install --user --quiet --disable-pip-version-check --u
 # the baseline and three mutants run, then each pytest session sleeps into Cosmic Ray's timeout
 [kind.mutationslow]
 env = { E2E_SLOW_AFTER = "4" }
+# below the row's --timeout, which it must be under; no mutation tool's adapter uses it
+test_timeout_seconds = 60
 [kind.mutationslow.options]
 install = "python3 -m pip install --user --quiet --disable-pip-version-check --upgrade cosmic-ray==8.9.0 pytest"
 

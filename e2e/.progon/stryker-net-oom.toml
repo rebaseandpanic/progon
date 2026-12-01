@@ -29,6 +29,8 @@ workers = 1
 # Slow's tests sleep after the first runs; each mutant then waits a minute for Stryker.NET's timeout
 [kind.mutationslow]
 env = { E2E_SLOW_AFTER = "6" }
+# below the row's --timeout, which it must be under; no mutation tool's adapter uses it
+test_timeout_seconds = 60
 prepare = [
     '''printf '{"stryker-config": {"additional-timeout": 60000}}\n' > stryker-config.json''',
     '''v=$(dotnet --version) && echo "e2e-version: dotnet $v"''',
