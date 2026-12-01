@@ -305,7 +305,10 @@ def previous_group(config, group):
             continue
         if other.get("created", 0) >= group.get("created", 0):
             continue
-        parts = parts_of(config, other)
+        try:
+            parts = parts_of(config, other)
+        except (OSError, ValueError):
+            continue  # a part's report this client cannot read: that group cannot be compared with
         if all(p.done for p in parts):
             found.append((other.get("created", 0), other["group_id"], parts))
     if not found:

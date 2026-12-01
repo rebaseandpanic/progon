@@ -304,6 +304,19 @@ class ShowNewSurvivorsTest(ShowMutationCase):
         self.assertEqual(self.classify(None, now)["nothing_to_compare"], ["x"])
         self.assertIn("x", self.show("demo-mutation-2", "--survived", "--new"))
 
+    def test_an_earlier_report_this_client_cannot_read_leaves_the_comparison_unavailable(self):
+        previous = mutation_run(self.config, "demo-mutation-1", model.new_mutation(
+            "t", [mutant("x", "Killed")], model.COMPLETE, "final"), age=10)
+        document = json.loads((previous / "report.json").read_text())
+        document["schema"] = "progon/99"
+        (previous / "report.json").write_text(json.dumps(document))
+        mutation_run(self.config, "demo-mutation-2", model.new_mutation("t", [mutant("x", "Survived")],
+                                                                        model.COMPLETE, "final"))
+        document = json.loads(self.show("demo-mutation-2", "--survived", "--new", "--json"))
+        self.assertEqual([m["id"] for m in document["nothing_to_compare"]], ["x"])
+        self.assertTrue(document["comparison_unavailable"])
+        self.assertIn("x", self.show("demo-mutation-2", "--survived", "--new"))
+
     def test_an_identity_two_mutants_share_is_nothing_to_compare(self):
         twins = [mutant("x1", "Survived", source="same"), mutant("x2", "Survived", source="same")]
         previous = model.new_mutation("t", [mutant("x", "Killed", source="same")], model.COMPLETE, "final")

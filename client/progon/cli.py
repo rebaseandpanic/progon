@@ -500,14 +500,23 @@ def _show_survivors(config, run_dir, report, selector, as_json):
     plan = store.read_json(run_dir / "plan.json")
     found = store.previous_run(config.runs_dir, run_dir, lambda p: p.get("project") == plan["project"]
                                and p.get("kind") == plan["kind"])
-    previous = model.read_report(found / "report.json") if found is not None else None
-    previous_id = found.name if found is not None else None
+    previous = previous_id = unavailable = None
+    if found is not None:
+        previous_id = found.name
+        try:
+            previous = model.read_report(found / "report.json")
+        except (OSError, ValueError) as exc:
+            # the earlier report is only what the comparison needs: the current survivors are still shown, none of
+            # them compared
+            unavailable = " ".join(str(exc).split()) or type(exc).__name__
     compared = compare_survivors(rows, previous)
     if as_json:
         _emit(json.dumps(view_object(view, compared[NEW], compared_with=previous_id, known=compared[KNOWN],
-                                     nothing_to_compare=compared[NOTHING_TO_COMPARE]), indent=1, ensure_ascii=False))
+                                     nothing_to_compare=compared[NOTHING_TO_COMPARE],
+                                     comparison_unavailable=unavailable), indent=1, ensure_ascii=False))
         return 0
-    for line in survivor_lines(report, file_filter, compared, previous_id):
+    against = "%s (its report cannot be read: %s)" % (previous_id, unavailable) if unavailable else previous_id
+    for line in survivor_lines(report, file_filter, compared, against):
         _emit(line)
     return 0
 
