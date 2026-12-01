@@ -46,6 +46,13 @@ class EndedShortTest(unittest.TestCase):
         self.assertEqual((died["cause"], died["tool_exit"], died["tool_status"], died["container_exit"],
                           died["finished_at"]), ("undetermined (exit 2)", "2", "unknown", "unknown", "unknown"))
 
+    def test_failed_initial_tests_or_a_code_that_is_no_number_are_no_cause(self):
+        self.assertIsNone(death.ended_short(("exit", "1"), "1", 1, self.mutation("result lost"), False,
+                                            initial_failed=True))
+        for code in ("13�7", "-", "x1"):
+            with self.subTest(code=code):
+                self.assertIsNone(death.ended_short(None, code, 1, self.mutation("result lost"), False))
+
     def test_unlisted_and_unrun_mutants_add_up(self):
         died = death.ended_short(("exit", "1"), "1", 1, self.mutation("result lost", unlisted=1), False)
         self.assertEqual(died["cause"], "undetermined (exit 1)")

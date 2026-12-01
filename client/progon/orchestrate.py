@@ -26,6 +26,7 @@ from .adapters.base import STATE_OK, Export
 from .config import read_netrc
 from .errors import EXIT_GREEN, ProgonError
 from .adapters.base import MUTANTS_FILE
+from .adapters.mutation import INITIAL_RUN
 from .live import ProgressPrinter, broker_snapshot, live_state, parse_mutants, parse_stages, snapshot
 from .snapshot import HISTORY_BUNDLE, build_snapshot, copy_checked, history_bundle, secret_of
 from .summary import image_line, summary_lines, verdict
@@ -1023,9 +1024,11 @@ def _finalize_results(report, run_dir, plan, adapter, outcome, cancelled, activi
         mutation = report["mutation"]
         if run_state == "exited" and not report["meta"].get("death"):
             # the stage ended, its tool not: a non-zero exit with mutants of the plan not run (SC-001)
+            initial_failed = any(t.get("rawStatus") == INITIAL_RUN for t in tests or ())
             short = death.ended_short(death.read_tool_status(results / "progon"),
                                       death.read_tool_exit(results / "progon"), outcome["container_exit"], mutation,
-                                      _runner_oom_seen(outcome, results), outcome.get("finished_at"))
+                                      _runner_oom_seen(outcome, results), outcome.get("finished_at"),
+                                      initial_failed=initial_failed)
             if short is not None:
                 report["meta"]["death"] = short
     elif "test" in runner_stages:

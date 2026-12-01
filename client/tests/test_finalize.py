@@ -495,6 +495,38 @@ class FinalizeTest(unittest.TestCase):
         self.assertTrue(all(m["status"] == "Pending" for m in report["mutation"]["mutants"]))
         self.assertEqual(verdict(report), (EXIT_TESTS_FAILED, "FAILED"))
 
+    def tool_files(self, exit_text, status_line=None):
+        """The runner's files of the tool's process: its exit code and, when given, its raw status's main line."""
+        progon = self.run_dir / "results" / "progon"
+        (progon / "test-exit").write_text(exit_text)
+        if status_line is not None:
+            (progon / "test-exit.status").write_text(status_line)
+
+    def test_failed_initial_tests_are_the_tool_s_own_end_not_a_death(self):
+        from progon.adapters.mutmut import MutmutAdapter
+        self.summary(container_exit=1)
+        self.stages(("test", "start", "", "1"), ("test", "done", "1", "40"))
+        shutil.copytree(INITIAL_RUN / "mutmut", self.run_dir / "results" / "mutmut")
+        self.tool_files("1\n", "main\texit\t1\t40\n")
+        report = model.new_report({"run_id": "demo-mutation-1", "project": "demo", "kind": "mutation"})
+        _finalize(report, self.run_dir, PLAN, MutmutAdapter(), self.outcome, False)
+        self.assertNotIn("death", report["meta"])
+        self.assertEqual(verdict(report), (EXIT_TESTS_FAILED, "FAILED"))
+
+    def test_a_tool_that_ended_with_its_plan_not_run_has_an_undetermined_cause(self):
+        # a launcher (dotnet, npx) passes its killed child's end on as exit 137; the plan was not run (F2)
+        self.summary(container_exit=1)
+        self.tool_files("137\n", "main\texit\t137\t40\n")
+        report = self.mutmut_run("137", "    calc.core.x_more__mutmut_1: not checked\n")
+        self.assertEqual(report["meta"]["death"]["cause"], "undetermined (exit 137)")
+        self.assertEqual(report["meta"]["death"]["tool_status"], "exit 137")
+
+    def test_a_damaged_exit_code_is_no_cause(self):
+        self.summary(container_exit=1)
+        self.tool_files("13�7\n")
+        report = self.mutmut_run("1", "    calc.core.x_more__mutmut_1: not checked\n")
+        self.assertNotIn("death", report["meta"])
+
     def test_a_mutation_run_the_tool_finished_stays_green(self):
         # a mutant of the plan the tool did not run (mutmut's `not checked`) makes the run incomplete, not failed
         for exit_code, extra, expected in (("0", "    calc.core.x_more__mutmut_1: not checked\n",
