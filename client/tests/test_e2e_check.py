@@ -702,7 +702,10 @@ class NativePlanTest(unittest.TestCase):
                    "gomutants": ("gomutants-sigterm/stream.log", "gomutants/stream.log", 44),
                    "stryker-net": ("stryker-net-channel/initial.html", "stryker-net/stryker-net-start.html", 48),
                    "mutmut": ("mutmut-meta-partial/acts-3.9.0/mutants/calc/core.py.meta",
-                              ".progon-export/repo/mutants/calc/core.py.meta", 36)}
+                              ".progon-export/repo/mutants/calc/core.py.meta", 36),
+                   "stryker-js": ("stryker-js-events/cancel/events/00001-onMutationTestingPlanReady.json",
+                                  ".progon-export/repo/reports/mutation/events/00001-onMutationTestingPlanReady.json",
+                                  27)}
         for adapter, (source, target, plan) in sources.items():
             with self.subTest(adapter=adapter):
                 self.assertEqual(self.compare(adapter, plan), ["plan_size: the tool's own plan of the run is not in "

@@ -178,6 +178,8 @@ rows = [
     "stryker-js mutation --full",
     "stryker-js-since mutation --since HEAD",
     "stryker-js-since mutation",
+    "stryker-js-death mutation src/numbers.js",
+    "stryker-js-death mutationslow src/numbers.js --timeout 240",
     "stryker-net mutation Calc/Numbers.cs Calc/Words.cs",
     "stryker-net mutation8 Calc/Numbers.cs Calc/Words.cs",
     "stryker-net mutation9 Calc/Numbers.cs Calc/Words.cs",

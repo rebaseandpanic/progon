@@ -791,7 +791,8 @@ FOUND_RE = re.compile(r"Discovering mutants\.\.\. (\d+) found")
 def native_plan(adapter, results):
     """M as the tool itself wrote its plan during the run, read here from its raw files, not by the adapter: Cosmic Ray's
     session (its work items but those its filters skipped), gomutants' console (`N found`), Stryker.NET's first HTML
-    report (its mutants but the Ignored), mutmut's .meta in the declared exports (their keys but the skipped). None when the run kept no such file; ValueError or OSError when it cannot be
+    report (its mutants but the Ignored), mutmut's .meta in the declared exports (their keys but the skipped),
+    StrykerJS's plan event there (its mutants but the Ignored). None when the run kept no such file; ValueError or OSError when it cannot be
     read."""
     results = Path(results)
     if adapter == "cosmic-ray":
@@ -824,6 +825,14 @@ def native_plan(adapter, results):
         document, _ = json.JSONDecoder().raw_decode(text, index + len("app.report = "))
         return sum(1 for info in document["files"].values() for mutant in info["mutants"]
                    if mutant.get("status") != "Ignored")
+    if adapter == "stryker-js":
+        # the event-recorder's plan in the declared exports: its mutants but the Ignored
+        root = results / ".progon-export" / "repo"
+        plans = sorted(root.rglob("*-onMutationTestingPlanReady.json")) if root.is_dir() else []
+        if not plans:
+            return None
+        entries = json.loads(plans[0].read_text(encoding="utf-8"))["mutantPlans"]
+        return sum(1 for entry in entries if (entry.get("mutant") or {}).get("status") != "Ignored")
     if adapter == "mutmut":
         # mutmut's per-file data in the declared exports: its keys but those it skipped (34)
         root = results / ".progon-export" / "repo"

@@ -1,0 +1,7 @@
+{
+  "testRunner": "vitest",
+  "mutate": ["src/**/*.js", "!src/**/*.test.js"],
+  "coverageAnalysis": "perTest",
+  "timeoutMS": 30000,
+  "jsonReporter": { "fileName": "reports/mutation/mutation.json" }
+}
