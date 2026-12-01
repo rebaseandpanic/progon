@@ -760,8 +760,9 @@ class StrykerJsEventsTest(StrykerJsEventsCase):
         # the plan's event is gone and the rest numbered on without a gap: still nothing of the run may be kept
         out, export = self.run_dir(drop=["00001-onMutationTestingPlanReady.json"])
         events = export.root / "reports" / "mutation" / "events"
-        for path in sorted(events.glob("*-onMutantTested.json")):
-            path.rename(events / ("%05d-%s" % (int(path.name[:5]) - 1, path.name[6:])))
+        for path in sorted(events.glob("*.json")):
+            if int(path.name[:5]) > 1:
+                path.rename(events / ("%05d-%s" % (int(path.name[:5]) - 1, path.name[6:])))
         mutation = self.collect(out, export)
         self.assertGreaterEqual(mutation["unreadable"], 1)
         self.assertNotIn("not numbered without a gap", mutation["incomplete_reason"])
@@ -1568,12 +1569,12 @@ class MutmutChannelTest(MutmutMetaCase):
 
     def test_a_whole_run_without_the_channel_says_so_in_one_line(self):
         report, export = self.run_dir(results=True, version="3.10.0")
-        mutation = self.collect(report, export)
-        self.assertEqual(len(mutation["notes"]), 1)
-        self.assertTrue(mutation["notes"][0].startswith("mutmut: no result of a mutant is kept on the way (mutmut "
-                                                        "3.10.0 is not a version"))
+        channel = "mutmut: no result of a mutant is kept on the way ("  # (the run has no places: their line too)
+        notes = [n for n in self.collect(report, export)["notes"] if n.startswith(channel)]
+        self.assertEqual(len(notes), 1)
+        self.assertTrue(notes[0].startswith(channel + "mutmut 3.10.0 is not a version"))
         enabled, export = self.run_dir(results=True)
-        self.assertNotIn("notes", self.collect(enabled, export))
+        self.assertFalse([n for n in self.collect(enabled, export).get("notes", []) if n.startswith(channel)])
 
     def test_another_version_leaves_the_counter_and_says_why(self):
         report, export = self.run_dir(version="3.10.0")
