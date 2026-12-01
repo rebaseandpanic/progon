@@ -72,7 +72,13 @@ ROW_KEYS = {"kind", "args", "verdict", "exit", "passed", "failed", "skipped", "m
             "failed_stages", "stage_reason", "versions", "statuses", "killed_lines", "timeout_lines",
             "survived_lines", "survived_allowed", "absent_lines", "absent_files", "known", "note", "selection",
             "scope", "scope_names", "killed_names", "stages", "functions", "suite_min_passed", "test", "baseline", "console",
-            "stable"}
+            "stable", "cause", "completeness", "measured", "plan_size", "pending_reasons"}
+# A row on a run that dies (client/docs/model.md, "Cause of death", "Partial results"): the values it expects.
+COMPLETENESS = ("complete", "partial", "counter", "none")
+PENDING_REASONS = ("not reached", "result lost", "memory", "signal")
+# A mutant the report has Pending for memory or a signal, with the adapter's evidence, is one the tool itself reported
+# with one of these statuses (SC-004): the reclassified, compared by this rule.
+RECLASSIFIED_FROM = ("Killed", "Timeout", "RuntimeError")
 BASELINE_KEYS = {"holds", "fail_to_pass", "failed_without"}
 STAGE_STATES = ("ok", "fail", "absent")
 FAILURE_KEYS = {"name", "suite", "file", "line", "message", "detail"}
@@ -171,6 +177,22 @@ def parse_expectations(document, where):
             if status not in STATUSES:
                 raise SetError("%s: unknown mutant status %r (known: %s)" % (here, status, ", ".join(STATUSES)))
             _check_keys(bound, BOUND_KEYS, "%s: statuses.%s" % (here, status))
+        if "cause" in row and not isinstance(row["cause"], str):
+            raise SetError("%s: `cause` must be a string (a cause of death)" % here)
+        if "completeness" in row and row["completeness"] not in COMPLETENESS:
+            raise SetError("%s: `completeness` must be one of %s" % (here, ", ".join(COMPLETENESS)))
+        for key in ("measured", "plan_size"):
+            if key in row and not isinstance(row[key], int):
+                if not isinstance(row[key], dict):
+                    raise SetError("%s: `%s` is a number or {min, max}" % (here, key))
+                _check_keys(row[key], BOUND_KEYS, "%s: %s" % (here, key))
+        for reason, bound in row.get("pending_reasons", {}).items():
+            if reason not in PENDING_REASONS:
+                raise SetError("%s: unknown pending reason %r (known: %s)" % (here, reason, ", ".join(PENDING_REASONS)))
+            if not isinstance(bound, int):
+                if not isinstance(bound, dict):
+                    raise SetError("%s: pending_reasons.%s is a number or {min, max}" % (here, reason))
+                _check_keys(bound, BOUND_KEYS, "%s: pending_reasons.%s" % (here, reason))
         if "known" in row:
             known = row["known"]
             _check_keys(known, KNOWN_KEYS, here + ": known")
@@ -379,6 +401,7 @@ def compare(row, report, exit_code, summary, found_versions):
     if "min_passed" in row and got[model.PASSED] < row["min_passed"]:
         problems.append("passed: expected at least %d, got %d" % (row["min_passed"], got[model.PASSED]))
     problems += _compare_summary(row, report, summary)
+    problems += _compare_death(row, report)
     tests = counted(report)
     for suite, bound in row.get("suite_min_passed", {}).items():
         passed = sum(1 for t in tests if model.suite_key(t) == suite and t["status"] == model.PASSED)
@@ -516,15 +539,112 @@ def _compare_summary(row, report, summary):
     initial = any(t.get("rawStatus") == "initial-run" for t in failures)
     measured = any(m.get("status") in MEASURED for m in mutants)
     shown = [l for l in lines if l.startswith("mutation:")]
+    mutation = (report or {}).get("mutation")
     if initial and not measured:
         expected = [NOT_RUN_LINE]
-    elif (report or {}).get("mutation") is not None:
+    elif mutation is not None and data_completeness(mutation) != "complete":
+        expected = [expected_partial_line(report)]
+    elif mutation is not None:
         expected = [expected_mutation_line(mutants)]
     else:
         expected = []
     if shown != expected:
         problems.append("summary mutation: expected %s, got %s" % (" | ".join(map(repr, expected)) or "none",
                                                                     " | ".join(map(repr, shown)) or "none"))
+    # the cause of death, where the report has one, and only there
+    death = ((report or {}).get("meta") or {}).get("death")
+    causes = [l for l in lines if l.startswith("cause of death:")]
+    wanted = ["cause of death: %s" % death["cause"]] if death else []
+    if [l.split(";")[0] for l in causes] != wanted:
+        problems.append("summary cause of death: expected %s, got %s" % (" | ".join(map(repr, wanted)) or "none",
+                                                                         " | ".join(map(repr, causes)) or "none"))
+    return problems
+
+
+def data_completeness(mutation):
+    """The completeness of a mutation part: its field, else (a report of an earlier progon) `partial` with a Pending
+    mutant and `complete` without one (client/docs/model.md, "Partial results")."""
+    if mutation.get("completeness"):
+        return mutation["completeness"]
+    return "partial" if any(m.get("status") == "Pending" for m in mutation.get("mutants") or []) else "complete"
+
+
+def plan_outcomes(mutation):
+    """The mutants of the plan, one result each: of several records of an id, the last that is not Pending, else
+    the last; Ignored ones are no part of the plan."""
+    chosen = {}
+    for mutant in mutation.get("mutants") or []:
+        held = chosen.get(mutant.get("id"))
+        if held is None or mutant.get("status") != "Pending" or held.get("status") == "Pending":
+            chosen[mutant.get("id")] = mutant
+    return [m for m in chosen.values() if m.get("status") != "Ignored"]
+
+
+def partial_counts(mutation):
+    """N, the four measured statuses, errors and not measured of the plan, and M; as model.md defines them, written
+    here, not by the code the set checks. A counter gives done K of M only."""
+    if data_completeness(mutation) == "counter":
+        return {"done": mutation.get("done"), "plan_size": mutation.get("plan_size")}
+    if data_completeness(mutation) == "none":
+        return {"plan_size": mutation.get("plan_size")}
+    plan = plan_outcomes(mutation)
+    by = Counter(m.get("status") for m in plan)
+    unlisted = int(mutation.get("unlisted") or 0)
+    return {"measured": sum(by[s] for s in MEASURED), "killed": by["Killed"], "survived": by["Survived"],
+            "timeout": by["Timeout"], "no coverage": by["NoCoverage"],
+            "errors": by["CompileError"] + by["RuntimeError"], "not measured": by["Pending"] + unlisted,
+            "plan_size": mutation["plan_size"] if "plan_size" in mutation else len(plan) + unlisted,
+            "reasons": Counter(m.get("pendingReason") for m in plan if m.get("status") == "Pending")}
+
+
+def expected_partial_line(report):
+    """The summary's line of mutation data that is not complete, as client/docs/model.md writes it."""
+    mutation = report["mutation"]
+    counts = partial_counts(mutation)
+    known = lambda value: "?" if value is None else str(value)
+    completeness = data_completeness(mutation)
+    if completeness == "counter":
+        text = "mutation: done %s of %s" % (known(counts["done"]), known(counts["plan_size"]))
+    else:
+        text = "mutation: measured %s of %s" % (known(counts.get("measured")), known(counts["plan_size"]))
+        if mutation.get("reused") is not None:
+            text += " (reused %d)" % mutation["reused"]
+        text += ": %s killed, %s survived, %s timeout, %s no coverage, errors %s, not measured %s" % tuple(
+            known(counts.get(key)) for key in ("killed", "survived", "timeout", "no coverage", "errors",
+                                               "not measured"))
+    text += "; data %s" % completeness
+    if mutation.get("incomplete_reason"):
+        text += " (%s)" % mutation["incomplete_reason"]
+    return text + "; survivors: progon show %s --survived" % report["meta"]["run_id"]
+
+
+def _bounded(value, bound):
+    if isinstance(bound, int):
+        return value == bound
+    return value is not None and bound.get("min", value) <= value <= bound.get("max", value)
+
+
+def _compare_death(row, report):
+    """A row on a run that dies: its cause, the completeness of the data, N, M and the Pending reasons."""
+    problems = []
+    meta = report.get("meta") or {}
+    mutation = report.get("mutation")
+    if "cause" in row:
+        got = (meta.get("death") or {}).get("cause")
+        if got != row["cause"]:
+            problems.append("cause: expected %s, got %s" % (row["cause"], got or "none"))
+    counts = partial_counts(mutation) if mutation is not None else {}
+    if "completeness" in row:
+        got = data_completeness(mutation) if mutation is not None else "none"
+        if got != row["completeness"]:
+            problems.append("completeness: expected %s, got %s" % (row["completeness"], got))
+    for key, label in (("measured", "measured"), ("plan_size", "plan_size")):
+        if key in row and not _bounded(counts.get(label), row[key]):
+            problems.append("%s: expected %s, got %s" % (key, row[key], counts.get(label)))
+    for reason, bound in sorted(row.get("pending_reasons", {}).items()):
+        got = (counts.get("reasons") or {}).get(reason, 0)
+        if not _bounded(got, bound):
+            problems.append("pending %s: expected %s, got %d" % (reason, bound, got))
     return problems
 
 
@@ -768,13 +888,14 @@ def compare_native(adapter, report, results, row=None):
     tool's report is missing or cannot be read."""
     if not _mutants(report):
         return []
+    died = "cause" in (row or {})  # a row on a run that dies: the tool may have had no time for its own report
     targets = ((report or {}).get("meta") or {}).get("targets") or []
     try:
         native = native_mutants(adapter, results, targets)
     except (ValueError, KeyError, IndexError, TypeError, AttributeError, OSError) as exc:
         return ["mutants: the tool's own report of the run cannot be read: %s: %s" % (type(exc).__name__, exc)]
     if native is None:
-        return ["mutants: the tool's own report of the run is not in its results"]
+        return [] if died else ["mutants: the tool's own report of the run is not in its results"]
     by_name = adapter == "mutmut"
     lines = []
     if by_name and targets:  # a run that mutated beyond its names: mutmut gives no place, so the name tells
@@ -792,6 +913,22 @@ def compare_native(adapter, report, results, row=None):
             lines.append("killed_names: the tool reports no Killed mutant %s" % pattern)
     ours = Counter((_identity(m, by_name), m.get("status")) for m in _mutants(report))
     theirs = Counter(native)
+    if died:
+        # what the tool's report measured is compared; what it left Pending the run may have measured on the way
+        theirs = Counter({key: n for key, n in theirs.items() if key[1] != "Pending"})
+        measured = {identity for identity, _ in theirs}
+        ours = Counter({key: n for key, n in ours.items() if key[0] in measured})
+    # the reclassified (SC-004): Pending for memory or a signal, with evidence, where the tool says Killed, Timeout or
+    # RuntimeError of the same mutant
+    for mutant in _mutants(report):
+        if mutant.get("status") != "Pending" or mutant.get("pendingReason") not in ("memory", "signal"):
+            continue
+        identity = _identity(mutant, by_name)
+        native_status = next((status for status in RECLASSIFIED_FROM if theirs[(identity, status)] > 0), None)
+        if native_status is not None and ours[(identity, "Pending")] > 0:
+            ours[(identity, "Pending")] -= 1
+            theirs[(identity, native_status)] -= 1
+    ours, theirs = +ours, +theirs
     if ours == theirs:
         return lines
     missing = theirs - ours

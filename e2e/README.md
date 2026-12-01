@@ -74,6 +74,26 @@ mutation-testing-elements JSON, gomutants' JSON, mutmut's results, Cosmic Ray's 
 place (line and column) and status, or its name and status for mutmut, so a mutant lost, doubled, moved, given
 another status or replaced by a twin of its place is a mismatch whatever the tool's version and operators.
 
+A mutation run whose data is not complete shows, in place of the score line, `mutation: measured N of M ...; data
+<completeness> (<why>); survivors: progon show <run> --survived` (or `done K of M` for a counter), its counts as
+client/docs/model.md defines them, computed here; a run with a cause of death has the line `cause of death:
+<cause>` too, and only such a run. A mutant the report has `Pending` for memory or a signal, with the adapter's
+evidence, matches the tool's own `Killed`, `Timeout` or `RuntimeError` of the same mutant (the reclassified, SC-004
+of progon's design; any other difference is a mismatch). On a row with `cause` the tool may have died before its
+own report: without one nothing is compared with it, and with one only the mutants it measured are (those it left
+`Pending` the run may have measured on the way).
+
+Rows on runs that die use samples of their own, never the existing ones (their results are the control the whole set
+is compared with): `client/tests/samples/<tool sample>-death/` (or `e2e/projects/<name>-oom/` for a project), each
+with one injected fault and nothing else changed: a mutant whose test process kills itself with a signal, a mutant
+that runs the test process out of memory under a small `memory_mib` in the row's profile, or a slow mutant held up
+past `--timeout` (a `timeout` row on the same sample).
+
+The set's limits: every row is `--fresh` (no state of an earlier run is used: a row on a kept state, as the second of
+two runs, is a manual check); the rows are independent of each other; one client build runs the whole set;
+`--each-vm` runs the set on each VM alone, never on a pool of VMs of different server versions (a mixed pool is a
+manual check).
+
 Latest versions: an npm, pip or Go tool is installed at its latest release (Playwright's sample names its latest
 @playwright/test and the Playwright image of that version together, raised together on a release: the image's `latest`
 tag does not follow the releases; an external project keeps the version its lock file names, in the image of it); a NuGet package the profile adds is the
@@ -107,6 +127,10 @@ Written from the tests' design, before the project's first run, never copied fro
 | `baseline` | with `--baseline-without`: `holds`, the exact `fail_to_pass` set (`suite name` each), `failed_without` (the failed tests without the patch) |
 | `selection` | the run's selection as progon shows it, word for word (a line range as Stryker.NET's characters, `--since` with its paths) |
 | `stages` | `{ <stage> = "ok", "fail" or "absent" }`: how a stage must have ended, or that it never started |
+| `cause` | a row on a run that dies: its cause of death (`meta.death.cause`, client/docs/model.md, "Cause of death"), word for word: `timeout`, `cancelled`, `tool killed by signal 9`, `undetermined (exit 137)` |
+| `completeness` | the completeness of the run's mutation data: `complete`, `partial`, `counter` or `none` (a report without the field: `partial` with a Pending mutant, else `complete`) |
+| `measured`, `plan_size` | N, the mutants of the plan measured (Killed, Survived, Timeout, NoCoverage, one result per mutant), and M, the plan's size: a number or `{ min, max }` |
+| `pending_reasons` | bounds of the Pending mutants per reason: `{ signal = 1, "not reached" = { min = 1 } }` |
 | `known` | `{ reason, mismatches, evidence }`: a defect of progon already filed that this row shows. Each mismatch it names, word for word, is printed apart (`KNOWN`) and fails nothing; any other mismatch fails, and so does a named one that is not seen any more (the defect is gone or changed: the expectation must say so). `evidence`: a part of a failed stage's reason or log tail that must be there, so another failure with the same consequences is not taken for the known one |
 
 `[workspace]` (`copy`, `file`, `line`, `text`): the row runs on a copy of `copy` committed as a git base on `main`,

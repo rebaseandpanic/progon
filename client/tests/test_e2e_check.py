@@ -23,7 +23,7 @@ sys.path.insert(0, str(CHECKOUT / "scripts"))
 
 import e2e_check as check  # noqa: E402
 from progon import model  # noqa: E402
-from progon.summary import mutation_line  # noqa: E402
+from progon.summary import mutation_line, partial_line  # noqa: E402
 
 SUMMARY = "progon demo unit: %s (vm1, 3s)\n"
 
@@ -50,7 +50,12 @@ def mutant(status, line, file="calc/calc.go", ident=None, column=1):
 
 
 def mutation_summary(mutants):
-    return "progon demo mutation: GREEN (vm1, 3s)\n%s\n" % mutation_line(mutants)
+    """The summary progon writes for these mutants: the score line, or for data that is not complete (a Pending
+    mutant) the partial line."""
+    mutation = {"tool": "t", "mutants": list(mutants)}
+    line = (mutation_line(mutants) if model.completeness(mutation) == model.COMPLETE
+            else partial_line(mutation, "r1"))
+    return "progon demo mutation: GREEN (vm1, 3s)\n%s\n" % line
 
 
 def row(**fields):
