@@ -362,6 +362,20 @@ class GroupCountsTest(unittest.TestCase):
         self.assertTrue(any("runner memory" in l and "memory kills" in l for l in part2), lines)
         self.assertFalse([l for l in lines if l.startswith("part 1: ") and ("cause of death" in l or "memory" in l)])
 
+    def test_the_same_id_in_two_parts_is_two_mutants_in_every_view(self):
+        import json
+        for number, file in ((1, "a.go"), (2, "b.go")):
+            mutants = [model.new_mutant("1", file, "X", "Survived", 3), model.new_mutant("2", file, "X", "Timeout", 4),
+                       model.new_mutant("3", file, "X", "RuntimeError", 5)]
+            self.add_part(model.new_mutation("t", mutants, model.COMPLETE, "final", plan_size=3))
+        for view, wanted in (("--survived", "1"), ("--timeouts", "2"), ("--errors", "3")):
+            with self.subTest(view=view):
+                rows = json.loads(self.show(view, "--json"))["mutants"]
+                self.assertEqual(sorted((m["file"], m["id"]) for m in rows), [("a.go", wanted), ("b.go", wanted)])
+                text = self.show(view)
+                self.assertIn("a.go", text)
+                self.assertIn("b.go", text)
+
     def test_a_group_of_counters_makes_up_no_reason_why_none_ran(self):
         self.add_part(model.new_mutation("t", [], model.COUNTER, "counter", plan_size=4, done=2))
         self.add_part(model.new_mutation("t", [], model.NONE, "final"))

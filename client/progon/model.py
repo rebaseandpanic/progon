@@ -140,13 +140,15 @@ def completeness(mutation):
 
 
 def outcomes(mutants):
-    """One record per mutant `id`, in the order the ids first appear: the last record with a result (not Pending),
-    else the last one."""
+    """One record per mutant, in the order they first appear: the last record with a result (not Pending), else the
+    last one. A mutant is its `id`, within its `part` when the records come from the parts of a split run (each part's
+    ids are its own)."""
     chosen = {}
     for mutant in mutants:
-        held = chosen.get(mutant["id"])
+        key = (mutant.get("part"), mutant["id"])
+        held = chosen.get(key)
         if held is None or mutant["status"] != "Pending" or held["status"] == "Pending":
-            chosen[mutant["id"]] = mutant
+            chosen[key] = mutant
     return list(chosen.values())
 
 

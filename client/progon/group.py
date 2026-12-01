@@ -286,7 +286,9 @@ def merged_mutation(parts):
     measured = [p for p in parts if (p.report or {}).get("mutation")]
     if not measured:
         return None
-    return {"mutants": [m for p in measured for m in p.report["mutation"]["mutants"]],
+    # each part's records once each, marked with the part: the parts' ids are their own and may be the same
+    return {"mutants": [dict(m, part=p.number) for p in measured
+                        for m in model.outcomes(p.report["mutation"]["mutants"])],
             "completeness": counts(parts)["completeness"]}
 
 
@@ -325,7 +327,8 @@ def survivors(parts):
     rows = []
     for part in parts:
         if part.report is not None:
-            mutants = (part.report.get("mutation") or {}).get("mutants", [])
+            # one record per mutant of the part, as the views of a single run take them
+            mutants = model.outcomes((part.report.get("mutation") or {}).get("mutants", []))
             rows += [dict(m, part=part.number) for m in mutants if m["status"] in ("Survived", "NoCoverage")]
         elif not part.done:
             rows += [dict(r, part=part.number, running=True) for r in part.live().get("survivors", [])]
