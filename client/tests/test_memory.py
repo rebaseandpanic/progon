@@ -146,6 +146,8 @@ class MonitorStopTest(unittest.TestCase):
     trap waiting for it until the run's timeout."""
 
     def test_a_monitor_a_term_does_not_stop_neither_holds_the_end_nor_keeps_the_final_line(self):
+        import os
+        import signal
         import subprocess
         from progon import script
         directory = Path(tempfile.mkdtemp())
@@ -156,19 +158,41 @@ class MonitorStopTest(unittest.TestCase):
         (cgroup / "memory.max").write_text("2000\n")
         (cgroup / "memory.events").write_text("oom 0\noom_kill 0\n")
         (directory / "self").write_text("0::/\n")
+        ack = directory / "ack"
+        # each stop comes only once the monitor has said it ignores TERM (the state a lost TERM leaves it in), so
+        # the stop never lands before the stub's trap, whatever the scheduling
+        wait_ack = 'while [ ! -f %s ]; do sleep 0.1; done; rm -f %s' % (ack, ack)
         text = "\n".join(
             ["set -u", "P=%s" % (directory / "progon"), "progon_cg=%s" % cgroup, "progon_cg_self=%s" % (directory / "self"),
              'mkdir -p "$P"'] + script.MEMORY_LINES + script.PROGON_BOUNDED + [
-                # the monitor as the lost TERM leaves it: running on, whatever TERM it gets
-                "progon_mem_monitor() { trap '' TERM; while :; do sleep 1; done; }",
+                "progon_mem_monitor() { trap '' TERM; : > %s; while :; do sleep 1; done; }" % ack,
                 "progon_mem_start",
                 "trap progon_on_exit EXIT",
+                wait_ack,
                 "progon_mem_line phase test end",
+                wait_ack,
                 "exit 0"])
-        finished = subprocess.run(["sh", "-c", text], capture_output=True, timeout=60)
-        self.assertEqual(finished.returncode, 0, finished.stderr)
-        lines = (directory / "progon" / "memory.tsv").read_text().splitlines()
-        self.assertEqual([line.split("\t")[0] for line in lines], ["cgroup", "phase", "final"])
+        # its own process group, ended whole whatever happens: a monitor left running never outlives the test
+        process = subprocess.Popen(["sh", "-c", text], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                   start_new_session=True)
+        self.addCleanup(lambda: os.killpg(process.pid, signal.SIGKILL) if process.poll() is None else None)
+        try:
+            _, stderr = process.communicate(timeout=30)
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.communicate()
+            self.fail("the end waited for a monitor a TERM does not stop")
+        finally:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)  # whatever of the group is left (the stub's sleep)
+            except ProcessLookupError:
+                pass
+        self.assertEqual(process.returncode, 0, stderr)
+        rows = [line.split("\t") for line in (directory / "progon" / "memory.tsv").read_text().splitlines()]
+        self.assertEqual([row[:1] for row in rows], [["cgroup"], ["phase"], ["final"]])
+        final = rows[-1]
+        self.assertEqual((len(final), final[2:]), (6, ["1000", "2000", "0", "0"]))
+        self.assertTrue(final[1].isdigit())
 
 
 if __name__ == "__main__":
