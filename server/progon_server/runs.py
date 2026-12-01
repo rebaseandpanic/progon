@@ -87,13 +87,16 @@ def _modes(ctx):
     return 0o777, 0o666
 
 
-def ensure_run_dirs(ctx, workdir):
-    """Create the directories a run uses. Every step goes through descriptors and never follows a symlink: `results`
-    calls this while the run container may still run, and a directory it swapped for a symlink must not make the
-    server change the mode of a path elsewhere."""
+RUN_DIRS = ("repo", "results", "home", ".progon-tools")
+
+
+def ensure_run_dirs(ctx, workdir, names=RUN_DIRS):
+    """Create the directories a run uses (`names` of them). Every step goes through descriptors and never follows a
+    symlink: `results` calls this while the run container may still run, and a directory it swapped for a symlink must
+    not make the server change the mode of a path elsewhere."""
     directory_mode, _ = _modes(ctx)
     with _open_dir(workdir) as top:
-        for name in ("repo", "results", "home", ".progon-tools"):
+        for name in names:
             try:
                 os.mkdir(name, 0o700, dir_fd=top)
             except FileExistsError:
@@ -973,7 +976,9 @@ def results(ctx, gid, token, out):
     """Write runner.log (capped container logs) into results/, then stream results/ as tar.gz."""
     grant = grants.open_grant(ctx, gid, token)
     workdir = workdir_path(ctx, grant)
-    ensure_run_dirs(ctx, workdir)
+    # Only results/: what the run did to its other directories is no reason to lose its results (repo/, the root of
+    # an optional export, is opened by the export, whose failure is only its own).
+    ensure_run_dirs(ctx, workdir, ("results",))
     patterns = (grant.get("spec") or {}).get("export_paths")
     summary = ""
     with _open_dir(workdir / "results") as results_fd:

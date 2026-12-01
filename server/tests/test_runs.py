@@ -816,6 +816,19 @@ class ExportResultsTest(unittest.TestCase):
         self.assertIn("No space left on device", marker["failed"])
         self.assertEqual(names[-1], ".progon-export/export.json")
 
+    def test_a_repo_that_is_not_a_directory_fails_the_export_not_the_results(self):
+        # The runner put a file where repo/ was: the export's root cannot be opened; results/ comes all the same.
+        def populate(repo, results):
+            force_remove(repo)
+            repo.write_bytes(b"not a directory")
+            (results / "report.xml").write_bytes(b"<testsuite/>")
+        code, contents, names, marker, _ = self.run_export(["repo/*.txt"], populate)
+        self.assertEqual(code, 0)
+        self.assertEqual(contents["report.xml"], b"<testsuite/>")
+        self.assertEqual(self.exported(contents), {})
+        self.assertTrue(marker["failed"])
+        self.assertEqual(names[-1], ".progon-export/export.json")
+
     def test_a_staged_copy_of_a_result_that_fails_keeps_the_result_and_fails_the_export(self):
         def populate(repo, results):
             (repo / "a.txt").write_bytes(b"a")
