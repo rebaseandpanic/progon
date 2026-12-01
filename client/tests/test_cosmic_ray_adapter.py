@@ -488,6 +488,21 @@ class AttemptsTest(PartialCase):
         self.assertEqual(statuses[killed], ("Pending", "result lost"))
         self.assertEqual(mutation["unreadable"], 1)
 
+    def test_a_record_without_its_job_rules_out_nothing(self):
+        # the carry run: every status measured; one record cut before its job id
+        report = self.report("carry")
+        with open(report / "attempts.jsonl", "a") as handle:
+            handle.write('{"event": "end", "jo\n')
+        mutation = self.collect(report)
+        self.assertEqual((mutation["completeness"], mutation["unbound_signal"]), ("partial", True))
+        # a Pending work item with no run in such a journal: its run may be the record not read
+        report = self.report("signal-and-timeout", without=["dump.jsonl"],
+                             sql="delete from work_results where job_id = '%s'" % TIMED_OUT)
+        lines = (report / "attempts.jsonl").read_text().splitlines(keepends=True)
+        (report / "attempts.jsonl").write_text("".join(l for l in lines if TIMED_OUT not in l) + '{"event": "st\n')
+        mutant = next(m for m in self.collect(report)["mutants"] if m["id"] == TIMED_OUT)
+        self.assertEqual(mutant["pendingReason"], "result lost")
+
     def test_a_signal_of_another_work_item_changes_nothing_here(self):
         mutation = self.collect(self.report("signal-and-timeout"))
         others = [m for m in mutation["mutants"] if m["id"] not in (SIGKILLED,)]

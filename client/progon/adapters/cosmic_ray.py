@@ -377,8 +377,12 @@ class CosmicRayAdapter(MutationAdapter):
             problems.append("the work items are known only by the test runs that started")
         # `not reached` needs a journal of every run: written (the channel not off) and read whole
         journal = (decision != DISABLED and (report_dir / ATTEMPTS).is_file()
-                   and not any(c.endswith("/" + ATTEMPTS) for c in changed))
+                   and not any(c.endswith("/" + ATTEMPTS) for c in changed) and not attempts.unreadable)
         unbound = apply_attempts(mutants, attempts, journal)
+        if attempts.unreadable:
+            # a record of a test run whose job is not known: it may have been any mutant's, its end a signal
+            problems.append("%d record(s) of the test runs cannot be read" % attempts.unreadable)
+            unbound = True
         reused_path = report_dir / REUSED
         reused = None
         if any(c.endswith("/" + REUSED) for c in changed):
