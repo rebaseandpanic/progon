@@ -335,8 +335,6 @@ class CosmicRayAdapter(MutationAdapter):
         if mutants is None:
             session = next((p for p in (report_dir / SESSION, report_dir.parent / STATE_RESULTS / SESSION)
                             if p.is_file()), None)
-            if session is None and not problems:
-                return tests, [], None  # the run never got to its session
             if session is not None:
                 try:
                     mutants, filtered = read_session(session, prefix)
@@ -350,16 +348,20 @@ class CosmicRayAdapter(MutationAdapter):
         if changed:
             problems.append("changed while it was read: %s" % ", ".join(changed))
         attempts = read_attempts(report_dir / ATTEMPTS)
+        plan_known = True
         if mutants is None:
             if not attempts.jobs:
+                if not problems:
+                    return tests, [], None  # the run never got to its session nor to a test run
                 # no identity is known: no mutant is made up, only why
                 return tests, [], model.new_mutation("cosmic-ray", [], model.NONE, "per-mutant",
                                                      incomplete_reason="; ".join(problems),
                                                      unreadable=attempts.unreadable)
-            # the work items the attempts name: their results are lost with the session
+            # the work items the attempts name (the session missing or unreadable): their results are lost with it;
+            # the attempts name the runs that started, not the plan, so M is not known
             mutants = [model.new_mutant(job, "?", "?", "Pending", 0, pending_reason="result lost")
                        for job in attempts.jobs]
-            filtered, source = 0, "per-mutant"
+            filtered, source, plan_known = 0, "per-mutant", False
             problems.append("the work items are known only by the test runs that started")
         unbound = apply_attempts(mutants, attempts)
         reused_path = report_dir / REUSED
@@ -368,7 +370,8 @@ class CosmicRayAdapter(MutationAdapter):
             reused = None  # cut while it was read
         elif reused_path.is_file():
             try:
-                reused = int(reused_path.read_text().strip() or 0)
+                # empty: the run died before carry wrote it, after it may have carried results: not known
+                reused = int(reused_path.read_text().strip())
             except ValueError:
                 reused = None
         elif not (selection or {}).get("baseline"):
@@ -378,7 +381,8 @@ class CosmicRayAdapter(MutationAdapter):
         whole = not problems and not any(m["status"] == "Pending" for m in mutants)
         result = model.new_mutation(
             "cosmic-ray", mutants, model.COMPLETE if whole else model.PARTIAL,
-            source, plan_size=sum(1 for m in mutants if m["status"] != "Ignored"), reused=reused,
+            source, plan_size=sum(1 for m in mutants if m["status"] != "Ignored") if plan_known else None,
+            reused=reused,
             incomplete_reason=why, unbound_signal=unbound, unreadable=attempts.unreadable)
         notes = []
         decision, reason = channel_decision(report_dir)

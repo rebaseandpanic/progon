@@ -373,6 +373,24 @@ class SessionCollectTest(PartialCase):
                 self.assertEqual(mutation["completeness"], "partial")
                 self.assertIn(name, mutation["incomplete_reason"])
 
+    def test_attempts_without_a_session_name_their_work_items_and_no_plan(self):
+        # the session missing (not only unreadable): the attempts still name the runs that started
+        mutation = self.collect(self.report("signal-and-timeout", without=["dump.jsonl", "cosmic-ray-session.sqlite"]))
+        self.assertIn(SIGKILLED, {m["id"] for m in mutation["mutants"]})
+        self.assertIsNone(mutation["plan_size"])  # started runs are not the plan
+        self.assertEqual(mutation["completeness"], "partial")
+
+    def test_an_unreadable_session_with_attempts_leaves_m_unknown(self):
+        report = self.report("signal-and-timeout", without=["dump.jsonl"])
+        shutil.copyfile(PARTIAL / "broken-session" / "truncated.sqlite", report / "cosmic-ray-session.sqlite")
+        self.assertIsNone(self.collect(report)["plan_size"])
+
+    def test_an_empty_reused_note_of_a_baseline_run_is_r_unknown(self):
+        report = self.report("carry")
+        (report / "reused.txt").write_text("")  # the run died before carry wrote its count
+        mutation = CosmicRayAdapter().collect(report, {}, {"targets": [], "baseline": True})[2]
+        self.assertIsNone(mutation["reused"])
+
     def test_a_session_that_changed_while_the_server_read_it_is_partial(self):
         report = self.report("signal-and-timeout", without=["attempts.jsonl", "dump.jsonl"])
         marker = {"declared": [], "exported": 0, "skipped": [], "changed": ["results/cosmic-ray/cosmic-ray-session.sqlite"],
