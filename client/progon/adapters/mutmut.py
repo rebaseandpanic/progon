@@ -217,7 +217,9 @@ class MutmutAdapter(MutationAdapter):
             "if [ \"$(cat \"%s\")\" = 1 ] && grep -q %s \"%s/%s\"; then printf '0\\n' > \"%s\"; fi"
             % (ctx.exit_file, quote(["^AssertionError: " + NOTHING_MATCHES]), report, STREAM, ctx.exit_file),
         ] if selection.get("since") else []) + [
-            "mutmut results --all true > \"%s/%s\" 2>/dev/null" % (report, RESULTS),
+            # results.txt only from a `mutmut results` that succeeded: it prints row by row, with no end mark
+            "if mutmut results --all true > \"%s/%s.part\" 2>/dev/null; then mv \"%s/%s.part\" \"%s/%s\"; fi"
+            % (report, RESULTS, report, RESULTS, report, RESULTS),
             # The place of every measured mutant, from mutmut's own diffs, in one process.
             "printf 'test: locating the mutants\\n' > \"$P/phase.txt\"",
             "cat > \"$W/mutmut_locate.py\" <<'PROGON_PY_EOF'",

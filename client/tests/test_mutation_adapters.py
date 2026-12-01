@@ -1477,6 +1477,42 @@ class MutmutChannelTest(MutmutMetaCase):
                 self.assertTrue((report / "progon-channel.txt").read_text().startswith(decision))
 
 
+@unittest.skipUnless(shutil.which("sh"), "the fragment runs in sh")
+class MutmutResultsCommandTest(unittest.TestCase):
+    """results.txt is mutmut's only when `mutmut results` succeeded: it prints row by row, with no end mark."""
+
+    def run_fragment(self, results_exit):
+        from progon import script
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        for name in ("repo", "results/progon", "W", "bin"):
+            (directory / name).mkdir(parents=True)
+        (directory / "bin" / "mutmut").write_text(textwrap.dedent("""\
+            #!/bin/sh
+            if [ "$1" = results ]; then
+              printf '    calc.core.x_sign__mutmut_1: killed\\n'
+              exit "$STUB_RESULTS_EXIT"
+            fi
+            exit 0
+            """))
+        (directory / "bin" / "mutmut").chmod(0o755)
+        options = MutmutAdapter().validate_options({}, lambda key, msg: self.fail(msg))
+        profile = type("P", (), {"options": options, "workdir": ".", "cpu": 1, "memory_mib": 2048})()
+        paths = script.Paths(repo=str(directory / "repo"), results=str(directory / "results"),
+                             scratch=str(directory / "W"))
+        fragment = MutmutAdapter().test_fragment(profile, {"targets": []}, script.test_context(profile, "mutmut", paths))
+        text = "\n".join(["set -u", "P=%s" % paths.progon, "W=%s" % paths.scratch, "progon_progress() { cat; }"]
+                         + script.PROGON_TOOL + ["cd %s" % paths.repo, fragment])
+        env = dict(os.environ, PATH="%s:%s" % (directory / "bin", os.environ.get("PATH", "")), HOME=str(directory),
+                   STUB_RESULTS_EXIT=str(results_exit))
+        subprocess.run(["sh", "-c", text], env=env, capture_output=True, timeout=60)
+        return directory / "results" / "mutmut" / "results.txt"
+
+    def test_a_failed_results_command_leaves_no_results_txt(self):
+        self.assertFalse(self.run_fragment(1).exists())
+        self.assertEqual(self.run_fragment(0).read_text(), "    calc.core.x_sign__mutmut_1: killed\n")
+
+
 class MutmutTest(unittest.TestCase):
     def test_every_measured_mutant_has_its_file_and_line(self):
         _, _, mutation = MutmutAdapter().collect(FIXTURES / "mutmut", {}, {})
