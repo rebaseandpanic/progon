@@ -816,6 +816,29 @@ class ExportResultsTest(unittest.TestCase):
         self.assertIn("No space left on device", marker["failed"])
         self.assertEqual(names[-1], ".progon-export/export.json")
 
+    def test_a_staging_name_that_is_taken_leaves_that_directory_alone(self):
+        # Another export of the grant holds the name this one drew: its mkdir fails, and the directory is not this
+        # call's to remove.
+        taken = {}
+
+        def populate(repo, results):
+            (repo / "a.txt").write_bytes(b"a")
+            (results / "report.xml").write_bytes(b"<testsuite/>")
+            uploads = store.uploads_dir(self.site.root, repo.parent.name)
+            uploads.mkdir(parents=True, exist_ok=True)
+            uploads.chmod(0o700)  # as the server makes it
+            other = uploads / ".export-0123456789ab"
+            other.mkdir()
+            (other / "staged").write_bytes(b"another export's copy")
+            taken["path"] = other
+
+        same_name = mock.patch.object(runs.secrets, "token_hex", return_value="0123456789ab")
+        code, contents, names, marker, _ = self.run_export(["repo/*.txt"], populate, same_name)
+        self.assertEqual(code, 0)
+        self.assertEqual(contents["report.xml"], b"<testsuite/>")
+        self.assertIn("FileExistsError", marker["failed"])
+        self.assertEqual((taken["path"] / "staged").read_bytes(), b"another export's copy")
+
     def test_a_repo_that_is_not_a_directory_fails_the_export_not_the_results(self):
         # The runner put a file where repo/ was: the export's root cannot be opened; results/ comes all the same.
         def populate(repo, results):

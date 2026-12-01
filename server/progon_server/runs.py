@@ -1007,8 +1007,9 @@ def _write_export_archive(ctx, gid, workdir, results_fd, patterns, out):
     staging = staging_fd = None
     try:
         try:
-            staging = _uploads(ctx, gid) / (".export-" + secrets.token_hex(6))
-            staging.mkdir(mode=0o700)
+            candidate = _uploads(ctx, gid) / (".export-" + secrets.token_hex(6))
+            candidate.mkdir(mode=0o700)
+            staging = candidate  # this call's own from here on: only what it made is removed
             staging_fd = os.open(staging, O_DIR)
             with _open_dir(workdir / "repo") as repo_fd:
                 job.run(repo_fd, staging_fd)
