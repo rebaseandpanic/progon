@@ -50,6 +50,16 @@ PROGON_TOOL = [
     "  set -- ${progon_st##*) }",
     "  progon_s=$1",
     "}",
+    # `progon_kill_children PID`: KILL every process whose parent is PID (a function: its `set --` leaves the
+    # caller's arguments alone)
+    "progon_kill_children() {",
+    "  progon_kc_parent=$1",
+    "  for progon_kc_dir in /proc/[0-9]*; do",
+    '    { read -r progon_kc_st < "$progon_kc_dir/stat"; } 2>/dev/null || continue',
+    "    set -- ${progon_kc_st##*) }",
+    '    if [ "$2" = "$progon_kc_parent" ]; then kill -KILL "${progon_kc_dir#/proc/}" 2>/dev/null; fi',
+    "  done",
+    "}",
     "progon_tool() {",
     "  progon_tool_sf=$1; progon_tool_phase=$2; shift 2",
     "  if ! [ -r /proc/self/stat ]; then",
@@ -84,11 +94,7 @@ PROGON_TOOL = [
     # stops before it execs it. That process and the holder go (found by its parent when its pid is not known), and
     # the tool runs as a plain child, its status unknown.
     '    if [ -n "$progon_tool_pid" ]; then kill -KILL "$progon_tool_pid" 2>/dev/null; fi',
-    "    for progon_tool_dir in /proc/[0-9]*; do",
-    '      { read -r progon_st < "$progon_tool_dir/stat"; } 2>/dev/null || continue',
-    "      set -- ${progon_st##*) }",
-    '      if [ "$2" = "$progon_tool_holder" ]; then kill -KILL "${progon_tool_dir#/proc/}" 2>/dev/null; fi',
-    "    done",
+    '    progon_kill_children "$progon_tool_holder"',
     '    kill -KILL "$progon_tool_holder" 2>/dev/null',
     '    wait "$progon_tool_holder" 2>/dev/null',
     '    rm -f "$progon_tool_sf.pid" 2>/dev/null',
