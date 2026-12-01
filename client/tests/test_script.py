@@ -15,7 +15,7 @@ from unittest import mock
 from progon.adapters.base import Adapter
 from progon.adapters.mutation import tool_pipeline
 from progon.profile import Fixture
-from progon.script import STAGE_FAILED_EXIT, STAGE_STOPPED, Paths, generate
+from progon.script import PROGON_BOUNDED, STAGE_FAILED_EXIT, STAGE_STOPPED, Paths, generate
 
 # A stand-in for the docker CLI the broker provides; DOCKER_STUB_MODE picks the fixture's behaviour.
 # With DOCKER_STUB_LOG each call writes `start <command>` and, when it ends of itself, `end <command>`: a call stopped
@@ -253,6 +253,28 @@ class ScriptCase(unittest.TestCase):
         self.stderr = result.stderr
         stages = [line.split("\t")[:3] for line in (self.root / "results/progon/stages.tsv").read_text().splitlines()]
         return result.returncode, stages
+
+
+class BoundedTest(unittest.TestCase):
+    @unittest.skipUnless(os.path.isdir("/proc/self"), "the watchdog's end is read from /proc")
+    def test_a_command_that_ends_at_once_retires_its_watchdog_every_time(self):
+        # The runner catches TERM, so a watchdog starts with that trap and clears it: a TERM sent then is lost. A
+        # command that ends at once is cancelled at that moment; every cancel must still end the watchdog (a lost one
+        # would hold the caller to the 120 s deadline) and none may write the stopped marker afterwards.
+        with tempfile.TemporaryDirectory() as directory:
+            script = "\n".join(["set -u", "W=%s" % shlex.quote(directory), "trap : TERM"] + PROGON_BOUNDED + [
+                "i=0",
+                "while [ \"$i\" -lt 100 ]; do",
+                '  progon_bounded "$(( $(date +%s) + 120 ))" true || exit 3',
+                '  if [ -f "$W/bounded-stopped" ]; then exit 4; fi',
+                "  i=$((i + 1))",
+                "done", ""])
+            try:
+                result = subprocess.run(["sh", "-c", script], capture_output=True, text=True, timeout=60)
+            except subprocess.TimeoutExpired:
+                self.fail("a cancelled watchdog was waited for until its deadline")
+            self.assertEqual((result.returncode, result.stderr), (0, ""))
+            self.assertFalse(os.path.exists(os.path.join(directory, "bounded-stopped")))
 
 
 class ScriptTest(ScriptCase):

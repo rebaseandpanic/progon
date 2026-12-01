@@ -278,7 +278,14 @@ PROGON_BOUNDED = [
     '  progon_wait "$progon_child"',
     "  progon_rc=$?",
     "  progon_child=",
-    '  kill "$progon_killer" 2>/dev/null',
+    # TERM until the watchdog is a zombie or gone: one sent before it set its trap (just after its fork, while the
+    # trap it inherited is being cleared) is lost. Without /proc, one TERM.
+    "  progon_n=0",
+    '  while kill "$progon_killer" 2>/dev/null && [ "$progon_n" -lt 200 ]; do',
+    '    { read -r progon_kst < "/proc/$progon_killer/stat"; } 2>/dev/null || break',
+    '    case "${progon_kst##*) }" in Z*) break ;; esac',
+    "    progon_n=$((progon_n + 1)); sleep 0.05",
+    "  done",
     '  progon_wait "$progon_killer"',
     '  return "$progon_rc"',
     "}",
