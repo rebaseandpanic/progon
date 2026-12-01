@@ -32,7 +32,7 @@ from .. import targets as targets_module
 from ..errors import NothingToMutate, UsageError
 from .base import quote, resource_text
 from .mutation import (MutationAdapter, initial_failure, prune_json, prune_mte_report, read_report_or_none, read_stream,
-                       string_option)
+                       string_option, tool_pipeline)
 
 REPORT = "mutation.json"
 STREAM = "stream.log"
@@ -142,8 +142,7 @@ class StrykerJsAdapter(MutationAdapter):
         if isolated:
             lines.append("rm -f %s" % quote([isolated]))
         return "\n".join(lines + [
-            "{ %s 2>&1; printf '%%s\\n' \"$?\" > \"%s\"; } | progon_progress > \"%s/%s\""
-            % (quote(argv), ctx.exit_file, ctx.report_dir, STREAM),
+            tool_pipeline(argv, ctx, ctx.report_dir + "/" + STREAM),
             "if [ -f %s ]; then cp %s \"%s/%s\"; fi" % (quote([profile.options["report"]]),
                                                          quote([profile.options["report"]]), ctx.report_dir, REPORT),
         ])

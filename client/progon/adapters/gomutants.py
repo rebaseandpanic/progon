@@ -36,9 +36,10 @@ from pathlib import Path
 from .. import since as since_module
 from .. import targets as targets_module
 from ..errors import NothingToMutate, UsageError
-from .base import quote, resource_text
+from .base import resource_text
 from .go import GoAdapter
-from .mutation import MutationAdapter, initial_failure, prune_json, read_report_or_none, read_stream, string_option
+from .mutation import (MutationAdapter, initial_failure, prune_json, read_report_or_none, read_stream, string_option,
+                       tool_pipeline)
 
 BINARY = "/work/.progon/go/bin/gomutants"
 REPORT = "mutation.json"
@@ -172,8 +173,7 @@ class GomutantsAdapter(MutationAdapter):
         if selection.get("since") or selection.get("lines"):
             argv += ["--changed-since", since_module.BASE_TAG]
         argv += profile.options["args"] + selection["targets"]
-        lines.append("{ %s 2>&1; printf '%%s\\n' \"$?\" > \"%s\"; } | progon_progress > \"%s/%s\""
-                     % (quote(argv), ctx.exit_file, ctx.report_dir, STREAM))
+        lines.append(tool_pipeline(argv, ctx, ctx.report_dir + "/" + STREAM))
         return "\n".join(lines)
 
     def progress_awk(self):

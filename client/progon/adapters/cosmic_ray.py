@@ -48,7 +48,7 @@ from .. import since as since_module
 from .. import targets as targets_module
 from ..errors import NothingToMutate, UsageError
 from .base import quote, resource_text
-from .mutation import MutationAdapter, initial_failure, string_option
+from .mutation import MutationAdapter, initial_failure, status_file, string_option
 
 STREAM = "stream.log"
 DUMP = "dump.jsonl"
@@ -238,7 +238,9 @@ class CosmicRayAdapter(MutationAdapter):
         # `baseline` exits 0 also when the test command cannot start. A red or broken baseline leaves the kept state.
         steps += [
             'printf \'test: baseline test run\\n\' > "$P/phase.txt"',
-            '%s baseline %s --session-file "$W/baseline.sqlite"; progon_rc=$?' % (tool, config),
+            # the raw status of each cosmic-ray process, per phase, before its dump (tool_pipeline, adapters.md)
+            'progon_tool "%s" baseline %s baseline %s --session-file "$W/baseline.sqlite"; progon_rc=$?'
+            % (status_file(ctx), tool, config),
             'cosmic-ray dump "$W/baseline.sqlite" > "%s/%s" || { echo "progon: the baseline session cannot be dumped";'
             ' return 1; }' % (report, BASELINE),
             '[ "$progon_rc" -eq 0 ] || return "$progon_rc"',
@@ -260,7 +262,7 @@ class CosmicRayAdapter(MutationAdapter):
             'printf \'test: mutants\\n\' > "$P/phase.txt"',
             '%s progress "%s" "$P" %s &' % (helper, session, quote([prefix])),
             "progon_monitor=$!",
-            '%s exec %s "%s"; progon_rc=$?' % (tool, config, session),
+            'progon_tool "%s" main %s exec %s "%s"; progon_rc=$?' % (status_file(ctx), tool, config, session),
             'kill "$progon_monitor" 2>/dev/null',
             'cosmic-ray dump "%s" > "%s/%s" || return 1' % (session, report, DUMP),
             'return "$progon_rc"',

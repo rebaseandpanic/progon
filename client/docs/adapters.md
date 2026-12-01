@@ -333,6 +333,16 @@ of the tests fail). The mutation part is `None` when the tool wrote no report. A
 tool that writes a mutation-testing-elements report is read with `parse_mte`;
 `gomutants.py` and `stryker_js.py` are the shortest examples.
 
+Run the tool with `tool_pipeline(argv, ctx, stream, phase="main", filters=())`: it writes `$?` into
+`ctx.exit_file` as before, its output (stderr too) through `filters` (e.g. `tr '\r' '\n'`) and
+`progon_progress` into `stream`, and starts it through the runner's `progon_tool`, which appends the raw
+status of that process (the one progon starts: a wrapper, the `dotnet` muxer) to `<ctx.exit_file>.status`,
+one line per run, tab-separated: `phase exit <code> <epoch>`, `phase signal <N> <epoch>`, or
+`phase unknown - <epoch>` when it cannot be read (no `/proc`; the exit file then holds 125). Only the
+process's wait status makes a `signal` line: an `exit 137` is `exit 137`, never signal 9. A tool run in
+several steps names each (`cosmic_ray.py`: `progon_tool "<status>" baseline ...` and `... main ...`, before
+their dumps); nothing else writes the file.
+
 For a diff run (a run without targets, `--since` and `--full`, or `--since REF`), `apply_since` receives
 `{"ref", "base", "changes", "deletions", "implicit"}`
 (`deletions`: per file, the new-side lines after which lines were only removed,

@@ -52,7 +52,7 @@ from .. import model
 from .. import targets as targets_module
 from ..errors import NothingToMutate, ProgonError, UsageError
 from .base import FENCE_FINALIZE, quote, resource_text, wrapper_option
-from .mutation import MutationAdapter, initial_failure, read_stream, string_option
+from .mutation import MutationAdapter, initial_failure, read_stream, string_option, tool_pipeline
 
 GRANULARITIES = ("function", "file")
 NOTHING_MATCHES = "Filtered for specific mutants, but nothing matches"
@@ -174,8 +174,7 @@ class MutmutAdapter(MutationAdapter):
             'mkdir -p "%s"' % report,
             'export PATH="$HOME/.local/bin:$PATH"',
             # mutmut redraws its counter with carriage returns; one line per redraw for the filter.
-            "{ %s 2>&1; printf '%%s\\n' \"$?\" > \"%s\"; } | tr '\\r' '\\n' | progon_progress > \"%s/%s\""
-            % (quote(argv), ctx.exit_file, report, STREAM),
+            tool_pipeline(argv, ctx, report + "/" + STREAM, filters=["tr '\\r' '\\n'"]),
         ] + ([
             # --since patterns that match no mutant: mutmut's assertion, exit 1, is "no mutant measured", not a broken
             # command. Any other exit (a wrapper's 70/71, another failure) stays.

@@ -32,6 +32,74 @@ CGROUP = "/sys/fs/cgroup"
 MEMORY_FILE = "memory.tsv"  # in progon/
 MEMORY_PERIOD_SECONDS = 2  # the monitor's period (docs/research T002 (d): a reading costs about 1 ms)
 
+# `progon_tool STATUS PHASE CMD...`: CMD as the process progon starts for a tool, returning what `$?` would (its exit
+# code, or 128+N when signal N ended it), and appending to the file STATUS the line `PHASE<TAB>KIND<TAB>VALUE<TAB>epoch`:
+# `exit <code>` or `signal <N>` from its raw wait status, or `unknown -` when that cannot be read (no /proc). The raw
+# status is the exit_code field (52) of /proc/<pid>/stat while the process is a zombie: CMD runs as the child of a
+# holder that never reaps it (a subshell that execs `sleep`); the child stops itself before it execs CMD and is
+# continued only once the holder is `sleep`, so no shell reaps it before it is read (a shell that waits for any other
+# command would). The holder is then killed and the zombie goes to PID 1, the runner, which reaps it. 128+N alone never
+# says "signal": `exit 137` stays `exit 137` (docs/research T002 (a)).
+PROGON_TOOL = [
+    "progon_state() {",
+    "  progon_s=",
+    '  { read -r progon_st < "/proc/$1/stat"; } 2>/dev/null || return 1',
+    "  set -- ${progon_st##*) }",
+    "  progon_s=$1",
+    "}",
+    "progon_tool() {",
+    "  progon_tool_sf=$1; progon_tool_phase=$2; shift 2",
+    "  if ! [ -r /proc/self/stat ]; then",
+    '    "$@"; progon_tool_rc=$?',
+    "    printf '%s\\tunknown\\t-\\t%s\\n' \"$progon_tool_phase\" \"$(date +%s)\" >> \"$progon_tool_sf\"",
+    '    return "$progon_tool_rc"',
+    "  fi",
+    '  rm -f "$progon_tool_sf.pid"',
+    "  ( sh -c 'kill -STOP $$; exec \"$@\"' sh \"$@\" &",
+    '    printf \'%s\\n\' "$!" > "$progon_tool_sf.pid"',
+    "    exec sleep 2147483647 ) &",
+    "  progon_tool_holder=$!",
+    "  progon_tool_pid=",
+    # the holder is `sleep` and its child stopped: continue the child (one gone already is read as it is)
+    "  while :; do",
+    '    { read -r progon_tool_comm < "/proc/$progon_tool_holder/comm"; } 2>/dev/null || break',
+    '    if [ "$progon_tool_comm" = sleep ] && [ -z "$progon_tool_pid" ]; then',
+    '      { read -r progon_tool_pid < "$progon_tool_sf.pid"; } 2>/dev/null',
+    "    fi",
+    '    if [ -n "$progon_tool_pid" ] && progon_state "$progon_tool_pid"; then',
+    '      if [ "$progon_s" = T ]; then kill -CONT "$progon_tool_pid"; break; fi',
+    '      [ "$progon_s" = Z ] && break',
+    "    fi",
+    "    sleep 0.05",
+    "  done",
+    "  progon_tool_raw=",
+    '  if [ -n "$progon_tool_pid" ]; then',
+    "    while :; do",
+    '      { read -r progon_st < "/proc/$progon_tool_pid/stat"; } 2>/dev/null || break',
+    "      set -- ${progon_st##*) }",
+    '      if [ "$1" = Z ]; then shift 49; progon_tool_raw=$1; break; fi',
+    "      sleep 0.5",
+    "    done",
+    "  fi",
+    '  kill "$progon_tool_holder" 2>/dev/null',
+    '  wait "$progon_tool_holder" 2>/dev/null',
+    '  rm -f "$progon_tool_sf.pid"',
+    '  case "$progon_tool_raw" in',
+    "    ''|*[!0-9]*)",
+    "      printf '%s\\tunknown\\t-\\t%s\\n' \"$progon_tool_phase\" \"$(date +%s)\" >> \"$progon_tool_sf\"",
+    "      return 125 ;;",
+    "  esac",
+    "  progon_tool_sig=$((progon_tool_raw & 127))",
+    '  if [ "$progon_tool_sig" -ne 0 ]; then',
+    "    printf '%s\\tsignal\\t%s\\t%s\\n' \"$progon_tool_phase\" \"$progon_tool_sig\" \"$(date +%s)\" >> \"$progon_tool_sf\"",
+    "    return $((128 + progon_tool_sig))",
+    "  fi",
+    "  progon_tool_code=$(( (progon_tool_raw >> 8) & 255 ))",
+    "  printf '%s\\texit\\t%s\\t%s\\n' \"$progon_tool_phase\" \"$progon_tool_code\" \"$(date +%s)\" >> \"$progon_tool_sf\"",
+    '  return "$progon_tool_code"',
+    "}",
+]
+
 # The memory journal, `progon/memory.tsv` (client/docs/model.md): appended only, one complete line per write. Its first
 # line is `cgroup<TAB>v2`, or `cgroup<TAB>none` and nothing more when the cgroup's memory.peak, memory.max or
 # memory.events cannot be read. Then lines `<label...><TAB>epoch<TAB>peak<TAB>max<TAB>oom_kill<TAB>oom`: `periodic`
@@ -310,7 +378,7 @@ def generate(profile, adapter, selection, run_id, report_dir, baseline_patch=Non
         "  progon_watcher=",
         '  if [ "$rc" -ne 0 ]; then stage_fail "$rc"; fi',
         "}",
-    ] + PROGON_RUN + PROGON_BOUNDED + STOP_LINES
+    ] + PROGON_RUN + PROGON_BOUNDED + PROGON_TOOL + STOP_LINES
     lines += _stop_collect_lines(adapter.stop_fragment(profile, selection, ctx))
     lines += _progress_function(adapter)
     uses_broker = bool(profile.fixture) or bool(getattr(profile, "broker", False))

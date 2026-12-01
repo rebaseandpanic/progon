@@ -46,7 +46,8 @@ from pathlib import Path
 from .. import targets as targets_module
 from ..errors import NothingToMutate, UsageError
 from .base import quote, resource_text
-from .mutation import MutationAdapter, initial_failure, prune_json, prune_mte_report, read_report_or_none, read_stream
+from .mutation import (MutationAdapter, initial_failure, prune_json, prune_mte_report, read_report_or_none, read_stream,
+                       tool_pipeline)
 
 REPORT = "stryker/reports/mutation-report.json"
 # The baseline of a full run with --baseline (Stryker.NET's --with-baseline, disk provider): the state file progon
@@ -510,8 +511,7 @@ class StrykerNetAdapter(MutationAdapter):
             "    sleep 5",
             "  done ) &",
             "progon_monitor=$!",
-            "{ %s 2>&1; printf '%%s\\n' \"$?\" > \"%s\"; } | progon_progress > \"%s/%s\""
-            % (quote(argv), ctx.exit_file, ctx.report_dir, STREAM),
+            tool_pipeline(argv, ctx, ctx.report_dir + "/" + STREAM),
             "kill \"$progon_monitor\" 2>/dev/null",
         ] + saved
         return "\n".join(lines)

@@ -16,7 +16,22 @@ from pathlib import Path
 
 from .. import model
 from ..errors import UsageError
-from .base import Adapter
+from .base import Adapter, quote
+
+STATUS_SUFFIX = ".status"  # `<exit file>.status`: the raw status of the tool's process per phase (tool_pipeline)
+
+
+def status_file(ctx):
+    """The file `progon_tool` appends `phase<TAB>exit|signal|unknown<TAB>value<TAB>epoch` lines to."""
+    return ctx.exit_file + STATUS_SUFFIX
+
+
+def tool_pipeline(argv, ctx, stream, phase="main", filters=()):
+    """The line that runs a mutation tool: `argv` through the runner's `progon_tool` (its process's raw status into
+    `status_file(ctx)` under `phase`), its output (stderr too) through `filters` and `progon_progress` into `stream`,
+    and `$?` into the exit file as before."""
+    return "{ progon_tool \"%s\" %s %s 2>&1; printf '%%s\\n' \"$?\" > \"%s\"; }%s | progon_progress > \"%s\"" % (
+        status_file(ctx), phase, quote(argv), ctx.exit_file, "".join(" | " + f for f in filters), stream)
 
 REPO_PREFIX = "/work/repo/"
 RANGE_RE = re.compile(r":\d+-\d+$")  # a `file:first-last` target
