@@ -696,6 +696,37 @@ class ExportResultsTest(unittest.TestCase):
         uploads = store.uploads_dir(self.site.root, grant["grant_id"])
         self.assertEqual([p.name for p in uploads.iterdir() if p.name.startswith(".export-")], [])
 
+    def test_a_staging_directory_that_cannot_be_made_fails_the_export_not_the_results(self):
+        def populate(repo, results):
+            (repo / "a.txt").write_bytes(b"a")
+            (results / "report.xml").write_bytes(b"<testsuite/>")
+        refused = mock.patch.object(runs, "_uploads", side_effect=OSError(28, "No space left on device"))
+        code, contents, names, marker, _ = self.run_export(["repo/*.txt"], populate, refused)
+        self.assertEqual(code, 0)
+        self.assertEqual(contents["report.xml"], b"<testsuite/>")
+        self.assertEqual(self.exported(contents), {})
+        self.assertIn("No space left on device", marker["failed"])
+        self.assertEqual(names[-1], ".progon-export/export.json")
+
+    def test_a_staged_copy_of_a_result_that_fails_keeps_the_result_and_fails_the_export(self):
+        def populate(repo, results):
+            (repo / "a.txt").write_bytes(b"a")
+            (results / "report.xml").write_bytes(b"<testsuite/>")
+        real_copy = export.copy_file
+
+        def copy_file(src_fd, staging_fd, name):
+            if name.startswith("r"):  # the copies of results/ files
+                raise OSError(28, "No space left on device")
+            return real_copy(src_fd, staging_fd, name)
+
+        code, contents, names, marker, _ = self.run_export(["repo/*.txt"], populate,
+                                                         mock.patch.object(export, "copy_file", copy_file))
+        self.assertEqual(code, 0)
+        self.assertEqual(contents["report.xml"], b"<testsuite/>")
+        self.assertEqual(self.exported(contents), {})  # what was staged before the failure is left out
+        self.assertIn("No space left on device", marker["failed"])
+        self.assertEqual(names[-1], ".progon-export/export.json")
+
     def test_the_staging_directory_is_removed_after_an_export(self):
         code, _, _, marker, grant = self.run_export(
             ["repo/*.txt"], lambda repo, results: (repo / "a.txt").write_bytes(b"a"))

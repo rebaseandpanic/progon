@@ -993,33 +993,41 @@ def _write_export_archive(ctx, gid, workdir, results_fd, patterns, out):
     whatever goes wrong there only marks the export `failed`, the results/ part stays whole. Step 2 streams results/
     (each file through a staged copy, so one the runner changes meanwhile is listed in `changed`, not padded; the
     run's own results/.progon-export is left out), then the staged files under `.progon-export/repo/...`, and last
-    `.progon-export/export.json`. The staging directory goes in any case. Returns the counts for the grant's events."""
-    staging = _uploads(ctx, gid) / (".export-" + secrets.token_hex(6))
-    staging.mkdir(mode=0o700)
+    `.progon-export/export.json`. The staging directory goes in any case. Returns the counts for the grant's events.
+
+    The ordinary results never depend on the staging directory: when it cannot be made or opened, or a copy into it
+    fails, the export is `failed` (no declared file then: what was staged may be incomplete) and results/ files are
+    read directly as without the key; the marker is still the last member."""
+    job = export.Export(patterns)
+    staging = staging_fd = None
     try:
-        with _open_dir(staging) as staging_fd:
-            job = export.Export(patterns)
-            try:
-                with _open_dir(workdir / "repo") as repo_fd:
-                    job.run(repo_fd, staging_fd)
-            except Exception as exc:  # noqa: BLE001 - step 1 never fails the results (protocol §3)
-                job.failed = "%s: %s" % (exc.__class__.__name__, exc)
-                job.files = []
-            with tarfile.open(fileobj=out, mode="w|gz") as archive:
-                changed = _add_results_staged(archive, results_fd, staging_fd)
-                for name, staged, size in job.files:
-                    _add_staged(archive, staging_fd, staged, name, size)
-                data = (json.dumps(job.marker(changed), sort_keys=True) + "\n").encode()
-                info = tarfile.TarInfo(export.MARKER)
-                info.size = len(data)
-                info.mode = 0o644
-                info.mtime = int(ctx.now())
-                archive.addfile(info, io.BytesIO(data))
-            return "export exported=%d skipped=%d changed=%d limit_hit=%s failed=%s" % (
-                len(job.files), job.skipped_total, len(job.marker(changed)["changed"]), job.limit_hit or "none",
-                "yes" if job.failed else "no")
+        try:
+            staging = _uploads(ctx, gid) / (".export-" + secrets.token_hex(6))
+            staging.mkdir(mode=0o700)
+            staging_fd = os.open(staging, O_DIR)
+            with _open_dir(workdir / "repo") as repo_fd:
+                job.run(repo_fd, staging_fd)
+        except Exception as exc:  # noqa: BLE001 - step 1 never fails the results (protocol §3)
+            job.fail(exc)
+        with tarfile.open(fileobj=out, mode="w|gz") as archive:
+            changed = _add_results_staged(archive, results_fd, staging_fd, job)
+            for name, staged, size in job.files:
+                _add_staged(archive, staging_fd, staged, name, size)
+            data = (json.dumps(job.marker(changed), sort_keys=True) + "\n").encode()
+            info = tarfile.TarInfo(export.MARKER)
+            info.size = len(data)
+            info.mode = 0o644
+            info.mtime = int(ctx.now())
+            archive.addfile(info, io.BytesIO(data))
+        return "export exported=%d skipped=%d changed=%d limit_hit=%s failed=%s" % (
+            len(job.files), job.skipped_total, len(job.marker(changed)["changed"]), job.limit_hit or "none",
+            "yes" if job.failed else "no")
     finally:
-        _remove_tree(staging)
+        if staging_fd is not None:
+            os.close(staging_fd)
+        if staging is not None:
+            with contextlib.suppress(OSError):
+                _remove_tree(staging)
 
 
 def _add_staged(archive, staging_fd, staged, name, size):
@@ -1032,11 +1040,23 @@ def _add_staged(archive, staging_fd, staged, name, size):
         archive.addfile(info, _FixedReader(handle, size))
 
 
-def _add_results_staged(archive, results_fd, staging_fd):
+def _add_results_staged(archive, results_fd, staging_fd, job):
     """results/ into `archive` as `_write_archive` adds it, but each file through a copy in `staging_fd`, and without
-    a top-level `.progon-export`; returns the files that changed while they were copied, as `results/<path>`."""
+    a top-level `.progon-export`; returns the files that changed while they were copied, as `results/<path>`. Without
+    a staging directory (None), or when a copy into it fails (the export of `job` is then failed), a file is read
+    directly, as `_write_archive` does."""
     changed = []
     counter = [0]
+
+    def add_direct(fd, path):
+        os.lseek(fd, 0, os.SEEK_SET)
+        status = os.fstat(fd)
+        with os.fdopen(os.dup(fd), "rb") as handle:
+            info = tarfile.TarInfo(path)
+            info.size = status.st_size
+            info.mode = 0o644
+            info.mtime = int(status.st_mtime)
+            archive.addfile(info, _FixedReader(handle, status.st_size))
 
     def add(dir_fd, relative_base):
         dirs, names = [], []
@@ -1059,15 +1079,25 @@ def _add_results_staged(archive, results_fd, staging_fd):
                 fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=dir_fd)
             except OSError:
                 continue
+            path = str(relative_base / name)
             try:
                 if not stat.S_ISREG(os.fstat(fd).st_mode):
                     continue
+                if staging_fd is None:
+                    add_direct(fd, path)
+                    continue
                 staged = "r%07d" % counter[0]
                 counter[0] += 1
-                size, was_changed = export.copy_file(fd, staging_fd, staged)
+                try:
+                    size, was_changed = export.copy_file(fd, staging_fd, staged)
+                except OSError as exc:
+                    with contextlib.suppress(OSError):
+                        os.unlink(staged, dir_fd=staging_fd)
+                    job.fail(exc)
+                    add_direct(fd, path)
+                    continue
             finally:
                 os.close(fd)
-            path = str(relative_base / name)
             if was_changed:
                 changed.append("results/" + path)
             _add_staged(archive, staging_fd, staged, path, size)

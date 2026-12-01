@@ -129,6 +129,12 @@ class Export:
         if len(self.skipped) < SKIPPED_LISTED:
             self.skipped.append({"path": path, "reason": reason})
 
+    def fail(self, exc):
+        """The export failed (`exc`, the first cause kept): no declared file goes into the archive."""
+        if self.failed is None:
+            self.failed = "%s: %s" % (exc.__class__.__name__, exc)
+        self.files = []
+
     def run(self, repo_fd, staging_fd):
         try:
             self._walk(repo_fd, (), staging_fd)

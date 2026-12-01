@@ -210,8 +210,9 @@ not), 100 000 files, 256 MiB. Reaching one stops the walk: the archive keeps the
 at most 1000; `reason` is `netrc`, `symlink`, `hard link`, `not a regular file` or `unreadable: <error>`),
 `skipped_total`, `changed` (paths, `repo/...` and `results/...`, of files that changed while they were copied:
 what was read is archived, never padded), `limit_hit` (`scan`, `files`, `bytes` or null), `failed` (null, or why
-step 1 failed: then no declared file is in the archive, and `results/` is whole). The `results` call itself does
-not fail for any of these.
+the export failed: step 1, the staging directory that could not be made or opened, or a copy into it that failed;
+then no declared file is in the archive, and `results/` is whole: its files are read directly, as without the
+key). The `results` call itself does not fail for any of these.
 
 Reclaim on release and expiry: when the workdir holds a directory of another uid (left by a
 run container), a helper container from `reclaim_image` (network none, root with CHOWN and
