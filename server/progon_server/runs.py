@@ -40,7 +40,13 @@ DOCKER_SOCKET_MOUNT = CONTAINER_SOCKET
 HOME_IN_CONTAINER = "/work/home"
 NUGET_IN_CONTAINER = "/work/nuget"
 SPEC_KEYS = {"image", "command", "cpu", "memory_mib", "pids_limit", "environment", "network", "broker",
-             "gateway", "relay", "nuget_cache", "timeout_seconds", "network_alias", "buildkit"}
+             "gateway", "relay", "nuget_cache", "timeout_seconds", "network_alias", "buildkit", "export_paths"}
+# `export_paths` (protocol §3): patterns of files under the run's repo/ that `results` adds to the archive.
+EXPORT_PATTERNS_MAX = 64
+EXPORT_PATTERN_LENGTH = 512
+EXPORT_ROOT = "repo"
+# A component of a pattern: literal characters and the wildcards `*` and `?`; `**` stands alone for any directories.
+EXPORT_COMPONENT = re.compile(r"[^/\x00-\x1f\x7f\\\[\]{}]+")
 BUILDKIT_KEYS = {"cpu", "memory_mib"}
 MIN_BUILDKIT_MEMORY_MIB = 256
 ALIAS = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
@@ -551,7 +557,38 @@ def parse_spec(grant, text):
         parsed["network_alias"] = alias
     if buildkit_spec is not None:
         parsed["buildkit"] = buildkit_spec
+    if "export_paths" in spec:
+        # only when given: the fingerprint of a spec without the key stays what an older server recorded
+        parsed["export_paths"] = parse_export_paths(spec["export_paths"])
     return parsed
+
+
+def parse_export_paths(value):
+    """`export_paths`: 0..EXPORT_PATTERNS_MAX patterns, each at most EXPORT_PATTERN_LENGTH characters, relative,
+    starting with `repo/`, of components that are literal names with `*` and `?`, or `**` alone; no `.`, `..`,
+    empty component or other glob syntax. The list as given (order kept: it is part of the fingerprint)."""
+    if not isinstance(value, list):
+        raise ProgonError("invalid_spec", "export_paths must be a list of patterns", {"field": "export_paths"})
+    if len(value) > EXPORT_PATTERNS_MAX:
+        raise ProgonError("invalid_spec", "export_paths takes at most %d patterns" % EXPORT_PATTERNS_MAX,
+                          {"field": "export_paths"})
+    for index, pattern in enumerate(value):
+        field = {"field": "export_paths", "index": index}
+        if not isinstance(pattern, str) or not pattern:
+            raise ProgonError("invalid_spec", "an export path must be a non-empty string", field)
+        if len(pattern) > EXPORT_PATTERN_LENGTH:
+            raise ProgonError("invalid_spec", "an export path is at most %d characters" % EXPORT_PATTERN_LENGTH,
+                              field)
+        parts = pattern.split("/")
+        if parts[0] != EXPORT_ROOT or len(parts) < 2:
+            raise ProgonError("invalid_spec", "an export path must start with %s/" % EXPORT_ROOT, field)
+        for part in parts[1:]:
+            if part in ("", ".", ".."):
+                raise ProgonError("invalid_spec", "an export path has no empty, . or .. component", field)
+            if part != "**" and ("**" in part or not EXPORT_COMPONENT.fullmatch(part)):
+                raise ProgonError("invalid_spec", "an export path component is a name with * and ?, or ** alone",
+                                  field)
+    return list(value)
 
 
 def _parse_buildkit(spec, flags, network):

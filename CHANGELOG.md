@@ -154,6 +154,10 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ## Server
 
+### Unreleased
+
+- Added: the runner spec takes `export_paths`, 0..64 patterns of files under the run's `repo/` (`*`, `?`, `**`; no absolute path, no `..`), checked at `start` (`invalid_spec` with `field` and `index`) and part of the spec's fingerprint; `acquire` answers `features: ["export_paths"]`, fresh and on a replay, so a client knows before `start` whether the server takes the key (protocol 1, additive) (progon-95)
+
 ### 0.7.3 - 2026-11-30
 
 - Fixed: `docker rmi <id>` through the broker (the id in full, with or without `sha256:`, or a prefix of at least 4) of an image the run built, committed or loaded removes it as Docker does, answering `Untagged` for the name the run gave it and `Deleted` when the image is gone; it was refused as `shared_image`, and with `broker_refusal = "fail"` that stopped the run. Like Docker unforced, an image the run sees under several names, or one a container uses, is Docker's 409 conflict and stays; the daemon removes only the grant's own tags, never an image by its id, so nothing another grant or the VM's cache names goes with it; an id of an image that is not the grant's stays refused, as does `force`. (progon-84)

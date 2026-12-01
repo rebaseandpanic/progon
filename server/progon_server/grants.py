@@ -24,6 +24,9 @@ REQUEST_KEY_LIMIT = 256
 TEXT_PATTERN = re.compile(r"[^\x00-\x1f\x7f]+")
 WAITING_STATES = ("offered",)
 STARTED_STATES = ("running", "exited")
+# Optional capabilities announced in every `acquire` reply (protocol §3): `export_paths`, the `start` key whose files
+# the `results` archive carries under `.progon-export/`.
+FEATURES = ("export_paths",)
 
 
 # ---- helpers ----------------------------------------------------------------
@@ -223,8 +226,10 @@ def _make(ctx, gid, owner, project, task, requested, key_hash, fingerprint):
 
 
 def _acquire_result(grant, token):
+    # `features` names the optional protocol capabilities of this server (protocol §3), so a client knows before
+    # `start` whether a key it would send is understood; a server without the field has none of them.
     return {"grant_id": grant["grant_id"], "token": token, "workdir": grant["workdir"],
-            "activation_deadline": grant["activation_deadline"]}
+            "activation_deadline": grant["activation_deadline"], "features": list(FEATURES)}
 
 
 # ---- authentication, reconcile, deadlines ---------------------------------------
