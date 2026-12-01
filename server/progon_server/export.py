@@ -74,37 +74,61 @@ def may_hold(pattern, directory):
     return fnmatch.fnmatchcase(directory[0], pattern[0]) and may_hold(pattern[1:], directory[1:])
 
 
+class StagingError(OSError):
+    """A failure of the server's own staging copy (not of the file read): the export fails."""
+
+
 def write_all(fd, data):
     """Write all of `data`: os.write may take fewer bytes than given; a write that takes none is an error."""
     view = memoryview(data)
     while view:
         written = os.write(fd, view)
         if written <= 0:
-            raise OSError(errno.EIO, "a write of the staged copy took no byte")
+            raise StagingError(errno.EIO, "a write of the staged copy took no byte")
         view = view[written:]
 
 
-def copy_file(src_fd, staging_fd, name):
-    """Copy the open regular file `src_fd` into `name` below `staging_fd`: (bytes copied, changed). At most the size
-    the file had when it was opened; changed when its size or mtime differs after the copy or it gave fewer bytes."""
-    before = os.fstat(src_fd)
+def copy_file(src_fd, staging_fd, name, before=None):
+    """Copy the open regular file `src_fd` into `name` below `staging_fd`: (bytes copied, changed). `before` is the
+    file's status when it was checked (its fstat now when None): at most that size is read, so a file that grows
+    afterwards takes no more of a budget than was granted. Changed: fewer bytes than that, or a size, mtime, ctime or
+    link count that differs after the copy. A failure of the staging side raises StagingError."""
+    before = before or os.fstat(src_fd)
     copied = 0
-    out = os.open(name, O_COPY, 0o600, dir_fd=staging_fd)
+    try:
+        out = os.open(name, O_COPY, 0o600, dir_fd=staging_fd)
+    except OSError as exc:
+        raise StagingError(exc.errno, "the staged copy cannot be made: %s" % exc.strerror) from exc
     try:
         while copied < before.st_size:
             data = os.read(src_fd, min(CHUNK, before.st_size - copied))
             if not data:
                 break
-            write_all(out, data)
+            try:
+                write_all(out, data)
+            except StagingError:
+                raise
+            except OSError as exc:
+                raise StagingError(exc.errno, "a write of the staged copy failed: %s" % exc.strerror) from exc
             copied += len(data)
         if os.fstat(out).st_size != copied:
-            raise OSError(errno.EIO, "the staged copy has %d bytes, not %d" % (os.fstat(out).st_size, copied))
+            raise StagingError(errno.EIO, "the staged copy has %d bytes, not %d" % (os.fstat(out).st_size, copied))
     finally:
         os.close(out)
     after = os.fstat(src_fd)
-    changed = (copied != before.st_size or after.st_size != before.st_size
-               or after.st_mtime_ns != before.st_mtime_ns)
+    changed = (copied != before.st_size or after.st_size != before.st_size or after.st_mtime_ns != before.st_mtime_ns
+               or after.st_ctime_ns != before.st_ctime_ns or after.st_nlink != before.st_nlink)
     return copied, changed
+
+
+def same_file(dir_fd, name, fd):
+    """Whether `name` below `dir_fd` is still the file open as `fd` (not replaced or removed meanwhile)."""
+    try:
+        here = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+    except OSError:
+        return False
+    opened = os.fstat(fd)
+    return (here.st_dev, here.st_ino) == (opened.st_dev, opened.st_ino)
 
 
 class Export:
@@ -226,7 +250,9 @@ class Export:
                 raise LimitHit("bytes")
             staged = "f%07d" % len(self.files)
             try:
-                size, changed = copy_file(fd, staging_fd, staged)
+                size, changed = copy_file(fd, staging_fd, staged, status)
+            except StagingError:
+                raise  # the server's side: the export fails
             except OSError as exc:
                 with contextlib.suppress(OSError):
                     os.unlink(staged, dir_fd=staging_fd)
@@ -234,7 +260,7 @@ class Export:
                 return
             self.bytes += size
             self.files.append((PREFIX + "/" + path, staged, size))
-            if changed:
+            if changed or not same_file(dir_fd, name, fd):
                 self.changed.append(path)
         finally:
             os.close(fd)

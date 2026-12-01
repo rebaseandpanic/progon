@@ -853,6 +853,57 @@ class ExportResultsTest(unittest.TestCase):
         self.assertEqual(contents["report.xml"], data)
         self.assertEqual((marker["changed"], marker["failed"]), ([], None))
 
+    def test_a_file_that_grows_after_its_budget_check_takes_no_more_than_was_granted(self):
+        def populate(repo, results):
+            (repo / "grow.txt").write_bytes(b"x" * 1000)
+
+        real_fstat = os.fstat
+        seen = []
+
+        def fstat(fd):
+            try:
+                target = os.readlink("/proc/self/fd/%d" % fd)
+            except OSError:
+                target = ""
+            if target.endswith("/repo/grow.txt"):
+                seen.append(fd)
+                if len(seen) == 2:  # after the budget check: the runner appends to the file
+                    with open(target, "ab") as handle:
+                        handle.write(b"y" * 1000)
+            return real_fstat(fd)
+
+        limits = mock.patch.object(export, "LIMITS", export.Limits(scan=100, files=100, bytes=1000))
+        with limits:
+            code, contents, _, marker, _ = self.run_export(["repo/*.txt"], populate, mock.patch("os.fstat", fstat))
+        self.assertEqual(code, 0)
+        self.assertEqual(contents[".progon-export/repo/grow.txt"], b"x" * 1000)
+        self.assertEqual(marker["changed"], ["repo/grow.txt"])
+
+    def test_a_file_replaced_while_it_is_copied_is_changed(self):
+        def populate(repo, results):
+            (repo / "swap.txt").write_bytes(b"x" * 100)
+
+        real_read = os.read
+        replaced = []
+
+        def read(fd, count):
+            try:
+                target = os.readlink("/proc/self/fd/%d" % fd)
+            except OSError:
+                target = ""
+            if target.endswith("/repo/swap.txt") and not replaced:
+                replaced.append(target)
+                fresh = target + ".new"
+                with open(fresh, "wb") as handle:
+                    handle.write(b"y" * 100)
+                os.rename(fresh, target)  # same size, a new inode under the same name
+            return real_read(fd, count)
+
+        code, _, _, marker, _ = self.run_export(["repo/*.txt"], populate, mock.patch("os.read", read))
+        self.assertEqual(code, 0)
+        self.assertTrue(replaced)
+        self.assertEqual(marker["changed"], ["repo/swap.txt"])
+
     def test_the_runs_own_progon_export_is_not_archived_and_the_marker_comes_last(self):
         def populate(repo, results):
             (repo / "a.txt").write_bytes(b"a")

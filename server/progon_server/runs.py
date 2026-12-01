@@ -1090,6 +1090,7 @@ def _add_results_staged(archive, results_fd, staging_fd, job):
                 counter[0] += 1
                 try:
                     size, was_changed = export.copy_file(fd, staging_fd, staged)
+                    was_changed = was_changed or not export.same_file(dir_fd, name, fd)
                 except OSError as exc:
                     with contextlib.suppress(OSError):
                         os.unlink(staged, dir_fd=staging_fd)

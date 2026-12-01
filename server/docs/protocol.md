@@ -196,7 +196,9 @@ Declared exports (`results` of a run started with `export_paths`), in two steps:
    below its parent with `O_NOFOLLOW|O_DIRECTORY`, entries listed on it (`os.scandir`), a directory entered only
    when a pattern can match below it. A file matching a pattern is taken when it opens with `O_NOFOLLOW` as a
    regular file with a single link and is not named `.netrc`; it is copied into `state/uploads/<gid>/.export-*`
-   (never mounted), at most the size it had when opened, and its size and mtime are compared after the copy.
+   (never mounted), at most the size it had when its budget was checked; after the copy its size, mtime, ctime
+   and link count are compared with that check, and its name must still be the file copied: any difference lists
+   it in `changed`.
    Nothing outside `repo/` is reached: not the `.owner` marker, `home/` or the runner's other directories.
 2. The archive: `results/` as without the key, except that the run's own `results/.progon-export` is left out
    and every file goes through a copy too; then the copies under `.progon-export/repo/<path>`; then, as the last
