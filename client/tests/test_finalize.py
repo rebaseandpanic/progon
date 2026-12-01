@@ -284,6 +284,25 @@ class FinalizeTest(unittest.TestCase):
         line = next(l for l in summary_lines(report)[0] if l.startswith("mutation:"))
         self.assertIn("done 3 of 8", line)
 
+    def test_the_counter_keeps_what_the_adapter_found_out(self):
+        class Diagnosed(MutationAdapter):
+            name = "fake"
+            default_install = ""
+
+            def collect(self, report_dir, options, selection, export=None):
+                return [], [], model.new_mutation("fake", [], model.NONE, "per-mutant", unbound_signal=True,
+                                                  unreadable=2, bound_kernel_oom=1, incomplete_reason="cut off")
+
+        self.summary(run_state="timeout", container_exit=143, stop_confirmed=True)
+        self.stages(("test", "start", "", "1"), done=False)
+        (self.run_dir / "results" / "progon" / "mutants.tsv").write_text("3\t8\t1\n")
+        report = model.new_report({"run_id": "demo-mutation-1", "project": "demo", "kind": "mutation", "seconds": 60})
+        _finalize(report, self.run_dir, PLAN, Diagnosed(), self.outcome, False, None, None)
+        mutation = report["mutation"]
+        self.assertEqual((mutation["completeness"], mutation["done"]), ("counter", 3))
+        self.assertEqual((mutation["unbound_signal"], mutation["unreadable"], mutation["bound_kernel_oom"],
+                          mutation["incomplete_reason"]), (True, 2, 1, "cut off"))
+
     def test_a_run_that_died_with_no_result_at_all_has_data_none_and_keeps_its_failed_stage(self):
         class Nothing(MutationAdapter):
             name = "fake"
