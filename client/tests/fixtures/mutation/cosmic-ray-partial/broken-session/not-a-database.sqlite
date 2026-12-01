@@ -1,0 +1,34 @@
+{"event": "start", "job": "baseline", "oom_kill": 0, "pgid": 50, "pid": 50, "sid": 50, "t": 1796090722.891}
+{"child": 51, "event": "spawn", "job": "baseline", "t": 1796090722.891}
+{"event": "end", "job": "baseline", "oom_kill": 0, "oom_kill_before": 0, "returncode": 0, "signal": null, "t": 1796090723.328}
+{"event": "start", "job": "ddafdf33787e40d2a471da3e4a4a0e19", "oom_kill": 0, "pgid": 59, "pid": 59, "sid": 59, "t": 1796090725.48}
+{"child": 60, "event": "spawn", "job": "ddafdf33787e40d2a471da3e4a4a0e19", "t": 1796090725.482}
+{"event": "end", "job": "ddafdf33787e40d2a471da3e4a4a0e19", "oom_kill": 0, "oom_kill_before": 0, "returncode": -9, "signal": 9, "t": 1796090725.87}
+{"event": "start", "job": "8d186f8b6c46444693e489713c4a13b9", "oom_kill": 0, "pgid": 61, "pid": 61, "sid": 61, "t": 1796090725.965}
+{"child": 62, "event": "spawn", "job": "8d186f8b6c46444693e489713c4a13b9", "t": 1796090725.966}
+{"event": "end", "job": "8d186f8b6c46444693e489713c4a13b9", "oom_kill": 0, "oom_kill_before": 0, "returncode": 1, "signal": null, "t": 1796090726.399}
+{"event": "start", "job": "412fc51e951f42c48de906b69dac7ca1", "oom_kill": 0, "pgid": 63, "pid": 63, "sid": 63, "t": 1796090726.482}
+{"child": 64, "event": "spawn", "job": "412fc51e951f42c48de906b69dac7ca1", "t": 1796090726.483}
+{"event": "end", "job": "412fc51e951f42c48de906b69dac7ca1", "oom_kill": 0, "oom_kill_before": 0, "returncode": 1, "signal": null, "t": 1796090726.911}
+{"event": "start", "job": "a4eb40e3721a46d6b6dfdfecbd996a46", "oom_kill": 0, "pgid": 65, "pid": 65, "sid": 65, "t": 1796090726.997}
+{"child": 71, "event": "spawn", "job": "a4eb40e3721a46d6b6dfdfecbd996a46", "t": 1796090726.997}
+{"event": "end", "job": "a4eb40e3721a46d6b6dfdfecbd996a46", "oom_kill": 0, "oom_kill_before": 0, "returncode": 1, "signal": null, "t": 1796090727.43}
+{"event": "start", "job": "3d972263b0d04bcaa58aa0dbd1e0879e", "oom_kill": 0, "pgid": 72, "pid": 72, "sid": 72, "t": 1796090727.518}
+{"child": 73, "event": "spawn", "job": "3d972263b0d04bcaa58aa0dbd1e0879e", "t": 1796090727.519}
+{"event": "end", "job": "3d972263b0d04bcaa58aa0dbd1e0879e", "oom_kill": 0, "oom_kill_before": 0, "returncode": 0, "signal": null, "t": 1796090727.943}
+{"event": "start", "job": "74cef66940cd409b85ef2d677f4d7854", "oom_kill": 0, "pgid": 74, "pid": 74, "sid": 74, "t": 1796090728.025}
+{"child": 75, "event": "spawn", "job": "74cef66940cd409b85ef2d677f4d7854", "t": 1796090728.026}
+{"event": "end", "job": "74cef66940cd409b85ef2d677f4d7854", "oom_kill": 0, "oom_kill_before": 0, "returncode": 1, "signal": null, "t": 1796090728.456}
+{"event": "start", "job": "e9b2791a99fd49d791275dd7bd7200e0", "oom_kill": 0, "pgid": 76, "pid": 76, "sid": 76, "t": 1796090728.541}
+{"child": 77, "event": "spawn", "job": "e9b2791a99fd49d791275dd7bd7200e0", "t": 1796090728.541}
+{"event": "end", "job": "e9b2791a99fd49d791275dd7bd7200e0", "oom_kill": 0, "oom_kill_before": 0, "returncode": 1, "signal": null, "t": 1796090728.984}
+{"event": "start", "job": "b3be4f2208864b60a0a82686fdffa2ac", "oom_kill": 0, "pgid": 78, "pid": 78, "sid": 78, "t": 1796090729.072}
+{"child": 79, "event": "spawn", "job": "b3be4f2208864b60a0a82686fdffa2ac", "t": 1796090729.073}
+{"event": "end", "job": "b3be4f2208864b60a0a82686fdffa2ac", "oom_kill": 0, "oom_kill_before": 0, "returncode": 0, "signal": null, "t": 1796090729.527}
+{"event": "start", "job": "dee99535e15a448aaf93eddc9868b8c2", "oom_kill": 0, "pgid": 80, "pid": 80, "sid": 80, "t": 1796090729.61}
+{"child": 81, "event": "spawn", "job": "dee99535e15a448aaf93eddc9868b8c2", "t": 1796090729.611}
+{"event": "end", "job": "dee99535e15a448aaf93eddc9868b8c2", "oom_kill": 0, "oom_kill_before": 0, "returncode": 1, "signal": null, "t": 1796090730.057}
+{"event": "start", "job": "4b2978475ded4aa3b30d267dfe8d82f5", "oom_kill": 0, "pgid": 82, "pid": 82, "sid": 82, "t": 1796090730.14}
+{"child": 83, "event": "spawn", "job": "4b2978475ded4aa3b30d267dfe8d82f5", "t": 1796090730.141}
+{"event": "end", "job": "4b2978475ded4aa3b30d267dfe8d82f5", "oom_kill": 0, "oom_kill_before": 0, "returncode": 1, "signal": null, "t": 1796090730.58}
+{"event

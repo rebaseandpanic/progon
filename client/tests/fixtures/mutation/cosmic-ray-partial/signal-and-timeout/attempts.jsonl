@@ -1,0 +1,191 @@
+{"event": "start", "job": "baseline", "oom_kill": 0, "pgid": 50, "pid": 50, "sid": 50, "t": 1796090722.891}
+{"child": 51, "event": "spawn", "job": "baseline", "t": 1796090722.891}
+{"event": "end", "job": "baseline", "oom_kill": 0, "oom_kill_before": 0, "returncode": 0, "signal": null, "t": 1796090723.328}
+{"event": "start", "job": "ddafdf33787e40d2a471da3e4a4a0e19", "oom_kill": 0, "pgid": 59, "pid": 59, "sid": 59, "t": 1796090725.48}
+{"child": 60, "event": "spawn", "job": "ddafdf33787e40d2a471da3e4a4a0e19", "t": 1796090725.482}
+{"event": "end", "job": "ddafdf33787e40d2a471da3e4a4a0e19", "oom_kill": 0, "oom_kill_before": 0, "returncode": -9, "signal": 9, "t": 1796090725.87}
+{"event": "start", "job": "8d186f8b6c46444693e489713c4a13b9", "oom_kill": 0, "pgid": 61, "pid": 61, "sid": 61, "t": 1796090725.965}
+{"child": 62, "event": "spawn", "job": "8d186f8b6c46444693e489713c4a13b9", "t": 1796090725.966}
+{"event": "end", "job": "8d186f8b6c46444693e489713c4a13b9", "oom_kill": 0, "oom_kill_before": 0, "returncode": 1, "signal": null, "t": 1796090726.399}
+{"event": "start", "job": "412fc51e951f42c48de906b69dac7ca1", "oom_kill": 0, "pgid": 63, "pid": 63, "sid": 63, "t": 1796090726.482}
+{"child": 64, "event": "spawn", "job": "412fc51e951f42c48de906b69dac7ca1", "t": 1796090726.483}
+{"event": "end", "job": "412fc51e951f42c48de906b69dac7ca1", "oom_kill": 0, "oom_kill_before": 0, "returncode": 1, "signal": null, "t": 1796090726.911}
+{"event": "start", "job": "a4eb40e3721a46d6b6dfdfecbd996a46", "oom_kill": 0, "pgid": 65, "pid": 65, "sid": 65, "t": 1796090726.997}
+{"child": 71, "event": "spawn", "job": "a4eb40e3721a46d6b6dfdfecbd996a46", "t": 1796090726.997}
+{"event": "end", "job": "a4eb40e3721a46d6b6dfdfecbd996a46", "oom_kill": 0, "oom_kill_before": 0, "returncode": 1, "signal": null, "t": 1796090727.43}
+{"event": "start", "job": "3d972263b0d04bcaa58aa0dbd1e0879e", "oom_kill": 0, "pgid": 72, "pid": 72, "sid": 72, "t": 1796090727.518}
+{"child": 73, "event": "spawn", "job": "3d972263b0d04bcaa58aa0dbd1e0879e", "t": 1796090727.519}
+{"event": "end", "job": "3d972263b0d04bcaa58aa0dbd1e0879e", "oom_kill": 0, "oom_kill_before": 0, "returncode": 0, "signal": null, "t": 1796090727.943}
+{"event": "start", "job": "74cef66940cd409b85ef2d677f4d7854", "oom_kill": 0, "pgid": 74, "pid": 74, "sid": 74, "t": 1796090728.025}
+{"child": 75, "event": "spawn", "job": "74cef66940cd409b85ef2d677f4d7854", "t": 1796090728.026}
+{"event": "end", "job": "74cef66940cd409b85ef2d677f4d7854", "oom_kill": 0, "oom_kill_before": 0, "returncode": 1, "signal": null, "t": 1796090728.456}
+{"event": "start", "job": "e9b2791a99fd49d791275dd7bd7200e0", "oom_kill": 0, "pgid": 76, "pid": 76, "sid": 76, "t": 1796090728.541}
+{"child": 77, "event": "spawn", "job": "e9b2791a99fd49d791275dd7bd7200e0", "t": 1796090728.541}
+{"event": "end", "job": "e9b2791a99fd49d791275dd7bd7200e0", "oom_kill": 0, "oom_kill_before": 0, "returncode": 1, "signal": null, "t": 1796090728.984}
+{"event": "start", "job": "b3be4f2208864b60a0a82686fdffa2ac", "oom_kill": 0, "pgid": 78, "pid": 78, "sid": 78, "t": 1796090729.072}
+{"child": 79, "event": "spawn", "job": "b3be4f2208864b60a0a82686fdffa2ac", "t": 1796090729.073}
+{"event": "end", "job": "b3be4f2208864b60a0a82686fdffa2ac", "oom_kill": 0, "oom_kill_before": 0, "returncode": 0, "signal": null, "t": 1796090729.527}
+{"event": "start", "job": "dee99535e15a448aaf93eddc9868b8c2", "oom_kill": 0, "pgid": 80, "pid": 80, "sid": 80, "t": 1796090729.61}
+{"child": 81, "event": "spawn", "job": "dee99535e15a448aaf93eddc9868b8c2", "t": 1796090729.611}
+{"event": "end", "job": "dee99535e15a448aaf93eddc9868b8c2", "oom_kill": 0, "oom_kill_before": 0, "returncode": 1, "signal": null, "t": 1796090730.057}
+{"event": "start", "job": "4b2978475ded4aa3b30d267dfe8d82f5", "oom_kill": 0, "pgid": 82, "pid": 82, "sid": 82, "t": 1796090730.14}
+{"child": 83, "event": "spawn", "job": "4b2978475ded4aa3b30d267dfe8d82f5", "t": 1796090730.141}
+{"event": "end", "job": "4b2978475ded4aa3b30d267dfe8d82f5", "oom_kill": 0, "oom_kill_before": 0, "returncode": 1, "signal": null, "t": 1796090730.58}
+{"event": "start", "job": "031f1173c52d44d49d9291042b4441c1", "oom_kill": 0, "pgid": 84, "pid": 84, "sid": 84, "t": 1796090730.667}
+{"child": 85, "event": "spawn", "job": "031f1173c52d44d49d9291042b4441c1", "t": 1796090730.668}
+{"event": "end", "job": "031f1173c52d44d49d9291042b4441c1", "oom_kill": 0, "oom_kill_before": 0, "returncode": 1, "signal": null, "t": 1796090731.114}
+{"event": "start", "job": "09d0de6ce5054d5f94fcee135c9f4bdc", "oom_kill": 0, "pgid": 86, "pid": 86, "sid": 86, "t": 1796090731.201}
+{"child": 87, "event": "spawn", "job": "09d0de6ce5054d5f94fcee135c9f4bdc", "t": 1796090731.201}
+{"event": "end", "job": "09d0de6ce5054d5f94fcee135c9f4bdc", "oom_kill": 0, "oom_kill_before": 0, "returncode": 0, "signal": null, "t": 1796090731.648}
+{"event": "start", "job": "f979a1b409aa4120a6cca31c4c815132", "oom_kill": 0, "pgid": 88, "pid": 88, "sid": 88, "t": 1796090731.73}
+{"child": 89, "event": "spawn", "job": "f979a1b409aa4120a6cca31c4c815132", "t": 1796090731.731}
+{"event": "end", "job": "f979a1b409aa4120a6cca31c4c815132", "oom_kill": 0, "oom_kill_before": 0, "returncode": 1, "signal": null, "t": 1796090732.172}
+{"event": "start", "job": "92e13e9f5a774f49971d254bd403b097", "oom_kill": 0, "pgid": 95, "pid": 95, "sid": 95, "t": 1796090732.255}
+{"child": 96, "event": "spawn", "job": "92e13e9f5a774f49971d254bd403b097", "t": 1796090732.255}
+{"event": "end", "job": "92e13e9f5a774f49971d254bd403b097", "oom_kill": 0, "oom_kill_before": 0, "returncode": 1, "signal": null, "t": 1796090732.693}
+{"event": "start", "job": "84b61d8c199947a786d71f66a079ffdb", "oom_kill": 0, "pgid": 97, "pid": 97, "sid": 97, "t": 1796090732.776}
+{"child": 98, "event": "spawn", "job": "84b61d8c199947a786d71f66a079ffdb", "t": 1796090732.777}
+{"event": "end", "job": "84b61d8c199947a786d71f66a079ffdb", "oom_kill": 0, "oom_kill_before": 0, "returncode": 1, "signal": null, "t": 1796090733.208}
+{"event": "start", "job": "be7e7586c53d41b48168dc55f7c59574", "oom_kill": 0, "pgid": 99, "pid": 99, "sid": 99, "t": 1796090733.292}
+{"child": 100, "event": "spawn", "job": "be7e7586c53d41b48168dc55f7c59574", "t": 1796090733.293}
+{"event": "end", "job": "be7e7586c53d41b48168dc55f7c59574", "oom_kill": 0, "oom_kill_before": 0, "returncode": 1, "signal": null, "t": 1796090733.73}
+{"event": "start", "job": "2e29448fa02d4b88809ddfc1140a0b1a", "oom_kill": 0, "pgid": 101, "pid": 101, "sid": 101, "t": 1796090733.815}
+{"child": 102, "event": "spawn", "job": "2e29448fa02d4b88809ddfc1140a0b1a", "t": 1796090733.816}
+{"event": "end", "job": "2e29448fa02d4b88809ddfc1140a0b1a", "oom_kill": 0, "oom_kill_before": 0, "returncode": 1, "signal": null, "t": 1796090734.244}
+{"event": "start", "job": "2dfe0f63c0234b3d8ee52ec32cd13265", "oom_kill": 0, "pgid": 103, "pid": 103, "sid": 103, "t": 1796090734.326}
+{"child": 104, "event": "spawn", "job": "2dfe0f63c0234b3d8ee52ec32cd13265", "t": 1796090734.326}
+{"event": "end", "job": "2dfe0f63c0234b3d8ee52ec32cd13265", "oom_kill": 0, "oom_kill_before": 0, "returncode": 1, "signal": null, "t": 1796090734.758}
+{"event": "start", "job": "1e8d4382da9249ecbf31ea0a75890212", "oom_kill": 0, "pgid": 105, "pid": 105, "sid": 105, "t": 1796090734.843}
+{"child": 106, "event": "spawn", "job": "1e8d4382da9249ecbf31ea0a75890212", "t": 1796090734.844}
+{"event": "end", "job": "1e8d4382da9249ecbf31ea0a75890212", "oom_kill": 0, "oom_kill_before": 0, "returncode": 0, "signal": null, "t": 1796090735.262}
+{"event": "start", "job": "d3699cc47fd349a7b64b26cf03e1eab8", "oom_kill": 0, "pgid": 107, "pid": 107, "sid": 107, "t": 1796090735.346}
+{"child": 108, "event": "spawn", "job": "d3699cc47fd349a7b64b26cf03e1eab8", "t": 1796090735.347}
+{"event": "end", "job": "d3699cc47fd349a7b64b26cf03e1eab8", "oom_kill": 0, "oom_kill_before": 0, "returncode": 1, "signal": null, "t": 1796090735.778}
+{"event": "start", "job": "549244bc1c004e2e9e8f11243e24847c", "oom_kill": 0, "pgid": 109, "pid": 109, "sid": 109, "t": 1796090735.864}
+{"child": 110, "event": "spawn", "job": "549244bc1c004e2e9e8f11243e24847c", "t": 1796090735.865}
+{"event": "end", "job": "549244bc1c004e2e9e8f11243e24847c", "oom_kill": 0, "oom_kill_before": 0, "returncode": 1, "signal": null, "t": 1796090736.294}
+{"event": "start", "job": "9baf0712f91b4d7f806fc3c1944cb3d6", "oom_kill": 0, "pgid": 111, "pid": 111, "sid": 111, "t": 1796090736.378}
+{"child": 112, "event": "spawn", "job": "9baf0712f91b4d7f806fc3c1944cb3d6", "t": 1796090736.379}
+{"event": "end", "job": "9baf0712f91b4d7f806fc3c1944cb3d6", "oom_kill": 0, "oom_kill_before": 0, "returncode": 1, "signal": null, "t": 1796090736.811}
+{"event": "start", "job": "ad3d0c3bc31d4c32b8a4828ae8f903e9", "oom_kill": 0, "pgid": 113, "pid": 113, "sid": 113, "t": 1796090736.898}
+{"child": 114, "event": "spawn", "job": "ad3d0c3bc31d4c32b8a4828ae8f903e9", "t": 1796090736.898}
+{"event": "end", "job": "ad3d0c3bc31d4c32b8a4828ae8f903e9", "oom_kill": 0, "oom_kill_before": 0, "returncode": 1, "signal": null, "t": 1796090737.327}
+{"event": "start", "job": "d829d89cd2c34f9ab048badb08761990", "oom_kill": 0, "pgid": 120, "pid": 120, "sid": 120, "t": 1796090737.409}
+{"child": 121, "event": "spawn", "job": "d829d89cd2c34f9ab048badb08761990", "t": 1796090737.41}
+{"event": "end", "job": "d829d89cd2c34f9ab048badb08761990", "oom_kill": 0, "oom_kill_before": 0, "returncode": 0, "signal": null, "t": 1796090737.837}
+{"event": "start", "job": "1c9b593321e747c482df554d873ee321", "oom_kill": 0, "pgid": 122, "pid": 122, "sid": 122, "t": 1796090737.919}
+{"child": 123, "event": "spawn", "job": "1c9b593321e747c482df554d873ee321", "t": 1796090737.92}
+{"event": "end", "job": "1c9b593321e747c482df554d873ee321", "oom_kill": 0, "oom_kill_before": 0, "returncode": 0, "signal": null, "t": 1796090738.34}
+{"event": "start", "job": "93fe98cc067a42bcb05fffb2774693ae", "oom_kill": 0, "pgid": 124, "pid": 124, "sid": 124, "t": 1796090738.422}
+{"child": 125, "event": "spawn", "job": "93fe98cc067a42bcb05fffb2774693ae", "t": 1796090738.422}
+{"event": "end", "job": "93fe98cc067a42bcb05fffb2774693ae", "oom_kill": 0, "oom_kill_before": 0, "returncode": 1, "signal": null, "t": 1796090738.86}
+{"event": "start", "job": "9e73d5e1da384fc983495d7c8932f787", "oom_kill": 0, "pgid": 126, "pid": 126, "sid": 126, "t": 1796090738.944}
+{"child": 127, "event": "spawn", "job": "9e73d5e1da384fc983495d7c8932f787", "t": 1796090738.945}
+{"event": "end", "job": "9e73d5e1da384fc983495d7c8932f787", "oom_kill": 0, "oom_kill_before": 0, "returncode": 0, "signal": null, "t": 1796090739.365}
+{"event": "start", "job": "37aa8572830c46a5be2676aa3bcead32", "oom_kill": 0, "pgid": 128, "pid": 128, "sid": 128, "t": 1796090739.447}
+{"child": 129, "event": "spawn", "job": "37aa8572830c46a5be2676aa3bcead32", "t": 1796090739.448}
+{"event": "end", "job": "37aa8572830c46a5be2676aa3bcead32", "oom_kill": 0, "oom_kill_before": 0, "returncode": 0, "signal": null, "t": 1796090739.886}
+{"event": "start", "job": "5a77bb1642c747d585d48e68031b3897", "oom_kill": 0, "pgid": 130, "pid": 130, "sid": 130, "t": 1796090739.971}
+{"child": 131, "event": "spawn", "job": "5a77bb1642c747d585d48e68031b3897", "t": 1796090739.972}
+{"event": "end", "job": "5a77bb1642c747d585d48e68031b3897", "oom_kill": 0, "oom_kill_before": 0, "returncode": 1, "signal": null, "t": 1796090740.405}
+{"event": "start", "job": "352f75fc710f4344af61a3cd04007684", "oom_kill": 0, "pgid": 132, "pid": 132, "sid": 132, "t": 1796090740.487}
+{"child": 133, "event": "spawn", "job": "352f75fc710f4344af61a3cd04007684", "t": 1796090740.488}
+{"event": "end", "job": "352f75fc710f4344af61a3cd04007684", "oom_kill": 0, "oom_kill_before": 0, "returncode": 1, "signal": null, "t": 1796090740.926}
+{"event": "start", "job": "6afd78b4c7db43f5a650edf51d1fa951", "oom_kill": 0, "pgid": 134, "pid": 134, "sid": 134, "t": 1796090741.01}
+{"child": 135, "event": "spawn", "job": "6afd78b4c7db43f5a650edf51d1fa951", "t": 1796090741.011}
+{"event": "end", "job": "6afd78b4c7db43f5a650edf51d1fa951", "oom_kill": 0, "oom_kill_before": 0, "returncode": 0, "signal": null, "t": 1796090741.433}
+{"event": "start", "job": "c64798e7981d49508a6544921b34a4c6", "oom_kill": 0, "pgid": 136, "pid": 136, "sid": 136, "t": 1796090741.517}
+{"child": 137, "event": "spawn", "job": "c64798e7981d49508a6544921b34a4c6", "t": 1796090741.518}
+{"event": "end", "job": "c64798e7981d49508a6544921b34a4c6", "oom_kill": 0, "oom_kill_before": 0, "returncode": 1, "signal": null, "t": 1796090741.956}
+{"event": "start", "job": "c7f80f8f0c56433f997d480661ba75bf", "oom_kill": 0, "pgid": 138, "pid": 138, "sid": 138, "t": 1796090742.041}
+{"child": 144, "event": "spawn", "job": "c7f80f8f0c56433f997d480661ba75bf", "t": 1796090742.042}
+{"event": "end", "job": "c7f80f8f0c56433f997d480661ba75bf", "oom_kill": 0, "oom_kill_before": 0, "returncode": 1, "signal": null, "t": 1796090742.465}
+{"event": "start", "job": "7547ee71f75a49beb78addc90a76da1b", "oom_kill": 0, "pgid": 145, "pid": 145, "sid": 145, "t": 1796090742.548}
+{"child": 146, "event": "spawn", "job": "7547ee71f75a49beb78addc90a76da1b", "t": 1796090742.549}
+{"event": "end", "job": "7547ee71f75a49beb78addc90a76da1b", "oom_kill": 0, "oom_kill_before": 0, "returncode": 1, "signal": null, "t": 1796090742.976}
+{"event": "start", "job": "ac404546427f4bc4b2067771f7f2669f", "oom_kill": 0, "pgid": 147, "pid": 147, "sid": 147, "t": 1796090743.058}
+{"child": 148, "event": "spawn", "job": "ac404546427f4bc4b2067771f7f2669f", "t": 1796090743.059}
+{"event": "end", "job": "ac404546427f4bc4b2067771f7f2669f", "oom_kill": 0, "oom_kill_before": 0, "returncode": 1, "signal": null, "t": 1796090743.481}
+{"event": "start", "job": "7c0483fb75ef4e9ab8972111cc460e6d", "oom_kill": 0, "pgid": 149, "pid": 149, "sid": 149, "t": 1796090743.564}
+{"child": 150, "event": "spawn", "job": "7c0483fb75ef4e9ab8972111cc460e6d", "t": 1796090743.565}
+{"event": "end", "job": "7c0483fb75ef4e9ab8972111cc460e6d", "oom_kill": 0, "oom_kill_before": 0, "returncode": 1, "signal": null, "t": 1796090743.993}
+{"event": "start", "job": "65d1f22f75d04364a02825abcd6652d6", "oom_kill": 0, "pgid": 151, "pid": 151, "sid": 151, "t": 1796090744.077}
+{"child": 152, "event": "spawn", "job": "65d1f22f75d04364a02825abcd6652d6", "t": 1796090744.078}
+{"event": "end", "job": "65d1f22f75d04364a02825abcd6652d6", "oom_kill": 0, "oom_kill_before": 0, "returncode": 1, "signal": null, "t": 1796090744.504}
+{"event": "start", "job": "d1c520c08c2340249d5af31647c21d0e", "oom_kill": 0, "pgid": 153, "pid": 153, "sid": 153, "t": 1796090744.587}
+{"child": 154, "event": "spawn", "job": "d1c520c08c2340249d5af31647c21d0e", "t": 1796090744.587}
+{"event": "end", "job": "d1c520c08c2340249d5af31647c21d0e", "oom_kill": 0, "oom_kill_before": 0, "returncode": 1, "signal": null, "t": 1796090745.031}
+{"event": "start", "job": "2f627e59920143dd84f2ed766e9e494b", "oom_kill": 0, "pgid": 155, "pid": 155, "sid": 155, "t": 1796090745.113}
+{"child": 156, "event": "spawn", "job": "2f627e59920143dd84f2ed766e9e494b", "t": 1796090745.114}
+{"event": "end", "job": "2f627e59920143dd84f2ed766e9e494b", "oom_kill": 0, "oom_kill_before": 0, "returncode": 1, "signal": null, "t": 1796090745.549}
+{"event": "start", "job": "6ade0d87a1f8436f96f7dfe73e7af73e", "oom_kill": 0, "pgid": 157, "pid": 157, "sid": 157, "t": 1796090745.632}
+{"child": 158, "event": "spawn", "job": "6ade0d87a1f8436f96f7dfe73e7af73e", "t": 1796090745.632}
+{"event": "end", "job": "6ade0d87a1f8436f96f7dfe73e7af73e", "oom_kill": 0, "oom_kill_before": 0, "returncode": 1, "signal": null, "t": 1796090746.072}
+{"event": "start", "job": "c381dbe1c10e49f2b399bdf2f3bba061", "oom_kill": 0, "pgid": 159, "pid": 159, "sid": 159, "t": 1796090746.155}
+{"child": 160, "event": "spawn", "job": "c381dbe1c10e49f2b399bdf2f3bba061", "t": 1796090746.155}
+{"event": "end", "job": "c381dbe1c10e49f2b399bdf2f3bba061", "oom_kill": 0, "oom_kill_before": 0, "returncode": 1, "signal": null, "t": 1796090746.586}
+{"event": "start", "job": "58d3275d17e44d9987b54405a15c2115", "oom_kill": 0, "pgid": 161, "pid": 161, "sid": 161, "t": 1796090746.672}
+{"child": 162, "event": "spawn", "job": "58d3275d17e44d9987b54405a15c2115", "t": 1796090746.673}
+{"event": "end", "job": "58d3275d17e44d9987b54405a15c2115", "oom_kill": 0, "oom_kill_before": 0, "returncode": 1, "signal": null, "t": 1796090747.135}
+{"event": "start", "job": "2b5ebdfbd3f941998989889343a782f9", "oom_kill": 0, "pgid": 168, "pid": 168, "sid": 168, "t": 1796090747.233}
+{"child": 169, "event": "spawn", "job": "2b5ebdfbd3f941998989889343a782f9", "t": 1796090747.233}
+{"event": "end", "job": "2b5ebdfbd3f941998989889343a782f9", "oom_kill": 0, "oom_kill_before": 0, "returncode": 1, "signal": null, "t": 1796090747.729}
+{"event": "start", "job": "427951bb15534607b0aeada70fa6abb3", "oom_kill": 0, "pgid": 170, "pid": 170, "sid": 170, "t": 1796090747.826}
+{"child": 171, "event": "spawn", "job": "427951bb15534607b0aeada70fa6abb3", "t": 1796090747.827}
+{"event": "end", "job": "427951bb15534607b0aeada70fa6abb3", "oom_kill": 0, "oom_kill_before": 0, "returncode": 1, "signal": null, "t": 1796090748.284}
+{"event": "start", "job": "6d9af7efb41d44d79deba8d3100a419a", "oom_kill": 0, "pgid": 172, "pid": 172, "sid": 172, "t": 1796090748.367}
+{"child": 173, "event": "spawn", "job": "6d9af7efb41d44d79deba8d3100a419a", "t": 1796090748.368}
+{"event": "end", "job": "6d9af7efb41d44d79deba8d3100a419a", "oom_kill": 0, "oom_kill_before": 0, "returncode": 1, "signal": null, "t": 1796090748.811}
+{"event": "start", "job": "c183d375bce24a06bec5cdb18e8105d9", "oom_kill": 0, "pgid": 174, "pid": 174, "sid": 174, "t": 1796090748.898}
+{"child": 175, "event": "spawn", "job": "c183d375bce24a06bec5cdb18e8105d9", "t": 1796090748.899}
+{"event": "end", "job": "c183d375bce24a06bec5cdb18e8105d9", "oom_kill": 0, "oom_kill_before": 0, "returncode": 0, "signal": null, "t": 1796090749.347}
+{"event": "start", "job": "91a1fcc376ca49ec8c19c37dd0d48534", "oom_kill": 0, "pgid": 176, "pid": 176, "sid": 176, "t": 1796090749.434}
+{"child": 177, "event": "spawn", "job": "91a1fcc376ca49ec8c19c37dd0d48534", "t": 1796090749.435}
+{"event": "end", "job": "91a1fcc376ca49ec8c19c37dd0d48534", "oom_kill": 0, "oom_kill_before": 0, "returncode": 0, "signal": null, "t": 1796090749.867}
+{"event": "start", "job": "ff25b515bb514ffe8d724f89dd489e78", "oom_kill": 0, "pgid": 178, "pid": 178, "sid": 178, "t": 1796090749.958}
+{"child": 179, "event": "spawn", "job": "ff25b515bb514ffe8d724f89dd489e78", "t": 1796090749.959}
+{"event": "end", "job": "ff25b515bb514ffe8d724f89dd489e78", "oom_kill": 0, "oom_kill_before": 0, "returncode": 1, "signal": null, "t": 1796090750.45}
+{"event": "start", "job": "982a617ff7fb4f448c701d6c6adc3bda", "oom_kill": 0, "pgid": 180, "pid": 180, "sid": 180, "t": 1796090750.535}
+{"child": 181, "event": "spawn", "job": "982a617ff7fb4f448c701d6c6adc3bda", "t": 1796090750.536}
+{"event": "end", "job": "982a617ff7fb4f448c701d6c6adc3bda", "oom_kill": 0, "oom_kill_before": 0, "returncode": 1, "signal": null, "t": 1796090750.97}
+{"event": "start", "job": "bad46b1137f44478b8543434cae84ce2", "oom_kill": 0, "pgid": 182, "pid": 182, "sid": 182, "t": 1796090751.053}
+{"child": 183, "event": "spawn", "job": "bad46b1137f44478b8543434cae84ce2", "t": 1796090751.053}
+{"event": "start", "job": "e6cc766a09174161bf2ebc98dfcce811", "oom_kill": 0, "pgid": 189, "pid": 189, "sid": 189, "t": 1796090756.063}
+{"child": 190, "event": "spawn", "job": "e6cc766a09174161bf2ebc98dfcce811", "t": 1796090756.064}
+{"event": "end", "job": "e6cc766a09174161bf2ebc98dfcce811", "oom_kill": 0, "oom_kill_before": 0, "returncode": 1, "signal": null, "t": 1796090756.496}
+{"event": "start", "job": "a7333899f23e419ab3d32e1537b8b36d", "oom_kill": 0, "pgid": 191, "pid": 191, "sid": 191, "t": 1796090756.577}
+{"child": 192, "event": "spawn", "job": "a7333899f23e419ab3d32e1537b8b36d", "t": 1796090756.578}
+{"event": "end", "job": "a7333899f23e419ab3d32e1537b8b36d", "oom_kill": 0, "oom_kill_before": 0, "returncode": 0, "signal": null, "t": 1796090757.0}
+{"event": "start", "job": "b96474f3a58248ebac2cb597b3e2023b", "oom_kill": 0, "pgid": 198, "pid": 198, "sid": 198, "t": 1796090757.084}
+{"child": 199, "event": "spawn", "job": "b96474f3a58248ebac2cb597b3e2023b", "t": 1796090757.085}
+{"event": "end", "job": "b96474f3a58248ebac2cb597b3e2023b", "oom_kill": 0, "oom_kill_before": 0, "returncode": 0, "signal": null, "t": 1796090757.509}
+{"event": "start", "job": "e7e8f569e4a0474881fe9cc48fd6bddd", "oom_kill": 0, "pgid": 200, "pid": 200, "sid": 200, "t": 1796090757.591}
+{"child": 201, "event": "spawn", "job": "e7e8f569e4a0474881fe9cc48fd6bddd", "t": 1796090757.592}
+{"event": "end", "job": "e7e8f569e4a0474881fe9cc48fd6bddd", "oom_kill": 0, "oom_kill_before": 0, "returncode": 1, "signal": null, "t": 1796090758.02}
+{"event": "start", "job": "ebb51eba91f54d6bb41d649b21921a68", "oom_kill": 0, "pgid": 202, "pid": 202, "sid": 202, "t": 1796090758.102}
+{"child": 203, "event": "spawn", "job": "ebb51eba91f54d6bb41d649b21921a68", "t": 1796090758.103}
+{"event": "end", "job": "ebb51eba91f54d6bb41d649b21921a68", "oom_kill": 0, "oom_kill_before": 0, "returncode": 0, "signal": null, "t": 1796090758.525}
+{"event": "start", "job": "6dba6096c1744bad99d5b6abe216cbc7", "oom_kill": 0, "pgid": 204, "pid": 204, "sid": 204, "t": 1796090758.607}
+{"child": 205, "event": "spawn", "job": "6dba6096c1744bad99d5b6abe216cbc7", "t": 1796090758.608}
+{"event": "end", "job": "6dba6096c1744bad99d5b6abe216cbc7", "oom_kill": 0, "oom_kill_before": 0, "returncode": 1, "signal": null, "t": 1796090759.037}
+{"event": "start", "job": "d007f92c590444d1b3f5fa18113f6957", "oom_kill": 0, "pgid": 206, "pid": 206, "sid": 206, "t": 1796090759.12}
+{"child": 207, "event": "spawn", "job": "d007f92c590444d1b3f5fa18113f6957", "t": 1796090759.12}
+{"event": "end", "job": "d007f92c590444d1b3f5fa18113f6957", "oom_kill": 0, "oom_kill_before": 0, "returncode": 1, "signal": null, "t": 1796090759.556}
+{"event": "start", "job": "495c090d9ee14e2e9290c9289d733ab4", "oom_kill": 0, "pgid": 208, "pid": 208, "sid": 208, "t": 1796090759.64}
+{"child": 209, "event": "spawn", "job": "495c090d9ee14e2e9290c9289d733ab4", "t": 1796090759.641}
+{"event": "end", "job": "495c090d9ee14e2e9290c9289d733ab4", "oom_kill": 0, "oom_kill_before": 0, "returncode": 1, "signal": null, "t": 1796090760.086}
+{"event": "start", "job": "9e4e4c642943425782a819454fb09d0c", "oom_kill": 0, "pgid": 210, "pid": 210, "sid": 210, "t": 1796090760.17}
+{"child": 211, "event": "spawn", "job": "9e4e4c642943425782a819454fb09d0c", "t": 1796090760.171}
+{"event": "end", "job": "9e4e4c642943425782a819454fb09d0c", "oom_kill": 0, "oom_kill_before": 0, "returncode": 0, "signal": null, "t": 1796090760.595}
+{"event": "start", "job": "278dd9f95aca4e77af7d5d34e173d7a1", "oom_kill": 0, "pgid": 212, "pid": 212, "sid": 212, "t": 1796090760.678}
+{"child": 213, "event": "spawn", "job": "278dd9f95aca4e77af7d5d34e173d7a1", "t": 1796090760.678}
+{"event": "end", "job": "278dd9f95aca4e77af7d5d34e173d7a1", "oom_kill": 0, "oom_kill_before": 0, "returncode": 1, "signal": null, "t": 1796090761.14}
+{"event": "start", "job": "4c92dfa27bfa4cad8defe6b9ce57f994", "oom_kill": 0, "pgid": 214, "pid": 214, "sid": 214, "t": 1796090761.223}
+{"child": 215, "event": "spawn", "job": "4c92dfa27bfa4cad8defe6b9ce57f994", "t": 1796090761.224}
+{"event": "end", "job": "4c92dfa27bfa4cad8defe6b9ce57f994", "oom_kill": 0, "oom_kill_before": 0, "returncode": 1, "signal": null, "t": 1796090761.664}
+{"event": "start", "job": "4ed5616050df404a9912bc2c75b1da1f", "oom_kill": 0, "pgid": 216, "pid": 216, "sid": 216, "t": 1796090761.753}
+{"child": 217, "event": "spawn", "job": "4ed5616050df404a9912bc2c75b1da1f", "t": 1796090761.753}
+{"event": "end", "job": "4ed5616050df404a9912bc2c75b1da1f", "oom_kill": 0, "oom_kill_before": 0, "returncode": 1, "signal": null, "t": 1796090762.209}
+{"event": "start", "job": "1d697b80816b44f58c7cfe2a7e929339", "oom_kill": 0, "pgid": 223, "pid": 223, "sid": 223, "t": 1796090762.292}
+{"child": 224, "event": "spawn", "job": "1d697b80816b44f58c7cfe2a7e929339", "t": 1796090762.293}
+{"event": "end", "job": "1d697b80816b44f58c7cfe2a7e929339", "oom_kill": 0, "oom_kill_before": 0, "returncode": 1, "signal": null, "t": 1796090762.728}

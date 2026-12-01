@@ -25,7 +25,9 @@ from pathlib import Path
 
 from progon.adapters import cosmic_ray_run
 from progon.adapters.base import TestContext
+from progon.adapters.base import Export
 from progon.adapters.cosmic_ray import CosmicRayAdapter, initial_failures, parse_dump, python_glob_match
+from progon import model
 from progon.errors import NothingToMutate, ProgonError, UsageError
 from progon.profile import load_profile
 from progon.script import PROGON_TOOL
@@ -272,6 +274,224 @@ class BaselineCheckTest(unittest.TestCase):
         self.assertEqual([(t["name"], t["rawStatus"]) for t in tests], [("(baseline)", "initial-run")])
         self.assertIn("FileNotFoundError: pytest", tests[0]["message"])
         self.assertIsNone(mutation)
+
+
+PARTIAL = FIXTURES / "cosmic-ray-partial"
+# The fixtures' facts (Cosmic Ray 8.9.0 over the sample, 63 work items, with progon's attempt wrapper): in
+# signal-and-timeout an external SIGKILL hit the test process of SIGKILLED and the endless loop of TIMED_OUT ran into
+# Cosmic Ray's own timeout; in unbound the wrapper of UNBOUND was killed with its test process (no end, output not
+# `timeout`); carry reused 48 killed results of a kept session, its attempts are the survivors' only.
+SIGKILLED = "ddafdf33787e40d2a471da3e4a4a0e19"
+TIMED_OUT = "bad46b1137f44478b8543434cae84ce2"
+UNBOUND = "59f0ac828d524b568afcb7678e06c3a9"
+
+
+class PartialCase(unittest.TestCase):
+    def report(self, case, without=(), sql=None):
+        """A copy of a fixture's report directory without the files `without`, its session changed by `sql`."""
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        report = directory / "cosmic-ray"
+        shutil.copytree(PARTIAL / case, report)
+        for name in without:
+            (report / name).unlink()
+        if sql:
+            with sqlite3.connect(report / "cosmic-ray-session.sqlite") as connection:
+                connection.execute(sql)
+        return report
+
+    def collect(self, report, export=None, selection=None):
+        return CosmicRayAdapter().collect(report, {}, selection or {"targets": []}, export)[2]
+
+    @staticmethod
+    def by_status(mutation):
+        counts = {}
+        for mutant in mutation["mutants"]:
+            counts[mutant["status"]] = counts.get(mutant["status"], 0) + 1
+        return counts
+
+
+class SessionCollectTest(PartialCase):
+    """The dump, else the session: what a run that died before its dump left (D1, a run that died)."""
+
+    def test_the_dump_goes_before_the_session(self):
+        # the session lost results the dump has: the dump is the tool's final report
+        mutation = self.collect(self.report("signal-and-timeout", without=["attempts.jsonl"],
+                                            sql="delete from work_results"))
+        self.assertEqual((mutation["source"], mutation["completeness"]), ("final", "complete"))
+        self.assertEqual(self.by_status(mutation), {"Killed": 47, "Survived": 15, "Timeout": 1})
+
+    def test_without_the_dump_the_session_s_results_are_read(self):
+        mutation = self.collect(self.report("signal-and-timeout", without=["attempts.jsonl", "dump.jsonl"],
+                                            sql="delete from work_results where job_id in "
+                                                "(select job_id from work_results limit 3)"))
+        counts = model.measured_counts(mutation)
+        self.assertEqual((mutation["source"], counts["completeness"]), ("per-mutant", "partial"))
+        self.assertEqual((counts["measured"], counts["not_measured"], counts["plan_size"]), (60, 3, 63))
+        self.assertEqual(counts["pending_reasons"], {"not reached": 3})  # no run of them was recorded
+
+    def test_a_run_that_died_before_its_first_attempt_measured_none_of_a_known_plan(self):
+        mutation = self.collect(self.report("signal-and-timeout", without=["attempts.jsonl", "dump.jsonl"],
+                                            sql="delete from work_results"))
+        counts = model.measured_counts(mutation)
+        self.assertEqual((counts["measured"], counts["plan_size"]), (0, 63))
+
+    def test_the_reused_results_are_r(self):
+        self.assertEqual(self.collect(self.report("carry"))["reused"], 48)
+
+    def test_a_session_of_another_schema_gives_no_mutant(self):
+        report = self.report("signal-and-timeout", without=["attempts.jsonl", "dump.jsonl"])
+        with sqlite3.connect(report / "cosmic-ray-session.sqlite") as connection:
+            connection.execute("alter table work_results rename to results_of_another_version")
+        mutation = self.collect(report)
+        self.assertEqual((mutation["mutants"], mutation["completeness"]), ([], "none"))
+        self.assertTrue(mutation["incomplete_reason"])
+
+    def test_a_session_that_cannot_be_read_gives_rows_only_for_jobs_known_otherwise(self):
+        for broken in ("truncated.sqlite", "not-a-database.sqlite"):
+            with self.subTest(session=broken):
+                # without another source: no mutant, only why
+                report = self.report("signal-and-timeout", without=["attempts.jsonl", "dump.jsonl"])
+                shutil.copyfile(PARTIAL / "broken-session" / broken, report / "cosmic-ray-session.sqlite")
+                mutation = self.collect(report)
+                self.assertEqual((mutation["mutants"], mutation["completeness"]), ([], "none"))
+                # the attempts name the work items that ran: result lost
+                shutil.copyfile(PARTIAL / "signal-and-timeout" / "attempts.jsonl", report / "attempts.jsonl")
+                mutation = self.collect(report)
+                self.assertIn(SIGKILLED, {m["id"] for m in mutation["mutants"]})
+                self.assertEqual({(m["status"], m.get("pendingReason")) for m in mutation["mutants"]},
+                                 {("Pending", "result lost")})
+
+    def test_a_session_that_changed_while_the_server_read_it_is_partial(self):
+        report = self.report("signal-and-timeout", without=["attempts.jsonl", "dump.jsonl"])
+        marker = {"declared": [], "exported": 0, "skipped": [], "changed": ["results/cosmic-ray/cosmic-ray-session.sqlite"],
+                  "limit_hit": None, "failed": None}
+        mutation = self.collect(report, Export(sent=True, marker=marker))
+        self.assertEqual(mutation["completeness"], "partial")
+        self.assertEqual(self.collect(report)["completeness"], "complete")
+
+
+class AttemptsTest(PartialCase):
+    """Each test run bound to its work item (US-2 (a), (d); only bound evidence)."""
+
+    def statuses(self, mutation):
+        return {m["id"]: (m["status"], m.get("pendingReason")) for m in mutation["mutants"]}
+
+    def test_an_external_sigkill_is_pending_signal_and_the_tool_s_own_timeout_stays(self):
+        mutation = self.collect(self.report("signal-and-timeout"))
+        statuses = self.statuses(mutation)
+        self.assertEqual(statuses[SIGKILLED], ("Pending", "signal"))
+        self.assertEqual(statuses[TIMED_OUT], ("Timeout", None))
+        self.assertEqual(self.by_status(mutation), {"Killed": 46, "Survived": 15, "Timeout": 1, "Pending": 1})
+        self.assertFalse(mutation["unbound_signal"])
+        self.assertEqual(mutation["bound_kernel_oom"], 0)  # a kill for memory is not proven of any attempt
+
+    def test_a_wrapper_killed_with_its_test_process_keeps_the_status_unbound(self):
+        mutation = self.collect(self.report("unbound"))
+        self.assertEqual(self.statuses(mutation)[UNBOUND], ("Killed", None))
+        self.assertTrue(mutation["unbound_signal"])
+
+    def test_carried_results_and_the_baseline_are_no_attempts(self):
+        without = self.collect(self.report("carry", without=["attempts.jsonl"]))
+        with_attempts = self.collect(self.report("carry"))
+        self.assertEqual(self.statuses(with_attempts), self.statuses(without))
+
+    def test_records_that_disagree_or_are_cut_lose_the_result(self):
+        report = self.report("signal-and-timeout")
+        survivor = next(m["id"] for m in self.collect(report)["mutants"] if m["status"] == "Survived")
+        killed = next(m["id"] for m in self.collect(report)["mutants"]
+                      if m["status"] == "Killed" and m["id"] != SIGKILLED)
+        with open(report / "attempts.jsonl", "a") as handle:
+            handle.write(json.dumps({"event": "end", "job": survivor, "returncode": -9}) + "\n")  # a second end
+            handle.write('{"event": "end", "job": "%s", "returnc' % killed + "\n")  # cut, its job named
+            handle.write('{"event": "end", "jo' + "\n")  # cut before its job: unreadable
+        mutation = self.collect(report)
+        statuses = self.statuses(mutation)
+        self.assertEqual(statuses[survivor], ("Pending", "result lost"))
+        self.assertEqual(statuses[killed], ("Pending", "result lost"))
+        self.assertEqual(mutation["unreadable"], 1)
+
+    def test_a_signal_of_another_work_item_changes_nothing_here(self):
+        mutation = self.collect(self.report("signal-and-timeout"))
+        others = [m for m in mutation["mutants"] if m["id"] not in (SIGKILLED,)]
+        self.assertFalse([m for m in others if m["status"] == "Pending"])
+
+    def test_test_runs_without_kills_change_no_status_of_the_dump(self):
+        # nothing changes without a kill: the carry fixture's runs ended by themselves
+        dump = {m["id"]: m["status"] for m in parse_dump(PARTIAL / "carry" / "dump.jsonl")[0]}
+        self.assertEqual({k: v[0] for k, v in self.statuses(self.collect(self.report("carry"))).items()}, dump)
+
+
+class DropUnmeasuredStateTest(PartialCase):
+    def test_only_the_pending_mutants_leave_the_kept_session(self):
+        report = self.report("signal-and-timeout")
+        mutation = self.collect(report)
+        session = report / "cosmic-ray-session.sqlite"
+        result = CosmicRayAdapter().drop_unmeasured_state("cosmic-ray-session.sqlite", session, mutation["mutants"])
+        self.assertEqual(result, "ok")
+        with sqlite3.connect(session) as connection:
+            left = {job for (job,) in connection.execute("select job_id from work_results")}
+        self.assertNotIn(SIGKILLED, left)
+        self.assertEqual(len(left), 62)
+
+    def test_a_session_that_cannot_be_changed_is_not_kept(self):
+        report = self.report("signal-and-timeout")
+        broken = report / "not.sqlite"
+        shutil.copyfile(PARTIAL / "broken-session" / "not-a-database.sqlite", broken)
+        mutation = self.collect(report)
+        self.assertEqual(CosmicRayAdapter().drop_unmeasured_state("cosmic-ray-session.sqlite", broken,
+                                                                  mutation["mutants"]), "failed")
+
+
+class ChannelTest(unittest.TestCase):
+    """only bound evidence0, SC-010: the wrapper only for a version progon knows and a test-command it can wrap."""
+
+    def setUp(self):
+        self.directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.directory)
+        (self.directory / "lib" / "cosmic_ray").mkdir(parents=True)
+        (self.directory / "lib" / "cosmic_ray" / "__init__.py").write_text("")
+        (self.directory / "lib" / "cosmic_ray" / "config.py").write_text(FAKE_CONFIG)
+
+    def config(self, version, command):
+        if version:
+            info = self.directory / "lib" / ("cosmic_ray-%s.dist-info" % version)
+            info.mkdir()
+            (info / "METADATA").write_text("Metadata-Version: 2.1\nName: cosmic-ray\nVersion: %s\n" % version)
+        source = self.directory / "project.toml"
+        source.write_text('[cosmic-ray]\nmodule-path = "calc"\ntimeout = 10.0\ntest-command = %s\n'
+                          % json.dumps(command))
+        helper = Path(cosmic_ray_run.__file__)
+        out, channel, attempts = (self.directory / n for n in ("run.toml", "channel.txt", "attempts.jsonl"))
+        subprocess.run(["python3", str(helper), "config", str(source), str(out), "--channel", str(channel),
+                        "--attempts", str(attempts)], env=dict(os.environ, PYTHONPATH=str(self.directory / "lib")),
+                       check=True, capture_output=True, timeout=60)
+        return json.loads(out.read_text())["test-command"], channel.read_text().strip()
+
+    def test_a_known_version_and_a_string_command_run_through_the_wrapper(self):
+        command, decision = self.config("8.9.0", "python3 -m pytest -x tests")
+        self.assertEqual(decision, "enabled")
+        self.assertIn(" attempt ", command)
+        self.assertTrue(command.endswith("python3 -m pytest -x tests"))
+
+    def test_another_version_or_command_runs_as_before_and_says_so(self):
+        for version, original in (("8.8.0", "python3 -m pytest"), (None, "python3 -m pytest"),
+                                  ("8.9.0", ["python3", "-m", "pytest"])):
+            with self.subTest(version=version, command=original):
+                self.setUp()
+                command, decision = self.config(version, original)
+                self.assertEqual(command, original)
+                self.assertTrue(decision.startswith("disabled: "))
+
+    def test_collect_says_in_one_line_that_runs_are_not_followed_and_keeps_the_whole_result(self):
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        shutil.copytree(PARTIAL / "carry", directory / "cosmic-ray")
+        (directory / "cosmic-ray" / "attempts.jsonl").unlink()
+        (directory / "cosmic-ray" / "progon-channel.txt").write_text("disabled: cosmic-ray 8.8.0 is not known\n")
+        mutation = CosmicRayAdapter().collect(directory / "cosmic-ray", {}, {"targets": []})[2]
+        self.assertEqual((mutation["completeness"], len(mutation["mutants"])), ("complete", 63))
+        self.assertEqual(len([n for n in mutation.get("notes") or [] if "8.8.0" in n]), 1)
 
 
 FAKE_CONFIG = """import json, tomllib
