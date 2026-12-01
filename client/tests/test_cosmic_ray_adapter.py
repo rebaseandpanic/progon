@@ -328,7 +328,26 @@ class SessionCollectTest(PartialCase):
         counts = model.measured_counts(mutation)
         self.assertEqual((mutation["source"], counts["completeness"]), ("per-mutant", "partial"))
         self.assertEqual((counts["measured"], counts["not_measured"], counts["plan_size"]), (60, 3, 63))
-        self.assertEqual(counts["pending_reasons"], {"not reached": 3})  # no run of them was recorded
+        # no journal of the runs: nothing shows theirs did not start
+        self.assertEqual(counts["pending_reasons"], {"result lost": 3})
+
+    def test_a_pending_work_item_of_a_journal_with_no_run_of_it_is_not_reached(self):
+        report = self.report("signal-and-timeout", without=["dump.jsonl"])
+        with sqlite3.connect(report / "cosmic-ray-session.sqlite") as connection:
+            survivors = [job for (job,) in connection.execute(
+                "select job_id from work_results where test_outcome = 'SURVIVED' limit 2")]
+            connection.executemany("delete from work_results where job_id = ?", [(j,) for j in survivors])
+        lines = (report / "attempts.jsonl").read_text().splitlines(keepends=True)
+        (report / "attempts.jsonl").write_text("".join(l for l in lines if not any(j in l for j in survivors)))
+        statuses = {m["id"]: m.get("pendingReason") for m in self.collect(report)["mutants"]}
+        self.assertEqual([statuses[j] for j in survivors], ["not reached", "not reached"])
+
+    def test_a_signal_proven_before_cosmic_ray_wrote_the_result_is_pending_signal(self):
+        # the journal has the run's end by SIGKILL; the session has no result of it yet (the run died in between)
+        report = self.report("signal-and-timeout", without=["dump.jsonl"],
+                             sql="delete from work_results where job_id = '%s'" % SIGKILLED)
+        mutant = next(m for m in self.collect(report)["mutants"] if m["id"] == SIGKILLED)
+        self.assertEqual((mutant["status"], mutant["pendingReason"]), ("Pending", "signal"))
 
     def test_a_run_that_died_before_its_first_attempt_measured_none_of_a_known_plan(self):
         mutation = self.collect(self.report("signal-and-timeout", without=["attempts.jsonl", "dump.jsonl"],

@@ -363,7 +363,11 @@ class CosmicRayAdapter(MutationAdapter):
                        for job in attempts.jobs]
             filtered, source, plan_known = 0, "per-mutant", False
             problems.append("the work items are known only by the test runs that started")
-        unbound = apply_attempts(mutants, attempts)
+        # `not reached` needs a journal of every run: written (the channel not off) and read whole
+        decision, reason = channel_decision(report_dir)
+        journal = (decision != DISABLED and (report_dir / ATTEMPTS).is_file()
+                   and not any(c.endswith("/" + ATTEMPTS) for c in changed))
+        unbound = apply_attempts(mutants, attempts, journal)
         reused_path = report_dir / REUSED
         reused = None
         if any(c.endswith("/" + REUSED) for c in changed):
@@ -385,7 +389,6 @@ class CosmicRayAdapter(MutationAdapter):
             reused=reused,
             incomplete_reason=why, unbound_signal=unbound, unreadable=attempts.unreadable)
         notes = []
-        decision, reason = channel_decision(report_dir)
         if decision == DISABLED:
             notes.append("cosmic-ray: the test runs are not followed one by one (%s): a test process killed by a "
                          "signal stays as Cosmic Ray counts it" % reason)
@@ -523,19 +526,26 @@ def read_attempts(path):
     return attempts
 
 
-def apply_attempts(mutants, attempts):
+def apply_attempts(mutants, attempts, journal=True):
     """What the test runs prove of each mutant (only evidence bound to its own run changes a status): a run that
-    ended by a signal → Pending, `signal` (Cosmic Ray counts any failed run as killed); a Pending mutant whose run
-    started → `result lost`, one without a run → `not reached`; records of one run that disagree, or a line cut off
-    → `result lost`. A run that started and has no end was killed with its wrapper: Cosmic Ray's own timeout when its
-    output says so (Timeout stays), else nothing binds it (the status stays; returns True: an unbound signal)."""
+    ended by a signal → Pending, `signal` (Cosmic Ray counts any failed run as killed), also when the run died before
+    Cosmic Ray wrote that result; records of one run that disagree, or a line cut off → `result lost`; a Pending
+    mutant whose run started → `result lost`, one without a run → `not reached`, but only from a `journal` that
+    followed every run (else `result lost`: nothing shows its run did not start). A run that started and has no end
+    was killed with its wrapper: Cosmic Ray's own timeout when its output says so (Timeout stays), else nothing binds
+    it (the status stays; returns True: an unbound signal)."""
     unbound = False
     for mutant in mutants:
         job = mutant["id"]
         ends = attempts.ends.get(job, [])
         started = job in attempts.started or job in attempts.cut or bool(ends)
         if mutant["status"] == "Pending":
-            mutant["pendingReason"] = "result lost" if started else "not reached"
+            if job in attempts.cut or len(set(ends)) > 1:
+                _pending(mutant, "result lost", "the record of its test run is incomplete or contradictory")
+            elif ends and ends[-1] < 0:
+                _pending(mutant, "signal", "its test process was killed by signal %d" % -ends[-1])
+            else:
+                mutant["pendingReason"] = "result lost" if started or not journal else "not reached"
             continue
         if not started:
             continue  # carried over from the kept session, or no run of this one: as the tool gives it
