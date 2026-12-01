@@ -1491,7 +1491,17 @@ class StateOnlyForBaselineTest(ModeCase):
                             ("calc.go", 5, 7, "CONDITIONALS_BOUNDARY", "<="), 13),
               "stryker-js": (("src/extra.js", "0"), ("src/numbers.js", "5"), 5),
               "stryker-net": (("Extra.cs", "1"), ("Numbers.cs", "4"), 8)}
-    REWRITTEN = b'{"files": {}}'  # a state file as a finished run rewrote it (of no result: the report lists none)
+
+    def rewritten(self, adapter):
+        """A state file as a finished run rewrote it, of its tool's own shape and of no result (the run's report lists
+        none): gomutants' cache of no entry, a mutation-testing-elements file of no file."""
+        import json
+        if adapter != "gomutants":
+            return b'{"files": {}}'
+        document = json.loads((Path(__file__).parent / "fixtures" / "mutation" / "state" / self.STATE[adapter])
+                              .read_text())
+        document["entries"] = []
+        return json.dumps(document).encode()
 
     def kept_bytes(self, adapter):
         import copy
@@ -1548,7 +1558,7 @@ class StateOnlyForBaselineTest(ModeCase):
         results = run_dir / "results"
         (results / "progon" / "state").mkdir(parents=True)
         (results / "progon" / "stages.tsv").write_text("test\tstart\t\t1\ntest\tdone\t0\t2\n")
-        (results / "progon" / "state" / self.STATE[adapter]).write_bytes(self.REWRITTEN)
+        (results / "progon" / "state" / self.STATE[adapter]).write_bytes(self.rewritten(adapter))
         (results / "progon" / "state-manifest").mkdir()
         (results / "progon" / "state-manifest" / (self.STATE[adapter] + ".txt")).write_text("file\n")  # the runner's
         report = model.new_report({"run_id": run_dir.name, "project": "demo", "kind": "mutation"})
@@ -1560,7 +1570,7 @@ class StateOnlyForBaselineTest(ModeCase):
         data = self.kept_bytes(adapter)
         self.keep(adapter, data)
         plan, sent, report = self.run_and_keep(adapter, *args)
-        self.assertEqual(self.kept(adapter), self.REWRITTEN)  # what the run wrote is kept
+        self.assertEqual(self.kept(adapter), self.rewritten(adapter))  # what the run wrote is kept
         if fresh:
             self.assertEqual((plan["state"]["restored"], sent), ([], None))
             return

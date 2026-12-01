@@ -1566,6 +1566,15 @@ class MutmutSignalTest(MutmutMetaCase):
 class MutmutChannelTest(MutmutMetaCase):
     """Only a version progon knows: its .meta are read; another runs as before, with one line."""
 
+    def test_a_whole_run_without_the_channel_says_so_in_one_line(self):
+        report, export = self.run_dir(results=True, version="3.10.0")
+        mutation = self.collect(report, export)
+        self.assertEqual(len(mutation["notes"]), 1)
+        self.assertTrue(mutation["notes"][0].startswith("mutmut: no result of a mutant is kept on the way (mutmut "
+                                                        "3.10.0 is not a version"))
+        enabled, export = self.run_dir(results=True)
+        self.assertNotIn("notes", self.collect(enabled, export))
+
     def test_another_version_leaves_the_counter_and_says_why(self):
         report, export = self.run_dir(version="3.10.0")
         mutation = self.collect(report, export)

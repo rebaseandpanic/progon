@@ -1547,8 +1547,12 @@ class MutmutLocationsScriptTest(ScriptCase):
                         dirs_exist_ok=True)
         bin_dir = self.root / "bin"
         bin_dir.mkdir()
-        (bin_dir / "mutmut").write_text(FAKE_MUTMUT)
-        (bin_dir / "mutmut").chmod(0o755)
+        # mutmut's launcher names its interpreter, which says the version of its mutmut (3.9.0, as the fixtures')
+        (bin_dir / "mutmut-python").write_text("#!/bin/sh\nif [ \"$1\" = -c ]; then printf '3.9.0\\n'; exit 0; fi\n"
+                                        "exec /bin/sh \"$@\"\n")
+        (bin_dir / "mutmut").write_text(FAKE_MUTMUT.replace("#!/bin/sh", "#!%s" % (bin_dir / "mutmut-python"), 1))
+        for name in ("mutmut-python", "mutmut"):
+            (bin_dir / name).chmod(0o755)
         adapter = MutmutAdapter()
         options = adapter.validate_options({"install": ""}, lambda key, message: self.fail(message))
         profile = type("P", (Profile,), {"options": options, "memory_mib": 2048, "cpu": 2})()
@@ -1563,9 +1567,7 @@ class MutmutLocationsScriptTest(ScriptCase):
         self.assertEqual({m["id"]: (m["status"], m["file"], m["location"]["start"]["line"])
                           for m in mutation["mutants"]},
                          {n: (status, "calc/core.py", line) for n, (status, line) in MUTMUT_PLACES.items()})
-        # every mutant has its place: no note says otherwise (the fake mutmut has no version, so the channel's is one)
-        self.assertEqual([n for n in mutation.get("notes", []) if not n.startswith("mutmut: no result of a mutant is "
-                                                                                     "kept on the way")], [])
+        self.assertNotIn("notes", mutation)  # every mutant has its place, and the channel was on
 
 if __name__ == "__main__":
     unittest.main()
