@@ -9,6 +9,7 @@ import base64
 import contextlib
 import errno
 import hashlib
+import io
 import json
 import math
 import os
@@ -19,7 +20,7 @@ import tarfile
 import zlib
 from pathlib import Path, PurePosixPath
 
-from . import buildkit, grants, nuget, store, tree
+from . import buildkit, export, grants, nuget, store, tree
 from .admission import MIB, directory_bytes
 from .broker.context import CONTAINER_SOCKET, CONTAINER_TOOLS
 from .errors import ProgonError, from_component
@@ -973,12 +974,108 @@ def results(ctx, gid, token, out):
     grant = grants.open_grant(ctx, gid, token)
     workdir = workdir_path(ctx, grant)
     ensure_run_dirs(ctx, workdir)
+    patterns = (grant.get("spec") or {}).get("export_paths")
+    summary = ""
     with _open_dir(workdir / "results") as results_fd:
         if grant.get("run_container"):
             write_runner_log(ctx, grant, results_fd)
-        _write_archive(results_fd, out)
+        if patterns is None:
+            _write_archive(results_fd, out)
+        else:
+            summary = _write_export_archive(ctx, gid, workdir, results_fd, patterns, out)
     with grants.locked_grant(ctx, gid) as fresh:
-        grants.record(ctx, fresh, "results_exported")
+        grants.record(ctx, fresh, "results_exported", summary)
+
+
+def _write_export_archive(ctx, gid, workdir, results_fd, patterns, out):
+    """The archive of a run with `export_paths` (protocol §3, `results`), in two steps. Step 1 copies the declared
+    files of repo/ into a private staging directory of the server, `state/uploads/<gid>/.export-*` (export.Export);
+    whatever goes wrong there only marks the export `failed`, the results/ part stays whole. Step 2 streams results/
+    (each file through a staged copy, so one the runner changes meanwhile is listed in `changed`, not padded; the
+    run's own results/.progon-export is left out), then the staged files under `.progon-export/repo/...`, and last
+    `.progon-export/export.json`. The staging directory goes in any case. Returns the counts for the grant's events."""
+    staging = _uploads(ctx, gid) / (".export-" + secrets.token_hex(6))
+    staging.mkdir(mode=0o700)
+    try:
+        with _open_dir(staging) as staging_fd:
+            job = export.Export(patterns)
+            try:
+                with _open_dir(workdir / "repo") as repo_fd:
+                    job.run(repo_fd, staging_fd)
+            except Exception as exc:  # noqa: BLE001 - step 1 never fails the results (protocol §3)
+                job.failed = "%s: %s" % (exc.__class__.__name__, exc)
+                job.files = []
+            with tarfile.open(fileobj=out, mode="w|gz") as archive:
+                changed = _add_results_staged(archive, results_fd, staging_fd)
+                for name, staged, size in job.files:
+                    _add_staged(archive, staging_fd, staged, name, size)
+                data = (json.dumps(job.marker(changed), sort_keys=True) + "\n").encode()
+                info = tarfile.TarInfo(export.MARKER)
+                info.size = len(data)
+                info.mode = 0o644
+                info.mtime = int(ctx.now())
+                archive.addfile(info, io.BytesIO(data))
+            return "export exported=%d skipped=%d changed=%d limit_hit=%s failed=%s" % (
+                len(job.files), job.skipped_total, len(job.marker(changed)["changed"]), job.limit_hit or "none",
+                "yes" if job.failed else "no")
+    finally:
+        _remove_tree(staging)
+
+
+def _add_staged(archive, staging_fd, staged, name, size):
+    fd = os.open(staged, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=staging_fd)
+    with os.fdopen(fd, "rb") as handle:
+        info = tarfile.TarInfo(name)
+        info.size = size
+        info.mode = 0o644
+        info.mtime = int(os.fstat(handle.fileno()).st_mtime)
+        archive.addfile(info, _FixedReader(handle, size))
+
+
+def _add_results_staged(archive, results_fd, staging_fd):
+    """results/ into `archive` as `_write_archive` adds it, but each file through a copy in `staging_fd`, and without
+    a top-level `.progon-export`; returns the files that changed while they were copied, as `results/<path>`."""
+    changed = []
+    counter = [0]
+
+    def add(dir_fd, relative_base):
+        dirs, names = [], []
+        for name in os.listdir(dir_fd):
+            if name == ".netrc" or (str(relative_base) == "." and name == export.PREFIX):
+                continue
+            try:
+                is_dir = stat.S_ISDIR(os.stat(name, dir_fd=dir_fd, follow_symlinks=False).st_mode)
+            except OSError:
+                continue
+            (dirs if is_dir else names).append(name)
+        dirs.sort()
+        for name in dirs:
+            info = tarfile.TarInfo(str(relative_base / name))
+            info.type = tarfile.DIRTYPE
+            info.mode = 0o755
+            archive.addfile(info)
+        for name in sorted(names):
+            try:
+                fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=dir_fd)
+            except OSError:
+                continue
+            try:
+                if not stat.S_ISREG(os.fstat(fd).st_mode):
+                    continue
+                staged = "r%07d" % counter[0]
+                counter[0] += 1
+                size, was_changed = export.copy_file(fd, staging_fd, staged)
+            finally:
+                os.close(fd)
+            path = str(relative_base / name)
+            if was_changed:
+                changed.append("results/" + path)
+            _add_staged(archive, staging_fd, staged, path, size)
+            os.unlink(staged, dir_fd=staging_fd)
+        return dirs
+
+    tree.walk(".", add, dir_fd=results_fd)
+    return changed
 
 
 def write_runner_log(ctx, grant, results_fd):

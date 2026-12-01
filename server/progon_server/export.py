@@ -1,0 +1,226 @@
+"""The files a runner spec's `export_paths` declares (protocol §3, `results`): step 1 of the `results` archive.
+
+The run's repo/ is walked with a bounded walk of our own: one descriptor per directory of the way, opened below its
+parent with O_NOFOLLOW|O_DIRECTORY, entries listed with os.scandir on that descriptor, so a directory or file the run
+swaps for a symlink meanwhile is not followed out of repo/. Every entry listed counts against the scan limit before it
+is looked at. A file is taken only when a pattern matches its path, it opens with O_NOFOLLOW as a regular file with a
+single link, and it is not a `.netrc`; it is copied into a private staging directory of the server, its size and mtime
+compared before and after (a file the run changed meanwhile is listed in `changed`, never padded). What was not taken
+is listed in `skipped` with the reason. The archive then holds the copies under `.progon-export/repo/...` and, as its
+last member, the marker `.progon-export/export.json` (`marker`).
+"""
+
+import contextlib
+import errno
+import fnmatch
+import functools
+import os
+import stat
+from dataclasses import dataclass
+
+PREFIX = ".progon-export"
+MARKER = PREFIX + "/export.json"
+NETRC = ".netrc"
+O_DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+O_FILE = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+O_COPY = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
+CHUNK = 1024 * 1024
+SKIPPED_LISTED = 1000  # skipped entries named in the marker; `skipped_total` counts them all
+
+
+@dataclass(frozen=True)
+class Limits:
+    scan: int  # entries of repo/ listed
+    files: int  # files exported
+    bytes: int  # bytes exported
+
+
+# protocol §3, `results`; a test replaces the value to reach a limit with a small tree
+LIMITS = Limits(scan=500_000, files=100_000, bytes=256 * 1024 * 1024)
+
+
+class LimitHit(Exception):
+    def __init__(self, kind):
+        super().__init__(kind)
+        self.kind = kind
+
+
+def split(pattern):
+    """The components of a pattern after `repo/`."""
+    return tuple(pattern.split("/")[1:])
+
+
+@functools.lru_cache(maxsize=None)
+def matches(pattern, path):
+    """Whether the components `path` match the components `pattern` (`*`, `?` within a component, `**` any number
+    of whole components)."""
+    if not pattern:
+        return not path
+    if pattern[0] == "**":
+        return matches(pattern[1:], path) or (bool(path) and matches(pattern, path[1:]))
+    return bool(path) and fnmatch.fnmatchcase(path[0], pattern[0]) and matches(pattern[1:], path[1:])
+
+
+@functools.lru_cache(maxsize=None)
+def may_hold(pattern, directory):
+    """Whether a path below the directory `directory` (its components) can match `pattern`."""
+    if not directory:
+        return bool(pattern)
+    if not pattern:
+        return False
+    if pattern[0] == "**":
+        return True
+    return fnmatch.fnmatchcase(directory[0], pattern[0]) and may_hold(pattern[1:], directory[1:])
+
+
+def copy_file(src_fd, staging_fd, name):
+    """Copy the open regular file `src_fd` into `name` below `staging_fd`: (bytes copied, changed). At most the size
+    the file had when it was opened; changed when its size or mtime differs after the copy or it gave fewer bytes."""
+    before = os.fstat(src_fd)
+    copied = 0
+    out = os.open(name, O_COPY, 0o600, dir_fd=staging_fd)
+    try:
+        while copied < before.st_size:
+            data = os.read(src_fd, min(CHUNK, before.st_size - copied))
+            if not data:
+                break
+            os.write(out, data)
+            copied += len(data)
+    finally:
+        os.close(out)
+    after = os.fstat(src_fd)
+    changed = (copied != before.st_size or after.st_size != before.st_size
+               or after.st_mtime_ns != before.st_mtime_ns)
+    return copied, changed
+
+
+class Export:
+    """Step 1: walk repo/ (`repo_fd`) for `patterns`, copy what they match into `staging_fd`. `files` lists the
+    copies (archive path, staged name, size) in walk order; `marker()` is the content of export.json."""
+
+    def __init__(self, patterns, limits=None):
+        self.patterns = list(patterns)
+        self.split = [split(p) for p in self.patterns]
+        self.limits = limits or LIMITS
+        self.files = []
+        self.matched = {p: 0 for p in self.patterns}
+        self.skipped = []
+        self.skipped_total = 0
+        self.changed = []
+        self.limit_hit = None
+        self.failed = None
+        self.scanned = 0
+        self.bytes = 0
+
+    def skip(self, path, reason):
+        self.skipped_total += 1
+        if len(self.skipped) < SKIPPED_LISTED:
+            self.skipped.append({"path": path, "reason": reason})
+
+    def run(self, repo_fd, staging_fd):
+        try:
+            self._walk(repo_fd, (), staging_fd)
+        except LimitHit as hit:
+            self.limit_hit = hit.kind
+
+    def _matching(self, parts):
+        return [p for p, s in zip(self.patterns, self.split) if matches(s, parts)]
+
+    def _walk(self, dir_fd, parts, staging_fd):
+        try:
+            entries = sorted(os.scandir(dir_fd), key=lambda e: e.name)
+        except OSError as exc:
+            self.skip(_path(parts), "unreadable: %s" % (exc.strerror or exc.__class__.__name__))
+            return
+        for entry in entries:
+            self.scanned += 1
+            if self.scanned > self.limits.scan:
+                raise LimitHit("scan")
+            here = parts + (entry.name,)
+            try:
+                is_link = entry.is_symlink()
+                is_dir = not is_link and entry.is_dir(follow_symlinks=False)
+            except OSError:
+                is_link, is_dir = False, False
+            if is_dir:
+                if any(may_hold(s, here) for s in self.split):
+                    self._descend(dir_fd, here, staging_fd)
+                continue
+            matching = self._matching(here)
+            if not matching:
+                continue
+            for pattern in matching:
+                self.matched[pattern] += 1
+            path = _path(here)
+            if entry.name == NETRC:
+                self.skip(path, "netrc")
+            elif is_link:
+                self.skip(path, "symlink")
+            else:
+                self._take(dir_fd, entry.name, path, staging_fd)
+
+    def _descend(self, parent_fd, parts, staging_fd):
+        try:
+            fd = os.open(parts[-1], O_DIR, dir_fd=parent_fd)
+        except OSError as exc:
+            # a symlink put in place of the directory meanwhile (ELOOP, ENOTDIR) is not followed
+            self.skip(_path(parts), "unreadable: %s" % (exc.strerror or exc.__class__.__name__))
+            return
+        try:
+            self._walk(fd, parts, staging_fd)
+        finally:
+            os.close(fd)
+
+    def _take(self, dir_fd, name, path, staging_fd):
+        try:
+            fd = os.open(name, O_FILE, dir_fd=dir_fd)
+        except OSError as exc:
+            # ELOOP: a symlink put in place of the file meanwhile, not followed
+            self.skip(path, "symlink" if exc.errno == errno.ELOOP else "unreadable: %s" % (exc.strerror or "error"))
+            return
+        try:
+            status = os.fstat(fd)
+            if not stat.S_ISREG(status.st_mode):
+                self.skip(path, "not a regular file")
+                return
+            if status.st_nlink != 1:
+                self.skip(path, "hard link")
+                return
+            if len(self.files) >= self.limits.files:
+                raise LimitHit("files")
+            if self.bytes + status.st_size > self.limits.bytes:
+                raise LimitHit("bytes")
+            staged = "f%07d" % len(self.files)
+            try:
+                size, changed = copy_file(fd, staging_fd, staged)
+            except OSError as exc:
+                with contextlib.suppress(OSError):
+                    os.unlink(staged, dir_fd=staging_fd)
+                self.skip(path, "unreadable: %s" % (exc.strerror or "error"))
+                return
+            self.bytes += size
+            self.files.append((PREFIX + "/" + path, staged, size))
+            if changed:
+                self.changed.append(path)
+        finally:
+            os.close(fd)
+
+    def marker(self, results_changed=()):
+        """export.json: the declared patterns, files matched per pattern, the patterns that matched nothing, the
+        files exported, what was skipped and why, the files (declared ones, and results/ ones as `results/...`)
+        that changed while they were read, the limit reached, and why step 1 failed (null when it did not)."""
+        return {
+            "declared": self.patterns,
+            "matched_per_pattern": dict(self.matched),
+            "unmatched": [p for p in self.patterns if not self.matched[p]],
+            "exported": len(self.files),
+            "skipped": list(self.skipped),
+            "skipped_total": self.skipped_total,
+            "changed": list(self.changed) + list(results_changed),
+            "limit_hit": self.limit_hit,
+            "failed": self.failed,
+        }
+
+
+def _path(parts):
+    return "/".join(("repo",) + tuple(parts))

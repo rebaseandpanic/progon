@@ -157,6 +157,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 ### Unreleased
 
 - Added: the runner spec takes `export_paths`, 0..64 patterns of files under the run's `repo/` (`*`, `?`, `**`; no absolute path, no `..`), checked at `start` (`invalid_spec` with `field` and `index`) and part of the spec's fingerprint; `acquire` answers `features: ["export_paths"]`, fresh and on a replay, so a client knows before `start` whether the server takes the key (protocol 1, additive) (progon-95)
+- Added: `results` of a run started with `export_paths` also carries the matching files of `repo/` under `.progon-export/repo/` and, last, `.progon-export/export.json` (patterns matched, files exported, what was skipped and why, files that changed while read, the limit reached, a failed step); the server walks `repo/` with descriptors and `O_NOFOLLOW`, never takes a symlink, a hard link or a `.netrc`, copies through `state/uploads/<gid>/`, and stops at 500 000 entries, 100 000 files or 256 MiB; a failed export leaves `results/` whole, and without the key the archive is as before (progon-95)
 
 ### 0.7.3 - 2026-11-30
 

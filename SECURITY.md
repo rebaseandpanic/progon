@@ -109,6 +109,20 @@ trusted users, not a determined attacker with a shell on the VM.
     blob): an older version of the netrc committed under another name than the
     one git lists, or any version once the configured file is gone locally
     (there is nothing to compare), is not seen.
+- **Declared exports.** A runner spec's `export_paths` (patterns under `repo/`
+  only, no absolute path, no `..`) makes `results` add matching files of the
+  run's `repo/` to the archive, under `.progon-export/`. The server walks
+  `repo/` itself, one directory descriptor at a time opened with
+  `O_NOFOLLOW|O_DIRECTORY` below its parent, and takes a file only when it
+  opens with `O_NOFOLLOW` as a regular file with a single link and is not a
+  `.netrc` at any depth: a symlink, a hard link, a file or directory the run
+  swaps for a symlink during the walk, the workdir's `.owner` marker, `home/`
+  and every other place outside `repo/` stay out. The copy goes into a
+  directory of the server first (`state/uploads/<gid>/`, never mounted),
+  bounded in entries scanned, files and bytes; a file that changes while it
+  is copied is listed as changed, not padded. What was skipped and why is in
+  the archive's `export.json`; an export that fails leaves the rest of the
+  archive whole (`server/docs/protocol.md`, `results`).
 
 ## Reporting a vulnerability
 
