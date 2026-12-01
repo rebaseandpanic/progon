@@ -111,7 +111,7 @@ class Export:
         while the server read it."""
         if not self.sent or self.marker is None or self.root is None:
             return None
-        if "repo/" + path in self._paths("changed"):
+        if "repo/" + path in self._paths("changed") | self._paths("skipped"):
             return None
         local = Path(self.root) / path
         return local if local.is_file() else None

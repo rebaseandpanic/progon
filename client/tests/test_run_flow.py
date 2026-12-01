@@ -808,7 +808,8 @@ class ExportCollectTest(RunFlowCase):
     MARKER = {"declared": DECLARED, "matched_per_pattern": {DECLARED[0]: 3}, "unmatched": [], "exported": 2,
               "skipped": [{"path": "repo/mutants/c.meta", "reason": "symlink"}], "skipped_total": 1,
               "changed": ["repo/mutants/b.meta"], "limit_hit": None, "failed": None}
-    FILES = {"mutants/a.meta": b"a whole", "mutants/b.meta": b"b changed"}
+    # c.meta is skipped by the marker: also when the archive has a file of that name, it is not whole
+    FILES = {"mutants/a.meta": b"a whole", "mutants/b.meta": b"b changed", "mutants/c.meta": b"c skipped"}
 
     def collected(self, results, features=True):
         plan = dict(PLAN, kind="mutation", adapter="fake", options={}, selection={"targets": []})
