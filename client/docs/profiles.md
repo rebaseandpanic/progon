@@ -1298,7 +1298,8 @@ Notes per tool:
   3.8.1 and 3.9.0 map them; a mutant not checked is `Pending`, `result lost` (nothing shows its attempt did not
   start); M is the selected mutants of the files that arrived whole (a file skipped, changed while read, or cut, as
   mutmut writes it in place, leaves M unknown); a mutant without a line (3.8.1 keeps no span) is noted. The runner
-  records the version of the `mutmut` it runs (`importlib.metadata`, by the interpreter its launcher names): another
+  records the version of the `mutmut` it runs (`importlib.metadata`, by the interpreter its launcher names: `#!<python>`, or
+  distlib's `/bin/sh` trampoline for a path with spaces or too long a line): another launcher, another
   version, or a server without declared exports, leaves the
   live counter, with one line.
 - mutmut, a test process ended by a signal (`segfault`): by its exit code in `.meta`, SIGSEGV (`-11`), which mutmut

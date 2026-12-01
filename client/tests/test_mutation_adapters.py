@@ -1604,6 +1604,46 @@ class MutmutChannelTest(MutmutMetaCase):
                 self.assertEqual((report / "mutmut-version.txt").read_text().strip(), version)
                 self.assertTrue((report / "progon-channel.txt").read_text().startswith(decision))
 
+    @unittest.skipUnless(shutil.which("sh") and Path("/usr/bin/env").is_file(), "the fragment runs in sh")
+    def test_the_version_is_read_through_distlib_s_sh_trampoline(self):
+        # distlib writes `#!/bin/sh` and `'''exec' <python> "$0" "$@"` for a python path with spaces or too long a line
+        # (distlib scripts.py, _build_shebang); the interpreter here answers only `-c <probe>`, as a python would
+        from progon import script
+        forms = {"quoted": "'''exec' \"{py}\" \"$0\" \"$@\"",
+                 "env": "'''exec' /usr/bin/env \"{py}\" \"$0\" \"$@\"",
+                 "long": "'''exec' {long} \"$0\" \"$@\"",
+                 "another": "exec \"{py}\" -m mutmut \"$@\""}
+        for form, line in forms.items():
+            with self.subTest(form=form):
+                directory = Path(tempfile.mkdtemp())
+                self.addCleanup(shutil.rmtree, directory)
+                for name in ("repo", "results/progon", "W", "bin", "a dir"):
+                    (directory / name).mkdir(parents=True)
+                python = directory / "a dir" / "py"
+                python.write_text('#!/bin/sh\n[ "$1" = -c ] && [ $# -eq 2 ] && case "$2" in *importlib.metadata*) '
+                                  "printf '3.9.0\\n' ;; *) exit 1 ;; esac\n")
+                long = directory / "bin" / ("p" * 120)
+                long.write_text(python.read_text())
+                (directory / "bin" / "mutmut").write_text("#!/bin/sh\n%s\n' '''\nexit 0\n" % line.format(
+                    py=python, long=long))
+                for path in (python, long, directory / "bin" / "mutmut"):
+                    path.chmod(0o755)
+                options = MutmutAdapter().validate_options({}, lambda key, msg: self.fail(msg))
+                profile = type("P", (), {"options": options, "workdir": ".", "cpu": 1, "memory_mib": 2048})()
+                paths = script.Paths(repo=str(directory / "repo"), results=str(directory / "results"),
+                                     scratch=str(directory / "W"))
+                fragment = MutmutAdapter().test_fragment(profile, {"targets": []},
+                                                         script.test_context(profile, "mutmut", paths))
+                text = "\n".join(["set -u", "P=%s" % paths.progon, "W=%s" % paths.scratch,
+                                  "progon_progress() { cat; }"] + script.PROGON_TOOL + ["cd %s" % paths.repo, fragment])
+                env = dict(os.environ, PATH="%s:%s" % (directory / "bin", os.environ.get("PATH", "")),
+                           HOME=str(directory))
+                subprocess.run(["sh", "-c", text], env=env, capture_output=True, timeout=60)
+                report = directory / "results" / "mutmut"
+                expected = "" if form == "another" else "3.9.0"
+                self.assertEqual((report / "mutmut-version.txt").read_text().strip(), expected)
+                self.assertEqual((report / "progon-channel.txt").read_text().startswith("enabled"), bool(expected))
+
 
 @unittest.skipUnless(shutil.which("sh"), "the fragment runs in sh")
 class MutmutResultsCommandTest(unittest.TestCase):

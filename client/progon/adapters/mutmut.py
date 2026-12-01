@@ -200,11 +200,7 @@ class MutmutAdapter(MutationAdapter):
             'export PATH="$HOME/.local/bin:$PATH"',
             # the version, apart from the decision: collect reads .meta only of a version it knows
             # the version of the mutmut the run starts (the PATH's), read by the interpreter of its launcher
-            'progon_mm_python=; progon_mm_bin=$(command -v mutmut 2>/dev/null)',
-            'if [ -n "$progon_mm_bin" ] && { IFS= read -r progon_mm_line < "$progon_mm_bin"; } 2>/dev/null; then'
-            ' case "$progon_mm_line" in "#!"*) progon_mm_python=${progon_mm_line#??} ;; esac; fi',
-            "progon_mm_version=; if [ -n \"$progon_mm_python\" ]; then progon_mm_version=$($progon_mm_python -c "
-            "'import importlib.metadata as m; print(m.version(\"mutmut\"))' 2>/dev/null); fi",
+            VERSION_PROBE,
             "printf '%%s\\n' \"$progon_mm_version\" > \"%s/%s\"" % (report, VERSION_FILE),
             'case "$progon_mm_version" in %s) printf \'enabled\\n\' > "%s" ;;' % ("|".join(SUPPORTED_VERSIONS), channel),
             "  *) printf 'disabled: mutmut %%s is not a version whose .meta progon reads (%s)\\n' "
@@ -416,6 +412,36 @@ def read_meta(report_dir, export, selection):
         result["notes"] = ["mutmut: %d mutant(s) without a source line (their .meta keeps no span: mutmut 3.8)"
                            % unlocated]
     return result
+
+
+# The version of the mutmut the run starts (the PATH's), read by the interpreter of its launcher: `#!<python>`, or
+# distlib's sh trampoline (a python path with spaces, or too long a line): `#!/bin/sh`, then
+# `'''exec' <python> "$0" "$@"`, <python> "quoted" or `/usr/bin/env "<path>"`. Any other launcher: no version.
+VERSION_PROBE = r"""progon_mm_python=; progon_mm_quoted=; progon_mm_env=; progon_mm_line=; progon_mm_next=; progon_mm_t=
+progon_mm_bin=$(command -v mutmut 2>/dev/null)
+if [ -n "$progon_mm_bin" ] && { { IFS= read -r progon_mm_line && { IFS= read -r progon_mm_next || progon_mm_next=; }; } < "$progon_mm_bin"; } 2>/dev/null; then
+  case "$progon_mm_line" in
+    "#!/bin/sh")
+      case "$progon_mm_next" in
+        "'''exec' "*' "$0" "$@"')
+          progon_mm_t=${progon_mm_next#"'''exec' "}; progon_mm_t=${progon_mm_t%' "$0" "$@"'}
+          case "$progon_mm_t" in
+            '"'*'"') progon_mm_t=${progon_mm_t#\"}; progon_mm_quoted=${progon_mm_t%\"} ;;
+            '/usr/bin/env "'*'"') progon_mm_t=${progon_mm_t#'/usr/bin/env "'}; progon_mm_quoted=${progon_mm_t%\"}; progon_mm_env=/usr/bin/env ;;
+            *' '*|*'"'*) ;;
+            *) progon_mm_python=$progon_mm_t ;;
+          esac ;;
+      esac ;;
+    "#!"*) progon_mm_python=${progon_mm_line#??} ;;
+  esac
+fi
+progon_mm_probe='import importlib.metadata as m; print(m.version("mutmut"))'
+progon_mm_version=
+if [ -n "$progon_mm_quoted" ]; then
+  progon_mm_version=$($progon_mm_env "$progon_mm_quoted" -c "$progon_mm_probe" 2>/dev/null)
+elif [ -n "$progon_mm_python" ]; then
+  progon_mm_version=$($progon_mm_python -c "$progon_mm_probe" 2>/dev/null)
+fi"""
 
 
 SIGSEGV = -11  # mutmut never sends SIGSEGV: the test process died of it by itself or another's hand
