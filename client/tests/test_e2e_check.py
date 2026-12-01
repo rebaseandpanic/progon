@@ -44,6 +44,9 @@ def test(name, status, suite=("s",), **fields):
     return model.new_test(name, status, list(suite), **fields)
 
 
+test.__test__ = False  # a helper: pytest (mutmut's runner) would collect it as a test
+
+
 def mutant(status, line, file="calc/calc.go", ident=None, column=1):
     return {"id": ident or "%s:%d:%s" % (file, line, status), "file": file, "mutatorName": "m", "status": status,
             "location": {"start": {"line": line, "column": column}}}
