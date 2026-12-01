@@ -377,12 +377,12 @@ class SessionCollectTest(PartialCase):
                 shutil.copyfile(PARTIAL / "broken-session" / broken, report / "cosmic-ray-session.sqlite")
                 mutation = self.collect(report)
                 self.assertEqual((mutation["mutants"], mutation["completeness"]), ([], "none"))
-                # the attempts name the work items that ran: result lost
+                # the attempts name the work items that ran: result lost, but the one their records prove killed
                 shutil.copyfile(PARTIAL / "signal-and-timeout" / "attempts.jsonl", report / "attempts.jsonl")
                 mutation = self.collect(report)
-                self.assertIn(SIGKILLED, {m["id"] for m in mutation["mutants"]})
-                self.assertEqual({(m["status"], m.get("pendingReason")) for m in mutation["mutants"]},
-                                 {("Pending", "result lost")})
+                statuses = {m["id"]: (m["status"], m.get("pendingReason")) for m in mutation["mutants"]}
+                self.assertEqual(statuses.pop(SIGKILLED), ("Pending", "signal"))
+                self.assertEqual(set(statuses.values()), {("Pending", "result lost")})
 
     def test_a_dump_or_attempts_that_changed_while_the_server_read_them_are_partial(self):
         for name in ("dump.jsonl", "attempts.jsonl"):
