@@ -1222,6 +1222,15 @@ class MutmutMetaTest(MutmutMetaCase):
         self.assertEqual({m["location"]["start"]["line"] for m in mutation["mutants"]}, {0})
         self.assertEqual(len([n for n in mutation["notes"] if "without a source line" in n]), 1)
 
+    def test_no_meta_at_all_is_no_plan(self):
+        report, export = self.run_dir()
+        shutil.rmtree(export.root / "mutants")
+        mutation = self.collect(report, export)
+        self.assertEqual((mutation["completeness"], mutation["plan_size"], mutation["mutants"]), ("none", None, []))
+        (report.parent / "progon").mkdir()
+        (report.parent / "progon" / "mutants.tsv").write_text("3\t36\t1\n")
+        self.assertEqual(self.collect(report, export)["completeness"], "counter")
+
     def test_a_server_without_declared_exports_leaves_the_counter(self):
         from progon.adapters.base import Export
         report, _ = self.run_dir()

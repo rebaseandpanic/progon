@@ -348,10 +348,13 @@ def read_meta(report_dir, export, selection):
         problems.append(why)
         whole = False
     root = Path(export.root)
-    for path in sorted(root.rglob("*.meta")):
+    paths = [p for p in sorted(root.rglob("*.meta")) if "/mutants/" in "/" + p.relative_to(root).as_posix()]
+    if not paths:
+        # mutmut wrote no per-file data before the run ended: no plan is known, nothing of a mutant
+        return read_counter(report_dir.parent / MUTANTS_FILE, "the run ended before mutmut's results and before it "
+                            "wrote any .meta")
+    for path in paths:
         relative = path.relative_to(root).as_posix()
-        if "/mutants/" not in "/" + relative:
-            continue
         source = relative.split("mutants/", 1)[1][:-len(".meta")]  # workdir-relative, as mutmut names its file
         local = export.file(relative)
         try:
