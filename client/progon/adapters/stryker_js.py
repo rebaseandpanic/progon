@@ -204,6 +204,7 @@ class StrykerJsAdapter(MutationAdapter):
             if not isinstance(files, dict) or not all(isinstance(f, dict) and isinstance(f.get("mutants"), list)
                                                       for f in files.values()):
                 return STATE_FAILED
+            dropped = 0
             for key, entry in files.items():
                 name = key[len(REPO_PREFIX):] if key.startswith(REPO_PREFIX) else key
                 kept = []
@@ -216,8 +217,10 @@ class StrykerJsAdapter(MutationAdapter):
                     if record.get("status") != status:
                         return STATE_FAILED  # the file and the run disagree
                     kept.append(record)
+                dropped += len(entry["mutants"]) - len(kept)
                 entry["mutants"] = kept
-            Path(path).write_text(json.dumps(document), encoding="utf-8")
+            if dropped:  # nothing dropped: the file stays as StrykerJS wrote it
+                Path(path).write_text(json.dumps(document), encoding="utf-8")
         except (OSError, ValueError):
             return STATE_FAILED
         return STATE_OK

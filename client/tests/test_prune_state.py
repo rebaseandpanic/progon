@@ -123,14 +123,16 @@ class GomutantsDropUnmeasuredTest(PruneCase):
 
 class StrykerJsDropUnmeasuredTest(PruneCase):
     def test_only_the_pending_mutants_leave_the_kept_incremental_file(self):
+        from progon.adapters.mutation import mte_mutants
         source = Path(__file__).parent / "fixtures" / "mutation" / "stryker-js-events" / "cancel" / "incremental.json"
         document = json.loads(source.read_text())
-        ids = [m["id"] for f in document["files"].values() for m in f["mutants"]]
+        mutants = mte_mutants(json.loads(source.read_text()), "incremental")  # the run's: as it measured them
+        pending = mutants[0]
+        pending.update(status="Pending", pendingReason="signal")
         path = self.copy("stryker-incremental.json", document)
-        mutants = [{"id": ids[0], "status": "Pending"}, {"id": ids[1], "status": "Killed"}]
         self.assertEqual(StrykerJsAdapter().drop_unmeasured_state("stryker-incremental.json", path, mutants), "ok")
         kept = [m["id"] for f in json.loads(path.read_text())["files"].values() for m in f["mutants"]]
-        self.assertEqual(sorted(kept), sorted(ids[1:]))
+        self.assertEqual(sorted(kept), sorted(m["id"] for m in mutants[1:]))
         path = self.copy("stryker-incremental.json", {"files": []})
         self.assertEqual(StrykerJsAdapter().drop_unmeasured_state("stryker-incremental.json", path, mutants), "failed")
 

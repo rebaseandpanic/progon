@@ -1491,7 +1491,7 @@ class StateOnlyForBaselineTest(ModeCase):
                             ("calc.go", 5, 7, "CONDITIONALS_BOUNDARY", "<="), 13),
               "stryker-js": (("src/extra.js", "0"), ("src/numbers.js", "5"), 5),
               "stryker-net": (("Extra.cs", "1"), ("Numbers.cs", "4"), 8)}
-    REWRITTEN = b'{"rewritten": true}'
+    REWRITTEN = b'{"files": {}}'  # a state file as a finished run rewrote it (of no result: the report lists none)
 
     def kept_bytes(self, adapter):
         import copy

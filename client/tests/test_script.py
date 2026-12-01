@@ -1563,7 +1563,9 @@ class MutmutLocationsScriptTest(ScriptCase):
         self.assertEqual({m["id"]: (m["status"], m["file"], m["location"]["start"]["line"])
                           for m in mutation["mutants"]},
                          {n: (status, "calc/core.py", line) for n, (status, line) in MUTMUT_PLACES.items()})
-        self.assertNotIn("notes", mutation)
+        # every mutant has its place: no note says otherwise (the fake mutmut has no version, so the channel's is one)
+        self.assertEqual([n for n in mutation.get("notes", []) if not n.startswith("mutmut: no result of a mutant is "
+                                                                                     "kept on the way")], [])
 
 if __name__ == "__main__":
     unittest.main()
