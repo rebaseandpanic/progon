@@ -117,6 +117,18 @@ class ChannelRunnerTest(unittest.TestCase):
         self.assertEqual((report / "progon-channel.txt").read_text().strip(), "enabled")
         self.assertTrue((report / stryker_net.START_HTML).is_file())  # custom.html, found and kept
 
+    def test_a_config_progon_cannot_read_for_sure_turns_the_channel_off_and_the_run_is_as_before(self):
+        cases = {"reporters, its colon on the next line": '{"stryker-config": {"reporters"\n  : ["cleartext"]}}',
+                 "report-file-name in a comment": '{"stryker-config": {\n  // "report-file-name": "custom"\n}}',
+                 "report-file-name with an escape": '{"stryker-config": {"report-file-name": "cu\\u0073tom"}}',
+                 "report-file-name twice": '{"stryker-config": {"report-file-name": "a", "report-file-name": "b"}}'}
+        for name, config in cases.items():
+            with self.subTest(case=name):
+                directory, report = self.run_fragment(config=config)
+                argv = (directory / "seen" / "argv").read_text().splitlines()
+                self.assertNotIn("--open-report:html", argv)
+                self.assertTrue((report / "progon-channel.txt").read_text().startswith("disabled: the config "))
+
     def test_another_version_runs_as_before_and_says_so(self):
         directory, report = self.run_fragment(version="5.3.0")
         argv = (directory / "seen" / "argv").read_text().splitlines()

@@ -696,18 +696,32 @@ def channel_lines(profile, selection, ctx, output):
         find = ["progon_snet_cfg=",
                 "for progon_f in %s; do if [ -f \"$progon_f\" ]; then progon_snet_cfg=$progon_f; break; fi; done"
                 % " ".join(CONFIG_NAMES)]
+    # Read conservatively (no JSON parser in the image): the file flattened to one line; any "reporters" or
+    # "open-report" in it, even in a comment, turns the channel off; report-file-name counts only when it is there
+    # once, in a file without comments, with a plain value; anything else turns the channel off, the run as before.
     effective = find + [
         "progon_snet_own=",
-        "progon_snet_html=%s" % quote([html]),
-        'if [ -n "$progon_snet_cfg" ] && [ -f "$progon_snet_cfg" ]; then case "$progon_snet_cfg" in',
-        '  *.json)',
-        '    if grep -Eq \'"(reporters|open-report)"[[:space:]]*:\' "$progon_snet_cfg"; then'
-        ' progon_snet_own="the config $progon_snet_cfg sets reporters of its own"; fi',
-        '    progon_snet_name=$(sed -n \'s/.*"report-file-name"[[:space:]]*:[[:space:]]*"\\([^"]*\\)".*/\\1/p\''
-        ' "$progon_snet_cfg" | head -n 1)',
-        '    if [ -n "$progon_snet_name" ]; then progon_snet_html="%s/reports/$progon_snet_name.html"; fi ;;' % output,
-        '  *) progon_snet_own="the config $progon_snet_cfg is not JSON, which progon reads" ;;',
-        'esac; fi',
+        "progon_snet_html=%s" % quote(["%s/reports/%s.html" % (output, HTML_DEFAULT_NAME)]),
+        'if [ -n "$progon_snet_cfg" ]; then',
+        '  case "$progon_snet_cfg" in *.json) ;; *) progon_snet_own="the config $progon_snet_cfg is not JSON, which'
+        ' progon reads" ;; esac',
+        '  if [ -z "$progon_snet_own" ] && ! progon_snet_flat=$(tr -d \'\\r\\n\' < "$progon_snet_cfg" 2>/dev/null);'
+        ' then progon_snet_own="the config $progon_snet_cfg cannot be read"; fi',
+        '  if [ -z "$progon_snet_own" ]; then case "$progon_snet_flat" in',
+        '    *\'"reporters"\'*|*\'"open-report"\'*) progon_snet_own="the config $progon_snet_cfg sets reporters of its'
+        ' own" ;;',
+        '    *\'"report-file-name"\'*\'"report-file-name"\'*) progon_snet_own="the config $progon_snet_cfg names'
+        ' report-file-name more than once" ;;',
+        '    *\'"report-file-name"\'*)',
+        '      case "$progon_snet_flat" in *//*|*/\\**) progon_snet_own="the config $progon_snet_cfg has comments'
+        ' around its report-file-name" ;; esac',
+        '      progon_snet_name=$(printf \'%s\\n\' "$progon_snet_flat" | sed -n'
+        ' \'s/.*"report-file-name"[[:space:]]*:[[:space:]]*"\\([A-Za-z0-9._-][A-Za-z0-9._-]*\\)".*/\\1/p\')',
+        '      if [ -z "$progon_snet_own" ] && [ -z "$progon_snet_name" ]; then progon_snet_own="the config'
+        ' $progon_snet_cfg has a report-file-name progon cannot read"; fi',
+        '      if [ -n "$progon_snet_name" ]; then progon_snet_html="%s/reports/$progon_snet_name.html"; fi ;;' % output,
+        '  esac; fi',
+        'fi',
     ]
     return lines + effective + [
         'progon_snet_version=$(dotnet tool list --local 2>/dev/null | awk \'$1 == "dotnet-stryker" { print $2; exit }\')',
