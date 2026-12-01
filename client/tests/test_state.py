@@ -759,6 +759,8 @@ def command(fragment, program):
     """The argv of the line in `fragment` that runs `program`."""
     for line in fragment.splitlines():
         words = shlex.split(line.strip("{} ;"))
+        if words and words[0] == "progon_tool":  # the runner's launcher: `progon_tool <status file> <phase> argv...`
+            words = words[3:]
         if words and words[0].endswith(program):
             return words
     raise AssertionError("%s is not run by:\n%s" % (program, fragment))

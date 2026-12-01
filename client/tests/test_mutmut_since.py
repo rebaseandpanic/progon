@@ -15,7 +15,7 @@ from pathlib import Path
 
 from progon.adapters.base import TestContext
 from progon.adapters.mutmut import MutmutAdapter, function_spans, mutant_module
-from progon.script import _progress_function
+from progon.script import PROGON_TOOL, _progress_function
 from progon.since import compute
 from progon.errors import NothingToMutate, ProgonError, UsageError
 from progon.profile import load_profile
@@ -243,7 +243,8 @@ class RunnerExitTest(unittest.TestCase):
         ctx = TestContext(str(directory), str(directory / "report"), str(directory / "exit"), str(directory / "W"),
                           str(directory), 1, repo_dir=str(directory))
         script = "\n".join(["set -u", "W=%s" % (directory / "W"), "P=%s" % (directory / "P")]
-                           + _progress_function(MutmutAdapter()) + [MutmutAdapter().test_fragment(profile, selection, ctx)])
+                           + _progress_function(MutmutAdapter()) + PROGON_TOOL
+                           + [MutmutAdapter().test_fragment(profile, selection, ctx)])
         env = dict(os.environ, PATH="%s:%s" % (directory / "bin", os.environ.get("PATH", "")), STUB_OUTPUT=output,
                    STUB_EXIT=str(code), HOME=str(directory))
         subprocess.run(["sh", "-c", script], env=env, capture_output=True, check=True, timeout=60)

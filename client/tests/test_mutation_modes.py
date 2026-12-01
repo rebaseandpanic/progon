@@ -1712,7 +1712,9 @@ class StateOnlyForBaselineTest(ModeCase):
                 env = dict(os.environ, PATH="%s:%s" % (tools / "bin", os.environ["PATH"]),
                            PYTHONPATH=str(tools / "lib"), STUB_LOG=str(log),
                            STUB_BASELINE=json.dumps(json.loads((fixture / "baseline.jsonl").read_text())))
-                subprocess.run(["sh", "-c", "set -u; W=%s; P=%s; cd %s\n%s" % (work / "W", work / "P", src, fragment)],
+                # the runner's own functions the fragment uses: progon_tool
+                subprocess.run(["sh", "-c", "set -u; W=%s; P=%s\n%s\ncd %s\n%s" % (
+                                   work / "W", work / "P", "\n".join(script.PROGON_TOOL), src, fragment)],
                                env=env, capture_output=True, timeout=60, check=True)
                 calls = log.read_text().split()
                 self.assertEqual(calls[:2], ["baseline", "dump"])  # the tests without a mutation, in both runs
