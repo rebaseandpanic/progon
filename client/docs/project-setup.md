@@ -272,7 +272,9 @@ timeout_seconds = 7200
 
 A mutation kind takes `[[kind.mutation.fixture]]`, `prepare` and `env` like `integ` (copy them: kinds do not inherit
 from each other), so DB-backed tests run under the tool too; with one shared database set `options.workers = 1`
-(Go: `GOFLAGS = "-p=1"` too). Each `--split` part gets its own fixtures. StrykerJS with Vitest: `vitest: { pool:
+(Go: `GOFLAGS = "-p=1"` too). Each `--split` part gets its own fixtures. gomutants v0.7.3 or v0.7.4 keeps each
+run's results in a cache progon reads when the run dies (`results/gomutants/gomutants-run-cache.json`, never reused);
+another version, or a `--cache` of your own in `args`, runs without it, with one line. StrykerJS with Vitest: `vitest: { pool:
 'forks' }` in the Stryker config runs the tests as Vitest does (its default is `threads`). Stryker.NET runs on VSTest
 unless the profile passes `--test-runner mtp` or its `stryker-config.json` sets `"test-runner": "mtp"` (needed for
 TUnit, which has no VSTest adapter; on MTP, after one test times out during per-test coverage capture or starts a child
