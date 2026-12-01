@@ -40,6 +40,8 @@ rows = [
     "gomutants mutation --full",
     "gomutants-since mutation --since HEAD",
     "gomutants-since mutation",
+    "gomutants-death mutation --full",
+    "gomutants-death mutationslow --full --timeout 300",
     "js-jest unit",
     "js-node unit",
     "js-node unit -- test/strings.test.ts",

@@ -1,0 +1,38 @@
+# gomutants over client/tests/samples/go-mutation-death (calc/calc.go): go-mutation's design (e2e/expect/gomutants.toml),
+# plus Probe (line 35), whose every mutant makes TestProbe kill its own go test process with SIGKILL. gomutants reports
+# each as INFRA ERROR (a RuntimeError, no reason); progon binds it by the console line at the mutant's place and makes it
+# Pending, `signal`. A kill for memory would look the same: no mutant is Pending for memory.
+project = "gomutants-death"
+
+# Killed go test processes: their mutants Pending (signal), the others measured, the run not green.
+[[row]]
+kind = "mutation"
+args = ["--full"]
+verdict = "NOT GREEN (incomplete mutants)"
+exit = 1
+versions = ["go", "gomutants"]
+scope = ["calc/calc.go"]
+killed_lines = ["calc/calc.go:5"]
+survived_lines = ["calc/calc.go:16"]
+survived_allowed = ["calc/calc.go:5", "calc/calc.go:6", "calc/calc.go:8", "calc/calc.go:16", "calc/calc.go:19", "calc/calc.go:22", "calc/calc.go:27", "calc/calc.go:30"]
+completeness = "partial"
+pending_reasons = { signal = { min = 1 }, "result lost" = { max = 0 }, "not reached" = { max = 0 } }
+reclassified = ["calc/calc.go:35"]
+[row.statuses]
+Killed = { min = 1 }
+Survived = { min = 1 }
+CompileError = { max = 0 }
+RuntimeError = { max = 0 }
+
+# --timeout ends the run after the first mutants were measured: the data read on the way, partial. The number
+# measured is not fixed (the VM's pace): at least one.
+[[row]]
+kind = "mutationslow"
+args = ["--full", "--timeout", "300"]
+verdict = "TIMEOUT"
+exit = 3
+versions = ["go", "gomutants"]
+cause = "timeout"
+completeness = "partial"
+measured = { min = 1 }
+plan_size = { min = 1 }
