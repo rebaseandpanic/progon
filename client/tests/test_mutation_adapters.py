@@ -741,6 +741,42 @@ class StrykerJsEventsCase(unittest.TestCase):
 class StrykerJsEventsTest(StrykerJsEventsCase):
     """A run without its JSON report: the event-recorder's events (D1, D3)."""
 
+    def test_events_without_the_plan_keep_the_incremental_records(self):
+        # only the dry run's event is left; the incremental file this run wrote holds 25 results: they are the data
+        tested = ["%05d-onMutantTested.json" % n for n in range(2, 27)]
+        out, export = self.run_dir("cancel", drop=["00001-onMutationTestingPlanReady.json"] + tested)
+        state = out.parent / "progon" / "state"
+        state.mkdir(parents=True)
+        shutil.copyfile(SJS / "cancel" / "incremental.json", state / "stryker-incremental.json")
+        from progon.adapters.mutation import mte_mutants
+        written = [m for m in mte_mutants(json.loads((SJS / "cancel" / "incremental.json").read_text()), "i")
+                   if m["status"] != "Pending"]
+        mutation = self.collect(out, export, dict(SJS_SELECTION, baseline=True))
+        self.assertEqual(sorted(m["id"] for m in mutation["mutants"]), sorted(m["id"] for m in written))
+        self.assertIsNone(mutation["plan_size"])
+        self.assertEqual(model.completeness(mutation), "partial")
+
+    def test_a_missing_plan_without_a_gap_keeps_no_state(self):
+        # the plan's event is gone and the rest numbered on without a gap: still nothing of the run may be kept
+        out, export = self.run_dir(drop=["00001-onMutationTestingPlanReady.json"])
+        events = export.root / "reports" / "mutation" / "events"
+        for path in sorted(events.glob("*-onMutantTested.json")):
+            path.rename(events / ("%05d-%s" % (int(path.name[:5]) - 1, path.name[6:])))
+        mutation = self.collect(out, export)
+        self.assertGreaterEqual(mutation["unreadable"], 1)
+        self.assertNotIn("not numbered without a gap", mutation["incomplete_reason"])
+
+    def test_without_the_plan_results_of_one_id_differing_in_their_reason_are_none(self):
+        out, export = self.run_dir(drop=["00001-onMutationTestingPlanReady.json"])
+        events = export.root / "reports" / "mutation" / "events"
+        crash = next(json.loads(p.read_text()) for p in sorted(events.glob("*-onMutantTested.json"))
+                     if json.loads(p.read_text())["status"] == "RuntimeError")
+        (events / "00027-onMutantTested.json").write_text(json.dumps(dict(
+            crash, statusReason="Test runner crashed. Last time the error message was: Error: Child process [pid 9] "
+                                "exited unexpectedly with exit code 1 (no signal).")))
+        mutation = self.collect(out, export)
+        self.assertNotIn(crash["id"], {m["id"] for m in mutation["mutants"]})
+
     def test_the_report_goes_first(self):
         out, export = self.run_dir(report=True, drop=["00002-onMutantTested.json"])
         from progon.adapters.mutation import parse_mte

@@ -457,7 +457,7 @@ def read_events(report_dir, selection, export, incremental=None):
     files = sorted(root.glob("*.json")) if root.is_dir() else []
     if not files:
         return None
-    problems, cut, unreadable, plan, tested, numbers = [], set(), 0, None, {}, []
+    problems, cut, unreadable, plan, tested, numbers, plan_seen = [], set(), 0, None, {}, [], False
     why = export.incomplete_reason()
     if why:
         problems.append(why)
@@ -480,9 +480,11 @@ def read_events(report_dir, selection, export, incremental=None):
                 cut.add(found.group(1))
             else:
                 unreadable += 1
+            plan_seen = plan_seen or match.group(2) == "onMutationTestingPlanReady"
             problems.append("%s: %s" % (path.name, exc))
             continue
         if match.group(2) == "onMutationTestingPlanReady":
+            plan_seen = True
             plan = document.get("mutantPlans") if isinstance(document, dict) else None
             if not isinstance(plan, list):
                 plan = None
@@ -568,12 +570,32 @@ def read_events(report_dir, selection, export, incremental=None):
     unknown = [k for k in tested if k not in known]
     if plan is None:
         problems.append("the plan of the run is not among its events")
+        if not plan_seen:
+            unreadable += 1  # its event is missing (with or without a gap in the numbering): nothing of the run is kept
+        taken = set()
         for key, results in tested.items():
-            if len({(r.get("status"), _event_file(r, strip)) for r in results}) != 1:
-                unreadable += len(results)  # records of one id that disagree
+            if key in cut:
+                continue  # a record of it could not be read: what is left of it is not its result
+            outcomes = {(r.get("status"), _event_file(r, strip), _primary_reason(r.get("statusReason")))
+                        for r in results}
+            if len(outcomes) != 1:
+                unreadable += 1  # records of one id that disagree: none of them is taken
+                problems.append("the results of mutant %s disagree" % key)
+                if any(CRASH_SIGNAL_RE.search(reason) for _, _, reason in outcomes):
+                    unbound = True
+                taken.add((_event_file(results[-1], strip), key))
                 continue
-            if results[-1].get("status") in model.MUTANT_STATUSES:
-                mutants.append(_event_mutant(results[-1], strip, 0, results[-1]["status"]))
+            last = results[-1]
+            record = written.get((_event_file(last, strip), key))
+            taken.add((_event_file(last, strip), key))
+            if record is not None and record["status"] != last.get("status"):
+                unreadable += 1  # its event and its incremental record disagree: neither is taken
+                problems.append("the event and the incremental record of mutant %s disagree" % key)
+                continue
+            if last.get("status") in model.MUTANT_STATUSES and last["status"] != "Pending":
+                mutants.append(_event_mutant(last, strip, 0, last["status"]))
+        # what the incremental file holds of mutants whose event is not here: their results, the plan unknown
+        mutants += [m for key, m in written.items() if key not in taken]
     elif unknown:
         problems.append("%d tested mutant(s) not in the plan" % len(unknown))
         unreadable += len(unknown)
