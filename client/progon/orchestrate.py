@@ -22,6 +22,7 @@ from pathlib import Path
 from . import VERSION, archive, debts, diagnostics, model, policy, reach, script, server, state, store
 from . import since as since_module
 from .adapters import get_adapter
+from .adapters.base import Export
 from .config import read_netrc
 from .errors import EXIT_GREEN, ProgonError
 from .live import ProgressPrinter, broker_snapshot, live_state, parse_stages, snapshot
@@ -118,6 +119,11 @@ def prepare(config, profile, adapter, selection, run_options, run_id=None, group
         entry.write_text(text)
         os.chmod(entry, 0o755)
         spec = build_spec(config, profile, run_id)
+        # The files under repo/ the adapter declares for the results archive (server/docs/protocol.md, "Declared
+        # exports"): asked here, where the profile and the selection are known, and sent only to a server that takes
+        # them (_run_grant).
+        spec["export_paths"] = list(adapter.export_paths(
+            profile, selection, script.test_context(profile, adapter.name, script.Paths())))
         store.write_json(run_dir / "run.json", spec)
         plan = {
             "run_id": run_id,
@@ -480,6 +486,46 @@ def vm_notes(choice, ran_on, reclaims, log=None):
     return notes
 
 
+EXPORT_FEATURE = "export_paths"  # the feature of a server's acquire reply that takes declared exports
+EXPORT_DIR = ".progon-export"  # under results/: the server's declared exports, `repo/...` and the marker
+EXPORT_MARKER = "export.json"
+
+
+def _export(run_dir, outcome):
+    """The Export of the declared files for a mutation adapter's collect, and meta.export (None when the adapter
+    declared nothing). Without the server's feature nothing under results/.progon-export is read: there it could only
+    be the run's own."""
+    spec_path = run_dir / "run.json"
+    declared = (store.read_json(spec_path).get("export_paths") or []) if spec_path.is_file() else []
+    sent = bool(outcome.get("export_sent"))
+    root = marker = None
+    if sent:
+        base = run_dir / "results" / EXPORT_DIR
+        root = base / "repo"
+        try:
+            marker = store.read_json(base / EXPORT_MARKER)
+        except (OSError, ValueError):
+            marker = None
+        if not isinstance(marker, dict):
+            marker = None
+    meta = model.new_export(declared, server_unsupported=not sent, marker=marker) if declared else None
+    return Export(sent=sent, root=root if sent and root.is_dir() else None, marker=marker), meta
+
+
+def _collect_mutation(report, results, plan, adapter, export):
+    """The mutation adapter's collect, after the results came: its part of the report, or a failed collection."""
+    try:
+        tests, extra_stages, mutation = adapter.collect(results / adapter.name, plan["options"], plan["selection"],
+                                                        export=export)
+    except Exception as exc:  # noqa: BLE001 - a report of a shape the adapter does not expect is no verdict
+        report["stages"].append(model.new_stage("collection", "fail", _parse_failure("reports", exc)))
+        return None
+    report["results"]["tests"] = tests
+    report["mutation"] = mutation
+    report["stages"].extend(extra_stages)
+    return tests
+
+
 def _run_grant(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, started, clock, log, netrc=None):
     """image → upload → secret → start → wait loop with live reads → results → diagnostics. Errors go to `outcome`.
 
@@ -513,6 +559,11 @@ def _run_grant(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, 
             raise server.Interrupted()
         if getattr(grant, "debt", None) is not None:
             grant.debt.starting(runner["timeout_seconds"])  # a lost answer of start may still have set a lease
+        # The declared exports go only to a server whose acquire named the feature (an older one refuses an unknown
+        # key); the key is set once, so a repeated start sends the same spec (protocol §3).
+        outcome["export_sent"] = EXPORT_FEATURE in (getattr(grant, "reply", None) or {}).get("features", [])
+        if outcome["export_sent"]:
+            runner = dict(runner, export_paths=list(spec.get("export_paths") or []))
         grant.start(runner)
     except server.Interrupted:
         outcome["run_state"] = "interrupted"
@@ -850,8 +901,16 @@ def _finalize_results(report, run_dir, plan, adapter, outcome, cancelled, activi
             stages.append(model.new_stage(name, "ok"))
 
     calls = run_dir / CALLS_LOG
+    export, export_meta = _export(run_dir, outcome)
+    if export_meta is not None:
+        report["meta"]["export"] = export_meta
+    # A mutation tool's results are read whenever the results came, whatever stage the runner reached: what the tool
+    # wrote on the way is the partial result of a run that died.
+    mutation_results = adapter.kind == "mutation" and outcome.get("results_whole")
     if outcome["refusal"]:
         stages.append(_refusal_stage(outcome["refusal"], calls))
+        if mutation_results:
+            _collect_mutation(report, results, plan, adapter, export)
         return
     run_state = outcome["run_state"]
     error = outcome["error"]
@@ -885,19 +944,25 @@ def _finalize_results(report, run_dir, plan, adapter, outcome, cancelled, activi
         if stage is not None:
             stages.append(stage)
 
-    if "test" in runner_stages:
+    if adapter.kind == "mutation" and (mutation_results or "test" in runner_stages):
+        tests = _collect_mutation(report, results, plan, adapter, export)
+        if tests is None or "test" not in runner_stages:
+            return
+        mutation = report["mutation"]
+    elif "test" in runner_stages:
         try:
             tests, extra_stages, mutation = adapter.collect(results / adapter.name, plan["options"], plan["selection"])
         except Exception as exc:  # noqa: BLE001 - a report of a shape the adapter does not expect is no verdict
             stages.append(model.new_stage("collection", "fail", _parse_failure("reports", exc)))
             return
-        if adapter.kind != "mutation" and plan.get("tests_policy"):
+        if plan.get("tests_policy"):
             tests, ignored = policy.apply(tests, plan["tests_policy"])
             if ignored:
                 report["meta"][policy.IGNORED_KEY] = ignored
         report["results"]["tests"] = tests
         report["mutation"] = mutation
         stages.extend(extra_stages)
+    if "test" in runner_stages:
         test_exit = runner_stages["test"].get("exit")
         stream = results / adapter.name / "stream.log"
         log = stream if stream.is_file() else results / "runner.log"

@@ -219,6 +219,14 @@ the export failed: step 1, among it a `repo/` that cannot be opened as a directo
 then no declared file is in the archive, and `results/` is whole: its files are read directly, as without the
 key). The `results` call itself does not fail for any of these: of the run's directories it needs only `results/`.
 
+The client's side: the adapter's patterns are decided when the run is prepared and kept with the run's spec; the
+client puts `export_paths` (possibly empty) into the runner spec only when the grant's `acquire` reply names
+`export_paths` in `features`, before the first `start`, so a repeated `start` sends the same spec. With a server
+without the feature it sends no key and notes that the declared files are not available. It reads
+`.progon-export/` and its marker only from a server it sent the key to; from another, whatever is there (the run's
+own `results/.progon-export`) is ignored. A missing marker means the export was cut; a file named in `skipped` or
+`changed` is not whole.
+
 Reclaim on release and expiry: when the workdir holds a directory of another uid (left by a
 run container), a helper container from `reclaim_image` (network none, root with CHOWN and
 DAC_READ_SEARCH only, 120 s) gives every directory back to the server uid before the workdir is
