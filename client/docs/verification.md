@@ -99,8 +99,12 @@ The run prints its VM and grant. On that VM, as its SSH user, the run's containe
 
 ```sh
 docker ps -q --filter label=progon.grant=<grant> --filter label=progon.role=run          # <container>
-docker exec <container> cat /work/results/progon/test-exit.status.pid                     # <tool pid>, while it runs
+docker exec <container> cat /work/results/progon/test-exit.status.pid                     # the process progon started
 ```
+
+That process is the tool for Cosmic Ray, gomutants and mutmut; for StrykerJS (`npx`) and Stryker.NET (`dotnet`) it is
+a launcher, and `<tool pid>` is its child that runs Stryker (`/proc/<pid>/cmdline`). Killing only the launcher leaves
+the tool running to its own report: the run is then complete, with the launcher's death as its cause.
 
 Make the step after the live line shows the first mutants measured (`done K of M`, K > 0). Then
 `progon show <run> --json` and the summary give what is checked in every cell: the line `cause of death: ...`
