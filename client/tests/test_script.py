@@ -1074,6 +1074,36 @@ class ScriptTest(ScriptCase):
         self.assertEqual((self.root / "results/progon/test-exit").read_text().strip(), "3")
         self.assertIn("out", (self.root / "results/fake/stream.log").read_text())
 
+    @unittest.skipUnless(os.path.isdir("/proc/self"), "the start through the holder needs /proc")
+    def test_a_holder_lost_before_the_handover_leaves_no_process_holding_the_pipeline(self):
+        # The holder has handed the pid over but dies instead of becoming `sleep`: here no `sleep` is found (a PATH of
+        # every command but it), so its `exec sleep` fails. Its child, not yet let through, must end, or the pipeline
+        # the tool runs in never sees its end.
+        bin_dir = self.root / "bin"
+        bin_dir.mkdir()
+        for directory in os.environ["PATH"].split(os.pathsep):
+            if not os.path.isdir(directory):
+                continue
+            for name in os.listdir(directory):
+                target = os.path.join(directory, name)
+                if name != "sleep" and not (bin_dir / name).exists() and os.access(target, os.X_OK):
+                    (bin_dir / name).symlink_to(target)
+        text = generate(Profile(), StatusAdapter("echo out; exit 3"), {}, "demo-unit-20260101-000000-abcd", "fake",
+                        paths=self.paths)
+        (self.root / "run.sh").write_text(text)
+        env = dict(os.environ, PATH=str(bin_dir))
+        try:
+            result = subprocess.run(["sh", str(self.root / "run.sh")], capture_output=True, text=True, timeout=120,
+                                    env=env)
+        except subprocess.TimeoutExpired:
+            self.fail("the runner did not end: a process of the failed start holds the tool's pipeline")
+        self.assertEqual(result.returncode, 1)
+        lines = (self.root / "results/progon/test-exit.status").read_text().splitlines()
+        self.assertEqual([line.split("\t")[:3] for line in lines], [["main", "unknown", "-"]])
+        self.assertEqual((self.root / "results/progon/test-exit").read_text().strip(), "3")
+        self.assertEqual((self.root / "results/fake/stream.log").read_text().split().count("out"), 1)
+        self.assertEqual(sorted(path.name for path in (self.root / "results/progon").glob("test-exit.status.*")), [])
+
     def test_a_prepare_step_cannot_redirect_the_runner_through_its_environment_file(self):
         profile = Profile()
         profile.buildkit = True  # progon-server sets BUILDX_BUILDER for the run's own BuildKit daemon

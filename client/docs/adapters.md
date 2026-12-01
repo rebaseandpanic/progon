@@ -343,9 +343,11 @@ file holds its exit code as before; when the status of a process started through
 afterwards (its zombie gone, e.g. the runner being stopped), the exit file holds 125. Only the
 process's wait status makes a `signal` line: an `exit 137` is `exit 137`, never signal 9. A tool run in
 several steps names each (`cosmic_ray.py`: `progon_tool "<status>" baseline ...` and `... main ...`, before
-their dumps); nothing else writes the file. The start is bounded (about 30 s): one that does not come through (the
-pid not handed over) leaves no stopped process behind and runs the tool as a plain child instead, `unknown`, with
-its exit code in the exit file.
+their dumps); nothing else writes the file. The start is bounded (about 30 s): the tool's process waits at a gate
+before it execs the tool, and ends by itself once the holder that started it is gone. A start that does not come
+through (the pid not handed over, the holder lost) ends the holder, waits until that process is gone, so nothing of
+it holds the tool's pipeline, and runs the tool as a plain child instead, `unknown`, with its exit code in the exit
+file.
 
 For a diff run (a run without targets, `--since` and `--full`, or `--since REF`), `apply_since` receives
 `{"ref", "base", "changes", "deletions", "implicit"}`
