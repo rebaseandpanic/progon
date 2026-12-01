@@ -24,6 +24,7 @@ class EventsRunnerTest(unittest.TestCase):
         for name in ("node", "npx"):
             (directory / "bin" / name).chmod(0o755)
         for name, text in (prepared or {}).items():  # what `prepare` left in workdir
+            (directory / "repo" / name).parent.mkdir(parents=True, exist_ok=True)
             (directory / "repo" / name).write_text(text)
         options = StrykerJsAdapter().validate_options({}, lambda key, msg: self.fail(msg))
         profile = type("P", (), {"options": options, "workdir": ".", "cpu": 1, "memory_mib": 2048})()
@@ -49,6 +50,12 @@ class EventsRunnerTest(unittest.TestCase):
         reporters, channel = self.run_fragment(version="11.0.0")
         self.assertEqual(reporters, "json,progress-append-only")
         self.assertTrue(channel.startswith("disabled: @stryker-mutator/core 11.0.0 "))
+
+    def test_an_events_directory_prepare_filled_turns_the_channel_off(self):
+        # StrykerJS cleans eventReporter.baseDir when its recorder starts: never over files of the project
+        reporters, channel = self.run_fragment(prepared={"reports/mutation/events/keep.txt": "the project's"})
+        self.assertEqual(reporters, "json,progress-append-only")
+        self.assertTrue(channel.startswith("disabled: eventReporter.baseDir reports/mutation/events holds files"))
 
     def test_a_config_prepare_wrote_or_changed_turns_the_channel_off(self):
         reporters, channel = self.run_fragment(prepared={"stryker.config.json": '{"eventReporter": {"baseDir": "x"}}'})

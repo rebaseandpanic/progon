@@ -839,6 +839,7 @@ class StrykerJsChannelChoiceTest(unittest.TestCase):
         directory = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, directory)
         for name, text in (files or {}).items():
+            (directory / name).parent.mkdir(parents=True, exist_ok=True)
             (directory / name).write_text(text)
         adapter = StrykerJsAdapter()
         profile = type("P", (), {"options": adapter.validate_options(options, lambda key, msg: self.fail(msg)),
@@ -858,7 +859,10 @@ class StrykerJsChannelChoiceTest(unittest.TestCase):
                  "a JavaScript config": dict(files={"stryker.config.mjs": "export default {};"}),
                  "events outside workdir": dict(files={"stryker.conf.json": '{"eventReporter": {"baseDir": "../x"}}'}),
                  "an absolute directory": dict(files={"stryker.conf.json": '{"eventReporter": {"baseDir": "/tmp/e"}}'}),
-                 "two configs": dict(files={"stryker.conf.json": "{}", "stryker.config.json": "{}"})}
+                 "two configs": dict(files={"stryker.conf.json": "{}", "stryker.config.json": "{}"}),
+                 "workdir itself": dict(files={"stryker.conf.json": '{"eventReporter": {"baseDir": "."}}'}),
+                 "a directory of the project": dict(files={"stryker.conf.json": '{"eventReporter": {"baseDir": "s"}}',
+                                                          "s/a.js": "export const a = 1;"})}
         for name, case in cases.items():
             with self.subTest(case=name):
                 events, paths = self.decide(**case)

@@ -1133,7 +1133,8 @@ Notes per tool:
   ones (a selected file that `prepare` rewrites). The summary names the selected lines.
 - StrykerJS, results on the way: with the default command, no `--reporters` of the profile's own, a JSON config (or
   none) of the names StrykerJS looks for, whose `eventReporter.baseDir` stays inside workdir (default
-  `reports/mutation/events`), that `prepare` does not change, and @stryker-mutator/core 10.1.1, the runner adds the
+  `reports/mutation/events`; never workdir itself, and absent or empty also after `prepare`: StrykerJS cleans it
+  when the recorder starts), that `prepare` does not change, and @stryker-mutator/core 10.1.1, the runner adds the
   `event-recorder` reporter and progon declares its event files for the results archive. A run without its JSON
   report is read from them: the plan's mutants (M: but the Ignored), each tested one's status; one without its event
   is `Pending`, `result lost`; a file not whole or a gap in their numbering is a loss with its reason. A `--full
