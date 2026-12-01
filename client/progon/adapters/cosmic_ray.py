@@ -339,6 +339,10 @@ class CosmicRayAdapter(MutationAdapter):
                     source = "per-mutant"
                 except SessionError as exc:
                     problems.append(str(exc))
+                if export is not None and export.result_changed(
+                        "%s/%s" % (session.parent.relative_to(report_dir.parent).as_posix(), SESSION)):
+                    # the server read it while the runner still wrote it: what it holds is not known to be whole
+                    problems.append("the session changed while it was read")
         attempts = read_attempts(report_dir / ATTEMPTS)
         if mutants is None:
             if not attempts.jobs:
@@ -363,8 +367,9 @@ class CosmicRayAdapter(MutationAdapter):
             reused = 0  # only a --full --baseline run reuses results
         why = "; ".join(problems) or (None if source == "final" else
                                       "the run ended before cosmic-ray's dump: read from its session")
+        whole = not problems and not any(m["status"] == "Pending" for m in mutants)
         result = model.new_mutation(
-            "cosmic-ray", mutants, model.PARTIAL if any(m["status"] == "Pending" for m in mutants) else model.COMPLETE,
+            "cosmic-ray", mutants, model.COMPLETE if whole else model.PARTIAL,
             source, plan_size=sum(1 for m in mutants if m["status"] != "Ignored"), reused=reused,
             incomplete_reason=why, unbound_signal=unbound, unreadable=attempts.unreadable)
         notes = []
