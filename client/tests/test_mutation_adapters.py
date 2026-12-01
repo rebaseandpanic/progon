@@ -892,6 +892,32 @@ class StrykerJsEventIdentityTest(StrykerJsEventsCase):
                                     "code null (SIGKILL). Last part of stdout and stderr was: x"))
         self.assertTrue(self.collect(out, export)["unbound_signal"])
 
+    def test_a_result_of_a_shape_not_read_loses_only_its_mutant(self):
+        # valid JSON whose fields are not StrykerJS's shape: counted, its mutant's result lost, its neighbours kept
+        for field, value in (("statusReason", {"x": 1}), ("status", ["Killed"]), ("location", "line 3")):
+            with self.subTest(field=field):
+                out, export = self.run_dir()
+                events = export.root / "reports" / "mutation" / "events"
+                path = events / "00002-onMutantTested.json"
+                first = json.loads(path.read_text())
+                path.write_text(json.dumps(dict(first, **{field: value})))
+                mutation = self.collect(out, export)
+                self.assertEqual(self.statuses(mutation)[first["id"]], ("Pending", "result lost"))
+                self.assertGreaterEqual(mutation["unreadable"], 1)
+                self.assertEqual(len(mutation["mutants"]), 27)
+                self.assertTrue(any(m["status"] == "Killed" for m in mutation["mutants"]))
+
+    def test_a_planned_mutant_of_a_shape_not_read_is_unlisted(self):
+        out, export = self.run_dir()
+        events = export.root / "reports" / "mutation" / "events"
+        path = next(events.glob("*-onMutationTestingPlanReady.json"))
+        plan = json.loads(path.read_text())
+        plan["mutantPlans"][0]["mutant"]["location"] = 7
+        path.write_text(json.dumps(plan))
+        mutation = self.collect(out, export)
+        self.assertEqual(mutation["unlisted"], 1)
+        self.assertEqual(model.completeness(mutation), "partial")
+
     def test_a_disputed_result_is_lost_even_with_an_incremental_record(self):
         # the events dispute mutant 0; the incremental file this run wrote has it Killed: the dispute stands
         out, export = self.run_dir("cancel")

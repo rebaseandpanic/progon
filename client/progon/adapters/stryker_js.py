@@ -422,6 +422,22 @@ def read_incremental(report_dir, selection, export):
 
 
 ID_RE = re.compile(r'"id"\s*:\s*"([^"]+)"')
+TEXT_FIELDS = ("fileName", "status", "statusReason", "mutatorName", "replacement")
+
+
+def _shape_problem(record):
+    """Why an event's mutant record is not of the shape StrykerJS writes (its fields read here), or None: a record
+    that is not is counted, never read, and its neighbours stay."""
+    if not isinstance(record.get("id"), (str, int)) or isinstance(record.get("id"), bool):
+        return "its id is not a string"
+    for name in TEXT_FIELDS:
+        if record.get(name) is not None and not isinstance(record[name], str):
+            return "its %s is not a string" % name
+    location = record.get("location")
+    if location is not None and not (isinstance(location, dict) and all(
+            isinstance(location.get(end), (dict, type(None))) for end in ("start", "end"))):
+        return "its location is not an object of start and end"
+    return None
 
 
 def read_events(report_dir, selection, export, incremental=None):
@@ -477,6 +493,14 @@ def read_events(report_dir, selection, export, incremental=None):
                 unreadable += 1  # a result of no mutant: counted, never made up
                 problems.append("%s names no mutant" % path.name)
                 continue
+            shape = _shape_problem(document)
+            if shape:
+                # a result that cannot be read: its mutant's result is lost when its id is a name, else only counted
+                if isinstance(document["id"], str):
+                    cut.add(document["id"])
+                unreadable += 1
+                problems.append("%s: %s" % (path.name, shape))
+                continue
             tested.setdefault(str(document["id"]), []).append(document)
     if sorted(numbers) != list(range(len(numbers))):
         problems.append("the events are not numbered without a gap: one or more are missing")
@@ -503,9 +527,13 @@ def read_events(report_dir, selection, export, incremental=None):
         problems += incremental[1]
     for entry in plan or []:
         mutant = (entry or {}).get("mutant") if isinstance(entry, dict) else None
-        if not isinstance(mutant, dict) or mutant.get("id") in (None, ""):
-            unreadable += 1  # a planned mutant of no identity: counted (unlisted), never made up
+        if not isinstance(mutant, dict) or mutant.get("id") in (None, "") or _shape_problem(mutant):
+            # a planned mutant of no identity, or of a shape its fields cannot be read from: counted (unlisted),
+            # never made up
+            unreadable += 1
             nameless += 1
+            if isinstance(mutant, dict) and mutant.get("id") not in (None, ""):
+                problems.append("a planned mutant: %s" % _shape_problem(mutant))
             continue
         key = str(mutant.get("id"))
         known.add(key)
