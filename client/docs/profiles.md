@@ -1142,6 +1142,13 @@ Notes per tool:
   report keeps those (`results/stryker-net/stryker-net-start.html`, `stryker-net-events.txt`): each Pending mutant
   of the first report takes its event's status; an event cut off is a result lost; M is every mutant of that report
   but the Ignored. Otherwise the run is as before, with one line. The JSON report, when there is one, is the result.
+- Stryker.NET, a test host that dies (out of memory, a signal): Microsoft Testing Platform gives the mutant a
+  RuntimeError ("The test host crashed or became unreachable while testing this mutant"), VSTest a Timeout, and its
+  trace says `Test host process crashed` (with exit code 0, whatever the cause); VSTest tests mutants in groups, so the
+  others of a crashed group may get a Timeout too. No crash is proven a kill for memory of one mutant's attempt: the
+  statuses stay as Stryker.NET gives them, and the run is `NOT GREEN (incomplete mutants)` with the warning that
+  results may be affected by signal kills. A managed heap that runs out looks like an `OutOfMemoryException` the code
+  throws: such a mutant stays `Killed`. A `--full --baseline` run drops its `Pending` mutants from the kept report.
 - Stryker.NET: runs in `workdir` (the test project). It prints no progress to a
   non-terminal; progon reads its `--log-to-file` log, so live progress shows done/total
   without survivors. `--mutate` patterns (targets, and with `--since` and `since_paths` the

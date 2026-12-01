@@ -46,7 +46,7 @@ from pathlib import Path
 from .. import model
 from .. import targets as targets_module
 from ..errors import NothingToMutate, UsageError
-from .base import CHANNEL_FILE, DISABLED, channel_decision, quote, resource_text
+from .base import CHANNEL_FILE, DISABLED, STATE_FAILED, STATE_OK, channel_decision, quote, resource_text
 from .mutation import (MutationAdapter, initial_failure, mte_mutants, prune_json, prune_mte_report, read_report_or_none,
                        read_stream, tool_pipeline)
 
@@ -459,6 +459,28 @@ class StrykerNetAdapter(MutationAdapter):
     def prune_state(self, name, path):
         return prune_json(path, prune_baseline_report) if name == BASELINE_STATE else 0
 
+    def drop_unmeasured_state(self, name, path, mutants):
+        """The kept baseline report loses the mutants this run did not measure (Pending), so the next run tests them
+        again; the measured ones stay. A report that cannot be rewritten is not kept."""
+        if name != BASELINE_STATE:
+            return STATE_OK
+        pending = {m["id"] for m in mutants if m.get("status") == "Pending"}
+        if not pending:
+            return STATE_OK
+        try:
+            document = json.loads(Path(path).read_text(encoding="utf-8"))
+            files = document.get("files") if isinstance(document, dict) else None
+            if not isinstance(files, dict) or not all(isinstance(f, dict) and isinstance(f.get("mutants"), list)
+                                                      for f in files.values()):
+                return STATE_FAILED
+            for entry in files.values():
+                entry["mutants"] = [m for m in entry["mutants"]
+                                    if not (isinstance(m, dict) and str(m.get("id")) in pending)]
+            Path(path).write_text(json.dumps(document), encoding="utf-8")
+        except (OSError, ValueError):
+            return STATE_FAILED
+        return STATE_OK
+
     def test_fragment(self, profile, selection, ctx):
         from .mutation import workers
         output = ctx.report_dir + "/stryker"
@@ -556,6 +578,9 @@ class StrykerNetAdapter(MutationAdapter):
             mutants = result["mutants"]
         else:
             result = {"tool": "stryker-net", "mutants": mutants}
+        if testhost_crashed(mutants, Path(report_dir) / "stryker" / "logs"):
+            # no crash is bound to a mutant's own attempt as a kill for memory: the statuses stay, the run warns
+            result["unbound_signal"] = True
         notes = channel_notes + list(result.get("notes") or []) + list((selection.get("since") or {}).get("notes")
                                                                         or [])
         note = unmatched_note(mutants, selection.get("targets") or [], selection.get("character_spans") or [])
@@ -564,6 +589,27 @@ class StrykerNetAdapter(MutationAdapter):
         if notes:
             result["notes"] = notes
         return tests, [], result
+
+
+MTP_CRASH = "The test host crashed or became unreachable while testing this mutant"
+LOG_CRASHES = ("Test host process crashed", "A test host crashed during this run")
+
+
+def testhost_crashed(mutants, logs):
+    """Whether a test host died during the mutations: Microsoft Testing Platform's RuntimeError of a mutant says so,
+    VSTest only in its trace (`--log-to-file`). The cause is not known (a kernel OOM kill, a signal, the test itself:
+    VSTest reports exit code 0 for it), and VSTest tests mutants in groups, giving the others of a crashed group a
+    Timeout: no mutant's status changes for it, the run says its Killed and Timeout results may be affected."""
+    if any(m["status"] == "RuntimeError" and MTP_CRASH in (m.get("statusReason") or "") for m in mutants):
+        return True
+    for path in sorted(Path(logs).rglob("*.txt")) if Path(logs).is_dir() else ():
+        try:
+            with open(path, encoding="utf-8", errors="replace") as handle:
+                if any(marker in line for line in handle for marker in LOG_CRASHES):
+                    return True
+        except OSError:
+            continue
+    return False
 
 
 def _given(args, names):
