@@ -25,7 +25,8 @@ from .adapters import get_adapter
 from .adapters.base import Export
 from .config import read_netrc
 from .errors import EXIT_GREEN, ProgonError
-from .live import ProgressPrinter, broker_snapshot, live_state, parse_stages, snapshot
+from .adapters.base import MUTANTS_FILE
+from .live import ProgressPrinter, broker_snapshot, live_state, parse_mutants, parse_stages, snapshot
 from .snapshot import HISTORY_BUNDLE, build_snapshot, copy_checked, history_bundle, secret_of
 from .summary import image_line, summary_lines, verdict
 
@@ -522,6 +523,16 @@ def _collect_mutation(report, results, plan, adapter, export):
     except Exception as exc:  # noqa: BLE001 - a report of a shape the adapter does not expect is no verdict
         report["stages"].append(model.new_stage("collection", "fail", _parse_failure("reports", exc)))
         return None
+    if report["meta"].get("death") is not None and (
+            mutation is None or (not mutation["mutants"] and model.completeness(mutation) == model.NONE)):
+        # A run that died with nothing per mutant: progon's own count of done mutants, if the progress kept one (it
+        # says how many were done, never which, so nothing is measured by it).
+        path = results / MUTANTS_FILE
+        counted = parse_mutants(path.read_text(errors="replace")) if path.is_file() else None
+        if counted is not None:
+            mutation = model.new_mutation(
+                adapter.name, [], model.COUNTER, "counter", plan_size=counted[1], done=counted[0],
+                incomplete_reason=(mutation or {}).get("incomplete_reason"), notes=(mutation or {}).get("notes"))
     report["results"]["tests"] = tests
     report["mutation"] = mutation
     report["stages"].extend(extra_stages)

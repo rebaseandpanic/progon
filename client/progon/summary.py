@@ -50,11 +50,22 @@ def verdict(report):
         counts, _ = model.mutation_counts(mutation["mutants"])
         if counts["Killed"] + counts["Survived"] + counts["Timeout"] == 0:
             return EXIT_TESTS_FAILED, "NOT GREEN (no mutant measured)"
+        if incomplete_mutants(mutation):
+            return EXIT_TESTS_FAILED, INCOMPLETE_MUTANTS
     if overall["other"]:
         return EXIT_TESTS_FAILED, "NOT GREEN (incomplete tests)"
     if baseline is not None and not baseline["holds"]:
         return EXIT_TESTS_FAILED, "BASELINE NOT CONFIRMED" + (" (cannot tell)" if baseline.get("undecided") else "")
     return EXIT_GREEN, "GREEN"
+
+
+INCOMPLETE_MUTANTS = "NOT GREEN (incomplete mutants)"
+
+
+def incomplete_mutants(mutation):
+    """A mutant of the plan was not measured: Pending (any reason), or known only by count (`unlisted`)."""
+    plan = [m for m in model.outcomes(mutation["mutants"]) if m["status"] != "Ignored"]
+    return any(m["status"] == "Pending" for m in plan) or bool(mutation.get("unlisted"))
 
 
 UNMEASURED_CAUSES = {
@@ -184,10 +195,17 @@ def summary_lines(report):
     mutation = report.get("mutation")
     initial = any(t.get("rawStatus") == "initial-run" for t in failures)
     measured = mutation and any(m["status"] in MEASURED for m in mutation["mutants"])
+    death = meta.get("death")
+    if death:
+        lines.append(death_line(death))
     if initial and not measured:
         lines.append("mutation: not run, tests failed in the tool's initial test run")
     elif mutation:
-        lines.append(mutation_line(mutation["mutants"]))
+        if model.completeness(mutation) != model.COMPLETE:
+            # the data is not complete: what is known, and how much of the plan that is, instead of the score
+            lines.append(partial_line(mutation, meta["run_id"]))
+        else:
+            lines.append(mutation_line(mutation["mutants"]))
         uncovered = since_uncovered(meta.get("since_files"), mutation["mutants"])
         if uncovered:
             lines.append(uncovered)
@@ -325,6 +343,34 @@ def mutation_line(mutants):
         if counts["CompileError"] + counts["RuntimeError"]:
             text += " (the tool's errors: progon show <run> --errors)"
     return text
+
+
+def death_line(death):
+    """`cause of death: <cause>; <observation>; ...`: why the run ended before its tool (death.py)."""
+    return "; ".join(["cause of death: %s" % death["cause"]] + list(death.get("observations") or []))
+
+
+def _known(value):
+    return "?" if value is None else str(value)
+
+
+def partial_line(mutation, run_id):
+    """`mutation: measured N of M (reused R): K killed, S survived, T timeout, C no coverage, errors E, not measured U;
+    data <completeness> (<why>); survivors: progon show <run> --survived`, with `?` for what is not known; a counter
+    gives `done K of M` only."""
+    counts = model.measured_counts(mutation)
+    if counts["completeness"] == model.COUNTER:
+        text = "mutation: done %s of %s" % (_known(counts["done"]), _known(counts["plan_size"]))
+    else:
+        text = "mutation: measured %s of %s" % (_known(counts["measured"]), _known(counts["plan_size"]))
+        if counts["reused"] is not None:
+            text += " (reused %d)" % counts["reused"]
+        text += ": %s killed, %s survived, %s timeout, %s no coverage, errors %s, not measured %s" % tuple(
+            _known(counts[key]) for key in ("killed", "survived", "timeout", "no_coverage", "errors", "not_measured"))
+    text += "; data %s" % counts["completeness"]
+    if mutation.get("incomplete_reason"):
+        text += " (%s)" % mutation["incomplete_reason"]
+    return text + "; survivors: progon show %s --survived" % run_id
 
 
 def find_tests(report, ref):

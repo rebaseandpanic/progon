@@ -319,10 +319,18 @@ In this order, the first that applies:
 4. a test run (no `mutation`) without a passed test: `NOT GREEN (no test executed)` (1);
 5. a mutation run without a measured mutant (Killed, Survived or Timeout):
    `NOT GREEN (no mutant measured)` (1);
-6. incomplete tests (`other`): `NOT GREEN (incomplete tests)` (1);
-7. a baseline that does not hold: `BASELINE NOT CONFIRMED` (1); one that cannot tell:
+6. a mutation run with a mutant of its plan not measured (`Pending`, of any reason, or `unlisted`):
+   `NOT GREEN (incomplete mutants)` (1): a partial result never looks complete;
+7. incomplete tests (`other`): `NOT GREEN (incomplete tests)` (1);
+8. a baseline that does not hold: `BASELINE NOT CONFIRMED` (1); one that cannot tell:
    `BASELINE NOT CONFIRMED (cannot tell)` (1);
-8. otherwise `GREEN` (0).
+9. otherwise `GREEN` (0).
+
+A mutation run whose data is not `complete` shows, instead of the score line, `mutation: measured N of M (reused R):
+K killed, S survived, T timeout, C no coverage, errors E, not measured U; data <completeness> (<why>); survivors:
+progon show <run> --survived` (`?` for what is not known; a counter: `mutation: done K of M`), and one that ended
+before its tool, the line `cause of death: <cause>; <observations>` before it. A run that died with nothing per
+mutant gets progon's own count of done mutants (`progon/mutants.tsv`), `completeness: counter`.
 
 A test run whose test command exited non-zero, or left an empty exit file,
 without a failing test in its report gets a failed `test` stage, so it is an

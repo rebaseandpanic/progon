@@ -111,7 +111,9 @@ or left for the next command, nothing when there is none; stdout (a `--json` doc
    [docs/configuration.md](docs/configuration.md#unreachable-vms), "Unreachable VMs". A green run's summary is at most about ten lines.
    A mutation run that ended before its tool (stopped, or its runner died) also has its cause of death in
    `report.json` (`meta.death`: `timeout`, `cancelled`, `stopped by the broker`, `tool killed by signal <N>`,
-   `undetermined (exit <code>)`, with what went with it; [docs/model.md](docs/model.md)).
+   `undetermined (exit <code>)`, with what went with it; [docs/model.md](docs/model.md)): the summary prints it, and
+   for data that is not complete, `mutation: measured N of M ... data <completeness>` with
+   `progon show <run> --survived` in place of the score line.
 3. **Details on request**: `progon show <run> <test>` prints the assertion
    lines, the stack of the test's own goroutine or thread for a panic or a
    timeout, and the last output lines. `--failed` shows every failure that way.
@@ -190,7 +192,7 @@ when a run is not green or `--keep` is given; they are never printed by default.
 | Code | Meaning |
 |---|---|
 | 0 | green: tests ran and none failed |
-| 1 | a negative verdict of the run and nothing else: tests failed, no test was executed, no mutant was measured, tests were left incomplete, a baseline was not confirmed, or a diff mutation run had nothing to mutate (no run is made) |
+| 1 | a negative verdict of the run and nothing else: tests failed, no test was executed, no mutant was measured, mutants of the plan were left unmeasured (`NOT GREEN (incomplete mutants)`), tests were left incomplete, a baseline was not confirmed, or a diff mutation run had nothing to mutate (no run is made) |
 | 2 | infrastructure failed: server, quota, image, fixture, preparation, baseline revert, collection, a release of the grant that did not finish (stage `release`, the run directory is kept), a broker refusal with `broker_refusal = "fail"` (reason `broker refused <code> <status>: <message>`), a runner that did not finish its script (killed in a stage or between two), any container of the request (runner, fixture, one the tests started) that was OOM-killed, a run with the broker that would be green but whose diagnostics could not be read after the release, a mutation tool whose exit is unknown, or that exited non-zero with mutants it never ran, and no failed test to say why (a failed initial test run is exit 1); or the run was cancelled (verdict `CANCELLED`); or an unexpected error in progon itself (`progon: internal error: <type>: <message>`, the traceback with `PROGON_TRACEBACK=1`) |
 | 3 | timeout: the whole run, or a test binary hit the per-test timeout |
 | 64 | usage or configuration error, found before a grant is requested (`progon check` contacts no VM; a run whose local checks passed may first ask the VMs for a newer client, and an installed package a VM refuses stops here, [docs/configuration.md](docs/configuration.md#updating-progon)); also a run's verdict `CONFIGURATION ERROR`: stage `config` (`client_outdated` from a VM, no `ssh` on PATH, the netrc file gone) |
