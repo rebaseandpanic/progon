@@ -807,6 +807,16 @@ class StrykerJsEventsTest(StrykerJsEventsCase):
         self.assertEqual(sorted(m["id"] for m in mutation["mutants"]), sorted(m["id"] for m in written))
         self.assertIsNone(mutation["plan_size"])
         self.assertEqual(model.completeness(mutation), "partial")
+        # the file's columns are UTF-16 units: an emoji (two units, one character) before record 3 (2:7-2:13) on its
+        # line moves its place by the prefix's characters
+        prefix = "/*\U0001F600*/"
+        document = prefixed(json.loads((SJS / "cancel" / "incremental.json").read_text()), "src/numbers.js", 2,
+                            prefix, len(prefix.encode("utf-16-le")) // 2)
+        (state / "stryker-incremental.json").write_text(json.dumps(document))
+        mutation = self.collect(out, export, dict(SJS_SELECTION, baseline=True))
+        [record] = [m for m in mutation["mutants"] if m["id"] == "3"]
+        self.assertEqual((record["_place"]["start"], record["_place"]["end"]),
+                         ([2, 7 + len(prefix)], [2, 13 + len(prefix)]))
 
     def test_an_event_and_an_incremental_record_of_one_mutant_keep_the_records_place(self):
         # mutant 3 (a survivor, src/numbers.js 2:7-2:13, `v <= lo`) has its event and its record in the incremental
@@ -876,6 +886,11 @@ class StrykerJsEventsTest(StrykerJsEventsCase):
         first = plan["mutantPlans"][0]["mutant"]["id"]
         self.assertEqual(self.statuses(mutation)[first], ("Ignored", None))
         self.assertEqual(mutation["plan_size"], 26)
+        # the plan's place is 0-based: the mutant is where the run's final report has it
+        from progon.adapters.mutation import parse_mte
+        final = {m["id"]: m["location"]["start"] for m in parse_mte(SJS / "acts-1runner" / "mutation.json")}
+        [ignored] = [m for m in mutation["mutants"] if m["id"] == first]
+        self.assertEqual(ignored["location"]["start"], final[first])
 
     def test_a_cut_event_loses_its_mutant_and_the_untested_are_lost(self):
         # the cancel at 25 of 27: the last event file cut while it was written
@@ -1266,6 +1281,22 @@ class StrykerJsTest(unittest.TestCase):
             StrykerJsAdapter().apply_since({"targets": []}, {"ref": "main", "base": "a", "changes": {}}, Profile())
 
 
+def prefixed(document, key, line, prefix, width):
+    """A copy of `document` (a mutation-testing-elements report) with `prefix` put before line `line` of the source of
+    its file `key`, and the columns of that line in its mutants' locations moved by `width`, the prefix's length in
+    what the tool's columns count."""
+    document = json.loads(json.dumps(document))
+    info = document["files"][key]
+    lines = info["source"].split("\n")
+    lines[line - 1] = prefix + lines[line - 1]
+    info["source"] = "\n".join(lines)
+    for mutant in info["mutants"]:
+        for at in (mutant["location"].get("start"), mutant["location"].get("end")):
+            if at and at["line"] == line:
+                at["column"] += width
+    return document
+
+
 class StrykerJsFingerprintTest(StrykerJsEventsCase):
     """Every survivor of StrykerJS's report has a fingerprint of the snapshot's file at workdir + `file`, with the
     whole file as its area; a mutant of the events has none."""
@@ -1293,6 +1324,21 @@ class StrykerJsFingerprintTest(StrykerJsEventsCase):
                 self.assertEqual(found["area"], {"kind": "file", "digest": sha256_of(sample)})
                 self.assertEqual(found["mutator"], mutant["mutatorName"])
         self.assertTrue(all("fingerprint" in m for m in mutation["mutants"]))  # every mutant of this report has one
+        # the report's columns are UTF-16 units: an emoji (two units, one character) before survivor 3 on its line
+        # leaves its fragment, and moves its start by the prefix's characters
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        prefix = "/*\U0001F600*/"
+        document = prefixed(json.loads((FIXTURES / "stryker-js" / "mutation.json").read_text()), "src/numbers.js", 2,
+                            prefix, len(prefix.encode("utf-16-le")) // 2)
+        (directory / "mutation.json").write_text(json.dumps(document))
+        _, _, moved = StrykerJsAdapter().collect(directory, {}, {})
+        StrykerJsAdapter().fingerprint(moved, self.snapshot(document["files"]["src/numbers.js"]["source"]))
+        [before] = [m["fingerprint"] for m in survived if m["id"] == "3"]
+        [after] = [m["fingerprint"] for m in moved["mutants"] if m["id"] == "3"]
+        self.assertEqual((after["fragment"], after["position"]["start"], after["position"]["end"]),
+                         (before["fragment"], before["position"]["start"] + len(prefix),
+                          before["position"]["end"] + len(prefix)))
 
     def test_another_workdir_or_another_file_text_gives_none(self):
         sample = (Path(__file__).parent / "samples" / "js-stryker" / "src" / "numbers.js").read_text()
@@ -1350,6 +1396,21 @@ class GomutantsFingerprintTest(unittest.TestCase):
                     self.assertEqual(found["scope"], mutant["id"].split(":")[1])
                     self.assertIn("func %s(" % found["scope"], text)  # a function of the file
                     self.assertEqual(found["area"], {"kind": "file", "digest": sha256_of(text)})
+        # the report's columns are UTF-8 bytes: a non-ASCII text before a survivor on its line leaves its fragment,
+        # and moves its start by the prefix's characters
+        name = "calc/calc.go:Clamp:CONDITIONALS_BOUNDARY#1"  # a survivor at 5:7-5:8
+        prefix = "/*é*/"
+        original = json.loads((FIXTURES / "gomutants" / "mutation.json").read_text())
+        document = prefixed(original, "calc.go", 5, prefix, len(prefix.encode("utf-8")))
+        found = {}
+        for key, report in (("before", original), ("after", document)):
+            directory = self.copy(FIXTURES / "gomutants")
+            (directory / "mutation.json").write_text(json.dumps(report))
+            _, _, mutation = GomutantsAdapter().collect(directory, {}, {})
+            GomutantsAdapter().fingerprint(mutation, self.snapshot(report["files"]["calc.go"]["source"]))
+            [found[key]] = [m["fingerprint"] for m in mutation["mutants"] if m["id"] == name]
+        self.assertEqual((found["after"]["fragment"], found["after"]["position"]["start"]),
+                         (found["before"]["fragment"], found["before"]["position"]["start"] + len(prefix)))
 
     def test_the_scope_of_an_id(self):
         from progon.adapters.gomutants import scope_of_id
@@ -2646,6 +2707,13 @@ class MteSourceLineTest(unittest.TestCase):
             {"id": str(n), "status": "Killed", "location": {"start": {"line": line, "column": 1}}}
             for n, line in enumerate((1, 3, 0))]}}}
         self.assertEqual([m.get("sourceLine") for m in mte_mutants(document, "r")], ["first", "last", None])
+        # a report without the file's source, or with an empty one, gives no mutant a source line
+        for source in (None, ""):
+            with self.subTest(source=source):
+                info = {"mutants": [{"id": "1", "status": "Killed", "location": {"start": {"line": 1, "column": 1}}}]}
+                if source is not None:
+                    info["source"] = source
+                self.assertIsNone(mte_mutants({"files": {"a.js": info}}, "r")[0].get("sourceLine"))
 
 
 JS_SOURCE = "function f(v, hi) {\n  if (v > hi) {\n    return hi;\n  }\n  return v;\n}\n"
@@ -2724,6 +2792,14 @@ class MtePlaceTest(unittest.TestCase):
             with self.subTest(reason):
                 self.assertNotIn("fingerprint", self.fingerprinted(document))
         self.assertIn("fingerprint", self.fingerprinted(mte_document()))  # the control
+        # such a mutant leaves the mutants after it in the report as they are
+        from progon.adapters import place
+        from progon.adapters.mutation import mte_fingerprint, mte_mutants
+        document = mte_document(location={"start": start})
+        document["files"]["a.js"]["mutants"].append(dict(mte_document()["files"]["a.js"]["mutants"][0], id="2"))
+        mutation = {"mutants": mte_mutants(document, "r")}
+        mte_fingerprint(mutation, place.Snapshot(str(self.root)))
+        self.assertEqual({m["id"]: "fingerprint" in m for m in mutation["mutants"]}, {"1": False, "2": True})
 
     def test_a_file_whose_text_differs_gives_none_of_its_mutants_a_fingerprint(self):
         from progon.adapters import place
@@ -2809,6 +2885,14 @@ class MteColumnsTest(unittest.TestCase):
                 found = self.fingerprinted("a.js", JS_SOURCE, (5, 3), (7, 1), columns, "")
                 self.assertEqual(found["fragment"], "return v;\n}\n")
                 self.assertEqual(found["replacement"], "")
+        # from the last line, from column 1, from the end of a line; over lines of other line ends, each kept
+        mixed = "a\r\nb\nc\r\nd\n"
+        for name, text, start, fragment in (("the last line", JS_SOURCE, (6, 1), "}\n"),
+                                            ("from the end of a line", JS_SOURCE, (5, 12), "\n}\n"),
+                                            ("four lines of other ends", mixed, (1, 1), mixed)):
+            with self.subTest(name):
+                end = (len(text.splitlines()) + 1, 1)
+                self.assertEqual(self.fingerprinted("a.js", text, start, end, CHARACTERS, "")["fragment"], fragment)
 
 
 class ChannelAndExportTest(unittest.TestCase):
