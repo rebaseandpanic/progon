@@ -532,6 +532,9 @@ class ClassesTest(unittest.TestCase):
         self.assertEqual(tuple(acceptance.tally(found, rows, entries)), (3, 1, 2, 0, 1, 0))
         self.assertEqual(tuple(acceptance.tally(found, rows, entries, "core")), (1, 0, 1, 0, 0, 0))
         self.assertEqual(tuple(acceptance.tally(found, rows, entries, "io.py")), (2, 1, 1, 0, 1, 0))
+        # C counts every NoCoverage mutant in the view
+        two = rows + [("e", "NoCoverage", "calc/io.py")]
+        self.assertEqual(tuple(acceptance.tally(found, two, entries, "io.py")), (2, 1, 1, 0, 2, 0))
 
     def test_a_mutant_that_is_no_survivor_is_never_hidden_nor_counted_in_n(self):
         mutants = [("k", "Killed", d(1)), ("t", "Timeout", d(2)), ("n", "NoCoverage", d(3))]
