@@ -399,6 +399,13 @@ class ShowGroupTest(ShowMutationCase):
             "demo-mutation-g1-p1": model.new_mutation("t", [mutant("x", "Survived")], model.COMPLETE, "final")}, 100)
         document = json.loads(self.show("demo-mutation-g1", "--survived", "--new", "--json"))
         self.assertEqual(([m["id"] for m in document["nothing_to_compare"]], document["compared_with"]), (["x"], None))
+        # the previous group is one created before: neither one created at the same time nor a newer one
+        group_dir(self.config, "demo-mutation-g2", "mutation", {
+            "demo-mutation-g2-p1": model.new_mutation("t", [mutant("x", "Killed")], model.COMPLETE, "final")}, 100)
+        group_dir(self.config, "demo-mutation-g3", "mutation", {
+            "demo-mutation-g3-p1": model.new_mutation("t", [mutant("x", "Killed")], model.COMPLETE, "final")}, 200)
+        document = json.loads(self.show("demo-mutation-g1", "--survived", "--new", "--json"))
+        self.assertEqual(([m["id"] for m in document["nothing_to_compare"]], document["compared_with"]), (["x"], None))
 
 
 TRACEBACK_ENV = "PROGON_TRACEBACK"  # documented in docs/configuration.md
