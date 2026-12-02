@@ -51,13 +51,27 @@ DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 URL_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
 
 
-class RegistryError(UsageError):
-    """A refused write: the registry is left as it was. `entry` is the registry's own entry the refusal is about (a
-    mutant already accepted with another reason), else None."""
+# What a refused write was about (RegistryError.code); the command line names refusals with the same codes.
+OUTSIDE = "outside-repository"  # not inside the repository of the working directory, or through a link
+NO_PROFILE = "no-profile"  # the profile's directory is not there
+UNUSABLE = "registry-unusable"  # the registry cannot be read or written, is no registry, or of another format
+CHANGED = "registry-changed"  # the registry or its directory changed under the write by something without its lock
+# A change the registry, read under its lock, refuses (RegistryError.conflicts).
+OTHER_REASON = "other-reason"  # an entry to add is there with another reason
+MISSING = "unknown"  # an entry to drop is not there
 
-    def __init__(self, message, entry=None):
+
+class RegistryError(UsageError):
+    """A refused write: the registry is left as it was. `code` says what about (OUTSIDE ... CHANGED), None for an
+    entry not of the format. `conflicts` are the changes the registry read under its lock refuses, all of them:
+    (entry id, OTHER_REASON or MISSING, the registry's entry or None). `entry` is the registry's own entry of the
+    first OTHER_REASON (a mutant already accepted with another reason), else None."""
+
+    def __init__(self, message, entry=None, code=None, conflicts=()):
         super().__init__(message)
         self.entry = entry
+        self.code = code
+        self.conflicts = list(conflicts)
 
 
 def path(profile_file, project):
@@ -176,7 +190,7 @@ def repository_root(cwd):
                             check=False)
     if result.returncode != 0:
         raise RegistryError("%s is not inside a git working tree: the registry is written only in the repository of "
-                            "the working directory" % cwd)
+                            "the working directory" % cwd, code=OUTSIDE)
     return os.path.realpath(os.fsdecode(result.stdout.rstrip(b"\n")))
 
 
@@ -192,7 +206,8 @@ def _walk(anchor, root, parts, where):
             except OSError as exc:
                 if exc.errno in (errno.ELOOP, errno.ENOTDIR):
                     raise RegistryError("%s is a link or not a directory: %s writes only through real directories "
-                                        "of %s" % (os.path.join(root, *parts[:depth + 1]), where, root)) from None
+                                        "of %s" % (os.path.join(root, *parts[:depth + 1]), where, root),
+                                        code=OUTSIDE) from None
                 raise
             os.close(fd)
             fd = child
@@ -228,7 +243,7 @@ def boundary(profile_file, project, cwd=None):
         raise RegistryError("the registry %s is not a file of %s" % (registry, os.path.join(profile_dir, DIRECTORY)))
     if os.path.commonpath([profile_dir, root]) != root:
         raise RegistryError("the profile %s is not in the repository %s of the working directory %s: its registry %s "
-                            "is not written" % (profile_file, root, cwd, registry))
+                            "is not written" % (profile_file, root, cwd, registry), code=OUTSIDE)
     return root, profile_dir, registry
 
 
@@ -262,7 +277,7 @@ def apply(profile_file, project, add=(), drop=(), cwd=None):
             try:
                 parent = _walk(anchor, root, parts, where)
             except FileNotFoundError:
-                raise RegistryError("the profile's directory %s is not there" % profile_dir) from None
+                raise RegistryError("the profile's directory %s is not there" % profile_dir, code=NO_PROFILE) from None
             try:
                 try:
                     os.mkdir(DIRECTORY, 0o777, dir_fd=parent)
@@ -280,7 +295,7 @@ def apply(profile_file, project, add=(), drop=(), cwd=None):
         finally:
             os.close(anchor)
     except OSError as exc:
-        raise RegistryError("cannot write %s: %s" % (registry, exc.strerror or exc)) from None
+        raise RegistryError("cannot write %s: %s" % (registry, exc.strerror or exc), code=UNUSABLE) from None
 
 
 def _walk_one(parent, name, shown, root, where):
@@ -289,7 +304,7 @@ def _walk_one(parent, name, shown, root, where):
     except OSError as exc:
         if exc.errno in (errno.ELOOP, errno.ENOTDIR):
             raise RegistryError("%s is a link or not a directory: %s writes only through real directories of %s"
-                                % (shown, where, root)) from None
+                                % (shown, where, root), code=OUTSIDE) from None
         raise
 
 
@@ -307,7 +322,7 @@ def _read(directory, name, registry):
         return MISSING, [], None
     except OSError as exc:
         if exc.errno == errno.ELOOP:
-            raise RegistryError("%s is a link: it is not written" % registry) from None
+            raise RegistryError("%s is a link: it is not written" % registry, code=OUTSIDE) from None
         return UNREADABLE, [], None
     try:
         found = os.fstat(fd)
@@ -326,20 +341,29 @@ def _merge(directory, way, project, registry, add, drop):
     name = project + ".json"
     status, entries, read = _read(directory, name, registry)
     if status not in USABLE:
-        raise RegistryError("%s is %s: it is not written over; repair or remove it" % (registry, status))
+        raise RegistryError("%s is %s: it is not written over; repair or remove it" % (registry, status),
+                            code=UNUSABLE)
     held = {entry["id"]: entry for entry in entries}
     changed = False
+    conflicts, messages = [], []  # every refused change, before any is made
     for entry in add:
         known = held.get(entry["id"])
-        if known is None:
-            held[entry["id"]] = entry
-            changed = True
-        elif known["reason"] != entry["reason"]:
-            raise RegistryError("%s already accepts %s with another reason: %r (drop it first to change the reason)"
-                                % (registry, entry["id"], known["reason"]), entry=known)
+        if known is not None and known["reason"] != entry["reason"]:
+            conflicts.append((entry["id"], OTHER_REASON, known))
+            messages.append("%s already accepts %s with another reason: %r (drop it first to change the reason)"
+                            % (registry, entry["id"], known["reason"]))
     for entry_id in drop:
         if entry_id not in held:
-            raise RegistryError("%s holds no entry %s" % (registry, entry_id))
+            conflicts.append((entry_id, MISSING, None))
+            messages.append("%s holds no entry %s" % (registry, entry_id))
+    if conflicts:
+        first = next((known for _, kind, known in conflicts if kind == OTHER_REASON), None)
+        raise RegistryError("; ".join(messages), entry=first, conflicts=conflicts)
+    for entry in add:
+        if entry["id"] not in held:
+            held[entry["id"]] = entry
+            changed = True
+    for entry_id in drop:
         del held[entry_id]
         changed = True
     if not changed:
@@ -358,7 +382,7 @@ def _merge(directory, way, project, registry, add, drop):
             _same_file(directory, name, read, registry)
             os.replace(temporary, name, src_dir_fd=directory, dst_dir_fd=directory)
         except OSError as exc:
-            raise RegistryError("cannot write %s: %s" % (registry, exc.strerror or exc)) from None
+            raise RegistryError("cannot write %s: %s" % (registry, exc.strerror or exc), code=UNUSABLE) from None
     except BaseException:
         try:
             os.unlink(temporary, dir_fd=directory)
@@ -377,7 +401,7 @@ def _same_file(directory, name, read, registry):
         now = None
     if now != read:
         raise RegistryError("%s changed after it was read (by something that does not take its lock): it is not "
-                            "written over; run again" % registry)
+                            "written over; run again" % registry, code=CHANGED)
 
 
 class _Way:
@@ -393,11 +417,11 @@ class _Way:
         try:
             parent = _walk(self.anchor, self.root, self.parts, self.where)
         except FileNotFoundError:
-            raise RegistryError(moved) from None
+            raise RegistryError(moved, code=CHANGED) from None
         try:
             now = _walk_one(parent, DIRECTORY, os.path.dirname(self.registry), self.root, self.where)
         except FileNotFoundError:
-            raise RegistryError(moved) from None
+            raise RegistryError(moved, code=CHANGED) from None
         finally:
             os.close(parent)
         try:
@@ -406,4 +430,4 @@ class _Way:
             os.close(now)
         if (held.st_dev, held.st_ino) != (found.st_dev, found.st_ino):
             raise RegistryError("the directory of %s was replaced while it was written: it is not written"
-                                % self.registry)
+                                % self.registry, code=CHANGED)

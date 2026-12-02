@@ -1067,6 +1067,7 @@ NO_REASON = "no-reason"  # --reason missing or empty
 NO_PROFILE = "no-profile"  # the run's profile is not there
 OUTSIDE_REPOSITORY = "outside-repository"  # the profile is not in the repository of the working directory
 REGISTRY_UNUSABLE = "registry-unusable"  # the registry cannot be read, is no registry, or of an unknown format
+REGISTRY_CHANGED = "registry-changed"  # the registry or its directory changed under the write, without its lock
 
 
 class AcceptRefused(UsageError):
@@ -1080,6 +1081,24 @@ class AcceptRefused(UsageError):
         lines += ["  %s: %s: %s" % problem for problem in problems]
         super().__init__("\n".join(lines))
         self.problems = problems
+
+
+def _registry_refusal(exc, path, arguments, drop):
+    """AcceptRefused of a write `registry.apply` refused under its lock: each conflict named by the arguments that
+    named its entry (`arguments`: {entry id: [argument...]}), with the same codes as before the write; any other
+    refusal by what it was about."""
+    from . import registry
+    if exc.conflicts:
+        problems = []
+        for entry_id, kind, known in exc.conflicts:
+            why = ("the registry accepts it as %s with the reason %r since this command checked it: drop it first to "
+                   "change the reason" % (entry_id, known["reason"]) if kind == registry.OTHER_REASON
+                   else "the registry no longer holds its entry %s (dropped since this command checked it)" % entry_id)
+            code = OTHER_REASON if kind == registry.OTHER_REASON else UNKNOWN_HANDLE
+            problems += [(argument, code, why) for argument in arguments.get(entry_id, [entry_id])]
+        return AcceptRefused(problems, path, drop=drop)
+    subject = "profile" if exc.code in (registry.OUTSIDE, registry.NO_PROFILE) else "registry"
+    return AcceptRefused([(subject, exc.code or REGISTRY_UNUSABLE, str(exc))], path, drop=drop)
 
 
 def _accept_args(args):
@@ -1249,7 +1268,10 @@ def cmd_accept(config, args, cwd=None):
     try:
         written = registry.apply(profile_file, project, add=[entry for _, entry in entries], cwd=cwd)
     except registry.RegistryError as exc:
-        raise UsageError("accept refused: nothing accepted: %s" % exc) from None
+        arguments = {}
+        for handle, entry in entries:
+            arguments.setdefault(entry["id"], []).append(handle)
+        raise _registry_refusal(exc, path, arguments, drop=False) from None
     named = " ".join(handle for handle, _ in entries)
     if written["written"]:
         _emit("accepted %d survivor(s) of %s: %s" % (len(entries), decision.id, named))
@@ -1306,7 +1328,7 @@ def _accept_drop(decision, targets, profile_file, project, path, held, problems,
     try:
         written = registry.apply(profile_file, project, drop=list(named), cwd=cwd)
     except registry.RegistryError as exc:
-        raise UsageError("accept --drop refused: nothing dropped: %s" % exc) from None
+        raise _registry_refusal(exc, path, named, drop=True) from None
     _emit("dropped %d entr%s of %s: %s" % (len(named), "y" if len(named) == 1 else "ies", decision.id,
                                           " ".join(named)))
     _emit("registry: %s" % written["path"])

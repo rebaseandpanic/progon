@@ -875,6 +875,57 @@ class DropRefusalTest(DropCase):
                 self.refused(["demo-a", "--drop", self.seed["id"]], [("registry", "registry-unusable")])
 
 
+class UnderTheLockTest(DropCase):
+    """Refusals the registry finds under its lock, after the command checked its arguments: another process wrote
+    first. Each refused argument is named with the code it would have had before the write; nothing of this command
+    is written."""
+
+    def another_first(self, **change):
+        """registry.apply whose call is preceded by another writer's: `change(add, drop)` gives that writer's
+        (add, drop). The registry's bytes after the other writer are kept in self.before."""
+        from progon import registry
+        real = registry.apply
+
+        def apply(profile, project, add=(), drop=(), cwd=None):
+            other_add, other_drop = change["change"](list(add), list(drop))
+            real(profile, project, add=other_add, drop=other_drop, cwd=cwd)
+            self.before = self.registry.read_bytes()
+            return real(profile, project, add=add, drop=drop, cwd=cwd)
+        return mock.patch.object(registry, "apply", apply)
+
+    def test_an_accept_of_the_same_mutants_with_another_reason(self):
+        self.add_run("demo-a", [self.mutant(1), self.mutant(2), self.mutant(3)])
+        first, second, third = (self.handle("demo-a", "demo-a", n) for n in (1, 2, 3))
+        other = lambda add, drop: ([dict(e, reason="another reason") for e in add[:2]], [])  # noqa: E731
+        with self.another_first(change=other):
+            err = self.refused(["demo-a", first, second, third, "--reason", "equivalent"],
+                               [(first, "other-reason"), (second, "other-reason")])
+        self.assertIn("another reason", err)
+        reasons = {e["id"]: e["reason"] for e in self.entries()}
+        self.assertNotIn(self.entry_id(3), reasons)  # the third was not refused, and not written either
+        self.assertEqual(reasons[self.entry_id(1)], "another reason")
+
+    def test_a_drop_of_an_entry_another_process_dropped(self):
+        self.add_run("demo-a", [self.mutant(1), self.mutant(2)])
+        first, _ = self.accepted("demo-a", "demo-a", 1, 2)
+        with self.another_first(change=lambda add, drop: ([], drop[:1])):
+            self.refused(["demo-a", "--drop", first, self.entry_id(2)], [(first, "unknown")])
+        self.assertEqual(self.ids(), {self.seed["id"], self.entry_id(2)})  # the id of the second is still there
+
+    def test_a_registry_made_unusable_before_the_lock_is_named_with_its_code(self):
+        from progon import registry
+        self.add_run("demo-a", [self.mutant(1)])
+        handle = self.handle("demo-a", "demo-a", 1)
+        real = registry.apply
+
+        def apply(*args, **kwargs):
+            self.registry.write_bytes(b"{broken")
+            self.before = b"{broken"
+            return real(*args, **kwargs)
+        with mock.patch.object(registry, "apply", apply):
+            self.refused(["demo-a", handle, "--reason", "x"], [("registry", "registry-unusable")])
+
+
 class DropProcessesTest(DropCase):
     """Row 36 (SC-003): with {a, b, c} in the registry, processes started together while its directory is locked drop
     a (by handle) and b (by id) and accept d and e: exactly {c, d, e} is left."""
