@@ -990,12 +990,32 @@ class GroupHistoryTest(HistoryCase):
         self.group("demo-g", [("finished", [numbered(1, "Killed")], T0 - 30),
                               ("finished", [numbered(2, "Survived")], T0 + 30)])
         self.assertEqual(self.marks(accepted), {accepted["id"]: ("killed", "demo-g")})  # the group, not its part
+        # the group asked about (its directory and its parts in `skip`) is never read
+        group_dir = self.runs.config.groups_dir / "demo-g"
+        parts = [self.runs.config.runs_dir / "demo-g-p1", self.runs.config.runs_dir / "demo-g-p2"]
+        self.assertEqual(self.marks(accepted, skip=[group_dir] + parts), {})
+        # a directory of groups without group.json sorted before it is passed over
+        (self.runs.config.groups_dir / "demo-a").mkdir()
+        self.assertEqual(self.marks(accepted), {accepted["id"]: ("killed", "demo-g")})
+        # a group by when its last part finished: between two entries' dates, later than the earlier one only
+        early, late = dated(1, T0), dated(2, T0 + 100)
+        self.runs = Runs(self)
+        self.group("demo-g", [("finished", [numbered(1, "Killed")], T0 - 30),
+                              ("finished", [numbered(2, "Killed")], T0 + 50)])
+        self.assertEqual(self.marks(early, late), {early["id"]: ("killed", "demo-g")})
+        # a later group whose parts read fine and measured the mutant Survived is nothing against it
+        self.runs = Runs(self)
+        self.group("demo-s", [("finished", [numbered(1, "Survived")], T0 + 20),
+                              ("finished", [numbered(2, "Survived")], T0 + 30)])
+        self.assertEqual(self.marks(accepted), {})
 
     def test_a_group_finished_before_the_date_is_no_evidence(self):
         accepted = dated(1, T0)
         self.group("demo-g", [("finished", [numbered(1, "Killed")], T0 - 30),
                               ("finished", [numbered(2, "Survived")], T0 - 10)])
         self.assertEqual(self.marks(accepted), {})
+        self.group("demo-k", [("finished", [numbered(1, "Killed")], T0 + 20)])  # sorted after it: still read
+        self.assertEqual(self.marks(accepted), {accepted["id"]: ("killed", "demo-k")})
 
     def test_a_part_without_a_readable_report_keeps_the_kill_of_the_other(self):
         killed, other = dated(1, T0), dated(5, T0)
@@ -1020,6 +1040,20 @@ class GroupHistoryTest(HistoryCase):
         hstate.write_text("[]")
         os.utime(hstate, (T0 - 40, T0 - 40))
         self.assertEqual(self.marks(accepted), {accepted["id"]: ("killed", "demo-g")})
+        # a part without state.json: its time is not known, so later than every entry; the kill of the other stands
+        self.runs = Runs(self)
+        self.group("demo-n", [("finished", [numbered(1, "Killed")], T0 + 20),
+                              ("finished", [numbered(2, "Survived")], T0 + 30)])
+        (self.runs.config.runs_dir / "demo-n-p2" / "state.json").unlink()
+        self.assertEqual(self.marks(accepted), {accepted["id"]: ("killed", "demo-n")})
+        # the first part broken with a mutant of the entry's file, the other read fine and no kill: unverifiable
+        self.runs = Runs(self)
+        self.group("demo-b", [("finished", [numbered(3, "Survived")], T0 + 20),
+                              ("finished", [numbered(2, "Survived")], T0 + 30)])
+        bstate = self.runs.config.runs_dir / "demo-b-p1" / "state.json"
+        bstate.write_text("[]")
+        os.utime(bstate, (T0 + 25, T0 + 25))
+        self.assertEqual(self.marks(accepted), {accepted["id"]: "history unverifiable"})
 
     def test_the_parts_of_a_group_not_finished_are_no_evidence(self):
         accepted = dated(1, T0)
@@ -1027,6 +1061,14 @@ class GroupHistoryTest(HistoryCase):
             with self.subTest(status=status):
                 self.group("demo-" + status, [("finished", [numbered(1, "Killed")], T0 + 30), (status, [], None)])
                 self.assertEqual(self.marks(accepted), {})
+        # nor is a single run still going, or lost, without its report
+        for status in ("lost", "running"):
+            with self.subTest(status=status, single=True):
+                self.runs.run("demo-r" + status, status)
+                self.assertEqual(self.marks(accepted), {})
+        # a finished group sorted after them is read
+        self.group("demo-z", [("finished", [numbered(1, "Killed")], T0 + 40)])
+        self.assertEqual(self.marks(accepted), {accepted["id"]: ("killed", "demo-z")})
 
 
 class StaleTest(unittest.TestCase):
