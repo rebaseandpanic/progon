@@ -300,6 +300,11 @@ class FullFingerprintTest(unittest.TestCase):
         self.assertTrue(acceptance.is_entry_id(acceptance.entry_id(value)))
         handle = acceptance.handles([(None, "1")])[(None, "1")]
         self.assertFalse(acceptance.is_entry_id(handle))
+        # the bytes hashed (model.md): sorted keys, no spaces, characters outside ASCII as they are, UTF-8
+        form = {"scope": "naïve", "fragment": "v → w", "gaps": [], "position": {"line": 2, "whole_lines": True}}
+        written = '{"fragment":"v → w","gaps":[],"position":{"line":2,"whole_lines":true},"scope":"naïve"}'
+        self.assertEqual(acceptance.digest_of(form),
+                         "sha256:" + hashlib.sha256(written.encode("utf-8")).hexdigest())
 
 
 class RunContextTest(unittest.TestCase):
