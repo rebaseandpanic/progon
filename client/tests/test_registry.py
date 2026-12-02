@@ -19,7 +19,7 @@ from pathlib import Path
 from unittest import mock
 
 import progon
-from progon import registry
+from progon import acceptance, registry
 from progon.registry import RegistryError
 
 ROOT = str(Path(progon.__file__).resolve().parent.parent)
@@ -42,11 +42,18 @@ FINGERPRINT = {
 }
 
 
+def numbered_fingerprint(number):
+    """FINGERPRINT of a mutant of its own: its position's line is `number`."""
+    found = copy.deepcopy(FINGERPRINT)
+    found["place"]["position"]["line"] = number
+    return found
+
+
 def entry(number, file="calc/core.py", line=3, reason="equivalent: the value is never negative"):
     return {
         "id": "r%06x" % number,
-        "digest": "sha256:" + "%064x" % number,
-        "fingerprint": copy.deepcopy(FINGERPRINT),
+        "digest": acceptance.digest_of(numbered_fingerprint(number)),  # the one of its fingerprint
+        "fingerprint": numbered_fingerprint(number),
         "readable": {"file": file, "line": line, "source": "v > hi", "replacement": "v >= hi", "mutator": "Boundary"},
         "reason": reason,
         "run": "demo-mutation-20261202-090000-abcd",
@@ -96,7 +103,9 @@ class FormatTest(unittest.TestCase):
                   ("a source that is no string", dict(entry(1), readable=dict(readable, source=5))),
                   ("a blank reason", dict(entry(1), reason="  ")),
                   ("an empty run", dict(entry(1), run="")),
-                  ("an empty date", dict(entry(1), date=""))]
+                  ("an empty date", dict(entry(1), date="")),
+                  ("a digest of the right form that is another fingerprint's",
+                   dict(entry(1), digest=entry(2)["digest"]))]
         for name, bad in fields:
             with self.subTest(name):
                 self.assertIsInstance(registry.entry_problem(bad), str)
@@ -185,7 +194,10 @@ class UsableTest(RegistryCase):
                  ("an entry with an empty fingerprint", with_fingerprint({}), registry.INVALID),
                  ("an entry whose fingerprint has no replacement", with_fingerprint(incomplete), registry.INVALID)]
         # format 1 is exactly {"format": 1, "entries": [...]} (registry.py's docstring)
-        cases += [("an object without format", b'{"entries": []}', registry.INVALID),
+        cases += [("an entry whose digest is another fingerprint's",
+                   json.dumps({"format": 1, "entries": [dict(entry(1), digest=entry(2)["digest"])]}).encode(),
+                   registry.INVALID),
+                  ("an object without format", b'{"entries": []}', registry.INVALID),
                   ("a key besides format and entries", b'{"format": 1, "entries": [], "x": 1}', registry.INVALID)]
         self.accepted.mkdir()
         for name, data, status in cases:
@@ -495,9 +507,10 @@ WRITER = """
 import json
 import sys
 sys.path.insert(0, sys.argv[1])
-from progon import registry
+from progon import acceptance, registry
 number = int(sys.argv[4])
-entry = {"id": "r%06x" % number, "digest": "sha256:" + "%064x" % number, "fingerprint": json.loads(sys.argv[5]),
+fingerprint = json.loads(sys.argv[5])
+entry = {"id": "r%06x" % number, "digest": acceptance.digest_of(fingerprint), "fingerprint": fingerprint,
          "readable": {"file": "calc/core.py", "line": number, "source": "a", "replacement": "b", "mutator": "M"},
          "reason": "equivalent", "run": "demo-mutation-x", "date": "2026-12-02T09:00:00Z"}
 try:
@@ -525,7 +538,7 @@ class HeldLockCase(RegistryCase):
 
     def writers(self, numbers):
         return [subprocess.Popen([sys.executable, "-I", "-c", WRITER, ROOT, str(self.repo), str(self.profile),
-                                  str(n), json.dumps(FINGERPRINT)], stdout=subprocess.PIPE,
+                                  str(n), json.dumps(numbered_fingerprint(n))], stdout=subprocess.PIPE,
                                  stderr=subprocess.STDOUT) for n in numbers]
 
 

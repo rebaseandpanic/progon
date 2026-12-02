@@ -8,9 +8,10 @@ a directory name are characters. The git history bundle (`git_history`) carries 
 registry's commits included.
 
 Format 1: `{"format": 1, "entries": [...]}`, each entry `{id, digest, fingerprint, readable: {file, line, source,
-replacement, mutator}, reason, run, date}`, ordered by (file, line, id) and written as sorted-key JSON, so the same
-entries are the same bytes whatever order they were added in. A registry that is there but cannot be read, is no
-registry of this form, or names another format is never written over (`load`).
+replacement, mutator}, reason, run, date}`, `digest` the one of its `fingerprint` (`acceptance.digest_of`), ordered
+by (file, line, id) and written as sorted-key JSON, so the same entries are the same bytes whatever order they were
+added in. A registry that is there but cannot be read, is no registry of this form (an entry whose digest is not
+its fingerprint's among them), or names another format is never written over (`load`).
 
 Only `apply` writes it, and only inside the git repository of the working directory: the profile's real path must
 lie in it, and `accepted/` is reached from the repository's root one directory at a time without following a link
@@ -105,6 +106,9 @@ def entry_problem(entry):
         return "entry %s: the digest must be sha256:<64 hex digits>" % entry["id"]
     if not acceptance.complete_form(entry["fingerprint"]):
         return "entry %s: the fingerprint must be a whole fingerprint of format %d" % (entry["id"], acceptance.FORMAT)
+    if entry["digest"] != acceptance.digest_of(entry["fingerprint"]):
+        # matching reads only the digest: one that is not its fingerprint's would accept another mutant
+        return "entry %s: the digest must be the one of its fingerprint" % entry["id"]
     readable = entry["readable"]
     if not isinstance(readable, dict) or set(readable) != READABLE_KEYS:
         return "entry %s: readable must have exactly the keys %s" % (entry["id"], ", ".join(sorted(READABLE_KEYS)))

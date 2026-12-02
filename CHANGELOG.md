@@ -17,6 +17,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 - Added: `progon accept <run|group> --drop <handle|entry id>...` drops accepted entries, all or none, under the same lock; one entry named twice (also by its handle and its id) is refused (progon-103)
 - Changed (incompatible): `accept` is a command: a profile named `accept.toml` is refused at stage `profile`; rename the project (progon-103)
 - Fixed: a Cosmic Ray mutant read from the session (a run without its dump) has the operator the dump gives: the session's arguments, a JSON string of their JSON text, no longer add ` "{}"` to it, so its fingerprint is the one of the dump (progon-103)
+- Fixed: a registry entry whose `digest` is not the one of its `fingerprint` makes the registry unusable (`registry-unusable`), so it can no longer hide another mutant (progon-103)
 
 ### 0.13.0 - 2026-12-01
 

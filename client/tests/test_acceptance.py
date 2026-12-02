@@ -461,7 +461,8 @@ class FullRunAndContextTest(unittest.TestCase):
 
     def test_the_helper_keeps_a_registry_beside_the_profile(self):
         form = acceptance.canonical(mutant(1), context(), ORIGINS)
-        entry = {"id": "r" + "0" * 64, "digest": "sha256:" + "0" * 64, "fingerprint": copy.deepcopy(form),
+        found = acceptance.digest_of(form)
+        entry = {"id": acceptance.entry_id(found), "digest": found, "fingerprint": copy.deepcopy(form),
                  "readable": {"file": "calc/core.py", "line": 3, "source": "v > hi", "replacement": "v >= hi",
                               "mutator": "Boundary"},
                  "reason": "equivalent", "run": "demo-old", "date": "2026-12-02T09:00:00Z"}

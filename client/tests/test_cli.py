@@ -942,6 +942,11 @@ class ShowSurvivedWithoutFilterTest(ShowSurvivedCase):
                 else:
                     self.registry.write_bytes(data)
                 self.assert_unfiltered("demo-a", str(self.registry), name)
+        with self.subTest("an entry whose digest is another mutant's, not its fingerprint's"):
+            from progon import registry
+            self.registry.rmdir()
+            self.registry.write_bytes(registry.dump([dict(self.entry_of(1), digest=self.entry_of(2)["digest"])]))
+            self.assert_unfiltered("demo-a", str(self.registry), "invalid")  # mutant 2 is not hidden by it
 
     def test_a_profile_that_is_gone(self):
         gone = self.runs.root / "gone" / ".progon" / "demo.toml"

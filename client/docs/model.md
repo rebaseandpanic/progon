@@ -331,6 +331,9 @@ another reason (`other-reason`) or no longer there (`unknown`), or the registry 
 A part's id resolves handles in its group. The entry of an accepted mutant goes to `accepted/<project>.json` beside
 the run's profile (`client/progon/registry.py`): `{id, digest, fingerprint, readable: {file, line, source,
 replacement, mutator}, reason, run, date}`, `run` the run that measured it (a part's for a group), `date` in UTC.
+An entry matches by its `digest` alone, so the digest must be the one of its `fingerprint` (sha256 of the
+fingerprint's sorted compact JSON): a registry with an entry whose digest is not is no registry of this form
+(`registry-unusable`), never read for matching and never written over.
 
 An accepted survivor's history is this machine's runs and whole finished groups of the same project and kind that
 finished in a second after the entry's `date`: the date has whole seconds, so a run that finished within the second
