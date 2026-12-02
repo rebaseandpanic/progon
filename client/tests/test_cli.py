@@ -1090,6 +1090,12 @@ class GroupPartReportUnreadableTest(ShowSurvivedCase):
                     self.assertEqual(document["warnings"], [line], ref)
                     self.assertNotIn("acceptance", document)
                     self.assertIn("1", [m["id"] for m in document["mutants"]])  # the accepted one, not hidden
+        # a broken report beside a part still running: every part that is not finished is named, in order
+        self.group("demo-r", [("finished", [self.mutant(1)]), ("running", [])])
+        (self.runs.config.runs_dir / "demo-r-p1" / "report.json").write_text("{")
+        self.assertEqual(self.document("demo-r", "--survived")["warnings"],
+                         ["%s (part 1 (demo-r-p1) has no readable report; part 2 (demo-r-p2) is running)"
+                          % self.HIDDEN])
 
 
 class SummaryTailCase(ShowSurvivedCase):
