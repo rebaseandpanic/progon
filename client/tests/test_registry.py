@@ -69,6 +69,11 @@ class FormatTest(unittest.TestCase):
         self.assertEqual(set(document["entries"][0]["readable"]),
                          {"file", "line", "source", "replacement", "mutator"})
         self.assertEqual(registry.parse(data), (registry.VALID, document["entries"]))
+        # sorted-key JSON: the same entries built with their keys in another order are the same bytes
+        turned = [dict(reversed(list(dict(e, readable=dict(reversed(list(e["readable"].items())))).items())))
+                  for e in entries]
+        self.assertNotEqual(list(turned[0]), list(entries[0]))
+        self.assertEqual(registry.dump(turned), data)
 
     def test_no_absolute_path_and_no_url_in_an_entry(self):
         cases = [("an absolute file", dict(entry(1), readable=dict(entry(1)["readable"], file="/home/me/a.py"))),
@@ -80,6 +85,21 @@ class FormatTest(unittest.TestCase):
             with self.subTest(name):
                 self.assertIsNotNone(registry.entry_problem(bad))
         self.assertIsNone(registry.entry_problem(entry(1)))
+        # each field of format 1 out of its form, alone: its problem is told (a string), never an exception
+        readable = entry(1)["readable"]
+        fields = [("an id that is not r and hex digits", dict(entry(1), id="x1")),
+                  ("a digest that is not sha256:<64 hex digits>", dict(entry(1), digest="sha256:xyz")),
+                  ("readable with a key more", dict(entry(1), readable=dict(readable, extra=1))),
+                  ("an empty file", dict(entry(1), readable=dict(readable, file=""))),
+                  ("a line that is a bool", dict(entry(1), readable=dict(readable, line=True))),
+                  ("a line before the first", dict(entry(1), readable=dict(readable, line=0))),
+                  ("a source that is no string", dict(entry(1), readable=dict(readable, source=5))),
+                  ("a blank reason", dict(entry(1), reason="  ")),
+                  ("an empty run", dict(entry(1), run="")),
+                  ("an empty date", dict(entry(1), date=""))]
+        for name, bad in fields:
+            with self.subTest(name):
+                self.assertIsInstance(registry.entry_problem(bad), str)
 
 
 @unittest.skipUnless(shutil.which("git"), "git is not installed in this environment")
