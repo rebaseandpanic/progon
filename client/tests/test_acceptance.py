@@ -838,6 +838,17 @@ class RunHistoryTest(HistoryCase):
         early, late = dated(1, T0), dated(2, T0 + 100)
         self.finished_run("demo-k", T0 + 100.5, [numbered(1, "Killed"), numbered(2, "Killed")])
         self.assertEqual(self.marks(early, late), {early["id"]: ("killed", "demo-k")})
+        # a run before the entry's second, or within it, is no candidate: not read, so a row of it that cannot be read
+        # (a mutant without its id) does not stop the later kill from counting
+        self.runs = Runs(self)
+        accepted = dated(1, T0)
+        for run_id, at in (("demo-o", T0 - 5), ("demo-s", T0 + 0.5)):
+            run_dir = self.finished_run(run_id, at, [numbered(1, "Killed")])
+            report = model.read_report(run_dir / "report.json")
+            del report["mutation"]["mutants"][0]["id"]
+            model.write_report(run_dir / "report.json", report)
+        self.finished_run("demo-l", T0 + 1, [numbered(1, "Killed")])
+        self.assertEqual(self.marks(accepted), {accepted["id"]: ("killed", "demo-l")})
 
     def test_a_broken_or_vanished_plan_of_another_run_is_passed_over(self):
         accepted = dated(1, T0)
@@ -1032,6 +1043,17 @@ class GroupHistoryTest(HistoryCase):
         self.assertEqual(self.marks(accepted), {})
         self.group("demo-k", [("finished", [numbered(1, "Killed")], T0 + 20)])  # sorted after it: still read
         self.assertEqual(self.marks(accepted), {accepted["id"]: ("killed", "demo-k")})
+        # a group before the entry's second, or within it, is not read: a row of it that cannot be read (a mutant
+        # without its id) does not stop the later group's kill from counting
+        self.runs = Runs(self)
+        for group_id, at in (("demo-go", T0 - 5), ("demo-gs", T0 + 0.5)):
+            self.group(group_id, [("finished", [numbered(1, "Killed")], at)])
+            report_file = self.runs.config.runs_dir / (group_id + "-p1") / "report.json"
+            report = model.read_report(report_file)
+            del report["mutation"]["mutants"][0]["id"]
+            model.write_report(report_file, report)
+        self.group("demo-gl", [("finished", [numbered(1, "Killed")], T0 + 1)])
+        self.assertEqual(self.marks(accepted), {accepted["id"]: ("killed", "demo-gl")})
 
     def test_a_part_without_a_readable_report_keeps_the_kill_of_the_other(self):
         killed, other = dated(1, T0), dated(5, T0)
