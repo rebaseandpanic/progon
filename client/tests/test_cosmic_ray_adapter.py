@@ -177,6 +177,24 @@ class FingerprintOfAMutantTest(unittest.TestCase):
         self.assertIsNone(self.one("--- mutation diff ---\n--- a/calc/core.py\n+++ b/calc/core.py\n"
                                    "@@ -10,3 +10,3 @@\n     if v > 0:\n-        return 1\n+\n     if v < 0:", [11, 15],
                                    snapshot))
+        # each mutant without a fingerprint leaves the ones after it as they are: no diff, a hunk whose lines are not
+        # the snapshot's, a start outside the changed lines, an empty line in place of one; then the removal, its
+        # mutator Cosmic Ray's operator
+        removal = ("--- mutation diff ---\n--- a/calc/core.py\n+++ b/calc/core.py\n@@ -10,3 +10,2 @@\n"
+                   "     if v > 0:\n-        return 1\n     if v < 0:")
+        cases = [(None, [11, 15]), (removal.replace("return 1", "return 9"), [11, 15]), (removal, [12, 4]),
+                 (removal.replace("-10,3 +10,2", "-10,3 +10,3").replace("return 1\n", "return 1\n+\n"), [11, 15]),
+                 (removal, [11, 15])]
+        dump = self.root / "dump.jsonl"
+        dump.write_text("".join(json.dumps([
+            {"job_id": "j%d" % n, "mutations": [{"module_path": "calc/core.py", "operator_name": "core/Op",
+                                                  "occurrence": 0, "start_pos": start, "operator_args": {}}]},
+            {"worker_outcome": "normal", "test_outcome": "survived", "output": "", "diff": diff}]) + "\n"
+            for n, (diff, start) in enumerate(cases)))
+        mutants, _ = parse_dump(dump, "lib/")
+        found = {m["id"]: m.get("fingerprint") for m in self.fingerprinted(mutants, snapshot)}
+        self.assertEqual([j for j, f in found.items() if f is not None], ["j4"])
+        self.assertEqual((found["j4"]["fragment"], found["j4"]["mutator"]), ("        return 1", "core/Op"))
 
     def test_a_module_level_mutation_has_the_file_as_its_area(self):
         snapshot = self.snapshot(extra="\n\nLIMIT = 10\n")  # line 33
@@ -201,6 +219,19 @@ class FingerprintOfAMutantTest(unittest.TestCase):
         self.assertIsNone(self.one("--- mutation diff ---\n--- a/calc/core.py\n+++ b/calc/core.py\n"
                                    "@@ -10,1 +10,1 @@\n-    if v > 0:\n+    if v >= 0:\n"
                                    "@@ -12,1 +12,1 @@\n-    if v < 0:\n+    if v <= 0:", [10, 9], snapshot))
+        head = "--- mutation diff ---\n--- a/calc/core.py\n+++ b/calc/core.py\n"
+        # a one-line range has no count in its header (`@@ -11 +11 @@`, as difflib writes it): one line
+        one_line = self.one(head + "@@ -11 +11 @@\n-        return 1\n+        return 2", [11, 15], snapshot)
+        self.assertEqual((one_line["fragment"], one_line["replacement"]), ("        return 1", "        return 2"))
+        # none for a diff cut short on one side only, or one whose added lines lie apart from its removed ones
+        for name, diff, start in (
+                ("its new side cut short", "@@ -11,1 +11,2 @@\n-        return 1\n+        return 2", [11, 15]),
+                ("a removal, a line, then an addition",
+                 "@@ -11,2 +11,2 @@\n-        return 1\n     if v < 0:\n+    if v <= 0:", [11, 15]),
+                ("an addition, a line, then a removal",
+                 "@@ -11,2 +11,2 @@\n+        return 0\n         return 1\n-    if v < 0:", [12, 4])):
+            with self.subTest(name):
+                self.assertIsNone(self.one(head + diff, start, snapshot))
 
 
 class BaselineTest(unittest.TestCase):
