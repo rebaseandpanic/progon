@@ -35,6 +35,13 @@ file of the tree with its mode, every link's text, the run's settings, what `pre
 $PROGON_ENV, the Cosmic Ray and Python versions. A change anywhere, also in
 another module, can change what kills a mutant, so then nothing is reused. Survivors and every other outcome
 are tested again: a strengthened test must be able to kill a survivor.
+
+Fingerprints: a mutant's work result carries Cosmic Ray's diff of the mutated file (dump and session alike).
+When that diff is one hunk that changes one stretch of lines, `collect` leaves the hunk as `_place` (the
+original lines from the first changed one to the last, which of them change, the new lines), and
+`fingerprint` builds the fingerprint from the snapshot with the area of the Python function the mutation's
+`start_pos` lies in (a module-level mutation: the file), the module path read from the snapshot's root as
+the report's `workdir_prefix` makes it.
 """
 
 import fnmatch
@@ -46,6 +53,7 @@ from pathlib import Path
 
 from .. import model
 from .. import since as since_module
+from . import place
 from .. import targets as targets_module
 from ..errors import NothingToMutate, UsageError
 from . import cosmic_ray_run
@@ -64,6 +72,7 @@ SETTINGS = "cosmic-ray-settings.json"
 HELPER = "cosmic_ray_run.py"
 FILTERED_GIT = "Filtered git"
 TOOLING = ".progon-run/"
+HUNK_HEAD = re.compile(r"^@@ -(\d+)(?:,\d+)? \+\d+(?:,\d+)? @@")
 STATE_RESULTS = "progon/state"  # under results/: the state entries a --baseline run exports (state.RESULTS_DIR)
 UNFILTERABLE = (" ", "\t", "\n", '"', "\\")  # in a path, git's diff header no longer is `+++ b/<path>`
 
@@ -316,6 +325,29 @@ class CosmicRayAdapter(MutationAdapter):
             return STATE_FAILED
         return STATE_OK
 
+    def fingerprint(self, mutation, snapshot):
+        """A mutant with the hunk of its diff (`_place`) gets `place.fingerprint` of the lines it changes, with the
+        area of the Python function they lie in. Its `file` is the module path with the workdir prefix: a path from
+        the snapshot's root. None when the hunk's lines are not the snapshot's file there, or the mutation's start
+        (`start_pos`) is not one of the lines it changes."""
+        root = place.Snapshot(snapshot.root)
+        for mutant in mutation.get("mutants") or []:
+            hunk = (mutant.get("_place") or {}).get("hunk")
+            if hunk is None:
+                continue
+            tree = root.tree_path(mutant["file"])
+            source = root.source(tree) if tree is not None else None
+            first = hunk["first"]
+            if source is None or source.lines[first - 1:first - 1 + len(hunk["lines"])] != hunk["lines"]:
+                continue
+            changed = [first + i for i, change in enumerate(hunk["changed"]) if change]
+            if mutant["location"]["start"]["line"] not in changed:
+                continue
+            made = place.fingerprint(root, mutant["file"], place.Hunk(changed), "\n".join(hunk["new"]),
+                                     mutant["mutatorName"], python=True)
+            if made is not None:
+                mutant["fingerprint"] = made
+
     def collect(self, report_dir, options, selection, export=None):
         """The tool's dump, else (the run died before it) a copy of its session, which Cosmic Ray writes after each
         work item; a session of another schema or one that cannot be read gives no mutant, completeness none."""
@@ -487,6 +519,34 @@ def _diff_lines(diff):
         elif line.startswith("+") and replacement is None:
             replacement = line[1:].strip()
     return original, replacement
+
+
+def diff_hunk(diff):
+    """The hunk of a mutation's diff, as `_place` keeps it: {"first": the file line of the first original line it
+    changes, "lines": the original lines from there to the last one it changes, unchanged ones between them
+    included, "changed": for each of those lines whether it changes, "new": the lines that stand in their place}.
+    None when the diff is not one hunk, changes no original line, or adds lines apart from the ones it removes (its
+    two sides are not one stretch)."""
+    lines = (diff or "").splitlines()
+    heads = [i for i, line in enumerate(lines) if line.startswith("@@")]
+    if len(heads) != 1:
+        return None
+    match = HUNK_HEAD.match(lines[heads[0]])
+    if not match:
+        return None
+    body = [line or " " for line in lines[heads[0] + 1:] if not line.startswith("\\")]  # "\ No newline ..."
+    if any(line[0] not in " -+" for line in body):
+        return None
+    marks = [i for i, line in enumerate(body) if line[0] in "-+"]
+    if not marks:
+        return None
+    stretch = body[marks[0]:marks[-1] + 1]
+    original = [line for line in stretch if line[0] != "+"]
+    if not original or original[0][0] != "-" or original[-1][0] != "-":
+        return None
+    first = int(match.group(1)) + sum(1 for line in body[:marks[0]] if line[0] != "+")
+    return {"first": first, "lines": [line[1:] for line in original], "changed": [line[0] == "-" for line in original],
+            "new": [line[1:] for line in stretch if line[0] != "-"]}
 
 
 def _reason(output):
@@ -674,16 +734,20 @@ def _item_mutants(item, result, prefix):
     else:
         status, reason = "RuntimeError", "worker outcome %s: %s" % (worker, _reason(output))
     original, replacement = _diff_lines(result.get("diff"))
+    hunk = diff_hunk(result.get("diff"))
     mutants = []
     for mutation in item.get("mutations") or []:
         operator = mutation.get("operator_name") or "?"
         if mutation.get("operator_args"):
             operator += " " + json.dumps(mutation["operator_args"], sort_keys=True)
         row, column = (mutation.get("start_pos") or [0, 0])[:2]
-        mutants.append(model.new_mutant(
+        mutant = model.new_mutant(
             item.get("job_id"), prefix + mutation.get("module_path", "?"), operator, status, row or 0,
             column + 1 if column is not None else None, replacement, reason,
-            source_line=original))  # of every mutant: a survivor is matched by it across runs
+            source_line=original)  # of every mutant: a survivor is matched by it across runs
+        if hunk is not None:
+            mutant["_place"] = {"hunk": hunk}
+        mutants.append(mutant)
     return mutants, 0
 
 

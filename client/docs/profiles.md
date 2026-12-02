@@ -1321,6 +1321,13 @@ Notes per tool:
   diff of several hunks, lines added apart from the removed ones, lines that are not the snapshot's, or a function
   that is not the one the mutant's name means (`x_<f>`: `f` in no class; `xǁ<C>ǁ<m>`: `m` right in the class `C`)
   give no fingerprint.
+- Cosmic Ray, accepted survivors: a mutant (of the dump or of the session) whose diff is one hunk changing one
+  stretch gets a fingerprint from that hunk, as mutmut's: the source lines from the first changed one to the last,
+  whole, the unchanged ones between them marked, and the new lines. Its module path, with the workdir prefix, is
+  read from the snapshot's root. Its binding area is the function its `start_pos` lies in (`def` or `async def` not
+  inside a function, with the path of compound statements, a class among them for a method), or the file for a
+  mutation outside every function (module level, a class body). A diff of several hunks, lines added apart from the
+  removed ones, lines that are not the snapshot's, or a `start_pos` outside the changed lines give no fingerprint.
 - mutmut, `--since`: mutmut has no diff mode, so progon selects by name: the changed lines of each `.py` file are
   mapped (Python's `ast` on the client) to the top-level functions and the methods of top-level classes they fall in,
   from the first decorator to the last line, and each becomes `<module>.x_<function>__mutmut_*` or

@@ -109,6 +109,76 @@ def _mutation(row):
             "start_pos": [row, 4], "end_pos": [row, 5], "operator_args": {}, "definition_name": "f"}
 
 
+class FingerprintOfAMutantTest(unittest.TestCase):
+    """SC-006 for Cosmic Ray: the hunk of a mutant's diff, the area of the function its start lies in, the path from
+    the snapshot's root. Mutants without a fingerprint, with the reason: a diff of more than one hunk (below)."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root)
+
+    def snapshot(self, workdir="lib", extra=""):
+        """A snapshot with the sample at `workdir` (its `calc/core.py`, `extra` appended)."""
+        shutil.copytree(SAMPLE, self.root / workdir, ignore=shutil.ignore_patterns("__pycache__"))
+        core = self.root / workdir / "calc" / "core.py"
+        core.write_text(core.read_text() + extra)
+        from progon.adapters import place
+        return place.Snapshot(str(self.root), workdir)
+
+    def fingerprinted(self, mutants, snapshot):
+        mutation = {"mutants": mutants}
+        CosmicRayAdapter().fingerprint(mutation, snapshot)
+        return mutation["mutants"]
+
+    def one(self, diff, start, snapshot, status="survived"):
+        """The mutant of one work item of `diff`, its mutation at `start` ([row, column]), as `cosmic-ray dump`
+        writes it, fingerprinted over `snapshot`."""
+        item = {"job_id": "j1", "mutations": [{"module_path": "calc/core.py", "operator_name": "core/Op",
+                                               "occurrence": 0, "start_pos": start, "operator_args": {}}]}
+        result = {"worker_outcome": "normal", "test_outcome": status, "output": "", "diff": diff}
+        dump = self.root / "dump.jsonl"
+        dump.write_text(json.dumps([item, result]) + "\n")
+        mutants, _ = parse_dump(dump, "lib/")
+        [mutant] = self.fingerprinted(mutants, snapshot)
+        return mutant.get("fingerprint")
+
+    def test_every_survivor_of_the_sample_has_a_fingerprint_its_path_from_the_snapshots_root(self):
+        mutants, _ = parse_dump(FIXTURES / "cosmic-ray" / "dump.jsonl", "lib/")
+        mutants = self.fingerprinted(mutants, self.snapshot())
+        survivors = [m for m in mutants if m["status"] == "Survived"]
+        self.assertTrue(survivors)
+        self.assertEqual([m["id"] for m in survivors if "fingerprint" not in m], [])
+        self.assertEqual({m["fingerprint"]["tree"] for m in survivors}, {"lib/calc/core.py"})
+        self.assertEqual({m["fingerprint"]["area"]["kind"] for m in survivors}, {"function"})
+        over = next(m["fingerprint"] for m in survivors if m["location"]["start"]["line"] == 30)
+        self.assertEqual(over["area"]["path"], [{"kind": "class", "header": ["Meter"], "branch": "body"}])
+        clamp = next(m["fingerprint"] for m in survivors if m["location"]["start"]["line"] == 4)
+        self.assertEqual((clamp["area"]["path"], clamp["fragment"], clamp["replacement"], clamp["position"]),
+                         ([], "    if v > hi:", "    if v >= hi:", {"line": 3, "whole_lines": True}))
+
+    def test_a_module_level_mutation_has_the_file_as_its_area(self):
+        snapshot = self.snapshot(extra="\n\nLIMIT = 10\n")  # line 33
+        found = self.one("--- mutation diff ---\n--- a/calc/core.py\n+++ b/calc/core.py\n@@ -31,3 +31,3 @@\n"
+                         " \n \n-LIMIT = 10\n+LIMIT = 11", [33, 8], snapshot)
+        self.assertEqual(found["area"]["kind"], "file")
+        self.assertNotIn("path", found["area"])
+        self.assertEqual((found["fragment"], found["replacement"], found["position"]),
+                         ("LIMIT = 10", "LIMIT = 11", {"line": 32, "whole_lines": True}))
+
+    def test_a_hunk_of_two_changed_pieces_is_whole_with_its_gap_and_two_hunks_have_none(self):
+        snapshot = self.snapshot()
+        found = self.one("--- mutation diff ---\n--- a/calc/core.py\n+++ b/calc/core.py\n@@ -9,5 +9,5 @@\n"
+                         " def sign(v):\n-    if v > 0:\n+    if v >= 0:\n         return 1\n-    if v < 0:\n"
+                         "+    if v <= 0:\n         return -1", [10, 9], snapshot)
+        self.assertEqual(found["fragment"], "    if v > 0:\n        return 1\n    if v < 0:")
+        self.assertEqual(found["gaps"], [1])
+        self.assertEqual(found["replacement"], "    if v >= 0:\n        return 1\n    if v <= 0:")
+        # the reason a mutant has none: its diff is two hunks
+        self.assertIsNone(self.one("--- mutation diff ---\n--- a/calc/core.py\n+++ b/calc/core.py\n"
+                                   "@@ -10,1 +10,1 @@\n-    if v > 0:\n+    if v >= 0:\n"
+                                   "@@ -12,1 +12,1 @@\n-    if v < 0:\n+    if v <= 0:", [10, 9], snapshot))
+
+
 class BaselineTest(unittest.TestCase):
     def test_a_red_suite_stops_the_run_and_its_failure_is_named(self):
         tests = initial_failures(FIXTURES / "initial-run" / "cosmic-ray" / "baseline.jsonl")
