@@ -2245,7 +2245,13 @@ class AcceptRefusalTest(AcceptCase):
                 err = self.refused(["demo-r", *handles, "--reason", "equivalent"], problems)
                 self.assertNotIn("nothing dropped", err)  # an accept, not a --drop
         with self.subTest("an unknown option is a usage error"):
-            self.refused(["demo-r", h[1], "--bogus", "--reason", "equivalent"], [])
+            err = self.refused(["demo-r", h[1], "--bogus", "--reason", "equivalent"], [])
+            # it names the option and ends with the form the command takes
+            self.assertIn("--bogus", err)
+            self.assertTrue(err.rstrip("\n").endswith(" <handle>... --reason TEXT)"), err)
+        with self.subTest("--drop after a handle is a usage error that shows where --drop goes"):
+            err = self.refused(["demo-r", h[1], "--drop", self.seed["id"]], [])
+            self.assertTrue(err.rstrip("\n").endswith(" --drop <handle|entry id>..."), err)
 
     def test_a_missing_or_empty_reason(self):
         self.add_run("demo-a", [self.mutant(1)])
@@ -2256,6 +2262,11 @@ class AcceptRefusalTest(AcceptCase):
         with self.subTest("a --reason with no word after it, among refused handles: each named"):
             self.refused(["demo-a", handle, "abcdefabcdef", "--reason"],
                          [("--reason", "no-reason"), ("abcdefabcdef", "unknown")])
+        # no handle to accept, or none to drop: a usage error that points to the help on accepting
+        for argv in (["demo-a"], ["demo-a", "--reason", "x"], ["demo-a", "--drop"]):
+            with self.subTest(argv=argv):
+                err = self.refused(argv, [])
+                self.assertIn("progon help setup", err)
 
     def test_another_reason_for_an_accepted_mutant_names_its_entry(self):
         self.add_run("demo-a", [self.mutant(99)])
