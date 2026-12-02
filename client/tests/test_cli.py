@@ -317,6 +317,11 @@ class ShowNewSurvivorsTest(ShowMutationCase):
         now = model.new_mutation("t", [mutant("x", "Survived")], model.COMPLETE, "final")
         self.assertEqual(self.classify(None, now)["nothing_to_compare"], ["x"])
         self.assertIn("x", self.show("demo-mutation-2", "--survived", "--new"))
+        # a run without a mutation part: `none`, not an error, in the text and the JSON
+        mutation_run(self.config, "demo-mutation-3", None)
+        document = json.loads(self.show("demo-mutation-3", "--survived", "--new", "--json"))
+        self.assertEqual((document["completeness"], document["mutants"]), ("none", []))
+        self.assertTrue(self.show("demo-mutation-3", "--survived", "--new"))
 
     def test_an_earlier_report_this_client_cannot_read_leaves_the_comparison_unavailable(self):
         previous = mutation_run(self.config, "demo-mutation-1", model.new_mutation(
