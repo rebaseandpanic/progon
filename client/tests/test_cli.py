@@ -524,7 +524,7 @@ class AcceptCase(unittest.TestCase):
         from tests.test_acceptance import mutant
         return mutant(number, status, **dict({"position": {"line": number}}, **changes))
 
-    def run(self, run_id, mutants=(), status="finished", **changes):
+    def add_run(self, run_id, mutants=(), status="finished", **changes):
         return self.runs.run(run_id, status, mutants, self.context(**changes))
 
     def group(self, group_id, parts):
@@ -581,7 +581,7 @@ class AcceptTest(AcceptCase):
     its group's."""
 
     def test_one_entry_per_named_survivor_and_no_other(self):
-        self.run("demo-a", [self.mutant(1), self.mutant(2), self.mutant(3)])
+        self.add_run("demo-a", [self.mutant(1), self.mutant(2), self.mutant(3)])
         first, second = self.handle("demo-a", "demo-a", 1), self.handle("demo-a", "demo-a", 2)
         code, out, err = self.accept("demo-a", first, second, "--reason", "equivalent: the bound is never reached")
         self.assertEqual((code, err), (0, ""))
@@ -601,7 +601,7 @@ class AcceptTest(AcceptCase):
         self.assertIn("commit", out)
 
     def test_the_same_reason_again_changes_nothing(self):
-        self.run("demo-a", [self.mutant(1)])
+        self.add_run("demo-a", [self.mutant(1)])
         handle = self.handle("demo-a", "demo-a", 1)
         self.assertEqual(self.accept("demo-a", handle, "--reason=equivalent")[0], 0)
         written = self.registry.read_bytes()
@@ -631,7 +631,7 @@ class AcceptRefusalTest(AcceptCase):
         del no_place["fingerprint"]
         unknown_replacement = self.mutant(9)
         unknown_replacement["fingerprint"]["replacement"] = None  # stored, with its area: the replacement unknown
-        self.run("demo-r", [self.mutant(1), self.mutant(2, "Killed"), self.mutant(3, "NoCoverage"),
+        self.add_run("demo-r", [self.mutant(1), self.mutant(2, "Killed"), self.mutant(3, "NoCoverage"),
                             self.mutant(4), self.mutant(5, position={"line": 4}), no_area, no_place,
                             unknown_replacement])
         h = {n: self.handle("demo-r", "demo-r", n) for n in (1, 2, 3, 4, 5, 7, 8, 9)}
@@ -650,20 +650,20 @@ class AcceptRefusalTest(AcceptCase):
             with self.subTest(handles=handles):
                 self.refused(["demo-r", *handles, "--reason", "equivalent"], problems)
         with self.subTest("a mix: two valid handles and one refused, nothing accepted"):
-            self.run("demo-m", [self.mutant(11), self.mutant(12), self.mutant(13, "Killed")])
+            self.add_run("demo-m", [self.mutant(11), self.mutant(12), self.mutant(13, "Killed")])
             valid = [self.handle("demo-m", "demo-m", 11), self.handle("demo-m", "demo-m", 12)]
             killed = self.handle("demo-m", "demo-m", 13)
             self.refused(["demo-m", *valid, killed, "--reason", "equivalent"], [(killed, "not-survived")])
 
     def test_a_missing_or_empty_reason(self):
-        self.run("demo-a", [self.mutant(1)])
+        self.add_run("demo-a", [self.mutant(1)])
         handle = self.handle("demo-a", "demo-a", 1)
         for reason in ([], ["--reason", ""], ["--reason", "  "], ["--reason="]):
             with self.subTest(reason=reason):
                 self.refused(["demo-a", handle, *reason], [("--reason", "no-reason")])
 
     def test_another_reason_for_an_accepted_mutant_names_its_entry(self):
-        self.run("demo-a", [self.mutant(99)])
+        self.add_run("demo-a", [self.mutant(99)])
         handle = self.handle("demo-a", "demo-a", 99)
         err = self.refused(["demo-a", handle, "--reason", "something else"], [(handle, "other-reason")])
         self.assertIn(self.seed["id"], err)
@@ -672,7 +672,7 @@ class AcceptRefusalTest(AcceptCase):
     def test_a_run_that_is_not_finished(self):
         for status in ("running", "lost", "unknown"):
             with self.subTest(status):
-                self.run("demo-" + status, [], status)
+                self.add_run("demo-" + status, [], status)
                 err = self.refused(["demo-" + status, "abcdef", "--reason", "x"], [("run", "not-finished")])
                 self.assertIn("demo-%s is %s" % (status, status), err)
 
@@ -715,7 +715,7 @@ class AcceptRefusalTest(AcceptCase):
         self.assertFalse((worktree / ".progon" / "accepted").exists())
 
     def test_a_registry_that_cannot_be_used_is_not_written_over(self):
-        self.run("demo-a", [self.mutant(1)])
+        self.add_run("demo-a", [self.mutant(1)])
         handle = self.handle("demo-a", "demo-a", 1)
         for data in (b"{not json", json.dumps({"format": 2, "entries": []}).encode(), b"\xff\xfe"):
             with self.subTest(data=data):
@@ -734,7 +734,7 @@ class AcceptProcessesTest(AcceptCase):
     def test_parallel_accepts_lose_no_entry(self):
         from tests.test_registry import blocked_on
         numbers = range(1, self.PROCESSES + 1)
-        self.run("demo-p", [self.mutant(n) for n in numbers])
+        self.add_run("demo-p", [self.mutant(n) for n in numbers])
         handles = [self.handle("demo-p", "demo-p", n) for n in numbers]
         accepted = self.registry.parent
         lock = os.open(accepted, os.O_RDONLY | os.O_DIRECTORY)
@@ -777,7 +777,7 @@ class DropTest(DropCase):
     finished group drops its entry."""
 
     def test_by_handle_and_by_id_exactly_the_named_entries(self):
-        self.run("demo-a", [self.mutant(1), self.mutant(2), self.mutant(3)])
+        self.add_run("demo-a", [self.mutant(1), self.mutant(2), self.mutant(3)])
         first, _, _ = self.accepted("demo-a", "demo-a", 1, 2, 3)
         code, out, err = self.accept("demo-a", "--drop", first, self.entry_id(2))
         self.assertEqual((code, err), (0, ""))
@@ -801,7 +801,7 @@ class DropRefusalTest(DropCase):
     def test_refused_arguments(self):
         no_place = self.mutant(8)
         del no_place["fingerprint"]
-        self.run("demo-r", [self.mutant(1), self.mutant(2), self.mutant(3), self.mutant(4),
+        self.add_run("demo-r", [self.mutant(1), self.mutant(2), self.mutant(3), self.mutant(4),
                             self.mutant(5, position={"line": 4}), no_place])
         h = {n: self.handle("demo-r", "demo-r", n) for n in (1, 2, 3, 4, 8)}
         self.accepted("demo-r", "demo-r", 1, 2)
@@ -824,7 +824,7 @@ class DropRefusalTest(DropCase):
     def test_a_run_or_group_that_is_not_finished(self):
         for status in ("running", "lost", "unknown"):
             with self.subTest(status):
-                self.run("demo-" + status, [], status)
+                self.add_run("demo-" + status, [], status)
                 self.refused(["demo-" + status, "--drop", self.seed["id"]], [("run", "not-finished")])
             group_id = "demo-g" + status
             self.group(group_id, [("finished", [self.mutant(1)]), (status, [self.mutant(2)])])
@@ -847,7 +847,7 @@ class DropRefusalTest(DropCase):
         self.assertFalse((worktree / ".progon" / "accepted").exists())
 
     def test_a_registry_that_cannot_be_used(self):
-        self.run("demo-a", [self.mutant(1)])
+        self.add_run("demo-a", [self.mutant(1)])
         for data in (b"{not json", json.dumps({"format": 2, "entries": []}).encode()):
             with self.subTest(data=data):
                 self.registry.write_bytes(data)
@@ -861,7 +861,7 @@ class DropProcessesTest(DropCase):
 
     def test_parallel_drops_and_accepts_lose_no_entry_and_bring_none_back(self):
         from tests.test_registry import blocked_on
-        self.run("demo-p", [self.mutant(n) for n in (1, 2, 3, 4)])
+        self.add_run("demo-p", [self.mutant(n) for n in (1, 2, 3, 4)])
         a, _ = self.accepted("demo-p", "demo-p", 1, 2)  # c is the seed
         d, e = self.handle("demo-p", "demo-p", 3), self.handle("demo-p", "demo-p", 4)
         accepted = self.registry.parent
