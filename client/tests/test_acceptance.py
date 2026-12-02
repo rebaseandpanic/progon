@@ -877,6 +877,12 @@ class RunHistoryTest(HistoryCase):
         os.utime(broken / "state.json", (T0 + 200, T0 + 200))
         self.assertEqual(self.marks(accepted, later), {accepted["id"]: ("killed", "demo-k"),
                                                        later["id"]: "history unverifiable"})
+        # a state that reads as an object, then changes under the read of its status: broken as well, by its mtime
+        self.runs = Runs(self)
+        changed = self.finished_run("demo-c", T0 + 30, [numbered(3, "Survived")])
+        os.utime(changed / "state.json", (T0 + 200, T0 + 200))
+        with mock.patch.object(acceptance, "run_status", side_effect=ValueError("changed under the read")):
+            self.assertEqual(self.marks(accepted), {accepted["id"]: "history unverifiable"})
 
     def with_meta(self, run_dir, **meta):
         report = model.read_report(run_dir / "report.json")
