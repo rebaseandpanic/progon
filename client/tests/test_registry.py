@@ -25,6 +25,12 @@ from progon.registry import RegistryError
 ROOT = str(Path(progon.__file__).resolve().parent.parent)
 
 
+def child_env():
+    """The environment of a child Python that imports from the same paths as this test, whatever the runner added:
+    under mutmut the mutated `progon` imports `mutmut` from the user site, which `python -I` would not see."""
+    return dict(os.environ, PYTHONPATH=os.pathsep.join(path for path in sys.path if path))
+
+
 # A whole fingerprint as `acceptance.canonical` makes it, written out.
 FINGERPRINT = {
     "format": 1, "kind": "mutation", "tool": "mutmut", "workdir": "", "file": "calc/core.py",
@@ -156,8 +162,8 @@ class UsableTest(RegistryCase):
             "print(registry.load(sys.argv[2])[0])\n"
             "try:\n    registry.apply(sys.argv[3], 'demo', add=[], drop=['r1'], cwd=sys.argv[4])\n"
             "except registry.RegistryError as exc:\n    print('refused', exc)\n")
-        result = subprocess.run([sys.executable, "-I", "-c", script, ROOT, str(self.file), str(self.profile),
-                                 str(self.repo)], capture_output=True, text=True, timeout=60)
+        result = subprocess.run([sys.executable, "-c", script, ROOT, str(self.file), str(self.profile),
+                                 str(self.repo)], capture_output=True, text=True, timeout=60, env=child_env())
         self.assertEqual(result.returncode, 0, result.stderr)
         lines = result.stdout.splitlines()
         self.assertEqual(lines[0], registry.UNREADABLE)
