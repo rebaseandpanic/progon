@@ -842,6 +842,9 @@ class DropRefusalTest(DropCase):
         cases = [
             ([h[1], h[1]], [(h[1], "repeated")]),
             ([h[1], self.entry_id(1)], [(h[1], "repeated"), (self.entry_id(1), "repeated")]),
+            ([h[1], h[1], self.entry_id(1)], [(h[1], "repeated"), (self.entry_id(1), "repeated")]),
+            ([self.entry_id(1), self.entry_id(1), h[1]], [(self.entry_id(1), "repeated"), (h[1], "repeated")]),
+            (["abcdefabcdef", "abcdefabcdef"], [("abcdefabcdef", "repeated")]),
             (["abcdefabcdef"], [("abcdefabcdef", "unknown")]),
             ([nowhere], [(nowhere, "unknown")]),
             ([h[3]], [(h[3], "unknown")]),  # a mutant of the run that no entry accepts

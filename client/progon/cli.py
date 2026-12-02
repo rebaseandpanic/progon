@@ -1283,47 +1283,55 @@ def cmd_accept(config, args, cwd=None):
     return 0
 
 
+def _drop_target(target, candidates, counts, held, path, decision):
+    """The entry id `target` names for --drop (an entry id itself, or a handle of the run), or (code, why) when it
+    names none. `held` None: the registry's entries are not known (refused on its own), so they are not checked."""
+    from . import acceptance
+    if acceptance.is_entry_id(target):
+        if held is not None and target not in held:
+            return UNKNOWN_HANDLE, "%s holds no entry %s" % (path, target)
+        return target
+    if target not in candidates:
+        return UNKNOWN_HANDLE, "no mutant of %s has this handle" % decision.id
+    form = candidates[target][2]
+    if form is None:
+        return NO_FINGERPRINT, "the mutant has no full fingerprint: no entry can be its"
+    digest = acceptance.digest_of(form)
+    if counts[digest] > 1:
+        return AMBIGUOUS, "%d mutants of %s have the same fingerprint: drop its entry by id" % (counts[digest],
+                                                                                              decision.id)
+    entry_id = acceptance.entry_id(digest)
+    if held is not None and entry_id not in held:
+        return UNKNOWN_HANDLE, "%s holds no entry for this mutant" % path
+    return entry_id
+
+
 def _accept_drop(decision, targets, profile_file, project, path, held, problems, cwd):
     """`accept <run> --drop <handle|entry id>...`: a handle names the entry of its mutant's fingerprint (in the run, a
     part's in its group), an entry id the registry's entry; each entry is named once. Only when no argument is refused
     are the entries dropped, in one `registry.apply`, which checks again under its lock that each is there."""
-    from . import acceptance, registry
+    from . import registry
     candidates, counts = _accept_candidates(decision)
     # whether the registry's entries are known: not when it cannot be read or found, which is refused on its own
     known = not any(code in (NO_CONTEXT, NO_PROFILE, OUTSIDE_REPOSITORY, REGISTRY_UNUSABLE) for _, code, _ in problems)
-    named = {}  # entry id: the arguments that name it
+    resolved = {}  # each different argument once: its entry id, or its refusal
     for target in dict.fromkeys(targets):
-        if targets.count(target) > 1:
-            problems.append((target, REPEATED, "named %d times" % targets.count(target)))
-            continue
-        if acceptance.is_entry_id(target):
-            if known and target not in held:
-                problems.append((target, UNKNOWN_HANDLE, "%s holds no entry %s" % (path, target)))
-                continue
-            named.setdefault(target, []).append(target)
-            continue
-        if target not in candidates:
-            problems.append((target, UNKNOWN_HANDLE, "no mutant of %s has this handle" % decision.id))
-            continue
-        _, _, form = candidates[target]
-        if form is None:
-            problems.append((target, NO_FINGERPRINT, "the mutant has no full fingerprint: no entry can be its"))
-            continue
-        digest = acceptance.digest_of(form)
-        if counts[digest] > 1:
-            problems.append((target, AMBIGUOUS, "%d mutants of %s have the same fingerprint: drop its entry by id"
-                             % (counts[digest], decision.id)))
-            continue
-        entry_id = acceptance.entry_id(digest)
-        if known and entry_id not in held:
-            problems.append((target, UNKNOWN_HANDLE, "%s holds no entry for this mutant" % path))
-            continue
-        named.setdefault(entry_id, []).append(target)
-    for entry_id, arguments in named.items():
-        if len(arguments) > 1:
-            for argument in arguments:
-                problems.append((argument, REPEATED, "%s and %s name the same entry %s"
-                                 % (arguments[0], arguments[1], entry_id)))
+        resolved[target] = _drop_target(target, candidates, counts, held if known else None, path, decision)
+    named = {}  # entry id: the different arguments that name it
+    for target, found in resolved.items():
+        if isinstance(found, str):
+            named.setdefault(found, []).append(target)
+    for target, found in resolved.items():
+        times = targets.count(target)
+        if isinstance(found, str) and sum(targets.count(a) for a in named[found]) > 1:
+            others = [a for a in named[found] if a != target]
+            why = ("named %d times" % times if not others else
+                   "%s names the same entry %s as %s" % (target, found, ", ".join(others)))
+            problems.append((target, REPEATED, why))
+        elif times > 1:
+            problems.append((target, REPEATED, "named %d times" % times))
+        elif not isinstance(found, str):
+            problems.append((target,) + found)
     if problems:
         raise AcceptRefused(problems, path, drop=True)
     try:
