@@ -274,6 +274,14 @@ class ApplyTest(RegistryCase):
                 self.apply(add=[entry(3)])
         self.assertEqual(caught.exception.code, registry.UNUSABLE)
         self.assert_untouched()
+        # the temporary file's name already taken by a file that is not this write's: refused, both files kept
+        taken = self.accepted / (".demo.json.%s.tmp" % ("0" * 16))
+        taken.write_bytes(b"not this write's\n")
+        with mock.patch("progon.registry.secrets.token_hex", return_value="0" * 16):
+            with self.assertRaises(RegistryError):
+                self.apply(add=[entry(3)])
+        self.assertEqual(taken.read_bytes(), b"not this write's\n")
+        self.assertEqual((self.file.read_bytes(), os.stat(self.file).st_ino), (self.before, self.inode))
 
 
 class ChangedWhileWrittenTest(RegistryCase):
