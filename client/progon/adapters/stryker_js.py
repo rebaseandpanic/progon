@@ -45,8 +45,8 @@ from .. import targets as targets_module
 from ..errors import NothingToMutate, UsageError
 from .base import (CHANNEL_FILE, DISABLED, ENABLED, MUTANTS_FILE, STATE_FAILED, STATE_OK, changed_inputs, channel_decision,
                    quote, resource_text)
-from .mutation import (REPO_PREFIX, MutationAdapter, initial_failure, mte_mutants, prune_json, prune_mte_report,
-                       read_report_or_none, read_stream, string_option, tool_pipeline)
+from .mutation import (REPO_PREFIX, MutationAdapter, initial_failure, mte_fingerprint, mte_mutants, prune_json,
+                       prune_mte_report, read_report_or_none, read_stream, string_option, tool_pipeline)
 
 REPORT = "mutation.json"
 STREAM = "stream.log"
@@ -189,6 +189,11 @@ class StrykerJsAdapter(MutationAdapter):
 
     def state_files(self, profile):
         return [INCREMENTAL]
+
+    def fingerprint(self, mutation, snapshot):
+        """The shared hook of mutation-testing-elements reports: the area is the whole file. A mutant read from the
+        events has no `_place` (the events carry no source) and gets none."""
+        mte_fingerprint(mutation, snapshot)
 
     def drop_unmeasured_state(self, name, path, mutants):
         """The kept incremental file keeps only the results this run established: a record whose file and id are a

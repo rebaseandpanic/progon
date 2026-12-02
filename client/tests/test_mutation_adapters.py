@@ -1243,6 +1243,56 @@ class StrykerJsTest(unittest.TestCase):
             StrykerJsAdapter().apply_since({"targets": []}, {"ref": "main", "base": "a", "changes": {}}, Profile())
 
 
+class StrykerJsFingerprintTest(StrykerJsEventsCase):
+    """Every survivor of StrykerJS's report has a fingerprint of the snapshot's file at workdir + `file`, with the
+    whole file as its area; a mutant of the events has none."""
+
+    def snapshot(self, source_text, workdir="web", placed=None):
+        """A snapshot whose `src/numbers.js` lies under `placed` (default: the run's `workdir`)."""
+        from progon.adapters import place
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root)
+        directory = root / (workdir if placed is None else placed) / "src"
+        directory.mkdir(parents=True)
+        (directory / "numbers.js").write_text(source_text)
+        return place.Snapshot(str(root), workdir)
+
+    def test_every_survivor_of_the_report_has_a_fingerprint_with_the_file_as_its_area(self):
+        from progon.adapters import place
+        sample = (Path(__file__).parent / "samples" / "js-stryker" / "src" / "numbers.js").read_text()
+        _, _, mutation = StrykerJsAdapter().collect(FIXTURES / "stryker-js", {}, {})
+        StrykerJsAdapter().fingerprint(mutation, self.snapshot(sample))
+        survived = [m for m in mutation["mutants"] if m["status"] == "Survived"]
+        self.assertEqual(len(survived), 5)
+        for mutant in survived:
+            with self.subTest(mutant["id"]):
+                found = mutant["fingerprint"]
+                self.assertEqual(found["tree"], "web/" + mutant["file"])
+                self.assertEqual(found["area"], {"kind": "file", "digest": place.digest(sample)})
+                self.assertEqual(found["mutator"], mutant["mutatorName"])
+        self.assertTrue(all("fingerprint" in m for m in mutation["mutants"]))  # every mutant of this report has one
+
+    def test_another_workdir_or_another_file_text_gives_none(self):
+        sample = (Path(__file__).parent / "samples" / "js-stryker" / "src" / "numbers.js").read_text()
+        other = "\n".join("// " + line for line in sample.split("\n"))  # every line's text differs
+        for name, snapshot in (("the file is not at workdir + file", self.snapshot(sample, "web", "elsewhere/web")),
+                               ("the snapshot's text differs", self.snapshot(other))):
+            with self.subTest(name):
+                _, _, mutation = StrykerJsAdapter().collect(FIXTURES / "stryker-js", {}, {})
+                StrykerJsAdapter().fingerprint(mutation, snapshot)
+                self.assertFalse([m["id"] for m in mutation["mutants"] if "fingerprint" in m])
+
+    def test_a_mutant_of_the_events_has_no_fingerprint_without_the_files_source(self):
+        out, export = self.run_dir()
+        mutation = self.collect(out, export)
+        survived = [m for m in mutation["mutants"] if m["status"] == "Survived"]
+        self.assertTrue(survived)
+        report = json.loads((SJS / "acts-1runner" / "mutation.json").read_text())
+        StrykerJsAdapter().fingerprint(mutation, self.snapshot(report["files"]["src/numbers.js"]["source"], ""))
+        self.assertEqual([m["id"] for m in mutation["mutants"] if "fingerprint" in m], [])
+        self.assertEqual([m["id"] for m in mutation["mutants"] if "_place" in m], [])  # the events carry no source
+
+
 class GomutantsSinceFilesTest(unittest.TestCase):
     def test_the_changed_source_files_are_recorded_for_the_summary(self):
         class Profile:

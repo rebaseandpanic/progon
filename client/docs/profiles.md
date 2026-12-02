@@ -1171,6 +1171,11 @@ Notes per tool:
   test that passes under `vitest` and fails in the initial test run may depend on its process (observed: a test
   that sets `process.env.TZ` at run time got UTC offset 0 under `threads`). Set `vitest: { pool: 'forks' }` in
   the Stryker config to run the tests as Vitest does.
+- StrykerJS, accepted survivors: a mutant of the JSON report (or of the incremental file a run without its report
+  falls back on) gets a fingerprint when the report gives its location's end and the file's `source`, which must
+  match the snapshot's file at workdir + the mutant's `file`. Its binding area is the whole file: any edit of the
+  file brings its accepted survivors back to the queue. A mutant read from the events alone has no `source`, so no
+  fingerprint, and cannot be accepted.
 - Stryker.NET, results on the way: with `dotnet stryker` of a version progon reads (`dotnet tool list --local` in
   `workdir`: 4.16.0, 5.2.0), `curl` in the image and no reporter of the project's own (`--reporter`/`--open-report` in
   `args` or `command`, `reporters`/`open-report` anywhere in the config Stryker.NET reads, as it is after `prepare`,
