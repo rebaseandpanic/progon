@@ -900,6 +900,13 @@ class ShowSurvivedWithoutFilterTest(ShowSurvivedCase):
         for text in named:
             self.assertIn(text, warning[0])
         self.assertIn("survived 2: to review 2 · accepted 0", "\n".join(lines))
+        # `--new` ends the same way: the one warning, then the counters
+        new = self.lines(run_id, "--survived", "--new")
+        warning = [line for line in new if "accepted survivors are not hidden" in line]
+        self.assertEqual(len(warning), 1, new)
+        for text in named:
+            self.assertIn(text, warning[0])
+        self.assertLess(new.index(warning[0]), new.index(next(line for line in new if line.startswith("survived "))))
         document = self.document(run_id, "--survived")
         self.assertEqual([m["acceptance"]["state"] for m in document["mutants"]], ["review", "review"])
         self.assertEqual(len(document["warnings"]), 1)
