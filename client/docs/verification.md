@@ -77,6 +77,70 @@ added source changes them.
 | `python-cosmic-ray` | `--since HEAD~1` after a commit that changes line 14 (`return 0`); `--split 2` with a second module added | `--since`: only the mutants of line 14, the note counts those left out; split: one part per module, the group's mutation line equals the unsplit one |
 | `robot-basic` | `robot` with `prepare` installing `robotframework==7.5.1` (and once 6.1.1), `default = ["tests"]`, `-- --exclude hang`; `-- --include hang` with `test_timeout_seconds = 20`; `-- --test Nope` | 2 passed, 4 failed (with `file:line` and the failed keywords), 1 skipped, per-test live progress; hang: `Hangs Forever` timeout, exit 3; no match: NOT GREEN (no test executed) |
 
+## Accepting survivors
+
+Accepting survivors ([project-setup.md](project-setup.md), "Accepting survivors"; the model in
+[model.md](model.md), "Accepting survivors") is checked on a real file system with a real mutation run. The
+examples use this repository's own client mutation kind, whose command is in the `## Testing` section of
+[AGENTS.md](../../AGENTS.md); any project with a mutation kind and a profile under git does the same. Commit before
+each step that writes the registry, and read `git diff` after it: the registry is a file of the repository, beside
+the profile.
+
+### The cycle
+
+1. A mutation run with survivors: `progon client mutation "progon.acceptance.x_accepted_lines*"`.
+2. `progon show <run> --survived`: each survivor with its handle; the summary ends with the counters (`to review`
+   the number of survivors, `accepted 0`) and the two hints.
+3. `progon accept <run> <handle> --reason "..."` for one survivor: exit 0, the registry
+   `.progon/accepted/<project>.json` holds one entry with that reason, the run, the date and the mutant's
+   fingerprint; nothing else in the tree changed.
+4. `progon show <run> --survived` again: the accepted survivor is not listed, `accepted 1`, `to review` one less;
+   `--all` lists it with its state. `progon show <run>` ends with the same counters; the verdict is the one of
+   step 1.
+5. `progon show <run> --accepted`: the registry's path and the entry `matched`, with its id, reason and the command
+   that drops it.
+6. `progon accept <run> --drop <entry id>`: the entry is gone from the registry; `show <run> --survived` lists the
+   survivor again, as in step 2.
+7. The refusals exit 64, name each refused argument with its code ([model.md](model.md), "Accepting survivors")
+   and change nothing (`git diff` empty after each): the same handle twice in one command, a handle of a killed
+   mutant, `--reason ""`, a run not finished (started with `--detach` and asked at once).
+
+### Parallel accepts
+
+Accept N different survivors of one run at the same time, each its own process:
+
+```sh
+for handle in <h1> <h2> <h3>; do progon accept <run> "$handle" --reason "parallel" & done; wait
+```
+
+Every command exits 0, and the registry is one whole JSON document with N entries, one per handle. Accepting needs
+no VM and takes a lock of the file system, so this check is repeated on each platform a client runs on (macOS
+among them).
+
+### Accepted verdicts of an earlier review
+
+The mechanism holds over time when verdicts made on an earlier run are accepted and later runs hide exactly what
+they should. The procedure, with the inputs written down before the runs that count:
+
+1. Inputs, chosen and written down first and not changed afterwards:
+   - a snapshot (a commit) with the same product code and the same tests as the runs the verdicts were made on;
+   - the explicit targets of both runs below (mutant name patterns, or targets of the tool);
+   - one unchanged control: an accepted mutant whose code the current version keeps as it is; expected `Survived`
+     and not in the queue;
+   - one changed control: an accepted mutant whose place the current version rewrote; expected in the queue.
+2. A mutation run of the snapshot with those targets. Match each verdict of the review to a survivor of this run by
+   its function and mutation, and accept the matched ones with `progon accept`, the verdict's reason as the reason.
+   Write down each verdict that matches no survivor, or more than one, with the reason. No accepted survivor fails
+   the check.
+3. A mutation run of the current code with targets that cover every accepted place. Each unchanged accepted mutant
+   is measured `Survived` and is not in the queue of `show <run> --survived` (`--all` shows it accepted); the
+   changed control is in the queue; no other accepted mutant is in the queue unless its code changed, which is
+   written down for each.
+4. A diff run of the current code (`--since <base>`): `show <run> --accepted` gives no `stale` entry.
+
+A control that is lost (not measured, or its place gone from the targets) fails the check; the procedure is done
+again with controls chosen anew, before new runs. A control is never replaced after a result has been seen.
+
 ## Mutation runs that die
 
 The acceptance set kills mutants' test processes and ends runs by `--timeout` (the `*-death` and `stryker-net-oom`
