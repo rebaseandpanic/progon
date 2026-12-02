@@ -768,6 +768,49 @@ class ShowSurvivedHistoryReadErrorsTest(ShowSurvivedCase):
                     self.assertEqual((code, err), (0, ""))
 
 
+class ActualPlaceThroughShowTest(ShowSurvivedCase):
+    """Row 38 through the view: the run that accepts records targets (`--targets` of one file), the run shown a diff
+    against `main`, both in their saved plans; the survivor of each snapshot (the real `place` fingerprint) is
+    accepted by `progon accept` in the first and read by `show --survived` in the second, which reads both plans."""
+
+    def survivor(self, text, needle, occurrence=0):
+        from progon.adapters import place
+        from tests.test_place import span_of
+        root = self.runs.root / ("snapshot-%d" % len(list(self.runs.root.glob("snapshot-*"))))
+        (root / "app" / "calc").mkdir(parents=True)
+        (root / "app" / "calc" / "core.py").write_text(text, encoding="utf-8")
+        found = place.fingerprint(place.Snapshot(str(root), "app"), "calc/core.py", span_of(text, needle, occurrence),
+                                  "X", "M", python=True)
+        return {"id": "1", "status": "Survived", "file": "calc/core.py", "location": {"start": {"line": 1}},
+                "mutatorName": "M", "fingerprint": found}
+
+    def run_with(self, run_id, mutant, selection):
+        run_dir = self.add_run(run_id, [mutant], mode=selection["mode"])
+        plan = store.read_json(run_dir / "plan.json")
+        store.write_json(run_dir / "plan.json", dict(plan, selection=selection))
+
+    def counters(self, run_id):
+        [line] = [line for line in self.lines(run_id, "--survived") if line.startswith("survived ")]
+        return line
+
+    def test_a_never_hides_b_but_an_unchanged_definition_is_hidden(self):
+        from tests.test_acceptance import ActualPlaceTest
+        control = ("the control: an unchanged definition moved by an edit above it",
+                   "def f(x):\n    return x + 1\n", ("x + 1",),
+                   "import os\n\nLIMIT = 3\n\n\ndef f(x):\n    return x + 1\n", ("x + 1",))
+        for number, (name, before, at_before, after, at_after) in enumerate(ActualPlaceTest.CASES + [control]):
+            with self.subTest(name):
+                accepting, shown = "demo-a%d" % number, "demo-b%d" % number
+                self.run_with(accepting, self.survivor(before, *at_before),
+                              {"mode": "targets", "targets": ["calc/core.py"]})
+                code, _, err = self.accept(accepting, literal_handle(None, 1), "--reason", "equivalent")
+                self.assertEqual((code, err), (0, ""))
+                self.run_with(shown, self.survivor(after, *at_after), {"mode": "diff", "since": {"ref": "main"}})
+                expected = ("survived 1: to review 0 · accepted 1 · ambiguous 0 · nothing to review" if name is control[0]
+                            else "survived 1: to review 1 · accepted 0 · ambiguous 0")
+                self.assertEqual(self.counters(shown), expected)
+
+
 class ShowSurvivedAllAndJsonTest(ShowSurvivedCase):
     """Rows 47 and 48: `--all` lists the accepted ones too, with their state; the JSON keeps its keys and every
     mutant, accepted ones included, with the new fields beside them."""
