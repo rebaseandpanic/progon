@@ -203,7 +203,8 @@ class FullFingerprintTest(unittest.TestCase):
         cases = {"two sources": {tree: [[0, "app/calc/core.py"], [1, "core.py"]]},
                  "no entry": {"app/calc/other.py": [[0, "app/calc/other.py"]]},
                  "no snapshot-files.json": None,
-                 "an index past the sources": {tree: [[5, "core.py"]]}}
+                 "an index past the sources": {tree: [[5, "core.py"]]},
+                 "an index one past the last source": {tree: [[2, "core.py"]]}}
         for name, origins in cases.items():
             with self.subTest(name):
                 self.assertIsNone(acceptance.digest(mutant(1), context(), origins))
@@ -232,6 +233,20 @@ class FullFingerprintTest(unittest.TestCase):
             "a format that is no number": mutant(1, format="1"),
             "gaps that are no list": mutant(1, gaps=None),
             "an empty fingerprint": dict(mutant(1), fingerprint={}),
+            "a scope that is no text": mutant(1, scope=7),
+            "an area digest that is no sha256": mutant(1, area={"digest": "a1" * 32}),
+            "an area path that is no list": mutant(1, area={"path": "Calc"}),
+            "a negative line": mutant(1, position={"line": -1}),
+            "a line that is text": mutant(1, position={"line": "2"}),
+            "a position with its start only": dict(mutant(1), fingerprint=dict(place(), position={"line": 2,
+                                                                                                  "start": 8})),
+            "a position with its end only": dict(mutant(1), fingerprint=dict(place(), position={"line": 2,
+                                                                                                "end": 14})),
+            "columns left out without whole lines": dict(mutant(1), fingerprint=dict(
+                place(), position={"line": 2, "whole_lines": False})),
+            "gaps that are no numbers": mutant(1, gaps=["1"]),
+            "an empty file": mutant(1, file=""),
+            "no file": {key: value for key, value in mutant(1).items() if key != "file"},
         }
         for name, item in cases.items():
             with self.subTest(name):
@@ -239,6 +254,24 @@ class FullFingerprintTest(unittest.TestCase):
         self.assertIsNotNone(acceptance.digest(mutant(1, replacement=""), context(), ORIGINS))  # a known deletion
         self.assertIsNotNone(acceptance.digest(dict(mutant(1), fingerprint=dict(  # a file's area needs no path
             place(), area={"kind": "file", "digest": AREA_DIGEST})), context(), ORIGINS))
+        # what a whole fingerprint may be (place.fingerprint): the area's first line is line 0; a hunk's position is
+        # its whole lines, without columns; the unchanged lines between its changed ones are its gaps
+        complete = {
+            "the area's first line": mutant(1, position={"line": 0}),
+            "whole lines": dict(mutant(1), fingerprint=dict(place(), position={"line": 2, "whole_lines": True})),
+            "gaps": mutant(1, gaps=[1]),
+        }
+        for name, item in complete.items():
+            with self.subTest(name):
+                self.assertIsNotNone(acceptance.digest(item, context(), ORIGINS))
+
+    def test_a_registry_form_of_another_format_is_not_complete(self):
+        form = acceptance.canonical(mutant(1), context(), ORIGINS)
+        self.assertTrue(acceptance.complete_form(form))  # the control
+        for name, other in {"format 2": dict(form, format=2), "format as text": dict(form, format="1"),
+                            "no object": None}.items():
+            with self.subTest(name):
+                self.assertFalse(acceptance.complete_form(other))
 
     def test_a_context_missing_a_part_is_not_complete(self):
         cases = {"no tool": {"tool": None}, "no kind": {"kind": None}, "no workdir": {"workdir": None},
