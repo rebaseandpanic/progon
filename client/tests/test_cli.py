@@ -1692,6 +1692,8 @@ class ShowAcceptedTest(SummaryTailCase):
         code, _, err = self.accept(*argv[2:])
         self.assertEqual((code, err), (0, ""))
         self.assertNotIn(self.ids["matched"], [entry["id"] for entry in self.entries()])
+        # --all lists those not in the run: no line counting them and pointing at --all
+        self.assertFalse([line for line in everything if "not in this run" in line], everything)
         # a usable run context with no registry file yet still names the registry's path
         self.registry.unlink()
         self.assertEqual(self.lines("demo-a", "--accepted")[0], "registry: %s" % self.registry)
