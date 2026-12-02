@@ -1711,6 +1711,9 @@ class ShowNewAcceptedTest(ShowSurvivedCase):
                 document = self.document(ref, "--survived", "--new")
                 self.assertEqual(([m["id"] for m in document["mutants"]], [m["id"] for m in document["known"]],
                                   document["nothing_to_compare"], document["compared_with"]), (["1"], ["2"], [], against))
+                # narrowed to a file no survivor is in: nothing in total
+                self.assertIn("0 new survivor(s) compared with %s (0 in total, 0 known, 0 with nothing to compare)"
+                              % against, self.lines(ref, "--survived", "--new", "io.py"))
         # the earlier run's report this client cannot read: the comparison is unavailable, as for a run alone
         report = self.runs.config.runs_dir / "demo-e-p1" / "report.json"
         report.write_text(json.dumps(dict(json.loads(report.read_text()), schema="progon/99")))
