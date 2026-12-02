@@ -233,6 +233,10 @@ class ApplyTest(RegistryCase):
         self.assertEqual(caught.exception.entry, entry(1))
         self.assertIn(entry(1)["reason"], str(caught.exception))
         self.assert_untouched()  # entry 3, valid by itself, is not written either
+        # an entry not of the format is refused before the write, beside a valid one: nothing is written
+        with self.assertRaises(RegistryError):
+            self.apply(add=[entry(3), dict(entry(4), digest="sha256:xyz")])
+        self.assert_untouched()
 
     def test_a_drop_of_an_entry_it_does_not_hold_is_refused(self):
         with self.assertRaises(RegistryError) as caught:
@@ -246,6 +250,12 @@ class ApplyTest(RegistryCase):
         with mock.patch("progon.registry.os.replace", side_effect=OSError(errno.EIO, "I/O error")):
             with self.assertRaises(RegistryError):
                 self.apply(add=[entry(3)])
+        self.assert_untouched()
+        # a write that fails before the lock (making accepted/) is the same refusal, with its code
+        with mock.patch("progon.registry.os.mkdir", side_effect=OSError(errno.EACCES, "Permission denied")):
+            with self.assertRaises(RegistryError) as caught:
+                self.apply(add=[entry(3)])
+        self.assertEqual(caught.exception.code, registry.UNUSABLE)
         self.assert_untouched()
 
 
