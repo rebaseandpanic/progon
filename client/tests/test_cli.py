@@ -1514,6 +1514,9 @@ class ShowNewAcceptedTest(ShowSurvivedCase):
                           [(m["part"], m["id"]) for m in whole["known"]]),
                          ("demo-pg", [(1, "1")], [(1, "2"), (2, "3")]))
         self.assertEqual(whole["known"][0]["acceptance"]["mark"], {"status": "killed", "run": "demo-s"})  # known
+        # each row of a group by its own part: the handle of part 2's mutant is its own
+        self.assertEqual([m["acceptance"]["handle"] for m in whole["known"]],
+                         [literal_handle(1, 2), literal_handle(2, 3)])
         lines = self.lines("demo-g", "--survived", "--new")
         self.assertTrue(self.line_of(lines, literal_handle(1, 1)))
         known = self.line_of(lines, literal_handle(1, 2))  # known, and killed by a later run: listed with its mark
