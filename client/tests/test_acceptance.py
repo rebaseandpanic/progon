@@ -905,6 +905,20 @@ class RunHistoryTest(HistoryCase):
         os.utime(changed / "state.json", (T0 + 200, T0 + 200))
         with mock.patch.object(acceptance, "run_status", side_effect=ValueError("changed under the read")):
             self.assertEqual(self.marks(accepted), {accepted["id"]: "history unverifiable"})
+        # a run that ended broken without a report.json measured nothing: no evidence; a report.json that is there
+        # but cannot be read still marks (model.md, the history)
+        for name, report, expected in (("no report", None, {}),
+                                       ("a report that cannot be read", "{", {accepted["id"]: "history unverifiable"})):
+            with self.subTest(name):
+                self.runs = Runs(self)
+                cut = self.finished_run("demo-x", T0 + 30, [numbered(3, "Survived")])
+                (cut / "state.json").write_text("{")
+                os.utime(cut / "state.json", (T0 + 200, T0 + 200))
+                if report is None:
+                    (cut / "report.json").unlink()
+                else:
+                    (cut / "report.json").write_text(report)
+                self.assertEqual(self.marks(accepted), expected)
 
     def with_meta(self, run_dir, **meta):
         report = model.read_report(run_dir / "report.json")

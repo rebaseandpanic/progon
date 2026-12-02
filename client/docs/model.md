@@ -344,8 +344,10 @@ another part's report cannot be read); else one with a mutant of its file whose 
 `history unverifiable`: no full fingerprint, a plan that cannot be read (the run then counts when its report's meta
 names the project and kind), or a state that cannot be read (missing, not an object, or finished without a finite
 time: the run then counts by the mtime of its `state.json`, later than every entry when even that is not there); and
-so does one whose report cannot be read at all, for every entry before it. A group whose `group.json` cannot be read
-is not known to be of the project and is passed over.
+so does one whose report cannot be read at all (a `report.json` that is there but cannot be read, or none of a run
+that finished), for every entry before it. A run that ended with a broken state and wrote no `report.json` measured
+nothing and is no evidence. A group whose `group.json` cannot be read is not known to be of the project and is
+passed over.
 
 The summary of a finished mutation run, or of a group whose parts have all ended, ends with the lines of accepting,
 in this order: the warnings about the registry (with its path: it cannot be read, is no registry or of an unknown
