@@ -1033,6 +1033,15 @@ class ShowSurvivedGroupTest(ShowSurvivedCase):
                 group_document = self.document(group_id, "--survived")
                 self.assertEqual(len(group_document["parts"]), 2)
                 self.assertEqual(group_document["group_id"], group_id)
+        # a lost part whose directory is gone as well: still unfiltered, the line names that part
+        self.group("demo-gone", [("finished", [self.mutant(1), self.mutant(2)]), ("lost", [])])
+        shutil.rmtree(self.runs.config.runs_dir / "demo-gone-p2")
+        named = "%s (part 2 (demo-gone-p2) is " % self.HIDDEN
+        lines = self.lines("demo-gone-p1", "--survived")
+        self.assertTrue([line for line in lines if line.startswith(named)], lines)
+        self.assertEqual(len([l for l in lines if "3 Boundary" in l]), 2, lines)  # the accepted one too
+        [warning] = self.document("demo-gone-p1", "--survived")["warnings"]
+        self.assertTrue(warning.startswith(named), warning)
         # unfiltered, but still narrowed to the file named: `--survived [<file>]`
         self.group("demo-fl", [("finished", [self.mutant(1), self.mutant(2, file="calc/io.py")]), ("lost", [])])
         lines = self.lines("demo-fl-p1", "--survived", "io.py")
