@@ -537,11 +537,12 @@ def _gone_from(form, run_context, origins):
 
 def stale(decision, entries, mutant_files, complete):
     """The ids of the `entries` (none of which a mutant matched) that are stale: only when every condition holds at
-    once. The run, or every part of the group, is a full run (`--full`, no targets); its data is `complete`; the run
+    once. The run, or every part of the group, is a full run (`--full`, no targets); its data is `complete` and its
+    report (each part's) carries fingerprints, at least one mutant with its place (`complete` says both); the run
     (each part) has the entry's working directory and source; the entry's file is not in the snapshot of that source
     (snapshot-files.json) and its name in the source is not excluded; and no mutant of the run is of that file
     (`mutant_files`: the `file` of every mutant). Anything else is "not in the run": a diff, targets, data that is not
-    complete, a changed or vanished place in a file that is still there, a file the tool gave no mutant of."""
+    complete, a report without fingerprints, a changed or vanished place in a file that is still there, a file the tool gave no mutant of."""
     if not complete or not full_run(decision):
         return set()
     found = contexts(decision)
@@ -641,8 +642,11 @@ def survivors_view(config, decision, observed):
     skip = {run_dir for _, run_dir in decision.parts} | {decision.directory}
     marks = history(config, first_context.get("project"), first_context.get("kind"),
                     [entry for entry in entries if entry["id"] in hiding], skip=skip)
+    # a report without fingerprints tells no entry's file gone: each part's has to carry some
+    carriers = {run_dir for _, run_dir, mutant, _ in every if mutant.get("fingerprint")}
+    fingerprinted = all(run_dir in carriers for _, run_dir in decision.parts)
     gone = stale(decision, [entry for entry in entries if unmatched.entries[entry["id"]] == NOT_IN_RUN],
-                 [mutant.get("file") for _, _, mutant, _ in every], complete)
+                 [mutant.get("file") for _, _, mutant, _ in every], complete and fingerprinted)
     return SurvivorsView(rows, names, match(keyed, entries, marks, gone), entries, warnings, path, None,
                          completeness)
 

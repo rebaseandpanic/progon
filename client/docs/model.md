@@ -263,8 +263,9 @@ listed otherwise, is listed under `known with a history mark (N):` when the hist
 `progon show <run|group> --accepted [<file>] [--all] --json` of a finished run or group (a part's id: its group's)
 gives `{registry, warnings, entries}`: the registry's path (null without a usable run context), the warnings of
 `--survived`, and the entries the run decides on in the registry's order, each `{id, state, mark, file, line,
-mutator, source, replacement, reason, run, date, drop}`: `state` `matched`, `ambiguous`, `stale`, and with `--all`
-`not in run`; `mark` the history's against it, as in `--survived` (null for none); `drop` the command that takes it
+mutator, source, replacement, reason, run, date, drop}`: `state` `matched`, `ambiguous`, `stale` (its file gone
+from a full run with complete data whose report, each part's, carries fingerprints, the name not excluded and no
+mutant of that file), and with `--all` `not in run` (any other entry no mutant matched); `mark` the history's against it, as in `--survived` (null for none); `drop` the command that takes it
 back. `<file>` narrows by the entry's file. Refused (exit 64) while the run, or a part of the group, is not
 finished. The other JSON forms of `show` (the report, `<test>`, `--failed`, `--infra`, `--skipped`, `--timeouts`,
 `--errors`) and `status --json` stay as they were, a mutant's `fingerprint` passed as the report has it. While the run, or a part of the

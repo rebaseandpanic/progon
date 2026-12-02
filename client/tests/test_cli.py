@@ -1295,6 +1295,19 @@ class ShowAcceptedTest(SummaryTailCase):
         self.assertEqual((code, err), (0, ""))
         self.assertNotIn(self.ids["matched"], [entry["id"] for entry in self.entries()])
 
+    def test_a_full_report_without_fingerprints_makes_no_entry_stale(self):
+        bare = [{key: value for key, value in self.mutant(n).items() if key != "fingerprint"} for n in (2, 3)]
+        self.add_run("demo-n", bare)
+        self.add_run("demo-f", [self.mutant(2), self.mutant(3)])  # the control: the same run with its fingerprints
+        for run_id, state in (("demo-n", "not in run"), ("demo-f", "stale")):
+            with self.subTest(run=run_id):
+                document = self.document(run_id, "--accepted", "--all")
+                [row] = [row for row in document["entries"] if row["id"] == self.ids["gone"]]
+                self.assertEqual(row["state"], state)
+                everything = self.lines(run_id, "--accepted", "--all")
+                self.assertTrue(self.entry_lines(everything, self.ids["gone"])[0].startswith(
+                    "%s %s: calc/gone.py:3 " % (self.ids["gone"], state)))
+
     def test_the_text_shows_the_lines_without_their_indentation(self):
         entry = self.entry_of(7)
         self.write(dict(entry, readable=dict(entry["readable"], source="        v > hi", replacement="        v >= hi")))
