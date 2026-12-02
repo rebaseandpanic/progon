@@ -1059,6 +1059,11 @@ class ShowSurvivedLiveTest(ShowSurvivedCase):
         self.live("demo-r")
         self.assert_live("demo-r", "%s (demo-r is running)" % self.HIDDEN,
                          {"completeness", "incomplete_reason", "done", "plan_size", "mutants", "running", "as_of"})
+        # a run still going: `partial`, `running` and `as_of`, the time of its live snapshot (README, show --json)
+        document = self.document("demo-r", "--survived")
+        self.assertEqual((document["completeness"], document["running"], document["as_of"]),
+                         ("partial", True, self.LIVE["updated"]))
+        self.assertIs(document["running"], True)
 
     def test_a_group(self):
         self.group("demo-g", [("running", []), ("finished", [self.mutant(1)])])
