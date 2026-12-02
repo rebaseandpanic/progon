@@ -1383,6 +1383,17 @@ class FingerprintHookTest(RunFlowCase):
         plain_code, plain = self.run_mutation(UnhookedMutation())
         self.assertEqual((code, verdict(report)), (plain_code, verdict(plain)))
 
+        class NotedMutation(PlacingMutation):
+            def collect(self, report_dir, options, selection, export=None):
+                return [], [], model.new_mutation("fake", placed_mutants(), model.COMPLETE, "final",
+                                                  notes=["the tool's own note"])
+        # the hook's failure adds its line: the notes collect gave stay
+        self.setUp()
+        _, noted = self.run_mutation(NotedMutation(fail=True))
+        notes = noted["mutation"]["notes"]
+        self.assertEqual(notes[0], "the tool's own note")
+        self.assertTrue([note for note in notes[1:] if "fingerprint" in note and "the hook broke" in note], notes)
+
     def test_without_a_hook_no_fingerprint(self):
         _, report = self.run_mutation(UnhookedMutation())
         for mutant in report["mutation"]["mutants"]:
