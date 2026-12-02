@@ -931,6 +931,26 @@ class ShowSurvivedWithoutFilterTest(ShowSurvivedCase):
     def test_no_context(self):
         self.runs.run("demo-n", "finished", [self.mutant(1), self.mutant(2)], with_context=False)
         self.assert_unfiltered("demo-n", "demo-n has no run context")
+        # a context whose project is no file name names no registry either (INV-11)
+        self.add_run("demo-p", [self.mutant(1), self.mutant(2)], project="../escape")
+        self.assert_unfiltered("demo-p", "names no usable profile and project")
+
+    def test_parts_with_other_profiles(self):
+        # the parts of a group agree on the project, not on the profile: no registry is theirs, nothing is hidden
+        other = self.repo / ".progon" / "other.toml"
+        other.write_text("schema = 1\n")
+        self.group("demo-gp", [("finished", [self.mutant(1), self.mutant(2)]), ("finished", [self.mutant(3)])])
+        plan_file = self.runs.config.runs_dir / "demo-gp-p2" / "plan.json"
+        plan = store.read_json(plan_file)
+        plan["context"]["profile"] = str(other)
+        store.write_json(plan_file, plan)
+        lines = self.lines("demo-gp", "--survived")
+        self.line_of(lines, literal_handle(1, 1))  # the accepted one listed
+        warning = [line for line in lines if "accepted survivors are not hidden" in line]
+        self.assertEqual(len(warning), 1, lines)
+        self.assertIn("other profiles", warning[0])
+        document = self.document("demo-gp", "--survived")
+        self.assertEqual([m["acceptance"]["state"] for m in document["mutants"]], ["review"] * 3)
 
     def test_a_registry_that_cannot_be_used(self):
         self.add_run("demo-a", [self.mutant(1), self.mutant(2)])
