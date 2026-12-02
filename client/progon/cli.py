@@ -398,7 +398,8 @@ def cmd_check(config, project, kind, args):
     return 0
 
 
-SHOW_VIEWS = ("--failed", "--infra", "--skipped", "--survived", "--new", "--all", "--timeouts", "--errors")
+SHOW_VIEWS = ("--failed", "--infra", "--skipped", "--survived", "--new", "--all", "--accepted", "--timeouts",
+              "--errors")
 # The views that take one value after them: a filter, which may also come after `--`.
 SHOW_VALUE_VIEWS = ("--skipped", "--survived", "--timeouts", "--errors")
 
@@ -417,7 +418,12 @@ class _Selector:
         unknown = [w for w in head if w.startswith("--") and w not in SHOW_VIEWS]
         if unknown:
             raise UsageError("show: unknown option %s (a value that starts with \"-\" goes after `--`)" % unknown[0])
-        return cls([w for w in head if w in SHOW_VIEWS], [w for w in head if w not in SHOW_VIEWS] + tail)
+        views = [w for w in head if w in SHOW_VIEWS]
+        if "--accepted" in views and [v for v in views if v not in ("--accepted", "--all")]:
+            raise UsageError("show: --accepted goes with no other view: show <run> --accepted [<file>] [--all]")
+        if "--all" in views and "--survived" not in views and "--accepted" not in views:
+            raise UsageError("show: --all goes only with --survived or --accepted")
+        return cls(views, [w for w in head if w not in SHOW_VIEWS] + tail)
 
     def only(self, view):
         """Whether exactly `view` is asked for, without a value."""
@@ -601,6 +607,32 @@ def _show_survivors(config, run_dir, report, selector, as_json):
     return 0
 
 
+def _show_accepted(config, ref, directory, selector, as_json):
+    """`show <run|group> --accepted [<file>] [--all]`: the registry's path and the entries the run (a part's: its
+    group's) decides on, each with its id, state, reason and the command that drops it: matched, ambiguous and stale
+    ones; with --all, also those not in the run. Refused while the run, or a part of the group, is not finished."""
+    from . import acceptance
+    file_filter = selector.one_value("--accepted", ("--all",))
+    show_all = "--all" in selector.views
+    decision = acceptance.resolve(config, directory.name)
+    finished, why = acceptance.readiness(decision)
+    if not finished:
+        raise UsageError("show --accepted: the %s %s is not finished (%s); accepted entries are shown once it is"
+                         % (decision.kind, decision.id, why))
+    if decision.kind == "run":
+        view = acceptance.survivors_view(config, decision, {directory: _load_report(directory)})
+    else:
+        view = _group_view(config, decision)
+    rows = acceptance.accepted_rows(view, ref, file_filter, show_all)
+    if as_json:
+        _emit(json.dumps({"registry": view.registry, "warnings": list(view.warnings), "entries": rows}, indent=1,
+                         ensure_ascii=False))
+        return 0
+    for line in acceptance.accepted_lines(view, ref, rows, file_filter, show_all):
+        _emit(line)
+    return 0
+
+
 def _unfinished_text(view):
     from .acceptance import unfinished_line
     return unfinished_line(view)
@@ -683,6 +715,8 @@ def cmd_show(config, args):
         raise UsageError("show needs a run id (or `last`)")
     kind, run_dir = _resolve_ref(config, args[0])
     selector = _Selector.parse(args[1:])
+    if "--accepted" in selector.views:
+        return _show_accepted(config, run_dir.name, run_dir, selector, as_json)
     if kind == "group":
         return _show_group(config, run_dir, selector, as_json)
     if not (run_dir / "report.json").is_file() and store.read_state(run_dir).get("status") in ("running", "starting"):

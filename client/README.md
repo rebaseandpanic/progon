@@ -14,8 +14,9 @@ progon <project> mutation --full [--baseline]       # everything; --baseline reu
 progon <project> mutation --split 4 <targets...>    # the targets in 4 runs, each its own request, as one group
 progon <project> mutation --split auto              # the diff, in as many runs as the time limit needs
 progon show <run> [<test> | --failed | --infra | --skipped [<suite>] | --survived [<file>] [--new | --all] |
-                   --timeouts [<file>] | --errors [<file>]] [--json] [-- <value>]   # a value that starts with -
-progon show <group> [--failed | --survived [<file>] [--new] | --timeouts [<file>] | --errors [<file>] | --infra] [--json] [-- <value>]
+                   --accepted [<file>] [--all] | --timeouts [<file>] | --errors [<file>]] [--json] [-- <value>]
+progon show <group> [--failed | --survived [<file>] [--new | --all] | --accepted [<file>] [--all] |
+                     --timeouts [<file>] | --errors [<file>] | --infra] [--json] [-- <value>]   # a value that starts with -
 progon status <run|group>     progon wait <run|group>... | --all     progon cancel <run|group>
 progon accept <run|group> <handle>... --reason TEXT  # accept survivors no test can or should kill
 progon accept <run|group> --drop <handle|entry id>... # drop those decisions
@@ -153,6 +154,12 @@ or left for the next command, nothing when there is none; stdout (a `--json` doc
    run or a part of the group is running, `lost` or `unknown`, the view is as
    before, unfiltered, and ends with one line saying accepted survivors are
    hidden once it is finished (in JSON, `warnings`).
+   `--accepted [<file>]` of a finished run or group prints the registry's path
+   and each entry the run decides on (`matched`, `ambiguous`, `stale`; `--all`
+   adds those `not in run`), with its id, reason and the command that drops it;
+   it is refused while the run or a part is not finished. `--all` goes only
+   with `--survived` (not with `--new`) and `--accepted`, and `--accepted` with
+   no other view: anything else is a usage error (exit 64).
    When the mutation data is not complete, `--survived`, `--timeouts` and `--errors`
    say `data incomplete: <completeness> (<why>)` first, and an empty list is never
    "no survivors"; with `--json` each gives `{completeness, incomplete_reason, done,

@@ -353,7 +353,9 @@ to accept a survivor: progon accept <run> <handle>... --reason "..."
 ```
 
 `--all` lists the accepted ones too, with their state; `[ambiguous]` marks mutants that share one entry's fingerprint
-(none can be accepted alone). A run of a client before accepting, a registry that cannot be read and a profile that
+(none can be accepted alone). `progon show <run> --accepted [<file>] [--all]` prints the registry's path and each
+entry the run decides on (`matched`, `ambiguous`, `stale`: its file gone from a full run; `--all` adds those `not in
+run`), with its id, reason and the `progon accept <run> --drop <id>` that takes it back. A run of a client before accepting, a registry that cannot be read and a profile that
 is gone hide nothing: a line before the counters says why, with the path.
 
 A handle names one mutant of the run: at least six hex digits of the sha256 of its part number (empty for a run

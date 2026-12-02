@@ -668,6 +668,64 @@ def _report_of(run_dir):
         return None
 
 
+def drop_command(ref, entry_id):
+    """The command that takes an accepted entry back, as `show --accepted` prints it."""
+    return "progon accept %s --drop %s" % (ref, entry_id)
+
+
+def accepted_rows(view, ref, file_filter=None, show_all=False):
+    """The entries `show <ref> --accepted [<file>] [--all]` lists, in the registry's order: {id, state, mark, file,
+    line, mutator, source, replacement, reason, run, date, drop}; `state` matched, ambiguous, stale, or (with --all)
+    not in run; `mark` the history's against a matched or ambiguous entry ({status, run}, or {status: "history
+    unverifiable", run: null}), else null. An entry's file narrows it by `<file>`."""
+    marks = {}
+    for verdict in view.matching.mutants.values():
+        if verdict.entry is not None and verdict.mark is not None:
+            marks[verdict.entry] = verdict.mark
+    rows = []
+    for entry in view.entries:
+        state = view.matching.entries[entry["id"]]
+        readable = entry.get("readable") or {}
+        if (state == NOT_IN_RUN and not show_all) or not in_view(readable.get("file") or "", file_filter):
+            continue
+        mark = marks.get(entry["id"])
+        rows.append({"id": entry["id"], "state": state,
+                     "mark": None if mark is None else ({"status": UNVERIFIABLE, "run": None} if mark == UNVERIFIABLE
+                                                        else {"status": mark[0], "run": mark[1]}),
+                     "file": readable.get("file"), "line": readable.get("line"), "mutator": readable.get("mutator"),
+                     "source": readable.get("source"), "replacement": readable.get("replacement"),
+                     "reason": entry.get("reason"), "run": entry.get("run"), "date": entry.get("date"),
+                     "drop": drop_command(ref, entry["id"])})
+    return rows
+
+
+def accepted_lines(view, ref, rows, file_filter=None, show_all=False):
+    """The text of `show --accepted`: the registry's warnings, its path, then each entry: `<id> <state>[, mark]:
+    <file>:<line> <mutator>: <source> -> <replacement>`, its reason and its drop command; without --all, how many
+    entries are not in the run."""
+    lines = list(view.warnings)
+    if view.registry is None:
+        return lines
+    lines.append("registry: %s" % view.registry)
+    for row in rows:
+        state = row["state"]
+        if row["mark"] is not None:
+            state += ", " + (row["mark"]["status"] if row["mark"]["run"] is None
+                             else "%s %s" % (row["mark"]["status"], row["mark"]["run"]))
+        lines.append("%s %s: %s:%s %s: %s -> %s" % (row["id"], state, row["file"], row["line"], row["mutator"],
+                                                   row["source"], row["replacement"]))
+        lines.append("  reason: %s" % row["reason"])
+        lines.append("  drop: %s" % row["drop"])
+    if not rows:
+        lines.append("no accepted entry of this run" + (" in files matching %r" % file_filter if file_filter else ""))
+    if not show_all:
+        hidden = sum(1 for entry in view.entries if view.matching.entries[entry["id"]] == NOT_IN_RUN
+                     and in_view((entry.get("readable") or {}).get("file") or "", file_filter))
+        if hidden:
+            lines.append("%d not in this run — progon show %s --accepted --all" % (hidden, ref))
+    return lines
+
+
 def view_counts(view, file_filter=None):
     """The Counts of a SurvivorsView, narrowed by the file filter."""
     return tally(view.matching, [(key, mutant["status"], mutant["file"]) for key, _, mutant, _ in view.rows],

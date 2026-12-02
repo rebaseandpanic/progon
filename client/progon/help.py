@@ -26,8 +26,9 @@ FILES = tuple(name for name, _ in TOPICS.values())
 COMMAND_HELP = {
     "show": """\
 progon show <run> [<test> | --failed | --infra | --skipped [<suite>] | --survived [<file>] [--new | --all] |
-                   --timeouts [<file>] | --errors [<file>]] [--json] [-- <value>]
-progon show <group> [--failed | --survived [<file>] [--new] | --timeouts [<file>] | --errors [<file>] | --infra] [--json] [-- <value>]
+                   --accepted [<file>] [--all] | --timeouts [<file>] | --errors [<file>]] [--json] [-- <value>]
+progon show <group> [--failed | --survived [<file>] [--new | --all] | --accepted [<file>] [--all] | --timeouts [<file>] |
+                     --errors [<file>] | --infra] [--json] [-- <value>]
 
 Details of a run or of a group (--split); without a view, its summary.
   <test>                 every test whose name contains it: status, assertion, stack, last output
@@ -39,6 +40,8 @@ Details of a run or of a group (--split); without a view, its summary.
                          (--all: listed with their state), then the counters and how to accept one; until every part
                          is finished, nothing is hidden and one line says so. --new: the classes of every survivor,
                          then the accepted ones left out, a kill or timeout since marked in any class
+  --accepted [<file>]    a finished run's registry entries: matched, ambiguous, stale (--all: also those not in
+                         the run), each with its id, reason and the command that drops it; no other view with it
   --timeouts [<file>]    the mutants that timed out
   --errors [<file>]      the mutants the tool could not measure, with its error text
   --json                 the view (or the whole report) as JSON

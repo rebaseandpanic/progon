@@ -1177,6 +1177,191 @@ class ShowNewAcceptedTest(ShowSurvivedCase):
         self.assertEqual((code, out), (EXIT_USAGE, ""))  # a group not ended is not compared, nothing filtered
 
 
+class ShowAcceptedTest(SummaryTailCase):
+    """Row 62 (US-3, US-4, ИНВ-6): `show <run> --accepted [FILE] [--all] [--json]` on a directory of runs with
+    snapshot-files.json and a source's exclude: the registry's path, each entry with its id, state, reason and the
+    command that drops it; stale in a full run without its file, not in a diff run; an excluded file under a source
+    with a dest is not in the run, listed only with --all."""
+
+    def setUp(self):
+        super().setUp()
+        self.gone = self.gone_entry()
+        self.write(self.entry_of(1), self.entry_of(5), self.gone)
+        self.ids = {"seed": self.seed["id"], "matched": self.entry_of(1)["id"], "ambiguous": self.entry_of(5)["id"],
+                    "gone": self.gone["id"]}
+
+    def entry_lines(self, lines, entry_id):
+        """The three lines of one entry: what it is, its reason, its drop command."""
+        [start] = [n for n, line in enumerate(lines) if line.startswith(entry_id + " ")]
+        return lines[start:start + 3]
+
+    def test_a_full_run(self):
+        self.add_run("demo-a", [self.mutant(1), self.mutant(2), self.mutant(5), dict(self.mutant(5), id="6")])
+        lines = self.lines("demo-a", "--accepted")
+        self.assertEqual(lines[0], "registry: %s" % self.registry)
+        self.assertEqual(self.entry_lines(lines, self.ids["matched"]),
+                         ["%s matched: calc/core.py:3 Boundary: v > hi -> v >= hi" % self.ids["matched"],
+                          "  reason: accepted before",
+                          "  drop: progon accept demo-a --drop %s" % self.ids["matched"]])
+        self.assertTrue(self.entry_lines(lines, self.ids["ambiguous"])[0].startswith(
+            "%s ambiguous: " % self.ids["ambiguous"]))
+        self.assertTrue(self.entry_lines(lines, self.ids["gone"])[0].startswith(
+            "%s stale: calc/gone.py:3 " % self.ids["gone"]))
+        self.assertFalse([line for line in lines if line.startswith(self.ids["seed"])])  # not in the run
+        self.assertEqual(lines[-1], "1 not in this run — progon show demo-a --accepted --all")
+        everything = self.lines("demo-a", "--accepted", "--all")
+        self.assertTrue(self.entry_lines(everything, self.ids["seed"])[0].startswith(
+            "%s not in run: " % self.ids["seed"]))
+        narrowed = self.lines("demo-a", "--accepted", "gone")
+        self.assertEqual([line.split()[0] for line in narrowed if not line.startswith(("  ", "registry:"))],
+                         [self.ids["gone"]])
+        document = self.document("demo-a", "--accepted", "--all")
+        self.assertEqual((document["registry"], document["warnings"]), (str(self.registry), []))
+        self.assertEqual({row["id"]: row["state"] for row in document["entries"]},
+                         {self.ids["seed"]: "not in run", self.ids["matched"]: "matched",
+                          self.ids["ambiguous"]: "ambiguous", self.ids["gone"]: "stale"})
+        self.assertEqual({row["id"]: row["drop"] for row in document["entries"]},
+                         {entry_id: "progon accept demo-a --drop %s" % entry_id for entry_id in self.ids.values()})
+        # the printed command drops the entry
+        argv = self.entry_lines(lines, self.ids["matched"])[2].split(": ", 1)[1].split()
+        self.assertEqual(argv[:2], ["progon", "accept"])
+        code, _, err = self.accept(*argv[2:])
+        self.assertEqual((code, err), (0, ""))
+        self.assertNotIn(self.ids["matched"], [entry["id"] for entry in self.entries()])
+
+    def test_an_excluded_file_under_a_dest_and_a_diff_run_are_not_stale(self):
+        sources = [{"index": 0, "dest": "", "repo": "..", "exclude": []},
+                   {"index": 1, "dest": "app/calc", "repo": "../../calc", "exclude": ["gone.py"]}]
+        self.add_run("demo-x", [self.mutant(2)], sources=sources)
+        self.add_run("demo-d", [self.mutant(2)], mode="diff")
+        for run_id in ("demo-x", "demo-d"):
+            with self.subTest(run=run_id):
+                lines = self.lines(run_id, "--accepted")
+                self.assertFalse([line for line in lines if line.startswith(self.ids["gone"])])
+                self.assertFalse([line for line in lines if " stale" in line])
+                everything = self.lines(run_id, "--accepted", "--all")
+                self.assertTrue(self.entry_lines(everything, self.ids["gone"])[0].startswith(
+                    "%s not in run: " % self.ids["gone"]))
+
+
+class ShowFlagMatrixTest(SummaryTailCase):
+    """Rows 63 and 64: each combination the matrix forbids is a usage error (exit 64); --accepted of a run still
+    going, or of a group with a part not finished (by its id and a part's), is refused, naming the part."""
+
+    def test_forbidden_combinations(self):
+        self.add_run("demo-a", [self.mutant(1)])
+        self.group("demo-g", [("finished", [self.mutant(1)])])
+        cases = [("--survived", "--new", "--all"), ("--all",), ("--failed", "--all"), ("--infra", "--all"),
+                 ("--skipped", "--all"), ("--timeouts", "--all"), ("--errors", "--all"), ("--new", "--all"),
+                 ("--accepted", "--survived"), ("--accepted", "--failed"), ("--accepted", "--new"),
+                 ("--accepted", "--timeouts"), ("--accepted", "--errors"), ("--accepted", "--infra"),
+                 ("--accepted", "--skipped")]
+        for ref in ("demo-a", "demo-g"):
+            for args in cases:
+                with self.subTest(ref=ref, args=args):
+                    code, out, err = self.show(ref, *args)
+                    self.assertEqual((code, out), (EXIT_USAGE, ""), err)
+                    code, out, _ = self.show(ref, *args, "--json")
+                    self.assertEqual((code, out), (EXIT_USAGE, ""))
+
+    def test_accepted_is_refused_until_finished(self):
+        self.add_run("demo-r", status="running")
+        code, out, err = self.show("demo-r", "--accepted")
+        self.assertEqual((code, out), (EXIT_USAGE, ""))
+        self.assertIn("demo-r is running", err)
+        for status in ("running", "lost", "unknown"):
+            group_id = "demo-%s" % status
+            self.group(group_id, [("finished", [self.mutant(1)]), (status, [])])
+            for ref in (group_id, group_id + "-p1"):
+                with self.subTest(status=status, ref=ref):
+                    code, out, err = self.show(ref, "--accepted", "--json")
+                    self.assertEqual((code, out), (EXIT_USAGE, ""))
+                    self.assertIn("part 2 (%s-p2) is %s" % (group_id, status), err)
+
+
+def has_key(document, key):
+    """Whether `key` is a key of any object in `document`, however deep."""
+    if isinstance(document, dict):
+        return key in document or any(has_key(value, key) for value in document.values())
+    if isinstance(document, list):
+        return any(has_key(value, key) for value in document)
+    return False
+
+
+class ShowFormsKeepTheirFieldsTest(SummaryTailCase):
+    """Row 65, SC-005 (ИНВ-8): the JSON forms of before keep their keys and rows, literally as client/docs/model.md
+    and the contract tests name them: no `acceptance` in any of them, the report's `fingerprint` of a mutant passed as
+    it is, the live forms with only `warnings` new, and no text before any JSON."""
+
+    VIEW_KEYS = {"completeness", "incomplete_reason", "done", "plan_size", "mutants"}
+
+    def setUp(self):
+        super().setUp()
+        self.write(self.entry_of(1))
+        run_dir = self.run_of("demo-a", [self.mutant(1), self.mutant(2, "Timeout"), self.mutant(3, "RuntimeError")])
+        report = model.read_report(run_dir / "report.json")
+        report["results"]["tests"] = [model.new_test("t_fail", model.FAILED, ["s"], message="boom"),
+                                      model.new_test("t_skip", model.SKIPPED, ["s"], message="not here")]
+        model.write_report(run_dir / "report.json", report)
+        self.report = report
+
+    def fingerprints(self, rows):
+        return {row["id"]: row["fingerprint"] for row in rows}
+
+    def test_the_forms_of_a_run(self):
+        whole = self.document("demo-a")
+        self.assertEqual(set(whole), {"schema", "meta", "stages", "results", "mutation", "baseline"})
+        self.assertEqual(self.fingerprints(whole["mutation"]["mutants"]),
+                         self.fingerprints(self.report["mutation"]["mutants"]))
+        tests = self.document("demo-a", "t_fail")
+        self.assertEqual([test["name"] for test in tests], ["t_fail"])
+        self.assertEqual(set(self.document("demo-a", "--failed")), {"tests", "stages"})
+        self.assertEqual(set(self.document("demo-a", "--infra")),
+                         {"vm", "grant_id", "cleanup", "stages", "broker", "death", "completeness",
+                          "incomplete_reason", "unreadable", "export", "runner_memory"})
+        self.assertEqual(set(self.document("demo-a", "--skipped")), {"tests"})
+        for view, mutant_id in (("--timeouts", "2"), ("--errors", "3")):
+            document = self.document("demo-a", view)
+            self.assertEqual(set(document), self.VIEW_KEYS, view)
+            self.assertEqual([row["id"] for row in document["mutants"]], [mutant_id], view)
+            self.assertEqual(document["mutants"][0]["fingerprint"],
+                             self.fingerprints(self.report["mutation"]["mutants"])[mutant_id], view)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(main(["status", "demo-a", "--json"]), 0)
+        status = json.loads(out.getvalue())
+        self.assertEqual((status["run_id"], status["status"]), ("demo-a", "finished"))
+        documents = [whole, tests, status] + [self.document("demo-a", view) for view in
+                                               ("--failed", "--infra", "--skipped", "--timeouts", "--errors")]
+        self.assertFalse([d for d in documents if has_key(d, "acceptance")])
+
+    def test_the_forms_of_a_group_and_the_live_forms(self):
+        self.group("demo-g", [("finished", [self.mutant(1), self.mutant(2, "Timeout")]), ("running", [])])
+        store.write_json(self.runs.config.runs_dir / "demo-g-p2" / "live-state.json",
+                         {"updated": "10:00:00", "phase": "test", "mutants": {"done": 1, "total": 3},
+                          "survivors": [{"file": "calc/core.py", "line": 3, "mutator": "Boundary",
+                                         "replacement": "v >= hi"}]})
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(main(["status", "demo-g", "--json"]), 0)
+        status = json.loads(out.getvalue())
+        self.assertEqual(set(status), {"group_id", "status", "exit", "parts"})
+        failed = self.document("demo-g", "--failed")
+        self.assertEqual(set(failed), {"group_id", "parts", "tests", "stages"})
+        timeouts = self.document("demo-g", "--timeouts")
+        self.assertEqual([row["id"] for row in timeouts["mutants"]], ["2"])
+        self.assertIn("fingerprint", timeouts["mutants"][0])
+        self.assertFalse([d for d in (status, failed, timeouts) if has_key(d, "acceptance")])
+        hidden = "accepted survivors are hidden once the run is finished (part 2 (demo-g-p2) is running)"
+        live = self.document("demo-g-p2", "--survived")
+        self.assertEqual(set(live), self.VIEW_KEYS | {"running", "as_of", "warnings"})
+        self.assertEqual(live["warnings"], [hidden])
+        group = self.document("demo-g", "--survived")
+        self.assertEqual(set(group), self.VIEW_KEYS | {"group_id", "parts", "warnings"})
+        self.assertEqual(group["warnings"], [hidden])
+        self.assertFalse([d for d in (live, group) if has_key(d, "acceptance")])
+
+
 class AcceptTest(AcceptCase):
     """Row 29: an entry per named survivor, the registry's path and the reminder to commit it; a part's handles are
     its group's."""
