@@ -1522,6 +1522,12 @@ class ShowAcceptedTest(SummaryTailCase):
         narrowed = self.lines("demo-a", "--accepted", "gone")
         self.assertEqual([line.split()[0] for line in narrowed if not line.startswith(("  ", "registry:"))],
                          [self.ids["gone"]])
+        # `<file>` narrows the count of the entries not in the run too: the seed is of calc/core.py
+        self.assertEqual(self.lines("demo-a", "--accepted", "core.py")[-1],
+                         "1 not in this run — progon show demo-a --accepted --all")
+        nothing = self.lines("demo-a", "--accepted", "nomatch")  # a filter no entry has: exit 0, no entry
+        self.assertEqual(nothing[0], "registry: %s" % self.registry)
+        self.assertFalse([line for line in nothing if line.split()[0] in self.ids.values()])
         document = self.document("demo-a", "--accepted", "--all")
         self.assertEqual((document["registry"], document["warnings"]), (str(self.registry), []))
         self.assertEqual({row["id"]: row["state"] for row in document["entries"]},
@@ -1535,6 +1541,12 @@ class ShowAcceptedTest(SummaryTailCase):
         code, _, err = self.accept(*argv[2:])
         self.assertEqual((code, err), (0, ""))
         self.assertNotIn(self.ids["matched"], [entry["id"] for entry in self.entries()])
+        # a usable run context with no registry file yet still names the registry's path
+        self.registry.unlink()
+        self.assertEqual(self.lines("demo-a", "--accepted")[0], "registry: %s" % self.registry)
+        document = self.document("demo-a", "--accepted")
+        self.assertEqual((document["registry"], document["warnings"], document["entries"]),
+                         (str(self.registry), [], []))
 
     def test_a_full_report_without_fingerprints_makes_no_entry_stale(self):
         bare = [{key: value for key, value in self.mutant(n).items() if key != "fingerprint"} for n in (2, 3)]
@@ -1563,9 +1575,14 @@ class ShowAcceptedTest(SummaryTailCase):
     def test_the_text_shows_the_lines_without_their_indentation(self):
         entry = self.entry_of(7)
         self.write(dict(entry, readable=dict(entry["readable"], source="        v > hi", replacement="        v >= hi")))
-        self.add_run("demo-i", [self.mutant(7)])
-        self.assertEqual(self.entry_lines(self.lines("demo-i", "--accepted"), entry["id"])[0],
+        deletion = self.entry_of(8, replacement="")  # a known deletion: its replacement is ""
+        self.write(dict(deletion, readable=dict(deletion["readable"], replacement="")))
+        self.add_run("demo-i", [self.mutant(7), self.mutant(8, replacement="")])
+        lines = self.lines("demo-i", "--accepted")
+        self.assertEqual(self.entry_lines(lines, entry["id"])[0],
                          "%s matched: calc/core.py:3 Boundary: v > hi -> v >= hi" % entry["id"])
+        self.assertEqual(self.entry_lines(lines, deletion["id"])[0],
+                         "%s matched: calc/core.py:3 Boundary: v > hi -> " % deletion["id"])
         [row] = [row for row in self.document("demo-i", "--accepted")["entries"] if row["id"] == entry["id"]]
         self.assertEqual(row["source"], "        v > hi")  # the JSON has the entry's text as it is
 
@@ -1693,6 +1710,19 @@ class ShowFormsKeepTheirFieldsTest(SummaryTailCase):
              "run": "demo-old", "date": "2026-12-01T09:00:00Z",
              "drop": "progon accept demo-a --drop %s" % self.seed["id"]},
         ], key=lambda row: row["id"]))
+        # the text has the mark after the state: `<id> <state>[, mark]: <file>:<line> <mutator>: <source> ->
+        # <replacement>`
+        lines = self.lines("demo-a", "--accepted")
+        self.assertIn("%s matched, killed demo-k: calc/core.py:3 Boundary: v > hi -> v >= hi" % entry["id"], lines)
+        # a mark without a run: a later run has a mutant of the entry's file without a fingerprint
+        unverifiable = self.entry_of(4)
+        self.write(unverifiable)
+        self.add_run("demo-u", [{key: value for key, value in self.mutant(9).items() if key != "fingerprint"}])
+        self.add_run("demo-v", [self.mutant(4)])
+        [row] = [row for row in self.document("demo-v", "--accepted")["entries"] if row["id"] == unverifiable["id"]]
+        self.assertEqual((row["state"], row["mark"]), ("matched", {"status": "history unverifiable", "run": None}))
+        self.assertIn("%s matched, history unverifiable: calc/core.py:3 Boundary: v > hi -> v >= hi"
+                      % unverifiable["id"], self.lines("demo-v", "--accepted"))
 
     def test_the_forms_of_a_finished_group(self):
         self.group("demo-f", [("finished", [self.mutant(1), self.mutant(2, "Timeout")]),
