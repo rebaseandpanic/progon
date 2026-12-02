@@ -2372,8 +2372,9 @@ class UnderTheLockTest(DropCase):
         self.add_run("demo-a", [self.mutant(1), self.mutant(2)])
         first, _ = self.accepted("demo-a", "demo-a", 1, 2)
         with self.another_first(change=lambda add, drop: ([], drop[:1])):
-            self.refused(["demo-a", "--drop", first, self.entry_id(2)], [(first, "unknown")])
+            err = self.refused(["demo-a", "--drop", first, self.entry_id(2)], [(first, "unknown")])
         self.assertEqual(self.ids(), {self.seed["id"], self.entry_id(2)})  # the id of the second is still there
+        self.assertIn("nothing dropped", err)  # the header of every refused --drop, under the lock too
 
     def test_a_registry_made_unusable_before_the_lock_is_named_with_its_code(self):
         from progon import registry
@@ -2387,6 +2388,25 @@ class UnderTheLockTest(DropCase):
             return real(*args, **kwargs)
         with mock.patch.object(registry, "apply", apply):
             self.refused(["demo-a", handle, "--reason", "x"], [("registry", "registry-unusable")])
+        # a --drop the same way: named with its code, under the header of a refused --drop
+        self.registry.write_bytes(registry.dump([self.seed]))
+        with mock.patch.object(registry, "apply", apply):
+            err = self.refused(["demo-a", "--drop", self.seed["id"]], [("registry", "registry-unusable")])
+        self.assertIn("nothing dropped", err)
+        # the registry replaced after it was read, by something without its lock: registry-changed
+        self.registry.write_bytes(registry.dump([self.seed]))
+        real_fsync = os.fsync
+
+        def fsync_then_replace(fd):
+            real_fsync(fd)
+            if [p for p in self.registry.parent.iterdir() if p.name.endswith(".tmp")]:  # the write's own file
+                other = self.registry.parent / "other.json"
+                other.write_bytes(b"checked out\n")
+                os.rename(other, self.registry)
+                self.before = b"checked out\n"
+        with mock.patch("progon.registry.os.fsync", side_effect=fsync_then_replace):
+            self.refused(["demo-a", handle, "--reason", "x"], [("registry", "registry-changed")])
+        self.assertEqual(sorted(p.name for p in self.registry.parent.iterdir()), ["demo.json"])
 
 
 class DropProcessesTest(DropCase):
