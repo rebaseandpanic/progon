@@ -70,14 +70,13 @@ progon accept <run|group> <handle>... --reason TEXT
 progon accept <run|group> --drop <handle|entry id>...
 
 Accept surviving mutants of a finished mutation run that no test can or should kill: each is written to the
-registry beside the run's profile (`accepted/<project>.json`), and later runs no longer list it while its function
-(or file) is unchanged. Commit the registry with the change.
+registry beside the run's profile (`accepted/<project>.json`). Commit the registry with the change.
   <run|group>      a finished run, a split run's group, or a part of one (its handles are the group's)
-  <handle>...      the handles `progon show <run> --survived` prints; each must be a Survived mutant with a full
-                   fingerprint that no other mutant of the run shares
+  <handle>...      mutants of the run (`progon help setup`, "Accepting survivors"); each must be a Survived mutant
+                   with a full fingerprint that no other mutant of the run shares
   --reason TEXT    why the mutant is equivalent or not worth a test, for whoever reads the registry
   --drop <handle|entry id>...  drop those decisions: a handle names its mutant's entry, an entry id (r...) the
-                   entry itself (`progon show <run> --accepted` prints both); each entry once
+                   entry itself, the `id` in the registry; each entry once
 Nothing is written when any argument is refused; each refused one is named with its code.""",
     "list": """\
 progon list [--limit N]

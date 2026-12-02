@@ -130,8 +130,7 @@ A failed test adds one line, `FAIL <suite> <test>: <first assertion line>`, and
   data's completeness and the cause of death, never green while data is missing; a mutant whose tests are proven to have died of a signal
   is not counted as killed, and kills no evidence binds to a mutant are flagged
 - Accepted survivors: `progon accept <run> <handle>... --reason "..."` records a survivor no test can or should
-  kill in `.progon/accepted/<project>.json`, reviewed in git; later runs no longer list it until its function (or
-  file) changes
+  kill in `.progon/accepted/<project>.json`, reviewed in git
 - `--baseline-without fix.patch`: proves the new tests fail without the fix
 - Profile and targets checked before any VM is used (`progon check`)
 - Fixtures (databases, queues, stubs) and `docker` / `docker compose` / `docker build` inside the run through a per-grant Docker broker
@@ -161,8 +160,6 @@ Every key and option: [client/docs/profiles.md](client/docs/profiles.md).
 | C / C++ | 🗓 CTest, GoogleTest, Catch2 | |
 | Elixir / Erlang | 🗓 ExUnit, Common Test | |
 | Swift | 🗓 `swift test` | |
-
-Accepted survivors (`progon accept`): ✅ every mutation tool above that works today.
 
 Also planned: disk autonomy on the VMs (eviction of unused runner images,
 free-space thresholds, disk state in `status`), a pool list served by the VMs

@@ -214,7 +214,7 @@ the run's profile, `accepted/<project>.json`, written only inside the git reposi
 the lock of its directory. It prints the registry's absolute path and the reminder to commit it. Every argument is
 checked first: any refused one refuses the command, the registry is left as it was, and each is named with its code
 ([docs/model.md](docs/model.md), "Accepting survivors"). `--drop <handle|entry id>...` drops entries the same
-way: all or none, under the same lock, each entry named once. The cycle, the rule for a reason and the accepted risk:
+way: all or none, under the same lock, each entry named once. Handles and the rule for a reason:
 [docs/project-setup.md](docs/project-setup.md#accepting-survivors).
 
 Raw reports and logs stay in the run directory (`~/.cache/progon/runs/<run>`)

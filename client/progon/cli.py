@@ -1098,7 +1098,7 @@ def _accept_args(args):
             raise UsageError("accept --drop takes handles and entry ids only, no option (%s)"
                              % next(t for t in targets if t.startswith("-")))
         if not targets:
-            raise UsageError("accept --drop needs the handles or entry ids to drop (progon show %s --accepted)" % ref)
+            raise UsageError("accept --drop needs the handles or entry ids to drop (progon help setup)")
         return ref, targets, None, True
     handles, reason = [], None
     index = 0
@@ -1121,7 +1121,7 @@ def _accept_args(args):
             handles.append(token)
         index += 1
     if not handles:
-        raise UsageError("accept needs the handles of the survivors to accept (progon show %s --survived)" % ref)
+        raise UsageError("accept needs the handles of the survivors to accept (progon help setup)")
     return ref, handles, reason, False
 
 
@@ -1217,8 +1217,7 @@ def cmd_accept(config, args, cwd=None):
             problems.append((handle, REPEATED, "named %d times" % handles.count(handle)))
             continue
         if handle not in candidates:
-            problems.append((handle, UNKNOWN_HANDLE, "no mutant of %s has this handle (progon show %s --survived)"
-                             % (decision.id, ref)))
+            problems.append((handle, UNKNOWN_HANDLE, "no mutant of %s has this handle" % decision.id))
             continue
         run_dir, mutant, form = candidates[handle]
         if mutant.get("status") != "Survived":
