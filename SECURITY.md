@@ -132,13 +132,19 @@ trusted users, not a determined attacker with a shell on the VM.
   reached from the repository's root one directory at a time with
   `O_NOFOLLOW|O_DIRECTORY`; a link anywhere on that way, in `accepted/`'s
   place or in the registry's is refused with the paths, and nothing is created
-  outside. The write holds an exclusive `flock` of that directory, reads the
-  registry, checks every change, writes a temporary file (`O_EXCL`) and
-  replaces the registry, all from the directory's descriptor, after checking
-  that the path still leads to the same directory (`st_dev`, `st_ino`): a
-  directory swapped for a link meanwhile is refused, one swapped after that
-  check keeps the write in the directory that was checked. A registry that
-  cannot be read, is not one or names another format is never written over.
+  outside. The way is walked from a descriptor of the repository's root taken
+  once. The write holds an exclusive `flock` of that directory: writers that
+  take it (every `accept` and `--drop`) are serialized. Under the lock, before
+  a temporary byte is written, the way from the root must still lead to the
+  locked directory (`st_dev`, `st_ino`); right before the replace, the way
+  again, and the registry's name must still be the file that was read (or
+  still nothing). The temporary file (`O_EXCL`) and the replace are made from
+  the directory's descriptor. A directory moved out of the repository or
+  swapped for a link, or a registry replaced by something that ignores the
+  lock (a checkout, an editor), before those checks is refused; a move in the
+  instant between the last check and the replace is not seen, and the replace
+  then stays inside the directory that was locked. A registry that cannot be
+  read, is not one or names another format is never written over.
   The registry and its own files are never in a snapshot nor in a `--since`
   patch (`client/docs/profiles.md`).
 

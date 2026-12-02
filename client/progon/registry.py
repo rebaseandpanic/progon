@@ -16,7 +16,8 @@ Only `apply` writes it, and only inside the git repository of the working direct
 lie in it, and `accepted/` is reached from the repository's root one directory at a time without following a link
 (a link on the way is refused with the paths). Under an exclusive `flock` of that directory it reads the registry,
 checks every change, writes a temporary file and replaces the registry from the same directory descriptor, after
-checking that the path still leads to that directory: what was checked is what is written.
+checking that the path from the root still leads to that directory and that the registry is still the file it read
+(`apply` says how far that holds against what ignores the lock).
 """
 
 import errno
@@ -172,10 +173,11 @@ def repository_root(cwd):
     return os.path.realpath(os.fsdecode(result.stdout.rstrip(b"\n")))
 
 
-def _walk(root, parts, where):
-    """The descriptor of the directory `parts` below `root`, opened one directory at a time without following a link;
-    RegistryError naming the path at a link or at what is not a directory. Missing: FileNotFoundError."""
-    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+def _walk(anchor, root, parts, where):
+    """The descriptor of the directory `parts` below the repository's root, opened from `anchor` (the root's
+    descriptor) one directory at a time without following a link; RegistryError naming the path (`root` and `parts`)
+    at a link or at what is not a directory. Missing: FileNotFoundError."""
+    fd = os.dup(anchor)
     try:
         for depth, part in enumerate(parts):
             try:
@@ -200,6 +202,14 @@ def apply(profile_file, project, add=(), drop=(), cwd=None):
     An entry whose id is there with the same reason is a repeat and changes nothing; with another reason it is a
     RegistryError carrying the registry's entry. Dropping an id the registry does not hold (read under the lock) is
     refused. Any refusal, and any failure while writing, leaves the registry as it was and no temporary file.
+
+    What is guaranteed: the write goes only through real directories of the repository, reached from a descriptor of
+    its root taken once (`anchor`), never through a link; writers that take the directory's lock (every `apply`) are
+    serialized. Under the lock, before a temporary byte is written, the path from the root must still lead to the
+    locked directory; right before the replace, the path again, and the registry's name still the file that was read
+    (or still nothing). A directory moved or a registry replaced by something that ignores the lock (a checkout, an
+    editor) before those checks is refused; one moved in the instant between the last check and the replace is not
+    seen, and then the replace stays inside the directory that was locked.
     """
     cwd = os.getcwd() if cwd is None else os.fspath(cwd)
     root = repository_root(cwd)
@@ -215,23 +225,29 @@ def apply(profile_file, project, add=(), drop=(), cwd=None):
         if problem:
             raise RegistryError("%s: %s" % (registry, problem))
     try:
+        anchor = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
         try:
-            parent = _walk(root, parts, where)
-        except FileNotFoundError:
-            raise RegistryError("the profile's directory %s is not there" % profile_dir) from None
-        try:
+            way = _Way(anchor, root, parts, registry, where)
             try:
-                os.mkdir(DIRECTORY, 0o777, dir_fd=parent)
-            except FileExistsError:
-                pass
-            directory = _walk_one(parent, DIRECTORY, os.path.join(profile_dir, DIRECTORY), root, where)
+                parent = _walk(anchor, root, parts, where)
+            except FileNotFoundError:
+                raise RegistryError("the profile's directory %s is not there" % profile_dir) from None
+            try:
+                try:
+                    os.mkdir(DIRECTORY, 0o777, dir_fd=parent)
+                except FileExistsError:
+                    pass
+                directory = _walk_one(parent, DIRECTORY, os.path.join(profile_dir, DIRECTORY), root, where)
+            finally:
+                os.close(parent)
+            try:
+                fcntl.flock(directory, fcntl.LOCK_EX)
+                way.check(directory)  # what was locked is still the registry's directory in the repository
+                return _merge(directory, way, project, registry, list(add), list(drop))
+            finally:
+                os.close(directory)  # releases the lock
         finally:
-            os.close(parent)
-        try:
-            fcntl.flock(directory, fcntl.LOCK_EX)
-            return _merge(directory, root, parts, project, registry, list(add), list(drop), where)
-        finally:
-            os.close(directory)  # releases the lock
+            os.close(anchor)
     except OSError as exc:
         raise RegistryError("cannot write %s: %s" % (registry, exc.strerror or exc)) from None
 
@@ -246,27 +262,38 @@ def _walk_one(parent, name, shown, root, where):
         raise
 
 
-def _merge(directory, root, parts, project, registry, add, drop, where):
-    name = project + ".json"
+def _identity(found):
+    """What tells a file from the one it was: its device, inode, size and last change."""
+    return found.st_dev, found.st_ino, found.st_size, found.st_mtime_ns
+
+
+def _read(directory, name, registry):
+    """(status, entries, identity) of the registry `name` in `directory`: identity None when nothing is there. A link
+    is refused; anything but a regular file is UNREADABLE."""
     try:
         fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=directory)
     except FileNotFoundError:
-        status, entries = MISSING, []
+        return MISSING, [], None
     except OSError as exc:
         if exc.errno == errno.ELOOP:
             raise RegistryError("%s is a link: it is not written" % registry) from None
-        status, entries = UNREADABLE, []
-    else:
-        try:
-            if stat.S_ISREG(os.fstat(fd).st_mode):
-                with os.fdopen(os.dup(fd), "rb") as handle:
-                    status, entries = parse(handle.read())
-            else:
-                status, entries = UNREADABLE, []
-        except OSError:
-            status, entries = UNREADABLE, []
-        finally:
-            os.close(fd)
+        return UNREADABLE, [], None
+    try:
+        found = os.fstat(fd)
+        if not stat.S_ISREG(found.st_mode):
+            return UNREADABLE, [], _identity(found)
+        with os.fdopen(os.dup(fd), "rb") as handle:
+            status, entries = parse(handle.read())
+        return status, entries, _identity(found)
+    except OSError:
+        return UNREADABLE, [], None
+    finally:
+        os.close(fd)
+
+
+def _merge(directory, way, project, registry, add, drop):
+    name = project + ".json"
+    status, entries, read = _read(directory, name, registry)
     if status not in USABLE:
         raise RegistryError("%s is %s: it is not written over; repair or remove it" % (registry, status))
     held = {entry["id"]: entry for entry in entries}
@@ -296,7 +323,8 @@ def _merge(directory, root, parts, project, registry, add, drop, where):
                 handle.write(data)
                 handle.flush()
                 os.fsync(handle.fileno())
-            _same_directory(directory, root, parts, registry, where)
+            way.check(directory)
+            _same_file(directory, name, read, registry)
             os.replace(temporary, name, src_dir_fd=directory, dst_dir_fd=directory)
         except OSError as exc:
             raise RegistryError("cannot write %s: %s" % (registry, exc.strerror or exc)) from None
@@ -309,21 +337,42 @@ def _merge(directory, root, parts, project, registry, add, drop, where):
     return {"path": registry, "written": True}
 
 
-def _same_directory(directory, root, parts, registry, where):
-    """Refuse when the path to `accepted/` no longer leads, without a link, to the directory `directory` locked."""
+def _same_file(directory, name, read, registry):
+    """Refuse when the registry's name no longer names the file that was read (`read`, its identity), or names one
+    where nothing was."""
     try:
-        parent = _walk(root, parts, where)
+        now = _identity(os.stat(name, dir_fd=directory, follow_symlinks=False))
     except FileNotFoundError:
-        raise RegistryError("the directory of %s moved while it was written: it is not written" % registry) from None
-    try:
-        now = _walk_one(parent, DIRECTORY, os.path.dirname(registry), root, where)
-    except FileNotFoundError:
-        raise RegistryError("the directory of %s moved while it was written: it is not written" % registry) from None
-    finally:
-        os.close(parent)
-    try:
-        held, found = os.fstat(directory), os.fstat(now)
-    finally:
-        os.close(now)
-    if (held.st_dev, held.st_ino) != (found.st_dev, found.st_ino):
-        raise RegistryError("the directory of %s was replaced while it was written: it is not written" % registry)
+        now = None
+    if now != read:
+        raise RegistryError("%s changed after it was read (by something that does not take its lock): it is not "
+                            "written over; run again" % registry)
+
+
+class _Way:
+    """The way from the repository's root (its descriptor `anchor`) to the registry's directory."""
+
+    def __init__(self, anchor, root, parts, registry, where):
+        self.anchor, self.root, self.parts, self.registry, self.where = anchor, root, parts, registry, where
+
+    def check(self, directory):
+        """Refuse when the way no longer leads, without a link, to `directory` (the locked one): moved out of the
+        repository, replaced, or gone."""
+        moved = "the directory of %s moved while it was written: it is not written" % self.registry
+        try:
+            parent = _walk(self.anchor, self.root, self.parts, self.where)
+        except FileNotFoundError:
+            raise RegistryError(moved) from None
+        try:
+            now = _walk_one(parent, DIRECTORY, os.path.dirname(self.registry), self.root, self.where)
+        except FileNotFoundError:
+            raise RegistryError(moved) from None
+        finally:
+            os.close(parent)
+        try:
+            held, found = os.fstat(directory), os.fstat(now)
+        finally:
+            os.close(now)
+        if (held.st_dev, held.st_ino) != (found.st_dev, found.st_ino):
+            raise RegistryError("the directory of %s was replaced while it was written: it is not written"
+                                % self.registry)

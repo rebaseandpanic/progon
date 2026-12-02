@@ -195,6 +195,64 @@ class ApplyTest(RegistryCase):
         self.assert_untouched()
 
 
+class ChangedWhileWrittenTest(RegistryCase):
+    """The checks under the lock: the directory moved out of the repository before a byte is written, and the
+    registry replaced or created after it was read by something that does not take the lock."""
+
+    def setUp(self):
+        super().setUp()
+        self.real_open, self.real_flock, self.real_fsync = os.open, fcntl.flock, os.fsync
+
+    def test_a_directory_moved_out_of_the_repository_once_locked_gets_no_byte(self):
+        self.apply(add=[entry(1)])
+        before = self.file.read_bytes()
+        created = []
+
+        def recording_open(path, flags, *args, **kwargs):
+            if flags & os.O_CREAT:
+                created.append(path)
+            return self.real_open(path, flags, *args, **kwargs)
+
+        def lock_then_move(fd, operation):
+            self.real_flock(fd, operation)
+            os.rename(self.accepted, self.outside / "accepted")  # the locked directory, now outside the repository
+
+        with mock.patch("progon.registry.fcntl.flock", side_effect=lock_then_move), \
+                mock.patch("progon.registry.os.open", side_effect=recording_open):
+            with self.assertRaises(RegistryError) as caught:
+                self.apply(add=[entry(2)])
+        self.assertIn(str(self.accepted), str(caught.exception))
+        self.assertEqual(created, [])  # no temporary file was ever made in the moved directory
+        self.assertEqual((self.outside / "accepted" / "demo.json").read_bytes(), before)
+        self.assertEqual(self.leftovers(self.outside / "accepted"), [])
+        self.assertFalse(self.accepted.exists())
+
+    def replace_registry_while_writing(self, text):
+        def fsync_then_replace(fd):
+            self.real_fsync(fd)
+            other = self.accepted / "other.json"
+            other.write_text(text)
+            os.rename(other, self.file)  # what a checkout or an editor does, without the lock
+
+        return mock.patch("progon.registry.os.fsync", side_effect=fsync_then_replace)
+
+    def test_a_registry_replaced_after_it_was_read_is_not_written_over(self):
+        self.apply(add=[entry(1)])
+        with self.replace_registry_while_writing("checked out\n"):
+            with self.assertRaises(RegistryError) as caught:
+                self.apply(add=[entry(2)])
+        self.assertIn(str(self.file), str(caught.exception))
+        self.assertEqual(self.file.read_text(), "checked out\n")
+        self.assertEqual(self.leftovers(self.accepted), [])
+
+    def test_a_registry_that_appears_after_it_was_found_missing_is_not_written_over(self):
+        with self.replace_registry_while_writing("made meanwhile\n"):
+            with self.assertRaises(RegistryError):
+                self.apply(add=[entry(1)])
+        self.assertEqual(self.file.read_text(), "made meanwhile\n")
+        self.assertEqual(self.leftovers(self.accepted), [])
+
+
 def blocked_on(test, directory, pids, timeout=60):
     """Wait until every one of `pids` waits for an flock of `directory` (/proc/locks: a `->` line with its inode)."""
     if not os.path.exists("/proc/locks"):
