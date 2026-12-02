@@ -35,7 +35,7 @@ from shlex import quote as q
 
 from .errors import ProgonError, UsageError
 from . import links
-from .snapshot import check_link, excluded, list_files
+from .snapshot import check_link, list_files, source_excluded
 from .targets import text_lines
 
 FULL_HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
@@ -160,20 +160,21 @@ def compute(profile, ref, secret=None, only=None):
         raise UsageError("%s and HEAD have no common ancestor in %s (a shallow clone? `git fetch --unshallow`); "
                          "name another base with --since REF, or run with --full" % (ref, repo))
     base = fork.stdout.decode().strip()
-    in_snapshot = set(n for n in list_files(repo) if not excluded(n, source["exclude"]))
+    in_snapshot = set(n for n in list_files(repo) if not source_excluded(n, source))
     # --no-renames: a moved file's old path is part of the change too, so the base keeps the file there.
     tracked = [n for n in _git(repo, "diff", "--relative", "--no-renames", "--name-only", "-z", base).decode(
         errors="surrogateescape").split("\0") if n]
     untracked = [n for n in _git(repo, "ls-files", "-z", "--others", "--exclude-standard").decode(
         errors="surrogateescape").split("\0") if n]
-    changed = sorted(n for n in tracked if n in in_snapshot or not (repo / n).exists() and not excluded(n, source["exclude"]))
+    changed = sorted(n for n in tracked
+                     if n in in_snapshot or not (repo / n).exists() and not source_excluded(n, source))
     new_files = sorted(n for n in untracked if n in in_snapshot)
     if only is not None:
         changed = [n for n in changed if n in only]
         new_files = [n for n in new_files if n in only]
     moved = _plain_moves(repo, base, [n for n in changed if not (repo / n).exists()], new_files)
     with _intent_to_add_index(repo, sorted(moved)) as env:
-        return _compute(repo, ref, base, changed, new_files, moved, secret, env, source["exclude"])
+        return _compute(repo, ref, base, changed, new_files, moved, secret, env, source)
 
 
 # A byte order mark of an encoding whose line break is not the byte `\n` alone.
@@ -250,8 +251,8 @@ class _intent_to_add_index:
             os.unlink(self.path)
 
 
-def _compute(repo, ref, base, changed, new_files, moved, secret, env, exclude=()):
-    checked = _refuse_links(repo, base, changed, new_files, secret, exclude)
+def _compute(repo, ref, base, changed, new_files, moved, secret, env, source):
+    checked = _refuse_links(repo, base, changed, new_files, secret, source)
     if secret is not None:
         _refuse_secret_files(repo, changed + new_files, secret)
     patch = b""
@@ -323,7 +324,7 @@ def _changed(repo, name):
     return ProgonError("snapshot", "%s: %s changed while --since read it; run again" % (repo, name))
 
 
-def _refuse_links(repo, base, changed, new_files, secret, exclude):
+def _refuse_links(repo, base, changed, new_files, secret, source):
     """The snapshot's rule for links, on both sides of the change, before anything is selected or sent; returns
     {name: text} of the links of the change set's working side, each read once (snapshot.check_link).
 
@@ -365,7 +366,7 @@ def _refuse_links(repo, base, changed, new_files, secret, exclude):
                 return links.DIRECTORY
             if parts in patched:
                 return None
-            if excluded("/".join(parts), exclude):
+            if source_excluded("/".join(parts), source):
                 return None  # not in the snapshot
             info = tree.lstat(parts)
             if info is None:
@@ -380,7 +381,7 @@ def _refuse_links(repo, base, changed, new_files, secret, exclude):
         at_base = [("/".join(p), k[1]) for p, k in sorted(patched.items()) if isinstance(k, tuple)]
         for name in list_files(repo):
             parts = tuple(PurePosixPath(name).parts)
-            if parts not in patched and not excluded(name, exclude):
+            if parts not in patched and not source_excluded(name, source):
                 kind = lookup(parts)
                 if isinstance(kind, tuple):
                     at_base.append((name, kind[1]))

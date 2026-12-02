@@ -440,5 +440,76 @@ class SinceTest(unittest.TestCase):
             since.compute(Profile(self.repo), "no-such-ref")
 
 
+CONFIG = "cfg[x]*y"  # the profile's directory: `[` and `*` are characters of its name, not a pattern
+REGISTRY = CONFIG + "/accepted/demo.json"
+REGISTRY_FILES = (REGISTRY, CONFIG + "/accepted/.lock", CONFIG + "/accepted/demo.json.tmp")
+
+
+@unittest.skipUnless(shutil.which("git"), "git is not installed in this environment")
+class RegistryOutOfTheDiffTest(unittest.TestCase):
+    """Row 9: the registry next to a profile in the tree is in no input of `--since`, on every branch of it."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root)
+        self.repo = self.root / "repo"
+        (self.repo / CONFIG / "accepted").mkdir(parents=True)
+        git(self.repo, "init", "-q", "-b", "main")
+        (self.repo / "a.txt").write_text("one\ntwo\n")
+        (self.repo / CONFIG / "demo.toml").write_text(
+            'schema = 1\nroot = ".."\n[defaults]\nadapter = "go"\nimage = "golang:1.27"\n[kind.unit]\n')
+        (self.repo / REGISTRY).write_text('{"format": 1, "entries": []}\n')
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "base")
+        self.base = git(self.repo, "rev-parse", "HEAD").strip()
+        from progon.profile import load_profile
+        self.profile = load_profile(self.repo / CONFIG / "demo.toml", "unit")
+
+    def compute(self):
+        # the registry as the netrc (while it is there): it is never looked at, so never refused
+        secret = secret_of(str(self.repo / REGISTRY), "run.netrc_file")
+        result = since.compute(self.profile, self.base, secret)
+        since.refuse_secret_in_patch(self.profile, result, secret)
+        return result
+
+    def assert_no_registry(self, result):
+        for key in ("changes", "deletions", "removed", "renames"):
+            for name in REGISTRY_FILES:
+                self.assertNotIn(name, result[key], key)
+        for key in ("files", "changed"):
+            self.assertFalse(set(REGISTRY_FILES) & set(result[key]), key)
+        self.assertNotIn(b"accepted", result["patch"])
+
+    def edit_registry(self):
+        (self.repo / REGISTRY).write_text('{"format": 1, "entries": [{"id": "r1"}]}\n')
+        (self.repo / CONFIG / "accepted" / ".lock").write_text("")
+        (self.repo / CONFIG / "accepted" / "demo.json.tmp").write_text("{")
+
+    def test_a_change_of_the_registry_with_a_product_file(self):
+        (self.repo / "a.txt").write_text("one\nTWO\n")
+        self.edit_registry()
+        result = self.compute()
+        self.assertEqual((result["changes"], result["files"], result["changed"]),
+                         ({"a.txt": [[2, 2]]}, ["a.txt"], ["a.txt"]))
+        self.assertIn(b"+TWO", result["patch"])
+        self.assert_no_registry(result)
+
+    def test_a_deleted_registry_with_a_deleted_product_file(self):
+        (self.repo / "a.txt").unlink()
+        (self.repo / REGISTRY).unlink()
+        result = self.compute()
+        self.assertEqual((result["changed"], result["files"]), (["a.txt"], ["a.txt"]))
+        self.assertIn(b"deleted file", result["patch"])
+        self.assert_no_registry(result)
+
+    def test_the_registry_alone_changed_or_deleted_is_no_change(self):
+        unchanged = self.compute()
+        self.assertEqual((unchanged["changes"], unchanged["files"], unchanged["patch"]), ({}, [], b""))
+        self.edit_registry()
+        self.assertEqual(self.compute(), unchanged)
+        (self.repo / REGISTRY).unlink()
+        self.assertEqual(self.compute(), unchanged)
+
+
 if __name__ == "__main__":
     unittest.main()

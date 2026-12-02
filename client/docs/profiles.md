@@ -128,7 +128,16 @@ keys, adapter options and narrowing are in the reference below.
 
 A snapshot holds tracked files plus untracked files that are not ignored
 (`git ls-files -co --exclude-standard`). `.git`, `.owner`, `.mcp.json` and
-`.netrc` are never included; files deleted in the working tree are left out. A
+`.netrc` are never included; files deleted in the working tree are left out. The
+directory `accepted/` next to the profile (the registry of accepted mutants, its
+lock and temporary files) is never included either, when the profile lies in a
+source's tree: that exact path (the profile's directory by its real path, then
+`accepted`), never a pattern, so `[` or `*` in a directory name stay characters,
+an `accepted/` elsewhere in the tree is a file like any other, and a link in its
+place is left out itself. Nor is it among the inputs of `--since` (its changed
+files, targets and patch): a change of the registry alone is nothing to mutate.
+The history bundle (`git_history`) carries the committed history as it is, the
+registry's commits included. A
 symlink of a source is taken as a link, with its own text, when it points inside
 that source: a relative path that stays below the source's root, by its text and
 as it resolves through every link on the way, step by step as the system resolves

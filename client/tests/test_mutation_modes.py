@@ -560,6 +560,54 @@ class RunThroughTheCommandLineTest(ModeCase):
             self.assertEqual((files["calc/calc.go"], files["shape/shape.go"]),
                              ([[0, "calc/calc.go"]], [[0, "shape/shape.go"]]))
 
+    def profile_with_a_registry(self):
+        """The sample with its profile in the tree (`conf/`), the registry committed next to it on `main`."""
+        self.sample("gomutants")
+        inside = self.repo / "conf" / "demo.toml"
+        (inside.parent / "accepted").mkdir(parents=True)
+        inside.write_text(self.profile.read_text().replace('root = "repo"', 'root = ".."'))
+        (inside.parent / "accepted" / "demo.json").write_text('{"format": 1, "entries": []}\n')
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "profile and registry")
+        self.profile = inside
+
+    def edit_registry(self):
+        (self.repo / "conf" / "accepted" / "demo.json").write_text('{"format": 1, "entries": [{"id": "r1"}]}\n')
+        (self.repo / "conf" / "accepted" / ".lock").write_text("")
+        (self.repo / "conf" / "accepted" / "demo.json.tmp").write_text("{")
+
+    def test_a_registry_change_reaches_no_input_of_the_tool(self):
+        # row 9a: a product change with a registry change against the product change alone
+        from progon import script
+        self.profile_with_a_registry()
+        self.feature("gomutants")
+
+        def inputs():
+            _, plan, tooling = self.run_plan()
+            src = tooling.parent
+            tree = {path.relative_to(src).as_posix(): path.read_bytes() for path in src.rglob("*")
+                    if path.is_file() and path != tooling / script.SCRIPT_NAME}  # the runner script names its run
+            return plan["selection"], (tooling / script.SINCE_PATCH).read_bytes(), tree
+
+        product_only = inputs()
+        self.assertIn(b"calc/calc.go", product_only[1])
+        self.assertNotIn("conf/accepted/demo.json", product_only[2])
+        self.edit_registry()
+        self.assertEqual(inputs(), product_only)
+
+    def test_a_change_of_the_registry_alone_is_nothing_to_mutate(self):
+        # edge 23: the same verdict as without the change, before any VM
+        self.profile_with_a_registry()
+        git(self.repo, "checkout", "-qb", "registry-only")
+        unchanged = self.run_()
+        self.edit_registry()
+        changed = self.run_()
+        self.assertEqual(changed, unchanged)
+        code, out, _ = changed
+        self.assertEqual(code, EXIT_TESTS_FAILED)
+        self.assertIn(NOTHING, out.splitlines()[0])
+        self.assertEqual(self.started, [])
+
     def test_a_run_of_another_kind_has_no_context(self):
         from progon import store
         self.sample("gomutants")

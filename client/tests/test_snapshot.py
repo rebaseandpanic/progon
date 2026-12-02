@@ -410,5 +410,93 @@ class SnapshotTest(unittest.TestCase):
         self.assertIn("sub/a", str(caught.exception))
 
 
+REGISTRY_PROFILE = """\
+schema = 1
+root = "%s"
+[defaults]
+adapter = "go"
+image = "golang:1.27"
+[kind.unit]
+"""
+CONFIG = "cfg[x]*y"  # the profile's directory: `[` and `*` are characters of its name, not a pattern
+
+
+@unittest.skipUnless(shutil.which("git"), "git is not installed in this environment")
+class RegistryOutOfTheSnapshotTest(unittest.TestCase):
+    """Row 8: the registry of accepted mutants, next to a profile in the tree, is in no snapshot; only that path."""
+
+    def setUp(self):
+        self.directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.directory)
+
+    def make_repo(self, name, files):
+        repo = self.directory / name
+        repo.mkdir()
+        git(repo, "init", "-q")
+        for path, text in files.items():
+            (repo / path).parent.mkdir(parents=True, exist_ok=True)
+            (repo / path).write_text(text)
+        git(repo, "add", "-A")
+        git(repo, "commit", "-qm", "init")
+        return repo
+
+    def tree(self, registry=True):
+        files = {
+            "a.py": "a",
+            CONFIG + "/demo.toml": REGISTRY_PROFILE % "..",
+            "cfgxZZy/accepted/demo.json": "{}",  # what the profile's path would match as a glob
+            "other/accepted/demo.json": "{}",  # an `accepted/` elsewhere in the tree
+        }
+        if registry:
+            files[CONFIG + "/accepted/demo.json"] = '{"format": 1}'
+        repo = self.make_repo("tree", files)
+        if registry:
+            (repo / CONFIG / "accepted" / ".lock").write_text("")  # the registry's own files, untracked
+            (repo / CONFIG / "accepted" / "demo.json.tmp").write_text("{")
+        return repo
+
+    def sources(self, profile_file):
+        from progon.profile import load_profile
+        return load_profile(profile_file, "unit").sources
+
+    def test_the_registry_and_its_files_are_in_no_selection(self):
+        from progon.snapshot import Secret, excluded_files, refuse_secret, snapshot_files
+        repo = self.tree()
+        sources = self.sources(repo / CONFIG / "demo.toml")
+        kept = ["a.py", CONFIG + "/demo.toml", "cfgxZZy/accepted/demo.json", "other/accepted/demo.json"]
+        registry = [CONFIG + "/accepted/.lock", CONFIG + "/accepted/demo.json", CONFIG + "/accepted/demo.json.tmp"]
+        self.assertEqual(sorted(snapshot_files(sources)), kept)
+        build_snapshot(sources, self.directory / "snap", 10)
+        self.assertEqual(files_under(self.directory / "snap"), kept)
+        self.assertEqual(sorted(excluded_files(sources)), registry)
+        # the registry file as the configured netrc: never looked at, so not refused
+        refuse_secret(sources, Secret(str(repo / CONFIG / "accepted" / "demo.json"), "run.netrc_file"))
+        with self.assertRaises(ProgonError):  # a file of the snapshot as the netrc still is
+            refuse_secret(sources, Secret(str(repo / "other" / "accepted" / "demo.json"), "run.netrc_file"))
+
+    def test_a_link_in_the_registrys_place_is_left_out_itself(self):
+        from progon.snapshot import refuse_secret
+        repo = self.tree(registry=False)
+        os.symlink("../../elsewhere", repo / CONFIG / "accepted")  # out of the tree: refused if it were taken
+        git(repo, "add", "-A")
+        git(repo, "commit", "-qm", "a link in the registry's place")
+        sources = self.sources(repo / CONFIG / "demo.toml")
+        refuse_secret(sources, None)
+        build_snapshot(sources, self.directory / "snap", 10)
+        self.assertFalse(os.path.lexists(self.directory / "snap" / CONFIG / "accepted"))
+        self.assertIn("cfgxZZy/accepted/demo.json", files_under(self.directory / "snap"))
+
+    def test_a_profile_outside_the_tree_leaves_nothing_out(self):
+        from progon.snapshot import excluded_files, snapshot_files
+        self.make_repo("plain", {"a.py": "a", "accepted/demo.json": "{}", CONFIG + "/accepted/demo.json": "{}"})
+        profile = self.directory / CONFIG / "demo.toml"  # the same directory name, beside the tree
+        profile.parent.mkdir()
+        profile.write_text(REGISTRY_PROFILE % "../plain")
+        sources = self.sources(profile)
+        self.assertEqual(sorted(snapshot_files(sources)),
+                         ["a.py", "accepted/demo.json", CONFIG + "/accepted/demo.json"])
+        self.assertEqual(excluded_files(sources), set())
+
+
 if __name__ == "__main__":
     unittest.main()

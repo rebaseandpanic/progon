@@ -81,6 +81,19 @@ def excluded(path, patterns):
     return False
 
 
+def source_excluded(name, source):
+    """True when `name` (POSIX, relative to the tree of `source`) is not taken from that source: the profile's
+    `exclude` (`excluded`), or the source's `reserved` path (the registry's directory, `registry.reserved`) or a path
+    below it. `reserved` is compared part by part, never as a pattern; a source without it reserves nothing."""
+    if excluded(name, source["exclude"]):
+        return True
+    reserved = source.get("reserved")
+    if reserved is None:
+        return False
+    kept = PurePosixPath(reserved).parts
+    return PurePosixPath(name).parts[:len(kept)] == kept
+
+
 def link_inside(name, target):
     """Whether the symlink `name` (a path relative to its tree) with the text `target` points inside that tree by
     its text: as the server checks it, protocol §upload (links.text_inside)."""
@@ -141,7 +154,7 @@ def snapshot_files(sources):
         prefix = "" if source["dest"] == "." else source["dest"].rstrip("/") + "/"
         with links.Tree(repo) as tree:
             for name in list_files(repo):
-                if excluded(name, source["exclude"]):
+                if source_excluded(name, source):
                     continue
                 info = tree.lstat(PurePosixPath(name).parts)  # a path below a link is not one of the tree
                 if info is not None and stat.S_ISREG(info.st_mode):
@@ -266,7 +279,7 @@ def refuse_secret(sources, secret):
             continue
         with links.Tree(repo) as tree:
             for name in list_files(repo):
-                if excluded(name, source["exclude"]):
+                if source_excluded(name, source):
                     continue
                 info = tree.lstat(PurePosixPath(name).parts)
                 if info is None:
@@ -282,7 +295,7 @@ def excluded_files(sources):
     hidden = set()
     for source in sources:
         prefix = "" if source["dest"] == "." else source["dest"].rstrip("/") + "/"
-        hidden.update(prefix + name for name in list_files(Path(source["repo"])) if excluded(name, source["exclude"]))
+        hidden.update(prefix + name for name in list_files(Path(source["repo"])) if source_excluded(name, source))
     return hidden
 
 
@@ -372,7 +385,7 @@ def build_snapshot(sources, target, max_mib, secret=None, origins=None):
             count = 0
             with links.Tree(repo) as tree:
                 for name in list_files(repo):
-                    if excluded(name, source["exclude"]):
+                    if source_excluded(name, source):
                         continue
                     parts = PurePosixPath(name).parts
                     info = tree.lstat(parts)

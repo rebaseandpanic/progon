@@ -10,6 +10,7 @@ import re
 import tomllib
 from pathlib import Path
 
+from . import registry
 from .errors import ProgonError
 
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,62}$")
@@ -354,7 +355,11 @@ def load_profile(file, kind):
             check.fail(key + ".dest", "duplicate destination %r" % dest)
         dests.add(dest)
         excludes = check.strings(item.get("exclude", []), key + ".exclude")
-        sources.append({"repo": (root / repo).resolve(), "dest": dest, "exclude": excludes})
+        source = {"repo": (root / repo).resolve(), "dest": dest, "exclude": excludes}
+        reserved = registry.reserved(file.parent, source["repo"])
+        if reserved is not None:
+            source["reserved"] = reserved  # the registry's directory in this tree: never in a snapshot nor a diff
+        sources.append(source)
 
     snapshot = check.table(data.get("snapshot", {}), "snapshot")
     check.keys(snapshot, {"max_mib"}, "snapshot")

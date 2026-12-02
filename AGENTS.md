@@ -21,7 +21,8 @@ separately and released with tags `client-vX.Y.Z` and `server-vX.Y.Z`.
   generated runner script), `server` (protocol client: transport, VM choice,
   grant calls), `orchestrate` (the run flow), `live`, `model` (normalized
   results), `summary`, `store` (run directories), `baseline`, `since`,
-  `targets`, `estimate`, `group` (split runs), `state`, `policy`, `reach`,
+  `targets`, `estimate`, `group` (split runs), `state`, `registry` (accepted
+  mutants), `policy`, `reach`,
   `diagnostics`, `errors`, `help`, `install` (how progon runs: pyz, package,
   checkout, and how each updates).
 - `client/progon/adapters/` — one module per test stack or mutation tool,
