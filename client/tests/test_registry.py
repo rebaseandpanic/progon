@@ -151,6 +151,23 @@ class UsableTest(RegistryCase):
         self.assertEqual(self.apply(add=[entry(3)], profile=nested / "demo.toml")["written"], True)
         status, entries = registry.load(nested / "accepted" / "demo.json")
         self.assertEqual((status, [e["id"] for e in entries]), (registry.VALID, ["r000003"]))
+        # repositories whose names end with a space or an X: the registry is written inside each
+        for name in ("ends with a space ", "endsX"):
+            with self.subTest(repository=name):
+                other = self.root / name
+                (other / "conf").mkdir(parents=True)
+                subprocess.run(["git", "init", "-q", str(other)], check=True)
+                (other / "conf" / "demo.toml").write_text("schema = 1\n")
+                registry.apply(other / "conf" / "demo.toml", "demo", add=[entry(4)], cwd=other)
+                status, entries = registry.load(other / "conf" / "accepted" / "demo.json")
+                self.assertEqual((status, [e["id"] for e in entries]), (registry.VALID, ["r000004"]))
+        # a project of 227 characters: its registry's name, and the temporary file's beside it, fit in a file name
+        # of 255 bytes, so it is written
+        if os.pathconf(self.accepted, "PC_NAME_MAX") == 255:
+            project = "p" * 227
+            registry.apply(self.profile, project, add=[entry(5)], cwd=self.repo)
+            status, entries = registry.load(self.accepted / (project + ".json"))
+            self.assertEqual((status, [e["id"] for e in entries]), (registry.VALID, ["r000005"]))
 
     def test_an_unusable_registry_is_not_written_over(self):
         def with_fingerprint(fingerprint):
