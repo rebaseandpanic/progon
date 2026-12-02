@@ -53,9 +53,9 @@ _LINE_END = re.compile(r"\r\n|\r|\n")  # the line ends `ast` counts lines by
 Span = namedtuple("Span", "start end")
 # A change the tool gives as a diff hunk: the original line numbers (1-based) the hunk changes.
 Hunk = namedtuple("Hunk", "changed")
-# A binding area: its kind, its text, its first and last line in the file, its path (Python functions; else None) and
-# the function's name (else None).
-Area = namedtuple("Area", "kind text first last path name")
+# A binding area: its kind, its text, its first and last line in the file, its path (Python functions; else None), the
+# function's name (else None) and the digest of its text, taken once.
+Area = namedtuple("Area", "kind text first last path name digest")
 
 
 def digest(text):
@@ -86,7 +86,8 @@ class Source:
         if start < len(text) or not text:
             self.lines.append(text[start:])
             self.ends.append("")
-        self._functions = None  # (parsed, [Area]) of the top-level functions, when asked for
+        self._functions = None  # (parsed, [Area], [twinned]) of the top-level functions, when asked for
+        self._file = None  # the Area of the whole file, when asked for
 
     def _joined(self, first, last):
         """Lines `first` to `last` (1-based, inclusive), with the ends between them, without the last one's."""
@@ -125,22 +126,21 @@ class Source:
     def area(self, first, last, python=False):
         """The binding area of a change over lines `first` to `last`: an Area, or None when there is none."""
         if not python:
-            return Area(FILE, self.text, 1, len(self.lines), None, None)
-        parsed, functions = self._python_functions()
+            return self._whole()
+        parsed, functions, twinned = self._python_functions()
         if not parsed:
             return None
-        around = None
-        for function in functions:
+        for function, twin in zip(functions, twinned):
             if function.first <= first <= function.last or function.first <= last <= function.last:
                 if function.first <= first and last <= function.last:
-                    around = function
+                    return None if twin else function  # a twin: the record could not tell the two apart
                 break  # functions do not overlap: a change starting or ending in this one is in no other
-        if around is None:
-            return Area(FILE, self.text, 1, len(self.lines), None, None)
-        if any(other is not around and other.text == around.text and other.path == around.path
-               for other in functions):
-            return None  # a twin: the record could not tell the two apart
-        return around
+        return self._whole()
+
+    def _whole(self):
+        if self._file is None:
+            self._file = Area(FILE, self.text, 1, len(self.lines), None, None, digest(self.text))
+        return self._file
 
     def _python_functions(self):
         if self._functions is None:
@@ -149,15 +149,20 @@ class Source:
                     warnings.simplefilter("ignore")  # SyntaxWarning of the project's code is not progon's to print
                     tree = ast.parse(self.text)
             except (SyntaxError, ValueError, RecursionError, MemoryError):
-                self._functions = (False, [])
+                self._functions = (False, [], [])
             else:
                 ats = self._decorator_signs()
                 if ats is None:
-                    self._functions = (False, [])
+                    self._functions = (False, [], [])
                 else:
                     found = []
                     self._collect(tree.body, (), found, ats)
-                    self._functions = (True, found)
+                    # twins: functions of one text and one path, found once for the file
+                    keys = [(function.digest, repr(function.path)) for function in found]
+                    counts = {}
+                    for key in keys:
+                        counts[key] = counts.get(key, 0) + 1
+                    self._functions = (True, found, [counts[key] > 1 for key in keys])
         return self._functions
 
     def _decorator_signs(self):
@@ -181,8 +186,8 @@ class Source:
                     # the last `@` before the first decorator's expression is that decorator's own
                     at = bisect.bisect_left(ats, (expression.lineno, expression.col_offset)) - 1
                     first = ats[at][0] if at >= 0 else expression.lineno
-                found.append(Area(FUNCTION, self._joined(first, node.end_lineno), first, node.end_lineno,
-                                  list(path), node.name))
+                text = self._joined(first, node.end_lineno)
+                found.append(Area(FUNCTION, text, first, node.end_lineno, list(path), node.name, digest(text)))
                 continue  # what lies inside a function is that function's
             for branch, body, case in _branches(node):
                 header = self._header(node) + (self._case(case) if case is not None else [])
@@ -336,7 +341,7 @@ def fingerprint(snapshot, file, change, replacement, mutator, scope=None, python
         position = {"line": first - area.first, "whole_lines": True}
     else:
         position = {"line": first - area.first, "start": change.start[1], "end": change.end[1]}
-    found_area = {"kind": area.kind, "digest": digest(area.text)}
+    found_area = {"kind": area.kind, "digest": area.digest}
     if area.path is not None:
         found_area["path"] = area.path
     return {"format": FORMAT, "scope": scope, "mutator": mutator, "area": found_area, "position": position,

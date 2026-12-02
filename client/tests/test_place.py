@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from progon.adapters import place
 from progon.adapters.place import Hunk, Snapshot, Span
@@ -218,6 +219,20 @@ class AreaTest(SnapshotCase):
     def test_not_python_is_the_file(self):
         text = "def f(x):\n    return x + 1\n"
         self.assertEqual(self.area(text, "x + 1", python=False).kind, "file")
+
+    def test_the_area_text_is_digested_once_per_file(self):
+        text = "def f(x):\n    return x + 1 - 2\n\n\ndef f2(x):\n    return x + 1 - 2\n"
+        snap = self.snapshot({FILE: text})
+        with mock.patch.object(place, "digest", wraps=place.digest) as counted:
+            for needle, occurrence in (("x + 1", 0), ("1 - 2", 0), ("x + 1", 1)):
+                self.assertIsNotNone(place.fingerprint(snap, FILE, span_of(text, needle, occurrence), "y", "M",
+                                                       python=True))
+            for needle in ("x + 1", "1 - 2"):
+                self.assertIsNotNone(place.fingerprint(snap, FILE, span_of(text, needle), "y", "M"))
+        hashed = [call.args[0] for call in counted.call_args_list]
+        # each function's text and the file's once, however many mutants lie in them
+        self.assertEqual(sorted(hashed), sorted(["def f(x):\n    return x + 1 - 2", "def f2(x):\n    return x + 1 - 2",
+                                                 text]))
 
     def test_no_area(self):
         twin_classes = ("class A:\n    def m(self):\n        return 1 + 1\n\n\n"
