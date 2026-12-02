@@ -367,6 +367,20 @@ class MultiplicityAndHandleTest(unittest.TestCase):
         self.assertEqual(hashlib.sha256(b"\x002644").hexdigest()[:8], "0676ef6f")
         found = acceptance.handles([(None, "2082"), (None, "2644")])
         self.assertEqual(found, {(None, "2082"): "0676efa", (None, "2644"): "0676ef6"})
+        # beside a third key whose hash sorts before both (01773bb0...): the pair still tells itself apart
+        self.assertEqual(hashlib.sha256(b"\x0017").hexdigest()[:8], "01773bb0")
+        self.assertEqual(acceptance.handles([(None, "2082"), (None, "2644"), (None, "17")]),
+                         {(None, "2082"): "0676efa", (None, "2644"): "0676ef6", (None, "17"): "01773b"})
+        # digits shared after a first one that differs tell nothing apart: 411db881... and 711db885...
+        self.assertEqual(hashlib.sha256(b"\x001776").hexdigest()[:8], "411db881")
+        self.assertEqual(hashlib.sha256(b"\x004463").hexdigest()[:8], "711db885")
+        self.assertEqual(acceptance.handles([(None, "1776"), (None, "4463")]),
+                         {(None, "1776"): "411db8", (None, "4463"): "711db8"})
+        # seven digits in common (0cd76024... and 0cd76022...): eight digits each, no more
+        self.assertEqual(hashlib.sha256(b"\x0010006").hexdigest()[:10], "0cd7602411")
+        self.assertEqual(hashlib.sha256(b"\x0024094").hexdigest()[:10], "0cd760220a")
+        self.assertEqual(acceptance.handles([(None, "10006"), (None, "24094")]),
+                         {(None, "10006"): "0cd76024", (None, "24094"): "0cd76022"})
 
 
 class FinishedTest(unittest.TestCase):
