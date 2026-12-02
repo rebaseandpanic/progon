@@ -3,6 +3,7 @@
 The write tests use a real git repository, real `flock` and real processes; without git they are skipped.
 """
 
+import copy
 import errno
 import fcntl
 import json
@@ -23,11 +24,22 @@ from progon.registry import RegistryError
 ROOT = str(Path(progon.__file__).resolve().parent.parent)
 
 
+# A whole fingerprint as `acceptance.canonical` makes it, written out.
+FINGERPRINT = {
+    "format": 1, "kind": "mutation", "tool": "mutmut", "workdir": "", "file": "calc/core.py",
+    "source": {"dest": "", "repo": "..", "name": "calc/core.py"},
+    "place": {"format": 1, "scope": None, "mutator": "Boundary",
+              "area": {"kind": "function", "digest": "sha256:" + "ab" * 32, "path": []},
+              "position": {"line": 1, "start": 8, "end": 14}, "fragment": "v > hi", "gaps": [],
+              "replacement": "v >= hi", "tree": "calc/core.py"},
+}
+
+
 def entry(number, file="calc/core.py", line=3, reason="equivalent: the value is never negative"):
     return {
         "id": "r%06x" % number,
         "digest": "sha256:" + "%064x" % number,
-        "fingerprint": {"format": 1, "area": {"kind": "function", "digest": "sha256:" + "ab" * 32}},
+        "fingerprint": copy.deepcopy(FINGERPRINT),
         "readable": {"file": file, "line": line, "source": "v > hi", "replacement": "v >= hi", "mutator": "Boundary"},
         "reason": reason,
         "run": "demo-mutation-20261202-090000-abcd",
@@ -107,10 +119,20 @@ class UsableTest(RegistryCase):
         self.assertNotIn(b"://", written)
 
     def test_an_unusable_registry_is_not_written_over(self):
+        def with_fingerprint(fingerprint):
+            return json.dumps({"format": 1, "entries": [dict(entry(1), fingerprint=fingerprint)]}).encode()
+
+        incomplete = copy.deepcopy(FINGERPRINT)
+        del incomplete["place"]["replacement"]
         cases = [("not UTF-8", b"\xff\xfe{}", registry.UNREADABLE),
                  ("not JSON", b"{format: 1", registry.INVALID),
                  ("not a registry", b'{"format": 1, "entries": [{"id": "r1"}]}', registry.INVALID),
-                 ("another format", b'{"format": 2, "entries": []}', registry.UNKNOWN_FORMAT)]
+                 ("another format", b'{"format": 2, "entries": []}', registry.UNKNOWN_FORMAT),
+                 ("a format that is true", b'{"format": true, "entries": []}', registry.INVALID),
+                 ("a format that is 1.0", b'{"format": 1.0, "entries": []}', registry.INVALID),
+                 ("a format that is text", b'{"format": "1", "entries": []}', registry.INVALID),
+                 ("an entry with an empty fingerprint", with_fingerprint({}), registry.INVALID),
+                 ("an entry whose fingerprint has no replacement", with_fingerprint(incomplete), registry.INVALID)]
         self.accepted.mkdir()
         for name, data, status in cases:
             with self.subTest(name):
@@ -194,13 +216,14 @@ def blocked_on(test, directory, pids, timeout=60):
         time.sleep(0.01)
 
 
-# argv: checkout, repository, profile, entry number. Exit 3 on a refusal.
+# argv: checkout, repository, profile, entry number, fingerprint (JSON). Exit 3 on a refusal.
 WRITER = """
+import json
 import sys
 sys.path.insert(0, sys.argv[1])
 from progon import registry
 number = int(sys.argv[4])
-entry = {"id": "r%06x" % number, "digest": "sha256:" + "%064x" % number, "fingerprint": {"format": 1},
+entry = {"id": "r%06x" % number, "digest": "sha256:" + "%064x" % number, "fingerprint": json.loads(sys.argv[5]),
          "readable": {"file": "calc/core.py", "line": number, "source": "a", "replacement": "b", "mutator": "M"},
          "reason": "equivalent", "run": "demo-mutation-x", "date": "2026-12-02T09:00:00Z"}
 try:
@@ -228,7 +251,8 @@ class HeldLockCase(RegistryCase):
 
     def writers(self, numbers):
         return [subprocess.Popen([sys.executable, "-I", "-c", WRITER, ROOT, str(self.repo), str(self.profile),
-                                  str(n)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT) for n in numbers]
+                                  str(n), json.dumps(FINGERPRINT)], stdout=subprocess.PIPE,
+                                 stderr=subprocess.STDOUT) for n in numbers]
 
 
 class ConcurrentWriteTest(HeldLockCase):

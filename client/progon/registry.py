@@ -29,6 +29,7 @@ import stat
 import subprocess
 from pathlib import PurePosixPath
 
+from . import acceptance
 from .errors import UsageError
 
 DIRECTORY = "accepted"  # the registry's directory, next to the profile
@@ -83,8 +84,8 @@ def entry_problem(entry):
         return "an entry's id must be `r` and hex digits"
     if not isinstance(entry["digest"], str) or not DIGEST_RE.match(entry["digest"]):
         return "entry %s: the digest must be sha256:<64 hex digits>" % entry["id"]
-    if not isinstance(entry["fingerprint"], dict):
-        return "entry %s: the fingerprint must be an object" % entry["id"]
+    if not acceptance.complete_form(entry["fingerprint"]):
+        return "entry %s: the fingerprint must be a whole fingerprint of format %d" % (entry["id"], acceptance.FORMAT)
     readable = entry["readable"]
     if not isinstance(readable, dict) or set(readable) != READABLE_KEYS:
         return "entry %s: readable must have exactly the keys %s" % (entry["id"], ", ".join(sorted(READABLE_KEYS)))
@@ -120,9 +121,11 @@ def parse(data):
         return INVALID, []
     if not isinstance(document, dict) or "format" not in document:
         return INVALID, []
-    if document["format"] != FORMAT:
-        valid_number = isinstance(document["format"], int) and not isinstance(document["format"], bool)
-        return (UNKNOWN_FORMAT if valid_number else INVALID), []
+    found = document["format"]
+    if not isinstance(found, int) or isinstance(found, bool):
+        return INVALID, []  # `true` and `1.0` equal 1 in Python: the type is checked first
+    if found != FORMAT:
+        return UNKNOWN_FORMAT, []
     entries = document.get("entries")
     if set(document) != {"format", "entries"} or not isinstance(entries, list):
         return INVALID, []
