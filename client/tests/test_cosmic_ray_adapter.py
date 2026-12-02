@@ -176,6 +176,17 @@ class FingerprintOfAMutantTest(unittest.TestCase):
         self.assertEqual({j: operators[1][j] for j in both}, {j: operators[0][j] for j in both})
         self.assertFalse([name for name in operators[1].values() if name.endswith('"{}"')])
         self.assertEqual({j: prints[1][j] for j in common}, {j: prints[0][j] for j in common})
+        # a session without the column of the scope (SESSION_SCHEMA does not need it): the same mutants, no scope
+        bare = self.root / "bare.sqlite"
+        shutil.copyfile(FIXTURES / "cosmic-ray" / "cosmic-ray-session.sqlite", bare)
+        connection = sqlite3.connect(bare)
+        connection.execute("ALTER TABLE mutation_specs DROP COLUMN definition_name")
+        connection.commit()
+        connection.close()
+        without, _ = read_session(bare, "lib/")
+        self.assertEqual([(m["id"], m["status"]) for m in without], [(m["id"], m["status"]) for m in kept])
+        self.assertEqual({m["_place"]["scope"] for m in without if "_place" in m}, {None})
+        self.assertTrue([m for m in without if "_place" in m])
 
     def test_a_removed_line_is_an_empty_replacement_and_an_empty_line_in_its_place_has_none(self):
         snapshot = self.snapshot()
@@ -212,6 +223,20 @@ class FingerprintOfAMutantTest(unittest.TestCase):
         self.assertNotIn("path", found["area"])
         self.assertEqual((found["fragment"], found["replacement"], found["position"]),
                          ("LIMIT = 10", "LIMIT = 11", {"line": 32, "whole_lines": True}))
+        # an empty scope is none the tool knows: null, as with no definition_name (adapters.md, the fingerprint)
+        for name, extra in (("no definition_name", {}), ("an empty one", {"definition_name": ""})):
+            with self.subTest(name):
+                item = {"job_id": "j1", "mutations": [dict({
+                    "module_path": "calc/core.py", "operator_name": "core/Op", "occurrence": 0, "start_pos": [33, 8],
+                    "operator_args": {}}, **extra)]}
+                result = {"worker_outcome": "normal", "test_outcome": "survived", "output": "",
+                          "diff": "--- mutation diff ---\n--- a/calc/core.py\n+++ b/calc/core.py\n@@ -33,1 +33,1 @@\n"
+                                  "-LIMIT = 10\n+LIMIT = 11"}
+                dump = self.root / "dump.jsonl"
+                dump.write_text(json.dumps([item, result]) + "\n")
+                mutants, _ = parse_dump(dump, "lib/")
+                [mutant] = self.fingerprinted(mutants, snapshot)
+                self.assertIsNone(mutant["fingerprint"]["scope"])
 
     def test_a_hunk_of_two_changed_pieces_is_whole_with_its_gap_and_two_hunks_have_none(self):
         snapshot = self.snapshot()
@@ -237,7 +262,9 @@ class FingerprintOfAMutantTest(unittest.TestCase):
                 ("a removal, a line, then an addition",
                  "@@ -11,2 +11,2 @@\n-        return 1\n     if v < 0:\n+    if v <= 0:", [11, 15]),
                 ("an addition, a line, then a removal",
-                 "@@ -11,2 +11,2 @@\n+        return 0\n         return 1\n-    if v < 0:", [12, 4])):
+                 "@@ -11,2 +11,2 @@\n+        return 0\n         return 1\n-    if v < 0:", [12, 4]),
+                ("a line of no unified diff's prefix",
+                 "@@ -11,2 +11,2 @@\n-        return 1\n+        return 2\nX    if v < 0:", [11, 15])):
             with self.subTest(name):
                 self.assertIsNone(self.one(head + diff, start, snapshot))
 
