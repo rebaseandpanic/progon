@@ -246,6 +246,28 @@ the parts' common value when they agree (all `counter`, all `none`), else `parti
 over the parts that know them, unknown when a part has only a counter; `done` the sum of the counters'; M the sum when
 every part knows its M.
 
+### Run context
+
+A mutation run writes what its mutants are matched in, so that matching uses the run's own context and not the
+profile as it is later. `plan.json` of the run has `context`:
+
+| Key | What it is |
+|---|---|
+| `format` | the form of the context (1) |
+| `project`, `kind` | the run's project and kind |
+| `profile` | the profile's absolute path |
+| `workdir` | the kind's working directory, as the profile gives it |
+| `mode` | how the run chose its mutants: `diff`, `full` or `targets` |
+| `tool` | the mutation adapter |
+| `sources` | the profile's sources: `[{index, dest, repo, exclude}]`, `repo` relative to the profile's directory (never an absolute path or a URL) |
+| `group` | the split group's id for a part, else `null` |
+
+`snapshot-files.json` in the run's directory is the snapshot's content: for each entry (a file or a link), by its path
+from the snapshot's root (POSIX, with its source's `dest`), the list of `[index of the source, name inside that
+source]` that put it there, in the order of copying; two items or more are a path a later source wrote over. The
+source of a file is the one that copied it, never the one with the longest `dest`. A run of another kind, or of an
+earlier progon, has neither and reads as before.
+
 ## Stages
 
 `name` is one of, in the order of a run: `config`, `profile`, `snapshot`,

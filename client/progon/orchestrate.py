@@ -64,7 +64,8 @@ def prepare(config, profile, adapter, selection, run_options, run_id=None, group
     run_dir = store.create_run_dir(config.runs_dir, run_id)
     try:
         src = run_dir / "src"
-        snapshot_meta = build_snapshot(profile.sources, src, profile.max_snapshot_mib, secret)
+        origins = {} if adapter.kind == "mutation" else None
+        snapshot_meta = build_snapshot(profile.sources, src, profile.max_snapshot_mib, secret, origins=origins)
         tooling = src / script.SCRIPT_DIR
         if tooling.exists():
             raise ProgonError("snapshot", "the snapshot already contains %s/; progon needs that path" % script.SCRIPT_DIR)
@@ -156,6 +157,9 @@ def prepare(config, profile, adapter, selection, run_options, run_id=None, group
             plan["group"] = group
         if run_options.get("work"):
             plan["work"] = run_options["work"]  # the weight of the units: the next run's time estimate (progon.estimate)
+        if origins is not None:
+            plan["context"] = run_context(profile, adapter, selection, group)
+            store.write_json(run_dir / SNAPSHOT_FILES, origins)
         store.write_json(run_dir / "plan.json", plan)
         store.update_state(run_dir, status="prepared")
         return run_dir
@@ -164,6 +168,24 @@ def prepare(config, profile, adapter, selection, run_options, run_id=None, group
         if not (run_dir / "plan.json").exists():
             store.remove_tree(run_dir)
         raise
+
+
+CONTEXT_FORMAT = 1  # the form of a plan's `context`
+SNAPSHOT_FILES = "snapshot-files.json"  # which source put each entry of the snapshot (build_snapshot's origins)
+
+
+def run_context(profile, adapter, selection, group=None):
+    """What a mutation run's mutants are matched in (`plan["context"]`, client/docs/model.md "Run context"): the
+    project, the kind, the profile's absolute path, the working directory, the run's mode, the tool and the sources,
+    each repository relative to the profile's directory (never an absolute path or a URL)."""
+    profile_file = Path(profile.file).resolve()
+    sources = [{"index": index, "dest": source["dest"],
+                "repo": Path(os.path.relpath(source["repo"], profile_file.parent)).as_posix(),
+                "exclude": list(source["exclude"])}
+               for index, source in enumerate(profile.sources)]
+    return {"format": CONTEXT_FORMAT, "project": profile.project, "kind": profile.kind, "profile": str(profile_file),
+            "workdir": profile.workdir, "mode": selection.get("mode"), "tool": adapter.name, "sources": sources,
+            "group": group["id"] if group else None}
 
 
 def build_spec(config, profile, run_id):

@@ -340,8 +340,12 @@ def _refuse_secret_in_bundle(repo, bundle, secret):
         secret.refuse("cannot be checked against %s (git rev-list exited %d)" % (where, code), HISTORY_ADVICE)
 
 
-def build_snapshot(sources, target, max_mib, secret=None):
+def build_snapshot(sources, target, max_mib, secret=None, origins=None):
     """Copy every source into `target`. Returns metadata: per-repo state, file count and bytes.
+
+    `origins`, when a dict, gets which source put each entry (a file or a link) of the snapshot there:
+    {snapshot path (POSIX, with the source's `dest`): [[index of the source, its name in the source], ...]} in the
+    order of copying; more than one item is a path a later source wrote over.
 
     A source is read from its root without following a link (links.Tree): a path below a link is no file of the
     tree, as git sees it. Each file is opened without following a symlink and copied from that descriptor, after its
@@ -359,7 +363,7 @@ def build_snapshot(sources, target, max_mib, secret=None):
     total_files = 0
     repos = []
     with _Output(target) as out:
-        for source in sources:
+        for index, source in enumerate(sources):
             repo = Path(source["repo"])
             if not _inside_work_tree(repo):
                 raise ProgonError("snapshot", "%s is not inside a git working tree" % repo)
@@ -382,6 +386,7 @@ def build_snapshot(sources, target, max_mib, secret=None):
                             raise ProgonError("snapshot", "snapshot exceeds snapshot.max_mib=%d (at %s/%s)"
                                               % (max_mib, repo, name))
                         out.link(dest + parts, text, repo, name)
+                        _origin(origins, dest + parts, index, name)
                         count += 1
                         continue
                     if not stat.S_ISREG(info.st_mode):
@@ -394,6 +399,7 @@ def build_snapshot(sources, target, max_mib, secret=None):
                     out.refuse_link_at(into, dest + parts, repo, name)
                     copy_checked(parts[-1], parts[-1], secret, "is the file %s of the source tree %s" % (name, repo),
                                  dir_fd=tree.directory(parts[:-1]), dst_dir_fd=into)
+                    _origin(origins, dest + parts, index, name)
                     count += 1
             total_files += count
             repos.append({"path": str(repo), "dest": source["dest"], "head": state["head"], "dirty": state["dirty"],
@@ -408,6 +414,11 @@ def build_snapshot(sources, target, max_mib, secret=None):
         raise ProgonError("config", "the symlink %s -> %s of the snapshot points outside it through a link of "
                           "another source; give the sources destinations that do not meet so" % out)
     return {"repositories": repos, "files": total_files, "bytes": total_bytes}
+
+
+def _origin(origins, parts, index, name):
+    if origins is not None:
+        origins.setdefault("/".join(parts), []).append([index, name])
 
 
 class _Output:

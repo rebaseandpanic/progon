@@ -522,6 +522,45 @@ class RunThroughTheCommandLineTest(ModeCase):
         self.assertEqual((plan["selection"]["lines"], plan["selection"].get("since")), ({"calc/calc.go": [[15, 23]]},
                                                                                        None))
 
+    def test_a_mutation_run_writes_its_context(self):
+        # row 7: the real preparation writes what the run's mutants are matched in
+        from progon import store
+        self.sample("gomutants")
+        self.feature("gomutants")
+        expected = {"format": 1, "project": "demo", "kind": "mutation", "profile": str(self.profile.resolve()),
+                    "workdir": ".", "tool": "gomutants", "group": None,
+                    "sources": [{"index": 0, "dest": ".", "repo": "repo", "exclude": []}]}
+        for args, mode in (((), "diff"), (("--full",), "full"), (("./calc",), "targets")):
+            with self.subTest(mode=mode):
+                _, plan, _ = self.run_plan(*args)
+                self.assertEqual(plan["context"], dict(expected, mode=mode))
+                files = store.read_json(self.started[-1] / "snapshot-files.json")
+                self.assertEqual(files["calc/calc.go"], [[0, "calc/calc.go"]])
+
+    def test_each_part_of_a_split_has_its_context_and_its_group(self):
+        from progon import store
+        self.sample("gomutants")
+        self.feature("gomutants")
+        background = []
+        with mock.patch("progon.orchestrate.start_background", side_effect=lambda config, run_dir:
+                        background.append(run_dir)):
+            code, _, err = self.run_("--background", "--split", "2", "./calc", "./shape")
+        self.assertEqual((code, err, len(background)), (0, "", 2))
+        plans = [store.read_json(run_dir / "plan.json") for run_dir in background]
+        self.assertEqual(len({plan["group"]["id"] for plan in plans}), 1)
+        for plan in plans:
+            self.assertEqual((plan["context"]["group"], plan["context"]["mode"], plan["context"]["tool"]),
+                             (plan["group"]["id"], "targets", "gomutants"))
+            self.assertTrue((Path(plan["context"]["profile"])).is_absolute())
+
+    def test_a_run_of_another_kind_has_no_context(self):
+        from progon import store
+        self.sample("gomutants")
+        code, _, err = self.main("demo", "unit")
+        self.assertEqual((code, err), (0, ""))
+        self.assertNotIn("context", store.read_json(self.started[-1] / "plan.json"))
+        self.assertFalse((self.started[-1] / "snapshot-files.json").exists())
+
     def test_targets_of_other_tools_are_taken_exactly(self):
         for adapter, target, expected in (("stryker-js", "src/numbers.js", ["src/numbers.js"]),
                                           ("mutmut", "calc.core.x_sign*", ["calc.core.x_sign*"])):

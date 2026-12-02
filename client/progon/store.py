@@ -1,7 +1,8 @@
 """Local run directories.
 
 Each run lives in `<home>/runs/<run-id>/`:
-  plan.json      what the supervisor executes (no secrets)
+  plan.json      what the supervisor executes (no secrets); a mutation run's `context` (client/docs/model.md)
+  snapshot-files.json  a mutation run's snapshot: which source put each entry there (client/docs/model.md)
   state.json     prepared / starting / running / finished, pid and its start time, exit code, timestamps
   state.lock     serializes the writers of state.json (the starting client and the supervisor)
   progress.log   progress lines of a background run

@@ -64,6 +64,25 @@ class SnapshotTest(unittest.TestCase):
         self.assertEqual(files_under(self.directory / "snap"), ["compose.yml", "projects/service/main.go"])
         self.assertEqual([r["dirty"] for r in meta["repositories"]], [False, False])
 
+    def test_origins_name_the_source_that_copied_each_entry(self):
+        # row 6: nested destinations; the longer `dest` does not make a file its source's
+        outer = self.make_repo("outer", {"a.py": "a", "x/m.py": "outer m", "x/k.py": "k"})
+        inner = self.make_repo("inner", {"n.py": "n", "m.py": "inner m"})
+        os.symlink("n.py", inner / "link.py")
+        git(inner, "add", "-A")
+        git(inner, "commit", "-qm", "link")
+        origins = {}
+        build_snapshot([{"repo": outer, "dest": "lib", "exclude": []},
+                        {"repo": inner, "dest": "lib/x", "exclude": []}], self.directory / "snap", 10, origins=origins)
+        self.assertEqual(origins, {
+            "lib/a.py": [[0, "a.py"]],
+            "lib/x/k.py": [[0, "x/k.py"]],  # under the longer dest, put there by the outer source
+            "lib/x/n.py": [[1, "n.py"]],
+            "lib/x/link.py": [[1, "link.py"]],  # a link is an entry of its source too
+            "lib/x/m.py": [[0, "x/m.py"], [1, "m.py"]],  # written over: both, in the order of copying
+        })
+        self.assertEqual((self.directory / "snap" / "lib/x/m.py").read_text(), "inner m")
+
     def test_subdirectory_of_a_repository(self):
         repo = self.make_repo("mono", {"top.txt": "t", "svc/main.go": "m", "svc/sub/x.go": "x"})
         meta = build_snapshot([{"repo": repo / "svc", "dest": ".", "exclude": []}], self.directory / "snap", 10)
