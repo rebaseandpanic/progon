@@ -399,6 +399,10 @@ class GroupCountsTest(unittest.TestCase):
             self.assertNotIn("no mutation results", out)
             self.assertIn("none", out)
         self.assertIn("none", self.show("--survived", "--new"))
+        # data that is not complete says so first, and an empty list then is never "no survivors"
+        out = self.show("--survived")
+        self.assertIn("data incomplete: none", out.splitlines())
+        self.assertNotIn("no survivors", out)
 
     def test_infra_json_of_a_group_is_an_object_per_part(self):
         import json
