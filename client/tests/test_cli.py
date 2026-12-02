@@ -1498,6 +1498,12 @@ class ShowNewAcceptedTest(ShowSurvivedCase):
         self.assertEqual(document["nothing_to_compare"][0]["acceptance"]["mark"], {"status": "killed", "run": "demo-k"})
         self.assertEqual(document["acceptance"]["accepted"], 1)
         self.assertEqual((document["acceptance"]["registry"], document["warnings"]), (str(self.registry), []))
+        # a file no survivor is in: nothing in total, no class, no counter
+        self.assertIn("0 new survivor(s) compared with demo-a (0 in total, 0 known, 0 with nothing to compare)",
+                      self.lines("demo-b", "--survived", "--new", "io.py"))
+        document = self.document("demo-b", "--survived", "--new", "io.py")
+        self.assertEqual((document["mutants"], document["known"], document["nothing_to_compare"]), ([], [], []))
+        self.assertEqual((document["acceptance"]["survived"], document["acceptance"]["accepted"]), (0, 0))
         # an accepted survivor that is new is not listed either, a NoCoverage one is; `<file>` narrows the counters
         self.write(self.entry_of(6))
         self.add_run("demo-c", [self.mutant(8, "Killed")])
@@ -1616,6 +1622,18 @@ class ShowNewAcceptedTest(ShowSurvivedCase):
         self.assertIn("known with a history mark (1):", lines)
         self.assertFalse([l for l in lines if l.startswith("  %s " % literal_handle(2, 3))])  # known, no mark
         self.assertEqual(lines[-1], self.HINT % "demo-g")
+        # the group's text names the previous group with the classes of every survivor; its JSON has its own keys
+        self.assertEqual([l for l in lines if " new survivor(s) compared with " in l],
+                         ["1 new survivor(s) compared with demo-pg (3 in total, 2 known, 0 with nothing to compare)"])
+        self.assertEqual((whole["group_id"], [row["run_id"] for row in whole["parts"]]),
+                         ("demo-g", ["demo-g-p1", "demo-g-p2"]))
+        # a file no survivor is in: nothing in total, no class, no counter
+        narrowed = self.lines("demo-g", "--survived", "--new", "io.py")
+        self.assertIn("0 new survivor(s) compared with demo-pg (0 in total, 0 known, 0 with nothing to compare)",
+                      narrowed)
+        document = self.document("demo-g", "--survived", "--new", "io.py")
+        self.assertEqual((document["mutants"], document["known"], document["nothing_to_compare"]), ([], [], []))
+        self.assertEqual((document["acceptance"]["survived"], document["acceptance"]["accepted"]), (0, 0))
 
     def test_a_group_with_a_lost_or_unknown_part_filters_nothing(self):
         self.write(self.entry_of(2))
