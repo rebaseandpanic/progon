@@ -600,6 +600,16 @@ class AcceptTest(AcceptCase):
         self.assertTrue(Path(out.split("registry: ", 1)[1].split("\n", 1)[0]).is_absolute(), out)
         self.assertIn("commit", out)
 
+    def test_a_reason_that_is_the_word_drop_is_a_reason_in_either_form(self):
+        self.add_run("demo-a", [self.mutant(1), self.mutant(2)])
+        for number, reason in ((1, ["--reason", "--drop"]), (2, ["--reason=--drop"])):
+            with self.subTest(reason=reason):
+                handle = self.handle("demo-a", "demo-a", number)
+                code, _, err = self.accept("demo-a", handle, *reason)
+                self.assertEqual((code, err), (0, ""))
+        self.assertEqual(sorted(e["reason"] for e in self.entries() if e["id"] != self.seed["id"]),
+                         ["--drop", "--drop"])
+
     def test_the_same_reason_again_changes_nothing(self):
         self.add_run("demo-a", [self.mutant(1)])
         handle = self.handle("demo-a", "demo-a", 1)
@@ -658,9 +668,12 @@ class AcceptRefusalTest(AcceptCase):
     def test_a_missing_or_empty_reason(self):
         self.add_run("demo-a", [self.mutant(1)])
         handle = self.handle("demo-a", "demo-a", 1)
-        for reason in ([], ["--reason", ""], ["--reason", "  "], ["--reason="]):
+        for reason in ([], ["--reason", ""], ["--reason", "  "], ["--reason="], ["--reason"]):
             with self.subTest(reason=reason):
                 self.refused(["demo-a", handle, *reason], [("--reason", "no-reason")])
+        with self.subTest("a --reason with no word after it, among refused handles: each named"):
+            self.refused(["demo-a", handle, "abcdefabcdef", "--reason"],
+                         [("--reason", "no-reason"), ("abcdefabcdef", "unknown")])
 
     def test_another_reason_for_an_accepted_mutant_names_its_entry(self):
         self.add_run("demo-a", [self.mutant(99)])

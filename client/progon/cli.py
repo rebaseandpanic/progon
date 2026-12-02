@@ -1102,16 +1102,16 @@ def _registry_refusal(exc, path, arguments, drop):
 
 
 def _accept_args(args):
-    """(ref, handles, reason or None, drop) of `accept` arguments: the run first, then handles and `--reason TEXT`;
-    or the run, `--drop` and handles or entry ids (`drop` True)."""
+    """(ref, handles, reason or None, drop) of `accept` arguments, read once from the left: the run first; `--drop`
+    right after it makes the rest handles or entry ids (`drop` True); else handles and `--reason TEXT` (its value is
+    the next word whatever it is, `--drop` too; a `--reason` with no word after it is no reason, refused with the
+    handles' refusals)."""
     if not args:
         raise UsageError("accept needs a run id, the handles of its survivors and --reason")
     ref, rest = args[0], args[1:]
     if ref.startswith("-"):
         raise UsageError("%s is an option, not a run or group id (ids never start with \"-\")" % ref)
-    if "--drop" in rest:
-        if rest[0] != "--drop":
-            raise UsageError("accept: --drop comes right after the run: accept <run> --drop <handle|entry id>...")
+    if rest[:1] == ["--drop"]:
         targets = rest[1:]
         if any(token.startswith("-") for token in targets):
             raise UsageError("accept --drop takes handles and entry ids only, no option (%s)"
@@ -1119,21 +1119,22 @@ def _accept_args(args):
         if not targets:
             raise UsageError("accept --drop needs the handles or entry ids to drop (progon help setup)")
         return ref, targets, None, True
-    handles, reason = [], None
+    handles, reason, given = [], None, False
     index = 0
     while index < len(rest):
         token = rest[index]
         name, equals, inline = token.partition("=")
         if name == "--reason":
-            if reason is not None:
+            if given:
                 raise UsageError("accept takes --reason once")
+            given = True
             if equals:
                 reason = inline
             elif index + 1 < len(rest):
                 index += 1
                 reason = rest[index]
-            else:
-                raise UsageError("--reason needs a text")
+        elif token == "--drop":
+            raise UsageError("accept: --drop comes right after the run: accept <run> --drop <handle|entry id>...")
         elif token.startswith("-"):
             raise UsageError("accept: unknown option %s (accept <run> <handle>... --reason TEXT)" % token)
         else:
