@@ -6,12 +6,56 @@ path of `accepted/` in that tree when the profile is loaded (`reserved`); the sn
 lies at that path (`snapshot.source_excluded`). The path is compared part by part, never as a pattern: `[` or `*` in
 a directory name are characters. The git history bundle (`git_history`) carries the committed history as it is, the
 registry's commits included.
+
+Format 1: `{"format": 1, "entries": [...]}`, each entry `{id, digest, fingerprint, readable: {file, line, source,
+replacement, mutator}, reason, run, date}`, ordered by (file, line, id) and written as sorted-key JSON, so the same
+entries are the same bytes whatever order they were added in. A registry that is there but cannot be read, is no
+registry of this form, or names another format is never written over (`load`).
+
+Only `apply` writes it, and only inside the git repository of the working directory: the profile's real path must
+lie in it, and `accepted/` is reached from the repository's root one directory at a time without following a link
+(a link on the way is refused with the paths). Under an exclusive `flock` of that directory it reads the registry,
+checks every change, writes a temporary file and replaces the registry from the same directory descriptor, after
+checking that the path still leads to that directory: what was checked is what is written.
 """
 
+import errno
+import fcntl
+import json
 import os
+import re
+import secrets
+import stat
+import subprocess
 from pathlib import PurePosixPath
 
+from .errors import UsageError
+
 DIRECTORY = "accepted"  # the registry's directory, next to the profile
+FORMAT = 1
+
+# What `load` finds at a registry's path.
+MISSING = "missing"  # nothing there: an empty registry
+VALID = "valid"
+UNREADABLE = "unreadable"  # not a regular file, not readable, or not UTF-8
+INVALID = "invalid"  # not JSON, or not a registry of this form
+UNKNOWN_FORMAT = "unknown format"  # a registry of another format
+USABLE = (MISSING, VALID)  # what can be read for its entries and written
+
+ENTRY_KEYS = frozenset(("id", "digest", "fingerprint", "readable", "reason", "run", "date"))
+READABLE_KEYS = frozenset(("file", "line", "source", "replacement", "mutator"))
+ID_RE = re.compile(r"^r[0-9a-f]+$")
+DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+URL_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
+
+
+class RegistryError(UsageError):
+    """A refused write: the registry is left as it was. `entry` is the registry's own entry the refusal is about (a
+    mutant already accepted with another reason), else None."""
+
+    def __init__(self, message, entry=None):
+        super().__init__(message)
+        self.entry = entry
 
 
 def path(profile_file, project):
@@ -29,3 +73,250 @@ def reserved(profile_dir, repo):
         return None
     relative = os.path.relpath(directory, tree)
     return DIRECTORY if relative == "." else str(PurePosixPath(*relative.split(os.sep), DIRECTORY))
+
+
+def entry_problem(entry):
+    """Why `entry` is no entry of format 1, or None when it is one."""
+    if not isinstance(entry, dict) or set(entry) != ENTRY_KEYS:
+        return "an entry must have exactly the keys %s" % ", ".join(sorted(ENTRY_KEYS))
+    if not isinstance(entry["id"], str) or not ID_RE.match(entry["id"]):
+        return "an entry's id must be `r` and hex digits"
+    if not isinstance(entry["digest"], str) or not DIGEST_RE.match(entry["digest"]):
+        return "entry %s: the digest must be sha256:<64 hex digits>" % entry["id"]
+    if not isinstance(entry["fingerprint"], dict):
+        return "entry %s: the fingerprint must be an object" % entry["id"]
+    readable = entry["readable"]
+    if not isinstance(readable, dict) or set(readable) != READABLE_KEYS:
+        return "entry %s: readable must have exactly the keys %s" % (entry["id"], ", ".join(sorted(READABLE_KEYS)))
+    file = readable["file"]
+    if (not isinstance(file, str) or not file or file.startswith("/") or URL_RE.match(file)
+            or ".." in PurePosixPath(file).parts):
+        return "entry %s: readable.file must be a relative path inside the run's tree" % entry["id"]
+    if not isinstance(readable["line"], int) or isinstance(readable["line"], bool) or readable["line"] < 1:
+        return "entry %s: readable.line must be a line number" % entry["id"]
+    for key in ("source", "replacement", "mutator"):
+        if not isinstance(readable[key], str):
+            return "entry %s: readable.%s must be a string" % (entry["id"], key)
+    if not isinstance(entry["reason"], str) or not entry["reason"].strip():
+        return "entry %s: the reason must be a non-empty string" % entry["id"]
+    run = entry["run"]
+    if not isinstance(run, str) or not run or "/" in run or URL_RE.match(run):
+        return "entry %s: run must be a run id" % entry["id"]
+    if not isinstance(entry["date"], str) or not entry["date"]:
+        return "entry %s: the date must be a string" % entry["id"]
+    return None
+
+
+def parse(data):
+    """(status, entries) of a registry's bytes: VALID with its entries, or UNREADABLE, INVALID or UNKNOWN_FORMAT with
+    none."""
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return UNREADABLE, []
+    try:
+        document = json.loads(text)
+    except ValueError:
+        return INVALID, []
+    if not isinstance(document, dict) or "format" not in document:
+        return INVALID, []
+    if document["format"] != FORMAT:
+        valid_number = isinstance(document["format"], int) and not isinstance(document["format"], bool)
+        return (UNKNOWN_FORMAT if valid_number else INVALID), []
+    entries = document.get("entries")
+    if set(document) != {"format", "entries"} or not isinstance(entries, list):
+        return INVALID, []
+    if any(entry_problem(entry) for entry in entries) or len({e["id"] for e in entries}) != len(entries):
+        return INVALID, []
+    return VALID, entries
+
+
+def load(file):
+    """(status, entries) of the registry at `file`, read as it is (`show`): MISSING and [] when nothing is there."""
+    try:
+        with open(file, "rb") as handle:
+            if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                return UNREADABLE, []
+            data = handle.read()
+    except FileNotFoundError:
+        return MISSING, []
+    except OSError:
+        return UNREADABLE, []
+    return parse(data)
+
+
+def _order(entry):
+    return entry["readable"]["file"], entry["readable"]["line"], entry["id"]
+
+
+def dump(entries):
+    """The bytes of a registry of `entries`: the same entries give the same bytes in any order."""
+    document = {"format": FORMAT, "entries": sorted(entries, key=_order)}
+    return (json.dumps(document, indent=2, sort_keys=True, ensure_ascii=False) + "\n").encode("utf-8")
+
+
+def repository_root(cwd):
+    """The real path of the root of the git working tree of `cwd`; RegistryError outside one."""
+    result = subprocess.run(["git", "-C", os.fspath(cwd), "rev-parse", "--show-toplevel"], capture_output=True,
+                            check=False)
+    if result.returncode != 0:
+        raise RegistryError("%s is not inside a git working tree: the registry is written only in the repository of "
+                            "the working directory" % cwd)
+    return os.path.realpath(os.fsdecode(result.stdout.rstrip(b"\n")))
+
+
+def _walk(root, parts, where):
+    """The descriptor of the directory `parts` below `root`, opened one directory at a time without following a link;
+    RegistryError naming the path at a link or at what is not a directory. Missing: FileNotFoundError."""
+    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        for depth, part in enumerate(parts):
+            try:
+                child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=fd)
+            except OSError as exc:
+                if exc.errno in (errno.ELOOP, errno.ENOTDIR):
+                    raise RegistryError("%s is a link or not a directory: %s writes only through real directories "
+                                        "of %s" % (os.path.join(root, *parts[:depth + 1]), where, root)) from None
+                raise
+            os.close(fd)
+            fd = child
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def apply(profile_file, project, add=(), drop=(), cwd=None):
+    """Merge `add` (entries) and `drop` (entry ids) into the registry of `project` next to `profile_file`, as one
+    write under the registry directory's lock. Returns {"path": the registry's path, "written": whether it changed}.
+
+    An entry whose id is there with the same reason is a repeat and changes nothing; with another reason it is a
+    RegistryError carrying the registry's entry. Dropping an id the registry does not hold (read under the lock) is
+    refused. Any refusal, and any failure while writing, leaves the registry as it was and no temporary file.
+    """
+    cwd = os.getcwd() if cwd is None else os.fspath(cwd)
+    root = repository_root(cwd)
+    profile_dir = os.path.dirname(os.path.realpath(os.fspath(profile_file)))
+    registry = os.path.join(profile_dir, DIRECTORY, project + ".json")
+    if os.path.commonpath([profile_dir, root]) != root:
+        raise RegistryError("the profile %s is not in the repository %s of the working directory %s: its registry %s "
+                            "is not written" % (profile_file, root, cwd, registry))
+    parts = () if profile_dir == root else tuple(os.path.relpath(profile_dir, root).split(os.sep))
+    where = "the registry %s" % registry
+    for entry in add:
+        problem = entry_problem(entry)
+        if problem:
+            raise RegistryError("%s: %s" % (registry, problem))
+    try:
+        try:
+            parent = _walk(root, parts, where)
+        except FileNotFoundError:
+            raise RegistryError("the profile's directory %s is not there" % profile_dir) from None
+        try:
+            try:
+                os.mkdir(DIRECTORY, 0o777, dir_fd=parent)
+            except FileExistsError:
+                pass
+            directory = _walk_one(parent, DIRECTORY, os.path.join(profile_dir, DIRECTORY), root, where)
+        finally:
+            os.close(parent)
+        try:
+            fcntl.flock(directory, fcntl.LOCK_EX)
+            return _merge(directory, root, parts, project, registry, list(add), list(drop), where)
+        finally:
+            os.close(directory)  # releases the lock
+    except OSError as exc:
+        raise RegistryError("cannot write %s: %s" % (registry, exc.strerror or exc)) from None
+
+
+def _walk_one(parent, name, shown, root, where):
+    try:
+        return os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=parent)
+    except OSError as exc:
+        if exc.errno in (errno.ELOOP, errno.ENOTDIR):
+            raise RegistryError("%s is a link or not a directory: %s writes only through real directories of %s"
+                                % (shown, where, root)) from None
+        raise
+
+
+def _merge(directory, root, parts, project, registry, add, drop, where):
+    name = project + ".json"
+    try:
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=directory)
+    except FileNotFoundError:
+        status, entries = MISSING, []
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise RegistryError("%s is a link: it is not written" % registry) from None
+        status, entries = UNREADABLE, []
+    else:
+        try:
+            if stat.S_ISREG(os.fstat(fd).st_mode):
+                with os.fdopen(os.dup(fd), "rb") as handle:
+                    status, entries = parse(handle.read())
+            else:
+                status, entries = UNREADABLE, []
+        except OSError:
+            status, entries = UNREADABLE, []
+        finally:
+            os.close(fd)
+    if status not in USABLE:
+        raise RegistryError("%s is %s: it is not written over; repair or remove it" % (registry, status))
+    held = {entry["id"]: entry for entry in entries}
+    changed = False
+    for entry in add:
+        known = held.get(entry["id"])
+        if known is None:
+            held[entry["id"]] = entry
+            changed = True
+        elif known["reason"] != entry["reason"]:
+            raise RegistryError("%s already accepts %s with another reason: %r (drop it first to change the reason)"
+                                % (registry, entry["id"], known["reason"]), entry=known)
+    for entry_id in drop:
+        if entry_id not in held:
+            raise RegistryError("%s holds no entry %s" % (registry, entry_id))
+        del held[entry_id]
+        changed = True
+    if not changed:
+        return {"path": registry, "written": False}  # a repeat: the file is not touched
+    data = dump(held.values())
+    temporary = ".%s.%s.tmp" % (name, secrets.token_hex(8))
+    out = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o644,
+                  dir_fd=directory)
+    try:
+        try:
+            with os.fdopen(out, "wb") as handle:
+                handle.write(data)
+                handle.flush()
+                os.fsync(handle.fileno())
+            _same_directory(directory, root, parts, registry, where)
+            os.replace(temporary, name, src_dir_fd=directory, dst_dir_fd=directory)
+        except OSError as exc:
+            raise RegistryError("cannot write %s: %s" % (registry, exc.strerror or exc)) from None
+    except BaseException:
+        try:
+            os.unlink(temporary, dir_fd=directory)
+        except FileNotFoundError:
+            pass
+        raise
+    return {"path": registry, "written": True}
+
+
+def _same_directory(directory, root, parts, registry, where):
+    """Refuse when the path to `accepted/` no longer leads, without a link, to the directory `directory` locked."""
+    try:
+        parent = _walk(root, parts, where)
+    except FileNotFoundError:
+        raise RegistryError("the directory of %s moved while it was written: it is not written" % registry) from None
+    try:
+        now = _walk_one(parent, DIRECTORY, os.path.dirname(registry), root, where)
+    except FileNotFoundError:
+        raise RegistryError("the directory of %s moved while it was written: it is not written" % registry) from None
+    finally:
+        os.close(parent)
+    try:
+        held, found = os.fstat(directory), os.fstat(now)
+    finally:
+        os.close(now)
+    if (held.st_dev, held.st_ino) != (found.st_dev, found.st_ino):
+        raise RegistryError("the directory of %s was replaced while it was written: it is not written" % registry)

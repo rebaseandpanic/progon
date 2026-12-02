@@ -124,6 +124,23 @@ trusted users, not a determined attacker with a shell on the VM.
   is copied is listed as changed, not padded. What was skipped and why is in
   the archive's `export.json`; an export that fails leaves the rest of the
   archive whole (`server/docs/protocol.md`, `results`).
+- **The registry of accepted mutants.** `accepted/<project>.json` next to the
+  profile is an ordinary file of the project's repository: fingerprints, short
+  source text and reasons, a run id and a date; no secret, no path outside the
+  repository and no URL. It is written only inside the git repository of the
+  working directory: the profile's real path must lie in it, and `accepted/` is
+  reached from the repository's root one directory at a time with
+  `O_NOFOLLOW|O_DIRECTORY`; a link anywhere on that way, in `accepted/`'s
+  place or in the registry's is refused with the paths, and nothing is created
+  outside. The write holds an exclusive `flock` of that directory, reads the
+  registry, checks every change, writes a temporary file (`O_EXCL`) and
+  replaces the registry, all from the directory's descriptor, after checking
+  that the path still leads to the same directory (`st_dev`, `st_ino`): a
+  directory swapped for a link meanwhile is refused, one swapped after that
+  check keeps the write in the directory that was checked. A registry that
+  cannot be read, is not one or names another format is never written over.
+  The registry and its own files are never in a snapshot nor in a `--since`
+  patch (`client/docs/profiles.md`).
 
 ## Reporting a vulnerability
 
