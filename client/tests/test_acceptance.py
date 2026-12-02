@@ -1098,6 +1098,14 @@ class StaleTest(unittest.TestCase):
 
     def test_stale_when_every_condition_holds(self):
         self.assertTrue(self.stale())
+        # a source at the snapshot's root (`dest` ".", the default of profiles.md): its names are the paths themselves
+        root = [{"index": 0, "dest": ".", "repo": "..", "exclude": []}]
+        form = acceptance.canonical(mutant(1, file="calc/gone.py", tree="app/calc/gone.py"), context(sources=root),
+                                    {"app/calc/gone.py": [[0, "app/calc/gone.py"]]})
+        self.assertIsNotNone(form)
+        found = acceptance.digest_of(form)
+        self.entry = {"id": acceptance.entry_id(found), "digest": found, "fingerprint": form}
+        self.assertTrue(self.stale(sources=root))
 
     def test_one_condition_taken_away(self):
         cases = {
