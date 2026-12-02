@@ -848,6 +848,9 @@ class ShowSurvivedAllAndJsonTest(ShowSurvivedCase):
         self.assertEqual(narrowed[2], "survived 1: to review 0 · accepted 1 · ambiguous 0 · nothing to review")
         document = self.document("demo-a", "--survived", "--all", "io.py")
         self.assertEqual([(m["id"], m["acceptance"]["state"]) for m in document["mutants"]], [("2", "accepted")])
+        # the JSON's counters are those of the text, narrowed by the file as well
+        self.assertEqual(document["acceptance"], {"survived": 1, "review": 0, "accepted": 1, "ambiguous": 0,
+                                                  "no_coverage": 0, "stale": 0, "registry": str(self.registry)})
 
     def test_the_json_of_a_finished_run(self):
         document = self.document("demo-a", "--survived")
@@ -862,9 +865,16 @@ class ShowSurvivedAllAndJsonTest(ShowSurvivedCase):
         self.assertEqual(rows["4"]["acceptance"]["state"], None)
         self.assertEqual((rows["3"]["status"], rows["3"]["file"], rows["3"]["mutatorName"]),
                          ("Survived", "calc/core.py", "Boundary"))  # the fields of before, as they were
+        self.assertFalse([m for m in document["mutants"] if "part" in m])  # only a group's mutants have their part
         self.assertEqual(document["acceptance"], {"survived": 3, "review": 1, "accepted": 2, "ambiguous": 0,
                                                   "no_coverage": 1, "stale": 0, "registry": str(self.registry)})
         self.assertEqual(document["warnings"], [])
+        # a later run with a mutant of calc/core.py without a fingerprint: the mark without a run
+        self.add_run("demo-u", [{key: value for key, value in self.mutant(9).items() if key != "fingerprint"}])
+        rows = {m["id"]: m for m in self.document("demo-a", "--survived")["mutants"]}
+        self.assertEqual(rows["1"]["acceptance"], {"handle": literal_handle(None, 1), "state": "review",
+                                                   "entry": "r" + literal_digest(1).split(":")[1],
+                                                   "mark": {"status": "history unverifiable", "run": None}})
 
     def test_all_goes_only_with_survived_and_not_with_new(self):
         for args in (("--all",), ("--failed", "--all"), ("--survived", "--new", "--all")):
