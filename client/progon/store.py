@@ -141,18 +141,22 @@ def resolve_run(runs_dir, ref):
 
 
 def previous_run(runs_dir, run_dir, predicate):
-    """The newest finished run older than `run_dir` whose plan satisfies `predicate(plan)`, or None."""
+    """The newest finished run older than `run_dir` whose plan satisfies `predicate(plan)`, or None. A candidate
+    whose plan cannot be read (gone, not JSON, not an object) is not one: the others keep their order."""
     runs_dir = Path(runs_dir)
     current = (Path(run_dir) / "plan.json").stat().st_mtime
     candidates = []
     for path in runs_dir.iterdir():
         plan_path = path / "plan.json"
-        if path == Path(run_dir) or not plan_path.is_file() or not (path / "report.json").is_file():
+        if path == Path(run_dir) or not (path / "report.json").is_file():
             continue
-        if plan_path.stat().st_mtime >= current:
+        try:
+            when = plan_path.stat().st_mtime
+            plan = read_json(plan_path) if when < current else None
+        except (OSError, ValueError):
             continue
-        if predicate(read_json(plan_path)):
-            candidates.append((plan_path.stat().st_mtime, path))
+        if isinstance(plan, dict) and predicate(plan):
+            candidates.append((when, path))
     return max(candidates)[1] if candidates else None
 
 

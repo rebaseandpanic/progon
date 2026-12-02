@@ -308,23 +308,29 @@ def merged_mutation(parts):
 
 def previous_group(config, group):
     """(group id, parts) of the newest group of the same project and kind created before `group` whose parts have all
-    ended, or None."""
+    ended, or None. A group whose group.json or parts cannot be read is not one."""
     groups_dir = Path(config.groups_dir)
     found = []
     for path in groups_dir.iterdir() if groups_dir.is_dir() else ():
         if not (path / GROUP_FILE).is_file() or path.name == group["group_id"]:
             continue
-        other = load(path)
+        try:
+            other = load(path)
+        except (OSError, ValueError):
+            continue  # a group.json that cannot be read is no candidate; the others keep their order
+        if not isinstance(other, dict) or not isinstance(other.get("group_id"), str):
+            continue
         if (other.get("project"), other.get("kind")) != (group["project"], group["kind"]):
             continue
-        if other.get("created", 0) >= group.get("created", 0):
+        created = other.get("created", 0)
+        if isinstance(created, bool) or not isinstance(created, (int, float)) or created >= group.get("created", 0):
             continue
         try:
             parts = parts_of(config, other)
-        except (OSError, ValueError):
-            continue  # a part's report this client cannot read: that group cannot be compared with
+        except (OSError, ValueError, KeyError, TypeError):
+            continue  # parts this client cannot read: that group cannot be compared with
         if all(p.done for p in parts):
-            found.append((other.get("created", 0), other["group_id"], parts))
+            found.append((created, other["group_id"], parts))
     if not found:
         return None
     _, group_id, parts = max(found, key=lambda item: item[0])

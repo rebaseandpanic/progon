@@ -256,9 +256,9 @@ accepted survivors are not hidden; nothing is printed before the JSON. A part's 
 object with the group's handles and classes (a twin in another part is `ambiguous`). `--survived --new --json` keeps
 `mutants` (the new ones), `known` and `nothing_to_compare` as they were, their classes counted over every survivor
 (accepted ones included) against the same earlier run (`previous_run` for a run or a part, the previous group for a
-group), and adds `acceptance` to each row and to the object, with `warnings`; its text leaves the accepted ones out
+group; a candidate whose plan or `group.json` cannot be read is passed over), and adds `acceptance` to each row and to the object, with `warnings`; its text leaves the accepted ones out
 of the lists, not out of the counts, and marks `killed <run>` / `timeout <run>` in any class: a known survivor, not
-listed otherwise, is listed under `known with a history mark (N):` when the history marks it.
+listed otherwise, is listed under `known with a history mark (N):` when the history marks it, `history unverifiable` included.
 
 `progon show <run|group> --accepted [<file>] [--all] --json` of a finished run or group (a part's id: its group's)
 gives `{registry, warnings, entries}`: the registry's path (null without a usable run context), the warnings of

@@ -1375,6 +1375,60 @@ class ShowNewAcceptedTest(ShowSurvivedCase):
         self.assertEqual(document["nothing_to_compare"][0]["acceptance"]["mark"], {"status": "killed", "run": "demo-k"})
         self.assertEqual(document["acceptance"]["accepted"], 1)
 
+    def at(self, run_id, stamp):
+        os.utime(self.runs.config.runs_dir / run_id / "plan.json", (stamp, stamp))
+
+    def test_a_broken_earlier_candidate_is_passed_over(self):
+        for number, content in enumerate(("{", "[]", None)):
+            with self.subTest(plan=content):
+                base = 1700000000 + 1000 * number  # each case after the last: the earlier ones are older still
+                suffix = "abc"[number]
+                previous, broken, current = "demo-p" + suffix, "demo-x" + suffix, "demo-c" + suffix
+                self.add_run(previous, [self.mutant(1)])
+                self.add_run(broken, [self.mutant(1)])
+                self.add_run(current, [self.mutant(1), self.mutant(2)])
+                plan = self.runs.config.runs_dir / broken / "plan.json"
+                if content is None:
+                    plan.unlink()
+                else:
+                    plan.write_text(content)
+                    self.at(broken, base + 200)
+                self.at(previous, base + 100)
+                self.at(current, base + 300)
+                document = self.document(current, "--survived", "--new")
+                self.assertEqual((document["compared_with"], [m["id"] for m in document["mutants"]]), (previous, ["2"]))
+
+    def test_a_part_and_a_group_pass_over_a_broken_earlier_candidate(self):
+        previous = self.group("demo-pg", [("finished", [self.mutant(1)]), ("finished", [self.mutant(3)])])
+        store.write_json(previous / "group.json", dict(store.read_json(previous / "group.json"), created=1700000000))
+        odd = '{"group_id": "demo-xc", "project": "demo", "kind": "mutation", "created": "soon", "parts": []}'
+        for name, content in (("demo-xa", "{"), ("demo-xb", "[]"), ("demo-xc", odd)):
+            broken = self.runs.config.groups_dir / name
+            broken.mkdir()
+            (broken / "group.json").write_text(content)
+        self.add_run("demo-s", [self.mutant(1)])
+        (self.add_run("demo-x", [self.mutant(1)]) / "plan.json").write_text("[]")
+        self.group("demo-g", [("finished", [self.mutant(1), self.mutant(2)]), ("finished", [self.mutant(3)])])
+        for run_id, stamp in (("demo-pg-p1", 1700000000), ("demo-pg-p2", 1700000000), ("demo-s", 1700000100),
+                              ("demo-x", 1700000200), ("demo-g-p1", 1700000300), ("demo-g-p2", 1700000300)):
+            self.at(run_id, stamp)
+        part = self.document("demo-g-p1", "--survived", "--new")
+        self.assertEqual((part["compared_with"], [m["id"] for m in part["mutants"]]), ("demo-s", ["2"]))
+        whole = self.document("demo-g", "--survived", "--new")
+        self.assertEqual((whole["compared_with"], [(m["part"], m["id"]) for m in whole["mutants"]]),
+                         ("demo-pg", [(1, "2")]))
+
+    def test_with_only_broken_earlier_candidates_there_is_none(self):
+        (self.add_run("demo-x", [self.mutant(1)]) / "plan.json").write_text("{")
+        self.add_run("demo-c", [self.mutant(1)])
+        self.at("demo-x", 1700000100)
+        self.at("demo-c", 1700000200)
+        document = self.document("demo-c", "--survived", "--new")
+        self.assertEqual((document["compared_with"], [m["id"] for m in document["nothing_to_compare"]]), (None, ["1"]))
+        self.assertEqual(self.lines("demo-c", "--survived", "--new")[0],
+                         "0 new survivor(s) compared with no earlier finished run (1 in total, 0 known, "
+                         "1 with nothing to compare)")
+
     def test_a_part_compares_with_the_previous_run_and_a_group_with_the_previous_group(self):
         self.write(self.entry_of(2))
         previous = self.group("demo-pg", [("finished", [self.mutant(1, "Killed"), self.mutant(2)]),

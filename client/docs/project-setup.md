@@ -361,7 +361,8 @@ hints, listing no survivor; its verdict and score never depend on the registry. 
 ran (the tool's initial test run failed) give no counters and no hints, and data `counter` or `none` (of the group, or
 of the part shown) gives one line, `survived: no data per mutant in this run`, instead. `--survived --new` counts its
 classes over every survivor as before, then lists the new ones and those with nothing to compare without the accepted
-ones, and a known one only when a later run killed or timed it out. Until every part of a split run is finished,
+ones, and a known one only when the history marks it (killed or timed out by a later run, or `history
+unverifiable`). A broken earlier run or group is passed over in choosing the one compared with. Until every part of a split run is finished,
 nothing is hidden and one line names the part that is not. A run of a client before accepting, a registry that cannot be read and a profile that
 is gone hide nothing: a line before the counters says why, with the path.
 
