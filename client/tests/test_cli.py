@@ -1414,6 +1414,13 @@ class SummaryGroupTest(SummaryTailCase):
                 self.assertEqual(lines[-3:], ["survived 2: to review 1 · accepted 1 · ambiguous 0",
                                               "1 accepted — reasons: progon show demo-g --accepted",
                                               self.HINT % "demo-g"])
+        # a part's summary: the group's counters narrowed to that part
+        self.assertEqual(self.show("demo-g-p1")[1].splitlines()[-3:],
+                         ["survived 2: to review 1 · accepted 1 · ambiguous 0",
+                          "1 accepted — reasons: progon show demo-g-p1 --accepted", self.HINT % "demo-g-p1"])
+        self.assertEqual(self.show("demo-g-p2")[1].splitlines()[-3:],
+                         ["survived 0: to review 0 · accepted 0 · ambiguous 0 · nothing to review",
+                          "0 accepted — reasons: progon show demo-g-p2 --accepted", self.HINT % "demo-g-p2"])
 
 
 class ShowNewAcceptedTest(ShowSurvivedCase):
