@@ -756,6 +756,135 @@ class AcceptProcessesTest(AcceptCase):
         self.assertEqual(sorted(p.name for p in accepted.iterdir()), ["demo.json"])
 
 
+class DropCase(AcceptCase):
+    def entry_id(self, number):
+        return "r" + self.digest(number).split(":")[1]
+
+    def accepted(self, ref, run_id, *numbers):
+        """Accept the mutants `numbers` of `run_id` by `ref`; the registry's bytes after are the ones kept."""
+        handles = [self.handle(ref, run_id, n) for n in numbers]
+        code, _, err = self.accept(ref, *handles, "--reason", "equivalent")
+        self.assertEqual(code, 0, err)
+        self.before = self.registry.read_bytes()
+        return handles
+
+    def ids(self):
+        return {e["id"] for e in self.entries()}
+
+
+class DropTest(DropCase):
+    """Row 34: --drop by handle and by entry id drops exactly the entries named; a handle of another part of a
+    finished group drops its entry."""
+
+    def test_by_handle_and_by_id_exactly_the_named_entries(self):
+        self.run("demo-a", [self.mutant(1), self.mutant(2), self.mutant(3)])
+        first, _, _ = self.accepted("demo-a", "demo-a", 1, 2, 3)
+        code, out, err = self.accept("demo-a", "--drop", first, self.entry_id(2))
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(self.ids(), {self.seed["id"], self.entry_id(3)})
+        self.assertIn("dropped 2 entries", out)
+        self.assertIn(str(self.registry), out)
+        self.assertIn("commit", out)
+
+    def test_a_handle_of_another_part_of_a_finished_group(self):
+        self.group("demo-g", [("finished", [self.mutant(1)]), ("finished", [self.mutant(2)])])
+        [handle] = self.accepted("demo-g", "demo-g-p2", 2)
+        code, _, err = self.accept("demo-g-p1", "--drop", handle)
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(self.ids(), {self.seed["id"]})
+
+
+class DropRefusalTest(DropCase):
+    """Row 35: a refused argument refuses the whole --drop, each named with its code; the registry keeps its
+    bytes."""
+
+    def test_refused_arguments(self):
+        no_place = self.mutant(8)
+        del no_place["fingerprint"]
+        self.run("demo-r", [self.mutant(1), self.mutant(2), self.mutant(3), self.mutant(4),
+                            self.mutant(5, position={"line": 4}), no_place])
+        h = {n: self.handle("demo-r", "demo-r", n) for n in (1, 2, 3, 4, 8)}
+        self.accepted("demo-r", "demo-r", 1, 2)
+        nowhere = "r" + "0" * 64
+        cases = [
+            ([h[1], h[1]], [(h[1], "repeated")]),
+            ([h[1], self.entry_id(1)], [(h[1], "repeated"), (self.entry_id(1), "repeated")]),
+            (["abcdefabcdef"], [("abcdefabcdef", "unknown")]),
+            ([nowhere], [(nowhere, "unknown")]),
+            ([h[3]], [(h[3], "unknown")]),  # a mutant of the run that no entry accepts
+            ([h[8]], [(h[8], "no-fingerprint")]),
+            ([h[4]], [(h[4], "ambiguous")]),
+            ([h[1], self.entry_id(2), "abcdefabcdef"], [("abcdefabcdef", "unknown")]),  # a mix: nothing dropped
+        ]
+        for targets, problems in cases:
+            with self.subTest(targets=targets):
+                err = self.refused(["demo-r", "--drop", *targets], problems)
+                self.assertIn("nothing dropped", err)
+
+    def test_a_run_or_group_that_is_not_finished(self):
+        for status in ("running", "lost", "unknown"):
+            with self.subTest(status):
+                self.run("demo-" + status, [], status)
+                self.refused(["demo-" + status, "--drop", self.seed["id"]], [("run", "not-finished")])
+            group_id = "demo-g" + status
+            self.group(group_id, [("finished", [self.mutant(1)]), (status, [self.mutant(2)])])
+            for ref in (group_id, group_id + "-p1", group_id + "-p2"):
+                with self.subTest(status=status, ref=ref):
+                    err = self.refused([ref, "--drop", self.seed["id"]], [("run", "not-finished")])
+                    self.assertIn("part 2 (%s-p2) is %s" % (group_id, status), err)
+
+    def test_a_profile_in_another_worktree(self):
+        git = ["git", "-C", str(self.repo), "-c", "user.name=t", "-c", "user.email=t@example.com"]
+        subprocess.run(git + ["commit", "-q", "--allow-empty", "-m", "start"], check=True)
+        worktree = self.runs.root / "beside"
+        subprocess.run(git + ["worktree", "add", "-q", str(worktree)], check=True)
+        (worktree / ".progon").mkdir(exist_ok=True)
+        beside = worktree / ".progon" / "demo.toml"
+        beside.write_text("schema = 1\n")
+        self.runs.run("demo-beside", "finished", [self.mutant(1)], self.context(profile=str(beside)))
+        handle = self.handle("demo-beside", "demo-beside", 1)
+        self.refused(["demo-beside", "--drop", handle], [("profile", "outside-repository")])
+        self.assertFalse((worktree / ".progon" / "accepted").exists())
+
+    def test_a_registry_that_cannot_be_used(self):
+        self.run("demo-a", [self.mutant(1)])
+        for data in (b"{not json", json.dumps({"format": 2, "entries": []}).encode()):
+            with self.subTest(data=data):
+                self.registry.write_bytes(data)
+                self.before = data
+                self.refused(["demo-a", "--drop", self.seed["id"]], [("registry", "registry-unusable")])
+
+
+class DropProcessesTest(DropCase):
+    """Row 36 (SC-003): with {a, b, c} in the registry, processes started together while its directory is locked drop
+    a (by handle) and b (by id) and accept d and e: exactly {c, d, e} is left."""
+
+    def test_parallel_drops_and_accepts_lose_no_entry_and_bring_none_back(self):
+        from tests.test_registry import blocked_on
+        self.run("demo-p", [self.mutant(n) for n in (1, 2, 3, 4)])
+        a, _ = self.accepted("demo-p", "demo-p", 1, 2)  # c is the seed
+        d, e = self.handle("demo-p", "demo-p", 3), self.handle("demo-p", "demo-p", 4)
+        accepted = self.registry.parent
+        lock = os.open(accepted, os.O_RDONLY | os.O_DIRECTORY)
+        self.addCleanup(lambda: lock is None or os.close(lock))
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        command = [sys.executable, "-I", str(Path(__file__).resolve().parents[1] / "bin" / "progon"), "accept",
+                   "demo-p"]
+        processes = [subprocess.Popen(command + arguments, cwd=self.repo, stdout=subprocess.PIPE,
+                                      stderr=subprocess.STDOUT)
+                     for arguments in (["--drop", a], ["--drop", self.entry_id(2)], [d, "--reason", "equivalent"],
+                                       [e, "--reason", "equivalent"])]
+        blocked_on(self, accepted, [p.pid for p in processes])
+        self.assertEqual(self.registry.read_bytes(), self.before)  # nothing written while the lock is held
+        os.close(lock)
+        lock = None
+        for process in processes:
+            output = process.communicate(timeout=120)[0].decode()
+            self.assertEqual(process.returncode, 0, output)
+        self.assertEqual(self.ids(), {self.seed["id"], self.entry_id(3), self.entry_id(4)})
+        self.assertEqual(sorted(p.name for p in accepted.iterdir()), ["demo.json"])
+
+
 class QuotaWaitTest(unittest.TestCase):
     def test_option(self):
         options, _ = _parse_run_args(["--quota-wait", "120"])

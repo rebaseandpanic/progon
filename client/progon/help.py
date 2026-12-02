@@ -67,6 +67,7 @@ names the stage it was in. A run whose supervisor progon cannot identify is not 
 pid to stop by hand (exit 2).""",
     "accept": """\
 progon accept <run|group> <handle>... --reason TEXT
+progon accept <run|group> --drop <handle|entry id>...
 
 Accept surviving mutants of a finished mutation run that no test can or should kill: each is written to the
 registry beside the run's profile (`accepted/<project>.json`), and later runs no longer list it while its function
@@ -75,6 +76,8 @@ registry beside the run's profile (`accepted/<project>.json`), and later runs no
   <handle>...      the handles `progon show <run> --survived` prints; each must be a Survived mutant with a full
                    fingerprint that no other mutant of the run shares
   --reason TEXT    why the mutant is equivalent or not worth a test, for whoever reads the registry
+  --drop <handle|entry id>...  drop those decisions: a handle names its mutant's entry, an entry id (r...) the
+                   entry itself (`progon show <run> --accepted` prints both); each entry once
 Nothing is written when any argument is refused; each refused one is named with its code.""",
     "list": """\
 progon list [--limit N]

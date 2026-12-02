@@ -289,6 +289,11 @@ handle, or `run`, `profile`, `registry` or `--reason` for what the whole command
 | `outside-repository` | `profile`: the profile is not in the git repository of the working directory |
 | `registry-unusable` | `registry`: the registry cannot be read, is no registry, or is of an unknown format |
 
+`progon accept <run|group> --drop <handle|entry id>...` is refused the same way, with the same codes: `unknown`
+is also an entry id the registry does not hold, or a handle whose mutant no entry accepts; `repeated` is also two
+arguments naming one entry (a handle and its entry's id); `ambiguous` a handle whose fingerprint other mutants share
+(drop that entry by its id). The registry checks again under its lock that each entry is there.
+
 A part's id resolves handles in its group. The entry of an accepted mutant goes to `accepted/<project>.json` beside
 the run's profile (`client/progon/registry.py`): `{id, digest, fingerprint, readable: {file, line, source,
 replacement, mutator}, reason, run, date}`, `run` the run that measured it (a part's for a group), `date` in UTC.

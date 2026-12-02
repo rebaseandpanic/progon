@@ -360,6 +360,10 @@ git add .progon/accepted/                        # commit it with the change it 
   that is not finished (a group: every part `finished`, also by a part's id); a run of a client before accepting; a
   profile that is gone or outside the repository of the working directory (another worktree); a registry that
   cannot be read.
+- To take a decision back: `progon accept <run> --drop <handle|entry id>...` (a handle of the run names its mutant's
+  entry, an entry id `r...` the entry; `progon show <run> --accepted` prints both), refused as a whole like `accept`;
+  naming one entry twice (also by its handle and its id) is refused. Accepting again with the same reason changes
+  nothing, also not a `killed` mark: to accept a mutant a later run killed, `--drop` it, then `accept` it again.
 - `accept` is a command: a profile `accept.toml` is refused, rename the project.
 
 ## What progon does for you

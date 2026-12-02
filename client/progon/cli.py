@@ -10,6 +10,7 @@
     progon wait <run|group>... | --all
     progon cancel <run|group>
     progon accept <run|group> <handle>... --reason TEXT   # accept survivors no test can or should kill
+    progon accept <run|group> --drop <handle|entry id>...  # drop those decisions
     progon list [--limit N]
     progon check <project> <kind> [options] [narrowing...]
     progon update                 # a pyz: replace it with the one on the VMs; a package: run its upgrade command
@@ -1051,9 +1052,10 @@ def cmd_cancel(config, args):
     return 0
 
 
-# The machine codes of a refused `accept`, one per refused argument (a handle) or per refused whole: what the run,
-# its profile, its registry or the reason lacks (client/docs/model.md "Accepting survivors").
-UNKNOWN_HANDLE = "unknown"  # no mutant of the run or group has this handle
+# The machine codes of a refused `accept` or `accept --drop`, one per refused argument (a handle, an entry id) or per
+# refused whole: what the run, its profile, its registry or the reason lacks (client/docs/model.md "Accepting
+# survivors").
+UNKNOWN_HANDLE = "unknown"  # no mutant of the run or group has this handle; --drop: no entry of the registry is it
 REPEATED = "repeated"  # the argument is named more than once
 NOT_SURVIVED = "not-survived"  # the mutant's status is not Survived (NoCoverage included)
 NO_FINGERPRINT = "no-fingerprint"  # no full fingerprint: none from the adapter, no area, an unknown replacement
@@ -1071,21 +1073,33 @@ class AcceptRefused(UsageError):
     """A refused `accept`: nothing is written. `problems` are (what: a handle, or `run`, `profile`, `registry`,
     `--reason`; machine code; why)."""
 
-    def __init__(self, problems, registry_path=None):
+    def __init__(self, problems, registry_path=None, drop=False):
         where = "the registry %s is unchanged" % registry_path if registry_path else "no registry is written"
-        lines = ["accept refused: nothing accepted, %s" % where]
+        lines = ["accept %s: nothing %s, %s" % ("--drop refused" if drop else "refused",
+                                              "dropped" if drop else "accepted", where)]
         lines += ["  %s: %s: %s" % problem for problem in problems]
         super().__init__("\n".join(lines))
         self.problems = problems
 
 
 def _accept_args(args):
-    """(ref, handles, reason or None) of `accept` arguments: the run first, then handles and `--reason TEXT`."""
+    """(ref, handles, reason or None, drop) of `accept` arguments: the run first, then handles and `--reason TEXT`;
+    or the run, `--drop` and handles or entry ids (`drop` True)."""
     if not args:
         raise UsageError("accept needs a run id, the handles of its survivors and --reason")
     ref, rest = args[0], args[1:]
     if ref.startswith("-"):
         raise UsageError("%s is an option, not a run or group id (ids never start with \"-\")" % ref)
+    if "--drop" in rest:
+        if rest[0] != "--drop":
+            raise UsageError("accept: --drop comes right after the run: accept <run> --drop <handle|entry id>...")
+        targets = rest[1:]
+        if any(token.startswith("-") for token in targets):
+            raise UsageError("accept --drop takes handles and entry ids only, no option (%s)"
+                             % next(t for t in targets if t.startswith("-")))
+        if not targets:
+            raise UsageError("accept --drop needs the handles or entry ids to drop (progon show %s --accepted)" % ref)
+        return ref, targets, None, True
     handles, reason = [], None
     index = 0
     while index < len(rest):
@@ -1108,7 +1122,7 @@ def _accept_args(args):
         index += 1
     if not handles:
         raise UsageError("accept needs the handles of the survivors to accept (progon show %s --survived)" % ref)
-    return ref, handles, reason
+    return ref, handles, reason, False
 
 
 def _accept_registry(decision, cwd):
@@ -1178,13 +1192,16 @@ def cmd_accept(config, args, cwd=None):
     """`progon accept <run|group> <handle>... --reason TEXT`: every argument is checked first, each refused one named
     with its code; only when none is refused are the entries written, in one `registry.apply`."""
     from . import acceptance, registry
-    ref, handles, reason = _accept_args(args)
+    ref, handles, reason, drop = _accept_args(args)
     cwd = os.getcwd() if cwd is None else os.fspath(cwd)
     decision = acceptance.resolve(config, ref)
     finished, why = acceptance.readiness(decision)
     if not finished:
-        raise AcceptRefused([("run", NOT_FINISHED, "%s: survivors are accepted only from a finished run" % why)])
+        raise AcceptRefused([("run", NOT_FINISHED, "%s: decisions are taken only on a finished run" % why)],
+                            drop=drop)
     profile_file, project, path, held, problems = _accept_registry(decision, cwd)
+    if drop:
+        return _accept_drop(decision, handles, profile_file, project, path, held, problems, cwd)
     if reason is None or not reason.strip():
         problems.append(("--reason", NO_REASON, "why the mutant cannot or need not be killed, for whoever reads "
                                                 "the registry"))
@@ -1235,6 +1252,60 @@ def cmd_accept(config, args, cwd=None):
         _emit("accepted %d survivor(s) of %s: %s" % (len(entries), decision.id, named))
     else:
         _emit("already accepted with this reason, nothing changed: %s" % named)
+    _emit("registry: %s" % written["path"])
+    _emit("commit it with the change it belongs to: git add %s" % shlex.quote(written["path"]))
+    return 0
+
+
+def _accept_drop(decision, targets, profile_file, project, path, held, problems, cwd):
+    """`accept <run> --drop <handle|entry id>...`: a handle names the entry of its mutant's fingerprint (in the run, a
+    part's in its group), an entry id the registry's entry; each entry is named once. Only when no argument is refused
+    are the entries dropped, in one `registry.apply`, which checks again under its lock that each is there."""
+    from . import acceptance, registry
+    candidates, counts = _accept_candidates(decision)
+    # whether the registry's entries are known: not when it cannot be read or found, which is refused on its own
+    known = not any(code in (NO_CONTEXT, NO_PROFILE, OUTSIDE_REPOSITORY, REGISTRY_UNUSABLE) for _, code, _ in problems)
+    named = {}  # entry id: the arguments that name it
+    for target in dict.fromkeys(targets):
+        if targets.count(target) > 1:
+            problems.append((target, REPEATED, "named %d times" % targets.count(target)))
+            continue
+        if acceptance.is_entry_id(target):
+            if known and target not in held:
+                problems.append((target, UNKNOWN_HANDLE, "%s holds no entry %s" % (path, target)))
+                continue
+            named.setdefault(target, []).append(target)
+            continue
+        if target not in candidates:
+            problems.append((target, UNKNOWN_HANDLE, "no mutant of %s has this handle" % decision.id))
+            continue
+        _, _, form = candidates[target]
+        if form is None:
+            problems.append((target, NO_FINGERPRINT, "the mutant has no full fingerprint: no entry can be its"))
+            continue
+        digest = acceptance.digest_of(form)
+        if counts[digest] > 1:
+            problems.append((target, AMBIGUOUS, "%d mutants of %s have the same fingerprint: drop its entry by id"
+                             % (counts[digest], decision.id)))
+            continue
+        entry_id = acceptance.entry_id(digest)
+        if known and entry_id not in held:
+            problems.append((target, UNKNOWN_HANDLE, "%s holds no entry for this mutant" % path))
+            continue
+        named.setdefault(entry_id, []).append(target)
+    for entry_id, arguments in named.items():
+        if len(arguments) > 1:
+            for argument in arguments:
+                problems.append((argument, REPEATED, "%s and %s name the same entry %s"
+                                 % (arguments[0], arguments[1], entry_id)))
+    if problems:
+        raise AcceptRefused(problems, path, drop=True)
+    try:
+        written = registry.apply(profile_file, project, drop=list(named), cwd=cwd)
+    except registry.RegistryError as exc:
+        raise UsageError("accept --drop refused: nothing dropped: %s" % exc) from None
+    _emit("dropped %d entr%s of %s: %s" % (len(named), "y" if len(named) == 1 else "ies", decision.id,
+                                          " ".join(named)))
     _emit("registry: %s" % written["path"])
     _emit("commit it with the change it belongs to: git add %s" % shlex.quote(written["path"]))
     return 0
