@@ -15,6 +15,7 @@ import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 from progon import acceptance, model, registry, store
 from progon.errors import UsageError
@@ -729,6 +730,45 @@ class RunHistoryTest(HistoryCase):
         self.finished_run("demo-k", T0 + 20, [numbered(1, "Killed")])
         self.finished_run("demo-q", T0 + 30, [dict(numbered(7, "Survived"), fingerprint=None)])
         self.assertEqual(self.marks(accepted), {accepted["id"]: ("killed", "demo-k")})
+
+    def test_a_kill_counts_only_from_the_second_after_the_entry(self):
+        # the entry's date is whole seconds: accepted at T0 + 0.8, it reads T0, so a kill at T0 + 0.2 is not later
+        for run_id, at, marked in (("demo-a", T0 + 0.2, False), ("demo-b", T0 + 0.8, False),
+                                   ("demo-c", T0 - 0.2, False), ("demo-d", T0 + 1.0, True)):
+            with self.subTest(run=run_id, at=at):
+                runs = Runs(self)
+                accepted = dated(1, T0)
+                self.finished(runs.run(run_id, "finished", [numbered(1, "Killed")]), at)
+                found = acceptance.history(runs.config, "demo", "mutation", [accepted])
+                self.assertEqual(found, {accepted["id"]: ("killed", run_id)} if marked else {})
+
+    def test_a_broken_or_vanished_plan_of_another_run_is_passed_over(self):
+        accepted = dated(1, T0)
+        broken = self.finished_run("demo-b", T0 + 10, [numbered(1, "Killed")])
+        (broken / "plan.json").write_text("{")
+        self.assertEqual(self.marks(accepted), {})  # not known to be of the project: no evidence, no failure
+        gone = self.finished_run("demo-g", T0 + 20, [numbered(2, "Killed")])
+        real = store.read_json
+
+        def read_json(path):
+            if Path(path) == gone / "plan.json":
+                raise FileNotFoundError(path)  # removed between the listing and the read
+            return real(path)
+        self.finished_run("demo-k", T0 + 30, [numbered(1, "Killed")])
+        with mock.patch("progon.store.read_json", side_effect=read_json):
+            self.assertEqual(self.marks(accepted), {accepted["id"]: ("killed", "demo-k")})
+
+    def test_a_later_run_whose_report_or_state_cannot_be_read_makes_the_history_unverifiable(self):
+        accepted, later = dated(1, T0), dated(2, T0 + 100)
+        gone = self.finished_run("demo-r", T0 + 10, [numbered(3, "Survived")])
+        (gone / "report.json").unlink()
+        self.assertEqual(self.marks(accepted, later), {accepted["id"]: "history unverifiable"})
+        self.finished_run("demo-k", T0 + 20, [numbered(1, "Killed")])  # a confirmed kill still comes first
+        self.assertEqual(self.marks(accepted, later), {accepted["id"]: ("killed", "demo-k")})
+        broken = self.finished_run("demo-s", T0 + 30, [numbered(3, "Survived")])
+        (broken / "state.json").write_text("{")  # its time is not known: later than every entry
+        self.assertEqual(self.marks(accepted, later), {accepted["id"]: ("killed", "demo-k"),
+                                                       later["id"]: "history unverifiable"})
 
     def test_another_project_or_kind_is_no_evidence(self):
         accepted = dated(1, T0)

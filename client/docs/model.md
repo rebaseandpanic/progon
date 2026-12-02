@@ -332,6 +332,14 @@ A part's id resolves handles in its group. The entry of an accepted mutant goes 
 the run's profile (`client/progon/registry.py`): `{id, digest, fingerprint, readable: {file, line, source,
 replacement, mutator}, reason, run, date}`, `run` the run that measured it (a part's for a group), `date` in UTC.
 
+An accepted survivor's history is this machine's runs and whole finished groups of the same project and kind that
+finished in a second after the entry's `date`: the date has whole seconds, so a run that finished within the second
+the entry was accepted in does not count, whichever came first. One that measured the entry's fingerprint `Killed` or
+`Timeout` marks it `killed <run>` / `timeout <run>` (the last such one); else one with a mutant of its file without a
+full fingerprint, or whose report or state cannot be read (gone or broken; an unreadable state counts as later than
+every entry), marks it `history unverifiable`. A run or group whose plan or `group.json` cannot be read is not known
+to be of the project and is passed over.
+
 The summary of a finished mutation run, or of a group whose parts have all ended, ends with the lines of accepting,
 in this order: the warnings about the registry (with its path: it cannot be read, is no registry or of an unknown
 format, or the run's profile is gone; nothing is hidden then), the counters `survived N: to review K · accepted A ·

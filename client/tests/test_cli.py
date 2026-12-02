@@ -742,6 +742,31 @@ class ShowAndAcceptOnePopulationTest(ShowSurvivedCase):
         self.assertEqual(lines[-3], "survived 1: to review 0 · accepted 0 · ambiguous 1")
 
 
+class ShowSurvivedHistoryReadErrorsTest(ShowSurvivedCase):
+    """A run in the history whose plan cannot be read, broken or removed meanwhile, is passed over: `show --survived`
+    of another run still hides what it accepts, and `--new` and `--accepted` answer."""
+
+    def test_a_broken_or_vanished_plan_of_another_run(self):
+        self.write(self.entry_of(1))
+        self.add_run("demo-a", [self.mutant(1), self.mutant(2)])
+        (self.add_run("demo-x", [self.mutant(1, "Killed")]) / "plan.json").write_text("{")
+        gone = self.add_run("demo-y", [self.mutant(1, "Killed")]) / "plan.json"
+        real = store.read_json
+
+        def read_json(path):
+            if Path(path) == gone:
+                raise FileNotFoundError(path)  # removed between the listing and the read
+            return real(path)
+        with mock.patch("progon.store.read_json", side_effect=read_json):
+            lines = self.lines("demo-a", "--survived")
+            self.assertEqual(lines[-3], "survived 2: to review 1 · accepted 1 · ambiguous 0")
+            self.assertFalse([line for line in lines if line.startswith("  %s " % literal_handle(None, 1))])
+            for view in (["--survived", "--new"], ["--accepted"]):
+                with self.subTest(view=view):
+                    code, _, err = self.show("demo-a", *view)
+                    self.assertEqual((code, err), (0, ""))
+
+
 class ShowSurvivedAllAndJsonTest(ShowSurvivedCase):
     """Rows 47 and 48: `--all` lists the accepted ones too, with their state; the JSON keeps its keys and every
     mutant, accepted ones included, with the new fields beside them."""
