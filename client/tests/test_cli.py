@@ -1210,6 +1210,24 @@ class GroupPartReportUnreadableTest(ShowSurvivedCase):
                          ["%s (part 1 (demo-r-p1) has no readable report; part 2 (demo-r-p2) is running)"
                           % self.HIDDEN])
 
+    def test_a_report_that_is_no_regular_file(self):
+        # a FIFO in place of the other part's report.json is not opened (no writer would ever come): it is a part
+        # without a readable report, and `show --accepted` refuses at once naming it; in a process of its own, so a
+        # read that waits fails the test by its timeout instead of hanging the suite
+        self.write(self.entry_of(1))
+        self.group("demo-f", [("finished", [self.mutant(1), self.mutant(2)]), ("finished", [self.mutant(3)])])
+        report = self.runs.config.runs_dir / "demo-f-p2" / "report.json"
+        report.unlink()
+        os.mkfifo(report)
+        command = str(Path(__file__).resolve().parents[1] / "bin" / "progon")
+        try:
+            done = subprocess.run([sys.executable, "-I", command, "show", "demo-f-p1", "--accepted"], cwd=self.repo,
+                                  capture_output=True, text=True, timeout=60)
+        except subprocess.TimeoutExpired:
+            self.fail("show --accepted waited on the FIFO")
+        self.assertEqual(done.returncode, EXIT_USAGE, done.stderr)
+        self.assertIn("part 2 (demo-f-p2) has no readable report", done.stderr)
+
 
 class SummaryTailCase(ShowSurvivedCase):
     """The summary of finished runs and groups as `show`, `wait` and `status` print it."""
