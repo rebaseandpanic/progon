@@ -58,13 +58,13 @@ UNUSABLE = "registry-unusable"  # the registry cannot be read or written, is no 
 CHANGED = "registry-changed"  # the registry or its directory changed under the write by something without its lock
 # A change the registry, read under its lock, refuses (RegistryError.conflicts).
 OTHER_REASON = "other-reason"  # an entry to add is there with another reason
-MISSING = "unknown"  # an entry to drop is not there
+NOT_HELD = "unknown"  # an entry to drop is not there
 
 
 class RegistryError(UsageError):
     """A refused write: the registry is left as it was. `code` says what about (OUTSIDE ... CHANGED), None for an
     entry not of the format. `conflicts` are the changes the registry read under its lock refuses, all of them:
-    (entry id, OTHER_REASON or MISSING, the registry's entry or None). `entry` is the registry's own entry of the
+    (entry id, OTHER_REASON or NOT_HELD, the registry's entry or None). `entry` is the registry's own entry of the
     first OTHER_REASON (a mutant already accepted with another reason), else None."""
 
     def __init__(self, message, entry=None, code=None, conflicts=()):
@@ -354,7 +354,7 @@ def _merge(directory, way, project, registry, add, drop):
                             % (registry, entry["id"], known["reason"]))
     for entry_id in drop:
         if entry_id not in held:
-            conflicts.append((entry_id, MISSING, None))
+            conflicts.append((entry_id, NOT_HELD, None))
             messages.append("%s holds no entry %s" % (registry, entry_id))
     if conflicts:
         first = next((known for _, kind, known in conflicts if kind == OTHER_REASON), None)
