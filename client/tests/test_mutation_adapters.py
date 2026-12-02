@@ -9,6 +9,7 @@ Each sample tests its `sign`/`Sign` function without the zero case and its
 clamp boundaries without equal values, so the boundary mutants there survive.
 """
 
+import hashlib
 import json
 import os
 import shlex
@@ -27,6 +28,12 @@ from progon.adapters.stryker_js import StrykerJsAdapter
 from progon.adapters.stryker_net import StrykerNetAdapter
 from progon.errors import NothingToMutate, UsageError
 from progon.script import _progress_function
+
+
+def sha256_of(text):
+    """`sha256:<hex>` of a text's UTF-8: the digest a fingerprint keeps of a text, computed here on its own."""
+    return "sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest()
+
 
 FIXTURES = Path(__file__).parent / "fixtures" / "mutation"
 SAMPLES = Path(__file__).parent / "samples"
@@ -1274,7 +1281,6 @@ class StrykerJsFingerprintTest(StrykerJsEventsCase):
         return place.Snapshot(str(root), workdir)
 
     def test_every_survivor_of_the_report_has_a_fingerprint_with_the_file_as_its_area(self):
-        from progon.adapters import place
         sample = (Path(__file__).parent / "samples" / "js-stryker" / "src" / "numbers.js").read_text()
         _, _, mutation = StrykerJsAdapter().collect(FIXTURES / "stryker-js", {}, {})
         StrykerJsAdapter().fingerprint(mutation, self.snapshot(sample))
@@ -1284,7 +1290,7 @@ class StrykerJsFingerprintTest(StrykerJsEventsCase):
             with self.subTest(mutant["id"]):
                 found = mutant["fingerprint"]
                 self.assertEqual(found["tree"], "web/" + mutant["file"])
-                self.assertEqual(found["area"], {"kind": "file", "digest": place.digest(sample)})
+                self.assertEqual(found["area"], {"kind": "file", "digest": sha256_of(sample)})
                 self.assertEqual(found["mutator"], mutant["mutatorName"])
         self.assertTrue(all("fingerprint" in m for m in mutation["mutants"]))  # every mutant of this report has one
 
@@ -1331,7 +1337,6 @@ class GomutantsFingerprintTest(unittest.TestCase):
         return directory / "gomutants"
 
     def test_every_survivor_of_the_stryker_report_has_a_fingerprint(self):
-        from progon.adapters import place
         for fixture in ("gomutants", "gomutants-acts", "gomutants-sigterm"):
             with self.subTest(fixture):
                 text = json.loads((FIXTURES / fixture / "mutation.json").read_text())["files"]["calc.go"]["source"]
@@ -1344,7 +1349,7 @@ class GomutantsFingerprintTest(unittest.TestCase):
                     self.assertEqual(found["tree"], "svc/calc/calc.go")  # workdir + the path of the id, not `calc.go`
                     self.assertEqual(found["scope"], mutant["id"].split(":")[1])
                     self.assertIn("func %s(" % found["scope"], text)  # a function of the file
-                    self.assertEqual(found["area"], {"kind": "file", "digest": place.digest(text)})
+                    self.assertEqual(found["area"], {"kind": "file", "digest": sha256_of(text)})
 
     def test_the_scope_of_an_id(self):
         from progon.adapters.gomutants import scope_of_id
@@ -1415,7 +1420,6 @@ class StrykerNetFingerprintTest(SnetCase):
         return document, mutation
 
     def test_every_survivor_has_a_fingerprint_of_its_file_in_the_snapshot(self):
-        from progon.adapters import place
         for fixture in ("stryker-net", "stryker-net-mtp"):
             with self.subTest(fixture):
                 document, mutation = self.fingerprinted(FIXTURES / fixture,
@@ -1427,7 +1431,7 @@ class StrykerNetFingerprintTest(SnetCase):
                 for mutant in survived:
                     found = mutant["fingerprint"]
                     self.assertEqual(found["tree"], "Calc/Numbers.cs")  # not under the workdir Calc.Tests
-                    self.assertEqual(found["area"], {"kind": "file", "digest": place.digest(text)})
+                    self.assertEqual(found["area"], {"kind": "file", "digest": sha256_of(text)})
 
     def test_a_block_mutant_over_several_lines_has_its_whole_text(self):
         document, mutation = self.fingerprinted(self.report(SNET / "managed-heap", events=None, start=None,
@@ -1436,13 +1440,9 @@ class StrykerNetFingerprintTest(SnetCase):
         [raw] = [m for m in document["files"]["/work/repo/Calc/Heap.cs"]["mutants"] if m["id"] == "25"]
         start, end = raw["location"]["start"], raw["location"]["end"]
         self.assertGreater(end["line"], start["line"])
-        lines = document["files"]["/work/repo/Calc/Heap.cs"]["source"].split("\n")
-        expected = "\n".join([lines[start["line"] - 1][start["column"] - 1:]] + lines[start["line"]:end["line"] - 1]
-                             + [lines[end["line"] - 1][:end["column"] - 1]])
         [mutant] = [m for m in mutation["mutants"] if m["id"] == "25"]
         self.assertEqual(mutant["status"], "Survived")
-        from progon.adapters import place
-        self.assertEqual(mutant["fingerprint"]["fragment"], place.stored(expected))
+        self.assertEqual(mutant["fingerprint"]["fragment"], "{\n                a[j] = 1;\n            }")
         survived = [m for m in mutation["mutants"] if m["status"] == "Survived"]
         self.assertEqual([m["id"] for m in survived if "fingerprint" not in m], [])
 
@@ -2577,9 +2577,8 @@ class MtePlaceTest(unittest.TestCase):
         self.assertEqual(found["fingerprint"]["replacement"], "")
 
     def test_the_fingerprint_is_of_the_snapshot_with_the_whole_file_as_its_area(self):
-        from progon.adapters import place
         found = self.fingerprinted(mte_document())["fingerprint"]
-        self.assertEqual(found["area"], {"kind": "file", "digest": place.digest(JS_SOURCE)})
+        self.assertEqual(found["area"], {"kind": "file", "digest": sha256_of(JS_SOURCE)})
         self.assertEqual((found["fragment"], found["replacement"], found["tree"]), ("v > hi", "v >= hi", "a.js"))
         self.assertEqual(found["position"], {"line": 1, "start": 7, "end": 13})
         self.assertEqual((found["mutator"], found["scope"]), ("EqualityOperator", None))

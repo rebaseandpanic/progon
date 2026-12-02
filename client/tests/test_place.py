@@ -1,6 +1,7 @@
 """The place of a mutant (`progon.adapters.place`): the exact fragment, the binding area, the path around a Python
 function, the position, and the snapshot read without following links."""
 
+import hashlib
 import os
 import sys
 import tempfile
@@ -377,11 +378,12 @@ class FragmentTest(SnapshotCase):
         body = "a" * (place.TEXT_LIMIT + 1)
         text = "def f():\n    return '%s'\n" % body
         found = self.fp(text, "'%s'" % body, replacement=body)
-        self.assertEqual(found["fragment"], place.digest("'%s'" % body))
-        self.assertEqual(found["replacement"], place.digest(body))
+        self.assertEqual(found["fragment"], "sha256:" + hashlib.sha256(("'%s'" % body).encode()).hexdigest())
+        self.assertEqual(found["replacement"], "sha256:" + hashlib.sha256(body.encode()).hexdigest())
         other = self.fp(text.replace(body, body[:-1] + "b"), "'%s'" % (body[:-1] + "b"), replacement=body)
         self.assertNotEqual(found["fragment"], other["fragment"])
-        self.assertEqual(place.stored("sha256:abc"), place.digest("sha256:abc"))
+        self.assertEqual(place.stored("sha256:abc"),
+                         "sha256:" + hashlib.sha256(b"sha256:abc").hexdigest())  # a text read as a digest
         self.assertEqual(place.stored("x"), "x")
 
 
