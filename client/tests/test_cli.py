@@ -1462,6 +1462,53 @@ class ShowFormsKeepTheirFieldsTest(SummaryTailCase):
                                                ("--failed", "--infra", "--skipped", "--timeouts", "--errors")]
         self.assertFalse([d for d in documents if has_key(d, "acceptance")])
 
+    def test_the_entries_of_accepted_json_field_by_field(self):
+        self.add_run("demo-k", [self.mutant(1, "Killed")])  # finished after the entry's date: its mark
+        entry = self.entry_of(1)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(main(["show", "demo-a", "--accepted", "--all", "--json"]), 0)
+        document = json.loads(out.getvalue())  # nothing but the JSON
+        self.assertEqual(set(document), {"registry", "warnings", "entries"})
+        self.assertEqual(document["entries"], sorted([  # the registry's order: file, line, then id
+            {"id": entry["id"], "state": "matched", "mark": {"status": "killed", "run": "demo-k"},
+             "file": "calc/core.py", "line": 3, "mutator": "Boundary", "source": "v > hi", "replacement": "v >= hi",
+             "reason": "accepted before", "run": "demo-old", "date": "2020-01-01T00:00:00Z",
+             "drop": "progon accept demo-a --drop %s" % entry["id"]},
+            {"id": self.seed["id"], "state": "not in run", "mark": None, "file": "calc/core.py", "line": 3,
+             "mutator": "Boundary", "source": "v > hi", "replacement": "v >= hi", "reason": "accepted before",
+             "run": "demo-old", "date": "2026-12-01T09:00:00Z",
+             "drop": "progon accept demo-a --drop %s" % self.seed["id"]},
+        ], key=lambda row: row["id"]))
+
+    def test_the_forms_of_a_finished_group(self):
+        self.group("demo-f", [("finished", [self.mutant(1), self.mutant(2, "Timeout")]),
+                              ("finished", [self.mutant(3, "RuntimeError"), self.mutant(4, "Killed")])])
+        whole = self.document("demo-f")
+        self.assertEqual(set(whole), {"group_id", "project", "kind", "adapter", "parts", "created", "exit", "label"})
+        self.assertEqual((whole["group_id"], whole["project"], whole["kind"], whole["exit"], whole["label"]),
+                         ("demo-f", "demo", "mutation", 0, "GREEN"))
+        self.assertEqual([{key: row[key] for key in ("part", "run_id", "selection", "status", "exit")}
+                          for row in whole["parts"]],
+                         [{"part": 1, "run_id": "demo-f-p1", "selection": "part 1", "status": "finished", "exit": 0},
+                          {"part": 2, "run_id": "demo-f-p2", "selection": "part 2", "status": "finished", "exit": 0}])
+        self.assertEqual([set(row) for row in whole["parts"]],
+                         [{"part", "run_id", "selection", "status", "exit", "report"}] * 2)
+        self.assertEqual(whole["parts"][0]["report"],
+                         model.read_report(self.runs.config.runs_dir / "demo-f-p1" / "report.json"))
+        infra = self.document("demo-f", "--infra")
+        self.assertEqual(set(infra), {"group_id", "parts"})
+        self.assertEqual([(row["part"], row["run_id"], row["status"]) for row in infra["parts"]],
+                         [(1, "demo-f-p1", "finished"), (2, "demo-f-p2", "finished")])
+        self.assertEqual([set(row["infra"]) for row in infra["parts"]],
+                         [{"vm", "grant_id", "cleanup", "stages", "broker", "death", "completeness",
+                           "incomplete_reason", "unreadable", "export", "runner_memory"}] * 2)
+        for view, rows in (("--errors", [(2, "3", "RuntimeError")]), ("--timeouts", [(1, "2", "Timeout")])):
+            document = self.document("demo-f", view)
+            self.assertEqual(set(document), self.VIEW_KEYS, view)
+            self.assertEqual([(row["part"], row["id"], row["status"]) for row in document["mutants"]], rows, view)
+        self.assertFalse([d for d in (whole, infra) if has_key(d, "acceptance")])
+
     def test_the_forms_of_a_group_and_the_live_forms(self):
         self.group("demo-g", [("finished", [self.mutant(1), self.mutant(2, "Timeout")]), ("running", [])])
         store.write_json(self.runs.config.runs_dir / "demo-g-p2" / "live-state.json",
