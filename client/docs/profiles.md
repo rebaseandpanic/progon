@@ -1180,8 +1180,9 @@ Notes per tool:
   location's end and the file's `source`, which must match the snapshot's file its `/work/repo/...` key names (the
   path from the snapshot's root, whatever the workdir); a mutant over several lines keeps its whole text. Its binding
   area is the whole file: any edit of the file brings its accepted survivors back to the queue. A run without its
-  JSON report, read from the first HTML report and the live channel, fingerprints no mutant: none of it can be
-  accepted.
+  JSON report, read from the first HTML report and the live channel, takes the same material from the first
+  report, whose plan carries the files' `source`: a mutant there without the file's `source` or its end gets no
+  fingerprint.
 - gomutants, accepted survivors: a mutant of its Stryker report (`mutation.json`) gets a fingerprint when the
   report gives its location's end and the file's `source`, which must match the snapshot's file at workdir + the
   module path the mutant's id names; its scope is the function of the id. Its binding area is the whole file: any

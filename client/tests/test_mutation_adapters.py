@@ -1430,15 +1430,46 @@ class StrykerNetFingerprintTest(SnetCase):
         survived = [m for m in mutation["mutants"] if m["status"] == "Survived"]
         self.assertEqual([m["id"] for m in survived if "fingerprint" not in m], [])
 
-    def test_a_mutant_of_the_html_report_and_the_channel_has_none(self):
-        mutation = self.collect(self.report())
-        survived = [m for m in mutation["mutants"] if m["status"] == "Survived"]
-        self.assertTrue(survived)
+    def test_a_survivor_of_the_html_report_and_the_channel_has_a_fingerprint_as_from_the_json_report(self):
         from progon.adapters.stryker_net import _start_report
-        document = _start_report(SNET / "initial.html")
-        StrykerNetAdapter().fingerprint(mutation, self.snapshot(document))  # the HTML's source is the snapshot's
-        self.assertEqual([m["id"] for m in mutation["mutants"] if "fingerprint" in m], [])
-        self.assertEqual([m["id"] for m in mutation["mutants"] if "_place" in m], [])
+        mutation = self.collect(self.report())
+        survived = {m["id"]: m for m in mutation["mutants"] if m["status"] == "Survived"}
+        # the channel's survivors (its events), all of Calc/Numbers.cs
+        self.assertEqual(sorted(survived, key=int), ["36", "40", "45", "49", "57", "67", "69", "74"])
+        StrykerNetAdapter().fingerprint(mutation, self.snapshot(_start_report(SNET / "initial.html")))
+        self.assertEqual([i for i, m in survived.items() if "fingerprint" not in m], [])
+        found = survived["36"]["fingerprint"]  # `v < lo` at 7:13-19 of the plan
+        self.assertEqual((found["tree"], found["fragment"], found["position"]["line"]),
+                         ("Calc/Numbers.cs", "v < lo", 6))
+        self.assertEqual(found["area"]["kind"], "file")
+
+    def test_a_mutant_of_the_html_report_without_the_files_source_or_its_end_has_none(self):
+        """The first report rewritten without `source` of Calc/Numbers.cs, and without the end of mutant 40."""
+        from progon.adapters.stryker_net import _start_report
+        text = (SNET / "initial.html").read_text(encoding="utf-8")
+        start = text.index("app.report = ") + len("app.report = ")
+        document, end = json.JSONDecoder().raw_decode(text, start)
+        snapshot = self.snapshot(_start_report(SNET / "initial.html"))
+        cases = {"no source of the file": lambda d: d["files"]["/work/repo/Calc/Numbers.cs"].pop("source"),
+                 "no end of mutant 40": lambda d: next(m for m in d["files"]["/work/repo/Calc/Numbers.cs"]["mutants"]
+                                                       if m["id"] == "40")["location"].pop("end")}
+        for reason, change in cases.items():
+            with self.subTest(reason):
+                changed = json.loads(json.dumps(document))
+                change(changed)
+                report = self.report()
+                from progon.adapters import stryker_net
+                (report / stryker_net.START_HTML).write_text(text[:start] + json.dumps(changed) + text[end:],
+                                                            encoding="utf-8")
+                mutation = self.collect(report)
+                StrykerNetAdapter().fingerprint(mutation, snapshot)
+                fingerprinted = {m["id"] for m in mutation["mutants"] if "fingerprint" in m}
+                if reason == "no source of the file":
+                    self.assertEqual({m["id"] for m in mutation["mutants"] if m["file"] == "Calc/Numbers.cs"}
+                                     & fingerprinted, set())
+                else:
+                    self.assertNotIn("40", fingerprinted)
+                    self.assertIn("36", fingerprinted)  # the control: the file's other survivors keep theirs
 
 
 class StrykerNetMutatePatternsTest(unittest.TestCase):

@@ -567,8 +567,9 @@ class StrykerNetAdapter(MutationAdapter):
 
     def fingerprint(self, mutation, snapshot):
         """The shared hook of mutation-testing-elements reports, the area the whole file. Stryker.NET keys a file by
-        its path in the container's repository: `file` is relative to the snapshot's root, not to workdir. A mutant
-        of the first HTML report and the live channel has no `_place` and gets none."""
+        its path in the container's repository: `file` is relative to the snapshot's root, not to workdir. A run
+        without its JSON report takes the material from the first HTML report (the plan) and the status from the
+        live channel: the same hook, the same checks."""
         mte_fingerprint(mutation, snapshot, from_root=True)
 
     def collect(self, report_dir, options, selection, export=None):
@@ -852,11 +853,9 @@ def read_live(report_dir, export):
     problems = []
     try:
         document = _start_report(path)
+        # each mutant keeps its `_place` (the plan's location and the file's source): the status comes from the
+        # events, the material from the plan, fingerprinted as the JSON report's (`fingerprint`)
         mutants = mte_mutants(document, START_HTML, lambda key, mutant: posixpath.normpath(key))
-        for mutant in mutants:
-            # the first report is the plan, written before any mutant was tested; a status here comes from the
-            # events: no mutant of this way is fingerprinted, so none of a run without its JSON report is accepted
-            mutant.pop("_place", None)
     except (OSError, ValueError) as exc:
         return model.new_mutation("stryker-net", [], model.NONE, "per-mutant",
                                   incomplete_reason="the first HTML report cannot be read: %s" % exc)
