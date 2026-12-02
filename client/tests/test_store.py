@@ -281,6 +281,9 @@ class ProcessIdentityTest(unittest.TestCase):
         self.assertIn("1 ended: %s exit=0; not followed (supervisor not identified): demo-g" % done.name, out)
         self.assertNotIn("all 2 ended", out)
         self.assertIsNone(process.poll())
+        # the wait of several names the part it cannot follow, and not the finished one
+        self.assertIn("demo-g-p2: its supervisor (pid %d) cannot be told apart" % process.pid, out)
+        self.assertNotIn("demo-g-p1:", out)
 
     def test_a_run_that_finishes_between_reading_its_state_and_checking_its_pid_is_not_lost(self):
         import contextlib
