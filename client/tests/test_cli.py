@@ -1392,7 +1392,7 @@ class ShowNewAcceptedTest(ShowSurvivedCase):
                                    "1 with nothing to compare)")
         self.assertFalse([line for line in lines if h[2] in line])  # accepted: not listed
         self.assertTrue(self.line_of(lines, h[1]).endswith(" [killed demo-a]"))  # new, killed by the previous run
-        self.assertTrue(self.line_of(lines, h[3]).endswith("3 Boundary: line 3"))
+        self.assertEqual(self.line_of(lines, h[3]), "  %s 3 Boundary: line 3" % h[3])
         self.assertIn("nothing to compare (1):", lines)
         self.assertTrue(self.line_of(lines, h[5]).endswith(" [killed demo-k]"))  # nothing to compare, killed earlier
         self.assertEqual(lines[-3:], ["survived 4: to review 3 · accepted 1 · ambiguous 0",
@@ -1405,6 +1405,32 @@ class ShowNewAcceptedTest(ShowSurvivedCase):
         self.assertEqual(document["mutants"][0]["acceptance"]["mark"], {"status": "killed", "run": "demo-a"})
         self.assertEqual(document["nothing_to_compare"][0]["acceptance"]["mark"], {"status": "killed", "run": "demo-k"})
         self.assertEqual(document["acceptance"]["accepted"], 1)
+        self.assertEqual((document["acceptance"]["registry"], document["warnings"]), (str(self.registry), []))
+        # an accepted survivor that is new is not listed either, a NoCoverage one is; `<file>` narrows the counters
+        self.write(self.entry_of(6))
+        self.add_run("demo-c", [self.mutant(8, "Killed")])
+        self.add_run("demo-d", [self.mutant(6), self.mutant(7, "NoCoverage"), self.mutant(9, file="calc/io.py")])
+        for run_id, seconds in (("demo-c", 50), ("demo-d", 10)):
+            self.age(run_id, seconds)
+        lines = self.lines("demo-d", "--survived", "--new")
+        self.assertEqual(lines[0], "3 new survivor(s) compared with demo-c (3 in total, 0 known, "
+                                   "0 with nothing to compare)")
+        self.assertFalse([line for line in lines if literal_handle(None, 6) in line])
+        self.assertTrue(self.line_of(lines, literal_handle(None, 7)).endswith("(no coverage): line 7"))
+        self.assertEqual(lines[-3], "survived 2: to review 1 · accepted 1 · ambiguous 0 · no coverage 1")
+        narrowed = self.lines("demo-d", "--survived", "--new", "io.py")
+        self.assertEqual(narrowed[-3], "survived 1: to review 1 · accepted 0 · ambiguous 0")
+        document = self.document("demo-d", "--survived", "--new", "io.py")
+        self.assertEqual(document["acceptance"], {"survived": 1, "review": 1, "accepted": 0, "ambiguous": 0,
+                                                  "no_coverage": 0, "stale": 0, "registry": str(self.registry)})
+        # data with no mutant by name: the no-data line in place of the counters
+        run_dir = self.add_run("demo-e")
+        report = model.new_report({"run_id": "demo-e"})
+        report["mutation"] = model.new_mutation("mutmut", [], model.COUNTER, "counter", plan_size=8, done=3)
+        model.write_report(run_dir / "report.json", report)
+        self.assertEqual(self.lines("demo-e", "--survived", "--new")[-1],
+                         "survived: no data per mutant in this run (data counter): nothing can be told accepted or "
+                         "to review")
 
     def at(self, run_id, stamp):
         os.utime(self.runs.config.runs_dir / run_id / "plan.json", (stamp, stamp))
