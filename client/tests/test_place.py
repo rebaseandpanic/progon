@@ -405,10 +405,18 @@ class SnapshotReadTest(SnapshotCase):
         self.assertEqual(self.snap.text(FILE), self.text)
         self.assertEqual(self.snap.source(FILE).lines, ["def f(x):", "    return x + 1"])
         self.assertEqual(self.snap.source(FILE).ends, ["\n", "\n"])
+        # every line end counts (\r\n, \r, \n); a last line without one ends in "", and an empty file is one line
+        snap = self.snapshot({"a.py": "a\r\nb\rc", "b.py": "one", "c.py": ""})
+        for tree, lines, ends in (("a.py", ["a", "b", "c"], ["\r\n", "\r", ""]), ("b.py", ["one"], [""]),
+                                  ("c.py", [""], [""])):
+            with self.subTest(tree):
+                self.assertEqual((snap.source(tree).lines, snap.source(tree).ends), (lines, ends))
 
     def test_workdir(self):
         snap = Snapshot(self.snap.root, "sub")
         self.assertEqual(snap.tree_path("m.py"), "sub/m.py")
+        # the working directory and `file` are split at "/", their "." parts left out
+        self.assertEqual(Snapshot(self.snap.root, "./sub").tree_path("./m.py"), "sub/m.py")
         found = place.fingerprint(snap, "m.py", span_of(self.text, "x + 1"), "y", "M")
         self.assertEqual(found["tree"], "sub/m.py")
 
@@ -425,6 +433,8 @@ class SnapshotReadTest(SnapshotCase):
             with self.subTest(name):
                 tree = self.snap.tree_path(file)
                 self.assertTrue(tree is None or self.snap.text(tree) is None)
+                if name in ("a path that goes up", "an absolute path"):
+                    self.assertIsNone(tree)  # tree_path: None for a path that is absolute or goes up
                 self.assertIsNone(place.fingerprint(self.snap, file, span_of(self.text, "x + 1"), "y", "M"))
 
     def test_a_path_that_is_not_in_the_snapshot_is_not_read(self):
