@@ -1175,6 +1175,12 @@ class StaleTest(unittest.TestCase):
         for name, changes in cases.items():
             with self.subTest(name):
                 self.assertFalse(self.stale(**changes))
+        with self.subTest("no snapshot-files.json: the snapshot is not known"):
+            self.runs.run("demo-no-origins", "finished", [mutant(2)], context())
+            (self.runs.config.runs_dir / "demo-no-origins" / acceptance.SNAPSHOT_FILES).unlink()
+            found = acceptance.stale(acceptance.resolve(self.runs.config, "demo-no-origins"), [self.entry],
+                                     ("calc/core.py",), True)
+            self.assertNotIn(self.entry["id"], found)
 
     def test_an_exclude_of_the_path_with_its_dest_excludes_nothing(self):
         # the name in the source is the path without `dest`: a pattern of the whole path names no file of it
