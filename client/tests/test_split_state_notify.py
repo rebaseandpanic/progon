@@ -94,5 +94,62 @@ class GroupNotifyTest(unittest.TestCase):
         self.assertEqual(self.notified(), ["demo-g 2"])
 
 
+class GroupNotifyTailTest(unittest.TestCase):
+    """Row 59: the group's summary.txt that notify_command gets ends with the lines of accepting. Every part finished:
+    the filter is on (each part has its context in plan.json, the registry beside the profile has an entry whose full
+    fingerprint is a survivor's, its source in snapshot-files.json). A lost part: nothing filtered, the part named."""
+
+    def setUp(self):
+        from progon import acceptance, registry
+        from tests.test_acceptance import ORIGINS, Runs, context, mutant
+        self.runs = Runs(self)
+        repo, self.profile = self.runs.repository()
+        self.context = context(profile=str(self.profile), group="demo-g")
+        self.mutants = [dict(mutant(n, position={"line": n}), mutatorName="Boundary") for n in (1, 2)]
+        form = acceptance.canonical(self.mutants[0], self.context, ORIGINS)
+        digest = acceptance.digest_of(form)
+        registry.apply(self.profile, "demo", cwd=repo, add=[{
+            "id": acceptance.entry_id(digest), "digest": digest, "fingerprint": form,
+            "readable": {"file": "calc/core.py", "line": 3, "source": "v > hi", "replacement": "v >= hi",
+                         "mutator": "Boundary"},
+            "reason": "equivalent", "run": "demo-old", "date": "2026-12-01T09:00:00Z"}])
+        self.config = Config(self.runs.home)
+        self.config.notify_command = ["sh", "-c", 'printf "%s\\n" "$PROGON_SUMMARY" >> "$0"',
+                                      str(self.runs.root / "notified.txt")]
+
+    def group(self, second):
+        infos = []
+        for number, status in ((1, "finished"), (2, second)):
+            run_id = "demo-g-p%d" % number
+            run_dir = self.runs.run(run_id, status, [self.mutants[number - 1]], self.context,
+                                    group={"id": "demo-g", "part": number, "parts": 2})
+            if status == "finished":
+                report = model.read_report(run_dir / "report.json")
+                report["meta"] = dict(report["meta"], project="demo", kind="mutation")
+                model.write_report(run_dir / "report.json", report)
+            infos.append({"part": number, "run_id": run_id, "selection_text": "./p%d" % number})
+        directory = self.config.groups_dir / "demo-g"
+        directory.mkdir()
+        store.write_json(directory / "group.json", {"group_id": "demo-g", "project": "demo", "kind": "mutation",
+                                                    "adapter": "mutmut", "parts": infos})
+        _notify(self.config, self.config.runs_dir / "demo-g-p1",
+                {"background": True, "run_id": "demo-g-p1", "group": {"id": "demo-g", "part": 1, "parts": 2}}, 0)
+        summary = directory / "summary.txt"
+        self.assertEqual((self.runs.root / "notified.txt").read_text().splitlines(), [str(summary)])
+        return summary.read_text().splitlines()
+
+    def test_every_part_finished_the_accepted_survivor_is_hidden(self):
+        lines = self.group("finished")
+        self.assertEqual(lines[-3:], ["survived 2: to review 1 · accepted 1 · ambiguous 0",
+                                      "1 accepted — reasons: progon show demo-g --accepted",
+                                      'to accept a survivor: progon accept demo-g <handle>... --reason "..."'])
+
+    def test_a_lost_part_filters_nothing_and_is_named(self):
+        lines = self.group("lost")
+        self.assertEqual(lines[-1], "accepted survivors are hidden once the run is finished "
+                                    "(part 2 (demo-g-p2) is lost)")
+        self.assertFalse([line for line in lines if line.startswith("survived ") or "accepted —" in line])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -721,8 +721,20 @@ def cmd_show(config, args):
     if as_json:
         _emit(json.dumps(report, indent=1))
     else:
-        _emit((run_dir / "summary.txt").read_text().rstrip("\n"))
+        _emit(_run_summary_text(config, run_dir))
     return 0
+
+
+def _run_summary_text(config, run_dir):
+    """The summary of a finished run: its summary.txt, or, for a mutation run with its context, summary_lines of its
+    report with the lines of accepting counted now (they change with the registry, never the verdict)."""
+    from . import acceptance
+    from .summary import summary_lines
+    tail = acceptance.tail_or_warning(config, run_dir.name)
+    if not tail:
+        return (run_dir / "summary.txt").read_text().rstrip("\n")
+    lines, _ = summary_lines(model.read_report(run_dir / "report.json"))
+    return "\n".join(lines + tail)
 
 
 def _infra_object(report):
@@ -870,7 +882,7 @@ def _show_group(config, group_dir, selector, as_json):
     if running:
         raise UsageError("group %s is still running: only --failed and --survived are available until all parts end"
                          % info["group_id"])
-    lines, code = group.summary_lines(info, parts)
+    lines, code = group.summary_with_tail(config, info, parts)
     if as_json:
         rows = group.part_rows(parts)
         for row, part in zip(rows, parts):
@@ -897,7 +909,7 @@ def _group_status(config, group_dir, as_json):
                           "exit": group.result(parts)[0] if finished else None, "parts": rows}, indent=1))
         return 0
     if finished:
-        lines, code = group.summary_lines(info, parts)
+        lines, code = group.summary_with_tail(config, info, parts)
         _emit("group %s: finished exit=%d" % (info["group_id"], code))
         for line in lines:
             _emit(line)
@@ -926,7 +938,7 @@ def _wait_group(config, group_dir):
                     reported.add(part.number)
                     _emit("part %d %s ended: %s" % (part.number, part.run_id, part.label))
             if len(reported) == len(parts):
-                lines, code = group.summary_lines(info, parts)
+                lines, code = group.summary_with_tail(config, info, parts)
                 for line in lines:
                     _emit(line)
                 return code
@@ -962,7 +974,7 @@ def cmd_status(config, args):
         return 0
     _emit("run %s: %s%s" % (run_dir.name, status, _where_text(state)))
     if state.get("status") == "finished":
-        _emit((run_dir / "summary.txt").read_text().rstrip("\n"))
+        _emit(_run_summary_text(config, run_dir))
         return 0
     live = run_dir / "live-state.json"
     if live.is_file():
@@ -991,7 +1003,7 @@ def cmd_wait(config, args):
         targets = [_resolve_ref(config, ref) for ref in args]
     if len(targets) == 1:
         kind, run_dir = targets[0]
-        return _wait_group(config, run_dir) if kind == "group" else _wait_run(run_dir)
+        return _wait_group(config, run_dir) if kind == "group" else _wait_run(config, run_dir)
     codes = {}
     unfollowed = []
     pending = list(targets)
@@ -1016,9 +1028,9 @@ def cmd_wait(config, args):
             if kind == "group":
                 from . import group
                 info = group.load(path)
-                lines, _ = group.summary_lines(info, group.parts_of(config, info))
+                lines, _ = group.summary_with_tail(config, info, group.parts_of(config, info))
             elif (path / "summary.txt").is_file():
-                lines = (path / "summary.txt").read_text().rstrip("\n").splitlines()
+                lines = _run_summary_text(config, path).splitlines()
             else:
                 lines = ["run %s: %s" % (path.name, _unidentified(path)) if store.unidentified(store.read_state(path))
                          else "run %s: supervisor is gone without a result; see %s" % (path.name, path / "progress.log")]
@@ -1084,11 +1096,11 @@ def _running_targets(config):
     return targets
 
 
-def _wait_run(run_dir):
+def _wait_run(config, run_dir):
     while True:
         state = store.settled_state(run_dir)
         if state.get("status") == "finished":
-            _emit((run_dir / "summary.txt").read_text().rstrip("\n"))
+            _emit(_run_summary_text(config, run_dir))
             return int(state.get("exit", EXIT_INFRASTRUCTURE))
         if state.get("status") in ("running", "starting") and not store.run_alive(state):
             if store.unidentified(state):

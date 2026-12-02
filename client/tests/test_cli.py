@@ -937,6 +937,156 @@ class ShowSurvivedLiveTest(ShowSurvivedCase):
         self.assertEqual(len([l for l in lines if "Boundary" in l]), 2, lines)  # the live row and part 2's, unfiltered
 
 
+class SummaryTailCase(ShowSurvivedCase):
+    """The summary of finished runs and groups as `show`, `wait` and `status` print it."""
+
+    GONE = {"app/calc/gone.py": [[1, "gone.py"]]}
+
+    def finished(self, run_dir):
+        """A finished run whose report has what a summary names, and its state the exit of its verdict."""
+        from progon.summary import summary_lines
+        report = model.read_report(run_dir / "report.json")
+        report["meta"] = dict(report["meta"], project="demo", kind="mutation", seconds=1)
+        model.write_report(run_dir / "report.json", report)
+        _, code = summary_lines(report)
+        state = store.read_json(run_dir / "state.json")
+        store.write_json(run_dir / "state.json", dict(state, exit=code))
+        return run_dir
+
+    def run_of(self, run_id, mutants, **changes):
+        return self.finished(self.add_run(run_id, mutants, **changes))
+
+    def outputs(self, ref):
+        """{command: (exit code, its lines)} of `show`, `wait` and `status` of `ref`."""
+        found = {}
+        for command in ("show", "wait", "status"):
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = main([command, ref])
+            self.assertEqual(err.getvalue(), "", command)
+            found[command] = (code, out.getvalue().splitlines())
+        return found
+
+    def gone_entry(self):
+        """An entry of a file no run has any more: calc/gone.py, accepted when it was under the source of app/calc."""
+        from progon import acceptance
+        form = acceptance.canonical(self.mutant(1, file="calc/gone.py", tree="app/calc/gone.py"), self.context(),
+                                    self.GONE)
+        self.assertIsNotNone(form)
+        digest = acceptance.digest_of(form)
+        return dict(self.seed, id=acceptance.entry_id(digest), digest=digest, fingerprint=form,
+                    readable=dict(self.seed["readable"], file="calc/gone.py"))
+
+
+class SummaryTailTest(SummaryTailCase):
+    """Row 55 (US-2, US-7, ИНВ-9, SC-007): the line of accepting in the summary of a finished run is counted from the
+    registry as it is now, stale entries come from the runs' directory, the summary lists no survivor, and a run
+    without a context prints its summary.txt."""
+
+    def test_accepting_after_the_run_changes_the_counters(self):
+        self.run_of("demo-a", [self.mutant(1), self.mutant(2), self.mutant(3, "Killed")])
+        before = self.outputs("demo-a")
+        for command, (_, lines) in before.items():
+            with self.subTest(command=command):
+                self.assertEqual(lines[-3:], ["survived 2: to review 2 · accepted 0 · ambiguous 0",
+                                              "0 accepted — reasons: progon show demo-a --accepted",
+                                              self.HINT % "demo-a"])
+        code, _, err = self.accept("demo-a", literal_handle(None, 1), "--reason", "equivalent")
+        self.assertEqual((code, err), (0, ""))
+        for command, (_, lines) in self.outputs("demo-a").items():
+            with self.subTest(command=command):
+                self.assertEqual(lines[-3:-1], ["survived 2: to review 1 · accepted 1 · ambiguous 0",
+                                                "1 accepted — reasons: progon show demo-a --accepted"])
+                text = "\n".join(lines)
+                for number in (1, 2, 3):  # no survivor listed: only the counters (ИНВ-9)
+                    self.assertNotIn(literal_handle(None, number), text)
+                self.assertFalse([line for line in lines if line.startswith("calc/core.py")])
+
+    def test_a_stale_line_in_a_full_run_and_none_in_a_diff_run(self):
+        self.write(self.gone_entry())
+        self.run_of("demo-full", [self.mutant(2)])
+        self.run_of("demo-diff", [self.mutant(2)], mode="diff")
+        stale = "1 stale — progon show demo-full --accepted"
+        for command, (_, lines) in self.outputs("demo-full").items():
+            self.assertIn(stale, lines, command)
+            self.assertEqual(lines.index(stale), len(lines) - 3, command)  # after the counters, before the hints
+        for command, (_, lines) in self.outputs("demo-diff").items():
+            self.assertFalse([line for line in lines if "stale" in line], command)
+
+    def test_a_run_without_a_context_prints_its_summary_txt(self):
+        run_dir = self.finished(self.runs.run("demo-n", "finished", [self.mutant(1)], with_context=False))
+        (run_dir / "summary.txt").write_text("the summary at the end\nits last line\n")
+        for command, (_, lines) in self.outputs("demo-n").items():
+            self.assertEqual(lines[-2:], ["the summary at the end", "its last line"], command)
+
+
+class SummaryVerdictTest(SummaryTailCase):
+    """Row 56 (ИНВ-2): the verdict, the score and the exit code of `show`, `wait` and `status` are the same without
+    a registry and with one that accepts every survivor."""
+
+    @staticmethod
+    def verdict(found):
+        return {command: (code, lines[0 if command != "status" else 1],
+                          [line for line in lines if line.startswith("mutation")])
+                for command, (code, lines) in found.items()}
+
+    def test_the_registry_changes_no_verdict(self):
+        self.run_of("demo-a", [self.mutant(1), self.mutant(2), self.mutant(3, "Killed")])
+        self.registry.unlink()  # no registry
+        without = self.outputs("demo-a")
+        self.assertTrue(all(lines[-3].startswith("survived 2: to review 2") for _, lines in without.values()))
+        code, _, err = self.accept("demo-a", literal_handle(None, 1), literal_handle(None, 2), "--reason", "equivalent")
+        self.assertEqual((code, err), (0, ""))
+        accepting = self.outputs("demo-a")
+        self.assertTrue(all(lines[-3].endswith("accepted 2 · ambiguous 0 · nothing to review")
+                            for _, lines in accepting.values()))
+        self.assertEqual(self.verdict(accepting), self.verdict(without))
+        self.assertTrue(all(found[2] for found in self.verdict(without).values()))  # a score line is compared
+
+
+class SummaryGroupTest(SummaryTailCase):
+    """Row 57: `wait`, `status` and `show <group>` of a group with a lost part end with the line naming the part,
+    nothing filtered; a group with an unknown part has no tail of accepting; all parts finished, the filter is on."""
+
+    HIDDEN = "accepted survivors are hidden once the run is finished"
+
+    def setUp(self):
+        super().setUp()
+        self.write(self.entry_of(1))
+
+    def make(self, group_id, second):
+        directory = self.group(group_id, [("finished", [self.mutant(1), self.mutant(2)]), (second, [])])
+        self.finished(self.runs.config.runs_dir / (group_id + "-p1"))
+        if second == "finished":
+            self.finished(self.runs.config.runs_dir / (group_id + "-p2"))
+        return directory
+
+    def test_a_lost_part_is_named_and_nothing_filtered(self):
+        self.make("demo-g", "lost")
+        line = "%s (part 2 (demo-g-p2) is lost)" % self.HIDDEN
+        for command, (_, lines) in self.outputs("demo-g").items():
+            with self.subTest(command=command):
+                self.assertEqual(lines[-1], line)
+                self.assertFalse([l for l in lines if l.startswith("survived ") or "accepted —" in l])
+
+    def test_an_unknown_part_has_no_tail_of_accepting(self):
+        self.make("demo-g", "unknown")
+        for command in ("wait", "status"):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+                main([command, "demo-g"])
+            self.assertFalse([l for l in out.getvalue().splitlines()
+                              if l.startswith("survived ") or "accepted —" in l], command)
+
+    def test_the_control_every_part_finished_filters(self):
+        self.make("demo-g", "finished")
+        for command, (_, lines) in self.outputs("demo-g").items():
+            with self.subTest(command=command):
+                self.assertEqual(lines[-3:], ["survived 2: to review 1 · accepted 1 · ambiguous 0",
+                                              "1 accepted — reasons: progon show demo-g --accepted",
+                                              self.HINT % "demo-g"])
+
+
 class AcceptTest(AcceptCase):
     """Row 29: an entry per named survivor, the registry's path and the reminder to commit it; a part's handles are
     its group's."""

@@ -858,6 +858,50 @@ class ExportCollectTest(RunFlowCase):
                          (True, None))
 
 
+class FixedMutation(MutationAdapter):
+    """A mutation adapter whose results are the mutants it is given."""
+    name = "fake"
+    default_install = ""
+
+    def __init__(self, mutants):
+        self.mutants = mutants
+
+    def collect(self, report_dir, options, selection, export=None):
+        return [], [], model.new_mutation("fake", list(self.mutants), model.COMPLETE, "final")
+
+
+class SummaryAtTheEndTest(RunFlowCase):
+    """Row 58: a mutation run with its context in the plan and a registry beside the profile writes its summary.txt
+    with the lines of accepting as they stand at the end, the accepted survivor counted, not listed."""
+
+    def test_summary_txt_has_the_filtered_tail(self):
+        from progon import acceptance, registry
+        from tests.test_acceptance import ORIGINS, Runs, context, mutant
+        repo, profile = Runs(self).repository()
+        run_context = context(profile=str(profile))
+        mutants = [dict(mutant(n, position={"line": n}), mutatorName="Boundary") for n in (1, 2)]
+        form = acceptance.canonical(mutants[0], run_context, ORIGINS)
+        digest = acceptance.digest_of(form)
+        registry.apply(profile, "demo", cwd=repo, add=[{
+            "id": acceptance.entry_id(digest), "digest": digest, "fingerprint": form,
+            "readable": {"file": "calc/core.py", "line": 3, "source": "v > hi", "replacement": "v >= hi",
+                         "mutator": "Boundary"},
+            "reason": "equivalent", "run": "demo-old", "date": "2026-12-01T09:00:00Z"}])
+        store.write_json(self.run_dir / "plan.json", dict(PLAN, kind="mutation", adapter="fake", options={},
+                                                          selection={"targets": []}, context=run_context))
+        store.write_json(self.run_dir / acceptance.SNAPSHOT_FILES, ORIGINS)
+        with mock.patch("progon.orchestrate.get_adapter", return_value=FixedMutation(mutants)):
+            code, report = self.run_with(FakeServer(self.clock, default_replies()))
+        tail = ["survived 2: to review 1 · accepted 1 · ambiguous 0",
+                "1 accepted — reasons: progon show demo-unit-1 --accepted",
+                'to accept a survivor: progon accept demo-unit-1 <handle>... --reason "..."']
+        summary = (self.run_dir / "summary.txt").read_text().splitlines()
+        self.assertEqual(summary[-3:], tail)
+        self.assertEqual(self.lines[-3:], tail)  # what the run printed at its end
+        self.assertEqual(len(report["mutation"]["mutants"]), 2)  # the report keeps every mutant
+        self.assertFalse([line for line in summary if "calc/core.py" in line])  # no survivor listed
+
+
 MUTMUT_META = Path(__file__).parent / "fixtures" / "mutation" / "mutmut-meta-partial" / "acts-3.9.0"
 
 

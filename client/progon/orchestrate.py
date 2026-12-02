@@ -19,7 +19,8 @@ import threading
 import time
 from pathlib import Path
 
-from . import VERSION, archive, death, debts, diagnostics, memory, model, policy, reach, script, server, state, store
+from . import (VERSION, acceptance, archive, death, debts, diagnostics, memory, model, policy, reach, script, server,
+               state, store)
 from . import since as since_module
 from .adapters import get_adapter, place
 from .adapters.base import STATE_OK, Export
@@ -295,6 +296,8 @@ def supervise(config, run_dir, emit, transport=None, clock=time):
             signal.signal(sig, handler)
     lines, code = summary_lines(report)
     model.write_report(run_dir / "report.json", report)
+    # the lines of accepting as they stand at the end; `show`, `wait` and `status` count them again
+    lines += acceptance.tail_or_warning(config, run_dir.name, report, finishing=run_dir)
     (run_dir / "summary.txt").write_text("\n".join(lines) + "\n")
     # The result is kept: the run is finished now, whatever printing it or tidying up after it meets.
     store.update_state(run_dir, status="finished", exit=code, finished=time.time())
@@ -1421,7 +1424,7 @@ def _notify_group(config, group_id):
         os.close(os.open(group_dir / GROUP_NOTIFIED, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
     except FileExistsError:
         return
-    lines, code = groups.summary_lines(info, parts)
+    lines, code = groups.summary_with_tail(config, info, parts)
     summary = group_dir / "summary.txt"
     summary.write_text("\n".join(lines) + "\n")
     _run_notify(config, group_id, code, summary)

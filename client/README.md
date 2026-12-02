@@ -186,7 +186,13 @@ rate since the counter first moved; tools test mutants at an uneven pace, and
 there is no counter (and no estimate) during a tool's initial test run. `progon show <run> --failed` lists the
 tests failed so far, and `progon show <run> --survived` the mutants known to have
 survived so far (gomutants reports them as it goes; StrykerJS, Stryker.NET and
-mutmut only at the end). `progon wait <run>` blocks until the summary;
+mutmut only at the end). A finished mutation run's summary ends with the counters of
+accepting (`survived N: to review K · accepted A · ambiguous U`), stale entries
+when there are any, and the two hints to see the reasons and to accept a
+survivor; `summary.txt` and `notify_command` have them as at the end, `show`,
+`wait` and `status` count them again from the registry as it is now; the
+verdict never depends on it ([docs/model.md](docs/model.md), "Accepting
+survivors"). `progon wait <run>` blocks until the summary;
 `progon wait <id> <id>...` or `progon wait --all` prints each summary as its run
 ends and exits with the worst code: several background runs are waited for with
 this one command, never with a polling loop of the agent's own.

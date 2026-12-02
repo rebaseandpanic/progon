@@ -210,12 +210,13 @@ def run_status(run_dir):
     return status
 
 
-def readiness(decision):
+def readiness(decision, finishing=None):
     """(finished, why not): finished only when the run, or every part of the group, has the status `finished`; else
-    the text naming each part that is not."""
+    the text naming each part that is not. `finishing`: the directory of the run whose own supervisor asks, its report
+    written and its state about to say `finished`: finished."""
     waiting = []
     for number, run_dir in decision.parts:
-        status = run_status(run_dir)
+        status = "finished" if run_dir == finishing else run_status(run_dir)
         if status != "finished":
             name = run_dir.name if number is None else "part %s (%s)" % (number, run_dir.name)
             waiting.append("%s is %s" % (name, status))
@@ -567,7 +568,7 @@ def _registry_of(found):
     return path, entries, []
 
 
-def survivors_view(config, decision, reports):
+def survivors_view(config, decision, reports, finishing=None):
     """The SurvivorsView of `decision` (a run, or a group with every part), `reports` {run directory: its report}.
     The registry is the one beside the profile of the run's context (whatever the current profile); only for a
     finished run or group with a context and a usable registry are survivors matched, history and staleness read from
@@ -585,9 +586,11 @@ def survivors_view(config, decision, reports):
             listed = mutant if number is None else dict(mutant, part=number)
             rows.append(((number, mutant["id"]), run_dir, listed, digest(mutant, found[run_dir], origins)))
     names = handles([key for key, _, _, _ in rows])
-    first = next(iter(reports.values()), {}) if reports else {}
-    completeness = model.completeness(first.get("mutation")) if first.get("mutation") else None
-    finished, why = readiness(decision)
+    # as a group's: one value when the parts agree, else partial
+    found_completeness = {model.completeness(r["mutation"]) if (r or {}).get("mutation") else model.NONE
+                          for r in reports.values()}
+    completeness = found_completeness.pop() if len(found_completeness) == 1 else model.PARTIAL
+    finished, why = readiness(decision, finishing)
     if not finished:
         return SurvivorsView(rows, names, match([], []), [], [], None, why, completeness)
     path, entries, warnings = _registry_of(found)
@@ -615,6 +618,54 @@ def projection(view, run_dir):
 def unfinished_line(view):
     """The one line of a view whose run or group is not finished: accepted survivors are hidden once it is."""
     return "%s (%s)" % (HIDDEN_WHEN_FINISHED, view.unfinished)
+
+
+def summary_tail(config, ref, report=None, finishing=None):
+    """The lines that end the summary of a finished run or group (`ref`, its id), counted now from the registry and
+    the runs' directory: [] for one without mutation results, or whose runs have no context (a client before
+    accepting: its summary.txt is shown as it is). A part's are its group's narrowed to it. `report` and `finishing`:
+    the run's report and directory while its own supervisor ends it (its state not yet `finished`)."""
+    try:
+        decision = resolve(config, ref)
+    except (UsageError, OSError, ValueError):
+        return []
+    if decision.kind == "run":
+        reports = {decision.directory: report if report is not None else _report_of(decision.directory)}
+    else:
+        reports = {run_dir: _report_of(run_dir) for _, run_dir in decision.parts}
+        if finishing is not None and report is not None:
+            reports[finishing] = report
+    reports = {run_dir: found for run_dir, found in reports.items() if found is not None}
+    if not any(found.get("mutation") for found in reports.values()):
+        return []
+    if all(context is None for context in contexts(decision).values()):
+        return []
+    view = survivors_view(config, decision, reports, finishing)
+    if view.unfinished is not None:
+        return tail_lines(ref, unfinished=view.unfinished)
+    if decision.kind == "group" and decision.asked != decision.directory:
+        view = projection(view, decision.asked)
+    return tail_lines(ref, view_counts(view), view.completeness, view.warnings)
+
+
+def tail_or_warning(config, ref, report=None, finishing=None):
+    """summary_tail, or one line that accepted survivors could not be counted: a summary is shown whatever its tail
+    meets (the verdict never depends on the registry)."""
+    try:
+        return summary_tail(config, ref, report, finishing)
+    except Exception as exc:  # noqa: BLE001 - the summary and its verdict stand without the tail
+        return ["accepted survivors not counted: %s" % (" ".join(str(exc).split()) or type(exc).__name__)]
+
+
+def _report_of(run_dir):
+    """The report of a finished run, or None (not finished, none, or unreadable)."""
+    path = run_dir / "report.json"
+    if run_status(run_dir) != "finished" or not path.is_file():
+        return None
+    try:
+        return model.read_report(path)
+    except (OSError, ValueError):
+        return None
 
 
 def view_counts(view, file_filter=None):

@@ -314,6 +314,18 @@ A part's id resolves handles in its group. The entry of an accepted mutant goes 
 the run's profile (`client/progon/registry.py`): `{id, digest, fingerprint, readable: {file, line, source,
 replacement, mutator}, reason, run, date}`, `run` the run that measured it (a part's for a group), `date` in UTC.
 
+The summary of a finished mutation run, or of a group whose parts have all ended, ends with the lines of accepting,
+in this order: the warnings about the registry (with its path: it cannot be read, is no registry or of an unknown
+format, or the run's profile is gone; nothing is hidden then), the counters `survived N: to review K · accepted A ·
+ambiguous U[ · no coverage C][ · nothing to review]`, `S stale — progon show <run> --accepted` when S > 0, and the
+two hints `A accepted — reasons: progon show <run> --accepted` and `to accept a survivor: progon accept <run>
+<handle>... --reason "..."`. It lists no survivor. `summary.txt` and `notify_command` get these lines as they stood
+when the run (or the group's last part) ended; `show`, `wait` and `status` print the summary of the report with the
+lines counted again from the registry and the runs' directory as they are now, so an `accept` after the run changes
+them. A run of a client that recorded no run context prints its `summary.txt` as it is. A group with a part `lost`
+or `unknown` hides nothing: its summary ends with one line, `accepted survivors are hidden once the run is finished
+(part N (<run>) is lost)`. The registry never changes the verdict, the score or the exit code.
+
 ## Stages
 
 `name` is one of, in the order of a run: `config`, `profile`, `snapshot`,
