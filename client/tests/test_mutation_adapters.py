@@ -1319,6 +1319,71 @@ class StrykerNetTest(unittest.TestCase):
                                                        ("Calc/Numbers.cs", 20), ("Calc/Numbers.cs", 24)})
 
 
+class StrykerNetFingerprintTest(SnetCase):
+    """Every survivor of Stryker.NET's JSON report has a fingerprint of the snapshot's file its `/work/repo/...` key
+    names, whatever the workdir, with the whole file as its area; a mutant of the HTML report and the channel has
+    none."""
+
+    def snapshot(self, document, workdir="Calc.Tests"):
+        """The run's snapshot: each file of the report at its path below /work/repo/, with the report's source."""
+        from progon.adapters import place
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root)
+        for key, info in document["files"].items():
+            path = root / key[len("/work/repo/"):]
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(info["source"])
+        return place.Snapshot(str(root), workdir)
+
+    def fingerprinted(self, fixture_dir, report_path):
+        document = json.loads(report_path.read_text())
+        _, _, mutation = StrykerNetAdapter().collect(fixture_dir, {}, {})
+        StrykerNetAdapter().fingerprint(mutation, self.snapshot(document))
+        return document, mutation
+
+    def test_every_survivor_has_a_fingerprint_of_its_file_in_the_snapshot(self):
+        from progon.adapters import place
+        for fixture in ("stryker-net", "stryker-net-mtp"):
+            with self.subTest(fixture):
+                document, mutation = self.fingerprinted(FIXTURES / fixture,
+                                                        FIXTURES / fixture / "stryker" / "reports" /
+                                                        "mutation-report.json")
+                text = document["files"]["/work/repo/Calc/Numbers.cs"]["source"]
+                survived = [m for m in mutation["mutants"] if m["status"] == "Survived"]
+                self.assertEqual(len(survived), 4)
+                for mutant in survived:
+                    found = mutant["fingerprint"]
+                    self.assertEqual(found["tree"], "Calc/Numbers.cs")  # not under the workdir Calc.Tests
+                    self.assertEqual(found["area"], {"kind": "file", "digest": place.digest(text)})
+
+    def test_a_block_mutant_over_several_lines_has_its_whole_text(self):
+        document, mutation = self.fingerprinted(self.report(SNET / "managed-heap", events=None, start=None,
+                                                            json_report=True),
+                                                SNET / "managed-heap" / "mutation-report.json")
+        [raw] = [m for m in document["files"]["/work/repo/Calc/Heap.cs"]["mutants"] if m["id"] == "25"]
+        start, end = raw["location"]["start"], raw["location"]["end"]
+        self.assertGreater(end["line"], start["line"])
+        lines = document["files"]["/work/repo/Calc/Heap.cs"]["source"].split("\n")
+        expected = "\n".join([lines[start["line"] - 1][start["column"] - 1:]] + lines[start["line"]:end["line"] - 1]
+                             + [lines[end["line"] - 1][:end["column"] - 1]])
+        [mutant] = [m for m in mutation["mutants"] if m["id"] == "25"]
+        self.assertEqual(mutant["status"], "Survived")
+        from progon.adapters import place
+        self.assertEqual(mutant["fingerprint"]["fragment"], place.stored(expected))
+        survived = [m for m in mutation["mutants"] if m["status"] == "Survived"]
+        self.assertEqual([m["id"] for m in survived if "fingerprint" not in m], [])
+
+    def test_a_mutant_of_the_html_report_and_the_channel_has_none(self):
+        mutation = self.collect(self.report())
+        survived = [m for m in mutation["mutants"] if m["status"] == "Survived"]
+        self.assertTrue(survived)
+        from progon.adapters.stryker_net import _start_report
+        document = _start_report(SNET / "initial.html")
+        StrykerNetAdapter().fingerprint(mutation, self.snapshot(document))  # the HTML's source is the snapshot's
+        self.assertEqual([m["id"] for m in mutation["mutants"] if "fingerprint" in m], [])
+        self.assertEqual([m["id"] for m in mutation["mutants"] if "_place" in m], [])
+
+
 class StrykerNetMutatePatternsTest(unittest.TestCase):
     """Stryker.NET matches `--mutate` against a file's full path or its path relative to the mutated project's
     directory (Stryker.NET 4.16: FilePatternMutantFilter, CsharpProjectComponentsBuilder), never against the

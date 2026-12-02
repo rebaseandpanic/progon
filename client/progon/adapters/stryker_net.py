@@ -50,7 +50,8 @@ from ..errors import NothingToMutate, UsageError
 from .base import (CHANNEL_FILE, DISABLED, MUTANTS_FILE, STATE_FAILED, STATE_OK, changed_inputs, channel_decision,
                    quote,
                    resource_text)
-from .mutation import (MutationAdapter, initial_failure, mte_mutants, prune_json, prune_mte_report, read_report_or_none,
+from .mutation import (MutationAdapter, initial_failure, mte_fingerprint, mte_mutants, prune_json, prune_mte_report,
+                       read_report_or_none,
                        read_stream, tool_pipeline)
 
 REPORT = "stryker/reports/mutation-report.json"
@@ -564,6 +565,12 @@ class StrykerNetAdapter(MutationAdapter):
         ] + saved
         return "\n".join(lines)
 
+    def fingerprint(self, mutation, snapshot):
+        """The shared hook of mutation-testing-elements reports, the area the whole file. Stryker.NET keys a file by
+        its path in the container's repository: `file` is relative to the snapshot's root, not to workdir. A mutant
+        of the first HTML report and the live channel has no `_place` and gets none."""
+        mte_fingerprint(mutation, snapshot, from_root=True)
+
     def collect(self, report_dir, options, selection, export=None):
         # A linked file is keyed by its project's path joined with `../` (`/work/repo/Calc/../Shared/X.cs`).
         broken = None
@@ -846,6 +853,10 @@ def read_live(report_dir, export):
     try:
         document = _start_report(path)
         mutants = mte_mutants(document, START_HTML, lambda key, mutant: posixpath.normpath(key))
+        for mutant in mutants:
+            # the first report is the plan, written before any mutant was tested; a status here comes from the
+            # events: no mutant of this way is fingerprinted, so none of a run without its JSON report is accepted
+            mutant.pop("_place", None)
     except (OSError, ValueError) as exc:
         return model.new_mutation("stryker-net", [], model.NONE, "per-mutant",
                                   incomplete_reason="the first HTML report cannot be read: %s" % exc)

@@ -91,11 +91,15 @@ def mte_place(mutant, lines):
     return {"start": start, "end": end, "source": source, "replacement": replacement}
 
 
-def mte_fingerprint(mutation, snapshot):
+def mte_fingerprint(mutation, snapshot, from_root=False):
     """The fingerprint hook (`MutationAdapter.fingerprint`) of the adapters that read a mutation-testing-elements
     report: each mutant with its `_place` (`mte_place`) gets `place.fingerprint` of its span, with the area of the whole file.
     The fragment and the area come from the snapshot; the tool's `source` is only checked against it. No fingerprint
-    without an end, without the tool's source of the file, or with a replacement that is not known."""
+    without an end, without the tool's source of the file, or with a replacement that is not known. A mutant's `file`
+    is relative to the run's working directory, or with `from_root` to the snapshot's root (a tool that names files
+    by their path in the container's repository)."""
+    if from_root:
+        snapshot = place.Snapshot(snapshot.root)
     for mutant in mutation.get("mutants") or []:
         found = mutant.get("_place")
         if not found or found["start"] is None or found["end"] is None or found["source"] is None:
