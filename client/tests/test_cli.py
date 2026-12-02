@@ -1928,6 +1928,8 @@ class ShowFlagMatrixTest(SummaryTailCase):
                 with self.subTest(ref=ref, args=args):
                     code, out, err = self.show(ref, *args)
                     self.assertEqual((code, out), (EXIT_USAGE, ""), err)
+                    if args[0] == "--accepted":  # the refusal ends with the form the view is used in
+                        self.assertTrue(err.rstrip("\n").endswith(" show <run> --accepted [<file>] [--all]"), err)
                     code, out, _ = self.show(ref, *args, "--json")
                     self.assertEqual((code, out), (EXIT_USAGE, ""))
 
