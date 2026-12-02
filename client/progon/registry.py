@@ -202,14 +202,30 @@ def _walk(anchor, root, parts, where):
     return fd
 
 
+def project_problem(project):
+    """Why `project` cannot name a registry file, or None: the name `<project>.json` must be one file name right in
+    `accepted/` (a project from a run's stored context is not trusted to be one)."""
+    if not isinstance(project, str) or not project:
+        return "the project must be a non-empty name"
+    if "/" in project or "\0" in project or (os.altsep and os.altsep in project) or project in (".", ".."):
+        return "the project %r is no file name: its registry would not be a file of %s/" % (project, DIRECTORY)
+    return None
+
+
 def boundary(profile_file, project, cwd=None):
     """(the repository's root, the profile's real directory, the registry's path) when the profile `profile_file` lies
-    in the git repository of the working directory `cwd`; RegistryError with the paths otherwise. Links on the way to
-    `accepted/` are refused by `apply` itself, which checks this again."""
+    in the git repository of the working directory `cwd` and `project` names a file right in its `accepted/`;
+    RegistryError with the paths otherwise. Links on the way to `accepted/` are refused by `apply` itself, which
+    checks this again."""
+    problem = project_problem(project)
+    if problem:
+        raise RegistryError(problem)
     cwd = os.getcwd() if cwd is None else os.fspath(cwd)
     root = repository_root(cwd)
     profile_dir = os.path.dirname(os.path.realpath(os.fspath(profile_file)))
     registry = os.path.join(profile_dir, DIRECTORY, project + ".json")
+    if os.path.dirname(registry) != os.path.join(profile_dir, DIRECTORY):
+        raise RegistryError("the registry %s is not a file of %s" % (registry, os.path.join(profile_dir, DIRECTORY)))
     if os.path.commonpath([profile_dir, root]) != root:
         raise RegistryError("the profile %s is not in the repository %s of the working directory %s: its registry %s "
                             "is not written" % (profile_file, root, cwd, registry))

@@ -1144,6 +1144,10 @@ def _accept_registry(decision, cwd):
                          % ", ".join("%s (%s)" % owner for owner in owners)))
         return None, None, None, {}, problems
     profile_file, project = owners[0]
+    problem = registry.project_problem(project)
+    if problem:
+        problems.append(("run", NO_CONTEXT, "the run's context: %s" % problem))
+        return None, None, None, {}, problems
     path = registry.path(profile_file, project)
     if not os.path.isfile(profile_file):
         problems.append(("profile", NO_PROFILE, "the run's profile %s is not there" % profile_file))

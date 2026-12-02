@@ -714,6 +714,26 @@ class AcceptRefusalTest(AcceptCase):
         self.assertIn(str(beside), err)
         self.assertFalse((worktree / ".progon" / "accepted").exists())
 
+    def test_a_project_of_the_stored_context_that_is_no_file_name(self):
+        # ИНВ-11: `<project>.json` from a run's plan.json must stay a file of accepted/ in this repository
+        from progon import registry
+        outside = self.runs.root / "outside"
+        for number, project in enumerate(("../../escape", "../accepted2/x", str(outside / "abs"), "", ".", "..",
+                                          "a/b")):
+            run_id = "demo-bad%d" % number
+            with self.subTest(project=project):
+                self.add_run(run_id, [self.mutant(1)], project=project)
+                handle = self.handle(run_id, run_id, 1)
+                self.refused([run_id, handle, "--reason", "x"], [("run", "no-context")])
+                self.refused([run_id, "--drop", handle], [("run", "no-context")])
+                with self.assertRaises(registry.RegistryError):
+                    registry.apply(self.profile, project, add=[self.seed], cwd=self.repo)
+                self.assertEqual(self.registry.read_bytes(), self.before)
+        self.assertFalse(outside.exists())
+        found = sorted(str(p.relative_to(self.runs.root)) for p in self.runs.root.rglob("*.json")
+                       if "home" not in p.relative_to(self.runs.root).parts)
+        self.assertEqual(found, ["repo/.progon/accepted/demo.json"])  # no registry anywhere else
+
     def test_a_registry_that_cannot_be_used_is_not_written_over(self):
         self.add_run("demo-a", [self.mutant(1)])
         handle = self.handle("demo-a", "demo-a", 1)

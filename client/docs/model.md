@@ -283,7 +283,7 @@ handle, or `run`, `profile`, `registry` or `--reason` for what the whole command
 | `ambiguous` | another mutant of the run or group has the same full fingerprint |
 | `other-reason` | the registry already accepts the mutant with another reason (drop it first) |
 | `not-finished` | `run`: the run, or a part of the group, is running, lost or unknown |
-| `no-context` | `run`: a run (or part) of a client that recorded no run context, or parts with different profiles |
+| `no-context` | `run`: a run (or part) of a client that recorded no run context, parts with different profiles, or a context whose project is no file name (`/`, `.`, `..`, empty) |
 | `no-reason` | `--reason`: missing or blank |
 | `no-profile` | `profile`: the run's profile is not there |
 | `outside-repository` | `profile`: the profile is not in the git repository of the working directory |
