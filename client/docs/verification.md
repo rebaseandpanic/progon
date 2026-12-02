@@ -118,15 +118,25 @@ absent.
 
 ### Parallel accepts
 
-Accept N different survivors of one run at the same time, each its own process:
+Accept N different survivors of one run at the same time, each its own process, against a known base:
 
-```sh
-for handle in <h1> <h2> <h3>; do progon accept <run> "$handle" --reason "parallel" & done; wait
-```
+1. The reference: from a committed registry (the base; none is a base too), accept the N handles one command after
+   another, and keep the entry ids `progon show <run> --accepted --json` lists (`entries`, field `id`). Put the
+   registry back to the base (`git checkout -- <registry>`, or remove it when the base is none).
+2. The same N accepts at once, each process's id kept and waited for alone, its exit code written down:
 
-Every command exits 0, and the registry is one whole JSON document with N entries, one per handle. Accepting needs
-no VM and takes a lock of the file system, so this check is repeated on each platform a client runs on (macOS
-among them).
+   ```sh
+   progon accept <run> <h1> --reason "parallel" & p1=$!
+   progon accept <run> <h2> --reason "parallel" & p2=$!
+   progon accept <run> <h3> --reason "parallel" & p3=$!
+   wait $p1; echo "h1 $?"
+   wait $p2; echo "h2 $?"
+   wait $p3; echo "h3 $?"
+   ```
+
+Every code is 0, and the registry is one whole JSON document whose entry ids are the base's and the reference's,
+each once, nothing else. Accepting needs no VM and takes a lock of the file system, so this check is repeated on
+each platform a client runs on (macOS among them).
 
 ### Accepted verdicts of an earlier review
 
