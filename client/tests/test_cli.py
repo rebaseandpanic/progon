@@ -1344,6 +1344,10 @@ class SummaryVerdictTest(SummaryTailCase):
                             for _, lines in accepting.values()))
         self.assertEqual(self.verdict(accepting), self.verdict(without))
         self.assertTrue(all(found[2] for found in self.verdict(without).values()))  # a score line is compared
+        # lines of accepting that cannot be counted at all change no verdict either: the summary still stands
+        with mock.patch("progon.acceptance.summary_tail", side_effect=ValueError("boom")):
+            failing = self.outputs("demo-a")
+        self.assertEqual(self.verdict(failing), self.verdict(without))
 
 
 class SummaryGroupTest(SummaryTailCase):
