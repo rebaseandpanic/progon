@@ -42,7 +42,7 @@ REPO = CLIENT.parent
 E2E = REPO / "e2e"
 sys.path.insert(0, str(CLIENT))
 
-from progon import model, store  # noqa: E402  (the checkout's client, the one the runs use)
+from progon import acceptance, model, store  # noqa: E402  (the checkout's client, the one the runs use)
 from progon.summary import MAX_FAILURE_LINES, SPECIAL_RAW_STATUSES  # noqa: E402
 NOT_RUN_LINE = "mutation: not run, tests failed in the tool's initial test run"
 
@@ -73,7 +73,7 @@ ROW_KEYS = {"kind", "args", "verdict", "exit", "passed", "failed", "skipped", "m
             "survived_lines", "survived_allowed", "absent_lines", "absent_files", "known", "note", "selection",
             "scope", "scope_names", "killed_names", "stages", "functions", "suite_min_passed", "test", "baseline", "console",
             "stable", "cause", "completeness", "measured", "plan_size", "pending_reasons", "reclassified", "unbound",
-            "plan_native", "summary_lines"}
+            "plan_native", "summary_lines", "fingerprinted"}
 # A row on a run that dies (client/docs/model.md, "Cause of death", "Partial results"): the values it expects.
 COMPLETENESS = ("complete", "partial", "counter", "none")
 PENDING_REASONS = ("not reached", "result lost", "memory", "signal")
@@ -89,6 +89,9 @@ SKIP_KEYS = {"name", "suite", "reason"}
 TEST_KEYS = {"name", "suite", "status", "attempts", "flaky"}
 BOUND_KEYS = {"min", "max"}
 KNOWN_KEYS = {"reason", "mismatches", "evidence"}
+# Which mutants carry a whole fingerprint (client/docs/model.md, "Accepting survivors"): bounds of the survivors with
+# one (at least one when not given) and the places where a Killed mutant must have one.
+FINGERPRINTED_KEYS = {"survived", "killed_lines"}
 
 
 class SetError(Exception):
@@ -190,6 +193,16 @@ def parse_expectations(document, where):
                 if not isinstance(row[key], dict):
                     raise SetError("%s: `%s` is a number or {min, max}" % (here, key))
                 _check_keys(row[key], BOUND_KEYS, "%s: %s" % (here, key))
+        if "fingerprinted" in row:
+            wanted = row["fingerprinted"]
+            if not isinstance(wanted, dict):
+                raise SetError("%s: `fingerprinted` is a table {survived, killed_lines}" % here)
+            _check_keys(wanted, FINGERPRINTED_KEYS, here + ": fingerprinted")
+            if "survived" in wanted and not isinstance(wanted["survived"], int):
+                if not isinstance(wanted["survived"], dict):
+                    raise SetError("%s: fingerprinted.survived is a number or {min, max}" % here)
+                _check_keys(wanted["survived"], BOUND_KEYS, here + ": fingerprinted.survived")
+            _strings(wanted, "killed_lines", here + ": fingerprinted")
         lines = row.get("summary_lines", [])
         if not isinstance(lines, list) or not all(isinstance(line, str) and line for line in lines):
             raise SetError("%s: `summary_lines` is a list of texts" % here)
@@ -732,6 +745,8 @@ def _compare_mutants(row, report):
                         != (_name_file(m.get("id") or ""), 0))
         if wrong:
             problems.append("functions: mutants of %s outside %s: %s" % (function, where, _listed(wrong)))
+    if "fingerprinted" in row:
+        problems += _compare_fingerprinted(row["fingerprinted"], mutants)
     ran = [m for m in mutants if m.get("status") not in NOT_RUN]
     if "scope" in row:  # every mutant that ran is inside what the row selects, as the row's design says
         outside = Counter("%s %s" % (_place(m), m.get("status")) for m in ran
@@ -743,6 +758,29 @@ def _compare_mutants(row, report):
                           if not any(_pattern(p).fullmatch(m.get("id") or "") for p in row["scope_names"]))
         if outside:
             problems.append("scope: mutants outside %s: %s" % (", ".join(row["scope_names"]), _listed(outside)))
+    return problems
+
+
+def _compare_fingerprinted(wanted, mutants):
+    """`fingerprinted`: the number of Survived mutants with a whole fingerprint within `survived` (a number, or
+    {min, max}; at least one when not given), and a Killed mutant with one on each of `killed_lines`."""
+    problems = []
+    with_one = [m for m in mutants if acceptance.complete_place(m.get("fingerprint"))]
+    survived = [m for m in with_one if m.get("status") == "Survived"]
+    bound = wanted.get("survived", {"min": 1})
+    bound = {"min": bound, "max": bound} if isinstance(bound, int) else bound
+    if "min" in bound and len(survived) < bound["min"]:
+        without = sorted(_place(m) for m in mutants if m.get("status") == "Survived"
+                         and not acceptance.complete_place(m.get("fingerprint")))
+        problems.append("fingerprinted: expected at least %d survived with a fingerprint, got %d%s" % (
+            bound["min"], len(survived), " (without one: %s)" % ", ".join(without) if without else ""))
+    if "max" in bound and len(survived) > bound["max"]:
+        problems.append("fingerprinted: expected at most %d survived with a fingerprint, got %d (%s)" % (
+            bound["max"], len(survived), ", ".join(sorted(_place(m) for m in survived))))
+    killed = [_place(m) for m in with_one if m.get("status") == "Killed"]
+    for place in wanted.get("killed_lines", []):
+        if not any(_on(place, p) for p in killed):
+            problems.append("fingerprinted: no Killed mutant with a fingerprint on %s" % place)
     return problems
 
 
