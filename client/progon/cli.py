@@ -988,9 +988,14 @@ def _group_status(config, group_dir, as_json):
 
 def _unknown_part_tail(config, info, parts):
     """The line of a mutation group with a part progon cannot follow: accepted survivors are hidden once it is
-    finished, naming the parts that are not; [] for a group without mutation results or run context."""
+    finished, naming the parts that are not, whatever the other parts have written; [] for a group of no mutation
+    kind (no run context)."""
     from . import acceptance
-    return acceptance.tail_or_warning(config, info["group_id"], observed=acceptance.observed_parts(parts)) or []
+    try:
+        decision = acceptance.resolve(config, info["group_id"])
+    except UsageError:
+        return []
+    return acceptance.unfinished_lines(decision, acceptance.observed_parts(parts))
 
 
 def _wait_group(config, group_dir):
@@ -1130,8 +1135,11 @@ def _unknown_lines(config, kind, path):
     its pid (store.unidentified): progon does not follow them. [] when there is none."""
     if kind == "group":
         from . import group
-        return ["part %d %s: %s" % (p.number, p.run_id, _unidentified(p.run_dir))
-                for p in group.parts_of(config, group.load(path)) if p.status == "unknown"]
+        info = group.load(path)
+        parts = group.parts_of(config, info)
+        lines = ["part %d %s: %s" % (p.number, p.run_id, _unidentified(p.run_dir)) for p in parts
+                 if p.status == "unknown"]
+        return lines + _unknown_part_tail(config, info, parts) if lines else []
     state = store.settled_state(path)  # a supervisor that just finished is not unknown
     if state.get("status") in ("running", "starting") and store.unidentified(state):
         return ["run %s: %s" % (path.name, _unidentified(path))]

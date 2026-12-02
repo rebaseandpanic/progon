@@ -355,8 +355,8 @@ lines counted again from the registry and the runs' directory as they are now, s
 them. A run of a client that recorded no run context prints its `summary.txt` as it is. A group with a part `lost`
 hides nothing: its summary ends with one line, `accepted survivors are hidden once the run is finished (part N (<run>)
 is lost)`. A part `unknown` (progon cannot follow it) gives no summary: `status` and `wait` (which still exits with
-its infrastructure failure) end with that line, `(part N (<run>) is unknown)`, and `show <group>` still refuses a
-group not ended. The registry never changes the verdict, the score or the exit code.
+its infrastructure failure; a `wait` of several runs too) end with that line, `(part N (<run>) is unknown)`, naming
+every part not finished, whatever the others have written, and `show <group>` still refuses a group not ended. The registry never changes the verdict, the score or the exit code.
 
 ## Stages
 

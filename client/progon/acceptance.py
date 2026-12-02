@@ -759,6 +759,19 @@ def projection(view, run_dir):
     return view._replace(rows=[row for row in view.rows if row[1] == run_dir])
 
 
+def unfinished_lines(decision, observed):
+    """[the line that accepted survivors are hidden once it is finished, naming what is not] of a mutation run or
+    group (a run of it recorded its context) not finished in `observed` (observe); [] for one finished, or of no
+    mutation kind, or whose plans cannot be read."""
+    try:
+        if all(context is None for context in contexts(decision).values()):
+            return []
+    except (OSError, ValueError):
+        return []
+    finished, why = readiness(decision, observed=observed)
+    return [] if finished else ["%s (%s)" % (HIDDEN_WHEN_FINISHED, why)]
+
+
 def unfinished_line(view):
     """The one line of a view whose run or group is not finished: accepted survivors are hidden once it is."""
     return "%s (%s)" % (HIDDEN_WHEN_FINISHED, view.unfinished)

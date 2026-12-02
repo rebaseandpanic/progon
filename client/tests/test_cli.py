@@ -1255,6 +1255,20 @@ class SummaryGroupTest(SummaryTailCase):
                 else:
                     self.assertEqual(lines[-1], line)
 
+    def test_an_unknown_part_beside_a_running_one_is_named_by_every_wait(self):
+        # the line comes from the group's readiness, not from a report of another part
+        self.group("demo-r", [("running", []), ("unknown", [])])
+        self.run_of("demo-a", [self.mutant(2)])
+        line = "%s (part 1 (demo-r-p1) is running; part 2 (demo-r-p2) is unknown)" % self.HIDDEN
+        for argv, expected in ((["status", "demo-r"], 0), (["wait", "demo-r"], EXIT_INFRASTRUCTURE),
+                               (["wait", "demo-r", "demo-a"], EXIT_INFRASTRUCTURE)):
+            with self.subTest(argv=argv):
+                out, err = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    code = main(argv)
+                self.assertEqual(code, expected, err.getvalue())
+                self.assertIn(line, out.getvalue().splitlines())
+
     def test_the_control_every_part_finished_filters(self):
         self.make("demo-g", "finished")
         for command, (_, lines) in self.outputs("demo-g").items():
