@@ -806,8 +806,8 @@ class ActualPlaceThroughShowTest(ShowSurvivedCase):
                 code, _, err = self.accept(accepting, literal_handle(None, 1), "--reason", "equivalent")
                 self.assertEqual((code, err), (0, ""))
                 self.run_with(shown, self.survivor(after, *at_after), {"mode": "diff", "since": {"ref": "main"}})
-                expected = ("survived 1: to review 0 · accepted 1 · ambiguous 0 · nothing to review" if name is control[0]
-                            else "survived 1: to review 1 · accepted 0 · ambiguous 0")
+                expected = ("survived 1: to review 0 · accepted 1 · ambiguous 0 · nothing to review"
+                            if name is control[0] else "survived 1: to review 1 · accepted 0 · ambiguous 0")
                 self.assertEqual(self.counters(shown), expected)
 
 
@@ -1602,11 +1602,16 @@ class ShowFormsKeepTheirFieldsTest(SummaryTailCase):
         self.assertEqual([set(row["infra"]) for row in infra["parts"]],
                          [{"vm", "grant_id", "cleanup", "stages", "broker", "death", "completeness",
                            "incomplete_reason", "unreadable", "export", "runner_memory"}] * 2)
-        for view, rows in (("--errors", [(2, "3", "RuntimeError")]), ("--timeouts", [(1, "2", "Timeout")])):
+        views = []
+        for view, rows, number in (("--errors", [(2, "3", "RuntimeError")], 3),
+                                   ("--timeouts", [(1, "2", "Timeout")], 2)):
             document = self.document("demo-f", view)
             self.assertEqual(set(document), self.VIEW_KEYS, view)
             self.assertEqual([(row["part"], row["id"], row["status"]) for row in document["mutants"]], rows, view)
-        self.assertFalse([d for d in (whole, infra) if has_key(d, "acceptance")])
+            # the fingerprint passed as the fixture gave it
+            self.assertEqual(document["mutants"][0]["fingerprint"], self.mutant(number)["fingerprint"], view)
+            views.append(document)
+        self.assertFalse([d for d in [whole, infra] + views if has_key(d, "acceptance")])
 
     def test_the_forms_of_a_group_and_the_live_forms(self):
         self.group("demo-g", [("finished", [self.mutant(1), self.mutant(2, "Timeout")]), ("running", [])])
