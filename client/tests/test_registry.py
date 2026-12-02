@@ -144,6 +144,13 @@ class UsableTest(RegistryCase):
         written = self.file.read_bytes()  # no path of this machine and no URL in what is committed
         self.assertNotIn(str(self.root).encode(), written)
         self.assertNotIn(b"://", written)
+        # beside a profile two directories deep, one of them with a space in its name
+        nested = self.repo / "my conf" / "sub"
+        nested.mkdir(parents=True)
+        (nested / "demo.toml").write_text("schema = 1\n")
+        self.assertEqual(self.apply(add=[entry(3)], profile=nested / "demo.toml")["written"], True)
+        status, entries = registry.load(nested / "accepted" / "demo.json")
+        self.assertEqual((status, [e["id"] for e in entries]), (registry.VALID, ["r000003"]))
 
     def test_an_unusable_registry_is_not_written_over(self):
         def with_fingerprint(fingerprint):
@@ -160,6 +167,9 @@ class UsableTest(RegistryCase):
                  ("a format that is text", b'{"format": "1", "entries": []}', registry.INVALID),
                  ("an entry with an empty fingerprint", with_fingerprint({}), registry.INVALID),
                  ("an entry whose fingerprint has no replacement", with_fingerprint(incomplete), registry.INVALID)]
+        # format 1 is exactly {"format": 1, "entries": [...]} (registry.py's docstring)
+        cases += [("an object without format", b'{"entries": []}', registry.INVALID),
+                  ("a key besides format and entries", b'{"format": 1, "entries": [], "x": 1}', registry.INVALID)]
         self.accepted.mkdir()
         for name, data, status in cases:
             with self.subTest(name):
