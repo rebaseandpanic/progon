@@ -352,6 +352,50 @@ through (the pid not handed over, the holder lost) ends the holder, waits until 
 it holds the tool's pipeline, and runs the tool as a plain child instead, `unknown`, with its exit code in the exit
 file.
 
+### The place of a mutant (`progon/adapters/place.py`)
+
+A mutation adapter builds its part of a mutant's fingerprint with `place.fingerprint(snapshot, file, change,
+replacement, mutator, scope=None, python=False, tool_lines=None)`, from the run's snapshot: `place.Snapshot(root,
+workdir)` is `src/` of the run and the run's working directory in it, and `file` the mutant's `file`. A file is read
+without following a link: a link, a file below a linked directory, a missing file or one that is not UTF-8 gives no
+fingerprint. `change` is a `place.Span((line, column), (line, column))` (1-based, the end exclusive, as
+mutation-testing-elements' `location`) or a `place.Hunk([original line, ...])` (the lines a diff changes).
+`tool_lines`, when the adapter has the tool's text of the lines from the change's first to its last, is checked
+against the snapshot line by line without edge whitespace; a difference gives no fingerprint.
+
+The result is `{format, scope, mutator, area, position, fragment, gaps, replacement, tree}`, or `None`:
+
+| Key | What it is |
+|---|---|
+| `format` | `place.FORMAT`, the form of this part; a fingerprint of another form never matches |
+| `scope`, `mutator` | as the adapter gives them (`scope` is `null` when the tool knows none) |
+| `area` | the binding area: `kind` (`function` or `file`), `digest` (`sha256:` of its exact text) and, for a Python function, `path` |
+| `position` | `line`, from the area's first line (0 for that line); `start` and `end`, the columns of the span, or `whole_lines: true` for a hunk |
+| `fragment` | the exact original text: from the span's start to its end, an end inside a line included; a hunk's lines from the first changed to the last, whole |
+| `gaps` | a hunk's unchanged lines between its changed ones, as offsets from its first line; `[]` for a span |
+| `replacement` | the exact replacement; `""` is a known deletion |
+| `tree` | the file's path in the snapshot (working directory and `file`) |
+
+A fragment or replacement longer than `place.TEXT_LIMIT` characters, or one starting with `sha256:`, is kept as its
+`sha256:` digest, never cut. There is no fingerprint when the replacement is not known (`None`), when the change does
+not lie in the file (a span past its line or the file's end, a hunk line past the end), or when there is no area.
+
+The binding area is decided by `place` only. With `python=True` (mutmut, Cosmic Ray) it is the function the change
+lies in: a `def` or `async def` that is not inside any function (it may be in a class or a compound statement), from
+its first decorator to its last line, by `ast` of the snapshot's text; a nested `def` or `lambda` belongs to the
+function around it. A change outside every function (the module, a class body outside a method) or across a
+function's first or last line has the area `file`. A file `ast` cannot read has no area, and neither has a function
+when another function of the same file has the same text and the same path (two classes of one name with the same
+method, a `def` defined again). Every other adapter has the area `file`, the whole file. Any edit inside the area
+changes its digest, and so the fingerprint; an edit above a function that only moves it does not.
+
+The path of a Python function is the compound statements around it, innermost first, up to the module: each
+`{kind, header, branch}`, where `kind` is `class`, `if`, `while`, `for`, `async for`, `with`, `async with`, `try`,
+`try*` or `match`; `header` the source text of its header (a class: its name, bases and keywords; `if` and `while`:
+the condition; `for`: target and iterable; `with`: each item's expression and target; `try`: each handler's type and
+name; `match`: the subject); and `branch` is `body`, `orelse`, `finalbody`, `handler N` or `case N`. A function moved
+whole into another branch, block or class keeps its text but changes its path.
+
 ### Partial results
 
 A run can die among its mutants. What the tool wrote on the way is all there is: `collect` only reads files, nothing

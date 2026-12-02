@@ -26,7 +26,9 @@ separately and released with tags `client-vX.Y.Z` and `server-vX.Y.Z`.
   checkout, and how each updates).
 - `client/progon/adapters/` — one module per test stack or mutation tool,
   registered in `client/progon/adapters/__init__.py`, with its `*.awk` progress
-  scripts. The core never parses a tool's report.
+  scripts. The core never parses a tool's report. `place.py` is the adapters'
+  library of a mutant's place in the snapshot (fragment, binding area, the path
+  around a Python function); the core never reads a project's sources itself.
 - `client/docs/` — user documentation; `progon help` and the pyz read it from
   here, so it stays next to the package. `client/scripts/build-pyz.sh` copies
   the help topics into the pyz as `progon/docs/`: never commit `client/progon/docs/`.
