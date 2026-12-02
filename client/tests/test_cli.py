@@ -866,6 +866,10 @@ class ShowSurvivedAllAndJsonTest(ShowSurvivedCase):
         # the JSON's counters are those of the text, narrowed by the file as well
         self.assertEqual(document["acceptance"], {"survived": 1, "review": 0, "accepted": 1, "ambiguous": 0,
                                                   "no_coverage": 0, "stale": 0, "registry": str(self.registry)})
+        # a later run killed the accepted mutant 1: with --all its class and its mark, each named on its own
+        self.finish_at(self.add_run("demo-k", [self.mutant(1, "Killed")]), time.time() + 3600)
+        lines = self.lines("demo-a", "--survived", "--all")
+        self.assertTrue(self.line_of(lines, h[1]).endswith(" [to review, killed demo-k]"), lines)
 
     def test_the_json_of_a_finished_run(self):
         document = self.document("demo-a", "--survived")
