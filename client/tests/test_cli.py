@@ -874,7 +874,7 @@ class ShowSurvivedWithoutFilterTest(ShowSurvivedCase):
 
 
 class ShowSurvivedGroupTest(ShowSurvivedCase):
-    """Row 52 (ИНВ-12, edge 16, 17): `--survived` by a group's id and a part's id hides accepted survivors only when
+    """Row 52 (INV-12, edge 16, 17): `--survived` by a group's id and a part's id hides accepted survivors only when
     every part is finished; a part running, lost or unknown leaves the output as it was, with one line naming it, and
     the group's JSON keeps its keys."""
 
@@ -947,7 +947,7 @@ class ShowSurvivedPartTest(ShowSurvivedCase):
 
 
 class ShowSurvivedLiveTest(ShowSurvivedCase):
-    """Row 54 (ИНВ-12, edge 17): while a run or a part of a group runs, `--survived` and `--survived --all` print the
+    """Row 54 (INV-12, edge 17): while a run or a part of a group runs, `--survived` and `--survived --all` print the
     live rows unfiltered and one line that accepted survivors are hidden once it is finished; the JSON has only
     `warnings` beside its keys."""
 
@@ -1067,7 +1067,7 @@ class SummaryTailCase(ShowSurvivedCase):
 
 
 class SummaryTailTest(SummaryTailCase):
-    """Row 55 (US-2, US-7, ИНВ-9, SC-007): the line of accepting in the summary of a finished run is counted from the
+    """Row 55 (US-2, US-7, INV-9, SC-007): the line of accepting in the summary of a finished run is counted from the
     registry as it is now, stale entries come from the runs' directory, the summary lists no survivor, and a run
     without a context prints its summary.txt."""
 
@@ -1086,7 +1086,7 @@ class SummaryTailTest(SummaryTailCase):
                 self.assertEqual(lines[-3:-1], ["survived 2: to review 1 · accepted 1 · ambiguous 0",
                                                 "1 accepted — reasons: progon show demo-a --accepted"])
                 text = "\n".join(lines)
-                for number in (1, 2, 3):  # no survivor listed: only the counters (ИНВ-9)
+                for number in (1, 2, 3):  # no survivor listed: only the counters (INV-9)
                     self.assertNotIn(literal_handle(None, number), text)
                 self.assertFalse([line for line in lines if line.startswith("calc/core.py")])
 
@@ -1122,7 +1122,7 @@ class SummaryTailTest(SummaryTailCase):
 
 
 class SummaryVerdictTest(SummaryTailCase):
-    """Row 56 (ИНВ-2): the verdict, the score and the exit code of `show`, `wait` and `status` are the same without
+    """Row 56 (INV-2): the verdict, the score and the exit code of `show`, `wait` and `status` are the same without
     a registry and with one that accepts every survivor."""
 
     @staticmethod
@@ -1198,7 +1198,7 @@ class SummaryGroupTest(SummaryTailCase):
 
 
 class ShowNewAcceptedTest(ShowSurvivedCase):
-    """Row 60 (US-5, ИНВ-8, ИНВ-12): `--survived --new` on a directory of runs: the classes are those of every
+    """Row 60 (US-5, INV-8, INV-12): `--survived --new` on a directory of runs: the classes are those of every
     survivor, counted before the accepted ones are left out of the text; a kill or timeout a real later run measured
     is marked in any class; the JSON keeps its arrays, each row with its `acceptance`; a part's id compares with the
     previous run (`previous_run`), a group's with the previous group (`previous_group`); a group with a lost or
@@ -1296,7 +1296,7 @@ class ShowNewAcceptedTest(ShowSurvivedCase):
 
 
 class ShowAcceptedTest(SummaryTailCase):
-    """Row 62 (US-3, US-4, ИНВ-6): `show <run> --accepted [FILE] [--all] [--json]` on a directory of runs with
+    """Row 62 (US-3, US-4, INV-6): `show <run> --accepted [FILE] [--all] [--json]` on a directory of runs with
     snapshot-files.json and a source's exclude: the registry's path, each entry with its id, state, reason and the
     command that drops it; stale in a full run without its file, not in a diff run; an excluded file under a source
     with a dest is not in the run, listed only with --all."""
@@ -1429,7 +1429,7 @@ def has_key(document, key):
 
 
 class ShowFormsKeepTheirFieldsTest(SummaryTailCase):
-    """Row 65, SC-005 (ИНВ-8): the JSON forms of before keep their keys and rows, literally as client/docs/model.md
+    """Row 65, SC-005 (INV-8): the JSON forms of before keep their keys and rows, literally as client/docs/model.md
     and the contract tests name them: no `acceptance` in any of them, the report's `fingerprint` of a mutant passed as
     it is, the live forms with only `warnings` new, and no text before any JSON."""
 
@@ -1707,7 +1707,7 @@ class AcceptRefusalTest(AcceptCase):
         self.assertFalse((worktree / ".progon" / "accepted").exists())
 
     def test_a_project_of_the_stored_context_that_is_no_file_name(self):
-        # ИНВ-11: `<project>.json` from a run's plan.json must stay a file of accepted/ in this repository
+        # INV-11: `<project>.json` from a run's plan.json must stay a file of accepted/ in this repository
         from progon import registry
         outside = self.runs.root / "outside"
         for number, project in enumerate(("../../escape", "../accepted2/x", str(outside / "abs"), "", ".", "..",

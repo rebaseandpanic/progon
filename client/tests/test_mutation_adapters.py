@@ -2155,7 +2155,7 @@ class MutmutTest(unittest.TestCase):
         self.assertEqual(errors, "")
 
     def test_the_summarys_replacement_stays_where_it_was(self):
-        # ИНВ-8: mutmut 3.8.1 keeps no spans, so every measured mutant had its replacement from its diff, a killed one
+        # INV-8: mutmut 3.8.1 keeps no spans, so every measured mutant had its replacement from its diff, a killed one
         # too, and keeps it; with 3.9.0's spans only the statuses the summary shows have one, as before.
         directory = self.workspace("mutmut-3.8.1")
         located, _ = self.run_helper(directory, FIXTURES / "mutmut-3.8.1" / "results.txt",

@@ -528,8 +528,8 @@ def _survivors_view(config, run_dir, report):
 
 
 def _unfinished_view_line(config, run_dir):
-    """The ИНВ-12 line of a run or part still going, naming what is not finished; None when it is (or its group is
-    gone)."""
+    """The line of a run or part still going that accepted survivors are hidden once it is finished, naming what is
+    not finished; None when it is (or its group is gone)."""
     from . import acceptance
     try:
         finished, why = acceptance.readiness(acceptance.resolve(config, run_dir.name))
