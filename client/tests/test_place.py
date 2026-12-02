@@ -319,6 +319,20 @@ class FragmentTest(SnapshotCase):
         found = self.fp(text, "g(x,\n             1)")
         self.assertEqual(found["fragment"], "g(x,\n             1)")
         self.assertEqual(found["position"], {"line": 1, "start": 12, "end": 16})
+        # the exact text, its own line ends included, from column 1 to the end of a line (column len + 1), and an
+        # empty span; an end inside its last line and at column 1 of a line
+        mixed = "a = 1\r\nb = 2\nc = 3\rd = 4\ne = 5\n"
+        snapshot = self.snapshot({FILE: mixed})
+        cases = [
+            (Span((1, 3), (4, 4)), "= 1\r\nb = 2\nc = 3\rd ="),
+            (Span((1, 1), (5, 1)), "a = 1\r\nb = 2\nc = 3\rd = 4\n"),
+            (Span((1, 6), (2, 2)), "\r\nb"),
+            (Span((2, 3), (2, 3)), ""),
+        ]
+        for span, fragment in cases:
+            with self.subTest(span=span):
+                found = place.fingerprint(snapshot, FILE, span, "y", "M")
+                self.assertEqual(found["fragment"], fragment)
 
     def test_position_from_the_area_start(self):
         text = "import os\n\n\ndef f(x):\n    y = 2\n    return x + 1\n"
@@ -336,6 +350,11 @@ class FragmentTest(SnapshotCase):
         self.assertEqual(found["area"]["kind"], "function")
         other = place.fingerprint(snapshot, FILE, Hunk([5, 6, 7]), "    a = 9\n    b = 2\n    c = 8", "M", python=True)
         self.assertNotEqual(found, other)
+        # a hunk of the file's first line, the first line of a function (its `def`): in that function's area
+        first = place.fingerprint(self.snapshot({FILE: "def f(x=1):\n    return x\n"}), FILE, Hunk([1]),
+                                  "def f(x=2):", "M", python=True)
+        self.assertEqual((first["fragment"], first["area"]["kind"], first["position"]),
+                         ("def f(x=1):", "function", {"line": 0, "whole_lines": True}))
 
     def test_replacement(self):
         text = "def f(x):\n    log(x)\n    return x\n"
@@ -369,10 +388,18 @@ class FragmentTest(SnapshotCase):
             ("a span that ends before it starts", Span((2, 10), (2, 5)), None),
             ("a hunk line past the end of the file", Hunk([2, 9]), None),
             ("an empty hunk", Hunk([]), None),
+            # one column past a line's end (len + 2), at either end of a span
+            ("a start one past its line's end", Span((1, 11), (2, 5)), None),
+            ("an end one past its line's end", Span((1, 1), (2, 18)), None),
+            ("a start one past its line's end, to the end of the file", Span((1, 11), (3, 1)), None),
         ]
         for name, change, _ in cases:
             with self.subTest(name):
                 self.assertIsNone(place.fingerprint(snapshot, FILE, change, "y", "M", python=True))
+        # the end of the file is column 1 of the line after the last only when the file ends with a line end
+        unended = self.snapshot({FILE: "def f(x):\n    y = x\n    return x + 1"})
+        self.assertIsNone(place.fingerprint(unended, FILE, Span((3, 5), (4, 1)), "y", "M", python=True))
+        self.assertIsNotNone(place.fingerprint(snapshot, FILE, Span((2, 5), (3, 1)), "y", "M", python=True))
 
     def test_long_text_kept_as_digest(self):
         body = "a" * (place.TEXT_LIMIT + 1)
@@ -385,6 +412,7 @@ class FragmentTest(SnapshotCase):
         self.assertEqual(place.stored("sha256:abc"),
                          "sha256:" + hashlib.sha256(b"sha256:abc").hexdigest())  # a text read as a digest
         self.assertEqual(place.stored("x"), "x")
+        self.assertEqual(place.stored("a" * place.TEXT_LIMIT), "a" * place.TEXT_LIMIT)  # not longer: kept as it is
 
 
 class SnapshotReadTest(SnapshotCase):
