@@ -35,6 +35,7 @@ killed_lines = ["calc/core.py:2"]
 timeout_lines = ["calc/core.py:20"]
 survived_lines = ["calc/core.py:10"]
 survived_allowed = ["calc/core.py:2", "calc/core.py:4", "calc/core.py:10", "calc/core.py:12", "calc/core.py:14", "calc/core.py:19", "calc/core.py:30"]
+fingerprinted = { survived = { min = 1 } }
 [row.statuses]
 Killed = { min = 1 }
 Survived = { min = 1 }

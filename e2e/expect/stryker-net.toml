@@ -53,6 +53,7 @@ scope = ["Calc/Numbers.cs", "Calc/Words.cs"]
 killed_lines = ["Calc/Numbers.cs:7", "Calc/Words.cs:7"]
 survived_lines = ["Calc/Numbers.cs:20"]
 survived_allowed = ["Calc/Numbers.cs:7", "Calc/Numbers.cs:11", "Calc/Numbers.cs:20", "Calc/Numbers.cs:24", "Calc/Numbers.cs:28", "Calc/Words.cs:7"]
+fingerprinted = { survived = { min = 1 } }
 [row.statuses]
 Killed = { min = 1 }
 Survived = { min = 1 }

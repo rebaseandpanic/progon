@@ -154,4 +154,6 @@ skip, Jest's and xUnit's assertions, which take no message, Jest's skip), the ex
 
 Every mutation tool has a `--full` row on its project (the whole of what the tool mutates there) and a row without
 arguments, the default diff, on its `-since` workspace: the base is committed on `main`, so the fork point of main is
-the base and the diff is the changed line, as with `--since HEAD`.
+the base and the diff is the changed line, as with `--since HEAD`. Each `--full` row also expects `fingerprinted`: at least one
+survivor with a whole fingerprint, the one a survivor is accepted by; mutmut's also a fingerprint on its killed mutant
+of `calc/core.py:11`, which a later run's kill of an accepted survivor is told by.

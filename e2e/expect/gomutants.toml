@@ -53,6 +53,7 @@ scope = ["calc/calc.go"]
 killed_lines = ["calc/calc.go:5"]
 survived_lines = ["calc/calc.go:16"]
 survived_allowed = ["calc/calc.go:5", "calc/calc.go:6", "calc/calc.go:8", "calc/calc.go:16", "calc/calc.go:19", "calc/calc.go:22", "calc/calc.go:27", "calc/calc.go:30"]
+fingerprinted = { survived = { min = 1 } }
 [row.statuses]
 Killed = { min = 1 }
 Survived = { min = 1 }
