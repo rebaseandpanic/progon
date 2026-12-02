@@ -7,6 +7,7 @@ its registry beside it, and the command run as `progon <command>` in that reposi
 
 import contextlib
 import fcntl
+import hashlib
 import io
 import json
 import os
@@ -486,6 +487,28 @@ class MainExitCodeTest(unittest.TestCase):
                                      % TRACEBACK_ENV))
 
 
+def literal_handle(part, mutant_id):
+    """A mutant's handle as the spec writes it, apart from progon's code: the first 6 hex digits of
+    sha256(part NUL id), the part empty for a run that is no part (longer only where two would share them, which the
+    tests that use this check)."""
+    return hashlib.sha256(("%s\0%s" % ("" if part is None else part, mutant_id)).encode()).hexdigest()[:6]
+
+
+def literal_digest(number):
+    """The digest of AcceptCase.mutant(number) in AcceptCase.context(), written out from the spec's canonical form:
+    the run's kind, tool and working directory, the file, its source (snapshot-files.json: source 0, dest "", repo
+    "..") and the adapter's part, as sorted compact JSON under sha256."""
+    from tests.test_acceptance import AREA_DIGEST
+    form = {"format": 1, "kind": "mutation", "tool": "mutmut", "workdir": "app", "file": "calc/core.py",
+            "source": {"dest": "", "repo": "..", "name": "app/calc/core.py"},
+            "place": {"format": 1, "scope": "calc.core", "mutator": "Boundary",
+                      "area": {"kind": "function", "digest": AREA_DIGEST, "path": [["class", "Calc"]]},
+                      "position": {"line": number, "start": 8, "end": 14}, "fragment": "v > hi", "gaps": [],
+                      "replacement": "v >= hi", "tree": "app/calc/core.py"}}
+    text = json.dumps(form, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return "sha256:" + hashlib.sha256(text.encode()).hexdigest()
+
+
 class AcceptCase(unittest.TestCase):
     """Runs and groups of the project `demo` whose context names the profile `.progon/demo.toml` of a git
     repository; its registry holds one entry (`seed`) from the start, so an unchanged registry is its bytes."""
@@ -582,16 +605,18 @@ class AcceptTest(AcceptCase):
 
     def test_one_entry_per_named_survivor_and_no_other(self):
         self.add_run("demo-a", [self.mutant(1), self.mutant(2), self.mutant(3)])
-        first, second = self.handle("demo-a", "demo-a", 1), self.handle("demo-a", "demo-a", 2)
+        handles = [literal_handle(None, n) for n in (1, 2, 3)]
+        self.assertEqual(len(set(handles)), 3)  # 6 digits tell them apart: no longer handle
+        first, second, _ = handles
         code, out, err = self.accept("demo-a", first, second, "--reason", "equivalent: the bound is never reached")
         self.assertEqual((code, err), (0, ""))
         entries = {e["id"]: e for e in self.entries()}
-        expected = {"r" + self.digest(n).split(":")[1]: n for n in (1, 2)}
+        expected = {"r" + literal_digest(n).split(":")[1]: n for n in (1, 2)}
         self.assertEqual(set(entries), set(expected) | {self.seed["id"]})  # mutant 3 is not accepted
         for entry_id, number in expected.items():
             entry = entries[entry_id]
             self.assertEqual((entry["digest"], entry["reason"], entry["run"]),
-                             (self.digest(number), "equivalent: the bound is never reached", "demo-a"))
+                             (literal_digest(number), "equivalent: the bound is never reached", "demo-a"))
             self.assertRegex(entry["date"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
             self.assertEqual(entry["readable"], {"file": "calc/core.py", "line": 3, "source": "v > hi",
                                                  "replacement": "v >= hi", "mutator": "Boundary"})
@@ -622,12 +647,13 @@ class AcceptTest(AcceptCase):
 
     def test_a_parts_id_resolves_handles_in_its_group(self):
         self.group("demo-g", [("finished", [self.mutant(1)]), ("finished", [self.mutant(2)])])
-        handle = self.handle("demo-g", "demo-g-p2", 2)
-        self.assertEqual(self.handle("demo-g-p1", "demo-g-p2", 2), handle)  # the same handle by a part's id
-        code, out, err = self.accept("demo-g-p1", handle, "--reason", "equivalent")
+        handle = literal_handle(2, 2)  # the mutant "2" of part 2
+        self.assertNotEqual(literal_handle(1, 1), handle)
+        code, out, err = self.accept("demo-g-p1", handle, "--reason", "equivalent")  # by another part's id
         self.assertEqual((code, err), (0, ""))
         [entry] = [e for e in self.entries() if e["id"] != self.seed["id"]]
-        self.assertEqual((entry["digest"], entry["run"]), (self.digest(2), "demo-g-p2"))
+        self.assertEqual((entry["id"], entry["digest"], entry["run"]),
+                         ("r" + literal_digest(2).split(":")[1], literal_digest(2), "demo-g-p2"))
 
 
 class AcceptRefusalTest(AcceptCase):
