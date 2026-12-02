@@ -1,5 +1,6 @@
 """Verdict, exit codes and the summary contract."""
 
+import re
 import unittest
 
 from progon import death, model, summary
@@ -436,8 +437,12 @@ class SurvivorViewTest(unittest.TestCase):
 
     def test_grouped_by_file_with_the_source_line(self):
         lines = survivor_lines(report(mutation={"mutants": self.mutants()}))
-        self.assertEqual(lines, ["a.go: 1 survived", '  7 Boundary: if v < lo { -> "<="',
-                                 "pkg/b.go: 1 survived", '  3 Remove: return x -> "{}"'])
+        # each file's header, then its mutants: the fields of a row, whatever comes before them (a handle)
+        self.assertEqual([line for line in lines if not line.startswith("  ")],
+                         ["a.go: 1 survived", "pkg/b.go: 1 survived"])
+        self.assertEqual(len(lines), 4)
+        self.assertEqual(survivor_fields(lines[1]), ("7", "Boundary", "if v < lo {", '"<="'))
+        self.assertEqual(survivor_fields(lines[3]), ("3", "Remove", "return x", '"{}"'))
 
     def test_file_filter(self):
         lines = survivor_lines(report(mutation={"mutants": self.mutants()}), file_filter="pkg/")
@@ -453,6 +458,15 @@ class SurvivorViewTest(unittest.TestCase):
         self.assertEqual(lines[0], "1 new survivor(s) compared with demo-1 (2 in total, 1 known, "
                                    "0 with nothing to compare)")
         self.assertEqual(lines[1:], ["pkg/b.go: 1 survived", '  3 Remove: return x -> "{}"'])
+
+
+def survivor_fields(line):
+    """(line, mutator, source or None, replacement or None) of a survivor's row: `[handle] line mutator[ (no
+    coverage)][: source][ -> replacement]`, a handle (hex digits) before them or not."""
+    found = re.fullmatch(r"  (?:[0-9a-f]{6,} )?(\d+) (\S+)(?: \(no coverage\))?(?:: (.*?))?(?: -> (.*))?", line)
+    if found is None:
+        raise AssertionError("no survivor's row: %r" % line)
+    return found.groups()
 
 
 class SummaryTest(unittest.TestCase):
@@ -650,8 +664,13 @@ class SummaryTest(unittest.TestCase):
         lines, code = summary_lines(data)
         self.assertEqual(code, EXIT_GREEN)
         self.assertIn("mutation: score 50.0%, 1 killed, 1 survived, 1 timeout, 1 no coverage", lines)
-        self.assertEqual(survivor_lines(data), ["a.go: 1 survived", '  7 ConditionalBoundary -> "<"',
-                                                "b.go: 0 survived, 1 no coverage", "  2 BlockRemoval (no coverage)"])
+        lines = survivor_lines(data)
+        self.assertEqual([line for line in lines if not line.startswith("  ")],
+                         ["a.go: 1 survived", "b.go: 0 survived, 1 no coverage"])
+        self.assertEqual(len(lines), 4)
+        self.assertEqual(survivor_fields(lines[1]), ("7", "ConditionalBoundary", None, '"<"'))
+        self.assertEqual(survivor_fields(lines[3])[:2], ("2", "BlockRemoval"))
+        self.assertTrue(lines[3].endswith(" (no coverage)"))
 
 
 

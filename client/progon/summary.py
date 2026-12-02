@@ -657,8 +657,10 @@ def compare_survivors(rows, previous):
     return result
 
 
-def _by_file_lines(rows):
-    """Survivors grouped by file: a header with counts, then `line mutator: source -> replacement`."""
+def _by_file_lines(rows, text=None):
+    """Survivors grouped by file: a header with counts, then `line mutator: source -> replacement` (`text` of each
+    mutant: by default `_mutant_text`)."""
+    text = text or _mutant_text
     lines = []
     by_file = {}
     for mutant in rows:
@@ -671,7 +673,7 @@ def _by_file_lines(rows):
         if uncovered:
             header += ", %d no coverage" % uncovered
         lines.append(header)
-        lines += [_mutant_text(mutant) for mutant in group]
+        lines += [text(mutant) for mutant in group]
     return lines
 
 
@@ -696,6 +698,88 @@ def survivor_lines(report, file_filter=None, compared=None, previous_id=None):
     if not rows:
         return lines if header else ["no survivors" + (" in files matching %r" % file_filter if file_filter else "")]
     return lines + _by_file_lines(rows)
+
+
+def _acceptance_note(verdict, show_all):
+    """` [...]` after a survivor's line: ambiguous, the history's mark, and with --all its class; "" for nothing."""
+    from . import acceptance
+    if verdict is None:
+        return ""
+    parts = []
+    if verdict.cls == acceptance.AMBIGUOUS:
+        parts.append("ambiguous")
+    elif show_all:
+        parts.append("accepted" if verdict.cls == acceptance.ACCEPTED else "to review")
+    if verdict.mark is not None:
+        parts.append(acceptance.mark_text(verdict.mark))
+    return " [%s]" % ", ".join(parts) if parts else ""
+
+
+def listed_survivors(view, file_filter=None, show_all=False):
+    """(mutant, handle, verdict or None) of the survivors and NoCoverage mutants a view of survivors lists, in the
+    plan's order: an accepted one only with --all (`show_all`)."""
+    from . import acceptance
+    listed = []
+    for key, _, mutant, _ in view.rows:
+        if mutant["status"] not in UNDETECTED or not acceptance.in_view(mutant["file"], file_filter):
+            continue
+        verdict = view.matching.mutants.get(key)
+        if verdict is not None and verdict.cls == acceptance.ACCEPTED and not show_all:
+            continue
+        listed.append((mutant, view.handles[key], verdict))
+    return listed
+
+
+def accepted_survivor_lines(report, view, run, file_filter=None, show_all=False):
+    """`show <run> --survived [FILE] [--all]` of a finished run (`view`, acceptance.survivors_view): the survivors to
+    review and the ambiguous ones by file, each with its handle and marks, NoCoverage as before; accepted ones only
+    with --all, with their class; then the lines that end the view (acceptance.tail_lines)."""
+    from . import acceptance
+    if not report.get("mutation"):
+        return ["no mutation results in this run"]
+    completeness, reason, _, _ = mutation_view(report["mutation"])
+    header = incomplete_line(completeness, reason)
+    lines = [header] if header else []
+    listed = listed_survivors(view, file_filter, show_all)
+    counts = acceptance.view_counts(view, file_filter)
+    if listed:
+        notes = {id(mutant): (handle, verdict) for mutant, handle, verdict in listed}
+
+        def text(mutant):
+            handle, verdict = notes[id(mutant)]
+            return "  %s %s%s" % (handle, _mutant_text(mutant).lstrip(), _acceptance_note(verdict, show_all))
+        lines += _by_file_lines([mutant for mutant, _, _ in listed], text)
+    elif not header and not counts.survived and not counts.no_coverage:
+        lines.append("no survivors" + (" in files matching %r" % file_filter if file_filter else ""))
+    return lines + acceptance.tail_lines(run, counts, completeness, view.warnings, view.unfinished)
+
+
+def _row_acceptance(handle, verdict):
+    """The `acceptance` of one mutant of `show --survived --json`: its handle, its class (null for NoCoverage), the
+    id of the entry it matched and the history's mark."""
+    from . import acceptance
+    mark = None
+    if verdict is not None and verdict.mark is not None:
+        mark = ({"status": acceptance.UNVERIFIABLE, "run": None} if verdict.mark == acceptance.UNVERIFIABLE
+                else {"status": verdict.mark[0], "run": verdict.mark[1]})
+    return {"handle": handle, "state": verdict.cls if verdict is not None else None,
+            "entry": verdict.entry if verdict is not None else None, "mark": mark}
+
+
+def accepted_view_object(view_tuple, view, file_filter=None):
+    """`show <run> --survived --json` of a finished run: the view object as before (`mutants` every survivor and
+    NoCoverage mutant, accepted ones included), each mutant with its `acceptance`; the view's `acceptance` (its
+    counters and the registry's path; null while the filter is off for a run not finished) and `warnings`."""
+    from . import acceptance
+    rows = [dict(mutant, acceptance=_row_acceptance(handle, verdict))
+            for mutant, handle, verdict in listed_survivors(view, file_filter, show_all=True)]
+    warnings = list(view.warnings)
+    summary = None
+    if view.unfinished is not None:
+        warnings.append("%s (%s)" % (acceptance.HIDDEN_WHEN_FINISHED, view.unfinished))
+    else:
+        summary = dict(acceptance.view_counts(view, file_filter)._asdict(), registry=view.registry)
+    return view_object(view_tuple, rows, acceptance=summary, warnings=warnings)
 
 
 def _mutant_text(mutant):

@@ -246,6 +246,14 @@ the parts' common value when they agree (all `counter`, all `none`), else `parti
 over the parts that know them, unknown when a part has only a counter; `done` the sum of the counters'; M the sum when
 every part knows its M.
 
+For a finished run `--survived --json` lists every survivor and `NoCoverage` mutant, accepted ones included, each
+with `acceptance: {handle, state, entry, mark}`: `state` `review`, `accepted` or `ambiguous` (null for `NoCoverage`),
+`entry` the id of the registry entry it matched (null for none), `mark` null or `{status, run}` (`killed` or
+`timeout` with the run that measured it, `history unverifiable` with `run` null). The object also has `acceptance:
+{survived, review, accepted, ambiguous, no_coverage, stale, registry}`, the counters of the text and the registry's
+path (null when the filter is off for a run without a usable context), and `warnings`, the lines that say why
+accepted survivors are not hidden; nothing is printed before the JSON.
+
 ### Run context
 
 A mutation run writes what its mutants are matched in, so that matching uses the run's own context and not the

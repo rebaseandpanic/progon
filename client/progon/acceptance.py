@@ -527,3 +527,84 @@ def stale(decision, entries, mutant_files, complete):
         if all(_gone_from(form, found[run_dir], origins[run_dir]) for _, run_dir in decision.parts):
             gone.add(entry["id"])
     return gone
+
+
+# What the view of survivors of a finished run or group stands on (`survivors_view`): `rows`, (key, run directory,
+# mutant, digest or None) of every mutant of the plan (Ignored left out), key (part number or None, mutant id);
+# `handles` {key: handle}; `matching` (Matching); `entries` of the registry; `warnings`, lines about why accepted
+# survivors are not hidden (the filter is off), each with its path; `registry`, the registry's path (None without one);
+# `unfinished`, what is not finished (None when it is), the filter then off; `completeness` of the data.
+SurvivorsView = namedtuple("SurvivorsView", "rows handles matching entries warnings registry unfinished completeness")
+
+
+def _plan_mutants(report):
+    mutation = report.get("mutation") or {}
+    return [m for m in model.outcomes(mutation.get("mutants") or []) if m["status"] != "Ignored"]
+
+
+def _registry_of(found):
+    """(registry path or None, entries, warnings) of the registry beside the profile of the runs' contexts."""
+    from . import registry
+    missing = [run_dir.name for run_dir, context in found.items() if context is None]
+    if missing:
+        return None, [], ["%s has no run context (a client before accepting): accepted survivors are not hidden"
+                          % ", ".join(missing)]
+    first = next(iter(found.values()))
+    profile, project = first.get("profile"), first.get("project")
+    if any(c.get("profile") != profile or c.get("project") != project for c in found.values()):
+        return None, [], ["the parts have other profiles or projects: accepted survivors are not hidden"]
+    problem = registry.project_problem(project)
+    if not isinstance(profile, str) or problem:
+        return None, [], ["the run's context names no usable profile and project (%s): accepted survivors are not "
+                          "hidden" % (problem or "no profile")]
+    if not Path(profile).is_file():
+        return None, [], ["the run's profile %s is not there: accepted survivors are not hidden" % profile]
+    path = registry.path(profile, project)
+    status, entries = registry.load(path)
+    if status not in registry.USABLE:
+        return path, [], ["the registry %s is %s: accepted survivors are not hidden; repair or remove it"
+                          % (path, status)]
+    return path, entries, []
+
+
+def survivors_view(config, decision, reports):
+    """The SurvivorsView of `decision` (a run, or a group with every part), `reports` {run directory: its report}.
+    The registry is the one beside the profile of the run's context (whatever the current profile); only for a
+    finished run or group with a context and a usable registry are survivors matched, history and staleness read from
+    the runs' directory, else the filter is off and a warning (or the line of a run not finished) says why."""
+    found = contexts(decision)
+    rows = []
+    complete = True
+    for number, run_dir in decision.parts:
+        report = reports.get(run_dir) or {}
+        mutation = report.get("mutation") or {}
+        complete = complete and bool(mutation) and model.completeness(mutation) == model.COMPLETE
+        origins = origins_of(run_dir)
+        for mutant in _plan_mutants(report):
+            rows.append(((number, mutant["id"]), run_dir, mutant, digest(mutant, found[run_dir], origins)))
+    names = handles([key for key, _, _, _ in rows])
+    first = next(iter(reports.values()), {}) if reports else {}
+    completeness = model.completeness(first.get("mutation")) if first.get("mutation") else None
+    finished, why = readiness(decision)
+    if not finished:
+        return SurvivorsView(rows, names, match([], []), [], [], None, why, completeness)
+    path, entries, warnings = _registry_of(found)
+    keyed = [(key, mutant["status"], found_digest) for key, _, mutant, found_digest in rows]
+    if not entries:
+        return SurvivorsView(rows, names, match(keyed, []), [], warnings, path, None, completeness)
+    first_context = next(iter(found.values()))
+    unmatched = match(keyed, entries)
+    hiding = {verdict.entry for verdict in unmatched.mutants.values() if verdict.cls == ACCEPTED}
+    skip = {run_dir for _, run_dir in decision.parts} | {decision.directory}
+    marks = history(config, first_context.get("project"), first_context.get("kind"),
+                    [entry for entry in entries if entry["id"] in hiding], skip=skip)
+    gone = stale(decision, [entry for entry in entries if unmatched.entries[entry["id"]] == NOT_IN_RUN],
+                 [mutant.get("file") for _, _, mutant, _ in rows], complete)
+    return SurvivorsView(rows, names, match(keyed, entries, marks, gone), entries, warnings, path, None,
+                         completeness)
+
+
+def view_counts(view, file_filter=None):
+    """The Counts of a SurvivorsView, narrowed by the file filter."""
+    return tally(view.matching, [(key, mutant["status"], mutant["file"]) for key, _, mutant, _ in view.rows],
+                 view.entries, file_filter)

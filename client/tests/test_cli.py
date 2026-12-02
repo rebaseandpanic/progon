@@ -253,8 +253,12 @@ class ShowIncompleteDataTest(ShowMutationCase):
         self.assertEqual([m["file"] for m in document["mutants"]], ["a.go"])
 
     def test_an_old_complete_report_is_shown_as_before(self):
+        # row 51: a run of a client before accepting has no context: its survivors are not matched, and it says so
         mutation_run(self.config, "demo-mutation-1", {"tool": "t", "mutants": [mutant("k", "Killed")]})
-        self.assertEqual(self.show("demo-mutation-1", "--survived"), "no survivors\n")
+        lines = self.show("demo-mutation-1", "--survived").splitlines()
+        self.assertEqual(lines[0], "no survivors")
+        self.assertIn("demo-mutation-1 has no run context", lines[1])
+        self.assertIn("accepted survivors are not hidden", lines[1])
         self.assertEqual(self.show("demo-mutation-1", "--timeouts"), "no mutant timed out\n")
 
     def test_json_is_an_object_that_tells_the_kinds_of_empty_apart(self):
@@ -597,6 +601,225 @@ class AcceptCase(unittest.TestCase):
         self.assertEqual(sorted(named), sorted(problems), err)  # nothing else refused
         self.assertEqual(self.registry.read_bytes(), self.before)
         return err
+
+
+class ShowSurvivedCase(AcceptCase):
+    """`progon show <run> --survived` on the runs of AcceptCase, typed as a user does."""
+
+    HINT = 'to accept a survivor: progon accept %s <handle>... --reason "..."'
+
+    @staticmethod
+    def mutant(number, status="Survived", **changes):
+        """AcceptCase.mutant with the mutator's name a report holds, which the text of the view shows."""
+        return dict(AcceptCase.mutant(number, status, **changes), mutatorName="Boundary")
+
+    def show(self, *args):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = main(["show", *args])
+        return code, out.getvalue(), err.getvalue()
+
+    def lines(self, *args):
+        code, out, err = self.show(*args)
+        self.assertEqual((code, err), (0, ""))
+        return out.splitlines()
+
+    def document(self, *args):
+        code, out, err = self.show(*args, "--json")
+        self.assertEqual((code, err), (0, ""))
+        return json.loads(out)  # nothing but the JSON on stdout
+
+    def finish_at(self, run_dir, at):
+        store.write_json(run_dir / "state.json", {"status": "finished", "started": at - 60, "finished": at})
+        return run_dir
+
+    def entry_of(self, number, date="2026-12-01T09:00:00Z", **changes):
+        """A registry entry for `mutant(number, **changes)`, as `accept` writes one."""
+        from progon import acceptance
+        form = acceptance.canonical(self.mutant(number, **changes), self.context(), self.origins())
+        digest = acceptance.digest_of(form)
+        return dict(self.seed, id=acceptance.entry_id(digest), digest=digest, fingerprint=form, date=date)
+
+    def write(self, *entries, profile=None, cwd=None):
+        from progon import registry
+        registry.apply(profile or self.profile, "demo", add=list(entries), cwd=cwd or self.repo)
+
+    @staticmethod
+    def line_of(lines, handle):
+        [found] = [line for line in lines if line.startswith("  %s " % handle)]
+        return found
+
+
+class ShowSurvivedTest(ShowSurvivedCase):
+    """Rows 44 and 45: the text of `show --survived` on a directory of finished runs with their contexts, a registry
+    and the snapshot's files."""
+
+    def setUp(self):
+        super().setUp()
+        self.add_run("demo-a", [self.mutant(1), self.mutant(3)])
+        code, _, err = self.accept("demo-a", literal_handle(None, 1), literal_handle(None, 3), "--reason", "equivalent")
+        self.assertEqual((code, err), (0, ""))
+        self.write(self.entry_of(5))  # the fingerprint two mutants of the next run share
+        later = time.time() + 3600  # after the date of every entry
+        self.finish_at(self.add_run("demo-k", [self.mutant(3, "Killed"),
+                                               self.mutant(1, "Killed", position={"line": 1, "start": 9})]), later)
+        self.add_run("demo-b", [self.mutant(1), self.mutant(2, file="calc/io.py"), self.mutant(3),
+                                self.mutant(4, "NoCoverage"), self.mutant(5), dict(self.mutant(5), id="6"),
+                                self.mutant(7, "Killed")])
+
+    def test_handles_marks_hidden_and_the_tail(self):
+        lines = self.lines("demo-b", "--survived")
+        h = {n: literal_handle(None, n) for n in range(1, 8)}
+        self.assertFalse([line for line in lines if h[1] in line])  # accepted: not listed (its kill differs)
+        self.assertEqual(self.line_of(lines, h[3]), "  %s 3 Boundary [killed demo-k]" % h[3])
+        self.assertTrue(self.line_of(lines, h[2]).endswith("3 Boundary"))
+        for number in (5, 6):
+            self.assertTrue(self.line_of(lines, h[number]).endswith(" [ambiguous]"))
+        self.assertTrue(self.line_of(lines, h[4]).endswith("(no coverage)"))
+        self.assertIn("calc/core.py: 3 survived, 1 no coverage", lines)
+        self.assertIn("calc/io.py: 1 survived", lines)
+        self.assertEqual(lines[-3:], ["survived 5: to review 2 · accepted 1 · ambiguous 2 · no coverage 1",
+                                      "1 accepted — reasons: progon show demo-b --accepted", self.HINT % "demo-b"])
+
+    def test_the_file_filter_narrows_the_list_and_the_counters(self):
+        lines = self.lines("demo-b", "--survived", "io.py")
+        self.assertEqual(lines, ["calc/io.py: 1 survived", "  %s 3 Boundary" % literal_handle(None, 2),
+                                 "survived 1: to review 1 · accepted 0 · ambiguous 0",
+                                 "0 accepted — reasons: progon show demo-b --accepted", self.HINT % "demo-b"])
+
+    def test_every_survivor_accepted_is_three_lines(self):
+        # row 45, SC-004: the counters saying the queue is empty, then the two hints
+        self.add_run("demo-c", [self.mutant(1), self.mutant(7, "Killed")])
+        self.assertEqual(self.lines("demo-c", "--survived"),
+                         ["survived 1: to review 0 · accepted 1 · ambiguous 0 · nothing to review",
+                          "1 accepted — reasons: progon show demo-c --accepted", self.HINT % "demo-c"])
+
+
+class ShowSurvivedAcceptTest(ShowSurvivedCase):
+    """Row 46, SC-007: the handle and the command come from the output; accepting by them takes exactly that
+    mutant, and the next `show` hides it."""
+
+    def test_accept_what_the_output_names(self):
+        self.add_run("demo-a", [self.mutant(1), self.mutant(2)])
+        lines = self.lines("demo-a", "--survived")
+        template = lines[-1]
+        self.assertTrue(template.startswith("to accept a survivor: "))
+        handle = lines[1].split()[0]  # the first survivor's line, under its file
+        argv = template.split(": ", 1)[1].replace("<handle>...", handle).replace('"..."', "REASON").split()
+        self.assertEqual(argv[:2], ["progon", "accept"])
+        argv = [word if word != "REASON" else "equivalent: never reached" for word in argv[2:]]
+        code, _, err = self.accept(*argv)
+        self.assertEqual((code, err), (0, ""))
+        after = self.lines("demo-a", "--survived")
+        self.assertFalse([line for line in after if line.startswith("  %s " % handle)])
+        [other] = [h for h in (literal_handle(None, 1), literal_handle(None, 2)) if h != handle]
+        self.line_of(after, other)  # the other survivor stays in the queue
+        self.assertEqual(after[-3], "survived 2: to review 1 · accepted 1 · ambiguous 0")
+
+
+class ShowSurvivedAllAndJsonTest(ShowSurvivedCase):
+    """Rows 47 and 48: `--all` lists the accepted ones too, with their state; the JSON keeps its keys and every
+    mutant, accepted ones included, with the new fields beside them."""
+
+    def setUp(self):
+        super().setUp()
+        self.write(self.entry_of(1), self.entry_of(2, file="calc/io.py"))
+        self.add_run("demo-a", [self.mutant(1), self.mutant(2, file="calc/io.py"), self.mutant(3),
+                                self.mutant(4, "NoCoverage"), self.mutant(5, "Killed")])
+
+    def test_all_lists_the_accepted_with_their_state_and_the_filter_narrows_it(self):
+        h = {n: literal_handle(None, n) for n in range(1, 5)}
+        lines = self.lines("demo-a", "--survived", "--all")
+        self.assertTrue(self.line_of(lines, h[1]).endswith(" [accepted]"))
+        self.assertTrue(self.line_of(lines, h[2]).endswith(" [accepted]"))
+        self.assertTrue(self.line_of(lines, h[3]).endswith(" [to review]"))
+        self.assertTrue(self.line_of(lines, h[4]).endswith("(no coverage)"))
+        narrowed = self.lines("demo-a", "--survived", "--all", "io.py")
+        self.assertEqual(narrowed[:2], ["calc/io.py: 1 survived", "  %s 3 Boundary [accepted]" % h[2]])
+        self.assertEqual(narrowed[2], "survived 1: to review 0 · accepted 1 · ambiguous 0 · nothing to review")
+        document = self.document("demo-a", "--survived", "--all", "io.py")
+        self.assertEqual([(m["id"], m["acceptance"]["state"]) for m in document["mutants"]], [("2", "accepted")])
+
+    def test_the_json_of_a_finished_run(self):
+        document = self.document("demo-a", "--survived")
+        self.assertEqual([m["id"] for m in document["mutants"]], ["1", "2", "3", "4"])  # the accepted ones too
+        self.assertLessEqual({"completeness", "done", "plan_size", "mutants"}, set(document))  # the keys of before
+        self.assertEqual(document["completeness"], "complete")
+        rows = {m["id"]: m for m in document["mutants"]}
+        self.assertEqual(rows["1"]["acceptance"], {"handle": literal_handle(None, 1), "state": "accepted",
+                                                   "entry": "r" + literal_digest(1).split(":")[1], "mark": None})
+        self.assertEqual(rows["3"]["acceptance"], {"handle": literal_handle(None, 3), "state": "review",
+                                                   "entry": None, "mark": None})
+        self.assertEqual(rows["4"]["acceptance"]["state"], None)
+        self.assertEqual((rows["3"]["status"], rows["3"]["file"], rows["3"]["mutatorName"]),
+                         ("Survived", "calc/core.py", "Boundary"))  # the fields of before, as they were
+        self.assertEqual(document["acceptance"], {"survived": 3, "review": 1, "accepted": 2, "ambiguous": 0,
+                                                  "no_coverage": 1, "stale": 0, "registry": str(self.registry)})
+        self.assertEqual(document["warnings"], [])
+
+    def test_all_goes_only_with_survived_and_not_with_new(self):
+        for args in (("--all",), ("--failed", "--all"), ("--survived", "--new", "--all")):
+            with self.subTest(args=args):
+                code, out, err = self.show("demo-a", *args)
+                self.assertEqual((code, out), (EXIT_USAGE, ""))
+
+
+class ShowSurvivedWithoutFilterTest(ShowSurvivedCase):
+    """Row 49: a run without a context, a registry that cannot be used, a profile that is gone: every survivor shown,
+    a warning with the path (in JSON, `warnings`). The control: the profile of another worktree is there, and its
+    registry hides."""
+
+    def setUp(self):
+        super().setUp()
+        self.write(self.entry_of(1))
+
+    def assert_unfiltered(self, run_id, *named):
+        lines = self.lines(run_id, "--survived")
+        self.line_of(lines, literal_handle(None, 1))  # the accepted one listed
+        warning = [line for line in lines if "accepted survivors are not hidden" in line]
+        self.assertEqual(len(warning), 1, lines)
+        for text in named:
+            self.assertIn(text, warning[0])
+        self.assertIn("survived 2: to review 2 · accepted 0", "\n".join(lines))
+        document = self.document(run_id, "--survived")
+        self.assertEqual([m["acceptance"]["state"] for m in document["mutants"]], ["review", "review"])
+        self.assertEqual(len(document["warnings"]), 1)
+        for text in named:
+            self.assertIn(text, document["warnings"][0])
+
+    def test_no_context(self):
+        self.runs.run("demo-n", "finished", [self.mutant(1), self.mutant(2)], with_context=False)
+        self.assert_unfiltered("demo-n", "demo-n has no run context")
+
+    def test_a_registry_that_cannot_be_used(self):
+        self.add_run("demo-a", [self.mutant(1), self.mutant(2)])
+        for name, data in (("invalid", b"{broken"), ("unknown format", b'{"format": 9, "entries": []}'),
+                           ("unreadable", None)):
+            with self.subTest(name):
+                if data is None:
+                    self.registry.unlink()
+                    self.registry.mkdir()  # no regular file in its place
+                else:
+                    self.registry.write_bytes(data)
+                self.assert_unfiltered("demo-a", str(self.registry), name)
+
+    def test_a_profile_that_is_gone(self):
+        gone = self.runs.root / "gone" / ".progon" / "demo.toml"
+        self.add_run("demo-a", [self.mutant(1), self.mutant(2)], profile=str(gone))
+        self.assert_unfiltered("demo-a", str(gone))
+
+    def test_the_control_the_profile_of_another_worktree_filters_by_its_registry(self):
+        other = self.runs.root / "other"
+        (other / ".progon").mkdir(parents=True)
+        subprocess.run(["git", "init", "-q", str(other)], check=True)
+        profile = other / ".progon" / "demo.toml"
+        profile.write_text("schema = 1\n")
+        self.write(self.entry_of(2), profile=profile, cwd=other)
+        self.add_run("demo-a", [self.mutant(1), self.mutant(2)], profile=str(profile))
+        lines = self.lines("demo-a", "--survived")
+        self.line_of(lines, literal_handle(None, 1))  # this worktree's entry is not the run's registry's
+        self.assertFalse([line for line in lines if literal_handle(None, 2) in line])
+        self.assertFalse([line for line in lines if "not hidden" in line])
 
 
 class AcceptTest(AcceptCase):

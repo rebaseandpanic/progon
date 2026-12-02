@@ -341,6 +341,21 @@ progon accept <run> <handle>... --reason "..."   # a finished run, or a split ru
 git add .progon/accepted/                        # commit it with the change it belongs to
 ```
 
+`progon show <run> --survived [<file>]` of a finished run lists each survivor to review with its handle first,
+hides the accepted ones and ends with the counters and the command to accept one:
+
+```text
+calc/core.py: 1 survived
+  3f9a1c 12 Boundary: if v > hi: -> ">="
+survived 3: to review 1 · accepted 2 · ambiguous 0
+2 accepted — reasons: progon show <run> --accepted
+to accept a survivor: progon accept <run> <handle>... --reason "..."
+```
+
+`--all` lists the accepted ones too, with their state; `[ambiguous]` marks mutants that share one entry's fingerprint
+(none can be accepted alone). A run of a client before accepting, a registry that cannot be read and a profile that
+is gone hide nothing: a line before the counters says why, with the path.
+
 A handle names one mutant of the run: at least six hex digits of the sha256 of its part number (empty for a run
 that is no part of a group), a NUL byte and its id, longer where two mutants of the run or group would share them.
 

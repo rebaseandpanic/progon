@@ -9,6 +9,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 ### Unreleased
 
 - Added: `progon accept <run|group> <handle>... --reason TEXT` accepts survivors no test can or should kill into `accepted/<project>.json` beside the run's profile, written only inside the git repository of the working directory under its directory's lock; every argument is checked first and a refused one refuses the command, each named with its code (client/docs/model.md, "Accepting survivors") (progon-103)
+- Added: `progon show <run> --survived [FILE] [--all] [--json]` of a finished run gives each mutant its handle, hides the survivors the registry accepts (`--all` lists them with their state), marks ambiguous ones and those a later run killed or timed out (`history unverifiable` when it cannot tell), and ends with the counters and the commands to see reasons and to accept; without a context, a usable registry or the profile it hides nothing and says why (client/docs/model.md) (progon-103)
 - Added: `progon accept <run|group> --drop <handle|entry id>...` drops accepted entries, all or none, under the same lock; one entry named twice (also by its handle and its id) is refused (progon-103)
 - Changed (incompatible): `accept` is a command: a profile named `accept.toml` is refused at stage `profile`; rename the project (progon-103)
 

@@ -398,7 +398,7 @@ def cmd_check(config, project, kind, args):
     return 0
 
 
-SHOW_VIEWS = ("--failed", "--infra", "--skipped", "--survived", "--new", "--timeouts", "--errors")
+SHOW_VIEWS = ("--failed", "--infra", "--skipped", "--survived", "--new", "--all", "--timeouts", "--errors")
 # The views that take one value after them: a filter, which may also come after `--`.
 SHOW_VALUE_VIEWS = ("--skipped", "--survived", "--timeouts", "--errors")
 
@@ -456,7 +456,7 @@ def _show_running(run_dir, selector, as_json):
                          % run_dir.name)
     rows = state.get(key, [])
     if key == "survivors":
-        file_filter, _ = _survived_args(selector)
+        file_filter, _, _ = _survived_args(selector)
         if file_filter:
             rows = [r for r in rows if file_filter in r["file"]]
     if as_json and key == "survivors":
@@ -481,16 +481,44 @@ def _show_running(run_dir, selector, as_json):
 
 
 def _survived_args(selector):
-    return selector.one_value("--survived", ("--new",)), "--new" in selector.views
+    """(file filter, --new, --all) of `--survived`; `--all` only with `--survived` and not with `--new`."""
+    if "--all" in selector.views and ("--survived" not in selector.views or "--new" in selector.views):
+        raise UsageError("show: --all goes only with --survived, and not with --new")
+    return (selector.one_value("--survived", ("--new", "--all")), "--new" in selector.views,
+            "--all" in selector.views)
+
+
+def _survivors_view(config, run_dir, report):
+    """acceptance.survivors_view of a finished run that is no part of a group, or None for a run without mutation
+    results or a part."""
+    from . import acceptance
+    if not report.get("mutation"):
+        return None
+    try:
+        decision = acceptance.resolve(config, run_dir.name)
+    except UsageError:  # a part whose group is gone: shown as before
+        return None
+    if decision.kind != "run":
+        return None
+    return acceptance.survivors_view(config, decision, {run_dir: report})
 
 
 def _show_survivors(config, run_dir, report, selector, as_json):
     from .summary import (KNOWN, NEW, NOTHING_TO_COMPARE, compare_survivors, mutation_view, survivor_lines,
                           survivors_of, view_object)
-    file_filter, only_new = _survived_args(selector)
+    file_filter, only_new, show_all = _survived_args(selector)
     rows = survivors_of(report, file_filter)
     view = mutation_view(report.get("mutation"))
     if not only_new:
+        accepted = _survivors_view(config, run_dir, report)
+        if accepted is not None:
+            from .summary import accepted_survivor_lines, accepted_view_object
+            if as_json:
+                _emit(json.dumps(accepted_view_object(view, accepted, file_filter), indent=1, ensure_ascii=False))
+                return 0
+            for line in accepted_survivor_lines(report, accepted, run_dir.name, file_filter, show_all):
+                _emit(line)
+            return 0
         if as_json:
             _emit(json.dumps(view_object(view, rows), indent=1, ensure_ascii=False))
             return 0
@@ -684,7 +712,7 @@ def _show_group(config, group_dir, selector, as_json):
     if "--survived" in selector.views:
         from .summary import (KNOWN, NEW, NOTHING_TO_COMPARE, compare_survivors, survivor_lines, survivors_of,
                               view_object)
-        file_filter, only_new = _survived_args(selector)
+        file_filter, only_new, _ = _survived_args(selector)
         rows = group.survivors(parts)
         if file_filter:
             rows = [r for r in rows if file_filter in r["file"]]
