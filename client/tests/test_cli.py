@@ -1194,6 +1194,13 @@ class SummaryTailTest(SummaryTailCase):
                 for number in (1, 2, 3):  # no survivor listed: only the counters (INV-9)
                     self.assertNotIn(literal_handle(None, number), text)
                 self.assertFalse([line for line in lines if line.startswith("calc/core.py")])
+        # a registry that cannot be used: its warning, with its path, just before the counters of nothing hidden
+        self.registry.write_bytes(b"{broken")
+        for command, (_, lines) in self.outputs("demo-a").items():
+            with self.subTest(command=command, registry="invalid"):
+                self.assertIn(str(self.registry), lines[-4])
+                self.assertIn("accepted survivors are not hidden", lines[-4])
+                self.assertEqual(lines[-3], "survived 2: to review 2 · accepted 0 · ambiguous 0")
 
     def test_a_run_whose_mutations_never_ran_has_no_queue_and_no_hints(self):
         run_dir = self.add_run("demo-i", [self.mutant(1, "Pending"), self.mutant(2, "Pending")])
