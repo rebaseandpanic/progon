@@ -282,6 +282,8 @@ def write_report(path, report):
 def read_report(path):
     with open(path, encoding="utf-8") as handle:
         report = json.load(handle)
+    if not isinstance(report, dict):
+        raise ValueError("%s: not a report (a JSON %s)" % (path, type(report).__name__))
     if report.get("schema") != SCHEMA:
         raise ValueError("%s: unsupported report schema %r" % (path, report.get("schema")))
     mutation = report.get("mutation")

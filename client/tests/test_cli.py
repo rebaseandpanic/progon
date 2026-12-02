@@ -1025,6 +1025,30 @@ class GroupPartFinishingMeanwhileTest(ShowSurvivedCase):
         self.assertTrue(self.line_of(lines, literal_handle(2, 7)).endswith(" [ambiguous]"))
 
 
+class GroupPartReportUnreadableTest(ShowSurvivedCase):
+    """A finished part whose report.json is there but is no report (not JSON, or JSON of another form): read as a part
+    without its report, named, nothing filtered; `show` by the group's id and by the other part's id answer."""
+
+    HIDDEN = "accepted survivors are hidden once the run is finished"
+
+    def test_a_broken_report_of_the_other_part(self):
+        self.write(self.entry_of(1))
+        for content in ("{", "[]", "null"):
+            with self.subTest(content=content):
+                group_id = "demo-b%d" % len(content)
+                self.group(group_id, [("finished", [self.mutant(1), self.mutant(2)]), ("finished", [self.mutant(3)])])
+                (self.runs.config.runs_dir / (group_id + "-p2") / "report.json").write_text(content)
+                line = "%s (part 2 (%s-p2) has no readable report)" % (self.HIDDEN, group_id)
+                for ref in (group_id, group_id + "-p1"):
+                    lines = self.lines(ref, "--survived")
+                    self.assertEqual(lines[-1], line, ref)
+                    self.assertTrue([l for l in lines if "calc/core.py:3" in l or "Boundary" in l], ref)
+                    document = self.document(ref, "--survived")
+                    self.assertEqual(document["warnings"], [line], ref)
+                    self.assertNotIn("acceptance", document)
+                    self.assertIn("1", [m["id"] for m in document["mutants"]])  # the accepted one, not hidden
+
+
 class SummaryTailCase(ShowSurvivedCase):
     """The summary of finished runs and groups as `show`, `wait` and `status` print it."""
 

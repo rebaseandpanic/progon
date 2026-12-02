@@ -99,7 +99,12 @@ class Part:
             status = "unknown" if store.unidentified(self.state) else "lost"
         self.status = status
         report = run_dir / "report.json"
-        self.report = model.read_report(report) if status == "finished" and report.is_file() else None
+        self.report = None
+        if status == "finished" and report.is_file():
+            try:
+                self.report = model.read_report(report)
+            except (OSError, ValueError):  # not JSON, or no report of this form: as a part without one
+                self.report = None
         if self.report is not None:
             self.code, self.label = verdict(self.report)
         elif status == "lost":
