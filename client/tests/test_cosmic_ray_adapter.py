@@ -156,6 +156,15 @@ class FingerprintOfAMutantTest(unittest.TestCase):
         self.assertEqual((clamp["area"]["path"], clamp["fragment"], clamp["replacement"], clamp["position"]),
                          ([], "    if v > hi:", "    if v >= hi:", {"line": 3, "whole_lines": True}))
 
+    def test_a_removed_line_is_an_empty_replacement_and_an_empty_line_in_its_place_has_none(self):
+        snapshot = self.snapshot()
+        removed = self.one("--- mutation diff ---\n--- a/calc/core.py\n+++ b/calc/core.py\n@@ -10,3 +10,2 @@\n"
+                           "     if v > 0:\n-        return 1\n     if v < 0:", [11, 15], snapshot)
+        self.assertEqual((removed["fragment"], removed["replacement"]), ("        return 1", ""))
+        self.assertIsNone(self.one("--- mutation diff ---\n--- a/calc/core.py\n+++ b/calc/core.py\n"
+                                   "@@ -10,3 +10,3 @@\n     if v > 0:\n-        return 1\n+\n     if v < 0:", [11, 15],
+                                   snapshot))
+
     def test_a_module_level_mutation_has_the_file_as_its_area(self):
         snapshot = self.snapshot(extra="\n\nLIMIT = 10\n")  # line 33
         found = self.one("--- mutation diff ---\n--- a/calc/core.py\n+++ b/calc/core.py\n@@ -31,3 +31,3 @@\n"
@@ -173,7 +182,9 @@ class FingerprintOfAMutantTest(unittest.TestCase):
         self.assertEqual(found["fragment"], "    if v > 0:\n        return 1\n    if v < 0:")
         self.assertEqual(found["gaps"], [1])
         self.assertEqual(found["replacement"], "    if v >= 0:\n        return 1\n    if v <= 0:")
-        # the reason a mutant has none: its diff is two hunks
+        # the reasons a mutant has none: its diff is two hunks, or has fewer lines than its header says
+        self.assertIsNone(self.one("--- mutation diff ---\n--- a/calc/core.py\n+++ b/calc/core.py\n"
+                                   "@@ -9,5 +9,5 @@\n def sign(v):\n-    if v > 0:\n+    if v >= 0:", [10, 9], snapshot))
         self.assertIsNone(self.one("--- mutation diff ---\n--- a/calc/core.py\n+++ b/calc/core.py\n"
                                    "@@ -10,1 +10,1 @@\n-    if v > 0:\n+    if v >= 0:\n"
                                    "@@ -12,1 +12,1 @@\n-    if v < 0:\n+    if v <= 0:", [10, 9], snapshot))

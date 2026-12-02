@@ -72,7 +72,7 @@ SETTINGS = "cosmic-ray-settings.json"
 HELPER = "cosmic_ray_run.py"
 FILTERED_GIT = "Filtered git"
 TOOLING = ".progon-run/"
-HUNK_HEAD = re.compile(r"^@@ -(\d+)(?:,\d+)? \+\d+(?:,\d+)? @@")
+HUNK_HEAD = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+\d+(?:,(\d+))? @@")
 STATE_RESULTS = "progon/state"  # under results/: the state entries a --baseline run exports (state.RESULTS_DIR)
 UNFILTERABLE = (" ", "\t", "\n", '"', "\\")  # in a path, git's diff header no longer is `+++ b/<path>`
 
@@ -343,6 +343,8 @@ class CosmicRayAdapter(MutationAdapter):
             changed = [first + i for i, change in enumerate(hunk["changed"]) if change]
             if mutant["location"]["start"]["line"] not in changed:
                 continue
+            if hunk["new"] == [""]:
+                continue  # one empty line in their place: as a replacement "" it would read as their removal
             made = place.fingerprint(root, mutant["file"], place.Hunk(changed), "\n".join(hunk["new"]),
                                      mutant["mutatorName"], python=True)
             if made is not None:
@@ -525,8 +527,9 @@ def diff_hunk(diff):
     """The hunk of a mutation's diff, as `_place` keeps it: {"first": the file line of the first original line it
     changes, "lines": the original lines from there to the last one it changes, unchanged ones between them
     included, "changed": for each of those lines whether it changes, "new": the lines that stand in their place}.
-    None when the diff is not one hunk, changes no original line, or adds lines apart from the ones it removes (its
-    two sides are not one stretch)."""
+    None when the diff is not one hunk, its lines are not as many as its header says on either side (a diff cut
+    short), it changes no original line, or it adds lines apart from the ones it removes (its two sides are not one
+    stretch)."""
     lines = (diff or "").splitlines()
     heads = [i for i, line in enumerate(lines) if line.startswith("@@")]
     if len(heads) != 1:
@@ -536,6 +539,10 @@ def diff_hunk(diff):
         return None
     body = [line or " " for line in lines[heads[0] + 1:] if not line.startswith("\\")]  # "\ No newline ..."
     if any(line[0] not in " -+" for line in body):
+        return None
+    old_count, new_count = (1 if count is None else int(count) for count in match.group(2, 3))
+    if (sum(1 for line in body if line[0] != "+") != old_count
+            or sum(1 for line in body if line[0] != "-") != new_count):
         return None
     marks = [i for i, line in enumerate(body) if line[0] in "-+"]
     if not marks:

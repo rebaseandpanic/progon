@@ -254,6 +254,8 @@ class MutmutAdapter(MutationAdapter):
             area = source.area(changed[0], changed[-1], python=True)
             if area is None or not _names_its_function(mutant["id"], area):
                 continue
+            if hunk["new"] == [""]:
+                continue  # one empty line in their place: as a replacement "" it would read as their removal
             made = place.fingerprint(snapshot, mutant["file"], place.Hunk(changed), "\n".join(hunk["new"]),
                                      mutant["mutatorName"], python=True)
             if made is not None:

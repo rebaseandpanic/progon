@@ -2224,6 +2224,11 @@ class MutmutTest(unittest.TestCase):
             self.assertEqual(found["fragment"], "    if v > 10:\n        v = 10\n    v = v + 1")
             self.assertEqual(found["replacement"], "    if v >= 10:\n        v = 10\n    v = v + 2")
             self.assertEqual((found["gaps"], found["position"]), ([1], {"line": 1, "whole_lines": True}))
+        with self.subTest("an empty line in place of a line: not told from its removal, no fingerprint"):
+            entry, found = self.hunk_from(name, "--- calc/core.py\n+++ calc/core.py\n@@ -3,3 +3,3 @@\n"
+                                                "         v = 10\n-    v = v + 1\n+\n     if v > 10:\n")
+            self.assertEqual(entry["hunk"]["new"], [""])
+            self.assertIsNone(found)
         with self.subTest("two hunks: no hunk, no fingerprint"):
             entry, found = self.hunk_from(name, "--- calc/core.py\n+++ calc/core.py\n@@ -2,1 +2,1 @@\n"
                                                 "-    if v > 10:\n+    if v >= 10:\n@@ -4,1 +4,1 @@\n"
