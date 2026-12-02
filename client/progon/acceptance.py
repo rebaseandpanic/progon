@@ -698,7 +698,8 @@ def unfinished_line(view):
 def summary_tail(config, ref, report=None, finishing=None, observed=None):
     """The lines that end the summary of a finished run or group (`ref`, its id), counted now from the registry and
     the runs' directory: [] for one without mutation results, or whose runs have no context (a client before
-    accepting: its summary.txt is shown as it is). A part's are its group's narrowed to it. `report` and `finishing`:
+    accepting: its summary.txt is shown as it is); only the registry's warnings and the stale entries for one that
+    measured no mutant (its initial test run failed). A part's are its group's narrowed to it. `report` and `finishing`:
     the run's report and directory while its own supervisor ends it (its state not yet `finished`); `observed`: the
     observation (observe) the caller already holds, else one is made."""
     try:
@@ -716,7 +717,14 @@ def summary_tail(config, ref, report=None, finishing=None, observed=None):
         return tail_lines(ref, unfinished=view.unfinished)
     if decision.kind == "group" and decision.asked != decision.directory:
         view = projection(view, decision.asked)
-    return tail_lines(ref, view_counts(view), view.completeness, view.warnings)
+    counts = view_counts(view)
+    if view.completeness not in (model.COUNTER, model.NONE) and not any(
+            mutant["status"] in model.MEASURED_STATUSES for _, _, mutant, _ in view.rows):
+        # no mutant measured (the tool's initial test run failed, say): no queue to speak of and nothing to accept;
+        # only what the registry's data says
+        return list(view.warnings) + (["%d stale — progon show %s --accepted" % (counts.stale, ref)]
+                                      if counts.stale else [])
+    return tail_lines(ref, counts, view.completeness, view.warnings)
 
 
 def tail_or_warning(config, ref, report=None, finishing=None, observed=None):

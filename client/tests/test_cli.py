@@ -1090,6 +1090,19 @@ class SummaryTailTest(SummaryTailCase):
                     self.assertNotIn(literal_handle(None, number), text)
                 self.assertFalse([line for line in lines if line.startswith("calc/core.py")])
 
+    def test_a_run_whose_mutations_never_ran_has_no_queue_and_no_hints(self):
+        run_dir = self.add_run("demo-i", [self.mutant(1, "Pending"), self.mutant(2, "Pending")])
+        report = model.read_report(run_dir / "report.json")
+        report["results"]["tests"] = [model.new_test("t_init", model.FAILED, ["s"], message="boom",
+                                                     rawStatus="initial-run")]
+        model.write_report(run_dir / "report.json", report)
+        self.finished(run_dir)
+        for command, (_, lines) in self.outputs("demo-i").items():
+            with self.subTest(command=command):
+                self.assertIn("mutation: not run, tests failed in the tool's initial test run", lines)
+                self.assertFalse([line for line in lines if line.startswith("survived ") or "nothing to review" in line
+                                  or "accepted — reasons" in line or line.startswith("to accept a survivor")])
+
     def test_a_stale_line_in_a_full_run_and_none_in_a_diff_run(self):
         self.write(self.gone_entry())
         self.run_of("demo-full", [self.mutant(2)])
