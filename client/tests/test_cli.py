@@ -1646,6 +1646,28 @@ class ShowNewAcceptedTest(ShowSurvivedCase):
         self.assertNotIn("acceptance", document)
         self.assertEqual(sorted(m["id"] for m in document["mutants"] + document["known"]
                                 + document["nothing_to_compare"]), ["1", "2"])  # the accepted 2 among them
+        # an earlier group, and its part an earlier run: nothing filtered, compared as before, the arrays kept
+        earlier = self.group("demo-e", [("finished", [self.mutant(1, "Killed"), self.mutant(2)])])
+        store.write_json(earlier / "group.json", dict(store.read_json(earlier / "group.json"),
+                                                      created=time.time() - 1000))
+        for run_id, seconds in (("demo-e-p1", 300), ("demo-l-p1", 100), ("demo-l-p2", 100)):
+            self.age(run_id, seconds)
+        for ref, against in (("demo-l", "demo-e"), ("demo-l-p1", "demo-e-p1")):
+            with self.subTest(ref=ref, against=against):
+                lines = self.lines(ref, "--survived", "--new")
+                self.assertEqual([l for l in lines if " new survivor(s) compared with " in l],
+                                 ["1 new survivor(s) compared with %s (2 in total, 1 known, 0 with nothing to compare)"
+                                  % against])
+                self.assertEqual(lines[-1], "%s (part 2 (demo-l-p2) is lost)" % self.HIDDEN)
+                document = self.document(ref, "--survived", "--new")
+                self.assertEqual(([m["id"] for m in document["mutants"]], [m["id"] for m in document["known"]],
+                                  document["nothing_to_compare"], document["compared_with"]), (["1"], ["2"], [], against))
+        # the earlier run's report this client cannot read: the comparison is unavailable, as for a run alone
+        report = self.runs.config.runs_dir / "demo-e-p1" / "report.json"
+        report.write_text(json.dumps(dict(json.loads(report.read_text()), schema="progon/99")))
+        document = self.document("demo-l-p1", "--survived", "--new")
+        self.assertTrue(document["comparison_unavailable"])
+        self.assertEqual([m["id"] for m in document["nothing_to_compare"]], ["1", "2"])
 
 
 class ShowAcceptedTest(SummaryTailCase):
