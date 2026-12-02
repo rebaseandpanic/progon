@@ -2118,7 +2118,8 @@ class MutmutTest(unittest.TestCase):
         self.assertEqual(located["calc.core.xǁMeterǁover__mutmut_1"]["replacement"], "return value >= self.limit")
         self.assertEqual(located["calc.core.x_scale__mutmut_1"]["replacement"], "return x / factor")
         self.assertEqual(located["calc.core.x_countdown__mutmut_5"]["replacement"], "n = 1")
-        self.assertNotIn("replacement", located["calc.core.x_sign__mutmut_3"])  # killed: no diff asked
+        # killed: a hunk and no replacement (3.9 has its span; the summary field stays as it was)
+        self.assertNotIn("replacement", located["calc.core.x_sign__mutmut_3"])
         self.assertEqual(located["calc.core.x_scale__mutmut_1"]["source"], "return x * factor")
 
     def test_every_survivor_and_killed_of_38_and_39_has_a_fingerprint_with_its_function(self):
