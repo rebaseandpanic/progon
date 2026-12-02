@@ -305,10 +305,10 @@ class ChangedWhileWrittenTest(RegistryCase):
         self.assertEqual(created, [])
         self.assertEqual(sorted(p.name for p in (self.outside / "conf" / "accepted").iterdir()), [])
 
-    def swapped_once_locked(self, swap):
+    def swapped_once_locked(self, swap, profile=None):
         """apply(add=[entry 2]) over a registry of entry 1 whose way `swap` changes right after the lock is taken:
-        the refusal's code, with no file created on the way."""
-        self.apply(add=[entry(1)])
+        the refusal, with no file created on the way."""
+        self.apply(add=[entry(1)], profile=profile)
         created = []
 
         def recording_open(path, flags, *args, **kwargs):
@@ -323,9 +323,9 @@ class ChangedWhileWrittenTest(RegistryCase):
         with mock.patch("progon.registry.fcntl.flock", side_effect=lock_then_swap), \
                 mock.patch("progon.registry.os.open", side_effect=recording_open):
             with self.assertRaises(RegistryError) as caught:
-                self.apply(add=[entry(2)])
+                self.apply(add=[entry(2)], profile=profile)
         self.assertEqual(created, [])
-        return caught.exception.code
+        return caught.exception
 
     def test_a_directory_on_the_way_swapped_for_a_link_once_locked_gets_no_byte(self):
         """The profile's directory replaced by a link to itself, moved: the way goes through a link (OUTSIDE), though
@@ -336,7 +336,7 @@ class ChangedWhileWrittenTest(RegistryCase):
             os.rename(self.repo / "conf", held)
             os.symlink(held, self.repo / "conf")
 
-        self.assertEqual(self.swapped_once_locked(through_a_link), registry.OUTSIDE)
+        self.assertEqual(self.swapped_once_locked(through_a_link).code, registry.OUTSIDE)
         status, entries = registry.load(held / "accepted" / "demo.json")
         self.assertEqual((status, [e["id"] for e in entries]), (registry.VALID, ["r000001"]))
         os.unlink(self.repo / "conf")
@@ -346,8 +346,61 @@ class ChangedWhileWrittenTest(RegistryCase):
             os.rename(self.accepted, self.repo / "conf" / "accepted.held")
             self.accepted.mkdir()
 
-        self.assertEqual(self.swapped_once_locked(another_directory), registry.CHANGED)
+        self.assertEqual(self.swapped_once_locked(another_directory).code, registry.CHANGED)
         self.assertEqual(list(self.accepted.iterdir()), [])
+
+        # a link on the way is refused with the paths (the module's docstring): the component that is a link or no
+        # directory, and the repository it writes only through
+        def refused_at(exc, component):
+            self.assertEqual(exc.code, registry.OUTSIDE)
+            self.assertTrue(str(exc).startswith("%s is a link or not a directory: " % component), str(exc))
+            self.assertTrue(str(exc).endswith(" of %s" % self.repo), str(exc))
+
+        def accepted_a_link():
+            os.rename(self.accepted, self.repo / "conf" / "accepted.linked")
+            os.symlink(self.outside, self.accepted)
+
+        refused_at(self.swapped_once_locked(accepted_a_link), self.accepted)
+        self.assert_outside_empty()
+        os.unlink(self.accepted)
+        os.rename(self.repo / "conf" / "accepted.linked", self.accepted)
+
+        def a_file_for_the_profiles_directory():
+            os.rename(self.repo / "conf", self.repo / "conf.filed")
+            (self.repo / "conf").write_text("a file\n")
+
+        refused_at(self.swapped_once_locked(a_file_for_the_profiles_directory), self.repo / "conf")
+        os.unlink(self.repo / "conf")
+        os.rename(self.repo / "conf.filed", self.repo / "conf")
+
+        # the first of three directories on the way swapped for a link to itself: that one is named
+        deep = self.repo / "a" / "b" / "c"
+        deep.mkdir(parents=True)
+        (deep / "demo.toml").write_text("schema = 1\n")
+
+        def first_a_link():
+            os.rename(self.repo / "a", self.repo / "a.held")
+            os.symlink(self.repo / "a.held", self.repo / "a")
+
+        refused_at(self.swapped_once_locked(first_a_link, profile=deep / "demo.toml"), self.repo / "a")
+        os.unlink(self.repo / "a")
+        os.rename(self.repo / "a.held", self.repo / "a")
+        before = (deep / "accepted" / "demo.json").read_bytes()
+
+        # the same swap before the lock, once the repository's boundary is found: refused alike, nothing written
+        real_boundary = registry.boundary
+
+        def boundary_then_swap(*args, **kwargs):
+            found = real_boundary(*args, **kwargs)
+            first_a_link()
+            return found
+
+        with mock.patch.object(registry, "boundary", side_effect=boundary_then_swap):
+            with self.assertRaises(RegistryError) as caught:
+                self.apply(add=[entry(2)], profile=deep / "demo.toml")
+        refused_at(caught.exception, self.repo / "a")
+        self.assertEqual((self.repo / "a.held" / "b" / "c" / "accepted" / "demo.json").read_bytes(), before)
+        self.assertEqual(self.leftovers(self.repo / "a.held" / "b" / "c" / "accepted"), [])
 
     def replace_registry_while_writing(self, text):
         def fsync_then_replace(fd):
