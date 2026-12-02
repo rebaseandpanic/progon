@@ -712,7 +712,10 @@ def read_session(path, prefix=""):
     filtered = 0
     for job_id, module, operator, args, row, column, worker, test, output, diff, definition in rows:
         try:
-            args = json.loads(args) if isinstance(args, str) else args
+            # Cosmic Ray 8.9.0 keeps the arguments as a JSON string of their JSON text ('"{}"'): read down to the
+            # value, as the dump gives it, so the operator (and the fingerprint) is the dump's
+            while isinstance(args, str):
+                args = json.loads(args)
         except ValueError:
             args = None
         result = None if worker is None else {

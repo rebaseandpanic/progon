@@ -162,12 +162,20 @@ class FingerprintOfAMutantTest(unittest.TestCase):
         dumped, _ = parse_dump(FIXTURES / "cosmic-ray" / "dump.jsonl", "lib/")
         kept, _ = read_session(FIXTURES / "cosmic-ray" / "cosmic-ray-session.sqlite", "lib/")
         snapshot = self.snapshot()
-        scopes = [{m["id"]: m["fingerprint"]["scope"] for m in self.fingerprinted(mutants, snapshot)
-                   if "fingerprint" in m} for mutants in (dumped, kept)]
+        prints = [{m["id"]: m["fingerprint"] for m in self.fingerprinted(mutants, snapshot) if "fingerprint" in m}
+                  for mutants in (dumped, kept)]
+        scopes = [{j: f["scope"] for j, f in found.items()} for found in prints]
         common = set(scopes[0]) & set(scopes[1])
         self.assertTrue(common)
         self.assertEqual({j: scopes[0][j] for j in common}, {j: scopes[1][j] for j in common})
         self.assertEqual(set(scopes[1].values()), {"clamp", "sign", "countdown", "over"})
+        # the operator is the dump's: the session keeps its arguments as a JSON string of their JSON text ('"{}"')
+        operators = [{m["id"]: m["mutatorName"] for m in mutants} for mutants in (dumped, kept)]
+        both = set(operators[0]) & set(operators[1])
+        self.assertTrue(both)
+        self.assertEqual({j: operators[1][j] for j in both}, {j: operators[0][j] for j in both})
+        self.assertFalse([name for name in operators[1].values() if name.endswith('"{}"')])
+        self.assertEqual({j: prints[1][j] for j in common}, {j: prints[0][j] for j in common})
 
     def test_a_removed_line_is_an_empty_replacement_and_an_empty_line_in_its_place_has_none(self):
         snapshot = self.snapshot()
