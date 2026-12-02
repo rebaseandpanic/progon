@@ -269,7 +269,10 @@ class Snapshot:
 
     def text(self, tree):
         """The text of the regular file at `tree`, decoded as UTF-8; None when it is not there, is a link (or lies
-        below one), is not a regular file or is not UTF-8."""
+        below one), is not a regular file or is not UTF-8, and when `tree` is not a path in the snapshot as
+        `tree_path` gives one (absolute, empty, with an empty part, `.` or `..`)."""
+        if not _in_snapshot(tree):
+            return None
         try:
             with links.Tree(self.root) as walk:
                 fd = walk.open(tree.split("/"))
@@ -291,6 +294,11 @@ class Snapshot:
             text = self.text(tree)
             self._sources[tree] = Source(text) if text is not None else None
         return self._sources[tree]
+
+
+def _in_snapshot(tree):
+    """Whether `tree` is a path in the snapshot: relative, POSIX, every part a name."""
+    return isinstance(tree, str) and bool(tree) and all(part not in ("", ".", "..") for part in tree.split("/"))
 
 
 def fingerprint(snapshot, file, change, replacement, mutator, scope=None, python=False, tool_lines=None):

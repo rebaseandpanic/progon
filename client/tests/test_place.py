@@ -419,6 +419,15 @@ class SnapshotReadTest(SnapshotCase):
                 self.assertTrue(tree is None or self.snap.text(tree) is None)
                 self.assertIsNone(place.fingerprint(self.snap, file, span_of(self.text, "x + 1"), "y", "M"))
 
+    def test_a_path_that_is_not_in_the_snapshot_is_not_read(self):
+        # the read refuses what tree_path refuses, also when called directly
+        for tree in ("../outside.py", str(Path(self.tmp.name) / "outside.py"), "", "pkg/./m.py", "pkg//m.py",
+                     "./pkg/m.py", "pkg/m.py/"):
+            with self.subTest(tree=tree):
+                self.assertIsNone(self.snap.text(tree))
+                self.assertIsNone(self.snap.source(tree))
+        self.assertEqual(self.snap.text("pkg/m.py"), self.text)  # the same file by its path in the snapshot
+
     def test_missing_snapshot(self):
         snap = Snapshot(str(Path(self.tmp.name) / "gone"))
         self.assertIsNone(snap.text(FILE))
