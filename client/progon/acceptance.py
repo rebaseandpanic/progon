@@ -781,7 +781,8 @@ def summary_tail(config, ref, report=None, finishing=None, observed=None):
     """The lines that end the summary of a finished run or group (`ref`, its id), counted now from the registry and
     the runs' directory: None for one without mutation results, or whose runs have no context (a client before
     accepting: its summary.txt is shown as it is); only the registry's warnings and the stale entries, maybe none, for
-    one that measured no mutant (its initial test run failed). A part's are its group's narrowed to it. `report` and `finishing`:
+    one whose mutations never ran (not_run). A part's are its group's narrowed to it, its own data deciding the line
+    of no data per mutant. `report` and `finishing`:
     the run's report and directory while its own supervisor ends it (its state not yet `finished`); `observed`: the
     observation (observe) the caller already holds, else one is made."""
     try:
@@ -797,16 +798,31 @@ def summary_tail(config, ref, report=None, finishing=None, observed=None):
     view = survivors_view(config, decision, observed)
     if view.unfinished is not None:
         return tail_lines(ref, unfinished=view.unfinished)
+    completeness = view.completeness
+    scope = [report for _, report in observed.values() if report is not None]
     if decision.kind == "group" and decision.asked != decision.directory:
         view = projection(view, decision.asked)
+        own = (observed.get(decision.asked) or (None, None))[1]
+        scope = [own] if own is not None else []
+        completeness = model.completeness(own["mutation"]) if (own or {}).get("mutation") else model.NONE
     counts = view_counts(view)
-    if view.completeness not in (model.COUNTER, model.NONE) and not any(
-            mutant["status"] in model.MEASURED_STATUSES for _, _, mutant, _ in view.rows):
-        # no mutant measured (the tool's initial test run failed, say): no queue to speak of and nothing to accept;
+    if not_run(scope):
+        # the tool's initial test run failed and no mutant was measured: no queue to speak of and nothing to accept;
         # only what the registry's data says
         return list(view.warnings) + (["%d stale — progon show %s --accepted" % (counts.stale, ref)]
                                       if counts.stale else [])
-    return tail_lines(ref, counts, view.completeness, view.warnings)
+    return tail_lines(ref, counts, completeness, view.warnings)
+
+
+def not_run(reports):
+    """Whether the mutations of `reports` (a run's, or the parts' of the scope shown) never ran, as the summary says
+    `mutation: not run`: a counted test failed in the tool's initial test run and no mutant was measured."""
+    tests = [t for report in reports for t in report["results"]["tests"]]
+    initial = any(t.get("rawStatus") == "initial-run" for t in tests
+                  if model.is_counted(t) and t["status"] == model.FAILED)
+    measured = any(m.get("status") in model.MEASURED_STATUSES for report in reports
+                   for m in (report.get("mutation") or {}).get("mutants") or [])
+    return initial and not measured
 
 
 def tail_or_warning(config, ref, report=None, finishing=None, observed=None):

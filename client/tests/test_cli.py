@@ -1170,6 +1170,55 @@ class SummaryTailTest(SummaryTailCase):
                 self.assertFalse([line for line in lines if line.startswith("survived ") or "nothing to review" in line
                                   or "accepted — reasons" in line or line.startswith("to accept a survivor")])
 
+    def show_lines(self, ref):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            main(["show", ref])
+        self.assertEqual(err.getvalue(), "")
+        return out.getvalue().splitlines()
+
+    def test_a_full_run_of_compile_errors_only_has_its_counters(self):
+        # mutations ran (no test failed in the initial run): FR-003, nothing to review
+        self.run_of("demo-c", [self.mutant(1, "CompileError"), self.mutant(2, "CompileError")])
+        for command, (_, lines) in self.outputs("demo-c").items():
+            with self.subTest(command=command):
+                self.assertIn("survived 0: to review 0 · accepted 0 · ambiguous 0 · nothing to review", lines)
+                self.assertIn('to accept a survivor: progon accept demo-c <handle>... --reason "..."', lines)
+
+    def test_a_group_of_counter_and_partial_data_and_its_parts(self):
+        self.group("demo-x", [("finished", [self.mutant(1, "Pending")]), ("finished", [])])
+        counter = self.runs.config.runs_dir / "demo-x-p2"
+        report = model.read_report(counter / "report.json")
+        report["mutation"] = model.new_mutation("t", [], model.COUNTER, "counter", plan_size=4, done=2)
+        model.write_report(counter / "report.json", report)
+        for number in (1, 2):
+            self.finished(self.runs.config.runs_dir / ("demo-x-p%d" % number))
+        counters = "survived 0: to review 0 · accepted 0 · ambiguous 0 · nothing to review"
+        no_data = ("survived: no data per mutant in this run (data counter): nothing can be told accepted or to "
+                   "review")
+        for command, (_, lines) in self.outputs("demo-x").items():  # the group's data: partial, not one counter
+            with self.subTest(command=command):
+                self.assertIn(counters, lines)
+                self.assertNotIn(no_data, lines)
+        self.assertIn(counters, self.show_lines("demo-x-p1"))
+        lines = self.show_lines("demo-x-p2")
+        self.assertIn(no_data, lines)
+        self.assertFalse([line for line in lines if line.startswith("survived ") or line.startswith("to accept")])
+
+    def test_a_part_whose_initial_run_failed_has_no_queue(self):
+        self.group("demo-y", [("finished", [self.mutant(1, "Pending")]), ("finished", [self.mutant(2)])])
+        failed = self.runs.config.runs_dir / "demo-y-p1"
+        report = model.read_report(failed / "report.json")
+        report["results"]["tests"] = [model.new_test("t_init", model.FAILED, ["s"], message="boom",
+                                                     rawStatus="initial-run")]
+        model.write_report(failed / "report.json", report)
+        for number in (1, 2):
+            self.finished(self.runs.config.runs_dir / ("demo-y-p%d" % number))
+        lines = self.show_lines("demo-y-p1")
+        self.assertFalse([line for line in lines if line.startswith("survived ") or line.startswith("to accept")])
+        # the group measured a mutant in its other part: its mutations ran, its counters stand
+        self.assertIn("survived 1: to review 1 · accepted 0 · ambiguous 0", self.show_lines("demo-y"))
+
     def test_a_stale_line_in_a_full_run_and_none_in_a_diff_run(self):
         self.write(self.gone_entry())
         self.run_of("demo-full", [self.mutant(2)])

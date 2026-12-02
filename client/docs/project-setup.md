@@ -357,7 +357,9 @@ to accept a survivor: progon accept <run> <handle>... --reason "..."
 entry the run decides on (`matched`, `ambiguous`, `stale`: its file gone from a full run; `--all` adds those `not in
 run`), with its id, reason and the `progon accept <run> --drop <id>` that takes it back. The summary of a finished
 run (as it ends, and in `show`, `wait` and `status`, counted again from the registry) ends with the same counters and
-hints, listing no survivor; its verdict and score never depend on the registry. `--survived --new` counts its
+hints, listing no survivor; its verdict and score never depend on the registry. Two exceptions: mutations that never
+ran (the tool's initial test run failed) give no counters and no hints, and data `counter` or `none` (of the group, or
+of the part shown) gives one line, `survived: no data per mutant in this run`, instead. `--survived --new` counts its
 classes over every survivor as before, then lists the new ones and those with nothing to compare without the accepted
 ones, and a known one only when a later run killed or timed it out. Until every part of a split run is finished,
 nothing is hidden and one line names the part that is not. A run of a client before accepting, a registry that cannot be read and a profile that

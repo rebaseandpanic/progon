@@ -196,7 +196,8 @@ survived so far (gomutants reports them as it goes; StrykerJS, Stryker.NET and
 mutmut only at the end). A finished mutation run's summary ends with the counters of
 accepting (`survived N: to review K · accepted A · ambiguous U`), stale entries
 when there are any, and the two hints to see the reasons and to accept a
-survivor; `summary.txt` and `notify_command` have them as at the end, `show`,
+survivor, unless its mutations never ran (only the stale entries then) or its
+data names no mutant (data `counter` or `none`: one line says so instead); `summary.txt` and `notify_command` have them as at the end, `show`,
 `wait` and `status` count them again from the registry as it is now; the
 verdict never depends on it ([docs/model.md](docs/model.md), "Accepting
 survivors"). `progon wait <run>` blocks until the summary;

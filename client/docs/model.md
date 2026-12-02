@@ -348,8 +348,12 @@ in this order: the warnings about the registry (with its path: it cannot be read
 format, or the run's profile is gone; nothing is hidden then), the counters `survived N: to review K · accepted A ·
 ambiguous U[ · no coverage C][ · nothing to review]`, `S stale — progon show <run> --accepted` when S > 0, and the
 two hints `A accepted — reasons: progon show <run> --accepted` and `to accept a survivor: progon accept <run>
-<handle>... --reason "..."`. It lists no survivor. A run, or a group, that measured no mutant (the tool's initial
-test run failed) ends with neither the counters nor the hints: only the registry's warnings and the stale line. `summary.txt` and `notify_command` get these lines as they stood
+<handle>... --reason "..."`. It lists no survivor. A run, or the group or part shown, whose mutations never ran
+(a test failed in the tool's initial test run and no mutant was measured: the summary's `mutation: not run`) ends with
+neither the counters nor the hints: only the registry's warnings and the stale line. One whose data is `counter` or
+`none` (the group's, or the part's when a part is shown) ends with `survived: no data per mutant in this run (data
+<completeness>): nothing can be told accepted or to review` in place of the counters and hints; any other, a run of
+compile errors only among them, ends with the counters (`nothing to review`). `summary.txt` and `notify_command` get these lines as they stood
 when the run (or the group's last part) ended; `show`, `wait` and `status` print the summary of the report with the
 lines counted again from the registry and the runs' directory as they are now, so an `accept` after the run changes
 them. A run of a client that recorded no run context prints its `summary.txt` as it is. A group with a part `lost`
