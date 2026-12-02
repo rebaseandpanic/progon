@@ -134,7 +134,8 @@ lock and temporary files) is never included either, when the profile lies in a
 source's tree: that exact path (the profile's directory by its real path, then
 `accepted`), never a pattern, so `[` or `*` in a directory name stay characters,
 an `accepted/` elsewhere in the tree is a file like any other, and a link in its
-place is left out itself. Nor is it among the inputs of `--since` (its changed
+place is left out itself; a source whose `repo` is that directory or lies below it is left out whole. Nor is it
+among the inputs of `--since` (its changed
 files, targets and patch): a change of the registry alone is nothing to mutate.
 The history bundle (`git_history`) carries the committed history as it is, the
 registry's commits included. A

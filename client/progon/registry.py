@@ -65,11 +65,15 @@ def path(profile_file, project):
 
 
 def reserved(profile_dir, repo):
-    """The literal path of the registry's directory in the tree of the source `repo` (POSIX, relative to the tree), or
-    None when the profile's directory is not in that tree. The profile's directory and the tree are compared by their
-    real paths; the name `accepted` itself is not resolved, so a link in its place is what is left out."""
+    """The literal path of the registry's directory in the tree of the source `repo` (POSIX, relative to the tree):
+    "." when the tree is that directory or lies below it (the whole source is the registry's), None when neither holds
+    (the source and the registry do not meet). The profile's directory and the tree are compared by their real paths;
+    the name `accepted` itself is not resolved, so a link in its place is what is left out."""
     directory = os.path.realpath(os.fspath(profile_dir))
     tree = os.path.realpath(os.fspath(repo))
+    kept = os.path.join(directory, DIRECTORY)
+    if os.path.commonpath([kept, tree]) == kept:
+        return "."
     if os.path.commonpath([directory, tree]) != tree:
         return None
     relative = os.path.relpath(directory, tree)

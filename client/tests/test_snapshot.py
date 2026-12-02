@@ -486,6 +486,23 @@ class RegistryOutOfTheSnapshotTest(unittest.TestCase):
         self.assertFalse(os.path.lexists(self.directory / "snap" / CONFIG / "accepted"))
         self.assertIn("cfgxZZy/accepted/demo.json", files_under(self.directory / "snap"))
 
+    def test_a_source_rooted_in_the_registrys_directory_is_left_out_whole(self):
+        from progon.snapshot import excluded_files, snapshot_files
+        repo = self.tree()
+        (repo / CONFIG / "accepted" / "old").mkdir()
+        (repo / CONFIG / "accepted" / "old" / "demo.json").write_text("{}")
+        profile = repo / CONFIG / "demo.toml"
+        for name, root in (("the registry's directory", "accepted"), ("a directory below it", "accepted/old")):
+            with self.subTest(name):
+                two = ('[[source]]\nrepo = "%s"\ndest = "registry"\n'
+                       '[[source]]\nrepo = "../other"\ndest = "other"\n[defaults]' % root)
+                profile.write_text(REGISTRY_PROFILE.replace("[defaults]", two) % ".")
+                sources = self.sources(profile)
+                self.assertEqual([s.get("reserved") for s in sources], [".", None])
+                self.assertEqual(sorted(snapshot_files(sources)), ["other/accepted/demo.json"])  # the sibling stays
+                self.assertTrue(excluded_files(sources))
+                self.assertTrue(all(name.startswith("registry/") for name in excluded_files(sources)))
+
     def test_a_profile_outside_the_tree_leaves_nothing_out(self):
         from progon.snapshot import excluded_files, snapshot_files
         self.make_repo("plain", {"a.py": "a", "accepted/demo.json": "{}", CONFIG + "/accepted/demo.json": "{}"})
