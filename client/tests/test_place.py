@@ -201,6 +201,9 @@ class AreaTest(SnapshotCase):
                 found = self.area(text, needle)
                 self.assertEqual((found.kind, found.first, found.last), ("function", first, last))
                 self.assertEqual(found.text, "\n".join(text.split("\n")[first - 1:last]))
+        # the function's exact text: each of its lines with its own line end
+        mixed = "X = 0\n\n\ndef f(x):\r\n    y = 1\n    return x + 1\r\n"
+        self.assertEqual(self.area(mixed, "x + 1").text, "def f(x):\r\n    y = 1\n    return x + 1")
 
     def test_file_area(self):
         cases = [
@@ -257,6 +260,11 @@ class AreaTest(SnapshotCase):
         found = self.area(text, "1 + 1")
         self.assertEqual((found.first, found.last), (5, 11))
         self.assertTrue(found.text.startswith("    @(\n        # why"))
+        # its `@`, not another operator between it and the expression on a later line; with lone \r line ends too
+        nested = "@(\n    (\n        deco\n    )\n)\ndef f():\n    return 1 + 1\n"
+        self.assertEqual((self.area(nested, "1 + 1").first, self.area(nested, "1 + 1").last), (1, 7))
+        carriage = place.Source("X = 0\r@deco\rdef f():\r    return 1 + 1\r").area(4, 4, python=True)
+        self.assertEqual((carriage.first, carriage.last), (2, 4))
 
     def test_same_method_in_other_classes_is_no_twin(self):
         text = "class A:\n    def m(self):\n        return 1 + 1\n\n\nclass B:\n    def m(self):\n        return 1 + 1\n"
@@ -278,6 +286,18 @@ class AreaTest(SnapshotCase):
             ("try: its handlers and the handler",
              "try:\n    import a\nexcept ImportError as e:\n    def f():\n        return 1 + 1\n",
              [{"kind": "try", "header": ["ImportError as e"], "branch": "handler 0"}]),
+            ("try: its body, a bare except",
+             "try:\n    def f():\n        return 1 + 1\nexcept:\n    pass\n",
+             [{"kind": "try", "header": [""], "branch": "body"}]),
+            ("try: its else, a handler without a name",
+             "try:\n    pass\nexcept KeyError:\n    pass\nelse:\n    def f():\n        return 1 + 1\n",
+             [{"kind": "try", "header": ["KeyError"], "branch": "orelse"}]),
+            ("try: its finally",
+             "try:\n    pass\nfinally:\n    def f():\n        return 1 + 1\n",
+             [{"kind": "try", "header": [], "branch": "finalbody"}]),
+            ("with: an item without a target",
+             "with lock:\n    def f():\n        return 1 + 1\n",
+             [{"kind": "with", "header": ["lock", ""], "branch": "body"}]),
             ("while: its condition",
              "while ready():\n    def f():\n        return 1 + 1\n",
              [{"kind": "while", "header": ["ready()"], "branch": "body"}]),
