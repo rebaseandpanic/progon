@@ -1879,12 +1879,16 @@ class ShowAcceptedTest(SummaryTailCase):
         self.write(dict(entry, readable=dict(entry["readable"], source="        v > hi", replacement="        v >= hi")))
         deletion = self.entry_of(8, replacement="")  # a known deletion: its replacement is ""
         self.write(dict(deletion, readable=dict(deletion["readable"], replacement="")))
-        self.add_run("demo-i", [self.mutant(7), self.mutant(8, replacement="")])
+        insertion = self.entry_of(9)  # an insertion: nothing stood there before
+        self.write(dict(insertion, readable=dict(insertion["readable"], source="")))
+        self.add_run("demo-i", [self.mutant(7), self.mutant(8, replacement=""), self.mutant(9)])
         lines = self.lines("demo-i", "--accepted")
         self.assertEqual(self.entry_lines(lines, entry["id"])[0],
                          "%s matched: calc/core.py:3 Boundary: v > hi -> v >= hi" % entry["id"])
         self.assertEqual(self.entry_lines(lines, deletion["id"])[0],
                          "%s matched: calc/core.py:3 Boundary: v > hi -> " % deletion["id"])
+        self.assertEqual(self.entry_lines(lines, insertion["id"])[0],
+                         "%s matched: calc/core.py:3 Boundary:  -> v >= hi" % insertion["id"])
         [row] = [row for row in self.document("demo-i", "--accepted")["entries"] if row["id"] == entry["id"]]
         self.assertEqual(row["source"], "        v > hi")  # the JSON has the entry's text as it is
 
