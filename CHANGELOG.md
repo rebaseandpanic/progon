@@ -8,6 +8,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
+- Fixed: the history of an accepted survivor no longer reads a part of a split run whose plan.json cannot be read as a run of its own: it counts only with its whole group, once every part is finished (progon-103)
 - Added: `progon accept <run|group> <handle>... --reason TEXT` accepts survivors no test can or should kill into `accepted/<project>.json` beside the run's profile, written only inside the git repository of the working directory under its directory's lock; every argument is checked first and a refused one refuses the command, each named with its code (client/docs/model.md, "Accepting survivors") (progon-103)
 - Added: `progon show <run> --survived [FILE] [--all] [--json]` of a finished run gives each mutant its handle, hides the survivors the registry accepts (`--all` lists them with their state), marks ambiguous ones and those a later run killed or timed out (`history unverifiable` when it cannot tell), and ends with the counters and the commands to see reasons and to accept; without a context, a usable registry or the profile it hides nothing and says why (client/docs/model.md) (progon-103)
 - Added: `progon show <group|part> --survived` of a group whose parts are all finished hides accepted survivors with the group's handles (a part's id: the part's mutants, a twin in another part ambiguous); a run or group not finished, and the live view, stay unfiltered with one line that names what is not finished (in JSON, `warnings`) (progon-103)

@@ -1056,6 +1056,22 @@ class GroupHistoryTest(HistoryCase):
         os.utime(bstate, (T0 + 25, T0 + 25))
         self.assertEqual(self.marks(accepted), {accepted["id"]: "history unverifiable"})
 
+    def test_a_part_whose_plan_cannot_be_read_counts_only_with_its_group(self):
+        # its report's meta names the project and kind, not the group: still a part, never evidence on its own
+        accepted = dated(1, T0)
+        self.group("demo-g", [("finished", [numbered(3)], T0 + 20), ("running", [], None)])
+        part = self.runs.config.runs_dir / "demo-g-p1"
+        report = model.read_report(part / "report.json")
+        report["meta"] = dict(report["meta"], project="demo", kind="mutation")
+        model.write_report(part / "report.json", report)
+        (part / "plan.json").write_text("{")
+        self.assertEqual(self.marks(accepted), {})  # the group is not finished
+        last = self.runs.config.runs_dir / "demo-g-p2"
+        model.write_report(last / "report.json", model.new_report({"run_id": "demo-g-p2"}))
+        self.finished(last, T0 + 30)
+        # the whole group now: the part's fingerprints cannot be told, its file can
+        self.assertEqual(self.marks(accepted), {accepted["id"]: "history unverifiable"})
+
     def test_the_parts_of_a_group_not_finished_are_no_evidence(self):
         accepted = dated(1, T0)
         for status in ("lost", "running"):

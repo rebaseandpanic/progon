@@ -508,6 +508,17 @@ def _part_evidence(run_dir, status):
     return [(mutant, digest(mutant, context, origins)) for mutant in mutants], set(), False
 
 
+def _parts_of_groups(groups_dir):
+    """The run ids every group.json that can be read names as its parts, whatever its project and kind."""
+    found = set()
+    for directory in sorted(groups_dir.iterdir()) if groups_dir.is_dir() else ():
+        info = _json_object(directory / group_module.GROUP_FILE)
+        parts = (info or {}).get("parts")
+        if isinstance(parts, list):
+            found.update(p["run_id"] for p in parts if isinstance(p, dict) and isinstance(p.get("run_id"), str))
+    return found
+
+
 def _evidence(config, project, kind, since, skip):
     """The Evidence of every run of `project` and `kind` that is no part of a group, and of every group of them whose
     parts are all finished (when its last part finished), that finished in a second after `since`; not those whose
@@ -515,8 +526,10 @@ def _evidence(config, project, kind, since, skip):
     whose plan cannot be read counts when its report's meta names the project and kind (its mutants' files only); a
     group whose group.json cannot be read is not known to be of them and is passed over; a run whose state is broken
     counts by the mtime of its state.json (unknown without it) with its report's files only; a part without a readable
-    report leaves the rest of its group read."""
+    report leaves the rest of its group read. A run whose plan cannot be read and that a group.json names as a part
+    (its report's meta does not say so) is that group's part, read only with it."""
     runs_dir, groups_dir = Path(config.runs_dir), Path(config.groups_dir)
+    parts_of_groups = _parts_of_groups(groups_dir)
     for run_dir in sorted(runs_dir.iterdir()) if runs_dir.is_dir() else ():
         if run_dir in skip or not run_dir.is_dir():
             continue
@@ -525,6 +538,8 @@ def _evidence(config, project, kind, since, skip):
             if plan.get("group") or plan.get("project") != project or plan.get("kind") != kind:
                 continue
         else:
+            if run_dir.name in parts_of_groups:
+                continue  # a part whose plan cannot be read counts with its group only, never on its own
             report_state, report = _report_state(run_dir)
             meta = (report or {}).get("meta")
             if report_state != "ok" or not isinstance(meta, dict) or meta.get("project") != project \
