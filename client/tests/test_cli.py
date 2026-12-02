@@ -730,7 +730,8 @@ class ShowAndAcceptOnePopulationTest(ShowSurvivedCase):
         code, out, err = self.accept("demo-p", "0676efa", "--reason", "equivalent: never reached")
         self.assertEqual((code, err), (0, ""))
         self.assertEqual(out.splitlines()[0], "accepted 1 survivor(s) of demo-p: 0676efa")
-        self.assertEqual(self.lines("demo-p", "--survived")[-3], "survived 1: to review 0 · accepted 1 · ambiguous 0")
+        self.assertEqual(self.lines("demo-p", "--survived")[-3],
+                         "survived 1: to review 0 · accepted 1 · ambiguous 0 · nothing to review")
 
     def test_a_fingerprint_shared_with_an_ignored_mutant_is_ambiguous_in_both(self):
         self.add_run("demo-i", [self.mutant(1), dict(self.mutant(1), id="9", status="Ignored")])

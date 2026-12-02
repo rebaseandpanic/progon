@@ -573,7 +573,8 @@ def stale(decision, entries, mutant_files, complete):
     (each part) has the entry's working directory and source; the entry's file is not in the snapshot of that source
     (snapshot-files.json) and its name in the source is not excluded; and no mutant of the run is of that file
     (`mutant_files`: the `file` of every mutant). Anything else is "not in the run": a diff, targets, data that is not
-    complete, a report without fingerprints, a changed or vanished place in a file that is still there, a file the tool gave no mutant of."""
+    complete, a report without fingerprints, a changed or vanished place in a file that is still there, a file the
+    tool gave no mutant of."""
     if not complete or not full_run(decision):
         return set()
     found = contexts(decision)
@@ -591,8 +592,9 @@ def stale(decision, entries, mutant_files, complete):
 
 # What the view of survivors of a finished run or group stands on (`survivors_view`): `rows`, (key, run directory,
 # mutant, digest or None) of every mutant of the plan (Ignored left out), key (part number or None, mutant id);
-# `handles` {key: handle} of every mutant (run_mutants, Ignored included); `matching` (Matching); `entries` of the registry; `warnings`, lines about why accepted
-# survivors are not hidden (the filter is off), each with its path; `registry`, the registry's path (None without one);
+# `handles` {key: handle} of every mutant (run_mutants, Ignored included); `matching` (Matching); `entries` of the
+# registry; `warnings`, lines about why accepted survivors are not hidden (the filter is off), each with its path;
+# `registry`, the registry's path (None without one);
 # `unfinished`, what is not finished (None when it is), the filter then off; `completeness` of the data.
 SurvivorsView = namedtuple("SurvivorsView", "rows handles matching entries warnings registry unfinished completeness")
 
