@@ -1248,10 +1248,14 @@ class UnhookedMutation(PlacingMutation):
 class FingerprintHookTest(RunFlowCase):
     """Rows 5 and 5a: the adapter's fingerprint hook in the run's collect, and the additive report field."""
 
-    def run_mutation(self, adapter, replies=None):
-        (self.run_dir / "src" / "m.py").write_text(BIG)
-        store.write_json(self.run_dir / "plan.json", dict(PLAN, kind="mutation", adapter="fake", options={},
-                                                          selection={"targets": []}))
+    def run_mutation(self, adapter, replies=None, files=None, context=None):
+        for name, text in (files or {"m.py": BIG}).items():
+            (self.run_dir / "src" / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.run_dir / "src" / name).write_text(text)
+        plan = dict(PLAN, kind="mutation", adapter="fake", options={}, selection={"targets": []})
+        if context is not None:
+            plan["context"] = context
+        store.write_json(self.run_dir / "plan.json", plan)
         replies = replies or dict(default_replies(),
                                   results=(0, died_results(None, "test\tstart\t\t1\ntest\tdone\t0\t5\n"), b""))
         with mock.patch("progon.orchestrate.get_adapter", return_value=adapter):
@@ -1272,6 +1276,17 @@ class FingerprintHookTest(RunFlowCase):
         self.assertEqual(known["fingerprint"]["area"]["kind"], "function")
         self.assertEqual(deletion["fingerprint"]["replacement"], "")
         self.assertNotIn("fingerprint", unknown)
+
+    def test_the_hook_reads_the_file_in_the_runs_working_directory(self):
+        # the run's context names workdir `sub`: the mutant's `m.py` is sub/m.py, not the root's m.py of another text
+        adapter = PlacingMutation()
+        _, report = self.run_mutation(adapter, files={"sub/m.py": BIG, "m.py": BIG.replace("x + 100", "y * 100")},
+                                      context={"format": 1, "workdir": "sub"})
+        self.assertEqual(adapter.snapshots, [(str(self.run_dir / "src"), "sub")])
+        known, deletion, _ = report["mutation"]["mutants"]
+        self.assertEqual((known["fingerprint"]["tree"], known["fingerprint"]["fragment"]), ("sub/m.py", "x + 100"))
+        self.assertEqual((deletion["fingerprint"]["tree"], deletion["fingerprint"]["fragment"]),
+                         ("sub/m.py", "x + 100"))
 
     def test_a_failing_hook_leaves_no_fingerprint_and_the_same_verdict(self):
         code, report = self.run_mutation(PlacingMutation(fail=True))
