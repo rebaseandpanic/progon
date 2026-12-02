@@ -2300,6 +2300,8 @@ class DropRefusalTest(DropCase):
             with self.subTest(targets=targets):
                 err = self.refused(["demo-r", "--drop", *targets], problems)
                 self.assertIn("nothing dropped", err)
+        with self.subTest("an option among the targets is a usage error"):
+            self.refused(["demo-r", "--drop", h[1], "--bogus"], [])
 
     def test_a_run_or_group_that_is_not_finished(self):
         for status in ("running", "lost", "unknown"):
@@ -2312,6 +2314,7 @@ class DropRefusalTest(DropCase):
                 with self.subTest(status=status, ref=ref):
                     err = self.refused([ref, "--drop", self.seed["id"]], [("run", "not-finished")])
                     self.assertIn("part 2 (%s-p2) is %s" % (group_id, status), err)
+                    self.assertIn("nothing dropped", err)  # the header of every refused --drop
 
     def test_a_profile_in_another_worktree(self):
         git = ["git", "-C", str(self.repo), "-c", "user.name=t", "-c", "user.email=t@example.com"]
