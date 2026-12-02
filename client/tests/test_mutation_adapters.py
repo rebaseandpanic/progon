@@ -2546,14 +2546,11 @@ class MtePlaceTest(unittest.TestCase):
         [mutant] = mutation["mutants"]
         return mutant
 
-    def test_the_place_has_both_ends_with_columns_the_tools_lines_and_the_replacement(self):
+    def test_the_place_has_both_ends_with_columns_the_tools_text_and_the_replacement(self):
         from progon.adapters.mutation import mte_mutants
         [mutant] = mte_mutants(mte_document(), "r")
-        self.assertEqual(mutant["_place"], {"start": [2, 7], "end": [2, 13], "source": ["  if (v > hi) {"],
+        self.assertEqual(mutant["_place"], {"start": [2, 7], "end": [2, 13], "source": JS_SOURCE,
                                             "replacement": "v >= hi"})
-        block = mte_document(location={"start": {"line": 2, "column": 15}, "end": {"line": 4, "column": 4}})
-        [mutant] = mte_mutants(block, "r")
-        self.assertEqual(mutant["_place"]["source"], ["  if (v > hi) {", "    return hi;", "  }"])
 
     def test_a_null_replacement_is_a_known_deletion(self):
         from progon.adapters.mutation import mte_mutants
@@ -2580,7 +2577,12 @@ class MtePlaceTest(unittest.TestCase):
             "no end in its location": mte_document(location={"start": start}),
             "an end without a column": mte_document(location={"start": start, "end": {"line": 2}}),
             "no source of the file in the report": mte_document(source=None),
-            "the tool's lines differ from the snapshot": mte_document(source=JS_SOURCE.replace("v > hi", "v > lo")),
+            "the tool's text of the mutated line differs": mte_document(
+                source=JS_SOURCE.replace("v > hi", "v > lo")),
+            "the tool's text has more indentation": mte_document(source=JS_SOURCE.replace("  if", "    if")),
+            "the tool's text differs outside the mutated lines": mte_document(
+                source=JS_SOURCE.replace("return v;", "return v + 0;")),
+            "the tool's text lacks the last line end": mte_document(source=JS_SOURCE[:-1]),
             "an end past the tool's source": mte_document(location={"start": start, "end": {"line": 40, "column": 1}}),
             "no replacement (not known)": dict(mte_document(), files={"a.js": dict(
                 mte_document()["files"]["a.js"], mutants=[{k: v for k, v in mte_document()["files"]["a.js"]
@@ -2590,6 +2592,21 @@ class MtePlaceTest(unittest.TestCase):
             with self.subTest(reason):
                 self.assertNotIn("fingerprint", self.fingerprinted(document))
         self.assertIn("fingerprint", self.fingerprinted(mte_document()))  # the control
+
+    def test_a_file_whose_text_differs_gives_none_of_its_mutants_a_fingerprint(self):
+        from progon.adapters import place
+        from progon.adapters.mutation import mte_fingerprint, mte_mutants
+        document = mte_document(source=JS_SOURCE.replace("return v;", "return v + 0;"))
+        second = dict(document["files"]["a.js"]["mutants"][0], id="2",
+                      location={"start": {"line": 3, "column": 12}, "end": {"line": 3, "column": 14}})
+        document["files"]["a.js"]["mutants"].append(second)
+        (self.root / "b.js").write_text(JS_SOURCE)
+        document["files"]["b.js"] = dict(document["files"]["a.js"], source=JS_SOURCE,
+                                         mutants=[dict(second, id="3")])
+        mutation = {"mutants": mte_mutants(document, "r")}
+        mte_fingerprint(mutation, place.Snapshot(str(self.root)))
+        self.assertEqual({m["id"]: "fingerprint" in m for m in mutation["mutants"]}, {"1": False, "2": False,
+                                                                                    "3": True})
 
     def test_the_same_start_and_replacement_with_another_end_is_another_fingerprint(self):
         short = self.fingerprinted(mte_document(location={"start": {"line": 2, "column": 7},

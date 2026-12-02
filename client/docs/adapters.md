@@ -372,13 +372,14 @@ string units) and turns them into characters of the tool's own line, the end exc
 gives no fingerprint. An end at column 1 of the empty line after the file's last line end is the end of the file.
 
 A mutation adapter builds its part of a mutant's fingerprint with `place.fingerprint(snapshot, file, change,
-replacement, mutator, scope=None, python=False, tool_lines=None)`, from the run's snapshot: `place.Snapshot(root,
+replacement, mutator, scope=None, python=False)`, from the run's snapshot: `place.Snapshot(root,
 workdir)` is `src/` of the run and the run's working directory in it, and `file` the mutant's `file`. A file is read
 without following a link: a link, a file below a linked directory, a missing file or one that is not UTF-8 gives no
 fingerprint. `change` is a `place.Span((line, column), (line, column))` (1-based, the end exclusive, as
 mutation-testing-elements' `location`) or a `place.Hunk([original line, ...])` (the lines a diff changes).
-`tool_lines`, when the adapter has the tool's text of the lines from the change's first to its last, is checked
-against the snapshot line by line without edge whitespace; a difference gives no fingerprint.
+An adapter whose tool carries the file's text checks it against the snapshot's itself, as a whole and once per
+file: `mutation.mte_fingerprint` gives no mutant of a file a fingerprint when the report's `source` of it is not the
+snapshot's text to the character (an indentation, an edit outside the mutated lines, a line end).
 
 The result is `{format, scope, mutator, area, position, fragment, gaps, replacement, tree}`, or `None`:
 

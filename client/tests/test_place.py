@@ -368,19 +368,10 @@ class FragmentTest(SnapshotCase):
             ("a span that ends before it starts", Span((2, 10), (2, 5)), None),
             ("a hunk line past the end of the file", Hunk([2, 9]), None),
             ("an empty hunk", Hunk([]), None),
-            ("the tool's text differs", span_of(text, "x + 1"), ["    return x - 1"]),
-            ("the tool's text has another line count", span_of(text, "x + 1"), ["return x + 1", "x"]),
         ]
-        for name, change, tool_lines in cases:
+        for name, change, _ in cases:
             with self.subTest(name):
-                self.assertIsNone(place.fingerprint(snapshot, FILE, change, "y", "M", python=True,
-                                                    tool_lines=tool_lines))
-
-    def test_tool_text_without_edge_whitespace(self):
-        text = "def f(x):\n    return x + 1\n"
-        found = place.fingerprint(self.snapshot({FILE: text}), FILE, span_of(text, "x + 1"), "y", "M", python=True,
-                                  tool_lines=["return x + 1  "])
-        self.assertEqual(found["fragment"], "x + 1")
+                self.assertIsNone(place.fingerprint(snapshot, FILE, change, "y", "M", python=True))
 
     def test_long_text_kept_as_digest(self):
         body = "a" * (place.TEXT_LIMIT + 1)

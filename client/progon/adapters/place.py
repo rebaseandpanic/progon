@@ -122,16 +122,6 @@ class Source:
         gaps = [n - first for n in range(first, last + 1) if n not in changed]
         return self._joined(first, last), first, last, gaps
 
-    def matches(self, first, tool_lines):
-        """Whether the tool's text of lines `first`.. (`tool_lines`) is the snapshot's, line by line without the
-        whitespace at either end. The tool's empty line after the file's last line end is the end of the file."""
-        if (tool_lines and tool_lines[-1] == "" and first - 1 + len(tool_lines) == len(self.lines) + 1
-                and self.ends and self.ends[-1]):
-            tool_lines = tool_lines[:-1]
-        if first < 1 or first - 1 + len(tool_lines) > len(self.lines):
-            return False
-        return all(self.lines[first - 1 + i].strip() == line.strip() for i, line in enumerate(tool_lines))
-
     def area(self, first, last, python=False):
         """The binding area of a change over lines `first` to `last`: an Area, or None when there is none."""
         if not python:
@@ -315,16 +305,16 @@ def _in_snapshot(tree):
     return isinstance(tree, str) and bool(tree) and all(part not in ("", ".", "..") for part in tree.split("/"))
 
 
-def fingerprint(snapshot, file, change, replacement, mutator, scope=None, python=False, tool_lines=None):
+def fingerprint(snapshot, file, change, replacement, mutator, scope=None, python=False):
     """The adapter's part of a mutant's fingerprint, or None when the mutant cannot have one.
 
     `file` is the mutant's `file` (relative to the run's working directory); `change` a Span or a Hunk; `replacement`
     the exact replacement ("" for a deletion, None when not known); `scope` the tool's scope of the mutant, if it has
-    one; `python` asks for the Python function area; `tool_lines`, when given, are the tool's text of the lines from
-    the change's first line to its last, checked against the snapshot.
+    one; `python` asks for the Python function area. An adapter whose tool carries the file's text checks it against
+    the snapshot's itself, once per file (`mutation.mte_fingerprint`).
 
     None when: the replacement is not known; the file is not in the snapshot (or is a link); the change does not lie
-    in the file; the tool's text differs from the snapshot's; there is no binding area."""
+    in the file; there is no binding area."""
     if replacement is None:
         return None
     tree = snapshot.tree_path(file)
@@ -341,8 +331,6 @@ def fingerprint(snapshot, file, change, replacement, mutator, scope=None, python
         if text is None:
             return None
         first, last, gaps = change.start[0], change.end[0], []
-    if tool_lines is not None and (len(tool_lines) != last - first + 1 or not source.matches(first, tool_lines)):
-        return None
     area = source.area(first, last, python)
     if area is None:
         return None

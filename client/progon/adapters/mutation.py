@@ -84,13 +84,13 @@ def character_column(line, column, unit):
         return None  # inside a character: no column of the text
 
 
-def mte_place(mutant, lines, columns=CHARACTERS):
+def mte_place(mutant, lines, columns=CHARACTERS, text=None):
     """What the shared hook (`mte_fingerprint`) needs of an MTE mutant, as `_place`: `start` and `end` as [line,
     column], the column in characters of the tool's own text (`columns`: what the tool counts; None when the report
-    has no such position or it does not fall between two characters of that line), `source` the tool's text of the
-    lines from the start's line to the end's (None when the report carries no `source` of the file or it has no such
-    lines), and `replacement`: the mutant's replacement, "" for `null` (a deletion), None when the report has none
-    (not known). An end at column 1 of the empty line after the file's last line end is the end of the file."""
+    has no such position or it does not fall between two characters of that line), `source` the report's whole text
+    of the file (`text`, its `lines` split at every line end; None when the report carries none), and `replacement`:
+    the mutant's replacement, "" for `null` (a deletion), None when the report has none (not known). An end at column
+    1 of the empty line after the file's last line end is the end of the file."""
     location = mutant.get("location") or {}
 
     def position(key):
@@ -108,9 +108,7 @@ def mte_place(mutant, lines, columns=CHARACTERS):
         return None if column is None else [line, column]
 
     start, end = position("start"), position("end")
-    source = None
-    if lines is not None and start is not None and end is not None and start[0] <= end[0] <= len(lines):
-        source = lines[start[0] - 1:end[0]]
+    source = text if isinstance(text, str) else None
     if "replacement" in mutant:
         replacement = mutant["replacement"] if mutant["replacement"] is not None else ""
         if not isinstance(replacement, str):
@@ -124,20 +122,29 @@ def mte_fingerprint(mutation, snapshot, from_root=False, scope_of=None):
     """The fingerprint hook (`MutationAdapter.fingerprint`) of the adapters that read a mutation-testing-elements
     report: each mutant with its `_place` (`mte_place`) gets `place.fingerprint` of its span, with the area of the
     whole file.
-    The fragment and the area come from the snapshot; the tool's `source` is only checked against it. No fingerprint
-    without an end, without the tool's source of the file, or with a replacement that is not known. A mutant's `file`
+    The fragment and the area come from the snapshot; the tool's `source` of the file is only checked against it, as
+    a whole and once per file: a report whose text of the file is not the snapshot's, to the character, gives no
+    fingerprint to any mutant of that file (its columns may point anywhere). No fingerprint either without an end,
+    without the tool's source of the file, or with a replacement that is not known. A mutant's `file`
     is relative to the run's working directory, or with `from_root` to the snapshot's root (a tool that names files
     by their path in the container's repository). `scope_of(mutant)` gives the tool's scope of a mutant, when the
     adapter can tell it (else None)."""
     if from_root:
         snapshot = place.Snapshot(snapshot.root)
+    agrees = {}  # file -> whether the report's text of it is the snapshot's
     for mutant in mutation.get("mutants") or []:
         found = mutant.get("_place")
         if not found or found["start"] is None or found["end"] is None or found["source"] is None:
             continue
+        if mutant["file"] not in agrees:
+            tree = snapshot.tree_path(mutant["file"])
+            source = snapshot.source(tree) if tree is not None else None
+            agrees[mutant["file"]] = source is not None and source.text == found["source"]
+        if not agrees[mutant["file"]]:
+            continue
         made = place.fingerprint(snapshot, mutant["file"], place.Span(tuple(found["start"]), tuple(found["end"])),
                                  found["replacement"], mutant["mutatorName"],
-                                 scope=scope_of(mutant) if scope_of else None, tool_lines=found["source"])
+                                 scope=scope_of(mutant) if scope_of else None)
         if made is not None:
             mutant["fingerprint"] = made
 
@@ -168,7 +175,7 @@ def mte_mutants(document, where, file_of=None, columns=CHARACTERS):
             found = model.new_mutant(mutant.get("id"), file, mutant.get("mutatorName") or "?", status,
                                      line, start.get("column"), mutant.get("replacement"),
                                      mutant.get("statusReason"), source_line=text)
-            found["_place"] = mte_place(mutant, lines, columns)
+            found["_place"] = mte_place(mutant, lines, columns, raw)
             mutants.append(found)
     return mutants
 
