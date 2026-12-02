@@ -114,6 +114,31 @@ def _strings(table, key, here):
         raise SetError("%s: `%s` is a list of strings" % (here, key))
 
 
+def _count(value):
+    """Whether `value` is a count: a whole number of zero or more, not a boolean."""
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def _check_fingerprinted(wanted, here):
+    """`fingerprinted`: `survived` a count or a table {min, max} of counts with min <= max, not empty; `killed_lines`
+    places `file:line` with a file and a line of 1 or more."""
+    if "survived" in wanted:
+        bound = wanted["survived"]
+        if isinstance(bound, dict):
+            _check_keys(bound, BOUND_KEYS, here + ".survived")
+            if not bound or not all(_count(v) for v in bound.values()):
+                raise SetError("%s.survived: {min, max} of whole numbers of zero or more, not empty" % here)
+            if "min" in bound and "max" in bound and bound["min"] > bound["max"]:
+                raise SetError("%s.survived: min %d is more than max %d" % (here, bound["min"], bound["max"]))
+        elif not _count(bound):
+            raise SetError("%s.survived: a whole number of zero or more, or {min, max}" % here)
+    _strings(wanted, "killed_lines", here)
+    for place in wanted.get("killed_lines", []):
+        path, _, line = place.rpartition(":")
+        if not path or not (line.isascii() and line.isdigit()) or int(line) < 1:
+            raise SetError("%s.killed_lines: %r is not `file:line` (a file, a line of 1 or more)" % (here, place))
+
+
 def row_key(project, row):
     """The row's place in the matrix: `project kind args...`."""
     return " ".join([project, row["kind"], *row.get("args", [])])
@@ -198,11 +223,7 @@ def parse_expectations(document, where):
             if not isinstance(wanted, dict):
                 raise SetError("%s: `fingerprinted` is a table {survived, killed_lines}" % here)
             _check_keys(wanted, FINGERPRINTED_KEYS, here + ": fingerprinted")
-            if "survived" in wanted and not isinstance(wanted["survived"], int):
-                if not isinstance(wanted["survived"], dict):
-                    raise SetError("%s: fingerprinted.survived is a number or {min, max}" % here)
-                _check_keys(wanted["survived"], BOUND_KEYS, here + ": fingerprinted.survived")
-            _strings(wanted, "killed_lines", here + ": fingerprinted")
+            _check_fingerprinted(wanted, here + ": fingerprinted")
         lines = row.get("summary_lines", [])
         if not isinstance(lines, list) or not all(isinstance(line, str) and line for line in lines):
             raise SetError("%s: `summary_lines` is a list of texts" % here)
