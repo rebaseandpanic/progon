@@ -45,7 +45,7 @@ from .. import targets as targets_module
 from ..errors import NothingToMutate, UsageError
 from .base import (CHANNEL_FILE, DISABLED, ENABLED, MUTANTS_FILE, STATE_FAILED, STATE_OK, changed_inputs, channel_decision,
                    quote, resource_text)
-from .mutation import (REPO_PREFIX, MutationAdapter, initial_failure, mte_fingerprint, mte_mutants, prune_json,
+from .mutation import (REPO_PREFIX, UTF16, MutationAdapter, initial_failure, mte_fingerprint, mte_mutants, prune_json,
                        prune_mte_report, read_report_or_none, read_stream, string_option, tool_pipeline)
 
 REPORT = "mutation.json"
@@ -272,7 +272,7 @@ class StrykerJsAdapter(MutationAdapter):
         tests = initial_failures(read_stream(report_dir / STREAM))
         problems = []
         try:
-            mutants = read_report_or_none(report_dir / REPORT)
+            mutants = read_report_or_none(report_dir / REPORT, columns=UTF16)  # JavaScript's string offsets
         except (OSError, ValueError) as exc:
             mutants = None
             problems.append("the JSON report cannot be read (%s)" % exc)
@@ -426,7 +426,7 @@ def read_incremental(report_dir, selection, export):
     try:
         if given.is_file() and given.read_bytes() == data:
             return None  # what the run was given: nothing of this run
-        mutants = mte_mutants(json.loads(data.decode("utf-8")), INCREMENTAL)
+        mutants = mte_mutants(json.loads(data.decode("utf-8")), INCREMENTAL, columns=UTF16)
     except (OSError, ValueError):
         return None
     changed = changed_inputs(export, report_dir, ["../progon/state/" + INCREMENTAL])

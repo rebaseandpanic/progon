@@ -94,8 +94,14 @@ class Source:
         return "".join(self.lines[n - 1] + self.ends[n - 1] for n in range(first, last)) + self.lines[last - 1]
 
     def fragment(self, span):
-        """The exact text from `span.start` to `span.end`; None when the span does not lie in the file."""
+        """The exact text from `span.start` to `span.end`; None when the span does not lie in the file. An end at
+        column 1 of the line after the last one, in a file that ends with a line end, is the end of the file."""
         (first, start), (last, end) = span
+        if last == len(self.lines) + 1 and end == 1 and self.ends and self.ends[-1] and first <= len(self.lines):
+            if not 1 <= start <= len(self.lines[first - 1]) + 1:
+                return None
+            return self.lines[first - 1][start - 1:] + self.ends[first - 1] + "".join(
+                self.lines[n - 1] + self.ends[n - 1] for n in range(first + 1, last))
         if not 1 <= first <= last <= len(self.lines):
             return None
         if not 1 <= start <= len(self.lines[first - 1]) + 1 or not 1 <= end <= len(self.lines[last - 1]) + 1:
@@ -118,7 +124,10 @@ class Source:
 
     def matches(self, first, tool_lines):
         """Whether the tool's text of lines `first`.. (`tool_lines`) is the snapshot's, line by line without the
-        whitespace at either end."""
+        whitespace at either end. The tool's empty line after the file's last line end is the end of the file."""
+        if (tool_lines and tool_lines[-1] == "" and first - 1 + len(tool_lines) == len(self.lines) + 1
+                and self.ends and self.ends[-1]):
+            tool_lines = tool_lines[:-1]
         if first < 1 or first - 1 + len(tool_lines) > len(self.lines):
             return False
         return all(self.lines[first - 1 + i].strip() == line.strip() for i, line in enumerate(tool_lines))

@@ -51,7 +51,7 @@ from .base import (CHANNEL_FILE, DISABLED, ENABLED, MUTANTS_FILE, STATE_FAILED, 
                    channel_decision, quote,
                    resource_text)
 from .go import GoAdapter
-from .mutation import (MutationAdapter, initial_failure, mte_fingerprint, prune_json, read_report_or_none,
+from .mutation import (UTF8, MutationAdapter, initial_failure, mte_fingerprint, prune_json, read_report_or_none,
                        read_stream, string_option, tool_pipeline)
 
 BINARY = "/work/.progon/go/bin/gomutants"
@@ -280,7 +280,7 @@ class GomutantsAdapter(MutationAdapter):
         problems = []
         result = None
         try:
-            mutants = read_report_or_none(report_dir / REPORT, file_of)
+            mutants = read_report_or_none(report_dir / REPORT, file_of, UTF8)  # its columns count bytes
         except (OSError, ValueError) as exc:
             mutants = None
             problems.append("its Stryker report cannot be read: %s" % exc)

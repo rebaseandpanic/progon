@@ -366,7 +366,10 @@ An adapter that reads a mutation-testing-elements report through `mutation.mte_m
 `_place` from it (`mutation.mte_place`: the location's `start` and `end` as `[line, column]`, the tool's `source` of
 the lines between them, and the replacement, `""` for `null`) and can take `mutation.mte_fingerprint` as its hook: a
 span of the mutant's `file` with the area of the whole file. A mutant without an `end`, without the file's `source`
-in the report or without a replacement gets no fingerprint.
+in the report or without a replacement gets no fingerprint. A tool's columns count what the tool counts:
+`mte_mutants(..., columns=)` takes `mutation.UTF8` (gomutants: bytes) or `mutation.UTF16` (StrykerJS: JavaScript's
+string units) and turns them into characters of the tool's own line, the end exclusive; a column inside a character
+gives no fingerprint. An end at column 1 of the empty line after the file's last line end is the end of the file.
 
 A mutation adapter builds its part of a mutant's fingerprint with `place.fingerprint(snapshot, file, change,
 replacement, mutator, scope=None, python=False, tool_lines=None)`, from the run's snapshot: `place.Snapshot(root,

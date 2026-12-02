@@ -52,21 +52,45 @@ def read_stream(path):
     return ANSI_RE.sub("", path.read_text(errors="replace")) if path.is_file() else ""
 
 
-def parse_mte(path, file_of=None):
-    """Read a mutation-testing-elements report. `file_of(key, mutant)` may fix up a file path."""
+# What a tool's column counts, 1-based: characters (code points), UTF-16 code units (JavaScript's strings: StrykerJS)
+# or UTF-8 bytes (gomutants).
+CHARACTERS, UTF16, UTF8 = "characters", "utf-16", "utf-8"
+
+
+def parse_mte(path, file_of=None, columns=CHARACTERS):
+    """Read a mutation-testing-elements report. `file_of(key, mutant)` may fix up a file path; `columns` is what the
+    tool's columns count."""
     with open(path, encoding="utf-8") as handle:
         document = json.load(handle)
-    return mte_mutants(document, path, file_of)
+    return mte_mutants(document, path, file_of, columns)
 
 
 LINE_END = re.compile(r"\r\n|\r|\n")  # the line ends a file's lines are counted by (as `place` counts them)
 
 
-def mte_place(mutant, lines):
+def character_column(line, column, unit):
+    """The 1-based column in characters of `column` (1-based, in `unit`) on the tool's `line`; the column after the
+    last character is the line's end. None when it falls inside a character or past the line's end."""
+    if unit == CHARACTERS:
+        return column if column <= len(line) + 1 else None
+    encoding, width = ("utf-8", 1) if unit == UTF8 else ("utf-16-le", 2)
+    data = line.encode(encoding, "surrogatepass")
+    offset = (column - 1) * width
+    if offset > len(data):
+        return None
+    try:
+        return len(data[:offset].decode(encoding)) + 1
+    except UnicodeDecodeError:
+        return None  # inside a character: no column of the text
+
+
+def mte_place(mutant, lines, columns=CHARACTERS):
     """What the shared hook (`mte_fingerprint`) needs of an MTE mutant, as `_place`: `start` and `end` as [line,
-    column] (None when the report has no such position), `source` the tool's text of the lines from the start's line
-    to the end's (None when the report carries no `source` of the file or it has no such lines), and `replacement`:
-    the mutant's replacement, "" for `null` (a deletion), None when the report has none (not known)."""
+    column], the column in characters of the tool's own text (`columns`: what the tool counts; None when the report
+    has no such position or it does not fall between two characters of that line), `source` the tool's text of the
+    lines from the start's line to the end's (None when the report carries no `source` of the file or it has no such
+    lines), and `replacement`: the mutant's replacement, "" for `null` (a deletion), None when the report has none
+    (not known). An end at column 1 of the empty line after the file's last line end is the end of the file."""
     location = mutant.get("location") or {}
 
     def position(key):
@@ -76,7 +100,12 @@ def mte_place(mutant, lines):
         line, column = found.get("line"), found.get("column")
         if not all(isinstance(v, int) and not isinstance(v, bool) and v >= 1 for v in (line, column)):
             return None
-        return [line, column]
+        if lines is None:
+            return [line, column] if columns == CHARACTERS else None
+        if line > len(lines):
+            return None
+        column = character_column(lines[line - 1], column, columns)
+        return None if column is None else [line, column]
 
     start, end = position("start"), position("end")
     source = None
@@ -113,9 +142,9 @@ def mte_fingerprint(mutation, snapshot, from_root=False, scope_of=None):
             mutant["fingerprint"] = made
 
 
-def mte_mutants(document, where, file_of=None):
+def mte_mutants(document, where, file_of=None, columns=CHARACTERS):
     """The mutants of a mutation-testing-elements report already read (`where` names it in errors), each with its
-    `_place` (`mte_place`) for the shared fingerprint hook."""
+    `_place` (`mte_place`, its columns counted in `columns`) for the shared fingerprint hook."""
     path = where
     if not isinstance(document, dict) or not isinstance(document.get("files"), dict):
         raise ValueError("%s: not a mutation-testing-elements report (no files)" % path)
@@ -139,7 +168,7 @@ def mte_mutants(document, where, file_of=None):
             found = model.new_mutant(mutant.get("id"), file, mutant.get("mutatorName") or "?", status,
                                      line, start.get("column"), mutant.get("replacement"),
                                      mutant.get("statusReason"), source_line=text)
-            found["_place"] = mte_place(mutant, lines)
+            found["_place"] = mte_place(mutant, lines, columns)
             mutants.append(found)
     return mutants
 
@@ -347,8 +376,8 @@ def mutants_progress_line(done, total, survived):
     return "%s\t%s\t%s" % (done, "" if total is None else total, survived)
 
 
-def read_report_or_none(path, file_of=None):
+def read_report_or_none(path, file_of=None, columns=CHARACTERS):
     path = Path(path)
     if not path.is_file():
         return None
-    return parse_mte(path, file_of)
+    return parse_mte(path, file_of, columns)

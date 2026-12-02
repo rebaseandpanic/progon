@@ -2612,6 +2612,56 @@ class MtePlaceTest(unittest.TestCase):
                 self.assertNotEqual(after["fingerprint"]["area"]["digest"], before["area"]["digest"])
 
 
+GO_LINE = 'func F(v int) bool { _ = "\u00e9"; return v > 9 }'  # `é` before the mutant: two bytes, one character
+JS_LINE = 'const s = "\U0001F600"; if (v > hi) {}'  # an emoji before the mutant: two UTF-16 units, one character
+
+
+class MteColumnsTest(unittest.TestCase):
+    """A tool's columns count what the tool counts (gomutants UTF-8 bytes, StrykerJS UTF-16 units): they become
+    characters at the adapter's boundary, the end exclusive, the end of the file included."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root)
+
+    def fingerprinted(self, name, text, start, end, columns, replacement="v >= 9"):
+        from progon.adapters import place
+        from progon.adapters.mutation import mte_fingerprint, mte_mutants
+        (self.root / name).write_text(text, encoding="utf-8")
+        document = {"files": {name: {"source": text, "mutants": [
+            {"id": "1", "mutatorName": "M", "status": "Survived", "replacement": replacement,
+             "location": {"start": {"line": start[0], "column": start[1]},
+                          "end": {"line": end[0], "column": end[1]}}}]}}}
+        mutation = {"mutants": mte_mutants(document, "r", columns=columns)}
+        mte_fingerprint(mutation, place.Snapshot(str(self.root)))
+        return mutation["mutants"][0].get("fingerprint")
+
+    def test_gomutants_columns_are_utf8_bytes(self):
+        from progon.adapters.mutation import UTF8
+        found = self.fingerprinted("a.go", "package p\n\n" + GO_LINE + "\n", (3, 39), (3, 44), UTF8)
+        self.assertEqual((found["fragment"], found["position"]["start"], found["position"]["end"]),
+                         ("v > 9", 38, 43))
+
+    def test_strykerjs_columns_are_utf16_units(self):
+        from progon.adapters.mutation import UTF16
+        found = self.fingerprinted("a.js", JS_LINE + "\n", (1, 21), (1, 27), UTF16, "v >= hi")
+        self.assertEqual((found["fragment"], found["position"]["start"], found["position"]["end"]),
+                         ("v > hi", 20, 26))
+
+    def test_a_column_inside_a_character_gives_no_fingerprint(self):
+        from progon.adapters.mutation import UTF8, UTF16
+        self.assertIsNone(self.fingerprinted("a.go", GO_LINE + "\n", (1, 28), (1, 44), UTF8))  # inside `é`
+        self.assertIsNone(self.fingerprinted("a.js", JS_LINE + "\n", (1, 13), (1, 27), UTF16))  # inside the emoji
+
+    def test_an_end_at_the_end_of_the_file(self):
+        from progon.adapters.mutation import CHARACTERS, UTF16, UTF8
+        for columns in (CHARACTERS, UTF8, UTF16):
+            with self.subTest(columns):
+                found = self.fingerprinted("a.js", JS_SOURCE, (5, 3), (7, 1), columns, "")
+                self.assertEqual(found["fragment"], "return v;\n}\n")
+                self.assertEqual(found["replacement"], "")
+
+
 class ChannelAndExportTest(unittest.TestCase):
     """base.channel_decision and Export as an adapter's collect reads them (docs/adapters.md, "Partial results")."""
 
