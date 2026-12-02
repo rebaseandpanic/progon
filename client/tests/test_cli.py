@@ -2258,6 +2258,10 @@ class DropTest(DropCase):
         self.assertIn("dropped 2 entries", out)
         self.assertIn(str(self.registry), out)
         self.assertIn("commit", out)
+        # as accept: the registry's absolute path on a line of its own, and `git add` of that path to commit it
+        self.assertIn("registry: %s" % self.registry, out.splitlines())
+        self.assertTrue(out.splitlines()[-1].startswith("commit"), out)
+        self.assertTrue(out.splitlines()[-1].endswith(" git add %s" % self.registry), out)
 
     def test_a_handle_of_another_part_of_a_finished_group(self):
         self.group("demo-g", [("finished", [self.mutant(1)]), ("finished", [self.mutant(2)])])
