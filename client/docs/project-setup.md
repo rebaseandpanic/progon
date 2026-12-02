@@ -350,6 +350,15 @@ that is no part of a group), a NUL byte and its id, longer where two mutants of 
 - What an entry records is the mutant's place: the text of its function (Python: the `def` not inside another
   function, from its first decorator, with the class and blocks around it; outside a function, and for gomutants,
   StrykerJS and Stryker.NET, the whole file), its position there and its change.
+- An accepted survivor comes back to review, marked, when a later run says the decision may not hold. Only this
+  machine's local history of runs counts (runs and whole finished groups of the project and kind that finished after
+  the entry's date):
+  - `killed <run>` / `timeout <run>`: that run measured the same mutant `Killed` or `Timeout`, so a test can kill it.
+    Look at what killed it there; it is no longer a survivor to accept as it was. If it still is one, `--drop` the
+    entry and `accept` it again (a new date).
+  - `history unverifiable`: a later run has mutants of its file without fingerprints (a tool or an older progon that
+    gives none), so whether one killed it is not known. Review it once more; if the reason still holds, `--drop` the
+    entry and `accept` it again: runs before the new date no longer count.
 - The command is refused as a whole, nothing written, each refused argument named with its code
   (client/docs/model.md, "Accepting survivors"): an unknown or repeated handle; a mutant that is not `Survived`
   (`NoCoverage` included), has no full fingerprint, or shares it with another mutant of the run; no reason; a run

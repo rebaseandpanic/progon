@@ -15,11 +15,13 @@ of a split run is decided in its group), whether that is finished (`readiness`) 
 And the matching of the registry's entries with a run's mutants (`match`): the class of each survivor in the view of
 survivors (to review, accepted, ambiguous), the state of each entry (matched, ambiguous, stale, not in the run), the
 counters of the view (`tally`) and the lines that end it (`tail_lines`). What later runs measured of an entry's
-mutant and which entries are stale are given to `match`; they are found elsewhere.
+mutant and which entries are stale are given to `match`: `history` reads the first from the local history of runs.
 """
 
+import calendar
 import hashlib
 import json
+import time
 from collections import Counter, namedtuple
 from pathlib import Path
 
@@ -372,3 +374,104 @@ def tail_lines(run, counts=None, completeness=None, warnings=(), unfinished=None
     lines.append("%d accepted — reasons: progon show %s --accepted" % (counts.accepted, run))
     lines.append('to accept a survivor: progon accept %s <handle>... --reason "..."' % run)
     return lines
+
+
+ENTRY_DATE = "%Y-%m-%dT%H:%M:%SZ"  # an entry's `date`, UTC, as `accept` writes it
+
+
+def entry_time(entry):
+    """The time (seconds since the epoch) of an entry's `date`, or None when it is not of its form."""
+    try:
+        return calendar.timegm(time.strptime(entry.get("date") or "", ENTRY_DATE))
+    except ValueError:
+        return None
+
+
+def _finished_time(run_dir):
+    """When a finished run finished: `finished` of its state.json; None when it has no such time."""
+    finished = store.settled_state(run_dir).get("finished")
+    return finished if isinstance(finished, (int, float)) and not isinstance(finished, bool) else None
+
+
+def _later(config, project, kind, since, skip):
+    """(Decision, when it finished) of every finished run of `project` and `kind` that is no part of a group, and of
+    every group of them whose parts are all finished (when its last part finished), that finished after `since`; not
+    those whose directory is in `skip`. A part of a group is never one on its own."""
+    runs_dir, groups_dir = Path(config.runs_dir), Path(config.groups_dir)
+    for run_dir in sorted(runs_dir.iterdir()) if runs_dir.is_dir() else ():
+        plan_path = run_dir / "plan.json"
+        if run_dir in skip or not plan_path.is_file():
+            continue
+        plan = store.read_json(plan_path)
+        if plan.get("group") or plan.get("project") != project or plan.get("kind") != kind:
+            continue
+        if run_status(run_dir) != "finished":
+            continue
+        finished = _finished_time(run_dir)
+        if finished is not None and finished > since:
+            yield Decision("run", run_dir.name, run_dir, [(None, run_dir)], run_dir), finished
+    for directory in sorted(groups_dir.iterdir()) if groups_dir.is_dir() else ():
+        if directory in skip or not (directory / group_module.GROUP_FILE).is_file():
+            continue
+        info = group_module.load(directory)
+        if info.get("project") != project or info.get("kind") != kind:
+            continue
+        parts = [(part["part"], runs_dir / part["run_id"]) for part in info.get("parts") or []]
+        decision = Decision("group", info.get("group_id", directory.name), directory, parts, directory)
+        if not parts or not readiness(decision)[0]:
+            continue
+        times = [_finished_time(run_dir) for _, run_dir in parts]
+        if None not in times and max(times) > since:
+            yield decision, max(times)
+
+
+def _measured(decision):
+    """(mutant, its digest or None) of every mutant of the run or of every part of the group, each in its own run's
+    context."""
+    found = contexts(decision)
+    for _, run_dir in decision.parts:
+        path = Path(run_dir) / "report.json"
+        if not path.is_file():
+            continue
+        mutation = model.read_report(path).get("mutation") or {}
+        origins = origins_of(run_dir)
+        for mutant in model.outcomes(mutation.get("mutants") or []):
+            yield mutant, digest(mutant, found[run_dir], origins)
+
+
+def history(config, project, kind, entries, skip=()):
+    """{entry id: mark} of what later runs measured of each of `entries` (those that would hide a mutant): runs and
+    whole groups of the same `project` and `kind` in the local history that finished after the entry's own date.
+    (KILLED or TIMEOUT, the id of the last such run that measured the entry's fingerprint so) when one did, whatever
+    else; else UNVERIFIABLE when one has a mutant of the entry's file without a full fingerprint (an earlier version
+    of an adapter, a tool that gives none); else nothing for it. An entry whose date is not of its form counts every
+    run; a later run whose report cannot be read makes every entry before it UNVERIFIABLE. Runs in `skip` (the run
+    asked about) are not read; with no entries, nothing is."""
+    if not entries:
+        return {}
+    times = {entry["id"]: entry_time(entry) or 0 for entry in entries}
+    by_digest = {entry["digest"]: entry for entry in entries}
+    by_file = {}
+    for entry in entries:
+        file = (entry.get("fingerprint") or {}).get("file") or (entry.get("readable") or {}).get("file")
+        by_file.setdefault(file, []).append(entry["id"])
+    kills, unverifiable = {}, set()
+    for decision, finished in _later(config, project, kind, min(times.values()), set(skip)):
+        try:
+            measured = list(_measured(decision))
+        except (OSError, ValueError):  # a report that cannot be read: what it measured is not known
+            unverifiable.update(e for e in times if finished > times[e])
+            continue
+        for mutant, found in measured:
+            if found is None:
+                unverifiable.update(e for e in by_file.get(mutant.get("file"), ()) if finished > times[e])
+                continue
+            entry = by_digest.get(found)
+            if entry is None or mutant.get("status") not in ("Killed", "Timeout") or finished <= times[entry["id"]]:
+                continue
+            held = kills.get(entry["id"])
+            if held is None or finished > held[0]:
+                kills[entry["id"]] = (finished, (KILLED if mutant["status"] == "Killed" else TIMEOUT, decision.id))
+    marks = {entry_id: UNVERIFIABLE for entry_id in unverifiable}
+    marks.update({entry_id: mark for entry_id, (_, mark) in kills.items()})
+    return marks

@@ -646,3 +646,135 @@ class ActualPlaceTest(unittest.TestCase):
         verdict, state = self.verdict("def f(x):\n    return x + 1\n", ("x + 1",),
                                       "import os\n\nLIMIT = 3\n\n\ndef f(x):\n    return x + 1\n", ("x + 1",))
         self.assertEqual((verdict.cls, state), ("accepted", "matched"))
+
+
+T0 = 1800000000  # the date of the first entry of the history tests, in seconds since the epoch
+
+
+def numbered(number, status="Survived"):
+    """A mutant whose fingerprint is its own: its position's line is `number`."""
+    return mutant(number, status, position={"line": number})
+
+
+def dated(number, at):
+    """The entry of `numbered(number)`, accepted at `at`."""
+    found = acceptance.digest(numbered(number), context(), ORIGINS)
+    return {"id": acceptance.entry_id(found), "digest": found, "fingerprint": {"file": "calc/core.py"},
+            "readable": {"file": "calc/core.py"}, "date": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(at))}
+
+
+class HistoryCase(unittest.TestCase):
+    def setUp(self):
+        self.runs = Runs(self)
+
+    def finished(self, run_dir, at, started=None):
+        """The run finished at `at` (it started at `started`, else a minute before)."""
+        store.write_json(run_dir / "state.json", {"status": "finished", "started": at - 60 if started is None
+                                                  else started, "finished": at})
+        return run_dir
+
+    def run(self, run_id, at, mutants, **changes):
+        return self.finished(self.runs.run(run_id, "finished", mutants, **changes), at)
+
+    def marks(self, *entries, skip=()):
+        return acceptance.history(self.runs.config, "demo", "mutation", list(entries), skip=skip)
+
+
+class RunHistoryTest(HistoryCase):
+    """Row 41: what later single runs measured of an entry's mutant, by the entry's own date and its full
+    fingerprint."""
+
+    def test_a_kill_between_two_dates_disproves_only_the_earlier_entry(self):
+        early, late = dated(1, T0), dated(2, T0 + 100)
+        self.run("demo-k", T0 + 50, [numbered(1, "Killed"), numbered(2, "Killed")])
+        self.assertEqual(self.marks(early, late), {early["id"]: ("killed", "demo-k")})
+
+    def test_killed_and_timeout_both_disprove(self):
+        first, second = dated(1, T0), dated(2, T0)
+        self.run("demo-k", T0 + 10, [numbered(1, "Killed"), numbered(2, "Timeout")])
+        self.assertEqual(self.marks(first, second), {first["id"]: ("killed", "demo-k"),
+                                                     second["id"]: ("timeout", "demo-k")})
+
+    def test_killed_then_a_run_without_it_then_survived_again_keeps_the_kill(self):
+        # edge 10: the run between that did not have the mutant takes nothing back
+        accepted = dated(1, T0)
+        self.run("demo-k", T0 + 10, [numbered(1, "Killed")])
+        self.run("demo-n", T0 + 20, [numbered(5, "Survived")])
+        now = self.run("demo-s", T0 + 30, [numbered(1, "Survived")])
+        self.assertEqual(self.marks(accepted, skip=[now]), {accepted["id"]: ("killed", "demo-k")})
+
+    def test_a_run_started_before_the_date_and_finished_after_it_is_evidence(self):
+        accepted = dated(1, T0)
+        self.finished(self.runs.run("demo-k", "finished", [numbered(1, "Killed")]), T0 + 10, started=T0 - 600)
+        self.assertEqual(self.marks(accepted), {accepted["id"]: ("killed", "demo-k")})
+
+    def test_a_run_finished_before_the_date_is_no_evidence(self):
+        accepted = dated(1, T0)
+        self.run("demo-k", T0 - 10, [numbered(1, "Killed")])
+        self.assertEqual(self.marks(accepted), {})
+
+    def test_mutants_of_the_file_without_fingerprints_make_the_history_unverifiable(self):
+        accepted = dated(1, T0)
+        bare = dict(numbered(7, "Killed"), fingerprint=None)  # a report of an earlier adapter
+        self.run("demo-o", T0 + 10, [bare])
+        self.assertEqual(self.marks(accepted), {accepted["id"]: "history unverifiable"})
+        other_file = dict(numbered(8, "Killed"), fingerprint=None, file="calc/io.py")
+        self.assertEqual(acceptance.history(self.runs.config, "demo", "mutation", [dated(2, T0 + 20)]), {})
+        self.run("demo-p", T0 + 30, [other_file])
+        self.assertEqual(self.marks(dated(2, T0 + 20)), {})  # another file says nothing about this one
+
+    def test_a_kill_comes_before_a_history_that_cannot_be_verified(self):
+        accepted = dated(1, T0)
+        self.run("demo-o", T0 + 10, [dict(numbered(7, "Killed"), fingerprint=None)])
+        self.run("demo-k", T0 + 20, [numbered(1, "Killed")])
+        self.run("demo-q", T0 + 30, [dict(numbered(7, "Survived"), fingerprint=None)])
+        self.assertEqual(self.marks(accepted), {accepted["id"]: ("killed", "demo-k")})
+
+    def test_another_project_or_kind_is_no_evidence(self):
+        accepted = dated(1, T0)
+        for run_id, changes in (("other-p", {"project": "other"}), ("demo-u", {"kind": "unit"})):
+            run_dir = self.run(run_id, T0 + 10, [numbered(1, "Killed")])
+            plan = store.read_json(run_dir / "plan.json")
+            store.write_json(run_dir / "plan.json", dict(plan, **changes))
+        self.assertEqual(self.marks(accepted), {})
+
+    def test_another_full_fingerprint_in_the_same_file_is_no_evidence(self):
+        # the control: a key by file, line or mutator would take this kill for the entry's
+        accepted = dated(1, T0)
+        self.run("demo-k", T0 + 10, [mutant(1, "Killed", position={"line": 1, "start": 9})])
+        self.assertEqual(self.marks(accepted), {})
+
+    def test_no_entry_reads_nothing(self):
+        self.run("demo-k", T0 + 10, [numbered(1, "Killed")])
+        self.assertEqual(self.marks(), {})
+
+
+class GroupHistoryTest(HistoryCase):
+    """Row 42: a group counts as a whole, once all its parts are finished, when its last part finished."""
+
+    def group(self, group_id, parts):
+        """A group of `parts`, each (status, mutants, finished at or None)."""
+        directory = self.runs.group(group_id, [(status, mutants, "full") for status, mutants, _ in parts])
+        for number, (status, _, at) in enumerate(parts, 1):
+            if at is not None:
+                self.finished(self.runs.config.runs_dir / ("%s-p%d" % (group_id, number)), at)
+        return directory
+
+    def test_a_group_started_before_the_date_and_finished_after_it_is_evidence(self):
+        accepted = dated(1, T0)
+        self.group("demo-g", [("finished", [numbered(1, "Killed")], T0 - 30),
+                              ("finished", [numbered(2, "Survived")], T0 + 30)])
+        self.assertEqual(self.marks(accepted), {accepted["id"]: ("killed", "demo-g")})  # the group, not its part
+
+    def test_a_group_finished_before_the_date_is_no_evidence(self):
+        accepted = dated(1, T0)
+        self.group("demo-g", [("finished", [numbered(1, "Killed")], T0 - 30),
+                              ("finished", [numbered(2, "Survived")], T0 - 10)])
+        self.assertEqual(self.marks(accepted), {})
+
+    def test_the_parts_of_a_group_not_finished_are_no_evidence(self):
+        accepted = dated(1, T0)
+        for status in ("lost", "running"):
+            with self.subTest(status=status):
+                self.group("demo-" + status, [("finished", [numbered(1, "Killed")], T0 + 30), (status, [], None)])
+                self.assertEqual(self.marks(accepted), {})
