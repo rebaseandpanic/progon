@@ -452,6 +452,21 @@ class ChangedWhileWrittenTest(RegistryCase):
                 self.apply(add=[entry(1)])
         self.assertEqual(self.file.read_text(), "made meanwhile\n")
         self.assertEqual(self.leftovers(self.accepted), [])
+        # a link that leads nowhere appears in its place: something is there now, where nothing was read
+        os.unlink(self.file)
+        nowhere = self.outside / "nowhere.json"
+
+        def fsync_then_link(fd):
+            self.real_fsync(fd)
+            os.symlink(nowhere, self.file)
+
+        with mock.patch("progon.registry.os.fsync", side_effect=fsync_then_link):
+            with self.assertRaises(RegistryError) as caught:
+                self.apply(add=[entry(1)])
+        self.assertEqual(caught.exception.code, registry.CHANGED)
+        self.assertEqual(os.readlink(self.file), str(nowhere))
+        self.assertEqual(self.leftovers(self.accepted), [])
+        self.assert_outside_empty()
 
 
 def blocked_on(test, directory, pids, timeout=60):
