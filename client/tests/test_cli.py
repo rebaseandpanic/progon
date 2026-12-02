@@ -822,6 +822,121 @@ class ShowSurvivedWithoutFilterTest(ShowSurvivedCase):
         self.assertFalse([line for line in lines if "not hidden" in line])
 
 
+class ShowSurvivedGroupTest(ShowSurvivedCase):
+    """Row 52 (ИНВ-12, edge 16, 17): `--survived` by a group's id and a part's id hides accepted survivors only when
+    every part is finished; a part running, lost or unknown leaves the output as it was, with one line naming it, and
+    the group's JSON keeps its keys."""
+
+    HIDDEN = "accepted survivors are hidden once the run is finished"
+
+    def setUp(self):
+        super().setUp()
+        self.write(self.entry_of(1))
+
+    def test_a_finished_group_hides_by_the_group_and_by_a_part(self):
+        self.group("demo-g", [("finished", [self.mutant(1), self.mutant(2)]), ("finished", [self.mutant(3)])])
+        hidden, shown = literal_handle(1, 1), literal_handle(1, 2)
+        for ref in ("demo-g", "demo-g-p1"):
+            with self.subTest(ref=ref):
+                lines = self.lines(ref, "--survived")
+                self.assertFalse([line for line in lines if hidden in line or self.HIDDEN in line])
+                self.line_of(lines, shown)
+                self.assertEqual(lines[-1], self.HINT % ref)
+        document = self.document("demo-g", "--survived")
+        self.assertEqual((document["group_id"], [row["run_id"] for row in document["parts"]]),
+                         ("demo-g", ["demo-g-p1", "demo-g-p2"]))
+        self.assertEqual([(m["part"], m["id"]) for m in document["mutants"]], [(1, "1"), (1, "2"), (2, "3")])
+        self.assertEqual(document["acceptance"]["accepted"], 1)
+
+    def test_a_part_not_finished_leaves_the_output_unfiltered_with_a_line_naming_it(self):
+        for status in ("running", "lost", "unknown"):
+            with self.subTest(status=status):
+                group_id = "demo-%s" % status
+                self.group(group_id, [("finished", [self.mutant(1), self.mutant(2)]), (status, [])])
+                line = "%s (part 2 (%s-p2) is %s)" % (self.HIDDEN, group_id, status)
+                for ref in (group_id, group_id + "-p1"):
+                    lines = self.lines(ref, "--survived")
+                    self.assertEqual(lines[-1], line, ref)
+                    self.assertEqual(len([l for l in lines if "3 Boundary" in l]), 2, lines)  # the accepted one too
+                    self.assertFalse([l for l in lines if literal_handle(1, 1) in l])  # no handles: not filtered
+                    document = self.document(ref, "--survived")
+                    self.assertEqual(document["warnings"], [line])
+                    self.assertNotIn("acceptance", document)
+                    self.assertEqual([m["id"] for m in document["mutants"]], ["1", "2"])
+                group_document = self.document(group_id, "--survived")
+                self.assertEqual(len(group_document["parts"]), 2)
+                self.assertEqual(group_document["group_id"], group_id)
+
+
+class ShowSurvivedPartTest(ShowSurvivedCase):
+    """Row 53: by a part's id of a finished group, the part's mutants with the group's handles and classes: a twin in
+    another part makes the mutant ambiguous; the JSON is the part's object with the fields of accepting beside."""
+
+    def test_the_part_is_the_group_narrowed_to_it(self):
+        self.write(self.entry_of(1), self.entry_of(2))
+        self.group("demo-g", [("finished", [self.mutant(1), self.mutant(2)]),
+                              ("finished", [self.mutant(2), self.mutant(3)])])
+        group_lines = self.lines("demo-g", "--survived")
+        lines = self.lines("demo-g-p1", "--survived")
+        twin = literal_handle(1, 2)
+        self.assertEqual(self.line_of(lines, twin), self.line_of(group_lines, twin))  # the same handle, the same row
+        self.assertTrue(self.line_of(lines, twin).endswith(" [ambiguous]"))
+        self.assertFalse([line for line in lines if literal_handle(2, 3) in line])  # the other part's not listed
+        self.assertFalse([line for line in lines if literal_handle(1, 1) in line])  # accepted: hidden
+        self.assertEqual(lines[-3:], ["survived 2: to review 0 · accepted 1 · ambiguous 1",
+                                      "1 accepted — reasons: progon show demo-g-p1 --accepted",
+                                      self.HINT % "demo-g-p1"])
+        document = self.document("demo-g-p1", "--survived")
+        self.assertLessEqual({"completeness", "done", "plan_size", "mutants"}, set(document))
+        self.assertEqual([(m["id"], m["acceptance"]["state"]) for m in document["mutants"]],
+                         [("1", "accepted"), ("2", "ambiguous")])
+        self.assertEqual(document["mutants"][1]["acceptance"]["handle"], twin)
+        twin_row = document["mutants"][1]
+        self.assertEqual((twin_row["status"], twin_row["file"]), ("Survived", "calc/core.py"))
+
+
+class ShowSurvivedLiveTest(ShowSurvivedCase):
+    """Row 54 (ИНВ-12, edge 17): while a run or a part of a group runs, `--survived` and `--survived --all` print the
+    live rows unfiltered and one line that accepted survivors are hidden once it is finished; the JSON has only
+    `warnings` beside its keys."""
+
+    HIDDEN = "accepted survivors are hidden once the run is finished"
+    LIVE = {"updated": "10:00:00", "phase": "test", "mutants": {"done": 1, "total": 3},
+            "survivors": [{"file": "calc/core.py", "line": 3, "mutator": "Boundary", "replacement": "v >= hi"}]}
+
+    def live(self, run_id):
+        store.write_json(self.runs.config.runs_dir / run_id / "live-state.json", self.LIVE)
+
+    def assert_live(self, ref, line, keys):
+        self.write(self.entry_of(1))
+        lines = self.lines(ref, "--survived")
+        self.assertEqual(self.lines(ref, "--survived", "--all"), lines)
+        self.assertEqual(lines[-1], line)
+        self.assertEqual(len([l for l in lines if l.startswith(self.HIDDEN)]), 1)
+        self.assertTrue([l for l in lines if "calc/core.py" in l and "Boundary" in l], lines)
+        document = self.document(ref, "--survived")
+        self.assertEqual(document["warnings"], [line])
+        self.assertEqual(set(document) - {"warnings"}, keys)
+        self.assertEqual(len(document["mutants"]), 1)
+
+    def test_a_single_run(self):
+        self.add_run("demo-r", status="running")
+        self.live("demo-r")
+        self.assert_live("demo-r", "%s (demo-r is running)" % self.HIDDEN,
+                         {"completeness", "incomplete_reason", "done", "plan_size", "mutants", "running", "as_of"})
+
+    def test_a_group(self):
+        self.group("demo-g", [("running", []), ("finished", [self.mutant(1)])])
+        self.live("demo-g-p1")
+        line = "%s (part 1 (demo-g-p1) is running)" % self.HIDDEN
+        self.assert_live("demo-g-p1", line,
+                         {"completeness", "incomplete_reason", "done", "plan_size", "mutants", "running", "as_of"})
+        lines = self.lines("demo-g", "--survived")
+        self.assertEqual(self.lines("demo-g", "--survived", "--all"), lines)
+        self.assertEqual(lines[-1], line)
+        self.assertEqual(len([l for l in lines if "Boundary" in l]), 2, lines)  # the live row and part 2's, unfiltered
+
+
 class AcceptTest(AcceptCase):
     """Row 29: an entry per named survivor, the registry's path and the reminder to commit it; a part's handles are
     its group's."""

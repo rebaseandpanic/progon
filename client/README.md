@@ -139,7 +139,8 @@ or left for the next command, nothing when there is none; stdout (a `--json` doc
    incomplete data, no earlier run or no mutation result in it, an identity two
    mutants share); a group compares all its parts with the previous group of the
    project and kind whose parts have all ended.
-   For a finished run, `--survived` puts each mutant's handle first (the one
+   For a finished run or group (a part's id: the group's view of that part),
+   `--survived` puts each mutant's handle first (the one
    `progon accept` takes), hides the survivors the registry beside the run's
    profile accepts, marks `[ambiguous]` and the history's `[killed <run>]`,
    `[timeout <run>]`, `[history unverifiable]`, and ends with the counters
@@ -148,7 +149,10 @@ or left for the next command, nothing when there is none; stdout (a `--json` doc
    are any, `A accepted — reasons: progon show <run> --accepted` and the command
    to accept one; `--all` lists the accepted ones too, each with its state. A run
    without a context, a registry that cannot be used or a profile that is gone
-   hides nothing and says why, with the path, before the counters.
+   hides nothing and says why, with the path, before the counters. While the
+   run or a part of the group is running, `lost` or `unknown`, the view is as
+   before, unfiltered, and ends with one line saying accepted survivors are
+   hidden once it is finished (in JSON, `warnings`).
    When the mutation data is not complete, `--survived`, `--timeouts` and `--errors`
    say `data incomplete: <completeness> (<why>)` first, and an empty list is never
    "no survivors"; with `--json` each gives `{completeness, incomplete_reason, done,

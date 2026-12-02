@@ -581,7 +581,9 @@ def survivors_view(config, decision, reports):
         complete = complete and bool(mutation) and model.completeness(mutation) == model.COMPLETE
         origins = origins_of(run_dir)
         for mutant in _plan_mutants(report):
-            rows.append(((number, mutant["id"]), run_dir, mutant, digest(mutant, found[run_dir], origins)))
+            # a part's mutant carries its part, as the group's views list it
+            listed = mutant if number is None else dict(mutant, part=number)
+            rows.append(((number, mutant["id"]), run_dir, listed, digest(mutant, found[run_dir], origins)))
     names = handles([key for key, _, _, _ in rows])
     first = next(iter(reports.values()), {}) if reports else {}
     completeness = model.completeness(first.get("mutation")) if first.get("mutation") else None
@@ -602,6 +604,17 @@ def survivors_view(config, decision, reports):
                  [mutant.get("file") for _, _, mutant, _ in rows], complete)
     return SurvivorsView(rows, names, match(keyed, entries, marks, gone), entries, warnings, path, None,
                          completeness)
+
+
+def projection(view, run_dir):
+    """The SurvivorsView of one part of a finished group: its mutants only, with the group's handles, classes,
+    history and stale entries (a twin in another part makes it ambiguous)."""
+    return view._replace(rows=[row for row in view.rows if row[1] == run_dir])
+
+
+def unfinished_line(view):
+    """The one line of a view whose run or group is not finished: accepted survivors are hidden once it is."""
+    return "%s (%s)" % (HIDDEN_WHEN_FINISHED, view.unfinished)
 
 
 def view_counts(view, file_filter=None):

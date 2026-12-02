@@ -433,7 +433,7 @@ class _Selector:
         return bool(self.views or self.values)
 
 
-def _show_running(run_dir, selector, as_json):
+def _show_running(config, run_dir, selector, as_json):
     """`show --failed` / `--survived` while the run is going: what the last live snapshot holds."""
     from .summary import live_survivor_line
     path = run_dir / "live-state.json"
@@ -463,8 +463,10 @@ def _show_running(run_dir, selector, as_json):
         # the view's object: data of a run still going is partial; done of M as the progress counts them
         from .summary import view_object
         counted = state.get("mutants") or {}
+        hidden = _unfinished_view_line(config, run_dir)
         _emit(json.dumps(view_object(("partial", "the run is still going", counted.get("done"), counted.get("total")),
-                                     rows, running=True, as_of=state.get("updated")), indent=1))
+                                     rows, running=True, as_of=state.get("updated"),
+                                     warnings=[hidden] if hidden else []), indent=1))
         return 0
     if as_json:
         _emit(json.dumps({"running": True, "as_of": state.get("updated"), key: rows}, indent=1))
@@ -477,6 +479,10 @@ def _show_running(run_dir, selector, as_json):
             _emit(live_survivor_line(row))
         else:
             _emit("FAIL %s %s" % (row["suite"], row["test"]))
+    if key == "survivors":
+        hidden = _unfinished_view_line(config, run_dir)
+        if hidden:
+            _emit(hidden)
     return 0
 
 
@@ -488,9 +494,17 @@ def _survived_args(selector):
             "--all" in selector.views)
 
 
+def _group_view(config, decision):
+    """acceptance.survivors_view of the group of `decision` with each finished part's report."""
+    from . import acceptance, group
+    parts = group.parts_of(config, group.load(decision.directory))
+    return acceptance.survivors_view(config, decision, {p.run_dir: p.report for p in parts if p.report is not None})
+
+
 def _survivors_view(config, run_dir, report):
-    """acceptance.survivors_view of a finished run that is no part of a group, or None for a run without mutation
-    results or a part."""
+    """acceptance.survivors_view of a finished run: its own, or for a part the group's narrowed to the part (its
+    `unfinished` set while a part of the group is not finished); None for a run without mutation results or a part
+    whose group is gone."""
     from . import acceptance
     if not report.get("mutation"):
         return None
@@ -498,9 +512,21 @@ def _survivors_view(config, run_dir, report):
         decision = acceptance.resolve(config, run_dir.name)
     except UsageError:  # a part whose group is gone: shown as before
         return None
-    if decision.kind != "run":
+    if decision.kind == "run":
+        return acceptance.survivors_view(config, decision, {run_dir: report})
+    view = _group_view(config, decision)
+    return view if view.unfinished is not None else acceptance.projection(view, run_dir)
+
+
+def _unfinished_view_line(config, run_dir):
+    """The ИНВ-12 line of a run or part still going, naming what is not finished; None when it is (or its group is
+    gone)."""
+    from . import acceptance
+    try:
+        finished, why = acceptance.readiness(acceptance.resolve(config, run_dir.name))
+    except UsageError:
         return None
-    return acceptance.survivors_view(config, decision, {run_dir: report})
+    return None if finished else "%s (%s)" % (acceptance.HIDDEN_WHEN_FINISHED, why)
 
 
 def _show_survivors(config, run_dir, report, selector, as_json):
@@ -511,6 +537,15 @@ def _show_survivors(config, run_dir, report, selector, as_json):
     view = mutation_view(report.get("mutation"))
     if not only_new:
         accepted = _survivors_view(config, run_dir, report)
+        if accepted is not None and accepted.unfinished is not None:
+            from .acceptance import unfinished_line
+            if as_json:
+                _emit(json.dumps(view_object(view, rows, warnings=[unfinished_line(accepted)]), indent=1,
+                                 ensure_ascii=False))
+                return 0
+            for line in survivor_lines(report, file_filter) + [unfinished_line(accepted)]:
+                _emit(line)
+            return 0
         if accepted is not None:
             from .summary import accepted_survivor_lines, accepted_view_object
             if as_json:
@@ -631,7 +666,7 @@ def cmd_show(config, args):
     if kind == "group":
         return _show_group(config, run_dir, selector, as_json)
     if not (run_dir / "report.json").is_file() and store.read_state(run_dir).get("status") in ("running", "starting"):
-        return _show_running(run_dir, selector, as_json)
+        return _show_running(config, run_dir, selector, as_json)
     report = _load_report(run_dir)
     if "--survived" in selector.views:
         return _show_survivors(config, run_dir, report, selector, as_json)
@@ -712,13 +747,31 @@ def _show_group(config, group_dir, selector, as_json):
     if "--survived" in selector.views:
         from .summary import (KNOWN, NEW, NOTHING_TO_COMPARE, compare_survivors, survivor_lines, survivors_of,
                               view_object)
-        file_filter, only_new, _ = _survived_args(selector)
+        file_filter, only_new, show_all = _survived_args(selector)
         rows = group.survivors(parts)
         if file_filter:
             rows = [r for r in rows if file_filter in r["file"]]
         aggregate = group.counts(parts)
         view = (aggregate["completeness"], None, aggregate["done"], aggregate["plan_size"])
         merged = group.merged_mutation(parts)
+        if not only_new:
+            from . import acceptance
+            accepted = _group_view(config, acceptance.resolve(config, info["group_id"]))
+            if accepted.unfinished is None:
+                from .summary import accepted_survivor_lines, accepted_view_object
+                if as_json:
+                    _emit(json.dumps(accepted_view_object(view, accepted, file_filter, group_id=info["group_id"],
+                                                          parts=group.part_rows(parts)), indent=1, ensure_ascii=False))
+                    return 0
+                for part in parts:
+                    if not (part.report or {}).get("mutation"):
+                        _emit("part %d %s: no mutation result (%s)" % (part.number, part.run_id, part.label))
+                for line in accepted_survivor_lines(
+                        {"mutation": merged or {"mutants": [], "completeness": aggregate["completeness"]}}, accepted,
+                        info["group_id"], file_filter, show_all):
+                    _emit(line)
+                return 0
+            hidden = acceptance.unfinished_line(accepted)
         if only_new:
             # the parts together against the previous group of the project and kind whose parts have all ended
             if running:
@@ -748,10 +801,11 @@ def _show_group(config, group_dir, selector, as_json):
             for line in survivor_lines({"mutation": merged or {"mutants": [], "completeness": aggregate["completeness"]}},
                                        file_filter):
                 _emit(line)
+            _emit(hidden)
             return 0
         if as_json:
-            _emit(json.dumps(view_object(view, rows, group_id=info["group_id"], parts=group.part_rows(parts)),
-                             indent=1))
+            _emit(json.dumps(view_object(view, rows, group_id=info["group_id"], parts=group.part_rows(parts),
+                                         warnings=[hidden]), indent=1))
             return 0
         if running:
             _emit("group %s: %d of %d parts still running; survivors known so far"
@@ -765,6 +819,7 @@ def _show_group(config, group_dir, selector, as_json):
             # parts still going: the data is not complete, and an empty list is no "no survivors"
             from .summary import incomplete_line
             _emit(incomplete_line(aggregate["completeness"]) or "no survivors")
+        _emit(hidden)
         return 0
     if "--timeouts" in selector.views or "--errors" in selector.views:
         aggregate = group.counts(parts)

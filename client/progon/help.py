@@ -35,8 +35,9 @@ Details of a run or of a group (--split); without a view, its summary.
   --infra                where it ran, cleanup, each failed stage with the end of its log, broker refusals
   --skipped [<suite>]    the skipped tests with their reasons
   --survived [<file>]    the surviving mutants (while running: those known so far); --new: not in the previous run.
-                         A finished run: each with its handle for `progon accept`, accepted ones hidden (--all: listed
-                         with their state), then the counters and how to accept one
+                         A finished run or group: each with its handle for `progon accept`, accepted ones hidden
+                         (--all: listed with their state), then the counters and how to accept one; until every part
+                         is finished, nothing is hidden and one line says so
   --timeouts [<file>]    the mutants that timed out
   --errors [<file>]      the mutants the tool could not measure, with its error text
   --json                 the view (or the whole report) as JSON

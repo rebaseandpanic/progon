@@ -766,20 +766,15 @@ def _row_acceptance(handle, verdict):
             "entry": verdict.entry if verdict is not None else None, "mark": mark}
 
 
-def accepted_view_object(view_tuple, view, file_filter=None):
-    """`show <run> --survived --json` of a finished run: the view object as before (`mutants` every survivor and
-    NoCoverage mutant, accepted ones included), each mutant with its `acceptance`; the view's `acceptance` (its
-    counters and the registry's path; null while the filter is off for a run not finished) and `warnings`."""
+def accepted_view_object(view_tuple, view, file_filter=None, **more):
+    """`show <run|group> --survived --json` of a finished run or group: the view object as before (`mutants` every
+    survivor and NoCoverage mutant, accepted ones included; `more`, a group's own keys), each mutant with its
+    `acceptance`; the view's `acceptance` (its counters and the registry's path) and `warnings`."""
     from . import acceptance
     rows = [dict(mutant, acceptance=_row_acceptance(handle, verdict))
             for mutant, handle, verdict in listed_survivors(view, file_filter, show_all=True)]
-    warnings = list(view.warnings)
-    summary = None
-    if view.unfinished is not None:
-        warnings.append("%s (%s)" % (acceptance.HIDDEN_WHEN_FINISHED, view.unfinished))
-    else:
-        summary = dict(acceptance.view_counts(view, file_filter)._asdict(), registry=view.registry)
-    return view_object(view_tuple, rows, acceptance=summary, warnings=warnings)
+    summary = dict(acceptance.view_counts(view, file_filter)._asdict(), registry=view.registry)
+    return view_object(view_tuple, rows, acceptance=summary, warnings=list(view.warnings), **more)
 
 
 def _mutant_text(mutant):
