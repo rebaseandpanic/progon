@@ -901,6 +901,47 @@ class SummaryAtTheEndTest(RunFlowCase):
         self.assertEqual(len(report["mutation"]["mutants"]), 2)  # the report keeps every mutant
         self.assertFalse([line for line in summary if "calc/core.py" in line])  # no survivor listed
 
+    def test_the_summary_txt_of_a_part_counts_the_other_part_already_finished(self):
+        # the group's last part ends: its summary.txt has the lines of accepting of the whole group, narrowed to it
+        from progon import acceptance, registry
+        from tests.test_acceptance import ORIGINS, Runs, context, mutant
+        repo, profile = Runs(self).repository()
+        run_context = context(profile=str(profile), group="demo-g")
+        mutants = [dict(mutant(n, position={"line": n}), mutatorName="Boundary") for n in (1, 2, 3)]
+        form = acceptance.canonical(mutants[0], run_context, ORIGINS)
+        digest = acceptance.digest_of(form)
+        registry.apply(profile, "demo", cwd=repo, add=[{
+            "id": acceptance.entry_id(digest), "digest": digest, "fingerprint": form,
+            "readable": {"file": "calc/core.py", "line": 3, "source": "v > hi", "replacement": "v >= hi",
+                         "mutator": "Boundary"},
+            "reason": "equivalent", "run": "demo-old", "date": "2026-12-01T09:00:00Z"}])
+        other = self.home / "runs" / "demo-g-p2"
+        other.mkdir()
+        store.write_json(other / "plan.json", dict(PLAN, run_id="demo-g-p2", kind="mutation", adapter="fake",
+                                                   group={"id": "demo-g", "part": 2, "parts": 2},
+                                                   context=run_context))
+        store.write_json(other / acceptance.SNAPSHOT_FILES, ORIGINS)
+        finished = model.new_report({"run_id": "demo-g-p2", "project": "demo", "kind": "mutation"})
+        finished["mutation"] = model.new_mutation("fake", [mutants[2]], model.COMPLETE, "final")
+        model.write_report(other / "report.json", finished)
+        store.write_json(other / "state.json", {"status": "finished", "started": 1700000000, "finished": 1700000060,
+                                                "exit": 0})
+        (self.home / "groups" / "demo-g").mkdir(parents=True)
+        store.write_json(self.home / "groups" / "demo-g" / "group.json", {
+            "group_id": "demo-g", "project": "demo", "kind": "mutation", "adapter": "fake", "created": 1700000000,
+            "parts": [{"part": 1, "run_id": "demo-unit-1", "selection_text": "part 1"},
+                      {"part": 2, "run_id": "demo-g-p2", "selection_text": "part 2"}]})
+        store.write_json(self.run_dir / "plan.json", dict(PLAN, kind="mutation", adapter="fake", options={},
+                                                          selection={"targets": []}, context=run_context,
+                                                          group={"id": "demo-g", "part": 1, "parts": 2}))
+        store.write_json(self.run_dir / acceptance.SNAPSHOT_FILES, ORIGINS)
+        with mock.patch("progon.orchestrate.get_adapter", return_value=FixedMutation(mutants[:2])):
+            self.run_with(FakeServer(self.clock, default_replies()))
+        summary = (self.run_dir / "summary.txt").read_text().splitlines()
+        self.assertEqual(summary[-3:], ["survived 2: to review 1 · accepted 1 · ambiguous 0",
+                                        "1 accepted — reasons: progon show demo-unit-1 --accepted",
+                                        'to accept a survivor: progon accept demo-unit-1 <handle>... --reason "..."'])
+
 
 MUTMUT_META = Path(__file__).parent / "fixtures" / "mutation" / "mutmut-meta-partial" / "acts-3.9.0"
 
