@@ -15,7 +15,8 @@ of a split run is decided in its group), whether that is finished (`readiness`) 
 And the matching of the registry's entries with a run's mutants (`match`): the class of each survivor in the view of
 survivors (to review, accepted, ambiguous), the state of each entry (matched, ambiguous, stale, not in the run), the
 counters of the view (`tally`) and the lines that end it (`tail_lines`). What later runs measured of an entry's
-mutant and which entries are stale are given to `match`: `history` reads the first from the local history of runs.
+mutant and which entries are stale are given to `match`: `history` reads the first from the local history of runs,
+`stale` decides the second.
 """
 
 import calendar
@@ -26,7 +27,7 @@ from collections import Counter, namedtuple
 from pathlib import Path
 
 from . import group as group_module
-from . import model, store
+from . import model, snapshot, store
 from .errors import UsageError
 
 FORMAT = 1  # the form of the canonical fingerprint; another form never matches
@@ -475,3 +476,54 @@ def history(config, project, kind, entries, skip=()):
     marks = {entry_id: UNVERIFIABLE for entry_id in unverifiable}
     marks.update({entry_id: mark for entry_id, (_, mark) in kills.items()})
     return marks
+
+
+def _name_in(tree, dest):
+    """The name inside a source of the snapshot's path `tree`, the source's `dest` taken off; None when `tree` does
+    not lie under `dest`."""
+    dest = "" if dest in (None, "", ".") else dest.strip("/")
+    if not dest:
+        return tree
+    return tree[len(dest) + 1:] if tree.startswith(dest + "/") else None
+
+
+def _gone_from(form, run_context, origins):
+    """Whether the file of the entry's canonical fingerprint `form` is gone from a run in `run_context` with
+    `origins`: the run has the entry's working directory and source (its `dest` and repository), the entry's path in
+    the snapshot is not in the run's snapshot-files.json, and its name in the source (the path without `dest`) is not
+    excluded by that source's `exclude`."""
+    if not isinstance(run_context, dict) or not isinstance(origins, dict):
+        return False
+    if run_context.get("workdir") != form["workdir"]:
+        return False
+    source = next((s for s in run_context.get("sources") or [] if isinstance(s, dict)
+                   and s.get("dest") == form["source"]["dest"] and s.get("repo") == form["source"]["repo"]), None)
+    if source is None:
+        return False
+    tree = form["place"]["tree"]
+    if tree in origins:
+        return False
+    name = _name_in(tree, source.get("dest"))
+    return name is not None and not snapshot.excluded(name, source.get("exclude") or [])
+
+
+def stale(decision, entries, mutant_files, complete):
+    """The ids of the `entries` (none of which a mutant matched) that are stale: only when every condition holds at
+    once. The run, or every part of the group, is a full run (`--full`, no targets); its data is `complete`; the run
+    (each part) has the entry's working directory and source; the entry's file is not in the snapshot of that source
+    (snapshot-files.json) and its name in the source is not excluded; and no mutant of the run is of that file
+    (`mutant_files`: the `file` of every mutant). Anything else is "not in the run": a diff, targets, data that is not
+    complete, a changed or vanished place in a file that is still there, a file the tool gave no mutant of."""
+    if not complete or not full_run(decision):
+        return set()
+    found = contexts(decision)
+    origins = {run_dir: origins_of(run_dir) for _, run_dir in decision.parts}
+    files = set(mutant_files)
+    gone = set()
+    for entry in entries:
+        form = entry.get("fingerprint")
+        if not complete_form(form) or form["file"] in files:
+            continue
+        if all(_gone_from(form, found[run_dir], origins[run_dir]) for _, run_dir in decision.parts):
+            gone.add(entry["id"])
+    return gone

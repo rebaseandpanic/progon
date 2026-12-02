@@ -778,3 +778,64 @@ class GroupHistoryTest(HistoryCase):
             with self.subTest(status=status):
                 self.group("demo-" + status, [("finished", [numbered(1, "Killed")], T0 + 30), (status, [], None)])
                 self.assertEqual(self.marks(accepted), {})
+
+
+class StaleTest(unittest.TestCase):
+    """Row 43: an entry is stale only when every condition holds; one taken away, it is not in the run. The entry's
+    file lies under the source of `dest` app/calc, the working directory is app: neither is empty."""
+
+    GONE = {"app/calc/gone.py": [[1, "gone.py"]]}  # where the file was when it was accepted
+
+    def setUp(self):
+        self.runs = Runs(self)
+        form = acceptance.canonical(mutant(1, file="calc/gone.py", tree="app/calc/gone.py"), context(), self.GONE)
+        self.assertIsNotNone(form)
+        found = acceptance.digest_of(form)
+        self.entry = {"id": acceptance.entry_id(found), "digest": found, "fingerprint": form}
+        self.count = 0
+
+    def stale(self, complete=True, files=("calc/core.py",), origins=None, **changes):
+        self.count += 1
+        run_id = "demo-%d" % self.count
+        self.runs.run(run_id, "finished", [mutant(2)], context(**changes), origins=origins)
+        found = acceptance.stale(acceptance.resolve(self.runs.config, run_id), [self.entry], files, complete)
+        return self.entry["id"] in found
+
+    def sources(self, **changes):
+        return [{"index": 0, "dest": "", "repo": "..", "exclude": []},
+                dict({"index": 1, "dest": "app/calc", "repo": "../../calc", "exclude": []}, **changes)]
+
+    def test_stale_when_every_condition_holds(self):
+        self.assertTrue(self.stale())
+
+    def test_one_condition_taken_away(self):
+        cases = {
+            "a diff (edge 6)": dict(mode="diff"),
+            "targets (edge 6)": dict(mode="targets"),
+            "data not complete (edge 6)": dict(complete=False),
+            "another working directory": dict(workdir="other"),
+            "another repository at the same dest": dict(sources=self.sources(repo="../../other")),
+            "the file still in the snapshot (edge 8)": dict(origins=dict(ORIGINS, **self.GONE)),
+            "the file excluded by its name in the source (edge 9)": dict(sources=self.sources(exclude=["gone.py"])),
+            "the tool gave a mutant of the file (edge 9)": dict(files=("calc/core.py", "calc/gone.py")),
+        }
+        for name, changes in cases.items():
+            with self.subTest(name):
+                self.assertFalse(self.stale(**changes))
+
+    def test_an_exclude_of_the_path_with_its_dest_excludes_nothing(self):
+        # the name in the source is the path without `dest`: a pattern of the whole path names no file of it
+        self.assertTrue(self.stale(sources=self.sources(exclude=["app/calc/gone.py"])))
+
+    def test_a_group_only_when_every_part_was_full(self):
+        for modes, expected in ((("full", "full"), True), (("full", "targets"), False)):
+            with self.subTest(modes=modes):
+                group_id = "demo-g-" + "-".join(modes)
+                self.runs.group(group_id, [("finished", [mutant(2)], mode) for mode in modes])
+                found = acceptance.stale(acceptance.resolve(self.runs.config, group_id), [self.entry],
+                                         ["calc/core.py"], True)
+                self.assertEqual(self.entry["id"] in found, expected)
+
+    def test_a_stale_entry_hides_nothing(self):
+        matching = acceptance.match([("2", "Survived", None)], [self.entry], stale=[self.entry["id"]])
+        self.assertEqual((matching.entries[self.entry["id"]], matching.mutants["2"].cls), ("stale", "review"))

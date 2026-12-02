@@ -1050,6 +1050,14 @@ exit 1. Survivors do not change the exit code: they are listed (`progon show <ru
 --survived`), and no score threshold is applied. Live progress is
 `mutation: <done>/<total> mutants, <n> survived, ~<time> left`.
 
+An accepted survivor's entry (`progon accept`, "Accepting survivors" in `project-setup.md`) that matches no mutant
+of a run is stale only in a full run (`--full` without targets; for a split run, every part) with complete data,
+of the entry's working directory and source, whose snapshot lacks the entry's file while that source's `exclude`
+does not name it (by its name inside the source, without `dest`), and with no mutant of that file. Anything else
+(a diff, targets, incomplete data, a changed place in a file that is still there, a file the tool gave no mutant
+of) is "not in the run": it hides nothing and needs nothing. Stale is not kept: an entry whose file comes back with
+the same place hides its mutant again.
+
 Common `[kind.X.options]`:
 
 | Key | Default | Meaning |
