@@ -2326,6 +2326,16 @@ class MutmutTest(unittest.TestCase):
                    ("calc.core.x_sign__mutmut_2", {"hunk": dict(sign, lines=["        return 9"])}),
                    ("calc.core.x_clamp__mutmut_3", {"hunk": sign}),
                    ("calc.core.x_sign__mutmut_4", {"hunk": dict(sign, new=[""])}),
+                   # hunks not of the helper's form (mutmut_locate.py): no lines, lines or new not text, changed
+                   # empty, of another length, not bools or not changed at an end, no new
+                   ("calc.core.x_sign__mutmut_5", {"hunk": dict(sign, lines=[])}),
+                   ("calc.core.x_sign__mutmut_6", {"hunk": dict(sign, lines=[1])}),
+                   ("calc.core.x_sign__mutmut_7", {"hunk": dict(sign, changed=[])}),
+                   ("calc.core.x_sign__mutmut_8", {"hunk": dict(sign, changed=[True, True])}),
+                   ("calc.core.x_sign__mutmut_9", {"hunk": dict(sign, changed=[1])}),
+                   ("calc.core.x_sign__mutmut_10", {"hunk": dict(sign, changed=[False])}),
+                   ("calc.core.x_sign__mutmut_11", {"hunk": dict(sign, new=[2])}),
+                   ("calc.core.x_sign__mutmut_12", {"hunk": {k: v for k, v in sign.items() if k != "new"}}),
                    ("calc.core.x_sign__mutmut_3", {"hunk": sign})]
         mutation = {"mutants": [{"id": name, "file": "calc/core.py", "mutatorName": "mutmut", "_place": found}
                                 for name, found in mutants]}
@@ -2341,7 +2351,8 @@ class MutmutTest(unittest.TestCase):
         for name, first, line, new, fingerprinted in (
                 ("calc.core.x_f__mutmut_1", 1, "def f(x=1):", "def f(x=2):", True),
                 ("calc.core.xǁBoxǁput__mutmut_1", 7, "        return v + 1", "        return v - 1", True),
-                ("calc.core.x_f__mutmut_2", 10, "LIMIT = 3", "LIMIT = 4", False)):
+                ("calc.core.x_f__mutmut_2", 10, "LIMIT = 3", "LIMIT = 4", False),
+                ("calc.core.x_f__mutmut_3", True, "def f(x=1):", "def f(x=2):", False)):  # a first line not a number
             with self.subTest(name):
                 mutation = {"mutants": [{"id": name, "file": "calc/core.py", "mutatorName": "mutmut", "_place": {
                     "hunk": {"first": first, "lines": [line], "changed": [True], "new": [new]}}}]}
@@ -2811,6 +2822,7 @@ class MtePlaceTest(unittest.TestCase):
                 source=JS_SOURCE.replace("return v;", "return v + 0;")),
             "the tool's text lacks the last line end": mte_document(source=JS_SOURCE[:-1]),
             "an end past the tool's source": mte_document(location={"start": start, "end": {"line": 40, "column": 1}}),
+            "a replacement that is no text (not known)": mte_document(replacement=5),
             "no replacement (not known)": dict(mte_document(), files={"a.js": dict(
                 mte_document()["files"]["a.js"], mutants=[{k: v for k, v in mte_document()["files"]["a.js"]
                                                            ["mutants"][0].items() if k != "replacement"}])}),
@@ -2904,6 +2916,25 @@ class MteColumnsTest(unittest.TestCase):
         from progon.adapters.mutation import UTF8, UTF16
         self.assertIsNone(self.fingerprinted("a.go", GO_LINE + "\n", (1, 28), (1, 44), UTF8))  # inside `é`
         self.assertIsNone(self.fingerprinted("a.js", JS_LINE + "\n", (1, 13), (1, 27), UTF16))  # inside the emoji
+        # a report's text with a lone surrogate (JSON allows "\\ud800"): no column of it is read as one, and the
+        # report's other file keeps its fingerprint
+        from progon.adapters import place
+        from progon.adapters.mutation import mte_fingerprint, mte_mutants
+        (self.root / "c.js").write_text("let v = 1;\n", encoding="utf-8")
+        for columns in (UTF8, UTF16):
+            with self.subTest(columns):
+                document = {"files": {
+                    "b.js": {"source": "a\ud800b = 1;\n", "mutants": [
+                        {"id": "1", "mutatorName": "M", "status": "Survived", "replacement": "2",
+                         "location": {"start": {"line": 1, "column": 9}, "end": {"line": 1, "column": 10}}}]},
+                    "c.js": {"source": "let v = 1;\n", "mutants": [
+                        {"id": "2", "mutatorName": "M", "status": "Survived", "replacement": "2",
+                         "location": {"start": {"line": 1, "column": 9}, "end": {"line": 1, "column": 10}}}]}}}
+                mutation = {"mutants": mte_mutants(document, "r", columns=columns)}
+                mte_fingerprint(mutation, place.Snapshot(str(self.root)))
+                found = {m["id"]: m.get("fingerprint") for m in mutation["mutants"]}
+                self.assertIsNone(found["1"])
+                self.assertEqual((found["2"]["fragment"], found["2"]["replacement"]), ("1", "2"))
 
     def test_an_end_at_the_end_of_the_file(self):
         from progon.adapters.mutation import CHARACTERS, UTF16, UTF8
