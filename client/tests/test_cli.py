@@ -633,7 +633,7 @@ class ShowSurvivedCase(AcceptCase):
         store.write_json(run_dir / "state.json", {"status": "finished", "started": at - 60, "finished": at})
         return run_dir
 
-    def entry_of(self, number, date="2026-12-01T09:00:00Z", **changes):
+    def entry_of(self, number, date="2020-01-01T00:00:00Z", **changes):
         """A registry entry for `mutant(number, **changes)`, as `accept` writes one."""
         from progon import acceptance
         form = acceptance.canonical(self.mutant(number, **changes), self.context(), self.origins())
@@ -1085,6 +1085,96 @@ class SummaryGroupTest(SummaryTailCase):
                 self.assertEqual(lines[-3:], ["survived 2: to review 1 · accepted 1 · ambiguous 0",
                                               "1 accepted — reasons: progon show demo-g --accepted",
                                               self.HINT % "demo-g"])
+
+
+class ShowNewAcceptedTest(ShowSurvivedCase):
+    """Row 60 (US-5, ИНВ-8, ИНВ-12): `--survived --new` on a directory of runs: the classes are those of every
+    survivor, counted before the accepted ones are left out of the text; a kill or timeout a real later run measured
+    is marked in any class; the JSON keeps its arrays, each row with its `acceptance`; a part's id compares with the
+    previous run (`previous_run`), a group's with the previous group (`previous_group`); a group with a lost or
+    unknown part filters nothing."""
+
+    HIDDEN = "accepted survivors are hidden once the run is finished"
+
+    @staticmethod
+    def mutant(number, status="Survived", **changes):
+        """With its own source line: the identity `--new` compares by tells the mutants apart."""
+        return dict(ShowSurvivedCase.mutant(number, status, **changes), sourceLine="line %d" % number)
+
+    def age(self, run_id, seconds):
+        """The run's plan written `seconds` ago: `previous_run` orders runs by it."""
+        stamp = time.time() - seconds
+        os.utime(self.runs.config.runs_dir / run_id / "plan.json", (stamp, stamp))
+
+    def test_a_run_classes_before_hiding_and_kills_in_any_class(self):
+        self.write(self.entry_of(1), self.entry_of(2), self.entry_of(5))
+        self.add_run("demo-k", [self.mutant(5, "Killed")])  # after the entries' date, before the previous run
+        self.add_run("demo-a", [self.mutant(1, "Killed"), self.mutant(2), self.mutant(3, "Killed"),
+                                self.mutant(5, "RuntimeError")])
+        self.add_run("demo-b", [self.mutant(1), self.mutant(2), self.mutant(3), self.mutant(5)])
+        for run_id, seconds in (("demo-k", 300), ("demo-a", 200), ("demo-b", 100)):
+            self.age(run_id, seconds)
+        h = {n: literal_handle(None, n) for n in (1, 2, 3, 5)}
+        lines = self.lines("demo-b", "--survived", "--new")
+        # the counts of every survivor: the accepted 2 is still the one known
+        self.assertEqual(lines[0], "2 new survivor(s) compared with demo-a (4 in total, 1 known, "
+                                   "1 with nothing to compare)")
+        self.assertFalse([line for line in lines if h[2] in line])  # accepted: not listed
+        self.assertTrue(self.line_of(lines, h[1]).endswith(" [killed demo-a]"))  # new, killed by the previous run
+        self.assertTrue(self.line_of(lines, h[3]).endswith("3 Boundary: line 3"))
+        self.assertIn("nothing to compare (1):", lines)
+        self.assertTrue(self.line_of(lines, h[5]).endswith(" [killed demo-k]"))  # nothing to compare, killed earlier
+        self.assertEqual(lines[-3:], ["survived 4: to review 3 · accepted 1 · ambiguous 0",
+                                      "1 accepted — reasons: progon show demo-b --accepted", self.HINT % "demo-b"])
+        document = self.document("demo-b", "--survived", "--new")
+        self.assertEqual(document["compared_with"], "demo-a")
+        self.assertEqual(([m["id"] for m in document["mutants"]], [m["id"] for m in document["known"]],
+                          [m["id"] for m in document["nothing_to_compare"]]), (["1", "3"], ["2"], ["5"]))
+        self.assertEqual(document["known"][0]["acceptance"]["state"], "accepted")
+        self.assertEqual(document["mutants"][0]["acceptance"]["mark"], {"status": "killed", "run": "demo-a"})
+        self.assertEqual(document["nothing_to_compare"][0]["acceptance"]["mark"], {"status": "killed", "run": "demo-k"})
+        self.assertEqual(document["acceptance"]["accepted"], 1)
+
+    def test_a_part_compares_with_the_previous_run_and_a_group_with_the_previous_group(self):
+        self.write(self.entry_of(2))
+        previous = self.group("demo-pg", [("finished", [self.mutant(1, "Killed"), self.mutant(2)]),
+                                          ("finished", [self.mutant(3)])])
+        store.write_json(previous / "group.json", dict(store.read_json(previous / "group.json"),
+                                                       created=time.time() - 1000))
+        self.add_run("demo-s", [self.mutant(1), self.mutant(2, "Killed")])  # a run alone, newer than demo-pg's parts
+        self.group("demo-g", [("finished", [self.mutant(1), self.mutant(2)]), ("finished", [self.mutant(3)])])
+        for run_id, seconds in (("demo-pg-p1", 300), ("demo-pg-p2", 300), ("demo-s", 200), ("demo-g-p1", 100),
+                                ("demo-g-p2", 100)):
+            self.age(run_id, seconds)
+        part = self.document("demo-g-p1", "--survived", "--new")
+        self.assertEqual((part["compared_with"], [m["id"] for m in part["mutants"]], [m["id"] for m in part["known"]]),
+                         ("demo-s", ["2"], ["1"]))
+        self.assertEqual(part["mutants"][0]["acceptance"]["mark"], {"status": "killed", "run": "demo-s"})
+        whole = self.document("demo-g", "--survived", "--new")
+        self.assertEqual((whole["compared_with"], [(m["part"], m["id"]) for m in whole["mutants"]],
+                          [(m["part"], m["id"]) for m in whole["known"]]),
+                         ("demo-pg", [(1, "1")], [(1, "2"), (2, "3")]))
+        self.assertEqual(whole["known"][0]["acceptance"]["mark"], {"status": "killed", "run": "demo-s"})  # known
+        lines = self.lines("demo-g", "--survived", "--new")
+        self.assertTrue(self.line_of(lines, literal_handle(1, 1)))
+        self.assertEqual(lines[-1], self.HINT % "demo-g")
+
+    def test_a_group_with_a_lost_or_unknown_part_filters_nothing(self):
+        self.write(self.entry_of(2))
+        self.group("demo-l", [("finished", [self.mutant(1), self.mutant(2)]), ("lost", [])])
+        line = "%s (part 2 (demo-l-p2) is lost)" % self.HIDDEN
+        for ref in ("demo-l", "demo-l-p1"):
+            with self.subTest(ref=ref):
+                lines = self.lines(ref, "--survived", "--new")
+                self.assertEqual(lines[-1], line)
+                self.assertFalse([l for l in lines if literal_handle(1, 1) in l or literal_handle(1, 2) in l])
+                self.assertEqual(len([l for l in lines if "Boundary: line 2" in l]), 1)  # the accepted one listed
+                document = self.document(ref, "--survived", "--new")
+                self.assertEqual(document["warnings"], [line])
+                self.assertNotIn("acceptance", document)
+        self.group("demo-u", [("finished", [self.mutant(1), self.mutant(2)]), ("unknown", [])])
+        code, out, _ = self.show("demo-u", "--survived", "--new")
+        self.assertEqual((code, out), (EXIT_USAGE, ""))  # a group not ended is not compared, nothing filtered
 
 
 class AcceptTest(AcceptCase):

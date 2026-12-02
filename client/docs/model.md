@@ -253,7 +253,11 @@ For a finished run, or a group whose parts are all `finished`, `--survived --jso
 {survived, review, accepted, ambiguous, no_coverage, stale, registry}`, the counters of the text and the registry's
 path (null when the filter is off for a run without a usable context), and `warnings`, the lines that say why
 accepted survivors are not hidden; nothing is printed before the JSON. A part's id of such a group gives the part's
-object with the group's handles and classes (a twin in another part is `ambiguous`). While the run, or a part of the
+object with the group's handles and classes (a twin in another part is `ambiguous`). `--survived --new --json` keeps
+`mutants` (the new ones), `known` and `nothing_to_compare` as they were, their classes counted over every survivor
+(accepted ones included) against the same earlier run (`previous_run` for a run or a part, the previous group for a
+group), and adds `acceptance` to each row and to the object, with `warnings`; its text leaves the accepted ones out
+of the lists, not out of the counts, and marks `killed <run>` / `timeout <run>` in any class. While the run, or a part of the
 group, is running, `lost` or `unknown`, nothing is filtered: the object is as before with only `warnings`, one line
 that accepted survivors are hidden once it is finished, naming what is not; the text ends with that line.
 

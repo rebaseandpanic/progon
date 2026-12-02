@@ -457,7 +457,8 @@ class SurvivorViewTest(unittest.TestCase):
         lines = survivor_lines(current, compared=compared, previous_id="demo-1")
         self.assertEqual(lines[0], "1 new survivor(s) compared with demo-1 (2 in total, 1 known, "
                                    "0 with nothing to compare)")
-        self.assertEqual(lines[1:], ["pkg/b.go: 1 survived", '  3 Remove: return x -> "{}"'])
+        self.assertEqual((len(lines), lines[1]), (3, "pkg/b.go: 1 survived"))
+        self.assertEqual(survivor_fields(lines[2]), ("3", "Remove", "return x", '"{}"'))
 
 
 def survivor_fields(line):

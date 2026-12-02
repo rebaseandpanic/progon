@@ -574,16 +574,36 @@ def _show_survivors(config, run_dir, report, selector, as_json):
             # the earlier report is only what the comparison needs: the current survivors are still shown, none of
             # them compared
             unavailable = " ".join(str(exc).split()) or type(exc).__name__
+    # the classes of every survivor; then, for a finished run (or a part of a finished group), the accepted ones
+    # are not listed
     compared = compare_survivors(rows, previous)
+    accepted = _survivors_view(config, run_dir, report)
+    hidden = accepted.unfinished is not None if accepted is not None else False
     if as_json:
+        if accepted is not None and not hidden:
+            from .summary import accepted_new_object
+            _emit(json.dumps(accepted_new_object(view, accepted, compared, file_filter, compared_with=previous_id,
+                                                 comparison_unavailable=unavailable), indent=1, ensure_ascii=False))
+            return 0
+        more = {"warnings": [_unfinished_text(accepted)]} if hidden else {}
         _emit(json.dumps(view_object(view, compared[NEW], compared_with=previous_id, known=compared[KNOWN],
                                      nothing_to_compare=compared[NOTHING_TO_COMPARE],
-                                     comparison_unavailable=unavailable), indent=1, ensure_ascii=False))
+                                     comparison_unavailable=unavailable, **more), indent=1, ensure_ascii=False))
         return 0
     against = "%s (its report cannot be read: %s)" % (previous_id, unavailable) if unavailable else previous_id
-    for line in survivor_lines(report, file_filter, compared, against):
+    if accepted is not None and not hidden:
+        lines = survivor_lines(report, file_filter, compared, against, accepted, run_dir.name)
+    else:
+        lines = survivor_lines(report, file_filter, compared, against)
+        lines += [_unfinished_text(accepted)] if hidden else []
+    for line in lines:
         _emit(line)
     return 0
+
+
+def _unfinished_text(view):
+    from .acceptance import unfinished_line
+    return unfinished_line(view)
 
 
 def _show_timeouts(mutation, selector, as_json, view=None):
@@ -766,9 +786,10 @@ def _show_group(config, group_dir, selector, as_json):
         aggregate = group.counts(parts)
         view = (aggregate["completeness"], None, aggregate["done"], aggregate["plan_size"])
         merged = group.merged_mutation(parts)
+        from . import acceptance
+        accepted = _group_view(config, acceptance.resolve(config, info["group_id"]))
+        hidden = acceptance.unfinished_line(accepted) if accepted.unfinished is not None else None
         if not only_new:
-            from . import acceptance
-            accepted = _group_view(config, acceptance.resolve(config, info["group_id"]))
             if accepted.unfinished is None:
                 from .summary import accepted_survivor_lines, accepted_view_object
                 if as_json:
@@ -783,7 +804,6 @@ def _show_group(config, group_dir, selector, as_json):
                         info["group_id"], file_filter, show_all):
                     _emit(line)
                 return 0
-            hidden = acceptance.unfinished_line(accepted)
         if only_new:
             # the parts together against the previous group of the project and kind whose parts have all ended
             if running:
@@ -795,15 +815,26 @@ def _show_group(config, group_dir, selector, as_json):
                 previous_id, previous_parts = found
                 previous = {"mutation": group.merged_mutation(previous_parts)}
             rows = [r for r in rows if not r.get("running")]
+            # the classes of every survivor; then, when every part is finished, the accepted ones are not listed
             compared = compare_survivors(rows, previous)
             if as_json:
+                if hidden is None:
+                    from .summary import accepted_new_object
+                    _emit(json.dumps(accepted_new_object(view, accepted, compared, file_filter,
+                                                         group_id=info["group_id"], parts=group.part_rows(parts),
+                                                         compared_with=previous_id), indent=1, ensure_ascii=False))
+                    return 0
                 _emit(json.dumps(view_object(view, compared[NEW], group_id=info["group_id"],
                                              parts=group.part_rows(parts), compared_with=previous_id,
-                                             known=compared[KNOWN], nothing_to_compare=compared[NOTHING_TO_COMPARE]),
-                                 indent=1))
+                                             known=compared[KNOWN], nothing_to_compare=compared[NOTHING_TO_COMPARE],
+                                             warnings=[hidden]), indent=1))
                 return 0
-            for line in survivor_lines({"mutation": merged or {"mutants": [], "completeness": aggregate["completeness"]}},
-                                       file_filter, compared, previous_id):
+            merged_report = {"mutation": merged or {"mutants": [], "completeness": aggregate["completeness"]}}
+            if hidden is None:
+                lines = survivor_lines(merged_report, file_filter, compared, previous_id, accepted, info["group_id"])
+            else:
+                lines = survivor_lines(merged_report, file_filter, compared, previous_id) + [hidden]
+            for line in lines:
                 _emit(line)
             return 0
         if not running and not as_json:

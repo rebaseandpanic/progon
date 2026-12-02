@@ -677,9 +677,12 @@ def _by_file_lines(rows, text=None):
     return lines
 
 
-def survivor_lines(report, file_filter=None, compared=None, previous_id=None):
+def survivor_lines(report, file_filter=None, compared=None, previous_id=None, view=None, run=None):
     """Survivors grouped by file. Data that is not complete says so first, and an empty list then is not "no
-    survivors". `compared` (compare_survivors, for --new): the new ones, then those with nothing to compare."""
+    survivors". `compared` (compare_survivors, for --new): the new ones, then those with nothing to compare; with the
+    `view` of survivors of a finished run or group (acceptance.survivors_view) and its id `run`, the classes stay
+    those of every survivor, but the accepted ones are not listed, each listed one has its handle and marks (a kill
+    or timeout in any class), and the lines that end the view follow."""
     if not report.get("mutation"):
         return ["no mutation results in this run"]
     completeness, reason, _, _ = mutation_view(report["mutation"])
@@ -690,11 +693,27 @@ def survivor_lines(report, file_filter=None, compared=None, previous_id=None):
         against = previous_id or "no earlier finished run"
         lines.append("%d new survivor(s) compared with %s (%d in total, %d known, %d with nothing to compare)"
                      % (len(compared[NEW]), against, len(rows), len(compared[KNOWN]), len(compared[NOTHING_TO_COMPARE])))
-        lines += _by_file_lines(compared[NEW])
-        if compared[NOTHING_TO_COMPARE]:
+        if view is None:
+            lines += _by_file_lines(compared[NEW])
+            if compared[NOTHING_TO_COMPARE]:
+                lines.append("nothing to compare (%d):" % len(compared[NOTHING_TO_COMPARE]))
+                lines += _by_file_lines(compared[NOTHING_TO_COMPARE])
+            return lines
+        from . import acceptance
+        look = _view_lookup(view)
+
+        def text(mutant):
+            handle, verdict = look(mutant)
+            return "  %s %s%s" % (handle, _mutant_text(mutant).lstrip(), _acceptance_note(verdict, False))
+
+        def shown(rows):
+            return [row for row in rows if (look(row)[1] is None or look(row)[1].cls != acceptance.ACCEPTED)]
+        lines += _by_file_lines(shown(compared[NEW]), text)
+        if shown(compared[NOTHING_TO_COMPARE]):
             lines.append("nothing to compare (%d):" % len(compared[NOTHING_TO_COMPARE]))
-            lines += _by_file_lines(compared[NOTHING_TO_COMPARE])
-        return lines
+            lines += _by_file_lines(shown(compared[NOTHING_TO_COMPARE]), text)
+        return lines + acceptance.tail_lines(run, acceptance.view_counts(view, file_filter), completeness,
+                                             view.warnings)
     if not rows:
         return lines if header else ["no survivors" + (" in files matching %r" % file_filter if file_filter else "")]
     return lines + _by_file_lines(rows)
@@ -752,6 +771,29 @@ def accepted_survivor_lines(report, view, run, file_filter=None, show_all=False)
     elif not header and not counts.survived and not counts.no_coverage:
         lines.append("no survivors" + (" in files matching %r" % file_filter if file_filter else ""))
     return lines + acceptance.tail_lines(run, counts, completeness, view.warnings, view.unfinished)
+
+
+def _view_lookup(view):
+    """(handle, verdict or None) of a mutant record as a view of survivors lists it: by its `part` (a group's
+    records) or the view's own part (a run, a part's projection) and its id."""
+    own = view.rows[0][0][0] if view.rows else None
+    found = {(key[0], mutant["id"]): (view.handles[key], view.matching.mutants.get(key))
+             for key, _, mutant, _ in view.rows}
+    return lambda record: found.get((record.get("part", own), record["id"]), (None, None))
+
+
+def accepted_new_object(view_tuple, view, compared, file_filter=None, **more):
+    """`show <run|group> --survived --new --json` of a finished run or group: the arrays of before, every survivor in
+    its class (accepted ones too), each with its `acceptance`; the view's `acceptance` and `warnings`."""
+    from . import acceptance
+    look = _view_lookup(view)
+
+    def rows(found):
+        return [dict(row, acceptance=_row_acceptance(*look(row))) for row in found]
+    summary = dict(acceptance.view_counts(view, file_filter)._asdict(), registry=view.registry)
+    return view_object(view_tuple, rows(compared[NEW]), known=rows(compared[KNOWN]),
+                       nothing_to_compare=rows(compared[NOTHING_TO_COMPARE]), acceptance=summary,
+                       warnings=list(view.warnings), **more)
 
 
 def _row_acceptance(handle, verdict):
