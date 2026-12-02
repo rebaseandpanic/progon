@@ -695,7 +695,8 @@ class ShowSurvivedTest(ShowSurvivedCase):
                                       "1 accepted — reasons: progon show demo-b --accepted", self.HINT % "demo-b"])
         # a later run with a mutant of calc/core.py without a fingerprint: the accepted one is marked, so listed; a
         # kill still wins over it
-        self.add_run("demo-u", [{key: value for key, value in self.mutant(9).items() if key != "fingerprint"}])
+        self.finish_at(self.add_run("demo-u", [{key: value for key, value in self.mutant(9).items()
+                                                if key != "fingerprint"}]), time.time() + 3600)
         lines = self.lines("demo-b", "--survived")
         self.assertEqual(self.line_of(lines, h[1]), "  %s 3 Boundary [history unverifiable]" % h[1])
         self.assertEqual(self.line_of(lines, h[3]), "  %s 3 Boundary [killed demo-k]" % h[3])
