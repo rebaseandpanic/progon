@@ -1289,10 +1289,15 @@ class ShowNewAcceptedTest(ShowSurvivedCase):
         self.group("demo-u", [("finished", [self.mutant(1), self.mutant(2)]), ("unknown", [])])
         code, out, _ = self.show("demo-u", "--survived", "--new")
         self.assertEqual((code, out), (EXIT_USAGE, ""))  # a group not ended is not compared, nothing filtered
+        line = "%s (part 2 (demo-u-p2) is unknown)" % self.HIDDEN
         lines = self.lines("demo-u-p1", "--survived", "--new")  # its finished part: compared, nothing filtered
-        self.assertEqual(lines[-1], "%s (part 2 (demo-u-p2) is unknown)" % self.HIDDEN)
-        self.assertEqual(len([l for l in lines if "Boundary: line 2" in l]), 1)  # the accepted one listed
-        self.assertFalse([l for l in lines if literal_handle(1, 2) in l])
+        self.assertEqual(lines[-1], line)
+        self.assertFalse([l for l in lines if literal_handle(1, 1) in l or literal_handle(1, 2) in l])
+        document = self.document("demo-u-p1", "--survived", "--new")
+        self.assertEqual(document["warnings"], [line])
+        self.assertNotIn("acceptance", document)
+        self.assertEqual(sorted(m["id"] for m in document["mutants"] + document["known"]
+                                + document["nothing_to_compare"]), ["1", "2"])  # the accepted 2 among them
 
 
 class ShowAcceptedTest(SummaryTailCase):
