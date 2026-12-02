@@ -354,8 +354,8 @@ to accept a survivor: progon accept <run> <handle>... --reason "..."
 
 `--all` lists the accepted ones too, with their state; `[ambiguous]` marks mutants that share one entry's fingerprint
 (none can be accepted alone). `progon show <run> --accepted [<file>] [--all]` prints the registry's path and each
-entry the run decides on (`matched`, `ambiguous`, `stale`: its file gone from a full run; `--all` adds those `not in
-run`), with its id, reason and the `progon accept <run> --drop <id>` that takes it back. The summary of a finished
+entry the run decides on (`matched`, `ambiguous`, `stale`: its file gone from a full run with complete data whose
+report, each part's, carries fingerprints; `--all` adds those `not in run`), with its id, reason and the `progon accept <run> --drop <id>` that takes it back. The summary of a finished
 run (as it ends, and in `show`, `wait` and `status`, counted again from the registry) ends with the same counters and
 hints, listing no survivor; its verdict and score never depend on the registry. Two exceptions: mutations that never
 ran (the tool's initial test run failed) give no counters and no hints, and data `counter` or `none` (of the group, or

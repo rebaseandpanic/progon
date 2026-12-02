@@ -1495,6 +1495,17 @@ class ShowAcceptedTest(SummaryTailCase):
                 self.assertTrue(self.entry_lines(everything, self.ids["gone"])[0].startswith(
                     "%s %s: calc/gone.py:3 " % (self.ids["gone"], state)))
 
+    def test_a_file_whose_mutants_are_only_ignored_is_not_stale(self):
+        # the tool gave a mutant of the file, Ignored: the file is in the run, so its entry is not in it, not stale
+        ignored = self.mutant(9, "Ignored", file="calc/gone.py", tree="app/calc/gone.py")
+        self.add_run("demo-g", [self.mutant(2), self.mutant(3), ignored])
+        self.add_run("demo-f", [self.mutant(2), self.mutant(3)])  # the control: no mutant of the file at all
+        for run_id, state in (("demo-g", "not in run"), ("demo-f", "stale")):
+            with self.subTest(run=run_id):
+                [row] = [row for row in self.document(run_id, "--accepted", "--all")["entries"]
+                         if row["id"] == self.ids["gone"]]
+                self.assertEqual(row["state"], state)
+
     def test_the_text_shows_the_lines_without_their_indentation(self):
         entry = self.entry_of(7)
         self.write(dict(entry, readable=dict(entry["readable"], source="        v > hi", replacement="        v >= hi")))
