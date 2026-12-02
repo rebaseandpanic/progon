@@ -1019,6 +1019,15 @@ class ShowSurvivedGroupTest(ShowSurvivedCase):
         self.assertEqual(document["acceptance"]["accepted"], 1)
         # every part has its mutation result: none is named as without one
         self.assertFalse([line for line in self.lines("demo-g", "--survived") if "no mutation result" in line])
+        # a finished part without a mutation result is named by its number and id; the other part's rows stand
+        self.group("demo-e", [("finished", [self.mutant(1), self.mutant(2)]), ("finished", [self.mutant(3)])])
+        report_file = self.runs.config.runs_dir / "demo-e-p2" / "report.json"
+        report = model.read_report(report_file)
+        del report["mutation"]
+        model.write_report(report_file, report)
+        lines = self.lines("demo-e", "--survived")
+        self.assertTrue([line for line in lines if line.startswith("part 2 demo-e-p2: no mutation result")], lines)
+        self.line_of(lines, literal_handle(1, 2))
         # `--survived [<file>]` narrows a group's list and JSON to that file; `--all` lists the accepted one too
         self.group("demo-f", [("finished", [self.mutant(1), self.mutant(2, file="calc/io.py")]),
                               ("finished", [self.mutant(3)])])
