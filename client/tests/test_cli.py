@@ -511,6 +511,12 @@ def literal_handle(part, mutant_id):
     return hashlib.sha256(("%s\0%s" % ("" if part is None else part, mutant_id)).encode()).hexdigest()[:6]
 
 
+def why_of(err, what):
+    """The why of the one refusal of `what` in the stderr `err` of a refused accept: `  <what>: <code>: <why>`."""
+    [found] = [line.split(": ", 2)[2] for line in err.splitlines() if line.startswith("  %s: " % what)]
+    return found
+
+
 def literal_digest(number):
     """The digest of AcceptCase.mutant(number) in AcceptCase.context(), written out from the spec's canonical form:
     the run's kind, tool and working directory, the file, its source (snapshot-files.json: source 0, dest "", repo
@@ -2232,6 +2238,12 @@ class AcceptRefusalTest(AcceptCase):
         for handles, problems in cases:
             with self.subTest(handles=handles):
                 self.refused(["demo-r", *handles, "--reason", "equivalent"], problems)
+        with self.subTest("the why of a repeated handle and of one not survived"):
+            err = self.refused(["demo-r", h[1], h[1], h[2], h[3], "--reason", "equivalent"],
+                               [(h[1], "repeated"), (h[2], "not-survived"), (h[3], "not-survived")])
+            self.assertIn("named 2 times", why_of(err, h[1]))
+            self.assertIn("Killed", why_of(err, h[2]))  # the status the mutant has
+            self.assertIn("NoCoverage", why_of(err, h[3]))
         with self.subTest("a mix: two valid handles and one refused, nothing accepted"):
             self.add_run("demo-m", [self.mutant(11), self.mutant(12), self.mutant(13, "Killed")])
             valid = [self.handle("demo-m", "demo-m", 11), self.handle("demo-m", "demo-m", 12)]
@@ -2525,7 +2537,17 @@ class DropRefusalTest(DropCase):
             with self.subTest(targets=targets):
                 err = self.refused(["demo-r", "--drop", *targets], problems)
                 self.assertIn("nothing dropped", err)
-        with self.subTest("an option among the targets is a usage error"):
+        with self.subTest("every argument checked before the write: three unknown ones, each named"):
+            # a survivor no entry accepts, an entry id the registry does not hold, a handle of no mutant
+            self.refused(["demo-r", "--drop", h[3], nowhere, "abcdefabcdef"],
+                         [(h[3], "unknown"), (nowhere, "unknown"), ("abcdefabcdef", "unknown")])
+        with self.subTest("the why of a repeated argument names the other or the count"):
+            err = self.refused(["demo-r", "--drop", h[1], self.entry_id(1)],
+                               [(h[1], "repeated"), (self.entry_id(1), "repeated")])
+            self.assertIn(self.entry_id(1), why_of(err, h[1]))  # the entry the handle names
+            self.assertIn(h[1], why_of(err, self.entry_id(1)))  # the other argument that names it
+            err = self.refused(["demo-r", "--drop", h[1], h[1]], [(h[1], "repeated")])
+            self.assertIn("named 2 times", why_of(err, h[1]))
             self.refused(["demo-r", "--drop", h[1], "--bogus"], [])
 
     def test_a_run_or_group_that_is_not_finished(self):
