@@ -355,7 +355,12 @@ to accept a survivor: progon accept <run> <handle>... --reason "..."
 `--all` lists the accepted ones too, with their state; `[ambiguous]` marks mutants that share one entry's fingerprint
 (none can be accepted alone). `progon show <run> --accepted [<file>] [--all]` prints the registry's path and each
 entry the run decides on (`matched`, `ambiguous`, `stale`: its file gone from a full run; `--all` adds those `not in
-run`), with its id, reason and the `progon accept <run> --drop <id>` that takes it back. A run of a client before accepting, a registry that cannot be read and a profile that
+run`), with its id, reason and the `progon accept <run> --drop <id>` that takes it back. The summary of a finished
+run (as it ends, and in `show`, `wait` and `status`, counted again from the registry) ends with the same counters and
+hints, listing no survivor; its verdict and score never depend on the registry. `--survived --new` counts its
+classes over every survivor as before, then lists the new ones and those with nothing to compare without the accepted
+ones, and a known one only when a later run killed or timed it out. Until every part of a split run is finished,
+nothing is hidden and one line names the part that is not. A run of a client before accepting, a registry that cannot be read and a profile that
 is gone hide nothing: a line before the counters says why, with the path.
 
 A handle names one mutant of the run: at least six hex digits of the sha256 of its part number (empty for a run
