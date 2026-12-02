@@ -973,6 +973,18 @@ class ShowSurvivedGroupTest(ShowSurvivedCase):
                          ("demo-g", ["demo-g-p1", "demo-g-p2"]))
         self.assertEqual([(m["part"], m["id"]) for m in document["mutants"]], [(1, "1"), (1, "2"), (2, "3")])
         self.assertEqual(document["acceptance"]["accepted"], 1)
+        # every part has its mutation result: none is named as without one
+        self.assertFalse([line for line in self.lines("demo-g", "--survived") if "no mutation result" in line])
+        # `--survived [<file>]` narrows a group's list and JSON to that file; `--all` lists the accepted one too
+        self.group("demo-f", [("finished", [self.mutant(1), self.mutant(2, file="calc/io.py")]),
+                              ("finished", [self.mutant(3)])])
+        narrowed = self.lines("demo-f", "--survived", "io.py")
+        self.line_of(narrowed, literal_handle(1, 2))
+        self.assertFalse([line for line in narrowed if "calc/core.py" in line], narrowed)
+        document = self.document("demo-f", "--survived", "io.py")
+        self.assertEqual([(m["part"], m["id"]) for m in document["mutants"]], [(1, "2")])
+        everything = self.lines("demo-f", "--survived", "--all")
+        self.assertTrue(self.line_of(everything, literal_handle(1, 1)).endswith(" [accepted]"), everything)
         # the group shown is no history of itself: its own mutant of the file without a fingerprint marks nothing
         bare = {key: value for key, value in self.mutant(9).items() if key != "fingerprint"}
         self.group("demo-h", [("finished", [self.mutant(1), bare]), ("finished", [self.mutant(3)])])
