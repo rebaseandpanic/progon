@@ -155,6 +155,19 @@ class FingerprintOfAMutantTest(unittest.TestCase):
         clamp = next(m["fingerprint"] for m in survivors if m["location"]["start"]["line"] == 4)
         self.assertEqual((clamp["area"]["path"], clamp["fragment"], clamp["replacement"], clamp["position"]),
                          ([], "    if v > hi:", "    if v >= hi:", {"line": 3, "whole_lines": True}))
+        self.assertEqual((over["scope"], clamp["scope"]), ("over", "clamp"))  # Cosmic Ray's definition_name
+
+    def test_the_scope_of_the_session_is_the_dumps(self):
+        from progon.adapters.cosmic_ray import read_session
+        dumped, _ = parse_dump(FIXTURES / "cosmic-ray" / "dump.jsonl", "lib/")
+        kept, _ = read_session(FIXTURES / "cosmic-ray" / "cosmic-ray-session.sqlite", "lib/")
+        snapshot = self.snapshot()
+        scopes = [{m["id"]: m["fingerprint"]["scope"] for m in self.fingerprinted(mutants, snapshot)
+                   if "fingerprint" in m} for mutants in (dumped, kept)]
+        common = set(scopes[0]) & set(scopes[1])
+        self.assertTrue(common)
+        self.assertEqual({j: scopes[0][j] for j in common}, {j: scopes[1][j] for j in common})
+        self.assertEqual(set(scopes[1].values()), {"clamp", "sign", "countdown", "over"})
 
     def test_a_removed_line_is_an_empty_replacement_and_an_empty_line_in_its_place_has_none(self):
         snapshot = self.snapshot()

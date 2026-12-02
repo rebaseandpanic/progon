@@ -2142,6 +2142,8 @@ class MutmutTest(unittest.TestCase):
                 clamp = by_id["calc.core.x_clamp__mutmut_2"]
                 self.assertEqual((clamp["area"]["path"], clamp["fragment"], clamp["position"]),
                                  ([], "    if v > hi:", {"line": 3, "whole_lines": True}))
+                # the tool's scope: mutmut's own name of the function
+                self.assertEqual((over["scope"], clamp["scope"]), ("calc.core.xǁMeterǁover", "calc.core.x_clamp"))
 
     def test_mutmut_38_places_come_from_its_diffs(self):
         # mutmut 3.8 keeps no spans: every line from the diff, through its own function in one process.

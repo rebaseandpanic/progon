@@ -41,7 +41,8 @@ When that diff is one hunk that changes one stretch of lines, `collect` leaves t
 original lines from the first changed one to the last, which of them change, the new lines), and
 `fingerprint` builds the fingerprint from the snapshot with the area of the Python function the mutation's
 `start_pos` lies in (a module-level mutation: the file), the module path read from the snapshot's root as
-the report's `workdir_prefix` makes it.
+the report's `workdir_prefix` makes it, and Cosmic Ray's own scope of the mutation (`definition_name`, of the dump
+and of the session alike) when it names one.
 """
 
 import fnmatch
@@ -346,7 +347,7 @@ class CosmicRayAdapter(MutationAdapter):
             if hunk["new"] == [""]:
                 continue  # one empty line in their place: as a replacement "" it would read as their removal
             made = place.fingerprint(root, mutant["file"], place.Hunk(changed), "\n".join(hunk["new"]),
-                                     mutant["mutatorName"], python=True)
+                                     mutant["mutatorName"], scope=mutant["_place"].get("scope"), python=True)
             if made is not None:
                 mutant["fingerprint"] = made
 
@@ -688,14 +689,19 @@ def read_session(path, prefix=""):
         try:
             connection = sqlite3.connect(copy)
             try:
+                columns_of = {}
                 for table, columns in SESSION_SCHEMA.items():
                     found = {row[1] for row in connection.execute("PRAGMA table_info(%s)" % table)}
                     if not columns <= found:
                         raise SessionError("the session is not of a schema progon reads (%s: %s)" % (
                             table, ", ".join(sorted(columns - found)) if found else "no such table"))
+                    columns_of[table] = found
+                # the mutation's scope, as the dump has it, when the session keeps it
+                scope = "s.definition_name" if "definition_name" in columns_of["mutation_specs"] else "NULL"
                 rows = connection.execute(
                     "SELECT w.job_id, s.module_path, s.operator_name, s.operator_args, s.start_pos_row, "
-                    "s.start_pos_col, r.worker_outcome, r.test_outcome, r.output, r.diff FROM work_items w "
+                    "s.start_pos_col, r.worker_outcome, r.test_outcome, r.output, r.diff, " + scope + " "
+                    "FROM work_items w "
                     "LEFT JOIN mutation_specs s ON s.job_id = w.job_id "
                     "LEFT JOIN work_results r ON r.job_id = w.job_id ORDER BY w.rowid").fetchall()
             finally:
@@ -704,7 +710,7 @@ def read_session(path, prefix=""):
             raise SessionError("the session cannot be read: %s" % exc) from None
     mutants = []
     filtered = 0
-    for job_id, module, operator, args, row, column, worker, test, output, diff in rows:
+    for job_id, module, operator, args, row, column, worker, test, output, diff, definition in rows:
         try:
             args = json.loads(args) if isinstance(args, str) else args
         except ValueError:
@@ -713,7 +719,8 @@ def read_session(path, prefix=""):
             "worker_outcome": worker.lower().replace("_", "-"), "test_outcome": (test or "").lower() or None,
             "output": output, "diff": diff}
         item = {"job_id": job_id, "mutations": [] if module is None else [
-            {"module_path": module, "operator_name": operator, "operator_args": args, "start_pos": [row, column]}]}
+            {"module_path": module, "operator_name": operator, "operator_args": args, "start_pos": [row, column],
+             "definition_name": definition}]}
         found, skipped = _item_mutants(item, result, prefix)
         mutants += found
         filtered += skipped
@@ -753,7 +760,8 @@ def _item_mutants(item, result, prefix):
             column + 1 if column is not None else None, replacement, reason,
             source_line=original)  # of every mutant: a survivor is matched by it across runs
         if hunk is not None:
-            mutant["_place"] = {"hunk": hunk}
+            scope = mutation.get("definition_name")
+            mutant["_place"] = {"hunk": hunk, "scope": scope if isinstance(scope, str) and scope else None}
         mutants.append(mutant)
     return mutants, 0
 

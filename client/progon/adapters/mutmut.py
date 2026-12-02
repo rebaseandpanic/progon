@@ -36,8 +36,10 @@ only its name tells, is named in a note.
 The same helper gives every measured mutant, killed ones included, the hunk of
 its diff (the original lines from the first changed one to the last, which of
 them change, and the new lines), the material of its fingerprint: `collect`
-leaves it as `_place`, and `fingerprint` builds the fingerprint from the
-snapshot with the area of the Python function the hunk lies in, and its path.
+leaves it as `_place`, with mutmut's own name of the mutated function as the
+tool's scope (`calc.core.xǁMeterǁover`), and `fingerprint` builds the
+fingerprint from the snapshot with the area of the Python function the hunk
+lies in, and its path.
 The column is not used (mutmut 3.8 has none).
 
 A run that dies before `mutmut results` leaves mutmut's own per-file data, `mutants/<file>.meta`, in the run's
@@ -256,8 +258,10 @@ class MutmutAdapter(MutationAdapter):
                 continue
             if hunk["new"] == [""]:
                 continue  # one empty line in their place: as a replacement "" it would read as their removal
+            scope = mutant["_place"].get("scope")
             made = place.fingerprint(snapshot, mutant["file"], place.Hunk(changed), "\n".join(hunk["new"]),
-                                     mutant["mutatorName"], python=True)
+                                     mutant["mutatorName"], scope=scope if isinstance(scope, str) else None,
+                                     python=True)
             if made is not None:
                 mutant["fingerprint"] = made
 
@@ -316,7 +320,8 @@ class MutmutAdapter(MutationAdapter):
                                       source_line=info.get("source"),
                                       pending_reason="result lost" if (mapped or "Pending") == "Pending" else None)
             if isinstance(info.get("hunk"), dict) and info.get("file"):
-                mutant["_place"] = {"hunk": info["hunk"]}
+                # mutmut's own name of the mutated function (`calc.core.xǁMeterǁover`): the tool's scope
+                mutant["_place"] = {"hunk": info["hunk"], "scope": name.rsplit("__mutmut_", 1)[0]}
             if status == "segfault":
                 # a test process ended by a signal: which one, only mutmut's .meta says
                 codes = meta_codes(report_dir, export) if codes is None else codes
