@@ -109,7 +109,8 @@ The client's version and build, its protocol, and how it is installed (pyz, pack
 COMMANDS = """\
   progon <project> <kind> [options] [narrowing...]   run a kind of tests on the VMs (progon --help: options)
   progon check <project> <kind> [narrowing...]       validate the profile, no VM contact
-  progon show <run> [<test> | --failed | --infra | --skipped | --survived] [--json]   details of a run
+  progon show <run> [<test> | --failed | --infra | --skipped | --survived [--all] | --accepted [--all]] [--json]
+                                                     details of a run; --accepted: its accepted survivors' reasons
   progon status <run>    progon wait <run>... | --all    progon cancel <run>    progon list
   progon update          progon version
   progon <command> --help, progon help <command>     one command's arguments (e.g. progon help wait)"""
