@@ -102,8 +102,16 @@ the profile.
 6. `progon accept <run> --drop <entry id>`: the entry is gone from the registry; `show <run> --survived` lists the
    survivor again, as in step 2.
 7. The refusals exit 64, name each refused argument with its code ([model.md](model.md), "Accepting survivors")
-   and change nothing (`git diff` empty after each): the same handle twice in one command, a handle of a killed
-   mutant, `--reason ""`, a run not finished (started with `--detach` and asked at once).
+   and change nothing (`git diff` empty after each):
+   - the same handle twice in one command (`repeated`);
+   - a handle of a mutant that is not `Survived` (`not-survived`): the view of survivors of the finished run lists
+     `NoCoverage` mutants with their handles too (a killed one has no handle to name); targets whose run leaves no
+     `NoCoverage` mutant need others that do (the counters say `no coverage C`);
+   - `--reason ""` (`no-reason`);
+   - a run not finished (`not-finished`): start one with `--background`, write down the run id it prints, and accept
+     any handle against the new id while `progon status <id>` says it is `starting` or `running`: the one refused
+     argument is `run`, before any handle is looked at; an attempt made after the run has finished does not count,
+     and is made again with a new run.
 
 ### Parallel accepts
 
