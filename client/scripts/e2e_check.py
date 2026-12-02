@@ -784,8 +784,10 @@ def _compare_mutants(row, report):
 
 def _compare_fingerprinted(wanted, mutants):
     """`fingerprinted`: the number of Survived mutants with a whole fingerprint within `survived` (a number, or
-    {min, max}; at least one when not given), and a Killed mutant with one on each of `killed_lines`."""
+    {min, max}; at least one when not given), and a Killed mutant with one on each of `killed_lines`; each mutant
+    counted once, by its outcome (model.outcomes: the last record with a result)."""
     problems = []
+    mutants = model.outcomes(mutants)
     with_one = [m for m in mutants if acceptance.complete_place(m.get("fingerprint"))]
     survived = [m for m in with_one if m.get("status") == "Survived"]
     bound = wanted.get("survived", {"min": 1})
