@@ -1135,6 +1135,14 @@ class ShowSurvivedLiveTest(ShowSurvivedCase):
         self.assertEqual((document["completeness"], document["running"], document["as_of"]),
                          ("partial", True, self.LIVE["updated"]))
         self.assertIs(document["running"], True)
+        # the run finishes between the read of its live state and the check of whether it is finished: the live
+        # rows as read, and no line naming a state that is not finished
+        with mock.patch("progon.acceptance.run_status", return_value="finished"):
+            lines = self.lines("demo-r", "--survived")
+            document = self.document("demo-r", "--survived")
+        self.assertFalse([l for l in lines if l.startswith(self.HIDDEN)], lines)
+        self.assertTrue([l for l in lines if "calc/core.py" in l and "Boundary" in l], lines)
+        self.assertEqual((document["warnings"], len(document["mutants"])), ([], 1))
 
     def test_a_group(self):
         self.group("demo-g", [("running", []), ("finished", [self.mutant(1)])])
@@ -1146,6 +1154,13 @@ class ShowSurvivedLiveTest(ShowSurvivedCase):
         self.assertEqual(self.lines("demo-g", "--survived", "--all"), lines)
         self.assertEqual(lines[-1], line)
         self.assertEqual(len([l for l in lines if "Boundary" in l]), 2, lines)  # the live row and part 2's, unfiltered
+        # the group's directory gone: the part's live rows as before, and no line about hiding (no group to finish)
+        shutil.rmtree(self.runs.config.groups_dir / "demo-g")
+        lines = self.lines("demo-g-p1", "--survived")
+        self.assertFalse([l for l in lines if l.startswith(self.HIDDEN)], lines)
+        self.assertTrue([l for l in lines if "calc/core.py" in l and "Boundary" in l], lines)
+        document = self.document("demo-g-p1", "--survived")
+        self.assertEqual((document["warnings"], len(document["mutants"])), ([], 1))
 
 
 class GroupPartFinishingMeanwhileTest(ShowSurvivedCase):
