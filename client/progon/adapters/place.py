@@ -15,10 +15,10 @@ the code around it is unchanged, and never recognise a different one:
 The binding area is decided here only:
 
 - for Python (mutmut, Cosmic Ray), the function the change lies in: a `def` or `async def` that is not inside any
-  function (it may lie in a class or a compound statement), from its first decorator to its last line, by `ast` of the
-  snapshot's text; nested `def`s and `lambda`s belong to the function around them. A change outside every function
-  (the module, a class body outside a method) or across a function's edge has the area "file". A file `ast` cannot
-  read has no area, nor has a function when another function of the file has the same text and the same path;
+  function (it may lie in a class or a compound statement), from the `@` of its first decorator to its last line, by
+  `ast` of the snapshot's text; nested `def`s and `lambda`s belong to the function around them. A change outside every
+  function (the module, a class body outside a method) or across a function's edge has the area "file". A file `ast`
+  cannot read has no area, nor has a function when another function of the file has the same text and the same path;
 - for every other tool, the whole file.
 
 The area is kept as the digest of its text: any edit inside it (for "file", inside the file) changes the fingerprint;
@@ -29,9 +29,12 @@ reads as None and gives no fingerprint.
 """
 
 import ast
+import bisect
 import hashlib
+import io
 import os
 import re
+import tokenize
 import warnings
 from collections import namedtuple
 
@@ -148,21 +151,43 @@ class Source:
             except (SyntaxError, ValueError, RecursionError, MemoryError):
                 self._functions = (False, [])
             else:
-                found = []
-                self._collect(tree.body, (), found)
-                self._functions = (True, found)
+                ats = self._decorator_signs()
+                if ats is None:
+                    self._functions = (False, [])
+                else:
+                    found = []
+                    self._collect(tree.body, (), found, ats)
+                    self._functions = (True, found)
         return self._functions
 
-    def _collect(self, statements, path, found):
+    def _decorator_signs(self):
+        """The (line, column) of every `@` operator token, in order; None when the text cannot be tokenized. A
+        decorator starts at its `@`, which may lie lines above its expression (`@(`, a comment, the expression)."""
+        signs = []
+        try:
+            for token in tokenize.generate_tokens(io.StringIO(self.text, newline=None).readline):
+                if token.type == tokenize.OP and token.string == "@":
+                    signs.append(token.start)
+        except (tokenize.TokenError, SyntaxError):
+            return None
+        return signs
+
+    def _collect(self, statements, path, found, ats):
         for node in statements:
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                first = min([node.lineno] + [d.lineno for d in node.decorator_list])
+                first = node.lineno
+                if node.decorator_list:
+                    expression = node.decorator_list[0]
+                    # the last `@` before the first decorator's expression is that decorator's own
+                    at = bisect.bisect_left(ats, (expression.lineno, expression.col_offset)) - 1
+                    first = ats[at][0] if at >= 0 else expression.lineno
                 found.append(Area(FUNCTION, self._joined(first, node.end_lineno), first, node.end_lineno,
                                   list(path), node.name))
                 continue  # what lies inside a function is that function's
             for branch, body, case in _branches(node):
                 header = self._header(node) + (self._case(case) if case is not None else [])
-                self._collect(body, ({"kind": _kind(node), "header": header, "branch": branch},) + path, found)
+                self._collect(body, ({"kind": _kind(node), "header": header, "branch": branch},) + path, found,
+                              ats)
 
     def _segment(self, part):
         return ast.get_source_segment(self.text, part) or ""

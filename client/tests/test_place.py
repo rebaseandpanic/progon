@@ -102,6 +102,9 @@ DIFFERENT = [
     ("the decorator edited",
      "@one\ndef f(x):\n    return x + 1\n", "x + 1", 0,
      "@two\ndef f(x):\n    return x + 1\n", "x + 1", 0),
+    ("a comment edited inside a parenthesized multi-line decorator, before its expression",
+     "@(\n    # one\n    deco\n)\ndef f(x):\n    return x + 1\n", "x + 1", 0,
+     "@(\n    # two\n    deco\n)\ndef f(x):\n    return x + 1\n", "x + 1", 0),
     ("a default argument edited",
      "def f(x, step=1):\n    return x + 1\n", "x + 1", 0,
      "def f(x, step=2):\n    return x + 1\n", "x + 1", 0),
@@ -231,6 +234,13 @@ class AreaTest(SnapshotCase):
             with self.subTest(name):
                 self.assertIsNone(self.area(text, "1 + 1", occurrence))
                 self.assertIsNone(self.fp(text, "1 + 1", occurrence))
+
+    def test_a_function_starts_at_the_sign_of_its_first_decorator(self):
+        text = "x = a @ b\n\n\nclass A:\n    @(\n        # why\n        deco\n    )\n    @other\n" \
+               "    def m(self):\n        return 1 + 1\n"
+        found = self.area(text, "1 + 1")
+        self.assertEqual((found.first, found.last), (5, 11))
+        self.assertTrue(found.text.startswith("    @(\n        # why"))
 
     def test_same_method_in_other_classes_is_no_twin(self):
         text = "class A:\n    def m(self):\n        return 1 + 1\n\n\nclass B:\n    def m(self):\n        return 1 + 1\n"

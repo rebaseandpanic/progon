@@ -390,8 +390,8 @@ not lie in the file (a span past its line or the file's end, a hunk line past th
 
 The binding area is decided by `place` only. With `python=True` (mutmut, Cosmic Ray) it is the function the change
 lies in: a `def` or `async def` that is not inside any function (it may be in a class or a compound statement), from
-its first decorator to its last line, by `ast` of the snapshot's text; a nested `def` or `lambda` belongs to the
-function around it. A change outside every function (the module, a class body outside a method) or across a
+the `@` of its first decorator to its last line, by `ast` of the snapshot's text; a nested `def` or `lambda` belongs
+to the function around it. A change outside every function (the module, a class body outside a method) or across a
 function's first or last line has the area `file`. A file `ast` cannot read has no area, and neither has a function
 when another function of the same file has the same text and the same path (two classes of one name with the same
 method, a `def` defined again). Every other adapter has the area `file`, the whole file. Any edit inside the area
