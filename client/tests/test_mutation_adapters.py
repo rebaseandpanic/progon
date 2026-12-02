@@ -1293,6 +1293,63 @@ class StrykerJsFingerprintTest(StrykerJsEventsCase):
         self.assertEqual([m["id"] for m in mutation["mutants"] if "_place" in m], [])  # the events carry no source
 
 
+class GomutantsFingerprintTest(unittest.TestCase):
+    """Every survivor of gomutants' Stryker report has a fingerprint of workdir + the module path its id names, the
+    function of its id as its scope and the whole file as its area; a mutant of the own report or of the cache has
+    none."""
+
+    def snapshot(self, text, workdir="svc"):
+        from progon.adapters import place
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root)
+        (root / workdir / "calc").mkdir(parents=True)
+        (root / workdir / "calc" / "calc.go").write_text(text)
+        return place.Snapshot(str(root), workdir)
+
+    def copy(self, fixture, without=()):
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        shutil.copytree(fixture, directory / "gomutants")
+        for name in without:
+            (directory / "gomutants" / name).unlink()
+        return directory / "gomutants"
+
+    def test_every_survivor_of_the_stryker_report_has_a_fingerprint(self):
+        from progon.adapters import place
+        for fixture in ("gomutants", "gomutants-acts", "gomutants-sigterm"):
+            with self.subTest(fixture):
+                text = json.loads((FIXTURES / fixture / "mutation.json").read_text())["files"]["calc.go"]["source"]
+                _, _, mutation = GomutantsAdapter().collect(self.copy(FIXTURES / fixture), {}, {})
+                GomutantsAdapter().fingerprint(mutation, self.snapshot(text))
+                survived = [m for m in mutation["mutants"] if m["status"] == "Survived"]
+                self.assertTrue(survived)
+                for mutant in survived:
+                    found = mutant["fingerprint"]
+                    self.assertEqual(found["tree"], "svc/calc/calc.go")  # workdir + the path of the id, not `calc.go`
+                    self.assertEqual(found["scope"], mutant["id"].split(":")[1])
+                    self.assertIn("func %s(" % found["scope"], text)  # a function of the file
+                    self.assertEqual(found["area"], {"kind": "file", "digest": place.digest(text)})
+
+    def test_the_scope_of_an_id(self):
+        from progon.adapters.gomutants import scope_of_id
+        self.assertEqual(scope_of_id("calc/calc.go:Clamp:CONDITIONALS_BOUNDARY#1"), "Clamp")
+        self.assertEqual(scope_of_id("calc/calc.go:(*Box).Put:RETURN_ZERO#2"), "(*Box).Put")
+        for other in ("calc.go", "7", "calc/calc.go::X#1", "a/b.txt:F:X#1"):
+            with self.subTest(other):
+                self.assertIsNone(scope_of_id(other))
+
+    def test_the_own_report_and_the_cache_give_no_fingerprint(self):
+        text = json.loads((FIXTURES / "gomutants-sigterm" / "mutation.json").read_text())["files"]["calc.go"]["source"]
+        cases = {"the own report (gomutants.json)": ["mutation.json"],
+                 "the cache a SIGKILL left": ["mutation.json", "gomutants.json"]}
+        for reason, without in cases.items():
+            with self.subTest(reason):
+                _, _, mutation = GomutantsAdapter().collect(self.copy(FIXTURES / "gomutants-sigterm", without), {}, {})
+                self.assertTrue([m for m in mutation["mutants"] if m["status"] == "Survived"])
+                GomutantsAdapter().fingerprint(mutation, self.snapshot(text))
+                self.assertEqual([m["id"] for m in mutation["mutants"] if "fingerprint" in m], [])
+
+
 class GomutantsSinceFilesTest(unittest.TestCase):
     def test_the_changed_source_files_are_recorded_for_the_summary(self):
         class Profile:

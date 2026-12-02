@@ -51,8 +51,8 @@ from .base import (CHANNEL_FILE, DISABLED, ENABLED, MUTANTS_FILE, STATE_FAILED, 
                    channel_decision, quote,
                    resource_text)
 from .go import GoAdapter
-from .mutation import (MutationAdapter, initial_failure, prune_json, read_report_or_none, read_stream, string_option,
-                       tool_pipeline)
+from .mutation import (MutationAdapter, initial_failure, mte_fingerprint, prune_json, read_report_or_none,
+                       read_stream, string_option, tool_pipeline)
 
 BINARY = "/work/.progon/go/bin/gomutants"
 REPORT = "mutation.json"
@@ -257,6 +257,12 @@ class GomutantsAdapter(MutationAdapter):
     def progress_awk(self):
         return resource_text("gomutants_progress.awk")
 
+    def fingerprint(self, mutation, snapshot):
+        """The shared hook of mutation-testing-elements reports, the area the whole file; the scope is the function
+        the mutant's id names. Only the Stryker report carries the file's source: a mutant of the own report, the
+        cache or the console has no `_place` and gets none."""
+        mte_fingerprint(mutation, snapshot, scope_of=lambda mutant: scope_of_id(mutant["id"]))
+
     def collect(self, report_dir, options, selection, export=None):
         def file_of(key, mutant):
             path = str(mutant.get("id") or "").split(":", 1)[0]
@@ -345,6 +351,13 @@ class GomutantsAdapter(MutationAdapter):
 # gomutants' statuses (gomutants.json, the cache, the console) as the report model's
 STATUSES = {"KILLED": "Killed", "LIVED": "Survived", "NOT COVERED": "NoCoverage", "TIMED OUT": "Timeout",
             "NOT VIABLE": "CompileError", "INFRA ERROR": "RuntimeError", "EQUIVALENT": "Ignored", "PENDING": "Pending"}
+def scope_of_id(mutant_id):
+    """The function a gomutants id names (`calc/calc.go:Clamp:CONDITIONALS_BOUNDARY#1` -> `Clamp`), or None for an
+    id of another form."""
+    parts = str(mutant_id).split(":")
+    return parts[1] if len(parts) == 3 and parts[0].endswith(".go") and parts[1] else None
+
+
 REUSED_RE = re.compile(r"Cache: (\d+) mutant outcomes reused")
 FOUND_RE = re.compile(r"Discovering mutants\.\.\. (\d+) found")
 PROGRESS_RE = re.compile(r"^\s*\[(\d+)/(\d+)\] ([A-Z][A-Z ]*?) (\S+?):(\d+):(\d+)(?: (.*?))?(?: \([^()]*\))?$")

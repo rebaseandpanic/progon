@@ -1182,6 +1182,11 @@ Notes per tool:
   area is the whole file: any edit of the file brings its accepted survivors back to the queue. A run without its
   JSON report, read from the first HTML report and the live channel, fingerprints no mutant: none of it can be
   accepted.
+- gomutants, accepted survivors: a mutant of its Stryker report (`mutation.json`) gets a fingerprint when the
+  report gives its location's end and the file's `source`, which must match the snapshot's file at workdir + the
+  module path the mutant's id names; its scope is the function of the id. Its binding area is the whole file: any
+  edit of the file brings its accepted survivors back to the queue. A run left with its own report or its cache only
+  (no source of the file) fingerprints no mutant.
 - Stryker.NET, results on the way: with `dotnet stryker` of a version progon reads (`dotnet tool list --local` in
   `workdir`: 4.16.0, 5.2.0), `curl` in the image and no reporter of the project's own (`--reporter`/`--open-report` in
   `args` or `command`, `reporters`/`open-report` anywhere in the config Stryker.NET reads, as it is after `prepare`,

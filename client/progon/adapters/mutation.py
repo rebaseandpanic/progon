@@ -91,13 +91,15 @@ def mte_place(mutant, lines):
     return {"start": start, "end": end, "source": source, "replacement": replacement}
 
 
-def mte_fingerprint(mutation, snapshot, from_root=False):
+def mte_fingerprint(mutation, snapshot, from_root=False, scope_of=None):
     """The fingerprint hook (`MutationAdapter.fingerprint`) of the adapters that read a mutation-testing-elements
-    report: each mutant with its `_place` (`mte_place`) gets `place.fingerprint` of its span, with the area of the whole file.
+    report: each mutant with its `_place` (`mte_place`) gets `place.fingerprint` of its span, with the area of the
+    whole file.
     The fragment and the area come from the snapshot; the tool's `source` is only checked against it. No fingerprint
     without an end, without the tool's source of the file, or with a replacement that is not known. A mutant's `file`
     is relative to the run's working directory, or with `from_root` to the snapshot's root (a tool that names files
-    by their path in the container's repository)."""
+    by their path in the container's repository). `scope_of(mutant)` gives the tool's scope of a mutant, when the
+    adapter can tell it (else None)."""
     if from_root:
         snapshot = place.Snapshot(snapshot.root)
     for mutant in mutation.get("mutants") or []:
@@ -105,7 +107,8 @@ def mte_fingerprint(mutation, snapshot, from_root=False):
         if not found or found["start"] is None or found["end"] is None or found["source"] is None:
             continue
         made = place.fingerprint(snapshot, mutant["file"], place.Span(tuple(found["start"]), tuple(found["end"])),
-                                 found["replacement"], mutant["mutatorName"], tool_lines=found["source"])
+                                 found["replacement"], mutant["mutatorName"],
+                                 scope=scope_of(mutant) if scope_of else None, tool_lines=found["source"])
         if made is not None:
             mutant["fingerprint"] = made
 
