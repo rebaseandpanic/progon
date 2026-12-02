@@ -751,6 +751,13 @@ class RunHistoryTest(HistoryCase):
         self.finished_run("demo-k", T0 + 10, [numbered(1, "Killed"), numbered(2, "Timeout")])
         self.assertEqual(self.marks(first, second), {first["id"]: ("killed", "demo-k"),
                                                      second["id"]: ("timeout", "demo-k")})
+        # two runs that killed it: the mark names the one that finished last, whatever their names' order
+        for later, earlier in (("demo-a", "demo-b"), ("demo-b", "demo-a")):
+            with self.subTest(last=later):
+                self.runs = Runs(self)
+                self.finished_run(later, T0 + 30, [numbered(1, "Killed")])
+                self.finished_run(earlier, T0 + 10, [numbered(1, "Killed")])
+                self.assertEqual(self.marks(first), {first["id"]: ("killed", later)})
 
     def test_killed_then_a_run_without_it_then_survived_again_keeps_the_kill(self):
         # edge 10: the run between that did not have the mutant takes nothing back
@@ -759,6 +766,10 @@ class RunHistoryTest(HistoryCase):
         self.finished_run("demo-n", T0 + 20, [numbered(5, "Survived")])
         now = self.finished_run("demo-s", T0 + 30, [numbered(1, "Survived")])
         self.assertEqual(self.marks(accepted, skip=[now]), {accepted["id"]: ("killed", "demo-k")})
+        # the run asked about (`skip`) is never read, whatever it measured
+        self.runs = Runs(self)
+        now = self.finished_run("demo-s", T0 + 30, [numbered(1, "Killed"), dict(numbered(7), fingerprint=None)])
+        self.assertEqual(self.marks(accepted, skip=[now]), {})
 
     def test_a_run_started_before_the_date_and_finished_after_it_is_evidence(self):
         accepted = dated(1, T0)
@@ -779,12 +790,33 @@ class RunHistoryTest(HistoryCase):
         self.assertEqual(acceptance.history(self.runs.config, "demo", "mutation", [dated(2, T0 + 20)]), {})
         self.finished_run("demo-p", T0 + 30, [other_file])
         self.assertEqual(self.marks(dated(2, T0 + 20)), {})  # another file says nothing about this one
+        # the latest such run counts, whatever the order of the names: demo-a after both entries, demo-b between them
+        early, late = dated(1, T0), dated(2, T0 + 20)
+        for spoil in ("no fingerprint", "a plan that cannot be read"):
+            with self.subTest(spoil=spoil):
+                self.runs = Runs(self)
+                for run_id, at in (("demo-a", T0 + 30), ("demo-b", T0 + 10)):
+                    run_dir = self.finished_run(run_id, at, [bare] if spoil == "no fingerprint" else [numbered(7)])
+                    if spoil != "no fingerprint":
+                        self.with_meta(run_dir, project="demo", kind="mutation")
+                        (run_dir / "plan.json").write_text("{")
+                self.assertEqual(self.marks(early, late), {early["id"]: "history unverifiable",
+                                                           late["id"]: "history unverifiable"})
+        # a run within the second after the later entry's date is later than the earlier entry only
+        early, late = dated(1, T0), dated(2, T0 + 100)
+        self.runs = Runs(self)
+        self.finished_run("demo-o", T0 + 100.5, [bare])
+        self.assertEqual(self.marks(early, late), {early["id"]: "history unverifiable"})
 
     def test_a_kill_comes_before_a_history_that_cannot_be_verified(self):
         accepted = dated(1, T0)
         self.finished_run("demo-o", T0 + 10, [dict(numbered(7, "Killed"), fingerprint=None)])
         self.finished_run("demo-k", T0 + 20, [numbered(1, "Killed")])
         self.finished_run("demo-q", T0 + 30, [dict(numbered(7, "Survived"), fingerprint=None)])
+        self.assertEqual(self.marks(accepted), {accepted["id"]: ("killed", "demo-k")})
+        # within one report too: a mutant of the file without a fingerprint before the kill hides nothing
+        self.runs = Runs(self)
+        self.finished_run("demo-k", T0 + 20, [dict(numbered(7, "Survived"), fingerprint=None), numbered(1, "Killed")])
         self.assertEqual(self.marks(accepted), {accepted["id"]: ("killed", "demo-k")})
 
     def test_a_kill_counts_only_from_the_second_after_the_entry(self):
@@ -797,6 +829,11 @@ class RunHistoryTest(HistoryCase):
                 self.finished(runs.run(run_id, "finished", [numbered(1, "Killed")]), at)
                 found = acceptance.history(runs.config, "demo", "mutation", [accepted])
                 self.assertEqual(found, {accepted["id"]: ("killed", run_id)} if marked else {})
+        # each entry by its own date: a kill within the second after the later one's date is later than the earlier
+        # one only
+        early, late = dated(1, T0), dated(2, T0 + 100)
+        self.finished_run("demo-k", T0 + 100.5, [numbered(1, "Killed"), numbered(2, "Killed")])
+        self.assertEqual(self.marks(early, late), {early["id"]: ("killed", "demo-k")})
 
     def test_a_broken_or_vanished_plan_of_another_run_is_passed_over(self):
         accepted = dated(1, T0)
@@ -813,6 +850,16 @@ class RunHistoryTest(HistoryCase):
         self.finished_run("demo-k", T0 + 30, [numbered(1, "Killed")])
         with mock.patch("progon.store.read_json", side_effect=read_json):
             self.assertEqual(self.marks(accepted), {accepted["id"]: ("killed", "demo-k")})
+        # a plan, and a group.json, that is no object or not of its form: passed over, the groups after them read
+        (self.finished_run("demo-l", T0 + 40, [numbered(1, "Killed")]) / "plan.json").write_text("[]")
+        head = '{"group_id": "%s", "project": "demo", "kind": "mutation", "parts": %s}'
+        for name, content in (("demo-ga", "{"), ("demo-gb", "[]"), ("demo-gc", head % ("demo-gc", "[]")),
+                              ("demo-gd", head % ("demo-gd", '[{"part": 1}]')), ("demo-ge", head % ("demo-ge", "5"))):
+            (self.runs.config.groups_dir / name).mkdir()
+            (self.runs.config.groups_dir / name / "group.json").write_text(content)
+        self.runs.group("demo-gz", [("finished", [numbered(1, "Killed")], "full")])
+        self.finished(self.runs.config.runs_dir / "demo-gz-p1", T0 + 50)
+        self.assertEqual(self.marks(accepted), {accepted["id"]: ("killed", "demo-gz")})
 
     def test_a_later_run_whose_report_or_state_cannot_be_read_makes_the_history_unverifiable(self):
         accepted, later = dated(1, T0), dated(2, T0 + 100)
@@ -871,6 +918,27 @@ class RunHistoryTest(HistoryCase):
         (run_dir / "state.json").write_text("[]")
         os.utime(run_dir / "state.json", (T0 - 10, T0 - 10))
         self.assertEqual(self.marks(accepted), {})
+        # a broken state with a readable report tells only the files of its report: another file's says nothing
+        self.runs = Runs(self)
+        run_dir = self.finished_run("demo-x", T0 + 10, [dict(numbered(3), file="calc/io.py")])
+        (run_dir / "state.json").write_text("[]")
+        os.utime(run_dir / "state.json", (T0 + 20, T0 + 20))
+        self.assertEqual(self.marks(accepted), {})
+        # a broken state without any report sorted before a run that killed the entry: the kill is still read
+        self.runs = Runs(self)
+        run_dir = self.finished_run("demo-a", T0 + 10, [numbered(3)])
+        (run_dir / "report.json").unlink()
+        (run_dir / "state.json").write_text("[]")
+        os.utime(run_dir / "state.json", (T0 + 20, T0 + 20))
+        self.finished_run("demo-k", T0 + 30, [numbered(1, "Killed")])
+        self.assertEqual(self.marks(accepted), {accepted["id"]: ("killed", "demo-k")})
+        # a snapshot-files.json that cannot be read: the fingerprints cannot be told, the files of the report can
+        for file, expected in (("calc/core.py", {accepted["id"]: "history unverifiable"}), ("calc/io.py", {})):
+            with self.subTest(snapshot="{", file=file):
+                self.runs = Runs(self)
+                run_dir = self.finished_run("demo-s", T0 + 10, [dict(numbered(3), file=file)])
+                (run_dir / acceptance.SNAPSHOT_FILES).write_text("{")
+                self.assertEqual(self.marks(accepted), expected)
 
     def test_another_project_or_kind_is_no_evidence(self):
         accepted = dated(1, T0)
@@ -879,6 +947,15 @@ class RunHistoryTest(HistoryCase):
             plan = store.read_json(run_dir / "plan.json")
             store.write_json(run_dir / "plan.json", dict(plan, **changes))
         self.assertEqual(self.marks(accepted), {})
+        # nor is a group of another project or kind; a group of them after it still is
+        for group_id, changes in (("demo-ga", {"project": "other"}), ("demo-gb", {"kind": "unit"})):
+            directory = self.runs.group(group_id, [("finished", [numbered(1, "Killed")], "full")])
+            self.finished(self.runs.config.runs_dir / (group_id + "-p1"), T0 + 10)
+            store.write_json(directory / "group.json", dict(store.read_json(directory / "group.json"), **changes))
+        self.assertEqual(self.marks(accepted), {})
+        self.runs.group("demo-gz", [("finished", [numbered(1, "Killed")], "full")])
+        self.finished(self.runs.config.runs_dir / "demo-gz-p1", T0 + 20)
+        self.assertEqual(self.marks(accepted), {accepted["id"]: ("killed", "demo-gz")})
 
     def test_another_full_fingerprint_in_the_same_file_is_no_evidence(self):
         # the control: a key by file, line or mutator would take this kill for the entry's
@@ -889,6 +966,12 @@ class RunHistoryTest(HistoryCase):
     def test_no_entry_reads_nothing(self):
         self.finished_run("demo-k", T0 + 10, [numbered(1, "Killed")])
         self.assertEqual(self.marks(), {})
+        # an entry whose date is not of its form counts every run: none, nothing against it; a kill, its mark
+        undated = dict(dated(1, T0), date="soon")
+        self.runs = Runs(self)
+        self.assertEqual(self.marks(undated), {})
+        self.finished_run("demo-k", T0 + 10, [numbered(1, "Killed")])
+        self.assertEqual(self.marks(undated), {undated["id"]: ("killed", "demo-k")})
 
 
 class GroupHistoryTest(HistoryCase):
