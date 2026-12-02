@@ -207,6 +207,52 @@ class FullFingerprintTest(unittest.TestCase):
         self.assertIsNone(acceptance.digest(dict(mutant(1), fingerprint=None), context(), ORIGINS))
         self.assertIsNone(acceptance.digest(mutant(1), None, ORIGINS))
 
+    def test_a_stored_fingerprint_missing_a_part_is_not_complete(self):
+        """A report.json read back: an adapter part without one of its parts, or of another type, gives no digest."""
+        def without(key):
+            found = place()
+            del found[key]
+            return dict(mutant(1), fingerprint=found)
+
+        cases = {
+            "no replacement": without("replacement"),
+            "an unknown replacement (null)": mutant(1, replacement=None),
+            "no fragment": without("fragment"),
+            "no area": without("area"),
+            "an area without its digest": mutant(1, area={"digest": None}),
+            "no position": without("position"),
+            "a position without its columns": dict(mutant(1), fingerprint=dict(place(), position={"line": 2})),
+            "no tree": without("tree"),
+            "no mutator": without("mutator"),
+            "a format that is no number": mutant(1, format="1"),
+            "gaps that are no list": mutant(1, gaps=None),
+            "an empty fingerprint": dict(mutant(1), fingerprint={}),
+        }
+        for name, item in cases.items():
+            with self.subTest(name):
+                self.assertIsNone(acceptance.digest(item, context(), ORIGINS))
+        self.assertIsNotNone(acceptance.digest(mutant(1, replacement=""), context(), ORIGINS))  # a known deletion
+
+    def test_a_context_missing_a_part_is_not_complete(self):
+        cases = {"no tool": {"tool": None}, "no kind": {"kind": None}, "no workdir": {"workdir": None},
+                 "no sources": {"sources": None},
+                 "a source without its repository": {"sources": [{"index": 0, "dest": ""}]},
+                 "a source that is no object": {"sources": ["x"]}}
+        for name, changes in cases.items():
+            with self.subTest(name):
+                self.assertIsNone(acceptance.digest(mutant(1), context(**changes), ORIGINS))
+
+    def test_origins_not_of_their_form_are_no_source_and_no_error(self):
+        tree = "app/calc/core.py"
+        cases = {"a claim that is no pair": {tree: [[0]]}, "a claim of three": {tree: [[0, "a", 1]]},
+                 "an index that is text": {tree: [["0", "app/calc/core.py"]]},
+                 "an index that is true": {tree: [[True, "app/calc/core.py"]]},
+                 "a name that is no text": {tree: [[0, 7]]}, "a claim that is an object": {tree: [{"0": "x"}]},
+                 "claims that are no list": {tree: "app/calc/core.py"}, "origins that are a list": [tree]}
+        for name, origins in cases.items():
+            with self.subTest(name):
+                self.assertIsNone(acceptance.digest(mutant(1), context(), origins))
+
     def test_the_digest_is_a_sha256_and_an_entry_id_is_never_a_handle(self):
         value = digest()
         self.assertRegex(value, r"^sha256:[0-9a-f]{64}$")

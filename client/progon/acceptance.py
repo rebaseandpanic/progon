@@ -28,34 +28,83 @@ ENTRY_PREFIX = "r"  # an entry id is `r` and hex digits: never a handle, which i
 SNAPSHOT_FILES = "snapshot-files.json"
 
 
+def _number(value):
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _text(value):
+    return isinstance(value, str)
+
+
 def source_of(tree, origins):
     """(index, name) of the one source that put the snapshot's `tree` there, or None when `origins` (the run's
-    snapshot-files.json) names none or more than one: then the fingerprint is not complete."""
-    if origins is None:
+    snapshot-files.json) names none or more than one, or is not of its form: then the fingerprint is not complete."""
+    if not isinstance(origins, dict) or not _text(tree):
         return None
     claims = origins.get(tree)
     if not isinstance(claims, list) or len(claims) != 1:
         return None
-    index, name = claims[0]
-    return index, name
+    claim = claims[0]
+    if not isinstance(claim, list) or len(claim) != 2 or not _number(claim[0]) or not _text(claim[1]):
+        return None
+    return claim[0], claim[1]
+
+
+def complete_place(place):
+    """Whether `place` is a whole adapter part of a fingerprint (`place.fingerprint`): every part there, of its type.
+    A known deletion is the replacement "", an unknown one is no fingerprint."""
+    if not isinstance(place, dict) or not _number(place.get("format")):
+        return False
+    if not _text(place.get("mutator")) or not (place.get("scope") is None or _text(place.get("scope"))):
+        return False
+    area = place.get("area")
+    if (not isinstance(area, dict) or area.get("kind") not in ("function", "file")
+            or not _text(area.get("digest")) or not area["digest"].startswith("sha256:")
+            or ("path" in area and not isinstance(area["path"], list))):
+        return False
+    position = place.get("position")
+    if not isinstance(position, dict) or not _number(position.get("line")) or position["line"] < 0:
+        return False
+    if position.get("whole_lines") is not True and not (_number(position.get("start"))
+                                                         and _number(position.get("end"))):
+        return False
+    gaps = place.get("gaps")
+    if not isinstance(gaps, list) or not all(_number(gap) for gap in gaps):
+        return False
+    return _text(place.get("fragment")) and _text(place.get("replacement")) and bool(
+        _text(place.get("tree")) and place["tree"])
+
+
+def complete_form(form):
+    """Whether `form` is a whole canonical fingerprint (`canonical`), as a registry entry keeps it."""
+    if not isinstance(form, dict) or form.get("format") != FORMAT or not _number(form.get("format")):
+        return False
+    if not all(_text(form.get(key)) for key in ("kind", "tool", "workdir")):
+        return False
+    if not _text(form.get("file")) or not form["file"]:
+        return False
+    source = form.get("source")
+    if not isinstance(source, dict) or not all(_text(source.get(key)) for key in ("dest", "repo", "name")):
+        return False
+    return complete_place(form.get("place"))
 
 
 def canonical(mutant, context, origins):
     """The canonical full fingerprint of `mutant` (a report mutant) in a run with `context` (plan.json `context`) and
-    `origins` (snapshot-files.json), or None when it is not complete: no adapter fingerprint, no context, or not
-    exactly one source for its file."""
+    `origins` (snapshot-files.json), or None when it is not complete: no whole adapter fingerprint, no context or one
+    without its kind, tool, working directory or the file's source, or not exactly one source for its file."""
     place = mutant.get("fingerprint")
-    if not isinstance(place, dict) or not isinstance(context, dict):
+    if not complete_place(place) or not isinstance(context, dict):
         return None
-    found = source_of(place.get("tree"), origins)
+    found = source_of(place["tree"], origins)
     if found is None:
         return None
     index, name = found
-    sources = context.get("sources") or []
-    if not isinstance(index, int) or not 0 <= index < len(sources):
+    sources = context.get("sources")
+    if not isinstance(sources, list) or not 0 <= index < len(sources) or not isinstance(sources[index], dict):
         return None
     source = sources[index]
-    return {
+    form = {
         "format": FORMAT,
         "kind": context.get("kind"),
         "tool": context.get("tool"),
@@ -64,6 +113,7 @@ def canonical(mutant, context, origins):
         "source": {"dest": source.get("dest"), "repo": source.get("repo"), "name": name},
         "place": place,
     }
+    return form if complete_form(form) else None
 
 
 def digest_of(form):
