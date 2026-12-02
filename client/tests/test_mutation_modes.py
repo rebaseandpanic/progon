@@ -541,6 +541,10 @@ class RunThroughTheCommandLineTest(ModeCase):
         from progon import store
         self.sample("gomutants")
         self.feature("gomutants")
+        (self.repo / "shape").mkdir()
+        (self.repo / "shape" / "shape.go").write_text("package shape\n\nfunc Area(w, h int) int {\n\treturn w * h\n}\n")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "a second package")
         background = []
         with mock.patch("progon.orchestrate.start_background", side_effect=lambda config, run_dir:
                         background.append(run_dir)):

@@ -64,8 +64,8 @@ def prepare(config, profile, adapter, selection, run_options, run_id=None, group
     run_dir = store.create_run_dir(config.runs_dir, run_id)
     try:
         src = run_dir / "src"
-        origins = {} if adapter.kind == "mutation" else None
-        snapshot_meta = build_snapshot(profile.sources, src, profile.max_snapshot_mib, secret, origins=origins)
+        snapshot_files = {} if adapter.kind == "mutation" else None
+        snapshot_meta = build_snapshot(profile.sources, src, profile.max_snapshot_mib, secret, origins=snapshot_files)
         tooling = src / script.SCRIPT_DIR
         if tooling.exists():
             raise ProgonError("snapshot", "the snapshot already contains %s/; progon needs that path" % script.SCRIPT_DIR)
@@ -157,9 +157,9 @@ def prepare(config, profile, adapter, selection, run_options, run_id=None, group
             plan["group"] = group
         if run_options.get("work"):
             plan["work"] = run_options["work"]  # the weight of the units: the next run's time estimate (progon.estimate)
-        if origins is not None:
+        if snapshot_files is not None:
             plan["context"] = run_context(profile, adapter, selection, group)
-            store.write_json(run_dir / SNAPSHOT_FILES, origins)
+            store.write_json(run_dir / SNAPSHOT_FILES, snapshot_files)
         store.write_json(run_dir / "plan.json", plan)
         store.update_state(run_dir, status="prepared")
         return run_dir
