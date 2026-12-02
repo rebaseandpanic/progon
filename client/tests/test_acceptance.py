@@ -1160,6 +1160,15 @@ class StaleTest(unittest.TestCase):
         found = acceptance.digest_of(form)
         self.entry = {"id": acceptance.entry_id(found), "digest": found, "fingerprint": form}
         self.assertTrue(self.stale(sources=root))
+        # a `dest` ending in "X": the name in the source is the path with exactly `dest` and its "/" taken off
+        beside = [{"index": 0, "dest": "", "repo": "..", "exclude": []},
+                  {"index": 1, "dest": "app/libX", "repo": "../../lib", "exclude": []}]
+        form = acceptance.canonical(mutant(1, file="libX/gone.py", tree="app/libX/gone.py"), context(sources=beside),
+                                    {"app/libX/gone.py": [[1, "gone.py"]]})
+        self.assertIsNotNone(form)
+        found = acceptance.digest_of(form)
+        self.entry = {"id": acceptance.entry_id(found), "digest": found, "fingerprint": form}
+        self.assertTrue(self.stale(sources=beside))
 
     def test_one_condition_taken_away(self):
         cases = {
