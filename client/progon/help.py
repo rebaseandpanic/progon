@@ -65,6 +65,17 @@ progon cancel <run|group>
 Stop a run, or every part of a group: progon stops the runner and releases the grant; the summary (progon wait)
 names the stage it was in. A run whose supervisor progon cannot identify is not signalled: the line names the
 pid to stop by hand (exit 2).""",
+    "accept": """\
+progon accept <run|group> <handle>... --reason TEXT
+
+Accept surviving mutants of a finished mutation run that no test can or should kill: each is written to the
+registry beside the run's profile (`accepted/<project>.json`), and later runs no longer list it while its function
+(or file) is unchanged. Commit the registry with the change.
+  <run|group>      a finished run, a split run's group, or a part of one (its handles are the group's)
+  <handle>...      the handles `progon show <run> --survived` prints; each must be a Survived mutant with a full
+                   fingerprint that no other mutant of the run shares
+  --reason TEXT    why the mutant is equivalent or not worth a test, for whoever reads the registry
+Nothing is written when any argument is refused; each refused one is named with its code.""",
     "list": """\
 progon list [--limit N]
 

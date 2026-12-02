@@ -92,6 +92,7 @@ SYNOPSES = {
     "status": "progon status <run|group> [--json]",
     "wait": "progon wait <run|group>... | --all",
     "cancel": "progon cancel <run|group>",
+    "accept": "progon accept <run|group> <handle>... --reason TEXT",
     "list": "progon list [--limit N]",
     "check": "progon check <project> <kind>",
     "update": "progon update",
@@ -170,8 +171,9 @@ class CommandHelpTest(unittest.TestCase):
             self.add_run(run_id)
         self.add_run("20261128-101010-aaaa")
         self.assertEqual(run_main(["status", "20261128-101010-aaaa"])[0], 0)  # control: the store is readable
-        for argv in (["status", "--he"], ["show", "--he"], ["wait", "--he"], ["cancel", "--he"],
-                     ["status", "--bogus"], ["show", "--bogus"], ["wait", "--bogus"], ["cancel", "--bogus"]):
+        for argv in (["status", "--he"], ["show", "--he"], ["wait", "--he"], ["cancel", "--he"], ["accept", "--he"],
+                     ["status", "--bogus"], ["show", "--bogus"], ["wait", "--bogus"], ["cancel", "--bogus"],
+                     ["accept", "--bogus"]):
             with self.subTest(argv=argv):
                 code, out, _ = run_main(argv)
                 self.assertEqual((code, out), (EXIT_USAGE, ""))

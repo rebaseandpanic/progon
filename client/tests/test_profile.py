@@ -292,10 +292,11 @@ class ReservedNamesTest(unittest.TestCase):
 
     def test_a_project_named_after_a_command_is_refused(self):
         # `progon list unit` runs `list`: such a project could never be run.
-        for command in ("show", "status", "wait", "cancel", "list", "check", "update", "version", "help"):
+        for command in ("show", "status", "wait", "cancel", "accept", "list", "check", "update", "version", "help"):
             with self.subTest(command=command):
                 self.assertIn("%r" % command, self.refused(BASE, "%s.toml" % command))
         load_profile(self.write_named(BASE, "lister.toml"), "unit")  # a name that only starts like one is fine
+        load_profile(self.write_named(BASE, "acceptor.toml"), "unit")
 
     def write_named(self, text, name):
         path = self.directory / name

@@ -330,6 +330,38 @@ downloads) and reaches the stub there under the same alias when the fixture is `
 itself egress-free. Check it once: from a container on the internal network, `example.com` must not resolve and a
 connect to `1.1.1.1:443` must fail. Real tokens and real endpoints never go into the run.
 
+## Accepting survivors
+
+A survivor no test can or should kill (an equivalent mutant, or one not worth a test) is accepted once, with its
+reason, and later runs no longer list it:
+
+```sh
+progon api mutation --full                       # a finished run, or a split run's group
+progon show <run> --survived                     # each survivor with its handle
+progon accept <run> <handle>... --reason "..."   # writes .progon/accepted/<project>.json beside the profile
+git add .progon/accepted/                        # commit it with the change it belongs to
+```
+
+- The reason argues for this one mutant: why it is equivalent, or why killing it is not worth a test. A changed key,
+  identifier, error code or type, or a string the code branches on, is a gap in the tests, not "just text": write the
+  test instead.
+- What is accepted is the mutant's place: the text of its function (Python: the `def` not inside another function,
+  from its first decorator, with the class and blocks around it; outside a function, and for gomutants, StrykerJS
+  and Stryker.NET, the whole file), its position there and its change. Any edit of that function (or file) brings
+  its accepted survivors back to the queue, to be reviewed again.
+- Accepted risk: the decision is about an unchanged place, not about its callers. A reason can go stale while the
+  place stays (it held because every caller passed one value, and a new call passes another), and the mutant stays
+  hidden. When you edit the callers of accepted code, look at `progon show <run> --accepted`.
+- An accepted mutant that a later run measured `Killed` or `Timeout` is shown again, with that run's id. Only this
+  machine's local history of runs counts: a kill on another machine, or in a run no longer kept, is not seen.
+- The command is refused as a whole, nothing written, each refused argument named with its code
+  (client/docs/model.md, "Accepting survivors"): an unknown or repeated handle; a mutant that is not `Survived`
+  (`NoCoverage` included), has no full fingerprint, or shares it with another mutant of the run; no reason; a run
+  that is not finished (a group: every part `finished`, also by a part's id); a run of a client before accepting; a
+  profile that is gone or outside the repository of the working directory (another worktree); a registry that
+  cannot be read.
+- `accept` is a command: a profile `accept.toml` is refused, rename the project.
+
 ## What progon does for you
 
 - picks the VM with the most room; waits only when asked (`quota_wait_seconds`, `--quota-wait S`; default 0, the

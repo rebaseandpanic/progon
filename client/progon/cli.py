@@ -9,6 +9,7 @@
     progon status <run|group> [--json]
     progon wait <run|group>... | --all
     progon cancel <run|group>
+    progon accept <run|group> <handle>... --reason TEXT   # accept survivors no test can or should kill
     progon list [--limit N]
     progon check <project> <kind> [options] [narrowing...]
     progon update                 # a pyz: replace it with the one on the VMs; a package: run its upgrade command
@@ -36,7 +37,7 @@ from .errors import EXIT_INFRASTRUCTURE, EXIT_TESTS_FAILED, EXIT_USAGE, NothingT
 
 SPLIT_QUOTA_WAIT = 900
 
-COMMANDS = ("show", "status", "wait", "cancel", "list", "check", "update", "version", "help", "_supervise")
+COMMANDS = ("show", "status", "wait", "cancel", "accept", "list", "check", "update", "version", "help", "_supervise")
 
 RUN_OPTIONS = {
     # option: (destination, takes value, converter)
@@ -1050,6 +1051,195 @@ def cmd_cancel(config, args):
     return 0
 
 
+# The machine codes of a refused `accept`, one per refused argument (a handle) or per refused whole: what the run,
+# its profile, its registry or the reason lacks (client/docs/model.md "Accepting survivors").
+UNKNOWN_HANDLE = "unknown"  # no mutant of the run or group has this handle
+REPEATED = "repeated"  # the argument is named more than once
+NOT_SURVIVED = "not-survived"  # the mutant's status is not Survived (NoCoverage included)
+NO_FINGERPRINT = "no-fingerprint"  # no full fingerprint: none from the adapter, no area, an unknown replacement
+AMBIGUOUS = "ambiguous"  # another mutant of the run or group has the same full fingerprint
+OTHER_REASON = "other-reason"  # the registry accepts it already, with another reason
+NOT_FINISHED = "not-finished"  # the run, or a part of the group, is not `finished`
+NO_CONTEXT = "no-context"  # a run (or part) made by a client that recorded no context
+NO_REASON = "no-reason"  # --reason missing or empty
+NO_PROFILE = "no-profile"  # the run's profile is not there
+OUTSIDE_REPOSITORY = "outside-repository"  # the profile is not in the repository of the working directory
+REGISTRY_UNUSABLE = "registry-unusable"  # the registry cannot be read, is no registry, or of an unknown format
+
+
+class AcceptRefused(UsageError):
+    """A refused `accept`: nothing is written. `problems` are (what: a handle, or `run`, `profile`, `registry`,
+    `--reason`; machine code; why)."""
+
+    def __init__(self, problems, registry_path=None):
+        where = "the registry %s is unchanged" % registry_path if registry_path else "no registry is written"
+        lines = ["accept refused: nothing accepted, %s" % where]
+        lines += ["  %s: %s: %s" % problem for problem in problems]
+        super().__init__("\n".join(lines))
+        self.problems = problems
+
+
+def _accept_args(args):
+    """(ref, handles, reason or None) of `accept` arguments: the run first, then handles and `--reason TEXT`."""
+    if not args:
+        raise UsageError("accept needs a run id, the handles of its survivors and --reason")
+    ref, rest = args[0], args[1:]
+    if ref.startswith("-"):
+        raise UsageError("%s is an option, not a run or group id (ids never start with \"-\")" % ref)
+    handles, reason = [], None
+    index = 0
+    while index < len(rest):
+        token = rest[index]
+        name, equals, inline = token.partition("=")
+        if name == "--reason":
+            if reason is not None:
+                raise UsageError("accept takes --reason once")
+            if equals:
+                reason = inline
+            elif index + 1 < len(rest):
+                index += 1
+                reason = rest[index]
+            else:
+                raise UsageError("--reason needs a text")
+        elif token.startswith("-"):
+            raise UsageError("accept: unknown option %s (accept <run> <handle>... --reason TEXT)" % token)
+        else:
+            handles.append(token)
+        index += 1
+    if not handles:
+        raise UsageError("accept needs the handles of the survivors to accept (progon show %s --survived)" % ref)
+    return ref, handles, reason
+
+
+def _accept_registry(decision, cwd):
+    """(profile file, project, registry path, the registry's entries, problems) of the run's context: the registry is
+    the one beside the run's profile, written only inside the repository of `cwd`."""
+    from . import acceptance, registry
+    problems = []
+    found = acceptance.contexts(decision)
+    lacking = [run_dir.name for run_dir, context in found.items()
+               if context is None or not isinstance(context.get("profile"), str)
+               or not isinstance(context.get("project"), str)]
+    if lacking:
+        problems.append(("run", NO_CONTEXT, "%s recorded no context of its run (a client before accepting): its "
+                                            "survivors cannot be accepted" % ", ".join(lacking)))
+        return None, None, None, {}, problems
+    owners = sorted({(context["profile"], context["project"]) for context in found.values()})
+    if len(owners) != 1:
+        problems.append(("run", NO_CONTEXT, "the parts name different profiles: %s"
+                         % ", ".join("%s (%s)" % owner for owner in owners)))
+        return None, None, None, {}, problems
+    profile_file, project = owners[0]
+    path = registry.path(profile_file, project)
+    if not os.path.isfile(profile_file):
+        problems.append(("profile", NO_PROFILE, "the run's profile %s is not there" % profile_file))
+        return profile_file, project, path, {}, problems
+    try:
+        path = registry.boundary(profile_file, project, cwd)[2]
+    except registry.RegistryError as exc:
+        problems.append(("profile", OUTSIDE_REPOSITORY, str(exc)))
+        return profile_file, project, path, {}, problems
+    status, entries = registry.load(path)
+    if status not in registry.USABLE:
+        problems.append(("registry", REGISTRY_UNUSABLE, "%s is %s: it is not written over; repair or remove it"
+                         % (path, status)))
+    return profile_file, project, path, {entry["id"]: entry for entry in entries}, problems
+
+
+def _accept_candidates(decision):
+    """{handle: (run directory, mutant, its canonical fingerprint or None)} of every mutant of the run or of every
+    part of the group, and {digest: how many mutants have it}."""
+    from . import acceptance
+    contexts = acceptance.contexts(decision)
+    rows = []
+    for number, run_dir in decision.parts:
+        mutation = _load_report(run_dir).get("mutation") or {}
+        origins = acceptance.origins_of(run_dir)
+        for mutant in mutation.get("mutants") or []:
+            form = acceptance.canonical(mutant, contexts[run_dir], origins)
+            rows.append(((number, mutant.get("id")), run_dir, mutant, form))
+    names = acceptance.handles([key for key, _, _, _ in rows])
+    counts = acceptance.multiplicity(acceptance.digest_of(form) if form else None for _, _, _, form in rows)
+    return {names[key]: (run_dir, mutant, form) for key, run_dir, mutant, form in rows}, counts
+
+
+def _accept_entry(run_dir, mutant, form, reason, date):
+    from . import acceptance
+    digest = acceptance.digest_of(form)
+    place = form["place"]
+    line = ((mutant.get("location") or {}).get("start") or {}).get("line")
+    return {"id": acceptance.entry_id(digest), "digest": digest, "fingerprint": form,
+            "readable": {"file": form["file"], "line": line, "source": place["fragment"],
+                         "replacement": place["replacement"], "mutator": place["mutator"]},
+            "reason": reason, "run": run_dir.name, "date": date}
+
+
+def cmd_accept(config, args, cwd=None):
+    """`progon accept <run|group> <handle>... --reason TEXT`: every argument is checked first, each refused one named
+    with its code; only when none is refused are the entries written, in one `registry.apply`."""
+    from . import acceptance, registry
+    ref, handles, reason = _accept_args(args)
+    cwd = os.getcwd() if cwd is None else os.fspath(cwd)
+    decision = acceptance.resolve(config, ref)
+    finished, why = acceptance.readiness(decision)
+    if not finished:
+        raise AcceptRefused([("run", NOT_FINISHED, "%s: survivors are accepted only from a finished run" % why)])
+    profile_file, project, path, held, problems = _accept_registry(decision, cwd)
+    if reason is None or not reason.strip():
+        problems.append(("--reason", NO_REASON, "why the mutant cannot or need not be killed, for whoever reads "
+                                                "the registry"))
+    candidates, counts = _accept_candidates(decision)
+    date = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    entries = []
+    for handle in dict.fromkeys(handles):  # each once, in the order named
+        if handles.count(handle) > 1:
+            problems.append((handle, REPEATED, "named %d times" % handles.count(handle)))
+            continue
+        if handle not in candidates:
+            problems.append((handle, UNKNOWN_HANDLE, "no mutant of %s has this handle (progon show %s --survived)"
+                             % (decision.id, ref)))
+            continue
+        run_dir, mutant, form = candidates[handle]
+        if mutant.get("status") != "Survived":
+            problems.append((handle, NOT_SURVIVED, "the mutant is %s: only a survivor is accepted"
+                             % mutant.get("status")))
+            continue
+        if form is None:
+            problems.append((handle, NO_FINGERPRINT, "the mutant has no full fingerprint (no place, no area or an "
+                                                     "unknown replacement): it cannot be recognized in a later run"))
+            continue
+        digest = acceptance.digest_of(form)
+        if counts[digest] > 1:
+            problems.append((handle, AMBIGUOUS, "%d mutants of %s have the same fingerprint: none of them is told "
+                                                "from the others" % (counts[digest], decision.id)))
+            continue
+        entry = _accept_entry(run_dir, mutant, form, (reason or "").strip() or "-", date)
+        problem = registry.entry_problem(entry)  # a reason stands in when it is missing: that is its own code
+        if problem:
+            problems.append((handle, NO_FINGERPRINT, problem))
+            continue
+        known = held.get(entry["id"])
+        if known is not None and reason and reason.strip() and known["reason"] != entry["reason"]:
+            problems.append((handle, OTHER_REASON, "%s already accepts it as %s with the reason %r: drop it first "
+                                                   "to change the reason" % (path, entry["id"], known["reason"])))
+            continue
+        entries.append((handle, entry))
+    if problems:
+        raise AcceptRefused(problems, path)
+    try:
+        written = registry.apply(profile_file, project, add=[entry for _, entry in entries], cwd=cwd)
+    except registry.RegistryError as exc:
+        raise UsageError("accept refused: nothing accepted: %s" % exc) from None
+    named = " ".join(handle for handle, _ in entries)
+    if written["written"]:
+        _emit("accepted %d survivor(s) of %s: %s" % (len(entries), decision.id, named))
+    else:
+        _emit("already accepted with this reason, nothing changed: %s" % named)
+    _emit("registry: %s" % written["path"])
+    _emit("commit it with the change it belongs to: git add %s" % shlex.quote(written["path"]))
+    return 0
+
+
 def _unidentified(run_dir):
     pid = store.read_state(run_dir).get("pid")
     return ("its supervisor (pid %s) cannot be told apart from another process with that pid (its start was not "
@@ -1443,10 +1633,22 @@ def _asks_help(argv):
             return help_topics.COMMAND_HELP[command] if rest[:1] == ["-h"] or _run_asks_help(rest) else None
         if command == "show":
             return help_topics.COMMAND_HELP[command] if _show_asks_help(rest) else None
+        if command == "accept":
+            return help_topics.COMMAND_HELP[command] if _accept_asks_help(rest) else None
         return help_topics.COMMAND_HELP[command] if any(arg in HELP_FLAGS for arg in rest) else None
     if command in COMMANDS:
         return None
     return USAGE if _run_asks_help(rest) else None
+
+
+def _accept_asks_help(args):
+    """Whether `accept` arguments ask for help: `--help` or `-h` anywhere but as the text of `--reason`."""
+    index = 0
+    while index < len(args):
+        if args[index] in HELP_FLAGS:
+            return True
+        index += 2 if args[index] == "--reason" else 1
+    return False
 
 
 def _show_asks_help(args):
@@ -1513,6 +1715,8 @@ def _main(argv):
             return cmd_wait(config, rest)
         if command == "cancel":
             return cmd_cancel(config, rest)
+        if command == "accept":
+            return cmd_accept(config, rest)
         if command == "list":
             return cmd_list(config, rest)
         if command == "update":

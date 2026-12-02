@@ -1,18 +1,26 @@
-"""Command-line parsing of run options and narrowing arguments, and the `show --skipped` view."""
+"""Command-line parsing of run options and narrowing arguments, the `show --skipped` view, and `progon accept`.
+
+`AcceptCase` is the shared fixture of the commands over accepted survivors: a home of runs and groups (each run with
+`plan.json` and its context, `state.json`, `report.json`, `snapshot-files.json`), a profile in a git repository with
+its registry beside it, and the command run as `progon <command>` in that repository.
+"""
 
 import contextlib
+import fcntl
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from progon import model
+from progon import model, store
 from progon.cli import _parse_run_args, _show_skipped, cmd_list, cmd_show, cmd_wait, main
 from progon.errors import EXIT_INFRASTRUCTURE, EXIT_USAGE, UsageError
 
@@ -476,6 +484,276 @@ class MainExitCodeTest(unittest.TestCase):
         self.assertTrue(err.startswith("Traceback (most recent call last):"))
         self.assertTrue(err.endswith("progon: internal error: RuntimeError: disk full (%s=1 prints the traceback)\n"
                                      % TRACEBACK_ENV))
+
+
+class AcceptCase(unittest.TestCase):
+    """Runs and groups of the project `demo` whose context names the profile `.progon/demo.toml` of a git
+    repository; its registry holds one entry (`seed`) from the start, so an unchanged registry is its bytes."""
+
+    def setUp(self):
+        from tests.test_acceptance import Runs
+        self.runs = Runs(self)
+        self.repo, self.profile = self.runs.repository()
+        self.registry = self.repo / ".progon" / "accepted" / "demo.json"
+        environment = mock.patch.dict(os.environ, {"PROGON_CONFIG": str(self.runs.root / "none.toml"),
+                                                   "PROGON_HOME": str(self.runs.home), "PROGON_OWNER": "agent"})
+        environment.start()
+        self.addCleanup(environment.stop)
+        from progon import acceptance, registry
+        form = acceptance.canonical(self.mutant(99), self.context(), self.origins())
+        digest = acceptance.digest_of(form)
+        self.seed = {"id": acceptance.entry_id(digest), "digest": digest, "fingerprint": form,
+                     "readable": {"file": "calc/core.py", "line": 3, "source": "v > hi", "replacement": "v >= hi",
+                                  "mutator": "Boundary"},
+                     "reason": "accepted before", "run": "demo-old", "date": "2026-12-01T09:00:00Z"}
+        registry.apply(self.profile, "demo", add=[self.seed], cwd=self.repo)
+        self.before = self.registry.read_bytes()
+
+    def context(self, **changes):
+        from tests.test_acceptance import context
+        return context(**dict({"profile": str(self.profile)}, **changes))
+
+    @staticmethod
+    def origins():
+        from tests.test_acceptance import ORIGINS
+        return ORIGINS
+
+    @staticmethod
+    def mutant(number, status="Survived", **changes):
+        """A mutant whose fingerprint is its own: its position's line is `number`."""
+        from tests.test_acceptance import mutant
+        return mutant(number, status, **dict({"position": {"line": number}}, **changes))
+
+    def run(self, run_id, mutants=(), status="finished", **changes):
+        return self.runs.run(run_id, status, mutants, self.context(**changes))
+
+    def group(self, group_id, parts):
+        """A group of `parts`, each (status, mutants): its parts are runs `<group_id>-p<n>`."""
+        infos = []
+        for number, (status, mutants) in enumerate(parts, 1):
+            run_id = "%s-p%d" % (group_id, number)
+            self.runs.run(run_id, status, mutants, self.context(group=group_id),
+                          group={"id": group_id, "part": number, "parts": len(parts)})
+            infos.append({"part": number, "run_id": run_id, "selection_text": "part %d" % number})
+        directory = self.runs.config.groups_dir / group_id
+        directory.mkdir()
+        store.write_json(directory / "group.json", {"group_id": group_id, "project": "demo", "kind": "mutation",
+                                                    "adapter": "mutmut", "parts": infos, "created": time.time()})
+        return directory
+
+    def handle(self, ref, run_id, mutant_id):
+        """The handle of the mutant `mutant_id` of the run `run_id` (a part's run for a group), as `ref` names it."""
+        from progon import acceptance
+        from progon.cli import _accept_candidates
+        candidates, _ = _accept_candidates(acceptance.resolve(self.runs.config, ref))
+        [found] = [h for h, (run_dir, mutant, _) in candidates.items()
+                   if run_dir.name == run_id and mutant["id"] == str(mutant_id)]
+        return found
+
+    def digest(self, number, **changes):
+        from progon import acceptance
+        return acceptance.digest(self.mutant(number, **changes), self.context(), self.origins())
+
+    def accept(self, *argv, cwd=None):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.chdir(cwd or self.repo), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = main(["accept", *argv])
+        return code, out.getvalue(), err.getvalue()
+
+    def entries(self):
+        return json.loads(self.registry.read_text())["entries"]
+
+    def refused(self, argv, problems, cwd=None):
+        """`accept argv` is refused with exit 64 and each (what, code) of `problems` named; the registry keeps its
+        bytes. The refusal's text."""
+        code, out, err = self.accept(*argv, cwd=cwd)
+        self.assertEqual((code, out), (EXIT_USAGE, ""), err)
+        for what, reason in problems:
+            self.assertIn("\n  %s: %s: " % (what, reason), err)
+        named = re.findall(r"^  ([^:]+): ([a-z-]+): ", err, re.M)
+        self.assertEqual(sorted(named), sorted(problems), err)  # nothing else refused
+        self.assertEqual(self.registry.read_bytes(), self.before)
+        return err
+
+
+class AcceptTest(AcceptCase):
+    """Row 29: an entry per named survivor, the registry's path and the reminder to commit it; a part's handles are
+    its group's."""
+
+    def test_one_entry_per_named_survivor_and_no_other(self):
+        self.run("demo-a", [self.mutant(1), self.mutant(2), self.mutant(3)])
+        first, second = self.handle("demo-a", "demo-a", 1), self.handle("demo-a", "demo-a", 2)
+        code, out, err = self.accept("demo-a", first, second, "--reason", "equivalent: the bound is never reached")
+        self.assertEqual((code, err), (0, ""))
+        entries = {e["id"]: e for e in self.entries()}
+        expected = {"r" + self.digest(n).split(":")[1]: n for n in (1, 2)}
+        self.assertEqual(set(entries), set(expected) | {self.seed["id"]})  # mutant 3 is not accepted
+        for entry_id, number in expected.items():
+            entry = entries[entry_id]
+            self.assertEqual((entry["digest"], entry["reason"], entry["run"]),
+                             (self.digest(number), "equivalent: the bound is never reached", "demo-a"))
+            self.assertRegex(entry["date"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+            self.assertEqual(entry["readable"], {"file": "calc/core.py", "line": 3, "source": "v > hi",
+                                                 "replacement": "v >= hi", "mutator": "Boundary"})
+            self.assertEqual(entry["fingerprint"]["place"]["position"]["line"], number)
+        self.assertIn(str(self.registry), out)
+        self.assertTrue(Path(out.split("registry: ", 1)[1].split("\n", 1)[0]).is_absolute(), out)
+        self.assertIn("commit", out)
+
+    def test_the_same_reason_again_changes_nothing(self):
+        self.run("demo-a", [self.mutant(1)])
+        handle = self.handle("demo-a", "demo-a", 1)
+        self.assertEqual(self.accept("demo-a", handle, "--reason=equivalent")[0], 0)
+        written = self.registry.read_bytes()
+        code, out, _ = self.accept("demo-a", handle, "--reason", "equivalent")
+        self.assertEqual(code, 0)
+        self.assertIn("nothing changed", out)
+        self.assertEqual(self.registry.read_bytes(), written)
+
+    def test_a_parts_id_resolves_handles_in_its_group(self):
+        self.group("demo-g", [("finished", [self.mutant(1)]), ("finished", [self.mutant(2)])])
+        handle = self.handle("demo-g", "demo-g-p2", 2)
+        self.assertEqual(self.handle("demo-g-p1", "demo-g-p2", 2), handle)  # the same handle by a part's id
+        code, out, err = self.accept("demo-g-p1", handle, "--reason", "equivalent")
+        self.assertEqual((code, err), (0, ""))
+        [entry] = [e for e in self.entries() if e["id"] != self.seed["id"]]
+        self.assertEqual((entry["digest"], entry["run"]), (self.digest(2), "demo-g-p2"))
+
+
+class AcceptRefusalTest(AcceptCase):
+    """Row 30: a refused argument refuses the whole command, each one named with its code; the registry keeps its
+    bytes."""
+
+    def test_refused_handles(self):
+        no_area = self.mutant(7)
+        del no_area["fingerprint"]["area"]
+        no_place = self.mutant(8)
+        del no_place["fingerprint"]
+        unknown_replacement = self.mutant(9)
+        unknown_replacement["fingerprint"]["replacement"] = None  # stored, with its area: the replacement unknown
+        self.run("demo-r", [self.mutant(1), self.mutant(2, "Killed"), self.mutant(3, "NoCoverage"),
+                            self.mutant(4), self.mutant(5, position={"line": 4}), no_area, no_place,
+                            unknown_replacement])
+        h = {n: self.handle("demo-r", "demo-r", n) for n in (1, 2, 3, 4, 5, 7, 8, 9)}
+        cases = [
+            ([h[1], "abcdefabcdef"], [("abcdefabcdef", "unknown")]),
+            ([h[1], h[1]], [(h[1], "repeated")]),
+            ([h[2]], [(h[2], "not-survived")]),
+            ([h[3]], [(h[3], "not-survived")]),
+            ([h[8]], [(h[8], "no-fingerprint")]),
+            ([h[7]], [(h[7], "no-fingerprint")]),
+            ([h[9]], [(h[9], "no-fingerprint")]),
+            ([h[4]], [(h[4], "ambiguous")]),  # mutant 5 has its fingerprint
+            ([h[1], h[2], h[4], h[8]], [(h[2], "not-survived"), (h[4], "ambiguous"), (h[8], "no-fingerprint")]),
+        ]
+        for handles, problems in cases:
+            with self.subTest(handles=handles):
+                self.refused(["demo-r", *handles, "--reason", "equivalent"], problems)
+        with self.subTest("a mix: two valid handles and one refused, nothing accepted"):
+            self.run("demo-m", [self.mutant(11), self.mutant(12), self.mutant(13, "Killed")])
+            valid = [self.handle("demo-m", "demo-m", 11), self.handle("demo-m", "demo-m", 12)]
+            killed = self.handle("demo-m", "demo-m", 13)
+            self.refused(["demo-m", *valid, killed, "--reason", "equivalent"], [(killed, "not-survived")])
+
+    def test_a_missing_or_empty_reason(self):
+        self.run("demo-a", [self.mutant(1)])
+        handle = self.handle("demo-a", "demo-a", 1)
+        for reason in ([], ["--reason", ""], ["--reason", "  "], ["--reason="]):
+            with self.subTest(reason=reason):
+                self.refused(["demo-a", handle, *reason], [("--reason", "no-reason")])
+
+    def test_another_reason_for_an_accepted_mutant_names_its_entry(self):
+        self.run("demo-a", [self.mutant(99)])
+        handle = self.handle("demo-a", "demo-a", 99)
+        err = self.refused(["demo-a", handle, "--reason", "something else"], [(handle, "other-reason")])
+        self.assertIn(self.seed["id"], err)
+        self.assertIn("accepted before", err)
+
+    def test_a_run_that_is_not_finished(self):
+        for status in ("running", "lost", "unknown"):
+            with self.subTest(status):
+                self.run("demo-" + status, [], status)
+                err = self.refused(["demo-" + status, "abcdef", "--reason", "x"], [("run", "not-finished")])
+                self.assertIn("demo-%s is %s" % (status, status), err)
+
+    def test_a_group_by_its_id_and_by_each_parts_id(self):
+        for status in ("running", "lost", "unknown"):
+            group_id = "demo-g" + status
+            self.group(group_id, [("finished", [self.mutant(1)]), (status, [self.mutant(2)])])
+            handle = "abcdef"  # not resolved: a group that is not finished is refused before its handles
+            for ref in (group_id, group_id + "-p1", group_id + "-p2"):
+                with self.subTest(status=status, ref=ref):
+                    err = self.refused([ref, handle, "--reason", "x"], [("run", "not-finished")])
+                    self.assertIn("part 2 (%s-p2) is %s" % (group_id, status), err)
+        with self.subTest("control: every part finished, by a part's id"):
+            self.group("demo-gf", [("finished", [self.mutant(1)]), ("finished", [self.mutant(2)])])
+            handle = self.handle("demo-gf", "demo-gf-p1", 1)
+            self.assertEqual(self.accept("demo-gf-p2", handle, "--reason", "x")[0], 0)
+
+    def test_a_run_without_its_context(self):
+        self.runs.run("demo-old", "finished", [self.mutant(1)], with_context=False)
+        handle = self.handle("demo-old", "demo-old", 1)
+        self.refused(["demo-old", handle, "--reason", "x"], [("run", "no-context"), (handle, "no-fingerprint")])
+
+    def test_a_profile_that_is_gone_or_in_another_worktree(self):
+        gone = self.repo / ".progon" / "gone.toml"
+        self.runs.run("demo-gone", "finished", [self.mutant(1)], self.context(profile=str(gone)))
+        handle = self.handle("demo-gone", "demo-gone", 1)
+        err = self.refused(["demo-gone", handle, "--reason", "x"], [("profile", "no-profile")])
+        self.assertIn(str(gone), err)
+        git = ["git", "-C", str(self.repo), "-c", "user.name=t", "-c", "user.email=t@example.com"]
+        subprocess.run(git + ["commit", "-q", "--allow-empty", "-m", "start"], check=True)
+        worktree = self.runs.root / "beside"
+        subprocess.run(git + ["worktree", "add", "-q", str(worktree)], check=True)
+        (worktree / ".progon").mkdir(exist_ok=True)
+        beside = worktree / ".progon" / "demo.toml"
+        beside.write_text("schema = 1\n")
+        self.runs.run("demo-beside", "finished", [self.mutant(1)], self.context(profile=str(beside)))
+        handle = self.handle("demo-beside", "demo-beside", 1)
+        err = self.refused(["demo-beside", handle, "--reason", "x"], [("profile", "outside-repository")])
+        self.assertIn(str(beside), err)
+        self.assertFalse((worktree / ".progon" / "accepted").exists())
+
+    def test_a_registry_that_cannot_be_used_is_not_written_over(self):
+        self.run("demo-a", [self.mutant(1)])
+        handle = self.handle("demo-a", "demo-a", 1)
+        for data in (b"{not json", json.dumps({"format": 2, "entries": []}).encode(), b"\xff\xfe"):
+            with self.subTest(data=data):
+                self.registry.write_bytes(data)
+                self.before = data
+                err = self.refused(["demo-a", handle, "--reason", "x"], [("registry", "registry-unusable")])
+                self.assertIn(str(self.registry), err)
+
+
+class AcceptProcessesTest(AcceptCase):
+    """Row 31 (SC-003): N `progon accept` processes of different mutants, started together while the registry's
+    directory is locked, all wait for the lock and then leave exactly N new entries in one whole file."""
+
+    PROCESSES = 4
+
+    def test_parallel_accepts_lose_no_entry(self):
+        from tests.test_registry import blocked_on
+        numbers = range(1, self.PROCESSES + 1)
+        self.run("demo-p", [self.mutant(n) for n in numbers])
+        handles = [self.handle("demo-p", "demo-p", n) for n in numbers]
+        accepted = self.registry.parent
+        lock = os.open(accepted, os.O_RDONLY | os.O_DIRECTORY)
+        self.addCleanup(lambda: lock is None or os.close(lock))
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        command = str(Path(__file__).resolve().parents[1] / "bin" / "progon")
+        processes = [subprocess.Popen([sys.executable, "-I", command, "accept", "demo-p", handle, "--reason",
+                                       "equivalent"], cwd=self.repo, stdout=subprocess.PIPE,
+                                      stderr=subprocess.STDOUT) for handle in handles]
+        blocked_on(self, accepted, [p.pid for p in processes])
+        self.assertEqual(self.registry.read_bytes(), self.before)  # nothing written while the lock is held
+        os.close(lock)
+        lock = None
+        for process in processes:
+            output = process.communicate(timeout=120)[0].decode()
+            self.assertEqual(process.returncode, 0, output)
+        expected = {"r" + self.digest(n).split(":")[1] for n in numbers} | {self.seed["id"]}
+        self.assertEqual(sorted(e["id"] for e in self.entries()), sorted(expected))
+        self.assertEqual(sorted(p.name for p in accepted.iterdir()), ["demo.json"])
 
 
 class QuotaWaitTest(unittest.TestCase):

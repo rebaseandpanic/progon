@@ -17,6 +17,7 @@ progon show <run> [<test> | --failed | --infra | --skipped [<suite>] | --survive
                    --timeouts [<file>] | --errors [<file>]] [--json] [-- <value>]   # a value that starts with -
 progon show <group> [--failed | --survived [<file>] [--new] | --timeouts [<file>] | --errors [<file>] | --infra] [--json] [-- <value>]
 progon status <run|group>     progon wait <run|group>... | --all     progon cancel <run|group>
+progon accept <run|group> <handle>... --reason TEXT  # accept survivors no test can or should kill
 progon list [--limit N]                            # newest first: id, kind, verdict, seconds, VM
 progon check <project> <kind> [narrowing...]       # validate the profile, no VM contact
 progon update                                      # a pyz: the VMs' copy; a package: its tool's upgrade
@@ -205,6 +206,14 @@ and the run records its speed for the next time. A short run stays one plain run
 same time; when it does not, one run with more workers (`--cpu`,
 `--memory-mib`) is better. Which targets can be split is in
 [docs/profiles.md](docs/profiles.md#splitting-a-mutation-run) ("Splitting a mutation run").
+
+**Accepted survivors.** `progon accept <run|group> <handle>... --reason TEXT` accepts survivors of a
+finished run (a group: every part `finished`; a part's id resolves handles in its group) into the registry beside
+the run's profile, `accepted/<project>.json`, written only inside the git repository of the working directory under
+the lock of its directory. It prints the registry's absolute path and the reminder to commit it. Every argument is
+checked first: any refused one refuses the command, the registry is left as it was, and each is named with its code
+([docs/model.md](docs/model.md), "Accepting survivors"). The cycle, the rule for a reason and the accepted risk:
+[docs/project-setup.md](docs/project-setup.md#accepting-survivors).
 
 Raw reports and logs stay in the run directory (`~/.cache/progon/runs/<run>`)
 when a run is not green or `--keep` is given; they are never printed by default.

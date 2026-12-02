@@ -268,6 +268,31 @@ source]` that put it there, in the order of copying; two items or more are a pat
 source of a file is the one that copied it, never the one with the longest `dest`. A run of another kind, or of an
 earlier progon, has neither and reads as before.
 
+## Accepting survivors
+
+`progon accept <run|group> <handle>... --reason TEXT` checks every argument before it writes; when any is refused it
+writes nothing, exits 64 and names each refused one on stderr as `  <what>: <code>: <why>`, `<what>` being the
+handle, or `run`, `profile`, `registry` or `--reason` for what the whole command lacks:
+
+| Code | What |
+|---|---|
+| `unknown` | no mutant of the run, or of any part of the group, has this handle |
+| `repeated` | the handle is named more than once |
+| `not-survived` | the mutant's status is not `Survived` (`NoCoverage` included) |
+| `no-fingerprint` | the mutant has no full fingerprint: none from the adapter, no binding area, an unknown replacement, or a run without its context |
+| `ambiguous` | another mutant of the run or group has the same full fingerprint |
+| `other-reason` | the registry already accepts the mutant with another reason (drop it first) |
+| `not-finished` | `run`: the run, or a part of the group, is running, lost or unknown |
+| `no-context` | `run`: a run (or part) of a client that recorded no run context, or parts with different profiles |
+| `no-reason` | `--reason`: missing or blank |
+| `no-profile` | `profile`: the run's profile is not there |
+| `outside-repository` | `profile`: the profile is not in the git repository of the working directory |
+| `registry-unusable` | `registry`: the registry cannot be read, is no registry, or is of an unknown format |
+
+A part's id resolves handles in its group. The entry of an accepted mutant goes to `accepted/<project>.json` beside
+the run's profile (`client/progon/registry.py`): `{id, digest, fingerprint, readable: {file, line, source,
+replacement, mutator}, reason, run, date}`, `run` the run that measured it (a part's for a group), `date` in UTC.
+
 ## Stages
 
 `name` is one of, in the order of a run: `config`, `profile`, `snapshot`,

@@ -202,6 +202,20 @@ def _walk(anchor, root, parts, where):
     return fd
 
 
+def boundary(profile_file, project, cwd=None):
+    """(the repository's root, the profile's real directory, the registry's path) when the profile `profile_file` lies
+    in the git repository of the working directory `cwd`; RegistryError with the paths otherwise. Links on the way to
+    `accepted/` are refused by `apply` itself, which checks this again."""
+    cwd = os.getcwd() if cwd is None else os.fspath(cwd)
+    root = repository_root(cwd)
+    profile_dir = os.path.dirname(os.path.realpath(os.fspath(profile_file)))
+    registry = os.path.join(profile_dir, DIRECTORY, project + ".json")
+    if os.path.commonpath([profile_dir, root]) != root:
+        raise RegistryError("the profile %s is not in the repository %s of the working directory %s: its registry %s "
+                            "is not written" % (profile_file, root, cwd, registry))
+    return root, profile_dir, registry
+
+
 def apply(profile_file, project, add=(), drop=(), cwd=None):
     """Merge `add` (entries) and `drop` (entry ids) into the registry of `project` next to `profile_file`, as one
     write under the registry directory's lock. Returns {"path": the registry's path, "written": whether it changed}.
@@ -218,13 +232,7 @@ def apply(profile_file, project, add=(), drop=(), cwd=None):
     editor) before those checks is refused; one moved in the instant between the last check and the replace is not
     seen, and then the replace stays inside the directory that was locked.
     """
-    cwd = os.getcwd() if cwd is None else os.fspath(cwd)
-    root = repository_root(cwd)
-    profile_dir = os.path.dirname(os.path.realpath(os.fspath(profile_file)))
-    registry = os.path.join(profile_dir, DIRECTORY, project + ".json")
-    if os.path.commonpath([profile_dir, root]) != root:
-        raise RegistryError("the profile %s is not in the repository %s of the working directory %s: its registry %s "
-                            "is not written" % (profile_file, root, cwd, registry))
+    root, profile_dir, registry = boundary(profile_file, project, cwd)
     parts = () if profile_dir == root else tuple(os.path.relpath(profile_dir, root).split(os.sep))
     where = "the registry %s" % registry
     for entry in add:

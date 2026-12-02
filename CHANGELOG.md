@@ -6,6 +6,11 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
+### Unreleased
+
+- Added: `progon accept <run|group> <handle>... --reason TEXT` accepts survivors no test can or should kill into `accepted/<project>.json` beside the run's profile, written only inside the git repository of the working directory under its directory's lock; every argument is checked first and a refused one refuses the command, each named with its code (client/docs/model.md, "Accepting survivors") (progon-103)
+- Changed (incompatible): `accept` is a command: a profile named `accept.toml` is refused at stage `profile`; rename the project (progon-103)
+
 ### 0.13.0 - 2026-12-01
 
 - Added: the runner keeps a journal of its cgroup's memory in `results/progon/memory.tsv`: `cgroup v2` (or `cgroup none` and nothing more), a `periodic` line every 2 s when peak, limit or the OOM counts changed, `phase <stage> begin|end` lines, and a `final` line once its processes were stopped, also when a stage fails or a stop ends it; only appended to (client/docs/model.md) (progon-95)
