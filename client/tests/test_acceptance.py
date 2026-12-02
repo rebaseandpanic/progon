@@ -15,7 +15,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-from progon import acceptance, registry, store
+from progon import acceptance, model, registry, store
 from progon.errors import UsageError
 
 AREA_DIGEST = "sha256:" + "a1" * 32
@@ -102,7 +102,9 @@ class Runs:
         store.write_json(run_dir / "state.json", self.state(status))
         store.write_json(run_dir / acceptance.SNAPSHOT_FILES, ORIGINS if origins is None else origins)
         if status == "finished":
-            store.write_json(run_dir / "report.json", {"parts": [{"kind": "mutation", "mutants": list(mutants)}]})
+            report = model.new_report({"run_id": run_id})
+            report["mutation"] = model.new_mutation("mutmut", list(mutants), model.COMPLETE, "final")
+            model.write_report(run_dir / "report.json", report)
         return run_dir
 
     def group(self, group_id, parts):
@@ -222,7 +224,7 @@ class RunContextTest(unittest.TestCase):
 
     def digests(self, run_dir):
         plan = store.read_json(run_dir / "plan.json")
-        mutants = store.read_json(run_dir / "report.json")["parts"][0]["mutants"]
+        mutants = model.read_report(run_dir / "report.json")["mutation"]["mutants"]
         return [acceptance.digest(m, plan["context"], acceptance.origins_of(run_dir)) for m in mutants]
 
     def test_a_moved_profile_and_workdir_change_no_digest_of_the_run(self):
@@ -255,7 +257,7 @@ class MultiplicityAndHandleTest(unittest.TestCase):
         digests = []
         for _, run_dir in decision.parts:
             plan = store.read_json(run_dir / "plan.json")
-            for item in store.read_json(run_dir / "report.json")["parts"][0]["mutants"]:
+            for item in model.read_report(run_dir / "report.json")["mutation"]["mutants"]:
                 digests.append(acceptance.digest(item, plan["context"], acceptance.origins_of(run_dir)))
         counts = acceptance.multiplicity(digests + [None])
         self.assertEqual(counts[digest()], 2)
