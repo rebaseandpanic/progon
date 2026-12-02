@@ -140,16 +140,23 @@ def parse(data):
 
 
 def load(file):
-    """(status, entries) of the registry at `file`, read as it is (`show`): MISSING and [] when nothing is there."""
+    """(status, entries) of the registry at `file`, read as it is (`show`): MISSING and [] when nothing is there. It is
+    opened without waiting, and only a regular file is read: a FIFO or a device in its place is UNREADABLE."""
     try:
-        with open(file, "rb") as handle:
-            if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
-                return UNREADABLE, []
-            data = handle.read()
+        fd = os.open(file, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
     except FileNotFoundError:
         return MISSING, []
     except OSError:
         return UNREADABLE, []
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return UNREADABLE, []
+        with os.fdopen(os.dup(fd), "rb") as handle:
+            data = handle.read()
+    except OSError:
+        return UNREADABLE, []
+    finally:
+        os.close(fd)
     return parse(data)
 
 
@@ -269,9 +276,9 @@ def _identity(found):
 
 def _read(directory, name, registry):
     """(status, entries, identity) of the registry `name` in `directory`: identity None when nothing is there. A link
-    is refused; anything but a regular file is UNREADABLE."""
+    is refused; anything but a regular file is UNREADABLE, opened without waiting (a FIFO never blocks the lock)."""
     try:
-        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=directory)
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=directory)
     except FileNotFoundError:
         return MISSING, [], None
     except OSError as exc:

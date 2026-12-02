@@ -9,6 +9,7 @@ import fcntl
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -145,6 +146,23 @@ class UsableTest(RegistryCase):
                 self.assertEqual(self.file.read_bytes(), data)
                 self.assertEqual(os.stat(self.file).st_ino, before.st_ino)
                 self.assertEqual(self.leftovers(self.accepted), [])
+
+    def test_a_fifo_in_the_registrys_place_is_unreadable_without_waiting(self):
+        """Run in a process of its own under a deadline: a read that waits for a writer would hang the suite."""
+        self.accepted.mkdir()
+        os.mkfifo(self.file)
+        script = (
+            "import sys\nsys.path.insert(0, sys.argv[1])\nfrom progon import registry\n"
+            "print(registry.load(sys.argv[2])[0])\n"
+            "try:\n    registry.apply(sys.argv[3], 'demo', add=[], drop=['r1'], cwd=sys.argv[4])\n"
+            "except registry.RegistryError as exc:\n    print('refused', exc)\n")
+        result = subprocess.run([sys.executable, "-I", "-c", script, ROOT, str(self.file), str(self.profile),
+                                 str(self.repo)], capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = result.stdout.splitlines()
+        self.assertEqual(lines[0], registry.UNREADABLE)
+        self.assertTrue(lines[1].startswith("refused %s is %s" % (self.file, registry.UNREADABLE)), lines[1])
+        self.assertTrue(stat.S_ISFIFO(os.lstat(self.file).st_mode))
 
     def test_a_directory_in_the_registrys_place_is_unreadable(self):
         self.file.mkdir(parents=True)
