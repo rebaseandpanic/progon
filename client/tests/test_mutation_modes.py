@@ -616,6 +616,46 @@ class RunThroughTheCommandLineTest(ModeCase):
         self.assertNotIn("context", store.read_json(self.started[-1] / "plan.json"))
         self.assertFalse((self.started[-1] / "snapshot-files.json").exists())
 
+    def test_a_file_under_the_longer_dest_is_matched_by_the_source_that_put_it_there(self):
+        # row 7a: the real preparation with nested destinations (`lib`, `lib/x`) writes the pairs [index, name] the
+        # fingerprint takes its source from; another source under the same longer dest is another mutant
+        from progon import acceptance, store
+        from tests.test_acceptance import place
+        self.sample("gomutants")
+        outer, inner = self.root / "outer", self.root / "inner"
+        for repo, files in ((outer, {"a.py": "a\n"}), (inner, {"m.py": "m\n"})):
+            repo.mkdir()
+            for name, text in files.items():
+                (repo / name).write_text(text)
+            git(repo, "init", "-q")
+            git(repo, "add", "-A")
+            git(repo, "commit", "-qm", "init")
+        self.profile.write_text(self.profile.read_text().replace(
+            'root = "repo"\n', 'root = "."\n[[source]]\nrepo = "repo"\ndest = "."\n[[source]]\nrepo = "outer"\n'
+            'dest = "lib"\n[[source]]\nrepo = "inner"\ndest = "lib/x"\n'))
+        survivor = {"id": "1", "status": "Survived", "file": "lib/x/m.py",
+                    "fingerprint": place(tree="lib/x/m.py")}  # the report of the run, as the adapter gives it
+
+        def digest_of_a_run():
+            _, plan, _ = self.run_plan("--full")
+            return acceptance.digest(survivor, plan["context"], acceptance.origins_of(self.started[-1])), \
+                store.read_json(self.started[-1] / "snapshot-files.json")
+
+        accepted, origins = digest_of_a_run()
+        self.assertEqual(origins["lib/x/m.py"], [[2, "m.py"]])
+        self.assertIsNotNone(accepted)
+        entries = [{"id": acceptance.entry_id(accepted), "digest": accepted}]
+        (inner / "m.py").unlink()  # the same file under lib/x, now from the outer repository
+        (outer / "x").mkdir()
+        (outer / "x" / "m.py").write_text("m\n")
+        other, origins = digest_of_a_run()
+        self.assertEqual(origins["lib/x/m.py"], [[1, "x/m.py"]])
+        self.assertEqual(acceptance.match([("1", "Survived", other)], entries).mutants["1"].cls, "review")
+        (outer / "x" / "m.py").unlink()  # the control: the inner repository puts it there again
+        (inner / "m.py").write_text("m\n")
+        same, _ = digest_of_a_run()
+        self.assertEqual(acceptance.match([("1", "Survived", same)], entries).mutants["1"].cls, "accepted")
+
     def test_targets_of_other_tools_are_taken_exactly(self):
         for adapter, target, expected in (("stryker-js", "src/numbers.js", ["src/numbers.js"]),
                                           ("mutmut", "calc.core.x_sign*", ["calc.core.x_sign*"])):

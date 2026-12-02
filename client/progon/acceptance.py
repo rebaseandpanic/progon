@@ -11,6 +11,11 @@ The core reads no tool report and no source of the project: what is compared com
 Also here: how many mutants of a run or a group share a digest (`multiplicity`), the short `handle` a mutant is
 named by, the id of a registry entry (`entry_id`, never a handle), what a run id is decided in (`resolve`: a part
 of a split run is decided in its group), whether that is finished (`readiness`) and whether it was a full run.
+
+And the matching of the registry's entries with a run's mutants (`match`): the class of each survivor in the view of
+survivors (to review, accepted, ambiguous), the state of each entry (matched, ambiguous, stale, not in the run), the
+counters of the view (`tally`) and the lines that end it (`tail_lines`). What later runs measured of an entry's
+mutant and which entries are stale are given to `match`; they are found elsewhere.
 """
 
 import hashlib
@@ -19,7 +24,7 @@ from collections import Counter, namedtuple
 from pathlib import Path
 
 from . import group as group_module
-from . import store
+from . import model, store
 from .errors import UsageError
 
 FORMAT = 1  # the form of the canonical fingerprint; another form never matches
@@ -237,3 +242,133 @@ def origins_of(run_dir):
     """The run's snapshot-files.json, or None when it has none."""
     path = Path(run_dir) / SNAPSHOT_FILES
     return store.read_json(path) if path.is_file() else None
+
+
+# The class of a Survived mutant in the view of survivors: each is in exactly one.
+REVIEW = "review"  # to review: no entry, no full fingerprint, or an entry a later run disproved or cannot confirm
+ACCEPTED = "accepted"  # the one mutant of the run an entry matched: hidden
+AMBIGUOUS = "ambiguous"  # an entry matched more than one mutant of the run: each shown, whatever else is known
+# The state of a registry entry in a run.
+MATCHED = "matched"  # exactly one mutant of the run has its fingerprint
+ENTRY_AMBIGUOUS = "ambiguous"  # more than one mutant of the run has its fingerprint
+STALE = "stale"  # its file is gone from a full run that would have mutated it (decided elsewhere)
+NOT_IN_RUN = "not in run"  # anything else: it hides nothing
+# What later runs measured of an entry's mutant (`match`'s `history`): (KILLED or TIMEOUT, the id of that run), or
+# UNVERIFIABLE (a later run has mutants of the file without fingerprints: whether it measured it is not known).
+KILLED = "killed"
+TIMEOUT = "timeout"
+UNVERIFIABLE = "history unverifiable"
+
+SURVIVED = "Survived"
+NO_COVERAGE = "NoCoverage"
+
+# A Survived mutant's place in the view: its class, the id of the entry it matched (None: none), and the history's
+# mark of that entry (None: nothing against it).
+Verdict = namedtuple("Verdict", "cls entry mark")
+# `mutants`: {key: Verdict} of every Survived mutant; `entries`: {entry id: state} of every entry.
+Matching = namedtuple("Matching", "mutants entries")
+# The counters of a view of survivors: N, K, A, U, C and S.
+Counts = namedtuple("Counts", "survived review accepted ambiguous no_coverage stale")
+
+
+def match(mutants, entries, history=None, stale=()):
+    """The Matching of the registry's `entries` with `mutants`, (key, status, digest or None) of every mutant of the
+    run, or of every part of the group, whatever its status. An entry matches the mutants whose digest is its
+    `digest`, nothing else: not by order, line or the run's selection. Only a Survived mutant that is the one match of
+    its entry, with no mark of `history` ({entry id: mark}) against it, is accepted; when more mutants match, each
+    Survived one is ambiguous (its mark kept). `stale`: ids of entries found stale, used only for an entry no mutant
+    matched. One pass over each, by a dictionary of digests."""
+    history = history or {}
+    stale = set(stale)
+    mutants = list(mutants)
+    by_digest = {}
+    for entry in entries:
+        by_digest.setdefault(entry["digest"], entry)
+    count = multiplicity(found for _, _, found in mutants)
+    verdicts = {}
+    for key, status, found in mutants:
+        if status != SURVIVED:
+            continue
+        entry = by_digest.get(found) if found is not None else None
+        if entry is None:
+            verdicts[key] = Verdict(REVIEW, None, None)
+            continue
+        mark = history.get(entry["id"])
+        if count[found] > 1:
+            verdicts[key] = Verdict(AMBIGUOUS, entry["id"], mark)
+        else:
+            verdicts[key] = Verdict(REVIEW if mark is not None else ACCEPTED, entry["id"], mark)
+    states = {}
+    for entry in entries:
+        matched = count.get(entry["digest"], 0)
+        states[entry["id"]] = (ENTRY_AMBIGUOUS if matched > 1 else MATCHED if matched == 1
+                               else STALE if entry["id"] in stale else NOT_IN_RUN)
+    return Matching(verdicts, states)
+
+
+def in_view(file, file_filter):
+    """Whether a mutant or entry of `file` is in the view `show --survived [FILE]` narrows to: its file contains it."""
+    return not file_filter or file_filter in file
+
+
+def tally(matching, mutants, entries, file_filter=None):
+    """The Counts of the view: `mutants` are (key, status, file) of every mutant, `entries` the registry's entries;
+    the file filter narrows both. N counts the Survived mutants, each in one of K, A, U; C the NoCoverage ones (never
+    in N); S the stale entries."""
+    survived = review = accepted = ambiguous = no_coverage = 0
+    for key, status, file in mutants:
+        if not in_view(file, file_filter):
+            continue
+        if status == NO_COVERAGE:
+            no_coverage += 1
+        elif status == SURVIVED:
+            survived += 1
+            cls = matching.mutants[key].cls
+            review += cls == REVIEW
+            accepted += cls == ACCEPTED
+            ambiguous += cls == AMBIGUOUS
+    stale_count = sum(1 for entry in entries if matching.entries.get(entry["id"]) == STALE
+                      and in_view((entry.get("readable") or {}).get("file") or "", file_filter))
+    return Counts(survived, review, accepted, ambiguous, no_coverage, stale_count)
+
+
+def mark_text(mark):
+    """The mark of a survivor's line: `killed <run>`, `timeout <run>` or `history unverifiable`; "" for none."""
+    if mark is None:
+        return ""
+    return mark if mark == UNVERIFIABLE else "%s %s" % mark
+
+
+def counts_line(counts):
+    """`survived N: to review K · accepted A · ambiguous U`, then `no coverage C` when C > 0, and when K, U and C are
+    0 that the queue of review is empty."""
+    text = "survived %d: to review %d · accepted %d · ambiguous %d" % (
+        counts.survived, counts.review, counts.accepted, counts.ambiguous)
+    if counts.no_coverage:
+        text += " · no coverage %d" % counts.no_coverage
+    if not (counts.review or counts.ambiguous or counts.no_coverage):
+        text += " · nothing to review"
+    return text
+
+
+HIDDEN_WHEN_FINISHED = "accepted survivors are hidden once the run is finished"
+NO_NAMED_DATA = "survived: no data per mutant in this run (data %s): nothing can be told accepted or to review"
+
+
+def tail_lines(run, counts=None, completeness=None, warnings=(), unfinished=None):
+    """The lines that end a view of survivors and a finished run's summary, in this order: each warning about the
+    registry; then, for a run (or group) not finished, the one line that accepted survivors are hidden once it is
+    (`unfinished`: what is not finished, naming the part); for data with no mutant by name (`completeness` counter or
+    none), that line instead of the counters; else the counters, `S stale — progon show <run> --accepted` when S > 0,
+    and the two hints: the reasons of the accepted ones and how to accept a survivor."""
+    lines = list(warnings)
+    if unfinished is not None:
+        return lines + ["%s (%s)" % (HIDDEN_WHEN_FINISHED, unfinished)]
+    if completeness in (model.COUNTER, model.NONE):
+        return lines + [NO_NAMED_DATA % completeness]
+    lines.append(counts_line(counts))
+    if counts.stale:
+        lines.append("%d stale — progon show %s --accepted" % (counts.stale, run))
+    lines.append("%d accepted — reasons: progon show %s --accepted" % (counts.accepted, run))
+    lines.append('to accept a survivor: progon accept %s <handle>... --reason "..."' % run)
+    return lines

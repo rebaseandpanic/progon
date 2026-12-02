@@ -424,3 +424,225 @@ class FullRunAndContextTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def entry(digest_text, file="calc/core.py"):
+    """A registry entry of the fingerprint `digest_text` (only what matching reads)."""
+    return {"id": acceptance.entry_id(digest_text), "digest": digest_text, "readable": {"file": file}}
+
+
+def d(n):
+    """A digest of its own for each number."""
+    return "sha256:%064x" % n
+
+
+class ClassesTest(unittest.TestCase):
+    """Row 37: every Survived mutant in exactly one class, K + A + U = N."""
+
+    def test_each_survivor_in_exactly_one_class(self):
+        mutants = [
+            ("no-entry", "Survived", d(1)),
+            ("no-fingerprint", "Survived", None),
+            ("accepted", "Survived", d(2)),
+            ("killed-later", "Survived", d(3)),
+            ("unverifiable", "Survived", d(4)),
+            ("twin-a", "Survived", d(5)), ("twin-b", "Survived", d(5)),  # one entry, two mutants
+            ("twin-killed-a", "Survived", d(6)), ("twin-killed-b", "Survived", d(6)),  # and its kill in the history
+            ("half-a", "Survived", d(7)), ("half-b", "Killed", d(7)),  # the other match is not a survivor
+            ("no-coverage", "NoCoverage", d(8)),  # accepted once (edge 11)
+            ("killed", "Killed", d(9)),
+        ]
+        entries = [entry(d(n)) for n in (2, 3, 4, 5, 6, 7, 8, 9)]
+        history = {acceptance.entry_id(d(3)): ("killed", "demo-k"), acceptance.entry_id(d(4)): acceptance.UNVERIFIABLE,
+                   acceptance.entry_id(d(6)): ("timeout", "demo-t")}
+        found = acceptance.match(mutants, entries, history=history)
+        expected = {
+            "no-entry": ("review", None, None),
+            "no-fingerprint": ("review", None, None),
+            "accepted": ("accepted", acceptance.entry_id(d(2)), None),
+            "killed-later": ("review", acceptance.entry_id(d(3)), ("killed", "demo-k")),
+            "unverifiable": ("review", acceptance.entry_id(d(4)), "history unverifiable"),
+            "twin-a": ("ambiguous", acceptance.entry_id(d(5)), None),
+            "twin-b": ("ambiguous", acceptance.entry_id(d(5)), None),
+            "twin-killed-a": ("ambiguous", acceptance.entry_id(d(6)), ("timeout", "demo-t")),  # U before the kill
+            "twin-killed-b": ("ambiguous", acceptance.entry_id(d(6)), ("timeout", "demo-t")),
+            "half-a": ("ambiguous", acceptance.entry_id(d(7)), None),
+        }
+        self.assertEqual({key: tuple(verdict) for key, verdict in found.mutants.items()}, expected)
+        rows = [(key, status, "calc/core.py") for key, status, _ in mutants]
+        counts = acceptance.tally(found, rows, entries)
+        self.assertEqual(tuple(counts), (10, 4, 1, 5, 1, 0))  # N, K, A, U, C, S
+        self.assertEqual(counts.review + counts.accepted + counts.ambiguous, counts.survived)
+
+    def test_the_file_filter_narrows_the_counters(self):
+        mutants = [("a", "Survived", d(1)), ("b", "Survived", d(2)), ("c", "NoCoverage", None),
+                   ("d", "Survived", None)]
+        entries = [entry(d(1), "calc/core.py"), entry(d(2), "calc/io.py")]
+        found = acceptance.match(mutants, entries)
+        rows = [("a", "Survived", "calc/core.py"), ("b", "Survived", "calc/io.py"), ("c", "NoCoverage", "calc/io.py"),
+                ("d", "Survived", "calc/io.py")]
+        self.assertEqual(tuple(acceptance.tally(found, rows, entries)), (3, 1, 2, 0, 1, 0))
+        self.assertEqual(tuple(acceptance.tally(found, rows, entries, "core")), (1, 0, 1, 0, 0, 0))
+        self.assertEqual(tuple(acceptance.tally(found, rows, entries, "io.py")), (2, 1, 1, 0, 1, 0))
+
+    def test_a_mutant_that_is_no_survivor_is_never_hidden_nor_counted_in_n(self):
+        mutants = [("k", "Killed", d(1)), ("t", "Timeout", d(2)), ("n", "NoCoverage", d(3))]
+        found = acceptance.match(mutants, [entry(d(n)) for n in (1, 2, 3)])
+        self.assertEqual(found.mutants, {})
+        counts = acceptance.tally(found, [(k, s, "calc/core.py") for k, s, _ in mutants],
+                                  [entry(d(n)) for n in (1, 2, 3)])
+        self.assertEqual((counts.survived, counts.accepted, counts.no_coverage), (0, 0, 1))
+
+
+class EntryStateTest(unittest.TestCase):
+    """Row 39: matched, ambiguous, stale, not in the run; an entry not in the run hides nothing."""
+
+    def test_each_state(self):
+        mutants = [("one", "Survived", d(1)), ("a", "Survived", d(2)), ("b", "Survived", d(2)),
+                   ("other", "Survived", d(9))]
+        entries = [entry(d(n)) for n in (1, 2, 3, 4)]
+        found = acceptance.match(mutants, entries, stale=[acceptance.entry_id(d(3)), acceptance.entry_id(d(1))])
+        self.assertEqual(found.entries, {acceptance.entry_id(d(1)): "matched",  # stale only when nothing matched
+                                         acceptance.entry_id(d(2)): "ambiguous",
+                                         acceptance.entry_id(d(3)): "stale",
+                                         acceptance.entry_id(d(4)): "not in run"})
+        self.assertEqual(found.mutants["other"], ("review", None, None))  # no entry of the run hides it
+
+    def test_stale_entries_are_counted_in_the_view(self):
+        entries = [entry(d(3), "calc/gone.py"), entry(d(4), "calc/kept.py")]
+        found = acceptance.match([], entries, stale=[acceptance.entry_id(d(3)), acceptance.entry_id(d(4))])
+        self.assertEqual(acceptance.tally(found, [], entries).stale, 2)
+        self.assertEqual(acceptance.tally(found, [], entries, "gone").stale, 1)
+
+
+class TailTest(unittest.TestCase):
+    """Row 40: the lines that end the view of survivors and the summary."""
+
+    HINTS = ["2 accepted — reasons: progon show demo-a --accepted",
+             'to accept a survivor: progon accept demo-a <handle>... --reason "..."']
+
+    def counts(self, **changes):
+        values = dict(survived=4, review=1, accepted=2, ambiguous=1, no_coverage=0, stale=0)
+        values.update(changes)
+        return acceptance.Counts(**values)
+
+    def test_counters_then_stale_only_when_there_then_the_two_hints(self):
+        self.assertEqual(acceptance.tail_lines("demo-a", self.counts()),
+                         ["survived 4: to review 1 · accepted 2 · ambiguous 1"] + self.HINTS)
+        self.assertEqual(acceptance.tail_lines("demo-a", self.counts(no_coverage=3, stale=2)),
+                         ["survived 4: to review 1 · accepted 2 · ambiguous 1 · no coverage 3",
+                          "2 stale — progon show demo-a --accepted"] + self.HINTS)
+
+    def test_an_empty_queue_is_told_from_a_full_one_and_from_no_data_by_name(self):
+        empty = acceptance.tail_lines("demo-a", self.counts(survived=2, review=0, ambiguous=0))
+        self.assertEqual(empty, ["survived 2: to review 0 · accepted 2 · ambiguous 0 · nothing to review"] + self.HINTS)
+        for left in (dict(review=1), dict(ambiguous=1), dict(no_coverage=1)):
+            with self.subTest(left=left):
+                line = acceptance.tail_lines("demo-a", self.counts(**dict(dict(review=0, ambiguous=0), **left)))[0]
+                self.assertNotIn("nothing to review", line)
+        for completeness in ("counter", "none"):
+            with self.subTest(completeness=completeness):
+                lines = acceptance.tail_lines("demo-a", None, completeness=completeness)
+                self.assertEqual(len(lines), 1)
+                self.assertIn("no data per mutant", lines[0])
+                self.assertNotIn("nothing to review", lines[0])
+
+    def test_a_run_or_group_not_finished_has_one_line_naming_the_part(self):
+        lines = acceptance.tail_lines("demo-g", self.counts(), unfinished="part 2 (demo-g-p2) is running")
+        self.assertEqual(lines, ["accepted survivors are hidden once the run is finished "
+                                 "(part 2 (demo-g-p2) is running)"])
+
+    def test_warnings_about_the_registry_come_first(self):
+        lines = acceptance.tail_lines("demo-a", self.counts(), warnings=["registry: cannot be read"])
+        self.assertEqual(lines[0], "registry: cannot be read")
+        self.assertEqual(lines[1:], acceptance.tail_lines("demo-a", self.counts()))
+
+
+class ActualPlaceTest(unittest.TestCase):
+    """Row 38, SC-002: pairs of snapshots, fingerprints of the real `place`, one survivor in each snapshot. The entry
+    of snapshot A never hides the survivor of snapshot B, unless B moved A's definition whole (the control)."""
+
+    FILE = "calc/core.py"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.count = 0
+
+    def survivor(self, text, needle, occurrence=0, number=1):
+        """The one Survived mutant of a snapshot holding `text`: `needle` (its `occurrence`) replaced by "X", its
+        fingerprint by `place`, its digest in the run's context."""
+        from progon.adapters import place
+        from tests.test_place import span_of
+        self.count += 1
+        root = Path(self.tmp.name) / ("src%d" % self.count)
+        (root / "app" / "calc").mkdir(parents=True)
+        (root / "app" / self.FILE).write_text(text, encoding="utf-8")
+        found = place.fingerprint(place.Snapshot(str(root), "app"), self.FILE, span_of(text, needle, occurrence), "X",
+                                  "M", python=True)
+        item = {"id": str(number), "status": "Survived", "file": self.FILE, "fingerprint": found}
+        return ("B", "Survived", acceptance.digest(item, context(), ORIGINS)), found
+
+    def verdict(self, accepted_text, accepted_at, shown_text, shown_at):
+        (_, _, accepted), _ = self.survivor(accepted_text, *accepted_at)
+        self.assertIsNotNone(accepted)
+        mutant, _ = self.survivor(shown_text, *shown_at)
+        found = acceptance.match([mutant], [entry(accepted)])
+        return found.mutants["B"], found.entries[acceptance.entry_id(accepted)]
+
+    CASES = [
+        ("a whole def moved between if and else",
+         "if C:\n    def f(x):\n        return x + 1\nelse:\n    pass\n", ("x + 1",),
+         "if C:\n    pass\nelse:\n    def f(x):\n        return x + 1\n", ("x + 1",)),
+        ("a method moved to another class",
+         "class A:\n    def m(self, x):\n        return x + 1\n\n\nclass B:\n    pass\n", ("x + 1",),
+         "class A:\n    pass\n\n\nclass B:\n    def m(self, x):\n        return x + 1\n", ("x + 1",)),
+        ("the body of a multi-line fragment changed (edge 4)",
+         "def f(x):\n    return g(x,\n             1)\n", ("g(x,\n             1)",),
+         "def f(x):\n    return g(x,\n             2)\n", ("g(x,\n             2)",)),
+        ("the decorator edited",
+         "@one\ndef f(x):\n    return x + 1\n", ("x + 1",),
+         "@two\ndef f(x):\n    return x + 1\n", ("x + 1",)),
+        ("place A accepted, the other place of the area survives (edge 1)",
+         "def f(x):\n    a = x + 1\n    b = x + 1\n", ("x + 1", 0),
+         "def f(x):\n    a = x + 1\n    b = x + 1\n", ("x + 1", 1)),
+        ("accepted in a run whose targets took one of two equal functions; the other survives (edge 2)",
+         "def f(x):\n    return x + 1\n\n\ndef g(x):\n    return x + 1\n", ("x + 1", 0),
+         "def f(x):\n    return x + 1\n\n\ndef g(x):\n    return x + 1\n", ("x + 1", 1)),
+        ("an edit inside the function (edge 3)",
+         "def f(x):\n    y = 0\n    return x + 1\n", ("x + 1",),
+         "def f(x):\n    y = 5\n    return x + 1\n", ("x + 1",)),
+    ]
+
+    def test_an_entry_of_a_never_hides_the_survivor_of_b(self):
+        for name, before, at_before, after, at_after in self.CASES:
+            with self.subTest(name):
+                verdict, state = self.verdict(before, at_before, after, at_after)
+                self.assertEqual((verdict.cls, verdict.entry, state), ("review", None, "not in run"))
+
+    def test_a_twin_class_with_the_same_method_appears_in_b(self):
+        (_, _, accepted), _ = self.survivor("class A:\n    def m(self, x):\n        return x + 1\n", "x + 1")
+        twin = "class A:\n    def m(self, x):\n        return x + 1\n\n\nclass A:\n    def m(self, x):\n" \
+               "        return x + 1\n"
+        for occurrence in (0, 1):
+            with self.subTest(occurrence=occurrence):
+                mutant, found = self.survivor(twin, "x + 1", occurrence)
+                self.assertEqual((found, mutant[2]), (None, None))  # no area: no fingerprint
+                self.assertEqual(acceptance.match([mutant], [entry(accepted)]).mutants["B"], ("review", None, None))
+
+    def test_an_entry_of_the_previous_format_is_not_in_the_run(self):
+        # edge 19: the same place, the entry made by an adapter of an earlier form
+        text = "def f(x):\n    return x + 1\n"
+        mutant, found = self.survivor(text, "x + 1")
+        old = acceptance.digest({"id": "1", "status": "Survived", "file": self.FILE,
+                                 "fingerprint": dict(found, format=found["format"] - 1)}, context(), ORIGINS)
+        self.assertIsNotNone(old)
+        matching = acceptance.match([mutant], [entry(old)])
+        self.assertEqual((matching.mutants["B"].cls, matching.entries[acceptance.entry_id(old)]),
+                         ("review", "not in run"))
+
+    def test_the_control_an_unchanged_definition_moved_by_an_edit_above_it_is_hidden(self):
+        # edge 3, and the run's selection does not count (edge 2): the same place recognised
+        verdict, state = self.verdict("def f(x):\n    return x + 1\n", ("x + 1",),
+                                      "import os\n\nLIMIT = 3\n\n\ndef f(x):\n    return x + 1\n", ("x + 1",))
+        self.assertEqual((verdict.cls, state), ("accepted", "matched"))
