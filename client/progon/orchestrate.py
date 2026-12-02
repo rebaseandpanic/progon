@@ -21,7 +21,7 @@ from pathlib import Path
 
 from . import VERSION, archive, death, debts, diagnostics, memory, model, policy, reach, script, server, state, store
 from . import since as since_module
-from .adapters import get_adapter
+from .adapters import get_adapter, place
 from .adapters.base import STATE_OK, Export
 from .config import read_netrc
 from .errors import EXIT_GREEN, ProgonError
@@ -555,18 +555,38 @@ def _runner_oom_seen(outcome, results):
                 or (runner_memory.get("oom_kills_test") or 0) > 0)
 
 
-def _collect_mutation(report, results, plan, adapter, export):
-    """The mutation adapter's collect, after the results came: its part of the report, or a failed collection."""
+def _collect_mutation(report, results, plan, adapter, export, run_dir):
+    """The mutation adapter's collect, after the results came: its part of the report, or a failed collection. The
+    adapter's fingerprints are made here, from the snapshot `run_dir/src` before it is removed."""
     try:
         tests, extra_stages, mutation = adapter.collect(results / adapter.name, plan["options"], plan["selection"],
                                                         export=export)
     except Exception as exc:  # noqa: BLE001 - a report of a shape the adapter does not expect is no verdict
         report["stages"].append(model.new_stage("collection", "fail", _parse_failure("reports", exc)))
         return None
+    if mutation is not None:
+        _fingerprint(mutation, adapter, run_dir, plan)
     report["results"]["tests"] = tests
     report["mutation"] = mutation
     report["stages"].extend(extra_stages)
     return tests
+
+
+def _fingerprint(mutation, adapter, run_dir, plan):
+    """The adapter's fingerprints of `mutation`'s mutants, from the run's snapshot; `_place`, what `collect` left for
+    them, is removed from every mutant whatever happens. A failing hook leaves no mutant a fingerprint, and a note."""
+    mutants = mutation.get("mutants") or []
+    workdir = (plan.get("context") or {}).get("workdir") or ""
+    try:
+        adapter.fingerprint(mutation, place.Snapshot(str(run_dir / "src"), workdir))
+    except Exception as exc:  # noqa: BLE001 - a fingerprint is never worth the run's result
+        for mutant in mutants:
+            mutant.pop("fingerprint", None)
+        mutation["notes"] = list(mutation.get("notes") or []) + [
+            _internal_text("while fingerprinting the mutants (no mutant has a fingerprint)", exc)]
+    finally:
+        for mutant in mutants:
+            mutant.pop("_place", None)
 
 
 def _run_grant(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, started, clock, log, netrc=None):
@@ -983,7 +1003,7 @@ def _finalize_results(report, run_dir, plan, adapter, outcome, cancelled, activi
     if outcome["refusal"]:
         stages.append(_refusal_stage(outcome["refusal"], calls))
         if mutation_results:
-            _collect_mutation(report, results, plan, adapter, export)
+            _collect_mutation(report, results, plan, adapter, export, run_dir)
         return
     run_state = outcome["run_state"]
     error = outcome["error"]
@@ -1018,7 +1038,7 @@ def _finalize_results(report, run_dir, plan, adapter, outcome, cancelled, activi
             stages.append(stage)
 
     if adapter.kind == "mutation" and (mutation_results or "test" in runner_stages):
-        tests = _collect_mutation(report, results, plan, adapter, export)
+        tests = _collect_mutation(report, results, plan, adapter, export, run_dir)
         if tests is None or "test" not in runner_stages:
             return
         mutation = report["mutation"]

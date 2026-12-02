@@ -354,6 +354,14 @@ file.
 
 ### The place of a mutant (`progon/adapters/place.py`)
 
+The hook `fingerprint(mutation, snapshot)` of `MutationAdapter` gives the mutants of the mutation part `collect`
+returned their `fingerprint` ([model](model.md#mutants)). The run calls it right after `collect`, while the snapshot is
+still there: `snapshot` is a `place.Snapshot` of the run's `src/` and working directory. What the hook needs of the
+tool's report, `collect` leaves in a mutant's temporary `_place` (the hook does not read the report again); the run
+removes every `_place` after the hook, whatever happened, so it never reaches `report.json`. The default hook does
+nothing: an adapter without one works as before, and none of its survivors can be accepted. A hook that raises
+leaves no mutant a fingerprint and a line in the mutation part's `notes`; the run's verdict is the same.
+
 A mutation adapter builds its part of a mutant's fingerprint with `place.fingerprint(snapshot, file, change,
 replacement, mutator, scope=None, python=False, tool_lines=None)`, from the run's snapshot: `place.Snapshot(root,
 workdir)` is `src/` of the run and the run's working directory in it, and `file` the mutant's `file`. A file is read

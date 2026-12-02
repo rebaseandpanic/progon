@@ -190,7 +190,17 @@ follow the Stryker mutation-testing-elements report schema: `id`, `mutatorName`,
 `status` (`Killed`, `Survived`, `NoCoverage`, `CompileError`, `RuntimeError`,
 `Timeout`, `Ignored`, `Pending`), `location.start.line`, plus `file` (the path the
 schema keeps as a key of `files`); optional: `location.start.column`,
-`replacement`, `statusReason`, `sourceLine`.
+`replacement`, `statusReason`, `sourceLine`, `fingerprint`.
+
+`fingerprint` is progon's own, added by the adapter from the run's snapshot when the mutant's data allow it: what
+the mutant changes and where, `{format, scope, mutator, area, position, fragment, gaps, replacement, tree}`
+([adapters](adapters.md#the-place-of-a-mutant-progonadaptersplacepy)). `area` is the binding area: `kind`
+(`function`, a Python function, or `file`), `digest` (`sha256:` of the area's text, which the report never holds),
+and for a function `path`, the compound statements around it. `fragment` is the exact original text the mutant
+changes and `replacement` its exact replacement, each once; a long one is its `sha256:` digest. A known deletion has
+`replacement: ""` here while the mutant's own `replacement` stays absent, as before. A mutant without enough data (an
+unknown replacement, a fragment not in the snapshot, no area) has no `fingerprint`; neither have the mutants of a
+report from an earlier progon, which read as before.
 
 Score, in percent: 100 × detected / (detected + undetected), where
 detected = Killed + Timeout and undetected = Survived + NoCoverage, as the schema

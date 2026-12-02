@@ -12,6 +12,7 @@ from unittest import mock
 from pathlib import Path
 
 from progon import archive, install, model, orchestrate, reach, store
+from progon.adapters import place
 from progon.adapters.base import Export
 from progon.adapters.go import GoAdapter
 from progon.adapters.mutation import MutationAdapter
@@ -1196,6 +1197,132 @@ class DeathFlowTest(RunFlowCase):
         self.assertNotIn("stop", fake.commands())
         self.assertNotIn("death", report["meta"])
         self.assertEqual(report["meta"]["broker"]["refused"], 1)
+
+
+# A function of more than 200 lines; the mutants change `x + 100`, on the file's line 101.
+BIG = "def big(x):\n" + "".join("    v%d = x + %d\n" % (i, i) for i in range(1, 230)) + "    return v1\n"
+CHANGED = (101, 12), (101, 19)  # `x + 100` in `    v100 = x + 100`
+
+
+def placed_mutants():
+    """The mutants a fake collect returns, each with its `_place`: a known replacement, a known deletion (the old
+    `replacement` field absent) and an unknown replacement."""
+    known = model.new_mutant("1", "m.py", "Arith", "Survived", 101, 12, "x - 100")
+    deletion = model.new_mutant("2", "m.py", "Remove", "Survived", 101, 12)
+    unknown = model.new_mutant("3", "m.py", "Other", "Survived", 101, 12)
+    for mutant, replacement in ((known, "x - 100"), (deletion, ""), (unknown, None)):
+        mutant["_place"] = {"start": CHANGED[0], "end": CHANGED[1], "replacement": replacement}
+    return [known, deletion, unknown]
+
+
+class PlacingMutation(MutationAdapter):
+    """A mutation adapter whose collect leaves `_place` and whose hook builds fingerprints with the real `place`;
+    `fail` makes the hook raise after it gave the first mutant one."""
+    name = "fake"
+    default_install = ""
+
+    def __init__(self, fail=False):
+        self.fail = fail
+        self.snapshots = []
+
+    def collect(self, report_dir, options, selection, export=None):
+        return [], [], model.new_mutation("fake", placed_mutants(), model.COMPLETE, "final")
+
+    def fingerprint(self, mutation, snapshot):
+        self.snapshots.append((snapshot.root, snapshot.workdir))
+        for mutant in mutation["mutants"]:
+            spot = mutant["_place"]
+            found = place.fingerprint(snapshot, mutant["file"], place.Span(spot["start"], spot["end"]),
+                                      spot["replacement"], mutant["mutatorName"], python=True)
+            if found is not None:
+                mutant["fingerprint"] = found
+            if self.fail:
+                raise RuntimeError("the hook broke")
+
+
+class UnhookedMutation(PlacingMutation):
+    """The same collect, with the default hook: no fingerprint."""
+    fingerprint = MutationAdapter.fingerprint
+
+
+class FingerprintHookTest(RunFlowCase):
+    """Rows 5 and 5a: the adapter's fingerprint hook in the run's collect, and the additive report field."""
+
+    def run_mutation(self, adapter, replies=None):
+        (self.run_dir / "src" / "m.py").write_text(BIG)
+        store.write_json(self.run_dir / "plan.json", dict(PLAN, kind="mutation", adapter="fake", options={},
+                                                          selection={"targets": []}))
+        replies = replies or dict(default_replies(),
+                                  results=(0, died_results(None, "test\tstart\t\t1\ntest\tdone\t0\t5\n"), b""))
+        with mock.patch("progon.orchestrate.get_adapter", return_value=adapter):
+            code, report = self.run_with(FakeServer(self.clock, replies))
+        self.assertEqual(len(report["mutation"]["mutants"]), 3)
+        for mutant in report["mutation"]["mutants"]:
+            self.assertNotIn("_place", mutant)
+        return code, report
+
+    def test_the_hook_reads_the_snapshot_before_it_is_removed(self):
+        adapter = PlacingMutation()
+        _, report = self.run_mutation(adapter)
+        self.assertEqual(adapter.snapshots, [(str(self.run_dir / "src"), "")])
+        self.assertFalse((self.run_dir / "src").exists())  # the run removed it afterwards
+        known, deletion, unknown = report["mutation"]["mutants"]
+        self.assertEqual((known["fingerprint"]["fragment"], known["fingerprint"]["replacement"]),
+                         ("x + 100", "x - 100"))
+        self.assertEqual(known["fingerprint"]["area"]["kind"], "function")
+        self.assertEqual(deletion["fingerprint"]["replacement"], "")
+        self.assertNotIn("fingerprint", unknown)
+
+    def test_a_failing_hook_leaves_no_fingerprint_and_the_same_verdict(self):
+        code, report = self.run_mutation(PlacingMutation(fail=True))
+        for mutant in report["mutation"]["mutants"]:
+            self.assertNotIn("fingerprint", mutant)
+        self.assertTrue(any("fingerprint" in note and "the hook broke" in note
+                            for note in report["mutation"].get("notes") or []))
+        self.setUp()
+        plain_code, plain = self.run_mutation(UnhookedMutation())
+        self.assertEqual((code, verdict(report)), (plain_code, verdict(plain)))
+
+    def test_without_a_hook_no_fingerprint(self):
+        _, report = self.run_mutation(UnhookedMutation())
+        for mutant in report["mutation"]["mutants"]:
+            self.assertNotIn("fingerprint", mutant)
+
+    def test_a_run_that_died_keeps_no_place(self):
+        replies = default_replies()
+        replies["wait"] = [ok(state="running"), ok(state="exited", exit_code=143, oom_killed=False,
+                                                    finished_at="2026-12-01T05:00:00Z")]
+        replies["results"] = (0, died_results(), b"")
+        fake = FakeServer(self.clock, replies)
+        fake.on_wait = lambda: os.kill(os.getpid(), signal.SIGTERM)
+        (self.run_dir / "src" / "m.py").write_text(BIG)
+        store.write_json(self.run_dir / "plan.json", dict(PLAN, kind="mutation", adapter="fake", options={},
+                                                          selection={"targets": []}))
+        with mock.patch("progon.orchestrate.get_adapter", return_value=PlacingMutation()):
+            _, report = self.run_with(fake)
+        self.assertEqual(report["meta"]["death"]["cause"], "cancelled")
+        self.assertEqual(len(report["mutation"]["mutants"]), 3)
+        for mutant in report["mutation"]["mutants"]:
+            self.assertNotIn("_place", mutant)
+
+    def test_the_field_is_additive(self):
+        _, report = self.run_mutation(PlacingMutation())
+        text = (self.run_dir / "report.json").read_text()
+        self.assertNotIn("v150 = x + 150", text)  # the area's text is there only as its digest
+        known, deletion, unknown = report["mutation"]["mutants"]
+        self.assertRegex(known["fingerprint"]["area"]["digest"], r"^sha256:[0-9a-f]{64}$")
+        written = json.dumps(known["fingerprint"])
+        self.assertEqual((written.count("x + 100"), written.count("x - 100")), (1, 1))
+        # the known deletion: the old field keeps its meaning (absent), the fingerprint has ""
+        self.assertNotIn("replacement", deletion)
+        self.assertEqual(deletion["fingerprint"]["replacement"], "")
+        # the old fields of every mutant are those of a run without the hook
+        self.setUp()
+        _, plain = self.run_mutation(UnhookedMutation())
+        for hooked, unhooked in zip(report["mutation"]["mutants"], plain["mutation"]["mutants"]):
+            self.assertEqual({k: v for k, v in hooked.items() if k != "fingerprint"}, unhooked)
+        self.assertEqual(unknown, plain["mutation"]["mutants"][2])
+        self.assertEqual(known["replacement"], "x - 100")
 
 
 if __name__ == "__main__":

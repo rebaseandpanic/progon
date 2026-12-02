@@ -258,6 +258,13 @@ class MutationAdapter(Adapter):
     def preparation(self, profile, ctx):
         return [profile.options["install"]] if profile.options["install"] else []
 
+    def fingerprint(self, mutation, snapshot):
+        """Give the mutants of `mutation` (the part `collect` returned) their `fingerprint`, built with
+        `place.fingerprint` from the run's snapshot (`snapshot`, a `place.Snapshot`) and what `collect` left in a
+        mutant's `_place`. Called after `collect`, while the snapshot is still there; the core removes every `_place`
+        afterwards. A mutant that cannot have one gets none. Default: nothing, so no mutant of this adapter can be
+        accepted."""
+
 
 def _unique(items):
     seen = set()
