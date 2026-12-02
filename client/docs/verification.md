@@ -82,9 +82,12 @@ added source changes them.
 Accepting survivors ([project-setup.md](project-setup.md), "Accepting survivors"; the model in
 [model.md](model.md), "Accepting survivors") is checked on a real file system with a real mutation run. The
 examples use this repository's own client mutation kind, whose command is in the `## Testing` section of
-[AGENTS.md](../../AGENTS.md); any project with a mutation kind and a profile under git does the same. Commit before
-each step that writes the registry, and read `git diff` after it: the registry is a file of the repository, beside
-the profile.
+[AGENTS.md](../../AGENTS.md); any project with a mutation kind and a profile under git does the same. The registry
+is a file of the repository, beside the profile, so each step is checked on the tree: start from a clean checkout
+(`git status --short --untracked-files=all` prints nothing), and before each step keep that command's output and a
+copy of the registry (or note that there is none); after a step that writes, the only change is the registry's;
+after a refusal, the command prints the same and the registry is byte for byte the kept copy (`cmp`), or still
+absent.
 
 ### The cycle
 
@@ -102,7 +105,7 @@ the profile.
 6. `progon accept <run> --drop <entry id>`: the entry is gone from the registry; `show <run> --survived` lists the
    survivor again, as in step 2.
 7. The refusals exit 64, name each refused argument with its code ([model.md](model.md), "Accepting survivors")
-   and change nothing (`git diff` empty after each):
+   and change nothing (the tree check above, before and after each):
    - the same handle twice in one command (`repeated`);
    - a handle of a mutant that is not `Survived` (`not-survived`): the view of survivors of the finished run lists
      `NoCoverage` mutants with their handles too (a killed one has no handle to name); targets whose run leaves no
