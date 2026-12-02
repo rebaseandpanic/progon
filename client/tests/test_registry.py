@@ -538,6 +538,7 @@ class BoundaryTest(RegistryCase):
         # a profile in the repository whose directory is not there: NO_PROFILE, nothing made
         self.assertEqual(self.code(self.repo / "nowhere" / "demo.toml"), registry.NO_PROFILE)
         self.assertFalse((self.repo / "nowhere").exists())
+        self.assertIn(str(self.repo / "nowhere"), self.refused(self.repo / "nowhere" / "demo.toml"))  # with its path
 
     def test_accepted_is_a_link_out(self):
         os.symlink(self.outside, self.accepted)
@@ -545,6 +546,7 @@ class BoundaryTest(RegistryCase):
         # the refusal names the link itself, with its path, and is OUTSIDE (through a link)
         self.assertTrue(self.refused().startswith("%s is a link or not a directory" % self.accepted), self.refused())
         self.assertEqual(self.code(), registry.OUTSIDE)
+        self.assertTrue(self.refused().endswith(" of %s" % self.repo), self.refused())  # and the repository's path
         # a regular file in accepted/'s place is no directory: the same refusal, the file kept
         self.accepted.unlink()
         self.accepted.write_text("a file\n")
@@ -581,6 +583,7 @@ class BoundaryTest(RegistryCase):
             self.apply(add=[entry(1)])
         self.assertFalse(self.accepted.exists())
         self.assertEqual(self.code(), registry.OUTSIDE)  # not inside the repository of the working directory
+        self.assertIn(str(self.repo), self.refused())  # which is named
 
 
 class SwapTest(RegistryCase):
