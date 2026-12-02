@@ -218,6 +218,13 @@ class CommandHelpTest(unittest.TestCase):
             for argv in (["check", "demo", "unit", "--profile"], ["demo", "unit", "--profile"]):
                 self.assertEqual(run_main(argv)[0], EXIT_USAGE)  # no value: no profile read, no VM asked
         self.assertEqual((loader.call_count, update.call_count), (0, 0))
+        # `accept ... --reason TEXT`: the word after --reason is its text, even --help; a --help after the text asks
+        code, out, _ = run_main(["accept", "last", "abcdef", "--reason", "--help"])
+        self.assertNotEqual(code, 0)
+        self.assertFalse(out.startswith(SYNOPSES["accept"]), out[:200])
+        code, out, err = run_main(["accept", "last", "--reason", "x", "--help"])
+        self.assertEqual((code, err), (0, ""))
+        self.assertTrue(out.startswith(SYNOPSES["accept"]), out[:200])
 
     def test_dash_h_among_the_narrowing_is_the_tools(self):
         self.demo_profile()
