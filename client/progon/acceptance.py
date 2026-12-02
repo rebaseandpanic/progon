@@ -697,21 +697,21 @@ def unfinished_line(view):
 
 def summary_tail(config, ref, report=None, finishing=None, observed=None):
     """The lines that end the summary of a finished run or group (`ref`, its id), counted now from the registry and
-    the runs' directory: [] for one without mutation results, or whose runs have no context (a client before
-    accepting: its summary.txt is shown as it is); only the registry's warnings and the stale entries for one that
-    measured no mutant (its initial test run failed). A part's are its group's narrowed to it. `report` and `finishing`:
+    the runs' directory: None for one without mutation results, or whose runs have no context (a client before
+    accepting: its summary.txt is shown as it is); only the registry's warnings and the stale entries, maybe none, for
+    one that measured no mutant (its initial test run failed). A part's are its group's narrowed to it. `report` and `finishing`:
     the run's report and directory while its own supervisor ends it (its state not yet `finished`); `observed`: the
     observation (observe) the caller already holds, else one is made."""
     try:
         decision = resolve(config, ref)
     except (UsageError, OSError, ValueError):
-        return []
+        return None
     if observed is None:
         observed = observe(decision, finishing, report)
     if not any((found or {}).get("mutation") for _, found in observed.values()):
-        return []
+        return None
     if all(context is None for context in contexts(decision).values()):
-        return []
+        return None
     view = survivors_view(config, decision, observed)
     if view.unfinished is not None:
         return tail_lines(ref, unfinished=view.unfinished)
@@ -728,8 +728,8 @@ def summary_tail(config, ref, report=None, finishing=None, observed=None):
 
 
 def tail_or_warning(config, ref, report=None, finishing=None, observed=None):
-    """summary_tail, or one line that accepted survivors could not be counted: a summary is shown whatever its tail
-    meets (the verdict never depends on the registry)."""
+    """summary_tail (None: no lines of accepting at all), or one line that accepted survivors could not be counted: a
+    summary is shown whatever its tail meets (the verdict never depends on the registry)."""
     try:
         return summary_tail(config, ref, report, finishing, observed)
     except Exception as exc:  # noqa: BLE001 - the summary and its verdict stand without the tail

@@ -148,8 +148,8 @@ def summary_with_tail(config, group, parts):
     from the same `parts`: filtered only when every part is finished, else one line naming the part that is not."""
     from . import acceptance
     lines, code = summary_lines(group, parts)
-    return lines + acceptance.tail_or_warning(config, group["group_id"],
-                                              observed=acceptance.observed_parts(parts)), code
+    return lines + (acceptance.tail_or_warning(config, group["group_id"],
+                                               observed=acceptance.observed_parts(parts)) or []), code
 
 
 def summary_lines(group, parts):

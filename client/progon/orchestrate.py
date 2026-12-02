@@ -297,7 +297,7 @@ def supervise(config, run_dir, emit, transport=None, clock=time):
     lines, code = summary_lines(report)
     model.write_report(run_dir / "report.json", report)
     # the lines of accepting as they stand at the end; `show`, `wait` and `status` count them again
-    lines += acceptance.tail_or_warning(config, run_dir.name, report, finishing=run_dir)
+    lines += acceptance.tail_or_warning(config, run_dir.name, report, finishing=run_dir) or []
     (run_dir / "summary.txt").write_text("\n".join(lines) + "\n")
     # The result is kept: the run is finished now, whatever printing it or tidying up after it meets.
     store.update_state(run_dir, status="finished", exit=code, finished=time.time())

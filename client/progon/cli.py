@@ -784,7 +784,7 @@ def _run_summary_text(config, run_dir):
     from . import acceptance
     from .summary import summary_lines
     tail = acceptance.tail_or_warning(config, run_dir.name)
-    if not tail:
+    if tail is None:
         return (run_dir / "summary.txt").read_text().rstrip("\n")
     lines, _ = summary_lines(model.read_report(run_dir / "report.json"))
     return "\n".join(lines + tail)
@@ -990,7 +990,7 @@ def _unknown_part_tail(config, info, parts):
     """The line of a mutation group with a part progon cannot follow: accepted survivors are hidden once it is
     finished, naming the parts that are not; [] for a group without mutation results or run context."""
     from . import acceptance
-    return acceptance.tail_or_warning(config, info["group_id"], observed=acceptance.observed_parts(parts))
+    return acceptance.tail_or_warning(config, info["group_id"], observed=acceptance.observed_parts(parts)) or []
 
 
 def _wait_group(config, group_dir):
