@@ -1242,6 +1242,30 @@ class SummaryTailTest(SummaryTailCase):
         lines = self.show_lines("demo-x-p2")
         self.assertIn(no_data, lines)
         self.assertFalse([line for line in lines if line.startswith("survived ") or line.startswith("to accept")])
+        self.assertEqual(self.lines("demo-x-p2", "--survived")[-1], no_data)  # its view ends the same way
+        # a single run of counter data, with the registry's entries and with no registry at all
+        run_dir = self.add_run("demo-z")
+        report = model.read_report(run_dir / "report.json")
+        report["mutation"] = model.new_mutation("t", [], model.COUNTER, "counter", plan_size=4, done=2)
+        model.write_report(run_dir / "report.json", report)
+        self.finished(run_dir)
+        for registry in ("with entries", "missing"):
+            if registry == "missing":
+                self.registry.unlink()
+            for command, (_, lines) in self.outputs("demo-z").items():
+                with self.subTest(registry=registry, command=command):
+                    self.assertEqual(lines[-1], no_data)
+        # a part whose report has no mutation part: its own data is `none`
+        self.group("demo-w", [("finished", [self.mutant(1)]), ("finished", [])])
+        empty = self.runs.config.runs_dir / "demo-w-p2"
+        report = model.read_report(empty / "report.json")
+        report["mutation"] = None
+        model.write_report(empty / "report.json", report)
+        for number in (1, 2):
+            self.finished(self.runs.config.runs_dir / ("demo-w-p%d" % number))
+        self.assertEqual(self.show_lines("demo-w-p2")[-1],
+                         "survived: no data per mutant in this run (data none): nothing can be told accepted or to "
+                         "review")
 
     def test_a_part_whose_initial_run_failed_has_no_queue(self):
         self.group("demo-y", [("finished", [self.mutant(1, "Pending")]), ("finished", [self.mutant(2)])])
