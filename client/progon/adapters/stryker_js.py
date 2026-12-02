@@ -192,7 +192,8 @@ class StrykerJsAdapter(MutationAdapter):
 
     def fingerprint(self, mutation, snapshot):
         """The shared hook of mutation-testing-elements reports: the area is the whole file. A mutant read from the
-        events has no `_place` (the events carry no source) and gets none."""
+        events has no `_place` (the events carry no source) and gets none, unless the incremental file holds a record
+        of it that starts where its event does: it takes that record's `_place`."""
         mte_fingerprint(mutation, snapshot)
 
     def drop_unmeasured_state(self, name, path, mutants):
@@ -569,11 +570,11 @@ def read_events(report_dir, selection, export, incremental=None):
         # a disputed result is lost: the incremental file does not settle what the events dispute
         record = None if disputed else written.get((_event_file(mutant, strip), key))
         if result is not None and result.get("status") in model.MUTANT_STATUSES and result["status"] != "Pending":
-            mutants.append(_event_mutant(result, strip, 0, result["status"]))
+            mutants.append(_placed(_event_mutant(result, strip, 0, result["status"]), record))
         elif record is not None:
             mutants.append(record)  # its event is not here; the incremental file StrykerJS wrote has its result
         elif entry.get("plan") != "Run" and mutant.get("status") in model.MUTANT_STATUSES:
-            mutants.append(_event_mutant(mutant, strip, 1, mutant["status"]))  # an early result, known before tests
+            mutants.append(_placed(_event_mutant(mutant, strip, 1, mutant["status"]), record))  # known before tests
         else:
             item = _event_mutant(mutant, strip, 1, "Pending", "result lost")
             item["statusReason"] = ("the record of its test run is incomplete" if key in cut else
@@ -605,7 +606,7 @@ def read_events(report_dir, selection, export, incremental=None):
                 problems.append("the event and the incremental record of mutant %s disagree" % key)
                 continue
             if last.get("status") in model.MUTANT_STATUSES and last["status"] != "Pending":
-                mutants.append(_event_mutant(last, strip, 0, last["status"]))
+                mutants.append(_placed(_event_mutant(last, strip, 0, last["status"]), record))
         # what the incremental file holds of mutants whose event is not here: their results, the plan unknown
         mutants += [m for key, m in written.items() if key not in taken]
     elif unknown:
@@ -624,6 +625,15 @@ def _event_file(mutant, strip):
     """An event's file as StrykerJS's report keys it: relative to its working directory (workdir)."""
     name = str(mutant.get("fileName") or "?")
     return name[len(strip):] if name.startswith(strip) else name
+
+
+def _placed(item, record):
+    """`item` (a mutant of an event) with the `_place` of `record`, the incremental file's record of the same mutant
+    (its id and file), when the record starts where the event does: the events carry no source, the record does, so
+    the mutant keeps its fingerprint whichever of the two gives its result."""
+    if record is not None and "_place" in record and record["location"]["start"] == item["location"]["start"]:
+        item["_place"] = record["_place"]
+    return item
 
 
 def _event_mutant(mutant, strip, shift, status, pending_reason=None):

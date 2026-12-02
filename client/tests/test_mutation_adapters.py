@@ -801,6 +801,22 @@ class StrykerJsEventsTest(StrykerJsEventsCase):
         self.assertIsNone(mutation["plan_size"])
         self.assertEqual(model.completeness(mutation), "partial")
 
+    def test_an_event_and_an_incremental_record_of_one_mutant_keep_the_records_place(self):
+        # mutant 3 (a survivor, src/numbers.js 2:7-2:13, `v <= lo`) has its event and its record in the incremental
+        # file: the event gives the result, the record the place, with and without the plan's event
+        source = json.loads((SJS / "cancel" / "incremental.json").read_text())["files"]["src/numbers.js"]["source"]
+        for name, drop in (("with the plan", []), ("without the plan", ["00001-onMutationTestingPlanReady.json"])):
+            with self.subTest(name):
+                out, export = self.run_dir("cancel", drop=drop)
+                state = out.parent / "progon" / "state"
+                state.mkdir(parents=True)
+                shutil.copyfile(SJS / "cancel" / "incremental.json", state / "stryker-incremental.json")
+                mutation = self.collect(out, export, dict(SJS_SELECTION, baseline=True))
+                [mutant] = [m for m in mutation["mutants"] if m["id"] == "3"]
+                self.assertEqual(mutant["status"], "Survived")
+                self.assertEqual(mutant["_place"], {"start": [2, 7], "end": [2, 13], "source": source,
+                                                    "replacement": "v <= lo"})
+
     def test_a_missing_plan_without_a_gap_keeps_no_state(self):
         # the plan's event is gone and the rest numbered on without a gap: still nothing of the run may be kept
         out, export = self.run_dir(drop=["00001-onMutationTestingPlanReady.json"])
