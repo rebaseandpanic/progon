@@ -418,6 +418,12 @@ class BoundaryTest(RegistryCase):
         self.assert_outside_empty()
         return str(caught.exception)
 
+    def code(self, profile=None):
+        """The code of the refused write (registry.py: OUTSIDE ... CHANGED)."""
+        with self.assertRaises(RegistryError) as caught:
+            self.apply(add=[entry(1)], profile=profile)
+        return caught.exception.code
+
     def elsewhere(self):
         """A profile's directory outside the repository."""
         directory = self.root / "elsewhere"
@@ -431,10 +437,22 @@ class BoundaryTest(RegistryCase):
         self.assertIn(str(directory / "demo.toml"), message)
         self.assertIn(str(self.repo), message)
         self.assertEqual(sorted(p.name for p in directory.iterdir()), ["demo.toml"])  # no accepted/ made there
+        self.assertEqual(self.code(directory / "demo.toml"), registry.OUTSIDE)
+        # a profile in the repository whose directory is not there: NO_PROFILE, nothing made
+        self.assertEqual(self.code(self.repo / "nowhere" / "demo.toml"), registry.NO_PROFILE)
+        self.assertFalse((self.repo / "nowhere").exists())
 
     def test_accepted_is_a_link_out(self):
         os.symlink(self.outside, self.accepted)
         self.assertIn(str(self.accepted), self.refused())
+        # the refusal names the link itself, with its path, and is OUTSIDE (through a link)
+        self.assertTrue(self.refused().startswith("%s is a link or not a directory" % self.accepted), self.refused())
+        self.assertEqual(self.code(), registry.OUTSIDE)
+        # a regular file in accepted/'s place is no directory: the same refusal, the file kept
+        self.accepted.unlink()
+        self.accepted.write_text("a file\n")
+        self.assertEqual(self.code(), registry.OUTSIDE)
+        self.assertEqual(self.accepted.read_text(), "a file\n")
 
     def test_a_directory_on_the_way_is_a_link_out(self):
         directory = self.elsewhere()
@@ -450,6 +468,8 @@ class BoundaryTest(RegistryCase):
         os.symlink(target, self.file)
         message = self.refused_keeping(target)
         self.assertIn(str(self.file), message)
+        self.assertEqual(self.code(), registry.OUTSIDE)  # through a link (registry.py: OUTSIDE)
+        self.assertEqual(target.read_text(), "{}")
 
     def refused_keeping(self, target):
         with self.assertRaises(RegistryError) as caught:
@@ -463,6 +483,7 @@ class BoundaryTest(RegistryCase):
         with self.assertRaises(RegistryError):
             self.apply(add=[entry(1)])
         self.assertFalse(self.accepted.exists())
+        self.assertEqual(self.code(), registry.OUTSIDE)  # not inside the repository of the working directory
 
 
 class SwapTest(RegistryCase):
