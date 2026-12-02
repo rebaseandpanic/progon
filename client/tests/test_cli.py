@@ -1412,6 +1412,19 @@ class SummaryGroupTest(SummaryTailCase):
             with self.subTest(command=command):
                 self.assertEqual(lines[-1], line)
                 self.assertFalse([l for l in lines if l.startswith("survived ") or "accepted —" in l])
+        # a wait of several: the group ended (a lost part is no part progon cannot follow), its summary ends the same
+        code, lines = self.wait_several("demo-g")
+        self.assertEqual(lines[lines.index(line) + 1], "")  # then the next summary
+        self.assertTrue(lines[-1].startswith("all 2 ended: "), lines)
+
+    def wait_several(self, group_id):
+        """`wait <group> <a finished run>`: (exit code, lines); nothing on stderr."""
+        self.run_of("demo-a", [self.mutant(3)])
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = main(["wait", group_id, "demo-a"])
+        self.assertEqual(err.getvalue(), "")
+        return code, out.getvalue().splitlines()
 
     def test_an_unknown_part_is_named_and_nothing_filtered(self):
         # as a lost part for `wait` (its refusal's code kept) and `status`; `show` keeps its refusal of a group going
@@ -1459,6 +1472,13 @@ class SummaryGroupTest(SummaryTailCase):
         self.assertEqual(self.show("demo-g-p2")[1].splitlines()[-3:],
                          ["survived 0: to review 0 · accepted 0 · ambiguous 0 · nothing to review",
                           "0 accepted — reasons: progon show demo-g-p2 --accepted", self.HINT % "demo-g-p2"])
+        # a wait of several prints the group's summary with the same lines, counted again
+        code, lines = self.wait_several("demo-g")
+        tail = ["survived 2: to review 1 · accepted 1 · ambiguous 0",
+                "1 accepted — reasons: progon show demo-g --accepted", self.HINT % "demo-g"]
+        start = lines.index(tail[0])
+        self.assertEqual(lines[start:start + 4], tail + [""])
+        self.assertTrue(lines[-1].startswith("all 2 ended: "), lines)
 
 
 class ShowNewAcceptedTest(ShowSurvivedCase):
