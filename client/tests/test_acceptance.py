@@ -673,7 +673,7 @@ class HistoryCase(unittest.TestCase):
                                                   else started, "finished": at})
         return run_dir
 
-    def run(self, run_id, at, mutants, **changes):
+    def finished_run(self, run_id, at, mutants, **changes):
         return self.finished(self.runs.run(run_id, "finished", mutants, **changes), at)
 
     def marks(self, *entries, skip=()):
@@ -686,21 +686,21 @@ class RunHistoryTest(HistoryCase):
 
     def test_a_kill_between_two_dates_disproves_only_the_earlier_entry(self):
         early, late = dated(1, T0), dated(2, T0 + 100)
-        self.run("demo-k", T0 + 50, [numbered(1, "Killed"), numbered(2, "Killed")])
+        self.finished_run("demo-k", T0 + 50, [numbered(1, "Killed"), numbered(2, "Killed")])
         self.assertEqual(self.marks(early, late), {early["id"]: ("killed", "demo-k")})
 
     def test_killed_and_timeout_both_disprove(self):
         first, second = dated(1, T0), dated(2, T0)
-        self.run("demo-k", T0 + 10, [numbered(1, "Killed"), numbered(2, "Timeout")])
+        self.finished_run("demo-k", T0 + 10, [numbered(1, "Killed"), numbered(2, "Timeout")])
         self.assertEqual(self.marks(first, second), {first["id"]: ("killed", "demo-k"),
                                                      second["id"]: ("timeout", "demo-k")})
 
     def test_killed_then_a_run_without_it_then_survived_again_keeps_the_kill(self):
         # edge 10: the run between that did not have the mutant takes nothing back
         accepted = dated(1, T0)
-        self.run("demo-k", T0 + 10, [numbered(1, "Killed")])
-        self.run("demo-n", T0 + 20, [numbered(5, "Survived")])
-        now = self.run("demo-s", T0 + 30, [numbered(1, "Survived")])
+        self.finished_run("demo-k", T0 + 10, [numbered(1, "Killed")])
+        self.finished_run("demo-n", T0 + 20, [numbered(5, "Survived")])
+        now = self.finished_run("demo-s", T0 + 30, [numbered(1, "Survived")])
         self.assertEqual(self.marks(accepted, skip=[now]), {accepted["id"]: ("killed", "demo-k")})
 
     def test_a_run_started_before_the_date_and_finished_after_it_is_evidence(self):
@@ -710,30 +710,30 @@ class RunHistoryTest(HistoryCase):
 
     def test_a_run_finished_before_the_date_is_no_evidence(self):
         accepted = dated(1, T0)
-        self.run("demo-k", T0 - 10, [numbered(1, "Killed")])
+        self.finished_run("demo-k", T0 - 10, [numbered(1, "Killed")])
         self.assertEqual(self.marks(accepted), {})
 
     def test_mutants_of_the_file_without_fingerprints_make_the_history_unverifiable(self):
         accepted = dated(1, T0)
         bare = dict(numbered(7, "Killed"), fingerprint=None)  # a report of an earlier adapter
-        self.run("demo-o", T0 + 10, [bare])
+        self.finished_run("demo-o", T0 + 10, [bare])
         self.assertEqual(self.marks(accepted), {accepted["id"]: "history unverifiable"})
         other_file = dict(numbered(8, "Killed"), fingerprint=None, file="calc/io.py")
         self.assertEqual(acceptance.history(self.runs.config, "demo", "mutation", [dated(2, T0 + 20)]), {})
-        self.run("demo-p", T0 + 30, [other_file])
+        self.finished_run("demo-p", T0 + 30, [other_file])
         self.assertEqual(self.marks(dated(2, T0 + 20)), {})  # another file says nothing about this one
 
     def test_a_kill_comes_before_a_history_that_cannot_be_verified(self):
         accepted = dated(1, T0)
-        self.run("demo-o", T0 + 10, [dict(numbered(7, "Killed"), fingerprint=None)])
-        self.run("demo-k", T0 + 20, [numbered(1, "Killed")])
-        self.run("demo-q", T0 + 30, [dict(numbered(7, "Survived"), fingerprint=None)])
+        self.finished_run("demo-o", T0 + 10, [dict(numbered(7, "Killed"), fingerprint=None)])
+        self.finished_run("demo-k", T0 + 20, [numbered(1, "Killed")])
+        self.finished_run("demo-q", T0 + 30, [dict(numbered(7, "Survived"), fingerprint=None)])
         self.assertEqual(self.marks(accepted), {accepted["id"]: ("killed", "demo-k")})
 
     def test_another_project_or_kind_is_no_evidence(self):
         accepted = dated(1, T0)
         for run_id, changes in (("other-p", {"project": "other"}), ("demo-u", {"kind": "unit"})):
-            run_dir = self.run(run_id, T0 + 10, [numbered(1, "Killed")])
+            run_dir = self.finished_run(run_id, T0 + 10, [numbered(1, "Killed")])
             plan = store.read_json(run_dir / "plan.json")
             store.write_json(run_dir / "plan.json", dict(plan, **changes))
         self.assertEqual(self.marks(accepted), {})
@@ -741,11 +741,11 @@ class RunHistoryTest(HistoryCase):
     def test_another_full_fingerprint_in_the_same_file_is_no_evidence(self):
         # the control: a key by file, line or mutator would take this kill for the entry's
         accepted = dated(1, T0)
-        self.run("demo-k", T0 + 10, [mutant(1, "Killed", position={"line": 1, "start": 9})])
+        self.finished_run("demo-k", T0 + 10, [mutant(1, "Killed", position={"line": 1, "start": 9})])
         self.assertEqual(self.marks(accepted), {})
 
     def test_no_entry_reads_nothing(self):
-        self.run("demo-k", T0 + 10, [numbered(1, "Killed")])
+        self.finished_run("demo-k", T0 + 10, [numbered(1, "Killed")])
         self.assertEqual(self.marks(), {})
 
 
