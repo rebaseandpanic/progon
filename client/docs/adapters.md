@@ -399,9 +399,10 @@ changes its digest, and so the fingerprint; an edit above a function that only m
 
 The path of a Python function is the compound statements around it, innermost first, up to the module: each
 `{kind, header, branch}`, where `kind` is `class`, `if`, `while`, `for`, `async for`, `with`, `async with`, `try`,
-`try*` or `match`; `header` the source text of its header (a class: its name, bases and keywords; `if` and `while`:
+`try*` or `match`; `header` the source text of its header (a class: its name, type parameters, bases and keywords; `if` and `while`:
 the condition; `for`: target and iterable; `with`: each item's expression and target; `try`: each handler's type and
-name; `match`: the subject); and `branch` is `body`, `orelse`, `finalbody`, `handler N` or `case N`. A function moved
+name; `match`: the subject, then the pattern and the guard (`""` without one) of the case the function lies in); and
+`branch` is `body`, `orelse`, `finalbody`, `handler N` or `case N`. A function moved
 whole into another branch, block or class keeps its text but changes its path.
 
 ### Partial results

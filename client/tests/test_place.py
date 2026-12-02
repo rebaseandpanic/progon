@@ -2,6 +2,7 @@
 function, the position, and the snapshot read without following links."""
 
 import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -85,6 +86,16 @@ DIFFERENT = [
      "try:\n    pass\nexcept KeyError:\n    pass\n", "x + 1", 0,
      "try:\n    pass\nexcept ValueError:\n    pass\n"
      "try:\n    def f(x):\n        return x + 1\nexcept KeyError:\n    pass\n", "x + 1", 0),
+    ("a whole def moved between the same case number of two matches of one subject (edge 10a)",
+     'match mode:\n    case "dev":\n        def f(x):\n            return x + 1\n'
+     'match mode:\n    case "prod":\n        pass\n', "x + 1", 0,
+     'match mode:\n    case "dev":\n        pass\n'
+     'match mode:\n    case "prod":\n        def f(x):\n            return x + 1\n', "x + 1", 0),
+    ("a whole def moved between the same case number of two matches with other guards",
+     'match mode:\n    case _ if dev:\n        def f(x):\n            return x + 1\n'
+     'match mode:\n    case _ if prod:\n        pass\n', "x + 1", 0,
+     'match mode:\n    case _ if dev:\n        pass\n'
+     'match mode:\n    case _ if prod:\n        def f(x):\n            return x + 1\n', "x + 1", 0),
     ("a method moved to another class, its text the same",
      "class A:\n    def m(self, x):\n        return x + 1\n\n\nclass B:\n    pass\n", "x + 1", 0,
      "class A:\n    pass\n\n\nclass B:\n    def m(self, x):\n        return x + 1\n", "x + 1", 0),
@@ -246,13 +257,25 @@ class AreaTest(SnapshotCase):
              [{"kind": "while", "header": ["ready()"], "branch": "body"}]),
             ("match: its subject and the case",
              "match mode:\n    case 1:\n        pass\n    case _:\n        def f():\n            return 1 + 1\n",
-             [{"kind": "match", "header": ["mode"], "branch": "case 1"}]),
+             [{"kind": "match", "header": ["mode", "_", ""], "branch": "case 1"}]),
+            ("match: the guard of the case",
+             "match mode:\n    case \"dev\" if debug:\n        def f():\n            return 1 + 1\n",
+             [{"kind": "match", "header": ["mode", '"dev"', "debug"], "branch": "case 0"}]),
             ("a module-level function", "def f():\n    return 1 + 1\n", []),
         ]
         for name, text, path in cases:
             with self.subTest(name):
                 self.assertEqual(self.area(text, "1 + 1").path, path)
                 self.assertEqual(self.fp(text, "1 + 1")["area"]["path"], path)
+
+    @unittest.skipUnless(sys.version_info >= (3, 12), "class type parameters are parsed from Python 3.12")
+    def test_class_type_parameters_are_of_its_header(self):
+        text = "class A[T](Base):\n    def m(self):\n        return 1 + 1\n"
+        self.assertEqual(self.area(text, "1 + 1").path,
+                         [{"kind": "class", "header": ["A", "T", "Base"], "branch": "body"}])
+        moved = ("class A[T]:\n    def m(self):\n        return 1 + 1\n\n\nclass A[U]:\n    pass\n",
+                 "class A[T]:\n    pass\n\n\nclass A[U]:\n    def m(self):\n        return 1 + 1\n")
+        self.assertNotEqual(self.fp(moved[0], "1 + 1"), self.fp(moved[1], "1 + 1"))
 
 
 class FragmentTest(SnapshotCase):

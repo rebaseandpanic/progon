@@ -160,16 +160,23 @@ class Source:
                 found.append(Area(FUNCTION, self._joined(first, node.end_lineno), first, node.end_lineno,
                                   list(path), node.name))
                 continue  # what lies inside a function is that function's
-            for branch, body in _branches(node):
-                self._collect(body, ({"kind": _kind(node), "header": self._header(node), "branch": branch},) + path,
-                              found)
+            for branch, body, case in _branches(node):
+                header = self._header(node) + (self._case(case) if case is not None else [])
+                self._collect(body, ({"kind": _kind(node), "header": header, "branch": branch},) + path, found)
+
+    def _segment(self, part):
+        return ast.get_source_segment(self.text, part) or ""
+
+    def _case(self, case):
+        """The pattern and the guard ("" without one) of the `case` a function lies in."""
+        return [self._segment(case.pattern), self._segment(case.guard) if case.guard is not None else ""]
 
     def _header(self, node):
-        def segment(part):
-            return ast.get_source_segment(self.text, part) or ""
-
+        segment = self._segment
         if isinstance(node, ast.ClassDef):
-            return [node.name] + [segment(base) for base in node.bases] + [segment(k) for k in node.keywords]
+            # type parameters (`class A[T]:`) are of the header too, where the parser gives them
+            return ([node.name] + [segment(p) for p in getattr(node, "type_params", ())]
+                    + [segment(base) for base in node.bases] + [segment(k) for k in node.keywords])
         if isinstance(node, (ast.If, ast.While)):
             return [segment(node.test)]
         if isinstance(node, (ast.For, ast.AsyncFor)):
@@ -199,18 +206,20 @@ def _kind(node):
 
 
 def _branches(node):
-    """(branch name, statements) of a compound statement that is not a function; nothing for any other statement."""
+    """(branch name, statements, the match case or None) of a compound statement that is not a function; nothing for
+    any other statement. A case's pattern and guard join the header of its branch: the number alone does not tell two
+    `match` statements apart."""
     if isinstance(node, ast.ClassDef):
-        return [("body", node.body)]
+        return [("body", node.body, None)]
     if isinstance(node, (ast.If, ast.While, ast.For, ast.AsyncFor)):
-        return [("body", node.body), ("orelse", node.orelse)]
+        return [("body", node.body, None), ("orelse", node.orelse, None)]
     if isinstance(node, (ast.With, ast.AsyncWith)):
-        return [("body", node.body)]
+        return [("body", node.body, None)]
     if isinstance(node, _TRY):
-        return ([("body", node.body)] + [("handler %d" % i, h.body) for i, h in enumerate(node.handlers)]
-                + [("orelse", node.orelse), ("finalbody", node.finalbody)])
+        return ([("body", node.body, None)] + [("handler %d" % i, h.body, None) for i, h in enumerate(node.handlers)]
+                + [("orelse", node.orelse, None), ("finalbody", node.finalbody, None)])
     if isinstance(node, ast.Match):
-        return [("case %d" % i, case.body) for i, case in enumerate(node.cases)]
+        return [("case %d" % i, case.body, case) for i, case in enumerate(node.cases)]
     return []
 
 
