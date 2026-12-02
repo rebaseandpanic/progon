@@ -973,6 +973,15 @@ class ShowSurvivedGroupTest(ShowSurvivedCase):
                          ("demo-g", ["demo-g-p1", "demo-g-p2"]))
         self.assertEqual([(m["part"], m["id"]) for m in document["mutants"]], [(1, "1"), (1, "2"), (2, "3")])
         self.assertEqual(document["acceptance"]["accepted"], 1)
+        # the group shown is no history of itself: its own mutant of the file without a fingerprint marks nothing
+        bare = {key: value for key, value in self.mutant(9).items() if key != "fingerprint"}
+        self.group("demo-h", [("finished", [self.mutant(1), bare]), ("finished", [self.mutant(3)])])
+        for ref, counters in (("demo-h", "survived 3: to review 2 · accepted 1 · ambiguous 0"),
+                              ("demo-h-p1", "survived 2: to review 1 · accepted 1 · ambiguous 0")):
+            with self.subTest(ref=ref, history="own"):
+                lines = self.lines(ref, "--survived")
+                self.assertFalse([line for line in lines if literal_handle(1, 1) in line])  # still hidden
+                self.assertEqual(lines[-3], counters)
 
     def test_a_part_not_finished_leaves_the_output_unfiltered_with_a_line_naming_it(self):
         for status in ("running", "lost", "unknown"):
@@ -1689,7 +1698,8 @@ class ShowAcceptedTest(SummaryTailCase):
         bare = [{key: value for key, value in self.mutant(n).items() if key != "fingerprint"} for n in (2, 3)]
         self.add_run("demo-n", bare)
         self.add_run("demo-f", [self.mutant(2), self.mutant(3)])  # the control: the same run with its fingerprints
-        for run_id, state in (("demo-n", "not in run"), ("demo-f", "stale")):
+        self.add_run("demo-p", [self.mutant(2), self.mutant(3, "Pending")])  # fingerprints, data not complete
+        for run_id, state in (("demo-n", "not in run"), ("demo-f", "stale"), ("demo-p", "not in run")):
             with self.subTest(run=run_id):
                 document = self.document(run_id, "--accepted", "--all")
                 [row] = [row for row in document["entries"] if row["id"] == self.ids["gone"]]
