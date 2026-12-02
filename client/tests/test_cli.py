@@ -2367,6 +2367,7 @@ class UnderTheLockTest(DropCase):
         reasons = {e["id"]: e["reason"] for e in self.entries()}
         self.assertNotIn(self.entry_id(3), reasons)  # the third was not refused, and not written either
         self.assertEqual(reasons[self.entry_id(1)], "another reason")
+        self.assertNotIn("nothing dropped", err)  # an accept refused under the lock, not a --drop
 
     def test_a_drop_of_an_entry_another_process_dropped(self):
         self.add_run("demo-a", [self.mutant(1), self.mutant(2)])
