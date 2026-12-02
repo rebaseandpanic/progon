@@ -569,6 +569,20 @@ class BrokerRefusalTest(RunFlowCase):
                       "/containers/create: Host networking is forbidden log=%s" % stage["log"], summary)
         self.assertIn("broker refused 1 request(s): unsafe_network 403 ×1", summary)
         self.assertIn("where: vm1, grant g-1", summary)
+        # the same refusal in a mutation run: what the tool wrote is still read, its mutants with their fingerprints
+        self.setUp()
+        (self.run_dir / "src" / "m.py").write_text(BIG)
+        store.write_json(self.run_dir / "plan.json", dict(PLAN, broker_refusal="fail", kind="mutation", adapter="fake",
+                                                          options={}, selection={"targets": []}))
+        fake = FakeServer(self.clock, self.replies(diagnostics_reply(PULL_FIRST, HOST_NETWORK), ok(state="running")))
+        with mock.patch("progon.orchestrate.get_adapter", return_value=PlacingMutation()):
+            code, report = self.run_with(fake)
+        self.assertEqual(code, EXIT_INFRASTRUCTURE)
+        self.assertEqual(self.failed(report)["name"], "test")
+        self.assertFalse([s for s in report["stages"] if s["name"] == "collection"])
+        known, deletion, unknown = report["mutation"]["mutants"]
+        self.assertEqual((known["fingerprint"]["fragment"], deletion["fingerprint"]["replacement"]), ("x + 100", ""))
+        self.assertNotIn("fingerprint", unknown)
 
     def test_a_refusal_between_the_last_read_and_the_exit_fails_a_run_that_would_be_green(self):
         fake = FakeServer(self.clock, self.replies([diagnostics_reply(), diagnostics_reply(HOST_NETWORK)],
