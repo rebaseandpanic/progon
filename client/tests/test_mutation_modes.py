@@ -618,8 +618,9 @@ class RunThroughTheCommandLineTest(ModeCase):
 
     def test_a_file_under_the_longer_dest_is_matched_by_the_source_that_put_it_there(self):
         # row 7a: the real preparation with nested destinations (`lib`, `lib/x`) writes the pairs [index, name] the
-        # fingerprint takes its source from; another source under the same longer dest is another mutant
-        from progon import acceptance, store
+        # fingerprint takes its source from; another source under the same longer dest is another mutant. Each run's
+        # report and the registry entry go through `show --survived`, which reads the manifest itself.
+        from progon import acceptance, model, registry, store
         from tests.test_acceptance import place
         self.sample("gomutants")
         outer, inner = self.root / "outer", self.root / "inner"
@@ -633,28 +634,51 @@ class RunThroughTheCommandLineTest(ModeCase):
         self.profile.write_text(self.profile.read_text().replace(
             'root = "repo"\n', 'root = "."\n[[source]]\nrepo = "repo"\ndest = "."\n[[source]]\nrepo = "outer"\n'
             'dest = "lib"\n[[source]]\nrepo = "inner"\ndest = "lib/x"\n'))
-        survivor = {"id": "1", "status": "Survived", "file": "lib/x/m.py",
-                    "fingerprint": place(tree="lib/x/m.py")}  # the report of the run, as the adapter gives it
+        survivor = {"id": "1", "status": "Survived", "file": "lib/x/m.py", "location": {"start": {"line": 1}},
+                    "mutatorName": "Boundary", "fingerprint": place(tree="lib/x/m.py")}  # as the adapter gives it
 
-        def digest_of_a_run():
+        def finished_run():
+            """A real preparation, then the run's report with the survivor and its state finished, as it ends."""
             _, plan, _ = self.run_plan("--full")
-            return acceptance.digest(survivor, plan["context"], acceptance.origins_of(self.started[-1])), \
-                store.read_json(self.started[-1] / "snapshot-files.json")
+            run_dir = self.started[-1]
+            report = model.new_report({"run_id": run_dir.name})
+            report["mutation"] = model.new_mutation(plan["context"]["tool"], [survivor], model.COMPLETE, "final")
+            model.write_report(run_dir / "report.json", report)
+            store.write_json(run_dir / "state.json", {"status": "finished", "started": 1, "finished": 2})
+            return run_dir, plan, store.read_json(run_dir / "snapshot-files.json")
 
-        accepted, origins = digest_of_a_run()
+        def counters(run_dir):
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = main(["show", run_dir.name, "--survived"])
+            self.assertEqual((code, err.getvalue()), (0, ""))
+            [line] = [line for line in out.getvalue().splitlines() if line.startswith("survived ")]
+            return line
+
+        first, plan, origins = finished_run()
         self.assertEqual(origins["lib/x/m.py"], [[2, "m.py"]])
-        self.assertIsNotNone(accepted)
-        entries = [{"id": acceptance.entry_id(accepted), "digest": accepted}]
+        form = acceptance.canonical(survivor, plan["context"], acceptance.origins_of(first))
+        self.assertIsNotNone(form)
+        digest = acceptance.digest_of(form)
+        entry = {"id": acceptance.entry_id(digest), "digest": digest, "fingerprint": form,
+                 "readable": {"file": "lib/x/m.py", "line": 1, "source": form["place"]["fragment"],
+                              "replacement": form["place"]["replacement"], "mutator": "Boundary"},
+                 "reason": "equivalent", "run": first.name, "date": "2020-01-01T00:00:00Z"}
+        target = Path(registry.path(self.profile, "demo"))
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(registry.dump([entry]))
+        self.assertEqual(counters(first), "survived 1: to review 0 · accepted 1 · ambiguous 0 · nothing to review")
         (inner / "m.py").unlink()  # the same file under lib/x, now from the outer repository
         (outer / "x").mkdir()
         (outer / "x" / "m.py").write_text("m\n")
-        other, origins = digest_of_a_run()
+        other, _, origins = finished_run()
         self.assertEqual(origins["lib/x/m.py"], [[1, "x/m.py"]])
-        self.assertEqual(acceptance.match([("1", "Survived", other)], entries).mutants["1"].cls, "review")
+        self.assertEqual(counters(other), "survived 1: to review 1 · accepted 0 · ambiguous 0")
         (outer / "x" / "m.py").unlink()  # the control: the inner repository puts it there again
         (inner / "m.py").write_text("m\n")
-        same, _ = digest_of_a_run()
-        self.assertEqual(acceptance.match([("1", "Survived", same)], entries).mutants["1"].cls, "accepted")
+        again, _, origins = finished_run()
+        self.assertEqual(origins["lib/x/m.py"], [[2, "m.py"]])
+        self.assertEqual(counters(again), "survived 1: to review 0 · accepted 1 · ambiguous 0 · nothing to review")
 
     def test_targets_of_other_tools_are_taken_exactly(self):
         for adapter, target, expected in (("stryker-js", "src/numbers.js", ["src/numbers.js"]),

@@ -561,7 +561,11 @@ class TailTest(unittest.TestCase):
 
 class ActualPlaceTest(unittest.TestCase):
     """Row 38, SC-002: pairs of snapshots, fingerprints of the real `place`, one survivor in each snapshot. The entry
-    of snapshot A never hides the survivor of snapshot B, unless B moved A's definition whole (the control)."""
+    of snapshot A never hides the survivor of snapshot B, unless B moved A's definition whole (the control). The two
+    runs record different selections (A by targets, B a diff of a part of a group): a match never depends on them."""
+
+    ACCEPTED_IN = context(mode="targets")
+    SHOWN_IN = context(mode="diff", group="demo-g")
 
     FILE = "calc/core.py"
 
@@ -570,9 +574,9 @@ class ActualPlaceTest(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.count = 0
 
-    def survivor(self, text, needle, occurrence=0, number=1):
+    def survivor(self, text, needle, occurrence=0, number=1, run_context=None):
         """The one Survived mutant of a snapshot holding `text`: `needle` (its `occurrence`) replaced by "X", its
-        fingerprint by `place`, its digest in the run's context."""
+        fingerprint by `place`, its digest in the run's context (`run_context`, else SHOWN_IN)."""
         from progon.adapters import place
         from tests.test_place import span_of
         self.count += 1
@@ -582,10 +586,10 @@ class ActualPlaceTest(unittest.TestCase):
         found = place.fingerprint(place.Snapshot(str(root), "app"), self.FILE, span_of(text, needle, occurrence), "X",
                                   "M", python=True)
         item = {"id": str(number), "status": "Survived", "file": self.FILE, "fingerprint": found}
-        return ("B", "Survived", acceptance.digest(item, context(), ORIGINS)), found
+        return ("B", "Survived", acceptance.digest(item, run_context or self.SHOWN_IN, ORIGINS)), found
 
     def verdict(self, accepted_text, accepted_at, shown_text, shown_at):
-        (_, _, accepted), _ = self.survivor(accepted_text, *accepted_at)
+        (_, _, accepted), _ = self.survivor(accepted_text, *accepted_at, run_context=self.ACCEPTED_IN)
         self.assertIsNotNone(accepted)
         mutant, _ = self.survivor(shown_text, *shown_at)
         found = acceptance.match([mutant], [entry(accepted)])
@@ -622,7 +626,8 @@ class ActualPlaceTest(unittest.TestCase):
                 self.assertEqual((verdict.cls, verdict.entry, state), ("review", None, "not in run"))
 
     def test_a_twin_class_with_the_same_method_appears_in_b(self):
-        (_, _, accepted), _ = self.survivor("class A:\n    def m(self, x):\n        return x + 1\n", "x + 1")
+        (_, _, accepted), _ = self.survivor("class A:\n    def m(self, x):\n        return x + 1\n", "x + 1",
+                                            run_context=self.ACCEPTED_IN)
         twin = "class A:\n    def m(self, x):\n        return x + 1\n\n\nclass A:\n    def m(self, x):\n" \
                "        return x + 1\n"
         for occurrence in (0, 1):
@@ -636,7 +641,8 @@ class ActualPlaceTest(unittest.TestCase):
         text = "def f(x):\n    return x + 1\n"
         mutant, found = self.survivor(text, "x + 1")
         old = acceptance.digest({"id": "1", "status": "Survived", "file": self.FILE,
-                                 "fingerprint": dict(found, format=found["format"] - 1)}, context(), ORIGINS)
+                                 "fingerprint": dict(found, format=found["format"] - 1)}, self.ACCEPTED_IN,
+                                ORIGINS)
         self.assertIsNotNone(old)
         matching = acceptance.match([mutant], [entry(old)])
         self.assertEqual((matching.mutants["B"].cls, matching.entries[acceptance.entry_id(old)]),
