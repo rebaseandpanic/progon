@@ -1,0 +1,381 @@
+"""Accepted survivors: the identity of a mutant and the predicates of the core (`progon.acceptance`).
+
+`Runs` builds the run directories these tests and the later ones of the module stand on: a home with `runs/` and
+`groups/`, each run with `plan.json` (its context), `state.json`, `report.json` and `snapshot-files.json`, and a
+profile in a git repository with its registry beside it.
+"""
+
+import copy
+import os
+import shutil
+import subprocess
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+from progon import acceptance, registry, store
+from progon.errors import UsageError
+
+AREA_DIGEST = "sha256:" + "a1" * 32
+
+
+def place(**changes):
+    """The adapter's part of a mutant's fingerprint (`place.fingerprint`), with `changes` applied to it."""
+    found = {"format": 1, "scope": "calc.core", "mutator": "Boundary",
+             "area": {"kind": "function", "digest": AREA_DIGEST, "path": [["class", "Calc"]]},
+             "position": {"line": 2, "start": 8, "end": 14}, "fragment": "v > hi", "gaps": [],
+             "replacement": "v >= hi", "tree": "app/calc/core.py"}
+    for key, value in changes.items():
+        if key in ("area", "position"):
+            found[key] = dict(found[key], **value)
+        else:
+            found[key] = value
+    return found
+
+
+def mutant(number, status="Survived", file="calc/core.py", **changes):
+    return {"id": str(number), "status": status, "file": file, "location": {"start": {"line": 3}},
+            "fingerprint": place(**changes)}
+
+
+def context(**changes):
+    found = {"format": 1, "project": "demo", "kind": "mutation", "profile": "/home/me/repo/.progon/demo.toml",
+             "workdir": "app", "mode": "full", "tool": "mutmut", "group": None,
+             "sources": [{"index": 0, "dest": "", "repo": "..", "exclude": []},
+                         {"index": 1, "dest": "app/calc", "repo": "../../calc", "exclude": []}]}
+    found.update(changes)
+    return found
+
+
+ORIGINS = {"app/calc/core.py": [[0, "app/calc/core.py"]]}
+
+
+class Runs:
+    """The shared fixture of the module's tests: a home of runs and groups, and a profile with its registry in a git repository.
+
+    `run(...)` and `group(...)` write what a finished, running, lost or unidentified run leaves; `config` has the
+    `runs_dir` and `groups_dir` the commands read.
+    """
+
+    def __init__(self, test):
+        self.test = test
+        self.root = Path(tempfile.mkdtemp()).resolve()
+        test.addCleanup(shutil.rmtree, self.root)
+        self.home = self.root / "home"
+        self.config = SimpleNamespace(runs_dir=self.home / "runs", groups_dir=self.home / "groups")
+        self.config.runs_dir.mkdir(parents=True)
+        self.config.groups_dir.mkdir(parents=True)
+
+    def state(self, status):
+        """What state.json holds for `status`: `finished`; `running` (this process, identified); `lost` (running,
+        but no process has its pid); `unknown` (running, a live pid without an identity)."""
+        if status == "finished":
+            return {"status": "finished", "started": time.time() - 60, "finished": time.time()}
+        if status == "running":
+            return {"status": "running", "started": time.time(), "pid": os.getpid(),
+                    "pid_identity": store.process_identity(os.getpid())}
+        if status == "lost":
+            return {"status": "running", "started": time.time() - 60, "pid": self.gone_pid(),
+                    "pid_identity": "proc:gone:1"}
+        if status == "unknown":
+            return {"status": "running", "started": time.time(), "pid": os.getpid(), "pid_identity": None}
+        raise ValueError(status)
+
+    @staticmethod
+    def gone_pid():
+        process = subprocess.Popen(["true"])
+        process.wait()
+        return process.pid
+
+    def run(self, run_id, status="finished", mutants=(), run_context=None, origins=None, group=None,
+            with_context=True):
+        run_dir = self.config.runs_dir / run_id
+        run_dir.mkdir()
+        plan = {"run_id": run_id, "project": "demo", "kind": "mutation", "created": time.time()}
+        if with_context:
+            plan["context"] = run_context if run_context is not None else context()
+        if group is not None:
+            plan["group"] = group
+        store.write_json(run_dir / "plan.json", plan)
+        store.write_json(run_dir / "state.json", self.state(status))
+        store.write_json(run_dir / acceptance.SNAPSHOT_FILES, ORIGINS if origins is None else origins)
+        if status == "finished":
+            store.write_json(run_dir / "report.json", {"parts": [{"kind": "mutation", "mutants": list(mutants)}]})
+        return run_dir
+
+    def group(self, group_id, parts):
+        """A group of `parts`, each (status, mutants, mode): its parts are runs `<group_id>-p<n>`."""
+        infos = []
+        for number, (status, mutants, mode) in enumerate(parts, 1):
+            run_id = "%s-p%d" % (group_id, number)
+            self.run(run_id, status, mutants, context(mode=mode, group=group_id),
+                     group={"id": group_id, "part": number, "parts": len(parts)})
+            infos.append({"part": number, "run_id": run_id, "selection_text": "part %d" % number})
+        directory = self.config.groups_dir / group_id
+        directory.mkdir()
+        store.write_json(directory / "group.json", {"group_id": group_id, "project": "demo", "kind": "mutation",
+                                                    "adapter": "mutmut", "parts": infos, "created": time.time()})
+        return directory
+
+    def repository(self, entries=()):
+        """A git repository with the profile `.progon/demo.toml` and, with `entries`, its registry committed."""
+        if not shutil.which("git"):
+            self.test.skipTest("git is not installed in this environment")
+        repo = self.root / "repo"
+        (repo / ".progon").mkdir(parents=True)
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        profile = repo / ".progon" / "demo.toml"
+        profile.write_text("schema = 1\n")
+        if entries:
+            registry.apply(profile, "demo", add=entries, cwd=repo)
+        return repo, profile
+
+
+def digest(changed=None, **changes):
+    """The digest of a mutant whose fingerprint has `changes`, in the context `changed` (or the default)."""
+    return acceptance.digest(mutant(1, **changes), changed or context(), ORIGINS)
+
+
+class FullFingerprintTest(unittest.TestCase):
+    """Row 16: every part of the full fingerprint is in its digest; nothing else is."""
+
+    def test_any_one_part_changes_the_digest(self):
+        base = digest()
+        cases = {
+            "kind": acceptance.digest(mutant(1), context(kind="mutation-slow"), ORIGINS),
+            "workdir": acceptance.digest(mutant(1), context(workdir="lib"), ORIGINS),
+            "tool": acceptance.digest(mutant(1), context(tool="cosmic-ray"), ORIGINS),
+            "file, as the tool gave it": acceptance.digest(mutant(1, file="./calc/core.py"), context(), ORIGINS),
+            "tree": acceptance.digest(mutant(1, tree="app/calc/other.py"), context(),
+                                      {"app/calc/other.py": [[0, "app/calc/other.py"]]}),
+            "dest": acceptance.digest(mutant(1), context(sources=[dict(context()["sources"][0], dest="app")]),
+                                      ORIGINS),
+            "scope": digest(scope="calc.other"),
+            "mutator": digest(mutator="Negate"),
+            "replacement": digest(replacement="v < hi"),
+            "position": digest(position={"start": 9}),
+            "position line": digest(position={"line": 3}),
+            "fragment": digest(fragment="v  > hi"),
+            "area text": digest(area={"digest": "sha256:" + "b2" * 32}),
+            "path around the function": digest(area={"path": [["class", "Other"]]}),
+            "format of the adapter's part": digest(format=2),
+            "the source's repository": acceptance.digest(
+                mutant(1), context(sources=[dict(context()["sources"][0], repo="../fork")]), ORIGINS),
+        }
+        for name, value in cases.items():
+            with self.subTest(name):
+                self.assertIsNotNone(value)
+                self.assertNotEqual(value, base)
+        self.assertEqual(len(set(cases.values())), len(cases))
+
+    def test_nothing_changed_is_the_same_digest(self):
+        self.assertEqual(digest(), digest())
+        # what is not a part: the mutant's id and status, the run's project path, mode and group
+        other = dict(mutant(99, status="Killed"), location={"start": {"line": 40}})
+        self.assertEqual(acceptance.digest(other, context(profile="/elsewhere/demo.toml", mode="diff",
+                                                          group="g1"), ORIGINS), digest())
+
+    def test_the_same_fragment_and_area_in_another_file(self):
+        origins = dict(ORIGINS, **{"app/calc/copy.py": [[0, "app/calc/copy.py"]]})
+        self.assertNotEqual(acceptance.digest(mutant(1, file="calc/copy.py", tree="app/calc/copy.py"), context(),
+                                              origins), acceptance.digest(mutant(1), context(), origins))
+
+    def test_another_repository_puts_the_file_under_the_same_longer_dest(self):
+        """The file's source is the one snapshot-files.json names, not the one with the longest `dest`."""
+        tree = "app/calc/core.py"
+        from_root = acceptance.digest(mutant(1), context(), {tree: [[0, "app/calc/core.py"]]})
+        from_calc = acceptance.digest(mutant(1), context(), {tree: [[1, "core.py"]]})
+        self.assertIsNotNone(from_root)
+        self.assertIsNotNone(from_calc)
+        self.assertNotEqual(from_root, from_calc)
+        swapped = context(sources=[context()["sources"][0], dict(context()["sources"][1], repo="../../calc-fork")])
+        self.assertNotEqual(acceptance.digest(mutant(1), swapped, {tree: [[1, "core.py"]]}), from_calc)
+
+    def test_two_claimants_or_none_is_no_complete_fingerprint(self):
+        tree = "app/calc/core.py"
+        cases = {"two sources": {tree: [[0, "app/calc/core.py"], [1, "core.py"]]},
+                 "no entry": {"app/calc/other.py": [[0, "app/calc/other.py"]]},
+                 "no snapshot-files.json": None,
+                 "an index past the sources": {tree: [[5, "core.py"]]}}
+        for name, origins in cases.items():
+            with self.subTest(name):
+                self.assertIsNone(acceptance.digest(mutant(1), context(), origins))
+        self.assertIsNone(acceptance.digest(dict(mutant(1), fingerprint=None), context(), ORIGINS))
+        self.assertIsNone(acceptance.digest(mutant(1), None, ORIGINS))
+
+    def test_the_digest_is_a_sha256_and_an_entry_id_is_never_a_handle(self):
+        value = digest()
+        self.assertRegex(value, r"^sha256:[0-9a-f]{64}$")
+        self.assertEqual(acceptance.entry_id(value), "r" + value[len("sha256:"):])
+        self.assertTrue(acceptance.is_entry_id(acceptance.entry_id(value)))
+        handle = acceptance.handles([(None, "1")])[(None, "1")]
+        self.assertFalse(acceptance.is_entry_id(handle))
+
+
+class RunContextTest(unittest.TestCase):
+    """Row 17: a run is matched in its own context, whatever the profile became since."""
+
+    def setUp(self):
+        self.runs = Runs(self)
+
+    def digests(self, run_dir):
+        plan = store.read_json(run_dir / "plan.json")
+        mutants = store.read_json(run_dir / "report.json")["parts"][0]["mutants"]
+        return [acceptance.digest(m, plan["context"], acceptance.origins_of(run_dir)) for m in mutants]
+
+    def test_a_moved_profile_and_workdir_change_no_digest_of_the_run(self):
+        repo, profile = self.runs.repository()
+        run_dir = self.runs.run("demo-old", mutants=[mutant(1)], run_context=context(profile=str(profile)))
+        before = self.digests(run_dir)
+        (repo / ".progon" / "demo.toml").write_text("schema = 1\n[kind.mutation]\nworkdir = \"lib\"\n")
+        os.rename(repo / ".progon", repo / "profiles")
+        self.assertEqual(self.digests(run_dir), before)
+        self.assertEqual(before, [digest()])
+
+    def test_entries_of_the_old_workdir_do_not_match_the_new_run(self):
+        old = self.runs.run("demo-old", mutants=[mutant(1)])
+        new = self.runs.run("demo-new", mutants=[mutant(1, tree="lib/calc/core.py")],
+                            run_context=context(workdir="lib"), origins={"lib/calc/core.py": [[0, "lib/calc/core.py"]]})
+        [accepted] = self.digests(old)
+        [current] = self.digests(new)
+        self.assertIsNotNone(current)
+        self.assertNotEqual(accepted, current)
+
+
+class MultiplicityAndHandleTest(unittest.TestCase):
+    """Row 18: the multiplicity counts over a whole group; a handle is short, stable and unique."""
+
+    def test_equal_fingerprints_in_two_parts_of_a_group_count_twice(self):
+        runs = Runs(self)
+        runs.group("demo-g", [("finished", [mutant(1)], "full"), ("finished", [mutant(1), mutant(2, mutator="X")],
+                                                                    "full")])
+        decision = acceptance.resolve(runs.config, "demo-g")
+        digests = []
+        for _, run_dir in decision.parts:
+            plan = store.read_json(run_dir / "plan.json")
+            for item in store.read_json(run_dir / "report.json")["parts"][0]["mutants"]:
+                digests.append(acceptance.digest(item, plan["context"], acceptance.origins_of(run_dir)))
+        counts = acceptance.multiplicity(digests + [None])
+        self.assertEqual(counts[digest()], 2)
+        self.assertEqual(counts[digest(mutator="X")], 1)
+        self.assertNotIn(None, counts)
+
+    def test_a_handle_is_stable_and_unique_with_the_same_ids_in_every_part(self):
+        keys = [(part, str(number)) for part in (1, 2, 3) for number in range(1, 200)]
+        found = acceptance.handles(keys)
+        self.assertEqual(found, acceptance.handles(list(reversed(keys))))
+        self.assertEqual(len(set(found.values())), len(keys))
+        for handle in found.values():
+            self.assertRegex(handle, r"^[0-9a-f]{6,64}$")
+        alone = acceptance.handles([(None, "7")])[(None, "7")]
+        self.assertEqual(len(alone), acceptance.HANDLE_MIN)
+        self.assertNotEqual(alone, acceptance.handles([(1, "7")])[(1, "7")])
+
+    def test_a_forced_collision_lengthens_the_handles(self):
+        first = {}
+        pair = None
+        number = 0
+        while pair is None:  # two ids whose hashes share their first six hex digits
+            number += 1
+            prefix = acceptance._handle_hash(None, str(number))[:acceptance.HANDLE_MIN]
+            if prefix in first:
+                pair = (first[prefix], str(number))
+            first[prefix] = str(number)
+        found = acceptance.handles([(None, pair[0]), (None, pair[1])])
+        one, two = found[(None, pair[0])], found[(None, pair[1])]
+        self.assertNotEqual(one, two)
+        self.assertGreater(len(one), acceptance.HANDLE_MIN)
+        self.assertGreater(len(two), acceptance.HANDLE_MIN)
+        self.assertTrue(acceptance._handle_hash(None, pair[0]).startswith(one))
+
+
+class FinishedTest(unittest.TestCase):
+    """Row 19: a run, a group and a part by its id, finished only when every part is `finished`."""
+
+    STATUSES = ("finished", "running", "lost", "unknown")
+
+    def setUp(self):
+        self.runs = Runs(self)
+
+    def test_a_run(self):
+        for status in self.STATUSES:
+            with self.subTest(status):
+                self.runs.run("demo-" + status, status)
+                decision = acceptance.resolve(self.runs.config, "demo-" + status)
+                self.assertEqual((decision.kind, decision.id), ("run", "demo-" + status))
+                finished, why = acceptance.readiness(decision)
+                self.assertEqual(finished, status == "finished")
+                if status != "finished":
+                    self.assertIn("demo-%s is %s" % (status, status), why)
+
+    def test_a_group_by_its_id_and_by_a_parts_id(self):
+        for status in self.STATUSES:
+            group_id = "demo-g" + status
+            self.runs.group(group_id, [("finished", [mutant(1)], "full"), (status, [mutant(2)], "full")])
+            for ref in (group_id, group_id + "-p1", group_id + "-p2"):
+                with self.subTest(status=status, ref=ref):
+                    decision = acceptance.resolve(self.runs.config, ref)
+                    self.assertEqual((decision.kind, decision.id), ("group", group_id))
+                    self.assertEqual(decision.asked.name, ref)
+                    self.assertEqual([n for n, _ in decision.parts], [1, 2])
+                    finished, why = acceptance.readiness(decision)
+                    self.assertEqual(finished, status == "finished")
+                    if status != "finished":
+                        self.assertIn("part 2 (%s-p2) is %s" % (group_id, status), why)
+                        self.assertNotIn("part 1", why)
+
+    def test_a_lost_part_is_done_for_the_summary_but_not_finished(self):
+        from progon import group as group_module
+        self.runs.group("demo-gl", [("finished", [], "full"), ("lost", [], "full")])
+        decision = acceptance.resolve(self.runs.config, "demo-gl")
+        parts = group_module.parts_of(self.runs.config, group_module.load(decision.directory))
+        self.assertTrue(all(part.done for part in parts))  # the control: Part.done holds for a lost part
+        self.assertEqual(acceptance.readiness(decision)[0], False)
+
+    def test_a_part_whose_group_is_gone(self):
+        self.runs.run("demo-gx-p1", group={"id": "demo-gx", "part": 1, "parts": 2})
+        with self.assertRaises(UsageError) as caught:
+            acceptance.resolve(self.runs.config, "demo-gx-p1")
+        self.assertIn("demo-gx", str(caught.exception))
+
+
+class FullRunAndContextTest(unittest.TestCase):
+    """The full run (`--full`, no targets) of a run or of every part, and a run without a context."""
+
+    def setUp(self):
+        self.runs = Runs(self)
+
+    def test_full_only_when_every_part_is(self):
+        self.runs.run("demo-full")
+        self.runs.run("demo-diff", run_context=context(mode="diff"))
+        self.runs.run("demo-targets", run_context=context(mode="targets"))
+        self.runs.group("demo-gf", [("finished", [], "full"), ("finished", [], "full")])
+        self.runs.group("demo-gm", [("finished", [], "full"), ("finished", [], "targets")])
+        expected = {"demo-full": True, "demo-diff": False, "demo-targets": False, "demo-gf": True, "demo-gm": False,
+                    "demo-gm-p1": False}
+        for ref, full in expected.items():
+            with self.subTest(ref):
+                self.assertEqual(acceptance.full_run(acceptance.resolve(self.runs.config, ref)), full)
+
+    def test_a_run_without_a_context_has_no_fingerprint_and_is_not_full(self):
+        run_dir = self.runs.run("demo-old", mutants=[mutant(1)], with_context=False)
+        decision = acceptance.resolve(self.runs.config, "demo-old")
+        self.assertEqual(acceptance.contexts(decision), {run_dir: None})
+        self.assertIsNone(acceptance.digest(mutant(1), acceptance.contexts(decision)[run_dir],
+                                            acceptance.origins_of(run_dir)))
+        self.assertFalse(acceptance.full_run(decision))
+
+    def test_the_helper_keeps_a_registry_beside_the_profile(self):
+        entry = {"id": "r" + "0" * 64, "digest": "sha256:" + "0" * 64, "fingerprint": copy.deepcopy(place()),
+                 "readable": {"file": "calc/core.py", "line": 3, "source": "v > hi", "replacement": "v >= hi",
+                              "mutator": "Boundary"},
+                 "reason": "equivalent", "run": "demo-old", "date": "2026-12-02T09:00:00Z"}
+        _, profile = self.runs.repository([entry])
+        status, entries = registry.load(registry.path(profile, "demo"))
+        self.assertEqual((status, entries), (registry.VALID, [entry]))
+
+
+if __name__ == "__main__":
+    unittest.main()
