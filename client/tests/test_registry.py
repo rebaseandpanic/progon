@@ -442,6 +442,24 @@ class EarlySwapTest(HeldLockCase):
         self.assertEqual(self.leftovers(held), [])
         self.assert_outside_empty()
 
+    def test_another_real_directory_in_its_place_while_the_writer_waits_is_refused(self):
+        """No link on the way: only the comparison of the locked directory with the one the way leads to refuses."""
+        self.file.write_bytes(registry.dump([entry(1)]))
+        before = self.file.read_bytes()
+        [process] = self.writers([2])
+        blocked_on(self, self.accepted, [process.pid])
+        held = self.repo / "conf" / "accepted.held"
+        os.rename(self.accepted, held)
+        self.accepted.mkdir()  # a real directory, another one
+        self.release()
+        output = process.communicate(timeout=120)[0].decode()
+        self.assertEqual(process.returncode, 3, output)
+        self.assertIn("replaced", output)
+        self.assertEqual((held / "demo.json").read_bytes(), before)
+        self.assertEqual(self.leftovers(held), [])
+        self.assertEqual(list(self.accepted.iterdir()), [])
+        self.assert_outside_empty()
+
 
 if __name__ == "__main__":
     unittest.main()
