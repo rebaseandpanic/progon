@@ -305,6 +305,50 @@ class ChangedWhileWrittenTest(RegistryCase):
         self.assertEqual(created, [])
         self.assertEqual(sorted(p.name for p in (self.outside / "conf" / "accepted").iterdir()), [])
 
+    def swapped_once_locked(self, swap):
+        """apply(add=[entry 2]) over a registry of entry 1 whose way `swap` changes right after the lock is taken:
+        the refusal's code, with no file created on the way."""
+        self.apply(add=[entry(1)])
+        created = []
+
+        def recording_open(path, flags, *args, **kwargs):
+            if flags & os.O_CREAT:
+                created.append(path)
+            return self.real_open(path, flags, *args, **kwargs)
+
+        def lock_then_swap(fd, operation):
+            self.real_flock(fd, operation)
+            swap()
+
+        with mock.patch("progon.registry.fcntl.flock", side_effect=lock_then_swap), \
+                mock.patch("progon.registry.os.open", side_effect=recording_open):
+            with self.assertRaises(RegistryError) as caught:
+                self.apply(add=[entry(2)])
+        self.assertEqual(created, [])
+        return caught.exception.code
+
+    def test_a_directory_on_the_way_swapped_for_a_link_once_locked_gets_no_byte(self):
+        """The profile's directory replaced by a link to itself, moved: the way goes through a link (OUTSIDE), though
+        it leads to the locked directory; and accepted/ replaced by another real directory (CHANGED)."""
+        held = self.repo / "conf.held"
+
+        def through_a_link():
+            os.rename(self.repo / "conf", held)
+            os.symlink(held, self.repo / "conf")
+
+        self.assertEqual(self.swapped_once_locked(through_a_link), registry.OUTSIDE)
+        status, entries = registry.load(held / "accepted" / "demo.json")
+        self.assertEqual((status, [e["id"] for e in entries]), (registry.VALID, ["r000001"]))
+        os.unlink(self.repo / "conf")
+        os.rename(held, self.repo / "conf")
+
+        def another_directory():
+            os.rename(self.accepted, self.repo / "conf" / "accepted.held")
+            self.accepted.mkdir()
+
+        self.assertEqual(self.swapped_once_locked(another_directory), registry.CHANGED)
+        self.assertEqual(list(self.accepted.iterdir()), [])
+
     def replace_registry_while_writing(self, text):
         def fsync_then_replace(fd):
             self.real_fsync(fd)
