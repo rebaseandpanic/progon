@@ -1568,6 +1568,16 @@ class MutmutLocationsScriptTest(ScriptCase):
                           for m in mutation["mutants"]},
                          {n: (status, "calc/core.py", line) for n, (status, line) in MUTMUT_PLACES.items()})
         self.assertNotIn("notes", mutation)  # every mutant has its place, and the channel was on
+        # the helper in the runner diffs killed mutants too: the hook gives the killed x_sign__mutmut_3 a fingerprint
+        from progon.adapters import place
+        adapter.fingerprint(mutation, place.Snapshot(str(self.root / "repo"), "sub"))
+        [killed] = [m for m in mutation["mutants"] if m["id"] == "calc.core.x_sign__mutmut_3"]
+        self.assertEqual(killed["status"], "Killed")
+        found = killed["fingerprint"]
+        self.assertEqual((found["fragment"], found["replacement"], found["gaps"]),
+                         ("        return 1", "        return 2", []))
+        self.assertEqual((found["area"]["kind"], found["area"]["path"], found["position"]),
+                         ("function", [], {"line": 2, "whole_lines": True}))
 
 if __name__ == "__main__":
     unittest.main()

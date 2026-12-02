@@ -1310,7 +1310,17 @@ Notes per tool:
   comments above a function counted, a name defined more than once tried each). A mutant whose line
   cannot be told keeps its file, has line 0 and is named in a note of the summary with the reason
   (details in `locate-errors.txt`). Mutants a narrowed run did not select (listed by mutmut as
-  `not checked`) are left out.
+  `not checked`) are left out. The helper takes the diff of every measured mutant, killed ones included (one diff
+  per mutant, in the phase `test: locating the mutants`, which grows with the number of mutants).
+- mutmut, accepted survivors: a measured mutant whose diff is one hunk changing one stretch of its function gets a
+  fingerprint from that hunk: the source lines from the first changed one to the last, whole, the unchanged ones
+  between them marked, and the new lines (none for a removed line: an empty replacement). The column is not used
+  (mutmut 3.8 has none). Its binding area is the function (`def` or `async def` not inside a function, from its
+  first decorator to its end) with the path of compound statements it lies in, a class among them for a method: an
+  edit of the function brings its accepted survivors back to the queue, an edit elsewhere in the file does not. A
+  diff of several hunks, lines added apart from the removed ones, lines that are not the snapshot's, or a function
+  that is not the one the mutant's name means (`x_<f>`: `f` in no class; `xǁ<C>ǁ<m>`: `m` right in the class `C`)
+  give no fingerprint.
 - mutmut, `--since`: mutmut has no diff mode, so progon selects by name: the changed lines of each `.py` file are
   mapped (Python's `ast` on the client) to the top-level functions and the methods of top-level classes they fall in,
   from the first decorator to the last line, and each becomes `<module>.x_<function>__mutmut_*` or

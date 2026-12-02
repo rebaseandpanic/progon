@@ -2102,19 +2102,46 @@ class MutmutTest(unittest.TestCase):
                          {n: ("calc/core.py", line) for n, (_, line) in places.items()})
 
     def test_mutmut_39_places_come_from_its_own_data(self):
-        # Lines from the spans mutmut 3.9 keeps; a diff (from `mutmut show`) only for a survivor's replacement.
+        # Lines from the spans mutmut 3.9 keeps; the diff (from `mutmut show`) of every measured mutant gives its
+        # hunk, killed ones included, and a survivor's replacement.
         directory = self.workspace()
         located, errors = self.run_helper(directory, FIXTURES / "mutmut" / "results.txt",
                                           bin_dir=self.fake_cli(directory))
         self.assert_places(located)
         self.assertEqual(errors, "")
-        shown = sorted(n for n, (status, _) in MUTMUT_PLACES.items() if status in ("Survived", "NoCoverage", "Timeout"))
-        self.assertEqual(sorted((directory / "shown").read_text().split()), shown)  # the ones shown with a replacement
+        self.assertEqual([n for n in MUTMUT_PLACES if "hunk" not in located[n]], [])
+        self.assertEqual(located["calc.core.x_sign__mutmut_3"]["hunk"],  # killed
+                         {"first": 11, "lines": ["        return 1"], "changed": [True], "new": ["        return 2"]})
+        self.assertEqual(located["calc.core.xǁMeterǁover__mutmut_1"]["hunk"],  # a method: the file's indentation
+                         {"first": 22, "lines": ["        return value > self.limit"], "changed": [True],
+                          "new": ["        return value >= self.limit"]})
         self.assertEqual(located["calc.core.xǁMeterǁover__mutmut_1"]["replacement"], "return value >= self.limit")
         self.assertEqual(located["calc.core.x_scale__mutmut_1"]["replacement"], "return x / factor")
         self.assertEqual(located["calc.core.x_countdown__mutmut_5"]["replacement"], "n = 1")
         self.assertNotIn("replacement", located["calc.core.x_sign__mutmut_3"])  # killed: no diff asked
         self.assertEqual(located["calc.core.x_scale__mutmut_1"]["source"], "return x * factor")
+
+    def test_every_survivor_and_killed_of_38_and_39_has_a_fingerprint_with_its_function(self):
+        # SC-006: the re-shot located.json of each version, over the sample the runs mutated
+        from progon.adapters import place
+        meter = [{"kind": "class", "header": ["Meter"], "branch": "body"}]
+        for fixture in ("mutmut", "mutmut-3.8.1"):
+            with self.subTest(fixture):
+                adapter = MutmutAdapter()
+                _, _, mutation = adapter.collect(FIXTURES / fixture, {}, {})
+                adapter.fingerprint(mutation, place.Snapshot(str(SAMPLES / "python-mutation")))
+                measured = [m for m in mutation["mutants"] if m["status"] in ("Survived", "Killed")]
+                self.assertEqual(len(measured), 31)
+                self.assertEqual([m["id"] for m in measured if "fingerprint" not in m], [])
+                self.assertEqual({m["fingerprint"]["area"]["kind"] for m in measured}, {"function"})
+                by_id = {m["id"]: m["fingerprint"] for m in measured}
+                over = by_id["calc.core.xǁMeterǁover__mutmut_1"]
+                self.assertEqual((over["area"]["path"], over["fragment"], over["replacement"]),
+                                 (meter, "        return value > self.limit", "        return value >= self.limit"))
+                self.assertEqual(by_id["calc.core.xǁMeterǁ__init____mutmut_1"]["area"]["path"], meter)
+                clamp = by_id["calc.core.x_clamp__mutmut_2"]
+                self.assertEqual((clamp["area"]["path"], clamp["fragment"], clamp["position"]),
+                                 ([], "    if v > hi:", {"line": 3, "whole_lines": True}))
 
     def test_mutmut_38_places_come_from_its_diffs(self):
         # mutmut 3.8 keeps no spans: every line from the diff, through its own function in one process.
@@ -2142,6 +2169,72 @@ class MutmutTest(unittest.TestCase):
             self.assertIn(name, errors)
         self.assert_places({n: e for n, e in located.items() if n not in failing},
                            {n: p for n, p in MUTMUT_PLACES.items() if n not in failing})
+
+    def hunk_from(self, name, diff):
+        """What the helper makes of `diff`, the one diff of the killed mutant `name` (mutmut 3.8.1's data, no span),
+        and the fingerprint the adapter's hook makes of that over the sample."""
+        from progon.adapters import place
+        directory = self.workspace("mutmut-3.8.1")
+        show = directory / "show"
+        show.mkdir()
+        (show / (name + ".diff")).write_text(diff)
+        bin_dir = directory / "bin"
+        bin_dir.mkdir()
+        (bin_dir / "mutmut").write_text('#!/bin/sh\n[ "$1" = show ] || exit 2\ncat "%s/$2.diff"\n' % show)
+        (bin_dir / "mutmut").chmod(0o755)
+        (directory / "results.txt").write_text("    %s: killed\n" % name)
+        located, _ = self.run_helper(directory, directory / "results.txt", bin_dir=bin_dir)
+        report = directory / "report"
+        report.mkdir()
+        (report / "results.txt").write_text("    %s: killed\n" % name)
+        (report / "located.json").write_text(json.dumps(located))
+        adapter = MutmutAdapter()
+        _, _, mutation = adapter.collect(report, {}, {})
+        adapter.fingerprint(mutation, place.Snapshot(str(directory / "src")))
+        return located[name], mutation["mutants"][0].get("fingerprint")
+
+    def test_mutmut_edges_of_a_hunk(self):
+        name = "calc.core.x_cap_twice__mutmut_5"  # cap_twice starts at line 41: hunk line 1 is the file's 41
+        with self.subTest("a removed line: an empty replacement"):
+            entry, found = self.hunk_from(name, "--- calc/core.py\n+++ calc/core.py\n@@ -3,3 +3,2 @@\n"
+                                                "         v = 10\n-    v = v + 1\n     if v > 10:\n")
+            self.assertEqual(entry["hunk"], {"first": 44, "lines": ["    v = v + 1"], "changed": [True], "new": []})
+            self.assertEqual((found["fragment"], found["replacement"], found["gaps"]), ("    v = v + 1", "", []))
+        with self.subTest("two changed lines with an unchanged one between: the whole stretch, its gap marked"):
+            entry, found = self.hunk_from(name, "--- calc/core.py\n+++ calc/core.py\n@@ -2,3 +2,3 @@\n"
+                                                "-    if v > 10:\n+    if v >= 10:\n         v = 10\n"
+                                                "-    v = v + 1\n+    v = v + 2\n")
+            self.assertEqual(entry["hunk"]["changed"], [True, False, True])
+            self.assertEqual(found["fragment"], "    if v > 10:\n        v = 10\n    v = v + 1")
+            self.assertEqual(found["replacement"], "    if v >= 10:\n        v = 10\n    v = v + 2")
+            self.assertEqual((found["gaps"], found["position"]), ([1], {"line": 1, "whole_lines": True}))
+        with self.subTest("two hunks: no hunk, no fingerprint"):
+            entry, found = self.hunk_from(name, "--- calc/core.py\n+++ calc/core.py\n@@ -2,1 +2,1 @@\n"
+                                                "-    if v > 10:\n+    if v >= 10:\n@@ -4,1 +4,1 @@\n"
+                                                "-    v = v + 1\n+    v = v + 2\n")
+            self.assertEqual((entry.get("hunk"), entry["unhunked"], found), (None, "the diff has 2 hunks", None))
+        with self.subTest("lines added apart from the removed ones: no hunk, no fingerprint"):
+            entry, found = self.hunk_from(name, "--- calc/core.py\n+++ calc/core.py\n@@ -2,3 +2,4 @@\n"
+                                                "+    w = 0\n     if v > 10:\n-        v = 10\n+        v = 11\n"
+                                                "     v = v + 1\n")
+            self.assertIsNone(entry.get("hunk"))
+            self.assertIsNone(found)
+
+    def test_a_hunk_in_another_definition_than_the_name_means_has_no_fingerprint(self):
+        from progon.adapters import place
+        over = {"first": 22, "lines": ["        return value > self.limit"], "changed": [True],
+                "new": ["        return value >= self.limit"]}
+        sign = {"first": 11, "lines": ["        return 1"], "changed": [True], "new": ["        return 2"]}
+        cases = [("calc.core.xǁMeterǁover__mutmut_1", over, True), ("calc.core.xǁOtherǁover__mutmut_1", over, False),
+                 ("calc.core.x_over__mutmut_1", over, False), ("calc.core.xǁMeterǁunder__mutmut_1", over, False),
+                 ("calc.core.x_sign__mutmut_3", sign, True), ("calc.core.x_clamp__mutmut_3", sign, False),
+                 ("calc.core.xǁMeterǁsign__mutmut_1", sign, False)]
+        for name, hunk, fingerprinted in cases:
+            with self.subTest(name):
+                mutation = {"mutants": [{"id": name, "file": "calc/core.py", "mutatorName": "mutmut",
+                                         "_place": {"hunk": hunk}}]}
+                MutmutAdapter().fingerprint(mutation, place.Snapshot(str(SAMPLES / "python-mutation")))
+                self.assertEqual("fingerprint" in mutation["mutants"][0], fingerprinted)
 
     def test_not_checked_mutants_are_left_out_quietly(self):
         directory = self.workspace()

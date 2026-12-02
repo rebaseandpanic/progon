@@ -33,6 +33,13 @@ own per-file data (`mutants/<file>.meta`) and its line from the same data
 the definition the mutant's name means. A mutant without a line, or whose file
 only its name tells, is named in a note.
 
+The same helper gives every measured mutant, killed ones included, the hunk of
+its diff (the original lines from the first changed one to the last, which of
+them change, and the new lines), the material of its fingerprint: `collect`
+leaves it as `_place`, and `fingerprint` builds the fingerprint from the
+snapshot with the area of the Python function the hunk lies in, and its path.
+The column is not used (mutmut 3.8 has none).
+
 A run that dies before `mutmut results` leaves mutmut's own per-file data, `mutants/<file>.meta`, in the run's
 repo/: progon declares them for the results archive (export_paths) and, without results.txt, reads each mutant's
 exit code there (`exit_code_by_key`, as mutmut 3.8.1 and 3.9.0 map them), M being the selected keys. Only for those
@@ -55,6 +62,7 @@ import re
 from pathlib import Path
 
 from .. import model
+from . import place
 from .. import targets as targets_module
 from ..errors import NothingToMutate, ProgonError, UsageError
 from .base import (CHANNEL_FILE, DISABLED, ENABLED, FENCE_FINALIZE, MUTANTS_FILE, changed_inputs, channel_decision,
@@ -228,6 +236,29 @@ class MutmutAdapter(MutationAdapter):
     def progress_awk(self):
         return resource_text("mutmut_progress.awk")
 
+    def fingerprint(self, mutation, snapshot):
+        """A mutant with the helper's hunk (`_place`) gets `place.fingerprint` of the lines it changes, with the area
+        of the Python function they lie in. None when the hunk's lines are not the snapshot's file there, or the area
+        is not the function the mutant's name means (`x_f`: the function `f` outside any class; `xǁCǁm`: the method
+        `m` right in the class `C`), or is none."""
+        for mutant in mutation.get("mutants") or []:
+            hunk = _hunk((mutant.get("_place") or {}).get("hunk"))
+            if hunk is None:
+                continue
+            tree = snapshot.tree_path(mutant["file"])
+            source = snapshot.source(tree) if tree is not None else None
+            first = hunk["first"]
+            if source is None or source.lines[first - 1:first - 1 + len(hunk["lines"])] != hunk["lines"]:
+                continue
+            changed = [first + i for i, change in enumerate(hunk["changed"]) if change]
+            area = source.area(changed[0], changed[-1], python=True)
+            if area is None or not _names_its_function(mutant["id"], area):
+                continue
+            made = place.fingerprint(snapshot, mutant["file"], place.Hunk(changed), "\n".join(hunk["new"]),
+                                     mutant["mutatorName"], python=True)
+            if made is not None:
+                mutant["fingerprint"] = made
+
     def memory_advice(self, profile):
         return ("mutmut forks every mutant from its grown process: set process_isolation = \"forkserver\" and "
                 "forkserver_warmup = \"none\" in the project's mutmut config (docs/profiles.md, \"mutmut, memory\"), "
@@ -282,6 +313,8 @@ class MutmutAdapter(MutationAdapter):
                                       status_reason=None if mapped else "mutmut status %r" % status,
                                       source_line=info.get("source"),
                                       pending_reason="result lost" if (mapped or "Pending") == "Pending" else None)
+            if isinstance(info.get("hunk"), dict) and info.get("file"):
+                mutant["_place"] = {"hunk": info["hunk"]}
             if status == "segfault":
                 # a test process ended by a signal: which one, only mutmut's .meta says
                 codes = meta_codes(report_dir, export) if codes is None else codes
@@ -604,3 +637,40 @@ def function_spans(source):
                 if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
                     spans["xǁ%sǁ%s" % (node.name, item.name)] = span(item)
     return spans
+
+
+def _hunk(found):
+    """The helper's hunk when it has its form (module text of mutmut_locate.py), else None."""
+    if not isinstance(found, dict):
+        return None
+    first, lines, changed, new = (found.get(k) for k in ("first", "lines", "changed", "new"))
+    if not (isinstance(first, int) and not isinstance(first, bool) and first >= 1):
+        return None
+    if not (isinstance(lines, list) and lines and all(isinstance(x, str) for x in lines)):
+        return None
+    if not (isinstance(changed, list) and len(changed) == len(lines) and all(isinstance(x, bool) for x in changed)
+            and changed[0] and changed[-1]):
+        return None
+    if not (isinstance(new, list) and all(isinstance(x, str) for x in new)):
+        return None
+    return found
+
+
+def _names_its_function(name, area):
+    """Whether the function area `area` is the definition the mutant name means: `<module>.x_<f>__mutmut_<n>` the
+    function `f` in no class, `<module>.xǁ<C>ǁ<m>__mutmut_<n>` the method `m` whose innermost compound statement is the
+    class `C`."""
+    if area.kind != place.FUNCTION:
+        return False
+    function = name.rpartition(".")[2].split("__mutmut_")[0]
+    if function.startswith("xǁ"):
+        parts = function.split("ǁ")
+        if len(parts) != 3:
+            return False
+        _, class_name, method = parts
+        innermost = area.path[0] if area.path else None
+        return (area.name == method and innermost is not None and innermost["kind"] == "class"
+                and innermost["header"][:1] == [class_name])
+    if not function.startswith("x_"):
+        return False
+    return area.name == function[2:] and all(step["kind"] != "class" for step in area.path)

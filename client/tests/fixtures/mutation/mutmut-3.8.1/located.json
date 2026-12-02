@@ -1,216 +1,630 @@
 {
  "calc.core.x_cap_twice__mutmut_1": {
   "file": "calc/core.py",
+  "hunk": {
+   "changed": [
+    true
+   ],
+   "first": 42,
+   "lines": [
+    "    if v > 10:"
+   ],
+   "new": [
+    "    if v >= 10:"
+   ]
+  },
   "line": 42,
   "replacement": "if v >= 10:",
   "source": "if v > 10:"
  },
  "calc.core.x_cap_twice__mutmut_10": {
   "file": "calc/core.py",
+  "hunk": {
+   "changed": [
+    true
+   ],
+   "first": 46,
+   "lines": [
+    "        v = 10"
+   ],
+   "new": [
+    "        v = None"
+   ]
+  },
   "line": 46,
-  "replacement": "v = None",
   "source": "v = 10"
  },
  "calc.core.x_cap_twice__mutmut_11": {
   "file": "calc/core.py",
+  "hunk": {
+   "changed": [
+    true
+   ],
+   "first": 46,
+   "lines": [
+    "        v = 10"
+   ],
+   "new": [
+    "        v = 11"
+   ]
+  },
   "line": 46,
-  "replacement": "v = 11",
   "source": "v = 10"
  },
  "calc.core.x_cap_twice__mutmut_2": {
   "file": "calc/core.py",
+  "hunk": {
+   "changed": [
+    true
+   ],
+   "first": 42,
+   "lines": [
+    "    if v > 10:"
+   ],
+   "new": [
+    "    if v > 11:"
+   ]
+  },
   "line": 42,
   "replacement": "if v > 11:",
   "source": "if v > 10:"
  },
  "calc.core.x_cap_twice__mutmut_3": {
   "file": "calc/core.py",
+  "hunk": {
+   "changed": [
+    true
+   ],
+   "first": 43,
+   "lines": [
+    "        v = 10"
+   ],
+   "new": [
+    "        v = None"
+   ]
+  },
   "line": 43,
-  "replacement": "v = None",
   "source": "v = 10"
  },
  "calc.core.x_cap_twice__mutmut_4": {
   "file": "calc/core.py",
+  "hunk": {
+   "changed": [
+    true
+   ],
+   "first": 43,
+   "lines": [
+    "        v = 10"
+   ],
+   "new": [
+    "        v = 11"
+   ]
+  },
   "line": 43,
   "replacement": "v = 11",
   "source": "v = 10"
  },
  "calc.core.x_cap_twice__mutmut_5": {
   "file": "calc/core.py",
+  "hunk": {
+   "changed": [
+    true
+   ],
+   "first": 44,
+   "lines": [
+    "    v = v + 1"
+   ],
+   "new": [
+    "    v = None"
+   ]
+  },
   "line": 44,
-  "replacement": "v = None",
   "source": "v = v + 1"
  },
  "calc.core.x_cap_twice__mutmut_6": {
   "file": "calc/core.py",
+  "hunk": {
+   "changed": [
+    true
+   ],
+   "first": 44,
+   "lines": [
+    "    v = v + 1"
+   ],
+   "new": [
+    "    v = v - 1"
+   ]
+  },
   "line": 44,
-  "replacement": "v = v - 1",
   "source": "v = v + 1"
  },
  "calc.core.x_cap_twice__mutmut_7": {
   "file": "calc/core.py",
+  "hunk": {
+   "changed": [
+    true
+   ],
+   "first": 44,
+   "lines": [
+    "    v = v + 1"
+   ],
+   "new": [
+    "    v = v + 2"
+   ]
+  },
   "line": 44,
   "replacement": "v = v + 2",
   "source": "v = v + 1"
  },
  "calc.core.x_cap_twice__mutmut_8": {
   "file": "calc/core.py",
+  "hunk": {
+   "changed": [
+    true
+   ],
+   "first": 45,
+   "lines": [
+    "    if v > 10:"
+   ],
+   "new": [
+    "    if v >= 10:"
+   ]
+  },
   "line": 45,
   "replacement": "if v >= 10:",
   "source": "if v > 10:"
  },
  "calc.core.x_cap_twice__mutmut_9": {
   "file": "calc/core.py",
+  "hunk": {
+   "changed": [
+    true
+   ],
+   "first": 45,
+   "lines": [
+    "    if v > 10:"
+   ],
+   "new": [
+    "    if v > 11:"
+   ]
+  },
   "line": 45,
-  "replacement": "if v > 11:",
   "source": "if v > 10:"
  },
  "calc.core.x_clamp__mutmut_1": {
   "file": "calc/core.py",
+  "hunk": {
+   "changed": [
+    true
+   ],
+   "first": 2,
+   "lines": [
+    "    if v < lo:"
+   ],
+   "new": [
+    "    if v <= lo:"
+   ]
+  },
   "line": 2,
   "replacement": "if v <= lo:",
   "source": "if v < lo:"
  },
  "calc.core.x_clamp__mutmut_2": {
   "file": "calc/core.py",
+  "hunk": {
+   "changed": [
+    true
+   ],
+   "first": 4,
+   "lines": [
+    "    if v > hi:"
+   ],
+   "new": [
+    "    if v >= hi:"
+   ]
+  },
   "line": 4,
   "replacement": "if v >= hi:",
   "source": "if v > hi:"
  },
  "calc.core.x_countdown__mutmut_1": {
   "file": "calc/core.py",
+  "hunk": {
+   "changed": [
+    true
+   ],
+   "first": 34,
+   "lines": [
+    "    steps = 0"
+   ],
+   "new": [
+    "    steps = None"
+   ]
+  },
   "line": 34,
-  "replacement": "steps = None",
   "source": "steps = 0"
  },
  "calc.core.x_countdown__mutmut_10": {
   "file": "calc/core.py",
+  "hunk": {
+   "changed": [
+    true
+   ],
+   "first": 37,
+   "lines": [
+    "        steps += 1"
+   ],
+   "new": [
+    "        steps += 2"
+   ]
+  },
   "line": 37,
-  "replacement": "steps += 2",
   "source": "steps += 1"
  },
  "calc.core.x_countdown__mutmut_2": {
   "file": "calc/core.py",
+  "hunk": {
+   "changed": [
+    true
+   ],
+   "first": 34,
+   "lines": [
+    "    steps = 0"
+   ],
+   "new": [
+    "    steps = 1"
+   ]
+  },
   "line": 34,
-  "replacement": "steps = 1",
   "source": "steps = 0"
  },
  "calc.core.x_countdown__mutmut_3": {
   "file": "calc/core.py",
+  "hunk": {
+   "changed": [
+    true
+   ],
+   "first": 35,
+   "lines": [
+    "    while n > 0:"
+   ],
+   "new": [
+    "    while n >= 0:"
+   ]
+  },
   "line": 35,
-  "replacement": "while n >= 0:",
   "source": "while n > 0:"
  },
  "calc.core.x_countdown__mutmut_4": {
   "file": "calc/core.py",
+  "hunk": {
+   "changed": [
+    true
+   ],
+   "first": 35,
+   "lines": [
+    "    while n > 0:"
+   ],
+   "new": [
+    "    while n > 1:"
+   ]
+  },
   "line": 35,
-  "replacement": "while n > 1:",
   "source": "while n > 0:"
  },
  "calc.core.x_countdown__mutmut_5": {
   "file": "calc/core.py",
+  "hunk": {
+   "changed": [
+    true
+   ],
+   "first": 36,
+   "lines": [
+    "        n -= 1"
+   ],
+   "new": [
+    "        n = 1"
+   ]
+  },
   "line": 36,
   "replacement": "n = 1",
   "source": "n -= 1"
  },
  "calc.core.x_countdown__mutmut_6": {
   "file": "calc/core.py",
+  "hunk": {
+   "changed": [
+    true
+   ],
+   "first": 36,
+   "lines": [
+    "        n -= 1"
+   ],
+   "new": [
+    "        n += 1"
+   ]
+  },
   "line": 36,
   "replacement": "n += 1",
   "source": "n -= 1"
  },
  "calc.core.x_countdown__mutmut_7": {
   "file": "calc/core.py",
+  "hunk": {
+   "changed": [
+    true
+   ],
+   "first": 36,
+   "lines": [
+    "        n -= 1"
+   ],
+   "new": [
+    "        n -= 2"
+   ]
+  },
   "line": 36,
-  "replacement": "n -= 2",
   "source": "n -= 1"
  },
  "calc.core.x_countdown__mutmut_8": {
   "file": "calc/core.py",
+  "hunk": {
+   "changed": [
+    true
+   ],
+   "first": 37,
+   "lines": [
+    "        steps += 1"
+   ],
+   "new": [
+    "        steps = 1"
+   ]
+  },
   "line": 37,
-  "replacement": "steps = 1",
   "source": "steps += 1"
  },
  "calc.core.x_countdown__mutmut_9": {
   "file": "calc/core.py",
+  "hunk": {
+   "changed": [
+    true
+   ],
+   "first": 37,
+   "lines": [
+    "        steps += 1"
+   ],
+   "new": [
+    "        steps -= 1"
+   ]
+  },
   "line": 37,
-  "replacement": "steps -= 1",
   "source": "steps += 1"
  },
  "calc.core.x_scale__mutmut_1": {
   "file": "calc/core.py",
+  "hunk": {
+   "changed": [
+    true
+   ],
+   "first": 28,
+   "lines": [
+    "        return x * factor"
+   ],
+   "new": [
+    "        return x / factor"
+   ]
+  },
   "line": 28,
   "replacement": "return x / factor",
   "source": "return x * factor"
  },
  "calc.core.x_scale__mutmut_2": {
   "file": "calc/core.py",
+  "hunk": {
+   "changed": [
+    true
+   ],
+   "first": 30,
+   "lines": [
+    "    return times(v)"
+   ],
+   "new": [
+    "    return times(None)"
+   ]
+  },
   "line": 30,
   "replacement": "return times(None)",
   "source": "return times(v)"
  },
  "calc.core.x_sign__mutmut_1": {
   "file": "calc/core.py",
+  "hunk": {
+   "changed": [
+    true
+   ],
+   "first": 10,
+   "lines": [
+    "    if v > 0:"
+   ],
+   "new": [
+    "    if v >= 0:"
+   ]
+  },
   "line": 10,
   "replacement": "if v >= 0:",
   "source": "if v > 0:"
  },
  "calc.core.x_sign__mutmut_2": {
   "file": "calc/core.py",
+  "hunk": {
+   "changed": [
+    true
+   ],
+   "first": 10,
+   "lines": [
+    "    if v > 0:"
+   ],
+   "new": [
+    "    if v > 1:"
+   ]
+  },
   "line": 10,
   "replacement": "if v > 1:",
   "source": "if v > 0:"
  },
  "calc.core.x_sign__mutmut_3": {
   "file": "calc/core.py",
+  "hunk": {
+   "changed": [
+    true
+   ],
+   "first": 11,
+   "lines": [
+    "        return 1"
+   ],
+   "new": [
+    "        return 2"
+   ]
+  },
   "line": 11,
-  "replacement": "return 2",
   "source": "return 1"
  },
  "calc.core.x_sign__mutmut_4": {
   "file": "calc/core.py",
+  "hunk": {
+   "changed": [
+    true
+   ],
+   "first": 12,
+   "lines": [
+    "    if v < 0:"
+   ],
+   "new": [
+    "    if v <= 0:"
+   ]
+  },
   "line": 12,
   "replacement": "if v <= 0:",
   "source": "if v < 0:"
  },
  "calc.core.x_sign__mutmut_5": {
   "file": "calc/core.py",
+  "hunk": {
+   "changed": [
+    true
+   ],
+   "first": 12,
+   "lines": [
+    "    if v < 0:"
+   ],
+   "new": [
+    "    if v < 1:"
+   ]
+  },
   "line": 12,
   "replacement": "if v < 1:",
   "source": "if v < 0:"
  },
  "calc.core.x_sign__mutmut_6": {
   "file": "calc/core.py",
+  "hunk": {
+   "changed": [
+    true
+   ],
+   "first": 13,
+   "lines": [
+    "        return -1"
+   ],
+   "new": [
+    "        return +1"
+   ]
+  },
   "line": 13,
-  "replacement": "return +1",
   "source": "return -1"
  },
  "calc.core.x_sign__mutmut_7": {
   "file": "calc/core.py",
+  "hunk": {
+   "changed": [
+    true
+   ],
+   "first": 13,
+   "lines": [
+    "        return -1"
+   ],
+   "new": [
+    "        return -2"
+   ]
+  },
   "line": 13,
-  "replacement": "return -2",
   "source": "return -1"
  },
  "calc.core.x_sign__mutmut_8": {
   "file": "calc/core.py",
+  "hunk": {
+   "changed": [
+    true
+   ],
+   "first": 14,
+   "lines": [
+    "    return 0"
+   ],
+   "new": [
+    "    return 1"
+   ]
+  },
   "line": 14,
   "replacement": "return 1",
   "source": "return 0"
  },
  "calc.core.x_twice__mutmut_1": {
   "file": "calc/core.py",
+  "hunk": {
+   "changed": [
+    true
+   ],
+   "first": 62,
+   "lines": [
+    "    return v + v"
+   ],
+   "new": [
+    "    return v - v"
+   ]
+  },
   "line": 62,
   "replacement": "return v - v",
   "source": "return v + v"
  },
  "calc.core.x\u01c1Meter\u01c1__init____mutmut_1": {
   "file": "calc/core.py",
+  "hunk": {
+   "changed": [
+    true
+   ],
+   "first": 19,
+   "lines": [
+    "        self.limit = limit"
+   ],
+   "new": [
+    "        self.limit = None"
+   ]
+  },
   "line": 19,
-  "replacement": "self.limit = None",
   "source": "self.limit = limit"
  },
  "calc.core.x\u01c1Meter\u01c1over__mutmut_1": {
   "file": "calc/core.py",
+  "hunk": {
+   "changed": [
+    true
+   ],
+   "first": 22,
+   "lines": [
+    "        return value > self.limit"
+   ],
+   "new": [
+    "        return value >= self.limit"
+   ]
+  },
   "line": 22,
   "replacement": "return value >= self.limit",
   "source": "return value > self.limit"

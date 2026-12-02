@@ -1,9 +1,15 @@
 """Runs inside the runner, in mutmut's working directory: the place of every measured mutant.
 
 Usage: python3 mutmut_locate.py <`mutmut results --all true` output>
-Prints {"<mutant name>": {"file": ..., "line": ..., "replacement": ..., "source": ...}} as JSON, one entry for every
-measured mutant (every status but not checked); a mutant whose line cannot be told has its file, no line, and its
-reason under "unlocated". Problems go to stderr, one line each.
+Prints {"<mutant name>": {"file": ..., "line": ..., "replacement": ..., "source": ..., "hunk": ...}} as JSON, one
+entry for every measured mutant (every status but not checked); a mutant whose line cannot be told has its file, no
+line, and its reason under "unlocated". Problems go to stderr, one line each.
+
+"hunk", the material of the mutant's fingerprint, of every measured mutant whose diff is one hunk that changes one
+stretch of the function: {"first": the file line of the first original line it changes, "lines": the file's lines
+from there to the last one it changes, unchanged ones between them included, "changed": for each of those lines
+whether it changes, "new": the lines that stand in their place, indented as the file is}. A mutant whose diff is not
+that has no "hunk" and its reason under "unhunked". The column is not used (mutmut 3.8 has none).
 
 Where it comes from:
 - the file: mutmut's per-file data (`<mutants dir>/<file>.meta`, plain JSON, its `exit_code_by_key`), which names the
@@ -12,7 +18,8 @@ Where it comes from:
   1-based); without it (mutmut 3.8), the diff `mutmut show` prints, whose hunk lines are found in the source file
   within the function the mutant belongs to (a top-level function, or a method of a top-level class; a nested
   function is part of the function it is in);
-- the replacement of a survived, untested or timed-out mutant: that diff.
+- the replacement of a survived, untested or timed-out mutant: that diff;
+- the hunk of every measured mutant, killed ones included: that diff, placed in the source as the line is.
 
 The diff comes from mutmut's own `get_diff_for_mutant` (mutmut 3.8 and 3.9), in this one process; where that is not
 there or fails for a mutant, from `mutmut show` for that mutant.
@@ -139,24 +146,25 @@ def function_spans(tree, lines, name):
     return spans
 
 
-def line_from_diff(name, hunks, lines, tree):
-    """The file line of the first line the mutant removes, or a reason (str). The hunk counts from the first line of
-    the function's text: its original lines (indentation left out: a method's diff is dedented) must stand right
-    there in one definition of the name. When they stand at that offset in none (the text mutmut diffed starts
-    elsewhere), the one place they stand in a definition at all; several places are no line, never the first."""
-    start, body = hunks[0]
+def hunk_top(name, hunk, lines, tree):
+    """The file line of the first original line of `hunk` (first line, body), or a reason (str). The hunk counts from
+    the first line of the function's text: its original lines (indentation left out: a method's diff is dedented)
+    must stand right there in one definition of the name. When they stand at that offset in none (the text mutmut
+    diffed starts elsewhere), the one place they stand in a definition at all; several places are no line, never the
+    first."""
+    start, body = hunk
     kept = [line for line in body if not line.startswith("+")]
     original = [line[1:].strip() for line in kept]
-    index = next((i for i, line in enumerate(kept) if line.startswith("-")), None)
-    if index is None or not original:
+    if not any(line.startswith("-") for line in kept):
         return "the diff removes no line"
+
     def stands_at(top):
         return [text.strip() for text in lines[top - 1:top - 1 + len(original)]] == original
 
     spans = function_spans(tree, lines, name)
     exact = sorted({first + start - 1 for first, _ in spans if stands_at(first + start - 1)})
     if len(exact) == 1:
-        return exact[0] + index
+        return exact[0]
     if len(exact) > 1:
         return "the diff's lines stand at its offset in more than one definition of the function"
     places = sorted({top for first, last in spans for top in range(first, last - len(original) + 2) if stands_at(top)})
@@ -164,7 +172,41 @@ def line_from_diff(name, hunks, lines, tree):
         return "the diff's lines are not in the function in the source file"
     if len(places) > 1:
         return "the diff's lines stand in more than one place of the function, none at its offset"
-    return places[0] + index
+    return places[0]
+
+
+def line_from_diff(name, hunks, lines, tree):
+    """The file line of the first line the mutant removes (in the first hunk), or a reason (str)."""
+    top = hunk_top(name, hunks[0], lines, tree)
+    if isinstance(top, str):
+        return top
+    kept = [line for line in hunks[0][1] if not line.startswith("+")]
+    return top + next(i for i, line in enumerate(kept) if line.startswith("-"))
+
+
+def hunk_of(name, hunks, lines, tree):
+    """The "hunk" entry of a mutant (see the module's text), or a reason (str) why it has none: a diff of more than
+    one hunk, or whose added lines do not stand between its first and last removed one (one stretch changed), or
+    that cannot be placed in the source."""
+    if len(hunks) != 1:
+        return "the diff has %d hunks" % len(hunks)
+    top = hunk_top(name, hunks[0], lines, tree)
+    if isinstance(top, str):
+        return top
+    body = hunks[0][1]
+    marks = [i for i, line in enumerate(body) if line.startswith(("-", "+"))]
+    stretch = body[marks[0]:marks[-1] + 1]  # from the first changed line to the last, either side
+    original = [line for line in stretch if not line.startswith("+")]
+    if not original[0].startswith("-") or not original[-1].startswith("-"):
+        return "the diff adds lines apart from the lines it removes"  # its two sides are not one stretch
+    first = top + sum(1 for line in body[:marks[0]] if not line.startswith("+"))
+    file_lines = lines[first - 1:first - 1 + len(original)]
+    indent = file_lines[0][:len(file_lines[0]) - len(original[0][1:])]
+    if not file_lines[0].endswith(original[0][1:]) or [indent + line[1:] if line[1:] else line[1:]
+                                                       for line in original] != file_lines:
+        return "the diff's lines are not the source's, indentation included"
+    new = [indent + line[1:] if line[1:] else "" for line in stretch if not line.startswith("-")]
+    return {"first": first, "lines": file_lines, "changed": [line.startswith("-") for line in original], "new": new}
 
 
 def replacement_of(hunks):
@@ -175,9 +217,8 @@ def main(results):
     statuses = measured(results)
     data, problems = mutant_data(mutants_dir())
     files = {name: data[name][0] for name in statuses if name in data}
-    # A diff where the line is not in mutmut's data, and for the statuses the summary shows the replacement of.
-    wanted = [n for n in statuses if data.get(n, (None, None))[1] is None or statuses[n] in WITH_REPLACEMENT]
-    found, failed = diffs(wanted, files)
+    # A diff of every measured mutant: its hunk, and where mutmut's data has no line, its line.
+    found, failed = diffs(list(statuses), files)
     sources, located = {}, {}
     for name in sorted(statuses):
         file, span = data.get(name, (None, None))
@@ -186,7 +227,7 @@ def main(results):
         entry = {}
         if file:
             entry["file"] = file
-        if hunks:
+        if hunks and statuses[name] in WITH_REPLACEMENT:
             entry["replacement"] = replacement_of(hunks)
         if file and file not in sources:
             try:
@@ -212,6 +253,14 @@ def main(results):
             entry["line"] = line
             if lines and 0 < line <= len(lines):
                 entry["source"] = lines[line - 1].strip()
+        if lines is not None and hunks:
+            hunk = hunk_of(name, hunks, lines, sources[file][1])
+            if isinstance(hunk, str):
+                entry["unhunked"] = hunk
+            else:
+                entry["hunk"] = hunk
+        elif file:
+            entry["unhunked"] = failed.get(name) or ("no diff" if lines is not None else sources[file])
         located[name] = entry
     for problem in problems:
         print(problem, file=sys.stderr)
