@@ -2143,6 +2143,7 @@ class AcceptTest(AcceptCase):
         first, second, _ = handles
         code, out, err = self.accept("demo-a", first, second, "--reason", "equivalent: the bound is never reached")
         self.assertEqual((code, err), (0, ""))
+        self.assertEqual(out.splitlines()[0].split()[-2:], [first, second])  # the handles accepted, each a word
         entries = {e["id"]: e for e in self.entries()}
         expected = {"r" + literal_digest(n).split(":")[1]: n for n in (1, 2)}
         self.assertEqual(set(entries), set(expected) | {self.seed["id"]})  # mutant 3 is not accepted
@@ -2193,6 +2194,7 @@ class AcceptTest(AcceptCase):
         code, out, _ = self.accept("demo-a", handle, "--reason", "equivalent")
         self.assertEqual(code, 0)
         self.assertIn("nothing changed", out)
+        self.assertEqual(out.splitlines()[0].split()[-1], handle)  # the handle named, a word of its own
         self.assertEqual(self.registry.read_bytes(), written)
 
     def test_a_parts_id_resolves_handles_in_its_group(self):
@@ -2493,6 +2495,7 @@ class DropTest(DropCase):
         self.assertEqual((code, err), (0, ""))
         self.assertEqual(self.ids(), {self.seed["id"], self.entry_id(3)})
         self.assertIn("dropped 2 entries", out)
+        self.assertEqual(out.splitlines()[0].split()[-2:], [self.entry_id(1), self.entry_id(2)])  # each id a word
         self.assertIn(str(self.registry), out)
         self.assertIn("commit", out)
         # as accept: the registry's absolute path on a line of its own, and `git add` of that path to commit it
