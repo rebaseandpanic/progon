@@ -1019,6 +1019,12 @@ class ShowSurvivedGroupTest(ShowSurvivedCase):
                 group_document = self.document(group_id, "--survived")
                 self.assertEqual(len(group_document["parts"]), 2)
                 self.assertEqual(group_document["group_id"], group_id)
+        # unfiltered, but still narrowed to the file named: `--survived [<file>]`
+        self.group("demo-fl", [("finished", [self.mutant(1), self.mutant(2, file="calc/io.py")]), ("lost", [])])
+        lines = self.lines("demo-fl-p1", "--survived", "io.py")
+        self.assertEqual(lines[-1], "%s (part 2 (demo-fl-p2) is lost)" % self.HIDDEN)
+        self.assertIn("calc/io.py: 1 survived", lines)
+        self.assertFalse([line for line in lines if "calc/core.py" in line], lines)
 
 
 class ShowSurvivedPartTest(ShowSurvivedCase):
