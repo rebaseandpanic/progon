@@ -680,12 +680,27 @@ class ShowSurvivedTest(ShowSurvivedCase):
         self.assertIn("calc/io.py: 1 survived", lines)
         self.assertEqual(lines[-3:], ["survived 5: to review 2 · accepted 1 · ambiguous 2 · no coverage 1",
                                       "1 accepted — reasons: progon show demo-b --accepted", self.HINT % "demo-b"])
+        # a later run with a mutant of calc/core.py without a fingerprint: the accepted one is marked, so listed; a
+        # kill still wins over it
+        self.add_run("demo-u", [{key: value for key, value in self.mutant(9).items() if key != "fingerprint"}])
+        lines = self.lines("demo-b", "--survived")
+        self.assertEqual(self.line_of(lines, h[1]), "  %s 3 Boundary [history unverifiable]" % h[1])
+        self.assertEqual(self.line_of(lines, h[3]), "  %s 3 Boundary [killed demo-k]" % h[3])
+        # data that is not complete says so first, with why (client/README.md)
+        run_dir = self.add_run("demo-p")
+        report = model.new_report({"run_id": "demo-p"})
+        report["mutation"] = model.new_mutation("mutmut", [self.mutant(2, file="calc/io.py")], model.PARTIAL,
+                                                "final", incomplete_reason="the run was stopped")
+        model.write_report(run_dir / "report.json", report)
+        self.assertEqual(self.lines("demo-p", "--survived")[0], "data incomplete: partial (the run was stopped)")
 
     def test_the_file_filter_narrows_the_list_and_the_counters(self):
         lines = self.lines("demo-b", "--survived", "io.py")
         self.assertEqual(lines, ["calc/io.py: 1 survived", "  %s 3 Boundary" % literal_handle(None, 2),
                                  "survived 1: to review 1 · accepted 0 · ambiguous 0",
                                  "0 accepted — reasons: progon show demo-b --accepted", self.HINT % "demo-b"])
+        # a filter no survivor matches: exit 0, the complete empty list said as such
+        self.assertEqual(self.lines("demo-b", "--survived", "nomatch")[0], "no survivors in files matching 'nomatch'")
 
     def test_every_survivor_accepted_is_three_lines(self):
         # row 45, SC-004: the counters saying the queue is empty, then the two hints
