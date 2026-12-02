@@ -427,10 +427,13 @@ class FinishedTest(unittest.TestCase):
         self.assertEqual(acceptance.readiness(decision)[0], False)
 
     def test_a_part_whose_group_is_gone(self):
-        self.runs.run("demo-gx-p1", group={"id": "demo-gx", "part": 1, "parts": 2})
+        self.runs.run("demo-gx-p2", group={"id": "demo-gx", "part": 2, "parts": 2})
         with self.assertRaises(UsageError) as caught:
-            acceptance.resolve(self.runs.config, "demo-gx-p1")
+            acceptance.resolve(self.runs.config, "demo-gx-p2")
         self.assertIn("demo-gx", str(caught.exception))
+        # the refusal names the part asked for: its number and its id
+        self.assertIn("part 2", str(caught.exception))
+        self.assertIn("demo-gx-p2", str(caught.exception))
 
 
 class FullRunAndContextTest(unittest.TestCase):
