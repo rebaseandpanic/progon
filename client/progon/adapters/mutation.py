@@ -16,6 +16,7 @@ from pathlib import Path
 
 from .. import model
 from ..errors import UsageError
+from . import place
 from .base import Adapter, quote
 
 STATUS_SUFFIX = ".status"  # `<exit file>.status`: the raw status of the tool's process per phase (tool_pipeline)
@@ -58,14 +59,64 @@ def parse_mte(path, file_of=None):
     return mte_mutants(document, path, file_of)
 
 
+LINE_END = re.compile(r"\r\n|\r|\n")  # the line ends a file's lines are counted by (as `place` counts them)
+
+
+def mte_place(mutant, lines):
+    """What the shared hook (`mte_fingerprint`) needs of an MTE mutant, as `_place`: `start` and `end` as [line,
+    column] (None when the report has no such position), `source` the tool's text of the lines from the start's line
+    to the end's (None when the report carries no `source` of the file or it has no such lines), and `replacement`:
+    the mutant's replacement, "" for `null` (a deletion), None when the report has none (not known)."""
+    location = mutant.get("location") or {}
+
+    def position(key):
+        found = location.get(key)
+        if not isinstance(found, dict):
+            return None
+        line, column = found.get("line"), found.get("column")
+        if not all(isinstance(v, int) and not isinstance(v, bool) and v >= 1 for v in (line, column)):
+            return None
+        return [line, column]
+
+    start, end = position("start"), position("end")
+    source = None
+    if lines is not None and start is not None and end is not None and start[0] <= end[0] <= len(lines):
+        source = lines[start[0] - 1:end[0]]
+    if "replacement" in mutant:
+        replacement = mutant["replacement"] if mutant["replacement"] is not None else ""
+        if not isinstance(replacement, str):
+            replacement = None
+    else:
+        replacement = None
+    return {"start": start, "end": end, "source": source, "replacement": replacement}
+
+
+def mte_fingerprint(mutation, snapshot):
+    """The fingerprint hook (`MutationAdapter.fingerprint`) of the adapters that read a mutation-testing-elements
+    report: each mutant with its `_place` (`mte_place`) gets `place.fingerprint` of its span, with the area of the whole file.
+    The fragment and the area come from the snapshot; the tool's `source` is only checked against it. No fingerprint
+    without an end, without the tool's source of the file, or with a replacement that is not known."""
+    for mutant in mutation.get("mutants") or []:
+        found = mutant.get("_place")
+        if not found or found["start"] is None or found["end"] is None or found["source"] is None:
+            continue
+        made = place.fingerprint(snapshot, mutant["file"], place.Span(tuple(found["start"]), tuple(found["end"])),
+                                 found["replacement"], mutant["mutatorName"], tool_lines=found["source"])
+        if made is not None:
+            mutant["fingerprint"] = made
+
+
 def mte_mutants(document, where, file_of=None):
-    """The mutants of a mutation-testing-elements report already read (`where` names it in errors)."""
+    """The mutants of a mutation-testing-elements report already read (`where` names it in errors), each with its
+    `_place` (`mte_place`) for the shared fingerprint hook."""
     path = where
     if not isinstance(document, dict) or not isinstance(document.get("files"), dict):
         raise ValueError("%s: not a mutation-testing-elements report (no files)" % path)
     mutants = []
     for key, info in sorted(document["files"].items()):
-        source = ((info or {}).get("source") or "").splitlines()
+        raw = (info or {}).get("source")
+        lines = LINE_END.split(raw) if isinstance(raw, str) else None
+        source = (raw or "").splitlines()
         for mutant in (info or {}).get("mutants", []):
             status = mutant.get("status")
             if status not in model.MUTANT_STATUSES:
@@ -78,9 +129,11 @@ def mte_mutants(document, where, file_of=None):
             # The source line of every mutant: a survivor is matched by it across runs (`show --survived --new`), also
             # against a mutant that was not a survivor then; the report carries the file.
             text = source[line - 1].strip() if 0 < line <= len(source) else None
-            mutants.append(model.new_mutant(mutant.get("id"), file, mutant.get("mutatorName") or "?", status,
-                                            line, start.get("column"), mutant.get("replacement"),
-                                            mutant.get("statusReason"), source_line=text))
+            found = model.new_mutant(mutant.get("id"), file, mutant.get("mutatorName") or "?", status,
+                                     line, start.get("column"), mutant.get("replacement"),
+                                     mutant.get("statusReason"), source_line=text)
+            found["_place"] = mte_place(mutant, lines)
+            mutants.append(found)
     return mutants
 
 

@@ -2312,6 +2312,103 @@ class MteSourceLineTest(unittest.TestCase):
         self.assertEqual([m.get("sourceLine") for m in mte_mutants(document, "r")], ["first", "last", None])
 
 
+JS_SOURCE = "function f(v, hi) {\n  if (v > hi) {\n    return hi;\n  }\n  return v;\n}\n"
+
+
+def mte_document(source=JS_SOURCE, **changes):
+    """A mutation-testing-elements report of one file `a.js` with one surviving mutant, `changes` applied to it."""
+    mutant = {"id": "1", "mutatorName": "EqualityOperator", "status": "Survived", "replacement": "v >= hi",
+              "location": {"start": {"line": 2, "column": 7}, "end": {"line": 2, "column": 13}}}
+    mutant.update(changes)
+    info = {"language": "javascript", "mutants": [mutant]}
+    if source is not None:
+        info["source"] = source
+    return {"schemaVersion": "1", "thresholds": {"high": 80, "low": 60}, "files": {"a.js": info}}
+
+
+class MtePlaceTest(unittest.TestCase):
+    """What a mutation-testing-elements mutant leaves for the shared hook, and the fingerprint the hook makes of it,
+    with the area of the whole file."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root)
+        (self.root / "a.js").write_text(JS_SOURCE)
+
+    def fingerprinted(self, document):
+        from progon.adapters import place
+        from progon.adapters.mutation import mte_fingerprint, mte_mutants
+        mutation = {"mutants": mte_mutants(document, "r")}
+        mte_fingerprint(mutation, place.Snapshot(str(self.root)))
+        [mutant] = mutation["mutants"]
+        return mutant
+
+    def test_the_place_has_both_ends_with_columns_the_tools_lines_and_the_replacement(self):
+        from progon.adapters.mutation import mte_mutants
+        [mutant] = mte_mutants(mte_document(), "r")
+        self.assertEqual(mutant["_place"], {"start": [2, 7], "end": [2, 13], "source": ["  if (v > hi) {"],
+                                            "replacement": "v >= hi"})
+        block = mte_document(location={"start": {"line": 2, "column": 15}, "end": {"line": 4, "column": 4}})
+        [mutant] = mte_mutants(block, "r")
+        self.assertEqual(mutant["_place"]["source"], ["  if (v > hi) {", "    return hi;", "  }"])
+
+    def test_a_null_replacement_is_a_known_deletion(self):
+        from progon.adapters.mutation import mte_mutants
+        [mutant] = mte_mutants(mte_document(replacement=None), "r")
+        self.assertEqual(mutant["_place"]["replacement"], "")
+        self.assertNotIn("replacement", mutant)  # the mutant's own field stays as before
+        found = self.fingerprinted(mte_document(replacement=None))
+        self.assertEqual(found["fingerprint"]["replacement"], "")
+
+    def test_the_fingerprint_is_of_the_snapshot_with_the_whole_file_as_its_area(self):
+        from progon.adapters import place
+        found = self.fingerprinted(mte_document())["fingerprint"]
+        self.assertEqual(found["area"], {"kind": "file", "digest": place.digest(JS_SOURCE)})
+        self.assertEqual((found["fragment"], found["replacement"], found["tree"]), ("v > hi", "v >= hi", "a.js"))
+        self.assertEqual(found["position"], {"line": 1, "start": 7, "end": 13})
+        self.assertEqual((found["mutator"], found["scope"]), ("EqualityOperator", None))
+        block = self.fingerprinted(mte_document(location={"start": {"line": 2, "column": 15},
+                                                          "end": {"line": 4, "column": 4}}))["fingerprint"]
+        self.assertEqual(block["fragment"], "{\n    return hi;\n  }")  # the whole block, its end inside a line
+
+    def test_a_mutant_without_enough_data_has_no_fingerprint(self):
+        start = {"line": 2, "column": 7}
+        cases = {
+            "no end in its location": mte_document(location={"start": start}),
+            "an end without a column": mte_document(location={"start": start, "end": {"line": 2}}),
+            "no source of the file in the report": mte_document(source=None),
+            "the tool's lines differ from the snapshot": mte_document(source=JS_SOURCE.replace("v > hi", "v > lo")),
+            "an end past the tool's source": mte_document(location={"start": start, "end": {"line": 40, "column": 1}}),
+            "no replacement (not known)": dict(mte_document(), files={"a.js": dict(
+                mte_document()["files"]["a.js"], mutants=[{k: v for k, v in mte_document()["files"]["a.js"]
+                                                           ["mutants"][0].items() if k != "replacement"}])}),
+        }
+        for reason, document in cases.items():
+            with self.subTest(reason):
+                self.assertNotIn("fingerprint", self.fingerprinted(document))
+        self.assertIn("fingerprint", self.fingerprinted(mte_document()))  # the control
+
+    def test_the_same_start_and_replacement_with_another_end_is_another_fingerprint(self):
+        short = self.fingerprinted(mte_document(location={"start": {"line": 2, "column": 7},
+                                                          "end": {"line": 2, "column": 8}}))["fingerprint"]
+        long = self.fingerprinted(mte_document(location={"start": {"line": 2, "column": 7},
+                                                         "end": {"line": 2, "column": 13}}))["fingerprint"]
+        self.assertEqual(short["replacement"], long["replacement"])
+        self.assertNotEqual(short, long)
+        self.assertNotEqual((short["fragment"], short["position"]), (long["fragment"], long["position"]))
+
+    def test_an_edit_of_any_line_of_the_file_changes_its_area(self):
+        before = self.fingerprinted(mte_document())["fingerprint"]
+        for edited in (JS_SOURCE.replace("return v;", "return v + 0;"), "// a comment\n" + JS_SOURCE[:-1] + " \n"):
+            with self.subTest(edited=edited):
+                (self.root / "a.js").write_text(edited)
+                start_line = 3 if edited.startswith("//") else 2
+                after = self.fingerprinted(mte_document(source=edited, location={
+                    "start": {"line": start_line, "column": 7}, "end": {"line": start_line, "column": 13}}))
+                self.assertEqual(after["fingerprint"]["fragment"], before["fragment"])
+                self.assertNotEqual(after["fingerprint"]["area"]["digest"], before["area"]["digest"])
+
+
 class ChannelAndExportTest(unittest.TestCase):
     """base.channel_decision and Export as an adapter's collect reads them (docs/adapters.md, "Partial results")."""
 

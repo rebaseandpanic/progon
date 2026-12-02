@@ -362,6 +362,12 @@ removes every `_place` after the hook, whatever happened, so it never reaches `r
 nothing: an adapter without one works as before, and none of its survivors can be accepted. A hook that raises
 leaves no mutant a fingerprint and a line in the mutation part's `notes`; the run's verdict is the same.
 
+An adapter that reads a mutation-testing-elements report through `mutation.mte_mutants` gets each mutant's
+`_place` from it (`mutation.mte_place`: the location's `start` and `end` as `[line, column]`, the tool's `source` of
+the lines between them, and the replacement, `""` for `null`) and can take `mutation.mte_fingerprint` as its hook: a
+span of the mutant's `file` with the area of the whole file. A mutant without an `end`, without the file's `source`
+in the report or without a replacement gets no fingerprint.
+
 A mutation adapter builds its part of a mutant's fingerprint with `place.fingerprint(snapshot, file, change,
 replacement, mutator, scope=None, python=False, tool_lines=None)`, from the run's snapshot: `place.Snapshot(root,
 workdir)` is `src/` of the run and the run's working directory in it, and `file` the mutant's `file`. A file is read
