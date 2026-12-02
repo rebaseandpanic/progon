@@ -311,7 +311,7 @@ handle, or `run`, `profile`, `registry` or `--reason` for what the whole command
 | `no-fingerprint` | the mutant has no full fingerprint: none from the adapter, no binding area, an unknown replacement, or a run without its context |
 | `ambiguous` | another mutant of the run or group has the same full fingerprint |
 | `other-reason` | the registry already accepts the mutant with another reason (drop it first) |
-| `not-finished` | `run`: the run, or a part of the group, is running, lost or unknown |
+| `not-finished` | `run`: the run, or a part of the group, is running, lost or unknown, or finished without a readable report (missing or broken); each such one is named |
 | `no-context` | `run`: a run (or part) of a client that recorded no run context, parts with different profiles, or a context whose project is no file name (`/`, `.`, `..`, empty) |
 | `no-reason` | `--reason`: missing or blank |
 | `no-profile` | `profile`: the run's profile is not there |

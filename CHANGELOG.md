@@ -18,6 +18,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 - Changed (incompatible): `accept` is a command: a profile named `accept.toml` is refused at stage `profile`; rename the project (progon-103)
 - Fixed: a Cosmic Ray mutant read from the session (a run without its dump) has the operator the dump gives: the session's arguments, a JSON string of their JSON text, no longer add ` "{}"` to it, so its fingerprint is the one of the dump (progon-103)
 - Fixed: a registry entry whose `digest` is not the one of its `fingerprint` makes the registry unusable (`registry-unusable`), so it can no longer hide another mutant (progon-103)
+- Fixed: `progon accept` and `accept --drop` of a finished run or part whose report is missing or broken refuse with `not-finished` naming it and exit 64, no longer a traceback or a refusal without its code (progon-103)
 
 ### 0.13.0 - 2026-12-01
 

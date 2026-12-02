@@ -585,7 +585,8 @@ class AcceptCase(unittest.TestCase):
         """The handle of the mutant `mutant_id` of the run `run_id` (a part's run for a group), as `ref` names it."""
         from progon import acceptance
         from progon.cli import _accept_candidates
-        candidates, _ = _accept_candidates(acceptance.resolve(self.runs.config, ref))
+        decision = acceptance.resolve(self.runs.config, ref)
+        candidates, _ = _accept_candidates(decision, acceptance.observe(decision))
         [found] = [h for h, (run_dir, mutant, _) in candidates.items()
                    if run_dir.name == run_id and mutant["id"] == str(mutant_id)]
         return found
@@ -2202,6 +2203,29 @@ class AcceptRefusalTest(AcceptCase):
             handle = self.handle("demo-gf", "demo-gf-p1", 1)
             self.assertEqual(self.accept("demo-gf-p2", handle, "--reason", "x")[0], 0)
 
+    def test_a_finished_run_or_part_without_a_readable_report(self):
+        """A finished run, or part, whose report is missing or broken is not finished for a decision: `not-finished`,
+        naming it, exit 64, no traceback."""
+        for name, damage in (("missing", lambda report: report.unlink()),
+                             ("broken", lambda report: report.write_text("{broken")),
+                             ("no report", lambda report: report.write_text("[]"))):
+            with self.subTest(name):
+                run_dir = self.add_run("demo-r" + name.replace(" ", ""), [self.mutant(1)])
+                handle = self.handle(run_dir.name, run_dir.name, 1)
+                damage(run_dir / "report.json")
+                err = self.refused([run_dir.name, handle, "--reason", "x"], [("run", "not-finished")])
+                self.assertIn("%s has no readable report" % run_dir.name, err)
+                self.assertNotIn("Traceback", err)
+            group_id = "demo-g" + name.replace(" ", "")
+            self.group(group_id, [("finished", [self.mutant(1)]), ("finished", [self.mutant(2)])])
+            handle = self.handle(group_id, group_id + "-p1", 1)
+            damage(self.runs.config.runs_dir / (group_id + "-p2") / "report.json")
+            for ref in (group_id, group_id + "-p1", group_id + "-p2"):
+                with self.subTest(name, ref=ref):
+                    err = self.refused([ref, handle, "--reason", "x"], [("run", "not-finished")])
+                    self.assertIn("part 2 (%s-p2) has no readable report" % group_id, err)
+                    self.assertNotIn("Traceback", err)
+
     def test_a_run_without_its_context(self):
         self.runs.run("demo-old", "finished", [self.mutant(1)], with_context=False)
         handle = self.handle("demo-old", "demo-old", 1)
@@ -2402,6 +2426,26 @@ class DropRefusalTest(DropCase):
                     err = self.refused([ref, "--drop", self.seed["id"]], [("run", "not-finished")])
                     self.assertIn("part 2 (%s-p2) is %s" % (group_id, status), err)
                     self.assertIn("nothing dropped", err)  # the header of every refused --drop
+
+    def test_a_finished_run_or_part_without_a_readable_report(self):
+        """A finished run, or part, whose report is missing or broken: `not-finished`, naming it, nothing dropped."""
+        for name, damage in (("missing", lambda report: report.unlink()),
+                             ("broken", lambda report: report.write_text("{broken"))):
+            with self.subTest(name):
+                run_dir = self.add_run("demo-r" + name, [self.mutant(1)])
+                damage(run_dir / "report.json")
+                err = self.refused([run_dir.name, "--drop", self.seed["id"]], [("run", "not-finished")])
+                self.assertIn("%s has no readable report" % run_dir.name, err)
+                self.assertIn("nothing dropped", err)
+                self.assertNotIn("Traceback", err)
+            group_id = "demo-g" + name
+            self.group(group_id, [("finished", [self.mutant(1)]), ("finished", [self.mutant(2)])])
+            damage(self.runs.config.runs_dir / (group_id + "-p2") / "report.json")
+            for ref in (group_id, group_id + "-p1", group_id + "-p2"):
+                with self.subTest(name, ref=ref):
+                    err = self.refused([ref, "--drop", self.seed["id"]], [("run", "not-finished")])
+                    self.assertIn("part 2 (%s-p2) has no readable report" % group_id, err)
+                    self.assertNotIn("Traceback", err)
 
     def test_a_profile_in_another_worktree(self):
         git = ["git", "-C", str(self.repo), "-c", "user.name=t", "-c", "user.email=t@example.com"]

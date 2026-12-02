@@ -1363,11 +1363,12 @@ def _accept_registry(decision, cwd):
     return profile_file, project, path, {entry["id"]: entry for entry in entries}, problems
 
 
-def _accept_candidates(decision):
+def _accept_candidates(decision, observed):
     """{handle: (run directory, mutant, its canonical fingerprint or None)} of every mutant of the run or of every
-    part of the group, and {digest: how many mutants have it}: the population of `show` (acceptance.run_mutants)."""
+    part of the group, and {digest: how many mutants have it}: the population of `show` (acceptance.run_mutants), from
+    the reports `observed` (acceptance.observe) read."""
     from . import acceptance
-    rows = acceptance.run_mutants(decision, {run_dir: _load_report(run_dir) for _, run_dir in decision.parts})
+    rows = acceptance.run_mutants(decision, {run_dir: report for run_dir, (_, report) in observed.items()})
     names = acceptance.handles([key for key, _, _, _ in rows])
     counts = acceptance.multiplicity(acceptance.digest_of(form) if form else None for _, _, _, form in rows)
     return {names[key]: (run_dir, mutant, form) for key, run_dir, mutant, form in rows}, counts
@@ -1391,17 +1392,19 @@ def cmd_accept(config, args, cwd=None):
     ref, handles, reason, drop = _accept_args(args)
     cwd = os.getcwd() if cwd is None else os.fspath(cwd)
     decision = acceptance.resolve(config, ref)
-    finished, why = acceptance.readiness(decision)
+    # each part's status, then its report: a finished one whose report is missing or broken is not finished either
+    observed = acceptance.observe(decision)
+    finished, why = acceptance.readiness(decision, observed=observed)
     if not finished:
         raise AcceptRefused([("run", NOT_FINISHED, "%s: decisions are taken only on a finished run" % why)],
                             drop=drop)
     profile_file, project, path, held, problems = _accept_registry(decision, cwd)
     if drop:
-        return _accept_drop(decision, handles, profile_file, project, path, held, problems, cwd)
+        return _accept_drop(decision, observed, handles, profile_file, project, path, held, problems, cwd)
     if reason is None or not reason.strip():
         problems.append(("--reason", NO_REASON, "why the mutant cannot or need not be killed, for whoever reads "
                                                 "the registry"))
-    candidates, counts = _accept_candidates(decision)
+    candidates, counts = _accept_candidates(decision, observed)
     date = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     entries = []
     for handle in dict.fromkeys(handles):  # each once, in the order named
@@ -1478,12 +1481,12 @@ def _drop_target(target, candidates, counts, held, path, decision):
     return entry_id
 
 
-def _accept_drop(decision, targets, profile_file, project, path, held, problems, cwd):
+def _accept_drop(decision, observed, targets, profile_file, project, path, held, problems, cwd):
     """`accept <run> --drop <handle|entry id>...`: a handle names the entry of its mutant's fingerprint (in the run, a
     part's in its group), an entry id the registry's entry; each entry is named once. Only when no argument is refused
     are the entries dropped, in one `registry.apply`, which checks again under its lock that each is there."""
     from . import registry
-    candidates, counts = _accept_candidates(decision)
+    candidates, counts = _accept_candidates(decision, observed)
     # whether the registry's entries are known: not when it cannot be read or found, which is refused on its own
     known = not any(code in (NO_CONTEXT, NO_PROFILE, OUTSIDE_REPOSITORY, REGISTRY_UNUSABLE) for _, code, _ in problems)
     resolved = {}  # each different argument once: its entry id, or its refusal
