@@ -2239,6 +2239,20 @@ class AcceptRefusalTest(AcceptCase):
         self.runs.run("demo-old", "finished", [self.mutant(1)], with_context=False)
         handle = self.handle("demo-old", "demo-old", 1)
         self.refused(["demo-old", handle, "--reason", "x"], [("run", "no-context"), (handle, "no-fingerprint")])
+        # a context that is no object is no context either
+        self.runs.run("demo-str", "finished", [self.mutant(1)], with_context=False)
+        plan_file = self.runs.config.runs_dir / "demo-str" / "plan.json"
+        store.write_json(plan_file, dict(store.read_json(plan_file), context="old"))
+        handle = self.handle("demo-str", "demo-str", 1)
+        self.refused(["demo-str", handle, "--reason", "x"], [("run", "no-context"), (handle, "no-fingerprint")])
+        # a context without its profile, or without its project, names no registry: no-context
+        for key in ("profile", "project"):
+            with self.subTest(without=key):
+                lacking = self.context()
+                del lacking[key]
+                run_id = "demo-no-" + key
+                self.runs.run(run_id, "finished", [self.mutant(1)], lacking)
+                self.refused([run_id, self.handle(run_id, run_id, 1), "--reason", "x"], [("run", "no-context")])
         # a group whose parts name different profiles: no-context, both named
         self.group("demo-two", [("finished", [self.mutant(1)]), ("finished", [self.mutant(2)])])
         other = str(self.repo / ".progon" / "other.toml")
