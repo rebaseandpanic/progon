@@ -2320,6 +2320,33 @@ class MutmutTest(unittest.TestCase):
                                          "_place": {"hunk": hunk}}]}
                 MutmutAdapter().fingerprint(mutation, place.Snapshot(str(SAMPLES / "python-mutation")))
                 self.assertEqual("fingerprint" in mutation["mutants"][0], fingerprinted)
+        # in one mutation each mutant without a fingerprint leaves the ones after it as they are (no hunk, lines that
+        # are not the snapshot's, another definition, an empty line in place of one); the mutator is the mutant's
+        mutants = [("calc.core.x_sign__mutmut_1", {}),
+                   ("calc.core.x_sign__mutmut_2", {"hunk": dict(sign, lines=["        return 9"])}),
+                   ("calc.core.x_clamp__mutmut_3", {"hunk": sign}),
+                   ("calc.core.x_sign__mutmut_4", {"hunk": dict(sign, new=[""])}),
+                   ("calc.core.x_sign__mutmut_3", {"hunk": sign})]
+        mutation = {"mutants": [{"id": name, "file": "calc/core.py", "mutatorName": "mutmut", "_place": found}
+                                for name, found in mutants]}
+        MutmutAdapter().fingerprint(mutation, place.Snapshot(str(SAMPLES / "python-mutation")))
+        self.assertEqual([m["id"] for m in mutation["mutants"] if "fingerprint" in m], ["calc.core.x_sign__mutmut_3"])
+        self.assertEqual(mutation["mutants"][-1]["fingerprint"]["mutator"], "mutmut")
+        # a hunk of the file's first line; a method of a class with a base; a hunk outside every function: none
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root)
+        (root / "calc").mkdir()
+        (root / "calc" / "core.py").write_text("def f(x=1):\n    return x\n\n\nclass Box(Base):\n    def put(self, v):\n"
+                                               "        return v + 1\n\n\nLIMIT = 3\n")
+        for name, first, line, new, fingerprinted in (
+                ("calc.core.x_f__mutmut_1", 1, "def f(x=1):", "def f(x=2):", True),
+                ("calc.core.xǁBoxǁput__mutmut_1", 7, "        return v + 1", "        return v - 1", True),
+                ("calc.core.x_f__mutmut_2", 10, "LIMIT = 3", "LIMIT = 4", False)):
+            with self.subTest(name):
+                mutation = {"mutants": [{"id": name, "file": "calc/core.py", "mutatorName": "mutmut", "_place": {
+                    "hunk": {"first": first, "lines": [line], "changed": [True], "new": [new]}}}]}
+                MutmutAdapter().fingerprint(mutation, place.Snapshot(str(root)))
+                self.assertEqual("fingerprint" in mutation["mutants"][0], fingerprinted)
 
     def test_not_checked_mutants_are_left_out_quietly(self):
         directory = self.workspace()
