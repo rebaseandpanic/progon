@@ -6,6 +6,7 @@ profile in a git repository with its registry beside it.
 """
 
 import copy
+import hashlib
 import os
 import shutil
 import subprocess
@@ -53,7 +54,8 @@ ORIGINS = {"app/calc/core.py": [[0, "app/calc/core.py"]]}
 
 
 class Runs:
-    """The shared fixture of the module's tests: a home of runs and groups, and a profile with its registry in a git repository.
+    """The shared fixture of the module's tests: a home of runs and groups, and a profile with its registry in a git
+    repository.
 
     `run(...)` and `group(...)` write what a finished, running, lost or unidentified run leaves; `config` has the
     `runs_dir` and `groups_dir` the commands read.
@@ -322,21 +324,11 @@ class MultiplicityAndHandleTest(unittest.TestCase):
         self.assertNotEqual(alone, acceptance.handles([(1, "7")])[(1, "7")])
 
     def test_a_forced_collision_lengthens_the_handles(self):
-        first = {}
-        pair = None
-        number = 0
-        while pair is None:  # two ids whose hashes share their first six hex digits
-            number += 1
-            prefix = acceptance._handle_hash(None, str(number))[:acceptance.HANDLE_MIN]
-            if prefix in first:
-                pair = (first[prefix], str(number))
-            first[prefix] = str(number)
-        found = acceptance.handles([(None, pair[0]), (None, pair[1])])
-        one, two = found[(None, pair[0])], found[(None, pair[1])]
-        self.assertNotEqual(one, two)
-        self.assertGreater(len(one), acceptance.HANDLE_MIN)
-        self.assertGreater(len(two), acceptance.HANDLE_MIN)
-        self.assertTrue(acceptance._handle_hash(None, pair[0]).startswith(one))
+        # sha256("\0" + id) of ids 2082 and 2644 share their first six hex digits: 0676efae... and 0676ef6f...
+        self.assertEqual(hashlib.sha256(b"\x002082").hexdigest()[:8], "0676efae")
+        self.assertEqual(hashlib.sha256(b"\x002644").hexdigest()[:8], "0676ef6f")
+        found = acceptance.handles([(None, "2082"), (None, "2644")])
+        self.assertEqual(found, {(None, "2082"): "0676efa", (None, "2644"): "0676ef6"})
 
 
 class FinishedTest(unittest.TestCase):
