@@ -1542,6 +1542,10 @@ class ShowNewAcceptedTest(ShowSurvivedCase):
                 self.assertEqual(lines[-1], line)
                 self.assertFalse([l for l in lines if literal_handle(1, 1) in l or literal_handle(1, 2) in l])
                 self.assertEqual(len([l for l in lines if "Boundary: line 2" in l]), 1)  # the accepted one listed
+                if ref == "demo-l-p1":  # its own complete data, no earlier run: both with nothing to compare
+                    self.assertEqual(lines[:3], ["0 new survivor(s) compared with no earlier finished run (2 in total, "
+                                                 "0 known, 2 with nothing to compare)", "nothing to compare (2):",
+                                                 "calc/core.py: 2 survived"])
                 document = self.document(ref, "--survived", "--new")
                 self.assertEqual(document["warnings"], [line])
                 self.assertNotIn("acceptance", document)
