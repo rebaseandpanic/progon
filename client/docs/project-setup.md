@@ -359,7 +359,8 @@ run`), with its id, reason and the `progon accept <run> --drop <id>` that takes 
 is gone hide nothing: a line before the counters says why, with the path.
 
 A handle names one mutant of the run: at least six hex digits of the sha256 of its part number (empty for a run
-that is no part of a group), a NUL byte and its id, longer where two mutants of the run or group would share them.
+that is no part of a group), a NUL byte and its id, longer where two mutants of the run or group (`Ignored` ones
+included) would share them; a fingerprint another mutant shares, `Ignored` or not, is ambiguous.
 
 - The reason argues for this one mutant: why it is equivalent, or why killing it is not worth a test. A changed key,
   identifier, error code or type, or a string the code branches on, is a gap in the tests, not "just text": write the

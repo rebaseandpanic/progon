@@ -532,15 +532,26 @@ def stale(decision, entries, mutant_files, complete):
 
 # What the view of survivors of a finished run or group stands on (`survivors_view`): `rows`, (key, run directory,
 # mutant, digest or None) of every mutant of the plan (Ignored left out), key (part number or None, mutant id);
-# `handles` {key: handle}; `matching` (Matching); `entries` of the registry; `warnings`, lines about why accepted
+# `handles` {key: handle} of every mutant (run_mutants, Ignored included); `matching` (Matching); `entries` of the registry; `warnings`, lines about why accepted
 # survivors are not hidden (the filter is off), each with its path; `registry`, the registry's path (None without one);
 # `unfinished`, what is not finished (None when it is), the filter then off; `completeness` of the data.
 SurvivorsView = namedtuple("SurvivorsView", "rows handles matching entries warnings registry unfinished completeness")
 
 
-def _plan_mutants(report):
-    mutation = report.get("mutation") or {}
-    return [m for m in model.outcomes(mutation.get("mutants") or []) if m["status"] != "Ignored"]
+def run_mutants(decision, reports, found=None):
+    """(key, run directory, mutant, its canonical fingerprint or None) of every mutant of the run, or of every part of
+    the group (`reports` {run directory: its report}), key (part number or None, mutant id): one outcome per mutant
+    (model.outcomes), whatever its status, Ignored included. The one population that handles, the multiplicity of
+    digests and the files of a run's mutants stand on, in `show` and in `accept` alike; a status is filtered only
+    after them."""
+    found = contexts(decision) if found is None else found
+    rows = []
+    for number, run_dir in decision.parts:
+        mutation = (reports.get(run_dir) or {}).get("mutation") or {}
+        origins = origins_of(run_dir)
+        for mutant in model.outcomes(mutation.get("mutants") or []):
+            rows.append(((number, mutant["id"]), run_dir, mutant, canonical(mutant, found[run_dir], origins)))
+    return rows
 
 
 def _registry_of(found):
@@ -574,18 +585,16 @@ def survivors_view(config, decision, reports, finishing=None):
     finished run or group with a context and a usable registry are survivors matched, history and staleness read from
     the runs' directory, else the filter is off and a warning (or the line of a run not finished) says why."""
     found = contexts(decision)
-    rows = []
     complete = True
-    for number, run_dir in decision.parts:
-        report = reports.get(run_dir) or {}
-        mutation = report.get("mutation") or {}
+    for _, run_dir in decision.parts:
+        mutation = (reports.get(run_dir) or {}).get("mutation") or {}
         complete = complete and bool(mutation) and model.completeness(mutation) == model.COMPLETE
-        origins = origins_of(run_dir)
-        for mutant in _plan_mutants(report):
-            # a part's mutant carries its part, as the group's views list it
-            listed = mutant if number is None else dict(mutant, part=number)
-            rows.append(((number, mutant["id"]), run_dir, listed, digest(mutant, found[run_dir], origins)))
-    names = handles([key for key, _, _, _ in rows])
+    every = [(key, run_dir, mutant, None if form is None else digest_of(form))
+             for key, run_dir, mutant, form in run_mutants(decision, reports, found)]
+    # the plan's mutants are listed, Ignored left out; a part's mutant carries its part, as the group's views list it
+    rows = [(key, run_dir, mutant if key[0] is None else dict(mutant, part=key[0]), found_digest)
+            for key, run_dir, mutant, found_digest in every if mutant["status"] != "Ignored"]
+    names = handles([key for key, _, _, _ in every])
     # as a group's: one value when the parts agree, else partial
     found_completeness = {model.completeness(r["mutation"]) if (r or {}).get("mutation") else model.NONE
                           for r in reports.values()}
@@ -594,7 +603,7 @@ def survivors_view(config, decision, reports, finishing=None):
     if not finished:
         return SurvivorsView(rows, names, match([], []), [], [], None, why, completeness)
     path, entries, warnings = _registry_of(found)
-    keyed = [(key, mutant["status"], found_digest) for key, _, mutant, found_digest in rows]
+    keyed = [(key, mutant["status"], found_digest) for key, _, mutant, found_digest in every]
     if not entries:
         return SurvivorsView(rows, names, match(keyed, []), [], warnings, path, None, completeness)
     first_context = next(iter(found.values()))
@@ -604,7 +613,7 @@ def survivors_view(config, decision, reports, finishing=None):
     marks = history(config, first_context.get("project"), first_context.get("kind"),
                     [entry for entry in entries if entry["id"] in hiding], skip=skip)
     gone = stale(decision, [entry for entry in entries if unmatched.entries[entry["id"]] == NOT_IN_RUN],
-                 [mutant.get("file") for _, _, mutant, _ in rows], complete)
+                 [mutant.get("file") for _, _, mutant, _ in every], complete)
     return SurvivorsView(rows, names, match(keyed, entries, marks, gone), entries, warnings, path, None,
                          completeness)
 

@@ -717,6 +717,31 @@ class ShowSurvivedAcceptTest(ShowSurvivedCase):
         self.assertEqual(after[-3], "survived 2: to review 1 · accepted 1 · ambiguous 0")
 
 
+class ShowAndAcceptOnePopulationTest(ShowSurvivedCase):
+    """`show` and `accept` stand on one population, every mutant of the run Ignored included: the same handles and
+    the same count of a fingerprint; only then is a status filtered."""
+
+    def test_a_handle_sharing_its_prefix_with_an_ignored_mutant_is_the_one_accept_takes(self):
+        # sha256("\0" "2082") and sha256("\0" "2644") begin with the same 6 hex digits, 0676ef, then a and 6
+        self.add_run("demo-p", [self.mutant(2082), self.mutant(2644, "Ignored")])
+        lines = self.lines("demo-p", "--survived")
+        self.line_of(lines, "0676efa")
+        self.assertFalse([line for line in lines if line.startswith("  0676ef ")])
+        code, out, err = self.accept("demo-p", "0676efa", "--reason", "equivalent: never reached")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(out.splitlines()[0], "accepted 1 survivor(s) of demo-p: 0676efa")
+        self.assertEqual(self.lines("demo-p", "--survived")[-3], "survived 1: to review 0 · accepted 1 · ambiguous 0")
+
+    def test_a_fingerprint_shared_with_an_ignored_mutant_is_ambiguous_in_both(self):
+        self.add_run("demo-i", [self.mutant(1), dict(self.mutant(1), id="9", status="Ignored")])
+        handle = literal_handle(None, 1)
+        self.refused(["demo-i", handle, "--reason", "equivalent"], [(handle, "ambiguous")])
+        self.write(self.entry_of(1))
+        lines = self.lines("demo-i", "--survived")
+        self.assertTrue(self.line_of(lines, handle).endswith(" [ambiguous]"))
+        self.assertEqual(lines[-3], "survived 1: to review 0 · accepted 0 · ambiguous 1")
+
+
 class ShowSurvivedAllAndJsonTest(ShowSurvivedCase):
     """Rows 47 and 48: `--all` lists the accepted ones too, with their state; the JSON keeps its keys and every
     mutant, accepted ones included, with the new fields beside them."""

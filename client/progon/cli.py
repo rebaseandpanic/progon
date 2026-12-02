@@ -1346,16 +1346,9 @@ def _accept_registry(decision, cwd):
 
 def _accept_candidates(decision):
     """{handle: (run directory, mutant, its canonical fingerprint or None)} of every mutant of the run or of every
-    part of the group, and {digest: how many mutants have it}."""
+    part of the group, and {digest: how many mutants have it}: the population of `show` (acceptance.run_mutants)."""
     from . import acceptance
-    contexts = acceptance.contexts(decision)
-    rows = []
-    for number, run_dir in decision.parts:
-        mutation = _load_report(run_dir).get("mutation") or {}
-        origins = acceptance.origins_of(run_dir)
-        for mutant in mutation.get("mutants") or []:
-            form = acceptance.canonical(mutant, contexts[run_dir], origins)
-            rows.append(((number, mutant.get("id")), run_dir, mutant, form))
+    rows = acceptance.run_mutants(decision, {run_dir: _load_report(run_dir) for _, run_dir in decision.parts})
     names = acceptance.handles([key for key, _, _, _ in rows])
     counts = acceptance.multiplicity(acceptance.digest_of(form) if form else None for _, _, _, form in rows)
     return {names[key]: (run_dir, mutant, form) for key, run_dir, mutant, form in rows}, counts
