@@ -1438,6 +1438,12 @@ class SummaryTailTest(SummaryTailCase):
         (run_dir / "summary.txt").write_text("the summary at the end\nits last line\n")
         for command, (_, lines) in self.outputs("demo-n").items():
             self.assertEqual(lines[-2:], ["the summary at the end", "its last line"], command)
+        # as it is stored: only the newline at its end is left out, never the letters or spaces before it
+        for last in ("its last line ends in X", "its last line ends in a space "):
+            with self.subTest(last=last):
+                (run_dir / "summary.txt").write_text("the summary at the end\n%s\n" % last)
+                for command, (_, lines) in self.outputs("demo-n").items():
+                    self.assertEqual(lines[-2:], ["the summary at the end", last], command)
 
 
 class SummaryVerdictTest(SummaryTailCase):
