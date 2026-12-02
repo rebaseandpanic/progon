@@ -1207,6 +1207,22 @@ class SummaryTailTest(SummaryTailCase):
                 self.assertIn("mutation: not run, tests failed in the tool's initial test run", lines)
                 self.assertFalse([line for line in lines if line.startswith("survived ") or "nothing to review" in line
                                   or "accepted — reasons" in line or line.startswith("to accept a survivor")])
+                # nothing of accepting at all: no stale entry, and the tail was counted
+                self.assertFalse([line for line in lines if "stale" in line
+                                  or line.startswith("accepted survivors not counted")])
+        # the stale line is what such a run ends with: a full run of complete data (compile errors only) whose
+        # mutations never ran, with an entry of a file gone
+        self.write(self.gone_entry())
+        run_dir = self.add_run("demo-j", [self.mutant(1, "CompileError")])
+        report = model.read_report(run_dir / "report.json")
+        report["results"]["tests"] = [model.new_test("t_init", model.FAILED, ["s"], message="boom",
+                                                     rawStatus="initial-run")]
+        model.write_report(run_dir / "report.json", report)
+        self.finished(run_dir)
+        for command, (_, lines) in self.outputs("demo-j").items():
+            with self.subTest(command=command):
+                self.assertIn("mutation: not run, tests failed in the tool's initial test run", lines)
+                self.assertEqual(lines[-1], "1 stale — progon show demo-j --accepted")
 
     def show_lines(self, ref):
         out, err = io.StringIO(), io.StringIO()
