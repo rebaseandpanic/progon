@@ -681,8 +681,9 @@ def survivor_lines(report, file_filter=None, compared=None, previous_id=None, vi
     """Survivors grouped by file. Data that is not complete says so first, and an empty list then is not "no
     survivors". `compared` (compare_survivors, for --new): the new ones, then those with nothing to compare; with the
     `view` of survivors of a finished run or group (acceptance.survivors_view) and its id `run`, the classes stay
-    those of every survivor, but the accepted ones are not listed, each listed one has its handle and marks (a kill
-    or timeout in any class), and the lines that end the view follow."""
+    those of every survivor, but the accepted ones are not listed, each listed one has its handle and marks, a known
+    one is listed only when the history marks it (a kill or timeout is seen in any class), and the lines that end the
+    view follow."""
     if not report.get("mutation"):
         return ["no mutation results in this run"]
     completeness, reason, _, _ = mutation_view(report["mutation"])
@@ -712,6 +713,10 @@ def survivor_lines(report, file_filter=None, compared=None, previous_id=None, vi
         if shown(compared[NOTHING_TO_COMPARE]):
             lines.append("nothing to compare (%d):" % len(compared[NOTHING_TO_COMPARE]))
             lines += _by_file_lines(shown(compared[NOTHING_TO_COMPARE]), text)
+        marked = [row for row in shown(compared[KNOWN]) if look(row)[1] is not None and look(row)[1].mark is not None]
+        if marked:  # a known survivor is not listed, unless the history marks it (US-5: in any class)
+            lines.append("known with a history mark (%d):" % len(marked))
+            lines += _by_file_lines(marked, text)
         return lines + acceptance.tail_lines(run, acceptance.view_counts(view, file_filter), completeness,
                                              view.warnings)
     if not rows:

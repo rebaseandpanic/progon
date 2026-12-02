@@ -257,7 +257,8 @@ object with the group's handles and classes (a twin in another part is `ambiguou
 `mutants` (the new ones), `known` and `nothing_to_compare` as they were, their classes counted over every survivor
 (accepted ones included) against the same earlier run (`previous_run` for a run or a part, the previous group for a
 group), and adds `acceptance` to each row and to the object, with `warnings`; its text leaves the accepted ones out
-of the lists, not out of the counts, and marks `killed <run>` / `timeout <run>` in any class.
+of the lists, not out of the counts, and marks `killed <run>` / `timeout <run>` in any class: a known survivor, not
+listed otherwise, is listed under `known with a history mark (N):` when the history marks it.
 
 `progon show <run|group> --accepted [<file>] [--all] --json` of a finished run or group (a part's id: its group's)
 gives `{registry, warnings, entries}`: the registry's path (null without a usable run context), the warnings of

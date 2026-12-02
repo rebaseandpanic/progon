@@ -1157,6 +1157,10 @@ class ShowNewAcceptedTest(ShowSurvivedCase):
         self.assertEqual(whole["known"][0]["acceptance"]["mark"], {"status": "killed", "run": "demo-s"})  # known
         lines = self.lines("demo-g", "--survived", "--new")
         self.assertTrue(self.line_of(lines, literal_handle(1, 1)))
+        known = self.line_of(lines, literal_handle(1, 2))  # known, and killed by a later run: listed with its mark
+        self.assertTrue(known.endswith(" [killed demo-s]"), known)
+        self.assertIn("known with a history mark (1):", lines)
+        self.assertFalse([l for l in lines if l.startswith("  %s " % literal_handle(2, 3))])  # known, no mark
         self.assertEqual(lines[-1], self.HINT % "demo-g")
 
     def test_a_group_with_a_lost_or_unknown_part_filters_nothing(self):
