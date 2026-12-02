@@ -552,10 +552,13 @@ class RunThroughTheCommandLineTest(ModeCase):
         self.assertEqual((code, err, len(background)), (0, "", 2))
         plans = [store.read_json(run_dir / "plan.json") for run_dir in background]
         self.assertEqual(len({plan["group"]["id"] for plan in plans}), 1)
-        for plan in plans:
+        for run_dir, plan in zip(background, plans):
             self.assertEqual((plan["context"]["group"], plan["context"]["mode"], plan["context"]["tool"]),
                              (plan["group"]["id"], "targets", "gomutants"))
             self.assertTrue((Path(plan["context"]["profile"])).is_absolute())
+            files = store.read_json(run_dir / "snapshot-files.json")  # each part its own, of the whole snapshot
+            self.assertEqual((files["calc/calc.go"], files["shape/shape.go"]),
+                             ([[0, "calc/calc.go"]], [[0, "shape/shape.go"]]))
 
     def test_a_run_of_another_kind_has_no_context(self):
         from progon import store

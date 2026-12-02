@@ -61,6 +61,14 @@ def git(repo, *args):
                    check=True, capture_output=True)
 
 
+def assert_context(test, run_dir, tool):
+    """A mutation run's context and snapshot-files.json: the source's one file, never the restored state (it is put
+    into the snapshot by the run, not copied from a source)."""
+    plan = store.read_json(run_dir / "plan.json")
+    test.assertEqual((plan["context"]["kind"], plan["context"]["tool"]), ("mutation", tool))
+    test.assertEqual(store.read_json(run_dir / "snapshot-files.json"), {"go.mod": [[0, "go.mod"]]})
+
+
 @unittest.skipUnless(shutil.which("git"), "git is not installed in this environment")
 class PrepareTest(unittest.TestCase):
     def setUp(self):
@@ -92,12 +100,14 @@ class PrepareTest(unittest.TestCase):
         self.assertEqual(placed.read_bytes(), CACHE)
         plan = store.read_json(run_dir / "plan.json")
         self.assertEqual(plan["state"]["restored"], ["gomutants-cache.json"])
+        assert_context(self, run_dir, "gomutants")
 
     def test_fresh_run_leaves_kept_state_out(self):
         run_dir, placed = self.prepare("mutation", fresh=True)
         self.assertFalse(placed.exists())
         plan = store.read_json(run_dir / "plan.json")
         self.assertEqual((plan["state"]["files"], plan["state"]["restored"]), (["gomutants-cache.json"], []))
+        assert_context(self, run_dir, "gomutants")  # nothing restored
 
     def test_a_run_without_baseline_keeps_no_state(self):
         run_dir, placed = self.prepare("mutation", baseline=False)
@@ -341,6 +351,7 @@ class DirectoryStateTest(unittest.TestCase):
         self.assertEqual(tree(placed), KEPT_TREE)
         plan = store.read_json(run_dir / "plan.json")
         self.assertEqual(plan["state"]["restored"], ["mutants.out/", "cache.json"])
+        assert_context(self, run_dir, DirectoryStateAdapter.name)
 
     def test_the_snapshot_with_a_kept_directory_survives_the_upload_archive(self):
         from progon import archive
