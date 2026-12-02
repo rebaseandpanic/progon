@@ -32,6 +32,7 @@
    ]
   },
   "line": 46,
+  "replacement": "v = None",
   "source": "v = 10"
  },
  "calc.core.x_cap_twice__mutmut_11": {
@@ -49,6 +50,7 @@
    ]
   },
   "line": 46,
+  "replacement": "v = 11",
   "source": "v = 10"
  },
  "calc.core.x_cap_twice__mutmut_2": {
@@ -84,6 +86,7 @@
    ]
   },
   "line": 43,
+  "replacement": "v = None",
   "source": "v = 10"
  },
  "calc.core.x_cap_twice__mutmut_4": {
@@ -119,6 +122,7 @@
    ]
   },
   "line": 44,
+  "replacement": "v = None",
   "source": "v = v + 1"
  },
  "calc.core.x_cap_twice__mutmut_6": {
@@ -136,6 +140,7 @@
    ]
   },
   "line": 44,
+  "replacement": "v = v - 1",
   "source": "v = v + 1"
  },
  "calc.core.x_cap_twice__mutmut_7": {
@@ -189,6 +194,7 @@
    ]
   },
   "line": 45,
+  "replacement": "if v > 11:",
   "source": "if v > 10:"
  },
  "calc.core.x_clamp__mutmut_1": {
@@ -242,6 +248,7 @@
    ]
   },
   "line": 34,
+  "replacement": "steps = None",
   "source": "steps = 0"
  },
  "calc.core.x_countdown__mutmut_10": {
@@ -259,6 +266,7 @@
    ]
   },
   "line": 37,
+  "replacement": "steps += 2",
   "source": "steps += 1"
  },
  "calc.core.x_countdown__mutmut_2": {
@@ -276,6 +284,7 @@
    ]
   },
   "line": 34,
+  "replacement": "steps = 1",
   "source": "steps = 0"
  },
  "calc.core.x_countdown__mutmut_3": {
@@ -293,6 +302,7 @@
    ]
   },
   "line": 35,
+  "replacement": "while n >= 0:",
   "source": "while n > 0:"
  },
  "calc.core.x_countdown__mutmut_4": {
@@ -310,6 +320,7 @@
    ]
   },
   "line": 35,
+  "replacement": "while n > 1:",
   "source": "while n > 0:"
  },
  "calc.core.x_countdown__mutmut_5": {
@@ -363,6 +374,7 @@
    ]
   },
   "line": 36,
+  "replacement": "n -= 2",
   "source": "n -= 1"
  },
  "calc.core.x_countdown__mutmut_8": {
@@ -380,6 +392,7 @@
    ]
   },
   "line": 37,
+  "replacement": "steps = 1",
   "source": "steps += 1"
  },
  "calc.core.x_countdown__mutmut_9": {
@@ -397,6 +410,7 @@
    ]
   },
   "line": 37,
+  "replacement": "steps -= 1",
   "source": "steps += 1"
  },
  "calc.core.x_scale__mutmut_1": {
@@ -486,6 +500,7 @@
    ]
   },
   "line": 11,
+  "replacement": "return 2",
   "source": "return 1"
  },
  "calc.core.x_sign__mutmut_4": {
@@ -539,6 +554,7 @@
    ]
   },
   "line": 13,
+  "replacement": "return +1",
   "source": "return -1"
  },
  "calc.core.x_sign__mutmut_7": {
@@ -556,6 +572,7 @@
    ]
   },
   "line": 13,
+  "replacement": "return -2",
   "source": "return -1"
  },
  "calc.core.x_sign__mutmut_8": {
@@ -609,6 +626,7 @@
    ]
   },
   "line": 19,
+  "replacement": "self.limit = None",
   "source": "self.limit = limit"
  },
  "calc.core.x\u01c1Meter\u01c1over__mutmut_1": {

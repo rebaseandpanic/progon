@@ -2151,6 +2151,22 @@ class MutmutTest(unittest.TestCase):
         self.assert_places(located)
         self.assertEqual(errors, "")
 
+    def test_the_summarys_replacement_stays_where_it_was(self):
+        # ИНВ-8: mutmut 3.8.1 keeps no spans, so every measured mutant had its replacement from its diff, a killed one
+        # too, and keeps it; with 3.9.0's spans only the statuses the summary shows have one, as before.
+        directory = self.workspace("mutmut-3.8.1")
+        located, _ = self.run_helper(directory, FIXTURES / "mutmut-3.8.1" / "results.txt",
+                                     lib=self.fake_module(directory, "mutmut-3.8.1"))
+        self.assertEqual(located["calc.core.x_sign__mutmut_3"]["replacement"], "return 2")
+        for fixture, name, replacement in (("mutmut-3.8.1", "calc.core.x_sign__mutmut_3", "return 2"),
+                                           ("mutmut", "calc.core.x_sign__mutmut_3", None),
+                                           ("mutmut", "calc.core.xǁMeterǁover__mutmut_1",
+                                            "return value >= self.limit")):
+            with self.subTest(fixture=fixture, name=name):
+                _, _, mutation = MutmutAdapter().collect(FIXTURES / fixture, {}, {})
+                [mutant] = [m for m in mutation["mutants"] if m["id"] == name]
+                self.assertEqual(mutant.get("replacement"), replacement)
+
     def test_a_diff_mutmuts_function_cannot_give_comes_from_mutmut_show(self):
         directory = self.workspace("mutmut-3.8.1")
         failing = ("calc.core.x_scale__mutmut_1", "calc.core.x_cap_twice__mutmut_8")

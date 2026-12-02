@@ -227,7 +227,8 @@ def main(results):
         entry = {}
         if file:
             entry["file"] = file
-        if hunks and statuses[name] in WITH_REPLACEMENT:
+        # the summary's replacement as before: where mutmut's data has no line, and for the statuses it shows
+        if hunks and (span is None or statuses[name] in WITH_REPLACEMENT):
             entry["replacement"] = replacement_of(hunks)
         if file and file not in sources:
             try:
