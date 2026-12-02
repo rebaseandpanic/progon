@@ -1454,6 +1454,14 @@ class ShowNewAcceptedTest(ShowSurvivedCase):
                 self.at(current, base + 300)
                 document = self.document(current, "--survived", "--new")
                 self.assertEqual((document["compared_with"], [m["id"] for m in document["mutants"]]), (previous, ["2"]))
+        # a run still going between them has no report: it is no finished run to compare with
+        self.add_run("demo-pd", [self.mutant(1)])
+        self.add_run("demo-rd", status="running")
+        self.add_run("demo-cd", [self.mutant(1), self.mutant(2)])
+        for run_id, stamp in (("demo-pd", 1700005100), ("demo-rd", 1700005200), ("demo-cd", 1700005300)):
+            self.at(run_id, stamp)
+        document = self.document("demo-cd", "--survived", "--new")
+        self.assertEqual((document["compared_with"], [m["id"] for m in document["mutants"]]), ("demo-pd", ["2"]))
 
     def test_a_part_and_a_group_pass_over_a_broken_earlier_candidate(self):
         previous = self.group("demo-pg", [("finished", [self.mutant(1)]), ("finished", [self.mutant(3)])])
