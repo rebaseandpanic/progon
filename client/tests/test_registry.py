@@ -290,6 +290,20 @@ class ChangedWhileWrittenTest(RegistryCase):
         self.assertEqual((self.outside / "accepted" / "demo.json").read_bytes(), before)
         self.assertEqual(self.leftovers(self.outside / "accepted"), [])
         self.assertFalse(self.accepted.exists())
+        self.assertEqual(caught.exception.code, registry.CHANGED)  # registry-changed (client/docs/model.md)
+
+        # the profile's directory itself moved out once the new accepted/ in it is locked: the same refusal
+        def lock_then_move_the_profiles_directory(fd, operation):
+            self.real_flock(fd, operation)
+            os.rename(self.repo / "conf", self.outside / "conf")
+
+        with mock.patch("progon.registry.fcntl.flock", side_effect=lock_then_move_the_profiles_directory), \
+                mock.patch("progon.registry.os.open", side_effect=recording_open):
+            with self.assertRaises(RegistryError) as caught:
+                self.apply(add=[entry(2)])
+        self.assertEqual(caught.exception.code, registry.CHANGED)
+        self.assertEqual(created, [])
+        self.assertEqual(sorted(p.name for p in (self.outside / "conf" / "accepted").iterdir()), [])
 
     def replace_registry_while_writing(self, text):
         def fsync_then_replace(fd):
@@ -308,6 +322,7 @@ class ChangedWhileWrittenTest(RegistryCase):
         self.assertIn(str(self.file), str(caught.exception))
         self.assertEqual(self.file.read_text(), "checked out\n")
         self.assertEqual(self.leftovers(self.accepted), [])
+        self.assertEqual(caught.exception.code, registry.CHANGED)  # registry-changed (client/docs/model.md)
 
     def test_a_registry_that_appears_after_it_was_found_missing_is_not_written_over(self):
         with self.replace_registry_while_writing("made meanwhile\n"):
