@@ -2062,6 +2062,15 @@ class AcceptRefusalTest(AcceptCase):
             valid = [self.handle("demo-m", "demo-m", 11), self.handle("demo-m", "demo-m", 12)]
             killed = self.handle("demo-m", "demo-m", 13)
             self.refused(["demo-m", *valid, killed, "--reason", "equivalent"], [(killed, "not-survived")])
+        # every argument is checked: one refused first does not hide the next one refused
+        for handles, problems in [([h[1], h[1], "abcdefabcdef"], [(h[1], "repeated"), ("abcdefabcdef", "unknown")]),
+                                  (["abcdefabcdef", h[2]], [("abcdefabcdef", "unknown"), (h[2], "not-survived")]),
+                                  ([h[8], h[2]], [(h[8], "no-fingerprint"), (h[2], "not-survived")])]:
+            with self.subTest(handles=handles):
+                err = self.refused(["demo-r", *handles, "--reason", "equivalent"], problems)
+                self.assertNotIn("nothing dropped", err)  # an accept, not a --drop
+        with self.subTest("an unknown option is a usage error"):
+            self.refused(["demo-r", h[1], "--bogus", "--reason", "equivalent"], [])
 
     def test_a_missing_or_empty_reason(self):
         self.add_run("demo-a", [self.mutant(1)])
@@ -2079,6 +2088,11 @@ class AcceptRefusalTest(AcceptCase):
         err = self.refused(["demo-a", handle, "--reason", "something else"], [(handle, "other-reason")])
         self.assertIn(self.seed["id"], err)
         self.assertIn("accepted before", err)
+        # beside a refused handle, the other reason is still named before any write
+        self.add_run("demo-o", [self.mutant(99), self.mutant(2, "Killed")])
+        accepted, killed = self.handle("demo-o", "demo-o", 99), self.handle("demo-o", "demo-o", 2)
+        self.refused(["demo-o", accepted, killed, "--reason", "something else"],
+                     [(accepted, "other-reason"), (killed, "not-survived")])
 
     def test_a_run_that_is_not_finished(self):
         for status in ("running", "lost", "unknown"):
@@ -2105,6 +2119,17 @@ class AcceptRefusalTest(AcceptCase):
         self.runs.run("demo-old", "finished", [self.mutant(1)], with_context=False)
         handle = self.handle("demo-old", "demo-old", 1)
         self.refused(["demo-old", handle, "--reason", "x"], [("run", "no-context"), (handle, "no-fingerprint")])
+        # a group whose parts name different profiles: no-context, both named
+        self.group("demo-two", [("finished", [self.mutant(1)]), ("finished", [self.mutant(2)])])
+        other = str(self.repo / ".progon" / "other.toml")
+        plan_file = self.runs.config.runs_dir / "demo-two-p2" / "plan.json"
+        plan = store.read_json(plan_file)
+        plan["context"]["profile"] = other
+        store.write_json(plan_file, plan)
+        err = self.refused(["demo-two", self.handle("demo-two", "demo-two-p1", 1), "--reason", "x"],
+                           [("run", "no-context")])
+        self.assertIn(other, err)
+        self.assertIn(str(self.profile), err)
 
     def test_a_profile_that_is_gone_or_in_another_worktree(self):
         gone = self.repo / ".progon" / "gone.toml"
@@ -2124,6 +2149,17 @@ class AcceptRefusalTest(AcceptCase):
         err = self.refused(["demo-beside", handle, "--reason", "x"], [("profile", "outside-repository")])
         self.assertIn(str(beside), err)
         self.assertFalse((worktree / ".progon" / "accepted").exists())
+        # the profile's accepted/ a link out of the repository: found by the write, refused as the profile's
+        elsewhere = self.runs.root / "elsewhere"
+        elsewhere.mkdir()
+        (self.repo / "linked").mkdir()
+        linked = self.repo / "linked" / "demo.toml"
+        linked.write_text("schema = 1\n")
+        os.symlink(elsewhere, self.repo / "linked" / "accepted")
+        self.runs.run("demo-linked", "finished", [self.mutant(1)], self.context(profile=str(linked)))
+        handle = self.handle("demo-linked", "demo-linked", 1)
+        self.refused(["demo-linked", handle, "--reason", "x"], [("profile", "outside-repository")])
+        self.assertEqual(list(elsewhere.iterdir()), [])
 
     def test_a_project_of_the_stored_context_that_is_no_file_name(self):
         # INV-11: `<project>.json` from a run's plan.json must stay a file of accepted/ in this repository
@@ -2144,6 +2180,12 @@ class AcceptRefusalTest(AcceptCase):
         found = sorted(str(p.relative_to(self.runs.root)) for p in self.runs.root.rglob("*.json")
                        if "home" not in p.relative_to(self.runs.root).parts)
         self.assertEqual(found, ["repo/.progon/accepted/demo.json"])  # no registry anywhere else
+        # a NUL byte: no file name either
+        self.add_run("demo-nul", [self.mutant(1)], project="a\0b")
+        self.refused(["demo-nul", self.handle("demo-nul", "demo-nul", 1), "--reason", "x"], [("run", "no-context")])
+        with self.assertRaises(registry.RegistryError):
+            registry.apply(self.profile, "a\0b", add=[self.seed], cwd=self.repo)
+        self.assertEqual(self.registry.read_bytes(), self.before)
 
     def test_a_registry_that_cannot_be_used_is_not_written_over(self):
         self.add_run("demo-a", [self.mutant(1)])
