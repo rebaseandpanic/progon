@@ -149,15 +149,24 @@ they should. The procedure, with the inputs written down before the runs that co
    - one unchanged control: an accepted mutant whose code the current version keeps as it is; expected `Survived`
      and not in the queue;
    - one changed control: an accepted mutant whose place the current version rewrote; expected in the queue.
-2. A mutation run of the snapshot with those targets. Match each verdict of the review to a survivor of this run by
-   its function and mutation, and accept the matched ones with `progon accept`, the verdict's reason as the reason.
-   Write down each verdict that matches no survivor, or more than one, with the reason. No accepted survivor fails
-   the check.
-3. A mutation run of the current code with targets that cover every accepted place. Each unchanged accepted mutant
-   is measured `Survived` and is not in the queue of `show <run> --survived` (`--all` shows it accepted); the
-   changed control is in the queue; no other accepted mutant is in the queue unless its code changed, which is
-   written down for each.
-4. A diff run of the current code (`--since <base>`): `show <run> --accepted` gives no `stale` entry.
+2. The snapshot's run, with the client under test (not the snapshot's own): `git checkout <snapshot>` in the
+   project's checkout, then the mutation run with the targets of step 1; write down its run id. The profile there
+   must give the project, kind, `workdir` and sources the current profile gives: a fingerprint holds them, and an
+   entry made under others matches nothing later.
+3. Match each verdict of the review to a survivor of that run by its function and mutation, and accept the matched
+   ones with `progon accept <run> <handle>... --reason "..."`, the verdict's reason as the reason. Write down each
+   verdict that matches no survivor, or more than one, with the reason. No accepted survivor fails the check. Write
+   down the entry ids of both controls from `progon show <run> --accepted --json` (`entries`: `id`, `file`, `line`,
+   `mutator`).
+4. Back to the current code with the same registry: copy the registry (`.progon/accepted/<project>.json` beside the
+   profile) out of the tree, `git checkout <current>`, and put it back at the same path beside the current profile.
+5. A mutation run of the current code with targets that cover every accepted place; write down its run id. `progon
+   show <run> --accepted --all` lists both controls' entry ids, so the run reads that registry. Each unchanged
+   accepted mutant is measured `Survived` and is not in the queue of `show <run> --survived` (`--all` shows it
+   accepted); the changed control is in the queue; no other accepted mutant is in the queue unless its code
+   changed, which is written down for each.
+6. A diff run of the current code (`--since <base>`), finished, its run id written down: `progon show <run>
+   --accepted --all` lists no `stale` entry.
 
 A control that is lost (not measured, or its place gone from the targets) fails the check; the procedure is done
 again with controls chosen anew, before new runs. A control is never replaced after a result has been seen.
