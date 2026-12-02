@@ -222,6 +222,8 @@ class FullFingerprintTest(unittest.TestCase):
             "no fragment": without("fragment"),
             "no area": without("area"),
             "an area without its digest": mutant(1, area={"digest": None}),
+            "a function's area without its path": dict(mutant(1), fingerprint=dict(
+                place(), area={"kind": "function", "digest": AREA_DIGEST})),
             "no position": without("position"),
             "a position without its columns": dict(mutant(1), fingerprint=dict(place(), position={"line": 2})),
             "no tree": without("tree"),
@@ -234,6 +236,8 @@ class FullFingerprintTest(unittest.TestCase):
             with self.subTest(name):
                 self.assertIsNone(acceptance.digest(item, context(), ORIGINS))
         self.assertIsNotNone(acceptance.digest(mutant(1, replacement=""), context(), ORIGINS))  # a known deletion
+        self.assertIsNotNone(acceptance.digest(dict(mutant(1), fingerprint=dict(  # a file's area needs no path
+            place(), area={"kind": "file", "digest": AREA_DIGEST})), context(), ORIGINS))
 
     def test_a_context_missing_a_part_is_not_complete(self):
         cases = {"no tool": {"tool": None}, "no kind": {"kind": None}, "no workdir": {"workdir": None},

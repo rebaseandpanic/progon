@@ -62,6 +62,8 @@ def complete_place(place):
             or not _text(area.get("digest")) or not area["digest"].startswith("sha256:")
             or ("path" in area and not isinstance(area["path"], list))):
         return False
+    if area["kind"] == "function" and "path" not in area:
+        return False  # a Python function's area has its path, [] for a function of the module
     position = place.get("position")
     if not isinstance(position, dict) or not _number(position.get("line")) or position["line"] < 0:
         return False

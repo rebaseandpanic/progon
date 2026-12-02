@@ -641,10 +641,12 @@ class AcceptRefusalTest(AcceptCase):
         del no_place["fingerprint"]
         unknown_replacement = self.mutant(9)
         unknown_replacement["fingerprint"]["replacement"] = None  # stored, with its area: the replacement unknown
+        no_path = self.mutant(10)
+        del no_path["fingerprint"]["area"]["path"]  # a function's area without the path around it
         self.add_run("demo-r", [self.mutant(1), self.mutant(2, "Killed"), self.mutant(3, "NoCoverage"),
                             self.mutant(4), self.mutant(5, position={"line": 4}), no_area, no_place,
-                            unknown_replacement])
-        h = {n: self.handle("demo-r", "demo-r", n) for n in (1, 2, 3, 4, 5, 7, 8, 9)}
+                            unknown_replacement, no_path])
+        h = {n: self.handle("demo-r", "demo-r", n) for n in (1, 2, 3, 4, 5, 7, 8, 9, 10)}
         cases = [
             ([h[1], "abcdefabcdef"], [("abcdefabcdef", "unknown")]),
             ([h[1], h[1]], [(h[1], "repeated")]),
@@ -653,6 +655,7 @@ class AcceptRefusalTest(AcceptCase):
             ([h[8]], [(h[8], "no-fingerprint")]),
             ([h[7]], [(h[7], "no-fingerprint")]),
             ([h[9]], [(h[9], "no-fingerprint")]),
+            ([h[10]], [(h[10], "no-fingerprint")]),
             ([h[4]], [(h[4], "ambiguous")]),  # mutant 5 has its fingerprint
             ([h[1], h[2], h[4], h[8]], [(h[2], "not-survived"), (h[4], "ambiguous"), (h[8], "no-fingerprint")]),
         ]
