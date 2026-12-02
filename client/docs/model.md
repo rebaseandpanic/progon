@@ -349,8 +349,10 @@ two hints `A accepted — reasons: progon show <run> --accepted` and `to accept 
 when the run (or the group's last part) ended; `show`, `wait` and `status` print the summary of the report with the
 lines counted again from the registry and the runs' directory as they are now, so an `accept` after the run changes
 them. A run of a client that recorded no run context prints its `summary.txt` as it is. A group with a part `lost`
-or `unknown` hides nothing: its summary ends with one line, `accepted survivors are hidden once the run is finished
-(part N (<run>) is lost)`. The registry never changes the verdict, the score or the exit code.
+hides nothing: its summary ends with one line, `accepted survivors are hidden once the run is finished (part N (<run>)
+is lost)`. A part `unknown` (progon cannot follow it) gives no summary: `status` and `wait` (which still exits with
+its infrastructure failure) end with that line, `(part N (<run>) is unknown)`, and `show <group>` still refuses a
+group not ended. The registry never changes the verdict, the score or the exit code.
 
 ## Stages
 

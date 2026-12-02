@@ -1157,14 +1157,23 @@ class SummaryGroupTest(SummaryTailCase):
                 self.assertEqual(lines[-1], line)
                 self.assertFalse([l for l in lines if l.startswith("survived ") or "accepted —" in l])
 
-    def test_an_unknown_part_has_no_tail_of_accepting(self):
+    def test_an_unknown_part_is_named_and_nothing_filtered(self):
+        # as a lost part for `wait` (its refusal's code kept) and `status`; `show` keeps its refusal of a group going
         self.make("demo-g", "unknown")
-        for command in ("wait", "status"):
-            out = io.StringIO()
-            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
-                main([command, "demo-g"])
-            self.assertFalse([l for l in out.getvalue().splitlines()
-                              if l.startswith("survived ") or "accepted —" in l], command)
+        line = "%s (part 2 (demo-g-p2) is unknown)" % self.HIDDEN
+        for command, expected in (("wait", EXIT_INFRASTRUCTURE), ("status", 0), ("show", EXIT_USAGE)):
+            with self.subTest(command=command):
+                out, err = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    code = main([command, "demo-g"])
+                lines = out.getvalue().splitlines()
+                self.assertEqual(code, expected, err.getvalue())
+                self.assertFalse([l for l in lines if l.startswith("survived ") or "accepted —" in l])
+                if command == "show":
+                    self.assertEqual(lines, [])
+                    self.assertIn("group demo-g is still running", err.getvalue())
+                else:
+                    self.assertEqual(lines[-1], line)
 
     def test_the_control_every_part_finished_filters(self):
         self.make("demo-g", "finished")
@@ -1267,6 +1276,10 @@ class ShowNewAcceptedTest(ShowSurvivedCase):
         self.group("demo-u", [("finished", [self.mutant(1), self.mutant(2)]), ("unknown", [])])
         code, out, _ = self.show("demo-u", "--survived", "--new")
         self.assertEqual((code, out), (EXIT_USAGE, ""))  # a group not ended is not compared, nothing filtered
+        lines = self.lines("demo-u-p1", "--survived", "--new")  # its finished part: compared, nothing filtered
+        self.assertEqual(lines[-1], "%s (part 2 (demo-u-p2) is unknown)" % self.HIDDEN)
+        self.assertEqual(len([l for l in lines if "Boundary: line 2" in l]), 1)  # the accepted one listed
+        self.assertFalse([l for l in lines if literal_handle(1, 2) in l])
 
 
 class ShowAcceptedTest(SummaryTailCase):

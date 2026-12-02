@@ -980,7 +980,17 @@ def _group_status(config, group_dir, as_json):
         return 0
     for line in group.status_lines(info, parts):
         _emit(line)
+    if any(p.status == "unknown" for p in parts):  # as a lost part: one line names it, nothing is filtered
+        for line in _unknown_part_tail(config, info, parts):
+            _emit(line)
     return 0
+
+
+def _unknown_part_tail(config, info, parts):
+    """The line of a mutation group with a part progon cannot follow: accepted survivors are hidden once it is
+    finished, naming the parts that are not; [] for a group without mutation results or run context."""
+    from . import acceptance
+    return acceptance.tail_or_warning(config, info["group_id"], observed=acceptance.observed_parts(parts))
 
 
 def _wait_group(config, group_dir):
@@ -996,6 +1006,8 @@ def _wait_group(config, group_dir):
                 # As `wait` of one run: no verdict for a group with a part progon cannot follow.
                 for part in unknown:
                     _emit("part %d %s: %s" % (part.number, part.run_id, _unidentified(part.run_dir)))
+                for line in _unknown_part_tail(config, info, parts):
+                    _emit(line)
                 return EXIT_INFRASTRUCTURE
             for part in parts:
                 if part.done and part.number not in reported:
