@@ -5,6 +5,7 @@
 its registry beside it, and the command run as `progon <command>` in that repository.
 """
 
+import calendar
 import contextlib
 import fcntl
 import hashlib
@@ -1975,6 +1976,23 @@ class AcceptTest(AcceptCase):
         self.assertIn(str(self.registry), out)
         self.assertTrue(Path(out.split("registry: ", 1)[1].split("\n", 1)[0]).is_absolute(), out)
         self.assertIn("commit", out)
+        # the registry's absolute path on a line of its own, and the reminder to commit it: `git add` of that path
+        self.assertIn("registry: %s" % self.registry, out.splitlines())
+        self.assertTrue(out.splitlines()[-1].startswith("commit"), out)
+        self.assertTrue(out.splitlines()[-1].endswith(" git add %s" % self.registry), out)
+        # from a subdirectory of the repository, in a time zone that is not UTC: written, the entry's date in UTC
+        (self.repo / "sub").mkdir()
+        zone = mock.patch.dict(os.environ, {"TZ": "XYZ-5"})  # POSIX form: five hours east of UTC
+        zone.start()
+        self.addCleanup(time.tzset)
+        self.addCleanup(zone.stop)
+        time.tzset()
+        before = time.time()
+        code, out, err = self.accept("demo-a", handles[2], "--reason", "equivalent", cwd=self.repo / "sub")
+        self.assertEqual((code, err), (0, ""))
+        [entry] = [e for e in self.entries() if e["id"] == "r" + literal_digest(3).split(":")[1]]
+        written = calendar.timegm(time.strptime(entry["date"], "%Y-%m-%dT%H:%M:%SZ"))
+        self.assertLessEqual(abs(written - before), 60, entry["date"])
 
     def test_a_reason_that_is_the_word_drop_is_a_reason_in_either_form(self):
         self.add_run("demo-a", [self.mutant(1), self.mutant(2)])
