@@ -1229,6 +1229,15 @@ class ShowAcceptedTest(SummaryTailCase):
         self.assertEqual((code, err), (0, ""))
         self.assertNotIn(self.ids["matched"], [entry["id"] for entry in self.entries()])
 
+    def test_the_text_shows_the_lines_without_their_indentation(self):
+        entry = self.entry_of(7)
+        self.write(dict(entry, readable=dict(entry["readable"], source="        v > hi", replacement="        v >= hi")))
+        self.add_run("demo-i", [self.mutant(7)])
+        self.assertEqual(self.entry_lines(self.lines("demo-i", "--accepted"), entry["id"])[0],
+                         "%s matched: calc/core.py:3 Boundary: v > hi -> v >= hi" % entry["id"])
+        [row] = [row for row in self.document("demo-i", "--accepted")["entries"] if row["id"] == entry["id"]]
+        self.assertEqual(row["source"], "        v > hi")  # the JSON has the entry's text as it is
+
     def test_an_excluded_file_under_a_dest_and_a_diff_run_are_not_stale(self):
         sources = [{"index": 0, "dest": "", "repo": "..", "exclude": []},
                    {"index": 1, "dest": "app/calc", "repo": "../../calc", "exclude": ["gone.py"]}]

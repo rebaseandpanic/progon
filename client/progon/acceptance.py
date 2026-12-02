@@ -701,8 +701,8 @@ def accepted_rows(view, ref, file_filter=None, show_all=False):
 
 def accepted_lines(view, ref, rows, file_filter=None, show_all=False):
     """The text of `show --accepted`: the registry's warnings, its path, then each entry: `<id> <state>[, mark]:
-    <file>:<line> <mutator>: <source> -> <replacement>`, its reason and its drop command; without --all, how many
-    entries are not in the run."""
+    <file>:<line> <mutator>: <source> -> <replacement>` (the lines without their indentation), its reason and its
+    drop command; without --all, how many entries are not in the run."""
     lines = list(view.warnings)
     if view.registry is None:
         return lines
@@ -713,7 +713,7 @@ def accepted_lines(view, ref, rows, file_filter=None, show_all=False):
             state += ", " + (row["mark"]["status"] if row["mark"]["run"] is None
                              else "%s %s" % (row["mark"]["status"], row["mark"]["run"]))
         lines.append("%s %s: %s:%s %s: %s -> %s" % (row["id"], state, row["file"], row["line"], row["mutator"],
-                                                   row["source"], row["replacement"]))
+                                                   (row["source"] or "").strip(), (row["replacement"] or "").strip()))
         lines.append("  reason: %s" % row["reason"])
         lines.append("  drop: %s" % row["drop"])
     if not rows:
