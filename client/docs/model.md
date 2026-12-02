@@ -269,7 +269,10 @@ back. `<file>` narrows by the entry's file. Refused (exit 64) while the run, or 
 finished. The other JSON forms of `show` (the report, `<test>`, `--failed`, `--infra`, `--skipped`, `--timeouts`,
 `--errors`) and `status --json` stay as they were, a mutant's `fingerprint` passed as the report has it. While the run, or a part of the
 group, is running, `lost` or `unknown`, nothing is filtered: the object is as before with only `warnings`, one line
-that accepted survivors are hidden once it is finished, naming what is not; the text ends with that line.
+that accepted survivors are hidden once it is finished, naming what is not; the text ends with that line. Whether
+every part is finished and the reports counted come from one reading of the parts, each one's state before its report:
+a part that finishes meanwhile is still running for that command, and a finished part whose report cannot be read is
+named (`part N (<run>) has no readable report`) and filters nothing either.
 
 ### Run context
 

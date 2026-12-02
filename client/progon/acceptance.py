@@ -210,19 +210,46 @@ def run_status(run_dir):
     return status
 
 
-def readiness(decision, finishing=None):
+def readiness(decision, finishing=None, observed=None):
     """(finished, why not): finished only when the run, or every part of the group, has the status `finished`; else
     the text naming each part that is not. `finishing`: the directory of the run whose own supervisor asks, its report
-    written and its state about to say `finished`: finished."""
+    written and its state about to say `finished`: finished. `observed` (observe): the statuses come from it, not read
+    again, and a finished part without a readable report there is not finished either."""
     waiting = []
     for number, run_dir in decision.parts:
-        status = "finished" if run_dir == finishing else run_status(run_dir)
+        name = run_dir.name if number is None else "part %s (%s)" % (number, run_dir.name)
+        if observed is not None:
+            status, report = observed.get(run_dir, ("unknown", None))
+            if status == "finished" and report is None:
+                waiting.append("%s has no readable report" % name)
+                continue
+        else:
+            status = "finished" if run_dir == finishing else run_status(run_dir)
         if status != "finished":
-            name = run_dir.name if number is None else "part %s (%s)" % (number, run_dir.name)
             waiting.append("%s is %s" % (name, status))
     if not waiting:
         return True, None
     return False, "; ".join(waiting)
+
+
+def observe(decision, finishing=None, report=None):
+    """{run directory: (status, report or None)} of the run, or of every part of the group: each one's status is read
+    first, then its report, only when it is finished. The view of survivors decides its filter and takes its reports
+    from one such observation: a part that finishes meanwhile is seen as not finished, never as finished without its
+    report. `finishing` and `report`: the run whose own supervisor ends it, finished with that report."""
+    seen = {}
+    for _, run_dir in decision.parts:
+        if run_dir == finishing:
+            seen[run_dir] = ("finished", report if report is not None else _read_report(run_dir))
+            continue
+        status = run_status(run_dir)
+        seen[run_dir] = (status, _read_report(run_dir) if status == "finished" else None)
+    return seen
+
+
+def observed_parts(parts):
+    """The observation (observe) that a group's parts (group.Part, each read state first) already are."""
+    return {part.run_dir: (part.status, part.report) for part in parts}
 
 
 def contexts(decision):
@@ -579,11 +606,13 @@ def _registry_of(found):
     return path, entries, []
 
 
-def survivors_view(config, decision, reports, finishing=None):
-    """The SurvivorsView of `decision` (a run, or a group with every part), `reports` {run directory: its report}.
-    The registry is the one beside the profile of the run's context (whatever the current profile); only for a
-    finished run or group with a context and a usable registry are survivors matched, history and staleness read from
-    the runs' directory, else the filter is off and a warning (or the line of a run not finished) says why."""
+def survivors_view(config, decision, observed):
+    """The SurvivorsView of `decision` (a run, or a group with every part) from one observation of its runs (observe):
+    their statuses decide whether it is finished, their reports are the ones counted. The registry is the one beside
+    the profile of the run's context (whatever the current profile); only for a finished run or group with a context
+    and a usable registry are survivors matched, history and staleness read from the runs' directory, else the filter
+    is off and a warning (or the line of a run not finished) says why."""
+    reports = {run_dir: report for run_dir, (_, report) in observed.items() if report is not None}
     found = contexts(decision)
     complete = True
     for _, run_dir in decision.parts:
@@ -599,7 +628,7 @@ def survivors_view(config, decision, reports, finishing=None):
     found_completeness = {model.completeness(r["mutation"]) if (r or {}).get("mutation") else model.NONE
                           for r in reports.values()}
     completeness = found_completeness.pop() if len(found_completeness) == 1 else model.PARTIAL
-    finished, why = readiness(decision, finishing)
+    finished, why = readiness(decision, observed=observed)
     if not finished:
         return SurvivorsView(rows, names, match([], []), [], [], None, why, completeness)
     path, entries, warnings = _registry_of(found)
@@ -629,27 +658,23 @@ def unfinished_line(view):
     return "%s (%s)" % (HIDDEN_WHEN_FINISHED, view.unfinished)
 
 
-def summary_tail(config, ref, report=None, finishing=None):
+def summary_tail(config, ref, report=None, finishing=None, observed=None):
     """The lines that end the summary of a finished run or group (`ref`, its id), counted now from the registry and
     the runs' directory: [] for one without mutation results, or whose runs have no context (a client before
     accepting: its summary.txt is shown as it is). A part's are its group's narrowed to it. `report` and `finishing`:
-    the run's report and directory while its own supervisor ends it (its state not yet `finished`)."""
+    the run's report and directory while its own supervisor ends it (its state not yet `finished`); `observed`: the
+    observation (observe) the caller already holds, else one is made."""
     try:
         decision = resolve(config, ref)
     except (UsageError, OSError, ValueError):
         return []
-    if decision.kind == "run":
-        reports = {decision.directory: report if report is not None else _report_of(decision.directory)}
-    else:
-        reports = {run_dir: _report_of(run_dir) for _, run_dir in decision.parts}
-        if finishing is not None and report is not None:
-            reports[finishing] = report
-    reports = {run_dir: found for run_dir, found in reports.items() if found is not None}
-    if not any(found.get("mutation") for found in reports.values()):
+    if observed is None:
+        observed = observe(decision, finishing, report)
+    if not any((found or {}).get("mutation") for _, found in observed.values()):
         return []
     if all(context is None for context in contexts(decision).values()):
         return []
-    view = survivors_view(config, decision, reports, finishing)
+    view = survivors_view(config, decision, observed)
     if view.unfinished is not None:
         return tail_lines(ref, unfinished=view.unfinished)
     if decision.kind == "group" and decision.asked != decision.directory:
@@ -657,22 +682,20 @@ def summary_tail(config, ref, report=None, finishing=None):
     return tail_lines(ref, view_counts(view), view.completeness, view.warnings)
 
 
-def tail_or_warning(config, ref, report=None, finishing=None):
+def tail_or_warning(config, ref, report=None, finishing=None, observed=None):
     """summary_tail, or one line that accepted survivors could not be counted: a summary is shown whatever its tail
     meets (the verdict never depends on the registry)."""
     try:
-        return summary_tail(config, ref, report, finishing)
+        return summary_tail(config, ref, report, finishing, observed)
     except Exception as exc:  # noqa: BLE001 - the summary and its verdict stand without the tail
         return ["accepted survivors not counted: %s" % (" ".join(str(exc).split()) or type(exc).__name__)]
 
 
-def _report_of(run_dir):
-    """The report of a finished run, or None (not finished, none, or unreadable)."""
-    path = run_dir / "report.json"
-    if run_status(run_dir) != "finished" or not path.is_file():
-        return None
+def _read_report(run_dir):
+    """The run's report, or None (none, or unreadable)."""
+    path = Path(run_dir) / "report.json"
     try:
-        return model.read_report(path)
+        return model.read_report(path) if path.is_file() else None
     except (OSError, ValueError):
         return None
 

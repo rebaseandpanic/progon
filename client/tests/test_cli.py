@@ -962,6 +962,43 @@ class ShowSurvivedLiveTest(ShowSurvivedCase):
         self.assertEqual(len([l for l in lines if "Boundary" in l]), 2, lines)  # the live row and part 2's, unfiltered
 
 
+class GroupPartFinishingMeanwhileTest(ShowSurvivedCase):
+    """The last part of a group finishes while `show` reads the group, its report holding the twin of a part 1
+    survivor an entry accepts: the filter and the reports come from one observation, so the survivor is never hidden
+    by a filter that saw the part finished but read the reports before it was."""
+
+    HIDDEN = "accepted survivors are hidden once the run is finished"
+
+    def show_while_the_last_part_finishes(self, *args):
+        last = self.runs.config.runs_dir / "demo-t-p2"
+        real = store.settled_state
+        reads = []
+
+        def settled(run_dir):
+            if Path(run_dir) == last:
+                reads.append(run_dir)
+                if len(reads) <= 2:  # its first two reads see it running: it finishes after them
+                    return self.runs.state("running")
+            return real(run_dir)
+        with mock.patch("progon.store.settled_state", side_effect=settled):
+            return self.lines("demo-t", "--survived", *args)
+
+    def test_the_last_part_finishing_with_a_twin(self):
+        self.write(self.entry_of(1))
+        self.group("demo-t", [("finished", [self.mutant(1)]), ("finished", [dict(self.mutant(1), id="7")])])
+        lines = self.show_while_the_last_part_finishes()
+        self.assertEqual(lines[-1], "%s (part 2 (demo-t-p2) is running)" % self.HIDDEN)
+        self.assertIn("SURVIVED calc/core.py:3 Boundary", lines)  # part 1's survivor, listed
+        document = json.loads("\n".join(self.show_while_the_last_part_finishes("--json")))
+        self.assertEqual(document["warnings"], ["%s (part 2 (demo-t-p2) is running)" % self.HIDDEN])
+        self.assertEqual([(m["part"], m["id"]) for m in document["mutants"]], [(1, "1")])
+        self.assertNotIn("acceptance", document)
+        # once seen finished, its twin makes both ambiguous: nothing is hidden
+        lines = self.lines("demo-t", "--survived")
+        self.assertTrue(self.line_of(lines, literal_handle(1, 1)).endswith(" [ambiguous]"))
+        self.assertTrue(self.line_of(lines, literal_handle(2, 7)).endswith(" [ambiguous]"))
+
+
 class SummaryTailCase(ShowSurvivedCase):
     """The summary of finished runs and groups as `show`, `wait` and `status` print it."""
 

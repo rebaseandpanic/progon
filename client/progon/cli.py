@@ -500,11 +500,13 @@ def _survived_args(selector):
             "--all" in selector.views)
 
 
-def _group_view(config, decision):
-    """acceptance.survivors_view of the group of `decision` with each finished part's report."""
+def _group_view(config, decision, parts=None):
+    """acceptance.survivors_view of the group of `decision` from one observation of its parts: `parts` (group.Part)
+    the caller shows, else read now."""
     from . import acceptance, group
-    parts = group.parts_of(config, group.load(decision.directory))
-    return acceptance.survivors_view(config, decision, {p.run_dir: p.report for p in parts if p.report is not None})
+    if parts is None:
+        parts = group.parts_of(config, group.load(decision.directory))
+    return acceptance.survivors_view(config, decision, acceptance.observed_parts(parts))
 
 
 def _survivors_view(config, run_dir, report):
@@ -519,7 +521,8 @@ def _survivors_view(config, run_dir, report):
     except UsageError:  # a part whose group is gone: shown as before
         return None
     if decision.kind == "run":
-        return acceptance.survivors_view(config, decision, {run_dir: report})
+        # the report shown is the run's final one: it is written before the state says finished
+        return acceptance.survivors_view(config, decision, {run_dir: (acceptance.run_status(run_dir), report)})
     view = _group_view(config, decision)
     return view if view.unfinished is not None else acceptance.projection(view, run_dir)
 
@@ -615,14 +618,10 @@ def _show_accepted(config, ref, directory, selector, as_json):
     file_filter = selector.one_value("--accepted", ("--all",))
     show_all = "--all" in selector.views
     decision = acceptance.resolve(config, directory.name)
-    finished, why = acceptance.readiness(decision)
-    if not finished:
+    view = acceptance.survivors_view(config, decision, acceptance.observe(decision))
+    if view.unfinished is not None:
         raise UsageError("show --accepted: the %s %s is not finished (%s); accepted entries are shown once it is"
-                         % (decision.kind, decision.id, why))
-    if decision.kind == "run":
-        view = acceptance.survivors_view(config, decision, {directory: _load_report(directory)})
-    else:
-        view = _group_view(config, decision)
+                         % (decision.kind, decision.id, view.unfinished))
     rows = acceptance.accepted_rows(view, ref, file_filter, show_all)
     if as_json:
         _emit(json.dumps({"registry": view.registry, "warnings": list(view.warnings), "entries": rows}, indent=1,
@@ -821,7 +820,7 @@ def _show_group(config, group_dir, selector, as_json):
         view = (aggregate["completeness"], None, aggregate["done"], aggregate["plan_size"])
         merged = group.merged_mutation(parts)
         from . import acceptance
-        accepted = _group_view(config, acceptance.resolve(config, info["group_id"]))
+        accepted = _group_view(config, acceptance.resolve(config, info["group_id"]), parts)
         hidden = acceptance.unfinished_line(accepted) if accepted.unfinished is not None else None
         if not only_new:
             if accepted.unfinished is None:
