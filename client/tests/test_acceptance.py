@@ -772,9 +772,55 @@ class RunHistoryTest(HistoryCase):
         self.finished_run("demo-k", T0 + 20, [numbered(1, "Killed")])  # a confirmed kill still comes first
         self.assertEqual(self.marks(accepted, later), {accepted["id"]: ("killed", "demo-k")})
         broken = self.finished_run("demo-s", T0 + 30, [numbered(3, "Survived")])
-        (broken / "state.json").write_text("{")  # its time is not known: later than every entry
+        (broken / "state.json").write_text("{")  # its time: the state file's mtime, after both entries
+        os.utime(broken / "state.json", (T0 + 200, T0 + 200))
         self.assertEqual(self.marks(accepted, later), {accepted["id"]: ("killed", "demo-k"),
                                                        later["id"]: "history unverifiable"})
+
+    def with_meta(self, run_dir, **meta):
+        report = model.read_report(run_dir / "report.json")
+        report["meta"] = dict(report["meta"], **meta)
+        model.write_report(run_dir / "report.json", report)
+        return run_dir
+
+    def test_a_run_whose_plan_cannot_be_read_counts_by_its_report_s_meta(self):
+        accepted = dated(1, T0)
+        for name, meta, expected in (("demo-m", {"project": "demo", "kind": "mutation"}, "history unverifiable"),
+                                     ("other-m", {"project": "other", "kind": "mutation"}, None),
+                                     ("demo-u", {"project": "demo", "kind": "unit"}, None)):
+            with self.subTest(name=name):
+                self.runs = Runs(self)
+                run_dir = self.with_meta(self.finished_run(name, T0 + 10, [numbered(1, "Killed")]), **meta)
+                (run_dir / "plan.json").write_text("{")  # its fingerprints cannot be read without its context
+                self.assertEqual(self.marks(accepted), {accepted["id"]: expected} if expected else {})
+                (run_dir / "plan.json").unlink()  # nor without the plan at all
+                self.assertEqual(self.marks(accepted), {accepted["id"]: expected} if expected else {})
+
+    def test_a_state_or_report_of_another_form_is_the_candidate_s_own_error(self):
+        accepted = dated(1, T0)
+        cases = [("a list", lambda d: (d / "state.json").write_text("[]")),
+                 ("missing", lambda d: (d / "state.json").unlink()),
+                 ("a time of text", lambda d: store.write_json(d / "state.json", {"status": "finished",
+                                                                                 "finished": "soon"})),
+                 ("an infinite time", lambda d: (d / "state.json").write_text(
+                     '{"status": "finished", "finished": 1e999}')),
+                 ("a report of null", lambda d: (d / "report.json").write_text("null"))]
+        for name, spoil in cases:
+            with self.subTest(name=name):
+                self.runs = Runs(self)
+                run_dir = self.finished_run("demo-x", T0 + 10, [numbered(3, "Survived")])
+                spoil(run_dir)
+                if (run_dir / "state.json").exists():
+                    os.utime(run_dir / "state.json", (T0 + 20, T0 + 20))
+                self.finished_run("demo-k", T0 + 30, [numbered(2, "Killed")])  # read whatever the other is
+                found = self.marks(accepted, dated(2, T0))
+                self.assertEqual(found[accepted["id"]], "history unverifiable")
+                self.assertEqual(found[dated(2, T0)["id"]], ("killed", "demo-k"))
+        self.runs = Runs(self)  # the control: a broken state whose mtime is before the entry is no evidence
+        run_dir = self.finished_run("demo-x", T0 - 10, [numbered(3, "Survived")])
+        (run_dir / "state.json").write_text("[]")
+        os.utime(run_dir / "state.json", (T0 - 10, T0 - 10))
+        self.assertEqual(self.marks(accepted), {})
 
     def test_another_project_or_kind_is_no_evidence(self):
         accepted = dated(1, T0)
@@ -817,6 +863,30 @@ class GroupHistoryTest(HistoryCase):
         self.group("demo-g", [("finished", [numbered(1, "Killed")], T0 - 30),
                               ("finished", [numbered(2, "Survived")], T0 - 10)])
         self.assertEqual(self.marks(accepted), {})
+
+    def test_a_part_without_a_readable_report_keeps_the_kill_of_the_other(self):
+        killed, other = dated(1, T0), dated(5, T0)
+        self.group("demo-g", [("finished", [numbered(1, "Killed")], T0 + 20),
+                              ("finished", [numbered(2, "Survived")], T0 + 30)])
+        (self.runs.config.runs_dir / "demo-g-p2" / "report.json").unlink()
+        self.assertEqual(self.marks(killed, other), {killed["id"]: ("killed", "demo-g"),
+                                                     other["id"]: "history unverifiable"})
+
+    def test_a_part_whose_state_is_broken_counts_by_its_mtime(self):
+        accepted = dated(1, T0)
+        self.group("demo-g", [("finished", [numbered(1, "Killed")], T0 + 20),
+                              ("finished", [numbered(2, "Survived")], T0 + 30)])
+        state = self.runs.config.runs_dir / "demo-g-p2" / "state.json"
+        state.write_text("[]")
+        os.utime(state, (T0 + 40, T0 + 40))
+        self.assertEqual(self.marks(accepted), {accepted["id"]: ("killed", "demo-g")})
+        # the control: a group whose broken part's mtime and other part both come before the entry is no evidence
+        self.group("demo-h", [("finished", [numbered(1, "Killed")], T0 - 50),
+                              ("finished", [numbered(2, "Survived")], T0 - 30)])
+        hstate = self.runs.config.runs_dir / "demo-h-p2" / "state.json"
+        hstate.write_text("[]")
+        os.utime(hstate, (T0 - 40, T0 - 40))
+        self.assertEqual(self.marks(accepted), {accepted["id"]: ("killed", "demo-g")})
 
     def test_the_parts_of_a_group_not_finished_are_no_evidence(self):
         accepted = dated(1, T0)

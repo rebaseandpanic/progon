@@ -382,8 +382,10 @@ included) would share them; a fingerprint another mutant shares, `Ignored` or no
     longer as it was taken: look at why it timed out there.
   - Either way, if it still is a survivor to accept, `--drop` the entry and `accept` it again (a new date).
   - `history unverifiable`: a later run has mutants of its file without fingerprints (a tool or an older progon that
-    gives none), or its report or state cannot be read, so whether one killed it is not known. Review it once more; if the reason still holds, `--drop` the
-    entry and `accept` it again: runs before the new date no longer count.
+    gives none), or its plan, state or report cannot be read, so whether one killed it is not known. Review it once
+    more; if the reason still holds, `--drop` the entry and `accept` it again: runs before the new date no longer
+    count. When the mark comes from a broken run in the local history, repairing that run or removing its directory
+    also takes the mark away.
 - The command is refused as a whole, nothing written, each refused argument named with its code
   (client/docs/model.md, "Accepting survivors"): an unknown or repeated handle; a mutant that is not `Survived`
   (`NoCoverage` included), has no full fingerprint, or shares it with another mutant of the run; no reason; a run
