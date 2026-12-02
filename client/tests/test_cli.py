@@ -2370,7 +2370,9 @@ class AcceptRefusalTest(AcceptCase):
         os.symlink(elsewhere, self.repo / "linked" / "accepted")
         self.runs.run("demo-linked", "finished", [self.mutant(1)], self.context(profile=str(linked)))
         handle = self.handle("demo-linked", "demo-linked", 1)
-        self.refused(["demo-linked", handle, "--reason", "x"], [("profile", "outside-repository")])
+        err = self.refused(["demo-linked", handle, "--reason", "x"], [("profile", "outside-repository")])
+        [why] = [line for line in err.splitlines() if line.startswith("  profile: outside-repository: ")]
+        self.assertIn(os.path.join("linked", "accepted"), why)  # the why names the link
         self.assertEqual(list(elsewhere.iterdir()), [])
 
     def test_a_project_of_the_stored_context_that_is_no_file_name(self):
