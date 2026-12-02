@@ -844,6 +844,12 @@ class RunHistoryTest(HistoryCase):
         broken = self.finished_run("demo-b", T0 + 10, [numbered(1, "Killed")])
         (broken / "plan.json").write_text("{")
         self.assertEqual(self.marks(accepted), {})  # not known to be of the project: no evidence, no failure
+        # nor is a run whose plan cannot be read and whose report has no meta object: passed over, the rest read
+        bare = self.finished_run("demo-c", T0 + 15, [numbered(1, "Killed")])
+        (bare / "plan.json").write_text("{")
+        report = model.read_report(bare / "report.json")
+        del report["meta"]
+        model.write_report(bare / "report.json", report)
         gone = self.finished_run("demo-g", T0 + 20, [numbered(2, "Killed")])
         real = store.read_json
 
