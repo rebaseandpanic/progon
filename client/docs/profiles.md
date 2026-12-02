@@ -1047,7 +1047,8 @@ A mutation kind runs one mutation tool and reads its report into the model
 failed stage, no timeout, no failed test) and needs at least one measured mutant
 (`Killed`, `Survived` or `Timeout`), else it is `NOT GREEN (no mutant measured)`,
 exit 1. Survivors do not change the exit code: they are listed (`progon show <run>
---survived`), and no score threshold is applied. Live progress is
+--survived`; of a finished run each with its handle, the accepted ones hidden, `--all` lists them too), and no score
+threshold is applied. Live progress is
 `mutation: <done>/<total> mutants, <n> survived, ~<time> left`.
 
 An accepted survivor's entry (`progon accept`, "Accepting survivors" in `project-setup.md`) that matches no mutant

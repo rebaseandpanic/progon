@@ -130,7 +130,8 @@ A failed test adds one line, `FAIL <suite> <test>: <first assertion line>`, and
   data's completeness and the cause of death, never green while data is missing; a mutant whose tests are proven to have died of a signal
   is not counted as killed, and kills no evidence binds to a mutant are flagged
 - Accepted survivors: `progon accept <run> <handle>... --reason "..."` records a survivor no test can or should
-  kill in `.progon/accepted/<project>.json`, reviewed in git
+  kill in `.progon/accepted/<project>.json`, reviewed in git; `progon show <run> --survived` of a finished run lists
+  each survivor to review with that handle and hides the accepted ones, until a later run kills or times one out
 - `--baseline-without fix.patch`: proves the new tests fail without the fix
 - Profile and targets checked before any VM is used (`progon check`)
 - Fixtures (databases, queues, stubs) and `docker` / `docker compose` / `docker build` inside the run through a per-grant Docker broker

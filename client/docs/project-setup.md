@@ -371,9 +371,11 @@ included) would share them; a fingerprint another mutant shares, `Ignored` or no
 - An accepted survivor comes back to review, marked, when a later run says the decision may not hold. Only this
   machine's local history of runs counts (runs and whole finished groups of the project and kind that finished in a
   second after the entry's date, which has whole seconds):
-  - `killed <run>` / `timeout <run>`: that run measured the same mutant `Killed` or `Timeout`, so a test can kill it.
-    Look at what killed it there; it is no longer a survivor to accept as it was. If it still is one, `--drop` the
-    entry and `accept` it again (a new date).
+  - `killed <run>`: that run's tests killed the same mutant, so a test can kill it. Look at what killed it there; it
+    is no longer a survivor to accept as it was.
+  - `timeout <run>`: that run's tests ran out of time on the same mutant. That is no kill, but the decision is no
+    longer as it was taken: look at why it timed out there.
+  - Either way, if it still is a survivor to accept, `--drop` the entry and `accept` it again (a new date).
   - `history unverifiable`: a later run has mutants of its file without fingerprints (a tool or an older progon that
     gives none), or its report or state cannot be read, so whether one killed it is not known. Review it once more; if the reason still holds, `--drop` the
     entry and `accept` it again: runs before the new date no longer count.
