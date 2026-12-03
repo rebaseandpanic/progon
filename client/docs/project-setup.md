@@ -286,7 +286,9 @@ process that loads the mutated assembly, Stryker.NET marks the later tests Dubio
 the mutants tested so far when the image has `curl`, the tool is dotnet-stryker 4.16.0 or 5.2.0 and the project sets
 no reporters of its own (progon reads its HTML report's live events); otherwise one line says why not.
 mutmut with `--since` selects the mutants of the changed functions and methods (`options.since_granularity =
-"file"`: of the changed files), never lines; give no targets with it. A mutmut run killed for memory (OOM): set
+"file"`: of the changed files), never lines; give no targets with it. The live counter and estimate of a mutmut run with
+name patterns count only the mutants they select (without a `wrapper`; "mutmut, the live counter" in `progon help
+profiles`). A mutmut run killed for memory (OOM): set
 `process_isolation = "forkserver"` and `forkserver_warmup = "none"` in the project's mutmut config (`[tool.mutmut]`
 in `pyproject.toml`), and narrow it with `only_mutate` and `pytest_add_cli_args_test_selection`. A mutant killed for
 memory shows as `RuntimeError`, counted in `not measured` (`progon show <run> --errors`). Details: "mutmut,

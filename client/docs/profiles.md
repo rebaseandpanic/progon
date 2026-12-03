@@ -1358,11 +1358,15 @@ Notes per tool:
   and the run is "no mutant measured" with that reason (only that assertion with exit 1: a wrapper's 70/71 or another
   failure stays). With `--split` each pattern is a unit.
 - mutmut, the live counter: mutmut's own `done/total` counts every mutant it generated in the package, also those a
-  run with name patterns (targets, `--since`, a `--split` part) leaves out. For such a run the runner counts, once
-  mutmut has generated its mutants (its first counter line), the mutants the patterns select in mutmut's per-file data
-  (`mutants/**/*.meta`, matched as mutmut matches them), and `progon status` shows `mutants: N/<selected>` and the
-  estimate from it. When that count cannot be made (no `.meta`, the image's `python` fails) or is below N, the
-  counter keeps mutmut's total.
+  run with name patterns (targets, `--since`, a `--split` part, a pattern in `args`) does not measure. Once mutmut has
+  generated its mutants (its first counter line), the runner asks mutmut's own code, with the image's `python`, what
+  `mutmut run` measures: the patterns its `run` command parses from the run's arguments, and the mutants its selection
+  takes from its per-file data (the files it mutates, in its mutants directory). From then on `progon status` and the
+  live lines count done, survived and the total over those mutants (what mutmut counts outside them is left out), and
+  the estimate follows. The counter stays mutmut's own when the run has no pattern, with a `wrapper` (it may start
+  mutmut in another directory, whose data the runner would not see), when the count cannot be made (mutmut's code
+  cannot be imported, its data stays unreadable, the patterns select nothing), or from the first line where the
+  counts do not fit mutmut's (a count below zero, done above the selection).
 - mutmut, a run that dies before `mutmut results`: progon declares mutmut's per-file data
   (`repo/<workdir>/mutants/**/*.meta`) for the results archive and reads each mutant's exit code there, as mutmut
   3.8.1 and 3.9.0 map them; a mutant not checked is `Pending`, `result lost` (nothing shows its attempt did not

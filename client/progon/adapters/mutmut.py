@@ -201,7 +201,8 @@ class MutmutAdapter(MutationAdapter):
     def test_fragment(self, profile, selection, ctx):
         from .mutation import workers
         report = ctx.report_dir
-        argv = ["mutmut", "run", "--max-children", workers(profile)] + profile.options["args"] + selection["targets"]
+        arguments = ["--max-children", workers(profile)] + profile.options["args"] + selection["targets"]
+        argv = ["mutmut", "run"] + arguments
         if profile.options["wrapper"]:
             argv = list(profile.options["wrapper"]) + ["--"] + argv  # the wrapper launches the unchanged tool
         helper = resource_text("mutmut_locate.py")
@@ -216,7 +217,7 @@ class MutmutAdapter(MutationAdapter):
             'case "$progon_mm_version" in %s) printf \'enabled\\n\' > "%s" ;;' % ("|".join(SUPPORTED_VERSIONS), channel),
             "  *) printf 'disabled: mutmut %%s is not a version whose .meta progon reads (%s)\\n' "
             '"${progon_mm_version:-of an unknown version}" > "%s" ;; esac' % (", ".join(SUPPORTED_VERSIONS), channel),
-        ] + self._selected_count(profile, selection) + [
+        ] + self._selected_count(profile, arguments) + [
             # mutmut redraws its counter with carriage returns; one line per redraw for the filter.
             tool_pipeline(argv, ctx, report + "/" + STREAM, filters=["tr '\\r' '\\n'"]),
         ] + ([
@@ -238,22 +239,23 @@ class MutmutAdapter(MutationAdapter):
         ])
 
     @staticmethod
-    def _selected_count(profile, selection):
-        """For a run with patterns: the command the progress filter runs once, at mutmut's first counter, for the
-        number of mutants the patterns select (mutmut's own total counts every mutant it generated), exported as
-        SELECTED_COUNT_ENV. Without patterns mutmut measures every mutant, and its total is that."""
-        if not selection["targets"]:
+    def _selected_count(profile, arguments):
+        """The command the progress filter runs once, at mutmut's first counter, for what that counter counts outside
+        the mutants `mutmut run <arguments>` measures (mutmut_selected.py), exported as SELECTED_COUNT_ENV. None
+        with a wrapper: it may start mutmut in another directory than the filter's, whose data would not be the
+        run's; the counter stays mutmut's."""
+        if profile.options["wrapper"]:
             return []
         return [
             "cat > \"$W/mutmut_selected.py\" <<'PROGON_PY_EOF'",
             resource_text("mutmut_selected.py").rstrip("\n"),
             "PROGON_PY_EOF",
-            "cat > \"$W/mutmut-targets.json\" <<'PROGON_JSON_EOF'",
-            json.dumps(selection["targets"]),  # one line, ASCII only
+            "cat > \"$W/mutmut-run-arguments.json\" <<'PROGON_JSON_EOF'",
+            json.dumps(arguments),  # one line, ASCII only
             "PROGON_JSON_EOF",
             "cat > \"$W/mutmut-selected.sh\" <<'PROGON_SH_EOF'",
             'here=$(dirname "$0")',
-            'exec %s "$here/mutmut_selected.py" "$here/mutmut-targets.json"' % quote([profile.options["python"]]),
+            'exec %s "$here/mutmut_selected.py" "$here/mutmut-run-arguments.json"' % quote([profile.options["python"]]),
             "PROGON_SH_EOF",
             'export %s="$W/mutmut-selected.sh"' % SELECTED_COUNT_ENV,
         ]

@@ -5,18 +5,19 @@ Fixtures are real mutmut 3.8.1 runs over tests/samples/python-mutation (pytest 8
 - `mutmut-since-nothing/`: `--since HEAD~1` after a commit that only added a test (its patterns match no mutant).
 """
 
+import fnmatch
 import json
 import os
 import shutil
 import subprocess
 import tempfile
 import textwrap
-import threading
 import unittest
 from pathlib import Path
 
 from progon.adapters.base import TestContext
 from progon.adapters.mutmut import MutmutAdapter, function_spans, mutant_module
+from progon.live import ProgressPrinter
 from progon.script import PROGON_TOOL, _progress_function
 from progon.since import compute
 from progon.errors import NothingToMutate, ProgonError, UsageError
@@ -282,66 +283,249 @@ class RunnerExitTest(unittest.TestCase):
                 self.assertEqual(self.exit_of(output, code, since, wrapper), str(code))
 
 
+def counter_line(done, total, survived):
+    """A counter line as mutmut 3.8.1 to 3.10.0 prints it (`print_stats`; real ones in mutmut-since/stream.log)."""
+    return ("⠸ %d/%d  \U0001f389 0 \U0001fae5 0  ⏰ 0  \U0001f914 0  \U0001f641 %d  \U0001f507 0  "
+            "\U0001f9d9 0" % (done, total, survived))
+
+
+@unittest.skipUnless(shutil.which("sh") and shutil.which("awk"), "sh or awk is not installed here")
+class CounterFilterTest(unittest.TestCase):
+    """mutmut_progress.awk with a stand-in for mutmut_selected.py in PROGON_MUTMUT_SELECTED that answers
+    `<selected> <done outside> <survived outside>`: mutants.tsv after each counter line, read while the filter runs."""
+
+    def states(self, answer, counters, exit_code=0):
+        """mutants.tsv after each of `counters` ((done, total, survived) lines), and how often the stand-in ran;
+        `answer` None: no PROGON_MUTMUT_SELECTED."""
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        env = dict(os.environ)
+        env.pop("PROGON_MUTMUT_SELECTED", None)
+        if answer is not None:
+            (directory / "selected.sh").write_text("printf 'call\\n' >> '%s'\nprintf '%%s\\n' '%s'\nexit %d\n"
+                                                   % (directory / "calls", answer, exit_code))
+            env["PROGON_MUTMUT_SELECTED"] = str(directory / "selected.sh")
+        script = "\n".join(["set -u", "P=%s" % directory, "W=%s" % directory]
+                           + _progress_function(MutmutAdapter()) + ["progon_progress"])
+        process = subprocess.Popen(["sh", "-c", script], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env)
+        self.addCleanup(process.kill)
+        states = []
+        for number, (done, total, survived) in enumerate(counters):
+            # a line after the counter, echoed only once the filter is done with the counter line
+            marker = "sync %d\n" % number
+            process.stdin.write((counter_line(done, total, survived) + "\n" + marker).encode())
+            process.stdin.flush()
+            while True:
+                echoed = process.stdout.readline().decode()
+                if echoed == marker:
+                    break
+                self.assertNotEqual(echoed, "", "the filter ended before it echoed %r" % marker)
+            states.append((directory / "mutants.tsv").read_text())
+        process.stdin.close()
+        process.wait(timeout=60)
+        calls = directory / "calls"
+        return states, len(calls.read_text().splitlines()) if calls.exists() else 0
+
+    def test_every_counter_line_counts_the_selected_mutants(self):
+        states, calls = self.states("9 0 0", [(1, 13, 0), (4, 13, 1)])
+        self.assertEqual(states, ["1\t9\t0\n", "4\t9\t1\n"])
+        self.assertEqual(calls, 1)  # once, at the first counter line
+        lines = []
+        printer = ProgressPrinter(lines.append, interval=0)
+        printer.update({"progon/mutants.tsv": states[0]}, now=100)
+        printer.update({"progon/mutants.tsv": states[1]}, now=160)
+        # 3 mutants in 60 s, 5 of the 9 left: 100 s
+        self.assertEqual(lines[-1], "mutation: 4/9 mutants, 1 survived, ~2m left")
+
+    def test_done_and_survived_outside_the_selection_are_left_out(self):
+        # 4 mutants outside the patterns had an exit code before the run (1 of them survived): mutmut counts them
+        states, _ = self.states("9 4 1", [(6, 13, 2)])
+        self.assertEqual(states, ["2\t9\t1\n"])
+
+    def test_without_a_count_the_counter_stays_mutmut_s(self):
+        cases = {"no command (a wrapper)": (None, 0), "the command fails": ("", 1), "a selection of none": ("0 0 0", 0),
+                 "not three numbers": ("9", 0)}
+        for name, (answer, code) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.states(answer, [(1, 13, 0)], code)[0], ["1\t13\t0\n"])
+
+    def test_a_count_the_counter_passes_gives_way_to_mutmut_s_for_the_rest(self):
+        states, _ = self.states("2 0 0", [(1, 13, 0), (3, 13, 0), (2, 13, 0)])
+        self.assertEqual(states, ["1\t2\t0\n", "3\t13\t0\n", "2\t13\t0\n"])
+
+
+class FakeData:
+    def __init__(self, path, codes):
+        self.path, self.exit_code_by_key = path, codes
+
+
+class FakeMutmut:
+    """mutmut's functions for `counts`: patterns are the arguments as given; `collect` selects as mutmut does (equality
+    or fnmatch) and fails with a decoding error `unreadable` times first."""
+
+    def __init__(self, by_path, unreadable=0):
+        self.by_path, self.unreadable, self.collected = by_path, unreadable, 0
+
+    def patterns(self, arguments):
+        return list(arguments)
+
+    def collect(self, patterns):
+        self.collected += 1
+        if self.unreadable:
+            self.unreadable -= 1
+            raise json.JSONDecodeError("Expecting value", "", 0)
+        return ([(data, key, code) for data in self.by_path.values() if isinstance(data.exit_code_by_key, dict)
+                 for key, code in data.exit_code_by_key.items()
+                 if key in patterns or any(fnmatch.fnmatch(key, p) for p in patterns)], self.by_path)
+
+    def survived(self, code):
+        return int(code == 0)
+
+
+class SelectedCountsTest(unittest.TestCase):
+    """mutmut_selected.counts: the selection's size and what mutmut's counter counts outside it."""
+
+    def by_path(self):
+        return {"calc/core.py": FakeData("calc/core.py", {"calc.core.x_sign__mutmut_1": None,
+                                                          "calc.core.x_sign__mutmut_2": 1,
+                                                          "calc.core.x_clamp__mutmut_1": 0,
+                                                          "calc.core.x_clamp__mutmut_2": None}),
+                "calc/sub/deep.py": FakeData("calc/sub/deep.py", {"calc.sub.deep.x_f__mutmut_1": 0,
+                                                                  "calc.sub.deep.x_g__mutmut_1": 1})}
+
+    def test_two_files_and_overlapping_patterns(self):
+        from progon.adapters.mutmut_selected import counts
+        patterns = ["calc.core.x_sign*", "calc.sub.deep.x_f*", "calc.*.x_f*"]
+        # selected: both x_sign and x_f (named twice); outside with a code: x_clamp 1 (survived), x_g 1
+        self.assertEqual(counts(patterns, FakeMutmut(self.by_path())), (3, 2, 1))
+
+    def test_what_cannot_be_counted(self):
+        from progon.adapters.mutmut_selected import NoCount, counts
+        wrong = dict(self.by_path(), **{"calc/bad.py": FakeData("calc/bad.py", [])})
+        cases = {"no patterns": ([], self.by_path()), "patterns selecting nothing": (["other.*"], self.by_path()),
+                 "exit_code_by_key that is no mapping": (["calc.core.x_sign*"], wrong)}
+        for name, (patterns, by_path) in cases.items():
+            with self.subTest(name):
+                with self.assertRaises(NoCount):
+                    counts(patterns, FakeMutmut(by_path), sleep=lambda seconds: None)
+
+    def test_data_read_while_mutmut_rewrites_it_is_read_again(self):
+        from progon.adapters.mutmut_selected import ATTEMPTS, NoCount, PAUSE, counts
+        pauses = []
+        fake = FakeMutmut(self.by_path(), unreadable=2)
+        self.assertEqual(counts(["calc.core.x_sign*"], fake, sleep=pauses.append), (2, 3, 2))
+        self.assertEqual((pauses, fake.collected), ([PAUSE, PAUSE], 3))
+        never = FakeMutmut(self.by_path(), unreadable=ATTEMPTS + 1)
+        with self.assertRaises(NoCount):
+            counts(["calc.core.x_sign*"], never, sleep=lambda seconds: None)
+        self.assertEqual(never.collected, ATTEMPTS)
+
+
+# A `mutmut` package with what mutmut_selected.py uses of mutmut 3.8.1 to 3.10.0: `run.make_context(...).params`
+# (click's parse: `--max-children` takes a value, every other argument is a name pattern),
+# `collect_source_file_mutation_data` over mutants/**/*.meta (with its assertion when nothing matches) and
+# `stats.status_by_exit_code`.
+FAKE_MUTMUT_MAIN = '''
+import fnmatch, json
+from pathlib import Path
+
+class _Context:
+    def __init__(self, params):
+        self.params = params
+
+class _Run:
+    def make_context(self, name, args):
+        args, names = list(args), []
+        while args:
+            argument = args.pop(0)
+            if argument == "--max-children":
+                args.pop(0)
+            else:
+                names.append(argument)
+        return _Context({"mutant_names": tuple(names), "max_children": None})
+
+run = _Run()
+
+class _Data:
+    pass
+
+def collect_source_file_mutation_data(*, mutant_names):
+    by_path = {}
+    for meta in sorted(Path("mutants").rglob("*.meta")):
+        data = _Data()
+        data.path = str(meta)
+        data.exit_code_by_key = json.loads(meta.read_text())["exit_code_by_key"]
+        by_path[data.path] = data
+    mutants = [(d, k, v) for d in by_path.values() for k, v in d.exit_code_by_key.items()]
+    if mutant_names:
+        mutants = [(d, k, v) for d, k, v in mutants
+                   if k in mutant_names or any(fnmatch.fnmatch(k, n) for n in mutant_names)]
+        assert mutants, "Filtered for specific mutants, but nothing matches"
+    return mutants, by_path
+'''
+FAKE_MUTMUT_STATS = '''
+from collections import defaultdict
+status_by_exit_code = defaultdict(lambda: "suspicious", {1: "killed", 0: "survived", None: "not checked"})
+'''
+
+
 @unittest.skipUnless(shutil.which("sh") and shutil.which("awk") and shutil.which("python3"),
                      "sh, awk or python3 is not installed here")
-class SelectedCounterTest(unittest.TestCase):
-    """The live counter of a run with patterns counts the mutants the patterns select, not every mutant mutmut made.
-
-    The real `mutmut-since` run selected `calc.core.x_sign__mutmut_*`: mutmut's counter ends at `9/13` (13 mutants of
-    calc/core.py), and `mutmut results --all true` lists 9 x_sign mutants measured and the 4 others not checked. The
-    stub `mutmut` prints that run's output over a mutants/ whose .meta holds the keys that listing names."""
+class SelectedCounterRunTest(unittest.TestCase):
+    """The generated fragment in sh, with a stub `mutmut` that prints the real `mutmut-since` run's output and a
+    `mutmut` package (FAKE_MUTMUT_MAIN) over a mutants/ whose .meta holds the keys of that run's `mutmut results --all
+    true`: it selected `calc.core.x_sign__mutmut_*`, measured its 9 mutants (6 survived), and its counter ends at
+    `9/13`, the 4 other mutants of calc/core.py not checked."""
 
     PATTERNS = ["calc.core.x_sign__mutmut_*"]
 
-    def counter(self, targets, meta=True):
+    def counter(self, targets, args=(), wrapper=False):
         directory = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, directory)
-        for name in ("W", "P", "report", "bin"):
-            (directory / name).mkdir()
+        for name in ("W", "P", "report", "bin", "lib/mutmut"):
+            (directory / name).mkdir(parents=True)
         (directory / "bin" / "mutmut").write_text(STUB)
         os.chmod(directory / "bin" / "mutmut", 0o755)
-        if meta:
-            names = [line.strip().rpartition(": ")[0]
-                     for line in (FIXTURES / "mutmut-since" / "results.txt").read_text().splitlines()]
-            (directory / "mutants" / "calc").mkdir(parents=True)
-            (directory / "mutants" / "calc" / "core.py.meta").write_text(
-                json.dumps({"exit_code_by_key": dict.fromkeys(names)}))
+        (directory / "lib" / "mutmut" / "__init__.py").write_text("")
+        (directory / "lib" / "mutmut" / "__main__.py").write_text(FAKE_MUTMUT_MAIN)
+        (directory / "lib" / "mutmut" / "stats.py").write_text(FAKE_MUTMUT_STATS)
+        names = [line.strip().rpartition(": ")[0]
+                 for line in (FIXTURES / "mutmut-since" / "results.txt").read_text().splitlines()]
+        (directory / "mutants" / "calc").mkdir(parents=True)
+        (directory / "mutants" / "calc" / "core.py.meta").write_text(
+            json.dumps({"exit_code_by_key": dict.fromkeys(names)}))
+        options = ['args = %s' % json.dumps(list(args))]
+        if wrapper:
+            options.append('wrapper = ["sh", "-c", "shift; \\"$@\\"", "guard"]')
         path = directory / "sample.toml"
-        path.write_text(textwrap.dedent(PROFILE % ("", "")))
+        path.write_text(textwrap.dedent(PROFILE % ("broker = true" if wrapper else "", "")) +
+                        "[kind.mutation.options]\n" + "\n".join(options) + "\n")
         profile = load_profile(path, "mutation")
-        selection = {"targets": targets}
         ctx = TestContext(str(directory), str(directory / "report"), str(directory / "exit"), str(directory / "W"),
                           str(directory), 1, repo_dir=str(directory))
         script = "\n".join(["set -u", "W=%s" % (directory / "W"), "P=%s" % (directory / "P")]
                            + _progress_function(MutmutAdapter()) + PROGON_TOOL
-                           + [MutmutAdapter().test_fragment(profile, selection, ctx)])
+                           + [MutmutAdapter().test_fragment(profile, {"targets": targets}, ctx)])
         output = (FIXTURES / "mutmut-since" / "stream.log").read_text()
         env = dict(os.environ, PATH="%s:%s" % (directory / "bin", os.environ.get("PATH", "")), STUB_OUTPUT=output,
-                   STUB_EXIT="0", HOME=str(directory))
+                   STUB_EXIT="0", HOME=str(directory), PYTHONPATH=str(directory / "lib"))
         subprocess.run(["sh", "-c", script], env=env, cwd=directory, capture_output=True, check=True, timeout=60)
         return (directory / "P" / "mutants.tsv").read_text()
 
     def test_the_total_is_the_selected_mutants(self):
-        self.assertEqual(self.counter(self.PATTERNS), "9\t9\t6\n")
-
-    def test_mutmut_total_stays_without_patterns_or_a_count(self):
-        cases = {"no patterns: mutmut measures every mutant it made": ([], True),
-                 "the selected mutants cannot be counted (no .meta)": (self.PATTERNS, False)}
-        for name, (targets, meta) in cases.items():
+        cases = {"patterns as targets": (self.PATTERNS, ()),
+                 "a pattern in the profile's args": ([], self.PATTERNS)}
+        for name, (targets, args) in cases.items():
             with self.subTest(name):
-                self.assertEqual(self.counter(targets, meta), "9\t13\t6\n")
+                self.assertEqual(self.counter(targets, args), "9\t9\t6\n")
 
-    def test_a_meta_file_read_while_mutmut_rewrites_it_is_read_again(self):
-        from progon.adapters.mutmut_selected import selected
-        directory = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, directory)
-        meta = directory / "core.py.meta"
-        whole = json.dumps({"exit_code_by_key": {"calc.core.x_sign__mutmut_1": None, "calc.core.x_clamp__mutmut_1": 1}})
-        meta.write_text(whole[:len(whole) // 2])  # cut, as mutmut leaves it mid-write
-        writer = threading.Timer(0.5, meta.write_text, [whole])
-        writer.start()
-        self.addCleanup(writer.cancel)
-        self.assertEqual(selected(self.PATTERNS, directory), 1)
+    def test_mutmut_s_total_stays_where_the_selection_is_not_counted(self):
+        cases = {"no patterns: mutmut measures every mutant it made": ([], False),
+                 "patterns that select nothing": (["calc.other.*"], False),
+                 "a wrapper, which may start mutmut in another directory": (self.PATTERNS, True)}
+        for name, (targets, wrapper) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.counter(targets, wrapper=wrapper), "9\t13\t6\n")
 
 
 if __name__ == "__main__":
