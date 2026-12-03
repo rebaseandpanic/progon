@@ -8,10 +8,12 @@ Fixtures are real mutmut 3.8.1 runs over tests/samples/python-mutation (pytest 8
 import fnmatch
 import json
 import os
+import select
 import shutil
 import subprocess
 import tempfile
 import textwrap
+import time
 import unittest
 from pathlib import Path
 
@@ -294,6 +296,8 @@ class CounterFilterTest(unittest.TestCase):
     """mutmut_progress.awk with a stand-in for mutmut_selected.py in PROGON_MUTMUT_SELECTED that answers
     `<selected> <done outside> <survived outside>`: mutants.tsv after each counter line, read while the filter runs."""
 
+    MARKER_SECONDS = 30  # how long a marker may take to come back before the filter counts as stuck (it is killed)
+
     def states(self, answer, counters, exit_code=0):
         """mutants.tsv after each of `counters` ((done, total, survived) lines), and the arguments of each run of the
         stand-in; `answer` None: no PROGON_MUTMUT_SELECTED."""
@@ -312,19 +316,41 @@ class CounterFilterTest(unittest.TestCase):
         states = []
         for number, (done, total, survived) in enumerate(counters):
             # a line after the counter, echoed only once the filter is done with the counter line
-            marker = "sync %d\n" % number
-            process.stdin.write((counter_line(done, total, survived) + "\n" + marker).encode())
+            marker = ("sync %d\n" % number).encode()
+            process.stdin.write(counter_line(done, total, survived).encode() + b"\n" + marker)
             process.stdin.flush()
-            while True:
-                echoed = process.stdout.readline().decode()
-                if echoed == marker:
-                    break
-                self.assertNotEqual(echoed, "", "the filter ended before it echoed %r" % marker)
+            self.wait_for(process, marker)
             states.append((directory / "mutants.tsv").read_text())
         process.stdin.close()
         process.wait(timeout=60)
         calls = directory / "calls"
         return states, calls.read_text().splitlines() if calls.exists() else []
+
+    def wait_for(self, process, marker):
+        """Read the filter's output up to the line `marker`; a filter that holds it back past MARKER_SECONDS (its
+        output buffered) or ends first fails the test, killed."""
+        deadline, seen = time.monotonic() + self.MARKER_SECONDS, b""
+        descriptor = process.stdout.fileno()
+        while not (seen.startswith(marker) or b"\n" + marker in seen):
+            left = deadline - time.monotonic()
+            ready = select.select([descriptor], [], [], max(0, left))[0] if left > 0 else []
+            chunk = os.read(descriptor, 4096) if ready else b""
+            if not chunk:
+                process.kill()
+                self.fail("the filter %s before it echoed %r" % ("ended" if ready else "held its output back", marker))
+            seen += chunk
+
+    def test_a_filter_that_holds_its_output_back_fails_in_time_and_is_killed(self):
+        process = subprocess.Popen(["sh", "-c", "cat > /dev/null"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        self.addCleanup(process.stdin.close)
+        self.addCleanup(process.stdout.close)
+        self.addCleanup(process.kill)
+        self.MARKER_SECONDS = 0.5
+        started = time.monotonic()
+        with self.assertRaises(self.failureException):
+            self.wait_for(process, b"sync 0\n")
+        self.assertLess(time.monotonic() - started, 10)
+        self.assertEqual(process.wait(timeout=10), -9)
 
     def test_every_counter_line_counts_the_selected_mutants(self):
         states, calls = self.states("9 0 0", [(1, 13, 0), (4, 13, 1)])
