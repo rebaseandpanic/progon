@@ -6,7 +6,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
-### Unreleased
+### 0.15.0 - 2026-12-03
 
 - Fixed: a broker refusal names its details from a server that keeps them, in `show --infra` and in the reason of a run `broker_refusal = "fail"` stops (`budget_exceeded`: the used, requested and limit CPU and memory), on one line: what is not printable in their names and values (line breaks, control characters, bytes that were not UTF-8) is shown as a space, the diagnostics keep them as they came; the reason stays within 300 characters by shortening the message first, and is cut at its end only when the details alone do not fit (`show --infra` is not shortened); `report.json` `meta.broker.first`/`latest` carry `details` (client/docs/model.md) (progon-105)
 - Fixed: mutmut `--since` from a source below the top of its git tree (`root` in a subdirectory of the repository) reads the base of a file's removed lines again: it no longer selects every function of the file with the note `cannot be parsed here (ProgonError)` (progon-106)
@@ -196,7 +196,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ## Server
 
-### Unreleased
+### 0.9.0 - 2026-12-03
 
 - Fixed: a `broker_refusal` diagnostics event keeps the refusal's `details` (e.g. `budget_exceeded` with `used_cpu`, `used_memory_bytes`, `requested_cpu`, `requested_memory_bytes`, `limit_cpu`, `limit_memory_bytes`), which only the Docker client got before; kept while their compact JSON is at most 1000 characters (protocol 1, additive) (progon-105)
 
