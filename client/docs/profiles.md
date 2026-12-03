@@ -245,8 +245,8 @@ listed (`broker refused N request(s) ...`) and the run goes on to its own verdic
 message of the latest refusal of each code, e.g. `image_build_failed 503, latest: POST /build: Image build
 failed: <the build's error>` for a `docker build` through the broker that failed, followed by the refusal's details
 in parentheses when the server keeps them (`budget_exceeded`: `(limit_cpu=2.0, limit_memory_bytes=..., requested_cpu=...,
-requested_memory_bytes=..., used_cpu=..., used_memory_bytes=...)`); the stop's reason ends with them too, the message
-shortened first when the reason would pass 300 characters. Code under test that
+requested_memory_bytes=..., used_cpu=..., used_memory_bytes=...)`); the stop's reason ends with them too, at most 300
+characters: the message is shortened first, and the details are cut at their end only when they alone do not fit. Code under test that
 retries a refused request then keeps the run going until `timeout_seconds`. With
 `broker_refusal = "fail"` the first refusal stops the run, as `progon cancel` does (the grant is
 released), and the verdict is an infrastructure failure, exit 2:
