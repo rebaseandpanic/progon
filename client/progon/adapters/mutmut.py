@@ -606,9 +606,11 @@ def initial_failures(text):
 
 
 def since_module_git_show(profile, base, path):
-    """The text of `path` (repository-relative) at commit `base` of the profile's one source."""
+    """The text of `path` (relative to the source's directory, as `--since` names files) at commit `base` of the
+    profile's one source. `./` makes git read the path from that directory, which may be below the top of its tree
+    (`<rev>:<path>` alone is read from the top)."""
     from ..since import _git
-    return _git(profile.sources[0]["repo"], "show", "%s:%s" % (base, path)).decode("utf-8")
+    return _git(profile.sources[0]["repo"], "show", "%s:./%s" % (base, path)).decode("utf-8")
 
 
 def file_patterns(module):

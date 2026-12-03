@@ -155,6 +155,23 @@ class ApplySinceTest(unittest.TestCase):
         selection = MutmutAdapter().apply_since({"targets": []}, compute(self.profile(), "HEAD"), self.profile())
         self.assertEqual(selection["targets"], ["calc.box.xǁBoxǁmake__mutmut_*"])
 
+    def test_the_base_of_a_source_below_the_top_of_its_git_tree_is_read(self):
+        # The profile's source is a subdirectory of the git tree (root = "../client" in a monorepo): the removed
+        # lines are mapped through the base's text at the same source-relative path, with no note.
+        outer = self.directory / "outer"
+        shutil.copytree(SAMPLE, outer / "repo", ignore=shutil.ignore_patterns("__pycache__"))
+        (outer / "repo" / "calc" / "box.py").write_text(
+            "class Box:\n    @staticmethod\n    def make():\n        return 1\n")
+        git(outer, "init", "-q")
+        git(outer, "add", "-A")
+        git(outer, "commit", "-qm", "sample")
+        (outer / "repo" / "calc" / "box.py").write_text("class Box:\n    def make():\n        return 1\n")
+        (outer / "sample.toml").write_text(textwrap.dedent(PROFILE % ("", "")))
+        profile = load_profile(outer / "sample.toml", "mutation")
+        selection = MutmutAdapter().apply_since({"targets": []}, compute(profile, "HEAD"), profile)
+        self.assertEqual(selection["targets"], ["calc.box.xǁBoxǁmake__mutmut_*"])
+        self.assertEqual(selection["since"]["notes"], [])
+
     def test_a_function_removed_right_after_another_selects_neither(self):
         self.commit("calc/pair.py", "def a():\n    return 1\ndef b():\n    return 2\n")
         (self.repo / "calc/pair.py").write_text("def a():\n    return 1\n")
