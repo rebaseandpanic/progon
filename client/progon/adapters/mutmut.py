@@ -84,6 +84,7 @@ def _granularity_option(value, fail, key):
 STREAM = "stream.log"
 RESULTS = "results.txt"
 LOCATED = "located.json"
+SELECTED_COUNT_ENV = "PROGON_MUTMUT_SELECTED"  # mutmut_progress.awk runs the script it names for the counter's total
 # `mutmut results` statuses → mutation-testing-elements statuses.
 STATUSES = {
     "killed": "Killed",
@@ -215,6 +216,7 @@ class MutmutAdapter(MutationAdapter):
             'case "$progon_mm_version" in %s) printf \'enabled\\n\' > "%s" ;;' % ("|".join(SUPPORTED_VERSIONS), channel),
             "  *) printf 'disabled: mutmut %%s is not a version whose .meta progon reads (%s)\\n' "
             '"${progon_mm_version:-of an unknown version}" > "%s" ;; esac' % (", ".join(SUPPORTED_VERSIONS), channel),
+        ] + self._selected_count(profile, selection) + [
             # mutmut redraws its counter with carriage returns; one line per redraw for the filter.
             tool_pipeline(argv, ctx, report + "/" + STREAM, filters=["tr '\\r' '\\n'"]),
         ] + ([
@@ -234,6 +236,27 @@ class MutmutAdapter(MutationAdapter):
             "%s \"$W/mutmut_locate.py\" \"%s/%s\" > \"%s/%s\" 2>> \"%s/locate-errors.txt\""
             % (quote([profile.options["python"]]), report, RESULTS, report, LOCATED, report),
         ])
+
+    @staticmethod
+    def _selected_count(profile, selection):
+        """For a run with patterns: the command the progress filter runs once, at mutmut's first counter, for the
+        number of mutants the patterns select (mutmut's own total counts every mutant it generated), exported as
+        SELECTED_COUNT_ENV. Without patterns mutmut measures every mutant, and its total is that."""
+        if not selection["targets"]:
+            return []
+        return [
+            "cat > \"$W/mutmut_selected.py\" <<'PROGON_PY_EOF'",
+            resource_text("mutmut_selected.py").rstrip("\n"),
+            "PROGON_PY_EOF",
+            "cat > \"$W/mutmut-targets.json\" <<'PROGON_JSON_EOF'",
+            json.dumps(selection["targets"]),  # one line, ASCII only
+            "PROGON_JSON_EOF",
+            "cat > \"$W/mutmut-selected.sh\" <<'PROGON_SH_EOF'",
+            'here=$(dirname "$0")',
+            'exec %s "$here/mutmut_selected.py" "$here/mutmut-targets.json"' % quote([profile.options["python"]]),
+            "PROGON_SH_EOF",
+            'export %s="$W/mutmut-selected.sh"' % SELECTED_COUNT_ENV,
+        ]
 
     def progress_awk(self):
         return resource_text("mutmut_progress.awk")

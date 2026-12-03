@@ -1357,6 +1357,12 @@ Notes per tool:
   test file) match nothing; when none matches, mutmut stops (`Filtered for specific mutants, but nothing matches`)
   and the run is "no mutant measured" with that reason (only that assertion with exit 1: a wrapper's 70/71 or another
   failure stays). With `--split` each pattern is a unit.
+- mutmut, the live counter: mutmut's own `done/total` counts every mutant it generated in the package, also those a
+  run with name patterns (targets, `--since`, a `--split` part) leaves out. For such a run the runner counts, once
+  mutmut has generated its mutants (its first counter line), the mutants the patterns select in mutmut's per-file data
+  (`mutants/**/*.meta`, matched as mutmut matches them), and `progon status` shows `mutants: N/<selected>` and the
+  estimate from it. When that count cannot be made (no `.meta`, the image's `python` fails) or is below N, the
+  counter keeps mutmut's total.
 - mutmut, a run that dies before `mutmut results`: progon declares mutmut's per-file data
   (`repo/<workdir>/mutants/**/*.meta`) for the results archive and reads each mutant's exit code there, as mutmut
   3.8.1 and 3.9.0 map them; a mutant not checked is `Pending`, `result lost` (nothing shows its attempt did not

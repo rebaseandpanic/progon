@@ -5,11 +5,13 @@ Fixtures are real mutmut 3.8.1 runs over tests/samples/python-mutation (pytest 8
 - `mutmut-since-nothing/`: `--since HEAD~1` after a commit that only added a test (its patterns match no mutant).
 """
 
+import json
 import os
 import shutil
 import subprocess
 import tempfile
 import textwrap
+import threading
 import unittest
 from pathlib import Path
 
@@ -278,6 +280,68 @@ class RunnerExitTest(unittest.TestCase):
         for name, (output, code, since, wrapper) in cases.items():
             with self.subTest(name):
                 self.assertEqual(self.exit_of(output, code, since, wrapper), str(code))
+
+
+@unittest.skipUnless(shutil.which("sh") and shutil.which("awk") and shutil.which("python3"),
+                     "sh, awk or python3 is not installed here")
+class SelectedCounterTest(unittest.TestCase):
+    """The live counter of a run with patterns counts the mutants the patterns select, not every mutant mutmut made.
+
+    The real `mutmut-since` run selected `calc.core.x_sign__mutmut_*`: mutmut's counter ends at `9/13` (13 mutants of
+    calc/core.py), and `mutmut results --all true` lists 9 x_sign mutants measured and the 4 others not checked. The
+    stub `mutmut` prints that run's output over a mutants/ whose .meta holds the keys that listing names."""
+
+    PATTERNS = ["calc.core.x_sign__mutmut_*"]
+
+    def counter(self, targets, meta=True):
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        for name in ("W", "P", "report", "bin"):
+            (directory / name).mkdir()
+        (directory / "bin" / "mutmut").write_text(STUB)
+        os.chmod(directory / "bin" / "mutmut", 0o755)
+        if meta:
+            names = [line.strip().rpartition(": ")[0]
+                     for line in (FIXTURES / "mutmut-since" / "results.txt").read_text().splitlines()]
+            (directory / "mutants" / "calc").mkdir(parents=True)
+            (directory / "mutants" / "calc" / "core.py.meta").write_text(
+                json.dumps({"exit_code_by_key": dict.fromkeys(names)}))
+        path = directory / "sample.toml"
+        path.write_text(textwrap.dedent(PROFILE % ("", "")))
+        profile = load_profile(path, "mutation")
+        selection = {"targets": targets}
+        ctx = TestContext(str(directory), str(directory / "report"), str(directory / "exit"), str(directory / "W"),
+                          str(directory), 1, repo_dir=str(directory))
+        script = "\n".join(["set -u", "W=%s" % (directory / "W"), "P=%s" % (directory / "P")]
+                           + _progress_function(MutmutAdapter()) + PROGON_TOOL
+                           + [MutmutAdapter().test_fragment(profile, selection, ctx)])
+        output = (FIXTURES / "mutmut-since" / "stream.log").read_text()
+        env = dict(os.environ, PATH="%s:%s" % (directory / "bin", os.environ.get("PATH", "")), STUB_OUTPUT=output,
+                   STUB_EXIT="0", HOME=str(directory))
+        subprocess.run(["sh", "-c", script], env=env, cwd=directory, capture_output=True, check=True, timeout=60)
+        return (directory / "P" / "mutants.tsv").read_text()
+
+    def test_the_total_is_the_selected_mutants(self):
+        self.assertEqual(self.counter(self.PATTERNS), "9\t9\t6\n")
+
+    def test_mutmut_total_stays_without_patterns_or_a_count(self):
+        cases = {"no patterns: mutmut measures every mutant it made": ([], True),
+                 "the selected mutants cannot be counted (no .meta)": (self.PATTERNS, False)}
+        for name, (targets, meta) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.counter(targets, meta), "9\t13\t6\n")
+
+    def test_a_meta_file_read_while_mutmut_rewrites_it_is_read_again(self):
+        from progon.adapters.mutmut_selected import selected
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        meta = directory / "core.py.meta"
+        whole = json.dumps({"exit_code_by_key": {"calc.core.x_sign__mutmut_1": None, "calc.core.x_clamp__mutmut_1": 1}})
+        meta.write_text(whole[:len(whole) // 2])  # cut, as mutmut leaves it mid-write
+        writer = threading.Timer(0.5, meta.write_text, [whole])
+        writer.start()
+        self.addCleanup(writer.cancel)
+        self.assertEqual(selected(self.PATTERNS, directory), 1)
 
 
 if __name__ == "__main__":

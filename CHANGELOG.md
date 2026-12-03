@@ -10,6 +10,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 - Fixed: a broker refusal names its details from a server that keeps them, in `show --infra` and in the reason of a run `broker_refusal = "fail"` stops (`budget_exceeded`: the used, requested and limit CPU and memory), on one line: what is not printable in their names and values (line breaks, control characters, bytes that were not UTF-8) is shown as a space, the diagnostics keep them as they came; the reason stays within 300 characters by shortening the message first, and is cut at its end only when the details alone do not fit (`show --infra` is not shortened); `report.json` `meta.broker.first`/`latest` carry `details` (client/docs/model.md) (progon-105)
 - Fixed: mutmut `--since` from a source below the top of its git tree (`root` in a subdirectory of the repository) reads the base of a file's removed lines again: it no longer selects every function of the file with the note `cannot be parsed here (ProgonError)` (progon-106)
+- Fixed: the live counter of a mutmut run with name patterns (targets, `--since`, a split part) and its estimate count the mutants the patterns select, no longer every mutant of the package (`mutants: N/62930, ~73h left`); without a count of them it keeps mutmut's total (client/docs/profiles.md, "mutmut, the live counter") (progon-107)
 
 ### 0.14.0 - 2026-12-03
 
