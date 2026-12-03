@@ -67,16 +67,17 @@ class StoreTest(unittest.TestCase):
         self.assertEqual(store.read_grant(self.root, GID)["events"][0]["message"], "event 0")
 
     def test_an_events_details_are_kept_only_as_a_bounded_json_object(self):
-        # `details` at the bound: `{"x":"` + text + `"}` is DETAILS_LIMIT characters in compact JSON.
-        at_bound = {"x": "a" * (store.DETAILS_LIMIT - 8)}
+        # protocol §3: kept while the compact JSON is at most 1000 characters. `{"x":"` + 992 + `"}` is 1000.
+        at_bound = {"x": "a" * 992}
         cases = [
             ("numbers", {"limit_cpu": 2.0, "used_memory_bytes": 268435456}, {"limit_cpu": 2.0,
                                                                               "used_memory_bytes": 268435456}),
-            ("at the bound", at_bound, at_bound),
-            ("one past the bound", {"x": "a" * (store.DETAILS_LIMIT - 7)}, None),
+            ("at the bound, 1000 characters", at_bound, at_bound),
+            ("one past the bound, 1001 characters", {"x": "a" * 993}, None),
             ("not an object", ["limit_cpu", 2.0], None),
             ("empty", {}, None),
-            ("not JSON", {"limit_cpu": float("nan")}, None),
+            ("NaN", {"limit_cpu": float("nan")}, None),
+            ("not serializable", {"value": object()}, None),
             ("absent", None, None),
         ]
         for name, details, kept in cases:

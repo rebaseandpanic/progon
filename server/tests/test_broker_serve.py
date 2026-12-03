@@ -387,6 +387,14 @@ class PoolTest(ServeTest):
         self.assertEqual((refusal["code"], refusal["details"]), ("broker_busy", {"pool": "request", "limit": 2}))
         for sock in idle:
             sock.close()
+        # the event is written after the refused socket is closed: wait for it (a hang guard, not a timing)
+        deadline = time.monotonic() + 30
+        busy = []
+        while not busy and time.monotonic() < deadline:
+            busy = [e for e in store.read_grant(self.root, GID).get("events", []) if e["code"] == "broker_busy"]
+            time.sleep(0.05)
+        self.assertEqual([(e["kind"], e["http_status"], e["details"]) for e in busy],
+                         [("broker_refusal", 503, {"pool": "request", "limit": 2})])
 
     def test_a_stream_frees_its_request_slot(self):
         self.docker.add_container(PREFIX + "web", own_labels())

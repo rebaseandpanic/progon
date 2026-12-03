@@ -656,6 +656,16 @@ class SummaryTest(unittest.TestCase):
         self.assertEqual(infra_lines(data)[-2:], ["broker refused 2 request(s): image_build_failed 503 \u00d72",
                                                   "  image_build_failed 503, latest: " + message])
 
+    def test_infra_view_names_the_details_of_the_latest_refusal(self):
+        data = report(passing(1))
+        message = "POST /containers/create: The grant's containers would exceed its CPU or memory"
+        data["meta"].update(grant_id="g-1", broker={
+            "refused": 1, "by": [["budget_exceeded", 403, 1]], "dropped": False, "containers": [],
+            "latest": [{"code": "budget_exceeded", "http_status": 403, "message": message, "at": None,
+                        "details": {"used_cpu": 1.5, "requested_cpu": 1.0, "limit_cpu": 2.0}}]})
+        self.assertEqual(infra_lines(data)[-1], "  budget_exceeded 403, latest: " + message
+                         + " (used_cpu=1.5, requested_cpu=1.0, limit_cpu=2.0)")
+
     def test_mutation_score_and_survivors(self):
         mutants = [model.new_mutant("1", "a.go", "ConditionalBoundary", "Killed", 3),
                    model.new_mutant("2", "a.go", "ConditionalBoundary", "Survived", 7, replacement="<"),

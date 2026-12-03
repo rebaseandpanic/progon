@@ -753,6 +753,19 @@ class DiagnosticsTest(unittest.TestCase):
         self.assertIn({"error_code": "create_denied", "http_status": 403, "count": 1,
                        "last_event_time": store.iso(site.clock())}, groups)
 
+    def test_diagnostics_answers_a_refusals_details(self):
+        site = Site(self)
+        grant = site.grant()
+        numbers = {"used_cpu": 1.5, "used_memory_bytes": 1879048192, "requested_cpu": 1.0,
+                   "requested_memory_bytes": 536870912, "limit_cpu": 2.0, "limit_memory_bytes": 2147483648}
+        store.append_event(site.root, grant["grant_id"], {
+            "at": store.iso(site.clock()), "kind": "broker_refusal", "code": "budget_exceeded", "http_status": 403,
+            "message": "POST /containers/create: The grant's containers would exceed its CPU or memory",
+            "details": numbers})
+        _, document, _ = site.call("diagnostics", *site.cred(grant))
+        refusals = [e for e in document["events"] if e["kind"] == "broker_refusal"]
+        self.assertEqual([(e["code"], e["details"]) for e in refusals], [("budget_exceeded", numbers)])
+
 
     def test_diagnostics_is_read_only_secret_free_and_groups_only_refusals(self):
         # The view matches the export, writes nothing and holds no secrets.

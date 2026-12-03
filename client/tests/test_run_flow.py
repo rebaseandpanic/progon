@@ -570,6 +570,18 @@ class BrokerRefusalTest(RunFlowCase):
         summary = (self.run_dir / "summary.txt").read_text()
         self.assertIn("reason=" + reason + " log=", summary)
 
+    def test_the_saved_diagnostics_keep_the_details_of_the_first_and_the_latest_refusal(self):
+        later = dict(OVER_BUDGET, at="2026-11-16T11:52:40+00:00",
+                     details={"limit_cpu": 2.0, "limit_memory_bytes": 2147483648, "requested_cpu": 0.5,
+                              "requested_memory_bytes": 268435456, "used_cpu": 1.75, "used_memory_bytes": 2013265920})
+        fake = FakeServer(self.clock, self.replies(diagnostics_reply(OVER_BUDGET, later), ok(state="running")))
+        _, report = self.run_with(fake)
+        broker = report["meta"]["broker"]
+        self.assertEqual((broker["first"]["at"], broker["first"]["details"]),
+                         ("2026-11-16T11:52:15+00:00", OVER_BUDGET["details"]))
+        self.assertEqual([(item["at"], item["details"]) for item in broker["latest"]],
+                         [("2026-11-16T11:52:40+00:00", later["details"])])
+
     def test_a_refusal_naming_a_multiline_entry_that_is_not_utf_8_keeps_the_summary_one_line(self):
         # An image archive entry name with a line break and a byte that is not UTF-8 (the server's surrogateescape).
         unsafe = {"at": "2026-11-16T11:52:15+00:00", "kind": "broker_refusal", "code": "unsafe_load_archive",
@@ -579,7 +591,7 @@ class BrokerRefusalTest(RunFlowCase):
         code, report = self.run_with(fake)
         self.assertEqual(code, EXIT_INFRASTRUCTURE)
         reason = ("broker refused unsafe_load_archive 400: POST /images/load: Unsafe image archive "
-                  "(rule=unknown_entry, entry=evil .tar)")
+                  "(entry=evil .tar, rule=unknown_entry)")  # in the order of the saved diagnostics.json
         self.assertEqual(self.failed(report)["reason"], reason)
         summary = (self.run_dir / "summary.txt").read_text(encoding="utf-8").splitlines()
         self.assertEqual([line for line in summary if line.startswith("infrastructure failure:")],

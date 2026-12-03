@@ -1316,6 +1316,7 @@ class ImageEndpointsTest(PolicyCase):
         self.assertEqual((refusal["kind"], refusal["code"], refusal["http_status"]),
                          ("broker_refusal", "image_build_failed", 503))
         self.assertEqual(refusal["message"], "POST /build: Image build failed: " + cause)
+        self.assertEqual(refusal["details"], {"cause": cause})
 
     def test_pull_with_client_credentials_is_refused(self):
         import base64
@@ -1697,6 +1698,7 @@ class ImageLoadTest(PolicyCase):
         self.assertEqual((lines[-1]["error"], lines[-1]["errorDetail"]["message"]), (message, message))
         events = json.loads((self.root / "state" / "grants" / f"{GID}.json").read_text())["events"]
         self.assertEqual((events[-1]["code"], events[-1]["http_status"]), ("image_load_failed", 503))
+        self.assertEqual(events[-1]["details"], {"error": "invalid tar header"})
         self.assertEqual(preparation.image_aliases(self.root, GID), {})
 
     def test_load_options_other_than_quiet_are_refused(self):
