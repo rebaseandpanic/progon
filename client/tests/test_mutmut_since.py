@@ -295,14 +295,14 @@ class CounterFilterTest(unittest.TestCase):
     `<selected> <done outside> <survived outside>`: mutants.tsv after each counter line, read while the filter runs."""
 
     def states(self, answer, counters, exit_code=0):
-        """mutants.tsv after each of `counters` ((done, total, survived) lines), and how often the stand-in ran;
-        `answer` None: no PROGON_MUTMUT_SELECTED."""
+        """mutants.tsv after each of `counters` ((done, total, survived) lines), and the arguments of each run of the
+        stand-in; `answer` None: no PROGON_MUTMUT_SELECTED."""
         directory = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, directory)
         env = dict(os.environ)
         env.pop("PROGON_MUTMUT_SELECTED", None)
         if answer is not None:
-            (directory / "selected.sh").write_text("printf 'call\\n' >> '%s'\nprintf '%%s\\n' '%s'\nexit %d\n"
+            (directory / "selected.sh").write_text("printf '%%s\\n' \"$*\" >> '%s'\nprintf '%%s\\n' '%s'\nexit %d\n"
                                                    % (directory / "calls", answer, exit_code))
             env["PROGON_MUTMUT_SELECTED"] = str(directory / "selected.sh")
         script = "\n".join(["set -u", "P=%s" % directory, "W=%s" % directory]
@@ -324,12 +324,12 @@ class CounterFilterTest(unittest.TestCase):
         process.stdin.close()
         process.wait(timeout=60)
         calls = directory / "calls"
-        return states, len(calls.read_text().splitlines()) if calls.exists() else 0
+        return states, calls.read_text().splitlines() if calls.exists() else []
 
     def test_every_counter_line_counts_the_selected_mutants(self):
         states, calls = self.states("9 0 0", [(1, 13, 0), (4, 13, 1)])
         self.assertEqual(states, ["1\t9\t0\n", "4\t9\t1\n"])
-        self.assertEqual(calls, 1)  # once, at the first counter line
+        self.assertEqual(calls, ["13"])  # once, at the first counter line, with mutmut's total
         lines = []
         printer = ProgressPrinter(lines.append, interval=0)
         printer.update({"progon/mutants.tsv": states[0]}, now=100)
@@ -361,10 +361,11 @@ class FakeData:
 
 class FakeMutmut:
     """mutmut's functions for `counts`: patterns are the arguments as given; `collect` selects as mutmut does (equality
-    or fnmatch) and fails with a decoding error `unreadable` times first."""
+    or fnmatch). A file read while mutmut rewrites it: `unreadable` times first a decoding error (mutmut 3.8.1), or
+    `torn` times first its data loaded without mutants and no error (3.9.0, 3.10.0: `SourceFileMutationData.load`)."""
 
-    def __init__(self, by_path, unreadable=0):
-        self.by_path, self.unreadable, self.collected = by_path, unreadable, 0
+    def __init__(self, by_path, unreadable=0, torn=0):
+        self.by_path, self.unreadable, self.torn, self.collected = by_path, unreadable, torn, 0
 
     def patterns(self, arguments):
         return list(arguments)
@@ -374,16 +375,24 @@ class FakeMutmut:
         if self.unreadable:
             self.unreadable -= 1
             raise json.JSONDecodeError("Expecting value", "", 0)
-        return ([(data, key, code) for data in self.by_path.values() if isinstance(data.exit_code_by_key, dict)
+        by_path = dict(self.by_path)
+        if self.torn:
+            self.torn -= 1
+            first = next(iter(by_path))
+            by_path[first] = FakeData(first, {})
+        return ([(data, key, code) for data in by_path.values() if isinstance(data.exit_code_by_key, dict)
                  for key, code in data.exit_code_by_key.items()
-                 if key in patterns or any(fnmatch.fnmatch(key, p) for p in patterns)], self.by_path)
+                 if key in patterns or any(fnmatch.fnmatch(key, p) for p in patterns)], by_path)
 
     def survived(self, code):
         return int(code == 0)
 
 
 class SelectedCountsTest(unittest.TestCase):
-    """mutmut_selected.counts: the selection's size and what mutmut's counter counts outside it."""
+    """mutmut_selected.counts: the selection's size and what mutmut's counter counts outside it. by_path() holds 6
+    mutants, the total mutmut's counter shows for it."""
+
+    TOTAL = 6
 
     def by_path(self):
         return {"calc/core.py": FakeData("calc/core.py", {"calc.core.x_sign__mutmut_1": None,
@@ -397,28 +406,33 @@ class SelectedCountsTest(unittest.TestCase):
         from progon.adapters.mutmut_selected import counts
         patterns = ["calc.core.x_sign*", "calc.sub.deep.x_f*", "calc.*.x_f*"]
         # selected: both x_sign and x_f (named twice); outside with a code: x_clamp 1 (survived), x_g 1
-        self.assertEqual(counts(patterns, FakeMutmut(self.by_path())), (3, 2, 1))
+        self.assertEqual(counts(patterns, self.TOTAL, FakeMutmut(self.by_path())), (3, 2, 1))
 
     def test_what_cannot_be_counted(self):
         from progon.adapters.mutmut_selected import NoCount, counts
         wrong = dict(self.by_path(), **{"calc/bad.py": FakeData("calc/bad.py", [])})
-        cases = {"no patterns": ([], self.by_path()), "patterns selecting nothing": (["other.*"], self.by_path()),
-                 "exit_code_by_key that is no mapping": (["calc.core.x_sign*"], wrong)}
-        for name, (patterns, by_path) in cases.items():
+        cases = {"no patterns": ([], self.by_path(), self.TOTAL),
+                 "patterns selecting nothing": (["other.*"], self.by_path(), self.TOTAL),
+                 "exit_code_by_key that is no mapping": (["calc.core.x_sign*"], wrong, self.TOTAL),
+                 "data that never holds mutmut's total": (["calc.core.x_sign*"], self.by_path(), self.TOTAL + 1)}
+        for name, (patterns, by_path, total) in cases.items():
             with self.subTest(name):
                 with self.assertRaises(NoCount):
-                    counts(patterns, FakeMutmut(by_path), sleep=lambda seconds: None)
+                    counts(patterns, total, FakeMutmut(by_path), sleep=lambda seconds: None)
 
     def test_data_read_while_mutmut_rewrites_it_is_read_again(self):
         from progon.adapters.mutmut_selected import ATTEMPTS, NoCount, PAUSE, counts
-        pauses = []
-        fake = FakeMutmut(self.by_path(), unreadable=2)
-        self.assertEqual(counts(["calc.core.x_sign*"], fake, sleep=pauses.append), (2, 3, 2))
-        self.assertEqual((pauses, fake.collected), ([PAUSE, PAUSE], 3))
-        never = FakeMutmut(self.by_path(), unreadable=ATTEMPTS + 1)
-        with self.assertRaises(NoCount):
-            counts(["calc.core.x_sign*"], never, sleep=lambda seconds: None)
-        self.assertEqual(never.collected, ATTEMPTS)
+        # mutmut 3.8.1 fails on such a file; 3.9.0 and 3.10.0 load it without mutants, which only the total tells
+        for name, kind in {"a decoding error": "unreadable", "data loaded without mutants": "torn"}.items():
+            with self.subTest(name):
+                pauses = []
+                fake = FakeMutmut(self.by_path(), **{kind: 2})
+                self.assertEqual(counts(["calc.core.x_sign*"], self.TOTAL, fake, sleep=pauses.append), (2, 3, 2))
+                self.assertEqual((pauses, fake.collected), ([PAUSE, PAUSE], 3))
+                never = FakeMutmut(self.by_path(), **{kind: ATTEMPTS + 1})
+                with self.assertRaises(NoCount):
+                    counts(["calc.core.x_sign*"], self.TOTAL, never, sleep=lambda seconds: None)
+                self.assertEqual(never.collected, ATTEMPTS)
 
 
 # A `mutmut` package with what mutmut_selected.py uses of mutmut 3.8.1 to 3.10.0: `run.make_context(...).params`

@@ -240,10 +240,10 @@ class MutmutAdapter(MutationAdapter):
 
     @staticmethod
     def _selected_count(profile, arguments):
-        """The command the progress filter runs once, at mutmut's first counter, for what that counter counts outside
-        the mutants `mutmut run <arguments>` measures (mutmut_selected.py), exported as SELECTED_COUNT_ENV. None
-        with a wrapper: it may start mutmut in another directory than the filter's, whose data would not be the
-        run's; the counter stays mutmut's."""
+        """The command the progress filter runs once, at mutmut's first counter, with mutmut's total as its
+        argument, for what that counter counts outside the mutants `mutmut run <arguments>`
+        measures (mutmut_selected.py), exported as SELECTED_COUNT_ENV. None with a wrapper: it may start mutmut in
+        another directory than the filter's, whose data would not be the run's; the counter stays mutmut's."""
         if profile.options["wrapper"]:
             return []
         return [
