@@ -570,6 +570,23 @@ class BrokerRefusalTest(RunFlowCase):
         summary = (self.run_dir / "summary.txt").read_text()
         self.assertIn("reason=" + reason + " log=", summary)
 
+    def test_a_refusal_naming_a_multiline_entry_that_is_not_utf_8_keeps_the_summary_one_line(self):
+        # An image archive entry name with a line break and a byte that is not UTF-8 (the server's surrogateescape).
+        unsafe = {"at": "2026-11-16T11:52:15+00:00", "kind": "broker_refusal", "code": "unsafe_load_archive",
+                  "http_status": 400, "message": "POST /images/load: Unsafe image archive",
+                  "details": {"rule": "unknown_entry", "entry": "evil\n\udcff.tar"}}
+        fake = FakeServer(self.clock, self.replies(diagnostics_reply(unsafe), ok(state="running")))
+        code, report = self.run_with(fake)
+        self.assertEqual(code, EXIT_INFRASTRUCTURE)
+        reason = ("broker refused unsafe_load_archive 400: POST /images/load: Unsafe image archive "
+                  "(rule=unknown_entry, entry=evil .tar)")
+        self.assertEqual(self.failed(report)["reason"], reason)
+        summary = (self.run_dir / "summary.txt").read_text(encoding="utf-8").splitlines()
+        self.assertEqual([line for line in summary if line.startswith("infrastructure failure:")],
+                         ["infrastructure failure: stage=test reason=%s log=%s" % (reason, self.failed(report)["log"])])
+        kept = json.loads((self.run_dir / "server" / "diagnostics.json").read_text())["events"][0]["details"]
+        self.assertEqual(kept["entry"], "evil\n\udcff.tar")  # the diagnostics keep the name as it came
+
     def test_a_refusal_seen_during_the_run_stops_it_as_an_infrastructure_failure_and_releases(self):
         fake = FakeServer(self.clock, self.replies(diagnostics_reply(PULL_FIRST, HOST_NETWORK), ok(state="running")))
         code, report = self.run_with(fake)

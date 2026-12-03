@@ -8,7 +8,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
-- Fixed: a broker refusal names its details from a server that keeps them, in `show --infra` and in the reason of a run `broker_refusal = "fail"` stops (`budget_exceeded`: the used, requested and limit CPU and memory); the reason shortens the message, not the details, to stay within 300 characters; `report.json` `meta.broker.first`/`latest` carry `details` (client/docs/model.md) (progon-105)
+- Fixed: a broker refusal names its details from a server that keeps them, in `show --infra` and in the reason of a run `broker_refusal = "fail"` stops (`budget_exceeded`: the used, requested and limit CPU and memory), on one line: what is not printable in their names and values (line breaks, control characters, bytes that were not UTF-8) is shown as a space, the diagnostics keep them as they came; the reason shortens the message, not the details, to stay within 300 characters; `report.json` `meta.broker.first`/`latest` carry `details` (client/docs/model.md) (progon-105)
 
 ### 0.14.0 - 2026-12-03
 

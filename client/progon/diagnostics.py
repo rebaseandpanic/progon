@@ -105,10 +105,18 @@ def _details(value):
 
 
 def _details_text(details):
-    """`used_cpu=1.5, limit_cpu=2.0, ...` of a refusal's details, in their order; "" when there are none."""
-    return ", ".join("%s=%s" % (key, value if isinstance(value, str)
-                                else json.dumps(value, separators=(",", ":"), ensure_ascii=False))
-                     for key, value in (details or {}).items())
+    """`used_cpu=1.5, limit_cpu=2.0, ...` of a refusal's details, in their order, as one line; "" when there are none.
+
+    Names and values are the run's (an archive entry, a create field): what is not printable in them (line breaks,
+    control characters, the surrogates of bytes that were not UTF-8) is shown as a space, runs of spaces as one, so
+    the text stays one line that any encoding writes. The details themselves are kept as they came."""
+    return ", ".join("%s=%s" % (_one_line(str(key)), _one_line(
+        value if isinstance(value, str) else json.dumps(value, separators=(",", ":"), ensure_ascii=False)))
+        for key, value in (details or {}).items())
+
+
+def _one_line(text):
+    return " ".join("".join(c if c.isprintable() else " " for c in text).split())
 
 
 def _benign(event):

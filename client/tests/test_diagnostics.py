@@ -152,6 +152,25 @@ class DigestTest(unittest.TestCase):
                          'broker refused already_connected 409: POST /networks/n/connect: alias '
                          '(network=n, aliases=["db","cache"])')
 
+    def test_details_are_shown_on_one_line_that_utf_8_writes_and_kept_as_they_came(self):
+        # An archive entry name with a line break, a tab and a byte that is not UTF-8, as the server's JSON carries it.
+        raw = ('{"events": [{"at": "2026-11-16T11:52:02Z", "kind": "broker_refusal", "code": "unsafe_load_archive", '
+               '"http_status": 400, "message": "POST /images/load: Unsafe image archive", '
+               '"details": {"entry": "evil\\nname\\t\\udcff.tar", "rule\\r": "unknown_entry"}}]}')
+        info = digest_data(json.loads(raw))
+        expected = ("broker refused unsafe_load_archive 400: POST /images/load: Unsafe image archive "
+                    "(entry=evil name .tar, rule=unknown_entry)")
+        self.assertEqual(refusal_text(info["first"]), expected)
+        self.assertEqual(latest_lines(info), ["  unsafe_load_archive 400, latest: POST /images/load: Unsafe image "
+                                              "archive (entry=evil name .tar, rule=unknown_entry)"])
+        self.assertEqual(info["first"]["details"], {"entry": "evil\nname\t\udcff.tar", "rule\r": "unknown_entry"})
+        # a value that is not text is shown as JSON on one line as well
+        listed = dict(refusal("already_connected", 409, "POST /networks/n/connect: alias"),
+                      details={"aliases": ["db\n", "\udcff"]})
+        self.assertEqual(refusal_text(digest_data({"events": [listed]})["first"]),
+                         'broker refused already_connected 409: POST /networks/n/connect: alias '
+                         '(aliases=["db\\n"," "])')
+
     def test_a_short_refusal_text_shortens_the_message_and_keeps_the_details(self):
         text = {"code": "budget_exceeded", "http_status": 403, "message": "POST /x: " + "m" * 40,
                 "details": {"used_cpu": 1.5}}

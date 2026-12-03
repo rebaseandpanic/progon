@@ -93,7 +93,8 @@ recorded the last state of every container it removed (kept as
   `{code, http_status, message, details, at}`; `null` or empty when none. `details`
   is the refusal's object of names and numbers as the server kept it (e.g. the
   `used_cpu`, `requested_cpu`, `limit_cpu` and the same `_memory_bytes` of
-  `budget_exceeded`), `null` when it has none or the server keeps none.
+  `budget_exceeded`), `null` when it has none or the server keeps none; kept as it
+  came (the text lines show what is not printable in it as spaces).
 - `dropped`: older events were dropped.
 - `containers`: the last recorded state of each container of the grant (name,
   image, Docker state, exit code, OOM kill, whether it was removed): live while the
