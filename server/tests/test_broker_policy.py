@@ -1296,6 +1296,8 @@ class ImageEndpointsTest(PolicyCase):
                          ("broker_refusal", "image_pull_failed", 503))
         self.assertEqual(refusal["message"], "POST /images/create: docker pull failed (registry_auth_denied): "
                                              "error from registry: access forbidden")
+        self.assertEqual(refusal["details"], {"reason": "registry_auth_denied", "exit_code": 1,
+                                              "cause": "error from registry: access forbidden"})
 
     def test_a_failed_build_streams_the_daemon_error_and_is_recorded_in_the_diagnostics_without_secrets(self):
         # The classic builder's stream of a failing RUN step (Docker 29), a secret in the command.

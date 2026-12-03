@@ -105,7 +105,7 @@ class DigestTest(unittest.TestCase):
     def test_the_first_reported_refusal_is_the_earliest_one_that_is_not_routine(self):
         # The real export: the routine not_found comes first, then the 503 of the `wait`, then the 403.
         self.assertEqual(digest(FIXTURE)["first"], {
-            "code": "broker_error", "http_status": 503, "at": "2026-11-16T11:52:02+00:00",
+            "code": "broker_error", "http_status": 503, "at": "2026-11-16T11:52:02+00:00", "details": None,
             "message": "POST /containers/e643183ecf970df7be3379d72f5720bcadcb4fb661d5a35ca491287226c63d2e/wait: "
                        "Request not completed (BrokenPipeError); inspect state before retry"})
         events = [refusal("unsafe_hostconfig", 400, "POST /containers/create: HostConfig.Sysctls is forbidden",
@@ -132,6 +132,33 @@ class DigestTest(unittest.TestCase):
             "  unsafe_network 403, latest: POST /containers/create: Host networking is forbidden"])
         self.assertEqual(latest_lines(digest_data({"events": [refusal("x", None, "")]})), [])
         self.assertEqual(latest_lines({"refused": 1, "by": [["x", 400, 1]]}), [])  # a digest of an older client
+
+    def test_a_refusals_details_are_named_after_its_message(self):
+        # A server that keeps details records budget_exceeded with the grant's used, requested and limit CPU and memory.
+        message = "POST /containers/create: The grant's containers would exceed its CPU or memory"
+        budget = dict(refusal("budget_exceeded", 403, message),
+                      details={"limit_cpu": 2.0, "limit_memory_bytes": 2147483648, "requested_cpu": 1.0,
+                               "requested_memory_bytes": 536870912, "used_cpu": 1.5,
+                               "used_memory_bytes": 1879048192})
+        numbers = ("(limit_cpu=2.0, limit_memory_bytes=2147483648, requested_cpu=1.0, "
+                   "requested_memory_bytes=536870912, used_cpu=1.5, used_memory_bytes=1879048192)")
+        info = digest_data({"events": [budget]})
+        self.assertEqual(refusal_text(info["first"]), "broker refused budget_exceeded 403: %s %s" % (message, numbers))
+        self.assertEqual(latest_lines(info), ["  budget_exceeded 403, latest: %s %s" % (message, numbers)])
+        # values that are not text are written as JSON
+        names = dict(refusal("already_connected", 409, "POST /networks/n/connect: alias"),
+                     details={"network": "n", "aliases": ["db", "cache"]})
+        self.assertEqual(refusal_text(digest_data({"events": [names]})["first"]),
+                         'broker refused already_connected 409: POST /networks/n/connect: alias '
+                         '(network=n, aliases=["db","cache"])')
+
+    def test_a_short_refusal_text_shortens_the_message_and_keeps_the_details(self):
+        text = {"code": "budget_exceeded", "http_status": 403, "message": "POST /x: " + "m" * 40,
+                "details": {"used_cpu": 1.5}}
+        self.assertEqual(refusal_text(text, 60), "broker refused budget_exceeded 403: POST /... (used_cpu=1.5)")
+        self.assertEqual(refusal_text(text, 200), refusal_text(text))  # within the limit: whole
+        # no room for the message at all: it is left out, and the text is cut at the limit
+        self.assertEqual(refusal_text(text, 40), "broker refused budget_exceeded 403 (used")
 
     def test_a_refusal_without_status_or_message_is_named_by_its_code(self):
         self.assertEqual(refusal_text({"code": "unsupported_endpoint", "http_status": None, "message": None}),

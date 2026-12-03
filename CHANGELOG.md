@@ -6,6 +6,10 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
+### Unreleased
+
+- Fixed: a broker refusal names its details from a server that keeps them, in `show --infra` and in the reason of a run `broker_refusal = "fail"` stops (`budget_exceeded`: the used, requested and limit CPU and memory); the reason shortens the message, not the details, to stay within 300 characters; `report.json` `meta.broker.first`/`latest` carry `details` (client/docs/model.md) (progon-105)
+
 ### 0.14.0 - 2026-12-03
 
 - Fixed: the history of an accepted survivor no longer reads a part of a split run whose plan.json cannot be read as a run of its own: it counts only with its whole group, once every part is finished (progon-103)
@@ -189,6 +193,10 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - Live status, details on request (`progon show`), `progon check` before any VM is used, and self-update from the VMs. (progon-22)
 
 ## Server
+
+### Unreleased
+
+- Fixed: a `broker_refusal` diagnostics event keeps the refusal's `details` (e.g. `budget_exceeded` with `used_cpu`, `used_memory_bytes`, `requested_cpu`, `requested_memory_bytes`, `limit_cpu`, `limit_memory_bytes`), which only the Docker client got before; kept while their compact JSON is at most 1000 characters (protocol 1, additive) (progon-105)
 
 ### 0.8.0 - 2026-12-01
 

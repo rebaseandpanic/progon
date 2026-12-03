@@ -739,7 +739,7 @@ def _follow(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, sta
                 _note_oom(outcome, info)
                 if stop_on_refusal and info.get("first"):
                     emit("stopping: %s; broker_refusal = \"fail\" ends the run"
-                         % diagnostics.refusal_text(info["first"])[:REASON_MAX])
+                         % diagnostics.refusal_text(info["first"], REASON_MAX))
                     outcome["run_state"] = "broker_refused"
                     _stop(grant, outcome)
                     break
@@ -977,7 +977,7 @@ def _broker_refusal_failure(report, run_dir, adapter, refusal):
     log = _stage_log(run_dir / "results", name, adapter)
     if not log.is_file():
         log = run_dir / DIAGNOSTICS_FILE
-    stage = model.new_stage(name, "fail", diagnostics.refusal_text(refusal)[:REASON_MAX],
+    stage = model.new_stage(name, "fail", diagnostics.refusal_text(refusal, REASON_MAX),
                             log if log.is_file() else None)
     stage["broker_refusal"] = True
     stages = report["stages"]

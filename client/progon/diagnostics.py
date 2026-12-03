@@ -6,6 +6,8 @@ it keeps them in the run directory as `server/diagnostics.json`. Their
 `events` are `{at, kind, code, http_status, message}`; the broker records each
 Docker request of the runner it refused as `kind: broker_refusal`, with the
 error `code`, the `http_status` and `<method> <route>: <reason>` as message.
+A newer server adds the refusal's `details` when it has them, e.g. the used,
+requested and limit CPU and memory of `budget_exceeded`; an older one has none.
 The server keeps a bounded number of events per grant; `refusal_digest.dropped`
 says that older ones are gone. `containers` is the last state of each container
 of the grant (`name`, `image`, `state`, `exit_code`, `oom_killed`, `removed`):
@@ -46,7 +48,7 @@ def digest_data(data):
     or None.
 
     `last` is the time (`at`) of the latest reported refusal, or None. `first` is the earliest reported
-    refusal itself, {code, http_status, message, at}, or None (`broker_refusal = "fail"` names it). `latest` is the
+    refusal itself, {code, http_status, message, details, at}, or None (`broker_refusal = "fail"` names it). `latest` is the
     latest reported refusal of each row of `by`, in its order, in the same form.
     """
     if not isinstance(data, dict):
@@ -66,7 +68,8 @@ def digest_data(data):
             at = event.get("at") if isinstance(event.get("at"), str) else None
             if at is not None and (last is None or _later(at, last)):
                 last = at
-            item = {"code": key[0], "http_status": key[1], "message": _text(event.get("message")), "at": at}
+            item = {"code": key[0], "http_status": key[1], "message": _text(event.get("message")),
+                    "details": _details(event.get("details")), "at": at}
             if first is None or (at is not None and first["at"] is not None and _later(first["at"], at)):
                 first = item
             known = latest.get(key)
@@ -95,6 +98,17 @@ def _count(value):
 
 def _text(value):
     return value if isinstance(value, str) and value else None
+
+
+def _details(value):
+    return value if isinstance(value, dict) and value else None
+
+
+def _details_text(details):
+    """`used_cpu=1.5, limit_cpu=2.0, ...` of a refusal's details, in their order; "" when there are none."""
+    return ", ".join("%s=%s" % (key, value if isinstance(value, str)
+                                else json.dumps(value, separators=(",", ":"), ensure_ascii=False))
+                     for key, value in (details or {}).items())
 
 
 def _benign(event):
@@ -147,22 +161,38 @@ def refused_line(info):
 
 
 def latest_lines(info):
-    """The message of the latest reported refusal of each code, one line each:
+    """The message of the latest reported refusal of each code, and its details, one line each:
     `  image_build_failed 503, latest: POST /build: Image build failed: ...`; [] when none is known."""
     lines = []
     for refusal in (info or {}).get("latest") or []:
         if refusal.get("message"):
             status = refusal.get("http_status")
-            lines.append("  %s%s, latest: %s" % (refusal.get("code") or "unknown",
-                                                 "" if status is None else " %s" % status, refusal["message"]))
+            lines.append("  %s%s, latest: %s%s" % (refusal.get("code") or "unknown",
+                                                   "" if status is None else " %s" % status, refusal["message"],
+                                                   _details_part(refusal)))
     return lines
 
 
-def refusal_text(refusal):
-    """`broker refused unsafe_network 403: POST /containers/create: Host networking is forbidden`."""
+def _details_part(refusal):
+    text = _details_text(_details(refusal.get("details")))
+    return " (%s)" % text if text else ""
+
+
+def refusal_text(refusal, limit=None):
+    """`broker refused unsafe_network 403: POST /containers/create: Host networking is forbidden`, and the
+    refusal's details in parentheses when it has them (`... CPU or memory (used_cpu=1.5, ...)`).
+
+    `limit`: at most that many characters; the message is shortened first (ending in `...`), so the details stay
+    whole while they fit."""
     status = refusal.get("http_status")
-    text = "broker refused %s%s" % (refusal.get("code") or "unknown", "" if status is None else " %s" % status)
-    return text + (": %s" % refusal["message"] if refusal.get("message") else "")
+    head = "broker refused %s%s" % (refusal.get("code") or "unknown", "" if status is None else " %s" % status)
+    message = ": %s" % refusal["message"] if refusal.get("message") else ""
+    tail = _details_part(refusal)
+    if limit is not None and len(head) + len(message) + len(tail) > limit:
+        room = limit - len(head) - len(tail)
+        message = message[:room - 3] + "..." if room > len(": ...") else ""
+    text = head + message + tail
+    return text if limit is None else text[:limit]
 
 
 def live_line(info):

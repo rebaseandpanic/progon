@@ -238,7 +238,8 @@ the request's Docker as its own, `docker run own:1` then works; `--resource` is 
 above). A file written to `/work/results` comes back to `<home>/runs/<run>/results/`; a green run keeps it only with
 `--keep`.
 Code that retries what the broker refuses (`--network host`, sysctls) would run until the timeout: `broker_refusal = "fail"`
-ends the run at the first refusal, exit 2 `reason=broker refused <code> <status>: <message>`. A stopped run (this,
+ends the run at the first refusal, exit 2 `reason=broker refused <code> <status>: <message> (<details>)`; for
+`budget_exceeded` the details are the used, requested and limit CPU and memory to size `cpu`/`memory_mib` by. A stopped run (this,
 `progon cancel`, the timeout) keeps the JUnit reports the tests wrote before the stop; `progon show <run> --failed`
 lists the shell script the stop ended as `<script> (stopped)` with the end of its output.
 

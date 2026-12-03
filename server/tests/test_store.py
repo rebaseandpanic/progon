@@ -66,6 +66,29 @@ class StoreTest(unittest.TestCase):
             store.append_event(self.root, GID, {"kind": "broker", "message": "event %d" % number})
         self.assertEqual(store.read_grant(self.root, GID)["events"][0]["message"], "event 0")
 
+    def test_an_events_details_are_kept_only_as_a_bounded_json_object(self):
+        # `details` at the bound: `{"x":"` + text + `"}` is DETAILS_LIMIT characters in compact JSON.
+        at_bound = {"x": "a" * (store.DETAILS_LIMIT - 8)}
+        cases = [
+            ("numbers", {"limit_cpu": 2.0, "used_memory_bytes": 268435456}, {"limit_cpu": 2.0,
+                                                                              "used_memory_bytes": 268435456}),
+            ("at the bound", at_bound, at_bound),
+            ("one past the bound", {"x": "a" * (store.DETAILS_LIMIT - 7)}, None),
+            ("not an object", ["limit_cpu", 2.0], None),
+            ("empty", {}, None),
+            ("not JSON", {"limit_cpu": float("nan")}, None),
+            ("absent", None, None),
+        ]
+        for name, details, kept in cases:
+            with self.subTest(name):
+                event = {"kind": "broker_refusal", "code": "budget_exceeded", "http_status": 403, "message": name}
+                if details is not None:
+                    event["details"] = details
+                store.append_event(self.root, GID, event)
+                stored = store.read_grant(self.root, GID)["events"][-1]
+                self.assertEqual((stored["message"], stored.get("details", "missing")),
+                                 (name, "missing" if kept is None else kept))
+
     def test_append_event_once_adds_a_kind_only_while_none_of_it_is_kept(self):
         event = {"kind": "broker_http2", "code": "grpc_unimplemented", "message": "h2c"}
         self.assertTrue(store.append_event_once(self.root, GID, event))

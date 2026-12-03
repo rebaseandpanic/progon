@@ -1062,7 +1062,7 @@ class _Session:
                 result = preparation.load(root, grant, archive, native=native)
             except BrokerError as error:
                 record_event(root, grant.gid, "broker_refusal", error.code, error.http_status,
-                             f"{request}: {error.message}")
+                             f"{request}: {error.message}", details=error.details)
                 write(_json_line({"error": f"{error.code}: {error.message}",
                                   "errorDetail": {"message": f"{error.code}: {error.message}"}}))
                 return
@@ -1092,7 +1092,7 @@ class _Session:
             except BrokerError as error:
                 # The stream already answered 200: keep the refusal in the grant's diagnostics as well.
                 record_event(root, grant.gid, "broker_refusal", error.code, error.http_status,
-                             f"{request}: {error.message}")
+                             f"{request}: {error.message}", details=error.details)
                 write(_json_line({"error": f"{error.code}: {error.message}",
                                   "errorDetail": {"message": f"{error.code}: {error.message}"}}))
                 return
@@ -1133,7 +1133,7 @@ class _Session:
             except BrokerError as error:
                 # The stream already answered 200: keep the failure in the grant's diagnostics as well.
                 record_event(root, grant.gid, "broker_refusal", error.code, error.http_status,
-                             f"{request}: {error.message}")
+                             f"{request}: {error.message}", details=error.details)
                 write(_json_line({"error": f"{error.code}: {error.message}",
                                   "errorDetail": {"message": f"{error.code}: {error.message}"}}))
                 return

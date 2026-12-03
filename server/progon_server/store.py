@@ -35,6 +35,9 @@ from .errors import ProgonError
 
 MAX_EVENTS = 128
 MESSAGE_LIMIT = 500
+# An event's `details` (a refusal's numbers and names, protocol §3 `diagnostics`): kept while its compact JSON form is at
+# most this many characters, so 128 events stay a small grant file.
+DETAILS_LIMIT = 1000
 # The broker's refusal of a run's Docker request; `broker_refusal = "fail"` of a client ends the run at the first one
 # that is not routine. The client's rule of routine (diagnostics.py), kept here so that no newer event pushes the
 # first refusal that counts out of the kept history: a client of any release reads it from `events`.
@@ -392,6 +395,18 @@ def counted_refusal(event):
     return not (len(request) == 2 and request[1] == "/_ping")
 
 
+def event_details(value):
+    """The `details` an event keeps: a non-empty JSON object whose compact form has at most DETAILS_LIMIT characters,
+    as plain JSON values; None for anything else, and the event then has no `details`."""
+    if not isinstance(value, dict) or not value:
+        return None
+    try:
+        text = json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    except (TypeError, ValueError):
+        return None
+    return json.loads(text) if len(text) <= DETAILS_LIMIT else None
+
+
 def add_event(grant, event):
     """Append an event to an in-memory grant, keeping the newest MAX_EVENTS and, past them, the first refusal a client
     counts (counted_refusal) where it stands: the run's verdict may rest on it."""
@@ -402,6 +417,9 @@ def add_event(grant, event):
         "http_status": event.get("http_status"),
         "message": str(event.get("message") or "")[:MESSAGE_LIMIT],
     }
+    details = event_details(event.get("details"))
+    if details is not None:
+        clean["details"] = details
     events = grant.setdefault("events", [])
     events.append(clean)
     if len(events) > MAX_EVENTS:
@@ -541,7 +559,8 @@ def append_event_once(root, gid, event):
 def append_event(root, gid, event):
     """Append one event to a stored grant under its lock (the API for other components).
 
-    `event` is `{at, kind, code, http_status, message}`; a missing `at` is set to now.
+    `event` is `{at, kind, code, http_status, message}` and, optionally, `details` (event_details); a missing `at` is
+    set to now.
     """
     event = dict(event)
     if not event.get("at"):

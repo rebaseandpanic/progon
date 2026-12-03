@@ -19,9 +19,10 @@ A small, complete example (a Go mutation run with a fixture):
            "broker": {"refused": 1, "by": [["docker_api_error", 409, 1]], "benign": [["not_found", 404, 2]],
                       "last": "2026-11-15T16:11:25+00:00",
                       "first": {"code": "docker_api_error", "http_status": 409, "message": "POST /containers/create: conflict",
-                                "at": "2026-11-15T16:11:25+00:00"},
+                                "details": null, "at": "2026-11-15T16:11:25+00:00"},
                       "latest": [{"code": "docker_api_error", "http_status": 409,
-                                  "message": "POST /containers/create: conflict", "at": "2026-11-15T16:11:25+00:00"}],
+                                  "message": "POST /containers/create: conflict", "details": null,
+                                  "at": "2026-11-15T16:11:25+00:00"}],
                       "dropped": false,
                       "containers": [{"name": "pg", "image": "postgres:17", "state": "exited", "exit_code": 137,
                                       "oom_killed": true, "removed": true}],
@@ -89,7 +90,10 @@ recorded the last state of every container it removed (kept as
   others.
 - `first`, `latest` (one per row of `by`), `last`: the earliest reported refusal,
   the latest of each code, and the time of the latest, as
-  `{code, http_status, message, at}`; `null` or empty when none.
+  `{code, http_status, message, details, at}`; `null` or empty when none. `details`
+  is the refusal's object of names and numbers as the server kept it (e.g. the
+  `used_cpu`, `requested_cpu`, `limit_cpu` and the same `_memory_bytes` of
+  `budget_exceeded`), `null` when it has none or the server keeps none.
 - `dropped`: older events were dropped.
 - `containers`: the last recorded state of each container of the grant (name,
   image, Docker state, exit code, OOM kill, whether it was removed): live while the

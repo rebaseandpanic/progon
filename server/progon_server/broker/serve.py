@@ -640,7 +640,8 @@ class Handler(socketserver.BaseRequestHandler):
 
     def refuse(self, status, code, message, request, details=None):
         record_event(self.server.root, self.server.gid, "broker_refusal", code, status,
-                     f"{getattr(request, 'method', '-')} {getattr(request, 'route', '-')}: {message}")
+                     f"{getattr(request, 'method', '-')} {getattr(request, 'route', '-')}: {message}",
+                     details=details)
         if self.response_started:
             return
         body = {"message": f"{code}: {message}", "code": code}
@@ -815,6 +816,7 @@ class BrokerServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
             self._slots(self.held.pool).release()
 
     def _refuse_busy(self, request):
+        error = busy_error("request", REQUEST_CONNECTIONS)
         try:
             request.settimeout(0.2)
             header = bytearray()
@@ -826,7 +828,6 @@ class BrokerServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
                     header.extend(part)
             except OSError:
                 pass
-            error = busy_error("request", REQUEST_CONNECTIONS)
             send_reply(request, Reply(503, {"message": f"{error.code}: {error.message}", "code": error.code,
                                             "details": error.details}))
         except OSError:
@@ -834,7 +835,8 @@ class BrokerServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
         finally:
             request.close()
         record_event(self.root, self.gid, "broker_refusal", "broker_busy", 503,
-                     f"{POOL_DESCRIPTIONS['request']} is full ({REQUEST_CONNECTIONS} connections)")
+                     f"{POOL_DESCRIPTIONS['request']} is full ({REQUEST_CONNECTIONS} connections)",
+                     details=error.details)
 
 
 # ---------------------------------------------------------------- process entry

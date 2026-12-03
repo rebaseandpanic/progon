@@ -527,6 +527,14 @@ HOST_NETWORK = {"at": "2026-11-16T11:52:15+00:00", "kind": "broker_refusal", "co
                 "http_status": 403, "message": "POST /containers/create: Host networking is forbidden"}
 PULL_FIRST = {"at": "2026-11-16T11:52:05+00:00", "kind": "broker_refusal", "code": "not_found", "http_status": 404,
               "message": "POST /containers/create: No such image: alpine:3.20"}
+# A server that keeps a refusal's details: the start of a container (its full id in the route) over the grant's budget.
+OVER_BUDGET = {"at": "2026-11-16T11:52:15+00:00", "kind": "broker_refusal", "code": "budget_exceeded",
+               "http_status": 403,
+               "message": "POST /containers/%s/start: The grant's containers would exceed its CPU or memory" % ("e6" * 32),
+               "details": {"limit_cpu": 2.0, "limit_memory_bytes": 2147483648, "requested_cpu": 1.0,
+                           "requested_memory_bytes": 536870912, "used_cpu": 1.5, "used_memory_bytes": 1879048192}}
+OVER_BUDGET_NUMBERS = ("(limit_cpu=2.0, limit_memory_bytes=2147483648, requested_cpu=1.0, "
+                       "requested_memory_bytes=536870912, used_cpu=1.5, used_memory_bytes=1879048192)")
 
 
 def diagnostics_reply(*events):
@@ -546,6 +554,21 @@ class BrokerRefusalTest(RunFlowCase):
         replies["wait"] = waits
         replies["results"] = (0, STAGED_RESULTS, b"")
         return replies
+
+    def test_a_budget_refusal_names_its_numbers_in_the_stop_and_the_verdict(self):
+        # The reason is at most 300 characters: the long message gives way, the numbers stay whole.
+        fake = FakeServer(self.clock, self.replies(diagnostics_reply(OVER_BUDGET), ok(state="running")))
+        code, report = self.run_with(fake)
+        self.assertEqual(code, EXIT_INFRASTRUCTURE)
+        reason = self.failed(report)["reason"]
+        self.assertTrue(reason.startswith("broker refused budget_exceeded 403: POST /containers/e6e6"), reason)
+        self.assertTrue(reason.endswith("... " + OVER_BUDGET_NUMBERS), reason)
+        self.assertLessEqual(len(reason), 300)
+        stops = [line for line in self.lines if line.startswith("stopping: broker refused budget_exceeded 403")]
+        self.assertEqual(len(stops), 1, self.lines)
+        self.assertIn(OVER_BUDGET_NUMBERS + '; broker_refusal = "fail" ends the run', stops[0])
+        summary = (self.run_dir / "summary.txt").read_text()
+        self.assertIn("reason=" + reason + " log=", summary)
 
     def test_a_refusal_seen_during_the_run_stops_it_as_an_infrastructure_failure_and_releases(self):
         fake = FakeServer(self.clock, self.replies(diagnostics_reply(PULL_FIRST, HOST_NETWORK), ok(state="running")))

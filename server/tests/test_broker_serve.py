@@ -161,6 +161,21 @@ class ServeTest(ServeCase):
         self.assertTrue(value["message"])
         self.assertEqual(self.daemon.received, [])
 
+    def test_a_budget_refusal_keeps_its_numbers_in_the_diagnostics_event(self):
+        # The run's agent sizes its quota from these numbers; the diagnostics are where it reads them.
+        self.docker.add_container(PREFIX + "run", own_labels(), state="running", cpu=1.5, memory=256 * 1024 * 1024)
+        body = json.dumps({"Image": RUNNER_IMAGE, "HostConfig": {"NanoCpus": 1_000_000_000,
+                                                                 "Memory": 512 * 1024 * 1024}}).encode()
+        status, payload = self.exchange(b"POST /v1.43/containers/create?name=x HTTP/1.1\r\nContent-Type: "
+                                        b"application/json\r\nContent-Length: %d\r\n\r\n%s" % (len(body), body))
+        expected = {"used_cpu": 1.5, "used_memory_bytes": 256 * 1024 * 1024, "requested_cpu": 1.0,
+                    "requested_memory_bytes": 512 * 1024 * 1024, "limit_cpu": 2.0,
+                    "limit_memory_bytes": 2048 * 1024 * 1024}
+        self.assertEqual((status.split(" ")[1], json.loads(payload)["details"]), ("403", expected))
+        event = store.read_grant(self.root, GID)["events"][-1]
+        self.assertEqual((event["kind"], event["code"], event["http_status"], event["details"]),
+                         ("broker_refusal", "budget_exceeded", 403, expected))
+
     def test_denied_endpoint_is_403(self):
         status, payload = self.exchange(b"POST /swarm/init HTTP/1.1\r\nContent-Length: 0\r\n\r\n")
         self.assertEqual(status.split(" ")[1], "403")
