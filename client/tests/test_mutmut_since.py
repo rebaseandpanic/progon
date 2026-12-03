@@ -481,6 +481,15 @@ FAKE_MUTMUT_STATS = '''
 from collections import defaultdict
 status_by_exit_code = defaultdict(lambda: "suspicious", {1: "killed", 0: "survived", None: "not checked"})
 '''
+# The `mutmut` launcher as an installer writes it, a Python script: `run` prints $STUB_OUTPUT and exits $STUB_EXIT.
+PYTHON_STUB = """#!/usr/bin/env python3
+import os, sys
+if sys.argv[1:2] == ["run"]:
+    print(os.environ["STUB_OUTPUT"])
+    sys.exit(int(os.environ["STUB_EXIT"]))
+"""
+# An interpreter that does not see the `mutmut` package of the launcher's (-I: PYTHONPATH ignored).
+OTHER_PYTHON = '#!/bin/sh\nexec python3 -I "$@"\n'
 
 
 @unittest.skipUnless(shutil.which("sh") and shutil.which("awk") and shutil.which("python3"),
@@ -489,17 +498,20 @@ class SelectedCounterRunTest(unittest.TestCase):
     """The generated fragment in sh, with a stub `mutmut` that prints the real `mutmut-since` run's output and a
     `mutmut` package (FAKE_MUTMUT_MAIN) over a mutants/ whose .meta holds the keys of that run's `mutmut results --all
     true`: it selected `calc.core.x_sign__mutmut_*`, measured its 9 mutants (6 survived), and its counter ends at
-    `9/13`, the 4 other mutants of calc/core.py not checked."""
+    `9/13`, the 4 other mutants of calc/core.py not checked. The launcher's interpreter (python3 on PATH) sees that
+    package; the profile's `python` is OTHER_PYTHON, which does not."""
 
     PATTERNS = ["calc.core.x_sign__mutmut_*"]
 
-    def counter(self, targets, args=(), wrapper=False):
+    def counter(self, targets, args=(), wrapper=False, launcher=PYTHON_STUB):
         directory = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, directory)
         for name in ("W", "P", "report", "bin", "lib/mutmut"):
             (directory / name).mkdir(parents=True)
-        (directory / "bin" / "mutmut").write_text(STUB)
+        (directory / "bin" / "mutmut").write_text(launcher)
         os.chmod(directory / "bin" / "mutmut", 0o755)
+        (directory / "other-python").write_text(OTHER_PYTHON)
+        os.chmod(directory / "other-python", 0o755)
         (directory / "lib" / "mutmut" / "__init__.py").write_text("")
         (directory / "lib" / "mutmut" / "__main__.py").write_text(FAKE_MUTMUT_MAIN)
         (directory / "lib" / "mutmut" / "stats.py").write_text(FAKE_MUTMUT_STATS)
@@ -508,7 +520,7 @@ class SelectedCounterRunTest(unittest.TestCase):
         (directory / "mutants" / "calc").mkdir(parents=True)
         (directory / "mutants" / "calc" / "core.py.meta").write_text(
             json.dumps({"exit_code_by_key": dict.fromkeys(names)}))
-        options = ['args = %s' % json.dumps(list(args))]
+        options = ['args = %s' % json.dumps(list(args)), 'python = %s' % json.dumps(str(directory / "other-python"))]
         if wrapper:
             options.append('wrapper = ["sh", "-c", "shift; \\"$@\\"", "guard"]')
         path = directory / "sample.toml"
@@ -534,12 +546,13 @@ class SelectedCounterRunTest(unittest.TestCase):
                 self.assertEqual(self.counter(targets, args), "9\t9\t6\n")
 
     def test_mutmut_s_total_stays_where_the_selection_is_not_counted(self):
-        cases = {"no patterns: mutmut measures every mutant it made": ([], False),
-                 "patterns that select nothing": (["calc.other.*"], False),
-                 "a wrapper, which may start mutmut in another directory": (self.PATTERNS, True)}
-        for name, (targets, wrapper) in cases.items():
+        cases = {"no patterns: mutmut measures every mutant it made": ([], False, PYTHON_STUB),
+                 "patterns that select nothing": (["calc.other.*"], False, PYTHON_STUB),
+                 "a wrapper, which may start mutmut in another directory": (self.PATTERNS, True, PYTHON_STUB),
+                 "a launcher whose interpreter is not known": (self.PATTERNS, False, STUB)}
+        for name, (targets, wrapper, launcher) in cases.items():
             with self.subTest(name):
-                self.assertEqual(self.counter(targets, wrapper=wrapper), "9\t13\t6\n")
+                self.assertEqual(self.counter(targets, wrapper=wrapper, launcher=launcher), "9\t13\t6\n")
 
 
 if __name__ == "__main__":

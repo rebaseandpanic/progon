@@ -240,10 +240,12 @@ class MutmutAdapter(MutationAdapter):
 
     @staticmethod
     def _selected_count(profile, arguments):
-        """The command the progress filter runs once, at mutmut's first counter, with mutmut's total as its
-        argument, for what that counter counts outside the mutants `mutmut run <arguments>`
-        measures (mutmut_selected.py), exported as SELECTED_COUNT_ENV. None with a wrapper: it may start mutmut in
-        another directory than the filter's, whose data would not be the run's; the counter stays mutmut's."""
+        """The command the progress filter runs once, at mutmut's first counter, with mutmut's total as its argument,
+        for what that counter counts outside the mutants `mutmut run <arguments>` measures (mutmut_selected.py),
+        exported as SELECTED_COUNT_ENV. It runs on the interpreter of the `mutmut` launcher the run starts, as
+        VERSION_PROBE found it (the mutmut the run uses is the one it imports); none found, it exits 1. None with a
+        wrapper: it may start mutmut in another directory than the filter's, whose data would not be the run's; the
+        counter stays mutmut's."""
         if profile.options["wrapper"]:
             return []
         return [
@@ -255,8 +257,17 @@ class MutmutAdapter(MutationAdapter):
             "PROGON_JSON_EOF",
             "cat > \"$W/mutmut-selected.sh\" <<'PROGON_SH_EOF'",
             'here=$(dirname "$0")',
-            'exec %s "$here/mutmut_selected.py" "$here/mutmut-run-arguments.json"' % quote([profile.options["python"]]),
+            'if [ -n "${PROGON_MM_QUOTED:-}" ]; then',
+            '  exec ${PROGON_MM_ENV:-} "$PROGON_MM_QUOTED" "$here/mutmut_selected.py" "$here/mutmut-run-arguments.json" "$@"',
+            'elif [ -n "${PROGON_MM_PYTHON:-}" ]; then',
+            '  exec $PROGON_MM_PYTHON "$here/mutmut_selected.py" "$here/mutmut-run-arguments.json" "$@"',
+            'fi',
+            "echo 'mutmut_selected: the interpreter of the mutmut launcher is not known' >&2",
+            'exit 1',
             "PROGON_SH_EOF",
+            # the launcher's interpreter, as the probe read it (the unquoted form is word-split, as the probe runs it)
+            'PROGON_MM_PYTHON=$progon_mm_python PROGON_MM_QUOTED=$progon_mm_quoted PROGON_MM_ENV=$progon_mm_env',
+            'export PROGON_MM_PYTHON PROGON_MM_QUOTED PROGON_MM_ENV',
             'export %s="$W/mutmut-selected.sh"' % SELECTED_COUNT_ENV,
         ]
 
