@@ -635,6 +635,9 @@ class StrykerNetAdapter(MutationAdapter):
             result["unbound_signal"] = True
         notes = channel_notes + list(result.get("notes") or []) + list((selection.get("since") or {}).get("notes")
                                                                         or [])
+        heap = heap_note(mutants, Path(report_dir) / "stryker" / "logs")
+        if heap:
+            notes.append(heap)
         note = unmatched_note(mutants, selection.get("targets") or [], selection.get("character_spans") or [])
         if note:
             notes.append(note)
@@ -654,10 +657,32 @@ def testhost_crashed(mutants, logs):
     Timeout: no mutant's status changes for it, the run says its Killed and Timeout results may be affected."""
     if any(m["status"] == "RuntimeError" and MTP_CRASH in (m.get("statusReason") or "") for m in mutants):
         return True
+    return _logs_say(logs, LOG_CRASHES)
+
+
+LOG_OUT_OF_MEMORY = ("System.OutOfMemoryException",)
+HEAP_NOTE = ("stryker-net: a test failed with System.OutOfMemoryException during the mutations (VSTest's test host "
+             "log): Killed results may come from the managed heap running out, which Stryker.NET reports as a kill "
+             "(client/docs/profiles.md)")
+
+
+def heap_note(mutants, logs):
+    """The run's line when a test failed with OutOfMemoryException during the mutations and a mutant is Killed, else
+    None. The .NET runtime throws it when the GC heap reaches its limit (below the container's memory by default, so
+    no kernel OOM kill follows) and Stryker.NET records the mutant as Killed, its report and events the same as any
+    other kill; only VSTest's test host log names the exception, and code may throw it itself: no mutant's status
+    changes for it. Microsoft Testing Platform writes no such log."""
+    if not any(m["status"] == "Killed" for m in mutants):
+        return None
+    return HEAP_NOTE if _logs_say(logs, LOG_OUT_OF_MEMORY) else None
+
+
+def _logs_say(logs, markers):
+    """Whether a line of a text log under `logs` (Stryker.NET's --log-to-file: its own and VSTest's) has a marker."""
     for path in sorted(Path(logs).rglob("*.txt")) if Path(logs).is_dir() else ():
         try:
             with open(path, encoding="utf-8", errors="replace") as handle:
-                if any(marker in line for line in handle for marker in LOG_CRASHES):
+                if any(marker in line for line in handle for marker in markers):
                     return True
         except OSError:
             continue

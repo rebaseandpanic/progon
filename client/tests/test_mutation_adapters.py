@@ -733,11 +733,24 @@ class SnetTesthostTest(SnetCase):
         self.assertEqual([self.statuses(mutation)[k][0] for k in ("3", "9")], ["RuntimeError", "RuntimeError"])
         self.assertTrue(mutation["unbound_signal"])
 
-    def test_a_managed_heap_out_of_memory_stays_killed_without_a_warning(self):
+    def test_a_managed_heap_out_of_memory_stays_killed_and_the_run_says_its_kills_may_be_that(self):
+        # 18 filled the GC heap up to its limit, 28 threw OutOfMemoryException itself: the report cannot tell them
+        # from any other kill, only VSTest's test host log names the exception
         heap = SNET / "managed-heap"
         mutation = self.run_report(heap, logs=sorted(p.name for p in heap.glob("Runner*.txt")))
         self.assertEqual([self.statuses(mutation)[k][0] for k in ("18", "28")], ["Killed", "Killed"])
         self.assertFalse(mutation.get("unbound_signal"))
+        self.assertEqual(model.completeness(mutation), "complete")
+        noted = [n for n in mutation.get("notes") or [] if "OutOfMemoryException" in n]
+        self.assertEqual(len(noted), 1, mutation.get("notes"))
+        self.assertIn("may", noted[0])
+
+    def test_without_an_out_of_memory_exception_in_the_logs_there_is_no_such_note(self):
+        # a crash of the test host (oom-vstest's VSTest log) is not an exception of a test; MTP writes no such log
+        for fixture, logs in ((SNET / "oom-vstest", ["logs/vstest-runner-0.txt"]), (SNET / "oom-mtp", [])):
+            with self.subTest(fixture=fixture.name):
+                mutation = self.run_report(fixture, logs=logs)
+                self.assertFalse([n for n in mutation.get("notes") or [] if "OutOfMemoryException" in n])
 
     def test_the_kept_baseline_report_keeps_only_what_was_measured(self):
         directory = Path(tempfile.mkdtemp())

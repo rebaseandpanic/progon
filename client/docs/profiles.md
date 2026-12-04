@@ -1228,8 +1228,14 @@ Notes per tool:
   trace says `Test host process crashed` (with exit code 0, whatever the cause); VSTest tests mutants in groups, so the
   others of a crashed group may get a Timeout too. No crash is proven a kill for memory of one mutant's attempt: the
   statuses stay as Stryker.NET gives them, and the run is `NOT GREEN (incomplete mutants)` with the warning that
-  results may be affected by signal kills. A managed heap that runs out looks like an `OutOfMemoryException` the code
-  throws: such a mutant stays `Killed`. A `--full --baseline` run drops its `Pending` mutants from the kept report.
+  results may be affected by signal kills. A `--full --baseline` run drops its `Pending` mutants from the kept report.
+- Stryker.NET, a managed heap that runs out: the .NET runtime throws `OutOfMemoryException` when the GC heap reaches
+  its limit (below the container's memory by default, so no kernel OOM kill follows), the test fails and Stryker.NET
+  records the mutant as `Killed`; its report and events are those of any other kill, and code may throw the same
+  exception itself, so progon cannot tell such a mutant and it stays `Killed`, the verdict unchanged. Under VSTest,
+  whose test host log names the exception, a run with a `Killed` mutant and a test failed with
+  `System.OutOfMemoryException` says its Killed results may come from the managed heap running out; under Microsoft
+  Testing Platform nothing shows it.
 - Stryker.NET: runs in `workdir` (the test project). It prints no progress to a
   non-terminal; progon reads its `--log-to-file` log, so live progress shows done/total
   without survivors. `--mutate` patterns (targets, and with `--since` and `since_paths` the
