@@ -2023,7 +2023,8 @@ class ShowFormsKeepTheirFieldsTest(SummaryTailCase):
         self.assertEqual(set(self.document("demo-a", "--failed")), {"tests", "stages"})
         self.assertEqual(set(self.document("demo-a", "--infra")),
                          {"vm", "grant_id", "cleanup", "stages", "broker", "death", "completeness",
-                          "incomplete_reason", "unreadable", "export", "runner_memory"})
+                          "incomplete_reason", "unreadable", "export", "runner_memory",
+                          "runner_cpu"})
         self.assertEqual(set(self.document("demo-a", "--skipped")), {"tests"})
         for view, mutant_id in (("--timeouts", "2"), ("--errors", "3")):
             document = self.document("demo-a", view)
@@ -2093,7 +2094,8 @@ class ShowFormsKeepTheirFieldsTest(SummaryTailCase):
                          [(1, "demo-f-p1", "finished"), (2, "demo-f-p2", "finished")])
         self.assertEqual([set(row["infra"]) for row in infra["parts"]],
                          [{"vm", "grant_id", "cleanup", "stages", "broker", "death", "completeness",
-                           "incomplete_reason", "unreadable", "export", "runner_memory"}] * 2)
+                           "incomplete_reason", "unreadable", "export", "runner_memory",
+                           "runner_cpu"}] * 2)
         views = []
         for view, rows, number in (("--errors", [(2, "3", "RuntimeError")], 3),
                                    ("--timeouts", [(1, "2", "Timeout")], 2)):

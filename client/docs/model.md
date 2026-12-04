@@ -170,7 +170,7 @@ The percentages are compared as printed, in whole percent. A run that does not u
 throttled periods (a single busy thread at `cpu = 1`: about 15%, with almost no time held), which the first threshold
 stays above; a run at its limit makes the VM's tasks wait too, so it is named for its limit alone. The VM's pressure
 alone is no evidence about the run (the load of other runs, a test waiting for a service), so only `show --infra` has
-it. `show --infra` always has the runner's CPU when there is a journal:
+it. `show --infra` (and `"runner_cpu"` of `show --infra --json`) always has the runner's CPU when there is a journal:
 `runner cpu over the tests (S s): throttled in X% of CPU periods (N of M, T s); its tasks waited for a core P% of the
 time, the VM's Q%` (`the <stage> stage` for another stage, `the runner` for the whole runner, `unknown` for what was
 not measured), `runner cpu: not measured (no cgroup v2 CPU files)` or `runner cpu: measurement unavailable`.

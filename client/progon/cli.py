@@ -800,7 +800,8 @@ def _infra_object(report):
             "broker": meta.get("broker"), "death": meta.get("death"),
             "completeness": completeness, "incomplete_reason": reason,
             "unreadable": (report.get("mutation") or {}).get("unreadable"),
-            "export": meta.get("export"), "runner_memory": meta.get("runner_memory")}
+            "export": meta.get("export"), "runner_memory": meta.get("runner_memory"),
+            "runner_cpu": meta.get("runner_cpu")}
 
 
 def _show_group(config, group_dir, selector, as_json):
