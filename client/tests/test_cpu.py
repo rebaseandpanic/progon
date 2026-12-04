@@ -1,6 +1,7 @@
 """The runner's CPU journal read back (docs/model.md, "Runner CPU"), and what the summary and `show --infra` say of
 it."""
 
+import re
 import shutil
 import subprocess
 import tempfile
@@ -286,58 +287,78 @@ def measured(throttled_share, host_pressure, pressure=0.1, seconds=600, periods=
                                 host_pressure=host_pressure)
 
 
-OWN_LIMIT = "cpu: the run hit its own CPU limit in %s of its CPU periods (throttled; cpu in the profile)"
-SATURATED = "cpu: the VM was CPU-saturated: the run's tasks waited for a core %s of the time below its own CPU limit " \
-            "(the VM's: %s)"
+def hint(line):
+    """(cause, percentages) of a `cpu:` hint, its cause told by a part of its words: `limit` (the run's own CPU
+    limit), `vm` (a saturated VM); the wording itself is the summary's, not the test's."""
+    if not line.startswith("cpu: "):
+        raise AssertionError("not a cpu hint: %r" % line)
+    cause = "vm" if "VM was" in line else "limit" if "own CPU limit in" in line else "?"
+    return cause, [int(number) for number in re.findall(r"(\d+)%", line)]
+
+
+def hints(lines):
+    """The hints of summary lines, a group's `part N: ` taken off: [(part or None, cause, percentages)]."""
+    found = []
+    for line in lines:
+        match = re.match(r"(?:part (\d+): )?(cpu: .*)", line)
+        if match:
+            found.append((int(match.group(1)) if match.group(1) else None, *hint(match.group(2))))
+    return found
+
+
+LIMIT = "limit"
+VM = "vm"
 
 
 class SummaryTest(unittest.TestCase):
-    def assertLine(self, runner_cpu, expected, **kwargs):
+    def assertLine(self, runner_cpu, cause=None, *percentages, **kwargs):
+        """The hint of a failed and of a timed-out run: none, or its cause and the percentages it says."""
         for failing in (report("failed", runner_cpu, **kwargs), report("failed", runner_cpu, timeout=True, **kwargs)):
             with self.subTest(runner_cpu=runner_cpu, verdict=summary.verdict(failing)[1], **kwargs):
-                self.assertEqual(summary.cpu_line(failing), expected)
+                line = summary.cpu_line(failing)
+                self.assertEqual(hint(line) if line else None, (cause, list(percentages)) if cause else None)
 
     def test_the_run_s_own_limit_above_its_threshold(self):
-        self.assertLine(measured(0.6, 0.1), OWN_LIMIT % "60%")
+        self.assertLine(measured(0.6, 0.1), LIMIT, 60)
         # a run at its own limit makes the VM's tasks wait too: the VM is not named for it
-        self.assertLine(measured(0.6, 0.5, pressure=0.7), OWN_LIMIT % "60%")
-        self.assertLine(measured(0.25, 0.1), None)
-        self.assertLine(measured(0.26, 0.1), OWN_LIMIT % "26%")
+        self.assertLine(measured(0.6, 0.5, pressure=0.7), LIMIT, 60)
+        self.assertLine(measured(0.25, 0.1))
+        self.assertLine(measured(0.26, 0.1), LIMIT, 26)
 
     def test_the_threshold_is_compared_as_printed(self):
         # 25.1% prints as 25%: not above 25%
-        self.assertLine(measured(0.251, 0.1), None)
-        self.assertLine(measured(0.1, 0.9, pressure=0.251), None)
+        self.assertLine(measured(0.251, 0.1))
+        self.assertLine(measured(0.1, 0.9, pressure=0.251))
 
     def test_the_run_s_own_limit_needs_a_span_long_enough_to_say_so(self):
-        self.assertLine(measured(1.0, None, pressure=None, seconds=9, periods=90), None)
-        self.assertLine(measured(1.0, 0.1, seconds=10, periods=99), None)
-        self.assertLine(measured(1.0, 0.1, seconds=10, periods=100), OWN_LIMIT % "100%")
+        self.assertLine(measured(1.0, None, pressure=None, seconds=9, periods=90))
+        self.assertLine(measured(1.0, 0.1, seconds=10, periods=99))
+        self.assertLine(measured(1.0, 0.1, seconds=10, periods=100), LIMIT, 100)
 
     def test_a_saturated_vm_needs_the_run_s_own_tasks_waiting_below_its_limit(self):
-        self.assertLine(measured(0.1, 0.4, pressure=0.4), SATURATED % ("40%", "40%"))
-        self.assertLine(measured(0.1, None, pressure=0.3), SATURATED % ("30%", "unknown"))
-        self.assertLine(measured(0.1, 0.25, pressure=0.25), None)
-        self.assertLine(measured(0.1, 0.1, pressure=0.26), SATURATED % ("26%", "10%"))
+        self.assertLine(measured(0.1, 0.4, pressure=0.4), VM, 40, 40)
+        self.assertLine(measured(0.1, None, pressure=0.3), VM, 30)
+        self.assertLine(measured(0.1, 0.25, pressure=0.25))
+        self.assertLine(measured(0.1, 0.1, pressure=0.26), VM, 26, 10)
         # the VM's pressure alone says nothing of this run: another load, a test waiting for a service
-        self.assertLine(measured(0.1, 0.9, pressure=0.0), None)
-        self.assertLine(measured(0.1, 0.9, pressure=None), None)
+        self.assertLine(measured(0.1, 0.9, pressure=0.0))
+        self.assertLine(measured(0.1, 0.9, pressure=None))
         # not known to be below its own limit: its own tasks may have waited at it
-        self.assertLine(measured(None, 0.9, pressure=0.9), None)
+        self.assertLine(measured(None, 0.9, pressure=0.9))
 
     def test_nothing_measured_names_nothing(self):
-        self.assertLine(model.new_runner_cpu("none"), None)
-        self.assertLine(model.new_runner_cpu("unavailable"), None)
+        self.assertLine(model.new_runner_cpu("none"))
+        self.assertLine(model.new_runner_cpu("unavailable"))
 
     def test_a_timeout_is_read_over_the_stage_that_timed_out(self):
         failing = report("passed", measured(0.6, 0.1, scope="baseline"), stopped="baseline")
         self.assertEqual(summary.verdict(failing)[1], "TIMEOUT")
-        self.assertEqual(summary.cpu_line(failing), OWN_LIMIT % "60%")
+        self.assertEqual(hint(summary.cpu_line(failing)), (LIMIT, [60]))
         self.assertIn("runner cpu over the baseline stage (600 s)", "\n".join(summary.infra_lines(failing)))
         # a reading of another stage is no diagnosis of this one
         self.assertIsNone(summary.cpu_line(report("passed", measured(0.6, 0.1), stopped="baseline")))
-        self.assertEqual(summary.cpu_line(report("passed", measured(0.6, 0.1, scope="runner"), stopped="baseline")),
-                         OWN_LIMIT % "60%")
+        self.assertEqual(hint(summary.cpu_line(report("passed", measured(0.6, 0.1, scope="runner"),
+                                                      stopped="baseline"))), (LIMIT, [60]))
 
     def test_a_green_run_has_no_cpu_line(self):
         self.assertIsNone(summary.cpu_line(report("passed", measured(0.9, 0.9))))
@@ -345,7 +366,7 @@ class SummaryTest(unittest.TestCase):
 
     def test_the_summary_carries_the_line(self):
         lines, _ = summary.summary_lines(report("failed", measured(0.6, 0.1)))
-        self.assertTrue(any(line.startswith("cpu: the run hit its own CPU limit") for line in lines), lines)
+        self.assertEqual(hints(lines), [(None, LIMIT, [60])])
 
     def test_show_infra_always_says_the_cpu_when_there_is_a_journal(self):
         lines = summary.infra_lines(report("passed", measured(0.1, 0.05)))

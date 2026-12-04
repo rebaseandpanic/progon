@@ -113,8 +113,8 @@ class FinalizeTest(unittest.TestCase):
                          ("baseline", 0.5))
         report["meta"].update({"vm": "vm1", "seconds": 170})
         lines, _ = summary_lines(report)
-        self.assertEqual([line for line in lines if line.startswith("cpu:")],
-                         ["cpu: the run hit its own CPU limit in 50% of its CPU periods (throttled; cpu in the profile)"])
+        from tests.test_cpu import LIMIT, hints
+        self.assertEqual(hints(lines), [(None, LIMIT, [50])])
 
     def test_failed_preparation_reason_is_the_last_log_line(self):
         self.summary(container_exit=90)
@@ -519,9 +519,8 @@ class FinalizeTest(unittest.TestCase):
         # its tasks waited for a core 40% of the 39 s, not at the run's own limit
         report["meta"].update({"vm": "vm1", "seconds": 40})
         lines, _ = summary_lines(report)
-        self.assertEqual([line for line in lines if line.startswith("cpu:")],
-                         ["cpu: the VM was CPU-saturated: the run's tasks waited for a core 40% of the time below its "
-                          "own CPU limit (the VM's: 50%)"])
+        from tests.test_cpu import VM, hints
+        self.assertEqual(hints(lines), [(None, VM, [40, 50])])
 
     def tool_files(self, exit_text, status_line=None):
         """The runner's files of the tool's process: its exit code and, when given, its raw status's main line."""

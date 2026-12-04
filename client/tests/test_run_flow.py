@@ -575,8 +575,8 @@ class RunnerCpuTest(RunFlowCase):
         failing = [{"Action": "fail", "Package": "p", "Test": "TestA", "Elapsed": 0}]
         code, report = self.run_with(FakeServer(self.clock, self.replies({"progon/cpu.tsv": CPU_JOURNAL}, failing)))
         self.assertEqual(code, EXIT_TESTS_FAILED)
-        self.assertIn("cpu: the run hit its own CPU limit in 40% of its CPU periods (throttled; cpu in the profile)",
-                      self.lines)
+        from tests.test_cpu import LIMIT, hints
+        self.assertEqual(hints(self.lines), [(None, LIMIT, [40])])
 
     def test_a_damaged_journal_leaves_a_passed_run_green_and_its_state_kept(self):
         huge = ("cgroup\tv2\nphase\ttest\tbegin\t1700000000\t0\t0\t0\t0\t0\t0\n"

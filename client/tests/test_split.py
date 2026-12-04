@@ -386,10 +386,8 @@ class GroupCountsTest(unittest.TestCase):
         class Config:
             runs_dir = self.runs
         lines, _ = group.summary_lines(self.info, group.parts_of(Config, self.info))
-        self.assertEqual([line for line in lines if "cpu:" in line], [
-            "part 1: cpu: the run hit its own CPU limit in 60% of its CPU periods (throttled; cpu in the profile)",
-            "part 2: cpu: the VM was CPU-saturated: the run's tasks waited for a core 40% of the time below its own "
-            "CPU limit (the VM's: 45%)"])
+        from tests.test_cpu import LIMIT, VM, hints
+        self.assertEqual(hints(lines), [(1, LIMIT, [60]), (2, VM, [40, 45])])
 
     def test_infra_shows_each_part_s_cpu(self):
         import json
