@@ -549,12 +549,47 @@ def compare_console(row, results):
     return ["console: no line %r in the test console" % line for line in row["console"] if line in wanted]
 
 
-def _fail_line(test):
-    """The summary's line of a failed test (client/docs/model.md, "Summary"): suite, name, a special status, the first
-    line of its message."""
+PLACE_PREFIX = re.compile(r"^(\S+?):(\d+)((?::\d+)?): ?")
+
+
+def _failed_test_text(test):
+    """A failed test as the summary names it (client/docs/model.md, "Tests"): name, a special status, `at <file>:<line>`
+    when the report has both, the first line of its message without a place it starts with (the same file name and
+    line; its column goes to the place)."""
     reason = first_line(test.get("message"))
     tag = " [%s]" % test["rawStatus"] if test.get("rawStatus") in SPECIAL_RAW_STATUSES else ""
-    return "FAIL %s %s%s%s" % (model.suite_key(test), test["name"], tag, ": " + reason if reason else "")
+    place = ""
+    if test.get("filePath") and test.get("line"):
+        place = " at %s:%s" % (test["filePath"], test["line"])
+        match = PLACE_PREFIX.match(reason)
+        if match and match.group(2) == str(test["line"]) and \
+                re.split(r"[\\/]", match.group(1))[-1] == re.split(r"[\\/]", test["filePath"])[-1]:
+            place += match.group(3)
+            rest = reason[match.end():].strip()
+            reason = rest or first_line(test["message"].split(reason, 1)[1])
+    return "%s%s%s%s" % (test["name"], tag, place, ": " + reason if reason else "")
+
+
+def _fail_lines(failures):
+    """The summary's FAIL lines of the failed tests: one per test, the failed subtests of one test (a Python subTest's
+    `extra.subtestOf`, a Go subtest's top-level test) in one line at the place of the first."""
+    lines, groups, order = [], {}, []
+    for test in failures:
+        extra = test.get("extra") or {}
+        parent = extra.get("subtestOf") or (test["name"].split("/", 1)[0] if extra.get("parent") else None)
+        key = (model.suite_key(test), parent) if parent else id(test)
+        if key not in groups:
+            groups[key] = []
+            order.append(key)
+        groups[key].append(test)
+    for key in order:
+        group = groups[key]
+        if len(group) == 1:
+            lines.append("FAIL %s %s" % (model.suite_key(group[0]), _failed_test_text(group[0])))
+        else:
+            lines.append("FAIL %s %s: %d subtests failed, first: %s" % (
+                key[0], key[1], len(group), _failed_test_text(group[0])))
+    return lines
 
 
 def _compare_summary(row, report, summary):
@@ -576,7 +611,7 @@ def _compare_summary(row, report, summary):
                 problems.append("summary total: %d passed, %d failed, %d skipped, the report counts %d, %d, %d"
                                 % (shown + wanted))
     failures = [t for t in tests if t["status"] == model.FAILED]
-    expected = [_fail_line(t) for t in failures[:MAX_FAILURE_LINES]]
+    expected = _fail_lines(failures)[:MAX_FAILURE_LINES]
     shown_fails = [l for l in lines if l.startswith("FAIL ")]
     if shown_fails != expected:
         missing = [l for l in expected if l not in shown_fails]

@@ -234,6 +234,16 @@ counts by itself only when it failed while none of its subtests failed (a
 failure reported by the parent is never lost). So a parent whose subtests were
 all skipped counts as nothing, and its subtests count as skipped.
 
+**In the summary.** Each counted failed test has a line `FAIL <suite> <name>[ [<rawStatus>]][ at
+<filePath>:<line>][: <first message line>]`: the status in brackets only for `timeout`, `build-failed`,
+`package-failed`, `file-failed`, `crashed`, `incomplete` and `initial-run`; the place when the record has both
+`filePath` and `line`. A first message line that starts with the same place (the same file name and line, as Go's
+`x_test.go:12:` or a compiler's `file:line:column:`) loses it, its column going to the place; a place alone on that
+line gives way to the message's next line. The failed subtests of one test in one suite (`extra.subtestOf`, a Go
+subtest's top-level test) share one line at the place of the first one: `FAIL <suite> <test>: N subtests failed,
+first: <the first one's line after the suite>`. At most 30 such lines; the rest is `... N more failure(s): progon
+show <run> --failed`, N counting tests.
+
 Synthetic records carry failures that belong to no test, named after what
 failed, for example Go's `(build)` (the compiler output) and `(package)`
 (`TestMain` exiting non-zero), .NET's `(build)` and `(hung test)`, Jest's

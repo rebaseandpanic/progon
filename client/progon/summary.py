@@ -18,6 +18,8 @@ KEY_LINE_RE = re.compile(r"\b(error|fatal|panic|exception)\b", re.IGNORECASE)
 SUMMARY_TAIL_LINES = 5  # log lines of a failed stage in the summary
 SHOW_TAIL_LINES = 50
 REASON_LOCATION_RE = re.compile(r"^(\S+?:\d+): ")
+# A failure's first line that starts with its place: file, line, an optional column.
+REASON_PLACE_RE = re.compile(r"^(\S+?):(\d+)((?::\d+)?): ?")
 # Raw statuses worth naming in a FAIL line; an ordinary failure needs no tag.
 SPECIAL_RAW_STATUSES = ("timeout", "build-failed", "package-failed", "incomplete", "file-failed", "crashed",
                         "initial-run")
@@ -114,6 +116,56 @@ def _first_line(text):
     return ""
 
 
+def subtest_of(test):
+    """The test a subtest belongs to, None for a test that is not one: a Python `subTest`'s test, a Go subtest's
+    top-level test."""
+    extra = test.get("extra") or {}
+    if extra.get("subtestOf"):
+        return extra["subtestOf"]
+    return test["name"].split("/", 1)[0] if extra.get("parent") else None
+
+
+def failure_groups(failures):
+    """The failed tests as the summary's FAIL lines take them, in the order they first appear: the failed subtests of
+    one test (in one suite) together, every other test alone."""
+    groups = []
+    by_key = {}
+    for test in failures:
+        parent = subtest_of(test)
+        key = (model.suite_key(test), parent) if parent is not None else None
+        if key is not None and key in by_key:
+            by_key[key].append(test)
+            continue
+        group = [test]
+        groups.append(group)
+        if key is not None:
+            by_key[key] = group
+    return groups
+
+
+def _base_name(path):
+    return re.split(r"[\\/]", path)[-1]
+
+
+def failure_text(test):
+    """A failed test as its FAIL line names it: `<name>[ [<raw status>]][ at <file>:<line>][: <first message line>]`.
+    The place is the model's (`filePath`, `line`); a first line that starts with the same place (the file's name, the
+    line, a column) leaves it there, so it is not said twice and its column is kept."""
+    reason = _first_line(test.get("message"))
+    tag = " [%s]" % test["rawStatus"] if test.get("rawStatus") in SPECIAL_RAW_STATUSES else ""
+    place = ""
+    if test.get("filePath") and test.get("line"):
+        place = "%s:%s" % (test["filePath"], test["line"])
+        match = REASON_PLACE_RE.match(reason)
+        if match and _base_name(match.group(1)) == _base_name(test["filePath"]) and \
+                match.group(2) == str(test["line"]):
+            place += match.group(3)
+            # a place alone on the first line (Go's `x_test.go:12:` before a multi-line message): the next line says it
+            reason = reason[match.end():].strip() or _first_line(test["message"].split(reason, 1)[1])
+        place = " at " + place
+    return "%s%s%s%s" % (test["name"], tag, place, ": " + reason if reason else "")
+
+
 def _failure_kind(stage):
     """What a failed stage's line is called: as the verdict (verdict) and the command line (errors.ProgonError)."""
     if stage.get("timeout"):
@@ -180,11 +232,15 @@ def summary_lines(report):
             lines.append(text + "; details: progon show %s --skipped" % meta["run_id"])
 
     failures = [t for t in tests if model.is_counted(t) and t["status"] == model.FAILED]
+    groups = failure_groups(failures)
     shown_builds = set()
-    for test in failures[:MAX_FAILURE_LINES]:
-        reason = _first_line(test.get("message"))
-        tag = " [%s]" % test["rawStatus"] if test.get("rawStatus") in SPECIAL_RAW_STATUSES else ""
-        lines.append("FAIL %s %s%s%s" % (model.suite_key(test), test["name"], tag, ": " + reason if reason else ""))
+    for group in groups[:MAX_FAILURE_LINES]:
+        test = group[0]
+        if len(group) > 1:
+            lines.append("FAIL %s %s: %d subtests failed, first: %s" % (
+                model.suite_key(test), subtest_of(test), len(group), failure_text(test)))
+        else:
+            lines.append("FAIL %s %s" % (model.suite_key(test), failure_text(test)))
         if test.get("rawStatus") == "build-failed":
             # The compiler output (bounded by the adapter), once: packages failing on one dependency share it.
             rest = [l for l in (test.get("message") or "").splitlines() if l.strip()][1:]
@@ -193,9 +249,9 @@ def summary_lines(report):
             elif rest:
                 lines += ["  | " + l for l in rest]
             shown_builds.add(test.get("message"))
-    if len(failures) > MAX_FAILURE_LINES:
-        lines.append("... %d more failure(s): progon show %s --failed" % (len(failures) - MAX_FAILURE_LINES,
-                                                                         meta["run_id"]))
+    if len(groups) > MAX_FAILURE_LINES:
+        lines.append("... %d more failure(s): progon show %s --failed" % (
+            sum(len(group) for group in groups[MAX_FAILURE_LINES:]), meta["run_id"]))
 
     mutation = report.get("mutation")
     initial = any(t.get("rawStatus") == "initial-run" for t in failures)

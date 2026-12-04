@@ -64,8 +64,9 @@ For each row: the run is the row's (its run id, project, kind, adapter, its sele
 word, or else one that names each of the row's arguments, the whole pinned commit of an external project, a VM of
 the pool that the run's state names too) and finished; its runner started on a VM (a grant and a stage of the
 runner); the verdict on the first line of its summary and progon's exit; the summary against the report: its
-`total:` line where the report has tests, each failed test's `FAIL` line (suite, name, special status, the first
-line of its message) one for one and in order, as many as the summary shows, its one `mutation:` line in the form
+`total:` line where the report has tests, each failed test's `FAIL` line (suite, name, special status, its place,
+the first line of its message; the failed subtests of one test in one line) one for one and in order, as many as the
+summary shows, its one `mutation:` line in the form
 the report calls for ("not run" when the tool's initial test run failed and nothing was measured, else the counts and
 score as client/docs/model.md defines them, computed here, not by the renderer); and the expectation's fields below.
 A run file that cannot be read, or whose fields the comparison reads are of another shape, is a mismatch of its row. A mutation

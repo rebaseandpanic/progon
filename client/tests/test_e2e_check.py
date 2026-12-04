@@ -71,7 +71,7 @@ MIXED = [test("TestOk", model.PASSED), test("TestBad", model.FAILED, filePath="p
                                                 message="a_test.go:12: got 4, want 5\nmore"),
          test("TestSkip", model.SKIPPED, message="not today")]
 MIXED_SUMMARY = ("progon demo unit: FAILED (./..., vm1, 3s)\ntotal: 1 passed, 1 failed, 1 skipped in 1 suite(s)\n"
-                 "FAIL s TestBad: a_test.go:12: got 4, want 5\n")
+                 "FAIL s TestBad at pkg/a_test.go:12: got 4, want 5\n")
 
 
 def compare(expected, data, exit_code=1, summary=MIXED_SUMMARY, versions=("go 1.27.4",)):
@@ -232,6 +232,21 @@ class CompareTest(unittest.TestCase):
                                    summary="progon demo unit: GREEN (vm1, 3s)\ntotal: 1 passed, 0 failed in 1 suite(s)\n")
                 self.assertEqual(problems, ["failed stages: expected none, got %s" % stage])
 
+    def test_the_failed_subtests_of_one_test_are_one_fail_line(self):
+        # client/docs/model.md, "Tests": the failed subtests of a test, one line at the place of the first; a test
+        # without subtests alone
+        subtests = [test("T.test_x (i=%d)" % i, model.FAILED, filePath="t.py", line=7, message="AssertionError: %d" % i,
+                         extra={"subtestOf": "T.test_x"}) for i in range(3)]
+        data = report(subtests + [test("T.test_y", model.FAILED, message="boom")])
+        head = "progon demo unit: FAILED (./..., vm1, 3s)\ntotal: 0 passed, 4 failed in 1 suite(s)\n"
+        grouped = ("FAIL s T.test_x: 3 subtests failed, first: T.test_x (i=0) at t.py:7: AssertionError: 0\n"
+                   "FAIL s T.test_y: boom\n")
+        self.assertEqual(compare(row(passed=0, failed=4), data, summary=head + grouped), [])
+        one_each = "".join("FAIL s T.test_x (i=%d) at t.py:7: AssertionError: %d\n" % (i, i) for i in range(3))
+        self.assertEqual([p.split(":")[0] for p in compare(row(passed=0, failed=4), data,
+                                                           summary=head + one_each + "FAIL s T.test_y: boom\n")],
+                         ["summary FAIL lines differ from the report's failures"])
+
     def test_what_the_summary_shows_agrees_with_the_report(self):
         expected = row(passed=1, failed=1, skipped=1, failure=[{"name": "TestBad"}])
         wrong_total = MIXED_SUMMARY.replace("total: 1 passed, 1 failed, 1 skipped", "total: 2 passed, 1 failed, 0 skipped")
@@ -242,10 +257,12 @@ class CompareTest(unittest.TestCase):
                          ["summary FAIL lines differ from the report's failures"])
         no_total = "\n".join(l for l in MIXED_SUMMARY.splitlines() if not l.startswith("total:"))
         self.assertEqual([p.split(":")[0] for p in compare(expected, report(MIXED), summary=no_total)], ["summary"])
-        # the name only in another line's message, or the first line of the message lost: not the failure's line
-        for shown in ("FAIL s TestOther: TestBad failed before", "FAIL s TestBad"):
+        # the name only in another line's message, the first line of the message lost, or the place the report has
+        # not said: not the failure's line
+        for shown in ("FAIL s TestOther: TestBad failed before", "FAIL s TestBad",
+                      "FAIL s TestBad: a_test.go:12: got 4, want 5"):
             with self.subTest(shown=shown):
-                summary = MIXED_SUMMARY.replace("FAIL s TestBad: a_test.go:12: got 4, want 5", shown)
+                summary = MIXED_SUMMARY.replace("FAIL s TestBad at pkg/a_test.go:12: got 4, want 5", shown)
                 self.assertEqual([p.split(":")[0] for p in compare(expected, report(MIXED), summary=summary)],
                                  ["summary FAIL lines differ from the report's failures"])
         # an external row bounds its passed tests only: its total line is still the report's
@@ -800,17 +817,22 @@ class NativePlanTest(unittest.TestCase):
 class KnownTest(unittest.TestCase):
     KNOWN = {"reason": "a filed defect", "mismatches": ["failure TestBad: line expected 99, got 12"]}
 
+    @staticmethod
+    def summary(line):
+        """The summary of MIXED with TestBad at another line: its FAIL line names that place."""
+        return MIXED_SUMMARY.replace("at pkg/a_test.go:12: got", "at pkg/a_test.go:%d: a_test.go:12: got" % line)
+
     def test_only_the_named_mismatch_is_known_and_a_named_one_not_seen_is_new(self):
         expected = row(failure=[{"name": "TestBad", "line": 99}], known=self.KNOWN)
         problems = compare(expected, report(MIXED))
         self.assertEqual(check.split_known(expected, problems), (self.KNOWN["mismatches"], []))
         moved = [dict(MIXED[1], line=7)] + [MIXED[0], MIXED[2]]  # the same field, another value: not the known defect
-        known, new = check.split_known(expected, compare(expected, report(moved)))
+        known, new = check.split_known(expected, compare(expected, report(moved), summary=self.summary(7)))
         self.assertEqual(known, [])
         self.assertEqual(new[0], "failure TestBad: line expected 99, got 7")
         self.assertTrue(new[1].startswith("known mismatch not seen"))
         fixed = [dict(MIXED[1], line=99)] + [MIXED[0], MIXED[2]]  # the defect is gone: the expectation must say so
-        known, new = check.split_known(expected, compare(expected, report(fixed)))
+        known, new = check.split_known(expected, compare(expected, report(fixed), summary=self.summary(99)))
         self.assertEqual((known, [n.split(" (")[0] for n in new]), ([], ["known mismatch not seen"]))
 
     def test_a_known_defect_partly_gone_is_new(self):

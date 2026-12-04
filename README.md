@@ -114,7 +114,8 @@ progon client unit: GREEN (tests.test_summary, vm2, 7s)
 total: 40 passed, 0 failed in 1 suite(s)
 ```
 
-A failed test adds one line, `FAIL <suite> <test>: <first assertion line>`, and
+A failed test adds one line, `FAIL <suite> <test> at <file>:<line>: <first assertion line>`
+(the failed subtests of one test share one line), and
 `progon show <run> --failed` prints its details. The exit code is the verdict:
 0 green, 1 failed, 2 infrastructure or cancelled, 3 timeout, 64 usage.
 

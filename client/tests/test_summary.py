@@ -2,10 +2,14 @@
 
 import re
 import unittest
+from pathlib import Path
 
 from progon import death, model, summary
+from progon.adapters.go import GoAdapter
 from progon.errors import EXIT_GREEN, EXIT_INFRASTRUCTURE, EXIT_TESTS_FAILED, EXIT_TIMEOUT
 from progon.summary import error_lines, infra_lines, skipped_lines, summary_lines, survivor_lines, timeout_lines, verdict
+
+GO_FIXTURES = Path(__file__).parent / "fixtures" / "go"
 
 
 def report(tests=(), stages=(), mutation=None, baseline=None):
@@ -504,6 +508,67 @@ class SummaryTest(unittest.TestCase):
             "  | dep/d.go:4:1: missing return",
             "FAIL m/user (build) [build-failed]: dep/d.go:3:27: cannot use x",
             "  | (the same build output as above)"])
+
+    def test_a_fail_line_names_the_place_the_report_has(self):
+        # real output of tests/samples/go-work (test_go_adapter.WorkspacePlaceTest): go test prints each place as it
+        # was built (/work/repo/...), the report keeps it from the repository root; the line says it once, the column
+        # of a compiler error kept
+        tests, _, _ = GoAdapter().collect(GO_FIXTURES / "work-report", {}, {})
+        lines, _ = summary_lines(report(tests))
+        for line in ('FAIL example.com/svc/handler TestGreetFails at svc/handler/handler_test.go:18: '
+                     'Greet(bob) = "hello, bob", want "hi, bob"',
+                     "FAIL example.com/svc/handler TestTable/bad at svc/handler/handler_test.go:24: sub failure",
+                     "FAIL example.com/lib/broken (build) [build-failed] at lib/broken/broken_test.go:6:2: "
+                     "undefined: undefinedFunction"):
+            self.assertIn(line, lines)
+
+    def test_a_fail_line_keeps_a_message_that_does_not_start_with_the_place(self):
+        tests = [model.new_test("T.test_a", model.FAILED, ["t.py"], filePath="pkg/t.py", line=9,
+                                message="AssertionError: 4 != 5"),
+                 # another line's place in front of the message: the message as it is
+                 model.new_test("TestB", model.FAILED, ["pkg/b"], filePath="pkg/b/b_test.go", line=12,
+                                message="helper.go:3: boom"),
+                 # a place alone on the first line: the message's next line
+                 model.new_test("TestC", model.FAILED, ["pkg/c"], filePath="pkg/c/c_test.go", line=5,
+                                message="c_test.go:5:\n    got 1\n    want 2"),
+                 # no line, no place
+                 model.new_test("(file)", model.FAILED, ["a.test.js"], filePath="a.test.js", message="SyntaxError")]
+        lines, _ = summary_lines(report(tests))
+        self.assertEqual([l for l in lines if l.startswith("FAIL ")], [
+            "FAIL t.py T.test_a at pkg/t.py:9: AssertionError: 4 != 5",
+            "FAIL pkg/b TestB at pkg/b/b_test.go:12: helper.go:3: boom",
+            "FAIL pkg/c TestC at pkg/c/c_test.go:5: got 1",
+            "FAIL a.test.js (file): SyntaxError"])
+
+    def test_the_failed_subtests_of_one_test_are_one_line(self):
+        # as the adapters mark them: a Python subTest by its test (extra.subtestOf), a Go subtest by its parent
+        python = [model.new_test("C.test_x (i=%d)" % i, model.FAILED, ["m"], filePath="m.py", line=7,
+                                 message="AssertionError: %d != 0" % i, extra={"subtestOf": "C.test_x"})
+                  for i in (1, 2, 3)]
+        go = [model.new_test("TestT/%s" % case, model.FAILED, ["pkg"], filePath="pkg/t_test.go", line=20,
+                             message="t_test.go:20: %s" % case, extra={"parent": parent})
+              for case, parent in (("a", "TestT"), ("b/deep", "TestT/b"))]
+        go.append(model.new_test("TestT", model.FAILED, ["pkg"], extra={"hasChildren": True, "descendantFailed": True}))
+        lone = [model.new_test("C.test_y (i=1)", model.FAILED, ["m"], message="boom", extra={"subtestOf": "C.test_y"}),
+                model.new_test("C.test_x (i=4)", model.FAILED, ["other"], message="other suite",
+                               extra={"subtestOf": "C.test_x"})]
+        lines, _ = summary_lines(report(python[:2] + lone + go + python[2:]))
+        self.assertEqual([l for l in lines if l.startswith("FAIL ")], [
+            "FAIL m C.test_x: 3 subtests failed, first: C.test_x (i=1) at m.py:7: AssertionError: 1 != 0",
+            "FAIL m C.test_y (i=1): boom",
+            "FAIL other C.test_x (i=4): other suite",
+            "FAIL pkg TestT: 2 subtests failed, first: TestT/a at pkg/t_test.go:20: a"])
+        self.assertIn("total: 0 passed, 7 failed in 3 suite(s)", lines)
+
+    def test_the_limit_counts_lines_and_the_rest_counts_tests(self):
+        tests = [model.new_test("C.test_%02d (i=%d)" % (t, i), model.FAILED, ["m"], message="x",
+                                extra={"subtestOf": "C.test_%02d" % t})
+                 for t in range(summary.MAX_FAILURE_LINES + 2) for i in range(3)]
+        lines, _ = summary_lines(report(tests))
+        fails = [l for l in lines if l.startswith("FAIL ")]
+        self.assertEqual(len(fails), summary.MAX_FAILURE_LINES)
+        self.assertEqual(fails[0], "FAIL m C.test_00: 3 subtests failed, first: C.test_00 (i=0): x")
+        self.assertIn("... 6 more failure(s): progon show demo-unit-1 --failed", lines)
 
     def test_skipped_warning(self):
         tests = passing(1) + [model.new_test("TestS", model.SKIPPED, ["pkg/a"])]
