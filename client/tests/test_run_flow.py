@@ -540,6 +540,13 @@ OVER_BUDGET_NUMBERS = ("(limit_cpu=2.0, limit_memory_bytes=2147483648, requested
                        "requested_memory_bytes=536870912, used_cpu=1.5, used_memory_bytes=1879048192)")
 
 
+# The runner's CPU journal: 20 s of tests, 80 of 200 periods held at the limit for 6 s.
+CPU_JOURNAL = ("cgroup\tv2\n"
+               "phase\ttest\tbegin\t1700000000\t0\t0\t0\t0\t0\t0\n"
+               "phase\ttest\tend\t1700000020\t9000000\t200\t80\t6000000\t4000000\t2000000\n"
+               "final\t1700000021\t9100000\t210\t80\t6000000\t4000000\t2000000\n").encode()
+
+
 class RunnerCpuTest(RunFlowCase):
     """meta.runner_cpu as the run's report.json keeps it, and a journal the project damaged changes nothing else."""
 
@@ -549,6 +556,27 @@ class RunnerCpuTest(RunFlowCase):
                                              test_lines or [{"Action": "pass", "Package": "p", "Test": "TestA",
                                                              "Elapsed": 0}], files), b"")
         return replies
+
+    def test_the_journal_reaches_the_report(self):
+        code, report = self.run_with(FakeServer(self.clock, self.replies({"progon/cpu.tsv": CPU_JOURNAL})))
+        self.assertEqual(code, EXIT_GREEN)
+        runner_cpu = report["meta"]["runner_cpu"]
+        self.assertEqual((runner_cpu["state"], runner_cpu["scope"], runner_cpu["seconds"], runner_cpu["periods"],
+                          runner_cpu["throttled"], runner_cpu["throttled_share"], runner_cpu["throttled_seconds"],
+                          runner_cpu["pressure"], runner_cpu["host_pressure"]),
+                         ("measured", "test", 20, 200, 80, 0.4, 6.0, 0.2, 0.1))
+
+    def test_without_a_journal_the_report_has_no_runner_cpu(self):
+        code, report = self.run_with(FakeServer(self.clock, self.replies({})))
+        self.assertEqual(code, EXIT_GREEN)
+        self.assertNotIn("runner_cpu", report["meta"])
+
+    def test_a_failed_run_names_its_cpu_in_the_summary(self):
+        failing = [{"Action": "fail", "Package": "p", "Test": "TestA", "Elapsed": 0}]
+        code, report = self.run_with(FakeServer(self.clock, self.replies({"progon/cpu.tsv": CPU_JOURNAL}, failing)))
+        self.assertEqual(code, EXIT_TESTS_FAILED)
+        self.assertIn("cpu: the run hit its own CPU limit in 40% of its CPU periods (throttled; cpu in the profile)",
+                      self.lines)
 
     def test_a_damaged_journal_leaves_a_passed_run_green_and_its_state_kept(self):
         huge = ("cgroup\tv2\nphase\ttest\tbegin\t1700000000\t0\t0\t0\t0\t0\t0\n"

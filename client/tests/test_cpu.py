@@ -2,6 +2,7 @@
 it."""
 
 import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -76,7 +77,9 @@ class ReadTest(unittest.TestCase):
         state = self.read("cgroup\tv2",
                           reading(("phase", "test", "begin"), 0, 0, 0, 0, 0, 0, 0),
                           reading(("phase", "test", "end"), 10, 1, 0, 0, 0, 0, 25_000_000))
-        self.assertEqual((state["host_pressure"], state["throttled_share"]), (1.0, None))  # no period: no share
+        # no period: no share and no time held
+        self.assertEqual((state["host_pressure"], state["throttled_share"], state["throttled_seconds"]),
+                         (1.0, None, None))
 
     def test_a_journal_without_two_readings_is_unavailable(self):
         self.assertEqual(self.read("cgroup\tv2")["state"], "unavailable")
@@ -135,6 +138,16 @@ class ReadTest(unittest.TestCase):
         report = {"meta": {}, "stages": [{"name": "test", "status": "fail", "timeout": True}]}
         cpu.apply(report, self.results)
         self.assertEqual(report["meta"]["runner_cpu"]["scope"], "test")
+
+    def test_a_counter_that_went_back_and_a_value_unknown_at_one_end(self):
+        state = self.read("cgroup\tv2",
+                          reading(("phase", "test", "begin"), 0, 0, 100, 12, 0, 1_000_000, 0),
+                          reading(("phase", "baseline", "begin"), 10, 1, 250, 5, 0, 2_000_000, 4_000_000),
+                          reading(("phase", "x", "end"), 20, 1, 300, 2, 0, None, 8_000_000),
+                          "phase\tbaseline\tend\t17000")  # cut off: no final
+        self.assertEqual(state, {"state": "measured", "scope": "test", "seconds": 20, "periods": 200,
+                                 "throttled": None, "throttled_share": None, "throttled_seconds": 0.0,
+                                 "pressure": None, "host_pressure": 0.4})
 
     def test_apply_puts_the_reading_into_the_report_and_nothing_without_one(self):
         report = {"meta": {}, "stages": []}
@@ -196,6 +209,38 @@ class WriterReaderTest(ScriptCase):
         self.assertEqual((state["state"], state["scope"], state["periods"], state["throttled"],
                           state["throttled_share"], state["throttled_seconds"]),
                          ("measured", "test", 300, 120, 0.4, 4.0))
+
+    def labels(self):
+        rows = [line.split("\t") for line in (self.root / "results/progon/cpu.tsv").read_text().splitlines()]
+        return [tuple(row[:3]) if row[0] == "phase" else tuple(row[:1]) for row in rows[1:]]
+
+    def test_a_failed_preparation_ends_its_stage_and_the_journal_once(self):
+        self.fake_cgroup(self.stat(1, 1, 0, 0), self.psi(1), self.psi(1))
+        profile = Profile()
+        profile.prepare = ["false"]
+        code, stages = self.run_script(profile, FakeAdapter(0))
+        self.assertEqual(stages[-1][:2], ["preparation", "fail"])
+        self.assertEqual(self.labels(), [("phase", "preparation", "begin"), ("phase", "preparation", "end"),
+                                         ("final",)])
+
+    @unittest.skipUnless(shutil.which("git") or shutil.which("patch"),
+                         "the baseline reverts its patch with git or patch")
+    def test_a_baseline_has_its_own_span_after_the_tests(self):
+        from progon.script import generate
+        self.fake_cgroup(self.stat(1, 1, 0, 0), self.psi(1), self.psi(1))
+        (self.root / "repo" / "sub" / "dummy.txt").write_text("x\n")
+        (self.root / "repo" / "sub" / "kept.txt").write_text("x\n")  # the reverted patch leaves the workdir
+        patch = self.root / "baseline.patch"
+        patch.write_text("diff --git a/sub/dummy.txt b/sub/dummy.txt\nnew file mode 100644\n--- /dev/null\n"
+                         "+++ b/sub/dummy.txt\n@@ -0,0 +1 @@\n+x\n")
+        text = generate(Profile(), FakeAdapter(0), {}, "demo-unit-20260101-000000-abcd", "fake",
+                        baseline_patch=str(patch), paths=self.paths)
+        (self.root / "run.sh").write_text(text)
+        result = subprocess.run(["sh", str(self.root / "run.sh")], capture_output=True, text=True, timeout=120)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.labels(), [("phase", "test", "begin"), ("phase", "test", "end"),
+                                         ("phase", "baseline", "begin"), ("phase", "baseline", "end"), ("final",)])
+        self.assertEqual(cpu.read(self.root / "results", "baseline")["scope"], "baseline")
 
     def test_without_a_limit_or_psi_the_values_are_dashes(self):
         self.fake_cgroup("usage_usec 5\nuser_usec 1\nsystem_usec 1\n", None, "")

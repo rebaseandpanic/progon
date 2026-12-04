@@ -96,6 +96,26 @@ class FinalizeTest(unittest.TestCase):
         self.assertEqual((stage["name"], stage.get("timeout")), ("test", True))
         self.assertEqual(verdict(report)[0], EXIT_TIMEOUT)
 
+    def cpu_journal(self, *rows):
+        """The runner's CPU journal: (label, seconds, periods, throttled, pressure µs, host pressure µs) rows."""
+        (self.run_dir / "results" / "progon" / "cpu.tsv").write_text("cgroup\tv2\n" + "".join(
+            "%s\t%d\t1\t%d\t%d\t0\t%d\t%d\n" % (label, 1700000000 + seconds, periods, throttled, pressure, host)
+            for label, seconds, periods, throttled, pressure, host in rows))
+
+    def test_a_run_the_server_stopped_names_the_cpu_of_the_stage_it_stopped_in(self):
+        self.summary(run_state="timeout")
+        self.stages(("test", "start", "", "1"), ("test", "ok", "0", "100"), ("baseline", "start", "", "110"))
+        self.cpu_journal(("phase\ttest\tbegin", 0, 0, 0, 0, 0), ("phase\ttest\tend", 100, 1000, 10, 0, 0),
+                         ("phase\tbaseline\tbegin", 110, 1100, 10, 0, 0), ("final", 170, 1700, 310, 0, 0))
+        report = self.finalize()
+        self.assertEqual((self.failed_stage(report)["name"], verdict(report)[0]), ("baseline", EXIT_TIMEOUT))
+        self.assertEqual((report["meta"]["runner_cpu"]["scope"], report["meta"]["runner_cpu"]["throttled_share"]),
+                         ("baseline", 0.5))
+        report["meta"].update({"vm": "vm1", "seconds": 170})
+        lines, _ = summary_lines(report)
+        self.assertEqual([line for line in lines if line.startswith("cpu:")],
+                         ["cpu: the run hit its own CPU limit in 50% of its CPU periods (throttled; cpu in the profile)"])
+
     def test_failed_preparation_reason_is_the_last_log_line(self):
         self.summary(container_exit=90)
         self.stages(("preparation", "start", "", "1"), ("preparation", "fail", "1", "2"))
@@ -489,11 +509,19 @@ class FinalizeTest(unittest.TestCase):
         self.stages(("test", "start", "", "1"), ("test", "done", "1", "40"))
         shutil.copytree(INITIAL_RUN / "mutmut", self.run_dir / "results" / "mutmut")
         report = model.new_report({"run_id": "demo-mutation-1", "project": "demo", "kind": "mutation"})
+        self.cpu_journal(("phase\ttest\tbegin", 1, 0, 0, 0, 0),
+                         ("phase\ttest\tend", 40, 390, 0, 15_600_000, 19_500_000))
         _finalize(report, self.run_dir, PLAN, MutmutAdapter(), self.outcome, False)
         self.assertEqual(self.failures(report), [])
         self.assertTrue(report["mutation"]["mutants"])
         self.assertTrue(all(m["status"] == "Pending" for m in report["mutation"]["mutants"]))
         self.assertEqual(verdict(report), (EXIT_TESTS_FAILED, "FAILED"))
+        # its tasks waited for a core 40% of the 39 s, not at the run's own limit
+        report["meta"].update({"vm": "vm1", "seconds": 40})
+        lines, _ = summary_lines(report)
+        self.assertEqual([line for line in lines if line.startswith("cpu:")],
+                         ["cpu: the VM was CPU-saturated: the run's tasks waited for a core 40% of the time below its "
+                          "own CPU limit (the VM's: 50%)"])
 
     def tool_files(self, exit_text, status_line=None):
         """The runner's files of the tool's process: its exit code and, when given, its raw status's main line."""

@@ -260,7 +260,7 @@ class GroupCountsTest(unittest.TestCase):
         self.info = {"group_id": "demo-mutation-1", "project": "demo", "kind": "mutation", "adapter": "t",
                      "parts": [], "created": 1}
 
-    def add_part(self, mutation=None, finished=True, runner_memory=None):
+    def add_part(self, mutation=None, finished=True, runner_memory=None, runner_cpu=None, timed_out=False):
         number = len(self.info["parts"]) + 1
         run_id = "demo-mutation-1-p%d" % number
         run_dir = self.runs / run_id
@@ -275,6 +275,12 @@ class GroupCountsTest(unittest.TestCase):
             report["mutation"] = mutation
             if runner_memory:
                 report["meta"]["runner_memory"] = runner_memory
+            if runner_cpu:
+                report["meta"]["runner_cpu"] = runner_cpu
+            if timed_out:
+                stage = model.new_stage("test", "fail", "run exceeded timeout_seconds=600")
+                stage["timeout"] = True
+                report["stages"].append(stage)
             model.write_report(run_dir / "report.json", report)
         self.info["parts"].append({"part": number, "run_id": run_id, "selection_text": "./p%d" % number})
 
@@ -361,6 +367,40 @@ class GroupCountsTest(unittest.TestCase):
         self.assertTrue(any("cause of death: tool killed by signal 9" in l for l in part2), lines)
         self.assertTrue(any("runner memory" in l and "memory kills" in l for l in part2), lines)
         self.assertFalse([l for l in lines if l.startswith("part 1: ") and ("cause of death" in l or "memory" in l)])
+
+    def cpu_parts(self):
+        """Three parts: one timed out at its own CPU limit, one timed out on a saturated VM, a green one with high
+        shares."""
+        def cpu(throttled, pressure, host):
+            return model.new_runner_cpu("measured", scope="test", seconds=600, periods=6000,
+                                        throttled=int(6000 * throttled), throttled_share=throttled,
+                                        throttled_seconds=1.5, pressure=pressure, host_pressure=host)
+        self.add_part(self.per_mutant(["Killed"], 1, model.COMPLETE), runner_cpu=cpu(0.6, 0.7, 0.5), timed_out=True)
+        self.add_part(self.per_mutant(["Killed"], 1, model.COMPLETE), runner_cpu=cpu(0.05, 0.4, 0.45),
+                      timed_out=True)
+        self.add_part(self.per_mutant(["Killed"], 1, model.COMPLETE), runner_cpu=cpu(0.9, 0.9, 0.9))
+
+    def test_the_group_summary_names_each_part_s_cpu(self):
+        self.cpu_parts()
+
+        class Config:
+            runs_dir = self.runs
+        lines, _ = group.summary_lines(self.info, group.parts_of(Config, self.info))
+        self.assertEqual([line for line in lines if "cpu:" in line], [
+            "part 1: cpu: the run hit its own CPU limit in 60% of its CPU periods (throttled; cpu in the profile)",
+            "part 2: cpu: the VM was CPU-saturated: the run's tasks waited for a core 40% of the time below its own "
+            "CPU limit (the VM's: 45%)"])
+
+    def test_infra_shows_each_part_s_cpu(self):
+        import json
+        self.cpu_parts()
+        text = [line for line in self.show("--infra").splitlines() if "runner cpu" in line]
+        self.assertEqual(len(text), 3)
+        for line, throttled in zip(text, ("60%", "5%", "90%")):
+            self.assertIn("throttled in %s of CPU periods" % throttled, line)
+        document = json.loads(self.show("--infra", "--json"))
+        self.assertEqual([(part["infra"]["runner_cpu"]["throttled_share"], part["infra"]["runner_cpu"]["pressure"])
+                          for part in document["parts"]], [(0.6, 0.7), (0.05, 0.4), (0.9, 0.9)])
 
     def test_the_same_id_in_two_parts_is_two_mutants_in_every_view(self):
         import json

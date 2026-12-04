@@ -111,7 +111,7 @@ def read(results, stage=TEST_STAGE):
     return model.new_runner_cpu(
         "measured", scope=scope, seconds=seconds, periods=periods, throttled=throttled,
         throttled_share=_share(throttled, periods),
-        throttled_seconds=None if throttled_usec is None else round(throttled_usec / 1_000_000, 1),
+        throttled_seconds=None if throttled_usec is None or not periods else round(throttled_usec / 1_000_000, 1),
         pressure=_share(_delta(first, last, 4), wall_usec), host_pressure=_share(_delta(first, last, 5), wall_usec))
 
 
