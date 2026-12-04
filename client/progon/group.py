@@ -183,16 +183,17 @@ def summary_lines(group, parts):
     for part in parts:
         lines += ["WARNING: part %d: %s" % (part.number, warning)
                   for warning in ((part.report or {}).get("meta", {}).get("warnings") or [])]
-    # each part's cause of death and its memory line (runner memory, unbound kills, advice): per part, never summed
-    from .summary import death_line, memory_line
+    # each part's cause of death, its memory line (runner memory, unbound kills, advice) and its CPU line: per part,
+    # never summed
+    from .summary import cpu_line, death_line, memory_line
     for part in parts:
         if part.report is None:
             continue
         if part.report["meta"].get("death"):
             lines.append("part %d: %s" % (part.number, death_line(part.report["meta"]["death"])))
-        line = memory_line(part.report)
-        if line:
-            lines.append("part %d: %s" % (part.number, line))
+        for line in (memory_line(part.report), cpu_line(part.report)):
+            if line:
+                lines.append("part %d: %s" % (part.number, line))
     measured = [p for p in parts if p.report is not None and p.report.get("mutation")]
     if measured:
         mutants = [m for p in measured for m in p.report["mutation"]["mutants"]]

@@ -164,7 +164,7 @@ class MonitorStopTest(unittest.TestCase):
         wait_ack = 'while [ ! -f %s ]; do sleep 0.1; done; rm -f %s' % (ack, ack)
         text = "\n".join(
             ["set -u", "P=%s" % (directory / "progon"), "progon_cg=%s" % cgroup, "progon_cg_self=%s" % (directory / "self"),
-             'mkdir -p "$P"'] + script.MEMORY_LINES + script.PROGON_BOUNDED + [
+             'mkdir -p "$P"'] + script.MEMORY_LINES + script.CPU_LINES + script.PROGON_BOUNDED + [
                 "progon_mem_monitor() { trap '' TERM; : > %s; while :; do sleep 1; done; }" % ack,
                 "progon_mem_start",
                 "trap progon_on_exit EXIT",

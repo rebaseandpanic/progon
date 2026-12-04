@@ -6,6 +6,10 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
+### Unreleased
+
+- Added: the runner keeps a journal of its cgroup's CPU in `results/progon/cpu.tsv` (cpu.stat's periods, throttled periods and time, and the `some` PSI totals of its cgroup and of the VM at each stage boundary and at its end), read back as `meta.runner_cpu`; a run that timed out or failed says `cpu: the run hit its own CPU limit in X% of its CPU periods` above 25% of its periods, else `cpu: the VM was CPU-saturated: its tasks waited for a core Y% of the time` above 25% of the time, and `show --infra` always has the runner's CPU (progon-108)
+
 ### 0.15.0 - 2026-12-03
 
 - Fixed: a broker refusal names its details from a server that keeps them, in `show --infra` and in the reason of a run `broker_refusal = "fail"` stops (`budget_exceeded`: the used, requested and limit CPU and memory), on one line: what is not printable in their names and values (line breaks, control characters, bytes that were not UTF-8) is shown as a space, the diagnostics keep them as they came; the reason stays within 300 characters by shortening the message first, and is cut at its end only when the details alone do not fit (`show --infra` is not shortened); `report.json` `meta.broker.first`/`latest` carry `details` (client/docs/model.md) (progon-105)

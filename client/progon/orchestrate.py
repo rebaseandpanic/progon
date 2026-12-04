@@ -19,8 +19,8 @@ import threading
 import time
 from pathlib import Path
 
-from . import (VERSION, acceptance, archive, death, debts, diagnostics, memory, model, policy, reach, script, server,
-               state, store)
+from . import (VERSION, acceptance, archive, cpu, death, debts, diagnostics, memory, model, policy, reach, script,
+               server, state, store)
 from . import since as since_module
 from .adapters import get_adapter, place
 from .adapters.base import STATE_OK, Export
@@ -925,6 +925,7 @@ def _finalize(report, run_dir, plan, adapter, outcome, cancelled, activity=None,
     # the runner's memory journal, and the OOM kills of the mutations no evidence explains: before the verdict and
     # before the state is kept (a run with such kills keeps no state)
     memory.apply(report, run_dir / "results")
+    cpu.apply(report, run_dir / "results")
     if plan.get("memory_advice"):
         report["meta"]["memory_advice"] = plan["memory_advice"]
     cleanup = report["meta"].get("cleanup") or ""

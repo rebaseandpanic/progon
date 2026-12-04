@@ -6,8 +6,8 @@ features. It records each stage in `progon/stages.tsv` under /work/results:
 in `progon/phase.txt`. `progon/activity.txt` holds one line on what the
 current stage is doing (the last line of its log while a step runs, or the
 state of a fixture's readiness wait); it is emptied when a stage begins. `progon/memory.tsv` is the journal of the
-runner's cgroup memory (MEMORY_LINES). Fixtures are started through the grant's Docker broker
-and removed on exit, failure and interruption.
+runner's cgroup memory (MEMORY_LINES), `progon/cpu.tsv` the journal of its CPU (CPU_LINES). Fixtures are started
+through the grant's Docker broker and removed on exit, failure and interruption.
 """
 
 import shlex
@@ -33,6 +33,9 @@ CGROUP = "/sys/fs/cgroup"
 PROC_CGROUP = "/proc/self/cgroup"
 MEMORY_FILE = "memory.tsv"  # in progon/
 MEMORY_PERIOD_SECONDS = 2  # the monitor's period (docs/research T002 (d): a reading costs about 1 ms)
+CPU_FILE = "cpu.tsv"  # in progon/
+# The host's CPU pressure (PSI): /proc/pressure is not namespaced, so a container reads the whole VM's there.
+HOST_PSI = "/proc/pressure/cpu"
 
 # `progon_tool STATUS PHASE CMD...`: CMD as the process progon starts for a tool, returning what `$?` would (its exit
 # code, or 128+N when signal N ended it), and appending to the file STATUS the line `PHASE<TAB>KIND<TAB>VALUE<TAB>epoch`:
@@ -236,6 +239,75 @@ MEMORY_LINES = [
     "  trap : TERM INT",
     "  if command -v fixture_cleanup > /dev/null 2>&1; then fixture_cleanup; fi",
     "  progon_mem_final",
+    "  progon_cpu_final",
+    "}",
+]
+
+# The CPU journal, `progon/cpu.tsv` (client/docs/model.md): appended only, one complete line per write. Its first
+# line is `cgroup<TAB>v2`, or `cgroup<TAB>none` and nothing more when the runner is not in a cgroup of its own or its cpu.stat
+# has no usage_usec. Then lines `<label...><TAB>epoch<TAB>usage_usec<TAB>nr_periods<TAB>nr_throttled<TAB>throttled_usec
+# <TAB>pressure<TAB>host_pressure`, labels `phase<TAB><stage><TAB>begin|end` at the stage boundaries (beside the memory
+# journal's) and `final`, from the EXIT trap after the fixtures were removed. The counters are cpu.stat's (nr_* and
+# throttled_usec only with a CPU limit), `pressure` the `some` total (µs) of the cgroup's cpu.pressure, `host_pressure`
+# the one of the host's (HOST_PSI); `-` for a value that cannot be read. No monitor: the client takes differences.
+CPU_LINES = [
+    "progon_cpu_on=0",
+    "# `progon_psi FILE`: progon_psi = the `some` total of a PSI file, `-` when it cannot be read.",
+    "progon_psi() {",
+    "  progon_psi=-",
+    "  { while read -r progon_psi_k progon_psi_a progon_psi_b progon_psi_c progon_psi_t; do",
+    '      [ "$progon_psi_k" = some ] && progon_psi=${progon_psi_t#total=}',
+    '    done < "$1"; } 2>/dev/null',
+    '  case "$progon_psi" in ""|*[!0-9]*) progon_psi=- ;; esac',
+    "}",
+    "# `progon_cpu_read`: progon_cpu = `usage periods throttled throttled_usec pressure host_pressure`; false without",
+    "# cpu.stat's usage_usec.",
+    "progon_cpu_read() {",
+    "  progon_cpu_usage=; progon_cpu_periods=-; progon_cpu_thr=-; progon_cpu_thr_usec=-",
+    "  { while read -r progon_cpu_k progon_cpu_v; do",
+    '      case "$progon_cpu_k" in',
+    "        usage_usec) progon_cpu_usage=$progon_cpu_v ;;",
+    "        nr_periods) progon_cpu_periods=$progon_cpu_v ;;",
+    "        nr_throttled) progon_cpu_thr=$progon_cpu_v ;;",
+    "        throttled_usec) progon_cpu_thr_usec=$progon_cpu_v ;;",
+    "      esac",
+    '    done < "$progon_cg/cpu.stat"; } 2>/dev/null || return 1',
+    '  [ -n "$progon_cpu_usage" ] || return 1',
+    '  progon_psi "$progon_cg/cpu.pressure"',
+    "  progon_cpu_own=$progon_psi",
+    '  progon_psi "$progon_psi_host"',
+    '  progon_cpu="$progon_cpu_usage $progon_cpu_periods $progon_cpu_thr $progon_cpu_thr_usec"',
+    '  progon_cpu="$progon_cpu $progon_cpu_own $progon_psi"',
+    "}",
+    "# `progon_cpu_line LABEL...`: a line of the reading now, while the journal is open.",
+    "progon_cpu_line() {",
+    '  [ "$progon_cpu_on" = 1 ] || return 0',
+    "  progon_cpu_read || return 0",
+    "  progon_cpu_out=",
+    '  for progon_cpu_f in "$@" "$(date +%s)" $progon_cpu; do',
+    '    progon_cpu_out="$progon_cpu_out${progon_cpu_out:+\t}$progon_cpu_f"',
+    "  done",
+    "  printf '%s\\n' \"$progon_cpu_out\" >> \"$P/" + CPU_FILE + "\"",
+    "}",
+    "# The header; only in the runner's own cgroup (as progon_mem_start decides).",
+    "progon_cpu_start() {",
+    '  if [ "$progon_mem_self" = "0::/" ] && progon_cpu_read; then',
+    "    printf 'cgroup\\tv2\\n' > \"$P/" + CPU_FILE + "\"",
+    "    progon_cpu_on=1",
+    "  else",
+    "    printf 'cgroup\\tnone\\n' > \"$P/" + CPU_FILE + "\"",
+    "  fi",
+    "}",
+    "# `progon_cpu_final`: the journal's last line, once, from the EXIT trap (progon_on_exit).",
+    "progon_cpu_final() {",
+    '  [ "$progon_cpu_on" = 1 ] || return 0',
+    "  progon_cpu_line final",
+    "  progon_cpu_on=0",
+    "}",
+    "# `progon_journal_line LABEL...`: a line in both journals (a stage boundary).",
+    "progon_journal_line() {",
+    '  progon_cpu_line "$@"',
+    '  progon_mem_line "$@"',
     "}",
 ]
 
@@ -398,7 +470,8 @@ def q(value):
 class Paths:
     """Container paths the script uses. The defaults are the progon-server runner layout (/work, /work/repo, /work/results)."""
 
-    def __init__(self, repo=REPO, results=RESULTS, scratch=SCRATCH, cgroup=CGROUP, proc_cgroup=PROC_CGROUP):
+    def __init__(self, repo=REPO, results=RESULTS, scratch=SCRATCH, cgroup=CGROUP, proc_cgroup=PROC_CGROUP,
+                 host_psi=HOST_PSI):
         self.repo = repo
         self.results = results
         self.progon = results + "/progon"
@@ -406,6 +479,7 @@ class Paths:
         # where the runner reads its memory, and which cgroup it is in (a test points both at files of its own)
         self.cgroup = cgroup
         self.proc_cgroup = proc_cgroup
+        self.host_psi = host_psi  # the host's CPU pressure (a test points it at a file of its own)
 
 
 def container_workdir(profile, paths):
@@ -436,26 +510,27 @@ def generate(profile, adapter, selection, run_id, report_dir, baseline_patch=Non
         "W=%s" % q(paths.scratch),
         "progon_cg=%s" % q(paths.cgroup),
         "progon_cg_self=%s" % q(paths.proc_cgroup),
+        "progon_psi_host=%s" % q(paths.host_psi),
         'mkdir -p "$P" "$W" || exit %d' % STAGE_FAILED_EXIT,
         ': > "$P/stages.tsv"',
         "PROGON_STAGE=none",
         "",
-    ] + MEMORY_LINES + [
+    ] + MEMORY_LINES + CPU_LINES + [
         "stage_begin() {",
         '  PROGON_STAGE=$1',
         "  : > \"$P/activity.txt\"",
         "  printf '%s\\n' \"$1\" > \"$P/phase.txt\"",
         "  printf '%s\\tstart\\t\\t%s\\n' \"$1\" \"$(date +%s)\" >> \"$P/stages.tsv\"",
-        '  progon_mem_line phase "$1" begin',
+        '  progon_journal_line phase "$1" begin',
         "}",
         "stage_ok() {",
         "  printf '%s\\tok\\t0\\t%s\\n' \"$PROGON_STAGE\" \"$(date +%s)\" >> \"$P/stages.tsv\"",
-        '  progon_mem_line phase "$PROGON_STAGE" end',
+        '  progon_journal_line phase "$PROGON_STAGE" end',
         "}",
         "stage_fail() {",
         "  printf '%s\\tfail\\t%s\\t%s\\n' \"$PROGON_STAGE\" \"$1\" \"$(date +%s)\" >> \"$P/stages.tsv\"",
         "  printf '%s failed\\n' \"$PROGON_STAGE\" > \"$P/phase.txt\"",
-        '  progon_mem_line phase "$PROGON_STAGE" end',
+        '  progon_journal_line phase "$PROGON_STAGE" end',
         "  exit %d" % STAGE_FAILED_EXIT,
         "}",
         "activity() {",
@@ -498,7 +573,8 @@ def generate(profile, adapter, selection, run_id, report_dir, baseline_patch=Non
     if getattr(profile, "internal_network", False):
         lines += _internal_network_function(run_id)
     lines += _fixture_functions(profile, run_id)
-    lines += ["", "# The memory journal from here to the end of the runner (stop included)", "progon_mem_start",
+    lines += ["", "# The memory and CPU journals from here to the end of the runner (stop included)",
+              "progon_mem_start", "progon_cpu_start",
               "trap progon_on_exit EXIT"]
     lines += ["", "# Environment"]
     env = dict(adapter.environment(profile, ctx))
@@ -562,7 +638,7 @@ def generate(profile, adapter, selection, run_id, report_dir, baseline_patch=Non
     lines += ['test_exit=$(cat "$P/test-exit" 2>/dev/null || printf unknown)']
     lines += _state_check_lines(state_files, paths, state_dir)
     lines += ["printf 'test\\tdone\\t%s\\t%s\\n' \"$test_exit\" \"$(date +%s)\" >> \"$P/stages.tsv\"",
-              "progon_mem_line phase test end"]
+              "progon_journal_line phase test end"]
     finalize = adapter.finalize_fragment(profile)
     if finalize:
         lines += [""] + finalize
@@ -586,7 +662,7 @@ def generate(profile, adapter, selection, run_id, report_dir, baseline_patch=Non
         lines += [
             'base_exit=$(cat %s 2>/dev/null || printf unknown)' % q(base_ctx.exit_file),
             "printf 'baseline\\tdone\\t%s\\t%s\\n' \"$base_exit\" \"$(date +%s)\" >> \"$P/stages.tsv\"",
-            "progon_mem_line phase baseline end",
+            "progon_journal_line phase baseline end",
         ]
 
     lines += ["", "printf '%s\\n' > \"$P/phase.txt\"" % PHASE_DONE,

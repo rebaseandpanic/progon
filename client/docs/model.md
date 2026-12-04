@@ -146,6 +146,28 @@ none; `oom_kills`, the kernel's OOM kills in the runner's cgroup over its life (
 `oom_kills_test` those during the test stage: the growth of `oom_kill` from `phase test begin` to `phase test end`, or
 to the last reading when the stage did not end; null when not known.
 
+`meta.runner_cpu`, the runner's CPU journal (below, `cpu.tsv`) read back: `{state, scope, seconds, periods,
+throttled, throttled_share, throttled_seconds, pressure, host_pressure}`. `state` is `measured`, `unavailable` (the
+journal was begun, but there are not two readings to take a difference of) or `none` (no cgroup v2 CPU files: nothing
+measured). `scope` is `test` (from `phase test begin` to `phase test end`, else to the last reading after it) or
+`runner` (a runner that never began its tests: its first reading to its last), `seconds` its length. `periods` and
+`throttled` are the CPU periods (100 ms) of the span in which the runner had work and in which it was held at its own
+CPU limit (`cpu` of the profile), `throttled_share` the second over the first, `throttled_seconds` the time its tasks
+were held (summed over the CPUs); null without a CPU limit or without a period. `pressure` and `host_pressure` are the
+shares of the span in which a task of the runner, and a task anywhere on the VM, waited for a core (PSI `some`); null
+without PSI or for a span under 10 s (the readings carry whole seconds). A share is at most 1.
+
+The summary of a run that timed out or failed (`TIMEOUT`, `FAILED`, `NOT GREEN`, ...) names the CPU in one line,
+`cpu: ...`, when the run hit its own CPU limit in more than 25% of its periods (`the run hit its own CPU limit in X%
+of its CPU periods (throttled; cpu in the profile)`), else when the VM's tasks waited for a core more than 25% of the
+time (`the VM was CPU-saturated: its tasks waited for a core Y% of the time`). The VM's pressure counts the run's own
+tasks held at its limit too, so a run at its limit is named for that alone. A run that does not use its whole limit
+still has some throttled periods (a single busy thread at `cpu = 1`: about 15%, with almost no time held), which the
+first threshold stays above. `show --infra` always has the runner's CPU when there is a journal: `runner cpu over the
+tests (S s): throttled in X% of CPU periods (N of M, T s); its tasks waited for a core P% of the time, the VM's Q%`
+(`unknown` for what was not measured), `runner cpu: not measured (no cgroup v2 CPU files)` or `runner cpu:
+measurement unavailable`.
+
 `meta.unbound_oom` (present only when true; `mutation.unbound_oom` of a run with a mutation part) is true when `oom_kills_test` is more
 than `bound_kernel_oom` (0 without a mutation part); such a run keeps no state, whatever its results: each attempt the adapter binds to
 a kernel OOM kill explains one kill, the cgroup's count says nothing of which process the kernel killed, and kills
@@ -468,6 +490,20 @@ written), so its lines are in the order of their readings; tab-separated:
 `peak` and `max` are bytes (`max` is `max` when the container has no limit), `oom_kill` and `oom` the counts of
 `memory.events` since the container started. A runner killed at once (by the kernel or `docker kill`) has no
 `final`: its last line is the last known reading.
+
+Beside it, the runner keeps a journal of its CPU in `/work/results/progon/cpu.tsv`, with no monitor: a reading at
+each line, tab-separated:
+
+- the first line `cgroup v2`, or `cgroup none` and nothing more when the runner is not in a cgroup of its own (as
+  for the memory journal) or its `cpu.stat` has no `usage_usec`;
+- `phase <stage> begin|end <epoch> <usage_usec> <nr_periods> <nr_throttled> <throttled_usec> <pressure>
+  <host_pressure>` at the stage boundaries, as in the memory journal;
+- `final ...` with the same fields, once, as the runner exits, after its fixtures were removed.
+
+The counters are those of the cgroup's `cpu.stat` (`nr_periods`, `nr_throttled` and `throttled_usec` only with a CPU
+limit), `pressure` the `some` total (µs) of the cgroup's `cpu.pressure` and `host_pressure` the one of
+`/proc/pressure/cpu`, which is the VM's (it is not namespaced); `-` for a value that cannot be read. They only grow:
+what a span did is the difference of its two readings.
 
 ## Verdict
 

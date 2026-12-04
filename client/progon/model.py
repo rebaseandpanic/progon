@@ -54,6 +54,7 @@ SOURCES = ("final", "incremental", "per-mutant", "counter")
 # A value of meta.death the run could not establish.
 UNKNOWN = "unknown"
 RUNNER_MEMORY_STATES = ("final", "last_known", "unavailable", "none")
+RUNNER_CPU_STATES = ("measured", "unavailable", "none")
 
 
 def new_test(name, status, suite, duration_ms=0, **fields):
@@ -203,6 +204,16 @@ def new_runner_memory(state, peak=None, limit=None, oom_kills=None, oom_kills_te
     if state not in RUNNER_MEMORY_STATES:
         raise ValueError("invalid runner memory state: %s" % state)
     return {"state": state, "peak": peak, "limit": limit, "oom_kills": oom_kills, "oom_kills_test": oom_kills_test}
+
+
+def new_runner_cpu(state, scope=None, seconds=None, periods=None, throttled=None, throttled_share=None,
+                   throttled_seconds=None, pressure=None, host_pressure=None):
+    """meta.runner_cpu: the runner's CPU journal read back (docs/model.md, "Runner CPU")."""
+    if state not in RUNNER_CPU_STATES:
+        raise ValueError("invalid runner cpu state: %s" % state)
+    return {"state": state, "scope": scope, "seconds": seconds, "periods": periods, "throttled": throttled,
+            "throttled_share": throttled_share, "throttled_seconds": throttled_seconds, "pressure": pressure,
+            "host_pressure": host_pressure}
 
 
 def new_export(declared, server_unsupported=False, marker=None):

@@ -225,6 +225,9 @@ def summary_lines(report):
     line = memory_line(report)
     if line:
         lines.append(line)
+    line = cpu_line(report)
+    if line:
+        lines.append(line)
 
     baseline = report.get("baseline")
     if baseline:
@@ -308,14 +311,17 @@ def infra_lines(report):
 
 
 def data_lines(report):
-    """What `show --infra` says of a mutation run's data, in this order: data that is not complete, an export of the
-    declared files that did not arrive whole, a server that does not take them, records the adapter could not read."""
+    """What `show --infra` says of a run's data, in this order: the cause of death, the runner's CPU and memory, then of
+    a mutation run's data: data that is not complete, an export of the declared files that did not arrive whole, a
+    server that does not take them, records the adapter could not read."""
     from .adapters.base import Export
     meta = report["meta"]
     mutation = report.get("mutation")
     lines = []
     if meta.get("death"):
         lines.append(death_line(meta["death"]))
+    if meta.get("runner_cpu"):
+        lines.append(runner_cpu_text(meta["runner_cpu"]))  # always, when there is a journal
     runner_memory = meta.get("runner_memory")
     if runner_memory:
         # always, when there is a journal: also without kills, and `none`
@@ -443,6 +449,56 @@ def memory_line(report):
         parts.append(meta["memory_advice"])
     warned = mutation.get("unbound_oom") or mutation.get("unbound_signal")
     return ("WARNING: " if warned else "") + "; ".join(parts)
+
+
+# The shares above which the summary of a run that timed out or failed names the CPU as a likely cause
+# (docs/model.md, "Runner CPU"): periods in which the run hit its own CPU limit, and time in which the VM's tasks
+# waited for a core.
+THROTTLED_WARN = 0.25
+HOST_PRESSURE_WARN = 0.25
+
+
+def _percent(share):
+    return "%d%%" % round(share * 100)
+
+
+def runner_cpu_text(runner_cpu):
+    """The runner's CPU as `show --infra` says it, by the journal's state."""
+    state = runner_cpu["state"]
+    if state == "none":
+        return "runner cpu: not measured (no cgroup v2 CPU files)"
+    if state == "unavailable":
+        return "runner cpu: measurement unavailable"
+    unknown = "unknown"
+    if runner_cpu["throttled_share"] is not None:
+        throttled = "throttled in %s of CPU periods (%d of %d, %s s)" % (
+            _percent(runner_cpu["throttled_share"]), runner_cpu["throttled"], runner_cpu["periods"],
+            runner_cpu["throttled_seconds"] if runner_cpu["throttled_seconds"] is not None else "?")
+    else:
+        throttled = "throttling " + unknown
+    own = _percent(runner_cpu["pressure"]) if runner_cpu["pressure"] is not None else unknown
+    host = _percent(runner_cpu["host_pressure"]) if runner_cpu["host_pressure"] is not None else unknown
+    return "runner cpu over the %s (%d s): %s; its tasks waited for a core %s of the time, the VM's %s" % (
+        "tests" if runner_cpu["scope"] == "test" else "runner", runner_cpu["seconds"], throttled, own, host)
+
+
+def cpu_line(report):
+    """One line, or None: for a run that timed out or failed, the CPU as a likely cause, when the run hit its own CPU
+    limit in more than THROTTLED_WARN of its periods, else when the VM's tasks waited for a core more than
+    HOST_PRESSURE_WARN of the time. The VM's pressure counts the run's own tasks waiting at its limit too, so it names
+    the VM only for a run that was not at its own limit."""
+    runner_cpu = report["meta"].get("runner_cpu")
+    if not runner_cpu or runner_cpu["state"] != "measured" or verdict(report)[0] not in (EXIT_TIMEOUT,
+                                                                                         EXIT_TESTS_FAILED):
+        return None
+    parts = []
+    if (runner_cpu["throttled_share"] or 0) > THROTTLED_WARN:
+        parts.append("the run hit its own CPU limit in %s of its CPU periods (throttled; cpu in the profile)"
+                     % _percent(runner_cpu["throttled_share"]))
+    elif (runner_cpu["host_pressure"] or 0) > HOST_PRESSURE_WARN:
+        parts.append("the VM was CPU-saturated: its tasks waited for a core %s of the time"
+                     % _percent(runner_cpu["host_pressure"]))
+    return "cpu: " + "; ".join(parts) if parts else None
 
 
 def death_line(death):
