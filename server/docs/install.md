@@ -107,8 +107,9 @@ image_check_seconds = 3600
 
 # Share (0 to 1) of its granted CPU a grant keeps in admission's room once its first
 # 60 s are over: it counts with max(measured use, cpu x cpu_floor), so runs in a quiet
-# phase do not let in more grants than the cores carry when they are busy again.
-# 0: only measured use counts. Default 0.5.
+# phase let in fewer grants; below 1 the cores can still be overcommitted by up to
+# cpu x (1 - cpu_floor) per quiet grant once all are busy, 1 rules that out but keeps
+# idle cores unused. 0: only measured use counts. Default 0.5.
 cpu_floor = 0.5
 
 # Optional: the rootless BuildKit image for runs with `buildkit = true`. Without it
