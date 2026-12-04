@@ -368,6 +368,10 @@ class MutmutAdapter(MutationAdapter):
                                       status_reason=None if mapped else "mutmut status %r" % status,
                                       source_line=info.get("source"),
                                       pending_reason="result lost" if (mapped or "Pending") == "Pending" else None)
+            if isinstance(info.get("diff"), str) and mapped in ("Survived", "NoCoverage", "Timeout"):
+                mutant["diff"] = info["diff"]  # the whole change, which `replacement` has only the first line of
+                if isinstance(info.get("diff_cut"), int) and info["diff_cut"] > 0:
+                    mutant["diffLinesCut"] = info["diff_cut"]
             if isinstance(info.get("hunk"), dict) and info.get("file"):
                 # mutmut's own name of the mutated function (`calc.core.xǁMeterǁover`): the tool's scope
                 mutant["_place"] = {"hunk": info["hunk"], "scope": name.rsplit("__mutmut_", 1)[0]}

@@ -2169,6 +2169,19 @@ class MutmutSignalTest(MutmutMetaCase):
                          ("calc/elsewhere.py", "mutmut", "return lo"))
         self.assertIn("calc.core.x_�odd__mutmut_1", {m["id"] for m in mutation["mutants"]})
 
+    def test_an_undetected_mutant_carries_its_diff_and_a_killed_one_none(self):
+        report, export = self.run_dir(results=True)
+        diff = "--- calc/core.py\n+++ calc/core.py\n@@ -1,2 +1,2 @@\n-a\n-b\n+c\n"
+        # results.txt: x_clamp__mutmut_2 survived, x_countdown__mutmut_5 timeout, x_sign__mutmut_3 killed
+        (report / "located.json").write_text(json.dumps({
+            "calc.core.x_clamp__mutmut_2": {"file": "calc/core.py", "line": 4, "diff": diff},
+            "calc.core.x_countdown__mutmut_5": {"file": "calc/core.py", "line": 36, "diff": diff, "diff_cut": 4},
+            "calc.core.x_sign__mutmut_3": {"file": "calc/core.py", "line": 11, "diff": diff}}))
+        mutants = {m["id"]: m for m in self.collect(report, export)["mutants"]}
+        self.assertEqual([(mutants[n]["status"], mutants[n].get("diff"), mutants[n].get("diffLinesCut")) for n in (
+            "calc.core.x_clamp__mutmut_2", "calc.core.x_countdown__mutmut_5", "calc.core.x_sign__mutmut_3")],
+            [("Survived", diff, None), ("Timeout", diff, 4), ("Killed", None, None)])
+
     def test_a_segfault_without_its_meta_binds_nothing(self):
         from progon.adapters.base import Export
         report, _ = self.run_dir(results=True)
@@ -2425,6 +2438,33 @@ class MutmutTest(unittest.TestCase):
         # killed: a hunk and no replacement (3.9 has its span; the summary field stays as it was)
         self.assertNotIn("replacement", located["calc.core.x_sign__mutmut_3"])
         self.assertEqual(located["calc.core.x_scale__mutmut_1"]["source"], "return x * factor")
+
+    def test_an_undetected_or_timed_out_mutant_keeps_its_whole_diff_from_both_sources(self):
+        # mutants/ does not outlive the run: the diff mutmut gives (its `mutmut show`, its own function in 3.8) is
+        # kept from its `--- ` line for a survived, untested or timed-out mutant; a killed one keeps none
+        for fixture, kwargs in (("mutmut", {"bin_dir": True}), ("mutmut-3.8.1", {"lib": True})):
+            with self.subTest(fixture):
+                directory = self.workspace(fixture)
+                located, _ = self.run_helper(
+                    directory, FIXTURES / fixture / "results.txt",
+                    lib=self.fake_module(directory, fixture) if kwargs.get("lib") else None,
+                    bin_dir=self.fake_cli(directory) if kwargs.get("bin_dir") else None)
+                for name in ("calc.core.x_scale__mutmut_1", "calc.core.x_clamp__mutmut_1",
+                             "calc.core.x_countdown__mutmut_5"):  # no tests, survived, timeout
+                    shown = (FIXTURES / fixture / "show" / (name + ".diff")).read_text().splitlines(True)
+                    self.assertEqual(located[name]["diff"], "".join(shown[1:]))  # without `# <name>: <status>`
+                    self.assertNotIn("diff_cut", located[name])
+                self.assertNotIn("diff", located["calc.core.x_sign__mutmut_3"])  # killed
+
+    def test_a_kept_diff_is_bounded(self):
+        from progon.adapters.mutmut_locate import MAX_DIFF_LINES, kept_diff
+        diff = "# x: survived\n--- a.py\n+++ a.py\n@@ -1,1 +1,1 @@\n" + "".join(
+            "-%d\n+%d\n" % (i, i) for i in range(MAX_DIFF_LINES))
+        kept, cut = kept_diff(diff)
+        self.assertEqual(kept.splitlines(), diff.splitlines()[1:MAX_DIFF_LINES + 1])
+        self.assertEqual(cut, MAX_DIFF_LINES * 2 + 3 - MAX_DIFF_LINES)
+        self.assertEqual(kept_diff("--- a.py\n+++ a.py\n@@ -1 +1 @@\n-x\n+y\n"),
+                         ("--- a.py\n+++ a.py\n@@ -1 +1 @@\n-x\n+y\n", 0))
 
     def test_every_survivor_and_killed_of_38_and_39_has_a_fingerprint_with_its_function(self):
         # SC-006: the re-shot located.json of each version, over the sample the runs mutated

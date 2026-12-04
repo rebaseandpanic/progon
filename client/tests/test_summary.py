@@ -453,6 +453,46 @@ class SurvivorViewTest(unittest.TestCase):
         self.assertEqual(lines[0], "pkg/b.go: 1 survived")
         self.assertEqual(len(lines), 2)
 
+    def mutmut(self, status, line, diff, cut=None):
+        mutant = model.new_mutant("calc.core.x_f__mutmut_%d" % line, "calc/core.py", "mutmut", status, line,
+                                  replacement=next((l[1:].strip() for l in diff.splitlines()
+                                                    if l.startswith("+") and not l.startswith("+++")), None),
+                                  source_line="source %d" % line)
+        mutant["diff"] = "--- calc/core.py\n+++ calc/core.py\n@@ -1,3 +1,3 @@\n" + diff
+        if cut:
+            mutant["diffLinesCut"] = cut
+        return mutant
+
+    def test_a_change_the_line_does_not_say_whole_is_listed_under_it(self):
+        # client/docs/model.md, "Mutants": the lines a mutmut diff removes and adds, under a mutant whose
+        # `source -> replacement` is not all of it; one line for one line stays one line
+        mutants = [self.mutmut("Survived", 2, " keep\n-    a = 1\n+    a = 2\n keep\n"),
+                   self.mutmut("Survived", 5, "-    if x:\n-        y()\n+    if not x:\n+        y()\n"),
+                   self.mutmut("NoCoverage", 9, "-    return v\n"),
+                   self.mutmut("Killed", 12, "-    a\n-    b\n+    c\n")]
+        lines = survivor_lines(report(mutation={"mutants": mutants}))
+        self.assertEqual(lines, [
+            "calc/core.py: 2 survived, 1 no coverage",
+            "  2 mutmut: source 2 -> \"a = 2\"",
+            "  5 mutmut: source 5 -> \"if not x:\"",
+            "      -    if x:", "      -        y()", "      +    if not x:", "      +        y()",
+            "  9 mutmut (no coverage): source 9",
+            "      -    return v"])
+
+    def test_a_long_change_is_bounded_and_a_cut_diff_says_so(self):
+        long = "".join("-    a%d\n+    b%d\n" % (i, i) for i in range(6))  # 12 changed lines
+        lines = survivor_lines(report(mutation={"mutants": [self.mutmut("Survived", 3, long, cut=40)]}))
+        self.assertEqual(lines[2:], [
+            "      -    a0", "      +    b0", "      -    a1", "      +    b1",
+            "      -    a2", "      +    b2", "      -    a3", "      +    b3",
+            "      ... 4 more changed line(s); the whole diff: --json",
+            "      ... the run kept the diff's first lines, 40 more left out"])
+
+    def test_a_timed_out_mutant_lists_its_change_too(self):
+        mutant = self.mutmut("Timeout", 36, "-        n -= 1\n-        log(n)\n+        n = 1\n")
+        self.assertEqual(timeout_lines([mutant])[2:], ["      -        n -= 1", "      -        log(n)",
+                                                       "      +        n = 1"])
+
     def test_new_survivors_ignore_moved_lines(self):
         previous = report(mutation={"mutants": self.mutants()[:2]})
         current = report(mutation={"mutants": self.mutants(shift=4)})

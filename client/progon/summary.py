@@ -820,7 +820,29 @@ def _by_file_lines(rows, text=None):
         if uncovered:
             header += ", %d no coverage" % uncovered
         lines.append(header)
-        lines += [text(mutant) for mutant in group]
+        for mutant in group:
+            lines.append(text(mutant))
+            lines += change_lines(mutant)
+    return lines
+
+
+MAX_CHANGE_LINES = 8  # of a mutant's diff under its line in a text view; `--json` has the whole diff
+
+
+def change_lines(mutant):
+    """The lines a mutant's diff (`diff`, mutmut) removes and adds, under its line, when `source -> replacement` does
+    not say all of it (it changes more than one line on a side, or only removes or adds): at most MAX_CHANGE_LINES,
+    then how many more there are. [] for a mutant without a diff."""
+    changed = [line.rstrip() for line in (mutant.get("diff") or "").splitlines()
+               if line.startswith(("-", "+")) and not line.startswith(("--- ", "+++ "))]
+    removed = sum(1 for line in changed if line.startswith("-"))
+    if not changed or (removed == 1 and len(changed) == 2):
+        return []
+    lines = ["      " + line for line in changed[:MAX_CHANGE_LINES]]
+    if len(changed) > MAX_CHANGE_LINES:
+        lines.append("      ... %d more changed line(s); the whole diff: --json" % (len(changed) - MAX_CHANGE_LINES))
+    if mutant.get("diffLinesCut"):
+        lines.append("      ... the run kept the diff's first lines, %d more left out" % mutant["diffLinesCut"])
     return lines
 
 
@@ -1001,7 +1023,9 @@ def timeout_lines(mutants, file_filter=None, incomplete=None):
     for file in sorted(by_file):
         group = sorted(by_file[file], key=lambda m: (m["location"]["start"]["line"], m["mutatorName"]))
         lines.append("%s: %d timed out" % (file, len(group)))
-        lines += [_mutant_text(mutant) for mutant in group]
+        for mutant in group:
+            lines.append(_mutant_text(mutant))
+            lines += change_lines(mutant)
     return lines
 
 

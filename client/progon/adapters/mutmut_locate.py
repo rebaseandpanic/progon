@@ -1,9 +1,13 @@
 """Runs inside the runner, in mutmut's working directory: the place of every measured mutant.
 
 Usage: python3 mutmut_locate.py <`mutmut results --all true` output>
-Prints {"<mutant name>": {"file": ..., "line": ..., "replacement": ..., "source": ..., "hunk": ...}} as JSON, one
-entry for every measured mutant (every status but not checked); a mutant whose line cannot be told has its file, no
-line, and its reason under "unlocated". Problems go to stderr, one line each.
+Prints {"<mutant name>": {"file": ..., "line": ..., "replacement": ..., "source": ..., "hunk": ..., "diff": ...}} as
+JSON, one entry for every measured mutant (every status but not checked); a mutant whose line cannot be told has its
+file, no line, and its reason under "unlocated". Problems go to stderr, one line each.
+
+"diff", of a survived, untested or timed-out mutant: the whole diff mutmut gives for it, from its `--- ` line, at most
+MAX_DIFF_LINES lines; "diff_cut", only when it was cut, how many lines were left out. `mutants/` does not outlive the
+run, so this is the one moment it can be had.
 
 "hunk", the material of the mutant's fingerprint, of every measured mutant whose diff is one hunk that changes one
 stretch of the function: {"first": the file line of the first original line it changes, "lines": the file's lines
@@ -40,6 +44,7 @@ if sys.path and sys.path[0] == os.path.dirname(os.path.abspath(__file__)):
 HUNK = re.compile(r"^@@ -(\d+)(?:,\d+)? \+\d+(?:,\d+)? @@")
 NOT_MEASURED = "not checked"
 WITH_REPLACEMENT = ("survived", "no tests", "timeout")  # the statuses the summary shows the replacement of
+MAX_DIFF_LINES = 200  # of one mutant's diff kept; mutmut's diff is one function's change with 3 lines around it
 
 
 def measured(results):
@@ -209,6 +214,14 @@ def hunk_of(name, hunks, lines, tree):
     return {"first": first, "lines": file_lines, "changed": [line.startswith("-") for line in original], "new": new}
 
 
+def kept_diff(diff):
+    """(the diff from its `--- ` line, at most MAX_DIFF_LINES lines; how many lines were left out)."""
+    lines = diff.splitlines()
+    start = next((i for i, line in enumerate(lines) if line.startswith("--- ")), 0)
+    lines = lines[start:]
+    return "\n".join(lines[:MAX_DIFF_LINES]) + "\n", max(0, len(lines) - MAX_DIFF_LINES)
+
+
 def replacement_of(hunks):
     return next((line[1:].strip() for _, body in hunks[:1] for line in body if line.startswith("+")), None)
 
@@ -230,6 +243,10 @@ def main(results):
         # the summary's replacement as before: where mutmut's data has no line, and for the statuses it shows
         if hunks and (span is None or statuses[name] in WITH_REPLACEMENT):
             entry["replacement"] = replacement_of(hunks)
+        if hunks and statuses[name] in WITH_REPLACEMENT:
+            entry["diff"], cut = kept_diff(found[name])
+            if cut:
+                entry["diff_cut"] = cut
         if file and file not in sources:
             try:
                 text = Path(file).read_text(errors="replace")

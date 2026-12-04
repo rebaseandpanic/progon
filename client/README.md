@@ -142,7 +142,9 @@ or left for the next command, nothing when there is none; stdout (a `--json` doc
    caller of a skipping helper. `--skipped <suite>` lists the tests of the
    suites whose name contains `<suite>`; the summary's skip warning names this view.
    `--survived` lists surviving and uncovered mutants grouped by file, each with
-   its line, mutator, source line and replacement; `--survived <file>` keeps the
+   its line, mutator, source line and replacement (for mutmut, under it the lines
+   its diff removes and adds when it changes more than that one line; `--json`
+   has the whole diff); `--survived <file>` keeps the
    files whose path contains `<file>`; `--survived --new` compares each survivor
    with the previous finished run of the same project and kind (matched by file,
    mutator, replacement and source text, so moved lines still match) and lists
