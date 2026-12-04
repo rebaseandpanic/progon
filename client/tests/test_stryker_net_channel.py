@@ -129,6 +129,20 @@ class ChannelRunnerTest(unittest.TestCase):
                 self.assertNotIn("--open-report:html", argv)
                 self.assertTrue((report / "progon-channel.txt").read_text().startswith("disabled: the config "))
 
+    def test_the_runner_records_the_name_of_the_reports_the_config_gives(self):
+        # what collect reads the JSON report by; recorded with the channel off too
+        cases = [(None, ["mutation-report", ""]),
+                 ('{"stryker-config": {"report-file-name": "custom"}}', ["custom", ""]),
+                 ('{"stryker-config": {"reporters": ["json"], "report-file-name": "custom"}}', ["custom", ""]),
+                 ('{"stryker-config": {\n  // "report-file-name": "custom"\n}}',
+                  ["", "the config stryker-config.json has comments around its report-file-name"]),
+                 ('{"stryker-config": {"report-file-name": "a", "report-file-name": "b"}}',
+                  ["", "the config stryker-config.json names report-file-name more than once"])]
+        for config, expected in cases:
+            with self.subTest(config=config):
+                _, report = self.run_fragment(config=config)
+                self.assertEqual((report / stryker_net.REPORT_NAME_FILE).read_text().split("\n")[:2], expected)
+
     def test_another_version_runs_as_before_and_says_so(self):
         directory, report = self.run_fragment(version="5.3.0")
         argv = (directory / "seen" / "argv").read_text().splitlines()

@@ -1202,10 +1202,15 @@ Notes per tool:
   module path the mutant's id names; its scope is the function of the id. Its binding area is the whole file: any
   edit of the file brings its accepted survivors back to the queue. A run left with its own report or its cache only
   (no source of the file) fingerprints no mutant.
-- Stryker.NET, its JSON report: `results/stryker-net/stryker/reports/mutation-report.json`, or, when the project's
-  config names the reports (`report-file-name`, which Stryker.NET takes from its config only), the one JSON report in
-  that directory, which holds Stryker.NET's own reports only; several JSON reports there, none of the default name,
-  are not told apart: the run reads as one without its JSON report, with why.
+- Stryker.NET, its JSON report: `results/stryker-net/stryker/reports/<name>.json`, `<name>` the name the config the
+  run used gives the reports (`report-file-name`, which Stryker.NET takes from its config only; `mutation-report`
+  without it). The runner reads it in that config as it is after `prepare` (progon's copy, `--config-file` of `args`,
+  else the first of `stryker-config.json`/`.yml`/`.yaml` in `workdir`) and records it in
+  `results/stryker-net/stryker-net-report-name.txt`; no other file is read in that report's place. A name progon
+  cannot read for sure (a YAML config, one with comments around it, set twice or not a plain value) leaves the one
+  JSON file there of the mutation-testing-elements schema (an object with `files`; another reporter's JSON, such as
+  `gitlab_quality.json`, is not one); several such files are not told apart: the run reads as one without its JSON
+  report and says how many there are.
 - Stryker.NET, results on the way: with `dotnet stryker` of a version progon reads (`dotnet tool list --local` in
   `workdir`: 4.16.0, 5.2.0), `curl` in the image and no reporter of the project's own (`--reporter`/`--open-report` in
   `args` or `command`, `reporters`/`open-report` anywhere in the config Stryker.NET reads, as it is after `prepare`,

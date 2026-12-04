@@ -502,6 +502,33 @@ class NativeReportTest(unittest.TestCase):
                 twin = check.compare_native(adapter, report(mutants=[mutants[1]] + mutants[1:]), self.results)
                 self.assertEqual(len(twin), 2, twin)
 
+    def test_stryker_net_s_report_is_the_one_the_adapter_reads(self):
+        def document(statuses):
+            return json.dumps({"files": {"/work/repo/Calc/A.cs": {"mutants": [
+                {"id": key, "status": status, "location": {"start": {"line": 1, "column": 1}}}
+                for key, status in statuses.items()]}}})
+        this = [mutant("Killed", 1, file="Calc/A.cs", ident="1", column=1),
+                mutant("Survived", 1, file="Calc/A.cs", ident="2", column=1)]
+        other = {"1": "Survived", "2": "Killed"}
+        # the name the runner recorded, whatever else is there: the default one, or the one the config gave
+        for recorded, names in (("mutation-report", ("mutation-report.json", "z.json")),
+                                ("custom", ("custom.json", "mutation-report.json"))):
+            with self.subTest(recorded=recorded):
+                shutil.rmtree(self.results)
+                self.write("stryker-net/stryker-net-report-name.txt", recorded + "\n\n")
+                self.write("stryker-net/stryker/reports/" + names[0], document({"1": "Killed", "2": "Survived"}))
+                self.write("stryker-net/stryker/reports/" + names[1], document(other))
+                self.assertEqual(check.compare_native("stryker-net", report(mutants=this), self.results), [])
+        # without a name: another reporter's JSON is no report; two of the schema are not told apart
+        shutil.rmtree(self.results)
+        self.write("stryker-net/stryker/reports/custom.json", document({"1": "Killed", "2": "Survived"}))
+        self.write("stryker-net/stryker/reports/gitlab_quality.json", "[]")
+        self.assertEqual(check.compare_native("stryker-net", report(mutants=this), self.results), [])
+        self.write("stryker-net/stryker/reports/z.json", document(other))
+        problems = check.compare_native("stryker-net", report(mutants=this), self.results)
+        self.assertEqual(len(problems), 1)
+        self.assertTrue(problems[0].startswith("mutants: the tool's own report of the run cannot be read"), problems)
+
     def targeted(self, mutants, targets):
         data = report(mutants=mutants)
         data["meta"]["targets"] = list(targets)

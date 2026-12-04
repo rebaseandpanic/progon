@@ -286,7 +286,10 @@ TUnit, which has no VSTest adapter; on MTP, after one test times out during per-
 process that loads the mutated assembly, Stryker.NET marks the later tests Dubious and their mutants end as Timeout:
 [stryker-net issue 3871](https://github.com/stryker-mutator/stryker-net/issues/3871)). A Stryker.NET run that dies keeps
 the mutants tested so far when the image has `curl`, the tool is dotnet-stryker 4.16.0 or 5.2.0 and the project sets
-no reporters of its own (progon reads its HTML report's live events); otherwise one line says why not.
+no reporters of its own (progon reads its HTML report's live events); otherwise one line says why not. A
+`report-file-name` in the Stryker.NET config names the JSON report progon reads (the config as the run reads it, after
+`prepare`): keep it a plain value, set once, in a config without comments ("Stryker.NET, its JSON report" in `progon
+help profiles`).
 mutmut with `--since` selects the mutants of the changed functions and methods (`options.since_granularity =
 "file"`: of the changed files), never lines; give no targets with it. The live counter and estimate of a mutmut run with
 name patterns count only the mutants they select (without a `wrapper`; "mutmut, the live counter" in `progon help

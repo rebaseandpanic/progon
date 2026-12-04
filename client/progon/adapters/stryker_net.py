@@ -54,7 +54,6 @@ from .mutation import (MutationAdapter, initial_failure, mte_fingerprint, mte_mu
                        prune_mte_report, read_report_or_none, read_stream, tool_pipeline, unreadable_reason)
 
 REPORTS = "stryker/reports"  # Stryker.NET's reports in progon's --output, which holds no other file there
-REPORT = REPORTS + "/mutation-report.json"  # the JSON report under its default name
 # The baseline of a full run with --baseline (Stryker.NET's --with-baseline, disk provider): the state file progon
 # keeps, and where Stryker.NET 5 loads and saves it, `<--output>/baseline/<current branch>/stryker-report.json`.
 BASELINE_STATE = "stryker-net-baseline.json"
@@ -706,6 +705,53 @@ def _given(args, names):
     return None
 
 
+REPORT_NAME_FILE = "stryker-net-report-name.txt"  # the runner's reading of the name the config gives the reports
+
+
+def report_name_lines(profile, selection, ctx):
+    """Shell lines that find the config Stryker.NET reads, as it is after `prepare` (which may write it): progon's
+    copy, the args' --config-file, else the first of its names in workdir; and record in REPORT_NAME_FILE the name it
+    gives the reports (`report-file-name`, config only; mutation-report without it) as its first line, or an empty
+    first line and why on the second when progon cannot read it for sure. Read conservatively (no JSON parser in the
+    image): the file flattened to one line; report-file-name counts only when it is there once, in a file without
+    comments, with a plain value. They set $progon_snet_cfg, $progon_snet_flat, $progon_snet_rname (empty: not
+    known) and $progon_snet_rwhy."""
+    given_config = selection.get("config_file") or config_file_argument(profile.options["args"])[0]
+    if given_config:
+        find = ["progon_snet_cfg=%s" % quote([given_config])]
+    else:
+        find = ["progon_snet_cfg=",
+                "for progon_f in %s; do if [ -f \"$progon_f\" ]; then progon_snet_cfg=$progon_f; break; fi; done"
+                % " ".join(CONFIG_NAMES)]
+    record = quote([ctx.report_dir + "/" + REPORT_NAME_FILE])
+    return find + [
+        "progon_snet_flat=",
+        "progon_snet_name=",
+        "progon_snet_rname=%s" % HTML_DEFAULT_NAME,
+        "progon_snet_rwhy=",
+        'if [ -n "$progon_snet_cfg" ]; then',
+        '  case "$progon_snet_cfg" in *.json) ;; *) progon_snet_rwhy="the config $progon_snet_cfg is not JSON, which'
+        ' progon reads" ;; esac',
+        '  if [ -z "$progon_snet_rwhy" ] && ! progon_snet_flat=$(tr -d \'\\r\\n\' < "$progon_snet_cfg" 2>/dev/null);'
+        ' then progon_snet_flat=; progon_snet_rwhy="the config $progon_snet_cfg cannot be read"; fi',
+        '  if [ -z "$progon_snet_rwhy" ]; then case "$progon_snet_flat" in',
+        '    *\'"report-file-name"\'*\'"report-file-name"\'*) progon_snet_rwhy="the config $progon_snet_cfg names'
+        ' report-file-name more than once" ;;',
+        '    *\'"report-file-name"\'*)',
+        '      case "$progon_snet_flat" in *//*|*/\\**) progon_snet_rwhy="the config $progon_snet_cfg has comments'
+        ' around its report-file-name" ;; esac',
+        '      progon_snet_name=$(printf \'%s\\n\' "$progon_snet_flat" | sed -n'
+        ' \'s/.*"report-file-name"[[:space:]]*:[[:space:]]*"\\([A-Za-z0-9._-][A-Za-z0-9._-]*\\)".*/\\1/p\')',
+        '      if [ -z "$progon_snet_rwhy" ] && [ -z "$progon_snet_name" ]; then progon_snet_rwhy="the config'
+        ' $progon_snet_cfg has a report-file-name progon cannot read"; fi',
+        '      progon_snet_rname=$progon_snet_name ;;',
+        '  esac; fi',
+        'fi',
+        'if [ -n "$progon_snet_rwhy" ]; then progon_snet_rname=; fi',
+        "printf '%%s\\n%%s\\n' \"$progon_snet_rname\" \"$progon_snet_rwhy\" > %s" % record,
+    ]
+
+
 def channel_lines(profile, selection, ctx, output):
     """Shell lines before Stryker.NET: the channel decision into progon-channel.txt and, when enabled, the xdg-open stub
     ($progon_snet_path), the arguments of the HTML reporter ($progon_snet_args) and the background reader of the
@@ -724,48 +770,21 @@ def channel_lines(profile, selection, ctx, output):
         refused = "the project's config sets %s" % ("reporters" if config.get("reporters") else "open-report")
     elif list(profile.options["command"]) != ["dotnet", "stryker"]:
         refused = "the command is not `dotnet stryker`, whose version progon reads"
+    lines += report_name_lines(profile, selection, ctx)
     if refused:
         return lines + ["printf '%%s\\n' %s > %s" % (quote(["disabled: " + refused]), quote([channel]))]
-    html = "%s/reports/%s.html" % (output, config.get("report_file_name") or HTML_DEFAULT_NAME)
     start, events, log, headers = (ctx.report_dir + "/" + name for name in (START_HTML, EVENTS, CHANNEL_LOG,
                                                                              CHANNEL_HEADERS))
     versions = "|".join(SUPPORTED_VERSIONS)
-    # The config Stryker.NET reads, as it is after `prepare` (which may write it): progon's copy, the args'
-    # --config-file, else the first of its names in workdir. Its reporters turn the channel off; its report-file-name
-    # names the HTML report.
-    given_config = selection.get("config_file") or config_file_argument(profile.options["args"])[0]
-    if given_config:
-        find = ["progon_snet_cfg=%s" % quote([given_config])]
-    else:
-        find = ["progon_snet_cfg=",
-                "for progon_f in %s; do if [ -f \"$progon_f\" ]; then progon_snet_cfg=$progon_f; break; fi; done"
-                % " ".join(CONFIG_NAMES)]
-    # Read conservatively (no JSON parser in the image): the file flattened to one line; any "reporters" or
-    # "open-report" in it, even in a comment, turns the channel off; report-file-name counts only when it is there
-    # once, in a file without comments, with a plain value; anything else turns the channel off, the run as before.
-    effective = find + [
+    # Any "reporters" or "open-report" in the config, even in a comment, turns the channel off; so does a config or
+    # a report-file-name progon cannot read for sure (report_name_lines): the run as before. The name names the HTML
+    # report.
+    effective = [
         "progon_snet_own=",
-        "progon_snet_html=%s" % quote(["%s/reports/%s.html" % (output, HTML_DEFAULT_NAME)]),
-        'if [ -n "$progon_snet_cfg" ]; then',
-        '  case "$progon_snet_cfg" in *.json) ;; *) progon_snet_own="the config $progon_snet_cfg is not JSON, which'
-        ' progon reads" ;; esac',
-        '  if [ -z "$progon_snet_own" ] && ! progon_snet_flat=$(tr -d \'\\r\\n\' < "$progon_snet_cfg" 2>/dev/null);'
-        ' then progon_snet_own="the config $progon_snet_cfg cannot be read"; fi',
-        '  if [ -z "$progon_snet_own" ]; then case "$progon_snet_flat" in',
-        '    *\'"reporters"\'*|*\'"open-report"\'*) progon_snet_own="the config $progon_snet_cfg sets reporters of its'
-        ' own" ;;',
-        '    *\'"report-file-name"\'*\'"report-file-name"\'*) progon_snet_own="the config $progon_snet_cfg names'
-        ' report-file-name more than once" ;;',
-        '    *\'"report-file-name"\'*)',
-        '      case "$progon_snet_flat" in *//*|*/\\**) progon_snet_own="the config $progon_snet_cfg has comments'
-        ' around its report-file-name" ;; esac',
-        '      progon_snet_name=$(printf \'%s\\n\' "$progon_snet_flat" | sed -n'
-        ' \'s/.*"report-file-name"[[:space:]]*:[[:space:]]*"\\([A-Za-z0-9._-][A-Za-z0-9._-]*\\)".*/\\1/p\')',
-        '      if [ -z "$progon_snet_own" ] && [ -z "$progon_snet_name" ]; then progon_snet_own="the config'
-        ' $progon_snet_cfg has a report-file-name progon cannot read"; fi',
-        '      if [ -n "$progon_snet_name" ]; then progon_snet_html="%s/reports/$progon_snet_name.html"; fi ;;' % output,
-        '  esac; fi',
-        'fi',
+        'progon_snet_html=%s"/reports/${progon_snet_rname:-%s}.html"' % (quote([output]), HTML_DEFAULT_NAME),
+        'case "$progon_snet_flat" in *\'"reporters"\'*|*\'"open-report"\'*) progon_snet_own="the config'
+        ' $progon_snet_cfg sets reporters of its own" ;; esac',
+        'if [ -z "$progon_snet_own" ] && [ -n "$progon_snet_rwhy" ]; then progon_snet_own=$progon_snet_rwhy; fi',
     ]
     return lines + effective + [
         'progon_snet_version=$(dotnet tool list --local 2>/dev/null | awk \'$1 == "dotnet-stryker" { print $2; exit }\')',
@@ -867,21 +886,53 @@ def channel_whole(path, headers):
     return answered and lines.count("connect") == 1 and "exit" not in lines
 
 
-def json_report_path(report_dir):
-    """(the path of Stryker.NET's JSON report relative to `report_dir`, or None; why there is none to read, or None).
-    Under its default name, else the one JSON file of the reports: the project's config may name the reports
-    (`report-file-name`, a key of the config only, which `prepare` may write), and progon's --output holds Stryker.NET's
-    own reports only. Several JSON files of other names are not told apart."""
-    if (Path(report_dir) / REPORT).is_file():
-        return REPORT, None
+REPORT_NAME_RE = re.compile(r"[A-Za-z0-9._-]+\Z")  # a name report_name_lines records (it reads no other)
+
+
+def recorded_report_name(report_dir):
+    """The name the run's config gave Stryker.NET's reports, as the runner recorded it (REPORT_NAME_FILE): None when
+    progon could not read it for sure, or the run has no such record."""
     try:
-        found = sorted(p.name for p in (Path(report_dir) / REPORTS).glob("*.json") if p.is_file())
+        name = (Path(report_dir) / REPORT_NAME_FILE).read_text(encoding="utf-8").split("\n", 1)[0].strip()
+    except (OSError, UnicodeDecodeError):
+        return None
+    return name if REPORT_NAME_RE.match(name) and name not in (".", "..") else None
+
+
+def pick_json_report(reports, name):
+    """(the file name of Stryker.NET's JSON report in its reports directory `reports`, or None; why there is none, or
+    None). With the name the run's config gave the reports: `<name>.json`, whatever else is there, so another file is
+    never read in its place. Without one: the one JSON file there of the mutation-testing-elements schema (an object
+    with `files`; another reporter's JSON, such as gitlab_quality.json, is not one), else the default name. Several
+    are not told apart: only their count is said, the names stay in the results."""
+    if name:
+        return name + ".json", None
+    try:
+        candidates = sorted(path for path in Path(reports).glob("*.json") if path.is_file())
     except OSError:
-        found = []
+        candidates = []
+    found = [path.name for path in candidates if _mte_document(path)]
     if len(found) > 1:
-        return None, ("%d JSON reports, none named mutation-report.json: which one is Stryker.NET's is not known (%s)"
-                      % (len(found), ", ".join(found)))
-    return (REPORTS + "/" + found[0] if found else REPORT), None
+        return None, ("%d JSON reports of the mutation-testing-elements schema, and no name of the reports progon could "
+                      "read in the config: which one is this run's is not known" % len(found))
+    return (found[0] if found else HTML_DEFAULT_NAME + ".json"), None
+
+
+def _mte_document(path):
+    """Whether the file holds a JSON object with a `files` object, as a mutation-testing-elements report does."""
+    try:
+        with open(path, encoding="utf-8") as handle:
+            document = json.load(handle)
+    except (OSError, ValueError):
+        return False
+    return isinstance(document, dict) and isinstance(document.get("files"), dict)
+
+
+def json_report_path(report_dir):
+    """(the path of Stryker.NET's JSON report relative to `report_dir`, or None; why there is none to read, or None):
+    `pick_json_report` in progon's --output, with the name the runner recorded."""
+    found, why = pick_json_report(Path(report_dir) / REPORTS, recorded_report_name(report_dir))
+    return (REPORTS + "/" + found if found else None), why
 
 
 def read_counter(path, reason):

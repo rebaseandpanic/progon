@@ -43,6 +43,7 @@ E2E = REPO / "e2e"
 sys.path.insert(0, str(CLIENT))
 
 from progon import acceptance, model, store  # noqa: E402  (the checkout's client, the one the runs use)
+from progon.adapters import stryker_net  # noqa: E402
 from progon.summary import MAX_FAILURE_LINES, SPECIAL_RAW_STATUSES  # noqa: E402
 NOT_RUN_LINE = "mutation: not run, tests failed in the tool's initial test run"
 
@@ -937,10 +938,17 @@ def native_mutants(adapter, results, targets=()):
             path = results / "stryker-js" / "mutation.json"
         else:
             # Stryker.NET writes it as reports/<name>.json under its output directory (in a folder named after the
-            # time in older layouts): mutation-report.json, or the name the project's config gives (report-file-name)
-            found = sorted(p for p in (results / "stryker-net").rglob("*.json") if p.parent.name == "reports") \
+            # time in older layouts), chosen as the adapter chooses it: the name the run's config gave the reports
+            # (report-file-name), as the runner recorded it, else the one report of the schema there
+            folders = sorted(p for p in (results / "stryker-net").rglob("reports") if p.is_dir()) \
                 if (results / "stryker-net").is_dir() else []
-            path = found[-1] if found else None
+            path = None
+            if folders:
+                name, why = stryker_net.pick_json_report(
+                    folders[-1], stryker_net.recorded_report_name(results / "stryker-net"))
+                if why:
+                    raise ValueError(why)
+                path = folders[-1] / name
         if path is None or not path.is_file():
             return None
         document = json.loads(_read(path))

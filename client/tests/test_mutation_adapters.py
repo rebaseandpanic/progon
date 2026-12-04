@@ -1458,19 +1458,56 @@ class GomutantsSinceFilesTest(unittest.TestCase):
         self.assertEqual(selection["since"]["files"], ["svc/a.go", "svc/b.go"])
 
 
+def snet_document(statuses):
+    """A Stryker.NET JSON report of one file whose mutants have these statuses ({id: status}), each on its own line."""
+    return {"schemaVersion": "1", "files": {"/work/repo/Calc/A.cs": {"language": "cs", "source": "a\nb\nc\n",
+            "mutants": [{"id": key, "mutatorName": "Equality", "replacement": "<=", "status": status,
+                         "location": {"start": {"line": n, "column": 1}, "end": {"line": n, "column": 2}}}
+                        for n, (key, status) in enumerate(sorted(statuses.items()), 1)]}}}
+
+
 class StrykerNetReportNameTest(SnetCase):
     """The project's config names Stryker.NET's reports (`report-file-name`, config only: no command-line form): the
-    JSON report is `<name>.json` in the reports of progon's --output, which hold Stryker.NET's own reports only."""
+    JSON report is `<name>.json` in the reports of progon's --output, the name as the runner read it in the config
+    the run used; without a name it read for sure, the one report of the mutation-testing-elements schema there."""
 
-    def named(self, *names, live=False):
+    THIS = {"1": "Killed", "2": "Survived"}  # the run's own report
+    OTHER = {"1": "Survived", "2": "Killed", "3": "Killed"}  # another JSON file of the schema next to it
+
+    def named(self, *names, live=False, recorded=None, documents=None):
         report = self.report(start="initial.html" if live else None, events="events.sse" if live else None,
                              log="connect 1\n" if live else None, headers=self.ANSWERED if live else None)
         (report / "stryker" / "reports").mkdir(parents=True)
         for name in names:
-            shutil.copyfile(SNET / "mutation-report.json", report / "stryker" / "reports" / name)
+            if documents and name in documents:
+                (report / "stryker" / "reports" / name).write_text(documents[name])
+            else:
+                shutil.copyfile(SNET / "mutation-report.json", report / "stryker" / "reports" / name)
+        if recorded is not None:
+            from progon.adapters import stryker_net
+            (report / stryker_net.REPORT_NAME_FILE).write_text(recorded)
         return report
 
+    def test_the_name_the_config_gave_is_read_whatever_else_is_there(self):
+        report = self.named("custom.json", "mutation-report.json", recorded="custom\n\n",
+                            documents={"custom.json": json.dumps(snet_document(self.THIS)),
+                                       "mutation-report.json": json.dumps(snet_document(self.OTHER))})
+        mutation = self.collect(report)
+        self.assertEqual({m["id"]: m["status"] for m in mutation["mutants"]}, self.THIS)
+        # and the default name, recorded, is read even with another report of the schema there
+        report = self.named("mutation-report.json", "z.json", recorded="mutation-report\n\n",
+                            documents={"mutation-report.json": json.dumps(snet_document(self.THIS)),
+                                       "z.json": json.dumps(snet_document(self.OTHER))})
+        self.assertEqual({m["id"]: m["status"] for m in self.collect(report)["mutants"]}, self.THIS)
+
+    def test_the_recorded_name_without_its_report_reads_no_other_file(self):
+        report = self.named("mutation-report.json", recorded="custom\n\n",
+                            documents={"mutation-report.json": json.dumps(snet_document(self.OTHER))})
+        mutation = self.collect(report)
+        self.assertFalse((mutation or {}).get("mutants"))
+
     def test_a_report_of_another_name_is_the_json_report(self):
+        # no name read for sure (or a run with no record): the one report of the schema
         for live in (False, True):
             with self.subTest(live=live):
                 report = self.named("custom.json", live=live)
@@ -1482,6 +1519,14 @@ class StrykerNetReportNameTest(SnetCase):
                 self.assertEqual(self.statuses(mutation), self.final())
                 self.assertEqual((model.completeness(mutation), mutation["plan_size"]), ("complete", SNET_PLAN))
 
+    def test_without_a_name_another_reporters_json_is_not_a_report(self):
+        for recorded in (None, "\nthe config stryker-config.json has comments around its report-file-name\n"):
+            with self.subTest(recorded=recorded):
+                report = self.named("custom.json", "gitlab_quality.json", recorded=recorded,
+                                    documents={"custom.json": json.dumps(snet_document(self.THIS)),
+                                               "gitlab_quality.json": json.dumps([{"description": "x"}])})
+                self.assertEqual({m["id"]: m["status"] for m in self.collect(report)["mutants"]}, self.THIS)
+
     def test_a_report_of_another_name_that_changed_while_read_is_partial(self):
         from progon.adapters.base import Export
         marker = {"declared": [], "exported": 0, "skipped": [], "limit_hit": None, "failed": None,
@@ -1490,11 +1535,14 @@ class StrykerNetReportNameTest(SnetCase):
         self.assertEqual(model.completeness(mutation), "partial")
         self.assertIn("custom.json", mutation["incomplete_reason"])
 
-    def test_several_reports_of_other_names_are_none_and_say_so(self):
-        mutation = self.collect(self.named("a.json", "b.json"))
+    def test_without_a_name_several_reports_are_none_and_say_how_many_not_which(self):
+        odd = "b\x1b[31m\nline.json"  # a name the summary must not print as it is
+        mutation = self.collect(self.named("a.json", odd))
         self.assertEqual((mutation["completeness"], mutation["mutants"]), ("none", []))
-        self.assertIn("a.json", mutation["incomplete_reason"])
-        self.assertIn("b.json", mutation["incomplete_reason"])
+        self.assertIn("2 JSON reports", mutation["incomplete_reason"])
+        self.assertNotIn("a.json", mutation["incomplete_reason"])
+        self.assertNotIn("\x1b", mutation["incomplete_reason"])
+        self.assertNotIn("\n", mutation["incomplete_reason"])
 
 
 class StrykerNetTest(unittest.TestCase):
