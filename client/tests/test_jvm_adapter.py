@@ -1121,11 +1121,19 @@ class StopTest(unittest.TestCase):
 
 
 class Ipv6OptionsTest(unittest.TestCase):
-    def test_maven_and_gradle_jvms_prefer_ipv6_on_a_network_with_it(self):
+    """On a network with IPv6 the JVM that downloads prefers it: Maven's own, every JVM of a Gradle build (its forked
+    daemon too)."""
+
+    def options(self, build):
+        from types import SimpleNamespace
         from progon.adapters import jvm
-        options = jvm.JvmAdapter().ipv6_options(None, None)
-        self.assertEqual(options, {"MAVEN_OPTS": "-Djava.net.preferIPv6Addresses=true",
-                                   "GRADLE_OPTS": "-Djava.net.preferIPv6Addresses=true"})
+        return jvm.JvmAdapter().ipv6_options(SimpleNamespace(options={"build": build}), None)
+
+    def test_maven(self):
+        self.assertEqual(self.options("maven"), {"MAVEN_OPTS": "-Djava.net.preferIPv6Addresses=true"})
+
+    def test_gradle(self):
+        self.assertEqual(self.options("gradle"), {"JAVA_TOOL_OPTIONS": "-Djava.net.preferIPv6Addresses=true"})
 
 
 if __name__ == "__main__":

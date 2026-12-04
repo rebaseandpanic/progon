@@ -308,9 +308,12 @@ class JvmAdapter(Adapter):
                 "MAVEN_ARGS": "-Dmaven.repo.local=%s/maven-repository" % ctx.scratch_dir}
 
     def ipv6_options(self, profile, ctx):
-        # A JVM connects over IPv4 first whatever the network offers, unless told otherwise: the build JVM of Maven
-        # and Gradle then downloads over the network's IPv6 egress
-        return {name: IPV6_JVM_OPTION for name in ("MAVEN_OPTS", "GRADLE_OPTS")}
+        # A JVM connects over IPv4 first whatever the network offers, unless told otherwise, so the JVM that downloads
+        # is told: Maven's own (MAVEN_OPTS). Gradle downloads in the daemon it forks for the build's JVM settings,
+        # which GRADLE_OPTS does not reach: every JVM of a Gradle build gets it (each then notes the variable on
+        # stderr). Not for Maven: the note would land in the channel of Surefire's forks.
+        name = "JAVA_TOOL_OPTIONS" if self._build(profile) == "gradle" else "MAVEN_OPTS"
+        return {name: IPV6_JVM_OPTION}
 
     def test_fragment(self, profile, selection, ctx):
         options = profile.options
