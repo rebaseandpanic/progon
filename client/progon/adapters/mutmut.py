@@ -70,7 +70,8 @@ from ..errors import NothingToMutate, ProgonError, UsageError
 from .base import (CHANNEL_FILE, DISABLED, ENABLED, FENCE_FINALIZE, MUTANTS_FILE, changed_inputs, channel_decision,
                    quote,
                    resource_text, wrapper_option)
-from .mutation import MutationAdapter, initial_failure, read_stream, string_option, tool_pipeline
+from .mutation import (MutationAdapter, initial_failure, pip_install, read_stream, recorded_version, string_option,
+                       tool_pipeline, version_option)
 
 GRANULARITIES = ("function", "file")
 NOTHING_MATCHES = "Filtered for specific mutants, but nothing matches"
@@ -120,9 +121,19 @@ def _selected(name, targets):
 
 class MutmutAdapter(MutationAdapter):
     name = "mutmut"
-    default_install = "python3 -m pip install --user --quiet --disable-pip-version-check mutmut==3.8.1"
+    default_install = None  # set from `version`, see validate_options
     extra_options = {"python": (string_option, "python3"), "wrapper": (wrapper_option, []),
-                     "since_granularity": (_granularity_option, "function")}
+                     "since_granularity": (_granularity_option, "function"), "version": (version_option, None)}
+
+    def validate_options(self, options, fail):
+        result = super().validate_options(options, fail)
+        if "install" not in options:
+            # the latest mutmut unless `version` pins one
+            result["install"] = pip_install("mutmut", result["version"])
+        return result
+
+    def tool_version(self, report_dir):
+        return recorded_version(Path(report_dir) / VERSION_FILE)
 
     def fence_wrapper(self, profile):
         return bool(profile.options["wrapper"])

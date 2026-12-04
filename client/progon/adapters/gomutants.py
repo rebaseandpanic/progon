@@ -1,8 +1,9 @@
 """Go mutation adapter: gomutants (https://github.com/gomutants/gomutants).
 
 `gomutants -w <workers> -v --stryker-output <report>` over the targets
-(default `./...`). The version is pinned (0.x, its command line may change);
-the tool needs Go 1.26 or newer in the project. `--since REF` maps to
+(default `./...`). progon installs the latest release unless `options.version` pins one; the version the run used
+(`gomutants --version`) is recorded in `gomutants-version.txt` and reported (`tool_version`). The tool needs Go 1.26
+or newer in the project. `--since REF` maps to
 `--changed-since`, on a throwaway git repository rebuilt in the runner.
 
 A full run with `--baseline` keeps the incremental cache (`--cache <file>`) between runs as state:
@@ -52,7 +53,7 @@ from .base import (CHANNEL_FILE, DISABLED, ENABLED, MUTANTS_FILE, STATE_FAILED, 
                    resource_text)
 from .go import GoAdapter
 from .mutation import (UTF8, MutationAdapter, initial_failure, mte_fingerprint, prune_json, read_report_or_none,
-                       read_stream, string_option, tool_pipeline, unreadable_reason)
+                       read_stream, recorded_version, tool_pipeline, unreadable_reason, version_option)
 
 BINARY = "/work/.progon/go/bin/gomutants"
 REPORT = "mutation.json"
@@ -63,15 +64,16 @@ OWN_REPORT = "gomutants.json"
 STATE_RESULTS = "progon/state"  # the state directory under the results (progon.state.RESULTS_DIR)
 SNAPSHOT_STATE = ".progon-run/state"  # the state the run was given, in the local snapshot
 SUPPORTED_VERSIONS = ("v0.7.3", "v0.7.4")  # versions whose cache progon reads (gomutants --version)
+VERSION_FILE = "gomutants-version.txt"  # the first line of `gomutants --version`, written by the runner before the run
 CACHE_MARK = "--cache=@PROGON_GM_CACHE@"
 
 
 class GomutantsAdapter(MutationAdapter):
     name = "gomutants"
     go_modules = True
-    default_install = None  # set from the pinned version, see validate_options
+    default_install = None  # set from `version`, see validate_options
     default_worker_memory_mib = 768
-    extra_options = {"version": (string_option, "v0.7.3")}
+    extra_options = {"version": (version_option, "latest")}
 
     def validate_options(self, options, fail):
         result = super().validate_options(options, fail)
@@ -223,7 +225,9 @@ class GomutantsAdapter(MutationAdapter):
     def test_fragment(self, profile, selection, ctx):
         from .mutation import workers
         channel = ctx.report_dir + "/" + CHANNEL_FILE
-        lines = ['mkdir -p "%s"' % ctx.report_dir]
+        lines = ['mkdir -p "%s"' % ctx.report_dir,
+                 'progon_gm_version=$(%s --version 2>/dev/null | head -n 1)' % BINARY,
+                 "printf '%%s\\n' \"$progon_gm_version\" > \"%s/%s\"" % (ctx.report_dir, VERSION_FILE)]
         own = _own_cache(profile.options["args"])
         if own:
             cache = []
@@ -237,7 +241,6 @@ class GomutantsAdapter(MutationAdapter):
             cache = ["--cache=" + kept] if kept else [CACHE_MARK]
             versions = "|".join('"gomutants %s"|"gomutants %s "*' % (v, v) for v in SUPPORTED_VERSIONS)
             lines += ['progon_gm_cache=off',
-                      'progon_gm_version=$(%s --version 2>/dev/null | head -n 1)' % BINARY,
                       'case "$progon_gm_version" in',
                       '  %s) progon_gm_cache="%s"; echo enabled > "%s" ;;' % (
                           versions, kept or ctx.report_dir + "/" + RUN_CACHE, channel),
@@ -256,6 +259,11 @@ class GomutantsAdapter(MutationAdapter):
 
     def progress_awk(self):
         return resource_text("gomutants_progress.awk")
+
+    def tool_version(self, report_dir):
+        # `gomutants v0.7.4 (commit: none, built: unknown)`: the version is the word after the name
+        line = recorded_version(Path(report_dir) / VERSION_FILE, prefix="gomutants ")
+        return line.split()[0] if line else None
 
     def fingerprint(self, mutation, snapshot):
         """The shared hook of mutation-testing-elements reports, the area the whole file; the scope is the function

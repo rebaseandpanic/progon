@@ -1053,6 +1053,10 @@ def _finalize_results(report, run_dir, plan, adapter, outcome, cancelled, activi
     if export_meta is not None:
         report["meta"]["export"] = export_meta
     _files(report, run_dir, outcome, adapter)
+    # the version of the tool the run used, as the runner recorded it (Adapter.tool_version)
+    version = adapter.tool_version(results / adapter.name) if (results / adapter.name).is_dir() else None
+    if version:
+        report["meta"]["tool"] = {"name": adapter.name, "version": version}
     if adapter.kind == "mutation":
         progon_dir = results / "progon"
         test = runner_stages.get("test")

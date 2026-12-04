@@ -60,7 +60,8 @@ from ..errors import NothingToMutate, UsageError
 from . import cosmic_ray_run
 from .base import (CHANNEL_FILE, DISABLED, STATE_FAILED, STATE_OK, changed_inputs, channel_decision, quote,
                    resource_text)
-from .mutation import MutationAdapter, initial_failure, status_file, string_option
+from .mutation import (MutationAdapter, initial_failure, pip_install, recorded_version, status_file, string_option,
+                       version_option)
 
 STREAM = "stream.log"
 DUMP = "dump.jsonl"
@@ -84,8 +85,9 @@ def _workers_option(value, fail, key):
 
 class CosmicRayAdapter(MutationAdapter):
     name = "cosmic-ray"
-    default_install = "python3 -m pip install --user --quiet --disable-pip-version-check cosmic-ray==8.9.0"
-    extra_options = {"config": (string_option, "cosmic-ray.toml"), "python": (string_option, "python3")}
+    default_install = None  # set from `version`, see validate_options
+    extra_options = {"config": (string_option, "cosmic-ray.toml"), "python": (string_option, "python3"),
+                     "version": (version_option, None)}
 
     def validate_options(self, options, fail):
         if "workers" in options:
@@ -93,6 +95,9 @@ class CosmicRayAdapter(MutationAdapter):
         if "worker_memory_mib" in options:
             _workers_option(options["worker_memory_mib"], fail, "worker_memory_mib")
         result = super().validate_options(options, fail)
+        if "install" not in options:
+            # the latest Cosmic Ray unless `version` pins one
+            result["install"] = pip_install("cosmic-ray", result["version"])
         config = result["config"]
         if config.startswith("/") or ".." in config.split("/"):
             fail("config", "must be a path relative to workdir")
@@ -350,6 +355,9 @@ class CosmicRayAdapter(MutationAdapter):
                                      mutant["mutatorName"], scope=mutant["_place"].get("scope"), python=True)
             if made is not None:
                 mutant["fingerprint"] = made
+
+    def tool_version(self, report_dir):
+        return recorded_version(Path(report_dir) / cosmic_ray_run.VERSION_FILE)
 
     def collect(self, report_dir, options, selection, export=None):
         """The tool's dump, else (the run died before it) a copy of its session, which Cosmic Ray writes after each

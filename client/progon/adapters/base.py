@@ -279,6 +279,12 @@ class Adapter:
         Empty when the fragment copies nothing: what the tool writes into `ctx.report_dir` itself stays as it is."""
         return []
 
+    def tool_version(self, report_dir):
+        """The version of the tool the run used, as the runner recorded it under `report_dir` (the local copy of the
+        fragment's report_dir), or None when it is not known; the core puts it in `meta.tool` and the summary. Default:
+        not known."""
+        return None
+
     def progress_awk(self):
         """An awk program reading the test command's stdout, or None.
 

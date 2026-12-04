@@ -157,6 +157,8 @@ def summary_lines(report):
     lines += ["WARNING: " + warning for warning in meta.get("warnings") or []]
     if meta.get("image"):
         lines.append(image_line(meta["image"]))
+    if meta.get("tool"):
+        lines.append("tool: %s %s" % (meta["tool"]["name"], meta["tool"]["version"]))
 
     tests = report["results"]["tests"]
     suites, overall = model.totals(tests)

@@ -446,6 +446,38 @@ def string_option(value, fail, key):
     return value
 
 
+VERSION_RE = re.compile(r"^[0-9A-Za-z][0-9A-Za-z.+!_-]{0,63}$")
+TOOL_VERSION_MAX = 80  # characters of a recorded tool version kept for the report
+
+
+def version_option(value, fail, key):
+    """`version`: the tool's version to install, as its package index names it (`3.10.0`, `v0.7.4`, `latest` for Go)."""
+    if not isinstance(value, str) or not VERSION_RE.match(value):
+        fail(key, "must be a version, e.g. \"3.10.0\" (letters, digits, . + ! _ -)")
+    return value
+
+
+def pip_install(package, version=None):
+    """The default install of a Python tool: its latest release, or `version` when the profile pins one."""
+    return "python3 -m pip install --user --quiet --disable-pip-version-check %s" % (
+        "%s==%s" % (package, version) if version else package)
+
+
+def recorded_version(path, prefix=""):
+    """The tool version the runner recorded in the file `path` (its first line, without `prefix`), or None: written by
+    the run's tool, so only a short line of printable characters is taken."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            line = handle.readline(TOOL_VERSION_MAX * 4).strip()
+    except OSError:
+        return None
+    if prefix and line.startswith(prefix):
+        line = line[len(prefix):].strip()
+    if not line or len(line) > TOOL_VERSION_MAX or not line.isprintable():
+        return None
+    return line
+
+
 def mutants_progress_line(done, total, survived):
     """The mutants.tsv line; unknown values are written as empty fields."""
     return "%s\t%s\t%s" % (done, "" if total is None else total, survived)

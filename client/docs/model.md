@@ -49,7 +49,9 @@ profile's; `id`, the image the server answered, which the run started from (with
 base); `digest`, the registry digest of that image (with `image_setup`, of the base)
 `name@sha256:...`, null for an image without one or from a server before digests; `checked_at`, when the server last
 checked the tag with its registry; `refreshed`, that check found a newer image; `check_failed`, why the registry could
-not be asked: the run used the image the VM had; the summary's `image:` line says the same), `release_debt` (a release
+not be asked: the run used the image the VM had; the summary's `image:` line says the same), `tool` (present when the
+adapter knows the version of the tool the run used, as the runner recorded it: `{name, version}`, the adapter's name
+and the tool's version line, at most 80 printable characters; the summary's `tool:` line), `release_debt` (a release
 that failed: `grant_id`, `vm`, `kept` whether a release debt was kept on this machine for the next
 progon command, `expires` when the grant ends on the VM, epoch seconds, or null, and `lease_known`: true when that is
 the lease the VM said, false when it is an estimate: an activation deadline, or the run's timeout after a start whose

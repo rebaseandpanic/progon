@@ -46,8 +46,8 @@ from ..errors import NothingToMutate, UsageError
 from .base import (CHANNEL_FILE, DISABLED, ENABLED, MUTANTS_FILE, STATE_FAILED, STATE_OK, changed_inputs, channel_decision,
                    quote, resource_text)
 from .mutation import (REPO_PREFIX, UTF16, MutationAdapter, initial_failure, mte_fingerprint, mte_mutants, prune_json,
-                       prune_mte_report, read_report_or_none, read_stream, string_option, tool_pipeline,
-                       unreadable_reason)
+                       prune_mte_report, read_report_or_none, read_stream, recorded_version, string_option,
+                       tool_pipeline, unreadable_reason)
 
 REPORT = "mutation.json"
 STREAM = "stream.log"
@@ -269,9 +269,13 @@ class StrykerJsAdapter(MutationAdapter):
     def progress_awk(self):
         return resource_text("stryker_js_progress.awk")
 
+    def tool_version(self, report_dir):
+        return recorded_version(Path(report_dir) / VERSION_FILE)
+
     def collect(self, report_dir, options, selection, export=None):
         report_dir = Path(report_dir)
-        tests = initial_failures(read_stream(report_dir / STREAM))
+        stream = read_stream(report_dir / STREAM)
+        tests = initial_failures(stream)
         problems = []
         try:
             read = read_report_or_none(report_dir / REPORT, columns=UTF16)  # JavaScript's string offsets
@@ -308,7 +312,7 @@ class StrykerJsAdapter(MutationAdapter):
         if result is not None:
             bind_signals(result)
         if result is None:
-            why = problems + (["its results were not kept on the way (%s)" % (reason or "no reason given")]
+            why = tool_error(stream) + problems + (["its results were not kept on the way (%s)" % (reason or "no reason given")]
                               if decision == DISABLED else [])
             result = read_counter(report_dir.parent / MUTANTS_FILE, "; ".join(
                 ["the run ended before StrykerJS's report"] + why)) if (why or (report_dir.parent / MUTANTS_FILE)
@@ -326,7 +330,11 @@ def events_lines(selection, ctx):
     files as `prepare` left them (any change turns the channel off); then the version of @stryker-mutator/core."""
     channel, version = ctx.report_dir + "/" + CHANNEL_FILE, ctx.report_dir + "/" + VERSION_FILE
     events = selection.get("events") or {}
-    lines = ["progon_sjs_events="]
+    # the version is recorded whatever the channel (Adapter.tool_version)
+    lines = ["progon_sjs_events=",
+             "progon_sjs_version=$(node -p 'require(\"./node_modules/@stryker-mutator/core/package.json\").version' "
+             "2>/dev/null)",
+             "printf '%%s\\n' \"$progon_sjs_version\" > %s" % quote([version])]
     if events.get("refused") or not events.get("dir"):
         reason = events.get("refused") or "no channel was planned for the run"
         return lines + ["printf '%%s\\n' %s > %s" % (quote(["disabled: " + reason]), quote([channel]))]
@@ -343,9 +351,6 @@ def events_lines(selection, ctx):
                     quote(["eventReporter.baseDir %s exists after prepare; progon makes it itself, fresh"
                            % events["dir"]])))
     lines += [
-        "progon_sjs_version=$(node -p 'require(\"./node_modules/@stryker-mutator/core/package.json\").version' "
-        "2>/dev/null)",
-        "printf '%%s\\n' \"$progon_sjs_version\" > %s" % quote([version]),
         'if [ -n "$progon_sjs_own" ]; then printf \'disabled: %%s\\n\' "$progon_sjs_own" > %s' % quote([channel]),
         'else case "$progon_sjs_version" in %s)' % "|".join(SUPPORTED_VERSIONS),
         '    if mkdir -p %s 2>/dev/null; then progon_sjs_events=,event-recorder; printf \'enabled\\n\' > %s;'
@@ -682,6 +687,22 @@ def read_counter(path, reason):
 
 
 INITIAL_HEADER = "One or more tests failed in the initial test run:"
+
+
+# StrykerJS's own end on an error it did not expect (a tool or plugin failure, e.g. a TypeScript whose API it cannot use)
+TOOL_ERROR_RE = re.compile(r"\bERROR Stryker Unexpected error occurred while running Stryker (\S.*)$", re.M)
+TOOL_ERROR_LENGTH = 300  # characters of StrykerJS's error message kept for the summary
+
+
+def tool_error(text):
+    """`[the error StrykerJS stopped with]` from its console (its first such line, shortened), or []."""
+    match = TOOL_ERROR_RE.search(text)
+    if not match:
+        return []
+    message = match.group(1).strip()
+    if len(message) > TOOL_ERROR_LENGTH:
+        message = message[:TOOL_ERROR_LENGTH - 3] + "..."
+    return ["StrykerJS stopped with an error: %s" % message]
 
 
 def initial_failures(text):

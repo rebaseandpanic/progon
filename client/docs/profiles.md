@@ -1143,13 +1143,19 @@ both with what `prepare` did to the tree: a file `prepare` rewrites (a package
 reference, generated code, build output) is not part of the change unless the change
 touched it too, and then the change is its base version against its prepared one.
 
+Where progon installs the tool itself (gomutants, mutmut, Cosmic Ray) it installs the latest release by default;
+`options.version` pins one (`options.install` replaces the command). A newer release than the ones whose files
+progon reads on the way (the partial results of a run that dies, gomutants' run cache) runs as usual, without them,
+and the summary says why. The version the run used is in the summary, `tool: mutmut 3.10.0`, and in `report.json`
+`meta.tool` (also for StrykerJS, which the project installs).
+
 | Adapter | Install default | Targets | `--since` | Own keys |
 |---|---|---|---|---|
-| `gomutants` | `go install github.com/gomutants/gomutants@<version>` | package patterns, default `./...`; `file.go:first-last` lines (below) | `--changed-since` on a git repository rebuilt in the runner (needs git in the image) | `version` (default `v0.7.3`; needs Go 1.26+) |
+| `gomutants` | `go install github.com/gomutants/gomutants@<version>` | package patterns, default `./...`; `file.go:first-last` lines (below) | `--changed-since` on a git repository rebuilt in the runner (needs git in the image) | `version` (default `latest`, the latest release; `"v0.7.4"` pins one; needs Go 1.26+) |
 | `stryker-js` | `npm ci --no-audit --no-fund` | `--mutate` patterns (JS/TS files, and `.html`, `.htm`, `.vue`, `.svelte` for their inline scripts) | changed source lines as `--mutate file:a-b` (test files left out) | `command` (default `["npx", "--no-install", "stryker", "run"]`; a project wrapper, e.g. `["node", "scripts/mutation-diff.mjs"]`, gets the config file, `--concurrency`, `--reporters`, `--incrementalFile` (with `--incremental` only in a `--full --baseline` run) and `--mutate` as Stryker would; `--incremental` and `--incrementalFile` in `args` or `command` are refused, they are progon's), `config` (config file), `report` (default `reports/mutation/mutation.json`, the path the config writes), `force` (`--force`: test every mutant and rewrite the incremental file) |
 | `stryker-net` | `dotnet tool restore` (a pinned tool manifest) | `--mutate` globs | a diff run, with or without targets: `--mutate` spans of the changed lines (below; never Stryker.NET's own `--since`); `--full --baseline`: `--with-baseline` (see "Incremental state") | `command` (default `["dotnet", "stryker"]`), `config_since` (a run with `--since` always turns the config's `since` off; `"off"`: a run of named targets without `--since` also uses the project's `stryker-config.json` with `since.enabled` turned off, the rest of the config (unit filter, exclusions) unchanged; a diff run without targets and a `--full` run always do; every run leaves out the config's `baseline` unless it is `--full --baseline`. The config is read as JSON, comments allowed; a YAML config is refused. `--mutate`/`-m` in `args` or `command` is refused in a diff run and a run of named targets, `--since` and `--with-baseline` there always, `--config-file`/`--test-project` in `command` always: they belong in `args`) |
-| `mutmut` | `pip install --user mutmut==3.8.1` | mutant name patterns, e.g. `pkg.mod.x_func*` | the mutants of the changed functions and methods as name patterns (below); no targets with it | `python`, `wrapper` (a command that launches mutmut under the end-of-run fence, see "The mutmut wrapper"), `since_granularity` (`"function"`, default, or `"file"`) |
-| `cosmic-ray` | `pip install --user cosmic-ray==8.9.0` | module paths relative to `workdir` (a `.py` file or a directory), which replace the config's `module-path` | `cr-filter-git` against the base of the change, on a git repository rebuilt in the runner (needs git in the image): only mutations on changed lines | `config` (default `cosmic-ray.toml`, the project's Cosmic Ray configuration, relative to `workdir`), `python` (default `"python3"`, the interpreter with Cosmic Ray, for progon's helper); `workers` is refused (below) |
+| `mutmut` | `pip install --user mutmut` (the latest release; `version` pins one) | mutant name patterns, e.g. `pkg.mod.x_func*` | the mutants of the changed functions and methods as name patterns (below); no targets with it | `version` (e.g. `"3.10.0"`: `mutmut==3.10.0`), `python`, `wrapper` (a command that launches mutmut under the end-of-run fence, see "The mutmut wrapper"), `since_granularity` (`"function"`, default, or `"file"`) |
+| `cosmic-ray` | `pip install --user cosmic-ray` (the latest release; `version` pins one) | module paths relative to `workdir` (a `.py` file or a directory), which replace the config's `module-path` | `cr-filter-git` against the base of the change, on a git repository rebuilt in the runner (needs git in the image): only mutations on changed lines | `version` (e.g. `"8.9.0"`: `cosmic-ray==8.9.0`), `config` (default `cosmic-ray.toml`, the project's Cosmic Ray configuration, relative to `workdir`), `python` (default `"python3"`, the interpreter with Cosmic Ray, for progon's helper); `workers` is refused (below) |
 
 Notes per tool:
 - gomutants: progress from `-v`; its report keys files by base name, progon takes the
@@ -1201,6 +1207,11 @@ Notes per tool:
   `--baseline` otherwise R is unknown (StrykerJS does not say which results its incremental file gave), and one
   line says so, also for an empty result (not for the live counter, whose line has no R). A
   JavaScript config, a command of the project's own or another version run as before, with one line.
+- StrykerJS, an error of its own: a run StrykerJS ends with `ERROR Stryker Unexpected error occurred while running
+  Stryker <error>` before its report names that error as the reason in the `mutation:` line (`StrykerJS stopped with
+  an error: ...`, at most 300 characters). StrykerJS 10.1.1 with TypeScript 7.0.2 in the project is one: its TSConfig
+  preprocessor calls `ts.parseConfigFileTextToJson`, which TypeScript 7 no longer has (`TypeError: ... is not a
+  function`); TypeScript 5 runs.
 - StrykerJS, a test runner that dies: its mutant's RuntimeError names the signal (`Test runner crashed ... exited
   unexpectedly with exit code null (SIGKILL)`), in that mutant's own record also with several runners at once: the
   mutant is `Pending`, `signal`, the run `NOT GREEN (incomplete mutants)`. A kill for memory looks the same: no
