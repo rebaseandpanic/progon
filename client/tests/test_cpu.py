@@ -331,7 +331,8 @@ class SummaryTest(unittest.TestCase):
         self.assertLine(measured(0.1, 0.9, pressure=0.251))
 
     def test_the_run_s_own_limit_needs_a_span_long_enough_to_say_so(self):
-        self.assertLine(measured(1.0, None, pressure=None, seconds=9, periods=90))
+        # each bound alone: a span under 10 s with periods enough, 10 s with a period too few
+        self.assertLine(measured(1.0, None, pressure=None, seconds=9, periods=100))
         self.assertLine(measured(1.0, 0.1, seconds=10, periods=99))
         self.assertLine(measured(1.0, 0.1, seconds=10, periods=100), LIMIT, 100)
 
