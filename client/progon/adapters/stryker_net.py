@@ -933,10 +933,11 @@ def report_name_of_run(report_dir):
             document = read_json_config(handle.read(CONFIG_COPY_LIMIT + 1))
     except FileNotFoundError:
         try:
-            record = (Path(report_dir) / CONFIG_RECORD).read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
+            with open(Path(report_dir) / CONFIG_RECORD, "rb") as handle:
+                record = handle.read(64)  # `none` is all it may say; more is not it
+        except OSError:
             return None
-        return HTML_DEFAULT_NAME if record == "none\n" else None  # Stryker.NET ran without a config
+        return HTML_DEFAULT_NAME if record == b"none\n" else None  # Stryker.NET ran without a config
     except (OSError, ValueError):
         return None
     section = document.get("stryker-config") if isinstance(document, dict) else None
