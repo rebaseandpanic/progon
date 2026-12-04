@@ -134,6 +134,26 @@ class FinalizeTest(unittest.TestCase):
         whole = [line for line in infra_lines(report) if line.startswith("runner cpu over the whole runner (170 s)")]
         self.assertEqual(len(whole), 1)
 
+    def test_a_run_stopped_in_any_stage_of_the_runner_names_the_cpu_of_that_stage(self):
+        from tests.test_cpu import LIMIT, hints
+        for stage, words in (("since-repo", "since-repo stage"), ("since", "since stage"),
+                             ("finalize", "finalize stage"), ("fixture", "fixture stage"),
+                             ("preparation", "preparation stage"), ("test", "tests"), ("baseline", "baseline stage")):
+            with self.subTest(stage=stage):
+                self.setUp()
+                self.summary(run_state="timeout")
+                self.stages((stage, "start", "", "1"))
+                # 80 of 200 periods held over 20 s
+                self.cpu_journal(("phase\t%s\tbegin" % stage, 0, 0, 0, 0, 0), ("final", 20, 200, 80, 0, 0))
+                report = self.finalize()
+                self.assertEqual((self.failed_stage(report)["name"], verdict(report)[0]), (stage, EXIT_TIMEOUT))
+                self.assertEqual((report["meta"]["runner_cpu"]["scope"], report["meta"]["runner_cpu"]["seconds"],
+                                  report["meta"]["runner_cpu"]["throttled_share"]), (stage, 20, 0.4))
+                report["meta"].update({"vm": "vm1", "seconds": 20})
+                self.assertEqual(hints(summary_lines(report)[0]), [(None, LIMIT, [40])])
+                self.assertEqual(len([line for line in infra_lines(report)
+                                      if line.startswith("runner cpu over the %s (20 s)" % words)]), 1)
+
     def test_failed_preparation_reason_is_the_last_log_line(self):
         self.summary(container_exit=90)
         self.stages(("preparation", "start", "", "1"), ("preparation", "fail", "1", "2"))

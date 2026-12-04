@@ -20,7 +20,7 @@ JOURNAL = "progon/cpu.tsv"
 TEST_STAGE = "test"
 # The runner's stages (script.py) a span may be read over; a stage's name comes from the project's results, so no
 # other name is taken.
-STAGES = ("fixture", "preparation", TEST_STAGE, "baseline")
+STAGES = ("fixture", "since-repo", "since", "preparation", TEST_STAGE, "finalize", "baseline")
 # A PSI share needs a span this long: the readings carry whole seconds, so a shorter one is off by too much.
 MIN_PRESSURE_SECONDS = 10
 # The summary names the run's own CPU limit only over a span of MIN_PRESSURE_SECONDS with this many CPU periods (100 ms

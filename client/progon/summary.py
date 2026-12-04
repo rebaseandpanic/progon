@@ -467,7 +467,8 @@ def _percent(share):
 
 
 # What the CPU was read over, by the reading's scope; fixed words: the scope comes with the report.
-SPAN_NAMES = {"fixture": "fixture stage", "preparation": "preparation stage", "test": "tests",
+SPAN_NAMES = {"fixture": "fixture stage", "since-repo": "since-repo stage", "since": "since stage",
+              "preparation": "preparation stage", "test": "tests", "finalize": "finalize stage",
               "baseline": "baseline stage", "runner": "whole runner"}
 
 
