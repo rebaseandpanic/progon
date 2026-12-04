@@ -123,6 +123,52 @@ class DeadlineTest(unittest.TestCase):
         self.assertIn({"grant_id": grant["grant_id"], "action": "expired", "reason": "activation"},
                       document["removed"])
 
+    def test_acquire_leaves_other_grants_cleanups_to_a_detached_gc_pass(self):
+        expired = self.site.grant()
+        self.site.clock.advance(901)
+        self.site.spawned = []
+        code, document = self.site.acquire(key="request-2")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.site.spawned, [self.site.root])  # the pass is started, not waited for
+        self.assertEqual(self.site.stored(expired)["state"], "offered")  # acquire itself cleaned nothing
+        self.assertNotIn(expired["grant_id"], self.site.broker.cleaned)
+        code, swept, _ = self.site.call("gc", "--detached")
+        self.assertEqual(code, 0)
+        self.assertIn({"grant_id": expired["grant_id"], "action": "expired", "reason": "activation"},
+                      swept["removed"])
+        self.assertEqual(self.site.stored(expired)["state"], "expired")
+
+    def test_a_detached_gc_pass_is_skipped_while_another_one_runs(self):
+        expired = self.site.grant()
+        self.site.clock.advance(901)
+        with store.gc_lock(self.site.root) as held:
+            self.assertTrue(held)
+            code, document, _ = self.site.call("gc", "--detached")
+        self.assertEqual((code, document["skipped"], document["removed"]), (0, "gc_running", []))
+        self.assertEqual(self.site.stored(expired)["state"], "offered")
+        code, document, _ = self.site.call("gc")  # the operator's gc does not wait for it
+        self.assertEqual(self.site.stored(expired)["state"], "expired")
+
+    def test_spawn_gc_starts_the_server_detached_once_at_a_time(self):
+        import os
+        import sys
+        from unittest import mock
+        from progon_server import release
+        from progon_server.context import Context
+        ctx = Context(root=self.site.root, config=None)
+        store.ensure_layout(self.site.root)
+        with mock.patch.object(os, "posix_spawn", return_value=4242) as spawn:
+            self.assertEqual(release.spawn_gc(ctx), 4242)
+            with store.gc_lock(self.site.root):
+                self.assertIsNone(release.spawn_gc(ctx))  # a detached pass runs: nothing more is started
+        self.assertEqual(spawn.call_count, 1)
+        command = spawn.call_args.args[1]
+        self.assertEqual(command, [sys.executable, str(self.site.root / "bin" / "progon-server.pyz"), "gc",
+                                   "--protocol", "1", "--root", str(self.site.root), "--detached"])
+        self.assertTrue(spawn.call_args.kwargs["setsid"])
+        with mock.patch.object(os, "posix_spawn", side_effect=OSError("no exec")):
+            self.assertIsNone(release.spawn_gc(ctx))  # left to the next acquire or gc
+
     def test_gc_deletes_grant_files_after_the_retention_period(self):
         grant = self.site.grant()
         self.assertEqual(self.site.call("release", *self.site.cred(grant))[0], 0)

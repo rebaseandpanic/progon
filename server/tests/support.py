@@ -394,10 +394,22 @@ class Site:
         self.broker = FakeBroker(self.root)
         self.preparation = FakePreparation(self.docker)
         self.sample = host_sample()
+        # acquire's detached gc pass: run in place by default, so a test sees its effect at once; a test of the
+        # detachment sets `spawned` to a list and the pass is only recorded there
+        self.spawned = None
+
+    def spawn_gc(self, ctx):
+        if self.spawned is not None:
+            self.spawned.append(ctx.root)
+            return None
+        from progon_server import release
+        release.gc_detached(ctx)
+        return None
 
     def context(self, root, site_config):
         return Context(root=root, config=site_config, docker=self.docker, clock=self.clock,
-                       sampler=lambda ctx, grants: self.sample, broker=self.broker, preparation=self.preparation)
+                       sampler=lambda ctx, grants: self.sample, broker=self.broker, preparation=self.preparation,
+                       spawn_gc=self.spawn_gc)
 
     def call(self, command, *arguments, stdin=b"", protocol="1"):
         """(exit code, parsed JSON document or None, raw stdout bytes)."""

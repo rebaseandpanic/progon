@@ -22,6 +22,8 @@ made stops them.
 import contextlib
 import os
 import stat
+import sys
+from pathlib import Path
 
 from . import grants, hostimage, preparation, store, tree
 from .broker.context import image_namespace
@@ -405,6 +407,31 @@ def _drop_reclaim_helper(ctx, gid, name):
 
 
 # ---- gc ---------------------------------------------------------------------
+
+def gc_detached(ctx):
+    """`gc --detached`: a gc pass unless another detached pass holds the VM's gc flock (then nothing is done)."""
+    with store.gc_lock(ctx.root) as held:
+        if not held:
+            return {"removed": [], "pending": [], "skipped": "gc_running"}
+        return gc(ctx)
+
+
+def spawn_gc(ctx):
+    """Start `progon-server gc --detached` in a session of its own, stdio on /dev/null, and return at once: `acquire`
+    leaves the cleanups of other grants (broker stops, `docker rm`, the reclaim helper and its image) to it instead of
+    waiting for them. Nothing is started while a detached pass runs; one that cannot be started is left to the next
+    `acquire` or an explicit `gc`."""
+    with store.gc_lock(ctx.root) as free:
+        if not free:
+            return None
+    command = [sys.executable, str(Path(ctx.root) / "bin" / "progon-server.pyz"), "gc", "--protocol", "1",
+               "--root", str(ctx.root), "--detached"]
+    actions = [(os.POSIX_SPAWN_OPEN, fd, os.devnull, os.O_RDWR, 0) for fd in (0, 1, 2)]
+    try:
+        return os.posix_spawn(command[0], command, os.environ, file_actions=actions, setsid=True)
+    except OSError:
+        return None
+
 
 def gc(ctx):
     """Expire grants past their deadlines, retry pending cleanups, drop old grant files.

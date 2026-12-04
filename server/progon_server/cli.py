@@ -39,7 +39,9 @@ def build_parser():
     parser = _Parser(prog="progon-server")
     commands = parser.add_subparsers(dest="command", required=True, parser_class=_Parser)
     commands.add_parser("hello", parents=[common])
-    commands.add_parser("gc", parents=[common])
+    gc_command = commands.add_parser("gc", parents=[common])
+    gc_command.add_argument("--detached", action="store_true",
+                            help="the pass acquire starts: skipped while another detached pass runs")
     drain_command = commands.add_parser("drain", parents=[common],
                                         help="operator: refuse new grants until undrain; live grants run to their end")
     drain_command.add_argument("--reason", help="why, shown to clients that are refused (1..%d characters)"
@@ -137,7 +139,7 @@ def _setup_commands(stdin):
 def dispatch(ctx, args, stdin, stdout):
     command = args.command
     if command == "gc":
-        return release.gc(ctx)
+        return release.gc_detached(ctx) if args.detached else release.gc(ctx)
     if command == "drain":
         if args.status:
             for field in ("reason", "owner"):

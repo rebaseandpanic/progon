@@ -8,8 +8,8 @@ the client pyz, which progon clients reach over SSH. Contract of every command:
 progon-server is a one-shot command, not a daemon: every call is `ssh <host> python3
 <root>/bin/progon-server.pyz <command> --protocol 1`, run as the SSH user. There is no
 cron job and no service unit: expired grants are cleaned up by the gc pass that
-`acquire`, `gc` and `drain --status` run, and by any credentialed command that finds
-its grant past a deadline ([protocol.md §3](protocol.md#3-protocol)). A run with
+`gc` and `drain --status` run and that `acquire` starts in the background (`gc --detached`,
+one at a time), and by any credentialed command that finds its grant past a deadline ([protocol.md §3](protocol.md#3-protocol)). A run with
 `broker = true` starts a per-grant broker process, which ends with the grant.
 
 ## 1. Host requirements

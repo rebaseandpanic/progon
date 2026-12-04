@@ -106,9 +106,11 @@ def acquire(ctx, owner, request_key, project, task, cpu, memory_mib, disk_mib):
     fingerprint = sha256_hex(json.dumps({"project": project, "task": task, **requested}, sort_keys=True))
 
     from . import release  # release depends on this module
-    release.gc(ctx)
-
     store.ensure_layout(ctx.root)
+    # Other grants' expiries and cleanups run in a detached gc pass, never in this request: a stuck cleanup must not
+    # delay admission on the VM (what it frees is admitted by a later acquire).
+    (ctx.spawn_gc or release.spawn_gc)(ctx)
+
     with store.global_lock(ctx.root):
         grants = store.list_grants(ctx.root)
         existing = _find_request(grants, owner, key_hash)

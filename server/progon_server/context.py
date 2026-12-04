@@ -35,6 +35,7 @@ class Context:
     sampler: Callable[..., "admission.HostSample"] = admission.sample_host
     broker: Any = field(default_factory=lambda: LazyModule("progon_server.broker"))
     preparation: Any = field(default_factory=lambda: LazyModule("progon_server.preparation"))
+    spawn_gc: Any = None  # starts the detached gc pass of `acquire`; None: release.spawn_gc
 
     def now(self):
         return self.clock()

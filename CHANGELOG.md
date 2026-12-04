@@ -214,10 +214,12 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 ### Unreleased
 
 - Changed: an image preparation job left `unknown` (a pull stopped past its 900-s deadline whose tag may have moved) no longer blocks image preparation on the VM until an operator runs `preparation-clear`: once its pull process is gone and 900 s have passed since it became unknown, the next preparation ends it as `failed` with reason `unknown_expired` and a `preparation_unknown_expired` event in its grant's log (server/docs/protocol.md §5) (progon-45)
+- Changed: `acquire` no longer runs the gc pass itself: it starts `gc --detached` in the background, one at a time (`state/gc.lock`), and goes on to admission at once, so a stuck cleanup of another grant (a broker stop, `docker rm`, the reclaim helper and its image pull) no longer delays every new grant on the VM; what that pass frees is admitted by a later `acquire`; `gc` and `drain --status` run the pass as before (server/docs/protocol.md §3) (progon-45)
 
 #### Upgrade notes
 
 - An `unknown` preparation job now ends by itself (`unknown_expired`) about 15 minutes after its pull was stopped; `preparation-clear` still ends it at once, and a job left `unknown` by an earlier server is timed from its record's last write (progon-45)
+- `acquire` starts `python3 <root>/bin/progon-server.pyz gc --detached` as a background process of the SSH user; an expired grant's resources are freed seconds after an `acquire` instead of within it, so the first `acquire` after a grant expired may wait for capacity once more (the client waits for quota as usual) (progon-45)
 
 ### 0.10.0 - 2026-12-04
 

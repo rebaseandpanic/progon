@@ -182,6 +182,24 @@ def global_lock(root):
     return _flock(state_dir(root) / "lock")
 
 
+@contextlib.contextmanager
+def gc_lock(root):
+    """Hold the VM's gc flock without waiting: yields True when held, False when another gc pass holds it (one
+    detached gc at a time, `release.spawn_gc`)."""
+    path = state_dir(root) / "gc.lock"
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+            return
+        yield True
+    finally:
+        os.close(fd)
+
+
 def grant_lock(root, gid):
     _require_grant_id(gid)
     return _flock(grants_dir(root) / (gid + ".lock"))
