@@ -50,7 +50,7 @@ from ..errors import NothingToMutate, UsageError
 from .base import (CHANNEL_FILE, DISABLED, MUTANTS_FILE, STATE_FAILED, STATE_OK, changed_inputs, channel_decision,
                    quote,
                    resource_text)
-from .mutation import (MutationAdapter, initial_failure, mte_fingerprint, mte_mutants, nameless_records, prune_json,
+from .mutation import (MutationAdapter, initial_failure, mte_fingerprint, mte_mutants, prune_json,
                        prune_mte_report, read_report_or_none, read_stream, tool_pipeline, unreadable_reason)
 
 REPORTS = "stryker/reports"  # Stryker.NET's reports in progon's --output, which holds no other file there
@@ -580,8 +580,7 @@ class StrykerNetAdapter(MutationAdapter):
         except (OSError, ValueError) as exc:
             # a report cut off (the run died while Stryker.NET wrote it): the live channel may still have it all
             read, broken = None, "the JSON report cannot be read (%s)" % exc
-        mutants, unreadable = read or (None, 0)
-        nameless = nameless_records(mutants, unreadable) if mutants is not None else 0
+        mutants, unreadable, nameless = read or (None, 0, 0)
         logs = sorted((Path(report_dir) / "stryker" / "logs").glob("log-*.txt"))
         # The trace log has the initial run's output; the console says when Stryker.NET stopped over it.
         tests = initial_failures("\n".join(read_stream(path) for path in logs + [Path(report_dir) / STREAM]))
@@ -958,7 +957,7 @@ def read_live(report_dir, export):
         document = _start_report(path)
         # each mutant keeps its `_place` (the plan's location and the file's source): the status comes from the
         # events, the material from the plan, fingerprinted as the JSON report's (`fingerprint`)
-        mutants, records = mte_mutants(document, START_HTML, lambda key, mutant: posixpath.normpath(key))
+        mutants, records, nameless = mte_mutants(document, START_HTML, lambda key, mutant: posixpath.normpath(key))
     except (OSError, ValueError) as exc:
         return model.new_mutation("stryker-net", [], model.NONE, "per-mutant",
                                   incomplete_reason="the first HTML report cannot be read: %s" % exc)
@@ -969,7 +968,6 @@ def read_live(report_dir, export):
     plan = [m for m in mutants if m["status"] != "Ignored"]
     # a record of the plan that cannot be read: its mutant's result is lost (one of no id is not listed: unlisted)
     lost = {m["id"] for m in mutants if m.get("pendingReason")}
-    nameless = nameless_records(mutants, records)
     if records:
         problems.append(unreadable_reason(records, "the first HTML report"))
     frames, cut, unreadable = read_events(report_dir / EVENTS)

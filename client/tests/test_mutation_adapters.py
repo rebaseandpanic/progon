@@ -2826,9 +2826,15 @@ class StrykerJsFieldsTest(StrykerJsEventsCase):
     def test_a_report_mutant_of_an_empty_id_is_not_measured(self):
         out, export = self.run_dir(report=True)
         report = json.loads((out / "mutation.json").read_text())
-        next(iter(report["files"].values()))["mutants"][0]["id"] = ""
+        entry = next(iter(report["files"].values()))
+        entry["mutants"] = [dict(entry["mutants"][0], id="1", status="Killed"), dict(entry["mutants"][1], id="")]
+        report["files"] = {next(iter(report["files"])): entry}
         (out / "mutation.json").write_text(json.dumps(report))
-        self.assertEqual(self.collect(out, export)["unreadable"], 1)
+        mutation = self.collect(out, export)
+        self.assertEqual([(m["id"], m["status"]) for m in mutation["mutants"]], [("1", "Killed")])
+        counts = model.measured_counts(mutation)
+        self.assertEqual((counts["measured"], mutation["unreadable"], counts["unlisted"], counts["not_measured"],
+                          counts["plan_size"], counts["completeness"]), (1, 1, 1, 1, 2, "partial"))
 
     def test_an_incremental_record_of_an_empty_id_keeps_no_state(self):
         from progon.adapters.base import STATE_FAILED
@@ -2874,7 +2880,8 @@ class MteSourceLineTest(unittest.TestCase):
 
 class MteUnreadableRecordTest(StrykerJsEventsCase):
     """A record of a mutation-testing-elements report whose fields are not of the schema's types is unreadable: its
-    mutant is a result lost and counted unreadable, its neighbours are read as before, nothing else is lost."""
+    mutant is a result lost (Ignored when its status reads so) and counted unreadable, a record of no id is counted
+    and unlisted, its neighbours are read as before, nothing else is lost."""
 
     BROKEN = {"location is no object": {"location": "7:13"},
               "start is no object": {"location": {"start": 7}},
@@ -2889,46 +2896,80 @@ class MteUnreadableRecordTest(StrykerJsEventsCase):
     GOOD = {"id": "1", "status": "Killed", "mutatorName": "Equality", "replacement": "<=",
             "location": {"start": {"line": 1, "column": 1}}}
 
-    def test_each_broken_field_loses_its_record_only(self):
+    @staticmethod
+    def read(*records, source="x\n", files=None):
         from progon.adapters.mutation import mte_mutants
+        return mte_mutants({"files": files if files is not None else
+                            {"a.js": {"source": source, "mutants": list(records)}}}, "r")
+
+    def test_each_broken_field_loses_its_record_only(self):
         for why, change in self.BROKEN.items():
             with self.subTest(why):
-                broken = dict(self.GOOD, id="2", **change)
-                mutants, unreadable = mte_mutants(
-                    {"files": {"a.js": {"source": "x\n", "mutants": [self.GOOD, broken]}}}, "r")
-                self.assertEqual([(m["id"], m["status"], m["location"]["start"]["line"]) for m in mutants[:1]],
-                                 [("1", "Killed", 1)])
+                mutants, unreadable, nameless = self.read(self.GOOD, dict(self.GOOD, id="2", **change))
+                self.assertEqual([(m["id"], m["status"], m["location"]["start"]) for m in mutants[:1]],
+                                 [("1", "Killed", {"line": 1, "column": 1})])
                 self.assertEqual((mutants[1]["id"], mutants[1]["status"], mutants[1]["pendingReason"],
-                                  mutants[1]["file"]), ("2", "Pending", "result lost", "a.js"))
-                self.assertEqual(unreadable, 1)
+                                  mutants[1]["file"], mutants[1]["location"]["start"]),
+                                 ("2", "Pending", "result lost", "a.js", {"line": 0}))  # where it is: not known
+                self.assertEqual((unreadable, nameless), (1, 0))
+
+    def test_a_broken_record_the_tool_ignored_stays_out_of_the_plan(self):
+        mutants, unreadable, nameless = self.read(self.GOOD, dict(self.GOOD, id="2", status="Ignored",
+                                                                  location="broken"))
+        self.assertEqual([(m["id"], m["status"], m.get("pendingReason")) for m in mutants],
+                         [("1", "Killed", None), ("2", "Ignored", None)])
+        self.assertEqual((unreadable, nameless), (1, 0))
 
     def test_a_record_of_no_id_is_counted_and_not_listed(self):
-        from progon.adapters.mutation import mte_mutants
         for record in ("2", None, ["2"], dict(self.GOOD, id={"n": 2}), dict(self.GOOD, id=True), dict(self.GOOD, id=""),
                        {k: v for k, v in self.GOOD.items() if k != "id"}):
             with self.subTest(record=record):
-                mutants, unreadable = mte_mutants({"files": {"a.js": {"mutants": [self.GOOD, record]}}}, "r")
+                mutants, unreadable, nameless = self.read(self.GOOD, record)
                 self.assertEqual([(m["id"], m["status"]) for m in mutants], [("1", "Killed")])
-                self.assertEqual(unreadable, 1)
+                self.assertEqual((unreadable, nameless), (1, 1))
+
+    def test_a_file_that_is_no_file_of_the_schema_is_no_report(self):
+        for info in ("a.js", {"mutants": {}}, {"mutants": "x"}, {"mutants": {"1": self.GOOD}}):
+            with self.subTest(info=info):
+                with self.assertRaises(ValueError):
+                    self.read(files={"a.js": info})
+
+    def test_what_the_schema_allows_is_read(self):
+        # a file of null next to one that is whole, an id of 0, a deletion (replacement null), a source no text
+        mutants, unreadable, _ = self.read(files={"a.js": None, "b.js": {"source": "x\n", "mutants": [
+            dict(self.GOOD, id=0), dict(self.GOOD, id="2", replacement=None)]}})
+        self.assertEqual([(m["id"], m["file"], m["status"], m["location"]["start"]) for m in mutants],
+                         [("0", "b.js", "Killed", {"line": 1, "column": 1}),
+                          ("2", "b.js", "Killed", {"line": 1, "column": 1})])
+        self.assertEqual(mutants[1]["_place"]["replacement"], "")
+        self.assertEqual(unreadable, 0)
+        mutants, unreadable, _ = self.read(self.GOOD, source=42)
+        self.assertEqual(([(m["id"], m["status"]) for m in mutants], unreadable), ([("1", "Killed")], 0))
+        self.assertIsNone(mutants[0].get("sourceLine"))
 
     @staticmethod
-    def break_first(path):
+    def spoil(path, intact):
+        """Breaks the location of one record of the plan and takes the id of another (both not Ignored, M as it was):
+        (the id broken, {id: status} of the others as the adapter read them in the report still whole, `intact`)."""
         document = json.loads(path.read_text())
-        # a mutant of the plan (not Ignored): M stays what it was
-        record = next(r for f in document["files"].values() for r in f["mutants"] if r["status"] != "Ignored")
-        record["location"] = "broken"
+        broken, nameless = [r for f in document["files"].values() for r in f["mutants"] if r["status"] != "Ignored"][:2]
+        broken["location"] = "broken"
+        dropped = str(nameless.pop("id"))
         path.write_text(json.dumps(document))
-        return str(record["id"])
+        others = {m["id"]: m["status"] for m in intact["mutants"] if m["id"] not in (str(broken["id"]), dropped)}
+        return str(broken["id"]), others
 
-    def assert_lost_and_counted(self, mutation, key, plan_size=None):
-        lost = [m for m in mutation["mutants"] if m["id"] == key]
-        self.assertEqual([(m["status"], m.get("pendingReason")) for m in lost], [("Pending", "result lost")])
-        self.assertEqual(mutation["unreadable"], 1)
+    def assert_lost_and_counted(self, mutation, key, others, plan_size=None, unlisted=1, unreadable=2):
+        statuses = {m["id"]: (m["status"], m.get("pendingReason")) for m in mutation["mutants"]}
+        self.assertEqual(statuses.pop(key), ("Pending", "result lost"))
+        self.assertEqual({k: s for k, (s, _) in statuses.items()}, others)  # the neighbours as the report has them
+        self.assertEqual((mutation["unreadable"], mutation.get("unlisted", 0)), (unreadable, unlisted))
         self.assertEqual(model.completeness(mutation), "partial")
         self.assertIn("cannot be read", mutation["incomplete_reason"])
-        self.assertNotIn("_unreadable", json.dumps(mutation, default=str))
+        counts = model.measured_counts(mutation)
+        self.assertTrue(counts["consistent"], counts)
         if plan_size is not None:
-            self.assertEqual(mutation["plan_size"], plan_size)
+            self.assertEqual(counts["plan_size"], plan_size)
 
     def test_the_final_reports_of_the_three_adapters(self):
         directory = Path(tempfile.mkdtemp())
@@ -2937,35 +2978,92 @@ class MteUnreadableRecordTest(StrykerJsEventsCase):
         snet = directory / "stryker-net"
         (snet / "stryker" / "reports").mkdir(parents=True)
         shutil.copyfile(SNET / "mutation-report.json", snet / "stryker" / "reports" / "mutation-report.json")
-        key = self.break_first(snet / "stryker" / "reports" / "mutation-report.json")
-        mutation = StrykerNetAdapter().collect(snet, {}, {"targets": []})[2]
-        self.assert_lost_and_counted(mutation, key, plan_size=SNET_PLAN)
-        # gomutants: its Stryker report
+        intact = StrykerNetAdapter().collect(snet, {}, {"targets": []})[2]
+        key, others = self.spoil(snet / "stryker" / "reports" / "mutation-report.json", intact)
+        self.assert_lost_and_counted(StrykerNetAdapter().collect(snet, {}, {"targets": []})[2], key, others,
+                                     plan_size=SNET_PLAN)
+        # gomutants: its Stryker report, without the console's `N found` (M from the report itself)
         go = directory / "gomutants"
-        shutil.copytree(FIXTURES / "gomutants", go)
-        key = self.break_first(go / "mutation.json")
-        self.assert_lost_and_counted(GomutantsAdapter().collect(go, {}, {})[2], key)
+        go.mkdir()
+        shutil.copyfile(FIXTURES / "gomutants" / "mutation.json", go / "mutation.json")
+        planned = sum(1 for f in json.loads((go / "mutation.json").read_text())["files"].values()
+                      for r in f["mutants"] if r["status"] != "Ignored")
+        key, others = self.spoil(go / "mutation.json", GomutantsAdapter().collect(go, {}, {})[2])
+        self.assert_lost_and_counted(GomutantsAdapter().collect(go, {}, {})[2], key, others, plan_size=planned)
         # StrykerJS: its JSON report
         out, export = self.run_dir(report=True)
-        key = self.break_first(out / "mutation.json")
-        self.assert_lost_and_counted(self.collect(out, export), key)
+        planned = sum(1 for f in json.loads((out / "mutation.json").read_text())["files"].values()
+                      for r in f["mutants"] if r["status"] != "Ignored")
+        key, others = self.spoil(out / "mutation.json", self.collect(out, export))
+        self.assert_lost_and_counted(self.collect(out, export), key, others, plan_size=planned)
+
+    def test_a_broken_record_stryker_net_ignored_adds_nothing_to_the_plan(self):
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        (directory / "stryker" / "reports").mkdir(parents=True)
+        document = json.loads((SNET / "mutation-report.json").read_text())
+        record = next(r for f in document["files"].values() for r in f["mutants"] if r["status"] == "Ignored")
+        record["location"] = "broken"
+        (directory / "stryker" / "reports" / "mutation-report.json").write_text(json.dumps(document))
+        mutation = StrykerNetAdapter().collect(directory, {}, {"targets": []})[2]
+        counts = model.measured_counts(mutation)
+        self.assertEqual((counts["plan_size"], counts["not_measured"], mutation["unreadable"]), (SNET_PLAN, 0, 1))
+        self.assertEqual({m["status"] for m in mutation["mutants"] if m["id"] == str(record["id"])}, {"Ignored"})
 
     def test_the_first_html_report_of_stryker_net(self):
-        # its plan: the broken record stays a result lost whatever its event says
+        # its plan: the broken record stays a result lost whatever its event says (35, the first, has a Killed one)
         from progon.adapters import stryker_net
         report = SnetCase.report(self)
         path = report / stryker_net.START_HTML
         text = path.read_text()
-        start = text.index("app.report = ") + len("app.report = ")
-        document, end = json.JSONDecoder().raw_decode(text, start)
-        record = next(r for f in document["files"].values() for r in f["mutants"] if r["status"] == "Pending")
-        record["location"] = "broken"
-        path.write_text(text[:start] + json.dumps(document) + text[end:])
+        begin = text.index("app.report = ") + len("app.report = ")
+        document, end = json.JSONDecoder().raw_decode(text, begin)
+        plan = [r for f in document["files"].values() for r in f["mutants"] if r["status"] == "Pending"]
+        broken, nameless = plan[0], plan[1]
+        broken["location"] = "broken"
+        dropped = str(nameless.pop("id"))
+        path.write_text(text[:begin] + json.dumps(document) + text[end:])
         mutation = StrykerNetAdapter().collect(report, {}, {"targets": []})[2]
-        self.assert_lost_and_counted(mutation, str(record["id"]), plan_size=SNET_PLAN)
+        final = {k: s for k, (s, _) in SnetCase.final().items() if k not in (str(broken["id"]), dropped)}
+        # an event of the mutant of no id names no mutant of the plan: counted too
+        self.assert_lost_and_counted(mutation, str(broken["id"]), final, plan_size=SNET_PLAN, unreadable=3)
+
+    def incremental_run(self, broken, drop=(), events=True):
+        """The cancel at 25 of 27 as a --baseline run, the location of the record `broken` of the incremental file
+        it wrote spoilt (none: as written)."""
+        out, export = self.run_dir("cancel", drop=drop)
+        if not events:
+            shutil.rmtree(export.root / "reports")
+        document = json.loads((SJS / "cancel" / "incremental.json").read_text())
+        for record in next(iter(document["files"].values()))["mutants"]:
+            if broken is not None and record["id"] == broken:
+                record["location"] = "broken"
+        state = out.parent / "progon" / "state"
+        state.mkdir(parents=True)
+        (state / "stryker-incremental.json").write_text(json.dumps(document))
+        return self.collect(out, export, dict(SJS_SELECTION, baseline=True))
+
+    def test_a_broken_record_of_the_incremental_file(self):
+        first = json.loads((SJS / "cancel" / "events" / "00002-onMutantTested.json").read_text())
+        key, plan = first["id"], "00001-onMutationTestingPlanReady.json"
+        # no events: the file alone; its neighbours kept, the plan unknown
+        intact, spoilt = self.incremental_run(None, events=False), self.incremental_run(key, events=False)
+        self.assertEqual(self.statuses(spoilt)[key], ("Pending", "result lost"))
+        self.assertEqual({k: v for k, v in self.statuses(spoilt).items() if k != key},
+                         {k: v for k, v in self.statuses(intact).items() if k != key})
+        self.assertEqual((spoilt["unreadable"], spoilt["plan_size"]), (1, None))
+        # with the events, with and without the plan: no event of it, Pending; its event, the event's result
+        for name, drop in (("with the plan", []), ("without the plan", [plan])):
+            for evented in (False, True):
+                with self.subTest(name, event=evented):
+                    gone = drop + ([] if evented else ["00002-onMutantTested.json"])
+                    intact, spoilt = self.incremental_run(None, drop=gone), self.incremental_run(key, drop=gone)
+                    self.assertEqual(self.statuses(spoilt)[key],
+                                     (first["status"], None) if evented else ("Pending", "result lost"))
+                    self.assertEqual(spoilt["unreadable"] - intact["unreadable"], 1)
 
 
-JS_SOURCE ="function f(v, hi) {\n  if (v > hi) {\n    return hi;\n  }\n  return v;\n}\n"
+JS_SOURCE = "function f(v, hi) {\n  if (v > hi) {\n    return hi;\n  }\n  return v;\n}\n"
 
 
 def mte_document(source=JS_SOURCE, **changes):

@@ -278,13 +278,14 @@ class StrykerJsAdapter(MutationAdapter):
         except (OSError, ValueError) as exc:
             read = None
             problems.append("the JSON report cannot be read (%s)" % exc)
-        mutants, unreadable = read or (None, 0)
+        mutants, unreadable, nameless = read or (None, 0, 0)
         decision, reason = channel_decision(report_dir)
         if mutants is not None:
-            # a record of no id is no mutant (not counted as measured), one of an id but not readable its result lost
+            # a record of no id is a mutant of the plan not listed (unlisted: not measured), one of an id but not
+            # readable its result lost
             result = {"tool": "stryker-js", "mutants": mutants}
             if unreadable:
-                result.update(unreadable=unreadable, completeness=model.PARTIAL,
+                result.update(unreadable=unreadable, unlisted=nameless, completeness=model.PARTIAL,
                               incomplete_reason=unreadable_reason(unreadable))
             if decision == DISABLED:
                 result["notes"] = ["stryker-js: no result of a mutant is kept on the way (%s): a run that dies before "
@@ -299,9 +300,9 @@ class StrykerJsAdapter(MutationAdapter):
         incremental = read_incremental(report_dir, selection, export)
         result = read_events(report_dir, selection, export, incremental)
         if result is None and incremental is not None:
-            mutants, changed = incremental
+            mutants, changed, unreadable = incremental
             result = model.new_mutation(
-                "stryker-js", mutants, model.PARTIAL, "per-mutant", plan_size=None,
+                "stryker-js", mutants, model.PARTIAL, "per-mutant", plan_size=None, unreadable=unreadable,
                 incomplete_reason="; ".join(["the run ended before StrykerJS's report: only its incremental file is "
                                              "left, the plan of the run is not known"] + changed))
         if result is not None:
@@ -415,8 +416,9 @@ def _version(report_dir):
 
 def read_incremental(report_dir, selection, export):
     """A --baseline run that died: the records of the incremental file StrykerJS wrote, when it is not the one the run
-    was given (sent with the snapshot): (mutants, [why they may not be whole]). Not the run's plan: StrykerJS writes
-    what it has. None otherwise."""
+    was given (sent with the snapshot): (mutants, [why they may not be whole], records that cannot be read). Not the
+    run's plan: StrykerJS writes what it has; a record that cannot be read is its mutant Pending, result lost. None
+    otherwise."""
     if not (selection or {}).get("baseline"):
         return None
     written = report_dir.parent / "progon" / "state" / INCREMENTAL
@@ -428,16 +430,15 @@ def read_incremental(report_dir, selection, export):
     try:
         if given.is_file() and given.read_bytes() == data:
             return None  # what the run was given: nothing of this run
-        mutants, unreadable = mte_mutants(json.loads(data.decode("utf-8")), INCREMENTAL, columns=UTF16)
+        mutants, unreadable, _ = mte_mutants(json.loads(data.decode("utf-8")), INCREMENTAL, columns=UTF16)
     except (OSError, ValueError):
         return None
-    # a record that cannot be read gives no result (its mutant is the events' or lost): the others' still count
-    mutants = [m for m in mutants if m.get("pendingReason") is None]
+    # a record that cannot be read gives no result: its mutant stays Pending, result lost, unless an event has it
     changed = changed_inputs(export, report_dir, ["../progon/state/" + INCREMENTAL])
     problems = ["changed while it was read: %s" % changed[0]] if changed else []
     if unreadable:
         problems.append(unreadable_reason(unreadable, "the incremental file"))
-    return mutants, problems
+    return mutants, problems, unreadable
 
 
 ID_RE = re.compile(r'"id"\s*:\s*"([^"]+)"')
@@ -534,6 +535,8 @@ def read_events(report_dir, selection, export, incremental=None):
     # this run's incremental records, by their file and id: a result whose event is missing
     written, clashing = {}, set()
     for m in (incremental[0] if incremental else []):
+        if m.get("pendingReason"):
+            continue  # a record that cannot be read (counted by read_incremental): no result to take or dispute
         key = (m["file"], m["id"])
         if key in written and written[key]["status"] != m["status"]:
             clashing.add(key)  # two records of one mutant that disagree: neither is taken
@@ -546,6 +549,7 @@ def read_events(report_dir, selection, export, incremental=None):
         problems.append("%d mutant(s) whose incremental records disagree" % len(clashing))
     if incremental:
         problems += incremental[1]
+        unreadable += incremental[2]
     for entry in plan or []:
         mutant = (entry or {}).get("mutant") if isinstance(entry, dict) else None
         if not isinstance(mutant, dict) or mutant.get("id") in (None, "") or _shape_problem(mutant):
@@ -613,8 +617,11 @@ def read_events(report_dir, selection, export, incremental=None):
                 continue
             if last.get("status") in model.MUTANT_STATUSES and last["status"] != "Pending":
                 mutants.append(_placed(_event_mutant(last, strip, 0, last["status"]), record))
-        # what the incremental file holds of mutants whose event is not here: their results, the plan unknown
+        # what the incremental file holds of mutants whose event is not here: their results, the plan unknown; a
+        # record of it that cannot be read leaves its mutant Pending, result lost
         mutants += [m for key, m in written.items() if key not in taken]
+        lost = {(m["file"], m["id"]): m for m in (incremental[0] if incremental else []) if m.get("pendingReason")}
+        mutants += [m for key, m in lost.items() if key not in taken and key not in written]
     elif unknown:
         problems.append("%d tested mutant(s) not in the plan" % len(unknown))
         unreadable += len(unknown)

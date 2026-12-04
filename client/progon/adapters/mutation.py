@@ -58,7 +58,7 @@ CHARACTERS, UTF16, UTF8 = "characters", "utf-16", "utf-8"
 
 
 def parse_mte(path, file_of=None, columns=CHARACTERS):
-    """Read a mutation-testing-elements report: (mutants, unreadable), as `mte_mutants`. `file_of(key, mutant)` may fix
+    """Read a mutation-testing-elements report: (mutants, unreadable, nameless), as `mte_mutants`. `file_of(key, mutant)` may fix
     up a file path; `columns` is what the tool's columns count."""
     with open(path, encoding="utf-8") as handle:
         document = json.load(handle)
@@ -150,16 +150,17 @@ def mte_fingerprint(mutation, snapshot, from_root=False, scope_of=None):
 
 
 def mte_mutants(document, where, file_of=None, columns=CHARACTERS):
-    """(mutants, unreadable) of a mutation-testing-elements report already read (`where` names it in errors): each
-    mutant with its `_place` (`mte_place`, its columns counted in `columns`) for the shared fingerprint hook, and the
-    count of records not of the schema's types (`record_problem`). Such a record of a readable id is its mutant's
-    result lost (`Pending`, `result lost`: the only mutants given a pendingReason here, `nameless_records`); one of
-    no id is no mutant at all, counted only. Its neighbours are read as before. A
-    document that is no report at all, or a file entry that is no object, is a ValueError."""
+    """(mutants, unreadable, nameless) of a mutation-testing-elements report already read (`where` names it in
+    errors): each mutant with its `_place` (`mte_place`, its columns counted in `columns`) for the shared fingerprint
+    hook; the count of records not of the schema's types (`record_problem`); and of those, the records of no id. A
+    record that cannot be read but has an id is its mutant's result lost (`Pending`, `result lost`), or `Ignored` when
+    its status reads so (out of the plan, as the tool left it); one of no id is no mutant at all, only counted (the
+    adapter's `unlisted`). Its neighbours are read as before. A document that is no report at all, or a file entry
+    that is no object or whose mutants are no list, is a ValueError."""
     path = where
     if not isinstance(document, dict) or not isinstance(document.get("files"), dict):
         raise ValueError("%s: not a mutation-testing-elements report (no files)" % path)
-    mutants, unreadable = [], 0
+    mutants, unreadable, nameless = [], 0, 0
     for key, info in sorted(document["files"].items()):
         if info is None:
             continue
@@ -172,15 +173,20 @@ def mte_mutants(document, where, file_of=None, columns=CHARACTERS):
             problem = record_problem(mutant)
             if problem == NO_ID:
                 unreadable += 1
+                nameless += 1
                 continue
             file = file_of(key, mutant) if file_of else key
             if file.startswith(REPO_PREFIX):
                 file = file[len(REPO_PREFIX):]
             if problem:
-                # what was measured of it is not known: neither its status nor where it is
+                # what was measured of it is not known (where it is neither), unless the tool left it out of the plan
                 unreadable += 1
-                found = model.new_mutant(mutant["id"], file, "?", "Pending", 0, pending_reason="result lost",
-                                         status_reason="its record of the report cannot be read: %s" % problem)
+                why = "its record of the report cannot be read: %s" % problem
+                if mutant.get("status") == "Ignored":
+                    found = model.new_mutant(mutant["id"], file, "?", "Ignored", 0, status_reason=why)
+                else:
+                    found = model.new_mutant(mutant["id"], file, "?", "Pending", 0, pending_reason="result lost",
+                                             status_reason=why)
                 found["_place"] = mte_place({}, lines, columns, raw)
                 mutants.append(found)
                 continue
@@ -194,7 +200,7 @@ def mte_mutants(document, where, file_of=None, columns=CHARACTERS):
                                      mutant.get("statusReason"), source_line=text)
             found["_place"] = mte_place(mutant, lines, columns, raw)
             mutants.append(found)
-    return mutants, unreadable
+    return mutants, unreadable, nameless
 
 
 NO_ID = "it has no id"
@@ -230,12 +236,6 @@ def record_problem(mutant):
         if mutant.get(field) is not None and not isinstance(mutant[field], str):
             return "its %s is not a text" % field
     return None
-
-
-def nameless_records(mutants, unreadable):
-    """Of `unreadable` records of a report `mte_mutants` just read, those of no id: no mutant lists them. Only a record
-    that cannot be read gets a `pendingReason` there, so it must be counted before the adapter gives others one."""
-    return unreadable - sum(1 for m in mutants if m.get("pendingReason"))
 
 
 def unreadable_reason(unreadable, what="the report"):
@@ -447,7 +447,7 @@ def mutants_progress_line(done, total, survived):
 
 
 def read_report_or_none(path, file_of=None, columns=CHARACTERS):
-    """(mutants, unreadable) of the report at `path` (`parse_mte`), None when there is no file."""
+    """(mutants, unreadable, nameless) of the report at `path` (`parse_mte`), None when there is no file."""
     path = Path(path)
     if not path.is_file():
         return None
