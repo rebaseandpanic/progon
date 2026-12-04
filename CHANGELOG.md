@@ -196,6 +196,10 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ## Server
 
+### Unreleased
+
+- Changed: admission counts a live grant past its 60-s startup window with at least `cpu × cpu_floor` of its granted CPU (max of measured use and the floor), so long runs in a quiet phase no longer let in grants that overload the VM's cores once they are busy again; `cpu_floor` is a new `server.toml` key from 0 to 1, default 0.5, 0 restores the old count (progon-108)
+
 ### 0.9.0 - 2026-12-03
 
 - Fixed: a `broker_refusal` diagnostics event keeps the refusal's `details` (e.g. `budget_exceeded` with `used_cpu`, `used_memory_bytes`, `requested_cpu`, `requested_memory_bytes`, `limit_cpu`, `limit_memory_bytes`), which only the Docker client got before; kept while their compact JSON is at most 1000 characters (protocol 1, additive) (progon-105)

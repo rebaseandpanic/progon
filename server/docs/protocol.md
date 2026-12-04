@@ -73,7 +73,9 @@ disk and Docker daemon without seeing each other's grants.
 `lease_grace_seconds` (≥ 0, default 600), `retention_days` (≥ 0, default 7),
 `reclaim_image` (non-empty string), `runner_uid`, `runner_gid` (integers ≥ 0),
 `logs_max_bytes` (≥ 4096), `image_check_seconds` (≥ 0, default 3600: how often a floating image tag is checked
-with its registry, §5; 0 on every `image`). The four defaults are the only ones; any other missing or
+with its registry, §5; 0 on every `image`), `cpu_floor` (number from 0 to 1, default 0.5: the share of its granted
+CPU a live grant past its startup window keeps in the admission room, §4; 0 counts only what it measurably uses). The
+five defaults are the only ones; any other missing or
 invalid key → `config_invalid` (exit 12, `details{path, key}`); a missing, unreadable or
 non-TOML file → `config_invalid` with `details{path}` only. One optional key:
 `buildkit_image`, the pinned rootless BuildKit image of the per-grant daemon (§6, e.g.
@@ -251,8 +253,12 @@ SSH access to the server's user on the VM, as for every command. A client never 
 
 ## 4. Admission
 
-`room = measured free − reserves − startup debt` per resource, with reserves
-from `server.toml`. Disk room also subtracts the
+`room = measured free − reserves − startup debt − CPU floor debt` per resource, with reserves
+from `server.toml`. A live grant in its startup window (its first 60 s after `start`, or not started yet) owes
+its whole CPU and memory budget less what its containers measurably use. Past the window a live grant owes
+`cpu × cpu_floor` (`server.toml`, §2) less the CPU it measurably uses, and no memory: it counts with
+max(measured, granted × `cpu_floor`) CPU, so a long run in a quiet phase does not let in grants that overload the
+host's cores once it is busy again; a usage that cannot be measured counts as none. Disk room also subtracts the
 unused part of disk budgets of live grants. Admission counts the grants of its own
 root only, and measures the filesystem of the root only. No server queue: the client polls
 `status`/`acquire` on all hosts and waits up to its `quota_wait_seconds`.

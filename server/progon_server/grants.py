@@ -123,7 +123,7 @@ def acquire(ctx, owner, request_key, project, task, cpu, memory_mib, disk_mib):
         if existing is not None:
             return _replay(ctx, existing, fingerprint)
         drain.refuse_if_drained(ctx.root)
-        admission.admit(sample, grants, ctx.config.reserve, ctx.now(), requested)
+        admission.admit(sample, grants, ctx.config.reserve, ctx.now(), requested, ctx.config.cpu_floor)
         return _create(ctx, owner, project, task, requested, key_hash, fingerprint)
 
 
@@ -370,7 +370,7 @@ def status(ctx, owner):
         "disk_mib": g["disk_mib"], "created_at": g["created_at"],
         "activation_deadline": g["activation_deadline"], "lease_deadline": g.get("lease_deadline"),
     } for g in live if g["owner"] == owner]
-    return {"room": admission.room(sample, grants, ctx.config.reserve, ctx.now()),
+    return {"room": admission.room(sample, grants, ctx.config.reserve, ctx.now(), ctx.config.cpu_floor),
             "capacity": admission.static_capacity(sample, ctx.config.reserve),
             "active_grants": len(live), "own": own, "draining": drain.public(drain.current(ctx.root))}
 

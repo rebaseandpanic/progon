@@ -44,6 +44,22 @@ class ConfigTest(unittest.TestCase):
                     config.parse(document)
                 self.assertEqual(caught.exception.code, "config_invalid")
 
+    def test_cpu_floor_is_a_share_from_0_to_1_and_half_by_default(self):
+        self.assertEqual(config.parse(tomllib.loads(SERVER_TOML)).cpu_floor, 0.5)
+        for value in (0, 0.25, 1):
+            with self.subTest(value=value):
+                document = tomllib.loads(SERVER_TOML)
+                document["cpu_floor"] = value
+                self.assertEqual(config.parse(document).cpu_floor, value)
+        for value in (-0.1, 1.5, "0.5", True):
+            with self.subTest(value=value):
+                document = tomllib.loads(SERVER_TOML)
+                document["cpu_floor"] = value
+                with self.assertRaises(ProgonError) as caught:
+                    config.parse(document)
+                self.assertEqual((caught.exception.code, caught.exception.details["key"]),
+                                 ("config_invalid", "cpu_floor"))
+
     def test_buildkit_image_is_optional_and_a_string_when_set(self):
         self.assertIsNone(config.parse(tomllib.loads(SERVER_TOML)).buildkit_image)
         document = tomllib.loads(SERVER_TOML)

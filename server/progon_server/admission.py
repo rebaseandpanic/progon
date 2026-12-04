@@ -1,7 +1,9 @@
 """Measured admission (protocol §4).
 
-room = measured free - reserve - startup debt, per resource. Disk room also subtracts
-the unused part of the disk budgets of live grants. The host is sampled outside any
+room = measured free - reserve - startup debt - CPU floor debt, per resource. Disk room
+also subtracts the unused part of the disk budgets of live grants. Past its startup window
+a live grant counts with at least `cpu_floor` (server.toml) of its granted CPU, so a run in
+a quiet phase does not let in grants that overload the host once it is busy again. The host is sampled outside any
 lock; the decision itself is taken under the global lock on fresh grant files, where
 a grant created after the sample counts with its full budget as startup debt.
 """
@@ -43,7 +45,7 @@ def sample_host(ctx, grants, seconds=1.0):
     now = ctx.now()
     measured = {}
     for grant in grants:
-        if grant["state"] in store.TERMINAL_STATES or not in_startup_window(grant, now):
+        if not usage_counts(grant, now, ctx.config.cpu_floor):
             continue
         measured[grant["grant_id"]] = [(cid, _container_cgroup(ctx, cid)) for cid in grant.get("containers", [])]
     first = {gid: [(cid, _cgroup_usage(group)) for cid, group in items] for gid, items in measured.items()}
@@ -154,8 +156,19 @@ def in_startup_window(grant, now):
     return started is None or now - started < STARTUP_WINDOW_SECONDS
 
 
-def room(sample, grants, reserve, now):
-    """Free room per resource after reserves, startup debt and unused disk budgets."""
+def usage_counts(grant, now, cpu_floor):
+    """Whether room() reads the grant's measured usage: a live grant in its startup window, or past it with a floor."""
+    if grant["state"] in store.TERMINAL_STATES:
+        return False
+    return in_startup_window(grant, now) or cpu_floor > 0
+
+
+def room(sample, grants, reserve, now, cpu_floor):
+    """Free room per resource after reserves, startup debt, the CPU floor of grants past it and unused disk budgets.
+
+    A grant in its startup window owes its whole budget less what it measurably uses; past it, `cpu_floor` of its
+    granted CPU less what it measurably uses (an unknown usage counts as none), so it counts with
+    max(measured, granted × cpu_floor)."""
     cpu_debt = 0.0
     memory_debt = 0.0
     disk_claim = 0.0
@@ -163,10 +176,12 @@ def room(sample, grants, reserve, now):
         if grant["state"] in store.TERMINAL_STATES:
             continue
         gid = grant["grant_id"]
+        usage = sample.own_usage.get(gid)
         if in_startup_window(grant, now):
-            usage = sample.own_usage.get(gid)
             cpu_debt += max(0.0, grant["cpu"] - (usage["cpu"] if usage else 0.0))
             memory_debt += max(0.0, grant["memory_mib"] - (usage["memory_mib"] if usage else 0.0))
+        else:
+            cpu_debt += max(0.0, grant["cpu"] * cpu_floor - (usage["cpu"] if usage else 0.0))
         disk_claim += max(0.0, grant["disk_mib"] - sample.workdir_mib.get(gid, 0.0))
     return {
         "cpu": round(sample.cpu_total - sample.cpu_busy - reserve.cpu - cpu_debt, 2),
@@ -192,7 +207,7 @@ def static_capacity(sample, reserve):
     }
 
 
-def admit(sample, grants, reserve, now, requested):
+def admit(sample, grants, reserve, now, requested, cpu_floor):
     """Raise `insufficient_capacity` unless `requested` {cpu, memory_mib, disk_mib} fits.
 
     A request above the static capacity is `exceeds_static_cap`; one equal to it is
@@ -200,7 +215,7 @@ def admit(sample, grants, reserve, now, requested):
     Both are refused before the room is looked at: waiting cannot help. Anything else that
     does not fit the room now is `transient_shortage`.
     """
-    free = room(sample, grants, reserve, now)
+    free = room(sample, grants, reserve, now, cpu_floor)
     static = static_capacity(sample, reserve)
     above = [resource for resource in RESOURCES if requested[resource] > static[resource] + 1e-9]
     at_cap = [resource for resource in RESOURCES

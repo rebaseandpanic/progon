@@ -16,6 +16,8 @@ DEFAULTS = {
     "retention_days": 7,
     # how often a floating image tag is checked with its registry (protocol §5); 0: on every `image`
     "image_check_seconds": 3600,
+    # the share of its granted CPU a live grant past its startup window keeps in admission's room (protocol §4)
+    "cpu_floor": 0.5,
 }
 
 
@@ -37,6 +39,7 @@ class Config:
     runner_gid: int
     logs_max_bytes: int
     image_check_seconds: int = 3600
+    cpu_floor: float = 0.5
     # Optional: the image of the per-grant BuildKit daemon (protocol §6). Absent: runner specs with `buildkit` are refused.
     buildkit_image: str | None = None
     # The whole parsed document: other components (broker, gateway) read their own keys.
@@ -89,6 +92,7 @@ def parse(document, path="server.toml"):
         runner_gid=_integer(document, "runner_gid", path, minimum=0),
         logs_max_bytes=_integer(document, "logs_max_bytes", path, minimum=4096),
         image_check_seconds=_integer(document, "image_check_seconds", path, minimum=0),
+        cpu_floor=_number(document, "cpu_floor", path, minimum=0, maximum=1),
         buildkit_image=_string(document, "buildkit_image", path) if "buildkit_image" in document else None,
         raw=document,
     )
@@ -109,11 +113,12 @@ def _integer(table, key, path, prefix="", minimum=None):
     return value
 
 
-def _number(table, key, path, prefix="", minimum=None):
+def _number(table, key, path, prefix="", minimum=None, maximum=None):
     value = _value(table, key, path, prefix)
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) \
-            or (minimum is not None and value < minimum):
-        raise _invalid(path, prefix + key, "must be a number >= %s" % minimum)
+            or (minimum is not None and value < minimum) or (maximum is not None and value > maximum):
+        bound = "a number >= %s" % minimum if maximum is None else "a number from %s to %s" % (minimum, maximum)
+        raise _invalid(path, prefix + key, "must be " + bound)
     return float(value)
 
 
