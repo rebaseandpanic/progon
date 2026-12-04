@@ -73,6 +73,14 @@ exit "$rc"
 # How long a run of the generated script may take before the test gives up on it: a guard against a hang, never what
 # a test asserts (the script's own deadlines are seconds; a loaded VM may take many times longer to run it).
 HANG_GUARD_SECONDS = 600
+
+
+def runner_signals():
+    """In the runner's process before it starts: INT and QUIT at their defaults, as in a container's process. The
+    test's own process may have them ignored (it has under mutmut), and a shell started with a signal ignored cannot
+    trap it: the runner would never see a stop by INT, and the test would wait for it until its hang guard."""
+    for sig in (signal.SIGINT, signal.SIGQUIT):
+        signal.signal(sig, signal.SIG_DFL)
 BASELINE = {"baseline": True}  # a full run with --baseline: the one kind of run that uses state
 
 class FakeAdapter(Adapter):
@@ -728,7 +736,7 @@ class ScriptTest(ScriptCase):
                                              paths=self.paths))
                 env = dict(os.environ, PATH="%s:%s" % (bin_dir, os.environ["PATH"]), PROGON_TEST_MARK=str(mark))
                 process = subprocess.Popen(["sh", str(path)], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                           start_new_session=True, env=env)
+                                           start_new_session=True, env=env, preexec_fn=runner_signals)
                 self.addCleanup(self.kill_group, process)
                 try:
                     # every writer is gone with the runner: the end of both streams is there as soon as it ends
@@ -849,7 +857,8 @@ class ScriptTest(ScriptCase):
                    DOCKER_STUB_TOOL_PID=str(self.root / "tool.pid"), DOCKER_STUB_LOG=str(self.root / "calls.log"))
         env.update(extra_env or {})
         process = subprocess.Popen(["sh", str(self.root / "run.sh")], stdout=subprocess.DEVNULL,
-                                   stderr=subprocess.DEVNULL, env=env, start_new_session=True)
+                                   stderr=subprocess.DEVNULL, env=env, start_new_session=True,
+                                   preexec_fn=runner_signals)
         self.addCleanup(self.kill_group, process)
         deadline = time.monotonic() + HANG_GUARD_SECONDS
         while not marker.exists():
@@ -1042,7 +1051,8 @@ class ScriptTest(ScriptCase):
         (self.root / "run.sh").write_text(text)
         env = dict(os.environ, PATH="%s:%s" % (bin_dir, os.environ["PATH"]))
         process = subprocess.Popen(["sh", str(self.root / "run.sh")], stdout=subprocess.DEVNULL,
-                                   stderr=subprocess.DEVNULL, env=env, start_new_session=True)
+                                   stderr=subprocess.DEVNULL, env=env, start_new_session=True,
+                                   preexec_fn=runner_signals)
         self.addCleanup(self.kill_group, process)
         deadline = time.monotonic() + HANG_GUARD_SECONDS
         while not (sub / "began").exists():
