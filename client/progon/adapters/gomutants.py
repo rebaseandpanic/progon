@@ -51,8 +51,8 @@ from .base import (CHANNEL_FILE, DISABLED, ENABLED, MUTANTS_FILE, STATE_FAILED, 
                    channel_decision, quote,
                    resource_text)
 from .go import GoAdapter
-from .mutation import (UTF8, MutationAdapter, initial_failure, mte_fingerprint, prune_json, read_report_or_none,
-                       read_stream, string_option, tool_pipeline)
+from .mutation import (UTF8, MutationAdapter, initial_failure, mte_fingerprint, nameless_records, prune_json,
+                       read_report_or_none, read_stream, string_option, tool_pipeline, unreadable_reason)
 
 BINARY = "/work/.progon/go/bin/gomutants"
 REPORT = "mutation.json"
@@ -280,19 +280,25 @@ class GomutantsAdapter(MutationAdapter):
         problems = []
         result = None
         try:
-            mutants = read_report_or_none(report_dir / REPORT, file_of, UTF8)  # its columns count bytes
+            read = read_report_or_none(report_dir / REPORT, file_of, UTF8)  # its columns count bytes
         except (OSError, ValueError) as exc:
-            mutants = None
+            read = None
             problems.append("its Stryker report cannot be read: %s" % exc)
+        mutants, unreadable = read or (None, 0)
         used = []  # the inputs the result was read from: only their change while read makes it incomplete
         if mutants is not None:
             used.append(REPORT)
             # the whole plan, M what it lists, checked against the console's `N found`
+            # a record that cannot be read: its mutant's result lost, or, of no id, a mutant of the plan not listed
+            nameless = nameless_records(mutants, unreadable)
             pending_lost(mutants)
-            plan, unlisted = plan_of(mutants, 0, plan_size(stream) if FOUND_RE.search(stream) else None)
+            plan, unlisted = plan_of(mutants, nameless, plan_size(stream) if FOUND_RE.search(stream) else None)
             result = _whole(mutants, "final", plan, unlisted=unlisted)
             if unlisted:
                 result["completeness"] = model.PARTIAL
+            if unreadable:
+                result.update(unreadable=unreadable, completeness=model.PARTIAL)
+                problems.append(unreadable_reason(unreadable, "its Stryker report"))
         else:
             try:
                 result = read_own_report(report_dir / OWN_REPORT)

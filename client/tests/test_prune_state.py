@@ -149,7 +149,7 @@ class StrykerJsDropUnmeasuredTest(PruneCase):
         from progon.adapters.mutation import mte_mutants
         source = Path(__file__).parent / "fixtures" / "mutation" / "stryker-js-events" / "cancel" / "incremental.json"
         document = json.loads(source.read_text())
-        mutants = mte_mutants(json.loads(source.read_text()), "incremental")  # the run's: as it measured them
+        mutants = mte_mutants(json.loads(source.read_text()), "incremental")[0]  # the run's: as it measured them
         pending = mutants[0]
         pending.update(status="Pending", pendingReason="signal")
         path = self.copy("stryker-incremental.json", document)
@@ -167,7 +167,7 @@ class StrykerJsKeepsOnlyWhatTheRunEstablishedTest(PruneCase):
 
     def report_mutants(self):
         from progon.adapters.mutation import parse_mte
-        return parse_mte(self.SOURCE)
+        return parse_mte(self.SOURCE)[0]
 
     def test_a_record_the_run_did_not_establish_is_dropped(self):
         document = json.loads(self.SOURCE.read_text())

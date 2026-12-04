@@ -478,7 +478,7 @@ class SnetCase(unittest.TestCase):
     @staticmethod
     def final(fixture=SNET):
         from progon.adapters.mutation import parse_mte
-        return {m["id"]: (m["status"], None) for m in parse_mte(fixture / "mutation-report.json")}
+        return {m["id"]: (m["status"], None) for m in parse_mte(fixture / "mutation-report.json")[0]}
 
 
 class SnetLiveTest(SnetCase):
@@ -814,7 +814,7 @@ class StrykerJsEventsTest(StrykerJsEventsCase):
         state.mkdir(parents=True)
         shutil.copyfile(SJS / "cancel" / "incremental.json", state / "stryker-incremental.json")
         from progon.adapters.mutation import mte_mutants
-        written = [m for m in mte_mutants(json.loads((SJS / "cancel" / "incremental.json").read_text()), "i")
+        written = [m for m in mte_mutants(json.loads((SJS / "cancel" / "incremental.json").read_text()), "i")[0]
                    if m["status"] != "Pending"]
         mutation = self.collect(out, export, dict(SJS_SELECTION, baseline=True))
         self.assertEqual(sorted(m["id"] for m in mutation["mutants"]), sorted(m["id"] for m in written))
@@ -872,7 +872,7 @@ class StrykerJsEventsTest(StrykerJsEventsCase):
     def test_the_report_goes_first(self):
         out, export = self.run_dir(report=True, drop=["00002-onMutantTested.json"])
         from progon.adapters.mutation import parse_mte
-        final = {m["id"]: m["status"] for m in parse_mte(SJS / "acts-1runner" / "mutation.json")}
+        final = {m["id"]: m["status"] for m in parse_mte(SJS / "acts-1runner" / "mutation.json")[0]}
         got = self.statuses(self.collect(out, export))
         self.assertEqual({k: v[0] for k, v in got.items() if v[0] != "Pending"},
                          {k: v for k, v in final.items() if v != "RuntimeError"})
@@ -881,7 +881,7 @@ class StrykerJsEventsTest(StrykerJsEventsCase):
         from progon.adapters.mutation import parse_mte
         mutation = self.collect(*self.run_dir())
         final = {m["id"]: (m["file"], m["location"]["start"]["line"], m["status"])
-                 for m in parse_mte(SJS / "acts-1runner" / "mutation.json") if m["status"] != "RuntimeError"}
+                 for m in parse_mte(SJS / "acts-1runner" / "mutation.json")[0] if m["status"] != "RuntimeError"}
         got = {m["id"]: (m["file"], m["location"]["start"]["line"], m["status"]) for m in mutation["mutants"]
                if m["status"] != "Pending"}
         self.assertEqual(got, final)
@@ -901,7 +901,7 @@ class StrykerJsEventsTest(StrykerJsEventsCase):
         self.assertEqual(mutation["plan_size"], 26)
         # the plan's place is 0-based: the mutant is where the run's final report has it
         from progon.adapters.mutation import parse_mte
-        final = {m["id"]: m["location"]["start"] for m in parse_mte(SJS / "acts-1runner" / "mutation.json")}
+        final = {m["id"]: m["location"]["start"] for m in parse_mte(SJS / "acts-1runner" / "mutation.json")[0]}
         [ignored] = [m for m in mutation["mutants"] if m["id"] == first]
         self.assertEqual(ignored["location"]["start"], final[first])
 
@@ -1187,7 +1187,7 @@ class StrykerJsEventPlacesTest(unittest.TestCase):
         selection = {"targets": [], "events": {"dir": "reports/mutation/events"}, "workdir_prefix": "js/"}
         mutation = StrykerJsAdapter().collect(out, {}, selection, export)[2]
         final = {(m["id"], m["file"], m["location"]["start"]["line"])
-                 for m in parse_mte(SJS / "acts-1runner" / "mutation.json")}
+                 for m in parse_mte(SJS / "acts-1runner" / "mutation.json")[0]}
         self.assertEqual({(m["id"], m["file"], m["location"]["start"]["line"]) for m in mutation["mutants"]}, final)
 
 
@@ -1246,7 +1246,7 @@ class StrykerJsSignalTest(StrykerJsEventsCase):
     def test_only_the_mutants_whose_runner_died_are_reclassified(self):
         # two runners at once: each mutant has its own record
         from progon.adapters.mutation import parse_mte
-        native = {m["id"]: m["status"] for m in parse_mte(SJS / "acts-2runners" / "mutation.json")}
+        native = {m["id"]: m["status"] for m in parse_mte(SJS / "acts-2runners" / "mutation.json")[0]}
         for source in ("report", "events"):
             with self.subTest(source=source):
                 mutation = self.collect(*self.run_dir("acts-2runners", report=source == "report"))
@@ -2676,7 +2676,7 @@ class StrykerJsFieldsTest(StrykerJsEventsCase):
         out, export = self.run_dir()
         mutation = self.collect(out, export)
         self.assertEqual(mutation["tool"], "stryker-js")
-        final = {m["id"]: m for m in parse_mte(SJS / "acts-1runner" / "mutation.json")}
+        final = {m["id"]: m for m in parse_mte(SJS / "acts-1runner" / "mutation.json")[0]}
         measured = {m["id"] for m in mutation["mutants"] if m["status"] != "Pending"}
         killed = {i for i, m in final.items() if m["status"] == "Killed"}
         self.assertTrue(killed)
@@ -2796,17 +2796,110 @@ class MteSourceLineTest(unittest.TestCase):
         document = {"files": {"a.js": {"source": "first\nmiddle\nlast", "mutants": [
             {"id": str(n), "status": "Killed", "location": {"start": {"line": line, "column": 1}}}
             for n, line in enumerate((1, 3, 0))]}}}
-        self.assertEqual([m.get("sourceLine") for m in mte_mutants(document, "r")], ["first", "last", None])
+        self.assertEqual([m.get("sourceLine") for m in mte_mutants(document, "r")[0]], ["first", "last", None])
         # a report without the file's source, or with an empty one, gives no mutant a source line
         for source in (None, ""):
             with self.subTest(source=source):
                 info = {"mutants": [{"id": "1", "status": "Killed", "location": {"start": {"line": 1, "column": 1}}}]}
                 if source is not None:
                     info["source"] = source
-                self.assertIsNone(mte_mutants({"files": {"a.js": info}}, "r")[0].get("sourceLine"))
+                self.assertIsNone(mte_mutants({"files": {"a.js": info}}, "r")[0][0].get("sourceLine"))
 
 
-JS_SOURCE = "function f(v, hi) {\n  if (v > hi) {\n    return hi;\n  }\n  return v;\n}\n"
+class MteUnreadableRecordTest(StrykerJsEventsCase):
+    """A record of a mutation-testing-elements report whose fields are not of the schema's types is unreadable: its
+    mutant is a result lost and counted unreadable, its neighbours are read as before, nothing else is lost."""
+
+    BROKEN = {"location is no object": {"location": "7:13"},
+              "start is no object": {"location": {"start": 7}},
+              "end is no object": {"location": {"start": {"line": 1, "column": 1}, "end": [1, 2]}},
+              "line is no number": {"location": {"start": {"line": "7", "column": 13}}},
+              "column is no number": {"location": {"start": {"line": 7, "column": [13]}}},
+              "line is a boolean": {"location": {"start": {"line": True, "column": 13}}},
+              "unknown status": {"status": "Dead"},
+              "mutator is no text": {"mutatorName": 5},
+              "replacement is no text": {"replacement": {"text": "x"}},
+              "status reason is no text": {"statusReason": ["x"]}}
+    GOOD = {"id": "1", "status": "Killed", "mutatorName": "Equality", "replacement": "<=",
+            "location": {"start": {"line": 1, "column": 1}}}
+
+    def test_each_broken_field_loses_its_record_only(self):
+        from progon.adapters.mutation import mte_mutants
+        for why, change in self.BROKEN.items():
+            with self.subTest(why):
+                broken = dict(self.GOOD, id="2", **change)
+                mutants, unreadable = mte_mutants(
+                    {"files": {"a.js": {"source": "x\n", "mutants": [self.GOOD, broken]}}}, "r")
+                self.assertEqual([(m["id"], m["status"], m["location"]["start"]["line"]) for m in mutants[:1]],
+                                 [("1", "Killed", 1)])
+                self.assertEqual((mutants[1]["id"], mutants[1]["status"], mutants[1]["pendingReason"],
+                                  mutants[1]["file"]), ("2", "Pending", "result lost", "a.js"))
+                self.assertEqual(unreadable, 1)
+
+    def test_a_record_of_no_id_is_counted_and_not_listed(self):
+        from progon.adapters.mutation import mte_mutants
+        for record in ("2", None, ["2"], dict(self.GOOD, id={"n": 2}), dict(self.GOOD, id=True), dict(self.GOOD, id=""),
+                       {k: v for k, v in self.GOOD.items() if k != "id"}):
+            with self.subTest(record=record):
+                mutants, unreadable = mte_mutants({"files": {"a.js": {"mutants": [self.GOOD, record]}}}, "r")
+                self.assertEqual([(m["id"], m["status"]) for m in mutants], [("1", "Killed")])
+                self.assertEqual(unreadable, 1)
+
+    @staticmethod
+    def break_first(path):
+        document = json.loads(path.read_text())
+        # a mutant of the plan (not Ignored): M stays what it was
+        record = next(r for f in document["files"].values() for r in f["mutants"] if r["status"] != "Ignored")
+        record["location"] = "broken"
+        path.write_text(json.dumps(document))
+        return str(record["id"])
+
+    def assert_lost_and_counted(self, mutation, key, plan_size=None):
+        lost = [m for m in mutation["mutants"] if m["id"] == key]
+        self.assertEqual([(m["status"], m.get("pendingReason")) for m in lost], [("Pending", "result lost")])
+        self.assertEqual(mutation["unreadable"], 1)
+        self.assertEqual(model.completeness(mutation), "partial")
+        self.assertIn("cannot be read", mutation["incomplete_reason"])
+        self.assertNotIn("_unreadable", json.dumps(mutation, default=str))
+        if plan_size is not None:
+            self.assertEqual(mutation["plan_size"], plan_size)
+
+    def test_the_final_reports_of_the_three_adapters(self):
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        # Stryker.NET: its JSON report, the plan unchanged
+        snet = directory / "stryker-net"
+        (snet / "stryker" / "reports").mkdir(parents=True)
+        shutil.copyfile(SNET / "mutation-report.json", snet / "stryker" / "reports" / "mutation-report.json")
+        key = self.break_first(snet / "stryker" / "reports" / "mutation-report.json")
+        mutation = StrykerNetAdapter().collect(snet, {}, {"targets": []})[2]
+        self.assert_lost_and_counted(mutation, key, plan_size=SNET_PLAN)
+        # gomutants: its Stryker report
+        go = directory / "gomutants"
+        shutil.copytree(FIXTURES / "gomutants", go)
+        key = self.break_first(go / "mutation.json")
+        self.assert_lost_and_counted(GomutantsAdapter().collect(go, {}, {})[2], key)
+        # StrykerJS: its JSON report
+        out, export = self.run_dir(report=True)
+        key = self.break_first(out / "mutation.json")
+        self.assert_lost_and_counted(self.collect(out, export), key)
+
+    def test_the_first_html_report_of_stryker_net(self):
+        # its plan: the broken record stays a result lost whatever its event says
+        from progon.adapters import stryker_net
+        report = SnetCase.report(self)
+        path = report / stryker_net.START_HTML
+        text = path.read_text()
+        start = text.index("app.report = ") + len("app.report = ")
+        document, end = json.JSONDecoder().raw_decode(text, start)
+        record = next(r for f in document["files"].values() for r in f["mutants"] if r["status"] == "Pending")
+        record["location"] = "broken"
+        path.write_text(text[:start] + json.dumps(document) + text[end:])
+        mutation = StrykerNetAdapter().collect(report, {}, {"targets": []})[2]
+        self.assert_lost_and_counted(mutation, str(record["id"]), plan_size=SNET_PLAN)
+
+
+JS_SOURCE ="function f(v, hi) {\n  if (v > hi) {\n    return hi;\n  }\n  return v;\n}\n"
 
 
 def mte_document(source=JS_SOURCE, **changes):
@@ -2832,20 +2925,20 @@ class MtePlaceTest(unittest.TestCase):
     def fingerprinted(self, document):
         from progon.adapters import place
         from progon.adapters.mutation import mte_fingerprint, mte_mutants
-        mutation = {"mutants": mte_mutants(document, "r")}
+        mutation = {"mutants": mte_mutants(document, "r")[0]}
         mte_fingerprint(mutation, place.Snapshot(str(self.root)))
         [mutant] = mutation["mutants"]
         return mutant
 
     def test_the_place_has_both_ends_with_columns_the_tools_text_and_the_replacement(self):
         from progon.adapters.mutation import mte_mutants
-        [mutant] = mte_mutants(mte_document(), "r")
+        [mutant] = mte_mutants(mte_document(), "r")[0]
         self.assertEqual(mutant["_place"], {"start": [2, 7], "end": [2, 13], "source": JS_SOURCE,
                                             "replacement": "v >= hi"})
 
     def test_a_null_replacement_is_a_known_deletion(self):
         from progon.adapters.mutation import mte_mutants
-        [mutant] = mte_mutants(mte_document(replacement=None), "r")
+        [mutant] = mte_mutants(mte_document(replacement=None), "r")[0]
         self.assertEqual(mutant["_place"]["replacement"], "")
         self.assertNotIn("replacement", mutant)  # the mutant's own field stays as before
         found = self.fingerprinted(mte_document(replacement=None))
@@ -2888,7 +2981,7 @@ class MtePlaceTest(unittest.TestCase):
         from progon.adapters.mutation import mte_fingerprint, mte_mutants
         document = mte_document(location={"start": start})
         document["files"]["a.js"]["mutants"].append(dict(mte_document()["files"]["a.js"]["mutants"][0], id="2"))
-        mutation = {"mutants": mte_mutants(document, "r")}
+        mutation = {"mutants": mte_mutants(document, "r")[0]}
         mte_fingerprint(mutation, place.Snapshot(str(self.root)))
         self.assertEqual({m["id"]: "fingerprint" in m for m in mutation["mutants"]}, {"1": False, "2": True})
 
@@ -2902,7 +2995,7 @@ class MtePlaceTest(unittest.TestCase):
         (self.root / "b.js").write_text(JS_SOURCE)
         document["files"]["b.js"] = dict(document["files"]["a.js"], source=JS_SOURCE,
                                          mutants=[dict(second, id="3")])
-        mutation = {"mutants": mte_mutants(document, "r")}
+        mutation = {"mutants": mte_mutants(document, "r")[0]}
         mte_fingerprint(mutation, place.Snapshot(str(self.root)))
         self.assertEqual({m["id"]: "fingerprint" in m for m in mutation["mutants"]}, {"1": False, "2": False,
                                                                                     "3": True})
@@ -2948,7 +3041,7 @@ class MteColumnsTest(unittest.TestCase):
             {"id": "1", "mutatorName": "M", "status": "Survived", "replacement": replacement,
              "location": {"start": {"line": start[0], "column": start[1]},
                           "end": {"line": end[0], "column": end[1]}}}]}}}
-        mutation = {"mutants": mte_mutants(document, "r", columns=columns)}
+        mutation = {"mutants": mte_mutants(document, "r", columns=columns)[0]}
         mte_fingerprint(mutation, place.Snapshot(str(self.root)))
         return mutation["mutants"][0].get("fingerprint")
 
@@ -2982,7 +3075,7 @@ class MteColumnsTest(unittest.TestCase):
                     "c.js": {"source": "let v = 1;\n", "mutants": [
                         {"id": "2", "mutatorName": "M", "status": "Survived", "replacement": "2",
                          "location": {"start": {"line": 1, "column": 9}, "end": {"line": 1, "column": 10}}}]}}}
-                mutation = {"mutants": mte_mutants(document, "r", columns=columns)}
+                mutation = {"mutants": mte_mutants(document, "r", columns=columns)[0]}
                 mte_fingerprint(mutation, place.Snapshot(str(self.root)))
                 found = {m["id"]: m.get("fingerprint") for m in mutation["mutants"]}
                 self.assertIsNone(found["1"])

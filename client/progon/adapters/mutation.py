@@ -58,8 +58,8 @@ CHARACTERS, UTF16, UTF8 = "characters", "utf-16", "utf-8"
 
 
 def parse_mte(path, file_of=None, columns=CHARACTERS):
-    """Read a mutation-testing-elements report. `file_of(key, mutant)` may fix up a file path; `columns` is what the
-    tool's columns count."""
+    """Read a mutation-testing-elements report: (mutants, unreadable), as `mte_mutants`. `file_of(key, mutant)` may fix
+    up a file path; `columns` is what the tool's columns count."""
     with open(path, encoding="utf-8") as handle:
         document = json.load(handle)
     return mte_mutants(document, path, file_of, columns)
@@ -91,7 +91,7 @@ def mte_place(mutant, lines, columns=CHARACTERS, text=None):
     of the file (`text`, its `lines` split at every line end; None when the report carries none), and `replacement`:
     the mutant's replacement, "" for `null` (a deletion), None when the report has none (not known). An end at column
     1 of the empty line after the file's last line end is the end of the file."""
-    location = mutant.get("location") or {}
+    location = mutant.get("location") if isinstance(mutant.get("location"), dict) else {}
 
     def position(key):
         found = location.get(key)
@@ -150,34 +150,97 @@ def mte_fingerprint(mutation, snapshot, from_root=False, scope_of=None):
 
 
 def mte_mutants(document, where, file_of=None, columns=CHARACTERS):
-    """The mutants of a mutation-testing-elements report already read (`where` names it in errors), each with its
-    `_place` (`mte_place`, its columns counted in `columns`) for the shared fingerprint hook."""
+    """(mutants, unreadable) of a mutation-testing-elements report already read (`where` names it in errors): each
+    mutant with its `_place` (`mte_place`, its columns counted in `columns`) for the shared fingerprint hook, and the
+    count of records not of the schema's types (`record_problem`). Such a record of a readable id is its mutant's
+    result lost (`Pending`, `result lost`: the only mutants given a pendingReason here, `nameless_records`); one of
+    no id is no mutant at all, counted only. Its neighbours are read as before. A
+    document that is no report at all, or a file entry that is no object, is a ValueError."""
     path = where
     if not isinstance(document, dict) or not isinstance(document.get("files"), dict):
         raise ValueError("%s: not a mutation-testing-elements report (no files)" % path)
-    mutants = []
+    mutants, unreadable = [], 0
     for key, info in sorted(document["files"].items()):
-        raw = (info or {}).get("source")
+        if info is None:
+            continue
+        if not isinstance(info, dict) or not isinstance(info.get("mutants", []), list):
+            raise ValueError("%s: the file %r is not a mutation-testing-elements file" % (path, key))
+        raw = info.get("source")
         lines = LINE_END.split(raw) if isinstance(raw, str) else None
-        source = (raw or "").splitlines()
-        for mutant in (info or {}).get("mutants", []):
-            status = mutant.get("status")
-            if status not in model.MUTANT_STATUSES:
-                raise ValueError("%s: unknown mutant status %r" % (path, status))
+        source = raw.splitlines() if isinstance(raw, str) else []
+        for mutant in info.get("mutants", []):
+            problem = record_problem(mutant)
+            if problem == NO_ID:
+                unreadable += 1
+                continue
             file = file_of(key, mutant) if file_of else key
             if file.startswith(REPO_PREFIX):
                 file = file[len(REPO_PREFIX):]
+            if problem:
+                # what was measured of it is not known: neither its status nor where it is
+                unreadable += 1
+                found = model.new_mutant(mutant["id"], file, "?", "Pending", 0, pending_reason="result lost",
+                                         status_reason="its record of the report cannot be read: %s" % problem)
+                found["_place"] = mte_place({}, lines, columns, raw)
+                mutants.append(found)
+                continue
             start = (mutant.get("location") or {}).get("start") or {}
             line = start.get("line") or 0
             # The source line of every mutant: a survivor is matched by it across runs (`show --survived --new`), also
             # against a mutant that was not a survivor then; the report carries the file.
             text = source[line - 1].strip() if 0 < line <= len(source) else None
-            found = model.new_mutant(mutant.get("id"), file, mutant.get("mutatorName") or "?", status,
+            found = model.new_mutant(mutant["id"], file, mutant.get("mutatorName") or "?", mutant["status"],
                                      line, start.get("column"), mutant.get("replacement"),
                                      mutant.get("statusReason"), source_line=text)
             found["_place"] = mte_place(mutant, lines, columns, raw)
             mutants.append(found)
-    return mutants
+    return mutants, unreadable
+
+
+NO_ID = "it has no id"
+MTE_TEXTS = ("mutatorName", "replacement", "statusReason")  # optional texts of a record (`null` read as none)
+
+
+def record_problem(mutant):
+    """Why a mutant record of a mutation-testing-elements report is not of the types its schema gives the fields read
+    here, or None: an object with an id (a non-empty string or an integer), a known status, a location that is an
+    object whose `start` and `end` are objects of integer `line` and `column`, and texts where texts go. NO_ID when
+    the record names no mutant."""
+    if not isinstance(mutant, dict):
+        return NO_ID
+    key = mutant.get("id")
+    if isinstance(key, bool) or not isinstance(key, (str, int)) or key == "":
+        return NO_ID
+    if mutant.get("status") not in model.MUTANT_STATUSES:
+        return "unknown status %r" % (mutant.get("status"),)
+    location = mutant.get("location", {})
+    if location is not None and not isinstance(location, dict):
+        return "its location is not an object"
+    for end in ("start", "end"):
+        position = (location or {}).get(end)
+        if position is None:
+            continue
+        if not isinstance(position, dict):
+            return "its location's %s is not an object" % end
+        for field in ("line", "column"):
+            value = position.get(field)
+            if value is not None and (isinstance(value, bool) or not isinstance(value, int)):
+                return "its location's %s %s is not a number" % (end, field)
+    for field in MTE_TEXTS:
+        if mutant.get(field) is not None and not isinstance(mutant[field], str):
+            return "its %s is not a text" % field
+    return None
+
+
+def nameless_records(mutants, unreadable):
+    """Of `unreadable` records of a report `mte_mutants` just read, those of no id: no mutant lists them. Only a record
+    that cannot be read gets a `pendingReason` there, so it must be counted before the adapter gives others one."""
+    return unreadable - sum(1 for m in mutants if m.get("pendingReason"))
+
+
+def unreadable_reason(unreadable, what="the report"):
+    """The reason of a result some of whose records could not be read."""
+    return "%d record(s) of %s cannot be read" % (unreadable, what)
 
 
 # The results of a kept run a later run may reuse: a mutant the tests detected. Every other outcome (Survived,
@@ -384,6 +447,7 @@ def mutants_progress_line(done, total, survived):
 
 
 def read_report_or_none(path, file_of=None, columns=CHARACTERS):
+    """(mutants, unreadable) of the report at `path` (`parse_mte`), None when there is no file."""
     path = Path(path)
     if not path.is_file():
         return None

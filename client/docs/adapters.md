@@ -333,8 +333,12 @@ built with `initial_failure` (rawStatus `initial-run`) from the tool's console o
 log; that makes the run a test failure (exit 1) rather than an infrastructure
 failure, also when the tool went on mutating (Stryker.NET does when fewer than half
 of the tests fail). The mutation part is `None` when the tool wrote no report. A
-tool that writes a mutation-testing-elements report is read with `parse_mte`;
-`gomutants.py` and `stryker_js.py` are the shortest examples.
+tool that writes a mutation-testing-elements report is read with `parse_mte`, which gives `(mutants, unreadable)`:
+a record whose fields are not of the schema's types (`mutation.record_problem`) is counted in `unreadable`, its
+mutant `Pending`, `result lost`, when its id can be read, and not listed when not (`mutation.nameless_records` counts
+those, for `unlisted`, before the adapter gives other mutants a `pendingReason`); its neighbours are read as before.
+A document with no `files` object, or a file entry that is no object, is a `ValueError`. `gomutants.py` and
+`stryker_js.py` are the shortest examples.
 
 Run the tool with `tool_pipeline(argv, ctx, stream, phase="main", filters=())`: it writes `$?` into
 `ctx.exit_file` as before, its output (stderr too) through `filters` (e.g. `tr '\r' '\n'`) and

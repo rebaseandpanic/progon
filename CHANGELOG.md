@@ -13,6 +13,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 - Fixed: this repository's own mutation run (`progon client mutation`) gets past mutmut's initial test run again: the test that runs `client/bin/progon` in a process of its own over a FIFO is left out under mutmut, as the other tests of such processes are (`client/setup.cfg`) (progon-109)
 - Fixed: a Stryker.NET run whose project config names the reports (`report-file-name`) reads its JSON report under that name, no longer `no mutation report`; several JSON reports there, none named `mutation-report.json`, read as no report with why (client/docs/profiles.md) (progon-97)
 - Added: a Stryker.NET run under VSTest with a `Killed` mutant and a test failed with `System.OutOfMemoryException` says its Killed results may come from the managed heap running out; statuses and the verdict stay as Stryker.NET gives them, and Microsoft Testing Platform shows nothing of it (client/docs/profiles.md) (progon-94)
+- Fixed: a record of a mutation-testing-elements report (Stryker.NET, StrykerJS, gomutants) whose fields are not of the schema's types (a `location` that is no object, a line that is no number, an unknown status, ...) no longer fails the whole report: it is counted unreadable, its mutant `Pending` (`result lost`) when its id can be read, and the run is partial; its neighbours are read as before (client/docs/adapters.md) (progon-99)
 
 ### 0.15.0 - 2026-12-03
 

@@ -50,9 +50,8 @@ from ..errors import NothingToMutate, UsageError
 from .base import (CHANNEL_FILE, DISABLED, MUTANTS_FILE, STATE_FAILED, STATE_OK, changed_inputs, channel_decision,
                    quote,
                    resource_text)
-from .mutation import (MutationAdapter, initial_failure, mte_fingerprint, mte_mutants, prune_json, prune_mte_report,
-                       read_report_or_none,
-                       read_stream, tool_pipeline)
+from .mutation import (MutationAdapter, initial_failure, mte_fingerprint, mte_mutants, nameless_records, prune_json,
+                       prune_mte_report, read_report_or_none, read_stream, tool_pipeline, unreadable_reason)
 
 REPORTS = "stryker/reports"  # Stryker.NET's reports in progon's --output, which holds no other file there
 REPORT = REPORTS + "/mutation-report.json"  # the JSON report under its default name
@@ -577,11 +576,13 @@ class StrykerNetAdapter(MutationAdapter):
         # A linked file is keyed by its project's path joined with `../` (`/work/repo/Calc/../Shared/X.cs`).
         report, broken = json_report_path(report_dir)
         try:
-            mutants = read_report_or_none(Path(report_dir) / report, lambda key, mutant: posixpath.normpath(key)) \
+            read = read_report_or_none(Path(report_dir) / report, lambda key, mutant: posixpath.normpath(key)) \
                 if report else None
         except (OSError, ValueError) as exc:
             # a report cut off (the run died while Stryker.NET wrote it): the live channel may still have it all
-            mutants, broken = None, "the JSON report cannot be read (%s)" % exc
+            read, broken = None, "the JSON report cannot be read (%s)" % exc
+        mutants, unreadable = read or (None, 0)
+        nameless = nameless_records(mutants, unreadable) if mutants is not None else 0
         logs = sorted((Path(report_dir) / "stryker" / "logs").glob("log-*.txt"))
         # The trace log has the initial run's output; the console says when Stryker.NET stopped over it.
         tests = initial_failures("\n".join(read_stream(path) for path in logs + [Path(report_dir) / STREAM]))
@@ -617,13 +618,20 @@ class StrykerNetAdapter(MutationAdapter):
                 if mutant["status"] == "Pending" and not mutant.get("pendingReason"):
                     # the report of a run stopped on the way: nothing shows its attempt did not start
                     mutant["pendingReason"] = "result lost"
-            result = {"tool": "stryker-net", "mutants": mutants,
-                      "plan_size": sum(1 for m in mutants if m["status"] != "Ignored")}
+            # a record of no id is of the plan, not listed (unlisted); one of an id is listed, its result lost
+            listed = sum(1 for m in mutants if m["status"] != "Ignored")
+            result = {"tool": "stryker-net", "mutants": mutants, "plan_size": listed + nameless}
+            problems = [unreadable_reason(unreadable)] if unreadable else []
+            if nameless:
+                result["unlisted"] = nameless
+            if unreadable:
+                result["unreadable"] = unreadable
             changed = changed_inputs(export, report_dir, [report])
             if changed:
                 # the tool's own report, read while it was written: what it holds is not known to be whole
-                result.update(completeness=model.PARTIAL,
-                              incomplete_reason="changed while it was read: %s" % ", ".join(changed))
+                problems.append("changed while it was read: %s" % ", ".join(changed))
+            if problems:
+                result.update(completeness=model.PARTIAL, incomplete_reason="; ".join(problems))
         if (selection or {}).get("baseline"):
             # Stryker.NET's baseline gives kept results without saying which: R is not known (never made up)
             result["reused"] = None
@@ -899,7 +907,7 @@ def read_live(report_dir, export):
         document = _start_report(path)
         # each mutant keeps its `_place` (the plan's location and the file's source): the status comes from the
         # events, the material from the plan, fingerprinted as the JSON report's (`fingerprint`)
-        mutants = mte_mutants(document, START_HTML, lambda key, mutant: posixpath.normpath(key))
+        mutants, records = mte_mutants(document, START_HTML, lambda key, mutant: posixpath.normpath(key))
     except (OSError, ValueError) as exc:
         return model.new_mutation("stryker-net", [], model.NONE, "per-mutant",
                                   incomplete_reason="the first HTML report cannot be read: %s" % exc)
@@ -908,6 +916,11 @@ def read_live(report_dir, export):
         # read while the runner still wrote them: what they hold is not known to be whole
         problems.append("changed while it was read: %s" % ", ".join(changed))
     plan = [m for m in mutants if m["status"] != "Ignored"]
+    # a record of the plan that cannot be read: its mutant's result is lost (one of no id is not listed: unlisted)
+    lost = {m["id"] for m in mutants if m.get("pendingReason")}
+    nameless = nameless_records(mutants, records)
+    if records:
+        problems.append(unreadable_reason(records, "the first HTML report"))
     frames, cut, unreadable = read_events(report_dir / EVENTS)
     known = {m["id"] for m in mutants}
     tested = {}
@@ -933,10 +946,10 @@ def read_live(report_dir, export):
     ids = [m["id"] for m in mutants]
     if len(set(ids)) != len(ids):
         # an event could not be told which mutant it is
-        return model.new_mutation("stryker-net", [], model.COUNTER, "counter", plan_size=len(plan),
+        return model.new_mutation("stryker-net", [], model.COUNTER, "counter", plan_size=len(plan) + nameless,
                                   done=len(set(tested) | cut),
                                   incomplete_reason="the ids of the first HTML report repeat: only a count is kept",
-                                  unreadable=unreadable)
+                                  unreadable=unreadable + records)
     if not any(m["status"] == "Pending" for m in mutants):
         problems.append("the JSON report is missing: read from the last HTML report")
     # a connection log read while it changed does not show the channel whole
@@ -948,7 +961,7 @@ def read_live(report_dir, export):
     if not whole:
         problems.append("the channel of events was late or broken: a mutant without its event may have been tested")
     for mutant in mutants:
-        if mutant["status"] != "Pending":
+        if mutant["status"] != "Pending" or mutant["id"] in lost:
             continue
         results = tested.get(mutant["id"], [])
         statuses = {status for status, _ in results}
@@ -964,7 +977,7 @@ def read_live(report_dir, export):
     pending = any(m["status"] == "Pending" for m in mutants)
     return model.new_mutation(
         "stryker-net", mutants, model.PARTIAL if pending or problems else model.COMPLETE, "per-mutant",
-        plan_size=len(plan), unreadable=unreadable,
+        plan_size=len(plan) + nameless, unreadable=unreadable + records, unlisted=nameless,
         incomplete_reason="; ".join(problems) or "the run ended before Stryker.NET's JSON report: read from its HTML "
                                                  "report and its events")
 

@@ -46,7 +46,8 @@ from ..errors import NothingToMutate, UsageError
 from .base import (CHANNEL_FILE, DISABLED, ENABLED, MUTANTS_FILE, STATE_FAILED, STATE_OK, changed_inputs, channel_decision,
                    quote, resource_text)
 from .mutation import (REPO_PREFIX, UTF16, MutationAdapter, initial_failure, mte_fingerprint, mte_mutants, prune_json,
-                       prune_mte_report, read_report_or_none, read_stream, string_option, tool_pipeline)
+                       prune_mte_report, read_report_or_none, read_stream, string_option, tool_pipeline,
+                       unreadable_reason)
 
 REPORT = "mutation.json"
 STREAM = "stream.log"
@@ -273,18 +274,18 @@ class StrykerJsAdapter(MutationAdapter):
         tests = initial_failures(read_stream(report_dir / STREAM))
         problems = []
         try:
-            mutants = read_report_or_none(report_dir / REPORT, columns=UTF16)  # JavaScript's string offsets
+            read = read_report_or_none(report_dir / REPORT, columns=UTF16)  # JavaScript's string offsets
         except (OSError, ValueError) as exc:
-            mutants = None
+            read = None
             problems.append("the JSON report cannot be read (%s)" % exc)
+        mutants, unreadable = read or (None, 0)
         decision, reason = channel_decision(report_dir)
         if mutants is not None:
-            nameless = sum(1 for m in mutants if m["id"] in ("None", ""))
-            mutants = [m for m in mutants if m["id"] not in ("None", "")]  # of no identity: not counted as measured
+            # a record of no id is no mutant (not counted as measured), one of an id but not readable its result lost
             result = {"tool": "stryker-js", "mutants": mutants}
-            if nameless:
-                result.update(unreadable=nameless, completeness=model.PARTIAL,
-                              incomplete_reason="%d mutant(s) of the report name no id" % nameless)
+            if unreadable:
+                result.update(unreadable=unreadable, completeness=model.PARTIAL,
+                              incomplete_reason=unreadable_reason(unreadable))
             if decision == DISABLED:
                 result["notes"] = ["stryker-js: no result of a mutant is kept on the way (%s): a run that dies before "
                                    "its report leaves only the counter" % (reason or "no reason given")]
@@ -427,11 +428,16 @@ def read_incremental(report_dir, selection, export):
     try:
         if given.is_file() and given.read_bytes() == data:
             return None  # what the run was given: nothing of this run
-        mutants = mte_mutants(json.loads(data.decode("utf-8")), INCREMENTAL, columns=UTF16)
+        mutants, unreadable = mte_mutants(json.loads(data.decode("utf-8")), INCREMENTAL, columns=UTF16)
     except (OSError, ValueError):
         return None
+    # a record that cannot be read gives no result (its mutant is the events' or lost): the others' still count
+    mutants = [m for m in mutants if m.get("pendingReason") is None]
     changed = changed_inputs(export, report_dir, ["../progon/state/" + INCREMENTAL])
-    return mutants, ["changed while it was read: %s" % changed[0]] if changed else []
+    problems = ["changed while it was read: %s" % changed[0]] if changed else []
+    if unreadable:
+        problems.append(unreadable_reason(unreadable, "the incremental file"))
+    return mutants, problems
 
 
 ID_RE = re.compile(r'"id"\s*:\s*"([^"]+)"')
