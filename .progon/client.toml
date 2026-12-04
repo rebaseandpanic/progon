@@ -10,7 +10,7 @@ cpu = 2
 memory_mib = 2048
 disk_gib = 2
 timeout_seconds = 900
-# a test file's own bound: tests/test_script.py waits for real fixture deadlines (about 3 minutes); a loaded VM
+# a test file's own bound: tests/test_script.py waits for real fixture deadlines (about 2 minutes); a loaded VM
 # may take twice as long
 test_timeout_seconds = 600
 

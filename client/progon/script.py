@@ -539,7 +539,9 @@ def generate(profile, adapter, selection, run_id, report_dir, baseline_patch=Non
         "last_log_line() {",
         "  tail -n 1 \"$P/$1.log\" 2>/dev/null",
         "}",
-        "# While a step runs, a watcher puts the last line of its log ($2) into activity.txt as `$1: <line>`.",
+        "# While a step runs, a watcher puts the last line of its log ($2) into activity.txt as `$1: <line>`. It is",
+        "# started with its output nowhere: its `sleep` outlives the watcher it is stopped with, and would hold the",
+        "# runner's output open for up to its period after the runner ended.",
         "activity_watch() {",
         "  while :; do",
         "    sleep %d" % ACTIVITY_SECONDS,
@@ -553,7 +555,7 @@ def generate(profile, adapter, selection, run_id, report_dir, baseline_patch=Non
         "progon_watcher=",
         "progon_test_watcher=",
         "run_step() {",
-        '  activity_watch "$PROGON_STAGE" "$P/$PROGON_STAGE.log" &',
+        '  activity_watch "$PROGON_STAGE" "$P/$PROGON_STAGE.log" > /dev/null 2>&1 &',
         "  progon_watcher=$!",
         '  "$@" >> "$P/$PROGON_STAGE.log" 2>&1 &',
         "  progon_child=$!",
@@ -631,7 +633,8 @@ def generate(profile, adapter, selection, run_id, report_dir, baseline_patch=Non
     lines += ["", "stage_begin test", 'rm -f "$P/test-exit"']
     lines += _state_lines(state_files, paths, state_dir)
     if adapter.console_file:
-        lines += ["activity_watch test %s &" % q(ctx.report_dir + "/" + adapter.console_file), "progon_test_watcher=$!"]
+        lines += ["activity_watch test %s > /dev/null 2>&1 &" % q(ctx.report_dir + "/" + adapter.console_file),
+                  "progon_test_watcher=$!"]
     lines += _waited(adapter.test_fragment(profile, selection, ctx))
     if adapter.console_file:
         lines += ['kill "$progon_test_watcher" 2>/dev/null', "progon_test_watcher="]

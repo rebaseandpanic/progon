@@ -638,6 +638,38 @@ class ScriptTest(ScriptCase):
         self.assertEqual((code, stages[-1]), (0, ["test", "done", "0"]))
         self.assertEqual(seen.read_text(), "test: Build started\n")
 
+    def test_no_activity_watcher_holds_the_runner_s_output_once_it_has_ended(self):
+        # A watcher's `sleep` outlives the watcher it is stopped with: on the runner's output it held that open for
+        # up to ACTIVITY_SECONDS after the runner ended, and whoever reads it to its end waited so long.
+        import select
+
+        class Console(FakeAdapter):
+            console_file = "console.log"
+
+            def test_fragment(self, profile, selection, ctx):
+                return "\n".join(['mkdir -p "%s"' % ctx.report_dir, ": > \"%s/console.log\"" % ctx.report_dir,
+                                  "printf '0\\n' > \"%s\"" % ctx.exit_file])
+
+        profile = Profile()
+        profile.prepare = ["true"]  # a step: run_step's watcher
+        path = self.root / "run.sh"
+        with mock.patch("progon.script.ACTIVITY_SECONDS", 60):  # a watcher's sleep outlives any wait here
+            path.write_text(generate(profile, Console(0), {}, "demo-unit-20260101-000000-abcd", "fake",
+                                     paths=self.paths))
+        process = subprocess.Popen(["sh", str(path)], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                   start_new_session=True)
+        self.addCleanup(self.kill_group, process)
+        self.addCleanup(process.stdout.close)
+        self.addCleanup(process.stderr.close)
+        self.assertEqual(process.wait(timeout=HANG_GUARD_SECONDS), 0)
+        stages = [line.split("\t")[:3] for line in (self.root / "results/progon/stages.tsv").read_text().splitlines()]
+        self.assertEqual(stages[-1], ["test", "done", "0"])
+        for stream in (process.stdout, process.stderr):
+            # every writer is gone with the runner: the end of the stream is there at once
+            readable, _, _ = select.select([stream], [], [], 5)
+            self.assertEqual(readable, [stream], "a process of the runner still holds its output")
+            stream.read()
+
     def test_preparation_without_the_broker_calls_no_broker_function(self):
         profile = Profile()
         profile.prepare = ["true"]
