@@ -203,7 +203,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ### Unreleased
 
-- Changed: admission counts a running grant past its 60-s startup window with at least `cpu × cpu_floor` of its granted CPU (max of measured use and the floor), so long runs in a quiet phase let in fewer grants: below 1 the cores can still be overcommitted by up to `cpu × (1 − cpu_floor)` per such grant once all are busy, 1 rules that out; `cpu_floor` is a new `server.toml` key from 0 to 1, default 0.5, 0 restores the old count; finding the grants' cgroups takes at most 10 s per `status` or `acquire` (progon-108)
+- Changed: admission counts a running grant past its 60-s startup window with at least `cpu × cpu_floor` of its granted CPU (max of measured use and the floor), so long runs in a quiet phase let in fewer grants: below 1 the cores can still be overcommitted by up to `cpu × (1 − cpu_floor)` per such grant once all are busy, 1 rules that out; a grant whose run exited owes no CPU at any age; `cpu_floor` is a new `server.toml` key from 0 to 1, default 0.5, 0 restores the old count; finding the grants' cgroups takes at most 10 s per `status` or `acquire` (progon-108)
 
 ### 0.9.0 - 2026-12-03
 

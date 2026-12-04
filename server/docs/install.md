@@ -26,7 +26,7 @@ its grant past a deadline ([protocol.md §3](protocol.md#3-protocol)). A run wit
 | for `buildkit` runs only: a non-root SSH user (uid and gid not 0) with at least 65536 subordinate uids and gids | the BuildKit daemon maps its build users to the runner's own ranges (`buildkit_unavailable`, reason `runner_is_root` / `no_subordinate_ids`, otherwise) | `grep -E "^($(id -un)\|$(id -u)):" /etc/subuid /etc/subgid`: the server uses the first matching line of each file (by login or by uid); its third field must be ≥ 65536 |
 | for `buildkit` runs only: unprivileged user namespaces | rootless BuildKit; nothing on the host is changed for it | `cat /proc/sys/user/max_user_namespaces` → greater than 0 (a preliminary check: the daemon proves it at its first start) |
 | for `buildkit` runs whose `--load` must keep attestations: the containerd image store | buildx loads an OCI image index with its attestations only into a containerd image store; the classic store keeps the image without them | `docker info --format '{{json .DriverStatus}}'` names `driver-type` `io.containerd.snapshotter.v1` |
-| cgroup v2 (recommended) | admission measures the containers of a grant through their cgroup; without it a starting grant counts with its whole budget, a later one with its CPU floor (`cpu_floor`) | `docker info --format '{{.CgroupVersion}}'` → `2` |
+| cgroup v2 (recommended) | admission measures the containers of a grant through their cgroup; without it a starting grant counts with its whole budget, a later `running` one with its CPU floor (`cpu_floor`), an `exited` one with no CPU | `docker info --format '{{.CgroupVersion}}'` → `2` |
 | outbound access to the image registries the projects use | the server pulls images with the host's registry credentials (`docker login` as the SSH user) | `docker pull --platform linux/amd64 <an image the projects use>` |
 
 Disk: workdirs live under the root, images in Docker's data root. Two checks read
@@ -105,11 +105,12 @@ retention_days = 7
 # pinned by digest is never checked. 0: on every run. Default 3600.
 image_check_seconds = 3600
 
-# Share (0 to 1) of its granted CPU a grant keeps in admission's room once its first
-# 60 s are over: it counts with max(measured use, cpu x cpu_floor), so runs in a quiet
-# phase let in fewer grants; below 1 the cores can still be overcommitted by up to
-# cpu x (1 - cpu_floor) per quiet grant once all are busy, 1 rules that out but keeps
-# idle cores unused. 0: only measured use counts. Default 0.5.
+# Share (0 to 1) of its granted CPU a running grant keeps in admission's room once its
+# first 60 s are over (an exited one keeps none): it counts with max(measured use,
+# cpu x cpu_floor), so runs in a quiet phase let in fewer grants; below 1 the cores can
+# still be overcommitted by up to cpu x (1 - cpu_floor) per quiet grant once all are
+# busy, 1 rules that out but keeps idle cores unused. 0: only measured use counts.
+# Default 0.5.
 cpu_floor = 0.5
 
 # Optional: the rootless BuildKit image for runs with `buildkit = true`. Without it

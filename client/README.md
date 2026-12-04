@@ -121,9 +121,11 @@ or left for the next command, nothing when there is none; stdout (a `--json` doc
    adapter's advice (a runner that died before its last reading: `last known peak X of Y`, no count;
    none at all: `memory measurement unavailable`, next to the cause of death); `show --infra` always has
    the runner's memory when it was measured. A run that timed out or failed while it was held at its own
-   CPU limit, or while the VM's cores were saturated, has one line `cpu: the run hit its own CPU limit in X%
-   of its CPU periods` or `cpu: the VM was CPU-saturated: its tasks waited for a core Y% of the time`;
-   `show --infra` always has the runner's CPU ([docs/model.md](docs/model.md)).
+   CPU limit, or while its tasks waited for a core below it, has one line: `cpu: the run hit its own CPU
+   limit in X% of its CPU periods (throttled; cpu in the profile)`, `cpu: the VM was CPU-saturated: the
+   run's tasks waited for a core P% of the time below its own CPU limit, the VM's Q%` or `cpu: the run's
+   tasks waited for a core P% of the time below its own CPU limit (the VM's: Q%)`; `show --infra` always
+   has the runner's CPU ([docs/model.md](docs/model.md)).
 3. **Details on request**: `progon show <run> <test>` prints the assertion
    lines, the stack of the test's own goroutine or thread for a panic or a
    timeout, and the last output lines. `--failed` shows every failure that way.
