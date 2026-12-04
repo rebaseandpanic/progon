@@ -39,8 +39,8 @@ class Docker:
             raise ProgonError("docker_error", "docker %s failed" % args[0], details)
         return completed
 
-    def _inspect(self, args):
-        completed = self.run(args, check=False)
+    def _inspect(self, args, timeout=DEFAULT_TIMEOUT):
+        completed = self.run(args, timeout=timeout, check=False)
         if completed.returncode != 0:
             stderr = completed.stderr.decode(errors="replace")
             # The daemon words an absent object differently per kind: "No such container", "network X not found",
@@ -101,8 +101,8 @@ class Docker:
 
     # ---- containers ---------------------------------------------------------
 
-    def inspect_container(self, ref):
-        return self._inspect(["container", "inspect", ref])
+    def inspect_container(self, ref, timeout=DEFAULT_TIMEOUT):
+        return self._inspect(["container", "inspect", ref], timeout=timeout)
 
     def list_containers(self, label):
         return self._ids(["ps", "-aq", "--no-trunc", "--filter", "label=" + label])

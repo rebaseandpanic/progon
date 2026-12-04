@@ -1,12 +1,18 @@
 """Admission (protocol §4): room = measured free - reserve - startup debt - CPU floor debt; disk also minus unused
 budgets."""
 
+import shutil
+import tempfile
+import tomllib
 import unittest
+from pathlib import Path
+from unittest import mock
 
-from progon_server import admission, store
+from progon_server import admission, config, store
 from progon_server.config import Reserve
+from progon_server.context import Context
 from progon_server.errors import ProgonError
-from tests.support import host_sample
+from tests.support import SERVER_TOML, host_sample
 
 NOW = 1_800_000_000.0
 RESERVE = Reserve(cpu=2.0, memory_mib=4096, disk_mib=5120)
@@ -141,6 +147,88 @@ class AdmitTest(unittest.TestCase):
             admission.admit(sample, [], RESERVE, NOW, {"cpu": 1.0, "memory_mib": 1024, "disk_mib": 1024}, FLOOR)
         self.assertEqual(caught.exception.details["resources"], ["inodes"])
         self.assertEqual(caught.exception.details["kind"], "transient_shortage")
+
+
+class FakeTime:
+    """time.monotonic and time.sleep of the sampler: time moves only when it sleeps or a double spends it; `on_sleep`
+    runs at each sleep, as what the host did meanwhile."""
+
+    def __init__(self, on_sleep=None):
+        self.now = 1000.0
+        self.on_sleep = on_sleep
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, seconds):
+        if self.on_sleep:
+            self.on_sleep()
+        self.now += seconds
+
+
+class SampleHostTest(unittest.TestCase):
+    """The real sampler, with the host's /proc and Docker replaced at their edges: 8 cores, 2 of them busy over the
+    sampled second, reserve 2."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root)
+
+    def context(self, cpu_floor, docker):
+        document = tomllib.loads(SERVER_TOML)
+        document["cpu_floor"] = cpu_floor
+        return Context(root=self.root, config=config.parse(document), docker=docker, clock=lambda: NOW)
+
+    def live(self, gid, started_ago, cid):
+        item = grant(gid, state="running", started_ago=started_ago)
+        item.update(containers=[cid], workdir=str(self.root / gid))
+        return item
+
+    def sample(self, ctx, grants, fake, cgroups):
+        cpu_times = iter([(0, 0), (800, 600)])  # 800 ticks over 8 cores, 600 idle: 2 cores busy
+        with mock.patch.object(admission.time, "monotonic", fake.monotonic), \
+                mock.patch.object(admission.time, "sleep", fake.sleep), \
+                mock.patch.object(admission.os, "cpu_count", lambda: 8), \
+                mock.patch.object(admission, "_cpu_times", lambda: next(cpu_times)), \
+                mock.patch.object(admission, "_container_cgroup", lambda ctx, cid, timeout: cgroups[cid]):
+            return admission.sample_host(ctx, grants)
+
+    def cgroup(self, usage_usec):
+        group = self.root / "cgroup"
+        group.mkdir(exist_ok=True)
+        (group / "cpu.stat").write_text("usage_usec %d\nuser_usec 0\nsystem_usec 0\n" % usage_usec)
+        (group / "memory.current").write_text("1048576\n")
+        return group
+
+    def test_docker_that_does_not_answer_costs_at_most_the_lookup_budget(self):
+        class Silent:
+            """`docker container inspect` that never answers: each call spends its whole timeout."""
+
+            def __init__(self, fake):
+                self.fake, self.timeouts = fake, []
+
+            def inspect_container(self, ref, timeout=None):
+                self.timeouts.append((ref, timeout))
+                self.fake.now += timeout
+                raise ProgonError("docker_unavailable", "docker container timed out after %s s" % timeout)
+
+        fake = FakeTime()
+        docker = Silent(fake)
+        grants = [self.live("old%d" % n, 600, "c%d" % n) for n in range(4)] + [self.live("new", 10, "cnew")]
+        started = fake.now
+        cpu_times = iter([(0, 0), (800, 600)])
+        with mock.patch.object(admission.time, "monotonic", fake.monotonic), \
+                mock.patch.object(admission.time, "sleep", fake.sleep), \
+                mock.patch.object(admission.os, "cpu_count", lambda: 8), \
+                mock.patch.object(admission, "_cpu_times", lambda: next(cpu_times)):
+            sample = admission.sample_host(self.context(0.5, docker), grants)
+        # the grant in its startup window is looked up first, and the one lookup spends the budget
+        self.assertEqual(docker.timeouts, [("cnew", admission.CGROUP_LOOKUP_BUDGET_SECONDS)])
+        self.assertLessEqual(fake.now - started, admission.CGROUP_LOOKUP_BUDGET_SECONDS + 1.0)  # + the sampled second
+        self.assertEqual(sample.own_usage, {gid: None for gid in ("new", "old0", "old1", "old2", "old3")})
+        # unmeasured: the new one owes its whole budget, each old one its floor
+        room = admission.room(sample, grants, Reserve(cpu=0.0, memory_mib=0, disk_mib=0), NOW, 0.5)
+        self.assertEqual(room["cpu"], 8 - 2 - 4.0 - 4 * 2.0)
 
 
 if __name__ == "__main__":

@@ -15,13 +15,17 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import store, tree
+from . import docker, store, tree
 from .errors import ProgonError
 
 MIB = 1024 * 1024
 STARTUP_WINDOW_SECONDS = 60
 MIN_FREE_INODES = 1000
 MAX_HOLDERS = 8
+# What one sample may spend finding the cgroups of the grants' containers (a `docker container inspect` each): a
+# `status` or `acquire` must answer well within the client's bound even when Docker is slow. Past it, the grants left
+# are counted as unmeasured.
+CGROUP_LOOKUP_BUDGET_SECONDS = 10.0
 
 
 @dataclass
@@ -44,10 +48,17 @@ class HostSample:
 def sample_host(ctx, grants, seconds=1.0):
     now = ctx.now()
     measured = {}
-    for grant in grants:
-        if not usage_counts(grant, now, ctx.config.cpu_floor):
-            continue
-        measured[grant["grant_id"]] = [(cid, _container_cgroup(ctx, cid)) for cid in grant.get("containers", [])]
+    deadline = time.monotonic() + CGROUP_LOOKUP_BUDGET_SECONDS
+    # the grants in their startup window first: theirs is the larger debt when their usage is unknown
+    counted = sorted((grant for grant in grants if usage_counts(grant, now, ctx.config.cpu_floor)),
+                     key=lambda grant: not in_startup_window(grant, now))
+    for grant in counted:
+        items = []
+        for cid in grant.get("containers", []):
+            left = deadline - time.monotonic()
+            items.append((cid, _container_cgroup(ctx, cid, min(left, docker.DEFAULT_TIMEOUT)) if left > 0
+                          else "unknown"))
+        measured[grant["grant_id"]] = items
     first = {gid: [(cid, _cgroup_usage(group)) for cid, group in items] for gid, items in measured.items()}
     cpu_before = _cpu_times()
     started = time.monotonic()
@@ -109,10 +120,11 @@ def _meminfo():
     return values
 
 
-def _container_cgroup(ctx, cid):
-    """cgroup v2 directory of a running container, or None if it does not run."""
+def _container_cgroup(ctx, cid, timeout):
+    """cgroup v2 directory of a running container, None if it does not run, "unknown" when Docker does not say within
+    `timeout` seconds or the cgroup cannot be read."""
     try:
-        info = ctx.docker.inspect_container(cid)
+        info = ctx.docker.inspect_container(cid, timeout=timeout)
     except ProgonError:
         return "unknown"
     pid = ((info or {}).get("State") or {}).get("Pid") or 0

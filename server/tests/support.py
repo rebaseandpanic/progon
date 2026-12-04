@@ -154,7 +154,7 @@ class FakeDocker:
                 return info
         return None
 
-    def inspect_container(self, ref):
+    def inspect_container(self, ref, timeout=None):
         info = self._find(ref)
         return json.loads(json.dumps(info)) if info else None
 
