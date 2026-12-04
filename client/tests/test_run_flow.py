@@ -585,15 +585,24 @@ class RunnerCpuTest(RunFlowCase):
                  "larger than a runner writes": b"cgroup\tv2\n" + b"9" * (1 << 20),
                  "not text": b"cgroup\tv2\n\xff\xfe\x00\t\t\n" + bytes(range(256)),
                  "a header not of the runner": b"cgroup\tv3\n" + CPU_JOURNAL.split(b"\n", 1)[1]}
+        from progon import state
         for case, journal in cases.items():
             with self.subTest(case=case):
                 self.setUp()
-                with mock.patch("progon.orchestrate._keep_state", wraps=orchestrate._keep_state) as keep:
-                    code, report = self.run_with(FakeServer(self.clock, self.replies({"progon/cpu.tsv": journal})))
+                # an incremental state file the run keeps: the earlier bytes in the store, the run's in its results
+                kept = self.home / "state" / "demo"
+                kept.mkdir(parents=True)
+                (kept / "cache.json").write_bytes(b"from the earlier run\n")
+                store.write_json(self.run_dir / "plan.json", dict(PLAN, state={
+                    "files": ["cache.json"], "dir": str(kept), "restored": ["cache.json"], "fresh": False}))
+                files = {"progon/cpu.tsv": journal, state.RESULTS_DIR + "/cache.json": b"from this run\n",
+                         state.MANIFEST_DIR + "/cache.json.txt": b"file\n"}
+                code, report = self.run_with(FakeServer(self.clock, self.replies(files)))
                 self.assertEqual(code, EXIT_GREEN, report["stages"])
                 self.assertEqual(verdict(report)[0], EXIT_GREEN)
-                keep.assert_called_once()
-                self.assertIn(report["meta"]["runner_cpu"]["state"], ("measured", "unavailable"))
+                self.assertEqual(report["meta"]["runner_cpu"]["state"], "unavailable")
+                self.assertEqual(report["meta"]["state"]["saved"], ["cache.json"])
+                self.assertEqual((kept / "cache.json").read_bytes(), b"from this run\n")
 
 
 def diagnostics_reply(*events):
