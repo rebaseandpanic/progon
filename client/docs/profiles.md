@@ -207,6 +207,7 @@ HEAD and whether it was dirty.
 | `skipped` | `"warn"` / `"fail"` | `"warn"` | `fail` turns every skipped test into a failure, with its skip reason as the message, so a layer that skips when its environment is missing (an integration layer without its database) fails the run instead of passing quietly. Test kinds only |
 | `skipped_allow` | list of strings | `[]` | with `skipped = "fail"`: globs on a test's name or `suite/name` that may skip |
 | `ignore_tests` | list of strings | `[]` | globs on a test's name or `suite/name`: matching tests are left out of the results (a precondition marker that always passes would make a run without a real test look green); the summary says how many were not counted. Test kinds only |
+| `files` | list of strings | `[]` | files of the project the run leaves in its tree that the results get, at most 32 globs relative to `workdir` (`artifacts/test-results/*.log`, `**/usage-*.txt`): components are names with `*` and `?`, or `**` alone for any directories; no `..`, `.`, empty component, absolute path or `[ ] { } \`. See "Project files" below |
 | `timeout_seconds` | int | 1800 | how long the runner container may run, 60..86400; waiting for a grant, image preparation, the upload and collecting the results come on top |
 | `test_timeout_seconds` | int | 600 | below `timeout_seconds`; each adapter applies it its own way: Go `go test -timeout`; .NET the hang timeout (on MTP only with the HangDump package); Python per file or per discover run (needs `timeout` in the image), pytest only with `timeout_plugin`; Robot Framework the whole run (TERM to Robot and its child processes, KILL 5 s later); shell per script (default of `script_timeout_seconds`, needs `timeout` in the image); JS does not use it |
 | `quota_wait_seconds` | int | 0 | wait this long for capacity, or for a VM the network kept from answering, instead of failing at once (default 0; the parts of `--split` wait 900 s unless this or `--quota-wait` is set). The wait ends at once when every VM refused the budget as beyond its capacity and none was unreachable, unanswered or draining; no round begins after it (client/docs/configuration.md) |
@@ -233,6 +234,31 @@ or a build through the broker that does not fit what is left of it
 (`budget_exceeded`, `build_budget_exceeded`); the runner and the fixtures use
 their full share, so a run that builds images or starts its own containers
 declares that room.
+
+### Project files
+
+`files` names what the project writes beside its reports and wants to read after the run: a log of its own, a
+usage dump, a screenshot directory.
+
+```toml
+[kind.integration]
+files = ["artifacts/test-results/*.log", "artifacts/screens/**/*.png"]
+```
+
+The run's results get every regular file that matches, at its path in the workdir, under
+`results/<adapter>/files/` (`results/shell/files/artifacts/test-results/usage-product.log`). progon-server reads
+them out of the run's tree when the results are fetched, as declared exports (server/docs/protocol.md), so they
+come however the runner ended: its end, a cancel, the run's timeout, a broker refusal that fails the run, a kill.
+It reads only below the run's tree (nothing of the runner's other directories), never through a link, never a
+hard link or a `.netrc`, and at most 100 000 files and 256 MiB together with the files the adapter declares itself.
+
+The summary, and `progon show <run>`, name the directory and the first files (`(as in the snapshot)`: the run
+left the file as the snapshot had it, e.g. a log committed to the repository), what did not arrive whole (a
+skipped link, a file that changed while it was read, a limit reached), and the patterns that matched nothing;
+`report.json` has them in `meta.files` (client/docs/model.md). A green run keeps `results/<adapter>/files/` while its
+other results are removed. When the run itself wrote `results/<adapter>/files/`, its files stay there and the
+declared ones are left in `results/.progon-export/repo/` (the summary says so). A server without declared exports
+(progon-server before 0.8.0) gets no patterns, and the summary says the files were not exported.
 
 ### Broker refusals
 

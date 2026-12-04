@@ -1,0 +1,287 @@
+"""The project's files a profile names (`files`): validated with the profile, declared to a server that takes declared
+exports, placed in results/<adapter>/files/ however the runner ended, named in the summary, kept by a green run."""
+
+import io
+import json
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from progon import archive, cli, orchestrate, store
+from progon.errors import EXIT_GREEN, EXIT_TESTS_FAILED, EXIT_TIMEOUT, ProgonError
+from progon.profile import load_profile
+from tests.test_run_flow import (FEATURES, PLAN, RUNNER, SPEC, FakeServer, RecordingMutation, RunFlowCase,
+                                 default_replies, ok)
+
+PATTERNS = ["artifacts/test-results/*.log", "**/usage-*.txt"]
+WORKDIR = "app"
+SENT = ["repo/app/artifacts/test-results/*.log", "repo/app/**/usage-*.txt"]
+GREEN = [("test", "start", "", "1"), ("test", "done", "0", "5")]
+RED = [{"Action": "fail", "Package": "p", "Test": "TestA", "Elapsed": 0}]
+PASS = [{"Action": "pass", "Package": "p", "Test": "TestA", "Elapsed": 0}]
+
+
+def marker(declared, skipped=(), changed=(), unmatched=(), **extra):
+    value = {"declared": list(declared), "matched_per_pattern": {p: 0 if p in unmatched else 1 for p in declared},
+             "unmatched": list(unmatched), "exported": 1, "skipped": list(skipped), "skipped_total": len(skipped),
+             "changed": list(changed), "limit_hit": None, "failed": None}
+    value.update(extra)
+    return value
+
+
+def results(exported, export_marker, stages=GREEN, lines=PASS, own=None):
+    """The results archive of a Go run: results/ with `exported` ({path under repo/: bytes}) under .progon-export/,
+    the marker last unless None; `own` ({path under results/: bytes}) is what the run wrote there itself."""
+    tree = Path(tempfile.mkdtemp())
+    try:
+        (tree / "progon").mkdir()
+        (tree / "progon" / "stages.tsv").write_text("".join("\t".join(r) + "\n" for r in stages))
+        (tree / "progon" / "phase.txt").write_text("done\n")
+        (tree / "go").mkdir()
+        (tree / "go" / "test.jsonl").write_text("".join(json.dumps(l) + "\n" for l in lines))
+        (tree / "runner.log").write_text("runner output\n")
+        for path, data in (own or {}).items():
+            (tree / path).parent.mkdir(parents=True, exist_ok=True)
+            (tree / path).write_bytes(data)
+        for path, data in exported.items():
+            target = tree / ".progon-export" / "repo" / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+        if export_marker is not None:
+            (tree / ".progon-export").mkdir(exist_ok=True)
+            (tree / ".progon-export" / "export.json").write_text(json.dumps(export_marker))
+        buffer = io.BytesIO()
+        archive.pack(tree, buffer)
+        return buffer.getvalue()
+    finally:
+        shutil.rmtree(tree)
+
+
+class ProfileKeyTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir)
+
+    def load(self, files, workdir=None):
+        kind = "files = %s\n" % json.dumps(files)
+        if workdir is not None:
+            kind += "workdir = %s\n" % json.dumps(workdir)
+        (self.dir / "demo.toml").write_text('schema = 1\n[defaults]\nadapter = "go"\nimage = "golang:1.24"\n'
+                                            "[kind.unit]\n" + kind)
+        return load_profile(self.dir / "demo.toml", "unit")
+
+    def test_patterns_relative_to_the_workdir_are_taken(self):
+        profile = self.load(PATTERNS, WORKDIR)
+        self.assertEqual(profile.files, PATTERNS)
+
+    def test_the_default_is_no_files(self):
+        (self.dir / "demo.toml").write_text('schema = 1\n[defaults]\nadapter = "go"\nimage = "golang:1.24"\n'
+                                            "[kind.unit]\n")
+        self.assertEqual(load_profile(self.dir / "demo.toml", "unit").files, [])
+
+    def test_a_pattern_the_server_would_refuse_names_its_index(self):
+        for pattern in ("../outside.log", "/etc/passwd", "a//b.log", "./a.log", "logs/[ab].log", "logs/{a,b}.log",
+                        "logs/a\\b.log", "logs/x**.log", "a" * 510):
+            with self.subTest(pattern=pattern):
+                with self.assertRaises(ProgonError) as caught:
+                    self.load(["ok.log", pattern], WORKDIR)
+                self.assertIn("kind.unit.files[1]", str(caught.exception))
+
+    def test_too_many_patterns_or_a_glob_in_the_workdir_are_refused(self):
+        for files, workdir in ((["f%d.log" % i for i in range(33)], "."), (["a.log"], "app*")):
+            with self.subTest(workdir=workdir):
+                with self.assertRaises(ProgonError) as caught:
+                    self.load(files, workdir)
+                self.assertIn("kind.unit.files:", str(caught.exception))
+
+    def test_not_a_list_of_strings_is_refused(self):
+        for files in ("a.log", [1], [""]):
+            with self.subTest(files=files):
+                with self.assertRaises(ProgonError):
+                    self.load(files)
+
+
+class FilesFlowCase(RunFlowCase):
+    def setUp(self):
+        super().setUp()
+        (self.run_dir / "src" / "app" / "artifacts" / "test-results").mkdir(parents=True)
+        (self.run_dir / "src" / "app" / "artifacts" / "test-results" / "kept.log").write_bytes(b"from the tree\n")
+
+    def spec(self, adapter_patterns=()):
+        return dict(SPEC, export_paths=list(adapter_patterns), files={"patterns": PATTERNS, "workdir": WORKDIR})
+
+    def run_files(self, archive_bytes, features=True, keep=True, replies=None, spec=None):
+        store.write_json(self.run_dir / "plan.json", dict(PLAN, keep=keep))
+        replies = replies or default_replies()
+        replies["results"] = (0, archive_bytes, b"")
+        if features:
+            replies["acquire"] = FEATURES
+        fake = FakeServer(self.clock, replies)
+        code, report = self.run_with(fake, spec or self.spec())
+        return fake, code, report
+
+    def files_dir(self):
+        return self.run_dir / "results" / "go" / "files"
+
+    def summary(self):
+        return (self.run_dir / "summary.txt").read_text().splitlines()
+
+    def shown(self):
+        """What `progon show <run>` prints of the finished run."""
+        printed = []
+        with mock.patch("progon.cli._emit", printed.append):
+            cli.cmd_show(self.config, [self.run_dir.name])
+        return "\n".join(printed).splitlines()
+
+
+class FilesFlowTest(FilesFlowCase):
+    LOG = b"usage: 3 calls\n"
+
+    def archive(self, **kwargs):
+        return results({"app/artifacts/test-results/usage-product.log": self.LOG,
+                        "app/artifacts/test-results/kept.log": b"from the tree\n",
+                        "app/sub/usage-a.txt": b"a\n"}, marker(SENT), **kwargs)
+
+    def test_the_patterns_go_in_the_workdir_after_the_adapters_own(self):
+        fake, _, _ = self.run_files(self.archive(), spec=self.spec(["repo/mutants/**/*.meta", SENT[1]]))
+        for body in fake.bodies["start"]:
+            # a pattern the adapter declares itself is sent once
+            self.assertEqual(json.loads(body), dict(RUNNER, export_paths=["repo/mutants/**/*.meta", SENT[1], SENT[0]]))
+
+    def test_the_files_are_placed_under_the_adapters_results_and_named_in_the_summary(self):
+        _, code, report = self.run_files(self.archive(lines=RED))
+        self.assertEqual(code, EXIT_TESTS_FAILED)
+        target = self.files_dir()
+        self.assertEqual((target / "artifacts" / "test-results" / "usage-product.log").read_bytes(), self.LOG)
+        self.assertEqual((target / "sub" / "usage-a.txt").read_bytes(), b"a\n")
+        meta = report["meta"]["files"]
+        self.assertEqual((meta["declared"], meta["dir"], meta["total"]), (PATTERNS, str(target), 3))
+        by_path = {e["path"]: e for e in meta["files"]}
+        self.assertEqual(by_path["artifacts/test-results/usage-product.log"]["bytes"], len(self.LOG))
+        # a file the run left as the snapshot had it is told apart from one it wrote
+        self.assertTrue(by_path["artifacts/test-results/kept.log"]["snapshot"])
+        self.assertFalse(by_path["artifacts/test-results/usage-product.log"]["snapshot"])
+        line = next(l for l in self.summary() if l.startswith("files: "))
+        self.assertIn("files: 3 in %s: " % target, line)
+        self.assertIn("kept.log (as in the snapshot)", line)
+        self.assertIn(line, self.shown())
+
+    def test_a_file_of_the_export_no_profile_pattern_matches_is_not_placed(self):
+        archive_bytes = results({"app/artifacts/test-results/a.log": b"a", "app/mutants/x.meta": b"m",
+                                 "other/artifacts/test-results/b.log": b"b"},
+                                marker(["repo/mutants/**/*.meta"] + SENT))
+        _, _, report = self.run_files(archive_bytes, spec=self.spec(["repo/mutants/**/*.meta"]))
+        self.assertEqual([e["path"] for e in report["meta"]["files"]["files"]], ["artifacts/test-results/a.log"])
+        self.assertFalse((self.files_dir() / "x.meta").exists())
+
+    def test_the_files_come_when_the_runner_was_stopped_at_its_timeout(self):
+        replies = default_replies()
+        replies["wait"] = ok(state="running")
+        fake, code, report = self.run_files(self.archive(stages=[("test", "start", "", "1")], lines=[]),
+                                            replies=replies)
+        self.assertEqual(code, EXIT_TIMEOUT)
+        self.assertLess(fake.commands().index("stop"), fake.commands().index("results"))
+        self.assertEqual((self.files_dir() / "artifacts" / "test-results" / "usage-product.log").read_bytes(),
+                         self.LOG)
+        self.assertEqual(report["meta"]["files"]["total"], 3)
+
+    def test_a_green_run_keeps_the_files_and_drops_the_other_results(self):
+        _, code, report = self.run_files(self.archive(), keep=False)
+        self.assertEqual(code, EXIT_GREEN)
+        self.assertEqual((self.files_dir() / "artifacts" / "test-results" / "usage-product.log").read_bytes(),
+                         self.LOG)
+        self.assertEqual(sorted(p.name for p in (self.run_dir / "results").iterdir()), ["go"])
+        self.assertEqual(sorted(p.name for p in (self.run_dir / "results" / "go").iterdir()), ["files"])
+        self.assertFalse((self.run_dir / orchestrate.KEPT_FILES).exists())
+        self.assertEqual(report["meta"]["files"]["dir"], str(self.files_dir()))
+
+    def test_a_green_run_without_files_removes_the_results_as_before(self):
+        _, code, _ = self.run_files(results({}, marker(SENT, unmatched=SENT)), keep=False)
+        self.assertEqual(code, EXIT_GREEN)
+        self.assertFalse((self.run_dir / "results").exists())
+        self.assertIn("files: 2 pattern(s) matched nothing: %s" % ", ".join(PATTERNS), self.summary())
+
+    def test_a_server_without_declared_exports_sends_nothing_and_says_so(self):
+        fake, _, report = self.run_files(self.archive(), features=False)
+        self.assertEqual([json.loads(b) for b in fake.bodies["start"]], [RUNNER])
+        self.assertIs(report["meta"]["files"]["server_unsupported"], True)
+        self.assertFalse(self.files_dir().exists())  # the run's own .progon-export is never read
+        self.assertIn("files not exported: the server does not take declared exports (2 pattern(s))", self.summary())
+
+    def test_skipped_changed_and_cut_exports_are_incomplete(self):
+        cases = (
+            (marker(SENT, skipped=[{"path": "repo/app/sub/usage-b.txt", "reason": "symlink"}]),
+             "1 declared file(s) skipped", ": sub/usage-b.txt (symlink)"),
+            (marker(SENT, changed=["repo/app/sub/usage-a.txt"]), "1 declared file(s) changed while they were read", ""),
+            (marker(SENT, limit_hit="bytes"), "the export reached its bytes limit", ""),
+            (None, "the export was cut (no export.json)", ""),
+        )
+        for export_marker, reason, named in cases:
+            with self.subTest(reason=reason):
+                self.setUp()
+                _, _, report = self.run_files(results({"app/sub/usage-a.txt": b"a\n"}, export_marker))
+                self.assertEqual(report["meta"]["files"]["incomplete"], reason)
+                self.assertIn("files incomplete: %s%s" % (reason, named), self.summary())
+
+    def test_the_runs_own_files_directory_is_left_and_the_files_stay_in_the_export(self):
+        _, _, report = self.run_files(self.archive(own={"go/files/mine.txt": b"mine"}))
+        self.assertEqual(sorted(p.name for p in self.files_dir().iterdir()), ["mine.txt"])
+        meta = report["meta"]["files"]
+        self.assertEqual(meta["dir"], str(self.run_dir / "results" / ".progon-export" / "repo"))
+        self.assertIn("go/files exists in the run's results", meta["not_placed"])
+
+    @unittest.skipUnless(shutil.which("git"), "git is not installed in this environment")
+    def test_prepare_keeps_the_patterns_and_refuses_more_than_the_server_takes(self):
+        from progon.adapters.go import GoAdapter
+        project = self.home / "proj"
+        project.mkdir()
+        (project / "a.go").write_text("package p\n")
+        for args in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "init"]):
+            subprocess.run(["git", "-C", str(project), "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                            *args], check=True, capture_output=True)
+        (self.home / "demo.toml").write_text('schema = 1\nroot = "proj"\n[defaults]\nadapter = "go"\n'
+                                             'image = "golang:1.24"\n[kind.unit]\nfiles = ["logs/*.log"]\n')
+        profile = load_profile(self.home / "demo.toml", "unit")
+        adapter = GoAdapter()
+        selection = adapter.parse_narrowing([], profile)
+        run_dir = orchestrate.prepare(self.config, profile, adapter, selection, {}, run_id="demo-unit-2")
+        self.assertEqual(store.read_json(run_dir / "run.json")["files"], {"patterns": ["logs/*.log"], "workdir": "."})
+        many = ["repo/x%d/*" % i for i in range(64)]
+        with mock.patch.object(GoAdapter, "export_paths", return_value=many):
+            with self.assertRaises(ProgonError) as caught:
+                orchestrate.prepare(self.config, profile, adapter, selection, {}, run_id="demo-unit-3")
+        self.assertIn("kind.unit.files", str(caught.exception))
+
+
+class AdapterExportTest(FilesFlowCase):
+    """A mutation adapter's Export and meta.export see their own patterns only: what the profile's files miss does not
+    make the adapter's data incomplete."""
+
+    def test_a_skipped_profile_file_leaves_the_adapters_export_whole(self):
+        declared = ["repo/mutants/**/*.meta"]
+        export_marker = marker(declared + SENT, skipped=[{"path": "repo/app/sub/usage-b.txt", "reason": "symlink"}],
+                               unmatched=[SENT[0]])
+        tree = results({"mutants/a.meta": b"a", "app/sub/usage-a.txt": b"u"}, export_marker)
+        store.write_json(self.run_dir / "plan.json", dict(PLAN, kind="mutation", adapter="fake", options={},
+                                                          selection={"targets": []}))
+        replies = default_replies()
+        replies["results"] = (0, tree, b"")
+        replies["acquire"] = FEATURES
+        adapter = RecordingMutation()
+        with mock.patch("progon.orchestrate.get_adapter", return_value=adapter):
+            _, report = self.run_with(FakeServer(self.clock, replies), self.spec(declared))
+        export = adapter.exports[0]
+        self.assertIsNone(export.incomplete_reason())
+        self.assertEqual(export.file("mutants/a.meta").read_bytes(), b"a")
+        self.assertEqual(report["meta"]["export"]["marker"]["declared"], declared)
+        self.assertEqual(report["meta"]["export"]["marker"]["unmatched"], [])
+        self.assertEqual(report["meta"]["files"]["incomplete"], "1 declared file(s) skipped")
+        self.assertEqual(report["meta"]["files"]["unmatched"], [PATTERNS[0]])
+        self.assertEqual((self.run_dir / "results" / "fake" / "files" / "sub" / "usage-a.txt").read_bytes(), b"u")
+
+
+if __name__ == "__main__":
+    unittest.main()

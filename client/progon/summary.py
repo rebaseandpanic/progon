@@ -4,7 +4,7 @@ import json
 import re
 from pathlib import Path
 
-from . import diagnostics, model
+from . import diagnostics, files, model
 from .errors import CONFIGURATION_STAGES, EXIT_GREEN, EXIT_INFRASTRUCTURE, EXIT_TESTS_FAILED, EXIT_TIMEOUT, EXIT_USAGE
 
 MAX_SUITE_LINES = 6
@@ -234,6 +234,7 @@ def summary_lines(report):
         lines.append(baseline["line"])
         for name in baseline.get("fail_to_pass", [])[:5]:
             lines.append("  fails without the patch: %s" % name)
+    lines += files.summary_lines(meta.get("files"))
 
     failed_stages = [stage for stage in report["stages"] if stage["status"] == "fail"]
     for stage in failed_stages:

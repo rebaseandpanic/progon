@@ -135,6 +135,8 @@ A failed test adds one line, `FAIL <suite> <test>: <first assertion line>`, and
   `progon show <run> --accepted` gives each entry's state, reason and the command that drops it; the summary of a
   finished run whose mutants were measured by name ends with the counters of survivors to review, accepted and
   ambiguous, never changing the verdict
+- The project's own files (`files = ["artifacts/test-results/*.log"]`) come with the results, also from a stopped
+  run, read on the VM without following links and within limits
 - `--baseline-without fix.patch`: proves the new tests fail without the fix
 - Profile and targets checked before any VM is used (`progon check`)
 - Fixtures (databases, queues, stubs) and `docker` / `docker compose` / `docker build` inside the run through a per-grant Docker broker

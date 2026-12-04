@@ -19,8 +19,8 @@ import threading
 import time
 from pathlib import Path
 
-from . import (VERSION, acceptance, archive, cpu, death, debts, diagnostics, memory, model, policy, reach, script,
-               server, state, store)
+from . import (VERSION, acceptance, archive, cpu, death, debts, diagnostics, files, memory, model, policy, reach,
+               script, server, state, store)
 from . import since as since_module
 from .adapters import get_adapter, place
 from .adapters.base import STATE_OK, Export
@@ -37,6 +37,7 @@ CALLS_LOG = "server/calls.log"
 LIVE_ERRORS = "server/live-errors.txt"
 DIAGNOSTICS_FILE = "server/diagnostics.json"
 LIVE_STATE = "live-state.json"
+KEPT_FILES = "files.kept"  # where a green run's cleanup holds results/<adapter>/files while it removes the results
 # The broker diagnostics are read at most this often: each read is one more SSH call.
 DIAGNOSTICS_INTERVAL = 30
 # Consecutive failed `wait` calls (no reply, or retryable) after which the run is given up.
@@ -128,6 +129,15 @@ def prepare(config, profile, adapter, selection, run_options, run_id=None, group
         # them (_run_grant).
         spec["export_paths"] = list(adapter.export_paths(
             profile, selection, script.test_context(profile, adapter.name, script.Paths())))
+        if profile.files:
+            # The project's files the profile names go with them (progon.files), into results/<adapter>/files/.
+            spec["files"] = {"patterns": list(profile.files), "workdir": profile.workdir}
+            sent = files.export_patterns(spec["export_paths"], profile.files, profile.workdir)
+            if len(sent) > files.EXPORT_PATTERNS_MAX:
+                raise ProgonError("profile", "%s: kind.%s.files: with the adapter's own %d pattern(s) the run would "
+                                             "declare %d, the server takes at most %d"
+                                  % (profile.file, profile.kind, len(spec["export_paths"]), len(sent),
+                                     files.EXPORT_PATTERNS_MAX))
         store.write_json(run_dir / "run.json", spec)
         plan = {
             "run_id": run_id,
@@ -529,18 +539,45 @@ def _export(run_dir, outcome):
     spec_path = run_dir / "run.json"
     declared = (store.read_json(spec_path).get("export_paths") or []) if spec_path.is_file() else []
     sent = bool(outcome.get("export_sent"))
-    root = marker = None
+    root = None
+    marker = _export_marker(run_dir) if sent else None
     if sent:
-        base = run_dir / "results" / EXPORT_DIR
-        root = base / "repo"
-        try:
-            marker = store.read_json(base / EXPORT_MARKER)
-        except (OSError, ValueError):
-            marker = None
-        if not isinstance(marker, dict):
-            marker = None
+        root = run_dir / "results" / EXPORT_DIR / "repo"
+        if marker is not None and (store.read_json(spec_path).get("files") if spec_path.is_file() else None):
+            marker = files.restrict(marker, declared)  # the profile's own files are not the adapter's (_files)
     meta = model.new_export(declared, server_unsupported=not sent, marker=marker) if declared else None
     return Export(sent=sent, root=root if sent and root.is_dir() else None, marker=marker), meta
+
+
+def _export_marker(run_dir):
+    """The server's export.json in the results, None when it is not there or is no object."""
+    try:
+        marker = store.read_json(run_dir / "results" / EXPORT_DIR / EXPORT_MARKER)
+    except (OSError, ValueError):
+        return None
+    return marker if isinstance(marker, dict) else None
+
+
+def _files(report, run_dir, outcome, adapter):
+    """meta.files: the project's files the profile names (progon.files), placed in results/<adapter>/files/ from the
+    declared exports of a server that takes them."""
+    spec_path = run_dir / "run.json"
+    declared = (store.read_json(spec_path).get("files") or {}) if spec_path.is_file() else {}
+    if not declared.get("patterns"):
+        return
+    sent = bool(outcome.get("export_sent"))
+    meta = files.new_meta(declared["patterns"], server_unsupported=not sent)
+    report["meta"]["files"] = meta
+    if not sent or not (run_dir / "results").is_dir():
+        return
+    workdir = declared.get("workdir") or "."
+    marker = _export_marker(run_dir)
+    patterns = [files.export_pattern(p, workdir) for p in declared["patterns"]]
+    view = files.restrict(marker, patterns) if marker is not None else None
+    incomplete = Export(sent=True, marker=view).incomplete_reason()
+    if not outcome.get("results_whole"):
+        incomplete = "the results did not arrive whole" + ("; %s" % incomplete if incomplete else "")
+    files.collect(meta, run_dir / "results", adapter.name, workdir, view, incomplete, run_dir / "src")
 
 
 def _died_without_results(report, results, adapter):
@@ -651,7 +688,10 @@ def _run_grant(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, 
         # key); the key is set once, so a repeated start sends the same spec (protocol §3).
         outcome["export_sent"] = EXPORT_FEATURE in (getattr(grant, "reply", None) or {}).get("features", [])
         if outcome["export_sent"]:
-            runner = dict(runner, export_paths=list(spec.get("export_paths") or []))
+            declared = spec.get("files") or {}
+            runner = dict(runner, export_paths=files.export_patterns(spec.get("export_paths") or [],
+                                                                     declared.get("patterns") or [],
+                                                                     declared.get("workdir") or "."))
         grant.start(runner)
     except server.Interrupted:
         outcome["run_state"] = "interrupted"
@@ -1012,6 +1052,7 @@ def _finalize_results(report, run_dir, plan, adapter, outcome, cancelled, activi
     export, export_meta = _export(run_dir, outcome)
     if export_meta is not None:
         report["meta"]["export"] = export_meta
+    _files(report, run_dir, outcome, adapter)
     if adapter.kind == "mutation":
         progon_dir = results / "progon"
         test = runner_stages.get("test")
@@ -1389,10 +1430,19 @@ def _refusal_stage(refusal, log):
 
 
 def _cleanup(run_dir, plan, code):
-    """Remove local temporary files; raw results stay only with --keep or when the run was not green."""
+    """Remove local temporary files; raw results stay only with --keep or when the run was not green, but for the
+    project's files the profile names (results/<adapter>/files), which stay with the run in any case."""
     store.remove_tree(run_dir / "src")
     if code == 0 and not plan.get("keep"):
+        kept = files.keep(run_dir / "results", plan["adapter"])
+        aside = run_dir / KEPT_FILES
+        store.remove_tree(aside)
+        if kept is not None:
+            os.replace(kept, aside)
         store.remove_tree(run_dir / "results")
+        if kept is not None:
+            kept.parent.mkdir(parents=True)
+            os.replace(aside, kept)
         store.remove_tree(run_dir / SERVER_DIR)
         for name in ("run.json",):
             path = run_dir / name

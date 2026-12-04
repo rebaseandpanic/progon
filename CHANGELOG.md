@@ -6,6 +6,10 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
+### Unreleased
+
+- Added: `files = ["artifacts/test-results/*.log", ...]` in a kind names files of the project (globs relative to the workdir: `*`, `?`, `**`) that the run's results get in `results/<adapter>/files/`, also when the runner was stopped (a cancel, the run's timeout, a broker refusal that fails the run): progon-server reads them as declared exports, never through a link, only inside the run's tree, at most 100 000 files and 256 MiB; the summary and `progon show <run>` name them (a file the run left as the snapshot had it is marked), what did not arrive whole and the patterns that matched nothing, `report.json` has `meta.files`, and a green run keeps them while its other results go; a server without declared exports gets none and the summary says so (client/docs/profiles.md) (progon-83)
+
 ### 0.16.0 - 2026-12-04
 
 - Fixed: the runner's activity watchers (a step's log, the test stage's console) run with their output nowhere, so their `sleep`, which outlives a watcher stopped with it, no longer holds the runner's output open for up to 5 s after the runner ended; the client's own script tests take less than half as long (progon-98)

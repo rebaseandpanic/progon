@@ -10,7 +10,7 @@ import re
 import tomllib
 from pathlib import Path
 
-from . import registry
+from . import files, registry
 from .errors import ProgonError
 
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,62}$")
@@ -59,6 +59,7 @@ RUN_KEYS = {
     "skipped": "warn",
     "skipped_allow": [],
     "ignore_tests": [],
+    "files": [],
 }
 
 # Variables progon-server gives every runner (its protocol §3): a profile cannot override them.
@@ -301,7 +302,7 @@ def _check_run_values(check, data, key):
             if value not in ("warn", "fail"):
                 check.fail(path, "must be \"warn\" or \"fail\"")
             values[name] = value
-        elif name in ("prepare", "image_setup", "skipped_allow", "ignore_tests"):
+        elif name in ("prepare", "image_setup", "skipped_allow", "ignore_tests", "files"):
             values[name] = check.strings(value, path)
         elif name == "netrc_env":
             values[name] = check.netrc_env(value, path)
@@ -441,6 +442,8 @@ def load_profile(file, kind):
                 check.fail("%s.%s.%s" % (where, table, name), "is a variable of progon's runner script (%s and "
                            "%s): choose another name" % (", ".join(RUNNER_VARIABLES),
                                                           ", ".join(p + "*" for p in RUNNER_PREFIXES)))
+    files.check_patterns(values["files"], values["workdir"],
+                         lambda index, msg: check.fail(where + ".files" + ("" if index is None else "[%d]" % index), msg))
     _check_within_limits(check, where, values, limits)
 
     project = file.stem

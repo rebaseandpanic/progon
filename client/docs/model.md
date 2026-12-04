@@ -190,7 +190,19 @@ before the test stage (the preparation) do not count.
 `meta.export`, the files the adapter declared out of `repo/` for the server's archive: `{declared, server_unsupported,
 marker}`: the patterns, whether the server does not take them (none were sent), and the server's
 `.progon-export/export.json` as read (`server/docs/protocol.md`, "Declared exports"), `null` when the archive did not
-have it.
+have it; with the profile's `files` the marker is restricted to the adapter's own patterns (what they matched,
+skipped and changed; a limit reached or a failed export concerns both, and skipped files the marker does not name
+count for both).
+
+`meta.files` (present when the kind declares `files`; client/docs/profiles.md, "Project files"): `{declared,
+server_unsupported, dir, total, files, unmatched, skipped, incomplete, not_placed}`: the patterns (relative to the workdir),
+whether the server does not take declared exports (none were sent), the local directory the files are in
+(`results/<adapter>/files`, or `results/.progon-export/repo` when the run wrote that directory itself; `null` when no
+file came), how many files, the first 1000 as `{path, bytes, snapshot}` (the path in the workdir; `snapshot` true when
+the file has the bytes of the snapshot's file at that path; `changed: true` when it changed while the server read
+it), the patterns that matched nothing, the files the server skipped as `{path, reason}` (`symlink`, `hard link`,
+`netrc`, ...; the ones its marker names), why the files did not all arrive whole (`null` when they did) and why they
+were not put in `results/<adapter>/files` (`null` when they were).
 
 ## Tests
 
