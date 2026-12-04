@@ -252,6 +252,40 @@ class SampleHostTest(unittest.TestCase):
         room = admission.room(sample, grants, Reserve(cpu=0.0, memory_mib=0, disk_mib=0), NOW, 0.5)
         self.assertEqual(room["cpu"], 8 - 2 - 4.0 - 4 * 2.0)
 
+    def test_each_inspect_through_docker_gets_what_is_left_of_the_10_s(self):
+        # protocol §4: finding the cgroups gets at most 10 s per request. The real Docker wrapper, its process
+        # replaced: the first inspect answers after 6 s (a container that does not run), the second is given the 4 s
+        # left and does not answer in them, the third is never started.
+        import json
+        import subprocess
+        from progon_server import docker as docker_module
+        fake = FakeTime()
+        calls = []
+
+        def run(argv, input=None, capture_output=False, timeout=None):
+            calls.append((argv[1:3], timeout))
+            if len(calls) == 1:
+                fake.now += 6
+                return subprocess.CompletedProcess(argv, 0, json.dumps([{"State": {"Pid": 0}}]).encode(), b"")
+            fake.now += timeout
+            raise subprocess.TimeoutExpired(argv, timeout)
+
+        grants = [self.live("g%d" % n, 600, "c%d" % n) for n in range(3)]
+        started = fake.now
+        cpu_times = iter([(0, 0), (800, 600)])
+        with mock.patch.object(admission.time, "monotonic", fake.monotonic), \
+                mock.patch.object(admission.time, "sleep", fake.sleep), \
+                mock.patch.object(admission.os, "cpu_count", lambda: 8), \
+                mock.patch.object(admission, "_cpu_times", lambda: next(cpu_times)), \
+                mock.patch.object(docker_module.subprocess, "run", run):
+            sample = admission.sample_host(self.context(0.5, docker_module.Docker()), grants)
+        self.assertEqual(calls, [(["container", "inspect"], 10), (["container", "inspect"], 4)])
+        self.assertEqual(fake.now - started, 11)  # 6 + 4 of lookups, 1 s sampled
+        self.assertEqual(sample.own_usage, {"g0": {"cpu": 0.0, "memory_mib": 0.0}, "g1": None, "g2": None})
+        # each of them owes its floor: none of them measurably uses CPU
+        room = admission.room(sample, grants, Reserve(cpu=0.0, memory_mib=0, disk_mib=0), NOW, 0.5)
+        self.assertEqual(room["cpu"], 8 - 2 - 3 * 2.0)
+
 
 if __name__ == "__main__":
     unittest.main()
