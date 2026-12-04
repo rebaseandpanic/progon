@@ -6,7 +6,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
-### Unreleased
+### 0.16.0 - 2026-12-04
 
 - Fixed: the runner's activity watchers (a step's log, the test stage's console) run with their output nowhere, so their `sleep`, which outlives a watcher stopped with it, no longer holds the runner's output open for up to 5 s after the runner ended; the client's own script tests take less than half as long (progon-98)
 - Added: the runner keeps a journal of its cgroup's CPU in `results/progon/cpu.tsv` (cpu.stat's periods, throttled periods and time, and the `some` PSI totals of its cgroup and of the VM at each stage boundary and at its end), read back as `meta.runner_cpu`; a run that timed out or failed says, over the stage that timed out or else the tests, `cpu: the run hit its own CPU limit in X% of its CPU periods` above 25% of its periods (over at least 10 s and 100 periods), else, when its own cgroup waited above 25% of the time, `cpu: the VM was CPU-saturated: the run's tasks waited for a core P% of the time below its own CPU limit, the VM's Q%` if the VM's tasks waited above 25% too, `cpu: the run's tasks waited for a core P% of the time below its own CPU limit` if not; `show --infra` and `show --infra --json` always have the runner's CPU, the VM's pressure included (progon-108)
@@ -206,9 +206,13 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ## Server
 
-### Unreleased
+### 0.10.0 - 2026-12-04
 
 - Changed: admission counts a running grant past its 60-s startup window with at least `cpu × cpu_floor` of its granted CPU (max of measured use and the floor), so long runs in a quiet phase let in fewer grants: below 1 the cores can still be overcommitted by up to `cpu × (1 − cpu_floor)` per such grant once all are busy, 1 rules that out; a grant whose run exited keeps no floor past the startup window; `cpu_floor` is a new `server.toml` key from 0 to 1, default 0.5, 0 disables the floor past the startup window; finding the grants' cgroups takes at most 10 s per `status` or `acquire` (progon-108)
+
+#### Upgrade notes
+
+- Admission now counts a running grant past its startup window with at least half of its granted CPU (`cpu_floor = 0.5` by default), so a VM admits fewer long runs at once than 0.9.0 did; `cpu_floor = 0` in `server.toml` disables the floor (server/docs/install.md) (progon-108)
 
 ### 0.9.0 - 2026-12-03
 
