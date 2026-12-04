@@ -34,6 +34,12 @@ from .base import Adapter, check_allowed, quote, resource_text, split_flag
 STREAM_FILE = "stream.log"
 BUILDS = ("gradle", "maven")
 IPV6_JVM_OPTION = "-Djava.net.preferIPv6Addresses=true"
+# Gradle downloads in the daemon it forks for the build's JVM settings, which GRADLE_OPTS does not reach: on a network
+# with IPv6 (the server's PROGON_NETWORK_IPV6) every JVM of the adapter's Gradle build gets the option through
+# JAVA_TOOL_OPTIONS, after the profile's value. Only there, in the fragment's subshell: each JVM it reaches prints
+# "Picked up JAVA_TOOL_OPTIONS" first on stderr, which a prepare step reading `java -version` would take for its answer.
+GRADLE_IPV6 = ('if [ "${PROGON_NETWORK_IPV6:-}" = 1 ]; then JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:+$JAVA_TOOL_OPTIONS }%s"; '
+               "export JAVA_TOOL_OPTIONS; fi" % IPV6_JVM_OPTION)
 
 WRAPPERS = {"gradle": ("./gradlew", "gradle"), "maven": ("./mvnw", "mvn")}
 INIT_SCRIPT = "jvm_init.gradle"
@@ -309,11 +315,8 @@ class JvmAdapter(Adapter):
 
     def ipv6_options(self, profile, ctx):
         # A JVM connects over IPv4 first whatever the network offers, unless told otherwise, so the JVM that downloads
-        # is told: Maven's own (MAVEN_OPTS). Gradle downloads in the daemon it forks for the build's JVM settings,
-        # which GRADLE_OPTS does not reach: every JVM of a Gradle build gets it (each then notes the variable on
-        # stderr). Not for Maven: the note would land in the channel of Surefire's forks.
-        name = "JAVA_TOOL_OPTIONS" if self._build(profile) == "gradle" else "MAVEN_OPTS"
-        return {name: IPV6_JVM_OPTION}
+        # is told: Maven's own, for every mvn of the run. Gradle's is in its test fragment (GRADLE_IPV6).
+        return {} if self._build(profile) == "gradle" else {"MAVEN_OPTS": IPV6_JVM_OPTION}
 
     def test_fragment(self, profile, selection, ctx):
         options = profile.options
@@ -331,7 +334,7 @@ class JvmAdapter(Adapter):
             env = "PROGON_TASKS_FILE=%s PROGON_PROJECTS_FILE=%s " % (quote(["%s/%s" % (report, TASKS_FILE)]),
                                                                     quote(["%s/%s" % (report, PROJECTS_FILE)]))
             setup = ["cat > \"%s\" <<'PROGON_GRADLE_EOF'" % init, resource_text(INIT_SCRIPT).rstrip("\n"),
-                     "PROGON_GRADLE_EOF"]
+                     "PROGON_GRADLE_EOF", GRADLE_IPV6]
         else:
             # A failed test does not stop the build (its later phases, Failsafe, the other modules): the verdict comes
             # from the reports, and the failures Maven then only logs (a fork's timeout, too many flaky tests) from

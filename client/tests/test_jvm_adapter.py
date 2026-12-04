@@ -1132,8 +1132,23 @@ class Ipv6OptionsTest(unittest.TestCase):
     def test_maven(self):
         self.assertEqual(self.options("maven"), {"MAVEN_OPTS": "-Djava.net.preferIPv6Addresses=true"})
 
-    def test_gradle(self):
-        self.assertEqual(self.options("gradle"), {"JAVA_TOOL_OPTIONS": "-Djava.net.preferIPv6Addresses=true"})
+    def test_gradle_only_in_its_own_build(self):
+        # not for the whole run: a prepare step's `java -version` would print the JVM's note first
+        self.assertEqual(self.options("gradle"), {})
+
+    def test_gradle_fragment(self):
+        import subprocess
+        from progon.adapters import jvm
+        for network, profile_value, expected in (("1", None, "-Djava.net.preferIPv6Addresses=true"),
+                                                 ("1", "-Xss2m", "-Xss2m -Djava.net.preferIPv6Addresses=true"),
+                                                 ("", "-Xss2m", "-Xss2m"), ("", None, "unset")):
+            with self.subTest(network=network, profile_value=profile_value):
+                env = {"PATH": "/usr/bin:/bin", "PROGON_NETWORK_IPV6": network}
+                if profile_value is not None:
+                    env["JAVA_TOOL_OPTIONS"] = profile_value
+                result = subprocess.run(["sh", "-c", jvm.GRADLE_IPV6 + '\nprintf %s "${JAVA_TOOL_OPTIONS-unset}"'],
+                                        capture_output=True, text=True, env=env)
+                self.assertEqual(result.stdout, expected)
 
 
 if __name__ == "__main__":

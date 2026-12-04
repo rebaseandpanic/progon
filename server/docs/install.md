@@ -121,7 +121,7 @@ cpu_floor = 0.5
 # each a ULA /64 and NAT66 (Docker 27 and later with ip6tables on, its default); runs of
 # JVM tools then download over IPv6 (a registry that rate-limits the host's IPv4 address):
 # the client's jvm adapter appends -Djava.net.preferIPv6Addresses=true to MAVEN_OPTS
-# (Maven) or JAVA_TOOL_OPTIONS (Gradle) when the run's network has IPv6.
+# (Maven) or JAVA_TOOL_OPTIONS of its Gradle command (Gradle) when the run's network has IPv6.
 # Only on a host with an IPv6 default route: without one it changes nothing (`status`
 # answers network_ipv6: "unavailable"). Check below before you turn it on.
 # run_network_ipv6 = true
