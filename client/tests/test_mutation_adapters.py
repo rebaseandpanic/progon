@@ -744,13 +744,55 @@ class SnetTesthostTest(SnetCase):
         noted = [n for n in mutation.get("notes") or [] if "OutOfMemoryException" in n]
         self.assertEqual(len(noted), 1, mutation.get("notes"))
         self.assertIn("may", noted[0])
+        self.assertNotIn("during the mutations", noted[0])  # the log does not say which test run it was
+        # a note, not a verdict: the run stays GREEN
+        self.assertEqual(summary.verdict({"stages": [], "results": {"tests": []}, "mutation": mutation})[1], "GREEN")
+
+    @staticmethod
+    def heap_noted(mutation):
+        return [n for n in mutation.get("notes") or [] if "OutOfMemoryException" in n]
 
     def test_without_an_out_of_memory_exception_in_the_logs_there_is_no_such_note(self):
         # a crash of the test host (oom-vstest's VSTest log) is not an exception of a test; MTP writes no such log
         for fixture, logs in ((SNET / "oom-vstest", ["logs/vstest-runner-0.txt"]), (SNET / "oom-mtp", [])):
             with self.subTest(fixture=fixture.name):
-                mutation = self.run_report(fixture, logs=logs)
-                self.assertFalse([n for n in mutation.get("notes") or [] if "OutOfMemoryException" in n])
+                self.assertFalse(self.heap_noted(self.run_report(fixture, logs=logs)))
+
+    def test_the_type_named_without_a_test_that_failed_with_it_is_no_such_note(self):
+        heap = SNET / "managed-heap"
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        fixture = directory / "fixture"
+        fixture.mkdir()
+        shutil.copyfile(heap / "mutation-report.json", fixture / "mutation-report.json")
+        host = sorted(heap.glob("Runner*.txt"))[0].read_text().splitlines(keepends=True)
+        failed = next(n for n, line in enumerate(host) if "[FAIL]" in line)
+        cases = {
+            # Stryker.NET's own log naming the type, with Killed mutants
+            "log-20261201.txt": "[02:11:40 DBG] Mutator skipped System.OutOfMemoryException in Heap.Keep\n",
+            # a test host log that names it in a line of no failed test
+            "Runner 1-log.host.26-12-01_02-11-41_1_1.txt": "".join(host[:failed] + host[failed + 1:]),
+        }
+        for name, text in cases.items():
+            with self.subTest(log=name):
+                (fixture / name).write_text(text)
+                self.assertFalse(self.heap_noted(self.run_report(fixture, logs=[name])))
+                (fixture / name).unlink()
+
+    def test_the_real_trace_without_a_killed_mutant_is_no_such_note(self):
+        heap = SNET / "managed-heap"
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        document = json.loads((heap / "mutation-report.json").read_text())
+        for entry in document["files"].values():
+            for record in entry["mutants"]:
+                if record["status"] == "Killed":
+                    record["status"] = "Survived"
+        (directory / "mutation-report.json").write_text(json.dumps(document))
+        names = sorted(p.name for p in heap.glob("Runner*.txt"))
+        for name in names:
+            shutil.copyfile(heap / name, directory / name)
+        self.assertFalse(self.heap_noted(self.run_report(directory, logs=names)))
 
     def test_the_kept_baseline_report_keeps_only_what_was_measured(self):
         directory = Path(tempfile.mkdtemp())

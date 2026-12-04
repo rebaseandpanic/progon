@@ -1238,9 +1238,11 @@ Notes per tool:
   its limit (below the container's memory by default, so no kernel OOM kill follows), the test fails and Stryker.NET
   records the mutant as `Killed`; its report and events are those of any other kill, and code may throw the same
   exception itself, so progon cannot tell such a mutant and it stays `Killed`, the verdict unchanged. Under VSTest,
-  whose test host log names the exception, a run with a `Killed` mutant and a test failed with
-  `System.OutOfMemoryException` says its Killed results may come from the managed heap running out; under Microsoft
-  Testing Platform nothing shows it.
+  whose test host log (`stryker/logs/*.host.*.txt`) records a failed test and the exception it failed with (as
+  xUnit's VSTest adapter writes them: the test `[FAIL]`, then `System.OutOfMemoryException : ...`), a run with a
+  `Killed` mutant and such a test says its Killed results may come from the managed heap running out; the log does
+  not say which test run it was. A mention of the type anywhere else (Stryker.NET's own log) is not one. Under
+  Microsoft Testing Platform nothing shows it.
 - Stryker.NET: runs in `workdir` (the test project). It prints no progress to a
   non-terminal; progon reads its `--log-to-file` log, so live progress shows done/total
   without survivors. `--mutate` patterns (targets, and with `--since` and `since_paths` the

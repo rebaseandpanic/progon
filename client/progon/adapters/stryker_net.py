@@ -666,21 +666,38 @@ def testhost_crashed(mutants, logs):
     return _logs_say(logs, LOG_CRASHES)
 
 
-LOG_OUT_OF_MEMORY = ("System.OutOfMemoryException",)
-HEAP_NOTE = ("stryker-net: a test failed with System.OutOfMemoryException during the mutations (VSTest's test host "
-             "log): Killed results may come from the managed heap running out, which Stryker.NET reports as a kill "
-             "(client/docs/profiles.md)")
+# VSTest's test host log (`--log-to-file`: `<name>.host.<time>_<pid>_<n>.txt`), its lines of a failed test: the test
+# marked failed, then the exception it failed with, the type first (as xUnit's VSTest adapter writes them)
+HOST_LOG_RE = re.compile(r".+\.host\..+\.txt\Z")
+FAILED_TEST_RE = re.compile(r"testhost\.dll, .*\[FAIL\]\s*\Z")
+OUT_OF_MEMORY_FAILURE_RE = re.compile(r"testhost\.dll, \[[^]]*\]\s+System\.OutOfMemoryException : ")
+HEAP_NOTE = ("stryker-net: a test failed with System.OutOfMemoryException (VSTest's test host log): Killed results "
+             "may come from the managed heap running out, which Stryker.NET reports as a kill (client/docs/profiles.md)")
 
 
 def heap_note(mutants, logs):
-    """The run's line when a test failed with OutOfMemoryException during the mutations and a mutant is Killed, else
-    None. The .NET runtime throws it when the GC heap reaches its limit (below the container's memory by default, so
-    no kernel OOM kill follows) and Stryker.NET records the mutant as Killed, its report and events the same as any
-    other kill; only VSTest's test host log names the exception, and code may throw it itself: no mutant's status
-    changes for it. Microsoft Testing Platform writes no such log."""
+    """The run's line when a mutant is Killed and VSTest's test host log under `logs` records a test that failed with
+    OutOfMemoryException, else None. The .NET runtime throws it when the GC heap reaches its limit (below the
+    container's memory by default, so no kernel OOM kill follows) and Stryker.NET records the mutant as Killed, its
+    report and events the same as any other kill; code may throw it itself, and the log does not say which mutant's
+    attempt (or the initial test run) it was: no mutant's status changes for it. Only the record of a failed test
+    counts, in a test host log (a mention of the type elsewhere, as in Stryker.NET's own log, does not). Microsoft
+    Testing Platform writes no such log."""
     if not any(m["status"] == "Killed" for m in mutants):
         return None
-    return HEAP_NOTE if _logs_say(logs, LOG_OUT_OF_MEMORY) else None
+    for path in sorted(Path(logs).rglob("*.txt")) if Path(logs).is_dir() else ():
+        if not HOST_LOG_RE.match(path.name):
+            continue
+        try:
+            with open(path, encoding="utf-8", errors="replace") as handle:
+                failed = False
+                for line in handle:
+                    if failed and OUT_OF_MEMORY_FAILURE_RE.search(line):
+                        return HEAP_NOTE
+                    failed = bool(FAILED_TEST_RE.search(line.rstrip("\r\n")))
+        except OSError:
+            continue
+    return None
 
 
 def _logs_say(logs, markers):
