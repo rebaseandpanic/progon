@@ -2,13 +2,21 @@
 
 Docker stderr is reported only for commands that carry no caller-supplied data
 (`create` arguments hold the runner's environment, which may contain secrets).
+
+The run container is created through the Engine API on the daemon's socket instead
+(`create_run_container`): its environment, which may hold secrets, is then in no
+process's command line (`docker create --env K=V` is readable by every user of the
+host in /proc). The same `docker create` arguments describe it, translated to the
+request the docker CLI makes of them (`create_body`).
 """
 
 import collections
 import json
 import subprocess
 import time
+import urllib.parse
 
+from .broker.docker_api import DOCKER_SOCKET, DaemonTransportError, DockerClient
 from .errors import ProgonError
 
 DEFAULT_TIMEOUT = 30
@@ -110,6 +118,25 @@ class Docker:
     def create_container(self, args):
         output = self.run(["create", *args], timeout=60).stdout.decode().strip()
         return output.splitlines()[-1] if output else ""
+
+    def create_run_container(self, args, socket_path=DOCKER_SOCKET, timeout=60):
+        """Create the container `args` (`docker create` arguments) describe through the Engine API: POST
+        /containers/create on the daemon's socket, at the daemon's own API version as the docker CLI negotiates it.
+        The daemon's answer to a refusal is not passed on: it may quote the run's environment."""
+        name, body = create_body(args)
+        path = "/containers/create?" + urllib.parse.urlencode({"name": name})
+        try:
+            status, value = DockerClient(socket_path, timeout).call("POST", path, body)
+        except DaemonTransportError as exc:
+            raise ProgonError("docker_unavailable", "the Docker Engine API at %s cannot be reached: %s"
+                              % (socket_path, type(exc.error).__name__),
+                              {"command": "create", "socket": str(socket_path)}) from None
+        except OSError as exc:  # a timeout
+            raise ProgonError("docker_unavailable", "the Docker Engine API did not answer create: %s"
+                              % type(exc).__name__, {"command": "create", "timeout_seconds": timeout}) from None
+        if status != 201 or not isinstance(value, dict) or not isinstance(value.get("Id"), str) or not value["Id"]:
+            raise ProgonError("docker_error", "docker create failed", {"command": "create", "status": status})
+        return value["Id"]
 
     def start(self, cid):
         self.run(["start", cid], timeout=60)
@@ -231,3 +258,90 @@ class Docker:
         if completed.returncode != 0 and self.inspect_volume(ref) is not None:
             raise ProgonError("docker_error", "docker volume rm failed",
                               {"command": "volume", "stderr": completed.stderr.decode(errors="replace")[-STDERR_LIMIT:]})
+
+
+# ---- the Engine API request of `docker create` arguments ---------------------------------------------------------
+
+def _mount(value):
+    """`type=bind,src=S,dst=D[,readonly]` → an API mount."""
+    fields = {}
+    readonly = False
+    for part in value.split(","):
+        key, has_value, item = part.partition("=")
+        if key == "readonly" and not has_value:
+            readonly = True
+        elif key in ("type", "src", "dst") and has_value:
+            fields[key] = item
+        else:
+            raise ProgonError("internal_error", "unsupported mount option %r" % key)
+    if fields.get("type") != "bind" or not fields.get("src") or not fields.get("dst"):
+        raise ProgonError("internal_error", "a mount needs type=bind, src and dst")
+    return {"Type": "bind", "Source": fields["src"], "Target": fields["dst"], "ReadOnly": readonly}
+
+
+def _ulimit(value):
+    """`name=soft:hard` → an API ulimit."""
+    name, _, limits = value.partition("=")
+    soft, _, hard = limits.partition(":")
+    return {"Name": name, "Soft": int(soft), "Hard": int(hard or soft)}
+
+
+def create_body(args):
+    """(name, body) of POST /containers/create for `docker create` arguments, as the docker CLI sends them: the
+    options the server uses (anything else is refused, never dropped), then the image, then the command."""
+    config = {"Labels": {}, "Env": []}
+    host = {}
+    name = None
+    alias = []
+    index = 0
+    while index < len(args) and args[index].startswith("--"):
+        if index + 1 >= len(args):
+            raise ProgonError("internal_error", "create option %s has no value" % args[index])
+        flag, value = args[index], args[index + 1]
+        index += 2
+        if flag == "--name":
+            name = value
+        elif flag == "--label":
+            key, _, label = value.partition("=")
+            config["Labels"][key] = label
+        elif flag == "--env":
+            config["Env"].append(value)
+        elif flag == "--user":
+            config["User"] = value
+        elif flag == "--workdir":
+            config["WorkingDir"] = value
+        elif flag == "--cpus":
+            host["NanoCpus"] = int(round(float(value) * 1e9))
+        elif flag == "--memory":
+            host["Memory"] = int(value)
+        elif flag == "--memory-swap":
+            host["MemorySwap"] = int(value)
+        elif flag == "--pids-limit":
+            host["PidsLimit"] = int(value)
+        elif flag == "--ulimit":
+            host.setdefault("Ulimits", []).append(_ulimit(value))
+        elif flag == "--cap-drop":
+            host.setdefault("CapDrop", []).append(value)
+        elif flag == "--security-opt":
+            host.setdefault("SecurityOpt", []).append(value)
+        elif flag == "--group-add":
+            host.setdefault("GroupAdd", []).append(value)
+        elif flag == "--network":
+            host["NetworkMode"] = value
+        elif flag == "--network-alias":
+            alias.append(value)
+        elif flag == "--restart":
+            if value != "no":
+                raise ProgonError("internal_error", "unsupported restart policy %r" % value)
+            host["RestartPolicy"] = {"Name": "no", "MaximumRetryCount": 0}
+        elif flag == "--mount":
+            host.setdefault("Mounts", []).append(_mount(value))
+        else:
+            raise ProgonError("internal_error", "unsupported create option %s" % flag)
+    if name is None or index >= len(args):
+        raise ProgonError("internal_error", "create needs --name and an image")
+    config.update(Image=args[index], Cmd=list(args[index + 1:]))
+    body = dict(config, HostConfig=host)
+    if alias:
+        body["NetworkingConfig"] = {"EndpointsConfig": {host.get("NetworkMode", "default"): {"Aliases": alias}}}
+    return name, body

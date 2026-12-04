@@ -699,7 +699,8 @@ def start(ctx, gid, token, text):
                 raise ProgonError("image_missing", "image is not present on the host", {"image": spec["image"]})
             arguments = container_arguments(ctx, grant, spec, image_info, tools,
                                             daemon["address"] if daemon else None)
-            cid = ctx.docker.create_container(arguments)
+            # through the Engine API: the run's environment must be on no command line (docker.py)
+            cid = ctx.docker.create_run_container(arguments)
         if cid not in grant["containers"]:
             grant["containers"].append(cid)
         grant["run_container"] = cid

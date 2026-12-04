@@ -52,6 +52,10 @@ trusted users, not a determined attacker with a shell on the VM.
   (`server/progon_server/broker/policy.py`). The broker's socket is mode 0660,
   of the server's uid and primary group, so other users of the VM cannot
   drive a grant's broker (`server/progon_server/broker/serve.py`).
+- **Run environment.** The run container is created through the Engine API
+  on the daemon's socket, not with `docker create --env K=V`, so the run's
+  environment, which may hold secrets, is on no command line
+  (`server/progon_server/docker.py`).
 - **Grant token.** A client sends the grant token on the first line of the
   command's stdin to a server that takes it (`token_stdin`, protocol §3), never
   on the command line, which other users of the VM can read in `/proc`; with an

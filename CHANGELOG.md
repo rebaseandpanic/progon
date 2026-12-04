@@ -214,12 +214,14 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ### Unreleased
 
+- Changed: the run container is created through the Engine API on `/var/run/docker.sock` (the request the docker CLI makes of the same options, at the daemon's own API version) instead of `docker create --env K=V ...`, so the run's environment, which may hold secrets, is on no command line other users of the VM can read; a socket it cannot reach fails `start` with `docker_unavailable`; a daemon's refusal names its HTTP status only (server/docs/install.md) (progon-45)
 - Added: credentialed commands take `--token-stdin`: the grant token is the first line of stdin, the command's own input follows it, so it is not on a command line other users of the VM can read; `acquire` names `token_stdin` in `features`; `--token` works as before (protocol 1, additive) (progon-45)
 - Changed: an image preparation job left `unknown` (a pull stopped past its 900-s deadline whose tag may have moved) no longer blocks image preparation on the VM until an operator runs `preparation-clear`: once its pull process is gone and 900 s have passed since it became unknown, the next preparation ends it as `failed` with reason `unknown_expired` and a `preparation_unknown_expired` event in its grant's log (server/docs/protocol.md §5) (progon-45)
 - Changed: `acquire` no longer runs the gc pass itself: it starts `gc --detached` in the background, one at a time (`state/gc.lock`), and goes on to admission at once, so a stuck cleanup of another grant (a broker stop, `docker rm`, the reclaim helper and its image pull) no longer delays every new grant on the VM; what that pass frees is admitted by a later `acquire`; `gc` and `drain --status` run the pass as before (server/docs/protocol.md §3) (progon-45)
 
 #### Upgrade notes
 
+- The run container is created through `/var/run/docker.sock` directly: a host whose `docker` CLI reaches the daemon only through `DOCKER_HOST` or a docker context elsewhere fails `start` with `docker_unavailable` (rootless Docker was never supported) (progon-45)
 - An `unknown` preparation job now ends by itself (`unknown_expired`) about 15 minutes after its pull was stopped; `preparation-clear` still ends it at once, and a job left `unknown` by an earlier server is timed from its record's last write (progon-45)
 - `acquire` starts `python3 <root>/bin/progon-server.pyz gc --detached` as a background process of the SSH user; an expired grant's resources are freed seconds after an `acquire` instead of within it, so the first `acquire` after a grant expired may wait for capacity once more (the client waits for quota as usual) (progon-45)
 

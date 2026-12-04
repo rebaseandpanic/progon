@@ -68,6 +68,7 @@ class FakeDocker:
         self.networks = {}
         self.volumes = {}
         self.created = []  # argument lists of every `docker create`
+        self.created_through_api = []  # those of the run container, created through the Engine API
         self.logs_data = {}
         self.exit_codes = {}  # container id -> exit code it reaches when waited on
         self.registry = {}  # tag -> image info a `docker pull` of that tag brings
@@ -195,6 +196,13 @@ class FakeDocker:
             self.containers[cid]["NetworkSettings"] = {
                 "Networks": {options["--network"]: {"IPAddress": "10.211.0.%d" % (len(self.containers) + 1)}}}
         return cid
+
+    def create_run_container(self, args):
+        """The run container, created through the Engine API: its arguments must translate to the request."""
+        from progon_server import docker
+        docker.create_body(args)
+        self.created_through_api.append(list(args))
+        return self.create_container(args)
 
     def start(self, cid):
         state = self.containers[cid]["State"]
