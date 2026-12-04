@@ -117,6 +117,25 @@ class ReadTest(unittest.TestCase):
         self.assertEqual(self.read(*lines)["state"], "unavailable")
         self.assertEqual(self.read(*lines[:3])["state"], "measured")
 
+    def test_the_span_of_another_stage(self):
+        lines = ("cgroup\tv2",
+                 reading(("phase", "test", "begin"), 0, 0, 0, 0, 0, 0, 0),
+                 reading(("phase", "test", "end"), 100, 1, 1000, 0, 0, 0, 0),
+                 reading(("phase", "baseline", "begin"), 110, 1, 1100, 0, 0, 0, 0),
+                 reading(("final",), 160, 1, 1600, 400, 9_000_000, 20_000_000, 30_000_000))
+        state = self.read(*lines)
+        self.assertEqual((state["scope"], state["seconds"], state["throttled"]), ("test", 100, 0))
+        state = cpu.read(self.results, "baseline")
+        self.assertEqual((state["scope"], state["seconds"], state["periods"], state["throttled"],
+                          state["pressure"], state["host_pressure"]), ("baseline", 50, 500, 400, 0.4, 0.6))
+        report = {"meta": {}, "stages": [{"name": "test", "status": "ok"},
+                                         {"name": "baseline", "status": "fail", "timeout": True}]}
+        cpu.apply(report, self.results)
+        self.assertEqual(report["meta"]["runner_cpu"]["scope"], "baseline")
+        report = {"meta": {}, "stages": [{"name": "test", "status": "fail", "timeout": True}]}
+        cpu.apply(report, self.results)
+        self.assertEqual(report["meta"]["runner_cpu"]["scope"], "test")
+
     def test_apply_puts_the_reading_into_the_report_and_nothing_without_one(self):
         report = {"meta": {}, "stages": []}
         cpu.apply(report, self.results)

@@ -63,15 +63,15 @@ def _readings(lines):
     return rows
 
 
-def _span(rows):
-    """(scope, first, last): the test stage (its begin to its end, else to the last reading after it) when the runner
+def _span(rows, stage):
+    """(scope, first, last): the stage (its begin to its end, else to the last reading after it) when the runner
     began it, else the whole runner; None when there are not two readings to take a difference of."""
-    begin = next((row for row in rows if row[0] == ["phase", TEST_STAGE, "begin"]), None)
+    begin = next((row for row in rows if row[0] == ["phase", stage, "begin"]), None)
     if begin is not None:
         after = rows[rows.index(begin) + 1:]
-        end = next((row for row in after if row[0] == ["phase", TEST_STAGE, "end"]), None) or (after[-1] if after
-                                                                                               else None)
-        return ("test", begin, end) if end is not None else None
+        end = next((row for row in after if row[0] == ["phase", stage, "end"]), None) or (after[-1] if after
+                                                                                          else None)
+        return (stage, begin, end) if end is not None else None
     return ("runner", rows[0], rows[-1]) if len(rows) > 1 else None
 
 
@@ -84,9 +84,9 @@ def _share(part, whole):
     return None if part is None or not whole else round(min(1.0, part / whole), 4)
 
 
-def read(results):
-    """meta.runner_cpu from the journal under `results`, or None when the run has none (a runner of an earlier progon,
-    or one that never began its script)."""
+def read(results, stage=TEST_STAGE):
+    """meta.runner_cpu over `stage` from the journal under `results`, or None when the run has none (a runner of an
+    earlier progon, or one that never began its script)."""
     path = Path(results) / JOURNAL
     try:
         with path.open("rb") as journal:
@@ -98,7 +98,7 @@ def read(results):
     lines = data.decode(errors="replace").splitlines()
     if not lines or lines[0] != "cgroup\tv2":
         return model.new_runner_cpu("none") if lines and lines[0] == "cgroup\tnone" else None
-    span = _span(_readings(lines[1:]))
+    span = _span(_readings(lines[1:]), stage)
     if span is None:
         return model.new_runner_cpu("unavailable")
     scope, first, last = span
@@ -112,8 +112,13 @@ def read(results):
         pressure=_share(_delta(first, last, 4), wall_usec), host_pressure=_share(_delta(first, last, 5), wall_usec))
 
 
+def stage_of(report):
+    """The stage the CPU is read over: the one that timed out, else the tests."""
+    return next((s["name"] for s in report["stages"] if s.get("timeout")), TEST_STAGE)
+
+
 def apply(report, results):
-    """meta.runner_cpu, when the run has a journal."""
-    runner_cpu = read(results)
+    """meta.runner_cpu, when the run has a journal: over the stage that timed out, else over the tests."""
+    runner_cpu = read(results, stage_of(report))
     if runner_cpu is not None:
         report["meta"]["runner_cpu"] = runner_cpu

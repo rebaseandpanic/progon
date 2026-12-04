@@ -462,6 +462,10 @@ def _percent(share):
     return "%d%%" % round(share * 100)
 
 
+def _span_name(scope):
+    return {"test": "tests", "runner": "runner"}.get(scope) or "%s stage" % scope
+
+
 def runner_cpu_text(runner_cpu):
     """The runner's CPU as `show --infra` says it, by the journal's state."""
     state = runner_cpu["state"]
@@ -479,7 +483,7 @@ def runner_cpu_text(runner_cpu):
     own = _percent(runner_cpu["pressure"]) if runner_cpu["pressure"] is not None else unknown
     host = _percent(runner_cpu["host_pressure"]) if runner_cpu["host_pressure"] is not None else unknown
     return "runner cpu over the %s (%d s): %s; its tasks waited for a core %s of the time, the VM's %s" % (
-        "tests" if runner_cpu["scope"] == "test" else "runner", runner_cpu["seconds"], throttled, own, host)
+        _span_name(runner_cpu["scope"]), runner_cpu["seconds"], throttled, own, host)
 
 
 def cpu_line(report):

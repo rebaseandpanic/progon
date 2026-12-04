@@ -149,8 +149,9 @@ to the last reading when the stage did not end; null when not known.
 `meta.runner_cpu`, the runner's CPU journal (below, `cpu.tsv`) read back: `{state, scope, seconds, periods,
 throttled, throttled_share, throttled_seconds, pressure, host_pressure}`. `state` is `measured`, `unavailable` (the
 journal was begun, but there are not two readings to take a difference of) or `none` (no cgroup v2 CPU files: nothing
-measured). `scope` is `test` (from `phase test begin` to `phase test end`, else to the last reading after it) or
-`runner` (a runner that never began its tests: its first reading to its last), `seconds` its length. `periods` and
+measured). `scope` is the stage read: the one that timed out, else `test`, from `phase <stage> begin` to `phase
+<stage> end`, else to the last reading after it; or `runner` (a runner that never began that stage: its first reading
+to its last), `seconds` its length. `periods` and
 `throttled` are the CPU periods (100 ms) of the span in which the runner had work and in which it was held at its own
 CPU limit (`cpu` of the profile), `throttled_share` the second over the first, `throttled_seconds` the time its tasks
 were held (summed over the CPUs); null without a CPU limit or without a period. `pressure` and `host_pressure` are the
