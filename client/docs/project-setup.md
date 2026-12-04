@@ -242,6 +242,8 @@ ends the run at the first refusal, exit 2 `reason=broker refused <code> <status>
 `budget_exceeded` the details are the used, requested and limit CPU and memory to size `cpu`/`memory_mib` by. A stopped run (this,
 `progon cancel`, the timeout) keeps the JUnit reports the tests wrote before the stop; `progon show <run> --failed`
 lists the shell script the stop ended as `<script> (stopped)` with the end of its output.
+A run that timed out or failed adds `cpu: ...` when it hit its own CPU limit (raise `cpu`) or its tasks waited for a
+busy VM; `progon show <run> --infra` always shows the run's CPU throttling and waiting, its own and the VM's.
 
 Private modules or packages (Go `GOPRIVATE`, a private pip index or npm registry): add `netrc = true` to the
 kind and point `run.netrc_file` (or `PROGON_NETRC_FILE`) in your progon config at a netrc file on your
