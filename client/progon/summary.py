@@ -509,8 +509,8 @@ def cpu_line(report):
     exit_code = verdict(report)[0]
     if not runner_cpu or runner_cpu["state"] != "measured" or exit_code not in (EXIT_TIMEOUT, EXIT_TESTS_FAILED):
         return None
-    stopped = next((s["name"] for s in report["stages"] if s.get("timeout")), cpu.TEST_STAGE)
-    if runner_cpu["scope"] != stopped:
+    stopped = cpu.stage_of(report)  # None for a name not of the runner's stages: `runner` among them
+    if stopped is None or runner_cpu["scope"] != stopped:
         # a reading of another stage, or of the whole runner when this stage has none, says nothing of this one
         return None
     share = runner_cpu["throttled_share"]

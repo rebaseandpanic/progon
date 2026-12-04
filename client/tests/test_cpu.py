@@ -396,6 +396,8 @@ class SummaryTest(unittest.TestCase):
         self.assertIsNone(summary.cpu_line(runner))
         self.assertIn("runner cpu over the whole runner (600 s)", "\n".join(summary.infra_lines(runner)))
         self.assertIsNone(summary.cpu_line(report("failed", measured(0.6, 0.1, scope="runner"))))
+        # a stage named like the whole runner's span is no stage of the runner
+        self.assertIsNone(summary.cpu_line(report("passed", measured(0.6, 0.1, scope="runner"), stopped="runner")))
 
     def test_the_span_is_named_in_fixed_words(self):
         for scope, words in (("fixture", "the fixture stage"), ("preparation", "the preparation stage"),

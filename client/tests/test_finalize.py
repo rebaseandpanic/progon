@@ -117,22 +117,28 @@ class FinalizeTest(unittest.TestCase):
         self.assertEqual(hints(lines), [(None, LIMIT, [50])])
 
     def test_a_stage_that_timed_out_without_a_reading_of_its_own_gets_no_cpu_hint(self):
-        # the tests were held at their limit; the baseline's begin is not in the journal (a damaged line): the whole
-        # runner's reading is shown, and says nothing of why the baseline timed out
+        # the tests were held at their limit; the stage that timed out has no begin in the journal (a damaged line),
+        # or a name not of the runner's stages, `runner` included: the whole runner's reading is shown, and says
+        # nothing of why that stage timed out
         from tests.test_cpu import hints
-        self.summary(run_state="timeout")
-        self.stages(("test", "start", "", "1"), ("test", "ok", "0", "100"), ("baseline", "start", "", "110"))
-        self.cpu_journal(("phase\ttest\tbegin", 0, 0, 0, 0, 0), ("phase\ttest\tend", 100, 1000, 800, 0, 0),
-                         ("final", 170, 1010, 805, 0, 0))
-        report = self.finalize()
-        self.assertEqual((self.failed_stage(report)["name"], verdict(report)[0]), ("baseline", EXIT_TIMEOUT))
-        runner_cpu = report["meta"]["runner_cpu"]
-        self.assertEqual((runner_cpu["scope"], runner_cpu["seconds"], runner_cpu["throttled"]), ("runner", 170, 805))
-        report["meta"].update({"vm": "vm1", "seconds": 170})
-        lines, _ = summary_lines(report)
-        self.assertEqual(hints(lines), [])
-        whole = [line for line in infra_lines(report) if line.startswith("runner cpu over the whole runner (170 s)")]
-        self.assertEqual(len(whole), 1)
+        for stopped in ("baseline", "runner"):
+            with self.subTest(stopped=stopped):
+                self.setUp()
+                self.summary(run_state="timeout")
+                self.stages(("test", "start", "", "1"), ("test", "ok", "0", "100"), (stopped, "start", "", "110"))
+                self.cpu_journal(("phase\ttest\tbegin", 0, 0, 0, 0, 0),
+                                 ("phase\ttest\tend", 100, 1000, 800, 0, 0), ("final", 170, 1010, 805, 0, 0))
+                report = self.finalize()
+                self.assertEqual((self.failed_stage(report)["name"], verdict(report)[0]), (stopped, EXIT_TIMEOUT))
+                runner_cpu = report["meta"]["runner_cpu"]
+                self.assertEqual((runner_cpu["scope"], runner_cpu["seconds"], runner_cpu["throttled"]),
+                                 ("runner", 170, 805))
+                report["meta"].update({"vm": "vm1", "seconds": 170})
+                lines, _ = summary_lines(report)
+                self.assertEqual(hints(lines), [])
+                whole = [line for line in infra_lines(report)
+                         if line.startswith("runner cpu over the whole runner (170 s)")]
+                self.assertEqual(len(whole), 1)
 
     def test_a_run_stopped_in_any_stage_of_the_runner_names_the_cpu_of_that_stage(self):
         from tests.test_cpu import LIMIT, hints
