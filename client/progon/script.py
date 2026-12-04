@@ -583,6 +583,7 @@ def generate(profile, adapter, selection, run_id, report_dir, baseline_patch=Non
     env.update(profile.env)
     for name in sorted(env):
         lines.append("export %s=%s" % (name, q(env[name])))
+    lines += _ipv6_lines(adapter.ipv6_options(profile, ctx))
     lines += [
         # A runtime directory of the user's own, unless the image or the profile names one (an empty one too: it
         # keeps the runner from setting it): the runner's uid has no passwd entry in most images, and a tool that finds
@@ -902,6 +903,19 @@ END {
 # The netrc's `machine` names, comma-separated: the GONOSUMDB of a Go kind that sets neither it nor GOPRIVATE.
 NETRC_HOSTS_AWK = (r"""{ for (i = 1; i <= NF; i++) { if (prev == "machine" && $i !~ /[^A-Za-z0-9.-]/)"""
                    r""" s = s (s == "" ? "" : ",") $i; prev = $i } } END { print s }""")
+
+
+IPV6_ENV = "PROGON_NETWORK_IPV6"  # set by the server when the grant network has IPv6 egress (protocol §3)
+
+
+def _ipv6_lines(options):
+    """The adapter's words for a network with IPv6, appended to each variable's value (the profile's kept)."""
+    if not options:
+        return []
+    lines = ['if [ "${%s:-}" = 1 ]; then' % IPV6_ENV]
+    for name in sorted(options):
+        lines.append('  %s="${%s:+$%s }"%s; export %s' % (name, name, name, q(options[name]), name))
+    return lines + ["fi"]
 
 
 def _netrc_lines(go_modules):

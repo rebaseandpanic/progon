@@ -33,6 +33,8 @@ from .base import Adapter, check_allowed, quote, resource_text, split_flag
 
 STREAM_FILE = "stream.log"
 BUILDS = ("gradle", "maven")
+IPV6_JVM_OPTION = "-Djava.net.preferIPv6Addresses=true"
+
 WRAPPERS = {"gradle": ("./gradlew", "gradle"), "maven": ("./mvnw", "mvn")}
 INIT_SCRIPT = "jvm_init.gradle"
 # The reports of earlier runs a snapshot may hold, in the builds' default places: removed before the run (a Gradle test
@@ -304,6 +306,11 @@ class JvmAdapter(Adapter):
         # MAVEN_ARGS (Maven 3.9 and later): the local repository of every mvn of the run, a prepare step's too
         return {"GRADLE_USER_HOME": ctx.scratch_dir + "/gradle-home", "MAVEN_USER_HOME": ctx.scratch_dir + "/maven-home",
                 "MAVEN_ARGS": "-Dmaven.repo.local=%s/maven-repository" % ctx.scratch_dir}
+
+    def ipv6_options(self, profile, ctx):
+        # A JVM connects over IPv4 first whatever the network offers, unless told otherwise: the build JVM of Maven
+        # and Gradle then downloads over the network's IPv6 egress
+        return {name: IPV6_JVM_OPTION for name in ("MAVEN_OPTS", "GRADLE_OPTS")}
 
     def test_fragment(self, profile, selection, ctx):
         options = profile.options

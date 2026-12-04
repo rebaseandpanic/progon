@@ -273,6 +273,48 @@ class ScriptCase(unittest.TestCase):
         return result.returncode, stages
 
 
+class Ipv6Adapter(FakeAdapter):
+    """Asks for words appended on a network with IPv6; records what a prepare step and the test stage see."""
+
+    def ipv6_options(self, profile, ctx):
+        return {"TOOL_OPTS": "-Dprefer=v6", "OTHER_OPTS": "-x 'y'"}
+
+    def test_fragment(self, profile, selection, ctx):
+        return "\n".join(['mkdir -p "%s"' % ctx.report_dir,
+                          'printf "%%s|%%s" "${TOOL_OPTS-unset}" "${OTHER_OPTS-unset}" > "%s/opts.txt"' % ctx.report_dir,
+                          "printf '0\\n' > \"%s\"" % ctx.exit_file])
+
+
+class Ipv6OptionsTest(ScriptCase):
+    def seen(self, network_ipv6, profile_env=None):
+        profile = Profile()
+        profile.env = dict(profile.env, **(profile_env or {}))
+        profile.prepare = ['printf "%s" "${TOOL_OPTS-unset}" > opts.txt']
+        env = {k: v for k, v in os.environ.items() if k not in ("TOOL_OPTS", "OTHER_OPTS", "PROGON_NETWORK_IPV6")}
+        if network_ipv6 is not None:
+            env["PROGON_NETWORK_IPV6"] = network_ipv6
+        code, _ = self.run_script(profile, Ipv6Adapter(0), env=env)
+        self.assertEqual(code, 0, self.stderr)
+        prepared = (self.root / "repo" / "sub" / "opts.txt").read_text()
+        tested = (self.root / "results" / "fake" / "opts.txt").read_text()
+        self.assertEqual(prepared, tested.split("|")[0])  # every stage, preparation too
+        return tested
+
+    def test_on_a_network_with_ipv6_the_words_are_set(self):
+        self.assertEqual(self.seen("1"), "-Dprefer=v6|-x 'y'")
+
+    def test_appended_to_the_profile_s_value_never_in_its_place(self):
+        self.assertEqual(self.seen("1", {"TOOL_OPTS": "-Xmx1g -Da=b"}), "-Xmx1g -Da=b -Dprefer=v6|-x 'y'")
+
+    def test_without_it_nothing_is_set_and_the_profile_s_value_stays(self):
+        self.assertEqual(self.seen(None), "unset|unset")
+        self.assertEqual(self.seen("0", {"TOOL_OPTS": "-Xmx1g"}), "-Xmx1g|unset")
+
+    def test_an_adapter_without_options_adds_no_line(self):
+        text = generate(Profile(), FakeAdapter(0), {}, "demo-unit-20260101-000000-abcd", "fake", paths=self.paths)
+        self.assertNotIn("PROGON_NETWORK_IPV6", text)
+
+
 class BoundedTest(unittest.TestCase):
     @unittest.skipUnless(os.path.isdir("/proc/self"), "the watchdog's end is read from /proc")
     def test_a_command_that_ends_at_once_retires_its_watchdog_every_time(self):

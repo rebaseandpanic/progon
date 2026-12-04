@@ -36,6 +36,7 @@ class Context:
     broker: Any = field(default_factory=lambda: LazyModule("progon_server.broker"))
     preparation: Any = field(default_factory=lambda: LazyModule("progon_server.preparation"))
     spawn_gc: Any = None  # starts the detached gc pass of `acquire`; None: release.spawn_gc
+    ipv6_route: Callable[[], bool] = admission.ipv6_default_route  # whether the host has an IPv6 default route
 
     def now(self):
         return self.clock()

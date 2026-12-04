@@ -117,12 +117,31 @@ cpu_floor = 0.5
 # such a run is refused with buildkit_unavailable. Pulled when absent. Pin a tag.
 # buildkit_image = "moby/buildkit:v0.35.1-rootless"
 
+# Optional: grant networks with IPv6 egress (true/false, default false). The daemon gives
+# each a ULA /64 and NAT66 (Docker 27 and later with ip6tables on, its default); runs of
+# JVM tools then download over IPv6 (a registry that rate-limits the host's IPv4 address).
+# Only on a host with an IPv6 default route: without one it changes nothing (`status`
+# answers network_ipv6: "unavailable"). Check below before you turn it on.
+# run_network_ipv6 = true
+
 # What admission keeps free for the host itself: room = measured free - reserve (all >= 0).
 [reserve]
 cpu = 2            # CPUs (a number)
 memory_mib = 4096  # MiB of memory
 disk_mib = 5120    # MiB on the filesystem of the root
 ```
+
+Before `run_network_ipv6 = true`, check IPv6 egress from a network of your own (checked
+with Docker 29.9.1; remove the network afterwards):
+
+```sh
+docker network create --ipv6 v6check
+docker run --rm --network v6check <an image with curl> curl -6 -sS -o /dev/null -w '%{http_code}\n' https://repo.maven.apache.org/maven2/
+docker network rm v6check
+```
+
+`200` means the network gets a ULA subnet and NAT66 egress; then `progon-server status`
+answers `"network_ipv6": "on"`. The daemon's `daemon.json` is not changed for it.
 
 Runs with `nuget_cache = true` start with a copy of the shared NuGet cache `ROOT/cache/nuget`
 (packages whose `.nupkg` matches its `.nupkg.sha512`). Nothing a run restores goes back into it:

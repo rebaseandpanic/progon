@@ -27,6 +27,16 @@ STARTED_STATES = ("running", "exited")
 # Optional capabilities announced in every `acquire` reply (protocol §3): `export_paths`, the `start` key whose files
 # the `results` archive carries under `.progon-export/`.
 FEATURES = ("export_paths", "token_stdin")
+NETWORK_IPV6 = "network_ipv6"  # named only while grant networks get IPv6 (`run_network_ipv6` on a host with a route)
+
+
+def _network_ipv6(ctx):
+    from .runs import network_ipv6  # runs imports this module
+    return network_ipv6(ctx)
+
+
+def features(ctx):
+    return list(FEATURES) + ([NETWORK_IPV6] if _network_ipv6(ctx) == "on" else [])
 
 
 # ---- helpers ----------------------------------------------------------------
@@ -153,7 +163,7 @@ def _replay(ctx, grant, fingerprint):
             raise terminal_error(fresh)
         fresh["token_hash"] = sha256_hex(token)
         record(ctx, fresh, "acquire_replayed")
-        result = _acquire_result(fresh, token)
+        result = _acquire_result(ctx, fresh, token)
     result["replayed"] = True
     return result
 
@@ -222,16 +232,16 @@ def _make(ctx, gid, owner, project, task, requested, key_hash, fingerprint):
     record(ctx, grant, "acquired")
     store.make_grant_files(ctx.root, gid)
     store.write_grant(ctx.root, grant)
-    result = _acquire_result(grant, token)
+    result = _acquire_result(ctx, grant, token)
     result["replayed"] = False
     return result
 
 
-def _acquire_result(grant, token):
+def _acquire_result(ctx, grant, token):
     # `features` names the optional protocol capabilities of this server (protocol §3), so a client knows before
     # `start` whether a key it would send is understood; a server without the field has none of them.
     return {"grant_id": grant["grant_id"], "token": token, "workdir": grant["workdir"],
-            "activation_deadline": grant["activation_deadline"], "features": list(FEATURES)}
+            "activation_deadline": grant["activation_deadline"], "features": features(ctx)}
 
 
 # ---- authentication, reconcile, deadlines ---------------------------------------
@@ -374,7 +384,8 @@ def status(ctx, owner):
     } for g in live if g["owner"] == owner]
     return {"room": admission.room(sample, grants, ctx.config.reserve, ctx.now(), ctx.config.cpu_floor),
             "capacity": admission.static_capacity(sample, ctx.config.reserve),
-            "active_grants": len(live), "own": own, "draining": drain.public(drain.current(ctx.root))}
+            "active_grants": len(live), "own": own, "draining": drain.public(drain.current(ctx.root)),
+            "network_ipv6": _network_ipv6(ctx)}
 
 
 def diagnostics(ctx, gid, token):

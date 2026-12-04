@@ -120,6 +120,31 @@ def _meminfo():
     return values
 
 
+RTF_UP = 0x0001
+RTF_REJECT = 0x0200
+
+
+def ipv6_default_route(path="/proc/net/ipv6_route"):
+    """Whether the host has a usable IPv6 default route: `::/0` up, not a reject route, through a device other than
+    the loopback (a host without IPv6 egress has only the kernel's reject routes on `lo`)."""
+    try:
+        with open(path) as handle:
+            lines = handle.read().splitlines()
+    except OSError:
+        return False
+    for line in lines:
+        fields = line.split()
+        if len(fields) < 10 or fields[0] != "0" * 32 or fields[1] != "00" or fields[9] == "lo":
+            continue
+        try:
+            flags = int(fields[8], 16)
+        except ValueError:
+            continue
+        if flags & RTF_UP and not flags & RTF_REJECT:
+            return True
+    return False
+
+
 def _container_cgroup(ctx, cid, timeout):
     """cgroup v2 directory of a running container, None if it does not run, "unknown" when Docker does not say within
     `timeout` seconds or the cgroup cannot be read."""

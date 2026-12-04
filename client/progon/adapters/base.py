@@ -216,6 +216,12 @@ class Adapter:
         """Extra environment for every runner stage."""
         return {}
 
+    def ipv6_options(self, profile, ctx):
+        """{variable: words} appended to the variable (after the profile's own value) for every stage when the grant
+        network has IPv6 egress (the server sets PROGON_NETWORK_IPV6=1, protocol §3): for tools that otherwise prefer
+        IPv4 over the network's ULA source address."""
+        return {}
+
     def preparation(self, profile, ctx):
         """Shell commands the adapter needs before the profile's own preparation."""
         return []

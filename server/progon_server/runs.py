@@ -541,7 +541,7 @@ def parse_spec(grant, text):
     environment = spec.get("environment", {})
     if not isinstance(environment, dict):
         raise ProgonError("invalid_spec", "environment must be an object", {"field": "environment"})
-    reserved = {"HOME", "PROGON_GRANT_ID", "PROGON_SHARED_GID"}
+    reserved = {"HOME", "PROGON_GRANT_ID", "PROGON_SHARED_GID", IPV6_ENV}
     if flags["broker"]:
         reserved.add("DOCKER_HOST")
     if flags["nuget_cache"]:
@@ -750,6 +750,14 @@ def _check_budget(ctx, grant, spec):
         })
 
 
+def network_ipv6(ctx):
+    """`on`, `off`, or `unavailable` (`run_network_ipv6` set on a host without an IPv6 default route: grant networks
+    are then IPv4 only, as with the key off, and acquire names no `network_ipv6` feature)."""
+    if not ctx.config.run_network_ipv6:
+        return "off"
+    return "on" if ctx.ipv6_route() else "unavailable"
+
+
 def _ensure_network(ctx, grant):
     name = store.network_name(grant["grant_id"])
     info = ctx.docker.inspect_network(name)
@@ -758,12 +766,22 @@ def _ensure_network(ctx, grant):
         if found.get(grants.LABEL_GRANT) != grant["grant_id"] or found.get(grants.LABEL_OWNER) != grant["owner"]:
             raise ProgonError("ownership_mismatch", "grant network exists with foreign labels", {"network": name})
         ident = info.get("Id") or name
+        grant["network_ipv6"] = bool(info.get("EnableIPv6"))
     else:
-        ident = ctx.docker.create_network(name, labels(grant))
-        grants.record(ctx, grant, "network_created", name)
+        mode = network_ipv6(ctx)
+        if mode == "unavailable":
+            grants.record(ctx, grant, "network_ipv6_unavailable",
+                          "run_network_ipv6 is set, but the host has no IPv6 default route: the network is IPv4 only")
+        ident = ctx.docker.create_network(name, labels(grant), ipv6=mode == "on")
+        grant["network_ipv6"] = mode == "on"
+        grants.record(ctx, grant, "network_created", name + (" (IPv6)" if mode == "on" else ""))
     if ident not in grant["networks"]:
         grant["networks"].append(ident)
     return name
+
+
+# Set in the run container when its grant network has IPv6 (`run_network_ipv6`, protocol §3 `start`).
+IPV6_ENV = "PROGON_NETWORK_IPV6"
 
 
 def labels(grant):
@@ -826,6 +844,9 @@ def container_arguments(ctx, grant, spec, image_info, tools, buildkit_address=No
         "--env", "PROGON_GRANT_ID=" + grant["grant_id"],
         "--env", "PROGON_SHARED_GID=%d" % shared_gid,
     ]
+    if network != "none" and grant.get("network_ipv6"):
+        # the runner's own tools that prefer IPv4 over a ULA source (a JVM) are told the network has IPv6 egress
+        arguments += ["--env", IPV6_ENV + "=1"]
     if (grant.get("secret") or {}).get("kind") == "netrc":
         arguments += ["--mount", "type=bind,src=%s,dst=%s/.netrc,readonly" % (workdir / "home" / ".netrc",
                                                                              HOME_IN_CONTAINER)]

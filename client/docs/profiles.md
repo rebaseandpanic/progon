@@ -963,6 +963,9 @@ How it runs:
   keeps the project's policy, and a filter of the project's own that matches nothing fails its run as the project
   wants. The project's own test configuration (filters, system properties, retry plugins) stays as it is.
   `GRADLE_USER_HOME` is in the run's scratch directory.
+- On a grant network with IPv6 egress (a server with `run_network_ipv6`, server install.md §3) `MAVEN_OPTS` and
+  `GRADLE_OPTS` get `-Djava.net.preferIPv6Addresses=true` after the profile's own value, so the build JVM downloads over
+  IPv6 (a JVM takes IPv4 first otherwise); elsewhere they stay as the profile sets them.
 - Maven: `-B -fae -Dmaven.test.failure.ignore=true`, with the local repository (`-Dmaven.repo.local`, and `MAVEN_ARGS`
   for every other mvn of the run, a prepare step's) and `MAVEN_USER_HOME` in the run's scratch directory: a failed test
   stops neither the build's later phases (Failsafe) nor the other modules; the verdict comes from the reports.

@@ -259,9 +259,9 @@ class FakeDocker:
                 return dict(info)
         return None
 
-    def create_network(self, name, labels):
+    def create_network(self, name, labels, ipv6=False):
         nid = secrets.token_hex(32)
-        self.networks[nid] = {"Id": nid, "Name": name, "Labels": dict(labels)}
+        self.networks[nid] = {"Id": nid, "Name": name, "Labels": dict(labels), "EnableIPv6": ipv6}
         return nid
 
     def remove_network(self, ref):
@@ -405,6 +405,7 @@ class Site:
         # acquire's detached gc pass: run in place by default, so a test sees its effect at once; a test of the
         # detachment sets `spawned` to a list and the pass is only recorded there
         self.spawned = None
+        self.ipv6_route = True  # whether the host has an IPv6 default route (`run_network_ipv6`)
 
     def spawn_gc(self, ctx):
         if self.spawned is not None:
@@ -417,7 +418,7 @@ class Site:
     def context(self, root, site_config):
         return Context(root=root, config=site_config, docker=self.docker, clock=self.clock,
                        sampler=lambda ctx, grants: self.sample, broker=self.broker, preparation=self.preparation,
-                       spawn_gc=self.spawn_gc)
+                       spawn_gc=self.spawn_gc, ipv6_route=lambda: self.ipv6_route)
 
     def call(self, command, *arguments, stdin=b"", protocol="1"):
         """(exit code, parsed JSON document or None, raw stdout bytes)."""

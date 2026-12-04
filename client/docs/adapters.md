@@ -30,6 +30,7 @@ live polling, the summary, `progon show`, exit codes. The result model is
 | `describe_selection(selection)` | for output | a short text |
 | `snapshot_extras(profile, selection, src)` | after the snapshot is complete, before the script; optional | `{name: bytes}` added to `/work/repo/.progon-run/`; may note in `selection` what the fragment needs; raise `UsageError` when a file cannot be made |
 | `environment(profile, ctx)` | script generation | extra environment for every stage |
+| `ipv6_options(profile, ctx)` | script generation; optional | `{variable: words}` appended (after a space, to the profile's own value) to each variable for every stage when the grant network has IPv6 egress (the server sets `PROGON_NETWORK_IPV6=1`, server protocol §3), for a tool that otherwise connects over IPv4 first; default none |
 | `preparation(profile, ctx)` | script generation | shell commands before the profile's own `prepare` |
 | `state_files(profile)` | run preparation, script generation | the entries that hold the tool's incremental state between `--full --baseline` runs: plain file names, or plain directory names ending in `/` (`mutants.out/`); `[]` (default) for none |
 | `prune_state(name, path)` | run preparation, on the run's copy of a restored entry | drop every kept result other than Killed and Timeout, so those mutants are tested again; returns how many were dropped (`mutation.prune_json`, `prune_mte_report` for a mutation-testing-elements file); default 0 |

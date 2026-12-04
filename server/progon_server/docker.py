@@ -227,8 +227,8 @@ class Docker:
     def inspect_network(self, ref):
         return self._inspect(["network", "inspect", ref])
 
-    def create_network(self, name, labels):
-        args = ["network", "create"]
+    def create_network(self, name, labels, ipv6=False):
+        args = ["network", "create", *(["--ipv6"] if ipv6 else [])]
         for key, value in labels.items():
             args += ["--label", "%s=%s" % (key, value)]
         args.append(name)

@@ -42,6 +42,9 @@ class Config:
     cpu_floor: float = 0.5
     # Optional: the image of the per-grant BuildKit daemon (protocol §6). Absent: runner specs with `buildkit` are refused.
     buildkit_image: str | None = None
+    # Optional: grant networks with IPv6 (a ULA subnet of the daemon's, NAT66 egress) on a host with an IPv6 default
+    # route (protocol §2)
+    run_network_ipv6: bool = False
     # The whole parsed document: other components (broker, gateway) read their own keys.
     raw: dict = field(default_factory=dict, compare=False)
 
@@ -94,6 +97,7 @@ def parse(document, path="server.toml"):
         image_check_seconds=_integer(document, "image_check_seconds", path, minimum=0),
         cpu_floor=_number(document, "cpu_floor", path, minimum=0, maximum=1),
         buildkit_image=_string(document, "buildkit_image", path) if "buildkit_image" in document else None,
+        run_network_ipv6=_boolean(document, "run_network_ipv6", path) if "run_network_ipv6" in document else False,
         raw=document,
     )
 
@@ -120,6 +124,13 @@ def _number(table, key, path, prefix="", minimum=None, maximum=None):
         bound = "a number >= %s" % minimum if maximum is None else "a number from %s to %s" % (minimum, maximum)
         raise _invalid(path, prefix + key, "must be " + bound)
     return float(value)
+
+
+def _boolean(table, key, path, prefix=""):
+    value = _value(table, key, path, prefix)
+    if not isinstance(value, bool):
+        raise _invalid(path, prefix + key, "must be true or false")
+    return value
 
 
 def _string(table, key, path, prefix=""):

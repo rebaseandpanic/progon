@@ -1120,5 +1120,13 @@ class StopTest(unittest.TestCase):
                          (["before_the_stop"], ["./core/build/test-results/test/TEST-new.xml"]))
 
 
+class Ipv6OptionsTest(unittest.TestCase):
+    def test_maven_and_gradle_jvms_prefer_ipv6_on_a_network_with_it(self):
+        from progon.adapters import jvm
+        options = jvm.JvmAdapter().ipv6_options(None, None)
+        self.assertEqual(options, {"MAVEN_OPTS": "-Djava.net.preferIPv6Addresses=true",
+                                   "GRADLE_OPTS": "-Djava.net.preferIPv6Addresses=true"})
+
+
 if __name__ == "__main__":
     unittest.main()
