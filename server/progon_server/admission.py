@@ -156,19 +156,25 @@ def in_startup_window(grant, now):
     return started is None or now - started < STARTUP_WINDOW_SECONDS
 
 
+def floored(grant, now, cpu_floor):
+    """Whether the grant keeps a CPU floor: a run going on (`running`) past its startup window, with a floor. A grant
+    whose run has exited takes no more CPU, one not started yet is in its startup window."""
+    return grant["state"] == "running" and not in_startup_window(grant, now) and cpu_floor > 0
+
+
 def usage_counts(grant, now, cpu_floor):
-    """Whether room() reads the grant's measured usage: a live grant in its startup window, or past it with a floor."""
+    """Whether room() reads the grant's measured usage: a live grant in its startup window, or one with a floor."""
     if grant["state"] in store.TERMINAL_STATES:
         return False
-    return in_startup_window(grant, now) or cpu_floor > 0
+    return in_startup_window(grant, now) or floored(grant, now, cpu_floor)
 
 
 def room(sample, grants, reserve, now, cpu_floor):
     """Free room per resource after reserves, startup debt, the CPU floor of grants past it and unused disk budgets.
 
-    A grant in its startup window owes its whole budget less what it measurably uses; past it, `cpu_floor` of its
-    granted CPU less what it measurably uses (an unknown usage counts as none), so it counts with
-    max(measured, granted × cpu_floor)."""
+    A grant in its startup window owes its whole budget less what it measurably uses; a running one past it,
+    `cpu_floor` of its granted CPU less what it measurably uses (an unknown usage counts as none), so it counts with
+    max(measured, granted × cpu_floor); an exited one, no CPU."""
     cpu_debt = 0.0
     memory_debt = 0.0
     disk_claim = 0.0
@@ -180,7 +186,7 @@ def room(sample, grants, reserve, now, cpu_floor):
         if in_startup_window(grant, now):
             cpu_debt += max(0.0, grant["cpu"] - (usage["cpu"] if usage else 0.0))
             memory_debt += max(0.0, grant["memory_mib"] - (usage["memory_mib"] if usage else 0.0))
-        else:
+        elif floored(grant, now, cpu_floor):
             cpu_debt += max(0.0, grant["cpu"] * cpu_floor - (usage["cpu"] if usage else 0.0))
         disk_claim += max(0.0, grant["disk_mib"] - sample.workdir_mib.get(gid, 0.0))
     return {
