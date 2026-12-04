@@ -590,6 +590,66 @@ class SshTransportTest(unittest.TestCase):
         self.assertEqual(load_environment(str(script))["PROGON_TEST_AGENT"], "sock-1")
 
 
+class TokenStdinTest(unittest.TestCase):
+    """The grant token on stdin for a server that names `token_stdin` in acquire (protocol §3); `--token` otherwise."""
+
+    TOKEN = "tok-SECRET-1"
+
+    def grant(self, features):
+        transport = FakeTransport({("h1", command): ok(files=1, bytes=6) for command in
+                                   ("upload", "start", "diagnostics", "release", "image", "secret")})
+        reply = {"grant_id": "g-1", "token": self.TOKEN, "features": features}
+        return Grant(Server(transport, "h1", ROOT, "vm1"), "g-1", self.TOKEN, reply), transport
+
+    def test_with_the_feature_the_token_is_never_on_the_command_line(self):
+        grant, transport = self.grant(["export_paths", "token_stdin"])
+        archive_file = io.BytesIO(b"tar bytes")
+        grant.upload(archive_file)
+        grant.start({"cpu": 2})
+        grant.diagnostics()
+        grant.secret("netrc", b"machine x")
+        for _, argv, data in transport.calls:
+            with self.subTest(command=argv[2]):
+                self.assertNotIn(self.TOKEN, " ".join(argv))
+                self.assertEqual(argv[5:8], ["--grant", "g-1", "--token-stdin"])
+                self.assertTrue(data.startswith(self.TOKEN.encode() + b"\n"), data)
+        bodies = {argv[2]: data[len(self.TOKEN) + 1:] for _, argv, data in transport.calls}
+        self.assertEqual((bodies["upload"], bodies["start"], bodies["diagnostics"], bodies["secret"]),
+                         (b"tar bytes", b'{"cpu": 2}', b"", b"machine x"))
+
+    def test_without_the_feature_the_token_stays_an_argument(self):
+        for features in (None, ["export_paths"]):
+            with self.subTest(features=features):
+                grant, transport = self.grant(features)
+                grant.diagnostics()
+                grant.start({"cpu": 2})
+                (_, diagnostics, data), (_, start, body) = transport.calls
+                self.assertEqual(diagnostics[5:9], ["--grant", "g-1", "--token", self.TOKEN])
+                self.assertIsNone(data)
+                self.assertEqual(body, b'{"cpu": 2}')
+
+    def test_a_grant_of_a_release_debt_uses_token(self):
+        transport = FakeTransport({("h1", "release"): ok(state="released")})
+        Grant(Server(transport, "h1", ROOT, "vm1"), "g-1", self.TOKEN).release()
+        self.assertIn("--token", transport.calls[0][1])
+
+    def test_the_real_transport_feeds_the_token_line_then_the_file(self):
+        if not shutil.which("sh") or not shutil.which("cat"):
+            self.skipTest("sh is not installed")
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        fake = directory / "ssh"
+        fake.write_text("#!/bin/sh\ncat\n")
+        fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
+        env = dict(os.environ, PATH="%s%s%s" % (directory, os.pathsep, os.environ.get("PATH", "")))
+        payload = directory / "archive.tar.gz"
+        payload.write_bytes(os.urandom(300 * 1024))  # more than a pipe's buffer
+        with open(payload, "rb") as handle:
+            code, out, _ = SshTransport(env).run("user@h1", ["python3", "x.pyz", "upload"],
+                                                 stdin=server.Prefixed(b"tok\n", handle), timeout=30)
+        self.assertEqual((code, out), (0, b"tok\n" + payload.read_bytes()))
+
+
 class ArchiveTest(unittest.TestCase):
     def setUp(self):
         self.directory = Path(tempfile.mkdtemp())

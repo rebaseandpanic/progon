@@ -26,7 +26,7 @@ WAITING_STATES = ("offered",)
 STARTED_STATES = ("running", "exited")
 # Optional capabilities announced in every `acquire` reply (protocol §3): `export_paths`, the `start` key whose files
 # the `results` archive carries under `.progon-export/`.
-FEATURES = ("export_paths",)
+FEATURES = ("export_paths", "token_stdin")
 
 
 # ---- helpers ----------------------------------------------------------------

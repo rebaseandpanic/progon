@@ -52,6 +52,10 @@ trusted users, not a determined attacker with a shell on the VM.
   (`server/progon_server/broker/policy.py`). The broker's socket is mode 0660,
   of the server's uid and primary group, so other users of the VM cannot
   drive a grant's broker (`server/progon_server/broker/serve.py`).
+- **Grant token.** A client sends the grant token on the first line of the
+  command's stdin to a server that takes it (`token_stdin`, protocol §3), never
+  on the command line, which other users of the VM can read in `/proc`; with an
+  older server it is still `--token` (`client/progon/server.py`).
 - **Shared NuGet cache.** A run with `nuget_cache` starts from a copy of the
   VM's shared cache, which only the operator fills; nothing a run restores is
   copied back, since the run could plant any package under any version there.

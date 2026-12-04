@@ -21,7 +21,9 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, wait as wait_futures
 
@@ -183,6 +185,32 @@ def scp_host(host):
     return "%s%s%s" % (user, sep, address)
 
 
+TOKEN_STDIN = "token_stdin"  # the feature of a server that reads the grant token from stdin (protocol §3)
+
+
+class Prefixed:
+    """A command's binary input: `prefix` (the grant token's line), then what `file` holds."""
+
+    def __init__(self, prefix, file):
+        self.prefix = prefix
+        self.file = file
+
+    def read(self, size=-1):
+        """All of it (prefix and file), for a caller that takes input as bytes."""
+        prefix, self.prefix = self.prefix, b""
+        return prefix + self.file.read(size)
+
+
+def _feed(prefix, file, fd):
+    """Write `prefix`, then `file`, into the pipe `fd` and close it; a reader that went away ends it quietly."""
+    try:
+        with os.fdopen(fd, "wb") as pipe:
+            pipe.write(prefix)
+            shutil.copyfileobj(file, pipe)
+    except (OSError, ValueError):  # ValueError: the caller closed the file once the call was over
+        pass
+
+
 class SshTransport:
     """Runs a command on a host with ssh, and copies a file from it with scp."""
 
@@ -192,7 +220,7 @@ class SshTransport:
     def run(self, host, argv, stdin=None, stdout=None, timeout=60, interrupt=None):
         """(exit code, stdout bytes, stderr bytes) of `argv` on `host`.
 
-        `stdin` is bytes or a binary file; with `stdout` (a binary file) the
+        `stdin` is bytes, a binary file or a Prefixed one (fed through a pipe); with `stdout` (a binary file) the
         output goes there and the returned stdout is empty. `interrupt()`
         returning true kills the call and raises Interrupted. A call past
         `timeout` raises subprocess.TimeoutExpired.
@@ -200,17 +228,32 @@ class SshTransport:
         command = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=%d" % CONNECT_TIMEOUT, host,
                    " ".join(shlex.quote(a) for a in argv)]
         data = stdin if isinstance(stdin, bytes) else None
+        feeder = None
+        if isinstance(stdin, Prefixed):
+            read_end, write_end = os.pipe()
+            feeder = threading.Thread(target=_feed, args=(stdin.prefix, stdin.file, write_end), daemon=True)
+            stdin = read_end
         try:
-            process = subprocess.Popen(command, env=self.env,
-                                       stdin=subprocess.PIPE if data is not None else (stdin or subprocess.DEVNULL),
-                                       stdout=stdout or subprocess.PIPE, stderr=subprocess.PIPE)
-        except OSError as exc:
-            raise ProgonError("config", "cannot run ssh: %s; progon needs ssh and scp on PATH"
-                                        % (exc.strerror or exc)) from None
+            try:
+                process = subprocess.Popen(command, env=self.env,
+                                           stdin=subprocess.PIPE if data is not None else (stdin or subprocess.DEVNULL),
+                                           stdout=stdout or subprocess.PIPE, stderr=subprocess.PIPE)
+            except OSError as exc:
+                if feeder is not None:
+                    os.close(write_end)
+                raise ProgonError("config", "cannot run ssh: %s; progon needs ssh and scp on PATH"
+                                            % (exc.strerror or exc)) from None
+        finally:
+            if feeder is not None:
+                os.close(read_end)  # ssh holds its own copy
+        if feeder is not None:
+            feeder.start()
         deadline = time.monotonic() + timeout
         while True:
             try:
                 out, err = process.communicate(input=data, timeout=1)
+                if feeder is not None:
+                    feeder.join(timeout=5)  # ssh read all of its input: the feeder is at its end
                 return process.returncode, out or b"", err or b""
             except subprocess.TimeoutExpired:
                 data = None  # communicate() keeps feeding the input given first; a retry must not pass it again
@@ -366,7 +409,16 @@ class Grant:
         self.debt = None  # its release debt (progon.debts), while it has one
 
     def _call(self, command, args=(), **kwargs):
-        reply = self.server.call(command, ["--grant", self.grant_id, "--token", self.token, *args], **kwargs)
+        if TOKEN_STDIN in (self.reply.get("features") or ()):
+            # the token on the first line of stdin, never on the command line other users of the VM can read
+            line = self.token.encode() + b"\n"
+            given = kwargs.get("stdin")
+            kwargs["stdin"] = (line if given is None else line + given if isinstance(given, bytes)
+                               else Prefixed(line, given))
+            credential = ["--grant", self.grant_id, "--token-stdin"]
+        else:
+            credential = ["--grant", self.grant_id, "--token", self.token]
+        reply = self.server.call(command, [*credential, *args], **kwargs)
         if self.observer is not None:
             try:
                 self.observer(command, reply if isinstance(reply, dict) else {})

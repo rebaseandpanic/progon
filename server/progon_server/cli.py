@@ -34,7 +34,9 @@ def build_parser():
     common.add_argument("--root", help="site root (default: parent of the directory holding the server)")
     credential = _Parser(add_help=False)
     credential.add_argument("--grant", required=True)
-    credential.add_argument("--token", required=True)
+    credential.add_argument("--token")
+    credential.add_argument("--token-stdin", action="store_true",
+                            help="the token is the first line of stdin, before the command's own input")
 
     parser = _Parser(prog="progon-server")
     commands = parser.add_subparsers(dest="command", required=True, parser_class=_Parser)
@@ -82,6 +84,8 @@ def build_parser():
                                           help="release a grant: with its --token, or as the operator --force --reason")
     release_command.add_argument("--grant", required=True)
     release_command.add_argument("--token")
+    release_command.add_argument("--token-stdin", action="store_true",
+                                 help="the token is the first line of stdin")
     release_command.add_argument("--force", action="store_true",
                                  help="operator: release the grant without its token (its event log keeps --reason)")
     release_command.add_argument("--reason", help="with --force: why (1..%d characters)" % release.REASON_LIMIT)
@@ -126,6 +130,28 @@ def default_context(root, site_config):
     return Context(root=root, config=site_config)
 
 
+TOKEN_LINE_LIMIT = 256  # bytes of the first line of stdin that `--token-stdin` reads, its newline included
+
+
+def _token(args, stdin):
+    """The grant token: `--token T`, or with `--token-stdin` the first line of stdin (the command's own input
+    follows it), so it is never on a command line other users of the VM can read. None only for `release --force`."""
+    if not getattr(args, "token_stdin", False):
+        if args.token is None and not getattr(args, "force", False):
+            raise ProgonError("invalid_arguments", "the command needs --token or --token-stdin", {"field": "token"})
+        return args.token
+    if args.token is not None:
+        raise ProgonError("invalid_arguments", "--token and --token-stdin exclude each other", {"field": "token"})
+    line = stdin.readline(TOKEN_LINE_LIMIT)
+    if not line.endswith(b"\n") or not line.strip():
+        raise ProgonError("invalid_arguments", "--token-stdin needs the token on the first line of stdin",
+                          {"field": "token"})
+    try:
+        return line[:-1].decode("ascii")
+    except UnicodeDecodeError:
+        raise ProgonError("invalid_arguments", "the token is not ASCII", {"field": "token"}) from None
+
+
 def _setup_commands(stdin):
     """The `run` list of the JSON document on stdin (`{"run": ["cmd", ...]}`) of `image --setup`."""
     try:
@@ -156,7 +182,7 @@ def dispatch(ctx, args, stdin, stdout):
     if command == "acquire":
         return grants.acquire(ctx, args.owner, args.request_key, args.project, args.task,
                               args.cpu, args.memory_mib, args.disk_mib)
-    gid, token = args.grant, args.token
+    gid, token = args.grant, _token(args, stdin)
     if command == "image":
         if args.setup:
             return runs.image(ctx, gid, token, args.image, setup=_setup_commands(stdin), network=args.network)
