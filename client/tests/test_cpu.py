@@ -289,10 +289,11 @@ def measured(throttled_share, host_pressure, pressure=0.1, seconds=600, periods=
 
 def hint(line):
     """(cause, percentages) of a `cpu:` hint, its cause told by a part of its words: `limit` (the run's own CPU
-    limit), `vm` (a saturated VM); the wording itself is the summary's, not the test's."""
+    limit), `vm` (a saturated VM), `wait` (the run's own tasks waiting for a core); the wording itself is the summary's, not the test's."""
     if not line.startswith("cpu: "):
         raise AssertionError("not a cpu hint: %r" % line)
-    cause = "vm" if "VM was" in line else "limit" if "own CPU limit in" in line else "?"
+    cause = ("vm" if "VM was" in line else "limit" if "own CPU limit in" in line
+             else "wait" if "waited for a core" in line else "?")
     return cause, [int(number) for number in re.findall(r"(\d+)%", line)]
 
 
@@ -308,6 +309,7 @@ def hints(lines):
 
 LIMIT = "limit"
 VM = "vm"
+WAIT = "wait"
 
 
 class SummaryTest(unittest.TestCase):
@@ -336,11 +338,14 @@ class SummaryTest(unittest.TestCase):
         self.assertLine(measured(1.0, 0.1, seconds=10, periods=99))
         self.assertLine(measured(1.0, 0.1, seconds=10, periods=100), LIMIT, 100)
 
-    def test_a_saturated_vm_needs_the_run_s_own_tasks_waiting_below_its_limit(self):
+    def test_a_saturated_vm_needs_the_run_s_own_tasks_waiting_below_its_limit_and_the_vm_s_own(self):
         self.assertLine(measured(0.1, 0.4, pressure=0.4), VM, 40, 40)
-        self.assertLine(measured(0.1, None, pressure=0.3), VM, 30)
+        self.assertLine(measured(0.1, 0.26, pressure=0.26), VM, 26, 26)
         self.assertLine(measured(0.1, 0.25, pressure=0.25))
-        self.assertLine(measured(0.1, 0.1, pressure=0.26), VM, 26, 10)
+        # the run waited, the VM is not known to be busy: the run's own waiting, no word of the VM's load
+        self.assertLine(measured(0.1, 0.1, pressure=0.26), WAIT, 26, 10)
+        self.assertLine(measured(0.1, 0.25, pressure=0.26), WAIT, 26, 25)
+        self.assertLine(measured(0.1, None, pressure=0.3), WAIT, 30)
         # the VM's pressure alone says nothing of this run: another load, a test waiting for a service
         self.assertLine(measured(0.1, 0.9, pressure=0.0))
         self.assertLine(measured(0.1, 0.9, pressure=None))

@@ -493,10 +493,11 @@ def runner_cpu_text(runner_cpu):
 def cpu_line(report):
     """One line, or None: for a run that timed out or failed, the CPU as a likely cause, read over the stage that timed
     out (else the tests) and only when the journal has that stage. The run's own CPU limit when it was held in more than THROTTLED_WARN percent of its periods,
-    over a span long enough to say so (cpu.MIN_PRESSURE_SECONDS, cpu.MIN_DIAGNOSIS_PERIODS); else a saturated VM when
-    the run, known not to be at its own limit, had its tasks wait for a core more than PRESSURE_WARN percent of the
-    time. The VM's pressure alone is no evidence about this run (another VM's load, a test waiting for a service):
-    `show --infra` has it."""
+    over a span long enough to say so (cpu.MIN_PRESSURE_SECONDS, cpu.MIN_DIAGNOSIS_PERIODS); else, when the run, known
+    not to be at its own limit, had its tasks wait for a core more than PRESSURE_WARN percent of the time, that wait:
+    as a saturated VM when the VM's tasks waited more than PRESSURE_WARN percent too, else as the run's own. The VM's
+    pressure alone is no evidence about this run (another load, a test waiting for a service): `show --infra` has
+    it."""
     from . import cpu
     runner_cpu = report["meta"].get("runner_cpu")
     exit_code = verdict(report)[0]
@@ -515,11 +516,15 @@ def cpu_line(report):
                 _percent(share))
         return None
     pressure = runner_cpu["pressure"]
-    if pressure is not None and _whole_percent(pressure) > PRESSURE_WARN:
-        host = runner_cpu["host_pressure"]
+    if pressure is None or _whole_percent(pressure) <= PRESSURE_WARN:
+        return None
+    host = runner_cpu["host_pressure"]
+    if host is not None and _whole_percent(host) > PRESSURE_WARN:
         return "cpu: the VM was CPU-saturated: the run's tasks waited for a core %s of the time below its own CPU " \
-               "limit (the VM's: %s)" % (_percent(pressure), _percent(host) if host is not None else "unknown")
-    return None
+               "limit, the VM's %s" % (_percent(pressure), _percent(host))
+    # the run waited, the VM is not known to be busy: its tasks may have shared the cores they had among themselves
+    return "cpu: the run's tasks waited for a core %s of the time below its own CPU limit (the VM's: %s)" % (
+        _percent(pressure), _percent(host) if host is not None else "unknown")
 
 
 def death_line(death):

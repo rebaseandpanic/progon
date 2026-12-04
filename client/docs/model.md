@@ -164,8 +164,11 @@ runner when the journal has no reading of that stage, names nothing):
 
 - `the run hit its own CPU limit in X% of its CPU periods (throttled; cpu in the profile)` when X is more than 25,
   over a span of at least 10 s with at least 100 periods (a few periods held say nothing of the run);
-- else `the VM was CPU-saturated: the run's tasks waited for a core P% of the time below its own CPU limit (the VM's:
-  Q%)` when the run is known not to be at its limit (X at most 25) and P, its own cgroup's pressure, is more than 25.
+- else, when the run is known not to be at its limit (X at most 25) and P, its own cgroup's pressure, is more than
+  25: `the VM was CPU-saturated: the run's tasks waited for a core P% of the time below its own CPU limit, the VM's
+  Q%` when Q, the VM's pressure, is more than 25 too, else `the run's tasks waited for a core P% of the time below
+  its own CPU limit (the VM's: Q%)` (`unknown` without the VM's PSI): the run's tasks may have shared the cores they
+  had among themselves.
 
 The percentages are compared as printed, in whole percent. A run that does not use its whole limit still has some
 throttled periods (a single busy thread at `cpu = 1`: about 15%, with almost no time held), which the first threshold
