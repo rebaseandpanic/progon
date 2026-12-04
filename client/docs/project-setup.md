@@ -299,7 +299,9 @@ profiles`). A mutmut run killed for memory (OOM): set
 `process_isolation = "forkserver"` and `forkserver_warmup = "none"` in the project's mutmut config (`[tool.mutmut]`
 in `pyproject.toml`), and narrow it with `only_mutate` and `pytest_add_cli_args_test_selection`. A mutant killed for
 memory shows as `RuntimeError`, counted in `not measured` (`progon show <run> --errors`). Details: "mutmut,
-memory" in `progon help profiles`. Cosmic Ray reads the project's
+memory" in `progon help profiles`. A mutmut run that dies before `mutmut results` keeps the mutants measured so far
+with mutmut 3.8.1, 3.9.0 or 3.10.0 (progon reads its `.meta`); another version keeps the counter only, with one line
+("mutmut, a run that dies before `mutmut results`" in `progon help profiles`). Cosmic Ray reads the project's
 `cosmic-ray.toml` (`options.config`; targets are module paths that replace `module-path`), tests one mutant at a
 time (divide with `--split`), filters the diff by line with `cr-filter-git` (git in the image) and, in a
 `--full --baseline` run, reuses the kept session's Killed results only while no file, file mode, link, setting,
