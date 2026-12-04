@@ -1204,13 +1204,16 @@ Notes per tool:
   (no source of the file) fingerprints no mutant.
 - Stryker.NET, its JSON report: `results/stryker-net/stryker/reports/<name>.json`, `<name>` the name the config the
   run used gives the reports (`report-file-name`, which Stryker.NET takes from its config only; `mutation-report`
-  without it). The runner keeps a copy of that config as it is after `prepare` (progon's copy, `--config-file` of
-  `args`, else the first of `stryker-config.json`/`.yml`/`.yaml` in `workdir`; up to 1 MiB) in
-  `results/stryker-net/stryker-net-config`, `stryker-net-config.txt` saying which file it is; collect reads the name
-  there as Stryker.NET 5.2.0 does: JSON with comments skipped, the key of the `stryker-config` object only, a
-  `.json` or `.html` extension taken out (`custom.json` names `custom.json`). No other file is read in that report's
-  place. A name progon cannot read (a YAML config, one over 1 MiB, one Stryker.NET would refuse, a run of an earlier
-  progon) leaves the one JSON file there of the mutation-testing-elements schema (an object with `files`; another
+  without it). The runner copies that config as it is after `prepare` (progon's copy, `--config-file` of `args`,
+  else the first of `stryker-config.json`/`.yml`/`.yaml` in `workdir`) to `results/stryker-net/stryker-net-config`,
+  `stryker-net-config.txt` saying which file it is, when it is a file of the project: a regular file of one name (no
+  symbolic or hard link), in a folder of the snapshot once links are resolved, up to 1 MiB; else that file says why
+  not. collect reads the name there as Stryker.NET 5.2.0 does: UTF-8 JSON (a byte order mark skipped) with comments
+  skipped, the key of the `stryker-config` object only, a `.json` or `.html` extension taken out (`custom.json`
+  names `custom.json`). The copy lives only until then: collect removes it and keeps the name alone in
+  `stryker-net-config.txt`, so no other field of the config stays with the run. No other file is read in that
+  report's place. A name progon cannot read (a config not copied, a YAML one, one Stryker.NET would refuse, a run of
+  an earlier progon) leaves the one JSON file there of the mutation-testing-elements schema (an object with `files`; another
   reporter's JSON, such as `gitlab_quality.json`, is not one); several such files are not told apart: the run reads
   as one without its JSON report and says how many there are.
 - Stryker.NET, results on the way: with `dotnet stryker` of a version progon reads (`dotnet tool list --local` in
@@ -1220,7 +1223,7 @@ Notes per tool:
   `--reporter html --open-report:html`,
   puts a do-nothing `xdg-open` first on Stryker.NET's `PATH` and reads the report's server-sent events with
   `curl -sN` in the background: the first HTML report (the one `.html` file of the output's
-  `reports`, whatever the config names it) holds every mutant, one event per mutant tested follows. A run that dies before the JSON
+  `reports`, whatever the config names it, a hidden one too) holds every mutant, one event per mutant tested follows. A run that dies before the JSON
   report keeps those (`results/stryker-net/stryker-net-start.html`, `stryker-net-events.txt`): each Pending mutant
   of the first report takes its event's status; an event cut off is a result lost; M is every mutant of that report
   but the Ignored. A mutant without its event is `not reached` when the reader held one answered connection from the start, every event read,

@@ -1535,7 +1535,7 @@ class StrykerNetReportNameTest(SnetCase):
         if record is not False:
             (report / stryker_net.CONFIG_RECORD).write_text(record)
         if config is not None:
-            (report / stryker_net.CONFIG_COPY).write_text(config)
+            (report / stryker_net.CONFIG_COPY).write_text(config, encoding="utf-8")
         return report
 
     def read(self, report):
@@ -1557,6 +1557,8 @@ class StrykerNetReportNameTest(SnetCase):
             "a blank name": ('{"stryker-config": {"report-file-name": " "}}', "mutation-report.json", "z.json"),
             "comments": ('{"stryker-config": {\n  // "report-file-name": "x"\n  "report-file-name": "custom"\n}}',
                          "custom.json", "x.json"),
+            "a byte order mark": ('\ufeff{"stryker-config": {"report-file-name": "custom"}}', "custom.json",
+                                  "mutation-report.json"),
             "no config": (None, "mutation-report.json", "z.json"),
         }
         for why, (config, right, wrong) in cases.items():
