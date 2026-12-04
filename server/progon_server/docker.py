@@ -286,11 +286,17 @@ def _ulimit(value):
     return {"Name": name, "Soft": int(soft), "Hard": int(hard or soft)}
 
 
+CLI_EMPTY_LISTS = ("BlkioDeviceReadBps", "BlkioDeviceReadIOps", "BlkioDeviceWriteBps", "BlkioDeviceWriteIOps",
+                   "BlkioWeightDevice", "Devices", "DnsOptions", "DnsSearch")
+
+
 def create_body(args):
     """(name, body) of POST /containers/create for `docker create` arguments, as the docker CLI sends them: the
     options the server uses (anything else is refused, never dropped), then the image, then the command."""
-    config = {"Labels": {}, "Env": []}
-    host = {}
+    # what `docker create` sends without options of its own: attached output (the daemon's log of the container does
+    # not depend on it), and empty lists the daemon would otherwise keep as null
+    config = {"Labels": {}, "Env": [], "AttachStdout": True, "AttachStderr": True}
+    host = {key: [] for key in CLI_EMPTY_LISTS}
     name = None
     alias = []
     index = 0

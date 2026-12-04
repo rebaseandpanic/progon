@@ -31,11 +31,12 @@ class CreateBodyTest(unittest.TestCase):
         name, body = docker.create_body(ARGS)
         self.assertEqual(name, "pg-abc-run")
         self.assertEqual(body, {
-            "Labels": {"progon.grant": "g1", "progon.role": "run"},
+            "Labels": {"progon.grant": "g1", "progon.role": "run"}, "AttachStdout": True, "AttachStderr": True,
             "Env": ["HOME=/work/home", "SECRET=s3cr=t\nline 2"],
             "User": "1001:1001", "WorkingDir": "/work/repo",
             "Image": "python@sha256:" + "a" * 64, "Cmd": ["sh", "/work/repo/.progon-run.sh"],
             "HostConfig": {
+                **{key: [] for key in docker.CLI_EMPTY_LISTS},
                 "NanoCpus": 1_500_000_000, "Memory": 536870912, "MemorySwap": 536870912, "PidsLimit": 512,
                 "Ulimits": [{"Name": "core", "Soft": 0, "Hard": 0}], "CapDrop": ["ALL"],
                 "SecurityOpt": ["no-new-privileges"], "GroupAdd": ["988"], "NetworkMode": "pg-abc-net",
