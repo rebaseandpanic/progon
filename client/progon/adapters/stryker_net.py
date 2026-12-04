@@ -719,7 +719,7 @@ def _given(args, names):
     return None
 
 
-CONFIG_RECORD = "stryker-net-config.txt"  # for people: none, copied <its path>, or skipped: why; never read by progon
+CONFIG_RECORD = "stryker-net-config.txt"  # none, copied <its path>, or skipped: why; progon reads its `none` alone
 CONFIG_COPY = "stryker-net-config"  # a copy of the config, where collect reads the name of the reports
 CONFIG_COPY_LIMIT = 1048576  # bytes: a larger config is not copied (its name of the reports is not known then)
 
@@ -923,13 +923,20 @@ def report_name_of_run(report_dir):
     """The name the config the run's Stryker.NET read gave its reports, read in the runner's copy of it (CONFIG_COPY,
     a file of the project like any other of the results) as Stryker.NET 5.2.0 reads it: JSON (UTF-8, a byte order mark
     skipped, as its StreamReader does) with comments skipped, the `report-file-name` of the root's `stryker-config`
-    object only, normalized as its ReportFileNameInput does (`report_file_name`); `mutation-report` without the key.
-    None when it is not known: no copy (no config, one not copied, a run of an earlier progon), a YAML config (progon
+    object only, normalized as its ReportFileNameInput does (`report_file_name`); `mutation-report` without the key,
+    and without a config (the runner's record CONFIG_RECORD says `none`: the one thing progon reads in it). None when
+    it is not known: a config without its copy (one not copied, a run of an earlier progon), a YAML config (progon
     has no YAML reader), one that is not such JSON, or a value Stryker.NET would refuse. Whether the name may name a
     file is `pick_json_report`'s to say."""
     try:
         with open(Path(report_dir) / CONFIG_COPY, encoding="utf-8-sig") as handle:
             document = read_json_config(handle.read(CONFIG_COPY_LIMIT + 1))
+    except FileNotFoundError:
+        try:
+            record = (Path(report_dir) / CONFIG_RECORD).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            return None
+        return HTML_DEFAULT_NAME if record == "none\n" else None  # Stryker.NET ran without a config
     except (OSError, ValueError):
         return None
     section = document.get("stryker-config") if isinstance(document, dict) else None
@@ -981,9 +988,10 @@ def pick_json_report(reports, name):
 
 
 def report_name_ok(name):
-    """Whether `name` (`<name>.json`, `<name>.html`) names a file of the reports directory itself: a string with no
-    `/`, `\\` or NUL, not `.` or `..`. The one check of every name of the reports progon reads."""
-    return isinstance(name, str) and not any(c in name for c in "/\\\0") and name not in (".", "..")
+    """Whether `name` names a file of the reports directory itself by `<name>.json` (`<name>.html`): a string with no
+    `/`, `\\` or NUL; `.` and `..` are names too (`..json`, `...json`, as Stryker.NET writes them). The one check of
+    every name of the reports progon reads."""
+    return isinstance(name, str) and not any(c in name for c in "/\\\0")
 
 
 def _mte_document(path):

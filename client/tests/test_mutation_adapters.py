@@ -1563,11 +1563,21 @@ class StrykerNetReportNameTest(SnetCase):
                                       "mutation-report.json"),
             "an empty name (.html)": ('{"stryker-config": {"report-file-name": ".html"}}', ".json",
                                       "mutation-report.json"),
+            "a name of a dot (..json)": ('{"stryker-config": {"report-file-name": "..json"}}', "..json",
+                                         "mutation-report.json"),
+            "a name of two dots (...json)": ('{"stryker-config": {"report-file-name": "...json"}}', "...json",
+                                             "mutation-report.json"),
+            "no config (the runner's none)": (None, "mutation-report.json", "z.json"),
         }
         for why, (config, right, wrong) in cases.items():
             with self.subTest(why):
                 report = self.named(right, wrong, config=config, documents={right: this, wrong: other})
                 self.assertEqual(self.read(report), self.THIS)
+
+    def test_without_a_config_another_report_is_not_the_run_s(self):
+        # Stryker.NET without a config names its reports mutation-report: without that one, no JSON report
+        report = self.named("z.json", documents={"z.json": json.dumps(snet_document(self.OTHER))})
+        self.assertEqual(self.read(report), {})
 
     def test_the_record_of_the_config_names_nothing(self):
         # stryker-net-config.txt is for people: the name is read in the copy alone, whatever the record says
@@ -1580,7 +1590,7 @@ class StrykerNetReportNameTest(SnetCase):
     def test_a_name_that_is_no_plain_file_name_opens_no_file_outside_the_reports(self):
         from progon.adapters import stryker_net
         this, other = json.dumps(snet_document(self.THIS)), json.dumps(snet_document(self.OTHER))
-        for value in ("../x", "a/b", "..json", "a\\\\b"):  # the last one a\b once the JSON is read
+        for value in ("../x", "a/b", "a\\\\b"):  # the last one a\b once the JSON is read
             with self.subTest(value=value):
                 report = self.named("inside.json", documents={"inside.json": this},
                                     config='{"stryker-config": {"report-file-name": "%s"}}' % value)
@@ -1590,11 +1600,11 @@ class StrykerNetReportNameTest(SnetCase):
                 self.assertEqual(self.read(report), self.THIS)  # no name: the one report of the schema in reports/
         empty = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, empty)
-        for name in ("../x", "a/b", "a\\b", "a\0b", ".", "..", None, 5):
+        for name in ("../x", "a/b", "a\\b", "a\0b", None, 5):
             with self.subTest(name=name):
                 self.assertFalse(stryker_net.report_name_ok(name))
                 self.assertNotEqual(stryker_net.pick_json_report(empty, name)[0], "%s.json" % name)
-        for name in ("", "custom", ".custom", "a.json", "a b"):
+        for name in ("", ".", "..", "custom", ".custom", "a.json", "a b"):
             self.assertTrue(stryker_net.report_name_ok(name), name)
 
     def test_the_name_without_its_report_reads_no_other_file(self):

@@ -514,11 +514,16 @@ class NativeReportTest(unittest.TestCase):
         for config, names in (('{"stryker-config": {}}', ("mutation-report.json", "z.json")),
                               ('{"stryker-config": {"report-file-name": "custom.json"}}',
                                ("custom.json", "mutation-report.json")),
-                              ('{"stryker-config": {"report-file-name": ".json"}}', (".json", "mutation-report.json"))):
+                              ('{"stryker-config": {"report-file-name": ".json"}}', (".json", "mutation-report.json")),
+                              ('{"stryker-config": {"report-file-name": "...json"}}', ("...json", "z.json")),
+                              (None, ("mutation-report.json", "z.json"))):
             with self.subTest(config=config):
                 shutil.rmtree(self.results)
-                self.write("stryker-net/stryker-net-config.txt", 'named "z"\n')  # for people: never read
-                self.write("stryker-net/stryker-net-config", config)
+                if config is None:  # Stryker.NET without a config: the runner's `none`, the default name
+                    self.write("stryker-net/stryker-net-config.txt", "none\n")
+                else:
+                    self.write("stryker-net/stryker-net-config.txt", 'named "z"\n')  # no name of the reports
+                    self.write("stryker-net/stryker-net-config", config)
                 self.write("stryker-net/stryker/reports/" + names[0], right)
                 self.write("stryker-net/stryker/reports/" + names[1], other)
                 self.assertEqual(check.compare_native("stryker-net", report(mutants=this), self.results), [])

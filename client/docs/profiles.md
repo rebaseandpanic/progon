@@ -1208,15 +1208,16 @@ Notes per tool:
   else the first of `stryker-config.json`/`.yml`/`.yaml` in `workdir`) to `results/stryker-net/stryker-net-config`,
   when it is a file of the project: a regular file of one name (no symbolic or hard link), in a folder of the
   snapshot once links are resolved, up to 1 MiB. The copy stays in the run's results, a file of the project like any
-  other; `stryker-net-config.txt` says for people which file it is, or why none was copied, and progon never reads
-  it. collect reads the name in the copy as Stryker.NET 5.2.0 does: UTF-8 JSON (a byte order mark skipped) with
-  comments skipped, the key of the `stryker-config` object only, a `.json` or `.html` extension taken out
-  (`custom.json` names `custom.json`, `.json` an empty name: `.json`). A name is read only as the name of a file of
-  the reports folder itself: one with `/`, `\` or NUL, or `.`/`..`, is none. No other file is read in that report's
-  place. A name progon cannot read (no copy: no config, one not copied, a run of an earlier progon; a YAML config;
-  one Stryker.NET would refuse) leaves the one JSON file there of the mutation-testing-elements schema (an object with `files`; another
-  reporter's JSON, such as `gitlab_quality.json`, is not one); several such files are not told apart: the run reads
-  as one without its JSON report and says how many there are.
+  other; `stryker-net-config.txt` says which file it is, or why none was copied, and progon reads in it only `none`
+  (Stryker.NET ran without a config: `mutation-report`). collect reads the name in the copy as Stryker.NET 5.2.0 does:
+  UTF-8 JSON (a byte order mark skipped) with comments skipped, the key of the `stryker-config` object only, a `.json`
+  or `.html` extension taken out (`custom.json` names `custom.json`, `.json` an empty name: `.json`). A name is read
+  only as the name of a file of the reports folder itself: one with `/`, `\` or NUL is none (`.` and `..` are names:
+  `..json`, `...json`). No other file is read in that report's place. A name progon cannot read (a config without its
+  copy: one not copied, a run of an earlier progon; a YAML config; one Stryker.NET would refuse) leaves the one JSON
+  file there of the mutation-testing-elements schema (an object with `files`; another reporter's JSON, such as
+  `gitlab_quality.json`, is not one); several such files are not told apart: the run reads as one without its JSON
+  report and says how many there are.
 - Stryker.NET, results on the way: with `dotnet stryker` of a version progon reads (`dotnet tool list --local` in
   `workdir`: 4.16.0, 5.2.0), `curl` in the image and no reporter of the project's own (`--reporter`/`--open-report` in
   `args` or `command`, `reporters`/`open-report` anywhere in the config Stryker.NET reads, as it is after `prepare`,
