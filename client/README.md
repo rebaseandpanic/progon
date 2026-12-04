@@ -226,7 +226,9 @@ default without targets, or `--since`) with no changed source file stops at once
 (nothing to mutate)` and the hint `--full`, exit 1, before any VM. When a run measures no mutant anyway, the summary
 says why (0 mutants generated, or how many were not covered, ignored, did not compile). Before
 a run starts, progon compares its estimate (the same speed as `--split auto`) with
-`timeout_seconds` and warns when it will not fit.
+`timeout_seconds`; a run that will not fit and has two units or more is split as with `--split auto`, said in one
+line (`split into N parts: the estimate exceeds the timeout (...)`); `--no-split` keeps it one run, with a
+warning instead.
 
 **Split mutation runs.** `progon <project> <kind> --split N [targets...]` divides
 the mutation targets into N parts and starts one background run per part, each

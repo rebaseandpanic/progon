@@ -466,7 +466,7 @@ machine github.com
 `--cpu`, `--memory-mib`, `--timeout`, `--test-timeout` change one run within
 `[limits]`. `--keep`, `--background`, `--fresh` (see "Incremental state"), `--quota-wait S`,
 `--profile FILE` and `--baseline-without PATCH` are run options; mutation kinds also take `--since REF`, `--full`,
-`--baseline` (see "Mutation adapters") and `--split N|auto` (below). Any other `--...` before `--` is refused, so an argument of
+`--baseline` (see "Mutation adapters"), `--split N|auto` and `--no-split` (below). Any other `--...` before `--` is refused, so an argument of
 the tool that starts with `--` goes after `--` (`progon api unit -- --filter-class Ns.FooTests`). The rest is
 narrowing, interpreted by the adapter and limited by its `selection.allow` where the adapter has one (shell and
 mutation adapters take targets only).
@@ -1657,6 +1657,15 @@ plain run. Without such a run, at most 2 parts, said so.
 Each run keeps the weight of its units in its `plan.json` (`work`) for the next estimate. A run (or
 a part) estimated beyond `timeout_seconds` is warned about before it starts, with the limit
 `limits.max_timeout_seconds`; nothing is invented when there is no earlier run.
+
+Without `--split`, a run that has such an estimate beyond `timeout_seconds` and at least two units is divided
+as `--split auto` would divide it, and says so in one line before it starts: `split into N parts: the estimate
+exceeds the timeout (estimated ... in total, about ... per part); --no-split runs it as one`, with the parts'
+warnings when even the most parts do not fit.
+Its parts are a group like any other, and wait for capacity as the parts of `--split` do. `--split N` decides the
+parts itself, and `--no-split` keeps the run whole (it is then only warned about); `--no-split` with `--split` is a
+usage error. A run without an estimate, of one unit, or with `--baseline-without` (which `--split` refuses) stays
+one run.
 
 ### Targets are checked first
 

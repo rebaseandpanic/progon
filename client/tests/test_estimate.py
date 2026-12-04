@@ -154,11 +154,64 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(len(plan.selections), 1)
         self.assertIn("one run", plan.lines[0])
 
-    def test_a_plain_run_estimated_beyond_the_timeout_is_warned_about(self):
+    def test_a_run_estimated_beyond_the_timeout_is_split_as_auto_would_and_says_why_in_one_line(self):
+        record(self.runs, "old", 100, 3000, basis="default")  # 30 s per line: 12000 s for 400 lines, over 7200
+        self.profile.quota_wait_seconds = 0
+        plan = self.plan()
+        self.assertTrue(plan.grouped)
+        self.assertEqual(sorted(w["weight"] for w in plan.works), [100, 100, 200])
+        self.assertEqual(plan.lines, ["split into 3 parts: the estimate exceeds the timeout (estimated 3h 20m in total, "
+                                      "about 1h 07m per part); --no-split runs it as one"])
+        # the parts start together: they wait for capacity as the parts of --split do
+        self.assertEqual(self.profile.quota_wait_seconds, cli.SPLIT_QUOTA_WAIT)
+
+    def test_a_wait_of_the_profile_or_the_command_line_stays_with_the_parts(self):
         record(self.runs, "old", 100, 3000, basis="default")
+        for options, profile_wait in ((("--quota-wait", "0"), 0), ((), 60)):
+            with self.subTest(options=options, profile_wait=profile_wait):
+                self.profile.quota_wait_seconds = profile_wait
+                self.assertTrue(self.plan(*options).grouped)
+                self.assertEqual(self.profile.quota_wait_seconds, profile_wait)
+
+    def test_a_run_that_fits_or_has_no_estimate_stays_one_run(self):
+        record(self.runs, "old", 100, 18, basis="default")  # 7200 s for 400 lines: exactly the timeout
         plan = self.plan()
         self.assertFalse(plan.grouped)
+        self.assertEqual(plan.lines, [])
+
+    def test_no_split_keeps_one_run_and_warns(self):
+        record(self.runs, "old", 100, 3000, basis="default")
+        plan = self.plan("--no-split")
+        self.assertFalse(plan.grouped)
+        self.assertEqual(len(plan.selections), 1)
         self.assertTrue(plan.lines[0].startswith("warning: the run is estimated at 3h 20m"))
+
+    def test_an_explicit_split_decides_the_parts(self):
+        record(self.runs, "old", 100, 3000, basis="default")
+        plan = self.plan("--split", "2")
+        self.assertEqual(len(plan.selections), 2)
+        self.assertFalse([line for line in plan.lines if line.startswith("split into")])
+
+    def test_a_single_unit_or_a_baseline_without_patch_is_not_split(self):
+        record(self.runs, "old", 1, 9000, basis="explicit")  # 9000 s per unit of weight: one named package
+        plan = self.plan("./a")
+        self.assertFalse(plan.grouped)
+        self.assertTrue(plan.lines[0].startswith("warning: the run is estimated at"), plan.lines)
+        record(self.runs, "older", 100, 3000, basis="default")
+        plan = self.plan("--baseline-without", "fix.patch")  # --split refuses it: one run
+        self.assertFalse(plan.grouped)
+        self.assertTrue(plan.lines[0].startswith("warning: the run is estimated at 3h 20m"))
+
+    def test_no_split_is_a_flag_of_mutation_kinds_and_not_with_split(self):
+        self.assertEqual(cli._parse_run_args(["--no-split"]), ({"no_split": True}, []))
+        with self.assertRaises(UsageError):
+            cli._parse_run_args(["--no-split=yes"])
+        with self.assertRaisesRegex(UsageError, "give one of them"):
+            cli._check_mode_flags(self.profile, GomutantsAdapter(), {"split": "auto", "no_split": True}, [])
+        test_adapter = mock.Mock(kind="test")
+        test_adapter.name = "go"
+        with self.assertRaisesRegex(UsageError, "--no-split applies to mutation adapters"):
+            cli._check_mode_flags(self.profile, test_adapter, {"no_split": True}, [])
 
     def test_a_run_without_history_has_no_estimate_to_warn_with(self):
         self.assertEqual(self.plan().lines, [])

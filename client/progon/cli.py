@@ -55,6 +55,7 @@ RUN_OPTIONS = {
     "--profile": ("profile", True, str),
     "--since": ("since", True, str),
     "--split": ("split", True, lambda value: value if value == "auto" else int(value)),
+    "--no-split": ("no_split", False, None),
     "--quota-wait": ("quota_wait_seconds", True, int),
 }
 
@@ -77,7 +78,9 @@ Run options (before the narrowing arguments; `--` ends options):
                            and --full a mutation run is the diff to the main branch: options.since, origin/HEAD,
                            main or master)
   --split N|auto           mutation runs: divide the targets into N runs, each its own request, as one group;
-                           auto picks N from the speed of the earlier runs and timeout_seconds
+                           auto picks N from the speed of the earlier runs and timeout_seconds; without
+                           --split, a run estimated beyond timeout_seconds is split as with auto
+  --no-split               mutation runs: one run, also when the estimate exceeds timeout_seconds
 
 Exit codes: 0 green, 1 tests failed or none executed, 2 infrastructure failed, 3 timeout, 64 usage.
 """ % {"split_quota_wait": SPLIT_QUOTA_WAIT}
@@ -142,9 +145,8 @@ def _resolve(config, project, kind, options, narrowing):
                     timeout_seconds=options.get("timeout_seconds"),
                     test_timeout_seconds=options.get("test_timeout_seconds"),
                     quota_wait_seconds=options.get("quota_wait_seconds"))
-    if options.get("split") is not None and options.get("quota_wait_seconds") is None and not profile.quota_wait_seconds:
-        # Parts start together; a moment when every VM is busy should not end half of the group.
-        profile.quota_wait_seconds = SPLIT_QUOTA_WAIT
+    if options.get("split") is not None:
+        _parts_wait(profile, options)
     adapter = get_adapter(profile.adapter, profile.file)
     if options.get("baseline_without") and not Path(options["baseline_without"]).is_file():
         raise ProgonError("baseline", "patch %s does not exist" % options["baseline_without"], exit_code=EXIT_USAGE)
@@ -170,6 +172,13 @@ def _resolve(config, project, kind, options, narrowing):
     if _baseline(profile, adapter, options, narrowing):
         selection["baseline"] = True  # the tool's kept state is reused and kept (progon.state)
     return profile, adapter, selection, since
+
+
+def _parts_wait(profile, options):
+    """Parts start together; a moment when every VM is busy should not end half of the group: without a wait of the
+    command line or the profile, the parts wait SPLIT_QUOTA_WAIT."""
+    if options.get("quota_wait_seconds") is None and not profile.quota_wait_seconds:
+        profile.quota_wait_seconds = SPLIT_QUOTA_WAIT
 
 
 def _since(profile, adapter, options, narrowing, secret):
@@ -217,6 +226,10 @@ def _check_mode_flags(profile, adapter, options, narrowing):
     split = options.get("split")
     if split is not None and adapter.kind != "mutation":
         raise UsageError("--split applies to mutation adapters; %s is a test adapter" % adapter.name)
+    if options.get("no_split") and adapter.kind != "mutation":
+        raise UsageError("--no-split applies to mutation adapters; %s is a test adapter" % adapter.name)
+    if split is not None and options.get("no_split"):
+        raise UsageError("--split N|auto divides the run and --no-split keeps it whole: give one of them")
     if split is not None and split != "auto" and split < 2:
         raise UsageError("--split needs at least 2 parts")
     if options.get("full") and options.get("since"):
@@ -285,7 +298,6 @@ def _units(profile, adapter, selection, options, narrowing, since):
 def _plan(config, profile, adapter, selection, options, narrowing, since):
     """The run or the parts, with the work of each and what to say about it. No VM is contacted."""
     from . import estimate
-    from .group import partition
     if adapter.kind != "mutation":
         if options.get("split") is not None:
             raise UsageError("--split applies to mutation adapters; %s is a test adapter" % adapter.name)
@@ -300,6 +312,13 @@ def _plan(config, profile, adapter, selection, options, narrowing, since):
             units = None  # what the tool mutates by default is not known: no weight, no estimate
         works = [estimate.work_of(units, basis) if units else None]
         rate, runs = estimate.speed(config.runs_dir, profile.project, profile.kind, basis)
+        if units and len(units) > 1 and rate is not None and rate * works[0]["weight"] > profile.timeout_seconds \
+                and not options.get("no_split") and not options.get("baseline_without"):
+            # it will not fit: divided as `--split auto` would, said in one line
+            count, text = estimate.parts_for(units, rate, profile.timeout_seconds)
+            _parts_wait(profile, options)
+            line = "split into %d parts: the estimate exceeds the timeout (%s); --no-split runs it as one" % (count, text)
+            return _parts_plan(adapter, profile, selection, units, count, basis, rate, runs, [line])
         return _Plan([selection], works, False, estimate.warnings(works, rate, runs, profile, ["the run"]))
     if wanted != "auto" and wanted < 2:
         raise UsageError("--split needs at least 2 parts")
@@ -314,11 +333,18 @@ def _plan(config, profile, adapter, selection, options, narrowing, since):
         if count == 1:
             works = [estimate.work_of(units, basis)]
             return _Plan([selection], works, False, lines + estimate.warnings(works, rate, runs, profile, ["the run"]))
+    return _parts_plan(adapter, profile, selection, units, count, basis, rate, runs, lines)
+
+
+def _parts_plan(adapter, profile, selection, units, count, basis, rate, runs, lines):
+    """The parts of a group: the units in `count` parts, each with its work, and what to say before they start."""
+    from . import estimate
+    from .group import partition
     weights = dict(units)
     parts = partition(units, count)
     works = [estimate.work_of([(t, weights[t]) for t in part], basis) for part in parts]
     selections = [adapter.part_selection(selection, part) for part in parts]
-    lines += estimate.warnings(works, rate, runs, profile, ["part %d" % n for n in range(1, len(parts) + 1)])
+    lines = lines + estimate.warnings(works, rate, runs, profile, ["part %d" % n for n in range(1, len(parts) + 1)])
     return _Plan(selections, works, True, lines)
 
 
