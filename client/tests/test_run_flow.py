@@ -44,11 +44,14 @@ def fail(code, exit_code, details=None):
     return exit_code, json.dumps({"ok": False, "error": {"code": code, "message": "m", "details": details or {}}}).encode(), b""
 
 
-def results_tar(stages, test_lines):
-    """The tar.gz the server's `results` returns: the runner's results/ tree."""
+def results_tar(stages, test_lines, files=None):
+    """The tar.gz the server's `results` returns: the runner's results/ tree, with `files` (path -> bytes) added."""
     tree = Path(tempfile.mkdtemp())
     try:
         (tree / "progon").mkdir()
+        for path, data in (files or {}).items():
+            (tree / path).parent.mkdir(parents=True, exist_ok=True)
+            (tree / path).write_bytes(data)
         (tree / "progon" / "stages.tsv").write_text("".join("\t".join(r) + "\n" for r in stages))
         (tree / "progon" / "phase.txt").write_text("done\n")
         (tree / "go").mkdir()
@@ -535,6 +538,33 @@ OVER_BUDGET = {"at": "2026-11-16T11:52:15+00:00", "kind": "broker_refusal", "cod
                            "requested_memory_bytes": 536870912, "used_cpu": 1.5, "used_memory_bytes": 1879048192}}
 OVER_BUDGET_NUMBERS = ("(limit_cpu=2.0, limit_memory_bytes=2147483648, requested_cpu=1.0, "
                        "requested_memory_bytes=536870912, used_cpu=1.5, used_memory_bytes=1879048192)")
+
+
+class RunnerCpuTest(RunFlowCase):
+    """meta.runner_cpu as the run's report.json keeps it, and a journal the project damaged changes nothing else."""
+
+    def replies(self, files, test_lines=None):
+        replies = default_replies()
+        replies["results"] = (0, results_tar([("test", "start", "", "1"), ("test", "done", "0", "5")],
+                                             test_lines or [{"Action": "pass", "Package": "p", "Test": "TestA",
+                                                             "Elapsed": 0}], files), b"")
+        return replies
+
+    def test_a_damaged_journal_leaves_a_passed_run_green_and_its_state_kept(self):
+        huge = ("cgroup\tv2\nphase\ttest\tbegin\t1700000000\t0\t0\t0\t0\t0\t0\n"
+                "phase\ttest\tend\t1700000020\t1\t1\t1\t%s\t1\t1\n" % ("9" * 400))
+        cases = {"a counter no float holds": huge.encode(),
+                 "larger than a runner writes": b"cgroup\tv2\n" + b"9" * (1 << 20),
+                 "not text": b"cgroup\tv2\n\xff\xfe\x00\t\t\n" + bytes(range(256))}
+        for case, journal in cases.items():
+            with self.subTest(case=case):
+                self.setUp()
+                with mock.patch("progon.orchestrate._keep_state", wraps=orchestrate._keep_state) as keep:
+                    code, report = self.run_with(FakeServer(self.clock, self.replies({"progon/cpu.tsv": journal})))
+                self.assertEqual(code, EXIT_GREEN, report["stages"])
+                self.assertEqual(verdict(report)[0], EXIT_GREEN)
+                keep.assert_called_once()
+                self.assertIn(report["meta"]["runner_cpu"]["state"], ("measured", "unavailable"))
 
 
 def diagnostics_reply(*events):

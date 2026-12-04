@@ -503,7 +503,9 @@ each line, tab-separated:
 The counters are those of the cgroup's `cpu.stat` (`nr_periods`, `nr_throttled` and `throttled_usec` only with a CPU
 limit), `pressure` the `some` total (µs) of the cgroup's `cpu.pressure` and `host_pressure` the one of
 `/proc/pressure/cpu`, which is the VM's (it is not namespaced); `-` for a value that cannot be read. They only grow:
-what a span did is the difference of its two readings.
+what a span did is the difference of its two readings. The journal is among the project's results, so the run itself
+can write it: a line with a value that is not a decimal number within the kernel's 64-bit counters is not read, and a
+journal over 64 KiB leaves the measurement `unavailable`; neither changes anything else of the run.
 
 ## Verdict
 

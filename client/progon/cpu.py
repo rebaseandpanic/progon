@@ -6,8 +6,12 @@ The journal, `results/progon/cpu.tsv`, is the runner's (script.py): its first li
 throttled_usec<TAB>pressure<TAB>host_pressure` (`-` for a value the runner could not read), labels
 `phase<TAB><stage><TAB>begin|end` and `final`. Only appended to, so a line is whole or absent; a line that is not one
 of these is not read. The counters only grow: what a span did is the difference of its two readings.
+
+The journal is in the project's results, so the run's own code can write it: a journal larger than any runner writes,
+or a value outside what the kernel counts, leaves the measurement unavailable and nothing else of the run changes.
 """
 
+import re
 from pathlib import Path
 
 from . import model
@@ -17,15 +21,25 @@ TEST_STAGE = "test"
 # A PSI share needs a span this long: the readings carry whole seconds, so a shorter one is off by too much.
 MIN_PRESSURE_SECONDS = 10
 COUNTERS = 6  # usage_usec, nr_periods, nr_throttled, throttled_usec, pressure, host_pressure
+# A runner writes a few lines per stage; a journal larger than this is not one it wrote.
+MAX_JOURNAL_BYTES = 64 * 1024
+# The kernel's counters are 64-bit; an epoch is seconds since 1970 for the next millennia.
+MAX_COUNTER = 2 ** 64 - 1
+MAX_EPOCH = 2 ** 40
+NUMBER = re.compile(r"[0-9]{1,20}")
+
+
+def _number(text, maximum):
+    if not NUMBER.fullmatch(text):
+        raise ValueError(text)
+    value = int(text)
+    if value > maximum:
+        raise ValueError(text)
+    return value
 
 
 def _counter(text):
-    if text == "-":
-        return None
-    value = int(text)
-    if value < 0:
-        raise ValueError(text)
-    return value
+    return None if text == "-" else _number(text, MAX_COUNTER)
 
 
 def _readings(lines):
@@ -38,7 +52,7 @@ def _readings(lines):
             continue
         label, epoch, values = fields[:-COUNTERS - 1], fields[-COUNTERS - 1], fields[-COUNTERS:]
         try:
-            epoch = int(epoch)
+            epoch = _number(epoch, MAX_EPOCH)
             counters = [_counter(value) for value in values]
         except ValueError:
             continue
@@ -75,9 +89,13 @@ def read(results):
     or one that never began its script)."""
     path = Path(results) / JOURNAL
     try:
-        lines = path.read_text(errors="replace").splitlines()
+        with path.open("rb") as journal:
+            data = journal.read(MAX_JOURNAL_BYTES + 1)
     except OSError:
         return None
+    if len(data) > MAX_JOURNAL_BYTES:
+        return model.new_runner_cpu("unavailable")
+    lines = data.decode(errors="replace").splitlines()
     if not lines or lines[0] != "cgroup\tv2":
         return model.new_runner_cpu("none") if lines and lines[0] == "cgroup\tnone" else None
     span = _span(_readings(lines[1:]))

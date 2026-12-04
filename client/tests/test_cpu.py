@@ -98,8 +98,27 @@ class ReadTest(unittest.TestCase):
                           reading(("phase", "test", "end"), 20, 1, 200, 20, 0, 0, 0))
         self.assertEqual((state["seconds"], state["periods"], state["throttled"]), (20, 200, 20))
 
+    def test_a_counter_beyond_the_kernel_s_or_a_number_of_another_form_is_a_damaged_line(self):
+        begin = reading(("phase", "test", "begin"), 0, 0, 0, 0, 0, 0, 0)
+        for damaged in ("phase\ttest\tend\t1700000020\t1\t200\t20\t%d\t0\t0" % 2 ** 64,
+                        "phase\ttest\tend\t1700000020\t1\t200\t20\t%s\t0\t0" % ("9" * 400),
+                        "phase\ttest\tend\t1700000020\t1\t2_00\t20\t0\t0\t0",
+                        "phase\ttest\tend\t1700000020\t1\t+200\t20\t0\t0\t0",
+                        "phase\ttest\tend\t%d\t1\t200\t20\t0\t0\t0" % 2 ** 41):
+            with self.subTest(damaged=damaged[:60]):
+                self.assertEqual(self.read("cgroup\tv2", begin, damaged)["state"], "unavailable")
+        largest = "phase\ttest\tend\t1700000020\t1\t%d\t%d\t%d\t0\t0" % (2 ** 64 - 1, 2 ** 64 - 1, 2 ** 64 - 1)
+        state = self.read("cgroup\tv2", begin, largest)
+        self.assertEqual((state["throttled_share"], state["throttled_seconds"]), (1.0, 18446744073709.6))
+
+    def test_a_journal_larger_than_a_runner_writes_is_unavailable(self):
+        line = reading(("phase", "test", "begin"), 0, 0, 0, 0, 0, 0, 0)
+        lines = ["cgroup\tv2"] + [line] * (cpu.MAX_JOURNAL_BYTES // len(line))
+        self.assertEqual(self.read(*lines)["state"], "unavailable")
+        self.assertEqual(self.read(*lines[:3])["state"], "measured")
+
     def test_apply_puts_the_reading_into_the_report_and_nothing_without_one(self):
-        report = {"meta": {}}
+        report = {"meta": {}, "stages": []}
         cpu.apply(report, self.results)
         self.assertNotIn("runner_cpu", report["meta"])
         self.read("cgroup\tnone")
