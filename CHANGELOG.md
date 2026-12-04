@@ -211,6 +211,14 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ## Server
 
+### Unreleased
+
+- Changed: an image preparation job left `unknown` (a pull stopped past its 900-s deadline whose tag may have moved) no longer blocks image preparation on the VM until an operator runs `preparation-clear`: once its pull process is gone and 900 s have passed since it became unknown, the next preparation ends it as `failed` with reason `unknown_expired` and a `preparation_unknown_expired` event in its grant's log (server/docs/protocol.md §5) (progon-45)
+
+#### Upgrade notes
+
+- An `unknown` preparation job now ends by itself (`unknown_expired`) about 15 minutes after its pull was stopped; `preparation-clear` still ends it at once, and a job left `unknown` by an earlier server is timed from its record's last write (progon-45)
+
 ### 0.10.0 - 2026-12-04
 
 - Changed: admission counts a running grant past its 60-s startup window with at least `cpu × cpu_floor` of its granted CPU (max of measured use and the floor), so long runs in a quiet phase let in fewer grants: below 1 the cores can still be overcommitted by up to `cpu × (1 − cpu_floor)` per such grant once all are busy, 1 rules that out; a grant whose run exited keeps no floor past the startup window; `cpu_floor` is a new `server.toml` key from 0 to 1, default 0.5, 0 disables the floor past the startup window; finding the grants' cgroups takes at most 10 s per `status` or `acquire` (progon-108)

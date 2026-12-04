@@ -16,10 +16,12 @@ Contract (protocol §5):
   child: no pid, a dead pid or a pid whose start ticks differ becomes `failed`; a
   live pid whose ticks were never stored is left alone. No process is killed and no
   lock is removed.
-- `unknown` (the native outcome was not observed, e.g. a pull past its deadline) is
-  never rewritten by recovery: the daemon operation may still run. It blocks
-  preparation on the VM until an operator runs `preparation-clear --job ID`, which
-  writes `failed` with reason `operator_cleared` under the flock.
+- `unknown` (the native outcome was not observed, e.g. a pull past its deadline) blocks
+  preparation on the VM while the daemon operation may still run. Recovery ends it as
+  `failed` with reason `unknown_expired` (an event in the grant's log) once its process is
+  gone and `UNKNOWN_SETTLE_SECONDS` have passed since it became unknown, so untrusted test
+  code cannot hold preparation on the whole VM until an operator acts; an operator can end
+  it earlier with `preparation-clear --job ID` (reason `operator_cleared`).
 - Release and expiry of a grant do not take the flock, so an unrelated preparation
   never delays them. They first close the grant to preparation (`closing` in the grant
   record), then `cleanup_fence` runs recovery if the flock is free and refuses while
@@ -76,6 +78,9 @@ WAIT_SECONDS = 45
 REQUEST_WAIT_SECONDS = 900
 GRANT_CHECK_SECONDS = 2
 PULL_SECONDS = 900
+# An `unknown` job (a pull stopped past its deadline) blocks preparation on the VM for at least this long after it
+# became unknown, and while its process lives; then recovery ends it as failed (`unknown_expired`).
+UNKNOWN_SETTLE_SECONDS = PULL_SECONDS
 BUILD_SECONDS = 900
 COMMIT_SECONDS = 180
 LOAD_SECONDS = 900
@@ -347,12 +352,52 @@ def _abandoned(job, ticks_of):
     return recorded is not None and ticks != recorded
 
 
-def _recover_locked(root, ticks_of, unwritten=None):
-    """Fail every abandoned `running` job. With `unwritten` (a list), a job whose `failed` record cannot be written
-    (a full disk) is still known to be over: its id goes there instead of an error, for a cleanup to pass it."""
+def _unknown_since(root, job):
+    """Epoch seconds since which `job` is unknown: its `unknown_epoch`, or for a record of an older server the time its
+    record was last written; None when neither can be read."""
+    epoch = job.get("unknown_epoch")
+    if isinstance(epoch, (int, float)) and not isinstance(epoch, bool):
+        return epoch
+    try:
+        return _job_path(root, job["job_id"]).stat().st_mtime
+    except OSError:
+        return None
+
+
+def _expire_unknown(root, job, ticks_of, now, unwritten):
+    """End an `unknown` job whose process is gone and that has been unknown for UNKNOWN_SETTLE_SECONDS: `failed`, reason
+    `unknown_expired`, an event in its grant's log. True when it ended."""
+    since = _unknown_since(root, job)
+    if since is None or not 0 <= now - since or now - since < UNKNOWN_SETTLE_SECONDS or not _abandoned(job, ticks_of):
+        return False  # a clock set back keeps it too
+    job.update(state="failed", reason="unknown_expired", finished_at=utc_now())
+    try:
+        _write_job(root, job)
+    except OSError:
+        if unwritten is None:
+            raise
+        unwritten.append(job["job_id"])
+        return False
+    try:
+        record_event(root, job["grant_id"], "preparation_unknown_expired", job.get("error_code") or "unknown_expired",
+                     None, f"{job.get('kind')} job {job['job_id']} unknown for over {UNKNOWN_SETTLE_SECONDS} s with "
+                     "its process gone; marked failed")
+    except OSError:
+        pass  # the job record says it; the grant's event log is diagnostics only
+    return True
+
+
+def _recover_locked(root, ticks_of, unwritten=None, now=None):
+    """Fail every abandoned `running` job, and every `unknown` job past its settle time (`_expire_unknown`). With
+    `unwritten` (a list), a job whose `failed` record cannot be written (a full disk) is still known to be over: its
+    id goes there instead of an error, for a cleanup to pass it."""
     recovered = []
+    now = time.time() if now is None else now
     for job in list_jobs(root):
-        if job.get("state") == "running":
+        if job.get("state") == "unknown":
+            if _expire_unknown(root, job, ticks_of, now, unwritten):
+                recovered.append(job)
+        elif job.get("state") == "running":
             if not _abandoned(job, ticks_of):
                 continue
             code = FAILURE_CODES.get(job.get("kind"), "image_preparation_failed")
@@ -378,7 +423,7 @@ def _recover_locked(root, ticks_of, unwritten=None):
     return recovered
 
 
-def recover(root, *, ticks_of=process_start_ticks, unwritten=None):
+def recover(root, *, ticks_of=process_start_ticks, unwritten=None, now=None):
     """Run recovery if the preparation flock is free right now; None when another process holds it."""
     _state_dir(root).mkdir(parents=True, exist_ok=True)
     fd = os.open(lock_path(root), os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
@@ -387,7 +432,7 @@ def recover(root, *, ticks_of=process_start_ticks, unwritten=None):
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return None
-        return _recover_locked(root, ticks_of, unwritten)
+        return _recover_locked(root, ticks_of, unwritten, now)
     finally:
         os.close(fd)
 
@@ -955,7 +1000,7 @@ def pull(root, grant, image, *, native=None, wait_seconds=REQUEST_WAIT_SECONDS, 
             if exit_code is None:
                 now_object = native.image_inspect(reference)
                 if kept is None or not isinstance(now_object, dict) or now_object.get("Id") != previous:
-                    job.update(state="unknown", error_code="image_pull_timeout")
+                    job.update(state="unknown", error_code="image_pull_timeout", unknown_epoch=clock())
                     raise PreparationError("image_pull_timeout", "docker pull exceeded its deadline and was stopped",
                                            EXIT_INFRASTRUCTURE)
                 reason = "pull_timeout"

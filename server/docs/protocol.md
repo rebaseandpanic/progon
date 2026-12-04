@@ -332,10 +332,15 @@ root only, and measures the filesystem of the root only. No server queue: the cl
   child's pid and start ticks: no pid, a dead pid or different start ticks →
   `failed`; a live pid whose ticks were never stored is left alone. No kill, no lock
   removal.
-- `unknown` (native outcome not observed) is never rewritten by recovery: the daemon
-  operation may still run. It blocks preparation on the root until the operator runs
-  `progon-server preparation-clear --protocol 1 --job ID` (§3), which writes `failed`
-  with `reason: operator_cleared` under the flock and prints the job's summary.
+- `unknown` (native outcome not observed: a pull stopped past its deadline whose tag may
+  have moved; the record keeps `unknown_epoch`, when it became unknown) blocks preparation
+  on the root while the daemon operation may still run. Recovery ends it as `failed` with
+  `reason: unknown_expired` and a `preparation_unknown_expired` event in its grant's log
+  once its process is gone (as for `running` above) and 900 s have passed since
+  `unknown_epoch` (for a record without it, since the record was last written). The
+  operator can end it earlier: `progon-server preparation-clear --protocol 1 --job ID`
+  (§3) writes `failed` with `reason: operator_cleared` under the flock and prints the
+  job's summary.
 - `preparation_pending` (exit 10) names the blocking job in `details`: `job_id`,
   `kind`, `image`, `grant_id`, `state`, `started_at`, and, when admission refuses,
   `same_grant` (whether it is the caller's own grant's job).

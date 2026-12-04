@@ -785,6 +785,87 @@ class RecoveryTest(unittest.TestCase):
         self.assertFalse((self.root / "state" / "preparations" / ("e" * 24 + ".json")).exists())
 
 
+class UnknownExpiryTest(unittest.TestCase):
+    """An `unknown` job ends by itself once its process is gone and it has been unknown for the settle time."""
+
+    def setUp(self):
+        self.root = make_root()
+        self.addCleanup(remove_root, self.root)
+        self.grant = write_grant(self.root)
+        self.native = FakeNative()
+        self.native.images["alpine:3.20"] = {"Id": image_id("1"), "Os": "linux", "Architecture": "amd64"}
+        self.now = 1_800_000_000.0
+
+    def unknown(self, job_id, since, **fields):
+        stale_job(self.root, job_id, state="unknown", error_code="image_pull_timeout", unknown_epoch=since,
+                  **dict({"pid": dead_pid(), "ticks": "1"}, **fields))
+
+    def test_a_settled_unknown_job_whose_process_is_gone_fails_and_preparation_resumes(self):
+        self.unknown("7" * 24, self.now - preparation.UNKNOWN_SETTLE_SECONDS)
+        recovered = preparation.recover(self.root, now=self.now)
+        self.assertEqual([job["job_id"] for job in recovered], ["7" * 24])
+        record = job_record(self.root, "7" * 24)
+        self.assertEqual((record["state"], record["reason"], record["error_code"]),
+                         ("failed", "unknown_expired", "image_pull_timeout"))
+        self.assertIsNotNone(record["finished_at"])
+        from progon_server import store
+        events = [e for e in store.read_grant(self.root, GID).get("events") or [] if
+                  e["kind"] == "preparation_unknown_expired"]
+        self.assertEqual(len(events), 1)
+        self.assertIn("7" * 24, events[0]["message"])
+        self.assertEqual(preparation.pull(self.root, self.grant, "alpine:3.20", native=self.native)["image_id"],
+                         image_id("1"))
+
+    def test_a_pull_past_its_deadline_is_freed_by_a_later_preparation(self):
+        # the whole path: the pull that times out records when it became unknown; a preparation after the settle time
+        # ends it and goes on
+        stale_job(self.root, "6" * 24, state="unknown", error_code="image_pull_timeout",
+                  unknown_epoch=self.now - preparation.UNKNOWN_SETTLE_SECONDS - 1)
+        real_time = preparation.time.time
+        preparation.time.time = lambda: self.now
+        self.addCleanup(setattr, preparation.time, "time", real_time)
+        self.assertEqual(preparation.pull(self.root, self.grant, "alpine:3.20", native=self.native)["image_id"],
+                         image_id("1"))
+        self.assertEqual(job_record(self.root, "6" * 24)["reason"], "unknown_expired")
+
+    def test_it_stays_unknown_before_its_time_while_its_process_lives_or_with_the_clock_set_back(self):
+        own = os.getpid()
+        settled = self.now - preparation.UNKNOWN_SETTLE_SECONDS
+        cases = [("too early", self.now - preparation.UNKNOWN_SETTLE_SECONDS + 1, {}),
+                 ("process lives", settled, {"pid": own, "ticks": process_start_ticks(own)}),
+                 ("clock set back", self.now + 60, {})]
+        for index, (label, since, fields) in enumerate(cases):
+            with self.subTest(label):
+                job_id = "4" * 23 + str(index)
+                self.unknown(job_id, since, **fields)
+                self.assertEqual(preparation.recover(self.root, now=self.now), [])
+                self.assertEqual(job_state(self.root, job_id), "unknown")
+                with self.assertRaises(BrokerError) as caught:
+                    preparation.pull(self.root, self.grant, "alpine:3.20", native=self.native)
+                self.assertEqual(caught.exception.code, "preparation_pending")
+                (self.root / "state" / "preparations" / f"{job_id}.json").unlink()
+
+    def test_a_record_of_an_older_server_is_timed_from_its_last_write(self):
+        stale_job(self.root, "5" * 24, state="unknown", pid=dead_pid(), ticks="1")
+        path = self.root / "state" / "preparations" / ("5" * 24 + ".json")
+        written = path.stat().st_mtime
+        self.assertEqual(preparation.recover(self.root, now=written + 60), [])
+        self.assertEqual(job_state(self.root, "5" * 24), "unknown")
+        os.utime(path, (written - preparation.UNKNOWN_SETTLE_SECONDS, written - preparation.UNKNOWN_SETTLE_SECONDS))
+        self.assertEqual([job["job_id"] for job in preparation.recover(self.root, now=written)], ["5" * 24])
+        self.assertEqual(job_record(self.root, "5" * 24)["reason"], "unknown_expired")
+
+    def test_the_pull_that_times_out_records_when_it_became_unknown(self):
+        from unittest import mock
+        self.native.images.pop("alpine:3.20")
+        self.native.pull_seconds = 30  # the registry does not answer
+        with mock.patch.object(preparation, "PULL_SECONDS", 0.3), self.assertRaises(BrokerError) as caught:
+            preparation.pull(self.root, self.grant, "alpine:3.20", native=self.native, now=lambda: self.now)
+        self.assertEqual(caught.exception.code, "image_pull_timeout")
+        job = preparation.pending(self.root)[0]
+        self.assertEqual((job["state"], job["unknown_epoch"]), ("unknown", self.now))
+
+
 class ClearTest(unittest.TestCase):
     def setUp(self):
         self.root = make_root()
