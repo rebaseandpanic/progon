@@ -12,7 +12,7 @@ from progon.adapters.mutation import MutationAdapter
 from progon.errors import EXIT_INFRASTRUCTURE, EXIT_TESTS_FAILED, EXIT_TIMEOUT
 from progon.orchestrate import CALLS_LOG, DIAGNOSTICS_FILE, _finalize, new_outcome
 from progon.script import STAGE_STOPPED
-from progon.summary import summary_lines, verdict
+from progon.summary import infra_lines, summary_lines, verdict
 
 EDGE_REPORT = Path(__file__).parent / "fixtures" / "go" / "edge-report"
 DIAGNOSTICS = Path(__file__).parent / "fixtures" / "diagnostics" / "fixture-cleanup-refused.json"
@@ -115,6 +115,24 @@ class FinalizeTest(unittest.TestCase):
         lines, _ = summary_lines(report)
         from tests.test_cpu import LIMIT, hints
         self.assertEqual(hints(lines), [(None, LIMIT, [50])])
+
+    def test_a_stage_that_timed_out_without_a_reading_of_its_own_gets_no_cpu_hint(self):
+        # the tests were held at their limit; the baseline's begin is not in the journal (a damaged line): the whole
+        # runner's reading is shown, and says nothing of why the baseline timed out
+        from tests.test_cpu import hints
+        self.summary(run_state="timeout")
+        self.stages(("test", "start", "", "1"), ("test", "ok", "0", "100"), ("baseline", "start", "", "110"))
+        self.cpu_journal(("phase\ttest\tbegin", 0, 0, 0, 0, 0), ("phase\ttest\tend", 100, 1000, 800, 0, 0),
+                         ("final", 170, 1010, 805, 0, 0))
+        report = self.finalize()
+        self.assertEqual((self.failed_stage(report)["name"], verdict(report)[0]), ("baseline", EXIT_TIMEOUT))
+        runner_cpu = report["meta"]["runner_cpu"]
+        self.assertEqual((runner_cpu["scope"], runner_cpu["seconds"], runner_cpu["throttled"]), ("runner", 170, 805))
+        report["meta"].update({"vm": "vm1", "seconds": 170})
+        lines, _ = summary_lines(report)
+        self.assertEqual(hints(lines), [])
+        whole = [line for line in infra_lines(report) if line.startswith("runner cpu over the whole runner (170 s)")]
+        self.assertEqual(len(whole), 1)
 
     def test_failed_preparation_reason_is_the_last_log_line(self):
         self.summary(container_exit=90)

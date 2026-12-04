@@ -467,7 +467,7 @@ def _percent(share):
 
 
 def _span_name(scope):
-    return {"test": "tests", "runner": "runner"}.get(scope) or "%s stage" % scope
+    return {"test": "tests", "runner": "whole runner"}.get(scope) or "%s stage" % scope
 
 
 def runner_cpu_text(runner_cpu):
@@ -492,7 +492,7 @@ def runner_cpu_text(runner_cpu):
 
 def cpu_line(report):
     """One line, or None: for a run that timed out or failed, the CPU as a likely cause, read over the stage that timed
-    out (else the tests). The run's own CPU limit when it was held in more than THROTTLED_WARN percent of its periods,
+    out (else the tests) and only when the journal has that stage. The run's own CPU limit when it was held in more than THROTTLED_WARN percent of its periods,
     over a span long enough to say so (cpu.MIN_PRESSURE_SECONDS, cpu.MIN_DIAGNOSIS_PERIODS); else a saturated VM when
     the run, known not to be at its own limit, had its tasks wait for a core more than PRESSURE_WARN percent of the
     time. The VM's pressure alone is no evidence about this run (another VM's load, a test waiting for a service):
@@ -503,7 +503,8 @@ def cpu_line(report):
     if not runner_cpu or runner_cpu["state"] != "measured" or exit_code not in (EXIT_TIMEOUT, EXIT_TESTS_FAILED):
         return None
     stopped = next((s["name"] for s in report["stages"] if s.get("timeout")), cpu.TEST_STAGE)
-    if runner_cpu["scope"] not in (stopped, "runner"):
+    if runner_cpu["scope"] != stopped:
+        # a reading of another stage, or of the whole runner when this stage has none, says nothing of this one
         return None
     share = runner_cpu["throttled_share"]
     if share is None:

@@ -358,8 +358,11 @@ class SummaryTest(unittest.TestCase):
         self.assertIn("runner cpu over the baseline stage (600 s)", "\n".join(summary.infra_lines(failing)))
         # a reading of another stage is no diagnosis of this one
         self.assertIsNone(summary.cpu_line(report("passed", measured(0.6, 0.1), stopped="baseline")))
-        self.assertEqual(hint(summary.cpu_line(report("passed", measured(0.6, 0.1, scope="runner"),
-                                                      stopped="baseline"))), (LIMIT, [60]))
+        # nor one of the whole runner: the journal has no reading of the stage
+        runner = report("passed", measured(0.6, 0.1, scope="runner"), stopped="baseline")
+        self.assertIsNone(summary.cpu_line(runner))
+        self.assertIn("runner cpu over the whole runner (600 s)", "\n".join(summary.infra_lines(runner)))
+        self.assertIsNone(summary.cpu_line(report("failed", measured(0.6, 0.1, scope="runner"))))
 
     def test_a_green_run_has_no_cpu_line(self):
         self.assertIsNone(summary.cpu_line(report("passed", measured(0.9, 0.9))))

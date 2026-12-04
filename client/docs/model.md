@@ -159,7 +159,8 @@ shares of the span in which a task of the runner, and a task anywhere on the VM,
 without PSI or for a span under 10 s (the readings carry whole seconds). A share is at most 1.
 
 The summary of a run that timed out or failed (`TIMEOUT`, `FAILED`, `NOT GREEN`, ...) names the CPU in one line,
-`cpu: ...`, read over the stage that timed out, else over the tests (a reading of another stage names nothing):
+`cpu: ...`, read over the stage that timed out, else over the tests (a reading of another stage, or of the whole
+runner when the journal has no reading of that stage, names nothing):
 
 - `the run hit its own CPU limit in X% of its CPU periods (throttled; cpu in the profile)` when X is more than 25,
   over a span of at least 10 s with at least 100 periods (a few periods held say nothing of the run);
@@ -172,8 +173,9 @@ stays above; a run at its limit makes the VM's tasks wait too, so it is named fo
 alone is no evidence about the run (the load of other runs, a test waiting for a service), so only `show --infra` has
 it. `show --infra` (and `"runner_cpu"` of `show --infra --json`) always has the runner's CPU when there is a journal:
 `runner cpu over the tests (S s): throttled in X% of CPU periods (N of M, T s); its tasks waited for a core P% of the
-time, the VM's Q%` (`the <stage> stage` for another stage, `the runner` for the whole runner, `unknown` for what was
-not measured), `runner cpu: not measured (no cgroup v2 CPU files)` or `runner cpu: measurement unavailable`.
+time, the VM's Q%` (`the <stage> stage` for another stage, `the whole runner` when the journal has no reading of the
+stage, `unknown` for what was not measured), `runner cpu: not measured (no cgroup v2 CPU files)` or `runner cpu:
+measurement unavailable`.
 
 `meta.unbound_oom` (present only when true; `mutation.unbound_oom` of a run with a mutation part) is true when `oom_kills_test` is more
 than `bound_kernel_oom` (0 without a mutation part); such a run keeps no state, whatever its results: each attempt the adapter binds to
