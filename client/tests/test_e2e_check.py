@@ -511,19 +511,30 @@ class NativeReportTest(unittest.TestCase):
                 mutant("Survived", 1, file="Calc/A.cs", ident="2", column=1)]
         right, other = document({"1": "Killed", "2": "Survived"}), document({"1": "Survived", "2": "Killed"})
         # the name the run's config gives, whatever else is there: the default one, or the one it names
-        for config, names in ((None, ("mutation-report.json", "z.json")),
+        for config, names in (('{"stryker-config": {}}', ("mutation-report.json", "z.json")),
                               ('{"stryker-config": {"report-file-name": "custom.json"}}',
-                               ("custom.json", "mutation-report.json"))):
+                               ("custom.json", "mutation-report.json")),
+                              ('{"stryker-config": {"report-file-name": ".json"}}', (".json", "mutation-report.json"))):
             with self.subTest(config=config):
                 shutil.rmtree(self.results)
-                if config is None:
-                    self.write("stryker-net/stryker-net-config.txt", "none\n")
-                else:
-                    self.write("stryker-net/stryker-net-config.txt", "copied stryker-config.json\n")
-                    self.write("stryker-net/stryker-net-config", config)
+                self.write("stryker-net/stryker-net-config.txt", 'named "z"\n')  # for people: never read
+                self.write("stryker-net/stryker-net-config", config)
                 self.write("stryker-net/stryker/reports/" + names[0], right)
                 self.write("stryker-net/stryker/reports/" + names[1], other)
                 self.assertEqual(check.compare_native("stryker-net", report(mutants=this), self.results), [])
+        # a name that is no plain file name opens nothing outside the reports: the one report there
+        for value in ("../x", "a/b"):
+            with self.subTest(value=value):
+                shutil.rmtree(self.results)
+                self.write("stryker-net/stryker-net-config", '{"stryker-config": {"report-file-name": "%s"}}' % value)
+                self.write("stryker-net/stryker/reports/inside.json", right)
+                self.write("stryker-net/stryker/x.json", other)
+                self.write("stryker-net/stryker/reports/a/b.json", other)
+                self.assertEqual(check.compare_native("stryker-net", report(mutants=this), self.results), [])
+        shutil.rmtree(self.results)
+        self.write("stryker-net/stryker-net-config", '{"stryker-config": {"report-file-name": "custom.json"}}')
+        self.write("stryker-net/stryker/reports/custom.json", right)
+        self.write("stryker-net/stryker/reports/mutation-report.json", other)
         # the output's reports go first: an empty reports/ folder next to them takes nothing away
         (self.results / "stryker-net" / "stryker" / "z" / "reports").mkdir(parents=True)
         self.assertEqual(check.compare_native("stryker-net", report(mutants=this), self.results), [])

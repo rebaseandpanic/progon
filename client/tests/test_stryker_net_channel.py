@@ -33,7 +33,7 @@ DOTNET = textwrap.dedent("""\
     prev=
     for a in "$@"; do [ "$prev" = --output ] && out=$a; prev=$a; done
     mkdir -p "$out/reports"
-    cp "$STUB_HTML" "$out/reports/${STUB_HTML_NAME:-mutation-report}.html"
+    cp "$STUB_HTML" "$out/reports/${STUB_HTML_NAME-mutation-report}.html"
     case " $* " in *" --open-report:html "*) ;; *) exit 0 ;; esac
     i=0
     while [ ! -s "$STUB_EVENTS_READ" ] && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
@@ -94,7 +94,7 @@ class ChannelRunnerTest(unittest.TestCase):
                "STUB_SEEN": str(directory / "seen"), "STUB_HTML": str(CHANNEL / "initial.html"),
                "STUB_EVENTS": str(CHANNEL / "events.sse"),
                "STUB_EVENTS_READ": str(report / stryker_net.EVENTS)}
-        if html_name:
+        if html_name is not None:
             env["STUB_HTML_NAME"] = html_name
         subprocess.run(["sh", "-c", text], env=env, capture_output=True, timeout=120)
         return directory, report
@@ -155,7 +155,8 @@ class ChannelRunnerTest(unittest.TestCase):
             if path.is_file():
                 self.assertNotIn(self.CANARY.encode(), path.read_bytes(), path)
 
-    def test_the_runner_keeps_the_config_stryker_net_read_until_collect_reads_the_name(self):
+    def test_the_runner_keeps_the_config_stryker_net_read(self):
+        # a file of the project in the results like any other: collect reads the name of the reports in it
         _, report = self.run_fragment()
         self.assertEqual((report / stryker_net.CONFIG_RECORD).read_text(), "none\n")
         self.assertFalse((report / stryker_net.CONFIG_COPY).exists())
@@ -164,12 +165,10 @@ class ChannelRunnerTest(unittest.TestCase):
             with self.subTest(config=config):
                 _, report = self.run_fragment(config=config)
                 self.assertEqual((report / stryker_net.CONFIG_RECORD).read_text(), "copied stryker-config.json\n")
-                self.assertEqual((report / stryker_net.CONFIG_COPY).read_text(), config)
-                self.assertEqual(stryker_net.report_name_of_run(report), "custom")
-                # read once: the copy is gone, the record holds the name
-                self.assertFalse((report / stryker_net.CONFIG_COPY).exists())
-                self.assertEqual((report / stryker_net.CONFIG_RECORD).read_text(), 'named "custom"\n')
-                self.assertEqual(stryker_net.report_name_of_run(report), "custom")
+                for _ in range(2):  # read again, the same: nothing is removed or rewritten
+                    self.assertEqual(stryker_net.report_name_of_run(report), "custom")
+                    self.assertEqual((report / stryker_net.CONFIG_COPY).read_text(), config)
+                    self.assertEqual((report / stryker_net.CONFIG_RECORD).read_text(), "copied stryker-config.json\n")
         big = '{"stryker-config": {"report-file-name": "custom"}, "x": "%s"}' % ("y" * stryker_net.CONFIG_COPY_LIMIT)
         _, report = self.run_fragment(config=big)
         self.assertTrue((report / stryker_net.CONFIG_RECORD).read_text().startswith("skipped: over "))
@@ -186,33 +185,22 @@ class ChannelRunnerTest(unittest.TestCase):
                 self.assertIsNone(stryker_net.report_name_of_run(report))  # the one report of the schema then
                 self.assert_no_canary(directory)
 
-    def test_the_client_keeps_no_field_of_the_config(self):
-        import json
-        directory, report = self.run_fragment(config='{"stryker-config": {"reporters": ["json"], "report-file-name": '
-                                                     '"custom"}, "metadata": {"token": "%s"}}' % self.CANARY)
-        reports = report / "stryker" / "reports"
-        reports.mkdir(parents=True, exist_ok=True)
-        for name, statuses in (("custom.json", {"1": "Killed", "2": "Survived"}),
-                               ("mutation-report.json", {"1": "Survived", "2": "Killed"})):
-            (reports / name).write_text(json.dumps({"files": {"/work/repo/A.cs": {"mutants": [
-                {"id": key, "status": status, "location": {"start": {"line": 1, "column": 1}}}
-                for key, status in statuses.items()]}}}))
-        mutation = StrykerNetAdapter().collect(report, {}, {"targets": []})[2]
-        self.assertEqual({m["id"]: m["status"] for m in mutation["mutants"]}, {"1": "Killed", "2": "Survived"})
-        self.assert_no_canary(directory)
-        self.assertNotIn(self.CANARY, json.dumps(mutation))
-
     def test_a_hidden_html_report_is_found(self):
-        # `.custom` names `.custom.html`; the run killed before its JSON report keeps the plan and the events
+        # `.custom` names `.custom.html`, `.json` (an empty name) `.html`, `..json` `..html`; the run killed before
+        # its JSON report keeps the plan and the events
         _, plain = self.run_fragment()
-        _, report = self.run_fragment(config='{"stryker-config": {"report-file-name": ".custom"}}', html_name=".custom")
-        self.assertEqual((report / "progon-channel.txt").read_text().strip(), "enabled")
-        self.assertTrue((report / stryker_net.START_HTML).is_file())
-        hidden = {m["id"]: m["status"] for m in StrykerNetAdapter().collect(report, {}, {"targets": []})[2]["mutants"]}
-        self.assertEqual(hidden, {m["id"]: m["status"]
-                                  for m in StrykerNetAdapter().collect(plain, {}, {"targets": []})[2]["mutants"]})
-        self.assertIn("Killed", hidden.values())
-        self.assertNotIn("Pending", hidden.values())
+        expected = {m["id"]: m["status"] for m in StrykerNetAdapter().collect(plain, {}, {"targets": []})[2]["mutants"]}
+        self.assertIn("Killed", expected.values())
+        for value, html in ((".custom", ".custom"), (".json", ""), (".html", ""), ("..json", ".")):
+            with self.subTest(value=value):
+                _, report = self.run_fragment(config='{"stryker-config": {"report-file-name": "%s"}}' % value,
+                                              html_name=html)
+                self.assertEqual((report / "progon-channel.txt").read_text().strip(), "enabled")
+                self.assertTrue((report / stryker_net.START_HTML).is_file())
+                self.assertFalse(list((report / "stryker" / "reports").glob("*.json")))  # no final JSON report
+                found = StrykerNetAdapter().collect(report, {}, {"targets": []})[2]["mutants"]
+                self.assertEqual({m["id"]: m["status"] for m in found}, expected)
+                self.assertNotIn("Pending", {m["status"] for m in found})
 
     def test_the_json_report_the_run_s_config_names_is_read_and_no_other(self):
         # the runner's copy of a config whose key is written with escapes, read as Stryker.NET reads it

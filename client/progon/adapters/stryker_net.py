@@ -719,9 +719,8 @@ def _given(args, names):
     return None
 
 
-CONFIG_RECORD = "stryker-net-config.txt"  # the config Stryker.NET read: none, copied <its path>, or skipped: why;
-# collect then puts the name it read there in their place (named <JSON text>, or unnamed)
-CONFIG_COPY = "stryker-net-config"  # a copy of it, where collect reads the name of the reports, then removes it
+CONFIG_RECORD = "stryker-net-config.txt"  # for people: none, copied <its path>, or skipped: why; never read by progon
+CONFIG_COPY = "stryker-net-config"  # a copy of the config, where collect reads the name of the reports
 CONFIG_COPY_LIMIT = 1048576  # bytes: a larger config is not copied (its name of the reports is not known then)
 
 
@@ -730,7 +729,7 @@ def config_lines(profile, selection, ctx):
     copy, the args' --config-file, else the first of its names in workdir; flatten it for the channel's check of its
     reporters ($progon_snet_cfg, $progon_snet_flat, $progon_snet_cfgwhy when progon cannot read it), and keep a copy
     of it in the results (CONFIG_COPY, at most CONFIG_COPY_LIMIT bytes; CONFIG_RECORD says which file it is), where
-    collect reads the name it gives the reports as Stryker.NET reads it (`report_name_of_run`) and removes it. Only a
+    collect reads the name it gives the reports as Stryker.NET reads it (`report_name_of_run`). Only a
     file of the project is copied: a regular file of one name (no symbolic or hard link), in a folder of the run's
     snapshot (`repo`) once its links are resolved; any other, skipped with the reason, leaves the name unknown."""
     root = ctx.workdir
@@ -829,10 +828,11 @@ def channel_lines(profile, selection, ctx, output):
         '    printf \'enabled\\n\' > %s' % quote([channel]),
         # the first report, whole, names the port of its events; a copy is kept: the last report replaces it. It
         # is the one HTML file of the output's reports, whatever the config names it (report-file-name), a hidden
-        # one too (`.custom` names `.custom.html`)
+        # one too (`.custom` names `.custom.html`, `.json` an empty name: `.html`, `..json` names `..html`)
         '    ( progon_port=',
         '      while [ -z "$progon_port" ]; do',
-        '        for progon_h in %s/reports/*.html %s/reports/.?*.html; do' % (quote([output]), quote([output])),
+        '        for progon_h in %s; do' % " ".join(quote([output]) + "/reports/" + pattern
+                                                     for pattern in ("*.html", ".?*.html", ".html", "..html")),
         '          if [ -f "$progon_h" ] && grep -q "</html>" "$progon_h" 2>/dev/null; then',
         '            progon_port=$(sed -n \'s/.*sse="http:\\/\\/localhost:\\([0-9][0-9]*\\)\\/".*/\\1/p\''
         ' "$progon_h" | head -n 1)',
@@ -920,47 +920,15 @@ def channel_whole(path, headers):
 
 
 def report_name_of_run(report_dir):
-    """The name the config the run's Stryker.NET read gave its reports, read in the runner's copy of it (CONFIG_COPY)
-    as Stryker.NET 5.2.0 reads it: JSON (UTF-8, a byte order mark skipped, as its StreamReader does) with comments
-    skipped, the `report-file-name` of the root's `stryker-config` object only, normalized as its ReportFileNameInput
-    does (`report_file_name`); `mutation-report` without a config or without the key. None when it is not known: no
-    record (a run of an earlier progon), a config not copied, a YAML one (progon has no YAML reader), one that is not
-    such JSON, or a value Stryker.NET would refuse. The copy is the project's file and is kept no longer than this:
-    once read, it is removed and the record holds the name (`named <JSON text>`) or `unnamed`."""
-    record_path, copy = Path(report_dir) / CONFIG_RECORD, Path(report_dir) / CONFIG_COPY
+    """The name the config the run's Stryker.NET read gave its reports, read in the runner's copy of it (CONFIG_COPY,
+    a file of the project like any other of the results) as Stryker.NET 5.2.0 reads it: JSON (UTF-8, a byte order mark
+    skipped, as its StreamReader does) with comments skipped, the `report-file-name` of the root's `stryker-config`
+    object only, normalized as its ReportFileNameInput does (`report_file_name`); `mutation-report` without the key.
+    None when it is not known: no copy (no config, one not copied, a run of an earlier progon), a YAML config (progon
+    has no YAML reader), one that is not such JSON, or a value Stryker.NET would refuse. Whether the name may name a
+    file is `pick_json_report`'s to say."""
     try:
-        record = record_path.read_text(encoding="utf-8").split("\n", 1)[0]
-    except (OSError, UnicodeDecodeError):
-        record = None
-    if record is not None and record.startswith("named "):
-        try:
-            name = json.loads(record[len("named "):])
-        except ValueError:
-            name = None
-        return name if isinstance(name, str) and name else None
-    name = _name_in_copy(record, copy)
-    if record is not None and record.startswith("copied "):
-        try:
-            record_path.write_text("named %s\n" % json.dumps(name) if name else "unnamed\n", encoding="utf-8")
-        except OSError:
-            pass
-    try:
-        copy.unlink()
-    except FileNotFoundError:
-        pass
-    except OSError:
-        return None  # a copy that stays is not read again
-    return name
-
-
-def _name_in_copy(record, copy):
-    """The name of the reports in the runner's copy of the config, per its record (`report_name_of_run`)."""
-    if record == "none":
-        return HTML_DEFAULT_NAME
-    if record is None or not record.startswith("copied ") or not record.endswith(".json"):
-        return None
-    try:
-        with open(copy, encoding="utf-8-sig") as handle:
+        with open(Path(report_dir) / CONFIG_COPY, encoding="utf-8-sig") as handle:
             document = read_json_config(handle.read(CONFIG_COPY_LIMIT + 1))
     except (OSError, ValueError):
         return None
@@ -973,7 +941,8 @@ def _name_in_copy(record, copy):
 def report_file_name(value):
     """The name of the reports for a config's `report-file-name`, as Stryker.NET 5.2.0's ReportFileNameInput makes it:
     none or blank, `mutation-report`; an extension .json or .html taken out (every `.json` or `.html` of the name, as
-    its String.Replace does). None for a value it refuses: not a string, or a character no file name has on Linux."""
+    its String.Replace does), which may leave it empty (`.json` names `.json` and `.html`). None for a value it
+    refuses: not a string, or a character no file name has on Linux."""
     if value is None:
         return HTML_DEFAULT_NAME
     if not isinstance(value, str):
@@ -988,7 +957,7 @@ def report_file_name(value):
         value = value.replace(".json", "")
     elif extension == ".html":
         value = value.replace(".html", "")
-    return value or None
+    return value
 
 
 def pick_json_report(reports, name):
@@ -996,8 +965,9 @@ def pick_json_report(reports, name):
     None). With the name the run's config gave the reports: `<name>.json`, whatever else is there, so another file is
     never read in its place. Without one: the one JSON file there of the mutation-testing-elements schema (an object
     with `files`; another reporter's JSON, such as gitlab_quality.json, is not one), else the default name. Several
-    are not told apart: only their count is said, the names stay in the results."""
-    if name:
+    are not told apart: only their count is said, the names stay in the results. A name that is no plain name of a
+    file in `reports` (`report_name_ok`) is none: no file outside it is ever opened."""
+    if name is not None and report_name_ok(name):
         return name + ".json", None
     try:
         candidates = sorted(path for path in Path(reports).glob("*.json") if path.is_file())
@@ -1008,6 +978,12 @@ def pick_json_report(reports, name):
         return None, ("%d JSON reports of the mutation-testing-elements schema, and no name of the reports progon could "
                       "read in the config: which one is this run's is not known" % len(found))
     return (found[0] if found else HTML_DEFAULT_NAME + ".json"), None
+
+
+def report_name_ok(name):
+    """Whether `name` (`<name>.json`, `<name>.html`) names a file of the reports directory itself: a string with no
+    `/`, `\\` or NUL, not `.` or `..`. The one check of every name of the reports progon reads."""
+    return isinstance(name, str) and not any(c in name for c in "/\\\0") and name not in (".", "..")
 
 
 def _mte_document(path):
