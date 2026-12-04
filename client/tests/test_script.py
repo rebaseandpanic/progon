@@ -640,35 +640,50 @@ class ScriptTest(ScriptCase):
 
     def test_no_activity_watcher_holds_the_runner_s_output_once_it_has_ended(self):
         # A watcher's `sleep` outlives the watcher it is stopped with: on the runner's output it held that open for
-        # up to ACTIVITY_SECONDS after the runner ended, and whoever reads it to its end waited so long.
-        import select
+        # up to ACTIVITY_SECONDS after the runner ended, and whoever reads it to its end waited so long. Each watcher
+        # alone: a step's (preparation) and the test stage's console. A `sleep` on PATH marks the watcher's own one
+        # (its period, WATCH_SECONDS) once it runs and then blocks until the group is killed; the step or the tests
+        # end only after that mark, so the watcher is stopped with its `sleep` already running.
+        watch_seconds = 4711
+        real_sleep = shutil.which("sleep")
+        bin_dir = self.root / "bin"
+        bin_dir.mkdir()
+        (bin_dir / "sleep").write_text("#!/bin/sh\n"
+                                       'if [ "$1" = %d ]; then : > "$PROGON_TEST_MARK"; exec %s 600; fi\n'
+                                       'exec %s "$@"\n' % (watch_seconds, real_sleep, real_sleep))
+        (bin_dir / "sleep").chmod(0o755)
+        wait_mark = 'i=0; until [ -e "$PROGON_TEST_MARK" ] || [ "$i" -ge 300 ]; do sleep 0.1; i=$((i + 1)); done'
 
         class Console(FakeAdapter):
             console_file = "console.log"
 
             def test_fragment(self, profile, selection, ctx):
                 return "\n".join(['mkdir -p "%s"' % ctx.report_dir, ": > \"%s/console.log\"" % ctx.report_dir,
-                                  "printf '0\\n' > \"%s\"" % ctx.exit_file])
+                                  wait_mark, "printf '0\\n' > \"%s\"" % ctx.exit_file])
 
-        profile = Profile()
-        profile.prepare = ["true"]  # a step: run_step's watcher
-        path = self.root / "run.sh"
-        with mock.patch("progon.script.ACTIVITY_SECONDS", 60):  # a watcher's sleep outlives any wait here
-            path.write_text(generate(profile, Console(0), {}, "demo-unit-20260101-000000-abcd", "fake",
-                                     paths=self.paths))
-        process = subprocess.Popen(["sh", str(path)], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                   start_new_session=True)
-        self.addCleanup(self.kill_group, process)
-        self.addCleanup(process.stdout.close)
-        self.addCleanup(process.stderr.close)
-        self.assertEqual(process.wait(timeout=HANG_GUARD_SECONDS), 0)
-        stages = [line.split("\t")[:3] for line in (self.root / "results/progon/stages.tsv").read_text().splitlines()]
-        self.assertEqual(stages[-1], ["test", "done", "0"])
-        for stream in (process.stdout, process.stderr):
-            # every writer is gone with the runner: the end of the stream is there at once
-            readable, _, _ = select.select([stream], [], [], 5)
-            self.assertEqual(readable, [stream], "a process of the runner still holds its output")
-            stream.read()
+        step = Profile()
+        step.prepare = [wait_mark]
+        for watcher, profile, adapter in (("a step's", step, FakeAdapter(0)), ("the console's", Profile(), Console(0))):
+            with self.subTest(watcher=watcher):
+                mark = self.root / ("sleeps-" + adapter.__class__.__name__)
+                path = self.root / "run.sh"
+                with mock.patch("progon.script.ACTIVITY_SECONDS", watch_seconds):
+                    path.write_text(generate(profile, adapter, {}, "demo-unit-20260101-000000-abcd", "fake",
+                                             paths=self.paths))
+                env = dict(os.environ, PATH="%s:%s" % (bin_dir, os.environ["PATH"]), PROGON_TEST_MARK=str(mark))
+                process = subprocess.Popen(["sh", str(path)], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                           start_new_session=True, env=env)
+                self.addCleanup(self.kill_group, process)
+                try:
+                    # every writer is gone with the runner: the end of both streams is there as soon as it ends
+                    process.communicate(timeout=30)
+                except subprocess.TimeoutExpired:
+                    self.fail("a process of the runner still holds its output")
+                self.assertEqual(process.returncode, 0)
+                self.assertTrue(mark.exists(), "the watcher's sleep never ran")
+                stages = [line.split("\t")[:3]
+                          for line in (self.root / "results/progon/stages.tsv").read_text().splitlines()]
+                self.assertEqual(stages[-1], ["test", "done", "0"])
 
     def test_preparation_without_the_broker_calls_no_broker_function(self):
         profile = Profile()
