@@ -10,8 +10,9 @@ cpu = 2
 memory_mib = 2048
 disk_gib = 2
 timeout_seconds = 900
-# a test file's own bound: tests/test_script.py waits for real fixture deadlines (about 2 minutes); a loaded VM
-# may take twice as long
+# the bound of the tests: unittest-discover runs all of them in one process when no tests are named, so this is
+# the whole suite's (about 5 minutes), not one file's; tests/test_script.py alone waits for real fixture deadlines
+# (about 2 minutes); a loaded VM may take twice as long
 test_timeout_seconds = 600
 
 [kind.unit]
