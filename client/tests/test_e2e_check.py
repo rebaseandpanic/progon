@@ -460,6 +460,12 @@ class NativeReportTest(unittest.TestCase):
               mutant("Killed", 7, file="Calc/Numbers.cs", ident="1", column=13),
               mutant("Survived", 20, file="Calc/Numbers.cs", ident="2", column=13),
               mutant("Ignored", 6, file="Calc/Numbers.cs", ident="3", column=9)]),
+            # the project's config names the reports (`report-file-name`): Stryker.NET's JSON report is <name>.json
+            ("stryker-net", "stryker-net/stryker/reports/custom.json", json.dumps(net),
+             [mutant("Killed", 7, file="Calc/Numbers.cs", ident="0", column=13),
+              mutant("Killed", 7, file="Calc/Numbers.cs", ident="1", column=13),
+              mutant("Survived", 20, file="Calc/Numbers.cs", ident="2", column=13),
+              mutant("Ignored", 6, file="Calc/Numbers.cs", ident="3", column=9)]),
             ("gomutants", "gomutants/gomutants.json", json.dumps(go),
              [mutant("Killed", 5, ident="calc/calc.go:Clamp:CONDITIONALS_NEGATION#1", column=7),
               mutant("Killed", 5, ident="calc/calc.go:Clamp:CONDITIONALS_BOUNDARY#1", column=7),

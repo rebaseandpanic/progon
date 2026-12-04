@@ -54,7 +54,8 @@ from .mutation import (MutationAdapter, initial_failure, mte_fingerprint, mte_mu
                        read_report_or_none,
                        read_stream, tool_pipeline)
 
-REPORT = "stryker/reports/mutation-report.json"
+REPORTS = "stryker/reports"  # Stryker.NET's reports in progon's --output, which holds no other file there
+REPORT = REPORTS + "/mutation-report.json"  # the JSON report under its default name
 # The baseline of a full run with --baseline (Stryker.NET's --with-baseline, disk provider): the state file progon
 # keeps, and where Stryker.NET 5 loads and saves it, `<--output>/baseline/<current branch>/stryker-report.json`.
 BASELINE_STATE = "stryker-net-baseline.json"
@@ -574,9 +575,10 @@ class StrykerNetAdapter(MutationAdapter):
 
     def collect(self, report_dir, options, selection, export=None):
         # A linked file is keyed by its project's path joined with `../` (`/work/repo/Calc/../Shared/X.cs`).
-        broken = None
+        report, broken = json_report_path(report_dir)
         try:
-            mutants = read_report_or_none(Path(report_dir) / REPORT, lambda key, mutant: posixpath.normpath(key))
+            mutants = read_report_or_none(Path(report_dir) / report, lambda key, mutant: posixpath.normpath(key)) \
+                if report else None
         except (OSError, ValueError) as exc:
             # a report cut off (the run died while Stryker.NET wrote it): the live channel may still have it all
             mutants, broken = None, "the JSON report cannot be read (%s)" % exc
@@ -617,7 +619,7 @@ class StrykerNetAdapter(MutationAdapter):
                     mutant["pendingReason"] = "result lost"
             result = {"tool": "stryker-net", "mutants": mutants,
                       "plan_size": sum(1 for m in mutants if m["status"] != "Ignored")}
-            changed = changed_inputs(export, report_dir, [REPORT])
+            changed = changed_inputs(export, report_dir, [report])
             if changed:
                 # the tool's own report, read while it was written: what it holds is not known to be whole
                 result.update(completeness=model.PARTIAL,
@@ -830,6 +832,23 @@ def channel_whole(path, headers):
         return False
     answered = len(status) >= 2 and status[0].startswith("HTTP/") and status[1].startswith("2")
     return answered and lines.count("connect") == 1 and "exit" not in lines
+
+
+def json_report_path(report_dir):
+    """(the path of Stryker.NET's JSON report relative to `report_dir`, or None; why there is none to read, or None).
+    Under its default name, else the one JSON file of the reports: the project's config may name the reports
+    (`report-file-name`, a key of the config only, which `prepare` may write), and progon's --output holds Stryker.NET's
+    own reports only. Several JSON files of other names are not told apart."""
+    if (Path(report_dir) / REPORT).is_file():
+        return REPORT, None
+    try:
+        found = sorted(p.name for p in (Path(report_dir) / REPORTS).glob("*.json") if p.is_file())
+    except OSError:
+        found = []
+    if len(found) > 1:
+        return None, ("%d JSON reports, none named mutation-report.json: which one is Stryker.NET's is not known (%s)"
+                      % (len(found), ", ".join(found)))
+    return (REPORTS + "/" + found[0] if found else REPORT), None
 
 
 def read_counter(path, reason):

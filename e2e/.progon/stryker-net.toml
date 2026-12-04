@@ -52,3 +52,16 @@ prepare = [
 [kind.mutation9.options]
 # dotnet-stryker 5 ships its tool for net10.0 only; 4.16.0 is the newest for net8.0, which these SDKs run
 install = "dotnet new tool-manifest --force && dotnet tool install dotnet-stryker --version 4.16.0"
+
+# the project's config names the reports (`report-file-name`, config only): Stryker.NET writes custom.json and
+# custom.html; the same mutants as the first row
+[kind.mutationname]
+prepare = [
+    '''printf '{"stryker-config": {"report-file-name": "custom"}}\n' > stryker-config.json''',
+    '''v=$(dotnet --version) && echo "e2e-version: dotnet $v"''',
+    # the floating versions resolved from the feed now: not from NuGet's HTTP cache, every dependency evaluated again
+    '''dotnet restore --no-http-cache --force-evaluate >/dev/null && dotnet list package | awk '$1 == ">" {print "e2e-version: " $2 " " $NF}'''',
+    '''v=$(dotnet tool list --local | awk '$1 == "dotnet-stryker" {print $2}') && [ -n "$v" ] && echo "e2e-version: dotnet-stryker $v"''',
+]
+[kind.mutationname.options]
+install = "dotnet new tool-manifest --force && dotnet tool install dotnet-stryker"

@@ -1445,6 +1445,45 @@ class GomutantsSinceFilesTest(unittest.TestCase):
         self.assertEqual(selection["since"]["files"], ["svc/a.go", "svc/b.go"])
 
 
+class StrykerNetReportNameTest(SnetCase):
+    """The project's config names Stryker.NET's reports (`report-file-name`, config only: no command-line form): the
+    JSON report is `<name>.json` in the reports of progon's --output, which hold Stryker.NET's own reports only."""
+
+    def named(self, *names, live=False):
+        report = self.report(start="initial.html" if live else None, events="events.sse" if live else None,
+                             log="connect 1\n" if live else None, headers=self.ANSWERED if live else None)
+        (report / "stryker" / "reports").mkdir(parents=True)
+        for name in names:
+            shutil.copyfile(SNET / "mutation-report.json", report / "stryker" / "reports" / name)
+        return report
+
+    def test_a_report_of_another_name_is_the_json_report(self):
+        for live in (False, True):
+            with self.subTest(live=live):
+                report = self.named("custom.json", live=live)
+                if live:  # the report goes first, as under its default name
+                    events = (report / "stryker-net-events.txt").read_text()
+                    (report / "stryker-net-events.txt").write_text(
+                        events.replace('"status":"Killed"', '"status":"Survived"'))
+                mutation = self.collect(report)
+                self.assertEqual(self.statuses(mutation), self.final())
+                self.assertEqual((model.completeness(mutation), mutation["plan_size"]), ("complete", SNET_PLAN))
+
+    def test_a_report_of_another_name_that_changed_while_read_is_partial(self):
+        from progon.adapters.base import Export
+        marker = {"declared": [], "exported": 0, "skipped": [], "limit_hit": None, "failed": None,
+                  "changed": ["results/stryker-net/stryker/reports/custom.json"]}
+        mutation = self.collect(self.named("custom.json"), Export(sent=True, marker=marker))
+        self.assertEqual(model.completeness(mutation), "partial")
+        self.assertIn("custom.json", mutation["incomplete_reason"])
+
+    def test_several_reports_of_other_names_are_none_and_say_so(self):
+        mutation = self.collect(self.named("a.json", "b.json"))
+        self.assertEqual((mutation["completeness"], mutation["mutants"]), ("none", []))
+        self.assertIn("a.json", mutation["incomplete_reason"])
+        self.assertIn("b.json", mutation["incomplete_reason"])
+
+
 class StrykerNetTest(unittest.TestCase):
     def test_absolute_paths_become_snapshot_relative(self):
         # stryker-net-mtp: Stryker.NET 5.1.0 with `--test-runner mtp` over dotnet-mutation-mtp (the same Calc, its

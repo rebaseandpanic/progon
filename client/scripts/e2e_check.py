@@ -935,8 +935,11 @@ def native_mutants(adapter, results, targets=()):
     if adapter in ("stryker-js", "stryker-net"):
         if adapter == "stryker-js":
             path = results / "stryker-js" / "mutation.json"
-        else:  # Stryker.NET writes it under its output directory, in a folder named after the time
-            found = sorted((results / "stryker-net").rglob("mutation-report.json")) if (results / "stryker-net").is_dir() else []
+        else:
+            # Stryker.NET writes it as reports/<name>.json under its output directory (in a folder named after the
+            # time in older layouts): mutation-report.json, or the name the project's config gives (report-file-name)
+            found = sorted(p for p in (results / "stryker-net").rglob("*.json") if p.parent.name == "reports") \
+                if (results / "stryker-net").is_dir() else []
             path = found[-1] if found else None
         if path is None or not path.is_file():
             return None

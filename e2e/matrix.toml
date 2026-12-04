@@ -185,6 +185,7 @@ rows = [
     "stryker-net mutation9 Calc/Numbers.cs Calc/Words.cs",
     "stryker-net mutation Calc/Numbers.cs:18-29",
     "stryker-net mutation --full",
+    "stryker-net mutationname Calc/Numbers.cs Calc/Words.cs",
     "stryker-net-since mutation --since HEAD",
     "stryker-net-since mutation",
     "stryker-net-oom mutation Calc/Alloc.cs",
