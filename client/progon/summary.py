@@ -466,8 +466,13 @@ def _percent(share):
     return "%d%%" % _whole_percent(share)
 
 
+# What the CPU was read over, by the reading's scope; fixed words: the scope comes with the report.
+SPAN_NAMES = {"fixture": "fixture stage", "preparation": "preparation stage", "test": "tests",
+              "baseline": "baseline stage", "runner": "whole runner"}
+
+
 def _span_name(scope):
-    return {"test": "tests", "runner": "whole runner"}.get(scope) or "%s stage" % scope
+    return SPAN_NAMES.get(scope, "run")
 
 
 def runner_cpu_text(runner_cpu):

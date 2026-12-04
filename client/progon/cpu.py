@@ -18,6 +18,9 @@ from . import model
 
 JOURNAL = "progon/cpu.tsv"
 TEST_STAGE = "test"
+# The runner's stages (script.py) a span may be read over; a stage's name comes from the project's results, so no
+# other name is taken.
+STAGES = ("fixture", "preparation", TEST_STAGE, "baseline")
 # A PSI share needs a span this long: the readings carry whole seconds, so a shorter one is off by too much.
 MIN_PRESSURE_SECONDS = 10
 # The summary names the run's own CPU limit only over a span of MIN_PRESSURE_SECONDS with this many CPU periods (100 ms
@@ -69,7 +72,7 @@ def _readings(lines):
 def _span(rows, stage):
     """(scope, first, last): the stage (its begin to its end, else to the last reading after it) when the runner
     began it, else the whole runner; None when there are not two readings to take a difference of."""
-    begin = next((row for row in rows if row[0] == ["phase", stage, "begin"]), None)
+    begin = next((row for row in rows if row[0] == ["phase", stage, "begin"]), None) if stage in STAGES else None
     if begin is not None:
         after = rows[rows.index(begin) + 1:]
         end = next((row for row in after if row[0] == ["phase", stage, "end"]), None) or (after[-1] if after
@@ -116,8 +119,10 @@ def read(results, stage=TEST_STAGE):
 
 
 def stage_of(report):
-    """The stage the CPU is read over: the one that timed out, else the tests."""
-    return next((s["name"] for s in report["stages"] if s.get("timeout")), TEST_STAGE)
+    """The stage the CPU is read over: the one that timed out, else the tests; None for a name not of the runner's
+    stages (no stage is read: the whole runner)."""
+    name = next((s["name"] for s in report["stages"] if s.get("timeout")), TEST_STAGE)
+    return name if name in STAGES else None
 
 
 def apply(report, results):

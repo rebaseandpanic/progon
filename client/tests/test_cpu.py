@@ -140,6 +140,19 @@ class ReadTest(unittest.TestCase):
         cpu.apply(report, self.results)
         self.assertEqual(report["meta"]["runner_cpu"]["scope"], "test")
 
+    def test_only_a_stage_of_the_runner_is_read(self):
+        # the name of a stage comes from the project's results: another one is not looked for in the journal
+        strange = "evil\x1b[2J"
+        self.read("cgroup\tv2",
+                  reading(("phase", "test", "begin"), 0, 0, 0, 0, 0, 0, 0),
+                  reading(("phase", strange, "begin"), 10, 1, 100, 0, 0, 0, 0),
+                  reading(("final",), 60, 1, 600, 0, 0, 0, 0))
+        report = {"meta": {}, "stages": [{"name": strange, "status": "fail", "timeout": True}]}
+        cpu.apply(report, self.results)
+        self.assertEqual((report["meta"]["runner_cpu"]["scope"], report["meta"]["runner_cpu"]["seconds"]),
+                         ("runner", 60))
+        self.assertEqual(cpu.read(self.results, strange)["scope"], "runner")
+
     def test_a_counter_that_went_back_and_a_value_unknown_at_one_end(self):
         state = self.read("cgroup\tv2",
                           reading(("phase", "test", "begin"), 0, 0, 100, 12, 0, 1_000_000, 0),
@@ -368,6 +381,15 @@ class SummaryTest(unittest.TestCase):
         self.assertIsNone(summary.cpu_line(runner))
         self.assertIn("runner cpu over the whole runner (600 s)", "\n".join(summary.infra_lines(runner)))
         self.assertIsNone(summary.cpu_line(report("failed", measured(0.6, 0.1, scope="runner"))))
+
+    def test_the_span_is_named_in_fixed_words(self):
+        for scope, words in (("fixture", "the fixture stage"), ("preparation", "the preparation stage"),
+                             ("test", "the tests"), ("baseline", "the baseline stage"),
+                             ("runner", "the whole runner"), ("evil\x1b[2J", "the run")):
+            with self.subTest(scope=scope):
+                line = summary.runner_cpu_text(measured(0.1, 0.1, scope=scope))
+                self.assertTrue(line.startswith("runner cpu over %s (600 s)" % words), line)
+                self.assertNotIn("\x1b", line)
 
     def test_a_green_run_has_no_cpu_line(self):
         self.assertIsNone(summary.cpu_line(report("passed", measured(0.9, 0.9))))
