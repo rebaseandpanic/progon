@@ -924,6 +924,27 @@ def compare_native_plan(adapter, report, results, row):
     return [] if got == native else ["plan_size: expected %d, the tool's own plan, got %s" % (native, got)]
 
 
+def stryker_net_report(directory):
+    """The path of Stryker.NET's JSON report among its results, as the adapter picks it (`pick_json_report`, the name
+    the run's config gives the reports): in reports/ of its output (`stryker/reports`), else in the reports/ of an
+    older layout (a folder named after the time) that holds such a report, the last; None without one. ValueError
+    when the reports cannot be told apart."""
+    if not directory.is_dir():
+        return None
+    name = stryker_net.report_name_of_run(directory)
+    folders = [directory / stryker_net.REPORTS]
+    folders += sorted((p for p in directory.rglob("reports") if p.is_dir() and p != folders[0]), reverse=True)
+    for folder in folders:
+        if not folder.is_dir():
+            continue
+        found, why = stryker_net.pick_json_report(folder, name)
+        if why:
+            raise ValueError(why)
+        if (folder / found).is_file():
+            return folder / found
+    return None
+
+
 def native_mutants(adapter, results, targets=()):
     """[(identity, status)] of the mutants the tool's own report of the run lists, its statuses mapped as the model
     names them (client/docs/model.md, "Mutants"). The identity is the mutant's id with its place, `id file:line:column`
@@ -940,15 +961,7 @@ def native_mutants(adapter, results, targets=()):
             # Stryker.NET writes it as reports/<name>.json under its output directory (in a folder named after the
             # time in older layouts), chosen as the adapter chooses it: the name the run's config gave the reports
             # (report-file-name), as the runner recorded it, else the one report of the schema there
-            folders = sorted(p for p in (results / "stryker-net").rglob("reports") if p.is_dir()) \
-                if (results / "stryker-net").is_dir() else []
-            path = None
-            if folders:
-                name, why = stryker_net.pick_json_report(
-                    folders[-1], stryker_net.recorded_report_name(results / "stryker-net"))
-                if why:
-                    raise ValueError(why)
-                path = folders[-1] / name
+            path = stryker_net_report(results / "stryker-net")
         if path is None or not path.is_file():
             return None
         document = json.loads(_read(path))

@@ -64,7 +64,7 @@ class ChannelRunnerTest(unittest.TestCase):
         # the image's programs the runner uses, each by itself: a `curl` next to them would be found too
         (directory / "sys").mkdir()
         for program in ("sh", "awk", "sed", "grep", "head", "cat", "cp", "mkdir", "mv", "date", "sleep", "chmod",
-                        "rm", "tr"):
+                        "rm", "tr", "wc"):
             found = shutil.which(program)
             if found:
                 (directory / "sys" / program).symlink_to(found)
@@ -117,11 +117,9 @@ class ChannelRunnerTest(unittest.TestCase):
         self.assertEqual((report / "progon-channel.txt").read_text().strip(), "enabled")
         self.assertTrue((report / stryker_net.START_HTML).is_file())  # custom.html, found and kept
 
-    def test_a_config_progon_cannot_read_for_sure_turns_the_channel_off_and_the_run_is_as_before(self):
+    def test_a_config_progon_cannot_read_turns_the_channel_off_and_the_run_is_as_before(self):
         cases = {"reporters, its colon on the next line": '{"stryker-config": {"reporters"\n  : ["cleartext"]}}',
-                 "report-file-name in a comment": '{"stryker-config": {\n  // "report-file-name": "custom"\n}}',
-                 "report-file-name with an escape": '{"stryker-config": {"report-file-name": "cu\\u0073tom"}}',
-                 "report-file-name twice": '{"stryker-config": {"report-file-name": "a", "report-file-name": "b"}}'}
+                 "reporters in a comment": '{"stryker-config": {\n  // "reporters": ["cleartext"]\n}}'}
         for name, config in cases.items():
             with self.subTest(case=name):
                 directory, report = self.run_fragment(config=config)
@@ -129,19 +127,50 @@ class ChannelRunnerTest(unittest.TestCase):
                 self.assertNotIn("--open-report:html", argv)
                 self.assertTrue((report / "progon-channel.txt").read_text().startswith("disabled: the config "))
 
-    def test_the_runner_records_the_name_of_the_reports_the_config_gives(self):
-        # what collect reads the JSON report by; recorded with the channel off too
-        cases = [(None, ["mutation-report", ""]),
-                 ('{"stryker-config": {"report-file-name": "custom"}}', ["custom", ""]),
-                 ('{"stryker-config": {"reporters": ["json"], "report-file-name": "custom"}}', ["custom", ""]),
-                 ('{"stryker-config": {\n  // "report-file-name": "custom"\n}}',
-                  ["", "the config stryker-config.json has comments around its report-file-name"]),
-                 ('{"stryker-config": {"report-file-name": "a", "report-file-name": "b"}}',
-                  ["", "the config stryker-config.json names report-file-name more than once"])]
-        for config, expected in cases:
+    def test_the_first_html_report_is_found_whatever_the_config_names_it(self):
+        # the runner reads no name: the one HTML file of the output's reports is Stryker.NET's
+        for config, html in (('{"stryker-config": {\n  // a comment\n  "report-file-name": "custom"\n}}', "custom"),
+                             ('{"stryker-config": {"report\\u002dfile\\u002dname": "custom"}}', "custom"),
+                             ('{"stryker-config": {"report-file-name": "a", "report-file-name": "b"}}', "b")):
+            with self.subTest(config=config):
+                _, report = self.run_fragment(config=config, html_name=html)
+                self.assertEqual((report / "progon-channel.txt").read_text().strip(), "enabled")
+                self.assertTrue((report / stryker_net.START_HTML).is_file())
+                mutation = StrykerNetAdapter().collect(report, {}, {"targets": []})[2]
+                self.assertNotIn("Pending", {m["status"] for m in mutation["mutants"]})  # its events were read
+
+    def test_the_runner_keeps_the_config_stryker_net_read(self):
+        # collect reads the name of the reports in it; kept with the channel off too
+        _, report = self.run_fragment()
+        self.assertEqual((report / stryker_net.CONFIG_RECORD).read_text(), "none\n")
+        self.assertFalse((report / stryker_net.CONFIG_COPY).exists())
+        for config in ('{"stryker-config": {"report\\u002dfile\\u002dname": "custom"}}',
+                       '{"stryker-config": {"reporters": ["json"], "report-file-name": "custom"}}'):
             with self.subTest(config=config):
                 _, report = self.run_fragment(config=config)
-                self.assertEqual((report / stryker_net.REPORT_NAME_FILE).read_text().split("\n")[:2], expected)
+                self.assertEqual((report / stryker_net.CONFIG_RECORD).read_text(), "copied stryker-config.json\n")
+                self.assertEqual((report / stryker_net.CONFIG_COPY).read_text(), config)
+                self.assertEqual(stryker_net.report_name_of_run(report), "custom")
+        big = '{"stryker-config": {"report-file-name": "custom"}, "x": "%s"}' % ("y" * stryker_net.CONFIG_COPY_LIMIT)
+        _, report = self.run_fragment(config=big)
+        self.assertTrue((report / stryker_net.CONFIG_RECORD).read_text().startswith("skipped: over "))
+        self.assertFalse((report / stryker_net.CONFIG_COPY).exists())
+        self.assertIsNone(stryker_net.report_name_of_run(report))
+
+    def test_the_json_report_the_run_s_config_names_is_read_and_no_other(self):
+        # the runner's copy of a config whose key is written with escapes, read as Stryker.NET reads it
+        import json
+        _, report = self.run_fragment(config='{"stryker-config": {"reporters": ["json"], '
+                                      '"report\\u002dfile\\u002dname": "custom.json"}}')
+        reports = report / "stryker" / "reports"
+        reports.mkdir(parents=True, exist_ok=True)
+        for name, statuses in (("custom.json", {"1": "Killed", "2": "Survived"}),
+                               ("mutation-report.json", {"1": "Survived", "2": "Killed"})):
+            (reports / name).write_text(json.dumps({"files": {"/work/repo/A.cs": {"mutants": [
+                {"id": key, "status": status, "location": {"start": {"line": 1, "column": 1}}}
+                for key, status in statuses.items()]}}}))
+        mutation = StrykerNetAdapter().collect(report, {}, {"targets": []})[2]
+        self.assertEqual({m["id"]: m["status"] for m in mutation["mutants"]}, {"1": "Killed", "2": "Survived"})
 
     def test_another_version_runs_as_before_and_says_so(self):
         directory, report = self.run_fragment(version="5.3.0")

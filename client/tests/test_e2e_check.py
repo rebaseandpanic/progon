@@ -509,25 +509,41 @@ class NativeReportTest(unittest.TestCase):
                 for key, status in statuses.items()]}}})
         this = [mutant("Killed", 1, file="Calc/A.cs", ident="1", column=1),
                 mutant("Survived", 1, file="Calc/A.cs", ident="2", column=1)]
-        other = {"1": "Survived", "2": "Killed"}
-        # the name the runner recorded, whatever else is there: the default one, or the one the config gave
-        for recorded, names in (("mutation-report", ("mutation-report.json", "z.json")),
-                                ("custom", ("custom.json", "mutation-report.json"))):
-            with self.subTest(recorded=recorded):
+        right, other = document({"1": "Killed", "2": "Survived"}), document({"1": "Survived", "2": "Killed"})
+        # the name the run's config gives, whatever else is there: the default one, or the one it names
+        for config, names in ((None, ("mutation-report.json", "z.json")),
+                              ('{"stryker-config": {"report-file-name": "custom.json"}}',
+                               ("custom.json", "mutation-report.json"))):
+            with self.subTest(config=config):
                 shutil.rmtree(self.results)
-                self.write("stryker-net/stryker-net-report-name.txt", recorded + "\n\n")
-                self.write("stryker-net/stryker/reports/" + names[0], document({"1": "Killed", "2": "Survived"}))
-                self.write("stryker-net/stryker/reports/" + names[1], document(other))
+                if config is None:
+                    self.write("stryker-net/stryker-net-config.txt", "none\n")
+                else:
+                    self.write("stryker-net/stryker-net-config.txt", "copied stryker-config.json\n")
+                    self.write("stryker-net/stryker-net-config", config)
+                self.write("stryker-net/stryker/reports/" + names[0], right)
+                self.write("stryker-net/stryker/reports/" + names[1], other)
                 self.assertEqual(check.compare_native("stryker-net", report(mutants=this), self.results), [])
-        # without a name: another reporter's JSON is no report; two of the schema are not told apart
+        # the output's reports go first: an empty reports/ folder next to them takes nothing away
+        (self.results / "stryker-net" / "stryker" / "z" / "reports").mkdir(parents=True)
+        self.assertEqual(check.compare_native("stryker-net", report(mutants=this), self.results), [])
+        # without a name known: another reporter's JSON is no report; two of the schema are not told apart
         shutil.rmtree(self.results)
-        self.write("stryker-net/stryker/reports/custom.json", document({"1": "Killed", "2": "Survived"}))
+        self.write("stryker-net/stryker/reports/custom.json", right)
         self.write("stryker-net/stryker/reports/gitlab_quality.json", "[]")
         self.assertEqual(check.compare_native("stryker-net", report(mutants=this), self.results), [])
-        self.write("stryker-net/stryker/reports/z.json", document(other))
+        self.write("stryker-net/stryker/reports/z.json", other)
         problems = check.compare_native("stryker-net", report(mutants=this), self.results)
         self.assertEqual(len(problems), 1)
         self.assertTrue(problems[0].startswith("mutants: the tool's own report of the run cannot be read"), problems)
+
+    def test_an_older_layout_is_taken_only_where_its_folder_holds_the_report(self):
+        net = json.dumps({"files": {"/work/repo/Calc/A.cs": {"mutants": [
+            {"id": "1", "status": "Killed", "location": {"start": {"line": 1, "column": 1}}}]}}})
+        self.write("stryker-net/stryker/2026-11-29.01-02-03/reports/mutation-report.json", net)
+        (self.results / "stryker-net" / "stryker" / "2026-11-30.01-02-03" / "reports").mkdir(parents=True)
+        self.assertEqual(check.compare_native("stryker-net", report(mutants=[
+            mutant("Killed", 1, file="Calc/A.cs", ident="1", column=1)]), self.results), [])
 
     def targeted(self, mutants, targets):
         data = report(mutants=mutants)

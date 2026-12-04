@@ -288,8 +288,8 @@ process that loads the mutated assembly, Stryker.NET marks the later tests Dubio
 the mutants tested so far when the image has `curl`, the tool is dotnet-stryker 4.16.0 or 5.2.0 and the project sets
 no reporters of its own (progon reads its HTML report's live events); otherwise one line says why not. A
 `report-file-name` in the Stryker.NET config names the JSON report progon reads (the config as the run reads it, after
-`prepare`): keep it a plain value, set once, in a config without comments ("Stryker.NET, its JSON report" in `progon
-help profiles`). A mutant whose test runs the managed heap out (`OutOfMemoryException`) is `Killed`, as Stryker.NET
+`prepare`, read as Stryker.NET reads it); in a YAML config progon does not read it ("Stryker.NET, its JSON report" in
+`progon help profiles`). A mutant whose test runs the managed heap out (`OutOfMemoryException`) is `Killed`, as Stryker.NET
 reports it: under VSTest the run says its Killed results may be that, under MTP nothing shows it ("Stryker.NET, a
 managed heap that runs out" in `progon help profiles`).
 mutmut with `--since` selects the mutants of the changed functions and methods (`options.since_granularity =

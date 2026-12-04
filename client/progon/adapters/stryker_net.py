@@ -288,9 +288,7 @@ class StrykerNetAdapter(MutationAdapter):
         keep_since = not managed and not selection.get("since") and profile.options["config_since"] != "off"
         section, content = read_project_config(name, path, text=True)
         # what the live channel needs of it (test_fragment): the project's own reporters, the report's file name
-        selection["config_channel"] = {"reporters": "reporters" in section, "open_report": "open-report" in section,
-                                       "report_file_name": section.get("report-file-name")
-                                       if isinstance(section.get("report-file-name"), str) else None}
+        selection["config_channel"] = {"reporters": "reporters" in section, "open_report": "open-report" in section}
         if keep_since and "baseline" not in section:
             return {}  # nothing to change
         extras = {NO_SINCE_CONFIG: without_since(content, name, since=keep_since, baseline=False)}
@@ -721,17 +719,17 @@ def _given(args, names):
     return None
 
 
-REPORT_NAME_FILE = "stryker-net-report-name.txt"  # the runner's reading of the name the config gives the reports
+CONFIG_RECORD = "stryker-net-config.txt"  # the config Stryker.NET read: none, copied <its path>, or skipped: why
+CONFIG_COPY = "stryker-net-config"  # a copy of it, where collect reads the name of the reports
+CONFIG_COPY_LIMIT = 1048576  # bytes: a larger config is not copied (its name of the reports is not known then)
 
 
-def report_name_lines(profile, selection, ctx):
+def config_lines(profile, selection, ctx):
     """Shell lines that find the config Stryker.NET reads, as it is after `prepare` (which may write it): progon's
-    copy, the args' --config-file, else the first of its names in workdir; and record in REPORT_NAME_FILE the name it
-    gives the reports (`report-file-name`, config only; mutation-report without it) as its first line, or an empty
-    first line and why on the second when progon cannot read it for sure. Read conservatively (no JSON parser in the
-    image): the file flattened to one line; report-file-name counts only when it is there once, in a file without
-    comments, with a plain value. They set $progon_snet_cfg, $progon_snet_flat, $progon_snet_rname (empty: not
-    known) and $progon_snet_rwhy."""
+    copy, the args' --config-file, else the first of its names in workdir; flatten it for the channel's check of its
+    reporters ($progon_snet_cfg, $progon_snet_flat, $progon_snet_cfgwhy when progon cannot read it), and keep a copy
+    of it in the results (CONFIG_COPY, at most CONFIG_COPY_LIMIT bytes; CONFIG_RECORD says which file it is), where
+    collect reads the name it gives the reports as Stryker.NET reads it (`report_name_of_run`)."""
     given_config = selection.get("config_file") or config_file_argument(profile.options["args"])[0]
     if given_config:
         find = ["progon_snet_cfg=%s" % quote([given_config])]
@@ -739,32 +737,30 @@ def report_name_lines(profile, selection, ctx):
         find = ["progon_snet_cfg=",
                 "for progon_f in %s; do if [ -f \"$progon_f\" ]; then progon_snet_cfg=$progon_f; break; fi; done"
                 % " ".join(CONFIG_NAMES)]
-    record = quote([ctx.report_dir + "/" + REPORT_NAME_FILE])
+    record = quote([ctx.report_dir + "/" + CONFIG_RECORD])
+    copy = quote([ctx.report_dir + "/" + CONFIG_COPY])
     return find + [
         "progon_snet_flat=",
-        "progon_snet_name=",
-        "progon_snet_rname=%s" % HTML_DEFAULT_NAME,
-        "progon_snet_rwhy=",
+        "progon_snet_cfgwhy=",
         'if [ -n "$progon_snet_cfg" ]; then',
-        '  case "$progon_snet_cfg" in *.json) ;; *) progon_snet_rwhy="the config $progon_snet_cfg is not JSON, which'
+        '  case "$progon_snet_cfg" in *.json) ;; *) progon_snet_cfgwhy="the config $progon_snet_cfg is not JSON, which'
         ' progon reads" ;; esac',
-        '  if [ -z "$progon_snet_rwhy" ] && ! progon_snet_flat=$(tr -d \'\\r\\n\' < "$progon_snet_cfg" 2>/dev/null);'
-        ' then progon_snet_flat=; progon_snet_rwhy="the config $progon_snet_cfg cannot be read"; fi',
-        '  if [ -z "$progon_snet_rwhy" ]; then case "$progon_snet_flat" in',
-        '    *\'"report-file-name"\'*\'"report-file-name"\'*) progon_snet_rwhy="the config $progon_snet_cfg names'
-        ' report-file-name more than once" ;;',
-        '    *\'"report-file-name"\'*)',
-        '      case "$progon_snet_flat" in *//*|*/\\**) progon_snet_rwhy="the config $progon_snet_cfg has comments'
-        ' around its report-file-name" ;; esac',
-        '      progon_snet_name=$(printf \'%s\\n\' "$progon_snet_flat" | sed -n'
-        ' \'s/.*"report-file-name"[[:space:]]*:[[:space:]]*"\\([A-Za-z0-9._-][A-Za-z0-9._-]*\\)".*/\\1/p\')',
-        '      if [ -z "$progon_snet_rwhy" ] && [ -z "$progon_snet_name" ]; then progon_snet_rwhy="the config'
-        ' $progon_snet_cfg has a report-file-name progon cannot read"; fi',
-        '      progon_snet_rname=$progon_snet_name ;;',
-        '  esac; fi',
+        '  if [ -z "$progon_snet_cfgwhy" ] && ! progon_snet_flat=$(tr -d \'\\r\\n\' < "$progon_snet_cfg" 2>/dev/null);'
+        ' then progon_snet_flat=; progon_snet_cfgwhy="the config $progon_snet_cfg cannot be read"; fi',
         'fi',
-        'if [ -n "$progon_snet_rwhy" ]; then progon_snet_rname=; fi',
-        "printf '%%s\\n%%s\\n' \"$progon_snet_rname\" \"$progon_snet_rwhy\" > %s" % record,
+        "if [ -z \"$progon_snet_cfg\" ]; then printf 'none\\n' > %s" % record,
+        "elif [ ! -f \"$progon_snet_cfg\" ]; then printf 'skipped: no such file\\n' > %s" % record,
+        'else',
+        '  progon_snet_size=$(wc -c < "$progon_snet_cfg" 2>/dev/null | tr -d \' \')',
+        '  case "$progon_snet_size" in',
+        "    ''|*[!0-9]*) printf 'skipped: it cannot be read\\n' > %s ;;" % record,
+        '    *) if [ "$progon_snet_size" -gt %d ]; then printf \'skipped: over %d bytes\\n\' > %s'
+        % (CONFIG_COPY_LIMIT, CONFIG_COPY_LIMIT, record),
+        "       elif cp \"$progon_snet_cfg\" %s 2>/dev/null; then printf 'copied %%s\\n' \"$progon_snet_cfg\" > %s"
+        % (copy, record),
+        "       else printf 'skipped: it cannot be copied\\n' > %s; fi ;;" % record,
+        '  esac',
+        'fi',
     ]
 
 
@@ -786,21 +782,19 @@ def channel_lines(profile, selection, ctx, output):
         refused = "the project's config sets %s" % ("reporters" if config.get("reporters") else "open-report")
     elif list(profile.options["command"]) != ["dotnet", "stryker"]:
         refused = "the command is not `dotnet stryker`, whose version progon reads"
-    lines += report_name_lines(profile, selection, ctx)
+    lines += config_lines(profile, selection, ctx)
     if refused:
         return lines + ["printf '%%s\\n' %s > %s" % (quote(["disabled: " + refused]), quote([channel]))]
     start, events, log, headers = (ctx.report_dir + "/" + name for name in (START_HTML, EVENTS, CHANNEL_LOG,
                                                                              CHANNEL_HEADERS))
     versions = "|".join(SUPPORTED_VERSIONS)
-    # Any "reporters" or "open-report" in the config, even in a comment, turns the channel off; so does a config or
-    # a report-file-name progon cannot read for sure (report_name_lines): the run as before. The name names the HTML
-    # report.
+    # Any "reporters" or "open-report" in the config, even in a comment, turns the channel off; so does a config
+    # progon cannot read (config_lines): the run as before.
     effective = [
         "progon_snet_own=",
-        'progon_snet_html=%s"/reports/${progon_snet_rname:-%s}.html"' % (quote([output]), HTML_DEFAULT_NAME),
         'case "$progon_snet_flat" in *\'"reporters"\'*|*\'"open-report"\'*) progon_snet_own="the config'
         ' $progon_snet_cfg sets reporters of its own" ;; esac',
-        'if [ -z "$progon_snet_own" ] && [ -n "$progon_snet_rwhy" ]; then progon_snet_own=$progon_snet_rwhy; fi',
+        'if [ -z "$progon_snet_own" ] && [ -n "$progon_snet_cfgwhy" ]; then progon_snet_own=$progon_snet_cfgwhy; fi',
     ]
     return lines + effective + [
         'progon_snet_version=$(dotnet tool list --local 2>/dev/null | awk \'$1 == "dotnet-stryker" { print $2; exit }\')',
@@ -814,14 +808,17 @@ def channel_lines(profile, selection, ctx, output):
         'chmod +x "$W/progon-bin/xdg-open"',
         '    progon_snet_args="--reporter html --open-report:html"; progon_snet_path="$W/progon-bin:$PATH"',
         '    printf \'enabled\\n\' > %s' % quote([channel]),
-        # the first report, whole, names the port of its events; a copy is kept: the last report replaces it
+        # the first report, whole, names the port of its events; a copy is kept: the last report replaces it. It
+        # is the one HTML file of the output's reports, whatever the config names it (report-file-name)
         '    ( progon_port=',
         '      while [ -z "$progon_port" ]; do',
-        '        if [ -f "$progon_snet_html" ] && grep -q "</html>" "$progon_snet_html" 2>/dev/null; then',
-        '          progon_port=$(sed -n \'s/.*sse="http:\\/\\/localhost:\\([0-9][0-9]*\\)\\/".*/\\1/p\''
-        ' "$progon_snet_html" | head -n 1)',
-        '          if [ -n "$progon_port" ]; then cp "$progon_snet_html" %s; fi' % quote([start]),
-        '        fi',
+        '        for progon_h in %s/reports/*.html; do' % quote([output]),
+        '          if [ -f "$progon_h" ] && grep -q "</html>" "$progon_h" 2>/dev/null; then',
+        '            progon_port=$(sed -n \'s/.*sse="http:\\/\\/localhost:\\([0-9][0-9]*\\)\\/".*/\\1/p\''
+        ' "$progon_h" | head -n 1)',
+        '            if [ -n "$progon_port" ]; then cp "$progon_h" %s; break; fi' % quote([start]),
+        '          fi',
+        '        done',
         '        [ -n "$progon_port" ] || sleep 1',
         '      done',
         '      while :; do',
@@ -902,17 +899,50 @@ def channel_whole(path, headers):
     return answered and lines.count("connect") == 1 and "exit" not in lines
 
 
-REPORT_NAME_RE = re.compile(r"[A-Za-z0-9._-]+\Z")  # a name report_name_lines records (it reads no other)
-
-
-def recorded_report_name(report_dir):
-    """The name the run's config gave Stryker.NET's reports, as the runner recorded it (REPORT_NAME_FILE): None when
-    progon could not read it for sure, or the run has no such record."""
+def report_name_of_run(report_dir):
+    """The name the config the run's Stryker.NET read gave its reports, read in the runner's copy of it (CONFIG_COPY)
+    as Stryker.NET 5.2.0 reads it: JSON with comments skipped, the `report-file-name` of the root's `stryker-config`
+    object only, normalized as its ReportFileNameInput does (`report_file_name`); `mutation-report` without a config
+    or without the key. None when it is not known: no record (a run of an earlier progon), a config not copied, a
+    YAML one (progon has no YAML reader), one that is not such JSON, or a value Stryker.NET would refuse."""
     try:
-        name = (Path(report_dir) / REPORT_NAME_FILE).read_text(encoding="utf-8").split("\n", 1)[0].strip()
+        record = (Path(report_dir) / CONFIG_RECORD).read_text(encoding="utf-8").split("\n", 1)[0]
     except (OSError, UnicodeDecodeError):
         return None
-    return name if REPORT_NAME_RE.match(name) and name not in (".", "..") else None
+    if record == "none":
+        return HTML_DEFAULT_NAME
+    if not record.startswith("copied ") or not record.endswith(".json"):
+        return None
+    try:
+        with open(Path(report_dir) / CONFIG_COPY, encoding="utf-8") as handle:
+            document = read_json_config(handle.read(CONFIG_COPY_LIMIT + 1))
+    except (OSError, ValueError):
+        return None
+    section = document.get("stryker-config") if isinstance(document, dict) else None
+    if not isinstance(section, dict):
+        return None  # Stryker.NET refuses a config without it
+    return report_file_name(section.get("report-file-name"))
+
+
+def report_file_name(value):
+    """The name of the reports for a config's `report-file-name`, as Stryker.NET 5.2.0's ReportFileNameInput makes it:
+    none or blank, `mutation-report`; an extension .json or .html taken out (every `.json` or `.html` of the name, as
+    its String.Replace does). None for a value it refuses: not a string, or a character no file name has on Linux."""
+    if value is None:
+        return HTML_DEFAULT_NAME
+    if not isinstance(value, str):
+        return None
+    if not value.strip():
+        return HTML_DEFAULT_NAME
+    if "/" in value or "\0" in value:
+        return None
+    dot = value.rfind(".")
+    extension = value[dot:] if dot >= 0 else ""
+    if extension == ".json":
+        value = value.replace(".json", "")
+    elif extension == ".html":
+        value = value.replace(".html", "")
+    return value or None
 
 
 def pick_json_report(reports, name):
@@ -946,8 +976,8 @@ def _mte_document(path):
 
 def json_report_path(report_dir):
     """(the path of Stryker.NET's JSON report relative to `report_dir`, or None; why there is none to read, or None):
-    `pick_json_report` in progon's --output, with the name the runner recorded."""
-    found, why = pick_json_report(Path(report_dir) / REPORTS, recorded_report_name(report_dir))
+    `pick_json_report` in progon's --output, with the name the config of the run gives (`report_name_of_run`)."""
+    found, why = pick_json_report(Path(report_dir) / REPORTS, report_name_of_run(report_dir))
     return (REPORTS + "/" + found if found else None), why
 
 
