@@ -159,15 +159,21 @@ shares of the span in which a task of the runner, and a task anywhere on the VM,
 without PSI or for a span under 10 s (the readings carry whole seconds). A share is at most 1.
 
 The summary of a run that timed out or failed (`TIMEOUT`, `FAILED`, `NOT GREEN`, ...) names the CPU in one line,
-`cpu: ...`, when the run hit its own CPU limit in more than 25% of its periods (`the run hit its own CPU limit in X%
-of its CPU periods (throttled; cpu in the profile)`), else when the VM's tasks waited for a core more than 25% of the
-time (`the VM was CPU-saturated: its tasks waited for a core Y% of the time`). The VM's pressure counts the run's own
-tasks held at its limit too, so a run at its limit is named for that alone. A run that does not use its whole limit
-still has some throttled periods (a single busy thread at `cpu = 1`: about 15%, with almost no time held), which the
-first threshold stays above. `show --infra` always has the runner's CPU when there is a journal: `runner cpu over the
-tests (S s): throttled in X% of CPU periods (N of M, T s); its tasks waited for a core P% of the time, the VM's Q%`
-(`unknown` for what was not measured), `runner cpu: not measured (no cgroup v2 CPU files)` or `runner cpu:
-measurement unavailable`.
+`cpu: ...`, read over the stage that timed out, else over the tests (a reading of another stage names nothing):
+
+- `the run hit its own CPU limit in X% of its CPU periods (throttled; cpu in the profile)` when X is more than 25,
+  over a span of at least 10 s with at least 100 periods (a few periods held say nothing of the run);
+- else `the VM was CPU-saturated: the run's tasks waited for a core P% of the time below its own CPU limit (the VM's:
+  Q%)` when the run is known not to be at its limit (X at most 25) and P, its own cgroup's pressure, is more than 25.
+
+The percentages are compared as printed, in whole percent. A run that does not use its whole limit still has some
+throttled periods (a single busy thread at `cpu = 1`: about 15%, with almost no time held), which the first threshold
+stays above; a run at its limit makes the VM's tasks wait too, so it is named for its limit alone. The VM's pressure
+alone is no evidence about the run (the load of other runs, a test waiting for a service), so only `show --infra` has
+it. `show --infra` always has the runner's CPU when there is a journal:
+`runner cpu over the tests (S s): throttled in X% of CPU periods (N of M, T s); its tasks waited for a core P% of the
+time, the VM's Q%` (`the <stage> stage` for another stage, `the runner` for the whole runner, `unknown` for what was
+not measured), `runner cpu: not measured (no cgroup v2 CPU files)` or `runner cpu: measurement unavailable`.
 
 `meta.unbound_oom` (present only when true; `mutation.unbound_oom` of a run with a mutation part) is true when `oom_kills_test` is more
 than `bound_kernel_oom` (0 without a mutation part); such a run keeps no state, whatever its results: each attempt the adapter binds to

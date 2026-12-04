@@ -451,15 +451,19 @@ def memory_line(report):
     return ("WARNING: " if warned else "") + "; ".join(parts)
 
 
-# The shares above which the summary of a run that timed out or failed names the CPU as a likely cause
-# (docs/model.md, "Runner CPU"): periods in which the run hit its own CPU limit, and time in which the VM's tasks
-# waited for a core.
-THROTTLED_WARN = 0.25
-HOST_PRESSURE_WARN = 0.25
+# The percentages above which the summary of a run that timed out or failed names the CPU as a likely cause
+# (docs/model.md, "Runner CPU"): periods in which the run hit its own CPU limit, and time in which the run's own tasks
+# waited for a core while it was not at that limit. Compared as printed, in whole percent.
+THROTTLED_WARN = 25
+PRESSURE_WARN = 25
+
+
+def _whole_percent(share):
+    return round(share * 100)
 
 
 def _percent(share):
-    return "%d%%" % round(share * 100)
+    return "%d%%" % _whole_percent(share)
 
 
 def _span_name(scope):
@@ -487,22 +491,34 @@ def runner_cpu_text(runner_cpu):
 
 
 def cpu_line(report):
-    """One line, or None: for a run that timed out or failed, the CPU as a likely cause, when the run hit its own CPU
-    limit in more than THROTTLED_WARN of its periods, else when the VM's tasks waited for a core more than
-    HOST_PRESSURE_WARN of the time. The VM's pressure counts the run's own tasks waiting at its limit too, so it names
-    the VM only for a run that was not at its own limit."""
+    """One line, or None: for a run that timed out or failed, the CPU as a likely cause, read over the stage that timed
+    out (else the tests). The run's own CPU limit when it was held in more than THROTTLED_WARN percent of its periods,
+    over a span long enough to say so (cpu.MIN_PRESSURE_SECONDS, cpu.MIN_DIAGNOSIS_PERIODS); else a saturated VM when
+    the run, known not to be at its own limit, had its tasks wait for a core more than PRESSURE_WARN percent of the
+    time. The VM's pressure alone is no evidence about this run (another VM's load, a test waiting for a service):
+    `show --infra` has it."""
+    from . import cpu
     runner_cpu = report["meta"].get("runner_cpu")
-    if not runner_cpu or runner_cpu["state"] != "measured" or verdict(report)[0] not in (EXIT_TIMEOUT,
-                                                                                         EXIT_TESTS_FAILED):
+    exit_code = verdict(report)[0]
+    if not runner_cpu or runner_cpu["state"] != "measured" or exit_code not in (EXIT_TIMEOUT, EXIT_TESTS_FAILED):
         return None
-    parts = []
-    if (runner_cpu["throttled_share"] or 0) > THROTTLED_WARN:
-        parts.append("the run hit its own CPU limit in %s of its CPU periods (throttled; cpu in the profile)"
-                     % _percent(runner_cpu["throttled_share"]))
-    elif (runner_cpu["host_pressure"] or 0) > HOST_PRESSURE_WARN:
-        parts.append("the VM was CPU-saturated: its tasks waited for a core %s of the time"
-                     % _percent(runner_cpu["host_pressure"]))
-    return "cpu: " + "; ".join(parts) if parts else None
+    stopped = next((s["name"] for s in report["stages"] if s.get("timeout")), cpu.TEST_STAGE)
+    if runner_cpu["scope"] not in (stopped, "runner"):
+        return None
+    share = runner_cpu["throttled_share"]
+    if share is None:
+        return None
+    if _whole_percent(share) > THROTTLED_WARN:
+        if runner_cpu["seconds"] >= cpu.MIN_PRESSURE_SECONDS and runner_cpu["periods"] >= cpu.MIN_DIAGNOSIS_PERIODS:
+            return "cpu: the run hit its own CPU limit in %s of its CPU periods (throttled; cpu in the profile)" % (
+                _percent(share))
+        return None
+    pressure = runner_cpu["pressure"]
+    if pressure is not None and _whole_percent(pressure) > PRESSURE_WARN:
+        host = runner_cpu["host_pressure"]
+        return "cpu: the VM was CPU-saturated: the run's tasks waited for a core %s of the time below its own CPU " \
+               "limit (the VM's: %s)" % (_percent(pressure), _percent(host) if host is not None else "unknown")
+    return None
 
 
 def death_line(death):

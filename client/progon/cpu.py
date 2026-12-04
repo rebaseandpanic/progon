@@ -20,6 +20,9 @@ JOURNAL = "progon/cpu.tsv"
 TEST_STAGE = "test"
 # A PSI share needs a span this long: the readings carry whole seconds, so a shorter one is off by too much.
 MIN_PRESSURE_SECONDS = 10
+# The summary names the run's own CPU limit only over a span of MIN_PRESSURE_SECONDS with this many CPU periods (100 ms
+# each) in which it had work: a few periods held say nothing of the run.
+MIN_DIAGNOSIS_PERIODS = 100
 COUNTERS = 6  # usage_usec, nr_periods, nr_throttled, throttled_usec, pressure, host_pressure
 # A runner writes a few lines per stage; a journal larger than this is not one it wrote.
 MAX_JOURNAL_BYTES = 64 * 1024
