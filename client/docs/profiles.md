@@ -1327,7 +1327,7 @@ Notes per tool:
 - mutmut: configured by the project (`[mutmut] source_paths`); every measured mutant (killed,
   survived, timeout, no tests, ...) gets its source file and line, computed inside the runner
   with the image's python: the file from mutmut's own per-file data (`mutants/<file>.meta`), the
-  line from the same data (mutmut 3.9 keeps the span of source each mutant changes) or, without it
+  line from the same data (mutmut 3.9 and 3.10 keep the span of source each mutant changes) or, without it
   (mutmut 3.8), from the diff `mutmut show` prints, found in the source within the definition the
   mutant's name means (a method in its class, a nested function in the function it is in, the
   comments above a function counted, a name defined more than once tried each). A mutant whose line
@@ -1382,7 +1382,7 @@ Notes per tool:
   selection).
 - mutmut, a run that dies before `mutmut results`: progon declares mutmut's per-file data
   (`repo/<workdir>/mutants/**/*.meta`) for the results archive and reads each mutant's exit code there, as mutmut
-  3.8.1 and 3.9.0 map them; a mutant not checked is `Pending`, `result lost` (nothing shows its attempt did not
+  3.8.1, 3.9.0 and 3.10.0 map them; a mutant not checked is `Pending`, `result lost` (nothing shows its attempt did not
   start); M is the selected mutants of the files that arrived whole (a file skipped, changed while read, or cut, as
   mutmut writes it in place, leaves M unknown); a mutant without a line (3.8.1 keeps no span) is noted. The runner
   records the version of the `mutmut` it runs (`importlib.metadata`, by the interpreter its launcher names: `#!<python>`, or

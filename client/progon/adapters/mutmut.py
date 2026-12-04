@@ -28,7 +28,7 @@ run the runner collects `mutmut results --all true` (`name: status` lines);
 a small helper (mutmut_locate.py, run with the image's python in mutmut's
 working directory) gives every measured mutant its source file from mutmut's
 own per-file data (`mutants/<file>.meta`) and its line from the same data
-(mutmut 3.9 keeps the span of source each mutant changes) or, without it
+(mutmut 3.9 and 3.10 keep the span of source each mutant changes) or, without it
 (mutmut 3.8), from the diff `mutmut show` prints, matched at its offset in
 the definition the mutant's name means. A mutant without a line, or whose file
 only its name tells, is named in a note.
@@ -44,8 +44,8 @@ The column is not used (mutmut 3.8 has none).
 
 A run that dies before `mutmut results` leaves mutmut's own per-file data, `mutants/<file>.meta`, in the run's
 repo/: progon declares them for the results archive (export_paths) and, without results.txt, reads each mutant's
-exit code there (`exit_code_by_key`, as mutmut 3.8.1 and 3.9.0 map them), M being the selected keys. Only for those
-two versions, recorded by the runner (mutmut-version.txt, with the decision in progon-channel.txt); from a server
+exit code there (`exit_code_by_key`, as mutmut 3.8.1, 3.9.0 and 3.10.0 map them), M being the selected keys. Only for
+those versions (SUPPORTED_VERSIONS), recorded by the runner (mutmut-version.txt, with the decision in progon-channel.txt); from a server
 without declared exports, or another version, the live counter is what is left.
 
 No incremental state is kept: mutmut 3.8.1 keeps a cached verdict when a test
@@ -99,9 +99,11 @@ STATUSES = {
 }
 
 
-SUPPORTED_VERSIONS = ("3.8.1", "3.9.0")  # versions whose .meta progon reads (their exit codes are the same)
+# versions whose .meta progon reads: their exit codes are the same, and 3.10.0's .meta (mutmut/mutation/data.py) and
+# its map of the codes (mutmut/stats.py) are 3.9.0's unchanged
+SUPPORTED_VERSIONS = ("3.8.1", "3.9.0", "3.10.0")
 VERSION_FILE = "mutmut-version.txt"  # the installed mutmut version, written by the runner before the run
-# `exit_code_by_key` of mutants/<file>.meta → mutation-testing-elements statuses, as mutmut 3.8.1 and 3.9.0 map the
+# `exit_code_by_key` of mutants/<file>.meta → mutation-testing-elements statuses, as mutmut 3.8.1 to 3.10.0 map the
 # codes (`status_by_exit_code`, mutmut/stats.py): 1, 3 killed; 0 survived; 5, 33 no tests; 34 skipped; 36, -24, 24,
 # 152, 255 timeout; 37 caught by type check; -11, -9 segfault; 35 and any other code suspicious. 2 is an interrupted
 # test run: no result. None is a mutant mutmut has not checked.

@@ -10,7 +10,7 @@ kind = "mutation"
 args = ["--full"]
 verdict = "NOT GREEN (incomplete mutants)"
 exit = 1
-versions = ["Python", "mutmut 3.9.0", "pytest 8.3.5"]
+versions = ["Python", "mutmut 3.10.0", "pytest 8.3.5"]
 killed_names = ["calc.core.x_sign__mutmut_*"]
 killed_lines = ["calc/core.py:11", "calc/core.py:19"]
 timeout_lines = ["calc/core.py:36"]
@@ -38,7 +38,7 @@ stage_reason = "run exceeded timeout_seconds=300"
 reclassified = ["calc.core.x_probe__mutmut_*"]  # the sample's fault, when it runs before the cut
 verdict = "TIMEOUT"
 exit = 3
-versions = ["Python", "mutmut 3.9.0", "pytest 8.3.5"]
+versions = ["Python", "mutmut 3.10.0", "pytest 8.3.5"]
 cause = "timeout"
 completeness = "partial"
 measured = { min = 1 }

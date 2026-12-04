@@ -23,7 +23,7 @@ from pathlib import Path
 
 from progon import model, summary
 from progon.adapters.gomutants import GomutantsAdapter
-from progon.adapters.mutmut import MutmutAdapter
+from progon.adapters.mutmut import SUPPORTED_VERSIONS, MutmutAdapter
 from progon.adapters.stryker_js import StrykerJsAdapter
 from progon.adapters.stryker_net import StrykerNetAdapter
 from progon.errors import NothingToMutate, UsageError
@@ -1732,7 +1732,7 @@ class MutmutMetaCase(unittest.TestCase):
             shutil.copyfile(MUTMUT_META / case / "results.txt", report / "results.txt")
         if version is not None:
             (report / "mutmut-version.txt").write_text(version + "\n")
-            supported = version in ("3.8.1", "3.9.0")
+            supported = version in SUPPORTED_VERSIONS
             (report / "progon-channel.txt").write_text(
                 "enabled\n" if supported else "disabled: mutmut %s is not a version whose .meta progon reads\n"
                 % version)
@@ -1834,6 +1834,23 @@ class MutmutMetaTest(MutmutMetaCase):
         self.assertEqual({m["id"].split("__mutmut_")[0] for m in mutation["mutants"]}, {"calc.core.x_sign"})
         self.assertEqual(mutation["plan_size"], len([m for m in mutation["mutants"] if m["status"] != "Ignored"]))
 
+    def test_mutmut_3_10_0_meta_are_read_as_3_9_0_s(self):
+        # mutmut 3.10.0 over the e2e copy of the sample (x_probe added: two segfaults), its .meta as it left them
+        mutation = self.collect(*self.run_dir("acts-3.10.0", version="3.10.0"))
+        codes = json.loads((MUTMUT_META / "acts-3.10.0" / "meta" / "calc" / "core.py.meta").read_text())
+        self.assertEqual(len(codes["exit_code_by_key"]), 38)
+        counts = self.counts(mutation)
+        # 1 killed, 0 survived, 33 no tests, -24 timeout (mutmut's own map); -11 a segfault of no proven cause
+        self.assertEqual({k: v for k, v in counts.items() if k[0] in ("Killed", "Survived", "NoCoverage", "Timeout")},
+                         {("Killed", None): 18, ("Survived", None): 13, ("NoCoverage", None): 3,
+                          ("Timeout", None): 2})
+        probes = {m["status"] for m in mutation["mutants"] if m["id"].startswith("calc.core.x_probe__")}
+        self.assertTrue(probes and probes <= {"RuntimeError", "Pending"}, probes)
+        self.assertEqual((mutation["plan_size"], mutation["source"]), (38, "per-mutant"))
+        # 3.10.0 keeps the span of source each mutant changes: every mutant has its line
+        self.assertNotIn(0, {m["location"]["start"]["line"] for m in mutation["mutants"]})
+        self.assertFalse([n for n in mutation.get("notes") or [] if "is not a version" in n])
+
     def test_mutmut_3_8_1_keeps_no_lines_and_says_so(self):
         mutation = self.collect(*self.run_dir("acts-3.8.1", version="3.8.1"))
         self.assertEqual({m["location"]["start"]["line"] for m in mutation["mutants"]}, {0})
@@ -1893,12 +1910,12 @@ class MutmutSignalTest(MutmutMetaCase):
                          ("Timeout", "Timeout"))
 
     def test_a_version_progon_does_not_know_binds_nothing_from_its_meta(self):
-        report, export = self.run_dir(results=True, version="3.10.0")
+        report, export = self.run_dir(results=True, version="3.7.0")
         mutation = self.collect(report, export)
         clamp = next(m for m in mutation["mutants"] if m["id"] == "calc.core.x_clamp__mutmut_1")
         self.assertEqual(clamp["status"], "RuntimeError")
         self.assertTrue(mutation["unbound_signal"])
-        self.assertEqual(len([n for n in mutation["notes"] if "3.10.0" in n]), 1)
+        self.assertEqual(len([n for n in mutation["notes"] if "3.7.0" in n]), 1)
 
     def test_records_that_disagree_bind_nothing(self):
         # a.py.meta sorts before core.py.meta: its code 0 comes first, core's -11 last
@@ -1992,24 +2009,25 @@ class MutmutChannelTest(MutmutMetaCase):
     """Only a version progon knows: its .meta are read; another runs as before, with one line."""
 
     def test_a_whole_run_without_the_channel_says_so_in_one_line(self):
-        report, export = self.run_dir(results=True, version="3.10.0")
+        report, export = self.run_dir(results=True, version="3.7.0")
         channel = "mutmut: no result of a mutant is kept on the way ("  # (the run has no places: their line too)
         notes = [n for n in self.collect(report, export)["notes"] if n.startswith(channel)]
         self.assertEqual(len(notes), 1)
-        self.assertTrue(notes[0].startswith(channel + "mutmut 3.10.0 is not a version"))
+        self.assertTrue(notes[0].startswith(channel + "mutmut 3.7.0 is not a version"))
         enabled, export = self.run_dir(results=True)
         self.assertFalse([n for n in self.collect(enabled, export).get("notes", []) if n.startswith(channel)])
 
     def test_another_version_leaves_the_counter_and_says_why(self):
-        report, export = self.run_dir(version="3.10.0")
+        report, export = self.run_dir(version="3.7.0")
         mutation = self.collect(report, export)
         self.assertEqual((mutation["completeness"], mutation["mutants"]), ("none", []))
-        self.assertIn("3.10.0", mutation["incomplete_reason"])
+        self.assertIn("3.7.0", mutation["incomplete_reason"])
 
     @unittest.skipUnless(shutil.which("sh"), "the fragment runs in sh")
     def test_the_runner_records_the_version_and_its_decision(self):
         from progon import script
-        for version, decision in (("3.9.0", "enabled"), ("3.8.1", "enabled"), ("3.10.0", "disabled: mutmut 3.10.0 ")):
+        for version, decision in (("3.10.0", "enabled"), ("3.9.0", "enabled"), ("3.8.1", "enabled"),
+                                  ("3.7.0", "disabled: mutmut 3.7.0 ")):
             # (the launcher's interpreter answers `version`; options.python would say 3.9.0 every time)
             with self.subTest(version=version):
                 directory = Path(tempfile.mkdtemp())

@@ -21,7 +21,7 @@ Where it comes from:
 - the replacement of a survived, untested or timed-out mutant: that diff;
 - the hunk of every measured mutant, killed ones included: that diff, placed in the source as the line is.
 
-The diff comes from mutmut's own `get_diff_for_mutant` (mutmut 3.8 and 3.9), in this one process; where that is not
+The diff comes from mutmut's own `get_diff_for_mutant` (mutmut 3.8 to 3.10), in this one process; where that is not
 there or fails for a mutant, from `mutmut show` for that mutant.
 """
 
