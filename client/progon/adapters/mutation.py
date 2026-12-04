@@ -149,13 +149,15 @@ def mte_fingerprint(mutation, snapshot, from_root=False, scope_of=None):
             mutant["fingerprint"] = made
 
 
-def mte_mutants(document, where, file_of=None, columns=CHARACTERS):
+def mte_mutants(document, where, file_of=None, columns=CHARACTERS, broken=None):
     """(mutants, unreadable, nameless) of a mutation-testing-elements report already read (`where` names it in
     errors): each mutant with its `_place` (`mte_place`, its columns counted in `columns`) for the shared fingerprint
-    hook; the count of records not of the schema's types (`record_problem`); and of those, the records of no id. A
-    record that cannot be read but has an id is its mutant's result lost (`Pending`, `result lost`), or `Ignored` when
-    its status reads so (out of the plan, as the tool left it); one of no id is no mutant at all, only counted (the
-    adapter's `unlisted`). Its neighbours are read as before. A document that is no report at all, or a file entry
+    hook; the count of records not of the schema's types (`record_problem`); and of those, the records of no id of
+    the plan. A record that cannot be read but has an id is its mutant's result lost (`Pending`, `result lost`), or
+    `Ignored` when its status reads so (out of the plan, as the tool left it); one of no id is no mutant at all, only
+    counted: a mutant of the plan not listed (the adapter's `unlisted`), unless its status reads `Ignored` (out of the
+    plan). The mutants of records that cannot be read also go to the list `broken`, when one is given: their status
+    says nothing measured. Its neighbours are read as before. A document that is no report at all, or a file entry
     that is no object or whose mutants are no list, is a ValueError."""
     path = where
     if not isinstance(document, dict) or not isinstance(document.get("files"), dict):
@@ -173,7 +175,8 @@ def mte_mutants(document, where, file_of=None, columns=CHARACTERS):
             problem = record_problem(mutant)
             if problem == NO_ID:
                 unreadable += 1
-                nameless += 1
+                if not (isinstance(mutant, dict) and mutant.get("status") == "Ignored"):
+                    nameless += 1
                 continue
             file = file_of(key, mutant) if file_of else key
             if file.startswith(REPO_PREFIX):
@@ -189,6 +192,8 @@ def mte_mutants(document, where, file_of=None, columns=CHARACTERS):
                                              status_reason=why)
                 found["_place"] = mte_place({}, lines, columns, raw)
                 mutants.append(found)
+                if broken is not None:
+                    broken.append(found)
                 continue
             start = (mutant.get("location") or {}).get("start") or {}
             line = start.get("line") or 0

@@ -300,7 +300,7 @@ class StrykerJsAdapter(MutationAdapter):
         incremental = read_incremental(report_dir, selection, export)
         result = read_events(report_dir, selection, export, incremental)
         if result is None and incremental is not None:
-            mutants, changed, unreadable = incremental
+            mutants, changed, unreadable, _ = incremental
             result = model.new_mutation(
                 "stryker-js", mutants, model.PARTIAL, "per-mutant", plan_size=None, unreadable=unreadable,
                 incomplete_reason="; ".join(["the run ended before StrykerJS's report: only its incremental file is "
@@ -416,8 +416,9 @@ def _version(report_dir):
 
 def read_incremental(report_dir, selection, export):
     """A --baseline run that died: the records of the incremental file StrykerJS wrote, when it is not the one the run
-    was given (sent with the snapshot): (mutants, [why they may not be whole], records that cannot be read). Not the
-    run's plan: StrykerJS writes what it has; a record that cannot be read is its mutant Pending, result lost. None
+    was given (sent with the snapshot): (mutants, [why they may not be whole], records that cannot be read, the
+    mutants of those records). Not the run's plan: StrykerJS writes what it has; a record that cannot be read is its
+    mutant Pending, result lost (Ignored when its status reads so), and no result: it never disputes an event's. None
     otherwise."""
     if not (selection or {}).get("baseline"):
         return None
@@ -430,7 +431,9 @@ def read_incremental(report_dir, selection, export):
     try:
         if given.is_file() and given.read_bytes() == data:
             return None  # what the run was given: nothing of this run
-        mutants, unreadable, _ = mte_mutants(json.loads(data.decode("utf-8")), INCREMENTAL, columns=UTF16)
+        broken = []
+        mutants, unreadable, _ = mte_mutants(json.loads(data.decode("utf-8")), INCREMENTAL, columns=UTF16,
+                                             broken=broken)
     except (OSError, ValueError):
         return None
     # a record that cannot be read gives no result: its mutant stays Pending, result lost, unless an event has it
@@ -438,7 +441,7 @@ def read_incremental(report_dir, selection, export):
     problems = ["changed while it was read: %s" % changed[0]] if changed else []
     if unreadable:
         problems.append(unreadable_reason(unreadable, "the incremental file"))
-    return mutants, problems, unreadable
+    return mutants, problems, unreadable, broken
 
 
 ID_RE = re.compile(r'"id"\s*:\s*"([^"]+)"')
@@ -534,8 +537,9 @@ def read_events(report_dir, selection, export, incremental=None):
     unbound = False
     # this run's incremental records, by their file and id: a result whose event is missing
     written, clashing = {}, set()
+    broken = {id(m) for m in incremental[3]} if incremental else set()
     for m in (incremental[0] if incremental else []):
-        if m.get("pendingReason"):
+        if id(m) in broken:
             continue  # a record that cannot be read (counted by read_incremental): no result to take or dispute
         key = (m["file"], m["id"])
         if key in written and written[key]["status"] != m["status"]:
@@ -553,10 +557,11 @@ def read_events(report_dir, selection, export, incremental=None):
     for entry in plan or []:
         mutant = (entry or {}).get("mutant") if isinstance(entry, dict) else None
         if not isinstance(mutant, dict) or mutant.get("id") in (None, "") or _shape_problem(mutant):
-            # a planned mutant of no identity, or of a shape its fields cannot be read from: counted (unlisted),
-            # never made up
+            # a planned mutant of no identity, or of a shape its fields cannot be read from: counted (unlisted, unless
+            # its status reads Ignored: out of the plan), never made up
             unreadable += 1
-            nameless += 1
+            if not (isinstance(mutant, dict) and mutant.get("status") == "Ignored"):
+                nameless += 1
             if isinstance(mutant, dict) and mutant.get("id") not in (None, ""):
                 problems.append("a planned mutant: %s" % _shape_problem(mutant))
             continue
@@ -595,7 +600,9 @@ def read_events(report_dir, selection, export, incremental=None):
         problems.append("the plan of the run is not among its events")
         if not plan_seen:
             unreadable += 1  # its event is missing (with or without a gap in the numbering): nothing of the run is kept
-        taken = set()
+        # taken: mutants whose events settle what the incremental file's readable records hold of them; measured:
+        # those an event gave a result, the only ones a record that cannot be read gives way to
+        taken, measured = set(), set()
         for key, results in tested.items():
             if key in cut:
                 continue  # a record of it could not be read: what is left of it is not its result
@@ -616,12 +623,14 @@ def read_events(report_dir, selection, export, incremental=None):
                 problems.append("the event and the incremental record of mutant %s disagree" % key)
                 continue
             if last.get("status") in model.MUTANT_STATUSES and last["status"] != "Pending":
+                measured.add((_event_file(last, strip), key))
                 mutants.append(_placed(_event_mutant(last, strip, 0, last["status"]), record))
         # what the incremental file holds of mutants whose event is not here: their results, the plan unknown; a
-        # record of it that cannot be read leaves its mutant Pending, result lost
+        # record of it that cannot be read leaves its mutant Pending, result lost (Ignored when its status reads so),
+        # unless an event gave the mutant's result
         mutants += [m for key, m in written.items() if key not in taken]
-        lost = {(m["file"], m["id"]): m for m in (incremental[0] if incremental else []) if m.get("pendingReason")}
-        mutants += [m for key, m in lost.items() if key not in taken and key not in written]
+        lost = {(m["file"], m["id"]): m for m in (incremental[3] if incremental else [])}
+        mutants += [m for key, m in lost.items() if key not in measured and key not in written]
     elif unknown:
         problems.append("%d tested mutant(s) not in the plan" % len(unknown))
         unreadable += len(unknown)

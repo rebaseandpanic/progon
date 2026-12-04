@@ -3052,6 +3052,21 @@ class MteUnreadableRecordTest(StrykerJsEventsCase):
         if plan_size is not None:
             self.assertEqual(counts["plan_size"], plan_size)
 
+    def final_of(self, name, document):
+        """The mutation the adapter `name` collects of its final report, `document`."""
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        if name == "stryker-js":
+            out, export = self.run_dir(report=True)
+            (out / "mutation.json").write_text(json.dumps(document))
+            return self.collect(out, export)
+        if name == "stryker-net":
+            (directory / "stryker" / "reports").mkdir(parents=True)
+            (directory / "stryker" / "reports" / "mutation-report.json").write_text(json.dumps(document))
+            return StrykerNetAdapter().collect(directory, {}, {"targets": []})[2]
+        (directory / "mutation.json").write_text(json.dumps(document))
+        return GomutantsAdapter().collect(directory, {}, {})[2]
+
     def test_the_final_reports_of_the_three_adapters(self):
         directory = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, directory)
@@ -3109,16 +3124,19 @@ class MteUnreadableRecordTest(StrykerJsEventsCase):
         # an event of the mutant of no id names no mutant of the plan: counted too
         self.assert_lost_and_counted(mutation, str(broken["id"]), final, plan_size=SNET_PLAN, unreadable=3)
 
-    def incremental_run(self, broken, drop=(), events=True):
+    def incremental_run(self, broken, drop=(), events=True, status=None, replace=None):
         """The cancel at 25 of 27 as a --baseline run, the location of the record `broken` of the incremental file
-        it wrote spoilt (none: as written)."""
-        out, export = self.run_dir("cancel", drop=drop)
+        it wrote spoilt (none: as written), its status `status` when one is given; `replace`: events in place of
+        the run's (`run_dir`)."""
+        out, export = self.run_dir("cancel", drop=drop, replace=replace)
         if not events:
             shutil.rmtree(export.root / "reports")
         document = json.loads((SJS / "cancel" / "incremental.json").read_text())
         for record in next(iter(document["files"].values()))["mutants"]:
             if broken is not None and record["id"] == broken:
                 record["location"] = "broken"
+                if status is not None:
+                    record["status"] = status
         state = out.parent / "progon" / "state"
         state.mkdir(parents=True)
         (state / "stryker-incremental.json").write_text(json.dumps(document))
@@ -3142,6 +3160,53 @@ class MteUnreadableRecordTest(StrykerJsEventsCase):
                     self.assertEqual(self.statuses(spoilt)[key],
                                      (first["status"], None) if evented else ("Pending", "result lost"))
                     self.assertEqual(spoilt["unreadable"] - intact["unreadable"], 1)
+
+    def test_a_broken_incremental_record_that_reads_ignored_does_not_dispute_its_event(self):
+        # no plan: its event's Killed is kept; without its event, Ignored (out of the plan), as the tool left it
+        first = json.loads((SJS / "cancel" / "events" / "00002-onMutantTested.json").read_text())
+        key, plan = first["id"], "00001-onMutationTestingPlanReady.json"
+        self.assertEqual(first["status"], "Killed")
+        for evented in (True, False):
+            with self.subTest(event=evented):
+                gone = [plan] + ([] if evented else ["00002-onMutantTested.json"])
+                intact = self.incremental_run(None, drop=gone)
+                spoilt = self.incremental_run(key, drop=gone, status="Ignored")
+                self.assertEqual(self.statuses(spoilt)[key], ("Killed", None) if evented else ("Ignored", None))
+                self.assertEqual([m["id"] for m in spoilt["mutants"]].count(key), 1)
+                self.assertEqual(spoilt["unreadable"] - intact["unreadable"], 1)
+                self.assertNotIn("disagree", spoilt["incomplete_reason"])
+
+    def test_an_event_of_no_result_leaves_the_broken_incremental_record_pending(self):
+        # no plan, the mutant's event Pending: its record that cannot be read is its mutant, result lost
+        first = json.loads((SJS / "cancel" / "events" / "00002-onMutantTested.json").read_text())
+        key, plan = first["id"], "00001-onMutationTestingPlanReady.json"
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        (directory / "pending.json").write_text(json.dumps(dict(first, status="Pending")))
+        replace = {"00002-onMutantTested.json": directory / "pending.json"}
+        intact = self.incremental_run(None, drop=[plan], replace=replace)
+        spoilt = self.incremental_run(key, drop=[plan], replace=replace)
+        self.assertEqual([(m["id"], m["status"], m.get("pendingReason")) for m in spoilt["mutants"] if m["id"] == key],
+                         [(key, "Pending", "result lost")])
+        self.assertIsNone(spoilt["plan_size"])
+        # whole, its record disputes the Pending event (one counted); broken, it is counted instead and disputes none
+        self.assertIn("the event and the incremental record of mutant %s disagree" % key, intact["incomplete_reason"])
+        self.assertNotIn("disagree", spoilt["incomplete_reason"])
+        self.assertIn("cannot be read", spoilt["incomplete_reason"])
+        self.assertEqual(spoilt["unreadable"], intact["unreadable"])
+
+    def test_an_ignored_record_of_no_id_is_out_of_the_plan(self):
+        from progon.adapters.mutation import mte_mutants
+        document = {"files": {"a.js": {"mutants": [{"id": "1", "status": "Killed"}, {"id": "", "status": "Ignored"}]}}}
+        mutants, unreadable, nameless = mte_mutants(document, "r")
+        self.assertEqual(([m["id"] for m in mutants], unreadable, nameless), (["1"], 1, 0))
+        # through the final reports of the three adapters
+        for name in ("stryker-js", "stryker-net", "gomutants"):
+            with self.subTest(adapter=name):
+                mutation = self.final_of(name, document)
+                counts = model.measured_counts(mutation)
+                self.assertEqual((counts["plan_size"], counts["unlisted"], counts["not_measured"],
+                                  mutation["unreadable"], counts["completeness"]), (1, 0, 0, 1, "partial"))
 
 
 JS_SOURCE = "function f(v, hi) {\n  if (v > hi) {\n    return hi;\n  }\n  return v;\n}\n"

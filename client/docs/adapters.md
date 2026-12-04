@@ -337,7 +337,9 @@ tool that writes a mutation-testing-elements report is read with `parse_mte`, wh
 nameless)`: a record whose fields are not of the schema's types (`mutation.record_problem`) is counted in
 `unreadable`; when its id can be read its mutant is `Pending`, `result lost` (`Ignored` when its status reads so: out
 of the plan, as the tool left it), else it is not listed and counted in `nameless` too, which the adapter reports as
-`unlisted` (a mutant of the plan); its neighbours are read as before. A document with no `files` object, or a file
+`unlisted` (a mutant of the plan), unless its status reads `Ignored` (out of the plan: only `unreadable`); its
+neighbours are read as before. Such a record measured nothing, whatever its status: `mte_mutants(..., broken=[])`
+lists its mutants apart, so that a result of another source (StrykerJS's events) is never disputed by it. A document with no `files` object, or a file
 entry that is no object or whose `mutants` is no list, is a `ValueError`. `gomutants.py` and
 `stryker_js.py` are the shortest examples.
 
