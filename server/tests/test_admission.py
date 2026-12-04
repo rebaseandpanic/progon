@@ -200,6 +200,19 @@ class SampleHostTest(unittest.TestCase):
         (group / "memory.current").write_text("1048576\n")
         return group
 
+    def test_a_running_grant_past_its_window_is_measured_and_counts_with_its_floor(self):
+        # the grant's container uses 1.5 cores over the sampled second: it owes 4 × 0.5 - 1.5 = 0.5 more
+        group = self.cgroup(10_000_000)
+        fake = FakeTime(on_sleep=lambda: self.cgroup(11_500_000))
+        reserve = Reserve(cpu=2.0, memory_mib=0, disk_mib=0)
+        for floor, cgroups, cpu in ((0.5, {"c1": group}, 3.5), (0.5, {"c1": "unknown"}, 2.0),
+                                    (0.0, {"c1": group}, 4.0)):
+            with self.subTest(floor=floor, cgroup=cgroups["c1"]):
+                self.cgroup(10_000_000)
+                grants = [self.live("g1", 120, "c1")]
+                sample = self.sample(self.context(floor, docker=None), grants, fake, cgroups)
+                self.assertEqual(admission.room(sample, grants, reserve, NOW, floor)["cpu"], cpu)
+
     def test_docker_that_does_not_answer_costs_at_most_the_lookup_budget(self):
         class Silent:
             """`docker container inspect` that never answers: each call spends its whole timeout."""

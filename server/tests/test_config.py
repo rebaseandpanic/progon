@@ -51,7 +51,7 @@ class ConfigTest(unittest.TestCase):
                 document = tomllib.loads(SERVER_TOML)
                 document["cpu_floor"] = value
                 self.assertEqual(config.parse(document).cpu_floor, value)
-        for value in (-0.1, 1.5, "0.5", True):
+        for value in (-0.1, 1.5, "0.5", True, float("nan"), float("inf")):
             with self.subTest(value=value):
                 document = tomllib.loads(SERVER_TOML)
                 document["cpu_floor"] = value

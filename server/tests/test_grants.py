@@ -151,6 +151,44 @@ class StatusTest(unittest.TestCase):
         self.assertNotIn("token_hash", document["own"][0])
 
 
+class CpuFloorTest(unittest.TestCase):
+    """`cpu_floor` of server.toml reaches the room of `status` and `acquire` (protocol §2, §4): 8 cores, 1 busy,
+    reserve 2, a running 4-CPU grant measured at 0.5 core."""
+
+    def site(self, floor):
+        from tests.support import SERVER_TOML
+        site = Site(self, toml=SERVER_TOML.replace("logs_max_bytes = 4096\n",
+                                                  "logs_max_bytes = 4096\ncpu_floor = %s\n" % floor))
+        site.sample = host_sample(cpu_total=8, cpu_busy=1)
+        grant = site.grant(key="long", cpu="4")
+        code, document, _ = site.start(grant)
+        self.assertEqual(code, 0, document)
+        site.sample.own_usage = {grant["grant_id"]: {"cpu": 0.5, "memory_mib": 100}}
+        return site
+
+    def room(self, site):
+        return site.ok(site.call("status", "--owner", "alice"))["room"]["cpu"]
+
+    def test_past_the_startup_window_a_running_grant_keeps_its_floor(self):
+        site = self.site(0.75)
+        site.clock.advance(59)
+        self.assertEqual(self.room(site), 1.5)  # 4 - 0.5 owed in the window
+        site.clock.advance(1)
+        self.assertEqual(self.room(site), 2.5)  # 4 × 0.75 - 0.5 owed past it
+        code, document = site.acquire(key="next", cpu="3")
+        self.assertEqual(code, 10, document)
+        error = document["error"]
+        self.assertEqual((error["code"], error["details"]["kind"], error["details"]["room"]["cpu"]),
+                         ("insufficient_capacity", "transient_shortage", 2.5))
+
+    def test_a_floor_of_0_counts_only_the_measured_use(self):
+        site = self.site(0)
+        site.clock.advance(60)
+        self.assertEqual(self.room(site), 5.0)
+        code, document = site.acquire(key="next", cpu="3")
+        self.assertEqual(code, 0, document)
+
+
 class ReconcileTest(unittest.TestCase):
     def test_labelled_containers_count_against_the_grant_budget(self):
         site = Site(self)
