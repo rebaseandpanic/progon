@@ -148,7 +148,8 @@ to the last reading when the stage did not end; null when not known.
 
 `meta.runner_cpu`, the runner's CPU journal (below, `cpu.tsv`) read back: `{state, scope, seconds, periods,
 throttled, throttled_share, throttled_seconds, pressure, host_pressure}`. `state` is `measured`, `unavailable` (the
-journal was begun, but there are not two readings to take a difference of) or `none` (no cgroup v2 CPU files: nothing
+journal was begun, but there are not two readings to take a difference of, or it is damaged: no runner's header, more
+than 64 KiB) or `none` (no cgroup v2 CPU files: nothing
 measured). `scope` is the stage read (`fixture`, `preparation`, `test` or `baseline`; a stage of another name is not
 read): the one that timed out, else `test`, from `phase <stage> begin` to `phase
 <stage> end`, else to the last reading after it; or `runner` (a runner that never began that stage: its first reading
@@ -518,7 +519,8 @@ limit), `pressure` the `some` total (µs) of the cgroup's `cpu.pressure` and `ho
 `/proc/pressure/cpu`, which is the VM's (it is not namespaced); `-` for a value that cannot be read. They only grow:
 what a span did is the difference of its two readings. The journal is among the project's results, so the run itself
 can write it: a line with a value that is not a decimal number within the kernel's 64-bit counters is not read, and a
-journal over 64 KiB leaves the measurement `unavailable`; neither changes anything else of the run.
+journal over 64 KiB or without the runner's header leaves the measurement `unavailable`; neither changes anything else
+of the run.
 
 ## Verdict
 

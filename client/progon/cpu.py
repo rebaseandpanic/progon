@@ -92,7 +92,8 @@ def _share(part, whole):
 
 def read(results, stage=TEST_STAGE):
     """meta.runner_cpu over `stage` from the journal under `results`, or None when the run has none (a runner of an
-    earlier progon, or one that never began its script)."""
+    earlier progon, or one that never began its script). A journal there that does not begin with the runner's
+    header, an empty one included, is a damaged one: `unavailable`."""
     path = Path(results) / JOURNAL
     try:
         with path.open("rb") as journal:
@@ -102,8 +103,10 @@ def read(results, stage=TEST_STAGE):
     if len(data) > MAX_JOURNAL_BYTES:
         return model.new_runner_cpu("unavailable")
     lines = data.decode(errors="replace").splitlines()
+    if lines and lines[0] == "cgroup\tnone":
+        return model.new_runner_cpu("none")
     if not lines or lines[0] != "cgroup\tv2":
-        return model.new_runner_cpu("none") if lines and lines[0] == "cgroup\tnone" else None
+        return model.new_runner_cpu("unavailable")
     span = _span(_readings(lines[1:]), stage)
     if span is None:
         return model.new_runner_cpu("unavailable")

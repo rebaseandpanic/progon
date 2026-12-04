@@ -583,7 +583,8 @@ class RunnerCpuTest(RunFlowCase):
                 "phase\ttest\tend\t1700000020\t1\t1\t1\t%s\t1\t1\n" % ("9" * 400))
         cases = {"a counter no float holds": huge.encode(),
                  "larger than a runner writes": b"cgroup\tv2\n" + b"9" * (1 << 20),
-                 "not text": b"cgroup\tv2\n\xff\xfe\x00\t\t\n" + bytes(range(256))}
+                 "not text": b"cgroup\tv2\n\xff\xfe\x00\t\t\n" + bytes(range(256)),
+                 "a header not of the runner": b"cgroup\tv3\n" + CPU_JOURNAL.split(b"\n", 1)[1]}
         for case, journal in cases.items():
             with self.subTest(case=case):
                 self.setUp()

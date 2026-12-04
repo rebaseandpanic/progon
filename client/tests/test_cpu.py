@@ -91,7 +91,22 @@ class ReadTest(unittest.TestCase):
         self.assertEqual(self.read("cgroup\tnone")["state"], "none")
         (self.results / "progon" / "cpu.tsv").unlink()
         self.assertIsNone(cpu.read(self.results))
-        self.assertIsNone(self.read())
+
+    def test_a_journal_without_the_runner_s_header_is_unavailable_not_absent(self):
+        body = (reading(("phase", "test", "begin"), 0, 0, 0, 0, 0, 0, 0),
+                reading(("phase", "test", "end"), 20, 1, 200, 20, 0, 0, 0))
+        for header in ("cgroup\tv3", "\x00garbage", "", "cgroup\tv2 "):
+            with self.subTest(header=header):
+                self.assertEqual(self.read(header, *body)["state"], "unavailable")
+        self.assertEqual(self.read()["state"], "unavailable")  # an empty file
+        report = model.new_report({"run_id": "demo-unit-1", "project": "demo", "kind": "unit"})
+        report["meta"].update({"vm": "vm1", "grant_id": "g"})
+        self.read("cgroup\tv3", *body)
+        cpu.apply(report, self.results)
+        self.assertEqual(report["meta"]["runner_cpu"]["state"], "unavailable")
+        self.assertIn("runner cpu: measurement unavailable", summary.infra_lines(report))
+        from progon.cli import _infra_object
+        self.assertEqual(_infra_object(report)["runner_cpu"]["state"], "unavailable")
 
     def test_damaged_and_unknown_lines_are_skipped(self):
         state = self.read("cgroup\tv2",
