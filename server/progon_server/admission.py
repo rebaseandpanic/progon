@@ -186,7 +186,7 @@ def room(sample, grants, reserve, now, cpu_floor):
 
     A grant in its startup window owes its whole budget less what it measurably uses; a running one past it,
     `cpu_floor` of its granted CPU less what it measurably uses (an unknown usage counts as none), so it counts with
-    max(measured, granted × cpu_floor); an exited one, no CPU."""
+    max(measured, granted × cpu_floor); an exited one, no CPU at any age."""
     cpu_debt = 0.0
     memory_debt = 0.0
     disk_claim = 0.0
@@ -196,7 +196,8 @@ def room(sample, grants, reserve, now, cpu_floor):
         gid = grant["grant_id"]
         usage = sample.own_usage.get(gid)
         if in_startup_window(grant, now):
-            cpu_debt += max(0.0, grant["cpu"] - (usage["cpu"] if usage else 0.0))
+            if grant["state"] != "exited":  # a run that exited takes no more CPU, in its window too
+                cpu_debt += max(0.0, grant["cpu"] - (usage["cpu"] if usage else 0.0))
             memory_debt += max(0.0, grant["memory_mib"] - (usage["memory_mib"] if usage else 0.0))
         elif floored(grant, now, cpu_floor):
             cpu_debt += max(0.0, grant["cpu"] * cpu_floor - (usage["cpu"] if usage else 0.0))

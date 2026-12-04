@@ -47,12 +47,21 @@ class RoomTest(unittest.TestCase):
                 room = admission.room(sample, [grant("g1", state="running", started_ago=120)], RESERVE, NOW, floor)
                 self.assertEqual(room, {"cpu": cpu, "memory_mib": 25904, "disk_mib": 94880})
 
-    def test_a_grant_whose_run_exited_keeps_no_cpu_floor(self):
-        # its run takes no more CPU: past the startup window it owes no CPU, as before the floor; its disk stays
+    def test_a_grant_whose_run_exited_owes_no_cpu_at_any_age(self):
+        # its run takes no more CPU, in its startup window too; its disk stays
         sample = host_sample(cpu_total=16, cpu_busy=3, memory_available_mib=30000, disk_free_mib=100000)
         sample.workdir_mib = {"g1": 2048}
-        room = admission.room(sample, [grant("g1", state="exited", started_ago=120)], RESERVE, NOW, 1.0)
-        self.assertEqual(room, {"cpu": 11.0, "memory_mib": 25904, "disk_mib": 94880})
+        for started_ago in (30, 60, 120):
+            with self.subTest(started_ago=started_ago):
+                room = admission.room(sample, [grant("g1", state="exited", started_ago=started_ago)], RESERVE, NOW,
+                                      1.0)
+                self.assertEqual((room["cpu"], room["disk_mib"]), (11.0, 94880))
+
+    def test_a_grant_offered_or_running_in_its_startup_window_owes_its_whole_cpu(self):
+        sample = host_sample(cpu_total=16, cpu_busy=3, memory_available_mib=30000, disk_free_mib=100000)
+        for item in (grant("g1", state="offered"), grant("g1", state="running", started_ago=30)):
+            with self.subTest(state=item["state"]):
+                self.assertEqual(admission.room(sample, [item], RESERVE, NOW, 1.0)["cpu"], 7.0)
 
     def test_a_grant_held_at_its_floor_refuses_a_request_the_measured_idle_cpu_would_let_in(self):
         # 8 cores, 1 busy, 1 reserved: 6 measured free; a quiet 8-CPU grant past its window keeps 4 of them

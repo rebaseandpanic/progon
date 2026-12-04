@@ -255,9 +255,9 @@ SSH access to the server's user on the VM, as for every command. A client never 
 
 `room = measured free − reserves − startup debt − CPU floor debt` per resource, with reserves
 from `server.toml`. A live grant in its startup window (its first 60 s after `start`, or not started yet) owes
-its whole CPU and memory budget less what its containers measurably use. Past the window a `running` grant owes
-`cpu × cpu_floor` (`server.toml`, §2) less the CPU it measurably uses, and no memory: it counts with
-max(measured, granted × `cpu_floor`) CPU; an `exited` one owes no CPU. A long run in a quiet phase thus lets in
+its whole CPU and memory budget less what its containers measurably use, an `exited` one its memory only. Past the
+window a `running` grant owes `cpu × cpu_floor` (`server.toml`, §2) less the CPU it measurably uses, and no memory:
+it counts with max(measured, granted × `cpu_floor`) CPU; an `exited` one owes no CPU. A long run in a quiet phase thus lets in
 less than its idle cores: with `cpu_floor` below 1 the grants' CPU can still add up to more than the cores once
 all are busy again, by at most `cpu × (1 − cpu_floor)` per such grant; 1 rules that out, at the price of idle
 cores. A usage that cannot be measured counts as none; finding the containers' cgroups (`docker container inspect`)
