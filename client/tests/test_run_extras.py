@@ -200,7 +200,8 @@ class StrykerNetSinceConfigTest(unittest.TestCase):
         selection = {"targets": [], "since": None}
         extras = adapter.snapshot_extras(profile_, selection, root)
         self.assertFalse(json.loads(extras["stryker-no-since.json"])["stryker-config"]["since"]["enabled"])
-        ctx = type("C", (), {"report_dir": "/r", "exit_file": "/e", "scratch_dir": "/s", "state_dir": None})()
+        ctx = type("C", (), {"report_dir": "/r", "exit_file": "/e", "scratch_dir": "/s", "state_dir": None,
+                             "workdir": "/work/repo/Proj.Tests"})()
         text = adapter.test_fragment(profile_, selection, ctx)
         self.assertIn("--config-file /work/repo/.progon-run/stryker-no-since.json", text)
         # with --since progon decides the mutants: the config's own since is off then too
@@ -219,7 +220,8 @@ class StrykerNetSinceConfigTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, root)
         selection = {"targets": [], "since": None}
         self.assertEqual(adapter.snapshot_extras(profile_, selection, root), {})
-        ctx = type("C", (), {"report_dir": "/r", "exit_file": "/e", "scratch_dir": "/s", "state_dir": None})()
+        ctx = type("C", (), {"report_dir": "/r", "exit_file": "/e", "scratch_dir": "/s", "state_dir": None,
+                             "workdir": "/work/repo/Proj.Tests"})()
         self.assertNotIn("--config-file", adapter.test_fragment(profile_, selection, ctx))
 
 
