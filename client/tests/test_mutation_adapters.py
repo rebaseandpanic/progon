@@ -2172,15 +2172,18 @@ class MutmutSignalTest(MutmutMetaCase):
     def test_an_undetected_mutant_carries_its_diff_and_a_killed_one_none(self):
         report, export = self.run_dir(results=True)
         diff = "--- calc/core.py\n+++ calc/core.py\n@@ -1,2 +1,2 @@\n-a\n-b\n+c\n"
-        # results.txt: x_clamp__mutmut_2 survived, x_countdown__mutmut_5 timeout, x_sign__mutmut_3 killed
+        # results.txt: x_clamp__mutmut_2 survived, x_countdown__mutmut_5 timeout, x_scale__mutmut_1 no tests,
+        # x_sign__mutmut_3 killed
         (report / "located.json").write_text(json.dumps({
-            "calc.core.x_clamp__mutmut_2": {"file": "calc/core.py", "line": 4, "diff": diff},
+            "calc.core.x_clamp__mutmut_2": {"file": "calc/core.py", "line": 4, "diff": diff, "diff_cut": 0},
             "calc.core.x_countdown__mutmut_5": {"file": "calc/core.py", "line": 36, "diff": diff, "diff_cut": 4},
+            "calc.core.x_scale__mutmut_1": {"file": "calc/core.py", "line": 30, "diff": diff, "diff_cut": 1},
             "calc.core.x_sign__mutmut_3": {"file": "calc/core.py", "line": 11, "diff": diff}}))
         mutants = {m["id"]: m for m in self.collect(report, export)["mutants"]}
         self.assertEqual([(mutants[n]["status"], mutants[n].get("diff"), mutants[n].get("diffLinesCut")) for n in (
-            "calc.core.x_clamp__mutmut_2", "calc.core.x_countdown__mutmut_5", "calc.core.x_sign__mutmut_3")],
-            [("Survived", diff, None), ("Timeout", diff, 4), ("Killed", None, None)])
+            "calc.core.x_clamp__mutmut_2", "calc.core.x_countdown__mutmut_5", "calc.core.x_scale__mutmut_1",
+            "calc.core.x_sign__mutmut_3")],
+            [("Survived", diff, None), ("Timeout", diff, 4), ("NoCoverage", diff, 1), ("Killed", None, None)])
 
     def test_a_segfault_without_its_meta_binds_nothing(self):
         from progon.adapters.base import Export
@@ -2189,6 +2192,248 @@ class MutmutSignalTest(MutmutMetaCase):
         self.assertEqual({m["status"] for m in mutation["mutants"] if m["id"] == "calc.core.x_clamp__mutmut_1"},
                          {"RuntimeError"})
         self.assertTrue(mutation["unbound_signal"])
+
+
+class MutmutMetaReadTest(MutmutMetaCase):
+    """What a dead run's .meta give, record by record, and when they are read at all."""
+
+    CLAMP = "calc.core.x_clamp__mutmut_1"
+
+    @staticmethod
+    def without_signals(document):
+        """The sample's .meta with its two signal codes (-11, -9) as plain kills: nothing else binds a signal."""
+        codes = document["exit_code_by_key"]
+        for key, code in codes.items():
+            if code in (-11, -9):
+                codes[key] = 1
+
+    def other_meta(self, export, codes, name="a.py.meta"):
+        """A second .meta beside core.py.meta (a.py.meta sorts first): `codes` its exit codes, or its raw text."""
+        text = codes if isinstance(codes, str) else json.dumps({"exit_code_by_key": codes})
+        (export.root / "mutants" / "calc" / name).write_text(text)
+
+    def test_whole_meta_without_a_pending_mutant_are_complete(self):
+        mutation = self.collect(*self.run_dir(edit=self.without_signals))
+        self.assertEqual((mutation["tool"], mutation["completeness"], mutation["plan_size"],
+                          mutation["unbound_signal"]), ("mutmut", "complete", 36, False))
+        self.assertNotIn("incomplete_reason", mutation)
+        self.assertEqual({(m["file"], m["mutatorName"], "statusReason" in m) for m in mutation["mutants"]},
+                         {("calc/core.py", "mutmut", True)})
+
+    def test_a_segfault_bound_to_its_mutant_alone_warns_of_no_unbound_kill(self):
+        def edit(document):
+            codes = document["exit_code_by_key"]
+            for key, code in codes.items():
+                if code == -9:
+                    codes[key] = 1
+        mutation = self.collect(*self.run_dir(edit=edit))
+        clamp = next(m for m in mutation["mutants"] if m["id"] == self.CLAMP)
+        self.assertEqual((clamp["status"], clamp["pendingReason"], mutation["unbound_signal"]),
+                         ("Pending", "signal", False))
+
+    def test_a_code_mutmut_does_not_map_is_a_runtime_error(self):
+        def edit(document):
+            self.without_signals(document)
+            document["exit_code_by_key"].update({"calc.core.x_clamp__mutmut_2": 99,
+                                                  "calc.core.x_sign__mutmut_2": [1],
+                                                  "calc.core.x_sign__mutmut_4": "x"})
+        mutation = self.collect(*self.run_dir(edit=edit))
+        statuses = {m["id"]: m["status"] for m in mutation["mutants"]}
+        self.assertEqual([statuses[k] for k in ("calc.core.x_clamp__mutmut_2", "calc.core.x_sign__mutmut_2",
+                                                "calc.core.x_sign__mutmut_4")], ["RuntimeError"] * 3)
+        self.assertEqual(mutation["completeness"], "complete")
+
+    def test_a_signal_in_a_dispute_is_an_unbound_kill_whichever_record_has_it(self):
+        for first, last, unbound in ((0, -11, True), (-11, 0, True), (0, 1, False)):
+            with self.subTest(first=first, last=last):
+                def edit(document, last=last):
+                    self.without_signals(document)
+                    document["exit_code_by_key"][self.CLAMP] = last
+                report, export = self.run_dir(edit=edit)
+                self.other_meta(export, {self.CLAMP: first})
+                mutation = self.collect(report, export)
+                clamp = next(m for m in mutation["mutants"] if m["id"] == self.CLAMP)
+                self.assertEqual((clamp["status"], clamp["pendingReason"]), ("Pending", "result lost"))
+                self.assertEqual((mutation["unbound_signal"], mutation["plan_size"]), (unbound, None))
+
+    def test_the_same_code_in_two_files_is_one_record(self):
+        report, export = self.run_dir(edit=self.without_signals)
+        self.other_meta(export, {"calc.core.x_clamp__mutmut_2": 0})
+        mutation = self.collect(report, export)
+        self.assertEqual([m["status"] for m in mutation["mutants"] if m["id"] == "calc.core.x_clamp__mutmut_2"],
+                         ["Survived"])
+        self.assertEqual((mutation["completeness"], mutation["plan_size"]), ("complete", 36))
+
+    def test_a_file_that_is_no_json_leaves_the_others_read(self):
+        report, export = self.run_dir(edit=self.without_signals)
+        self.other_meta(export, "{not json")
+        mutation = self.collect(report, export)
+        self.assertEqual(len(mutation["mutants"]), 36)
+        self.assertEqual((mutation["completeness"], mutation["plan_size"]), ("partial", None))
+        self.assertIn("calc/a.py.meta", mutation["incomplete_reason"])
+
+    def test_a_span_that_is_empty_or_not_a_number_is_no_line(self):
+        def edit(document):
+            document["source_span_by_key"].update({"calc.core.x_clamp__mutmut_2": [],
+                                                   "calc.core.x_sign__mutmut_2": ["x"]})
+        lines = {m["id"]: m["location"]["start"]["line"] for m in self.collect(*self.run_dir(edit=edit))["mutants"]}
+        self.assertEqual((lines["calc.core.x_clamp__mutmut_2"], lines["calc.core.x_sign__mutmut_2"]), (0, 0))
+
+    def test_a_source_under_a_directory_named_mutants_keeps_its_path(self):
+        report, export = self.run_dir(edit=self.without_signals)
+        nested = export.root / "mutants" / "pkg" / "mutants"
+        nested.mkdir(parents=True)
+        (nested / "m.py.meta").write_text(json.dumps({"exit_code_by_key": {"pkg.mutants.m.x_f__mutmut_1": 1}}))
+        mutation = self.collect(report, export)
+        self.assertEqual([m["file"] for m in mutation["mutants"] if m["id"] == "pkg.mutants.m.x_f__mutmut_1"],
+                         ["pkg/mutants/m.py"])
+
+    def test_a_run_that_never_got_to_mutmut_says_nothing_of_its_mutants(self):
+        report, export = self.run_dir(version=None)
+        self.assertIsNone(self.collect(report, export))
+        (report.parent / "progon").mkdir()
+        (report.parent / "progon" / "mutants.tsv").write_text("3\t36\t1\n")
+        self.assertEqual(self.collect(report, export)["completeness"], "counter")
+
+    def test_meta_are_read_only_with_a_version_progon_knows_and_its_channel_enabled_and_unchanged(self):
+        def run(version, channel, changed=()):
+            report, export = self.run_dir(version=None, marker={"changed": list(changed)})
+            if version:
+                (report / "mutmut-version.txt").write_text(version + "\n")
+            if channel:
+                (report / "progon-channel.txt").write_text(channel + "\n")
+            mutation = self.collect(report, export)
+            self.assertIsNotNone(mutation)
+            return mutation["completeness"], len(mutation["mutants"])
+        self.assertEqual(run("3.9.0", "enabled"), ("partial", 36))
+        for version, channel, changed in (("3.9.0", None, ()), (None, "enabled", ()),
+                                          ("3.9.0", "disabled: why", ()), ("3.7.0", "enabled", ()),
+                                          ("3.9.0", "enabled", ["results/mutmut/mutmut-version.txt"])):
+            with self.subTest(version=version, channel=channel, changed=changed):
+                self.assertEqual(run(version, channel, changed), ("none", 0))
+
+
+class MutmutResultsTest(MutmutMetaCase):
+    """mutmut's results.txt: when it is whole, what each row gives, and what a run without it says."""
+
+    def results(self, text, version=None):
+        """A run directory whose results.txt is `text`; no .meta to fall back on unless `version` names one."""
+        report, export = self.run_dir(version=version)
+        (report / "results.txt").write_text(text)
+        return report, export
+
+    def test_a_row_without_a_known_status_or_a_name_is_no_whole_results_txt(self):
+        for row in ("    calc.core.x_sign__mutmut_9: weird\n", "killed\n"):
+            with self.subTest(row=row):
+                text = (MUTMUT_META / "acts-3.9.0" / "results.txt").read_text() + row
+                mutation = self.collect(*self.results(text, version="3.9.0"))
+                # read from the .meta instead: their 36 mutants, nothing of the odd row
+                self.assertEqual((len(mutation["mutants"]), mutation["completeness"]), (36, "partial"))
+                self.assertNotIn("calc.core.x_sign__mutmut_9", {m["id"] for m in mutation["mutants"]})
+
+    def test_the_meta_read_instead_keep_the_run_s_selection(self):
+        report, export = self.results("    calc.core.x_cl", version="3.9.0")
+        mutation = self.collect(report, export, targets=["calc.core.x_sign*"])
+        self.assertEqual({m["id"].split("__mutmut_")[0] for m in mutation["mutants"]}, {"calc.core.x_sign"})
+
+    def test_rows_that_cannot_be_read_are_counted_and_the_others_listed(self):
+        report, export = self.results("garbage\n"
+                                      ": killed\n"
+                                      "    calc.core.x_a__mutmut_1: killed\n"
+                                      "    calc.core.x_b__mutmut_1: weird\n")
+        mutation = self.collect(report, export)
+        self.assertEqual((mutation["tool"], mutation["completeness"], mutation["unreadable"]), ("mutmut", "partial", 3))
+        self.assertIs(mutation["unbound_signal"], False)
+        found = {m["id"]: (m["status"], m.get("pendingReason"), "statusReason" in m) for m in mutation["mutants"]}
+        self.assertEqual(found, {"calc.core.x_a__mutmut_1": ("Killed", None, False),
+                                 "calc.core.x_b__mutmut_1": ("Pending", "result lost", True)})
+
+    def test_a_whole_results_txt_changed_while_read_counts_no_row_unreadable(self):
+        report, export = self.run_dir(results=True, marker={"changed": ["results/mutmut/results.txt"]})
+        mutation = self.collect(report, export)
+        self.assertEqual((mutation["completeness"], mutation["unreadable"]), ("partial", 0))
+
+    def test_places_written_while_read_or_cut_are_not_taken(self):
+        located = json.dumps({"calc.core.x_clamp__mutmut_2": {"file": "calc/core.py", "line": 4}})
+        for marker, text in (({"changed": ["results/mutmut/located.json"]}, located), (None, located[:20])):
+            with self.subTest(changed=bool(marker)):
+                report, export = self.run_dir(results=True, marker=marker)
+                (report / "located.json").write_text(text)
+                mutation = self.collect(report, export)
+                clamp = next(m for m in mutation["mutants"] if m["id"] == "calc.core.x_clamp__mutmut_2")
+                self.assertEqual(clamp["location"]["start"]["line"], 0)
+
+    def test_since_notes_come_after_the_channel_s_and_carry_the_selection_s_own(self):
+        report, export = self.run_dir(results=True, version="3.7.0")
+        selection = {"targets": ["calc.core.x_sign*"], "since": {"ref": "main", "notes": ["one", "two"]}}
+        notes = MutmutAdapter().collect(report, {}, selection, export)[2]["notes"]
+        self.assertTrue(notes[0].startswith("mutmut: no result of a mutant is kept on the way ("), notes)
+        self.assertEqual(notes[2:4], ["mutmut: one", "mutmut: two"])
+
+    def test_a_mutant_not_measured_needs_no_source_line(self):
+        report, export = self.results("    calc.core.x_a__mutmut_1: not checked\n")
+        self.assertNotIn("notes", self.collect(report, export))
+
+
+class MutmutCounterTest(unittest.TestCase):
+    """The live counter, `done<TAB>total<TAB>survived`, when nothing per mutant is left."""
+
+    def read(self, text):
+        from progon.adapters import mutmut
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        counter = directory / "mutants.tsv"
+        if text is not None:
+            counter.write_text(text)
+        return mutmut.read_counter(counter, "why")
+
+    def test_k_and_m_with_or_without_the_survived_field(self):
+        for text in ("3\t9\t1\n", "3\t9\n"):
+            with self.subTest(text=text):
+                mutation = self.read(text)
+                self.assertEqual((mutation["tool"], mutation["completeness"], mutation["done"],
+                                  mutation["plan_size"]), ("mutmut", "counter", 3, 9))
+
+    def test_a_counter_without_its_total_is_k_of_an_unknown_m(self):
+        for text in ("3\n", "3\t\t1\n"):
+            with self.subTest(text=text):
+                mutation = self.read(text)
+                self.assertEqual((mutation["completeness"], mutation["done"], mutation["plan_size"]),
+                                 ("counter", 3, None))
+
+    def test_no_counter_is_no_data_of_mutmut(self):
+        mutation = self.read(None)
+        self.assertEqual((mutation["tool"], mutation["completeness"], mutation["incomplete_reason"]),
+                         ("mutmut", "none", "why"))
+
+
+class MutmutMetaCodesTest(MutmutMetaCase):
+    """The exit codes of whole .meta that bind a segfault of results.txt to its signal."""
+
+    def codes(self, report, export):
+        from progon.adapters import mutmut
+        return mutmut.meta_codes(report, export)
+
+    def test_every_record_of_a_disputed_key_is_kept(self):
+        from progon.adapters.mutmut import Conflict
+        report, export = self.run_dir(results=True)
+        for name, code in (("a.py.meta", 0), ("b.py.meta", 1)):
+            (export.root / "mutants" / "calc" / name).write_text(
+                json.dumps({"exit_code_by_key": {MutmutMetaReadTest.CLAMP: code}}))
+        found = self.codes(report, export)[MutmutMetaReadTest.CLAMP]
+        self.assertIsInstance(found, Conflict)
+        self.assertEqual(found.codes, [0, 1, -11])  # a.py, b.py, then core.py's
+
+    def test_a_file_not_whole_or_not_a_record_of_codes_gives_nothing(self):
+        report, export = self.run_dir(results=True, marker={"changed": ["repo/mutants/calc/core.py.meta"]})
+        for name, text in (("a.py.meta", "[1, 2]"), ("b.py.meta", json.dumps({"exit_code_by_key": [1]}))):
+            (export.root / "mutants" / "calc" / name).write_text(text)
+        self.assertEqual(self.codes(report, export), {})
+
+    def test_no_code_is_read_when_the_version_changed_while_read(self):
+        report, export = self.run_dir(results=True, marker={"changed": ["results/mutmut/mutmut-version.txt"]})
+        self.assertEqual(self.codes(report, export), {})
+        self.assertTrue(self.codes(*self.run_dir(results=True)))
 
 
 class MutmutChannelTest(MutmutMetaCase):
@@ -2287,21 +2532,24 @@ class MutmutChannelTest(MutmutMetaCase):
 class MutmutResultsCommandTest(unittest.TestCase):
     """results.txt is mutmut's only when `mutmut results` succeeded: it prints row by row, with no end mark."""
 
-    def run_fragment(self, results_exit):
+    def run_fragment(self, results_exit, where="bin"):
+        """The fragment over a mutmut stand-in in `where` (bin, on the PATH; or .local/bin, pip's --user place, which
+        only the fragment puts there); its run prints a counter redrawn with a carriage return."""
         from progon import script
         directory = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, directory)
-        for name in ("repo", "results/progon", "W", "bin"):
-            (directory / name).mkdir(parents=True)
-        (directory / "bin" / "mutmut").write_text(textwrap.dedent("""\
+        for name in ("repo", "results/progon", "W", "bin", where):
+            (directory / name).mkdir(parents=True, exist_ok=True)
+        (directory / where / "mutmut").write_text(textwrap.dedent("""\
             #!/bin/sh
             if [ "$1" = results ]; then
               printf '    calc.core.x_sign__mutmut_1: killed\\n'
               exit "$STUB_RESULTS_EXIT"
             fi
+            printf '1/2\\r2/2\\n'
             exit 0
             """))
-        (directory / "bin" / "mutmut").chmod(0o755)
+        (directory / where / "mutmut").chmod(0o755)
         options = MutmutAdapter().validate_options({}, lambda key, msg: self.fail(msg))
         profile = type("P", (), {"options": options, "workdir": ".", "cpu": 1, "memory_mib": 2048})()
         paths = script.Paths(repo=str(directory / "repo"), results=str(directory / "results"),
@@ -2317,6 +2565,14 @@ class MutmutResultsCommandTest(unittest.TestCase):
     def test_a_failed_results_command_leaves_no_results_txt(self):
         self.assertFalse(self.run_fragment(1).exists())
         self.assertEqual(self.run_fragment(0).read_text(), "    calc.core.x_sign__mutmut_1: killed\n")
+
+    def test_a_mutmut_installed_for_the_user_is_found(self):
+        self.assertEqual(self.run_fragment(0, where=".local/bin").read_text(),
+                         "    calc.core.x_sign__mutmut_1: killed\n")
+
+    def test_each_redraw_of_the_counter_is_a_line_of_the_stream(self):
+        stream = self.run_fragment(0).parent / "stream.log"
+        self.assertEqual(stream.read_text().splitlines(), ["1/2", "2/2"])
 
 
 class MutmutTest(unittest.TestCase):
