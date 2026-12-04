@@ -47,15 +47,21 @@ class RoomTest(unittest.TestCase):
                 room = admission.room(sample, [grant("g1", state="running", started_ago=120)], RESERVE, NOW, floor)
                 self.assertEqual(room, {"cpu": cpu, "memory_mib": 25904, "disk_mib": 94880})
 
-    def test_a_grant_whose_run_exited_owes_no_cpu_at_any_age(self):
-        # its run takes no more CPU, in its startup window too; its disk stays
-        sample = host_sample(cpu_total=16, cpu_busy=3, memory_available_mib=30000, disk_free_mib=100000)
-        sample.workdir_mib = {"g1": 2048}
-        for started_ago in (30, 60, 120):
-            with self.subTest(started_ago=started_ago):
+    def test_a_grant_whose_run_exited_owes_no_cpu_once_none_of_its_containers_runs(self):
+        # its run takes no more CPU; in the startup window a container of the grant left running (or one whose state
+        # the sample does not know) may, so the window's CPU debt stays until none runs; memory and disk as before
+        cases = ((False, 30, 11.0, 23856), (False, 60, 11.0, 25904), (False, 120, 11.0, 25904),
+                 (True, 30, 7.0, 23856), (True, 60, 11.0, 25904), (True, 120, 11.0, 25904),
+                 (None, 30, 7.0, 23856))
+        for live, started_ago, cpu, memory in cases:
+            with self.subTest(live=live, started_ago=started_ago):
+                sample = host_sample(cpu_total=16, cpu_busy=3, memory_available_mib=30000, disk_free_mib=100000)
+                sample.workdir_mib = {"g1": 2048}
+                if live is not None:
+                    sample.live = {"g1": live}
                 room = admission.room(sample, [grant("g1", state="exited", started_ago=started_ago)], RESERVE, NOW,
                                       1.0)
-                self.assertEqual((room["cpu"], room["disk_mib"]), (11.0, 94880))
+                self.assertEqual(room, {"cpu": cpu, "memory_mib": memory, "disk_mib": 94880})
 
     def test_a_grant_offered_or_running_in_its_startup_window_owes_its_whole_cpu(self):
         sample = host_sample(cpu_total=16, cpu_busy=3, memory_available_mib=30000, disk_free_mib=100000)
@@ -221,6 +227,21 @@ class SampleHostTest(unittest.TestCase):
                 grants = [self.live("g1", 120, "c1")]
                 sample = self.sample(self.context(floor, docker=None), grants, fake, cgroups)
                 self.assertEqual(admission.room(sample, grants, reserve, NOW, floor)["cpu"], cpu)
+
+    def test_the_sample_says_whether_a_container_of_a_grant_may_still_run(self):
+        # an exited grant in its startup window: its run container stopped (no cgroup), a sibling running, or one
+        # whose state is not known
+        fake = FakeTime()
+        group = self.cgroup(10_000_000)
+        for cgroups, live in (({"run": None}, False), ({"run": None, "sibling": group}, True),
+                              ({"run": None, "sibling": "unknown"}, True)):
+            with self.subTest(cgroups=cgroups):
+                item = self.live("g1", 30, "run")
+                item.update(state="exited", containers=list(cgroups))
+                sample = self.sample(self.context(0.5, docker=None), [item], fake, cgroups)
+                self.assertEqual(sample.live, {"g1": live})
+                cpu = admission.room(sample, [item], Reserve(cpu=2.0, memory_mib=0, disk_mib=0), NOW, 0.5)["cpu"]
+                self.assertEqual(cpu < 4.0, live)  # 8 - 2 busy - 2 reserved, less the window's debt when live
 
     def test_docker_that_does_not_answer_costs_at_most_the_lookup_budget(self):
         class Silent:

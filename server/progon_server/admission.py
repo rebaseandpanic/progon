@@ -41,6 +41,9 @@ class HostSample:
     own_usage: dict = field(default_factory=dict)
     # gid -> MiB actually used by the grant's workdir
     workdir_mib: dict = field(default_factory=dict)
+    # gid -> False when the sample found none of the grant's containers running (each one known not to run), True
+    # when one runs or its state is not known; a grant not looked at is not here
+    live: dict = field(default_factory=dict)
 
 
 # ---- sampling (reads /proc and the filesystem; no lock) -------------------------
@@ -66,6 +69,8 @@ def sample_host(ctx, grants, seconds=1.0):
     cpu_after = _cpu_times()
     elapsed = max(1e-6, time.monotonic() - started)
     own_usage = {}
+    # "unknown" (not found within the budget, or its cgroup unreadable) may run; None does not
+    live = {gid: any(group is not None for _, group in items) for gid, items in measured.items()}
     for gid, items in measured.items():
         cpu = 0.0
         memory = 0
@@ -99,6 +104,7 @@ def sample_host(ctx, grants, seconds=1.0):
         inodes_free=os.statvfs(ctx.root).f_favail,
         own_usage=own_usage,
         workdir_mib=workdir_mib,
+        live=live,
     )
 
 
@@ -186,7 +192,8 @@ def room(sample, grants, reserve, now, cpu_floor):
 
     A grant in its startup window owes its whole budget less what it measurably uses; a running one past it,
     `cpu_floor` of its granted CPU less what it measurably uses (an unknown usage counts as none), so it counts with
-    max(measured, granted × cpu_floor); an exited one, no CPU at any age."""
+    max(measured, granted × cpu_floor); an exited one, no CPU past it, and none in it either once the sample found
+    none of its containers running (sample.live)."""
     cpu_debt = 0.0
     memory_debt = 0.0
     disk_claim = 0.0
@@ -196,7 +203,9 @@ def room(sample, grants, reserve, now, cpu_floor):
         gid = grant["grant_id"]
         usage = sample.own_usage.get(gid)
         if in_startup_window(grant, now):
-            if grant["state"] != "exited":  # a run that exited takes no more CPU, in its window too
+            # a run that exited takes no more CPU, once none of the grant's containers runs: one left (a fixture, a
+            # container the run started) may still take the grant's CPU, so does one whose state is not known
+            if grant["state"] != "exited" or sample.live.get(gid, True):
                 cpu_debt += max(0.0, grant["cpu"] - (usage["cpu"] if usage else 0.0))
             memory_debt += max(0.0, grant["memory_mib"] - (usage["memory_mib"] if usage else 0.0))
         elif floored(grant, now, cpu_floor):
