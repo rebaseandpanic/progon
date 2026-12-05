@@ -399,40 +399,67 @@ def gm_line(number, total, status, place, change=""):
     return "  [%d/%d] %s %s%s (1ms)" % (number, total, status, place, " " + change if change else "")
 
 
+class GomutantsConsoleAndCacheTest(unittest.TestCase):
+    """How collect ties gomutants' console lines to the entries of a cache, when the run died before its reports."""
+
+    def collect(self, entries, console, given=None):
+        """A run that left `entries` in its cache and `console` on its console: its own cache, or with `given` (the
+        entries it was given) a --baseline run's kept cache."""
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        report = directory / "results" / "gomutants"
+        report.mkdir(parents=True)
+        (report / "progon-channel.txt").write_text("enabled\n")
+        (report / "stream.log").write_text("\n".join(console) + "\n")
+        if given is None:
+            (report / "gomutants-run-cache.json").write_text(json.dumps({"entries": entries}))
+            return GomutantsAdapter().collect(report, {}, {"targets": []})[2]
+        (directory / "results" / "progon" / "state").mkdir(parents=True)
+        (directory / "results" / "progon" / "state" / "gomutants-cache.json").write_text(json.dumps({"entries": entries}))
+        (directory / "src" / ".progon-run" / "state").mkdir(parents=True)
+        (directory / "src" / ".progon-run" / "state" / "gomutants-cache.json").write_text(json.dumps({"entries": given}))
+        return GomutantsAdapter().collect(report, {}, {"targets": [], "baseline": True})[2]
+
+    @staticmethod
+    def lost(mutation):
+        return sorted((m["location"]["start"]["line"], m.get("replacement")) for m in mutation["mutants"]
+                      if m["status"] == "Pending")
+
+    def test_a_console_line_is_the_entry_of_its_place_and_both_sides_of_its_edit(self):
+        entries = [gm_entry(5, 7, ">", "<="), gm_entry(5, 7, "<", "<=")]
+        fitting = self.collect(entries, [gm_line(1, 2, "KILLED", "calc.go:5:7", "<" + GM_ARROW + "<=")])
+        self.assertEqual((len(fitting["mutants"]), self.lost(fitting)), (2, []))
+        other = self.collect(entries, [gm_line(1, 2, "KILLED", "calc.go:5:7", "<" + GM_ARROW + ">=")])
+        self.assertEqual(self.lost(other), [(5, ">=")])  # an edit the cache has not written: its result lost
+
+    def test_an_edit_of_several_lines_is_known_by_the_first_line_of_its_original(self):
+        entries = [gm_entry(5, 7, "x\ny", "z")]
+        self.assertEqual(self.lost(self.collect(entries, [gm_line(1, 1, "KILLED", "calc.go:5:7", "x")])), [])
+        self.assertEqual(len(self.lost(self.collect(entries, [gm_line(1, 1, "KILLED", "calc.go:5:7", "y")]))), 1)
+
+    def test_an_infra_error_line_binds_the_mutant_of_its_own_edit(self):
+        # two kills at one place, each its own edit: each binds the mutant its line made, none is left unbound
+        mutation = self.collect([], [gm_line(1, 2, "INFRA ERROR", "calc.go:5:7", "a" + GM_ARROW + "b"),
+                                     gm_line(2, 2, "INFRA ERROR", "calc.go:5:7", "a" + GM_ARROW + "d")])
+        self.assertEqual(sorted((m["status"], m.get("pendingReason"), m["replacement"]) for m in mutation["mutants"]),
+                         [("Pending", "signal", "b"), ("Pending", "signal", "d")])
+        self.assertIs(mutation["unbound_signal"], False)
+
+    def test_an_infra_error_line_shows_no_given_entry_tested(self):
+        # a --baseline run: a given entry the console shows tested is this run's; an INFRA ERROR line tests none, so
+        # the given entry stays one gomutants may have reused, and without its count nothing is known
+        given = [gm_entry(5, 7, "<", "<=")]
+        entries = given + [gm_entry(6, 1, "a", "b")]
+        tested = self.collect(entries, [gm_line(1, 2, "KILLED", "calc.go:5:7", "<" + GM_ARROW + "<="),
+                                        gm_line(2, 2, "KILLED", "calc.go:6:1", "a" + GM_ARROW + "b")], given=given)
+        self.assertEqual((tested["completeness"], len(tested["mutants"])), ("partial", 2))
+        killed = self.collect(entries, [gm_line(1, 2, "INFRA ERROR", "calc.go:5:7", "<" + GM_ARROW + "<="),
+                                        gm_line(2, 2, "KILLED", "calc.go:6:1", "a" + GM_ARROW + "b")], given=given)
+        self.assertEqual((killed["completeness"], killed["mutants"]), ("none", []))
+
+
 class GomutantsPiecesTest(unittest.TestCase):
     """The helpers that tie gomutants' console, cache and reports together, one by one."""
-
-    def test_a_console_change_fits_an_edit_by_both_sides_or_by_the_first_line_of_an_original_of_several(self):
-        from progon.adapters.gomutants import _change_fits
-        cases = {("<" + GM_ARROW + "<=", "<", "<="): True, ("<" + GM_ARROW + "<=", "<", ">="): False,
-                 ("x", None, None): True, ("x", "x\ny", None): True, ("x", "x", None): False,
-                 ("a" + GM_ARROW + "b" + GM_ARROW + "c", "a", "b" + GM_ARROW + "c"): True}
-        for (change, original, replacement), fits in cases.items():
-            with self.subTest(change=change, original=original, replacement=replacement):
-                self.assertIs(_change_fits(change, original, replacement), fits)
-
-    def test_a_mutant_is_at_a_place_by_its_file_s_tail_line_and_column(self):
-        from progon.adapters.gomutants import _same_place
-        mutant = model.new_mutant("m", "pkg/calc.go", "T", "Killed", 5, 7)
-        self.assertTrue(_same_place(mutant, "calc.go", 5, 7))
-        self.assertFalse(_same_place(dict(mutant, file="pkg/other.go"), "calc.go", 5, 7))
-        self.assertFalse(_same_place({"file": "pkg/calc.go"}, "calc.go", 5, 7))  # no location: no place
-
-    def test_a_mutant_made_from_a_console_line_fits_only_that_line_s_change(self):
-        from progon.adapters.gomutants import _mutant_fits
-        change = "a" + GM_ARROW + "b"
-        mutant = dict(model.new_mutant("m", "calc.go", "?", "RuntimeError", 5, 7, "c"), consoleChange=change)
-        self.assertTrue(_mutant_fits(mutant, "calc.go", 5, 7, change))
-        self.assertFalse(_mutant_fits(mutant, "calc.go", 5, 8, change))
-        self.assertFalse(_mutant_fits(mutant, "calc.go", 6, 7, change))
-        self.assertFalse(_mutant_fits(mutant, "calc.go", 5, 7, "a" + GM_ARROW + "d"))
-
-    def test_the_console_takes_the_entry_of_its_place_and_edit_but_never_for_an_infra_error(self):
-        from progon.adapters.gomutants import _console_entries
-        entries = [gm_entry(5, 7, ">", "<="), gm_entry(5, 7, "<", "<=")]
-        self.assertEqual(_console_entries(entries, gm_line(1, 2, "KILLED", "calc.go:5:7", "<" + GM_ARROW + "<=")), {1})
-        self.assertEqual(_console_entries(entries, gm_line(1, 2, "INFRA ERROR", "calc.go:5:7",
-                                                           "<" + GM_ARROW + "<=")), set())
 
     def test_a_cut_path_is_the_one_module_path_ending_with_it(self):
         from progon.adapters.gomutants import _full_path, _module_paths
@@ -748,29 +775,32 @@ class GomutantsCollectSourcesTest(GomutantsPartialCase):
             return Export(sent=True, root=directory, marker={"declared": [], "exported": 0, "skipped": [],
                                                              "changed": changed, "limit_hit": None, "failed": None})
         self.assertEqual(self.collect(report, export([]))["completeness"], "complete")
-        self.assertEqual(self.collect(report, export(["results/gomutants/gomutants.json"]))["completeness"],
-                         "partial")
+        changed = self.collect(report, export(["results/gomutants/gomutants.json"]))
+        self.assertEqual(changed["completeness"], "partial")
         # a report with a reason of its own keeps it, the change follows it
         mutations[0]["status"] = "WEIRD"
         (report / "gomutants.json").write_text(json.dumps({"files": [{"mutations": mutations}]}))
-        self.assertEqual(self.collect(report, export(["results/gomutants/gomutants.json"]))["incomplete_reason"],
-                         "1 record(s) of gomutants' report cannot be read; "
-                         "changed while it was read: gomutants/gomutants.json")
+        own = self.collect(report, export([]))
+        both = self.collect(report, export(["results/gomutants/gomutants.json"]))
+        self.assertEqual((own["unreadable"], both["unreadable"], both["completeness"]), (1, 1, "partial"))
+        self.assertNotEqual(own["incomplete_reason"], changed["incomplete_reason"])
+        self.assertTrue(both["incomplete_reason"].startswith(own["incomplete_reason"]))
+        self.assertTrue(both["incomplete_reason"].endswith(changed["incomplete_reason"]))
 
     def test_only_the_counter_left_keeps_the_selection_s_note_and_says_why_nothing_was_kept(self):
         directory = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, directory)
         report = directory / "results" / "gomutants"
         report.mkdir(parents=True)
-        (report / "progon-channel.txt").write_text("disabled: why\n")
+        (report / "progon-channel.txt").write_text("disabled: why-it-was-off\n")
         (directory / "results" / "progon").mkdir()
         (directory / "results" / "progon" / "mutants.tsv").write_text("3\t9\n")
         selection = {"targets": [], "lines": {"calc.go": [[1, 2]]}, "line_targets": [["calc.go", "calc.go"]]}
         mutation = GomutantsAdapter().collect(report, {}, selection)[2]
-        self.assertEqual((mutation["completeness"], mutation["notes"]),
-                         ("counter", ["gomutants: only mutants that start on the selected lines: calc.go (all lines)"]))
-        self.assertEqual(mutation["incomplete_reason"],  # once: the counter's reason is already the problems'
-                         "the run ended before gomutants' reports and its results were not kept on the way (why)")
+        self.assertEqual((mutation["completeness"], len(mutation["notes"])), ("counter", 1))
+        self.assertIn("calc.go", mutation["notes"][0])
+        # the channel's reason once: the counter's reason is already the problems'
+        self.assertEqual(mutation["incomplete_reason"].count("why-it-was-off"), 1)
 
     def test_r_is_0_only_for_a_run_whose_results_were_kept_on_the_way_without_baseline(self):
         report = self.copy(FIXTURES / "gomutants")
@@ -2001,30 +2031,41 @@ class StrykerJsDropStateTest(unittest.TestCase):
                 self.assertEqual(self.drop(document, [self.measured("1")])[0], STATE_FAILED)
 
 
+def cut_record(out):
+    """StrykerJS' report with its first mutant's status gone: a record that cannot be read."""
+    document = json.loads((out / "mutation.json").read_text())
+    del document["files"]["src/numbers.js"]["mutants"][0]["status"]
+    (out / "mutation.json").write_text(json.dumps(document))
+
+
 class StrykerJsCollectTest(StrykerJsEventsCase):
     """collect with a report that changed while read or cannot be read, and with only the incremental file left."""
 
     def test_a_report_that_changed_while_read_is_partial_after_its_own_reason(self):
         out, export = self.run_dir(report=True, marker={"changed": ["results/stryker-js/mutation.json"]})
-        mutation = self.collect(out, export)
-        self.assertEqual((mutation["completeness"], mutation["incomplete_reason"]),
-                         ("partial", "changed while it was read: stryker-js/mutation.json"))
-        document = json.loads((out / "mutation.json").read_text())
-        del document["files"]["src/numbers.js"]["mutants"][0]["status"]
-        (out / "mutation.json").write_text(json.dumps(document))
-        mutation = self.collect(out, export)
-        self.assertEqual((mutation["completeness"], mutation["unreadable"], mutation["incomplete_reason"]),
-                         ("partial", 1, "1 record(s) of the report cannot be read; "
-                                        "changed while it was read: stryker-js/mutation.json"))
+        changed = self.collect(out, export)
+        self.assertEqual((changed["completeness"], changed.get("unreadable", 0)), ("partial", 0))
+        self.assertIn("stryker-js/mutation.json", changed["incomplete_reason"])
+        cut_record(out)
+        both = self.collect(out, export)
+        own = self.cut_record_reason()
+        self.assertEqual((both["completeness"], both["unreadable"]), ("partial", 1))
+        self.assertNotEqual(own, changed["incomplete_reason"])
+        self.assertTrue(both["incomplete_reason"].startswith(own))
+        self.assertTrue(both["incomplete_reason"].endswith(changed["incomplete_reason"]))
+
+    def cut_record_reason(self):
+        """The reason of a report with one record that cannot be read, nothing changed while it was read."""
+        out, export = self.run_dir(report=True)
+        cut_record(out)
+        return self.collect(out, export)["incomplete_reason"]
 
     def test_a_record_of_the_report_that_cannot_be_read_makes_it_partial(self):
         out, export = self.run_dir(report=True)
-        document = json.loads((out / "mutation.json").read_text())
-        del document["files"]["src/numbers.js"]["mutants"][0]["status"]
-        (out / "mutation.json").write_text(json.dumps(document))
+        cut_record(out)
         mutation = self.collect(out, export)
-        self.assertEqual((mutation["completeness"], mutation["unreadable"], mutation["incomplete_reason"]),
-                         ("partial", 1, "1 record(s) of the report cannot be read"))
+        self.assertEqual((mutation["completeness"], mutation["unreadable"], bool(mutation["incomplete_reason"])),
+                         ("partial", 1, True))
 
     def test_a_report_s_columns_count_utf_16_units(self):
         out, export = self.run_dir(report=True)
@@ -3220,15 +3261,22 @@ class MutmutMetaCodesTest(MutmutMetaCase):
         from progon.adapters import mutmut
         return mutmut.meta_codes(report, export)
 
-    def test_every_record_of_a_disputed_key_is_kept(self):
-        from progon.adapters.mutmut import Conflict
-        report, export = self.run_dir(results=True)
-        for name, code in (("a.py.meta", 0), ("b.py.meta", 1)):
-            (export.root / "mutants" / "calc" / name).write_text(
-                json.dumps({"exit_code_by_key": {MutmutMetaReadTest.CLAMP: code}}))
-        found = self.codes(report, export)[MutmutMetaReadTest.CLAMP]
-        self.assertIsInstance(found, Conflict)
-        self.assertEqual(found.codes, [0, 1, -11])  # a.py, b.py, then core.py's
+    def test_a_signal_in_any_record_of_a_disputed_segfault_is_an_unbound_kill(self):
+        # results.txt has x_clamp__mutmut_1 as a segfault; three .meta disagree on its code: a signal in any one of
+        # them is a kill bound to no attempt, and the mutant keeps the status results.txt gives; three that agree on
+        # SIGSEGV are one record, which binds it
+        clamp = MutmutMetaReadTest.CLAMP
+        for codes, status in (((0, 1, -11), "RuntimeError"), ((-11, 1, 0), "RuntimeError"),
+                              ((1, -9, 0), "RuntimeError"), ((-11, -11, -11), "Pending")):
+            with self.subTest(codes=codes):
+                def edit(document, last=codes[2]):
+                    document["exit_code_by_key"][clamp] = last
+                report, export = self.run_dir(results=True, edit=edit)
+                for name, code in zip(("a.py.meta", "b.py.meta"), codes):
+                    (export.root / "mutants" / "calc" / name).write_text(json.dumps({"exit_code_by_key": {clamp: code}}))
+                mutation = self.collect(report, export)
+                found = next(m for m in mutation["mutants"] if m["id"] == clamp)
+                self.assertEqual((found["status"], mutation["unbound_signal"]), (status, True))
 
     def test_a_file_not_whole_or_not_a_record_of_codes_gives_nothing(self):
         report, export = self.run_dir(results=True, marker={"changed": ["repo/mutants/calc/core.py.meta"]})

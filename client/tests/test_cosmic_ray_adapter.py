@@ -1074,58 +1074,67 @@ class FragmentTest(unittest.TestCase):
 
 
 class ApplyAttemptsTest(unittest.TestCase):
-    """What the test runs of one work item prove of its mutant, record by record."""
+    """What the test runs of one work item prove of its mutant, through collect: a dump of the one work item and the
+    journal of its test runs as the helper's `attempt` writes it."""
+
+    PENDING, KILLED, TIMEOUT = (None, "normal", ""), ("normal", "killed", ""), ("normal", "killed", "timeout")
+
+    def collect(self, result, journal=(), channel="enabled"):
+        """((status, pending reason, whether it says why), unbound signal) of work item `job`; `journal`: its
+        records, None for no journal file."""
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        report = directory / "cosmic-ray"
+        report.mkdir()
+        (report / "progon-channel.txt").write_text(channel + "\n")
+        (report / "cosmic-ray-version.txt").write_text("8.9.0\n")
+        worker, test, output = result
+        (report / "dump.jsonl").write_text(dump_line("job", worker, test, output) + "\n")
+        if journal is not None:
+            (report / "attempts.jsonl").write_text("".join(line + "\n" for line in journal))
+        mutation = CosmicRayAdapter().collect(report, {}, {"targets": []})[2]
+        mutant = next(m for m in mutation["mutants"] if m["id"] == "job")
+        return ((mutant["status"], mutant.get("pendingReason"), bool(mutant.get("statusReason"))),
+                mutation["unbound_signal"])
 
     @staticmethod
-    def mutant(status="Pending"):
-        return model.new_mutant("job", "calc/core.py", "core/Op", status, 1)
+    def start():
+        return json.dumps({"event": "start", "job": "job"})
 
     @staticmethod
-    def attempts(started=(), ends=None, cut=()):
-        from progon.adapters.cosmic_ray import Attempts
-        found = Attempts()
-        found.started.update(started)
-        found.ends.update(ends or {})
-        found.cut.update(cut)
-        return found
+    def end(code):
+        return json.dumps({"event": "end", "job": "job", "returncode": code})
 
-    @staticmethod
-    def apply(mutant, attempts, **kwargs):
-        """((status, pending reason, whether it says why), unbound) after the attempts."""
-        from progon.adapters.cosmic_ray import apply_attempts
-        unbound = apply_attempts([mutant], attempts, **kwargs)
-        return (mutant["status"], mutant.get("pendingReason"), bool(mutant.get("statusReason"))), unbound
+    CUT = '{"event": "end", "job": "job", "returnc'
 
     def test_a_pending_mutant_whose_record_is_cut_or_contradictory_lost_its_result(self):
-        for attempts in (self.attempts(cut=["job"]), self.attempts(ends={"job": [0, 1]})):
-            with self.subTest(cut=sorted(attempts.cut), ends=attempts.ends):
-                self.assertEqual(self.apply(self.mutant(), attempts), (("Pending", "result lost", True), False))
+        for journal in ([self.start(), self.CUT], [self.start(), self.end(0), self.end(1)]):
+            with self.subTest(journal=journal):
+                self.assertEqual(self.collect(self.PENDING, journal), (("Pending", "result lost", True), False))
 
     def test_a_pending_mutant_whose_run_a_signal_ended_is_pending_signal(self):
-        self.assertEqual(self.apply(self.mutant(), self.attempts(ends={"job": [-9]})),
+        self.assertEqual(self.collect(self.PENDING, [self.start(), self.end(-9)]),
                          (("Pending", "signal", True), False))
 
     def test_a_pending_mutant_without_a_run_is_not_reached_only_in_a_journal_of_every_run(self):
-        self.assertEqual(self.apply(self.mutant(), self.attempts())[0], ("Pending", "not reached", False))
-        self.assertEqual(self.apply(self.mutant(), self.attempts(), journal=False)[0],
-                         ("Pending", "result lost", False))
-        self.assertEqual(self.apply(self.mutant(), self.attempts(ends={"job": [0]}))[0],
-                         ("Pending", "result lost", False))
+        self.assertEqual(self.collect(self.PENDING, [])[0], ("Pending", "not reached", False))
+        for journal, channel in (([], "disabled: off"), (None, "enabled"), ([self.start(), self.end(0)], "enabled")):
+            with self.subTest(journal=journal, channel=channel):
+                self.assertEqual(self.collect(self.PENDING, journal, channel)[0], ("Pending", "result lost", False))
 
     def test_a_measured_mutant_keeps_its_status_unless_its_record_is_cut_contradictory_or_a_signal(self):
-        cases = ((self.attempts(cut=["job"]), ("Pending", "result lost", True)),
-                 (self.attempts(ends={"job": [0, 1]}), ("Pending", "result lost", True)),
-                 (self.attempts(ends={"job": [-9]}), ("Pending", "signal", True)),
-                 (self.attempts(ends={"job": [1, 1]}), ("Killed", None, False)),
-                 (self.attempts(), ("Killed", None, False)))
-        for attempts, expected in cases:
-            with self.subTest(expected=expected, ends=attempts.ends, cut=sorted(attempts.cut)):
-                self.assertEqual(self.apply(self.mutant("Killed"), attempts), (expected, False))
+        cases = (([self.start(), self.CUT], ("Pending", "result lost", True)),
+                 ([self.end(0), self.end(1)], ("Pending", "result lost", True)),
+                 ([self.start(), self.end(-9)], ("Pending", "signal", True)),
+                 ([self.end(1), self.end(1)], ("Killed", None, False)),
+                 ([], ("Killed", None, False)))
+        for journal, expected in cases:
+            with self.subTest(expected=expected, journal=journal):
+                self.assertEqual(self.collect(self.KILLED, journal), (expected, False))
 
     def test_a_run_that_started_and_never_ended_is_an_unbound_kill_unless_the_tool_timed_it_out(self):
-        self.assertEqual(self.apply(self.mutant("Killed"), self.attempts(started=["job"])),
-                         (("Killed", None, False), True))
-        self.assertIs(self.apply(self.mutant("Timeout"), self.attempts(started=["job"]))[1], False)
+        self.assertEqual(self.collect(self.KILLED, [self.start()]), (("Killed", None, False), True))
+        self.assertEqual(self.collect(self.TIMEOUT, [self.start()]), (("Timeout", None, False), False))
 
 
 class ReadAttemptsTest(unittest.TestCase):
