@@ -22,7 +22,8 @@ Run progon from the repository root. progon reads one config file, not a merge: 
 (`~/.config/progon/config.toml`); see [configuration.md](configuration.md).
 
 The grant owner is `run.owner` (else `<user>@<hostname>`) plus the session id of a recognised agent CLI, so
-agents sharing one config get owners of their own; a non-empty `PROGON_OWNER` replaces it whole. `[run] owner_env = ["NAME", ...]`
+agents sharing one config get owners of their own when their accepted session ids differ (with none accepted
+the owner is the base); a non-empty `PROGON_OWNER` replaces it whole. `[run] owner_env = ["NAME", ...]`
 adds more session id variables (names only, never a credential, none starting with `PROGON_`; update the client
 before adding it):
 [configuration.md](configuration.md#the-run-owner). Each identity variable with a non-empty value the owner
