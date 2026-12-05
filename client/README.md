@@ -102,8 +102,9 @@ or left for the next command, nothing when there is none; stdout (a `--json` doc
    65/75 s, last: <last line of the readiness command>` or `running:
    preparation, 38s; preparation: <last line of preparation.log>`.
 2. **Summary** on completion: per-suite totals, a warning when tests were
-   skipped, one `FAIL` line per failed test with its place and first assertion
-   line (`FAIL <suite> <test> at <file>:<line>: <first line>`; the failed subtests
+   skipped, one `FAIL` line per failed test with its place, when the report has
+   one, and first assertion line (`FAIL <suite> <test> at <file>:<line>: <first
+   line>`, without `at <file>:<line>` when no place is known; the failed subtests
    of one test in one line, `FAIL <suite> <test>: N subtests failed, first: ...`),
    mutation score and survivors for mutation runs, the baseline verdict, and for
    an infrastructure failure: its stage, reason and log path, the last five lines
