@@ -241,6 +241,10 @@ class StopOfASplitWaitTest(unittest.TestCase):
                 self.assertEqual(self.cancelled, ["demo-mutation-g1-p1", "demo-mutation-g1-p2"])
 
     def test_a_stop_of_an_explicit_split_leaves_the_parts_running(self):
+        # Python's own SIGINT handler, whatever this process inherited (a test runner may start it with SIGINT
+        # ignored): Ctrl-C of a wait is a KeyboardInterrupt
+        previous = signal.signal(signal.SIGINT, signal.default_int_handler)
+        self.addCleanup(signal.signal, signal.SIGINT, previous)
         with self.assertRaises(KeyboardInterrupt):
             self.wait(False, signal.SIGINT)
         self.assertEqual(self.cancelled, [])
