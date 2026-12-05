@@ -769,6 +769,29 @@ class FinalizeTest(unittest.TestCase):
         self.assertTrue(stage["log"].endswith("fixture.log"))
         self.assertEqual(len(stage["tail"]), 8)
 
+    def test_a_stopped_run_names_the_last_line_of_its_log_that_is_not_the_tool_s_noise(self):
+        # the JVM notes JAVA_TOOL_OPTIONS after the last line of the build: the reason does not end on that note
+        from progon.adapters.jvm import JvmAdapter
+        stream = self.run_dir / "results" / "jvm" / "stream.log"
+        stream.parent.mkdir()
+        stream.write_text("> Task :core:test\nCalcTest > adds PASSED\n"
+                          "Picked up JAVA_TOOL_OPTIONS: -Djava.net.preferIPv6Addresses=true\n")
+        (self.run_dir / "results" / "progon" / "activity.txt").write_text(
+            "test: Picked up JAVA_TOOL_OPTIONS: -Djava.net.preferIPv6Addresses=true\n")
+        self.stages(("test", "start", "", "1"), done=False)
+        for run_state, cancelled, start in (("timeout", False, "run exceeded timeout_seconds="),
+                                            ("interrupted", True, "cancelled during stage test after 95s")):
+            with self.subTest(run_state=run_state):
+                self.summary(run_state=run_state)
+                report = model.new_report({"run_id": "demo-unit-1", "project": "demo", "kind": "unit",
+                                           "seconds": 95})
+                _finalize(report, self.run_dir, PLAN, JvmAdapter(), self.outcome, cancelled,
+                          "test: Picked up JAVA_TOOL_OPTIONS: -Djava.net.preferIPv6Addresses=true")
+                reason = self.failed_stage(report)["reason"]
+                self.assertTrue(reason.startswith(start), reason)
+                self.assertTrue(reason.endswith("; last activity: test: CalcTest > adds PASSED"), reason)
+        self.assertIn("Picked up JAVA_TOOL_OPTIONS", stream.read_text())  # the full log keeps it
+
     def test_failed_stage_carries_its_log_tail_and_meta_the_broker_digest(self):
         self.summary(container_exit=90)
         self.stages(("fixture", "start", "", "1"), ("fixture", "fail", "1", "2"))

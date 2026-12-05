@@ -905,6 +905,18 @@ def _tail(path, lines=TAIL_LINES, noise=()):
     return result[-lines:]
 
 
+def _quiet_activity(activity, results, adapter):
+    """An activity line as `<stage>: <last line of its log>` whose line is the adapter's `tail_noise` (a note the tool
+    always prints, such as the JVM's `Picked up JAVA_TOOL_OPTIONS`) names the last line of that log that is not noise
+    instead, as the stage's tail does; the log keeps the note."""
+    noise = tuple(getattr(adapter, "tail_noise", ()))
+    stage, sep, said = (activity or "").partition(": ")
+    if not noise or not sep or not said.startswith(noise) or not re.fullmatch(r"[a-z][a-z0-9_]*", stage):
+        return activity
+    tail = _tail(_stage_log(results, stage, adapter), 1, noise)
+    return "%s: %s" % (stage, tail[0] if tail else "no output yet")
+
+
 def _stage_log(results, name, adapter):
     """The log of a runner stage: progon/<stage>.log, the test stream for the test stage, else runner.log."""
     log = results / "progon" / ("%s.log" % name)
@@ -1081,7 +1093,7 @@ def _finalize_results(report, run_dir, plan, adapter, outcome, cancelled, activi
     error = outcome["error"]
     # The runner's own last word, exported with the results, else the last one a live read saw.
     exported = _tail(results / "progon" / "activity.txt", 1)
-    activity = exported[0] if exported else activity
+    activity = _quiet_activity(exported[0] if exported else activity, results, adapter)
     last = "; last activity: %s" % activity if activity else ""
     if run_state == "timeout":
         stage = model.new_stage(phase or "test", "fail",
