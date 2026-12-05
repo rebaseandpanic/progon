@@ -649,9 +649,22 @@ class SummaryTest(unittest.TestCase):
         same = (("a_test.go", "pkg/a_test.go"), ("pkg/a_test.go", "pkg/a_test.go"), ("./pkg/a.go", "pkg/a.go"),
                 ("/work/repo/pkg/a.go", "pkg/a.go"), ("pkg\\a.go", "pkg/a.go"), ("x y.go", "d/x y.go"))
         other = (("lib/check.go", "app/check.go"), ("vendor/other/a_test.go", "pkg/a_test.go"),
-                 ("b_a.go", "pkg/a.go"), ("lib/a.go", "a.go"))
+                 ("b_a.go", "pkg/a.go"), ("lib/a.go", "a.go"),
+                 # an absolute path is the file only under the snapshot's root
+                 ("/work/repo/vendor/app/check.go", "app/check.go"), ("/tmp/vendor/app/check.go", "app/check.go"),
+                 ("/tmp/app/check.go", "app/check.go"), ("/work/repo/app/check.go", "check.go"))
         self.assertEqual([summary.same_file(s, p) for s, p in same], [True] * len(same))
         self.assertEqual([summary.same_file(s, p) for s, p in other], [False] * len(other))
+
+    def test_an_absolute_place_of_another_root_keeps_the_message_whole(self):
+        tests = [model.new_test("TestV", model.FAILED, ["app"], filePath="app/check.go", line=42,
+                                message="/work/repo/vendor/app/check.go:42:7: boom"),
+                 model.new_test("TestW", model.FAILED, ["app"], filePath="app/check.go", line=42,
+                                message="/work/repo/app/check.go:42:7: boom")]
+        lines, _ = summary_lines(report(tests))
+        self.assertEqual([l for l in lines if l.startswith("FAIL ")], [
+            "FAIL app TestV at app/check.go:42: /work/repo/vendor/app/check.go:42:7: boom",
+            "FAIL app TestW at app/check.go:42:7: boom"])
 
     def test_a_test_whose_name_has_a_slash_is_no_subtest_without_a_parent(self):
         tests = [model.new_test("t/%s" % case, model.FAILED, ["m"], message=case) for case in ("a", "b")]

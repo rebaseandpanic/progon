@@ -247,6 +247,16 @@ class CompareTest(unittest.TestCase):
         self.assertEqual([p.split(":")[0] for p in compare(row(passed=0, failed=2), data, summary=head + moved)],
                          ["summary FAIL lines differ from the report's failures"])
 
+    def test_an_absolute_place_of_another_root_is_kept_in_the_fail_line(self):
+        data = report([test("TestV", model.FAILED, filePath="app/check.go", line=42,
+                            message="/work/repo/vendor/app/check.go:42:7: boom")])
+        head = "progon demo unit: FAILED (./..., vm1, 3s)\ntotal: 0 passed, 1 failed in 1 suite(s)\n"
+        kept = "FAIL s TestV at app/check.go:42: /work/repo/vendor/app/check.go:42:7: boom\n"
+        self.assertEqual(compare(row(passed=0, failed=1), data, summary=head + kept), [])
+        moved = "FAIL s TestV at app/check.go:42:7: boom\n"
+        self.assertEqual([p.split(":")[0] for p in compare(row(passed=0, failed=1), data, summary=head + moved)],
+                         ["summary FAIL lines differ from the report's failures"])
+
     def test_the_failed_subtests_of_one_test_are_one_fail_line(self):
         # client/docs/model.md, "Tests": the failed subtests of a test, one line at the place of the first; a test
         # without subtests alone

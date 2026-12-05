@@ -239,9 +239,9 @@ all skipped counts as nothing, and its subtests count as skipped.
 <filePath>:<line>][: <first message line>]`: the status in brackets only for `timeout`, `build-failed`,
 `package-failed`, `file-failed`, `crashed`, `incomplete` and `initial-run`; the place when the record has both
 `filePath` and `line`. A first message line that starts with the same place (the same file, by its path, the tool's
-short name of it as Go's `x_test.go:12:`, or its absolute path in the snapshot, as a compiler's `file:line:column:`;
-and the same line) loses it, its column going to the place; a file of the same name in another directory is another
-place, kept in the message; a place alone on that
+short name of it as Go's `x_test.go:12:`, or its absolute path in the snapshot, `/work/repo/<path>`, as a compiler's `file:line:column:`;
+and the same line) loses it, its column going to the place; a file of the same name in another directory, or an
+absolute path outside the snapshot's root that ends in the same path, is another place, kept in the message; a place alone on that
 line gives way to the message's next line. The failed subtests of one test in one suite (`extra.subtestOf`, a Node test by `extra.parentTestId`, a
 Go subtest's top-level test; a Node subtest that failed by itself too) share one line at the place of the first one: `FAIL <suite> <test>: N subtests failed,
 first: <the first one's line after the suite>`. At most 30 such lines; the rest is `... N more failure(s): progon

@@ -155,12 +155,16 @@ def failure_groups(failures):
 
 
 def same_file(said, path):
-    """Whether the path a message starts with (`said`) names the report's file (`path`): the same path; its tail at a
-    directory's edge (a tool's short name, as Go's `x_test.go`); or an absolute path that ends in it (the snapshot's
-    place on the VM). A file of the same name in another directory is another file."""
+    """Whether the path a message starts with (`said`) names the report's file (`path`, from the repository's root):
+    the same path; its tail at a directory's edge (a tool's short name, as Go's `x_test.go`); or, absolute, that path
+    under the snapshot's root on the VM. A file of the same name in another directory, or the same tail under another
+    root, is another file."""
+    from .script import REPO
     said, path = (p.replace("\\", "/") for p in (said, path))
     said, path = (p[2:] if p.startswith("./") else p for p in (said, path))
-    return said == path or path.endswith("/" + said) or (said.startswith("/") and said.endswith("/" + path))
+    if said.startswith("/"):
+        return said == REPO + "/" + path
+    return said == path or path.endswith("/" + said)
 
 
 def failure_text(test):

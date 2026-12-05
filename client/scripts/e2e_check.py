@@ -554,10 +554,13 @@ PLACE_PREFIX = re.compile(r"^(.+?):(\d+)((?::\d+)?): ?")
 
 def _same_file(said, path):
     """Whether a message's leading path names the report's file: the same path, its tail at a directory's edge (a
-    tool's short name), or an absolute path that ends in it; a file of the same name elsewhere is another file."""
+    tool's short name), or, absolute, that path under the snapshot's root /work/repo; a file of the same name
+    elsewhere, or the same tail under another root, is another file."""
     said, path = (p.replace("\\", "/") for p in (said, path))
     said, path = (p[2:] if p.startswith("./") else p for p in (said, path))
-    return said == path or path.endswith("/" + said) or (said.startswith("/") and said.endswith("/" + path))
+    if said.startswith("/"):
+        return said == "/work/repo/" + path
+    return said == path or path.endswith("/" + said)
 
 
 def _failed_test_text(test):
