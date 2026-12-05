@@ -27,6 +27,7 @@ from progon import model, store
 from progon.cli import _parse_run_args, _show_skipped, cmd_list, cmd_show, cmd_wait, main
 from progon.errors import EXIT_INFRASTRUCTURE, EXIT_USAGE, UsageError
 from tests.prepared_runner import HANG_GUARD_SECONDS, OBSERVE_STEP, runner_in, seen_in_prepare
+from tests.test_auto_update import assert_warned_once
 
 
 class RunArgsTest(unittest.TestCase):
@@ -684,11 +685,8 @@ class OwnerLinesTest(unittest.TestCase):
                   "P75_EMPTY": ""}
         self.assertEqual(len(values["P75_LONG"]), 65)
         out, err = self.background(["P75_LONG", "P75_SLASH", "P75_GOOD", "P75_EMPTY", "P75_SLASH"], values)
-        for name in ("P75_LONG", "P75_SLASH"):
-            lines = self.naming(err, name)
-            self.assertEqual(len(lines), 1, err)  # P75_SLASH twice in the list: one line
-            self.assertTrue(lines[0].split(name, 1)[1].strip(" :"), lines)  # a reason after the name
-            self.assertEqual(self.naming(out, name), [])
+        for name in ("P75_LONG", "P75_SLASH"):  # P75_SLASH twice in the list: one line
+            assert_warned_once(self, out, err, name, values[name])
         self.assertEqual(self.naming(err, "P75_GOOD") + self.naming(err, "P75_EMPTY"), [])
         for value in (values["P75_LONG"], values["P75_SLASH"], values["P75_GOOD"]):
             self.assertNotIn(value, out + err)
@@ -700,8 +698,8 @@ class OwnerLinesTest(unittest.TestCase):
     def test_a_background_run_says_its_lines_and_its_supervisor_none(self):
         # row 26: SC-006, R-7
         from tests.test_run_flow import Clock, FakeServer, default_replies, fail, ok
-        _, err = self.background(["P75_A"], {"P75_A": "p75a/bad"})
-        self.assertEqual(len(self.naming(err, "P75_A")), 1, err)
+        out, err = self.background(["P75_A"], {"P75_A": "p75a/bad"})
+        assert_warned_once(self, out, err, "P75_A", "p75a/bad")
         replies = dict(default_replies(), hello=ok(server_version="0.4.6", protocol=1),
                        acquire=fail("invalid_arguments", 2))
         fake = FakeServer(Clock(), replies)

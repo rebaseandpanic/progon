@@ -5,6 +5,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -90,6 +91,17 @@ class ReadNames(dict):
     def __contains__(self, name):
         self.read.append(name)
         return super().__contains__(name)
+
+
+def assert_warned_once(test, out, err, name, value):
+    """The command said on stderr, in exactly one line, that the variable `name` is left out of the owner: the name as
+    a word of its own and a reason after it; the value is in neither stream, and stdout has no line about it."""
+    lines = [line for line in err.splitlines() if name in line]
+    test.assertEqual(len(lines), 1, err)
+    test.assertRegex(lines[0], r"(?<![A-Za-z0-9_])%s(?![A-Za-z0-9_])" % re.escape(name))
+    test.assertTrue(lines[0].split(name, 1)[1].strip(" :"), lines[0])  # a reason, not the name alone
+    test.assertEqual([line for line in out.splitlines() if name in line], [], out)
+    test.assertNotIn(value, out + err)
 
 
 def stop_at_prepare(*args, **kwargs):
@@ -266,13 +278,14 @@ class CommandsTest(unittest.TestCase):
         # nothing of the environment the tests run in: an agent's session, a marker of an earlier client
         for name in (cli.NO_AUTO_UPDATE, cli.AUTO_UPDATED, cli.OWNER_WARNED, "PROGON_ENV_SCRIPT") + IDENTITY:
             os.environ.pop(name, None)
-        self.err = ""
+        self.err = self.out = ""
 
     def main(self, argv):
         """`(code, stdout lines)` of the command; what it wrote on stderr is in self.err."""
         with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:
             code = cli.main(argv)
         self.err = err.getvalue()
+        self.out = out.getvalue()
         return code, out.getvalue().splitlines()
 
     def test_a_run_its_local_checks_refuse_asks_no_vm(self):
@@ -408,10 +421,7 @@ class CommandsTest(unittest.TestCase):
         return [line for line in self.err.splitlines() if name in line]
 
     def assert_said_once(self, name, value):
-        lines = self.said(name)
-        self.assertEqual(len(lines), 1, self.err)
-        self.assertTrue(lines[0].split(name, 1)[1].strip(" :"), lines)  # a reason after the name
-        self.assertNotIn(value, self.err)
+        assert_warned_once(self, self.out, self.err, name, value)
 
     def git_repo(self):
         """repo/, the profile's root, as a git repository with one commit of a Go module."""
@@ -605,7 +615,7 @@ class CommandsTest(unittest.TestCase):
                 mock.patch.object(cli, "auto_update", side_effect=auto_update), \
                 mock.patch("progon.orchestrate.prepare", side_effect=stop_at_prepare):
             self.main(["demo", "unit", "--background"])
-        first = self.err
+        first, first_out = self.err, self.out
         self.assertEqual((self.directory / "progon").read_bytes(), newest.read_bytes())
         self.assertEqual(len(executed), 1)
         environment = executed[0]
@@ -633,9 +643,10 @@ class CommandsTest(unittest.TestCase):
         second = self.err
         self.assertEqual(self.said("P75_Z") + self.said("P75_A"), [])
         self.assert_said_once("P75_B", values["P75_B"])
-        for name, value in values.items():  # over the whole command, each name once
+        for name, value in values.items():  # over the whole command, each name once, on stderr only
             self.assertEqual(sum(name in line for line in (first + second).splitlines()), 1, first + second)
-            self.assertNotIn(value, first + second)
+            self.assertEqual([line for line in (first_out + self.out).splitlines() if name in line], [])
+            self.assertNotIn(value, first + second + first_out + self.out)
 
     def test_a_run_that_fails_after_its_owner_says_each_variable_once(self):
         # row 25: US-5, SC-006; the run stops after its owner is worked out, before any request carries it

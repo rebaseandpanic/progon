@@ -16,7 +16,7 @@ from progon.adapters.stryker_net import StrykerNetAdapter
 from progon.cli import _parse_run_args
 from progon.config import IDENTITY_VARIABLES
 from progon.errors import EXIT_GREEN, EXIT_INFRASTRUCTURE, EXIT_TESTS_FAILED, EXIT_TIMEOUT, EXIT_USAGE, UsageError
-from tests.test_auto_update import FakeVms, hello, stop_at_prepare
+from tests.test_auto_update import FakeVms, assert_warned_once, hello, stop_at_prepare
 from tests.test_mutation_modes import ModeCase, git
 
 # the real ones, before ModeCase replaces them for every test
@@ -661,9 +661,7 @@ class SplitOwnerTest(ModeCase):
                 code, out, err = self.run_("--background", *self.SPLIT)
                 self.assertEqual(code, 0, out + err)
                 self.assertEqual(len(started), 2)
-                lines = [line for line in err.splitlines() if "P75_A" in line]
-                self.assertEqual(len(lines), 1, err)
-                self.assertNotIn("p75a/bad", out + err)
+                assert_warned_once(self, out, err, "P75_A", "p75a/bad")
                 return [json.loads((run_dir / "run.json").read_text())["owner"] for run_dir in started]
 
             # (a) the parts of one command: one owner
