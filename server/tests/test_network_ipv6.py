@@ -82,6 +82,18 @@ class NetworkTest(unittest.TestCase):
                 events = [e["kind"] for e in site.stored(grant)["events"]]
                 self.assertEqual("network_ipv6_unavailable" in events, not told)
 
+    def test_a_replayed_acquire_names_each_feature_on_its_own(self):
+        for toml, route, ipv6 in ((IPV6_TOML, True, True), (IPV6_TOML, False, False), (SERVER_TOML, True, False)):
+            with self.subTest(ipv6_key=toml is IPV6_TOML, route=route):
+                site = Site(self, toml)
+                site.ipv6_route = route
+                first = site.grant()
+                replay = site.grant()
+                self.assertTrue(replay["replayed"])
+                for document in (first, replay):
+                    self.assertIn("token_stdin", document["features"])
+                    self.assertEqual("network_ipv6" in document["features"], ipv6)
+
     def test_a_run_without_the_network_is_not_told(self):
         site = Site(self, IPV6_TOML)
         grant = site.grant()
@@ -93,6 +105,28 @@ class NetworkTest(unittest.TestCase):
         site = Site(self, IPV6_TOML)
         code, document, _ = site.start(site.grant(), environment={"PROGON_NETWORK_IPV6": "1"})
         self.assertEqual((code, document["error"]["code"]), (2, "invalid_spec"))
+
+
+class RealDockerTest(unittest.TestCase):
+    """The real Docker adapter at the process boundary: a stand-in `docker` records the argv it was run with."""
+
+    def setUp(self):
+        self.directory = Path(tempfile.mkdtemp(prefix="pr-", dir="/tmp"))
+        self.addCleanup(shutil.rmtree, self.directory)
+        self.binary = self.directory / "docker"
+        self.binary.write_text('#!/bin/sh\nfor a in "$@"; do printf "%s\\n" "$a"; done > "${0%/*}/argv"\n'
+                               "printf 'n1\\n'\n")
+        self.binary.chmod(0o755)
+
+    def argv(self, ipv6):
+        from progon_server import docker
+        ident = docker.Docker(str(self.binary)).create_network("pg-g1-net", {"progon.grant": "g1"}, ipv6=ipv6)
+        self.assertEqual(ident, "n1")
+        return (self.directory / "argv").read_text().splitlines()
+
+    def test_on_asks_docker_for_ipv6_and_off_for_the_default_network(self):
+        self.assertEqual(self.argv(True), ["network", "create", "--ipv6", "--label", "progon.grant=g1", "pg-g1-net"])
+        self.assertEqual(self.argv(False), ["network", "create", "--label", "progon.grant=g1", "pg-g1-net"])
 
 
 class RouteTest(unittest.TestCase):

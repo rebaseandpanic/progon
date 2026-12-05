@@ -36,7 +36,9 @@ class CreateBodyTest(unittest.TestCase):
             "User": "1001:1001", "WorkingDir": "/work/repo",
             "Image": "python@sha256:" + "a" * 64, "Cmd": ["sh", "/work/repo/.progon-run.sh"],
             "HostConfig": {
-                **{key: [] for key in docker.CLI_EMPTY_LISTS},
+                # the empty lists `docker create` sends (an inspect of the CLI's container had them, the API's null)
+                "BlkioDeviceReadBps": [], "BlkioDeviceReadIOps": [], "BlkioDeviceWriteBps": [],
+                "BlkioDeviceWriteIOps": [], "BlkioWeightDevice": [], "Devices": [], "DnsOptions": [], "DnsSearch": [],
                 "NanoCpus": 1_500_000_000, "Memory": 536870912, "MemorySwap": 536870912, "PidsLimit": 512,
                 "Ulimits": [{"Name": "core", "Soft": 0, "Hard": 0}], "CapDrop": ["ALL"],
                 "SecurityOpt": ["no-new-privileges"], "GroupAdd": ["988"], "NetworkMode": "pg-abc-net",
@@ -116,7 +118,14 @@ class EngineCreateTest(unittest.TestCase):
         self.assertEqual(cid, "c" * 64)
         (path, body), = self.requests
         self.assertEqual(path, "/containers/create?name=pg-abc-run")
-        self.assertEqual(body, docker.create_body(ARGS)[1])
+        # what the daemon got, field by field, not the translation again
+        self.assertEqual((body["Env"], body["Image"], body["Cmd"], body["User"]),
+                         (["HOME=/work/home", "SECRET=s3cr=t\nline 2"], "python@sha256:" + "a" * 64,
+                          ["sh", "/work/repo/.progon-run.sh"], "1001:1001"))
+        host = body["HostConfig"]
+        self.assertEqual((host["NanoCpus"], host["Memory"], host["NetworkMode"], host["CapDrop"], host["Devices"],
+                          host["DnsSearch"], host["Mounts"][1]["ReadOnly"]),
+                         (1_500_000_000, 536870912, "pg-abc-net", ["ALL"], [], [], True))
 
     def test_a_refusal_is_an_error_without_the_daemon_s_words(self):
         self.answer = (400, {"message": "invalid environment variable: SECRET=s3cr=t"})
