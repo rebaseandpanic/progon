@@ -181,7 +181,7 @@ def collect(meta, results, adapter_name, workdir, marker, incomplete, snapshot):
         if not _real_directory(destination.parent, create=True, stop=target):
             continue
         shutil.copyfile(source / path, destination, follow_symlinks=False)
-        entry = {"path": relative, "bytes": _size(destination), "snapshot": _same(source / path, Path(snapshot) / path)}
+        entry = {"path": relative, "bytes": _size(destination), "snapshot": _same(source / path, snapshot, path)}
         if path in changed:
             entry["changed"] = True
         entries.append(entry)
@@ -246,9 +246,17 @@ def _size(path):
         return None
 
 
-def _same(exported, original):
-    """Whether the run left the file as the snapshot had it (same bytes, a regular file there too)."""
+def _same(exported, snapshot, path):
+    """Whether the run left the file as the snapshot had it: a regular file at `path` of the snapshot, reached through
+    directories only (never a link, at any level), with the same bytes."""
+    original = Path(snapshot)
+    parts = path.split("/")
     try:
+        for part in parts[:-1]:
+            original = original / part
+            if not stat.S_ISDIR(os.lstat(original).st_mode):
+                return False
+        original = original / parts[-1]
         if not stat.S_ISREG(os.lstat(original).st_mode):
             return False
         return filecmp.cmp(exported, original, shallow=False)

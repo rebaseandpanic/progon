@@ -196,6 +196,21 @@ class FilesFlowTest(FilesFlowCase):
         self.assertIn("kept.log (as in the snapshot)", line)
         self.assertIn(line, self.shown())
 
+    def test_a_snapshot_file_reached_through_a_link_is_not_the_snapshot_s(self):
+        # the same bytes, but at the end of a link on a directory level (the snapshot's own link, or the file's)
+        src = self.run_dir / "src" / "app"
+        real = self.run_dir / "src" / "real" / "test-results"  # inside the tree, as a committed link would point
+        real.mkdir(parents=True)
+        (real / "kept.log").write_bytes(b"from the tree\n")
+        shutil.rmtree(src / "artifacts")
+        (src / "artifacts").symlink_to("../real", target_is_directory=True)
+        (src / "sub").mkdir()
+        (src / "sub" / "usage-a.txt").symlink_to("../../real/test-results/kept.log")
+        _, _, report = self.run_files(results({"app/artifacts/test-results/kept.log": b"from the tree\n",
+                                               "app/sub/usage-a.txt": b"from the tree\n"}, marker(SENT)))
+        by_path = {e["path"]: e["snapshot"] for e in report["meta"]["files"]["files"]}
+        self.assertEqual(by_path, {"artifacts/test-results/kept.log": False, "sub/usage-a.txt": False})
+
     def test_a_file_of_the_export_no_profile_pattern_matches_is_not_placed(self):
         archive_bytes = results({"app/artifacts/test-results/a.log": b"a", "app/mutants/x.meta": b"m",
                                  "other/artifacts/test-results/b.log": b"b"},
