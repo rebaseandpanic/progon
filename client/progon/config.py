@@ -172,7 +172,7 @@ def compose_owner(explicit, run_owner, source, owner_env, base=user_at_host, env
 
 
 class Config:
-    def __init__(self, hosts, root, env_script, owner, home, profile_path, notify_command, source, netrc_file=None,
+    def __init__(self, hosts, root, env_script, owner, home, profile_path, notify_command, source, netrc_file=None, *,
                  run_owner=None, owner_env=()):
         self.hosts = hosts
         self.root = root
