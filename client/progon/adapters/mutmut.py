@@ -85,6 +85,7 @@ def _granularity_option(value, fail, key):
 STREAM = "stream.log"
 RESULTS = "results.txt"
 LOCATED = "located.json"
+UNDETECTED = ("Survived", "NoCoverage", "Timeout")  # the statuses whose mutant carries its diff
 SELECTED_COUNT_ENV = "PROGON_MUTMUT_SELECTED"  # mutmut_progress.awk runs the script it names for the counter's total
 # `mutmut results` statuses → mutation-testing-elements statuses.
 STATUSES = {
@@ -340,15 +341,7 @@ class MutmutAdapter(MutationAdapter):
                 if fallback["completeness"] == model.COMPLETE:
                     fallback["completeness"] = model.PARTIAL
                 return tests, [], fallback
-        located = {}
-        path = report_dir / LOCATED
-        if changed_inputs(export, report_dir, [LOCATED]):
-            path = None  # read while the helper wrote it: no place is taken from it
-        if path is not None and path.is_file() and path.stat().st_size:
-            try:
-                located = json.loads(path.read_text())
-            except ValueError:
-                located = {}  # the helper stopped half way; every mutant is then without a place, and says so
+        located, located_state = read_located(report_dir, export)
         targets = (selection or {}).get("targets") or []
         mutants = []
         codes = None
@@ -368,8 +361,6 @@ class MutmutAdapter(MutationAdapter):
                                       status_reason=None if mapped else "mutmut status %r" % status,
                                       source_line=info.get("source"),
                                       pending_reason="result lost" if (mapped or "Pending") == "Pending" else None)
-            if isinstance(info.get("diff"), str) and mapped in ("Survived", "NoCoverage", "Timeout"):
-                mutant["diff"] = info["diff"]  # the whole change, which `replacement` has only the first line of
             if isinstance(info.get("hunk"), dict) and info.get("file"):
                 # mutmut's own name of the mutated function (`calc.core.xǁMeterǁover`): the tool's scope
                 mutant["_place"] = {"hunk": info["hunk"], "scope": name.rsplit("__mutmut_", 1)[0]}
@@ -378,6 +369,7 @@ class MutmutAdapter(MutationAdapter):
                 codes = meta_codes(report_dir, export) if codes is None else codes
                 unbound = bind_signal(mutant, codes.get(name)) or unbound
             mutants.append(mutant)
+        attach_diffs(mutants, located)
         # R 0: mutmut keeps no state, so nothing is reused
         result = {"tool": "mutmut", "mutants": mutants, "bound_kernel_oom": 0, "unbound_signal": unbound, "reused": 0}
         decision, reason = channel_decision(report_dir)
@@ -408,7 +400,53 @@ class MutmutAdapter(MutationAdapter):
                 "mutmut: %d measured mutant(s) without a source line (%s%s): %s%s; details in locate-errors.txt"
                 % (len(unlocated), ", ".join(unlocated[:3]), ", ..." if len(unlocated) > 3 else "", reason,
                    "; the file of %d of them is only guessed from its name" % guessed if guessed else ""))
+        note = diff_note(mutants, located_state)
+        if note:
+            result.setdefault("notes", []).append(note)
         return tests, [], result
+
+
+def read_located(report_dir, export):
+    """The place helper's located.json (mutant name -> file, line, source, replacement, diff) and how it was found:
+    "whole", "missing" (the run ended before the helper wrote it), "cut" (the helper stopped half way) or "changed"
+    (read while the helper wrote it); {} unless whole."""
+    path = Path(report_dir) / LOCATED
+    if changed_inputs(export, report_dir, [LOCATED]):
+        return {}, "changed"
+    if not path.is_file() or not path.stat().st_size:
+        return {}, "missing"
+    try:
+        located = json.loads(path.read_text())
+    except ValueError:
+        return {}, "cut"
+    return (located, "whole") if isinstance(located, dict) else ({}, "cut")
+
+
+def attach_diffs(mutants, located):
+    """An undetected mutant's whole change from located.json, which `replacement` has only the first line of."""
+    for mutant in mutants:
+        diff = (located.get(mutant["id"]) or {}).get("diff")
+        if isinstance(diff, str) and mutant["status"] in UNDETECTED:
+            mutant["diff"] = diff
+
+
+DIFF_LOST = {
+    "missing": "the run ended before progon took them, and mutants/ did not outlive it",
+    "cut": "the place helper's located.json is cut: it stopped before the end",
+    "changed": "the place helper's located.json changed while it was read",
+}
+
+
+def diff_note(mutants, located_state):
+    """The note of the undetected mutants without their diff and why, None when every one has it or located.json
+    was read whole: the helper writes the diff of each mutant it places, and one it did not place is said apart."""
+    if located_state == "whole":
+        return None
+    lacking = sum(1 for m in mutants if m["status"] in UNDETECTED and not isinstance(m.get("diff"), str))
+    if not lacking:
+        return None
+    return "mutmut: %d survived, untested or timed-out mutant(s) without their diff: %s" % (lacking,
+                                                                                         DIFF_LOST[located_state])
 
 
 def read_meta(report_dir, export, selection):
@@ -503,11 +541,12 @@ def read_meta(report_dir, export, selection):
     if unlocated:
         notes.append("mutmut: %d mutant(s) without a source line (their .meta keeps no span: mutmut 3.8)" % unlocated)
     # A diff is taken on the VM after `mutmut results`, from mutants/, which does not outlive the run: of a run that
-    # ended before, no undetected mutant has one, and none can be had afterwards.
-    undiffed = sum(1 for m in mutants if m["status"] in ("Survived", "NoCoverage", "Timeout"))
-    if undiffed:
-        notes.append("mutmut: %d survived, untested or timed-out mutant(s) without their diff: the run ended before "
-                     "progon took them, and mutants/ did not outlive it" % undiffed)
+    # ended before, an undetected mutant has one only from a located.json written whole (a results.txt cut after it).
+    located, located_state = read_located(report_dir, export)
+    attach_diffs(mutants, located)
+    note = diff_note(mutants, located_state)
+    if note:
+        notes.append(note)
     if notes:
         result["notes"] = notes
     return result

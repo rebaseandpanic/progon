@@ -3254,6 +3254,77 @@ class MutmutCounterTest(unittest.TestCase):
                          ("mutmut", "none", "why"))
 
 
+class MutmutDiffAvailabilityTest(MutmutMetaCase):
+    """An undetected mutant's diff comes from a located.json written whole, whichever of results.txt and the .meta
+    gave its status; without one, a note says how many lack it."""
+
+    def show_json(self, mutation):
+        """The mutants of `show --survived --json` and `show --timeouts --json` of a saved run with `mutation`."""
+        from tests.test_cli import Config, mutation_run
+        from progon.cli import cmd_show
+        home = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, home)
+        config = Config(home)
+        mutation_run(config, "demo-mutation-1", mutation)
+        shown = {}
+        for view in ("--survived", "--timeouts"):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(cmd_show(config, ["demo-mutation-1", view, "--json"]), 0)
+            shown.update({m["id"]: m for m in json.loads(out.getvalue())["mutants"]})
+        return shown
+
+    @staticmethod
+    def undetected(mutation):
+        return [m["id"] for m in mutation["mutants"] if m["status"] in ("Survived", "NoCoverage", "Timeout")]
+
+    @staticmethod
+    def diff(name):
+        return "--- calc/core.py\n+++ calc/core.py\n@@ -1,1 +1,1 @@\n-    a = 1  # %s\n+    a = 2\n" % name
+
+    def test_a_whole_results_txt_with_a_cut_located_json_says_its_mutants_lack_their_diff(self):
+        report, export = self.run_dir(results=True, edit=MutmutMetaReadTest.without_signals)
+        names = [line.strip().rpartition(": ")[0] for line in (report / "results.txt").read_text().splitlines()
+                 if line.strip()]
+        text = json.dumps({name: {"diff": self.diff(name)} for name in names})
+        (report / "located.json").write_text(text)
+        whole = self.collect(report, export)
+        undetected = self.undetected(whole)
+        self.assertTrue(undetected)
+        shown = self.show_json(whole)
+        self.assertEqual({name: shown[name].get("diff") for name in undetected if name in shown},
+                         {name: self.diff(name) for name in undetected if name in shown})
+        (report / "located.json").write_text(text[:len(text) // 2])  # the helper stopped half way
+        cut = self.collect(report, export)
+        self.assertEqual(self.undetected(cut), undetected)
+        self.assertEqual([m for m in self.show_json(cut).values() if "diff" in m], [])
+        [note] = set(cut.get("notes") or []) - set(whole.get("notes") or [])
+        self.assertIn(str(len(undetected)), note)
+
+    def test_a_cut_results_txt_takes_the_diffs_of_a_whole_located_json(self):
+        report, export = self.run_dir(results=True, edit=MutmutMetaReadTest.without_signals)
+        text = (report / "results.txt").read_text()
+        (report / "results.txt").write_text(text[:-3])  # cut: read from the .meta
+        without = self.collect(report, export)
+        undetected = self.undetected(without)
+        self.assertTrue(undetected)
+        (report / "located.json").write_text(json.dumps({name: {"diff": self.diff(name)} for name in undetected}))
+        mutation = self.collect(report, export)
+        shown = self.show_json(mutation)
+        self.assertEqual({name: shown[name].get("diff") for name in undetected if name in shown},
+                         {name: self.diff(name) for name in undetected if name in shown})
+        [lost] = set(without.get("notes") or []) - set(mutation.get("notes") or [])  # without it: their diffs lost
+        self.assertIn(str(len(undetected)), lost)
+        # read while the helper wrote it: no diff is taken from it, and the note says so
+        from progon.adapters.base import Export
+        changed = Export(sent=True, root=export.root, marker=dict(export.marker,
+                                                                  changed=["results/mutmut/located.json"]))
+        read = self.collect(report, changed)
+        self.assertEqual([m for m in read["mutants"] if "diff" in m], [])
+        [note] = set(read.get("notes") or []) - set(mutation.get("notes") or [])
+        self.assertIn(str(len(undetected)), note)
+
+
 class MutmutMetaCodesTest(MutmutMetaCase):
     """The exit codes of whole .meta that bind a segfault of results.txt to its signal."""
 
