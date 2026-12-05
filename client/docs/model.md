@@ -226,7 +226,7 @@ Test records follow [CTRF](https://ctrf.io) test objects. Every record has
 | `extra.output` | the last output lines of the test (Go: up to 50, without a goroutine dump) |
 | `extra.parent`, `extra.hasChildren`, `extra.descendantFailed` | the subtest tree (Go) |
 | `extra.subtestOf` | the test a Python `subTest` belongs to |
-| `extra.parentTest` | the full name of the outermost test (not a `describe`) a Node subtest (`t.test`) runs under |
+| `extra.parentTest`, `extra.parentTestId` | the full name of the outermost test (not a `describe`) a Node subtest (`t.test`) runs under, and that test's id in its file's process: two tests of one name are two tests |
 | `extra.unsure` | a unittest test read from the text, named only by where its line stands |
 | `extra.attempts`, `extra.flaky` | how many times a retried test ran, and whether it passed after a failed attempt (JUnit `flakyFailure`/`rerunFailure`: Surefire, nextest) |
 
@@ -242,8 +242,8 @@ all skipped counts as nothing, and its subtests count as skipped.
 short name of it as Go's `x_test.go:12:`, or its absolute path in the snapshot, as a compiler's `file:line:column:`;
 and the same line) loses it, its column going to the place; a file of the same name in another directory is another
 place, kept in the message; a place alone on that
-line gives way to the message's next line. The failed subtests of one test in one suite (`extra.subtestOf`, `extra.parentTest`, a
-Go subtest's top-level test) share one line at the place of the first one: `FAIL <suite> <test>: N subtests failed,
+line gives way to the message's next line. The failed subtests of one test in one suite (`extra.subtestOf`, a Node test by `extra.parentTestId`, a
+Go subtest's top-level test; a Node subtest that failed by itself too) share one line at the place of the first one: `FAIL <suite> <test>: N subtests failed,
 first: <the first one's line after the suite>`. At most 30 such lines; the rest is `... N more failure(s): progon
 show <run> --failed`, N counting tests.
 

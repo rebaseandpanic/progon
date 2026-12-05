@@ -264,9 +264,13 @@ class NodeTest(unittest.TestCase):
             (sh("deep.spec.js"), "outer > middle > inner", P),
             (sh("(group)/paren.spec.js"), "fails in group", F),
             (sh("dash.spec.js"), "-x lead", P), (sh("dash.spec.js"), "plain", P),
-            (sh("unicode.spec.js"), "line\u2028separated", P)]))  # a record holding U+2028 is one record
+            (sh("unicode.spec.js"), "line\u2028separated", P),  # a record holding U+2028 is one record
+            (sh("subtests.spec.js"), "twice > step", F), (sh("subtests.spec.js"), "twice > step", F),
+            (sh("subtests.spec.js"), "a > b > c", F), (sh("subtests.spec.js"), "a > b > c", F),
+            (sh("subtests.spec.js"), "order > pay > card", F), (sh("subtests.spec.js"), "order > pay", F),
+            (sh("subtests.spec.js"), "order > bill", F)]))
         self.assertEqual(stages, [])
-        failed = {t["name"]: t for t in tests if t["status"] == model.FAILED}
+        failed = {t["name"]: t for t in tests if t["status"] == model.FAILED and t["suite"] != [sh("subtests.spec.js")]}
         self.assertEqual({n: (t["filePath"], t["line"]) for n, t in failed.items()}, {
             "emptyfail": ("shapes/empty.spec.js", 5), "(file)": ("shapes/fileafter.spec.js", 5),
             "parent > from helper": ("shapes/register.js", 2), "fails in group": ("shapes/(group)/paren.spec.js", 4)})
@@ -274,6 +278,29 @@ class NodeTest(unittest.TestCase):
                              ("parent > from helper", "e2e-helper"), ("fails in group", "e2e-paren")):
             self.assertTrue(has_marker(failed[name]["message"], marker), failed[name]["message"])
         self.assertEqual(failed["(file)"]["rawStatus"], "hookFailed")
+
+    def test_failed_subtests_are_one_failure_of_their_test_by_its_identity_not_its_name(self):
+        # shapes/subtests.spec.js: two tests named "twice", a test "a > b" and test "b" of describe "a": each its own
+        # failure; order's subtest pay failed by itself and through its subtest card, bill failed: one of order
+        from progon.summary import summary_lines
+        tests, _ = collect_all("node-shapes")
+        suite = self.SHAPES + "subtests.spec.js"
+        fails = [line for line in summary_lines(report(tests))[0] if line.startswith("FAIL %s " % suite)]
+        for marker in ("e2e-twice-1", "e2e-twice-2", "e2e-named", "e2e-nested"):
+            with self.subTest(marker=marker):
+                self.assertEqual(len([line for line in fails if has_marker(line, marker)]), 1)
+        self.assertEqual(len(fails), 5)
+        [order] = [line for line in fails if line.startswith("FAIL %s order" % suite)]
+        self.assertRegex(order, r": 3 subtests failed, first: ")
+        under = {}
+        for t in tests:
+            if t["suite"] == [suite]:
+                extra = t.get("extra") or {}
+                under.setdefault((extra.get("parentTest"), str(extra.get("parentTestId"))), []).append(t["name"])
+        self.assertEqual(sorted((parent, sorted(names)) for (parent, _), names in under.items()),
+                         [("a > b", ["a > b > c"]), ("a > b", ["a > b > c"]), ("order", ["order > bill", "order > pay",
+                                                                                       "order > pay > card"]),
+                          ("twice", ["twice > step"]), ("twice", ["twice > step"])])
 
     def test_a_pattern_with_a_leading_dash_and_a_subdirectory(self):
         tests, stages = collect_all("node-dash")

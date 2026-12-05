@@ -464,8 +464,9 @@ def parse_node(path, console):
         return " > ".join(parts)
 
     def parent_test(node):
-        """The full name of the outermost test (not a describe) a subtest (`t.test`) runs under, None for a test that
-        runs under none: the test its failures are one failure of."""
+        """The outermost test (not a describe) a subtest (`t.test`) runs under, as `extra` of the subtest: its full
+        name (`parentTest`) and its id in the file's process (`parentTestId`, what tells two tests of one name apart);
+        None for a test that runs under none. Its failures are one failure of that test."""
         found = None
         parent = node.get("parent")
         seen = set()
@@ -475,7 +476,7 @@ def parse_node(path, console):
             if up.get("type") != "suite":
                 found = up
             parent = up.get("parent")
-        return names(found) if found is not None else None
+        return {"parentTest": names(found), "parentTestId": str(found.get("id"))} if found is not None else None
 
     tests = []
     ran = set()
@@ -486,6 +487,9 @@ def parse_node(path, console):
         file = _snapshot_path(node.get("file") or "") or suite
         container = node.get("type") == "suite" or (node.get("children") or 0) > 0
         status = NODE_OUTCOMES.get(node.get("outcome"), model.FAILED)
+        # a describe runs under no test: its own failure is its own; a test with subtests that failed by itself is
+        # one failure of the test it runs under, as its subtests are
+        under = parent_test(node) if node.get("type") != "suite" else None
         if container:
             if status != model.FAILED or node.get("failureType") == "subtestsFailed":
                 continue
@@ -493,12 +497,12 @@ def parse_node(path, console):
             tests.append(model.new_test(names(node), model.FAILED, [suite], message=_node_message(node),
                                         trace=node.get("stack") or None, filePath=place[0] or file,
                                         line=place[1] if place[0] else node.get("line"),
-                                        rawStatus=node.get("failureType") or "failed", extra={"ownFailure": True}))
+                                        rawStatus=node.get("failureType") or "failed",
+                                        extra=dict(under or {}, ownFailure=True)))
             continue
         fields = {"rawStatus": node.get("outcome")}
-        under = parent_test(node)
         if under is not None:
-            fields["extra"] = {"parentTest": under}
+            fields["extra"] = under
         if status == model.SKIPPED or node.get("outcome") == "todo":
             fields["message"] = node.get("reason") or None
         if status == model.FAILED:

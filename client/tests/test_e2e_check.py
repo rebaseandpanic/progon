@@ -265,6 +265,20 @@ class CompareTest(unittest.TestCase):
                                                                    summary=head + one_each + "FAIL s T.test_y: boom\n")],
                                  ["summary FAIL lines differ from the report's failures"])
 
+    def test_node_subtests_are_grouped_by_their_test_s_id_not_its_name(self):
+        # two tests named "twice", each with a failed subtest: two lines; two failed subtests of one: one line
+        subtests = [test("twice > step", model.FAILED, filePath="t.js", line=line, message="boom %d" % line,
+                         extra={"parentTest": "twice", "parentTestId": ident})
+                    for line, ident in ((3, "1"), (9, "4"), (10, "4"))]
+        data = report(subtests)
+        head = "progon demo unit: FAILED (./..., vm1, 3s)\ntotal: 0 passed, 3 failed in 1 suite(s)\n"
+        apart = ("FAIL s twice > step at t.js:3: boom 3\n"
+                 "FAIL s twice: 2 subtests failed, first: twice > step at t.js:9: boom 9\n")
+        self.assertEqual(compare(row(passed=0, failed=3), data, summary=head + apart), [])
+        merged = "FAIL s twice: 3 subtests failed, first: twice > step at t.js:3: boom 3\n"
+        self.assertEqual([p.split(":")[0] for p in compare(row(passed=0, failed=3), data, summary=head + merged)],
+                         ["summary FAIL lines differ from the report's failures"])
+
     def test_what_the_summary_shows_agrees_with_the_report(self):
         expected = row(passed=1, failed=1, skipped=1, failure=[{"name": "TestBad"}])
         wrong_total = MIXED_SUMMARY.replace("total: 1 passed, 1 failed, 1 skipped", "total: 2 passed, 1 failed, 0 skipped")

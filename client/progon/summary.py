@@ -126,13 +126,23 @@ def subtest_of(test):
     return test["name"].split("/", 1)[0] if extra.get("parent") else None
 
 
+def _subtest_key(test):
+    """What tells the test a subtest belongs to apart: a Node test's id in its file's process (two tests may share a
+    name), else its name (subtest_of); None for a test that is not a subtest."""
+    extra = test.get("extra") or {}
+    if extra.get("parentTestId") is not None:
+        return ("id", str(extra["parentTestId"]))
+    parent = subtest_of(test)
+    return ("name", parent) if parent is not None else None
+
+
 def failure_groups(failures):
     """The failed tests as the summary's FAIL lines take them, in the order they first appear: the failed subtests of
     one test (in one suite) together, every other test alone."""
     groups = []
     by_key = {}
     for test in failures:
-        parent = subtest_of(test)
+        parent = _subtest_key(test)
         key = (model.suite_key(test), parent) if parent is not None else None
         if key is not None and key in by_key:
             by_key[key].append(test)

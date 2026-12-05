@@ -579,14 +579,15 @@ def _failed_test_text(test):
 
 def _fail_lines(failures):
     """The summary's FAIL lines of the failed tests: one per test, the failed subtests of one test (a Python subTest's
-    `extra.subtestOf`, a Node subtest's `extra.parentTest`, a Go subtest's top-level test) in one line at the place of
-    the first."""
+    `extra.subtestOf`, a Node subtest's test by its id `extra.parentTestId`, named `extra.parentTest`, a Go subtest's
+    top-level test) in one line at the place of the first."""
     lines, groups, order = [], {}, []
     for test in failures:
         extra = test.get("extra") or {}
         parent = extra.get("subtestOf") or extra.get("parentTest") or \
             (test["name"].split("/", 1)[0] if extra.get("parent") else None)
-        key = (model.suite_key(test), parent) if parent else id(test)
+        identity = ("id", str(extra["parentTestId"])) if extra.get("parentTestId") is not None else ("name", parent)
+        key = (model.suite_key(test), identity) if parent else id(test)
         if key not in groups:
             groups[key] = []
             order.append(key)
@@ -596,8 +597,10 @@ def _fail_lines(failures):
         if len(group) == 1:
             lines.append("FAIL %s %s" % (model.suite_key(group[0]), _failed_test_text(group[0])))
         else:
+            extra = group[0].get("extra") or {}
+            parent = extra.get("subtestOf") or extra.get("parentTest") or group[0]["name"].split("/", 1)[0]
             lines.append("FAIL %s %s: %d subtests failed, first: %s" % (
-                key[0], key[1], len(group), _failed_test_text(group[0])))
+                key[0], parent, len(group), _failed_test_text(group[0])))
     return lines
 
 
