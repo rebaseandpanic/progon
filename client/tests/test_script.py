@@ -310,6 +310,20 @@ class Ipv6OptionsTest(ScriptCase):
         self.assertEqual(self.seen(None), "unset|unset")
         self.assertEqual(self.seen("0", {"TOOL_OPTS": "-Xmx1g"}), "-Xmx1g|unset")
 
+    def test_a_value_a_prepare_step_gives_through_progon_env_keeps_the_words(self):
+        for network, expected in (("1", "-Xmx2g -Dprefer=v6|-x 'y'"), (None, "-Xmx2g|unset")):
+            with self.subTest(network=network):
+                profile = Profile()
+                profile.env = dict(profile.env, TOOL_OPTS="-Xmx1g")
+                profile.prepare = ['printf "TOOL_OPTS=-Xmx2g\\n" >> "$PROGON_ENV"']
+                env = {k: v for k, v in os.environ.items()
+                       if k not in ("TOOL_OPTS", "OTHER_OPTS", "PROGON_NETWORK_IPV6")}
+                if network is not None:
+                    env["PROGON_NETWORK_IPV6"] = network
+                code, _ = self.run_script(profile, Ipv6Adapter(0), env=env)
+                self.assertEqual(code, 0, self.stderr)
+                self.assertEqual((self.root / "results" / "fake" / "opts.txt").read_text(), expected)
+
     def test_an_adapter_without_options_adds_no_line(self):
         text = generate(Profile(), FakeAdapter(0), {}, "demo-unit-20260101-000000-abcd", "fake", paths=self.paths)
         self.assertNotIn("PROGON_NETWORK_IPV6", text)

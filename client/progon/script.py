@@ -625,6 +625,8 @@ def generate(profile, adapter, selection, run_id, report_dir, baseline_patch=Non
         for command in preparation:
             lines.append("run_step sh -c %s" % q("set -u; cd %s && %s" % (q(ctx.workdir), command)))
         lines += prepare_env_load(profile)
+        # a value $PROGON_ENV gave replaced the one with the words for IPv6: they are appended to it as well
+        lines += _ipv6_lines(adapter.ipv6_options(profile, ctx))
         lines.append("stage_ok")
 
     if needs_since_repo:
@@ -909,12 +911,15 @@ IPV6_ENV = "PROGON_NETWORK_IPV6"  # set by the server when the grant network has
 
 
 def _ipv6_lines(options):
-    """The adapter's words for a network with IPv6, appended to each variable's value (the profile's kept)."""
+    """The adapter's words for a network with IPv6, appended to each variable's value (the profile's kept), unless
+    the value already ends with them (the lines run again after a prepare step's $PROGON_ENV is loaded)."""
     if not options:
         return []
     lines = ['if [ "${%s:-}" = 1 ]; then' % IPV6_ENV]
     for name in sorted(options):
-        lines.append('  %s="${%s:+$%s }"%s; export %s' % (name, name, name, q(options[name]), name))
+        words = q(options[name])
+        lines.append('  case "${%s-}" in %s|*" "%s) ;; *) %s="${%s:+$%s }"%s; export %s ;; esac'
+                     % (name, words, words, name, name, name, words, name))
     return lines + ["fi"]
 
 

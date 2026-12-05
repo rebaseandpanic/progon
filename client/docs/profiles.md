@@ -965,7 +965,7 @@ How it runs:
   `GRADLE_USER_HOME` is in the run's scratch directory.
 - On a grant network with IPv6 egress (a server with `run_network_ipv6`, server install.md §3)
   `-Djava.net.preferIPv6Addresses=true` goes after the profile's own value of `MAVEN_OPTS` for every mvn of the run
-  (Maven), or of `JAVA_TOOL_OPTIONS` for progon's own Gradle command only (Gradle downloads in the daemon it forks,
+  (Maven; also after a value a prepare step gives through `$PROGON_ENV`), or of `JAVA_TOOL_OPTIONS` for progon's own Gradle command only (Gradle downloads in the daemon it forks,
   which `GRADLE_OPTS` does not reach; each JVM of that build then prints `Picked up JAVA_TOOL_OPTIONS` on stderr; a
   prepare step's gradle downloads over IPv4), so the JVM that downloads uses IPv6 (a JVM takes IPv4 first otherwise);
   elsewhere they stay as the profile sets them.
