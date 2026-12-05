@@ -151,6 +151,24 @@ class StrykerJsToolErrorTest(unittest.TestCase):
         self.assertIn("StrykerJS stopped with an error: TypeError: ts.parseConfigFileTextToJson is not a function",
                       mutation["incomplete_reason"])
 
+    def test_the_error_is_the_reason_of_a_partial_result_too(self):
+        # a --baseline run whose StrykerJS stopped after writing its incremental file: the mutants measured stay
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        report = directory / "results" / "stryker-js"
+        report.mkdir(parents=True)
+        (report / "stream.log").write_text(self.STREAM)
+        (report / "progon-channel.txt").write_text("disabled: the config stryker.config.mjs is JavaScript\n")
+        state = directory / "results" / "progon" / "state"
+        state.mkdir(parents=True)
+        fixture = Path(__file__).parent / "fixtures" / "mutation" / "stryker-js-events" / "cancel" / "incremental.json"
+        shutil.copy(fixture, state / "stryker-incremental.json")
+        mutation = StrykerJsAdapter().collect(report, {}, {"targets": [], "baseline": True})[2]
+        self.assertTrue(mutation["mutants"])
+        self.assertIn("StrykerJS stopped with an error: TypeError: ts.parseConfigFileTextToJson is not a function",
+                      mutation["incomplete_reason"])
+        self.assertIn("only its incremental file is left", mutation["incomplete_reason"])
+
     def test_a_long_error_is_shortened_and_none_is_no_reason(self):
         mutation = self.collected("ERROR Stryker Unexpected error occurred while running Stryker " + "x" * 500 + "\n")
         reason = mutation["incomplete_reason"]

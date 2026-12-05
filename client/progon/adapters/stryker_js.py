@@ -317,8 +317,10 @@ class StrykerJsAdapter(MutationAdapter):
             result = read_counter(report_dir.parent / MUTANTS_FILE, "; ".join(
                 ["the run ended before StrykerJS's report"] + why)) if (why or (report_dir.parent / MUTANTS_FILE)
                                                                        .is_file()) else None
-        elif problems:
-            result["incomplete_reason"] = "; ".join(problems + [result.get("incomplete_reason") or ""]).strip("; ")
+        elif problems or tool_error(stream):
+            # what was measured stays; the error StrykerJS stopped with is part of why it is not whole
+            result["incomplete_reason"] = "; ".join(tool_error(stream) + problems
+                                                    + [result.get("incomplete_reason") or ""]).strip("; ")
         if result is not None:
             with_reuse(result, selection, options)
         return tests, [], result
