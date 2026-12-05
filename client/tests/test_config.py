@@ -444,9 +444,12 @@ class OwnerFingerprintTest(OwnerCase):
         self.assertRegex(owner[len(base) + 4:], r"\A[0-9a-f]{32}\Z")
 
     def test_the_readable_form_stays_while_it_fits(self):
-        owner = self.owner('owner = "%s"\n' % ("t" * 100), {"CLAUDE_CODE_SESSION_ID": "v" * 20})[0]
-        self.assertEqual(owner, "t" * 100 + "/claude=" + "v" * 20)
-        self.assertEqual(len(owner), 128)
+        # 128 characters either way; the Cyrillic base makes it far more than 128 bytes.
+        for base in ("t" * 100, "б" * 100):
+            with self.subTest(base=base[0]):
+                owner = self.owner('owner = "%s"\n' % base, {"CLAUDE_CODE_SESSION_ID": "v" * 20})[0]
+                self.assertEqual(owner, base + "/claude=" + "v" * 20)
+                self.assertEqual(len(owner), 128)
 
     def test_one_character_more_gives_the_fingerprint_of_the_whole_readable_form(self):
         readable = "t" * 92 + "/claude=" + "v" * 29
