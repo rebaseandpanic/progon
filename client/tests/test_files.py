@@ -295,6 +295,12 @@ class FilesFlowTest(FilesFlowCase):
              "1 declared file(s) skipped", ": artifacts/ (symlink)"),
             (marker(SENT, skipped=[{"path": "repo/app/", "reason": "unreadable: [Errno 13] Permission denied"}]),
              "1 declared file(s) skipped", ": app/ (unreadable: [Errno 13] Permission denied)"),
+            # a server before format 2 names a directory it could not open without the final `/`
+            (marker(SENT, format=None, skipped=[{"path": "repo/app/artifacts/test-results",
+                                                 "reason": "unreadable: [Errno 13] Permission denied"}]),
+             "1 declared file(s) skipped", ": artifacts/test-results (unreadable: [Errno 13] Permission denied)"),
+            (marker(SENT, format=None, skipped=[{"path": "repo/app", "reason": "unreadable: [Errno 13] Permission denied"}]),
+             "1 declared file(s) skipped", ": app/ (unreadable: [Errno 13] Permission denied)"),
             (marker(SENT, changed=["repo/app/sub/usage-a.txt"]), "1 declared file(s) changed while they were read", ""),
             (marker(SENT, limit_hit="bytes"), "the export reached its bytes limit", ""),
             (None, "the export was cut (no export.json)", ""),
@@ -307,7 +313,7 @@ class FilesFlowTest(FilesFlowCase):
                 self.assertIn("files incomplete: %s%s" % (reason, named), self.summary())
 
     def test_a_skipped_entry_no_match_lies_below_is_not_the_profile_s(self):
-        for format_ in (2,):  # a plain skipped file is its own pattern's only
+        for format_ in (2, None):  # a plain skipped file is its own pattern's only, from either server
             with self.subTest(format=format_):
                 self.setUp()
                 _, _, report = self.run_files(results({"app/sub/usage-a.txt": b"a\n"}, marker(

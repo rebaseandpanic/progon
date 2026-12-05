@@ -104,13 +104,15 @@ def _below(pattern, path):
     return fnmatch.fnmatchcase(path[0], pattern[0]) and _below(pattern[1:], path[1:])
 
 
-def concerns(pattern, path):
+def concerns(pattern, path, maybe_place=False):
     """Whether a skipped entry `path` concerns `pattern`: it matches it, or the server names it a place it did not
     enter (a path ending with `/`: a link where a directory could be, or a directory it could not open) below which a
-    match could lie. A skipped file never concerns a pattern it does not match."""
+    match could lie. A skipped file never concerns a pattern it does not match. `maybe_place`: an `unreadable` entry
+    of a marker from a server before `format` 2, which named a directory it could not open without the final `/`: it
+    concerns a pattern a match of which could lie below it, too (such a marker does not tell it from a file)."""
     if path.endswith("/"):
         return _below(_split(pattern), _split(path.rstrip("/")))
-    return matches(pattern, path)
+    return matches(pattern, path) or (maybe_place and _below(_split(pattern), _split(path)))
 
 
 def restrict(marker, patterns):
@@ -125,11 +127,13 @@ def restrict(marker, patterns):
         return any(matches(p, path) for p in patterns)
 
     listed = [e for e in marker.get("skipped") or [] if isinstance(e, dict)]
+    legacy = not (isinstance(marker.get("format"), int) and marker["format"] >= 2)
     skipped = []
     named = set()
     for entry in listed:
         path = str(entry.get("path", ""))
-        if not any(concerns(p, path) for p in patterns):
+        maybe_place = legacy and str(entry.get("reason", "")).startswith("unreadable")
+        if not any(concerns(p, path, maybe_place) for p in patterns):
             continue
         if path.rstrip("/") in named:
             continue  # a link named as a file and as a place: one skipped object of these patterns
