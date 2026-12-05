@@ -501,12 +501,12 @@ class CommandsTest(unittest.TestCase):
         vms = ReleasingVms(self.fake.replies, {"u@h1": newest})
         os.environ["CLAUDE_CODE_SESSION_ID"] = BAD_SESSION
         commands = {  # command: (argv, exit code, a text of its own result)
-            "status": (["status", "--json", "demo-unit-1"], 0, '"demo-unit-1"'),
+            "status": (["status", "--json", "demo-unit-1"], 0, None),
             "list": (["list"], 0, "demo-unit-1"),
             "wait": (["wait", "demo-unit-1"], 0, "progon demo unit: summary of demo-unit-1"),
-            "show": (["show", "demo-unit-1"], None, "progon demo unit"),
+            "show": (["show", "demo-unit-1"], 0, "progon demo unit: GREEN"),
             "cancel": (["cancel", "demo-unit-1"], 0, "run demo-unit-1 is not running"),
-            "check": (["check", "demo", "unit"], 0, None),
+            "check": (["check", "demo", "unit"], 0, "kind unit is valid (adapter go, image golang:1.27"),
             "update": (["update"], 0, "updated "),
             "accept": (["accept", "demo-unit-2", "x1", "--reason", "r"], EXIT_USAGE, None),
         }
@@ -520,15 +520,13 @@ class CommandsTest(unittest.TestCase):
                         with self.source(env, run, user), self.reading() as environ:
                             got, lines = self.main(argv)
                         output = "\n".join(lines)
-                        if code is None:
-                            self.assertNotEqual(got, EXIT_USAGE, (output, self.err))
-                        else:
-                            self.assertEqual(got, code, (output, self.err))
+                        self.assertEqual(got, code, (output, self.err))
                         self.assertTrue(lines or name == "accept", self.err)
                         if text:
                             self.assertIn(text, output)
-                        if name == "status":
-                            json.loads(output)
+                        if name == "status":  # the run named, in its end state
+                            document = json.loads(output)
+                            self.assertEqual((document["run_id"], document["status"]), ("demo-unit-1", "finished"))
                         if name == "update":
                             self.assertEqual((self.directory / "progon").read_bytes(), newest.read_bytes())
                         if name == "accept":  # its own refusal, not the owner's
