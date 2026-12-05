@@ -158,7 +158,7 @@ class GroupResultTest(unittest.TestCase):
         self.runs = temp_dir(self)
         self.info = {"group_id": "demo-mutation-1", "project": "demo", "kind": "mutation", "parts": []}
 
-    def add_part(self, state, stages=(), mutants=None, notes=None, warnings=None, image=None):
+    def add_part(self, state, stages=(), mutants=None, notes=None, warnings=None, image=None, tool=None):
         number = len(self.info["parts"]) + 1
         run_id = "demo-mutation-1-p%d" % number
         run_dir = self.runs / run_id
@@ -171,6 +171,8 @@ class GroupResultTest(unittest.TestCase):
                 report["meta"]["warnings"] = list(warnings)
             if image:
                 report["meta"]["image"] = dict(image)
+            if tool:
+                report["meta"]["tool"] = {"name": "gomutants", "version": tool}
             report["mutation"] = None if mutants is None else {"tool": "gomutants", "mutants": mutants}
             if notes:
                 report["mutation"]["notes"] = list(notes)
@@ -207,6 +209,16 @@ class GroupResultTest(unittest.TestCase):
         self.assertIn("WARNING: part 1: " + warning, lines)
         self.assertIn("infrastructure failure: part=2 stage=test reason=container mutant-worker was OOM-killed (exit 1)",
                       lines)
+
+    def test_the_tool_version_the_parts_ran(self):
+        self.add_part({"status": "finished", "exit": 0}, mutants=[mutant("Killed", 1)], tool="v0.7.4")
+        self.add_part({"status": "finished", "exit": 0}, mutants=[mutant("Killed", 2)], tool="v0.7.4")
+        self.assertEqual([l for l in self.summary()[0] if "tool: " in l], ["tool: gomutants v0.7.4"])
+        # a part that installed another release: each part's own line
+        self.add_part({"status": "finished", "exit": 0}, mutants=[mutant("Killed", 3)], tool="v0.7.5")
+        self.assertEqual([l for l in self.summary()[0] if "tool: " in l],
+                         ["part 1: tool: gomutants v0.7.4", "part 2: tool: gomutants v0.7.4",
+                          "part 3: tool: gomutants v0.7.5"])
 
     def test_the_image_the_parts_ran_on(self):
         image = {"reference": "golang:1.27", "id": "sha256:" + "a" * 64, "digest": "golang@sha256:" + "b" * 64,

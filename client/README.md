@@ -230,7 +230,8 @@ the mutation targets into N parts and starts one background run per part, each
 its own grant, under one group id (the parts are `<group>-p1` ...).
 Without `--background` it then waits like `progon wait <group>`. `progon status`,
 `wait`, `show --survived | --failed | --infra | --json` and `cancel` take the group id and
-combine the parts: one summary with a line per part, the mutants of all parts in
+combine the parts: one summary with a line per part (the image and the tool version once when every part
+has the same, else per part), the mutants of all parts in
 one score (the group's data is incomplete when a part's is: N and M are sums over
 the parts that know them, unknown when a part has only a counter), one exit code (the worst part: infrastructure, then timeout, then not
 green). A part that fails is named with its part number and stage, and the group

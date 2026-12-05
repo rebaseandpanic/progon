@@ -180,6 +180,13 @@ def summary_lines(group, parts):
         lines.append(images[0][1])
     else:
         lines += ["part %d: %s" % (number, text) for number, text in images]
+    # the tool version each part ran (parts may install different releases): likewise one line or one per part
+    tools = [(part.number, "tool: %s %s" % (part.report["meta"]["tool"]["name"], part.report["meta"]["tool"]["version"]))
+             for part in parts if (part.report or {}).get("meta", {}).get("tool")]
+    if tools and len({text for _, text in tools}) == 1 and len(tools) == len(parts):
+        lines.append(tools[0][1])
+    else:
+        lines += ["part %d: %s" % (number, text) for number, text in tools]
     for part in parts:
         lines += ["WARNING: part %d: %s" % (part.number, warning)
                   for warning in ((part.report or {}).get("meta", {}).get("warnings") or [])]
