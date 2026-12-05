@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from progon import archive, cli, orchestrate, store
+from progon import archive, cli, files, orchestrate, store
 from progon.errors import EXIT_GREEN, EXIT_TESTS_FAILED, EXIT_TIMEOUT, ProgonError
 from progon.profile import load_profile
 from tests.test_run_flow import (FEATURES, PLAN, RUNNER, SPEC, FakeServer, RecordingMutation, RunFlowCase,
@@ -96,6 +96,16 @@ class ProfileKeyTest(unittest.TestCase):
                 with self.assertRaises(ProgonError) as caught:
                     self.load(files, workdir)
                 self.assertIn("kind.unit.files:", str(caught.exception))
+
+    def test_a_glob_in_the_workdir_matters_only_with_files(self):
+        self.assertEqual(self.load([], "app*").workdir, "app*")
+
+    def test_the_limits_themselves_are_taken(self):
+        self.assertEqual(len(self.load(["f%d.log" % i for i in range(32)], ".").files), 32)
+        longest = "a" * (512 - len("repo/app/"))
+        self.assertEqual(self.load([longest], "app").files, [longest])
+        with self.assertRaises(ProgonError):
+            self.load([longest + "a"], "app")
 
     def test_not_a_list_of_strings_is_refused(self):
         for files in ("a.log", [1], [""]):
@@ -268,6 +278,10 @@ class FilesFlowTest(FilesFlowCase):
         selection = adapter.parse_narrowing([], profile)
         run_dir = orchestrate.prepare(self.config, profile, adapter, selection, {}, run_id="demo-unit-2")
         self.assertEqual(store.read_json(run_dir / "run.json")["files"], {"patterns": ["logs/*.log"], "workdir": "."})
+        # 64 in all is taken: 63 of the adapter's and the profile's own, or 64 when the profile's is among them
+        for many in (["repo/x%d/*" % i for i in range(63)], ["repo/x%d/*" % i for i in range(63)] + ["repo/logs/*.log"]):
+            with mock.patch.object(GoAdapter, "export_paths", return_value=many):
+                orchestrate.prepare(self.config, profile, adapter, selection, {}, run_id="demo-unit-%d" % (len(many) + 9))
         many = ["repo/x%d/*" % i for i in range(64)]
         with mock.patch.object(GoAdapter, "export_paths", return_value=many):
             with self.assertRaises(ProgonError) as caught:

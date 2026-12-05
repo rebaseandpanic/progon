@@ -33,7 +33,7 @@ def check_patterns(patterns, workdir, fail):
     its components names with `*` and `?`, or `**` alone, as the server takes them."""
     if len(patterns) > PATTERNS_MAX:
         fail(None, "takes at most %d patterns" % PATTERNS_MAX)
-    if workdir != "." and not all(LITERAL_RE.fullmatch(part) for part in workdir.strip("/").split("/")):
+    if patterns and workdir != "." and not all(LITERAL_RE.fullmatch(part) for part in workdir.strip("/").split("/")):
         fail(None, "needs a workdir without glob characters (* ? [ ] { } \\)")
     for index, pattern in enumerate(patterns):
         parts = pattern.split("/")
