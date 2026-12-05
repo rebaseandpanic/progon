@@ -706,23 +706,31 @@ class CommandsTest(unittest.TestCase):
         os.environ["MY_A"] = "my_a/bad"
         which = shutil.which
 
-        def without_ssh(tool, mode=os.F_OK | os.X_OK, path=None):
-            return None if tool == "ssh" else which(tool, mode, path)
+        def finding(*present):
+            """shutil.which that finds of ssh and scp only those `present`; any other tool as the host does."""
+            def lookup(tool, mode=os.F_OK | os.X_OK, path=None):
+                if tool in ("ssh", "scp"):
+                    return "/usr/bin/" + tool if tool in present else None
+                return which(tool, mode, path)
+            return lookup
 
         with self.source(run='owner = "team"\nowner_env = ["MY_A"]\n'):
-            # (a) no ssh on the PATH (scp and the other tools are found): the local transport refuses
-            with mock.patch("shutil.which", side_effect=without_ssh), \
+            # (a) scp is on the PATH, ssh is not: the local transport refuses for ssh alone
+            with mock.patch("shutil.which", side_effect=finding("scp")), \
                     mock.patch("progon.orchestrate.prepare", side_effect=AssertionError("prepared")):
                 code, lines = self.main(["demo", "unit"])
             self.assertEqual((code, self.fake.commands), (EXIT_USAGE, []), self.err)
             self.assertTrue(lines[-1].startswith("configuration error: stage=config "), lines)
-            self.assertIn("ssh", lines[-1])
+            missing = lines[-1].split(";")[0]  # what is missing, before the advice
+            self.assertIn("ssh", missing)
+            self.assertNotIn("scp", missing)
             self.assert_said_once("MY_A", "my_a/bad")
-            # (b) a package a VM refuses on hello
+            # (b) both on the PATH: a package a VM refuses on hello
             self.fake.replies["u@h1"] = outdated(None)
             package = install.Installation(install.PACKAGE, self.directory / "progon", "uv tool",
                                            ["uv", "tool", "upgrade", "progon"])
-            with mock.patch("progon.cli.installation", return_value=package), \
+            with mock.patch("shutil.which", side_effect=finding("ssh", "scp")), \
+                    mock.patch("progon.cli.installation", return_value=package), \
                     mock.patch("progon.orchestrate.prepare", side_effect=AssertionError("prepared")):
                 code, lines = self.main(["demo", "unit"])
             self.assertEqual(code, EXIT_USAGE)
