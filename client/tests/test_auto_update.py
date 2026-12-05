@@ -546,7 +546,7 @@ class CommandsTest(unittest.TestCase):
             "status": (["status", "--json", "demo-unit-1"], 0, None),
             "list": (["list"], 0, "demo-unit-1"),
             "wait": (["wait", "demo-unit-1"], 0, "progon demo unit: summary of demo-unit-1"),
-            "show": (["show", "demo-unit-1"], 0, "progon demo unit: GREEN"),
+            "show": (["show", "demo-unit-1"], 0, "progon demo unit: summary of demo-unit-1"),
             "cancel": (["cancel", "demo-unit-1"], 0, "run demo-unit-1 is not running"),
             "check": (["check", "demo", "unit"], 0, "kind unit is valid (adapter go, image golang:1.27"),
             "update": (["update"], 0, "updated "),
