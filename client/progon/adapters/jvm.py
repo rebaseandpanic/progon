@@ -313,6 +313,9 @@ class JvmAdapter(Adapter):
         return {"GRADLE_USER_HOME": ctx.scratch_dir + "/gradle-home", "MAVEN_USER_HOME": ctx.scratch_dir + "/maven-home",
                 "MAVEN_ARGS": "-Dmaven.repo.local=%s/maven-repository" % ctx.scratch_dir}
 
+    # each JVM the Gradle build's JAVA_TOOL_OPTIONS reaches notes it on stderr (GRADLE_IPV6)
+    tail_noise = ("Picked up JAVA_TOOL_OPTIONS:",)
+
     def ipv6_options(self, profile, ctx):
         # A JVM connects over IPv4 first whatever the network offers, unless told otherwise, so the JVM that downloads
         # is told: Maven's own, for every mvn of the run. Gradle's is in its test fragment (GRADLE_IPV6).

@@ -212,6 +212,10 @@ class Adapter:
     def describe_selection(self, selection):
         return ""
 
+    # Prefixes of log lines that say nothing of a failure (a runtime's own notes): left out of a failed stage's tail in
+    # the summary, kept in the log.
+    tail_noise = ()
+
     def environment(self, profile, ctx):
         """Extra environment for every runner stage."""
         return {}

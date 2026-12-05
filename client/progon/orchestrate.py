@@ -891,15 +891,16 @@ def _is_image_code(code):
     return code in IMAGE_REFUSALS or "image" in code
 
 
-def _tail(path, lines=TAIL_LINES):
-    """The last non-empty lines of a log, each cut to TAIL_WIDTH characters."""
+def _tail(path, lines=TAIL_LINES, noise=()):
+    """The last non-empty lines of a log, each cut to TAIL_WIDTH characters; lines that start with one of `noise` (the
+    adapter's `tail_noise`) are not among them (the log keeps them)."""
     if path is None or not Path(path).is_file():
         return []
     result = []
     text = Path(path).read_bytes().decode(errors="replace")  # not read_text: it would turn each \r into a line
     for line in ANSI_RE.sub("", text).split("\n"):
         drawings = [piece.rstrip() for piece in line.split("\r") if piece.strip()]  # a redrawn line: the last
-        if drawings:
+        if drawings and not drawings[-1].startswith(tuple(noise)):
             result.append(drawings[-1][:TAIL_WIDTH])
     return result[-lines:]
 
@@ -997,7 +998,7 @@ def _finalize(report, run_dir, plan, adapter, outcome, cancelled, activity=None,
     _container_oom_failure(report, run_dir, adapter, broker, outcome)
     for stage in report["stages"]:
         if stage["status"] == "fail" and stage.get("log") and "tail" not in stage:
-            stage["tail"] = _tail(stage["log"])
+            stage["tail"] = _tail(stage["log"], noise=getattr(adapter, "tail_noise", ()))
 
 
 def _broker_refusal_failure(report, run_dir, adapter, refusal):

@@ -1120,6 +1120,21 @@ class StopTest(unittest.TestCase):
                          (["before_the_stop"], ["./core/build/test-results/test/TEST-new.xml"]))
 
 
+class TailNoiseTest(unittest.TestCase):
+    def test_the_note_of_java_tool_options_is_not_in_a_failed_stage_s_tail(self):
+        import tempfile
+        from progon import orchestrate
+        from progon.adapters import jvm
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / "stream.log"
+            log.write_text("> Task :twin:test\nPicked up JAVA_TOOL_OPTIONS: -Djava.net.preferIPv6Addresses=true\n"
+                           "BUILD SUCCESSFUL in 18s\n")
+            self.assertEqual(orchestrate._tail(log, noise=jvm.JvmAdapter.tail_noise),
+                             ["> Task :twin:test", "BUILD SUCCESSFUL in 18s"])
+            self.assertIn("Picked up", log.read_text())  # the log keeps it
+            self.assertEqual(len(orchestrate._tail(log)), 3)  # other adapters: as before
+
+
 class Ipv6OptionsTest(unittest.TestCase):
     """On a network with IPv6 the JVM that downloads prefers it: Maven's own, every JVM of a Gradle build (its forked
     daemon too)."""
