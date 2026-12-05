@@ -26,6 +26,7 @@ from unittest import mock
 from progon import model, store
 from progon.cli import _parse_run_args, _show_skipped, cmd_list, cmd_show, cmd_wait, main
 from progon.errors import EXIT_INFRASTRUCTURE, EXIT_USAGE, UsageError
+from tests.prepared_runner import HANG_GUARD_SECONDS, OBSERVE_STEP, seen_in_prepare
 
 
 class RunArgsTest(unittest.TestCase):
@@ -2968,6 +2969,79 @@ class ClosedOutputTest(unittest.TestCase):
         _, stderr = process.communicate(timeout=60)
         self.assertEqual((process.returncode, stderr), (0, b""))
         self.assertEqual(marker.read_text(), "yes")
+
+
+# A client in a process of its own: `progon demo unit --background <narrowing>` through the real preparation, the VM
+# side replaced; prints, after its own lines, the exit code and the prepared run's directory. ASCII only: the locale under test may be one.
+NARROWED_CLIENT = r"""
+import sys
+from pathlib import Path
+from unittest import mock
+sys.path.insert(0, sys.argv[1])
+from progon.cli import main
+from tests.prepared_runner import runner_in
+started = []
+with runner_in(Path(sys.argv[2])), mock.patch("progon.cli.auto_update", return_value=None), \
+        mock.patch("progon.server.local_transport", return_value=object()), \
+        mock.patch("progon.orchestrate.start_background", side_effect=lambda config, run_dir: started.append(run_dir)):
+    code = main(["demo", "unit", "--profile", sys.argv[3], "--background", "--"] + [
+        token.encode("ascii").decode("unicode_escape") for token in sys.argv[4:]])
+print(code)
+print(started[0] if started else "")
+"""
+
+
+@unittest.skipUnless(shutil.which("git") and shutil.which("sh"), "git and sh are needed")
+class NarrowingThroughTheCommandLineTest(unittest.TestCase):
+    """What a prepare step finds in $PROGON_NARROWING of a run started as typed (profiles.md, "Narrowing in prepare
+    steps"): the arguments the adapter took, one per line, UTF-8; nothing without narrowing."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root)
+        self.env = dict(os.environ, PROGON_CONFIG=str(self.root / "none.toml"), PROGON_HOME=str(self.root / "home"),
+                        PROGON_OWNER="agent", PROGON_VM_HOSTS="tester@vm.invalid", PROGON_VM_ROOT="/srv/progon",
+                        PROGON_NO_AUTO_UPDATE="1")
+        repo = self.root / "repo"
+        (repo / "billing").mkdir(parents=True)
+        (repo / "go.mod").write_text("module example.com/demo\n")
+        (repo / "billing" / "billing.go").write_text("package billing\n")
+        subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
+        subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+        self.profile = self.root / "demo.toml"
+        self.profile.write_text('schema = 1\nroot = "repo"\n[defaults]\nadapter = "go"\nimage = "golang:1.27"\n'
+                                '[kind.unit]\nprepare = [%s]\n' % OBSERVE_STEP)
+
+    def prepared_in_a_process(self, tokens, **env):
+        """The run prepared by a client process with `env` on top; (exit code, run directory or None)."""
+        client = Path(__file__).resolve().parent.parent
+        escaped = [token.encode("unicode_escape").decode("ascii") for token in tokens]
+        done = subprocess.run([sys.executable, "-c", NARROWED_CLIENT, str(client), str(self.root / "layout"), str(self.profile)] + escaped, capture_output=True, timeout=HANG_GUARD_SECONDS,
+                              env=dict(self.env, **env))
+        lines = done.stdout.decode("ascii", "replace").splitlines()[-2:]  # after the client's own lines
+        self.assertEqual((done.returncode, len(lines)), (0, 2), done.stderr.decode(errors="replace"))
+        self.stderr = done.stderr.decode(errors="replace")
+        return int(lines[0]), (Path(lines[1]) if lines[1] else None)
+
+    def test_a_client_in_a_locale_that_is_not_utf8_writes_utf8(self):
+        tokens = ["./billing/...", "-run=TestПлатёж|café"]
+        code, run_dir = self.prepared_in_a_process(tokens, LC_ALL="C", LANG="C", PYTHONUTF8="0",
+                                                   PYTHONCOERCECLOCALE="0")
+        self.assertEqual((code, run_dir is not None), (0, True), self.stderr)
+        self.assertEqual(seen_in_prepare(run_dir, self.root / "layout", env=self.env),
+                         "./billing/...\n-run=TestПлатёж|café\n".encode("utf-8"))
+
+    def test_an_argument_that_is_not_utf8_is_refused_before_any_run(self):
+        # bytes of argv the locale could not decode reach Python as lone surrogates (`café` in Latin-1: caf\udce9)
+        with mock.patch.dict(os.environ, self.env), \
+                mock.patch("progon.server.local_transport", side_effect=AssertionError("no VM may be contacted")), \
+                mock.patch("progon.orchestrate.prepare", side_effect=AssertionError("no run may be prepared")):
+            for command in (["check"], []):
+                with self.subTest(command=command), contextlib.redirect_stdout(io.StringIO()), \
+                        contextlib.redirect_stderr(io.StringIO()):
+                    code = main(command + ["demo", "unit", "--profile", str(self.profile), "--", "./billing/...",
+                                           "caf\udce9"])
+                    self.assertEqual(code, EXIT_USAGE)
 
 
 if __name__ == "__main__":

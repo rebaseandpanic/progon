@@ -242,7 +242,7 @@ typed (`progon svc integration ./internal/billing/...` gives one line, `./intern
 without narrowing; e.g. `scope=all; if [ -s "$PROGON_NARROWING" ] && ! grep -qv '^\./internal/billing/'
 "$PROGON_NARROWING"; then scope=billing; fi; sh scripts/integration-test.sh up "$scope"` in a prepare script. Not
 the adapter's rendering (.NET `--filter X` arrives as typed, the default filter is not there); a step that prints it
-logs it, so no secrets as narrowing; a line break in an argument is refused (exit 64).
+logs it, so no secrets as narrowing; an argument with a line break or not valid UTF-8 is refused (exit 64).
 Code that retries what the broker refuses (`--network host`, sysctls) would run until the timeout: `broker_refusal = "fail"`
 ends the run at the first refusal, exit 2 `reason=broker refused <code> <status>: <message> (<details>)`; for
 `budget_exceeded` the details are the used, requested and limit CPU and memory to size `cpu`/`memory_mib` by. A stopped run (this,

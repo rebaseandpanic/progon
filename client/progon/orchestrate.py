@@ -125,7 +125,7 @@ def prepare(config, profile, adapter, selection, run_options, run_id=None, group
         text = script.generate(profile, adapter, selection, run_id, adapter.name, baseline_patch=baseline_patch,
                                narrowing=run_options.get("narrowing", ()))
         entry = tooling / script.SCRIPT_NAME
-        entry.write_text(text)
+        entry.write_text(text, encoding="utf-8")  # whatever the client's locale: $PROGON_NARROWING is UTF-8
         os.chmod(entry, 0o755)
         spec = build_spec(config, profile, run_id)
         # The files under repo/ the adapter declares for the results archive (server/docs/protocol.md, "Declared
