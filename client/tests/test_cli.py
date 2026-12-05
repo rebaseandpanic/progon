@@ -703,6 +703,28 @@ class MainExitCodeTest(unittest.TestCase):
                 self.assertEqual(code, EXIT_USAGE)
                 self.assertIn("reason=--cpu: must be a positive number", out.getvalue())
 
+    @unittest.skipUnless(shutil.which("git"), "git is not installed in this environment")
+    def test_a_narrowing_argument_with_a_line_break_is_refused_before_any_run(self):
+        # prepare steps get the narrowing one argument per line ($PROGON_NARROWING): a line break would split one
+        root = Path(os.environ["PROGON_HOME"]).parent
+        repo = root / "repo"
+        repo.mkdir()
+        subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
+        (repo / "go.mod").write_text("module example.com/demo\n")
+        profile = root / "demo.toml"
+        profile.write_text('schema = 1\nroot = "repo"\n[defaults]\nadapter = "go"\nimage = "golang:1.27"\n'
+                           '[kind.unit]\n')
+        os.environ.update({"PROGON_VM_HOSTS": "tester@vm.invalid", "PROGON_VM_ROOT": "/srv/progon",
+                           "PROGON_NO_AUTO_UPDATE": "1"})
+        for command in (["check"], []):
+            for token in ("./a\n./b", "./a\r"):
+                with self.subTest(command=command, token=token):
+                    with mock.patch("progon.server.SshTransport", side_effect=AssertionError("no VM may be contacted")), \
+                            contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                        code = main(command + ["demo", "unit", "--profile", str(profile), "--", token])
+                    self.assertEqual(code, EXIT_USAGE)
+        self.assertEqual(list(Path(os.environ["PROGON_HOME"]).glob("**/plan.json")), [])
+
     def test_an_unexpected_exception_is_one_line_and_exit_two(self):
         with mock.patch("progon.cli.cmd_list", side_effect=RuntimeError("disk\nfull")):
             code, err = self.main(["list"])

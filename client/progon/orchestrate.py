@@ -122,7 +122,8 @@ def prepare(config, profile, adapter, selection, run_options, run_id=None, group
                 dropped += adapter.prune_state(name, tooling / state.SNAPSHOT_DIR / name.rstrip("/"))
             # A kept file the adapter could not read is not sent (prune_state removed it): it was not restored.
             restored = [n for n in restored if (tooling / state.SNAPSHOT_DIR / n.rstrip("/")).exists()]
-        text = script.generate(profile, adapter, selection, run_id, adapter.name, baseline_patch=baseline_patch)
+        text = script.generate(profile, adapter, selection, run_id, adapter.name, baseline_patch=baseline_patch,
+                               narrowing=run_options.get("narrowing", ()))
         entry = tooling / script.SCRIPT_NAME
         entry.write_text(text)
         os.chmod(entry, 0o755)

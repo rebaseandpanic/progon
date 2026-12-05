@@ -26,7 +26,7 @@ live polling, the summary, `progon show`, exit codes. The result model is
 | `validate_options(options, fail)` | at profile load | normalized `[kind.X.options]`; call `fail(key, message)` on an error |
 | `validate_selection(selection, fail)` | at profile load | normalized `[kind.X.selection]` |
 | `fence_wrapper(profile)` | at profile load; optional | whether a project wrapper launches the tool under the end-of-run fence (the profile then needs `broker = true`); default `False` |
-| `parse_narrowing(args, profile)` | at the command line | the selection of this run; raise `UsageError` for arguments the profile does not allow |
+| `parse_narrowing(args, profile)` | at the command line | the selection of this run; raise `UsageError` for arguments the profile does not allow; the arguments it takes go as they are to the file `$PROGON_NARROWING` of every stage (the core writes it, `profiles.md`) |
 | `describe_selection(selection)` | for output | a short text |
 | `snapshot_extras(profile, selection, src)` | after the snapshot is complete, before the script; optional | `{name: bytes}` added to `/work/repo/.progon-run/`; may note in `selection` what the fragment needs; raise `UsageError` when a file cannot be made |
 | `environment(profile, ctx)` | script generation | extra environment for every stage |

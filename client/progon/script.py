@@ -496,7 +496,9 @@ def fixture_container(run_id, fixture):
     return "progon-%s-%s" % (run_id[-12:], fixture.name)
 
 
-def generate(profile, adapter, selection, run_id, report_dir, baseline_patch=None, paths=None):
+def generate(profile, adapter, selection, run_id, report_dir, baseline_patch=None, paths=None, narrowing=()):
+    """The runner script. `narrowing`: the caller's narrowing arguments as the adapter took them, written one per line
+    to the file $PROGON_NARROWING names (empty without narrowing) for every stage."""
     paths = paths or Paths()
     state_files = state.files(adapter, profile, selection)
     state_dir = paths.results + "/" + state.RESULTS_DIR if state_files else None
@@ -596,7 +598,9 @@ def generate(profile, adapter, selection, run_id, report_dir, baseline_patch=Non
         '  XDG_RUNTIME_DIR="$W/runtime"; export XDG_RUNTIME_DIR',
         "fi",
     ]
-    lines += ["export PROGON_RUN_ID=%s" % q(run_id), 'cd %s || exit %d' % (q(ctx.workdir), STAGE_FAILED_EXIT)]
+    lines += ["export PROGON_RUN_ID=%s" % q(run_id)]
+    lines += _narrowing_lines(narrowing)
+    lines += ['cd %s || exit %d' % (q(ctx.workdir), STAGE_FAILED_EXIT)]
     if getattr(profile, "netrc", False):
         lines += _netrc_lines(getattr(adapter, "go_modules", False))
         lines += _netrc_env_lines(getattr(profile, "netrc_env", {}))
@@ -674,6 +678,20 @@ def generate(profile, adapter, selection, run_id, report_dir, baseline_patch=Non
     lines += ["", "printf '%s\\n' > \"$P/phase.txt\"" % PHASE_DONE,
               'case "$test_exit" in 0) exit 0 ;; unknown) exit %d ;; *) exit 1 ;; esac' % STAGE_FAILED_EXIT, ""]
     return "\n".join(lines)
+
+
+NARROWING_FILE = "narrowing.txt"  # in $P, named by PROGON_NARROWING
+
+
+def _narrowing_lines(narrowing):
+    """Write the narrowing arguments one per line to $P/narrowing.txt (an empty file without them) and export its path
+    as PROGON_NARROWING. An argument never holds a line break (the CLI refuses one)."""
+    target = '"$P/%s"' % NARROWING_FILE
+    if narrowing:
+        write = "printf '%%s\\n' %s > %s" % (" ".join(q(token) for token in narrowing), target)
+    else:
+        write = ": > %s" % target
+    return [write + " || exit %d" % STAGE_FAILED_EXIT, 'PROGON_NARROWING=%s; export PROGON_NARROWING' % target]
 
 
 def _stop_collect_lines(fragment):

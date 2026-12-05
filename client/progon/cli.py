@@ -155,7 +155,13 @@ def _resolve(config, project, kind, options, narrowing):
     from .snapshot import refuse_secret, secret_of
     secret = secret_of(config.netrc_file, "run.netrc_file")
     refuse_secret(profile.sources, secret)  # early, for `check` too; the snapshot checks each file it copies
+    for token in narrowing:
+        if "\n" in token or "\r" in token:
+            # The runner gives prepare steps the narrowing as a file of one argument per line (PROGON_NARROWING).
+            raise UsageError("narrowing argument %r holds a line break; progon passes narrowing arguments to prepare "
+                             "steps one per line" % token)
     selection = adapter.parse_narrowing(narrowing, profile)
+    options["narrowing"] = list(narrowing)  # as the adapter took them: the runner writes them to $PROGON_NARROWING
     if adapter.kind == "mutation":
         # What decides the run's mutants, for an adapter that must keep a tool's own config and options from changing
         # it, and tell the profile's targets from named ones.

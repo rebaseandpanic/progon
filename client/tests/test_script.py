@@ -337,6 +337,48 @@ class Ipv6OptionsTest(ScriptCase):
         self.assertNotIn("PROGON_NETWORK_IPV6", text)
 
 
+class NarrowingAdapter(FakeAdapter):
+    """Copies the file $PROGON_NARROWING names into its report directory (the main run's and the baseline's)."""
+
+    def test_fragment(self, profile, selection, ctx):
+        return "\n".join(['mkdir -p "%s"' % ctx.report_dir,
+                          'cp "$PROGON_NARROWING" "%s/narrowing.txt" || exit 1' % ctx.report_dir,
+                          "printf '0\\n' > \"%s\"" % ctx.exit_file])
+
+
+class NarrowingTest(ScriptCase):
+    """PROGON_NARROWING (profiles.md, `prepare`): the absolute path of a file with the run's narrowing arguments as
+    the adapter took them, one per line, empty without narrowing; the same file in preparation, test and baseline."""
+
+    def run_narrowed(self, narrowing):
+        (self.root / "repo" / "sub" / "dummy.txt").write_text("x\n")
+        patch = self.root / "baseline.patch"
+        patch.write_text("diff --git a/sub/dummy.txt b/sub/dummy.txt\nnew file mode 100644\n--- /dev/null\n"
+                         "+++ b/sub/dummy.txt\n@@ -0,0 +1 @@\n+x\n")
+        profile = Profile()
+        profile.prepare = ['printf "%s" "$PROGON_NARROWING" > path.txt', 'cp "$PROGON_NARROWING" prepared.txt']
+        text = generate(profile, NarrowingAdapter(0), {}, "demo-unit-20260101-000000-abcd", "fake",
+                        baseline_patch=str(patch), paths=self.paths, narrowing=narrowing)
+        (self.root / "run.sh").write_text(text, encoding="utf-8")
+        result = subprocess.run(["sh", str(self.root / "run.sh")], capture_output=True, timeout=HANG_GUARD_SECONDS)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        sub = self.root / "repo" / "sub"
+        self.assertTrue(os.path.isabs((sub / "path.txt").read_text()))
+        return {stage: path.read_bytes() for stage, path in (
+            ("preparation", sub / "prepared.txt"), ("test", self.root / "results" / "fake" / "narrowing.txt"),
+            ("baseline", self.root / "results" / "fake-baseline" / "narrowing.txt"))}
+
+    @unittest.skipUnless(shutil.which("git") or shutil.which("patch"), "the baseline reverts its patch with git or patch")
+    def test_each_argument_on_its_own_line_in_every_stage(self):
+        seen = self.run_narrowed(["-run", "Test Billing$", "it's \"quoted\"", "$HOME", "./internal/платёж/..."])
+        expected = "-run\nTest Billing$\nit's \"quoted\"\n$HOME\n./internal/платёж/...\n".encode("utf-8")
+        self.assertEqual(seen, {"preparation": expected, "test": expected, "baseline": expected})
+
+    @unittest.skipUnless(shutil.which("git") or shutil.which("patch"), "the baseline reverts its patch with git or patch")
+    def test_without_narrowing_the_file_is_empty(self):
+        self.assertEqual(self.run_narrowed([]), {"preparation": b"", "test": b"", "baseline": b""})
+
+
 class BoundedTest(unittest.TestCase):
     @unittest.skipUnless(os.path.isdir("/proc/self"), "the watchdog's end is read from /proc")
     def test_a_command_that_ends_at_once_retires_its_watchdog_every_time(self):

@@ -214,7 +214,7 @@ HEAD and whether it was dirty.
 | `progress_interval_seconds` | int | 15 | live poll interval, 1..30 |
 | `workdir` | string | `"."` | directory under `/work/repo` where commands run, relative, no `..`; read without empty or `.` components for every path made from it (`./app` and `app/` are `app`); the run's context in `plan.json`, which accepted mutants are matched in, keeps the text as written (docs/model.md) |
 | `env` | table | `{}` | environment of every stage; kind entries are merged over defaults. Not `R`, `P`, `W`, `HOSTNAME`, a `PROGON_*` or a `progon_*` name: those are the runner script's own (also for `netrc_env`). Unless the image or `env` names one (`XDG_RUNTIME_DIR = ""` keeps it unset) or names a session bus (`DBUS_SESSION_BUS_ADDRESS`: systemd's user scope reads the variable first), every stage has `XDG_RUNTIME_DIR` set to a directory of the run's own (mode 0700): the run's uid has no passwd entry in most images, and a tool that looks its runtime directory up there fails without it (the .NET 8 SDK: `NuGet-Migrations` at its first `dotnet` command) |
-| `prepare` | list of strings | `[]` | commands run in `workdir` after fixtures, before tests (stage `preparation`), after the adapter's own preparation (e.g. Go's `go mod download`). Each runs as `sh -c "set -u; cd <workdir> && <command>"` with the run's environment; the first one that fails stops the stage. Output goes to `progon/preparation.log`. Each command has its own shell, so what it exports is lost; to hand a value to the tests, append `NAME=value` to the file `$PROGON_ENV` (`echo "IMAGE=$ref" >> "$PROGON_ENV"`): when the stage ends, every such line (one per line, no newlines in a value, a valid variable name) is exported for the tests, except the names the profile may not set either (`R`, `P`, `W`, `HOSTNAME`, `PROGON_*`, `progon_*`, and with `buildkit = true` `BUILDX_BUILDER`, `BUILDX_CONFIG`), which are skipped with a line in `progon/preparation.log` |
+| `prepare` | list of strings | `[]` | commands run in `workdir` after fixtures, before tests (stage `preparation`), after the adapter's own preparation (e.g. Go's `go mod download`). Each runs as `sh -c "set -u; cd <workdir> && <command>"` with the run's environment; the first one that fails stops the stage. Output goes to `progon/preparation.log`. Each command has its own shell, so what it exports is lost; to hand a value to the tests, append `NAME=value` to the file `$PROGON_ENV` (`echo "IMAGE=$ref" >> "$PROGON_ENV"`): when the stage ends, every such line (one per line, no newlines in a value, a valid variable name) is exported for the tests, except the names the profile may not set either (`R`, `P`, `W`, `HOSTNAME`, `PROGON_*`, `progon_*`, and with `buildkit = true` `BUILDX_BUILDER`, `BUILDX_CONFIG`), which are skipped with a line in `progon/preparation.log`. `$PROGON_NARROWING` names the file of the run's narrowing arguments, one per line, empty without narrowing ("Narrowing in prepare steps"), so a step can bring up only what the selected tests need |
 | `broker` | bool | false | give the runner the request's Docker broker (the `docker` CLI with the compose plugin) without fixtures; fixtures imply it. `docker image save` works for images the request pulled or built (or uses); `docker load -i x.tar` (an OCI image layout, as `docker save` on the VMs writes) loads its images as the request's own |
 | `broker_cpu`, `broker_memory_mib` | number, int | 0 | room in the request for the containers and image builds the run starts itself through the broker (`docker run`, `docker compose`, `docker build`), beyond the runner and the fixtures; needs `broker = true` or a fixture |
 | `broker_refusal` | `"report"` / `"fail"` | `"report"` | needs `broker = true` or a fixture: what a request the broker refuses does to the run. `report` lists it in the summary; `fail` stops the run at the first one and fails it as an infrastructure failure. See "Broker refusals" below |
@@ -478,6 +478,27 @@ the patch, red without it, and some test that passed with the patch fails withou
 subtest stands for its test): failures without the patch that no test of the main run answers for are named, and
 the baseline does not hold (`BASELINE NOT CONFIRMED`, exit 1, otherwise); unittest tests read from the text
 without the runner's records and named only by where their lines stand make it `CANNOT TELL`. Not with `--split`.
+
+### Narrowing in prepare steps
+
+Every stage of the runner (`prepare` steps, the tests, the baseline of `--baseline-without`) has
+`PROGON_NARROWING`: the absolute path of a file that holds the run's narrowing arguments as the adapter took them,
+one per line, in the order given, UTF-8; arguments before and after `--` are one list. Without narrowing the file
+is empty (`[ -s "$PROGON_NARROWING" ]` tells), and the profile's `selection.default` is never written to it. The
+arguments are the caller's words, not the adapter's rendering of them: .NET's `--filter X` and `X` arrive as
+written and the profile's default filter does not appear; a shell glob is not expanded. The adapter has checked
+them (an argument it refuses ends the run before it starts), and a narrowing argument with a line break is
+refused (exit 64) by `progon` and `progon check`. A step that prints the file puts the narrowing into
+`progon/preparation.log`: never pass a secret as narrowing. Mutation kinds have the same file (see "Mutation
+adapters").
+
+```sh
+# scripts/prepare-it.sh, the prepare step of a Go `kind.integration` (`prepare = ["sh scripts/prepare-it.sh"]`):
+# only the billing stand when every narrowing argument is a package under ./internal/billing/
+scope=all
+if [ -s "$PROGON_NARROWING" ] && ! grep -qv '^\./internal/billing/' "$PROGON_NARROWING"; then scope=billing; fi
+sh scripts/integration-test.sh up "$scope"   # brings the stand up and appends its addresses to $PROGON_ENV
+```
 
 ## Go adapter keys
 
@@ -1094,6 +1115,11 @@ with no mutant of that file (an Ignored one counts). Anything else (a diff, targ
 without fingerprints, a changed place in a file that is still there, a file the tool gave no mutant of) is "not in
 the run": it hides nothing and needs nothing. Stale is not kept: an entry whose file comes back with the same place
 hides its mutant again.
+
+`$PROGON_NARROWING` (see "Narrowing in prepare steps") holds the targets the caller named, as named (before progon
+makes them relative to `workdir` or turns them into changed ranges); each part of a split run has all of them, not
+its share. A diff run without named targets (the default, or `--since`) has an empty file, though the diff narrows
+it.
 
 Common `[kind.X.options]`:
 
