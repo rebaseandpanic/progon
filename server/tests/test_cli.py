@@ -87,6 +87,50 @@ def tomllib_loads(text):
     return tomllib.loads(text)
 
 
+# The owner in its forms (the same table, byte for byte, is in client/tests/test_server.py): a base with a space, an
+# apostrophe and a letter beyond ASCII; a base with two identities; the fingerprint form; and a form of exactly 128.
+OWNER_FORMS = (
+    "José O'Neil",
+    "team/claude=a,codex=b",
+    "team/id-24a38dcfc2f775a6ee512ebf8872df46",
+    "équipe/claude=" + "a" * 64 + ",codex=" + "c" * 43,
+)
+
+
+class OwnerFormsTest(unittest.TestCase):
+    """The owner a client sends, in each of its forms, is one value to the server's command line: its grants are the
+    ones of that string, and of no other."""
+
+    @staticmethod
+    def own(site, owner):
+        document = site.ok(site.call("status", "--owner", owner))
+        return [grant["grant_id"] for grant in document["own"]]
+
+    def test_status_and_acquire_take_each_form_as_one_value(self):
+        self.assertEqual(len(OWNER_FORMS[3]), 128)
+        for owner in OWNER_FORMS:
+            with self.subTest(owner=owner):
+                site = Site(self)
+                self.assertEqual(self.own(site, owner), [])
+                code, grant = site.acquire(key="demo-unit-1", owner=owner)
+                self.assertEqual(code, 0, grant)
+                self.assertFalse(grant["replayed"])
+                self.assertEqual(self.own(site, owner), [grant["grant_id"]])
+                code, again = site.acquire(key="demo-unit-1", owner=owner)
+                self.assertEqual(code, 0, again)
+                self.assertEqual((again["grant_id"], again["replayed"]), (grant["grant_id"], True))
+
+    def test_a_grant_is_its_owners_by_the_string_whatever_wrote_it(self):
+        # a grant an earlier client made with a hand-written owner is the grant of an owner worked out the same
+        site = Site(self)
+        grant = site.grant(owner="team/claude=sessone", key="demo-unit-1")
+        self.assertEqual(self.own(site, "team/claude=sessone"), [grant["grant_id"]])
+        self.assertNotIn(grant["grant_id"], self.own(site, "team/claude=sesstwo"))
+        code, again = site.acquire(key="demo-unit-1", owner="team/claude=sessone")
+        self.assertEqual(code, 0, again)
+        self.assertEqual((again["grant_id"], again["replayed"]), (grant["grant_id"], True))
+
+
 class CliTest(unittest.TestCase):
     def setUp(self):
         self.site = Site(self)
