@@ -106,10 +106,10 @@ pair:
 
 | Agent CLI | Variable | Label | Checked |
 |---|---|---|---|
-| Claude Code | `CLAUDE_CODE_SESSION_ID` | `claude` | one value for every command of an interactive session; that two sessions differ is taken from its documentation |
-| Codex CLI | `CODEX_THREAD_ID` | `codex` | one value for every command of a session, different in two sessions, in its one-shot mode; interactive mode and resume are assumed |
-| Grok Build | `GROK_SESSION_ID` | `grok` | the same |
-| Kimi Code | `KIMI_CODE_SESSION_ID` | `kimi` | the same |
+| Claude Code | `CLAUDE_CODE_SESSION_ID` | `claude` | in an interactive session: one value for every command; that two sessions differ is taken from its documentation, not checked; resume not checked |
+| Codex CLI | `CODEX_THREAD_ID` | `codex` | in `codex exec`: one value for every command of a session, different in two sessions; interactive mode and resume not checked |
+| Grok Build | `GROK_SESSION_ID` | `grok` | in `grok -p`: one value for every command of a session, different in two sessions; interactive mode and resume not checked |
+| Kimi Code | `KIMI_CODE_SESSION_ID` | `kimi` | in `kimi -p`: one value for every command of a session, different in two sessions; interactive mode and resume not checked |
 
 then each name in `run.owner_env`, in its order, labelled with its own name.
 A name given twice, or the variable of a recognised CLI, counts once, at its first
