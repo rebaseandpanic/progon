@@ -446,13 +446,13 @@ def string_option(value, fail, key):
     return value
 
 
-VERSION_RE = re.compile(r"^[0-9A-Za-z][0-9A-Za-z.+!_-]{0,63}$")
+VERSION_RE = re.compile(r"[0-9A-Za-z][0-9A-Za-z.+!_-]{0,63}")  # the whole value (fullmatch)
 TOOL_VERSION_MAX = 80  # characters of a recorded tool version kept for the report
 
 
 def version_option(value, fail, key):
     """`version`: the tool's version to install, as its package index names it (`3.10.0`, `v0.7.4`, `latest` for Go)."""
-    if not isinstance(value, str) or not VERSION_RE.match(value):
+    if not isinstance(value, str) or not VERSION_RE.fullmatch(value):
         fail(key, "must be a version, e.g. \"3.10.0\" (letters, digits, . + ! _ -)")
     return value
 

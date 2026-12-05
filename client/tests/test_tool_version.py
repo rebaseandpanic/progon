@@ -53,8 +53,14 @@ class DefaultInstallTest(unittest.TestCase):
                 result, failures = checked(adapter, {"install": "pip install own", "version": "1.0"})
                 self.assertEqual((result["install"], failures), ("pip install own", []))
 
+    def test_a_version_of_64_characters_is_taken(self):
+        for adapter in (MutmutAdapter(), CosmicRayAdapter(), GomutantsAdapter()):
+            with self.subTest(adapter=adapter.name):
+                result, failures = checked(adapter, {"version": "1" * 64})
+                self.assertEqual((result["version"], failures), ("1" * 64, []))
+
     def test_a_version_that_is_not_one_is_refused(self):
-        for value in ("", "1.0; rm -rf /", "1.0 2.0", "$(id)", "../x", "-e", 3, None, "x" * 65):
+        for value in ("", "1.0; rm -rf /", "1.0 2.0", "$(id)", "../x", "-e", 3, None, "x" * 65, "3.10.0\n"):
             for adapter in (MutmutAdapter(), CosmicRayAdapter(), GomutantsAdapter()):
                 with self.subTest(adapter=adapter.name, value=value):
                     _, failures = checked(adapter, {"version": value})
