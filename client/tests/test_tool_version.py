@@ -121,11 +121,14 @@ class StrykerJsVersionRecordTest(EventsRunnerTest):
     """The version of @stryker-mutator/core is recorded also when the event channel is off."""
 
     def test_the_runner_records_the_version_whatever_the_channel(self):
-        for refused, version in ((None, "10.1.1"), ("the config stryker.config.mjs is JavaScript", "10.2.0")):
+        from progon.adapters.base import DISABLED, ENABLED, channel_decision
+        for refused, version, channel in ((None, "10.1.1", ENABLED),
+                                          ("the config stryker.config.mjs is JavaScript", "10.2.0", DISABLED)):
             with self.subTest(refused=refused):
                 self.run_fragment(version=version, refused=refused)
                 report = self.repo.parent / "results" / "stryker-js"
                 self.assertEqual(StrykerJsAdapter().tool_version(report), version)
+                self.assertEqual(channel_decision(report)[0], channel)  # the two cases are the two channel states
 
 
 class StrykerJsToolErrorTest(unittest.TestCase):
