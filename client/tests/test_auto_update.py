@@ -115,15 +115,31 @@ class ReadNames(dict):
         return super().values()
 
 
+def _naming(text, name):
+    """The lines of `text` that name the variable `name` as a word of its own."""
+    word = re.compile(r"(?<![A-Za-z0-9_])%s(?![A-Za-z0-9_])" % re.escape(name))
+    return [line for line in text.splitlines() if word.search(line)]
+
+
+def assert_warned(test, out, err, expected, absent=()):
+    """One command's output: each variable of `expected` ({name: value}) left out of the owner is said in exactly one
+    stderr line of its own, which names no other of them and ends with a reason after the warning's text (`...: why`);
+    stdout names none of them; no value is in either stream; the names of `absent` are in no line of either."""
+    for name, value in expected.items():
+        lines = _naming(err, name)
+        test.assertEqual(len(lines), 1, err)
+        test.assertEqual([other for other in expected if other != name and _naming(lines[0], other)], [], lines[0])
+        head, colon, reason = lines[0].rpartition(": ")
+        test.assertTrue(colon and _naming(head, name) and reason.strip(), lines[0])  # the reason, after the text
+        test.assertEqual(_naming(out, name), [], out)
+        if value:
+            test.assertNotIn(value, out + err)
+    for name in absent:
+        test.assertEqual(_naming(out, name) + _naming(err, name), [], out + err)
+
+
 def assert_warned_once(test, out, err, name, value):
-    """The command said on stderr, in exactly one line, that the variable `name` is left out of the owner: the name as
-    a word of its own and a reason after it; the value is in neither stream, and stdout has no line about it."""
-    lines = [line for line in err.splitlines() if name in line]
-    test.assertEqual(len(lines), 1, err)
-    test.assertRegex(lines[0], r"(?<![A-Za-z0-9_])%s(?![A-Za-z0-9_])" % re.escape(name))
-    test.assertTrue(lines[0].split(name, 1)[1].strip(" :"), lines[0])  # a reason, not the name alone
-    test.assertEqual([line for line in out.splitlines() if name in line], [], out)
-    test.assertNotIn(value, out + err)
+    assert_warned(test, out, err, {name: value})
 
 
 def stop_at_prepare(*args, **kwargs):
@@ -626,8 +642,7 @@ class CommandsTest(unittest.TestCase):
         with self.source(run='owner = "team"\nowner_env = ["MY_A", "MY_B"]\n'), \
                 mock.patch("progon.orchestrate.prepare", side_effect=stop_at_prepare):
             self.main(["demo", "unit"])
-        self.assert_said_once("MY_A", "my_a/bad")
-        self.assert_said_once("MY_B", "my_b/bad")
+        assert_warned(self, self.out, self.err, {"MY_A": "my_a/bad", "MY_B": "my_b/bad"})
 
     @unittest.skipUnless(shutil.which("git"), "git is not installed in this environment")
     def test_the_client_an_update_executes_again_says_only_the_names_not_said(self):
@@ -652,6 +667,7 @@ class CommandsTest(unittest.TestCase):
                 mock.patch("progon.orchestrate.prepare", side_effect=stop_at_prepare):
             self.main(["demo", "unit", "--background"])
         first, first_out = self.err, self.out
+        assert_warned(self, first_out, first, {name: values[name] for name in ("MY_Z", "MY_A")}, absent=["MY_B"])
         self.assertEqual((self.directory / "progon").read_bytes(), newest.read_bytes())
         self.assertEqual(len(executed), 1)
         environment = executed[0]
@@ -677,8 +693,7 @@ class CommandsTest(unittest.TestCase):
         self.assertEqual(len(popen), 1)  # the real start_background
         self.assertNotIn(cli.OWNER_WARNED, popen[0])
         second = self.err
-        self.assertEqual(self.said("MY_Z") + self.said("MY_A"), [])
-        self.assert_said_once("MY_B", values["MY_B"])
+        assert_warned(self, self.out, self.err, {"MY_B": values["MY_B"]}, absent=["MY_Z", "MY_A"])
         for name, value in values.items():  # over the whole command, each name once, on stderr only
             self.assertEqual(sum(name in line for line in (first + second).splitlines()), 1, first + second)
             self.assertEqual([line for line in (first_out + self.out).splitlines() if name in line], [])

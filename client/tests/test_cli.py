@@ -27,7 +27,7 @@ from progon import model, store
 from progon.cli import _parse_run_args, _show_skipped, cmd_list, cmd_show, cmd_wait, main
 from progon.errors import EXIT_INFRASTRUCTURE, EXIT_USAGE, UsageError
 from tests.prepared_runner import HANG_GUARD_SECONDS, OBSERVE_STEP, runner_in, seen_in_prepare
-from tests.test_auto_update import assert_warned_once
+from tests.test_auto_update import assert_warned, assert_warned_once
 
 
 class RunArgsTest(unittest.TestCase):
@@ -685,9 +685,9 @@ class OwnerLinesTest(unittest.TestCase):
                   "MY_EMPTY": ""}
         self.assertEqual(len(values["MY_LONG"]), 65)
         out, err = self.background(["MY_LONG", "MY_SLASH", "MY_GOOD", "MY_EMPTY", "MY_SLASH"], values)
-        for name in ("MY_LONG", "MY_SLASH"):  # MY_SLASH twice in the list: one line
-            assert_warned_once(self, out, err, name, values[name])
-        self.assertEqual(self.naming(err, "MY_GOOD") + self.naming(err, "MY_EMPTY"), [])
+        # MY_SLASH twice in the list: one line; nothing names the variable taken or the empty one
+        assert_warned(self, out, err, {name: values[name] for name in ("MY_LONG", "MY_SLASH")},
+                      absent=["MY_GOOD", "MY_EMPTY"])
         for value in (values["MY_LONG"], values["MY_SLASH"], values["MY_GOOD"]):
             self.assertNotIn(value, out + err)
         owner = json.loads((self.started[0] / "run.json").read_text())["owner"]
