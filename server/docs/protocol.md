@@ -228,10 +228,13 @@ Limits of step 1 (one export, all patterns together): 500 000 entries listed (ev
 from its directory, matched or not, and no directory is read past the limit), 100 000 files, 256 MiB. Reaching
 one stops the walk: the archive keeps the files taken before it. An empty `export_paths` reads nothing of `repo/`.
 
-`export.json`: `declared` (the patterns), `matched_per_pattern` ({pattern: files matched, taken or skipped}),
+`export.json`: `format` (2; absent from a server before it, whose marker names a directory it could not open
+without the final `/` and no link standing where a directory could be), `declared` (the patterns),
+`matched_per_pattern` ({pattern: files matched, taken or skipped}),
 `unmatched` (patterns that matched nothing), `exported` (files in the archive), `skipped` ([{path, reason}]; a
 path ending with `/` is a place below which a pattern could match that the walk did not enter: a directory it could
-not open, or a link standing where such a directory could be, never followed;
+not open, or a link standing where such a directory could be, never followed; a link one pattern matches and another could
+match below (`logs` and `logs/*.log`) is named twice, as the file and as the place;
 at most 1000; `reason` is `netrc`, `symlink`, `hard link`, `not a regular file`, `moved` or `unreadable: <error>`),
 `skipped_total`, `changed` (paths, `repo/...` and `results/...`, of files that changed while they were copied:
 what was read is archived, never padded), `limit_hit` (`scan`, `files`, `bytes` or null), `failed` (null, or why

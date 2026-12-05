@@ -125,7 +125,16 @@ def restrict(marker, patterns):
         return any(matches(p, path) for p in patterns)
 
     listed = [e for e in marker.get("skipped") or [] if isinstance(e, dict)]
-    skipped = [e for e in listed if any(concerns(p, str(e.get("path", ""))) for p in patterns)]
+    skipped = []
+    named = set()
+    for entry in listed:
+        path = str(entry.get("path", ""))
+        if not any(concerns(p, path) for p in patterns):
+            continue
+        if path.rstrip("/") in named:
+            continue  # a link named as a file and as a place: one skipped object of these patterns
+        named.add(path.rstrip("/"))
+        skipped.append(entry)
     unnamed = max(int(marker.get("skipped_total") or 0) - len(listed), 0)
     changed = [p for p in marker.get("changed") or [] if not str(p).startswith("repo/") or ours(str(p))]
     per_pattern = {p: n for p, n in (marker.get("matched_per_pattern") or {}).items() if p in patterns}

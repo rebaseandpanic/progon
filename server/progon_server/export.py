@@ -27,6 +27,9 @@ O_COPY = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
 CHUNK = 1024 * 1024
 SKIPPED_LISTED = 1000  # skipped entries named in the marker; `skipped_total` counts them all
 MATCH_CACHE = 4096  # entries kept by each of the matchers' caches
+# 2: a skipped place below which a pattern could match (a directory not opened, a link where one could be) is named
+# with a final `/`; a marker without `format` names an unreadable directory as a file and no such link at all
+MARKER_FORMAT = 2
 
 
 @dataclass(frozen=True)
@@ -204,10 +207,12 @@ class Export:
                     self._descend(dir_fd, here, staging_fd)
                 continue
             matching = self._matching(here)
+            if is_link and any(p not in matching and may_hold(s, here) for p, s in zip(self.patterns, self.split)):
+                # a link where a directory with matches of a pattern could be: not followed, and named as such a
+                # place; when another pattern matches the link itself (`logs` and `logs/*.log`) it is named once more,
+                # as a file, for that one (a pattern that matches it, `**`, has its skip in the file's entry)
+                self.skip(_path(here) + "/", "symlink")
             if not matching:
-                if is_link and any(may_hold(s, here) for s in self.split):
-                    # a link where a directory with matches could be: not followed, and named as such a place
-                    self.skip(_path(here) + "/", "symlink")
                 continue
             for pattern in matching:
                 self.matched[pattern] += 1
@@ -289,6 +294,7 @@ class Export:
         files exported, what was skipped and why, the files (declared ones, and results/ ones as `results/...`)
         that changed while they were read, the limit reached, and why step 1 failed (null when it did not)."""
         return {
+            "format": MARKER_FORMAT,
             "declared": self.patterns,
             "matched_per_pattern": dict(self.matched),
             "unmatched": [p for p in self.patterns if not self.matched[p]],

@@ -28,10 +28,13 @@ PASS = [{"Action": "pass", "Package": "p", "Test": "TestA", "Elapsed": 0}]
 
 
 def marker(declared, skipped=(), changed=(), unmatched=(), **extra):
-    value = {"declared": list(declared), "matched_per_pattern": {p: 0 if p in unmatched else 1 for p in declared},
+    """export.json of a server of `format` 2 (format=None: of one before it, which writes no `format`)."""
+    value = {"format": 2, "declared": list(declared), "matched_per_pattern": {p: 0 if p in unmatched else 1 for p in declared},
              "unmatched": list(unmatched), "exported": 1, "skipped": list(skipped), "skipped_total": len(skipped),
              "changed": list(changed), "limit_hit": None, "failed": None}
     value.update(extra)
+    if value["format"] is None:
+        del value["format"]
     return value
 
 
@@ -304,11 +307,25 @@ class FilesFlowTest(FilesFlowCase):
                 self.assertIn("files incomplete: %s%s" % (reason, named), self.summary())
 
     def test_a_skipped_entry_no_match_lies_below_is_not_the_profile_s(self):
-        _, _, report = self.run_files(results({"app/sub/usage-a.txt": b"a\n"}, marker(
-            SENT, skipped=[{"path": "repo/other/", "reason": "symlink"}, {"path": "repo/app/x.bin", "reason": "hard link"},
-                           {"path": "repo/apple",
-                                                                          "reason": "symlink"}])))
-        self.assertEqual((report["meta"]["files"]["incomplete"], report["meta"]["files"]["skipped"]), (None, []))
+        for format_ in (2,):  # a plain skipped file is its own pattern's only
+            with self.subTest(format=format_):
+                self.setUp()
+                _, _, report = self.run_files(results({"app/sub/usage-a.txt": b"a\n"}, marker(
+                    SENT, format=format_, skipped=[
+                        {"path": "repo/other/", "reason": "symlink"}, {"path": "repo/app/x.bin", "reason": "hard link"},
+                        {"path": "repo/apple", "reason": "symlink"}, {"path": "repo/app/y.bin", "reason": "netrc"}])))
+                self.assertEqual((report["meta"]["files"]["incomplete"], report["meta"]["files"]["skipped"]),
+                                 (None, []))
+
+    def test_a_link_named_as_a_file_and_as_a_place_is_one_skip_of_each_subset(self):
+        both = ["repo/app/logs", "repo/app/logs/*.log"]
+        link = [{"path": "repo/app/logs", "reason": "symlink"}, {"path": "repo/app/logs/", "reason": "symlink"}]
+        export_marker = marker(both + ["repo/app/other/*.txt"], skipped=link)
+        for patterns, expected in ((both, link[:1]), (both[:1], link[:1]), (both[1:], link[1:]),
+                                   (["repo/app/other/*.txt"], [])):
+            with self.subTest(patterns=patterns):
+                view = files.restrict(export_marker, patterns)
+                self.assertEqual((view["skipped"], view["skipped_total"]), (expected, len(expected)))
 
     def own_files_directory(self, keep):
         _, code, report = self.run_files(self.archive(own={"go/files/mine.txt": b"mine"}), keep=keep)
