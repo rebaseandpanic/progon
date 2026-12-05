@@ -79,14 +79,16 @@ tests does.
 3. The base alone, when no identity variable is taken. This is the owner earlier
    clients gave for the same config and environment.
 
-`run.owner`, when the file has it, must be a non-empty string for the config to
-load at all, also when `PROGON_OWNER` is set. What a source not taken escapes is
-the usability check below.
+Loading the config comes first and does not depend on `PROGON_OWNER`: `run.owner`,
+when the file has it, must be a non-empty string, and `run.owner_env` must be a
+valid list (below), else the config does not load (exit 64). What a source not
+taken escapes is only the usability check below, and the identity values are
+read only when the owner is built from a base.
 
 | Source | empty | usable | not usable |
 |---|---|---|---|
-| `PROGON_OWNER` | as if unset: the next source | the owner as it is; `run.owner` and the identity are neither used nor checked | the run is refused (exit 64) |
-| `run.owner` (no `PROGON_OWNER`) | the config does not load (exit 64) | the base | the run is refused (exit 64) |
+| `PROGON_OWNER` | as if unset: the next source | the owner as it is; `run.owner` is not used or checked for usability, and no identity value is read | the run is refused (exit 64) |
+| `run.owner` (no `PROGON_OWNER`) | the config does not load (exit 64), also when `PROGON_OWNER` is set | the base | the run is refused (exit 64) |
 | `<user>@<hostname>` (neither) | no user name: `cannot determine the run owner: set PROGON_OWNER or run.owner` (exit 64) | the base | the run is refused (exit 64) |
 
 **Usable** is the client's rule: 1 to 128 characters (code points),
