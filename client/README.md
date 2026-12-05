@@ -126,7 +126,8 @@ or left for the next command, nothing when there is none; stdout (a `--json` doc
    run's tasks waited for a core P% of the time below its own CPU limit, the VM's Q%` or `cpu: the run's
    tasks waited for a core P% of the time below its own CPU limit (the VM's: Q%)`; `show --infra` always
    has the runner's CPU ([docs/model.md](docs/model.md)). A kind with `files` has the line `files: N in
-   <dir>: <first files>` (`results/<adapter>/files`, kept by a green run too), and one line each for files that did
+   <dir>: <first files>` (`results/<adapter>/files`, or `files/` of the run directory when the run wrote that
+   directory itself; kept by a green run too), and one line each for files that did
    not arrive whole, patterns that matched nothing, or a server that takes no declared exports
    ([docs/profiles.md](docs/profiles.md), "Project files").
 3. **Details on request**: `progon show <run> <test>` prints the assertion

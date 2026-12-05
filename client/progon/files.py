@@ -5,7 +5,8 @@ The patterns are relative to the workdir. They go to progon-server with the adap
 fetched, so they come however the runner ended (its end, a stop, a timeout, a kill), and it reads with its own
 guards: no link is followed, nothing outside `repo/` is reached, a hard link or a `.netrc` is never taken, and one
 export takes at most 100 000 files and 256 MiB. The client copies the files that match into
-`results/<adapter>/files/<path in the workdir>` and records them in `meta.files` (docs/model.md).
+`results/<adapter>/files/<path in the workdir>`, or into `files/` of the run directory, beside `results/`, when the
+run wrote `results/<adapter>/files` itself, and records them in `meta.files` (docs/model.md).
 """
 
 import filecmp
@@ -145,10 +146,11 @@ def new_meta(declared, server_unsupported=False):
 
 def collect(meta, results, adapter_name, workdir, marker, incomplete, snapshot):
     """Copy the exported files that match the profile's patterns from `results/.progon-export/repo/` into
-    `results/<adapter>/files/`, and fill `meta`. `marker`: the server's export.json restricted to these patterns (None
+    `results/<adapter>/files/` (into `files/` beside `results/` when the run wrote that directory itself, `meta`
+    names it in `not_placed`), and fill `meta`. `marker`: the server's export.json restricted to these patterns (None
     when it was not in the archive); `incomplete`: why the files did not all arrive whole, or None; `snapshot`: the
     local copy of the run's repo/, to tell a file the run left as the snapshot had it. Reads and writes only below
-    `results`, never through a link."""
+    the run directory (`results` and `files/` beside it), never through a link."""
     results = Path(results)
     prefix = workdir_prefix(workdir)
     meta["incomplete"] = incomplete

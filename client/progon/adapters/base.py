@@ -113,8 +113,8 @@ class Export:
         return any(matches(p, "repo/" + path) for p in declared if isinstance(p, str))
 
     def listed(self, directory, pattern):
-        """The adapter's own exported files below repo/`directory` whose names match `pattern` (Path.rglob), as paths
-        relative to repo/, sorted; [] without the marker."""
+        """The adapter's own exported files below repo/`directory` whose names match `pattern` (Path.rglob), as Paths
+        under the export's root (its local copy of repo/), sorted; [] without the marker."""
         if not self.sent or self.marker is None or self.root is None:
             return []
         root = Path(self.root)
