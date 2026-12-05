@@ -3477,6 +3477,19 @@ class MutmutOwnMetaTest(MutmutMetaCase):
         self.assertNotIn("x" * 200, note)
         self.assertNotIn("\x1b", note)
 
+    def test_a_directory_not_read_that_holds_a_meta_of_mutmut_s_leaves_the_plan_unknown(self):
+        # format 2 of the export's marker names a directory it did not read with a final `/`
+        sources = self.SOURCES + ["other/lib.py"]
+        for directory, plan in (("repo/mutants/other/", None), ("repo/mutants/", None),
+                                ("repo/mutants/tests/", 36), ("repo/mutants/oth/", 36)):
+            with self.subTest(directory=directory):
+                marker = {"skipped": [{"path": directory, "reason": "unreadable: Permission denied"}],
+                          "skipped_total": 1}
+                mutation = self.collect(*self.with_copied_fixtures(*self.run_dir(sources=sources, marker=marker)))
+                self.assertEqual(mutation["plan_size"], plan)
+                if plan is None:
+                    self.assertIn("1 declared file(s) skipped", mutation["incomplete_reason"])
+
     def test_a_list_that_changed_while_read_is_not_known(self):
         report, export = self.run_dir(sources=self.SOURCES, marker={"changed": ["results/mutmut/mutmut-sources.json"]})
         mutation = self.collect(*self.with_copied_fixtures(report, export))

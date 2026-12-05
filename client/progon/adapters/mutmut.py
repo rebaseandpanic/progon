@@ -765,8 +765,10 @@ def _only_others_hurt(export, sources, under):
         return False
     if (marker.get("skipped_total") or 0) > len(marker.get("skipped") or []):
         return False
-    own = {"repo/%s%s.meta" % (under, source) for source in sources}
-    return not (own & export.not_whole())
+    own = ["repo/%s%s.meta" % (under, source) for source in sources]
+    # a path ending in `/` is a directory not read (unreadable, or a link not followed): every file under it is lost
+    return not any(path == lost or (lost.endswith("/") and path.startswith(lost))
+                   for lost in export.not_whole() for path in own)
 
 
 def bind_signal(mutant, code):
