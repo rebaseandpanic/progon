@@ -552,6 +552,7 @@ class CommandsTest(unittest.TestCase):
         self.assertEqual(self.err, "")
         self.assertEqual([n for n in environ.read if n in IDENTITY + ("P75_A",)], [])
 
+    @unittest.skipUnless(shutil.which("sh"), "sh is not installed in this environment")
     def test_the_env_script_is_no_source_of_the_identity(self):
         # row 21: vm.env_script is out of scope
         (self.directory / "repo").mkdir()
@@ -565,9 +566,12 @@ class CommandsTest(unittest.TestCase):
             return stop_at_prepare()
 
         with self.source(run='owner = "team"\n'), mock.patch.dict(os.environ, {"PROGON_ENV_SCRIPT": str(script)}), \
-                mock.patch("progon.orchestrate.prepare", side_effect=prepare):
+                mock.patch("progon.orchestrate.prepare", side_effect=prepare), \
+                mock.patch("progon.server.SshTransport", return_value=self.fake) as transport:
             self.main(["demo", "unit"])
-        self.assertEqual([c for _, c in self.fake.commands], ["hello", "hello"])  # through the env script's ssh
+        self.assertEqual([c for _, c in self.fake.commands], ["hello", "hello"])
+        # the env script did run: its variable is in the environment of ssh, and not in the owner
+        self.assertEqual(transport.call_args.args[0].get("CODEX_THREAD_ID"), "p75envscript")
         self.assertEqual(owners, ["team"])
 
     def test_a_client_an_older_one_executed_again_says_each_variable_once(self):
