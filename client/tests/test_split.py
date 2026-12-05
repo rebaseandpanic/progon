@@ -158,7 +158,7 @@ class GroupResultTest(unittest.TestCase):
         self.runs = temp_dir(self)
         self.info = {"group_id": "demo-mutation-1", "project": "demo", "kind": "mutation", "parts": []}
 
-    def add_part(self, state, stages=(), mutants=None, notes=None, warnings=None, image=None, tool=None):
+    def add_part(self, state, stages=(), mutants=None, notes=None, warnings=None, image=None, tool=None, files=None):
         number = len(self.info["parts"]) + 1
         run_id = "demo-mutation-1-p%d" % number
         run_dir = self.runs / run_id
@@ -173,6 +173,8 @@ class GroupResultTest(unittest.TestCase):
                 report["meta"]["image"] = dict(image)
             if tool:
                 report["meta"]["tool"] = {"name": "gomutants", "version": tool}
+            if files:
+                report["meta"]["files"] = files
             report["mutation"] = None if mutants is None else {"tool": "gomutants", "mutants": mutants}
             if notes:
                 report["mutation"]["notes"] = list(notes)
@@ -219,6 +221,17 @@ class GroupResultTest(unittest.TestCase):
         self.assertEqual([l for l in self.summary()[0] if "tool: " in l],
                          ["part 1: tool: gomutants v0.7.4", "part 2: tool: gomutants v0.7.4",
                           "part 3: tool: gomutants v0.7.5"])
+
+    def test_each_part_s_declared_files(self):
+        from progon import files
+        placed = dict(files.new_meta(["logs/*.log"]), total=1, dir="/runs/p1/results/gomutants/files",
+                      files=[{"path": "logs/a.log", "bytes": 2, "snapshot": False}])
+        self.add_part({"status": "finished", "exit": 0}, mutants=[mutant("Killed", 1)], files=placed)
+        self.add_part({"status": "finished", "exit": 0}, mutants=[mutant("Killed", 2)],
+                      files=dict(files.new_meta(["logs/*.log"]), unmatched=["logs/*.log"]))
+        lines = self.summary()[0]
+        self.assertIn("part 1: files: 1 in /runs/p1/results/gomutants/files: logs/a.log", lines)
+        self.assertIn("part 2: files: 1 pattern(s) matched nothing: logs/*.log", lines)
 
     def test_the_image_the_parts_ran_on(self):
         image = {"reference": "golang:1.27", "id": "sha256:" + "a" * 64, "digest": "golang@sha256:" + "b" * 64,

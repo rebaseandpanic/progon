@@ -187,6 +187,11 @@ def summary_lines(group, parts):
         lines.append(tools[0][1])
     else:
         lines += ["part %d: %s" % (number, text) for number, text in tools]
+    # each part's declared files (the profile's `files`): its own directory, so per part
+    from .files import summary_lines as files_lines
+    for part in parts:
+        lines += ["part %d: %s" % (part.number, line)
+                  for line in files_lines((part.report or {}).get("meta", {}).get("files"))]
     for part in parts:
         lines += ["WARNING: part %d: %s" % (part.number, warning)
                   for warning in ((part.report or {}).get("meta", {}).get("warnings") or [])]
