@@ -786,7 +786,19 @@ class OwnerAfterTheRunTest(unittest.TestCase):
         self.assertEqual((prepared["status"], prepared["owner"]), ("prepared", self.OWNER))
         os.environ["PROGON_OWNER"] = self.OTHER  # the run and `status` see another owner than the one prepared
         self.finish_green(run_dir)
-        self.assertEqual(self.status(run_dir.name)["owner"], self.OWNER)
+        document = self.status(run_dir.name)
+        self.assertEqual(document["owner"], self.OWNER)
+        self.assertEqual((document["status"], document["exit"], document["run_id"]), ("finished", 0, run_dir.name))
+
+    def test_the_status_of_a_run_whose_supervisor_is_gone_is_the_one_progon_works_out(self):
+        # client/README.md: a run that says running without its supervisor is `lost`; the state keeps what it wrote
+        from progon import orchestrate
+        run_dir = orchestrate.prepare(self.config(), *self.unit(), {})
+        store.update_state(run_dir, status="running")  # no supervisor pid: none is alive
+        document = self.status(run_dir.name)
+        self.assertEqual(document["status"].split(" ")[0], "lost")
+        self.assertEqual((document["owner"], document["run_id"]), (self.OWNER, run_dir.name))
+        self.assertEqual(store.read_json(run_dir / "state.json")["status"], "running")
 
     def test_each_part_of_a_group_shows_the_owner_of_its_own_state(self):
         from progon import group
