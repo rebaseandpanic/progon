@@ -1039,9 +1039,10 @@ def _group_status(config, group_dir, as_json):
     parts = group.parts_of(config, info)
     finished = all(p.done for p in parts)
     if as_json:
-        rows = group.part_rows(parts)
+        rows = group.part_rows(parts)  # shared with `show --json`, which shows no owner
         for row, part in zip(rows, parts):
             row["live"] = None if part.done else part.live() or None
+            row["owner"] = part.state.get("owner")  # each part's own state; null for an earlier client's part
         status = ("finished" if finished else "unknown" if any(p.status == "unknown" for p in parts)
                   else "running")  # as the text: a part progon cannot follow is not running as far as it knows
         _emit(json.dumps({"group_id": info["group_id"], "status": status,
@@ -1151,7 +1152,8 @@ def cmd_status(config, args):
         status = ("unknown: %s" % _unidentified(run_dir) if store.unidentified(state)
                   else "lost (supervisor not running; see %s)" % (run_dir / "progress.log"))
     if as_json:
-        _emit(json.dumps(dict(state, status=status, run_id=run_dir.name), indent=1))
+        # `owner` always: null for a run an earlier client prepared, which kept none
+        _emit(json.dumps(dict(state, status=status, run_id=run_dir.name, owner=state.get("owner")), indent=1))
         return 0
     _emit("run %s: %s%s" % (run_dir.name, status, _where_text(state)))
     if state.get("status") == "finished":

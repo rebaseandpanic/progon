@@ -27,7 +27,7 @@ adds more session id variables (names only, never a credential, none starting wi
 before adding it):
 [configuration.md](configuration.md#the-run-owner). Each identity variable with a non-empty value the owner
 rejects is one warning line on stderr per run command (its name and reason, never the value); an empty one
-is skipped silently.
+is skipped silently. A run's owner is `owner` in `progon status <run> --json` (in each part's row of a group's).
 
 ## Steps
 

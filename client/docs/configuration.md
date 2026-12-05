@@ -169,9 +169,17 @@ session ids, not credentials:
 | the Docker label `progon.owner` | on containers, networks and volumes, until the grant is cleaned up; on an image, as long as the image lives: the cleanup removes the grant's tags and its untagged images without force, so an image another tag or digest holds, or one whose removal the daemon refuses, keeps the label after the cleanup; with the broker enabled the run's code sees the label in list/inspect answers on its grant's objects |
 | the local `run.json` | until the cleanup of a green run without `--keep` removes it (the run directory with its summary stays); after a failure or with `--keep`, with the directory, as long as the user keeps it |
 | the local debt record | until the grant is released, or the VM confirms it is already released, expired or unknown; it may outlive the grant's expiry until the VM confirms its end |
+| the local state of the run (`state.json`, shown by `progon status --json`) | as long as the user keeps the run directory; anyone who can read `run.home` can read it |
 
 The identity values reach neither the run container's environment nor the
 diagnostics.
+
+**Where to see a run's owner.** `progon status <run> --json` (a part's id too)
+has `owner`, the owner the run was prepared with, also after the cleanup of a
+green run and for a part cancelled before it reached a VM; it is `null` for a run
+an earlier client prepared. `progon status <group> --json` (and `last` when it
+names the group) has it in each part's row. The text of `progon status`, `show`
+and `show --json`, and `list` do not show it.
 
 `PROGON_TRACEBACK=1` is for reporting a bug in progon: an unexpected error, which
 progon otherwise prints as one line `progon: internal error: <type>: <message>` with

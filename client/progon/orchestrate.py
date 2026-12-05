@@ -176,7 +176,8 @@ def prepare(config, profile, adapter, selection, run_options, run_id=None, group
             plan["context"] = run_context(profile, adapter, selection, group)
             store.write_json(run_dir / SNAPSHOT_FILES, snapshot_files)
         store.write_json(run_dir / "plan.json", plan)
-        store.update_state(run_dir, status="prepared")
+        # the owner the run asks with, kept in the state the cleanup leaves: `status --json` shows it after the run
+        store.update_state(run_dir, status="prepared", owner=spec["owner"])
         return run_dir
     except BaseException:
         store.remove_tree(run_dir / "src")

@@ -221,6 +221,9 @@ survivors"). `progon wait <run>` blocks until the summary;
 `progon wait <id> <id>...` or `progon wait --all` prints each summary as its run
 ends and exits with the worst code: several background runs are waited for with
 this one command, never with a polling loop of the agent's own.
+`progon status <run> --json` is the run's state with its `owner`, the grant owner it was prepared with (kept after
+the cleanup of a green run; `null` for a run an earlier client prepared); `progon status <group> --json` has it in
+each part's row. The text of `status`, `show` (also `--json`) and `list` do not show it.
 
 **Targets are checked before the run.** A mutation target that matches nothing in the snapshot
 (a wrong path, a file outside `workdir`, a file the profile's `exclude` keeps out, a pattern that
