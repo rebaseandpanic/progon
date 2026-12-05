@@ -82,6 +82,32 @@ class NetworkTest(unittest.TestCase):
                 events = [e["kind"] for e in site.stored(grant)["events"]]
                 self.assertEqual("network_ipv6_unavailable" in events, not told)
 
+    def test_a_container_made_with_ipv6_is_started_as_made_after_the_route_went_away(self):
+        # the first start made the container with IPv6 and lost its answer; the route went away before the next:
+        # that start takes the same container, and the grant and its log say what the container was told
+        from progon_server.errors import ProgonError
+        site = Site(self, IPV6_TOML)
+        grant = site.grant()
+        made = site.docker.create_run_container
+        lost = []
+
+        def create_then_lose_the_answer(args):
+            lost.append(made(args))
+            site.docker.create_run_container = made
+            raise ProgonError("docker_unavailable", "the daemon's socket closed before the answer")
+        site.docker.create_run_container = create_then_lose_the_answer
+        self.assertEqual(site.start(grant, network="grant")[0], 12)
+        site.ipv6_route = False
+        result = site.ok(site.start(grant, network="grant"))
+        self.assertEqual((result["container_id"], result["replayed"], len(site.docker.created)), (lost[0], True, 1))
+        self.assertIn(ENV, site.docker.containers[lost[0]]["Config"]["Env"])  # what the container runs with
+        stored = site.stored(grant)
+        self.assertIs(stored["network_ipv6"], True)
+        messages = [e["message"] for e in stored["events"] if e["kind"] == "network_ipv6_unavailable"]
+        self.assertEqual(len(messages), 1)
+        self.assertIn("is told IPv6", messages[0])
+        self.assertNotIn("not told", messages[0])
+
     def test_a_replayed_acquire_names_each_feature_on_its_own(self):
         for toml, route, ipv6 in ((IPV6_TOML, True, True), (IPV6_TOML, False, False), (SERVER_TOML, True, False)):
             with self.subTest(ipv6_key=toml is IPV6_TOML, route=route):

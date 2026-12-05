@@ -780,12 +780,23 @@ def _ensure_network(ctx, grant):
         if found.get(grants.LABEL_GRANT) != grant["grant_id"] or found.get(grants.LABEL_OWNER) != grant["owner"]:
             raise ProgonError("ownership_mismatch", "grant network exists with foreign labels", {"network": name})
         ident = info.get("Id") or name
-        # made by an earlier start of this grant; the run is told IPv6 only while the host still has its route
-        grant["network_ipv6"] = bool(info.get("EnableIPv6")) and network_ipv6(ctx) == "on"
-        if info.get("EnableIPv6") and not grant["network_ipv6"]:
-            grants.record(ctx, grant, "network_ipv6_unavailable",
-                          "the grant network has IPv6, but the host has no IPv6 default route or run_network_ipv6 "
-                          "is off now: the run is not told IPv6")
+        made = _run_container_info(ctx, grant)
+        if made is not None:
+            # the run container an earlier start made (its create got no answer) is started as it was made: what it
+            # was told is what the grant says, whatever the host's route is now
+            grant["network_ipv6"] = IPV6_ENV + "=1" in ((made.get("Config") or {}).get("Env") or [])
+            if grant["network_ipv6"] and network_ipv6(ctx) != "on":
+                grants.record(ctx, grant, "network_ipv6_unavailable",
+                              "the host has no IPv6 default route or run_network_ipv6 is off now, but the run "
+                              "container an earlier start made is told IPv6 (%s=1): it is started as it was made"
+                              % IPV6_ENV)
+        else:
+            # made by an earlier start of this grant; the run is told IPv6 only while the host still has its route
+            grant["network_ipv6"] = bool(info.get("EnableIPv6")) and network_ipv6(ctx) == "on"
+            if info.get("EnableIPv6") and not grant["network_ipv6"]:
+                grants.record(ctx, grant, "network_ipv6_unavailable",
+                              "the grant network has IPv6, but the host has no IPv6 default route or "
+                              "run_network_ipv6 is off now: the run is not told IPv6")
     else:
         mode = network_ipv6(ctx)
         if mode == "unavailable":
@@ -824,6 +835,13 @@ def _start_broker(ctx, snapshot, spec):
 
 def _existing_run_container(ctx, grant):
     """The run container of an interrupted earlier start, if it carries our labels."""
+    info = _run_container_info(ctx, grant)
+    return None if info is None else info["Id"]
+
+
+def _run_container_info(ctx, grant):
+    """`docker inspect` of the grant's run container by its name, None when there is none; one of another grant or
+    owner under that name is ownership_mismatch."""
     name = store.name_prefix(grant["grant_id"]) + RUN_SUFFIX
     info = ctx.docker.inspect_container(name)
     if info is None:
@@ -831,7 +849,7 @@ def _existing_run_container(ctx, grant):
     found = (info.get("Config") or {}).get("Labels") or {}
     if found.get(grants.LABEL_GRANT) != grant["grant_id"] or found.get(grants.LABEL_OWNER) != grant["owner"]:
         raise ProgonError("ownership_mismatch", "run container name is taken by a foreign container", {"name": name})
-    return info["Id"]
+    return info
 
 
 def container_arguments(ctx, grant, spec, image_info, tools, buildkit_address=None):

@@ -177,12 +177,15 @@ class FakeDocker:
         self.created.append(list(args))
         options = {}
         labels = {}
+        env = []
         index = 0
         while index < len(args) and args[index].startswith("--"):
             flag, value = args[index], args[index + 1]
             if flag == "--label":
                 key, _, label_value = value.partition("=")
                 labels[key] = label_value
+            elif flag == "--env":
+                env.append(value)
             else:
                 options[flag] = value
             index += 2
@@ -192,6 +195,7 @@ class FakeDocker:
         memory_mib = int(memory[:-1]) if memory.endswith("m") else int(memory) // (1024 * 1024)
         cid = self.add_container(options["--name"], labels, float(options.get("--cpus", "1")), memory_mib,
                                  status="created")
+        self.containers[cid]["Config"]["Env"] = env
         if options.get("--network", "none") != "none":
             self.containers[cid]["NetworkSettings"] = {
                 "Networks": {options["--network"]: {"IPAddress": "10.211.0.%d" % (len(self.containers) + 1)}}}

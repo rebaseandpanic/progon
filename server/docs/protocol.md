@@ -87,7 +87,8 @@ device other than `lo`); on a host without one the key changes nothing: grant ne
 names no `network_ipv6` feature, a grant that creates its network records `network_ipv6_unavailable`, and `status`
 answers `network_ipv6: "unavailable"`. A `start` that finds the grant network an earlier start of the
 grant made with IPv6 tells the run IPv6 only while the host still has the route and the key is on; otherwise it
-records `network_ipv6_unavailable`. The protocol check comes before the config is read, and
+records `network_ipv6_unavailable`. A run container an earlier start already made (its create got no answer) is
+started as it was made: the grant says what it was told, and the event says so when the route is gone. The protocol check comes before the config is read, and
 `hello` does not read it.
 
 ## 3. Protocol
