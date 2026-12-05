@@ -1617,6 +1617,337 @@ class StrykerJsChannelChoiceTest(unittest.TestCase):
         self.assertEqual(len(mutation["mutants"]), 27)
         self.assertEqual(len([n for n in mutation["notes"] if "--reporters" in n]), 1)
 
+    def test_the_profile_s_config_is_the_only_one_read_and_each_config_name_is_checked_again(self):
+        from progon.adapters.stryker_js import CONFIG_NAMES
+        from progon.adapters.stryker_net import posix_cksum
+        files = {"custom.json": '{"eventReporter": {"baseDir": "c/events"}}',
+                 "stryker.conf.json": '{"eventReporter": {"baseDir": "d/events"}}'}
+        events, paths = self.decide(files, config="custom.json")
+        self.assertEqual((events["refused"], events["dir"], paths), (None, "c/events", ["repo/c/events/*.json"]))
+        self.assertEqual(events["configs"], {"custom.json": "%d %d" % posix_cksum(files["custom.json"].encode())})
+        events, _ = self.decide({"stryker.conf.json": "{}"})  # no baseDir: StrykerJS's default
+        self.assertEqual((events["refused"], events["dir"]), (None, "reports/mutation/events"))
+        self.assertEqual(events["configs"], {name: "%d %d" % posix_cksum(b"{}") if name == "stryker.conf.json"
+                                             else "absent" for name in CONFIG_NAMES})
+
+    def test_a_config_that_cannot_be_read_or_has_no_directory_turns_the_channel_off(self):
+        for text in ("{cut", '{"eventReporter": {"baseDir": 5}}', '{"eventReporter": {"baseDir": ""}}', "[1]"):
+            with self.subTest(text=text):
+                events, paths = self.decide({"stryker.conf.json": text})
+                self.assertTrue(events["refused"])
+                self.assertEqual((events["dir"], paths), (None, []))
+
+
+SJS_FILE = "/work/repo/src/a.js"
+SJS_SIGNAL = "Child process [pid 7] exited unexpectedly with exit code null (SIGKILL)"
+
+
+def sjs_planned(mutant_id, line=0, column=0, plan="Run", **fields):
+    """An entry of StrykerJS's plan event: its places are 0-based."""
+    return {"plan": plan, "mutant": dict({
+        "fileName": SJS_FILE, "id": mutant_id, "mutatorName": "M", "replacement": "r",
+        "location": {"start": {"line": line, "column": column}, "end": {"line": line, "column": column + 1}}},
+        **fields)}
+
+
+def sjs_tested(mutant_id, status, **fields):
+    """StrykerJS's event of a tested mutant: its places are 1-based."""
+    return dict({"fileName": SJS_FILE, "id": mutant_id, "status": status, "mutatorName": "M",
+                 "location": {"start": {"line": 1, "column": 1}, "end": {"line": 1, "column": 2}}}, **fields)
+
+
+def sjs_record(mutant_id, status):
+    """A record of the incremental file (a mutation-testing-elements mutant)."""
+    return {"id": mutant_id, "status": status, "mutatorName": "M", "replacement": "r",
+            "location": {"start": {"line": 1, "column": 1}, "end": {"line": 1, "column": 2}}}
+
+
+class StrykerJsEventRecordsTest(unittest.TestCase):
+    """The event-recorder's files of a run, written one by one: what each makes of the run's mutants and counts."""
+
+    def run_dir(self, events, records=None, marker=None, sent=True, root=True):
+        """results/stryker-js of a run whose events are `events` ((kind, document or raw text), numbered in order;
+        a kind of None is a file name of its own), and the incremental file of `records` it wrote."""
+        from progon.adapters.base import Export
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        out = directory / "results" / "stryker-js"
+        out.mkdir(parents=True)
+        (out / "stryker-js-version.txt").write_text("10.1.1\n")
+        (out / "progon-channel.txt").write_text("enabled\n")
+        repo = directory / "results" / ".progon-export" / "repo"
+        folder = repo / "reports" / "mutation" / "events"
+        folder.mkdir(parents=True)
+        number = 0
+        for kind, document in events:
+            if kind is None:
+                name = document[0]
+                document = document[1]
+            else:
+                name = "%05d-%s.json" % (number, kind)
+                number += 1
+            (folder / name).write_text(document if isinstance(document, str) else json.dumps(document))
+        if records is not None:
+            state = out.parent / "progon" / "state"
+            state.mkdir(parents=True)
+            (state / "stryker-incremental.json").write_text(json.dumps(
+                {"files": {"src/a.js": {"language": "javascript", "source": "x\n", "mutants": records}}}))
+        base = {"declared": ["repo/reports/mutation/events/*.json"], "exported": 1, "skipped": [], "changed": [],
+                "limit_hit": None, "failed": None}
+        export = Export(sent=sent, root=repo if root else None,
+                        marker=None if marker is False else dict(base, **(marker or {})))
+        return out, export
+
+    def collect(self, out, export, baseline=False):
+        return StrykerJsAdapter().collect(out, {}, dict(SJS_SELECTION, baseline=baseline), export)[2]
+
+    @staticmethod
+    def found(mutation):
+        return {m["id"]: (m["status"], m.get("pendingReason")) for m in mutation["mutants"]}
+
+    def test_each_planned_and_tested_record_and_its_count(self):
+        plan = [sjs_planned("1"), sjs_planned("2"), sjs_planned("3", plan="EarlyResult", status="Ignored"),
+                sjs_planned("4"), sjs_planned("5", line=4, column=2),
+                {"plan": "Run", "mutant": {"fileName": "src/a.js", "id": "6", "location": {}}},
+                sjs_planned("7"), sjs_planned("8"),
+                {"plan": "Run", "mutant": {}}, 5, {"plan": "Run", "mutant": "x"}, sjs_planned("", status="Ignored"),
+                sjs_planned(True), sjs_planned(1.5),
+                {"plan": "Run", "mutant": dict(sjs_planned("10")["mutant"], location={"start": {}, "end": 5})}]
+        out, export = self.run_dir([
+            ("onDryRunCompleted", {}), ("onMutationTestingPlanReady", {"mutantPlans": plan}),
+            ("onMutantTested", sjs_tested("1", "Killed")), ("onMutantTested", sjs_tested("1", "Killed")),
+            ("onMutantTested", sjs_tested("2", "Survived")),
+            ("onMutantTested", sjs_tested("2", "Killed", fileName="/work/repo/src/b.js")),  # another file's
+            ("onMutantTested", {"status": "Killed"}),  # of no mutant
+            ("onMutantTested", sjs_tested("7", "Killed", replacement=5)),  # not of StrykerJS's shape
+            ("onMutantTested", sjs_tested("4", "Killed")), ("onMutantTested", sjs_tested("4", "Survived")),
+            ("onMutantTested", sjs_tested("x", "Killed")),  # not in the plan
+            ("onMutantTested", '{"id": "5", "status": '), ("onMutantTested", "{cut"),
+            ("onMutantTested", sjs_tested("8", "Pending")),
+            (None, ("00015-onAllMutantsTested.json", {}))])  # 00014 is missing
+        mutation = self.collect(out, export)
+        lost = ("Pending", "result lost")
+        self.assertEqual(self.found(mutation), {"1": ("Killed", None), "2": ("Survived", None), "3": ("Ignored", None),
+                                                "4": lost, "5": lost, "6": lost, "7": lost, "8": lost})
+        # 7 planned records not read (6 of them of the plan: not Ignored), 2 results of no mutant or of a shape not
+        # read, a result of another file, a disputed result, a tested mutant not planned, a gap
+        self.assertEqual((mutation["unreadable"], mutation["unlisted"], mutation["plan_size"]), (14, 6, 13))
+        self.assertEqual((mutation["completeness"], mutation["unbound_signal"]), ("partial", False))
+        by_id = {m["id"]: m for m in mutation["mutants"]}
+        self.assertEqual({k: "incomplete" in by_id[k]["statusReason"] for k in "45678"},
+                         {"4": True, "5": True, "6": False, "7": True, "8": False})
+        self.assertEqual((by_id["1"]["location"]["start"], by_id["5"]["location"]["start"],
+                          by_id["6"]["location"]["start"]), ({"line": 1, "column": 1}, {"line": 5, "column": 3},
+                                                             {"line": 0}))
+        self.assertEqual({m["file"] for m in mutation["mutants"]}, {"src/a.js"})
+        self.assertEqual((by_id["1"]["mutatorName"], by_id["6"]["mutatorName"]), ("M", "?"))
+
+    def test_a_whole_plan_is_complete_unless_a_mutant_is_pending_or_a_declared_file_is_missing(self):
+        def events(*ids):
+            return ([(None, ("-notes.json", {})), ("onDryRunCompleted", {}),
+                     ("onMutationTestingPlanReady", {"mutantPlans": [sjs_planned(i) for i in ids]})]
+                    + [("onMutantTested", sjs_tested("1", "Killed"))])
+        mutation = self.collect(*self.run_dir(events("1")))
+        self.assertEqual((mutation["completeness"], mutation["plan_size"], mutation["unreadable"], self.found(mutation)),
+                         ("complete", 1, 0, {"1": ("Killed", None)}))
+        mutation = self.collect(*self.run_dir(events("1", "2")))
+        self.assertEqual((mutation["completeness"], mutation["unreadable"]), ("partial", 0))
+        mutation = self.collect(*self.run_dir(events("1"), marker={"skipped": ["repo/x"]}))
+        self.assertEqual(mutation["completeness"], "partial")
+
+    def test_events_are_read_only_from_a_whole_export_of_a_channel_that_did_not_change(self):
+        events = [("onDryRunCompleted", {}), ("onMutationTestingPlanReady", {"mutantPlans": [sjs_planned("1")]}),
+                  ("onMutantTested", sjs_tested("1", "Killed"))]
+        for case in (dict(sent=False), dict(root=False), dict(marker=False),
+                     dict(marker={"changed": ["results/stryker-js/progon-channel.txt"]})):
+            with self.subTest(case=case):
+                self.assertIsNone(self.collect(*self.run_dir(events, **case)))
+
+    def test_a_plan_event_that_cannot_be_read_or_holds_no_plan_is_one_record(self):
+        for plan in ('{"mutantPlans": [{"mutant": {"id": "1"', {"mutantPlans": 5}, []):
+            with self.subTest(plan=plan):
+                mutation = self.collect(*self.run_dir([("onDryRunCompleted", {}), ("onMutationTestingPlanReady", plan),
+                                                       ("onMutantTested", sjs_tested("1", "Killed"))]))
+                self.assertEqual((mutation["unreadable"], mutation["plan_size"], self.found(mutation)),
+                                 (1, None, {"1": ("Killed", None)}))
+
+    def test_without_the_plan_events_settle_the_incremental_records_one_mutant_at_a_time(self):
+        out, export = self.run_dir([
+            ("onDryRunCompleted", {}),
+            ("onMutantTested", sjs_tested("3", "Killed")),  # its other event is cut: not taken
+            ("onMutantTested", sjs_tested("2", "Killed")),
+            ("onMutantTested", sjs_tested("2", "Killed", fileName="/work/repo/src/b.js")),
+            ("onMutantTested", sjs_tested("2", "Survived", statusReason=SJS_SIGNAL)),
+            ("onMutantTested", sjs_tested("4", "Killed")), ("onMutantTested", sjs_tested("4", "Survived")),
+            ("onMutantTested", sjs_tested("1", "Killed")),  # its record says Survived
+            ("onMutantTested", sjs_tested("5", "Killed")),
+            ("onMutantTested", '{"id": "3", "status": ')],
+            records=[sjs_record("2", "Killed"), sjs_record("6", "Survived"), sjs_record("1", "Survived")])
+        mutation = self.collect(out, export, baseline=True)
+        self.assertEqual(self.found(mutation), {"5": ("Killed", None), "6": ("Survived", None)})
+        # the plan's event missing, the results of 2 and of 4 disputed, the event and the record of 1
+        self.assertEqual((mutation["unreadable"], mutation["plan_size"], mutation["unbound_signal"]), (4, None, True))
+
+    def test_with_the_plan_the_incremental_records_give_the_results_whose_events_are_missing(self):
+        out, export = self.run_dir([
+            ("onDryRunCompleted", {}),
+            ("onMutationTestingPlanReady", {"mutantPlans": [sjs_planned(i) for i in "123"]}),
+            ("onMutantTested", {"status": "Killed"}), ("onMutantTested", sjs_tested("1", "Killed"))],
+            records=[sjs_record("9", "Bogus"), sjs_record("2", "Survived"), sjs_record("3", "Killed"),
+                     sjs_record("3", "Survived")])
+        mutation = self.collect(out, export, baseline=True)
+        self.assertEqual(self.found(mutation), {"1": ("Killed", None), "2": ("Survived", None),
+                                                "3": ("Pending", "result lost")})
+        # an event of no mutant, the disagreeing records of 3, the record that cannot be read
+        self.assertEqual((mutation["unreadable"], mutation["plan_size"]), (3, 3))
+        self.assertIn("names no mutant", mutation["incomplete_reason"])
+        self.assertIn("disagree", mutation["incomplete_reason"])
+
+
+class StrykerJsPiecesTest(unittest.TestCase):
+    def test_the_counter_of_one_two_or_three_fields_and_no_counter(self):
+        from progon.adapters.stryker_js import read_counter
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        counter = directory / "mutants.tsv"
+        for text, total in (("3\t9\n", 9), ("3\n", None), ("3\t\t1\n", None), ("3\t9\t1\n", 9)):
+            with self.subTest(text=text):
+                counter.write_text(text)
+                mutation = read_counter(counter, "why")
+                self.assertEqual((mutation["tool"], mutation["completeness"], mutation["done"], mutation["plan_size"],
+                                  mutation["incomplete_reason"]), ("stryker-js", "counter", 3, total, "why"))
+        mutation = read_counter(directory / "none.tsv", "why")
+        self.assertEqual((mutation["tool"], mutation["completeness"], mutation["incomplete_reason"]),
+                         ("stryker-js", "none", "why"))
+
+    def test_a_crash_s_signal_counts_only_in_stryker_s_own_words(self):
+        from progon.adapters.stryker_js import bind_signals
+        tail = ". Last part of stdout and stderr was: "
+        own = model.new_mutant("1", "a.js", "M", "RuntimeError", 1, status_reason=SJS_SIGNAL + tail + "x")
+        output = model.new_mutant("2", "a.js", "M", "RuntimeError", 1,
+                                  status_reason="boom" + tail + SJS_SIGNAL + tail + "y")
+        bind_signals({"mutants": [own, output]})
+        self.assertEqual([(m["status"], m.get("pendingReason")) for m in (own, output)],
+                         [("Pending", "signal"), ("RuntimeError", None)])
+
+    def test_a_signal_makes_a_complete_result_partial_and_nothing_else_does(self):
+        from progon.adapters.stryker_js import bind_signals
+        for status, completeness, expected in (("RuntimeError", "complete", "partial"),
+                                               ("Killed", "complete", "complete"),
+                                               ("RuntimeError", "counter", "counter")):
+            with self.subTest(status=status, completeness=completeness):
+                mutant = model.new_mutant("1", "a.js", "M", status, 1, status_reason=SJS_SIGNAL)
+                self.assertEqual(bind_signals({"mutants": [mutant], "completeness": completeness})["completeness"],
+                                 expected)
+
+    def test_the_events_directory_is_declared_under_workdir(self):
+        events = {"refused": None, "dir": "reports/mutation/events"}
+        adapter = StrykerJsAdapter()
+        self.assertEqual(adapter.export_paths(None, {"events": events, "workdir_prefix": "web/"}, None),
+                         ["repo/web/reports/mutation/events/*.json"])
+        self.assertEqual(adapter.export_paths(None, {"events": events}, None), ["repo/reports/mutation/events/*.json"])
+        self.assertEqual(adapter.export_paths(None, None, None), [])
+
+    def test_the_fragment_passes_the_profile_s_config_and_force(self):
+        adapter = StrykerJsAdapter()
+        ctx = type("C", (), {"report_dir": "/r", "exit_file": "/e", "state_dir": None, "scratch_dir": "/s"})()
+        for options, present, absent in (({"config": "s.json", "force": True}, ["run s.json --concurrency", "--force"],
+                                           []),
+                                          ({}, ["run --concurrency"], ["--force"])):
+            with self.subTest(options=options):
+                validated = adapter.validate_options(dict(options, install=""), lambda key, msg: self.fail(msg))
+                profile = type("P", (), {"options": validated, "workers": 2, "cpu": 2, "memory_mib": 4096})()
+                text = adapter.test_fragment(profile, {"targets": []}, ctx)
+                for part in present:
+                    self.assertIn(part, text)
+                for part in absent:
+                    self.assertNotIn(part, text)
+
+
+class StrykerJsDropStateTest(unittest.TestCase):
+    """The kept incremental file keeps only what the run established; nothing dropped, it stays as written."""
+
+    def drop(self, document, mutants):
+        from progon.adapters.stryker_js import INCREMENTAL
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        path = directory / INCREMENTAL
+        text = json.dumps(document, indent=2)
+        path.write_text(text)
+        state = StrykerJsAdapter().drop_unmeasured_state(INCREMENTAL, path, mutants)
+        after = path.read_text()
+        return state, (None if after == text else json.loads(after))
+
+    @staticmethod
+    def measured(mutant_id, status="Killed", file="a.js"):
+        return {"file": file, "id": mutant_id, "status": status}
+
+    def test_only_the_records_of_mutants_the_run_measured_are_kept(self):
+        from progon.adapters.base import STATE_OK
+        records = [{"id": "None", "status": "Killed"}, {"id": "1", "status": "Killed"}]
+        state, after = self.drop({"files": {"a.js": {"mutants": records}, "b.js": {"mutants": [records[1]]}}},
+                                 [self.measured("None"), self.measured("1"), self.measured("1", file="b.js")])
+        self.assertEqual((state, after), (STATE_OK, {"files": {"a.js": {"mutants": [records[1]]},
+                                                               "b.js": {"mutants": [records[1]]}}}))
+
+    def test_a_file_whose_records_are_all_kept_stays_as_written(self):
+        from progon.adapters.base import STATE_OK
+        for key in ("a.js", "/work/repo/a.js"):
+            with self.subTest(key=key):
+                self.assertEqual(self.drop({"files": {key: {"mutants": [{"id": "1", "status": "Killed"}]}}},
+                                           [self.measured("1")]), (STATE_OK, None))
+
+    def test_a_file_not_of_the_shape_keeps_nothing(self):
+        from progon.adapters.base import STATE_FAILED
+        for document in ([1], {"files": {"a.js": 5}}, {"files": []}):
+            with self.subTest(document=document):
+                self.assertEqual(self.drop(document, [self.measured("1")])[0], STATE_FAILED)
+
+
+class StrykerJsCollectTest(StrykerJsEventsCase):
+    """collect with a report that changed while read or cannot be read, and with only the incremental file left."""
+
+    def test_a_report_that_changed_while_read_is_partial_after_its_own_reason(self):
+        out, export = self.run_dir(report=True, marker={"changed": ["results/stryker-js/mutation.json"]})
+        mutation = self.collect(out, export)
+        self.assertEqual((mutation["completeness"], mutation["incomplete_reason"]),
+                         ("partial", "changed while it was read: stryker-js/mutation.json"))
+        document = json.loads((out / "mutation.json").read_text())
+        del document["files"]["src/numbers.js"]["mutants"][0]["status"]
+        (out / "mutation.json").write_text(json.dumps(document))
+        mutation = self.collect(out, export)
+        self.assertEqual((mutation["completeness"], mutation["unreadable"], mutation["incomplete_reason"]),
+                         ("partial", 1, "1 record(s) of the report cannot be read; "
+                                        "changed while it was read: stryker-js/mutation.json"))
+
+    def test_a_report_s_columns_count_utf_16_units(self):
+        out, export = self.run_dir(report=True)
+        before = {m["id"]: m for m in self.collect(out, export)["mutants"]}["0"]["_place"]["start"]
+        prefix = "/*\U0001F600*/"
+        document = prefixed(json.loads((out / "mutation.json").read_text()), "src/numbers.js", before[0], prefix,
+                            len(prefix.encode("utf-16-le")) // 2)
+        (out / "mutation.json").write_text(json.dumps(document))
+        after = {m["id"]: m for m in self.collect(out, export)["mutants"]}["0"]["_place"]["start"]
+        self.assertEqual(after, [before[0], before[1] + len(prefix)])
+
+    def test_a_report_that_cannot_be_read_leaves_the_events_and_says_so_first(self):
+        out, export = self.run_dir()
+        (out / "mutation.json").write_text("{cut")
+        mutation = self.collect(out, export)
+        self.assertEqual(mutation["source"], "per-mutant")
+        self.assertTrue(mutation["incomplete_reason"].startswith("the JSON report cannot be read"))
+        self.assertIn("read from its events", mutation["incomplete_reason"])
+
+    def test_only_the_incremental_file_left_is_a_partial_result_of_stryker_js(self):
+        out, _ = self.run_dir("cancel")
+        state = out.parent / "progon" / "state"
+        state.mkdir(parents=True)
+        shutil.copyfile(SJS / "cancel" / "incremental.json", state / "stryker-incremental.json")
+        mutation = self.collect(out, None, dict(SJS_SELECTION, baseline=True))
+        self.assertEqual((mutation["tool"], mutation["completeness"], mutation["source"], mutation["plan_size"]),
+                         ("stryker-js", "partial", "per-mutant", None))
+        self.assertTrue(mutation["mutants"])
+
 
 class StrykerJsSignalTest(StrykerJsEventsCase):
     """A RuntimeError whose own reason names the signal its runner died of: only that mutant is Pending, signal."""
