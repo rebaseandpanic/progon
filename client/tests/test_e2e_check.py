@@ -785,6 +785,22 @@ class DeathRowTest(unittest.TestCase):
         self.assertEqual(check.compare_native("gomutants", report(mutants=[dict(probe, status="RuntimeError")]),
                                               self.results, row()), [])
 
+    def test_a_gomutants_pending_mutant_is_the_report_s_pending(self):
+        # a timeout that finds mutants gomutants already wrote as PENDING (gomutants-death mutationslow): the
+        # adapter's Pending (adapters/gomutants.py); a row on a run that dies compares only what the tool measured
+        path = self.results / "gomutants" / "gomutants.json"
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps({"files": [{"file_name": "calc.go", "mutations": [
+            {"id": "calc/calc.go:Clamp:CONDITIONALS_NEGATION#1", "status": "KILLED", "line": 5, "column": 7},
+            {"id": "calc/calc.go:Sign:RETURN_ZERO#1", "status": "PENDING", "line": 22, "column": 2}]}]}))
+        killed = mutant("Killed", 5, ident="calc/calc.go:Clamp:CONDITIONALS_NEGATION#1", column=7)
+        pending = dict(mutant("Pending", 22, ident="calc/calc.go:Sign:RETURN_ZERO#1", column=2),
+                       pendingReason="result lost")
+        for case in (row(cause="timeout"), row()):
+            with self.subTest(died="cause" in case):
+                self.assertEqual(check.compare_native("gomutants", report(mutants=[killed, pending]), self.results,
+                                                      case), [])
+
     def test_pending_counts_of_a_counter_or_no_data_are_not_known(self):
         for completeness in ("counter", "none"):
             with self.subTest(completeness=completeness):
