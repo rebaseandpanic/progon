@@ -182,6 +182,71 @@ class DeadlineTest(unittest.TestCase):
         self.assertEqual((code, document["error"]["code"]), (3, "unknown_grant"))
 
 
+class ReplayTest(unittest.TestCase):
+    """A replay of acquire before the detached gc pass has handled the grant (protocol §3 `acquire`)."""
+
+    def setUp(self):
+        self.site = Site(self)
+        self.site.spawned = []  # the gc pass only started, never run
+
+    def replay_refused(self, grant, code):
+        before = self.site.stored(grant)["token_hash"]
+        status, document = self.site.acquire()
+        self.assertEqual((status, document["error"]["code"]), (4, code))
+        self.assertEqual(self.site.stored(grant)["token_hash"], before)  # the token was not rotated
+        self.assertNotIn(grant["grant_id"], self.site.broker.cleaned)  # acquire cleaned nothing itself
+        return document
+
+    def test_past_its_activation_deadline(self):
+        grant = self.site.grant()
+        self.site.clock.advance(901)
+        document = self.replay_refused(grant, "grant_expired")
+        self.assertEqual(document["error"]["details"]["reason"], "activation")
+        self.assertEqual(self.site.stored(grant)["state"], "offered")
+
+    def test_past_its_lease_deadline(self):
+        grant = self.site.grant()
+        self.assertEqual(self.site.start(grant, timeout_seconds=100)[0], 0)
+        self.site.clock.advance(701)
+        document = self.replay_refused(grant, "grant_expired")
+        self.assertEqual(document["error"]["details"]["reason"], "lease")
+
+    def test_its_cleanup_has_begun(self):
+        grant = self.site.grant()
+        store.open_path(self.site.root, grant["grant_id"]).unlink()  # a cleanup's first step, not yet recorded
+        status, document = self.site.acquire()
+        self.assertEqual((status, document["error"]["code"]), (10, "cleanup_pending"))
+        recorded = self.site.stored(grant)
+        recorded["closing"] = "released"
+        store.write_grant(self.site.root, recorded)
+        self.replay_refused(grant, "grant_released")
+
+    def test_a_live_grant_still_gets_a_new_token(self):
+        grant = self.site.grant()
+        self.site.clock.advance(800)
+        status, document = self.site.acquire()
+        self.assertEqual((status, document["grant_id"], document["replayed"]), (0, grant["grant_id"], True))
+        self.assertNotEqual(document["token"], grant["token"])
+
+    def test_waiting_for_the_grant_lock_holds_no_other_acquire(self):
+        import threading
+        grant = self.site.grant()
+        results = {}
+        with store.grant_lock(self.site.root, grant["grant_id"]):  # as a cleanup holds it through Docker calls
+            replay = threading.Thread(target=lambda: results.update(replay=self.site.acquire()))
+            replay.start()
+            replay.join(0.5)
+            self.assertTrue(replay.is_alive())  # the replay waits for the grant
+            other = threading.Thread(target=lambda: results.update(other=self.site.acquire(key="request-2",
+                                                                                           cpu="1", memory="512")))
+            other.start()
+            other.join(10)
+            self.assertFalse(other.is_alive())  # another request is not held behind it
+            self.assertEqual(results["other"][0], 0)
+        replay.join(10)
+        self.assertEqual(results["replay"][0], 0)
+
+
 class StatusTest(unittest.TestCase):
     def test_status_shows_room_and_only_the_callers_grants(self):
         site = Site(self)

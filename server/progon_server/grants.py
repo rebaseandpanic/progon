@@ -121,22 +121,32 @@ def acquire(ctx, owner, request_key, project, task, cpu, memory_mib, disk_mib):
     # delay admission on the VM (what it frees is admitted by a later acquire).
     (ctx.spawn_gc or release.spawn_gc)(ctx)
 
-    with store.global_lock(ctx.root):
-        grants = store.list_grants(ctx.root)
-        existing = _find_request(grants, owner, key_hash)
-        if existing is not None:
-            return _replay(ctx, existing, fingerprint)
-        drain.refuse_if_drained(ctx.root)
+    while True:
+        with store.global_lock(ctx.root):
+            grants = store.list_grants(ctx.root)
+            existing = _find_request(grants, owner, key_hash)
+            if existing is None:
+                drain.refuse_if_drained(ctx.root)
+        if existing is None:
+            break
+        # A replay waits for the grant's own lock (a cleanup holds it through its Docker calls) without the state
+        # lock, so no other acquire waits for that cleanup.
+        result = _replay(ctx, existing["grant_id"], fingerprint)
+        if result is not None:
+            return result
     # Sample outside the lock: the CPU sample sleeps for a second.
     sample = ctx.sampler(ctx, grants)
-    with store.global_lock(ctx.root):
-        grants = store.list_grants(ctx.root)
-        existing = _find_request(grants, owner, key_hash)
-        if existing is not None:
-            return _replay(ctx, existing, fingerprint)
-        drain.refuse_if_drained(ctx.root)
-        admission.admit(sample, grants, ctx.config.reserve, ctx.now(), requested, ctx.config.cpu_floor)
-        return _create(ctx, owner, project, task, requested, key_hash, fingerprint)
+    while True:
+        with store.global_lock(ctx.root):
+            grants = store.list_grants(ctx.root)
+            existing = _find_request(grants, owner, key_hash)
+            if existing is None:
+                drain.refuse_if_drained(ctx.root)
+                admission.admit(sample, grants, ctx.config.reserve, ctx.now(), requested, ctx.config.cpu_floor)
+                return _create(ctx, owner, project, task, requested, key_hash, fingerprint)
+        result = _replay(ctx, existing["grant_id"], fingerprint)
+        if result is not None:
+            return result
 
 
 def _find_request(grants, owner, key_hash):
@@ -146,23 +156,36 @@ def _find_request(grants, owner, key_hash):
     return None
 
 
-def _replay(ctx, grant, fingerprint):
-    """Same (owner, request_key) again: the same grant with a fresh token.
+def _replay(ctx, gid, fingerprint):
+    """Same (owner, request_key) again: the same grant with a fresh token; None when its record is gone meanwhile
+    (deleted past its retention: the request is then a new one).
 
     Only the token hash is stored, so a lost acquire response is recovered by
-    rotating the token; the previous token stops working.
+    rotating the token; the previous token stops working. Checked under the grant's lock, before the token changes:
+    a grant past its deadline (one the detached gc has not expired yet) is `grant_expired`, one whose cleanup has
+    begun is refused as its end state; the token stays, the cleanup is the gc pass's.
     """
-    gid = grant["grant_id"]
-    if grant["request_fingerprint"] != fingerprint:
-        raise ProgonError("idempotency_conflict", "request key was used with a different request", {"grant_id": gid})
-    if is_terminal(grant):
-        raise terminal_error(grant)
     token = secrets.token_hex(32)
-    with locked_grant(ctx, gid) as fresh:
+    with store.grant_lock(ctx.root, gid):
+        fresh = store.read_grant(ctx.root, gid)
+        if fresh is None:
+            return None
+        if fresh["request_fingerprint"] != fingerprint:
+            raise ProgonError("idempotency_conflict", "request key was used with a different request",
+                              {"grant_id": gid})
         if is_terminal(fresh):
             raise terminal_error(fresh)
+        reason = deadline_passed(ctx, fresh)
+        if reason:
+            raise ProgonError("grant_expired", "the %s deadline of the grant passed" % reason,
+                              {"grant_id": gid, "reason": reason})
+        if store.is_closing(ctx.root, fresh):
+            if fresh.get("closing") in store.TERMINAL_STATES:
+                raise terminal_error(dict(fresh, state=fresh["closing"]))
+            raise ProgonError("cleanup_pending", "the grant is being released", {"grant_id": gid})
         fresh["token_hash"] = sha256_hex(token)
         record(ctx, fresh, "acquire_replayed")
+        store.write_grant(ctx.root, fresh)
         result = _acquire_result(ctx, fresh, token)
     result["replayed"] = True
     return result
