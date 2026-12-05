@@ -80,6 +80,7 @@ user file above. A container whose home directory does not survive a rebuild can
 keep the file as `.progon/config.local.toml` in the workspace, out of git. Every
 key and the environment variables that override them: `progon help configuration`
 ([configuration.md](configuration.md)).
+Whose grant a run is — the owner, and how agents sharing a config get their own: [configuration.md](configuration.md#the-run-owner).
 
 ## 3. Check the client and the VMs
 

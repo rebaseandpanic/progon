@@ -30,7 +30,8 @@ root = "/srv/progon"                            # the progon-server root on ever
 env_script = "~/.config/progon/ssh-env.sh"      # optional: sourced once per command, for ssh/scp
 
 [run]
-owner = "my-agent-id"                     # grant owner shown by progon-server
+owner = "my-agent-id"                     # base of the grant owner shown by progon-server
+owner_env = ["MY_AGENT_SESSION"]          # optional: more session identity variables (see "The run owner")
 home = "~/.cache/progon"                  # runs, kept tool state
 profile_path = ["~/work/profiles"]        # where <project>.toml is searched
 notify_command = ["notify-send", "progon"] # optional: run when a background run finishes
@@ -45,7 +46,8 @@ brackets (progon adds the brackets scp needs).
 | `vm.hosts` | `PROGON_VM_HOSTS` (comma-separated) | none: required for runs |
 | `vm.root` | `PROGON_VM_ROOT` | none: required for runs (an absolute path) |
 | `vm.env_script` | `PROGON_ENV_SCRIPT` | none |
-| `run.owner` | `PROGON_OWNER` | `<user>@<hostname>`; with no user name known (a uid without a passwd entry and no `USER`/`LOGNAME`) a run is refused: `cannot determine the run owner: set PROGON_OWNER or run.owner` (exit 64) |
+| `run.owner` | `PROGON_OWNER` (the owner as it is, see ["The run owner"](#the-run-owner)) | `<user>@<hostname>`; with no user name known (a uid without a passwd entry and no `USER`/`LOGNAME`) a run is refused: `cannot determine the run owner: set PROGON_OWNER or run.owner` (exit 64) |
+| `run.owner_env` | — | empty: only the recognised agent CLIs give the session identity |
 | `run.home` | `PROGON_HOME` | `$XDG_CACHE_HOME/progon` or `~/.cache/progon`: runs, kept tool state, unreachable VMs |
 | `run.profile_path` | `PROGON_PROFILE_PATH` (`:`-separated) | empty; `./.progon/` is always searched last |
 | `run.notify_command` | — | none |
@@ -59,6 +61,104 @@ Without `HOME` and with a uid that has no passwd entry (a bare container), the h
 directory is unknown: unless `PROGON_CONFIG` and `PROGON_HOME` (or `XDG_CONFIG_HOME`
 and `XDG_CACHE_HOME`) name the paths, every command that reads the config stops with
 `cannot determine the home directory ...` (exit 64).
+
+## The run owner
+
+The owner is how progon-server tells whose a grant is: its `status` counts a
+caller's own grants by it, and it is kept with the grant. It is an attribution
+label, not a credential: every action on a grant still needs the grant's token.
+A run works its owner out once, when it is prepared; only a command that runs
+tests does.
+
+**Sources**, the first that applies:
+
+1. `PROGON_OWNER`, when it is not empty: the owner as it is. No session identity is
+   added, and `run.owner` and the identity variables are not looked at.
+2. The base followed by the session identity: `<base>/<label>=<value>[,<label>=<value>...]`.
+   The base is `run.owner`, else `<user>@<hostname>`.
+3. The base alone, when no identity variable is taken. This is the owner earlier
+   clients gave for the same config and environment.
+
+| Source | empty | usable | not usable |
+|---|---|---|---|
+| `PROGON_OWNER` | as if unset: the next source | the owner as it is; `run.owner` and the identity are neither used nor checked | the run is refused (exit 64) |
+| `run.owner` (no `PROGON_OWNER`) | the config does not load (exit 64) | the base | the run is refused (exit 64) |
+| `<user>@<hostname>` (neither) | no user name: `cannot determine the run owner: set PROGON_OWNER or run.owner` (exit 64) | the base | the run is refused (exit 64) |
+
+**Usable** means what progon-server takes: 1 to 128 characters (code points),
+no control character (C0 or DEL), valid UTF-8 (a value from the environment with
+bytes that are not UTF-8 is not), and not starting with `-`. The refusal names
+the source (`PROGON_OWNER`, `run.owner in <file>`, `<user>@<hostname>`) and the
+rule, never the value, and comes before any VM is asked, the version check of
+the auto-update included. The source that is not taken is not checked. Owners
+starting with `-` that the server accepted (`-`, `-1`, `-0.5`) are refused now:
+one simple rule instead of the server's argument parser. Commands that send no
+owner (`status`, `list`, `wait`, `show`, `cancel`, `check`, `update`) load such a
+config and work as before.
+
+**Session identity.** Every variable set, in this order, gives a `label=value`
+pair:
+
+| Agent CLI | Variable | Label | Checked |
+|---|---|---|---|
+| Claude Code | `CLAUDE_CODE_SESSION_ID` | `claude` | one value for every command of an interactive session; that two sessions differ is taken from its documentation |
+| Codex CLI | `CODEX_THREAD_ID` | `codex` | one value for every command of a session, different in two sessions, in its one-shot mode; interactive mode and resume are assumed |
+| Grok Build | `GROK_SESSION_ID` | `grok` | the same |
+| Kimi Code | `KIMI_CODE_SESSION_ID` | `kimi` | the same |
+
+then each name in `run.owner_env`, in its order, labelled with its own name.
+A name given twice, or the variable of a recognised CLI, counts once, at its first
+place. All of them count, not only the first: an agent started from another
+agent's shell inherits the parent's variable and adds its own, so two such
+children still differ. Per-command variables (`CODEX_TOOL_CALL_ID`) and session
+tokens are not identities.
+
+A value is taken only when it is 1 to 64 characters of `[A-Za-z0-9_.:-]`. An
+empty variable is ignored; a variable with any other value is left out of the
+owner, and the run goes on with the others.
+
+When `<base>/<pairs>` is longer than 128 characters, the pairs give way to a
+fingerprint: `<base>/id-<32 hex>`, the first 32 hex digits (lower case) of the
+SHA-256 of the UTF-8 of the whole `<base>/<pairs>`; a base too long for that is
+cut at its end so that the owner is 128 characters. Two different sets of pairs,
+or two different bases, give different owners (in the fingerprint form, unless
+the 128-bit fingerprints collide). The owner is the string: two sources that give
+the same string, for example `run.owner = "team/codex=x"` and the base `team`
+with `CODEX_THREAD_ID=x`, are the same owner.
+
+**`run.owner_env`** lists more variables with a session id: an agent CLI progon
+does not recognise, or a site's own session id. It is a list of environment
+variable names (`[A-Za-z_][A-Za-z0-9_]*`), possibly empty, and no name may be a
+label of the table above (`claude`, `codex`, `grok`, `kimi`; compared exactly);
+anything else is a configuration error naming the file and `run.owner_env`, from
+every command that loads the config. The values go wherever the owner goes
+(below): **never name a variable that holds a credential**; progon does not judge
+names by their meaning. An earlier client refuses a config with `run.owner_env`
+as an unknown key in every command that loads the config, its auto-update
+included (`help` and `version` load none): update the client before adding the
+key, and remove the key before going back to an earlier client.
+
+An agent progon does not recognise gets an owner of its own from `PROGON_OWNER`
+set in the environment of its session, or from a variable of its own named in
+`run.owner_env`.
+
+**Where the owner goes.** In the readable form the owner carries the identity
+values; in the fingerprint form only the base and the fingerprint. They are
+session ids, not credentials:
+
+| Place | For how long |
+|---|---|
+| every VM of `vm.hosts` asked `status --owner` while a run chooses its VM (not one skipped for backoff) | the call |
+| the local ssh command line, the one-shot command on the VM and the arguments of the Docker process creating the container (`/proc` on the VM) | the call |
+| the grant record on the VM | until the release and the server's `retention_days` after it, then until gc removes it; gc keeps the record while the Docker inventory and the cleanup of the grant's objects have not succeeded (`cleanup_pending`, objects left) |
+| the image preparation job record on the VM | until the preparation's upkeep removes it, after the grant record is gone |
+| the `.owner` marker of the grant's workdir | until the grant is cleaned up; the run's code sees it too when the server and the runner have the same UID |
+| the Docker label `progon.owner` | until the grant is cleaned up; with the broker enabled the run's code sees it in list/inspect answers on its grant's objects; the owner is also in the Docker arguments that create BuildKit and in the image filters of the cleanup (for the call) |
+| the local `run.json` | until the run directory is removed after a green run without `--keep`; after a failure or with `--keep`, as long as the user keeps the directory |
+| the local debt record | until the grant is released; it may outlive the grant's expiry until the VM confirms its end |
+
+The identity values reach neither the run container's environment nor the
+diagnostics.
 
 `PROGON_TRACEBACK=1` is for reporting a bug in progon: an unexpected error, which
 progon otherwise prints as one line `progon: internal error: <type>: <message>` with

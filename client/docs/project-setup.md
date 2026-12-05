@@ -21,6 +21,11 @@ Run progon from the repository root. progon reads one config file, not a merge: 
 `./.progon/config.local.toml` when it exists, else `$XDG_CONFIG_HOME/progon/config.toml`
 (`~/.config/progon/config.toml`); see [configuration.md](configuration.md).
 
+The grant owner is `run.owner` (else `<user>@<hostname>`) plus the session id of a recognised agent CLI, so
+agents sharing one config get owners of their own; `PROGON_OWNER` replaces it whole. `[run] owner_env = ["NAME", ...]`
+adds more session id variables (names only, never a credential; update the client before adding it):
+[configuration.md](configuration.md#the-run-owner).
+
 ## Steps
 
 1. Pick the stack template below, save it as `.progon/<project>.toml`.
