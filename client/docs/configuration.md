@@ -89,15 +89,16 @@ the usability check below.
 | `run.owner` (no `PROGON_OWNER`) | the config does not load (exit 64) | the base | the run is refused (exit 64) |
 | `<user>@<hostname>` (neither) | no user name: `cannot determine the run owner: set PROGON_OWNER or run.owner` (exit 64) | the base | the run is refused (exit 64) |
 
-**Usable** means what progon-server takes: 1 to 128 characters (code points),
+**Usable** is the client's rule: 1 to 128 characters (code points),
 no control character (C0 or DEL), valid UTF-8 (a value from the environment with
-bytes that are not UTF-8 is not), and not starting with `-`. The refusal names
+bytes that are not UTF-8 is not), and not starting with `-`. It is stricter than
+progon-server, which takes some owners starting with `-` (`-`, `-1`, `-0.5`): the
+client refuses them, one simple rule instead of the server's argument parser.
+A command that runs tests checks the source it takes, and only that one: a
+usable `PROGON_OWNER` runs with a `run.owner` that is not usable. The refusal names
 the source (`PROGON_OWNER`, `run.owner in <file>`, `<user>@<hostname>`) and the
 rule, never the value, and comes before any VM is asked, the version check of
-the auto-update included. The source that is not taken is not checked for
-usability. Owners
-starting with `-` that the server accepted (`-`, `-1`, `-0.5`) are refused now:
-one simple rule instead of the server's argument parser. Commands that send no
+the auto-update included. Commands that send no
 owner (`status`, `list`, `wait`, `show`, `cancel`, `check`, `update`) load such a
 config and work as before.
 
