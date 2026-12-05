@@ -149,11 +149,11 @@ session ids, not credentials:
 | Place | For how long |
 |---|---|
 | every VM of `vm.hosts` asked `status --owner` while a run chooses its VM (not one skipped for backoff) | the call |
-| the local ssh command line, the one-shot command on the VM and the arguments of the Docker process creating the container (`/proc` on the VM) | the call |
+| the local ssh command line and the one-shot command on the VM (`/proc` on the VM); the Engine API request on the Docker socket that creates the run's container; the arguments of the Docker CLI process that creates the grant's network and the BuildKit container and volume, and that filters images in the cleanup (`/proc` on the VM) | the call |
 | the grant record on the VM | until the release and the server's `retention_days` after it, then until gc removes it; gc keeps the record while the Docker inventory and the cleanup of the grant's objects have not succeeded (`cleanup_pending`, objects left) |
 | the image preparation job record on the VM | until the preparation's upkeep removes it, after the grant record is gone |
 | the `.owner` marker of the grant's workdir | until the grant is cleaned up; the run's code sees it too when the server and the runner have the same UID |
-| the Docker label `progon.owner` | on containers, networks and volumes, until the grant is cleaned up; on an image, as long as the image lives: the cleanup removes the grant's tags and its untagged images without force, so an image another tag or digest holds, or one whose removal the daemon refuses, keeps the label after the cleanup; with the broker enabled the run's code sees the label in list/inspect answers on its grant's objects; the owner is also in the Docker arguments that create BuildKit and in the image filters of the cleanup (for the call) |
+| the Docker label `progon.owner` | on containers, networks and volumes, until the grant is cleaned up; on an image, as long as the image lives: the cleanup removes the grant's tags and its untagged images without force, so an image another tag or digest holds, or one whose removal the daemon refuses, keeps the label after the cleanup; with the broker enabled the run's code sees the label in list/inspect answers on its grant's objects |
 | the local `run.json` | until the run directory is removed after a green run without `--keep`; after a failure or with `--keep`, as long as the user keeps the directory |
 | the local debt record | until the grant is released; it may outlive the grant's expiry until the VM confirms its end |
 
