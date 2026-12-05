@@ -8,6 +8,7 @@ start goes through directory file descriptors with O_NOFOLLOW.
 import base64
 import contextlib
 import errno
+import fractions
 import hashlib
 import io
 import json
@@ -493,6 +494,13 @@ def image(ctx, gid, token, ref, setup=None, network="none"):
 
 # ---- start ------------------------------------------------------------------
 
+def _whole_nano_cpus(cpu, field):
+    """A CPU count docker takes as `--cpus` (repr of the float, read as the docker CLI reads it): a whole number of
+    nanoCPUs; a value more precise than that is refused here, as a field of the spec, not rounded."""
+    if (fractions.Fraction(repr(float(cpu))) * 1_000_000_000).denominator != 1:
+        raise ProgonError("invalid_spec", "%s is more precise than a nanoCPU (1e-9)" % field, {"field": field})
+
+
 def parse_spec(grant, text):
     try:
         spec = json.loads(text)
@@ -512,6 +520,7 @@ def parse_spec(grant, text):
     cpu = spec.get("cpu", grant["cpu"])
     if isinstance(cpu, bool) or not isinstance(cpu, (int, float)) or not math.isfinite(cpu) or cpu <= 0:
         raise ProgonError("invalid_spec", "cpu must be a positive number", {"field": "cpu"})
+    _whole_nano_cpus(cpu, "cpu")
     memory = spec.get("memory_mib", grant["memory_mib"])
     if isinstance(memory, bool) or not isinstance(memory, int) or memory < MIN_MEMORY_MIB:
         raise ProgonError("invalid_spec", "memory_mib must be an integer >= %d" % MIN_MEMORY_MIB,
@@ -605,6 +614,7 @@ def _parse_buildkit(spec, flags, network):
     cpu, memory = value["cpu"], value["memory_mib"]
     if isinstance(cpu, bool) or not isinstance(cpu, (int, float)) or not math.isfinite(cpu) or cpu <= 0:
         raise ProgonError("invalid_spec", "buildkit.cpu must be a positive number", {"field": "buildkit.cpu"})
+    _whole_nano_cpus(cpu, "buildkit.cpu")
     if isinstance(memory, bool) or not isinstance(memory, int) or memory < MIN_BUILDKIT_MEMORY_MIB:
         raise ProgonError("invalid_spec", "buildkit.memory_mib must be an integer >= %d" % MIN_BUILDKIT_MEMORY_MIB,
                           {"field": "buildkit.memory_mib"})

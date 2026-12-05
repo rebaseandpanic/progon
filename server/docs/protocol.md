@@ -173,14 +173,14 @@ and one with Docker and a BuildKit daemon:
 | `image` | image reference | required | present on the host (`image` first), else `image_missing` |
 | `command` | non-empty list of strings | required | |
 | `timeout_seconds` | integer 1..86400 | required | the lease is this plus `lease_grace_seconds` |
-| `cpu` | number > 0 | the grant's | |
+| `cpu` | number > 0, a whole number of nanoCPUs (at most 9 decimals) | the grant's | |
 | `memory_mib` | integer ≥ 6 | the grant's | |
 | `pids_limit` | integer 32..4096 | 2048 | |
 | `environment` | object of names to strings | `{}` | reserved names below |
 | `network` | `none` \| `grant` | `none` | `grant`: the grant's own bridge network |
 | `network_alias` | DNS label | none | needs `network: grant` |
 | `broker`, `gateway`, `relay`, `nuget_cache` | booleans | false | `gateway` and `relay` need `broker: true` and `network: grant` (§6) |
-| `buildkit` | `{cpu > 0, memory_mib ≥ 256}` | none | the grant's BuildKit daemon (§6); needs `broker: true` and `network: grant` |
+| `buildkit` | `{cpu > 0 (as `cpu`), memory_mib ≥ 256}` | none | the grant's BuildKit daemon (§6); needs `broker: true` and `network: grant` |
 | `export_paths` | list of 0..64 patterns, each 1..512 characters | none | files of the run's `repo/` that `results` adds to its archive under `.progon-export/` (below); every pattern starts with `repo/`, its components are names with `*` (any characters but `/`) and `?` (one character), or `**` alone (any directories, none included); no absolute path, no empty, `.` or `..` component, no other glob syntax (`[`, `]`, `{`, `}`, `\`) → `invalid_spec` with `details{field: "export_paths", index}`. Part of the spec, so of its fingerprint: `start` again with another list → `idempotency_conflict`. Announced by `features` in `acquire` |
 
 Unknown keys → `invalid_spec`, as is every value outside the table. `cpu`/`memory_mib`

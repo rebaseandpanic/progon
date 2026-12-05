@@ -334,6 +334,18 @@ class StartTest(unittest.TestCase):
         code, document, _ = self.site.start(self.grant, memory_mib=4096)
         self.assertEqual((code, document["error"]["code"]), (10, "budget_exceeded"))
 
+    def test_a_cpu_more_precise_than_a_nanocpu_is_a_field_of_the_spec_refused(self):
+        for overrides, field in (({"cpu": 1.0000000001}, "cpu"),
+                                 ({"broker": True, "network": "grant", "buildkit": {"cpu": 0.0000000005,
+                                                                                   "memory_mib": 256}},
+                                  "buildkit.cpu")):
+            with self.subTest(field=field):
+                code, document, _ = self.site.start(self.grant, **overrides)
+                self.assertEqual((code, document["error"]["code"], document["error"]["details"]),
+                                 (2, "invalid_spec", {"field": field}))
+        self.assertEqual(self.site.docker.created, [])
+        self.assertEqual(self.site.ok(self.site.start(self.grant, cpu=0.000000001))["replayed"], False)
+
     def test_image_must_be_present(self):
         code, document, _ = self.site.start(self.grant, image="missing:1")
         self.assertEqual((code, document["error"]["code"]), (4, "image_missing"))
