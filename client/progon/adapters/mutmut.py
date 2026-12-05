@@ -498,10 +498,18 @@ def read_meta(report_dir, export, selection):
         incomplete_reason=None if complete else
         "; ".join(["the run ended before mutmut's results: read from its .meta"] + problems),
         bound_kernel_oom=0, unbound_signal=unbound, reused=0)
+    notes = []
     unlocated = sum(1 for m in mutants if not m["location"]["start"]["line"])
     if unlocated:
-        result["notes"] = ["mutmut: %d mutant(s) without a source line (their .meta keeps no span: mutmut 3.8)"
-                           % unlocated]
+        notes.append("mutmut: %d mutant(s) without a source line (their .meta keeps no span: mutmut 3.8)" % unlocated)
+    # A diff is taken on the VM after `mutmut results`, from mutants/, which does not outlive the run: of a run that
+    # ended before, no undetected mutant has one, and none can be had afterwards.
+    undiffed = sum(1 for m in mutants if m["status"] in ("Survived", "NoCoverage", "Timeout"))
+    if undiffed:
+        notes.append("mutmut: %d survived, untested or timed-out mutant(s) without their diff: the run ended before "
+                     "progon took them, and mutants/ did not outlive it" % undiffed)
+    if notes:
+        result["notes"] = notes
     return result
 
 

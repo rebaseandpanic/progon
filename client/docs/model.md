@@ -264,7 +264,9 @@ schema keeps as a key of `files`); optional: `location.start.column`,
 
 `diff` (mutmut) is the whole change of a `Survived`, `NoCoverage` or `Timeout` mutant as mutmut gives it, a unified
 diff from its `--- ` line, taken on the VM while mutmut's `mutants/` still exists (it does not outlive the run):
-`replacement` holds only the first line it adds. It is kept whole, whatever its length. `progon show <run> --survived`
+`replacement` holds only the first line it adds. It is kept whole, whatever its length. A run that ended before
+`mutmut results` (its mutants read from mutmut's `.meta`) has no `diff`, and a note of the mutation part says how many
+undetected mutants lack one: it is taken on the VM after `mutmut results`, and `mutants/` does not outlive the run. `progon show <run> --survived`
 and `--timeouts` print, under a mutant whose one line
 (`source -> replacement`) does not say all of the change, the lines the diff removes and adds (at most 8, then how many
 more); `--json` has the whole `diff`.

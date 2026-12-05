@@ -2965,6 +2965,24 @@ class MutmutMetaReadTest(MutmutMetaCase):
                                  ("Pending", "result lost", "calc/a.py", "mutmut"))
                 self.assertEqual((mutation["unbound_signal"], mutation["plan_size"]), (unbound, None))
 
+    def test_a_run_ended_before_its_results_has_no_diff_and_says_how_many_lack_one(self):
+        # the diffs are taken after `mutmut results`, from mutants/: none of a run read from its .meta
+        mutation = self.collect(*self.run_dir(edit=self.without_signals))
+        undetected = [m for m in mutation["mutants"] if m["status"] in ("Survived", "NoCoverage", "Timeout")]
+        self.assertEqual(sorted({m["status"] for m in undetected}), ["NoCoverage", "Survived", "Timeout"])
+        self.assertEqual([m for m in mutation["mutants"] if "diff" in m], [])
+        [note] = mutation["notes"]
+        self.assertIn(str(len(undetected)), note)
+        # a Pending mutant is not one of them: the clamp mutant not checked
+        def edit(document):
+            self.without_signals(document)
+            document["exit_code_by_key"][self.CLAMP] = None
+        pending = self.collect(*self.run_dir(edit=edit))
+        undetected_now = sum(1 for m in pending["mutants"] if m["status"] in ("Survived", "NoCoverage", "Timeout"))
+        [note] = pending["notes"]
+        self.assertIn(str(undetected_now), note)
+        self.assertNotIn(str(undetected_now + 1), note)
+
     def test_a_mutant_mutmut_did_not_check_is_pending_in_its_file(self):
         def edit(document):
             self.without_signals(document)
