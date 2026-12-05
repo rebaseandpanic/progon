@@ -643,10 +643,10 @@ class CommandsTest(unittest.TestCase):
         which = shutil.which
 
         def without_ssh(tool, mode=os.F_OK | os.X_OK, path=None):
-            return None if tool in ("ssh", "scp") else which(tool, mode, path)
+            return None if tool == "ssh" else which(tool, mode, path)
 
         with self.source(run='owner = "team"\nowner_env = ["P75_A"]\n'):
-            # (a) no ssh on the PATH (the other tools are found): the local transport refuses
+            # (a) no ssh on the PATH (scp and the other tools are found): the local transport refuses
             with mock.patch("shutil.which", side_effect=without_ssh), \
                     mock.patch("progon.orchestrate.prepare", side_effect=AssertionError("prepared")):
                 code, lines = self.main(["demo", "unit"])
