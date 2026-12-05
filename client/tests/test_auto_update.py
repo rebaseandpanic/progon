@@ -14,7 +14,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from progon import cli, debts, install, model, orchestrate
+from progon import cli, debts, install, model, orchestrate, server
 from progon.config import IDENTITY_VARIABLES, Config
 from progon.errors import EXIT_USAGE, ProgonError, UsageError
 from tests.test_update import FakeCopy, make_pyz
@@ -73,24 +73,46 @@ BAD_SESSION = "p75session/bad"  # a value of an agent's session variable the own
 
 
 class ReadNames(dict):
-    """An environment that notes each name looked up in it (`get`, `[]`, `in`). A copy of the whole (`dict(env)`,
-    the environment of ssh) looks up no name."""
+    """An environment that notes each name read from it: a name looked up (`get`, `[]`, `in`), or every name when it
+    is listed (iteration, `keys`, `items`, `values`), as picking variables by listing them reads them all. While
+    `paused` (the environment of ssh, copied whole at the transport) nothing is noted."""
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.read = []
+        self.paused = False
+
+    def _note(self, names):
+        if not self.paused:
+            self.read.extend(names)
 
     def __getitem__(self, name):
-        self.read.append(name)
+        self._note([name])
         return super().__getitem__(name)
 
     def get(self, name, default=None):
-        self.read.append(name)
+        self._note([name])
         return super().get(name, default)
 
     def __contains__(self, name):
-        self.read.append(name)
+        self._note([name])
         return super().__contains__(name)
+
+    def __iter__(self):
+        self._note(list(super().keys()))
+        return super().__iter__()
+
+    def keys(self):
+        self._note(list(super().keys()))
+        return super().keys()
+
+    def items(self):
+        self._note(list(super().keys()))
+        return super().items()
+
+    def values(self):
+        self._note(list(super().keys()))
+        return super().values()
 
 
 def assert_warned_once(test, out, err, name, value):
@@ -404,9 +426,19 @@ class CommandsTest(unittest.TestCase):
 
     @contextlib.contextmanager
     def reading(self):
-        """os.environ noting each name a command looks up in it."""
+        """os.environ noting each name a command reads from it, but for the copy the SSH transport takes whole."""
         environ = ReadNames(os.environ)
-        with mock.patch.object(os, "environ", environ):
+        load = server.load_environment
+
+        def load_environment(env_script):
+            environ.paused = True
+            try:
+                return load(env_script)
+            finally:
+                environ.paused = False
+
+        with mock.patch.object(os, "environ", environ), \
+                mock.patch("progon.server.load_environment", side_effect=load_environment):
             yield environ
 
     def unusable_sources(self):
