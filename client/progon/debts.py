@@ -125,11 +125,14 @@ class Hold:
             fd = _lock(_lock_path(base, grant.grant_id), wait=True)
             acquired = int(now())
             activation = _epoch(grant.reply.get("activation_deadline"))
+            from . import server  # the protocol client's feature name only
             record = {"grant_id": grant.grant_id, "token": grant.token, "label": srv.label, "host": srv.host,
                       "root": srv.root, "owner": owner, "run_id": run_id, "acquired": acquired,
                       # how long the VM keeps a grant that is not started, from its last call
                       "activation_span": max(0, activation - acquired) if activation else None,
-                      "expires": activation, "lease": None, "floor": None, "tried": None}
+                      "expires": activation, "lease": None, "floor": None, "tried": None,
+                      # the server takes the token on stdin: a later release keeps it off the command line too
+                      "token_stdin": server.TOKEN_STDIN in (grant.reply.get("features") or ())}
             _write(_record_path(base, grant.grant_id), record)
         except OSError:
             if fd is not None:
@@ -348,7 +351,8 @@ def sweep(home, make_server, now=time.time, budget=SWEEP_BUDGET_SECONDS, clock=t
                 continue
             srv = make_server(record["host"], record["root"], label)
             try:
-                state = server.Grant(srv, gid, record["token"]).release(
+                reply = {"features": [server.TOKEN_STDIN]} if record.get("token_stdin") is True else None
+                state = server.Grant(srv, gid, record["token"], reply).release(
                     timeout=max(1, int(left)), interrupt=interrupted).get("state") or "released"
             except server.Interrupted:
                 lines.append("progon: grant %s on %s is left for the next progon command (cancelled)" % (gid, label))

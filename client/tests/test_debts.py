@@ -44,6 +44,7 @@ class VmModel:
         self.down = set()
         self.releases = []
         self.timeouts = []
+        self.argvs = []
         self.clock = clock
 
     def add(self, host, gid, token, state="running", root=ROOT):
@@ -58,7 +59,12 @@ class VmModel:
         self.timeouts.append(timeout)
         if self.clock is not None:
             self.clock.spent(min(timeout, 5))
-        gid, token = argv[argv.index("--grant") + 1], argv[argv.index("--token") + 1]
+        self.argvs.append(list(argv))
+        if "--token-stdin" in argv:
+            token = (stdin or b"").split(b"\n", 1)[0].decode()
+        else:
+            token = argv[argv.index("--token") + 1]
+        gid = argv[argv.index("--grant") + 1]
         self.releases.append((host, gid))
         grant = self.grants.get((host, gid))
         if grant is None or not argv[1].startswith(grant["root"] + "/"):
@@ -141,6 +147,33 @@ class ReleaseDebtTest(DebtCase):
         self.assertIn("g-1", lines[0])
         again = VmModel()
         self.assertEqual((self.sweep(again), again.releases), ([], []))
+
+    def test_a_server_that_takes_the_token_on_stdin_gets_it_there_from_the_debt_too(self):
+        for features, on_stdin in (([server.TOKEN_STDIN], True), ([], False), (None, False)):
+            with self.subTest(features=features):
+                acquire = ok(grant_id="g-1", token="tok-SECRET-1", workdir=ROOT + "/runs/g-1",
+                             activation_deadline="2026-11-29T10:05:00Z",
+                             **({} if features is None else {"features": features}))
+                self.owed_run(acquire=acquire)
+                vms = VmModel()
+                vms.add("u@h1", "g-1", "tok-SECRET-1")
+                self.sweep(vms)
+                self.assertEqual(vms.grants[("u@h1", "g-1")]["state"], "released")
+                (argv,) = vms.argvs
+                self.assertEqual("tok-SECRET-1" in argv, not on_stdin)
+                self.assertEqual("--token-stdin" in argv, on_stdin)
+
+    def test_a_debt_written_before_the_feature_is_released_with_its_token_as_before(self):
+        self.owed_run()
+        path = debts.directory(self.home) / "g-1.json"
+        record = json.loads(path.read_text())
+        record.pop("token_stdin", None)
+        path.write_text(json.dumps(record))
+        vms = VmModel()
+        vms.add("u@h1", "g-1", "tok-SECRET-1")
+        self.sweep(vms)
+        self.assertIn("--token", vms.argvs[0])
+        self.assertEqual(self.debt_files(), [])
 
     def test_a_grant_whose_cleanup_the_vm_left_pending_is_released_not_dropped(self):
         # expired with its cleanup pending: no longer among the owner's grants, its objects still on the VM; the
