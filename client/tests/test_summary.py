@@ -494,6 +494,54 @@ class SurvivorViewTest(unittest.TestCase):
         self.assertEqual(survivor_lines(report(mutation={"mutants": [mutant]}))[2:], [
             "      --- note", "      +++ x  ", "      -    s = '\\x1b[31m\\u2028'"])
 
+    def changes(self, diff):
+        """The lines listed under a survivor whose mutmut diff is `diff`, as it is (its own headers)."""
+        mutant = self.mutmut("Survived", 3, "")
+        mutant["diff"] = diff
+        return [line.strip() for line in survivor_lines(report(mutation={"mutants": [mutant]}))[2:]]
+
+    def test_a_hunk_is_as_long_as_its_header_counts(self):
+        # context before and between the changes counts on both sides; lines past the counts are no hunk's, a second
+        # header starts one again
+        diff = ("--- a.py\n+++ a.py\n@@ -1,4 +1,4 @@\n c1\n-a\n c2\n+b\n c3\n-outside\n+outside\n"
+                "@@ -9,2 +9,1 @@\n c4\n-d\n+not counted\n")
+        self.assertEqual(self.changes(diff), ["-a", "+b", "-d"])
+
+    def test_a_header_without_a_count_counts_one_line(self):
+        self.assertEqual(self.changes("--- a.py\n+++ a.py\n@@ -3 +3 @@\n-a\n+b\n-past\n+past\n-x\n"),
+                         [])  # one for one: the line says it
+        self.assertEqual(self.changes("--- a.py\n+++ a.py\n@@ -3 +3,2 @@\n-a\n+b\n+c\n-past\n"),
+                         ["-a", "+b", "+c"])
+
+    def test_a_no_newline_mark_is_no_line_of_the_hunk(self):
+        diff = ("--- a.py\n+++ a.py\n@@ -1,2 +1,2 @@\n-a\n-b\n\\ No newline at end of file\n+c\n+d\n"
+                "\\ No newline at end of file\n")
+        self.assertEqual(self.changes(diff), ["-a", "-b", "+c", "+d"])
+
+    def test_only_control_characters_and_line_separators_are_escaped(self):
+        kept = "\tX~\xa0\xff\u2027"
+        diff = "--- a.py\n+++ a.py\n@@ -1,2 +1,1 @@\n-%s\n-\x1f\x7f\x9f\u2028\u2029\n+c\n" % kept
+        self.assertEqual(self.changes(diff), ["-" + kept, "-\\x1f\\x7f\\x9f\\u2028\\u2029", "+c"])
+
+    def test_as_many_changed_lines_as_shown_need_no_more_line(self):
+        for count, more in ((8, None), (9, 1), (12, 4)):
+            with self.subTest(count=count):
+                diff = "".join("-    a%d\n" % i for i in range(count))
+                lines = survivor_lines(report(mutation={"mutants": [self.mutmut("Survived", 3, diff)]}))[2:]
+                self.assertEqual(len(lines), 8 + (more is not None))
+                if more is not None:
+                    self.assertEqual(re.findall(r"\d+", lines[-1]), [str(more)])
+
+    def test_a_list_of_data_not_complete_starts_with_it_and_an_empty_one_is_no_none(self):
+        partial = model.new_mutation("t", [model.new_mutant("k", "a.go", "X", "Killed", 1)], model.PARTIAL,
+                                     "per-mutant", incomplete_reason="cut")
+        self.assertEqual(survivor_lines(report(mutation=partial)), [summary.incomplete_line(model.PARTIAL, "cut")])
+        partial["mutants"] += self.mutants()
+        self.assertEqual(survivor_lines(report(mutation=partial))[0], summary.incomplete_line(model.PARTIAL, "cut"))
+        complete = model.new_mutation("t", [model.new_mutant("k", "a.go", "X", "Killed", 1)], model.COMPLETE,
+                                      "final")
+        self.assertEqual(len(survivor_lines(report(mutation=complete))), 1)  # a line that says there are none
+
     def test_a_timed_out_mutant_lists_its_change_too(self):
         mutant = self.mutmut("Timeout", 36, "-        n -= 1\n-        log(n)\n+        n = 1\n")
         self.assertEqual(timeout_lines([mutant])[2:], ["      -        n -= 1", "      -        log(n)",
@@ -601,6 +649,11 @@ class SummaryTest(unittest.TestCase):
                  ("b_a.go", "pkg/a.go"), ("lib/a.go", "a.go"))
         self.assertEqual([summary.same_file(s, p) for s, p in same], [True] * len(same))
         self.assertEqual([summary.same_file(s, p) for s, p in other], [False] * len(other))
+
+    def test_a_test_whose_name_has_a_slash_is_no_subtest_without_a_parent(self):
+        tests = [model.new_test("t[%s/x]" % case, model.FAILED, ["m"], message=case) for case in ("a", "b")]
+        lines, _ = summary_lines(report(tests))
+        self.assertEqual(len([l for l in lines if l.startswith("FAIL ")]), 2)
 
     def test_the_failed_subtests_of_one_test_are_one_line(self):
         # as the adapters mark them: a Python subTest by its test (extra.subtestOf), a Go subtest by its parent
