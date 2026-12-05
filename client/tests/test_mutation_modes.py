@@ -23,6 +23,7 @@ from progon import cli
 from progon.cli import main
 from progon.config import load_config
 from progon.errors import EXIT_TESTS_FAILED, EXIT_USAGE
+from tests.prepared_runner import OBSERVE_STEP, runner_in, seen_in_prepare
 
 SAMPLES = Path(__file__).parent / "samples"
 MODE_RE = re.compile(r"^mutation: the diff since the fork point ([0-9a-f]{12}) of (\S+) \(.*--full", re.M)
@@ -522,6 +523,23 @@ class RunThroughTheCommandLineTest(ModeCase):
         self.assertEqual((plan["selection"]["lines"], plan["selection"].get("since")), ({"calc/calc.go": [[15, 23]]},
                                                                                        None))
 
+    def observe_prepare(self):
+        """The kind's prepare step copies the file $PROGON_NARROWING names (tests.prepared_runner)."""
+        self.profile.write_text(self.profile.read_text().replace(
+            "[kind.mutation.options]", "prepare = [%s]\n[kind.mutation.options]" % OBSERVE_STEP, 1))
+
+    def test_prepare_sees_the_caller_s_narrowing_never_the_diff_or_its_ranges(self):
+        self.sample("gomutants")
+        self.feature("gomutants")  # line 8 (Clamp) changes: the diff is not empty
+        self.observe_prepare()
+        for args, expected in (((), b""), (("--since", "HEAD~1"), b""),
+                               (("calc/calc.go:15-23",), b"calc/calc.go:15-23\n")):
+            with self.subTest(args=args):
+                with runner_in(self.root / "layout"):
+                    _, plan, _ = self.run_plan(*args)
+                self.assertTrue(plan["selection"].get("since") or plan["selection"].get("lines"))  # narrowed all the same
+                self.assertEqual(seen_in_prepare(self.started[-1], self.root / "layout"), expected)
+
     def test_a_mutation_run_writes_its_context(self):
         # row 7: the real preparation writes what the run's mutants are matched in
         from progon import store
@@ -545,11 +563,15 @@ class RunThroughTheCommandLineTest(ModeCase):
         (self.repo / "shape" / "shape.go").write_text("package shape\n\nfunc Area(w, h int) int {\n\treturn w * h\n}\n")
         git(self.repo, "add", "-A")
         git(self.repo, "commit", "-qm", "a second package")
+        self.observe_prepare()
         background = []
-        with mock.patch("progon.orchestrate.start_background", side_effect=lambda config, run_dir:
-                        background.append(run_dir)):
+        with runner_in(self.root / "layout"), mock.patch("progon.orchestrate.start_background",
+                                                         side_effect=lambda config, run_dir: background.append(run_dir)):
             code, _, err = self.run_("--background", "--split", "2", "./calc", "./shape")
         self.assertEqual((code, err, len(background)), (0, "", 2))
+        # each part's prepare steps see the caller's narrowing, not the part's share ($PROGON_NARROWING)
+        self.assertEqual([seen_in_prepare(run_dir, self.root / "layout") for run_dir in background],
+                         [b"./calc\n./shape\n"] * 2)
         plans = [store.read_json(run_dir / "plan.json") for run_dir in background]
         self.assertEqual(len({plan["group"]["id"] for plan in plans}), 1)
         for run_dir, plan in zip(background, plans):

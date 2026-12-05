@@ -26,7 +26,7 @@ from unittest import mock
 from progon import model, store
 from progon.cli import _parse_run_args, _show_skipped, cmd_list, cmd_show, cmd_wait, main
 from progon.errors import EXIT_INFRASTRUCTURE, EXIT_USAGE, UsageError
-from tests.prepared_runner import HANG_GUARD_SECONDS, OBSERVE_STEP, seen_in_prepare
+from tests.prepared_runner import HANG_GUARD_SECONDS, OBSERVE_STEP, runner_in, seen_in_prepare
 
 
 class RunArgsTest(unittest.TestCase):
@@ -3008,6 +3008,30 @@ class NarrowingThroughTheCommandLineTest(unittest.TestCase):
         self.assertEqual((code, run_dir is not None), (0, True), self.stderr)
         self.assertEqual(seen_in_prepare(run_dir, self.root / "layout", env=self.env),
                          "./billing/...\n-run=TestПлатёж|café\n".encode("utf-8"))
+
+    def prepared_in_the_background(self, *args):
+        """`progon demo unit --background <args>` in this process through the real preparation; the run directory."""
+        started = []
+        with mock.patch.dict(os.environ, self.env), runner_in(self.root / "layout"), \
+                mock.patch("progon.cli.auto_update", return_value=None), \
+                mock.patch("progon.server.local_transport", return_value=object()), \
+                mock.patch("progon.server.SshTransport", side_effect=AssertionError("no VM may be contacted")), \
+                mock.patch("progon.orchestrate.start_background",
+                           side_effect=lambda config, run_dir: started.append(run_dir)), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as err:
+            code = main(["demo", "unit", "--profile", str(self.profile), "--background", *args])
+        self.assertEqual((code, len(started)), (0, 1), err.getvalue())
+        return started[0]
+
+    def test_the_arguments_as_typed_before_and_after_the_double_dash(self):
+        run_dir = self.prepared_in_the_background("./billing/...", "--", "-run=TestBilling")
+        self.assertEqual(seen_in_prepare(run_dir, self.root / "layout", env=self.env),
+                         b"./billing/...\n-run=TestBilling\n")
+
+    def test_without_narrowing_nothing_not_the_profile_s_default(self):
+        self.profile.write_text(self.profile.read_text() + '[kind.unit.selection]\ndefault = ["./billing/..."]\n')
+        run_dir = self.prepared_in_the_background()
+        self.assertEqual(seen_in_prepare(run_dir, self.root / "layout", env=self.env), b"")
 
     def test_a_refused_argument_ends_run_and_check_before_the_run_and_is_never_shown(self):
         # a line break would split an argument of the file; bytes of argv the locale could not decode reach Python as
