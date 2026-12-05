@@ -92,7 +92,8 @@ def _matches(pattern, path):
 
 
 def _below(pattern, path):
-    """Whether a match of `pattern` can lie below the directory `path` (both as tuples of components)."""
+    """Whether a match of `pattern` can lie below the directory `path` (both as tuples of components); a `**` can take
+    any directories, so below a directory it reaches a match can always lie (as the server's walk decides)."""
     if not path:
         return bool(pattern)
     if not pattern:
@@ -103,9 +104,12 @@ def _below(pattern, path):
 
 
 def concerns(pattern, path):
-    """Whether a skipped entry `path` concerns `pattern`: it matches it, or it is a directory on the way to a match (a
-    link or an unreadable directory the server did not enter, so what lay below it is missing)."""
-    return matches(pattern, path) or _below(_split(pattern), _split(path))
+    """Whether a skipped entry `path` concerns `pattern`: it matches it, or the server names it a place it did not
+    enter (a path ending with `/`: a link where a directory could be, or a directory it could not open) below which a
+    match could lie. A skipped file never concerns a pattern it does not match."""
+    if path.endswith("/"):
+        return _below(_split(pattern), _split(path.rstrip("/")))
+    return matches(pattern, path)
 
 
 def restrict(marker, patterns):

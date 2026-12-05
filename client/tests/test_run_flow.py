@@ -1084,7 +1084,7 @@ PROJECT_META = "docs/mutants/calc/core.py.meta"  # a file of the project the pro
 PROJECT_META_PATTERN = "docs/**/*.meta"
 
 
-def mutmut_died_results(marker=True, project_meta=False):
+def mutmut_died_results(marker=True, project_meta=False, skipped=()):
     """The results of a mutmut run that died before `mutmut results`: its version and decision, the counter, and
     mutmut's .meta in the declared exports (with the server's marker unless not `marker`); with `project_meta` also a
     .meta of the project's that the profile's `files` declared, which says every mutant of calc/core.py was killed."""
@@ -1106,9 +1106,11 @@ def mutmut_died_results(marker=True, project_meta=False):
             (tree / ".progon-export" / "repo" / PROJECT_META).write_text(json.dumps(dict(own, exit_code_by_key=killed)))
             declared.append("repo/" + PROJECT_META_PATTERN)
         if marker:
+            declared += [p for p, _ in skipped if p not in declared]
             (tree / ".progon-export" / "export.json").write_text(json.dumps(
                 {"declared": declared, "matched_per_pattern": {p: 2 for p in declared},
-                 "unmatched": [], "exported": 2, "skipped": [], "skipped_total": 0, "changed": [],
+                 "unmatched": [], "exported": 2, "skipped": [entry for _, entry in skipped],
+                 "skipped_total": len(skipped), "changed": [],
                  "limit_hit": None, "failed": None}))
         buffer = io.BytesIO()
         archive.pack(tree, buffer)
@@ -1131,6 +1133,25 @@ class MutmutExportFlowTest(RunFlowCase):
             spec["files"] = spec_files
         _, report = self.run_with(FakeServer(self.clock, replies), spec)
         return report
+
+    def test_a_skipped_file_of_the_project_s_leaves_mutmut_s_result_whole(self):
+        # a file the profile's `files` declare under mutmut's mutants/, skipped by the server: it is the profile's
+        # incomplete file, never a directory on the way to a .meta of mutmut's
+        alone = self.run_mutmut(mutmut_died_results())["mutation"]
+        self.setUp()
+        report = self.run_mutmut(mutmut_died_results(skipped=[(
+            "repo/mutants/*.bin", {"path": "repo/mutants/notes.bin", "reason": "hard link"})]),
+            {"patterns": ["mutants/*.bin"], "workdir": "."})
+        mutation = report["mutation"]
+        for key in ("source", "plan_size", "completeness", "incomplete_reason", "mutants"):
+            self.assertEqual(mutation.get(key), alone.get(key), key)
+        self.assertEqual(report["meta"]["files"]["skipped"], [{"path": "mutants/notes.bin", "reason": "hard link"}])
+
+    def test_a_skipped_directory_on_the_way_to_mutmut_s_meta_makes_its_result_partial(self):
+        report = self.run_mutmut(mutmut_died_results(skipped=[(
+            "repo/mutants/**/*.meta", {"path": "repo/mutants/calc/sub/", "reason": "symlink"})]))
+        self.assertEqual(report["mutation"]["completeness"], "partial")
+        self.assertIn("1 declared file(s) skipped", report["mutation"]["incomplete_reason"])
 
     def test_a_meta_of_the_project_s_declared_files_is_not_read_as_mutmut_s(self):
         alone = self.run_mutmut(mutmut_died_results())["mutation"]

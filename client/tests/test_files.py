@@ -288,9 +288,9 @@ class FilesFlowTest(FilesFlowCase):
             (marker(SENT, skipped=[{"path": "repo/app/sub/usage-b.txt", "reason": "symlink"}]),
              "1 declared file(s) skipped", ": sub/usage-b.txt (symlink)"),
             # a directory on the way to the files, in the workdir or above it: what lay below it is missing
-            (marker(SENT, skipped=[{"path": "repo/app/artifacts", "reason": "symlink"}]),
-             "1 declared file(s) skipped", ": artifacts (symlink)"),
-            (marker(SENT, skipped=[{"path": "repo/app", "reason": "unreadable: [Errno 13] Permission denied"}]),
+            (marker(SENT, skipped=[{"path": "repo/app/artifacts/", "reason": "symlink"}]),
+             "1 declared file(s) skipped", ": artifacts/ (symlink)"),
+            (marker(SENT, skipped=[{"path": "repo/app/", "reason": "unreadable: [Errno 13] Permission denied"}]),
              "1 declared file(s) skipped", ": app/ (unreadable: [Errno 13] Permission denied)"),
             (marker(SENT, changed=["repo/app/sub/usage-a.txt"]), "1 declared file(s) changed while they were read", ""),
             (marker(SENT, limit_hit="bytes"), "the export reached its bytes limit", ""),
@@ -305,7 +305,8 @@ class FilesFlowTest(FilesFlowCase):
 
     def test_a_skipped_entry_no_match_lies_below_is_not_the_profile_s(self):
         _, _, report = self.run_files(results({"app/sub/usage-a.txt": b"a\n"}, marker(
-            SENT, skipped=[{"path": "repo/other", "reason": "symlink"}, {"path": "repo/apple",
+            SENT, skipped=[{"path": "repo/other/", "reason": "symlink"}, {"path": "repo/app/x.bin", "reason": "hard link"},
+                           {"path": "repo/apple",
                                                                           "reason": "symlink"}])))
         self.assertEqual((report["meta"]["files"]["incomplete"], report["meta"]["files"]["skipped"]), (None, []))
 
