@@ -44,6 +44,8 @@ def build_parser():
     gc_command = commands.add_parser("gc", parents=[common])
     gc_command.add_argument("--detached", action="store_true",
                             help="the pass acquire starts: skipped while another detached pass runs")
+    gc_command.add_argument("--lock-fd", type=int, default=None,
+                            help="with --detached: the gc lock, already held, as acquire hands it over")
     drain_command = commands.add_parser("drain", parents=[common],
                                         help="operator: refuse new grants until undrain; live grants run to their end")
     drain_command.add_argument("--reason", help="why, shown to clients that are refused (1..%d characters)"
@@ -165,7 +167,9 @@ def _setup_commands(stdin):
 def dispatch(ctx, args, stdin, stdout):
     command = args.command
     if command == "gc":
-        return release.gc_detached(ctx) if args.detached else release.gc(ctx)
+        if args.lock_fd is not None and not args.detached:
+            raise ProgonError("invalid_arguments", "--lock-fd needs --detached", {"field": "lock_fd"})
+        return release.gc_detached(ctx, args.lock_fd) if args.detached else release.gc(ctx)
     if command == "drain":
         if args.status:
             for field in ("reason", "owner"):

@@ -408,37 +408,73 @@ def _drop_reclaim_helper(ctx, gid, name):
 
 # ---- gc ---------------------------------------------------------------------
 
-def gc_detached(ctx):
-    """`gc --detached`: a gc pass unless another detached pass holds the VM's gc flock (then nothing is done)."""
-    with store.gc_lock(ctx.root) as held:
+# The descriptor of the gc lock a detached pass gets from the acquire that started it.
+GC_LOCK_FD = 3
+
+
+def gc_detached(ctx, lock_fd=None):
+    """`gc --detached`: a gc pass unless another detached pass holds the VM's gc flock (then nothing is done).
+    `lock_fd`: the lock file the starting acquire opened and locked (spawn_gc), checked to be the root's own."""
+    if lock_fd is not None:
+        _check_lock_fd(ctx, lock_fd)
+    try:
+        fd = lock_fd if lock_fd is not None else store.open_gc_lock(ctx.root)
+    except OSError as exc:
+        raise ProgonError("internal_error", "the gc lock cannot be opened: %s" % (exc.strerror or exc),
+                          {"path": str(store.gc_lock_path(ctx.root))}) from None
+    with store.gc_lock(ctx.root, fd) as held:
         if not held:
             return {"removed": [], "pending": [], "skipped": "gc_running"}
         return gc(ctx)
 
 
+def _check_lock_fd(ctx, fd):
+    try:
+        given = os.fstat(fd)
+        own = os.stat(store.gc_lock_path(ctx.root), follow_symlinks=False)
+    except OSError:
+        given = own = None
+    if given is None or not stat.S_ISREG(given.st_mode) or (given.st_dev, given.st_ino) != (own.st_dev, own.st_ino):
+        raise ProgonError("invalid_arguments", "--lock-fd is not the root's gc lock", {"field": "lock_fd"})
+
+
 def spawn_gc(ctx):
     """Start `progon-server gc --detached` in a session of its own, stdio on /dev/null, and return at once: `acquire`
     leaves the cleanups of other grants (broker stops, `docker rm`, the reclaim helper and its image) to it instead of
-    waiting for them. Nothing is started while a detached pass runs; one that cannot be started is left to the next
-    `acquire` or an explicit `gc`."""
-    with store.gc_lock(ctx.root) as free:
-        if not free:
-            return None
-    command = [sys.executable, str(Path(ctx.root) / "bin" / "progon-server.pyz"), "gc", "--protocol", "1",
-               "--root", str(ctx.root), "--detached"]
-    actions = [(os.POSIX_SPAWN_OPEN, fd, os.devnull, os.O_RDWR, 0) for fd in (0, 1, 2)]
+    waiting for them. One at a time: the lock is taken here and handed to the pass (`--lock-fd`), which holds it to
+    its end, so no second process is started meanwhile. Nothing is started while a pass holds it; a lock file that
+    cannot be opened (a full disk, a link in its place) or a pass that cannot be started is a skipped pass, left to
+    the next `acquire` or an explicit `gc`: admission goes on."""
     try:
-        return os.posix_spawn(command[0], command, os.environ, file_actions=actions, setsid=True)
+        fd = store.open_gc_lock(ctx.root)
     except OSError:
         return None
+    try:
+        if not store.try_flock(fd):
+            return None
+        source = fd if fd != GC_LOCK_FD else os.dup(fd)  # dup2 onto itself would keep close-on-exec
+        try:
+            command = [sys.executable, str(Path(ctx.root) / "bin" / "progon-server.pyz"), "gc", "--protocol", "1",
+                       "--root", str(ctx.root), "--detached", "--lock-fd", str(GC_LOCK_FD)]
+            actions = [(os.POSIX_SPAWN_OPEN, n, os.devnull, os.O_RDWR, 0) for n in (0, 1, 2)]
+            actions.append((os.POSIX_SPAWN_DUP2, source, GC_LOCK_FD))
+            try:
+                return os.posix_spawn(command[0], command, os.environ, file_actions=actions, setsid=True)
+            except OSError:
+                return None
+        finally:
+            if source != fd:
+                os.close(source)
+    finally:
+        os.close(fd)  # the pass keeps the lock through its own descriptor of the same open file
 
 
 def gc(ctx):
     """Expire grants past their deadlines, retry pending cleanups, drop old grant files.
 
     Each grant is on its own: whatever fails for one (an unreadable record, a full disk, a tree that cannot be
-    removed) is reported in `pending` and the pass goes on, so no grant stops admission on the VM (`acquire` runs
-    this pass first).
+    removed) is reported in `pending` and the pass goes on, so no grant stops admission on the VM (`acquire` starts
+    it detached, spawn_gc, and does not wait for it).
     """
     removed = []
     pending = []

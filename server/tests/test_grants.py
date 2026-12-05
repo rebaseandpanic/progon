@@ -164,10 +164,79 @@ class DeadlineTest(unittest.TestCase):
         self.assertEqual(spawn.call_count, 1)
         command = spawn.call_args.args[1]
         self.assertEqual(command, [sys.executable, str(self.site.root / "bin" / "progon-server.pyz"), "gc",
-                                   "--protocol", "1", "--root", str(self.site.root), "--detached"])
+                                   "--protocol", "1", "--root", str(self.site.root), "--detached", "--lock-fd", "3"])
         self.assertTrue(spawn.call_args.kwargs["setsid"])
+        actions = spawn.call_args.kwargs["file_actions"]
+        # stdin, stdout and stderr on /dev/null: the client reads acquire's answer to its end without waiting for gc
+        self.assertEqual(actions[:3], [(os.POSIX_SPAWN_OPEN, n, os.devnull, os.O_RDWR, 0) for n in (0, 1, 2)])
+        self.assertEqual((actions[3][0], actions[3][2]), (os.POSIX_SPAWN_DUP2, 3))  # the held lock, handed over
         with mock.patch.object(os, "posix_spawn", side_effect=OSError("no exec")):
             self.assertIsNone(release.spawn_gc(ctx))  # left to the next acquire or gc
+        with store.gc_lock(self.site.root) as free:
+            self.assertTrue(free)  # a failed start keeps no lock
+
+    def test_two_acquires_at_once_start_one_pass(self):
+        # the lock is taken before the start and handed to the pass: a second acquire meanwhile starts nothing
+        import os
+        import threading
+        from unittest import mock
+        from progon_server import release
+        from progon_server.context import Context
+        ctx = Context(root=self.site.root, config=None)
+        store.ensure_layout(self.site.root)
+        starting = threading.Event()
+        go_on = threading.Event()
+
+        def slow_spawn(*args, **kwargs):
+            starting.set()
+            go_on.wait(10)
+            return 4242
+        with mock.patch.object(os, "posix_spawn", side_effect=slow_spawn) as spawn:
+            first = threading.Thread(target=release.spawn_gc, args=(ctx,))
+            first.start()
+            self.assertTrue(starting.wait(10))
+            self.assertIsNone(release.spawn_gc(ctx))
+            go_on.set()
+            first.join(10)
+        self.assertEqual(spawn.call_count, 1)
+
+    def test_the_pass_runs_on_the_lock_it_was_handed(self):
+        import os
+        expired = self.site.grant()
+        self.site.clock.advance(901)
+        fd = store.open_gc_lock(self.site.root)
+        self.assertTrue(store.try_flock(fd))  # held by the starting acquire's open file
+        code, document, _ = self.site.call("gc", "--detached", "--lock-fd", str(fd))
+        self.assertEqual(code, 0)
+        self.assertNotIn("skipped", document)
+        self.assertEqual(self.site.stored(expired)["state"], "expired")
+        with self.assertRaises(OSError):
+            os.fstat(fd)  # the pass closed it at its end
+        with store.gc_lock(self.site.root) as free:
+            self.assertTrue(free)
+
+    def test_a_handed_lock_must_be_the_root_s(self):
+        import os
+        import tempfile
+        with tempfile.TemporaryFile() as other:
+            fd = os.dup(other.fileno())
+            code, document, _ = self.site.call("gc", "--detached", "--lock-fd", str(fd))
+        self.assertEqual((code, document["error"]["code"]), (2, "invalid_arguments"))
+
+    def test_a_lock_file_that_cannot_be_opened_skips_the_pass_and_admission_answers(self):
+        import os
+        from unittest import mock
+        from progon_server import release
+        store.ensure_layout(self.site.root)
+        lock = store.state_dir(self.site.root) / "gc.lock"
+        os.symlink(self.site.root / "elsewhere", lock)  # O_NOFOLLOW refuses it, as a full disk refuses a new file
+        self.site.spawn_gc = release.spawn_gc
+        with mock.patch.object(os, "posix_spawn") as spawn:
+            code, document = self.site.acquire(cpu="999")
+            self.assertEqual((code, document["error"]["code"]), (10, "insufficient_capacity"))
+            code, document = self.site.acquire()
+            self.assertEqual(code, 0)
+        spawn.assert_not_called()
 
     def test_gc_deletes_grant_files_after_the_retention_period(self):
         grant = self.site.grant()

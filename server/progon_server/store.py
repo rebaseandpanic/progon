@@ -183,21 +183,36 @@ def global_lock(root):
 
 
 @contextlib.contextmanager
-def gc_lock(root):
+def gc_lock(root, fd=None):
     """Hold the VM's gc flock without waiting: yields True when held, False when another gc pass holds it (one
-    detached gc at a time, `release.spawn_gc`)."""
-    path = state_dir(root) / "gc.lock"
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    detached gc at a time, `release.spawn_gc`). `fd`: the lock file already open (and locked) by the process that
+    started this one; it is closed at the end like an own one. An OSError of the file (a full disk, a link in its
+    place) is the caller's."""
+    if fd is None:
+        fd = open_gc_lock(root)
     try:
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            yield False
-            return
-        yield True
+        yield try_flock(fd)
     finally:
         os.close(fd)
+
+
+def gc_lock_path(root):
+    return state_dir(root) / "gc.lock"
+
+
+def open_gc_lock(root):
+    path = gc_lock_path(root)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+
+
+def try_flock(fd):
+    """Take the exclusive flock of `fd` without waiting (again, when its open file already holds it)."""
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return False
+    return True
 
 
 def grant_lock(root, gid):
