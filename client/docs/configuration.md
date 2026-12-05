@@ -170,7 +170,7 @@ session ids, not credentials:
 | the Docker label `progon.owner` | on containers, networks and volumes, until the grant is cleaned up; on an image, as long as the image lives: the cleanup removes the grant's tags and its untagged images without force, so an image another tag or digest holds, or one whose removal the daemon refuses, keeps the label after the cleanup; with the broker enabled the run's code sees the label in the broker's answers on its grant's objects that carry their labels (list, inspect, the answer that creates a volume) and in the Docker events on those objects |
 | the local `run.json` | until the cleanup of a green run without `--keep` removes it (the run directory with its summary stays); after a failure or with `--keep`, with the directory, as long as the user keeps it |
 | the local debt record | until the grant is released, or the VM confirms it is already released, expired or unknown; it may outlive the grant's expiry until the VM confirms its end |
-| the local state of the run (`state.json`, shown by `progon status --json`) | as long as the user keeps the run directory; anyone who can read `run.home` can read it |
+| the local state of the run (`state.json`, shown by `progon status --json`) | as long as the user keeps the run directory; the run directory is made with mode `0700` and `state.json` is written through a private temporary file, so whoever can enter the run directory reads it (its owner and root) |
 
 The identity values reach neither the run container's environment nor the
 diagnostics.
