@@ -79,6 +79,10 @@ tests does.
 3. The base alone, when no identity variable is taken. This is the owner earlier
    clients gave for the same config and environment.
 
+`run.owner`, when the file has it, must be a non-empty string for the config to
+load at all, also when `PROGON_OWNER` is set. What a source not taken escapes is
+the usability check below.
+
 | Source | empty | usable | not usable |
 |---|---|---|---|
 | `PROGON_OWNER` | as if unset: the next source | the owner as it is; `run.owner` and the identity are neither used nor checked | the run is refused (exit 64) |
@@ -90,7 +94,8 @@ no control character (C0 or DEL), valid UTF-8 (a value from the environment with
 bytes that are not UTF-8 is not), and not starting with `-`. The refusal names
 the source (`PROGON_OWNER`, `run.owner in <file>`, `<user>@<hostname>`) and the
 rule, never the value, and comes before any VM is asked, the version check of
-the auto-update included. The source that is not taken is not checked. Owners
+the auto-update included. The source that is not taken is not checked for
+usability. Owners
 starting with `-` that the server accepted (`-`, `-1`, `-0.5`) are refused now:
 one simple rule instead of the server's argument parser. Commands that send no
 owner (`status`, `list`, `wait`, `show`, `cancel`, `check`, `update`) load such a
