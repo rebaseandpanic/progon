@@ -122,7 +122,7 @@ A value is taken only when it is 1 to 64 characters of `[A-Za-z0-9_.:-]`. An
 empty variable is ignored; a variable with any other value is left out of the
 owner, and the run goes on with the others. The run command says so on stderr,
 one line per such variable with its name and the reason, never its value:
-`progon: P75_ID is left out of the run owner: its value has a character outside [A-Za-z0-9_.:-]`.
+`progon: MY_SESSION_ID is left out of the run owner: its value has a character outside [A-Za-z0-9_.:-]`.
 That line comes once per command, as soon as the owner is worked out and before any
 VM is asked: not again from the parts of a split run, from a background run's own
 progon, or from the client an auto-update executes again (below). Commands that
