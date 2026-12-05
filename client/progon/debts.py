@@ -351,9 +351,7 @@ def sweep(home, make_server, now=time.time, budget=SWEEP_BUDGET_SECONDS, clock=t
                 continue
             srv = make_server(record["host"], record["root"], label)
             try:
-                reply = {"features": [server.TOKEN_STDIN]} if record.get("token_stdin") is True else None
-                state = server.Grant(srv, gid, record["token"], reply).release(
-                    timeout=max(1, int(left)), interrupt=interrupted).get("state") or "released"
+                state = _release(server, srv, gid, record, max(1, int(left)), interrupted).get("state") or "released"
             except server.Interrupted:
                 lines.append("progon: grant %s on %s is left for the next progon command (cancelled)" % (gid, label))
                 break
@@ -373,6 +371,23 @@ def sweep(home, make_server, now=time.time, budget=SWEEP_BUDGET_SECONDS, clock=t
         for _, _, fd in taken:
             os.close(fd)
     return lines
+
+
+def _release(server, srv, gid, record, timeout, interrupt):
+    """Release a debt's grant the way the server takes its token: on stdin when it named `token_stdin` at acquire. A
+    server replaced since by one before that feature refuses the flag (`invalid_arguments`): then `hello` says what
+    the server takes now, and only when it names no `token_stdin` is the release made with `--token`."""
+    stdin = record.get("token_stdin") is True
+    reply = {"features": [server.TOKEN_STDIN]} if stdin else None
+    try:
+        return server.Grant(srv, gid, record["token"], reply).release(timeout=timeout, interrupt=interrupt)
+    except server.ServerError as exc:
+        if not stdin or exc.code != "invalid_arguments":
+            raise
+        features = srv.hello(timeout=timeout).get("features")
+        if isinstance(features, list) and server.TOKEN_STDIN in features:
+            raise  # the server takes it: the refusal is about something else
+        return server.Grant(srv, gid, record["token"]).release(timeout=timeout, interrupt=interrupt)
 
 
 def _remove(base, gid):

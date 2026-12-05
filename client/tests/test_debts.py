@@ -45,6 +45,8 @@ class VmModel:
         self.releases = []
         self.timeouts = []
         self.argvs = []
+        self.before_stdin = set()  # hosts whose server predates token_stdin: --token-stdin is an unknown argument
+        self.hello_features = {}  # host → `features` of its hello (absent: a server before them)
         self.clock = clock
 
     def add(self, host, gid, token, state="running", root=ROOT):
@@ -54,8 +56,15 @@ class VmModel:
         if host in self.down:
             return SSH_DOWN
         command = argv[2]
+        if command == "hello":
+            self.argvs.append(list(argv))
+            features = self.hello_features.get(host)
+            return ok(server_version="x", protocol=1, **({} if features is None else {"features": features}))
         if command != "release":
             return fail("unexpected", 2)
+        if "--token-stdin" in argv and host in self.before_stdin:
+            self.argvs.append(list(argv))
+            return fail("invalid_arguments", 2)
         self.timeouts.append(timeout)
         if self.clock is not None:
             self.clock.spent(min(timeout, 5))
@@ -162,6 +171,37 @@ class ReleaseDebtTest(DebtCase):
                 (argv,) = vms.argvs
                 self.assertEqual("tok-SECRET-1" in argv, not on_stdin)
                 self.assertEqual("--token-stdin" in argv, on_stdin)
+
+    def owed_with_stdin(self):
+        acquire = ok(grant_id="g-1", token="tok-SECRET-1", workdir=ROOT + "/runs/g-1",
+                     activation_deadline="2026-11-29T10:05:00Z", features=[server.TOKEN_STDIN])
+        self.owed_run(acquire=acquire)
+
+    def test_a_debt_survives_a_server_rolled_back_to_one_before_token_stdin(self):
+        # the server that named token_stdin was replaced by one before it: hello names no such feature, so the
+        # release goes with --token, the way that server takes it, and the debt is gone
+        self.owed_with_stdin()
+        vms = VmModel()
+        vms.add("u@h1", "g-1", "tok-SECRET-1")
+        vms.before_stdin.add("u@h1")
+        self.sweep(vms)
+        self.assertEqual([argv[2] for argv in vms.argvs], ["release", "hello", "release"])
+        self.assertIn("--token-stdin", vms.argvs[0])
+        self.assertIn("tok-SECRET-1", vms.argvs[2])
+        self.assertEqual(vms.grants[("u@h1", "g-1")]["state"], "released")
+        self.assertEqual(self.debt_files(), [])
+
+    def test_a_refusal_from_a_server_that_takes_the_token_on_stdin_never_puts_it_on_the_command_line(self):
+        self.owed_with_stdin()
+        vms = VmModel()
+        vms.add("u@h1", "g-1", "tok-SECRET-1")
+        vms.before_stdin.add("u@h1")  # refuses the call, while its hello still names the feature
+        vms.hello_features["u@h1"] = ["export_paths", server.TOKEN_STDIN]
+        lines = self.sweep(vms)
+        self.assertEqual([argv[2] for argv in vms.argvs], ["release", "hello"])
+        self.assertFalse(any("tok-SECRET-1" in argv for argv in vms.argvs))
+        self.assertIn("invalid_arguments", lines[0])
+        self.assertEqual(self.debt_files(), ["g-1.json", "g-1.lock"])
 
     def test_a_debt_written_before_the_feature_is_released_with_its_token_as_before(self):
         self.owed_run()

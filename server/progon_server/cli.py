@@ -245,7 +245,8 @@ def main(argv, stdin=None, stdout=None, stderr=None, make_context=default_contex
                                   "client_version": client_version(root),
                               })
         if args.command == "hello":
-            result = {"server_version": server_version(), "protocol": PROTOCOL,
+            # `features`: the optional capabilities that need no config (acquire also names the ones that do)
+            result = {"server_version": server_version(), "protocol": PROTOCOL, "features": list(grants.FEATURES),
                       "client_version": client_version(root), "client_path": str(root / CLIENT_PATH)}
         else:
             ctx = make_context(root, config.load(root))
