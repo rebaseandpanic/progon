@@ -2703,17 +2703,22 @@ STATUS_WORDS = {"Survived": "survived", "Killed": "killed", "Timeout": "timeout"
 # mutmut 3.9.0 and 3.8.1 runs over calc/core.py, 36 mutants; each run's mutants/ is kept as meta/ (the repository
 # ignores mutants/, mutmut's working directory)
 MUTMUT_META = FIXTURES / "mutmut-meta-partial"
+MUTMUT_META_SOURCES = ["calc/__init__.py", "calc/core.py"]  # the files of the sample mutmut mutated
 
 
 class MutmutMetaCase(unittest.TestCase):
     """A mutmut run's results/mutmut and its declared exports, as the client has them after the run."""
 
-    def run_dir(self, case="acts-3.9.0", results=False, version="3.9.0", marker=None, edit=None, prefix=""):
+    def run_dir(self, case="acts-3.9.0", results=False, version="3.9.0", marker=None, edit=None, prefix="",
+                sources=None):
+        """`sources`: the files the runner recorded as mutmut's (mutmut-sources.json), None for none recorded."""
         from progon.adapters.base import Export
         directory = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, directory)
         report = directory / "results" / "mutmut"
         report.mkdir(parents=True)
+        if sources is not None:
+            (report / "mutmut-sources.json").write_text(json.dumps(sources))
         if results:
             shutil.copyfile(MUTMUT_META / case / "results.txt", report / "results.txt")
         if version is not None:
@@ -3073,7 +3078,7 @@ class MutmutMetaReadTest(MutmutMetaCase):
 
     def test_a_run_ended_before_its_results_has_no_diff_and_says_how_many_lack_one(self):
         # the diffs are taken after `mutmut results`, from mutants/: none of a run read from its .meta
-        mutation = self.collect(*self.run_dir(edit=self.without_signals))
+        mutation = self.collect(*self.run_dir(edit=self.without_signals, sources=MUTMUT_META_SOURCES))
         undetected = [m for m in mutation["mutants"] if m["status"] in ("Survived", "NoCoverage", "Timeout")]
         self.assertEqual(sorted({m["status"] for m in undetected}), ["NoCoverage", "Survived", "Timeout"])
         self.assertEqual([m for m in mutation["mutants"] if "diff" in m], [])
@@ -3083,7 +3088,7 @@ class MutmutMetaReadTest(MutmutMetaCase):
         def edit(document):
             self.without_signals(document)
             document["exit_code_by_key"][self.CLAMP] = None
-        pending = self.collect(*self.run_dir(edit=edit))
+        pending = self.collect(*self.run_dir(edit=edit, sources=MUTMUT_META_SOURCES))
         undetected_now = sum(1 for m in pending["mutants"] if m["status"] in ("Survived", "NoCoverage", "Timeout"))
         [note] = pending["notes"]
         self.assertIn(str(undetected_now), note)
@@ -3365,6 +3370,120 @@ class MutmutMetaCodesTest(MutmutMetaCase):
         report, export = self.run_dir(results=True, marker={"changed": ["results/mutmut/mutmut-version.txt"]})
         self.assertEqual(self.codes(report, export), {})
         self.assertTrue(self.codes(*self.run_dir(results=True)))
+
+
+class MutmutOwnMetaTest(MutmutMetaCase):
+    """Only the .meta of the files mutmut mutates are its data: mutmut copies a project's tests into mutants/, with the
+    .meta fixtures they keep (this repository's tests/fixtures/mutation/mutmut-meta-partial/)."""
+
+    SOURCES = MUTMUT_META_SOURCES
+    COPIED = "mutants/tests/fixtures/mutation/mutmut-meta-partial/%s/meta/calc/core.py.meta"
+
+    def with_copied_fixtures(self, report, export):
+        """The run's export with the fixtures a test keeps, as mutmut copied them: a cancel's cut .meta, no JSON, and
+        a SIGKILL's, whose codes differ from the run's."""
+        for case in ("cancel", "sigkill"):
+            target = export.root / (self.COPIED % case)
+            target.parent.mkdir(parents=True)
+            shutil.copyfile(MUTMUT_META / case / "meta" / "calc" / "core.py.meta", target)
+        return report, export
+
+    def test_a_meta_the_tests_keep_under_mutants_is_not_read_as_mutmut_s(self):
+        mutation = self.collect(*self.with_copied_fixtures(*self.run_dir(sources=self.SOURCES)))
+        # as the run's own .meta alone give it (MutmutMetaTest): 36 mutants, none in dispute, nothing cut
+        self.assertEqual(self.counts(mutation), {("Killed", None): 18, ("Survived", None): 10, ("NoCoverage", None): 3,
+                                                 ("Timeout", None): 2, ("RuntimeError", None): 2,
+                                                 ("Pending", "signal"): 1})
+        self.assertEqual(mutation["plan_size"], 36)
+        self.assertNotIn("disagree", mutation["incomplete_reason"])
+        self.assertNotIn("cancel", mutation["incomplete_reason"])
+        self.assertFalse([n for n in mutation.get("notes", []) if "mutmut's own is not known" in n])
+
+    def test_a_segfault_is_bound_by_the_run_s_own_code_only(self):
+        # results.txt's segfault x_clamp__mutmut_1 is SIGSEGV in the run's .meta; a copied fixture's other code for it
+        # is no record of the run: the mutant stays bound to its signal, and no kill is left unbound
+        clamp = MutmutMetaReadTest.CLAMP
+
+        def edit(document):
+            MutmutMetaReadTest.without_signals(document)
+            document["exit_code_by_key"][clamp] = -11
+
+        report, export = self.run_dir(results=True, edit=edit, sources=self.SOURCES)
+        copied = export.root / (self.COPIED % "sigkill")
+        copied.parent.mkdir(parents=True)
+        copied.write_text(json.dumps({"exit_code_by_key": {clamp: -9}}))
+        found = next(m for m in self.collect(report, export)["mutants"] if m["id"] == clamp)
+        self.assertEqual((found["status"], found.get("pendingReason")), ("Pending", "signal"))
+
+    def test_without_the_list_every_meta_under_mutants_is_read_and_the_run_says_so(self):
+        for sources, errors, why in ((None, None, "the runner recorded no mutmut-sources.json"),
+                                     (None, "ModuleNotFoundError: No module named 'mutmut'\n",
+                                      "mutmut-sources.json: ModuleNotFoundError"),
+                                     ({"calc/core.py": 1}, None, "mutmut-sources.json is not a list of paths")):
+            with self.subTest(why=why):
+                report, export = self.run_dir(sources=sources)
+                if errors:
+                    (report / "mutmut-sources-errors.txt").write_text(errors)
+                mutation = self.collect(*self.with_copied_fixtures(report, export))
+                self.assertIsNone(mutation["plan_size"])
+                self.assertIn("cancel/meta/calc/core.py.meta", mutation["incomplete_reason"])
+                notes = [n for n in mutation["notes"] if "mutmut's own is not known" in n]
+                self.assertEqual(len(notes), 1)
+                self.assertIn(why, notes[0])
+
+    def test_a_list_that_changed_while_read_is_not_known(self):
+        report, export = self.run_dir(sources=self.SOURCES, marker={"changed": ["results/mutmut/mutmut-sources.json"]})
+        mutation = self.collect(*self.with_copied_fixtures(report, export))
+        self.assertIsNone(mutation["plan_size"])
+        self.assertTrue([n for n in mutation["notes"] if "mutmut-sources.json changed while it was read" in n])
+
+    @unittest.skipUnless(shutil.which("sh") and shutil.which("python3"), "the fragment runs in sh, with python3")
+    def test_the_runner_records_the_files_mutmut_mutates_before_it_runs(self):
+        # the launcher's interpreter imports a `mutmut` 3.9.0 whose walk_mutatable_files lists two files; with a
+        # wrapper, which may run mutmut elsewhere, or a mutmut without that walk, nothing is recorded
+        from progon import script
+        for case in ("walk", "wrapper", "no walk"):
+            with self.subTest(case=case):
+                directory = Path(tempfile.mkdtemp())
+                self.addCleanup(shutil.rmtree, directory)
+                for name in ("repo", "results/progon", "W", "bin", "lib/mutmut/utils", "lib/mutmut-3.9.0.dist-info"):
+                    (directory / name).mkdir(parents=True)
+                (directory / "lib" / "mutmut-3.9.0.dist-info" / "METADATA").write_text(
+                    "Metadata-Version: 2.1\nName: mutmut\nVersion: 3.9.0\n")
+                (directory / "lib" / "mutmut" / "__init__.py").write_text("")
+                (directory / "lib" / "mutmut" / "utils" / "__init__.py").write_text("")
+                if case != "no walk":
+                    (directory / "lib" / "mutmut" / "utils" / "file_utils.py").write_text(
+                        "from pathlib import Path\n"
+                        "def walk_mutatable_files():\n"
+                        "    yield Path('calc') / 'core.py'\n"
+                        "    yield Path('calc') / '__init__.py'\n")
+                python = directory / "bin" / "py"
+                python.write_text('#!/bin/sh\nPYTHONPATH="%s" exec python3 "$@"\n' % (directory / "lib"))
+                (directory / "bin" / "mutmut").write_text("#!%s\nimport sys\nsys.exit(0)\n" % python)
+                for path in (python, directory / "bin" / "mutmut"):
+                    path.chmod(0o755)
+                given = {"wrapper": ["env"]} if case == "wrapper" else {}
+                options = MutmutAdapter().validate_options(given, lambda key, msg: self.fail(msg))
+                profile = type("P", (), {"options": options, "workdir": ".", "cpu": 1, "memory_mib": 2048})()
+                paths = script.Paths(repo=str(directory / "repo"), results=str(directory / "results"),
+                                     scratch=str(directory / "W"))
+                fragment = MutmutAdapter().test_fragment(profile, {"targets": []},
+                                                         script.test_context(profile, "mutmut", paths))
+                text = "\n".join(["set -u", "P=%s" % paths.progon, "W=%s" % paths.scratch,
+                                  "progon_progress() { cat; }"] + script.PROGON_TOOL + ["cd %s" % paths.repo, fragment])
+                env = dict(os.environ, PATH="%s:%s" % (directory / "bin", os.environ.get("PATH", "")),
+                           HOME=str(directory))
+                subprocess.run(["sh", "-c", text], env=env, capture_output=True, timeout=60)
+                report = directory / "results" / "mutmut"
+                if case == "walk":
+                    self.assertEqual(json.loads((report / "mutmut-sources.json").read_text()),
+                                     ["calc/__init__.py", "calc/core.py"])
+                else:
+                    self.assertFalse((report / "mutmut-sources.json").exists())
+                    self.assertFalse((report / "mutmut-sources.json.part").exists())
+                if case == "no walk":
+                    self.assertIn("ModuleNotFoundError", (report / "mutmut-sources-errors.txt").read_text())
 
 
 class MutmutChannelTest(MutmutMetaCase):

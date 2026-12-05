@@ -1449,7 +1449,11 @@ Notes per tool:
   records the version of the `mutmut` it runs (`importlib.metadata`, by the interpreter its launcher names: `#!<python>`, or
   distlib's `/bin/sh` trampoline for a path with spaces or too long a line): another launcher, another
   version, or a server without declared exports, leaves the
-  live counter, with one line.
+  live counter, with one line. Only the `.meta` of the files mutmut mutates are its data: before the run the runner
+  records them (`mutmut-sources.json`, mutmut's own `walk_mutatable_files()` by the same interpreter), and a `.meta`
+  of any other file under `mutants/` (one a project's tests keep, which mutmut copies there with `tests/`) is not
+  read; without that list (a `wrapper`, which may run mutmut elsewhere, or a walk that failed, its reason in
+  `mutmut-sources-errors.txt`) every `.meta` under `mutants/` is read, with one line.
 - mutmut, a test process ended by a signal (`segfault`): by its exit code in `.meta`, SIGSEGV (`-11`), which mutmut
   never sends, makes the mutant `Pending`, `signal`; SIGKILL (`-9`) mutmut sends itself past its CPU limit, which
   the project's `timeout_multiplier` and `timeout_constant` set, so that mutant stays `RuntimeError` and the run warns

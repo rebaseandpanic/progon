@@ -46,7 +46,9 @@ A run that dies before `mutmut results` leaves mutmut's own per-file data, `muta
 repo/: progon declares them for the results archive (export_paths) and, without results.txt, reads each mutant's
 exit code there (`exit_code_by_key`, as mutmut 3.8.1, 3.9.0 and 3.10.0 map them), M being the selected keys. Only for
 those versions (SUPPORTED_VERSIONS), recorded by the runner (mutmut-version.txt, with the decision in progon-channel.txt); from a server
-without declared exports, or another version, the live counter is what is left.
+without declared exports, or another version, the live counter is what is left. Only the .meta of the files mutmut
+mutates are read (mutmut-sources.json, its own walk_mutatable_files() recorded before the run): mutmut copies a
+project's tests into mutants/, with any .meta fixture they keep.
 
 No incremental state is kept: mutmut 3.8.1 keeps a cached verdict when a test
 changes, so reused state would hide a strengthened test (docs/profiles.md,
@@ -60,6 +62,7 @@ other's mutants as not measured.
 import ast
 import fnmatch
 import json
+import posixpath
 import re
 from pathlib import Path
 
@@ -105,6 +108,14 @@ STATUSES = {
 # its map of the codes (mutmut/stats.py) are 3.9.0's unchanged
 SUPPORTED_VERSIONS = ("3.8.1", "3.9.0", "3.10.0")
 VERSION_FILE = "mutmut-version.txt"  # the installed mutmut version, written by the runner before the run
+# The files the run's mutmut mutates, workdir-relative, a JSON list written by the runner before the run (only of a
+# version whose .meta progon reads, without a wrapper): mutmut's own `walk_mutatable_files()` (mutmut 3.8.1 to 3.10.0),
+# whose `mutants/<file>.meta` are its per-file data. Every other .meta under mutants/ is a file mutmut copied there
+# (`also_copy`, tests/ by default: a project's own .meta fixtures), never its data.
+SOURCES_FILE = "mutmut-sources.json"
+SOURCES_ERRORS = "mutmut-sources-errors.txt"  # why the list was not written, from the interpreter that tried
+SOURCES_PROBE = ("import json, sys; from mutmut.utils.file_utils import walk_mutatable_files; "
+                 "json.dump(sorted(str(p) for p in walk_mutatable_files()), sys.stdout)")
 # `exit_code_by_key` of mutants/<file>.meta → mutation-testing-elements statuses, as mutmut 3.8.1 to 3.10.0 map the
 # codes (`status_by_exit_code`, mutmut/stats.py): 1, 3 killed; 0 survived; 5, 33 no tests; 34 skipped; 36, -24, 24,
 # 152, 255 timeout; 37 caught by type check; -11, -9 segfault; 35 and any other code suspicious. 2 is an interrupted
@@ -231,7 +242,7 @@ class MutmutAdapter(MutationAdapter):
             'case "$progon_mm_version" in %s) printf \'enabled\\n\' > "%s" ;;' % ("|".join(SUPPORTED_VERSIONS), channel),
             "  *) printf 'disabled: mutmut %%s is not a version whose .meta progon reads (%s)\\n' "
             '"${progon_mm_version:-of an unknown version}" > "%s" ;; esac' % (", ".join(SUPPORTED_VERSIONS), channel),
-        ] + self._selected_count(profile, arguments) + [
+        ] + self._mutated_sources(profile, report) + self._selected_count(profile, arguments) + [
             # mutmut redraws its counter with carriage returns; one line per redraw for the filter.
             tool_pipeline(argv, ctx, report + "/" + STREAM, filters=["tr '\\r' '\\n'"]),
         ] + ([
@@ -251,6 +262,30 @@ class MutmutAdapter(MutationAdapter):
             "%s \"$W/mutmut_locate.py\" \"%s/%s\" > \"%s/%s\" 2>> \"%s/locate-errors.txt\""
             % (quote([profile.options["python"]]), report, RESULTS, report, LOCATED, report),
         ])
+
+    @staticmethod
+    def _mutated_sources(profile, report):
+        """The commands that record the files mutmut mutates (SOURCES_FILE), before it runs, by the interpreter of the
+        `mutmut` launcher as VERSION_PROBE found it, with mutmut's own walk; only of a version whose .meta progon reads.
+        The file is there only when the walk succeeded (else SOURCES_ERRORS says why). None with a wrapper: it may start
+        mutmut in another directory, whose files the walk here would not list."""
+        if profile.options["wrapper"]:
+            return []
+        part, target, errors = ("%s/%s%s" % (report, SOURCES_FILE, ".part"), "%s/%s" % (report, SOURCES_FILE),
+                                "%s/%s" % (report, SOURCES_ERRORS))
+        return [
+            "progon_mm_sources=%s" % quote([SOURCES_PROBE]),
+            'if [ "$(cat "%s/%s")" = enabled ]; then' % (report, CHANNEL_FILE),
+            '  if [ -n "$progon_mm_quoted" ]; then',
+            '    $progon_mm_env "$progon_mm_quoted" -c "$progon_mm_sources" > "%s" 2> "%s"' % (part, errors),
+            '  elif [ -n "$progon_mm_python" ]; then',
+            '    $progon_mm_python -c "$progon_mm_sources" > "%s" 2> "%s"' % (part, errors),
+            '  else',
+            "    printf 'the interpreter of the mutmut launcher is not known\\n' > \"%s\"; false" % errors,
+            '  fi',
+            '  if [ $? -eq 0 ]; then mv "%s" "%s"; else rm -f "%s"; fi' % (part, target, part),
+            'fi',
+        ]
 
     @staticmethod
     def _selected_count(profile, arguments):
@@ -476,14 +511,15 @@ def read_meta(report_dir, export, selection):
         problems.append(why)
         whole = False
     root = Path(export.root)
-    paths = [p for p in export.listed("", "*.meta") if "/mutants/" in "/" + p.relative_to(root).as_posix()]
+    sources, unknown = mutated_sources(report_dir, export)
+    paths = _own_meta(export, root, sources)
     if not paths:
         # mutmut wrote no per-file data before the run ended: no plan is known, nothing of a mutant
         return read_counter(report_dir.parent / MUTANTS_FILE, "the run ended before mutmut's results and before it "
                             "wrote any .meta")
     for path in paths:
         relative = path.relative_to(root).as_posix()
-        source = relative.split("mutants/", 1)[1][:-len(".meta")]  # workdir-relative, as mutmut names its file
+        source = _meta_source(relative)
         local = export.file(relative)
         try:
             if local is None:
@@ -537,6 +573,9 @@ def read_meta(report_dir, export, selection):
         "; ".join(["the run ended before mutmut's results: read from its .meta"] + problems),
         bound_kernel_oom=0, unbound_signal=unbound, reused=0)
     notes = []
+    if unknown:
+        notes.append("mutmut: which .meta under mutants/ are mutmut's own is not known (%s): every one was read, "
+                     "a .meta the project's tests keep and mutmut copied there included" % unknown)
     unlocated = sum(1 for m in mutants if not m["location"]["start"]["line"])
     if unlocated:
         notes.append("mutmut: %d mutant(s) without a source line (their .meta keeps no span: mutmut 3.8)" % unlocated)
@@ -609,7 +648,7 @@ def meta_codes(report_dir, export):
     if not meta_readable(report_dir, export):
         return codes
     root = Path(export.root)
-    for path in export.listed("", "*.meta"):
+    for path in _own_meta(export, root, mutated_sources(report_dir, export)[0]):
         local = export.file(path.relative_to(root).as_posix())
         try:
             document = json.loads(Path(local).read_text(encoding="utf-8")) if local else None
@@ -625,6 +664,43 @@ def meta_codes(report_dir, export):
             else:
                 codes[key] = code
     return codes
+
+
+def mutated_sources(report_dir, export):
+    """(the workdir-relative files the run's mutmut mutates, None) as the runner recorded them (SOURCES_FILE), or
+    (None, why) when they are not known: not recorded (a wrapper, an older client's run, the walk failed), changed
+    while read, or not a list of paths."""
+    path = Path(report_dir) / SOURCES_FILE
+    if changed_inputs(export, report_dir, [SOURCES_FILE]):
+        return None, "%s changed while it was read" % SOURCES_FILE
+    if not path.is_file():
+        return None, "the runner recorded no %s%s" % (SOURCES_FILE, _why(Path(report_dir) / SOURCES_ERRORS))
+    try:
+        listed = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return None, "%s is not readable: %s" % (SOURCES_FILE, exc)
+    if not isinstance(listed, list) or not all(isinstance(item, str) for item in listed):
+        return None, "%s is not a list of paths" % SOURCES_FILE
+    return {posixpath.normpath(item) for item in listed}, None
+
+
+def _why(path):
+    line = _first_line(path)
+    return ": %s" % line if line else ""
+
+
+def _meta_source(relative):
+    """The workdir-relative file a .meta under mutants/ is the data of, as mutmut names it (`mutants/<file>.meta`)."""
+    return relative.split("mutants/", 1)[1][:-len(".meta")]
+
+
+def _own_meta(export, root, sources):
+    """The exported .meta under mutants/ that are mutmut's data: of a file in `sources`, or every one when `sources`
+    is None (not known)."""
+    paths = [p for p in export.listed("", "*.meta") if "/mutants/" in "/" + p.relative_to(root).as_posix()]
+    if sources is None:
+        return paths
+    return [p for p in paths if posixpath.normpath(_meta_source(p.relative_to(root).as_posix())) in sources]
 
 
 def bind_signal(mutant, code):
