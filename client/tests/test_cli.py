@@ -680,26 +680,26 @@ class OwnerLinesTest(unittest.TestCase):
         return [line for line in text.splitlines() if name in line]
 
     def test_each_variable_left_out_is_one_line_with_its_reason_and_never_its_value(self):
-        # row 22: US-5, SC-006, D11
-        values = {"P75_LONG": "p75long" + "L" * 58, "P75_SLASH": "p75slash/value", "P75_GOOD": "p75good",
-                  "P75_EMPTY": ""}
-        self.assertEqual(len(values["P75_LONG"]), 65)
-        out, err = self.background(["P75_LONG", "P75_SLASH", "P75_GOOD", "P75_EMPTY", "P75_SLASH"], values)
-        for name in ("P75_LONG", "P75_SLASH"):  # P75_SLASH twice in the list: one line
+        # several variables left out, one taken and one empty: a line for each left out, the taken one in the owner
+        values = {"MY_LONG": "my_long" + "L" * 58, "MY_SLASH": "my_slash/value", "MY_GOOD": "my_good",
+                  "MY_EMPTY": ""}
+        self.assertEqual(len(values["MY_LONG"]), 65)
+        out, err = self.background(["MY_LONG", "MY_SLASH", "MY_GOOD", "MY_EMPTY", "MY_SLASH"], values)
+        for name in ("MY_LONG", "MY_SLASH"):  # MY_SLASH twice in the list: one line
             assert_warned_once(self, out, err, name, values[name])
-        self.assertEqual(self.naming(err, "P75_GOOD") + self.naming(err, "P75_EMPTY"), [])
-        for value in (values["P75_LONG"], values["P75_SLASH"], values["P75_GOOD"]):
+        self.assertEqual(self.naming(err, "MY_GOOD") + self.naming(err, "MY_EMPTY"), [])
+        for value in (values["MY_LONG"], values["MY_SLASH"], values["MY_GOOD"]):
             self.assertNotIn(value, out + err)
         owner = json.loads((self.started[0] / "run.json").read_text())["owner"]
-        self.assertIn("P75_GOOD=p75good", owner)
-        for name in ("P75_LONG", "P75_SLASH", "P75_EMPTY"):
+        self.assertIn("MY_GOOD=my_good", owner)
+        for name in ("MY_LONG", "MY_SLASH", "MY_EMPTY"):
             self.assertNotIn(name, owner)
 
     def test_a_background_run_says_its_lines_and_its_supervisor_none(self):
-        # row 26: SC-006, R-7
+        # the command that starts the background run says the lines; its supervisor, run later, says none
         from tests.test_run_flow import Clock, FakeServer, default_replies, fail, ok
-        out, err = self.background(["P75_A"], {"P75_A": "p75a/bad"})
-        assert_warned_once(self, out, err, "P75_A", "p75a/bad")
+        out, err = self.background(["MY_A"], {"MY_A": "my_a/bad"})
+        assert_warned_once(self, out, err, "MY_A", "my_a/bad")
         replies = dict(default_replies(), hello=ok(server_version="0.4.6", protocol=1),
                        acquire=fail("invalid_arguments", 2))
         fake = FakeServer(Clock(), replies)
@@ -707,7 +707,7 @@ class OwnerLinesTest(unittest.TestCase):
             _, out, err = self.main(["_supervise", str(self.started[0])])
         self.assertIn("status", fake.commands())  # the supervisor went as far as its requests
         self.assertIn("acquire", fake.commands())
-        self.assertEqual(self.naming(out + err, "P75_A"), [])
+        self.assertEqual(self.naming(out + err, "MY_A"), [])
 
 
 TRACEBACK_ENV = "PROGON_TRACEBACK"  # documented in docs/configuration.md

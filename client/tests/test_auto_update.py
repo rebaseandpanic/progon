@@ -69,7 +69,7 @@ class ReleasingVms(FakeVms):
 
 
 IDENTITY = tuple(name for _, name in IDENTITY_VARIABLES)
-BAD_SESSION = "p75session/bad"  # a value of an agent's session variable the owner leaves out: it has a `/`
+BAD_SESSION = "my_session/bad"  # a value of an agent's session variable the owner leaves out: it has a `/`
 
 
 class ReadNames(dict):
@@ -490,7 +490,7 @@ class CommandsTest(unittest.TestCase):
         return sorted(p.name for p in base.glob("*.json")) if base.is_dir() else []
 
     def test_an_unusable_owner_source_stops_a_run_before_any_vm_without_a_line_of_the_identity(self):
-        # row 17, a run of one: SC-004, US-4, US-5, INV-4
+        # a run of one stops at an unusable source before any VM, and says nothing of the identity
         (self.directory / "repo").mkdir()
         self.profile('[kind.unit]\n')
         os.environ["CLAUDE_CODE_SESSION_ID"] = BAD_SESSION
@@ -514,7 +514,7 @@ class CommandsTest(unittest.TestCase):
         prepare.assert_called_once()
 
     def test_an_owner_env_of_the_wrong_form_is_refused_by_any_command_before_any_vm(self):
-        # row 18: SC-005
+        # a bad run.owner_env fails the config at load, for a run and for any other command
         (self.directory / "repo").mkdir()
         self.profile('[kind.unit]\n')
         with self.source(run='owner_env = ["claude"]\n') as config:
@@ -526,14 +526,14 @@ class CommandsTest(unittest.TestCase):
             code, lines = self.main(["status", "last"])
             self.assertEqual(code, EXIT_USAGE)
             self.assertIn("run.owner_env", "\n".join(lines) + self.err)
-        with self.source(run='owner_env = ["P75_OK"]\n'), \
+        with self.source(run='owner_env = ["MY_OK"]\n'), \
                 mock.patch("progon.orchestrate.prepare", side_effect=stop_at_prepare) as prepare:
             self.main(["demo", "unit"])
         self.assertEqual([c for _, c in self.fake.commands], ["hello", "hello"])
         prepare.assert_called_once()
 
     def test_commands_that_send_no_owner_work_with_an_unusable_source_and_read_no_identity(self):
-        # row 19: US-4, R-7, SC-004, SC-006
+        # the commands that send no owner load the same config, settle debts and read no identity
         (self.directory / "repo").mkdir()
         self.profile('[kind.unit]\n')
         self.finished_run("demo-unit-1")
@@ -581,24 +581,24 @@ class CommandsTest(unittest.TestCase):
                         self.assertEqual([n for n in environ.read if n in IDENTITY], [])
 
     def test_with_progon_owner_a_run_reads_no_identity_and_says_nothing(self):
-        # row 20: SC-002, SC-006, US-5
+        # PROGON_OWNER given: no identity variable is read, nothing is said
         (self.directory / "repo").mkdir()
         self.profile('[kind.unit]\n')
-        os.environ.update({"CLAUDE_CODE_SESSION_ID": BAD_SESSION, "P75_A": "p75a/bad"})
-        with self.source({"PROGON_OWNER": "agent"}, 'owner_env = ["P75_A"]\n'), self.reading() as environ, \
+        os.environ.update({"CLAUDE_CODE_SESSION_ID": BAD_SESSION, "MY_A": "my_a/bad"})
+        with self.source({"PROGON_OWNER": "agent"}, 'owner_env = ["MY_A"]\n'), self.reading() as environ, \
                 mock.patch("progon.orchestrate.prepare", side_effect=stop_at_prepare) as prepare:
             self.main(["demo", "unit"])
         prepare.assert_called_once()
         self.assertEqual(self.err, "")
-        self.assertEqual([n for n in environ.read if n in IDENTITY + ("P75_A",)], [])
+        self.assertEqual([n for n in environ.read if n in IDENTITY + ("MY_A",)], [])
 
     @unittest.skipUnless(shutil.which("sh"), "sh is not installed in this environment")
     def test_the_env_script_is_no_source_of_the_identity(self):
-        # row 21: vm.env_script is out of scope
+        # what the env script exports is for ssh only: it does not reach the owner
         (self.directory / "repo").mkdir()
         self.profile('[kind.unit]\n')
         script = self.directory / "ssh-env.sh"
-        script.write_text("export CODEX_THREAD_ID=p75envscript\n")
+        script.write_text("export CODEX_THREAD_ID=my_envscript\n")
         owners = []
 
         def prepare(config, *args, **kwargs):
@@ -611,30 +611,30 @@ class CommandsTest(unittest.TestCase):
             self.main(["demo", "unit"])
         self.assertEqual([c for _, c in self.fake.commands], ["hello", "hello"])
         # the env script did run: its variable is in the environment of ssh, and not in the owner
-        self.assertEqual(transport.call_args.args[0].get("CODEX_THREAD_ID"), "p75envscript")
+        self.assertEqual(transport.call_args.args[0].get("CODEX_THREAD_ID"), "my_envscript")
         self.assertEqual(owners, ["team"])
 
     def test_a_client_an_older_one_executed_again_says_each_variable_once(self):
-        # row 23: SC-006, D3; an older client sets PROGON_AUTO_UPDATED and no marker of names
+        # an older client sets PROGON_AUTO_UPDATED and no marker of names: the new one says every name once
         (self.directory / "repo").mkdir()
         self.profile('[kind.unit]\n')
-        os.environ.update({cli.AUTO_UPDATED: "99.0.0+aaa1111", "P75_A": "p75a/bad", "P75_B": "p75b/bad"})
-        with self.source(run='owner = "team"\nowner_env = ["P75_A", "P75_B"]\n'), \
+        os.environ.update({cli.AUTO_UPDATED: "99.0.0+aaa1111", "MY_A": "my_a/bad", "MY_B": "my_b/bad"})
+        with self.source(run='owner = "team"\nowner_env = ["MY_A", "MY_B"]\n'), \
                 mock.patch("progon.orchestrate.prepare", side_effect=stop_at_prepare):
             self.main(["demo", "unit"])
-        self.assert_said_once("P75_A", "p75a/bad")
-        self.assert_said_once("P75_B", "p75b/bad")
+        self.assert_said_once("MY_A", "my_a/bad")
+        self.assert_said_once("MY_B", "my_b/bad")
 
     @unittest.skipUnless(shutil.which("git"), "git is not installed in this environment")
     def test_the_client_an_update_executes_again_says_only_the_names_not_said(self):
-        # row 24: SC-006, R-7, D3 (the marker of names), up to the background run
+        # the marker of names said, from the client that updates to the one it executes again, and not further
         self.git_repo()
         self.profile('[kind.unit]\n')
         newest = self.directory / "new.pyz"
         make_pyz(newest, "99.0.0+aaa1111")
         self.fake.sources["u@h1"] = newest
-        values = {"P75_Z": "p75z/bad", "P75_A": "p75a/bad", "P75_B": "p75b/bad"}
-        os.environ.update({"P75_Z": values["P75_Z"], "P75_A": values["P75_A"]})
+        values = {"MY_Z": "my_z/bad", "MY_A": "my_a/bad", "MY_B": "my_b/bad"}
+        os.environ.update({"MY_Z": values["MY_Z"], "MY_A": values["MY_A"]})
         executed = []
         update = cli.auto_update
 
@@ -643,7 +643,7 @@ class CommandsTest(unittest.TestCase):
                           execv=lambda *args: executed.append(dict(os.environ)))
 
         # the first client: the pyz is replaced and executed again
-        with self.source(run='owner = "team"\nowner_env = ["P75_Z", "P75_A"]\n'), \
+        with self.source(run='owner = "team"\nowner_env = ["MY_Z", "MY_A"]\n'), \
                 mock.patch.object(cli, "auto_update", side_effect=auto_update), \
                 mock.patch("progon.orchestrate.prepare", side_effect=stop_at_prepare):
             self.main(["demo", "unit", "--background"])
@@ -651,12 +651,12 @@ class CommandsTest(unittest.TestCase):
         self.assertEqual((self.directory / "progon").read_bytes(), newest.read_bytes())
         self.assertEqual(len(executed), 1)
         environment = executed[0]
-        self.assertEqual(set(environment[cli.OWNER_WARNED].split(",")), {"P75_Z", "P75_A"})  # names, no value
+        self.assertEqual(set(environment[cli.OWNER_WARNED].split(",")), {"MY_Z", "MY_A"})  # names, no value
         self.assertIn(cli.AUTO_UPDATED, environment)
         # the client executed again: its environment, the names in the other order, and a new variable left out
         os.environ.clear()
         os.environ.update(environment)
-        os.environ["P75_B"] = values["P75_B"]
+        os.environ["MY_B"] = values["MY_B"]
         popen = []
 
         def record_popen(argv, **kwargs):
@@ -665,7 +665,7 @@ class CommandsTest(unittest.TestCase):
             return SimpleNamespace(pid=os.getpid())
 
         background = ModuleWith(subprocess, Popen=record_popen)
-        with self.source(run='owner = "team"\nowner_env = ["P75_A", "P75_Z", "P75_B"]\n'), \
+        with self.source(run='owner = "team"\nowner_env = ["MY_A", "MY_Z", "MY_B"]\n'), \
                 mock.patch.object(orchestrate, "subprocess", background):
             code, lines = self.main(["demo", "unit", "--background"])
             self.assertNotIn(cli.OWNER_WARNED, os.environ)
@@ -673,24 +673,24 @@ class CommandsTest(unittest.TestCase):
         self.assertEqual(len(popen), 1)  # the real start_background
         self.assertNotIn(cli.OWNER_WARNED, popen[0])
         second = self.err
-        self.assertEqual(self.said("P75_Z") + self.said("P75_A"), [])
-        self.assert_said_once("P75_B", values["P75_B"])
+        self.assertEqual(self.said("MY_Z") + self.said("MY_A"), [])
+        self.assert_said_once("MY_B", values["MY_B"])
         for name, value in values.items():  # over the whole command, each name once, on stderr only
             self.assertEqual(sum(name in line for line in (first + second).splitlines()), 1, first + second)
             self.assertEqual([line for line in (first_out + self.out).splitlines() if name in line], [])
             self.assertNotIn(value, first + second + first_out + self.out)
 
     def test_a_run_that_fails_after_its_owner_says_each_variable_once(self):
-        # row 25: US-5, SC-006; the run stops after its owner is worked out, before any request carries it
+        # the run stops after its owner is worked out, before any request carries it: its lines are said once
         (self.directory / "repo").mkdir()
         self.profile('[kind.unit]\n')
-        os.environ["P75_A"] = "p75a/bad"
+        os.environ["MY_A"] = "my_a/bad"
         which = shutil.which
 
         def without_ssh(tool, mode=os.F_OK | os.X_OK, path=None):
             return None if tool == "ssh" else which(tool, mode, path)
 
-        with self.source(run='owner = "team"\nowner_env = ["P75_A"]\n'):
+        with self.source(run='owner = "team"\nowner_env = ["MY_A"]\n'):
             # (a) no ssh on the PATH (scp and the other tools are found): the local transport refuses
             with mock.patch("shutil.which", side_effect=without_ssh), \
                     mock.patch("progon.orchestrate.prepare", side_effect=AssertionError("prepared")):
@@ -698,7 +698,7 @@ class CommandsTest(unittest.TestCase):
             self.assertEqual((code, self.fake.commands), (EXIT_USAGE, []), self.err)
             self.assertTrue(lines[-1].startswith("configuration error: stage=config "), lines)
             self.assertIn("ssh", lines[-1])
-            self.assert_said_once("P75_A", "p75a/bad")
+            self.assert_said_once("MY_A", "my_a/bad")
             # (b) a package a VM refuses on hello
             self.fake.replies["u@h1"] = outdated(None)
             package = install.Installation(install.PACKAGE, self.directory / "progon", "uv tool",
@@ -709,7 +709,7 @@ class CommandsTest(unittest.TestCase):
             self.assertEqual(code, EXIT_USAGE)
             self.assertIn("hello", [c for _, c in self.fake.commands])
             self.assertTrue(lines[-1].startswith("configuration error: stage=config reason=vm1 refuses progon"), lines)
-            self.assert_said_once("P75_A", "p75a/bad")
+            self.assert_said_once("MY_A", "my_a/bad")
 
 
 class ModuleWith:

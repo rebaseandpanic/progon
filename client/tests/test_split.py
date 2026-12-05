@@ -612,11 +612,11 @@ class SplitOwnerTest(ModeCase):
         os.environ.pop("PROGON_OWNER", None)
 
     def test_an_unusable_owner_source_stops_a_split_run_before_any_vm(self):
-        # row 17, a split run: SC-004, US-4, US-5, INV-4; the auto-update is on, as for an installed pyz
+        # a split run stops at an unusable source before any VM; the auto-update is on, as for an installed pyz
         fake = FakeVms({self.HOST: hello("99.0.0+aaa1111")}, {self.HOST: "scp exit 1: denied"})
         pyz = self.root / "progon"
         pyz.write_bytes(b"old pyz")
-        os.environ["CLAUDE_CODE_SESSION_ID"] = "p75session/bad"
+        os.environ["CLAUDE_CODE_SESSION_ID"] = "my_session/bad"
         cases = ((("PROGON_OWNER",), {"PROGON_OWNER": "-1"}, None, "me"),
                  (("run.owner in", self.config.name), {}, 'owner = "-"\n', "me"),
                  (("<user>@<hostname>",), {}, "", "-x"))
@@ -647,41 +647,41 @@ class SplitOwnerTest(ModeCase):
             prepare.assert_called()
 
     def test_the_parts_carry_the_owner_of_the_command_and_its_lines_come_once(self):
-        # row 27: SC-006, R-5, D2
+        # the owner is worked out once per command and kept for every part; a new command works it out again
         started = []
         with mock.patch("progon.cli.auto_update", return_value=None), \
                 mock.patch("progon.server.local_transport", return_value=object()), \
                 mock.patch("progon.orchestrate.start_background",
                            side_effect=lambda config, run_dir: started.append(run_dir)):
-            self.run_table('owner = "team"\nowner_env = ["P75_A", "P75_GOOD"]\n')
-            os.environ.update({"P75_A": "p75a/bad", "P75_GOOD": "g1"})
+            self.run_table('owner = "team"\nowner_env = ["MY_A", "MY_GOOD"]\n')
+            os.environ.update({"MY_A": "my_a/bad", "MY_GOOD": "g1"})
 
             def run_parts():
                 started.clear()
                 code, out, err = self.run_("--background", *self.SPLIT)
                 self.assertEqual(code, 0, out + err)
                 self.assertEqual(len(started), 2)
-                assert_warned_once(self, out, err, "P75_A", "p75a/bad")
+                assert_warned_once(self, out, err, "MY_A", "my_a/bad")
                 return [json.loads((run_dir / "run.json").read_text())["owner"] for run_dir in started]
 
             # (a) the parts of one command: one owner
             owners = run_parts()
             self.assertEqual(len(set(owners)), 1, owners)
-            self.assertIn("P75_GOOD=g1", owners[0])
+            self.assertIn("MY_GOOD=g1", owners[0])
 
             # (b) a value that changes after the command worked its owner out, before the parts are prepared
             def create(*args, **kwargs):
-                os.environ["P75_GOOD"] = "g2"
+                os.environ["MY_GOOD"] = "g2"
                 return CREATE(*args, **kwargs)
 
             with mock.patch("progon.group.create", side_effect=create):
                 owners = run_parts()
-            self.assertEqual(["P75_GOOD=g1" in owner for owner in owners], [True, True], owners)
+            self.assertEqual(["MY_GOOD=g1" in owner for owner in owners], [True, True], owners)
 
             # (c) a new command takes the value it finds
-            self.assertEqual(os.environ["P75_GOOD"], "g2")
+            self.assertEqual(os.environ["MY_GOOD"], "g2")
             owners = run_parts()
-            self.assertEqual(["P75_GOOD=g2" in owner for owner in owners], [True, True], owners)
+            self.assertEqual(["MY_GOOD=g2" in owner for owner in owners], [True, True], owners)
 
 
 if __name__ == "__main__":
