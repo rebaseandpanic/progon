@@ -118,6 +118,7 @@ SOURCES_ERRORS = "mutmut-sources-errors.txt"  # the walk's stderr, whole: a trac
 # Where mutmut's per-file data is under repo/, `<workdir>/mutants/` as the export declares it (`meta_dir`), one line
 # written by the runner before the run: a .meta's file is its path under it.
 META_DIR_FILE = "mutmut-meta-dir.txt"
+DECLARED_RE = re.compile(r"repo/(.*mutants/)\*\*/\*\.meta")  # export_paths' pattern: its meta_dir
 # `exit_code_by_key` of mutants/<file>.meta → mutation-testing-elements statuses, as mutmut 3.8.1 to 3.10.0 map the
 # codes (`status_by_exit_code`, mutmut/stats.py): 1, 3 killed; 0 survived; 5, 33 no tests; 34 skipped; 36, -24, 24,
 # 152, 255 timeout; 37 caught by type check; -11, -9 segfault; 35 and any other code suspicious. 2 is an interrupted
@@ -512,8 +513,7 @@ def read_meta(report_dir, export, selection):
     problems, mutants, whole, unbound = [], [], True, False
     seen, clash = {}, {}
     root = Path(export.root)
-    sources, unknown = mutated_sources(report_dir, export)
-    under = recorded_meta_dir(report_dir, export)
+    sources, under, unknown = own_data(report_dir, export)
     why = export.incomplete_reason()
     if why and not _only_others_hurt(export, sources, under):
         problems.append(why)
@@ -656,7 +656,8 @@ def meta_codes(report_dir, export):
     if not meta_readable(report_dir, export):
         return codes
     root = Path(export.root)
-    for path in _own_meta(export, root, mutated_sources(report_dir, export)[0], recorded_meta_dir(report_dir, export)):
+    sources, under, _ = own_data(report_dir, export)
+    for path in _own_meta(export, root, sources, under):
         local = export.file(path.relative_to(root).as_posix())
         try:
             document = json.loads(Path(local).read_text(encoding="utf-8")) if local else None
@@ -680,18 +681,40 @@ def meta_dir(profile):
 
 
 def recorded_meta_dir(report_dir, export):
-    """meta_dir as the runner recorded it (META_DIR_FILE), None when it is not known (an older client's run, or the
-    file changed while read or is not one path ending in `mutants/`)."""
-    if changed_inputs(export, report_dir, [META_DIR_FILE]):
-        return None
-    try:
-        text = (Path(report_dir) / META_DIR_FILE).read_text(encoding="utf-8")
-    except (OSError, ValueError):
-        return None
-    value = text[:-1] if text.endswith("\n") else text
-    if "\n" in value or not (value == "mutants/" or value.endswith("/mutants/")) or value.startswith("/"):
-        return None
-    return value
+    """meta_dir as the runner recorded it (META_DIR_FILE); without it (an older client's run, or the file changed while
+    read or not one path ending in `mutants/`), as the declared export names it (`repo/<meta_dir>**/*.meta`,
+    export_paths). None when neither says."""
+    value = None
+    if not changed_inputs(export, report_dir, [META_DIR_FILE]):
+        try:
+            text = (Path(report_dir) / META_DIR_FILE).read_text(encoding="utf-8")
+        except (OSError, ValueError):
+            text = None
+        if text is not None:
+            value = text[:-1] if text.endswith("\n") else text
+    if _a_meta_dir(value):
+        return value
+    declared = [found.group(1) for found in (DECLARED_RE.fullmatch(d) for d in ((export.marker or {}).get("declared")
+                                                                               or []) if isinstance(d, str)) if found]
+    return declared[0] if len(declared) == 1 and _a_meta_dir(declared[0]) else None
+
+
+def _a_meta_dir(value):
+    """Whether `value` is a meta_dir: one relative path, `mutants/` or ending in `/mutants/`, of no `..`."""
+    return (isinstance(value, str) and "\n" not in value and not value.startswith("/")
+            and (value == "mutants/" or value.endswith("/mutants/"))
+            and ".." not in value.split("/") and "." not in value.split("/"))
+
+
+def own_data(report_dir, export):
+    """(the files mutmut mutates, its meta_dir, None), or (None, meta_dir or None, why) when which .meta are its data
+    is not known: no list (mutated_sources), or no meta_dir to find their .meta under."""
+    sources, unknown = mutated_sources(report_dir, export)
+    under = recorded_meta_dir(report_dir, export)
+    if sources is not None and under is None:
+        return None, None, "where its .meta are under repo/ is not known (no %s, no declared export of them)" \
+            % META_DIR_FILE
+    return sources, under, unknown
 
 
 def mutated_sources(report_dir, export):
@@ -726,10 +749,12 @@ def _walk_failure(errors):
 
 def _meta_source(relative, under):
     """The workdir-relative file a .meta is the data of, as mutmut names it (`<meta_dir><file>.meta`); None for a
-    path not under `under`. Without the recorded meta_dir (an older client's run), the part after the first
-    `mutants/`."""
+    path not under `under`. With no meta_dir known (own_data says so in a note), the part after the last directory
+    named `mutants`, a name only: such a run's .meta are not told from copies."""
     if under is None:
-        return relative.split("mutants/", 1)[1][:-len(".meta")]
+        parts = relative.split("/")
+        last = max(i for i, part in enumerate(parts[:-1]) if part == "mutants")
+        return "/".join(parts[last + 1:])[:-len(".meta")]
     if not relative.startswith(under):
         return None
     return relative[len(under):-len(".meta")]
@@ -739,7 +764,7 @@ def _own_meta(export, root, sources, under):
     """The exported .meta that are mutmut's data: under meta_dir, of a file in `sources`; every one under mutants/
     when `sources` is None (not known)."""
     paths = [p for p in export.listed("", "*.meta") if "/mutants/" in "/" + p.relative_to(root).as_posix()]
-    if sources is None:
+    if sources is None or under is None:
         return paths
     found = []
     for path in paths:

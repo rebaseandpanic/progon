@@ -1452,7 +1452,7 @@ Notes per tool:
   live counter, with one line. Only the `.meta` of the files mutmut mutates are its data: before the run the runner
   records them (`mutmut-sources.json`, mutmut's own `walk_mutatable_files()` by the same interpreter, run as a file
   outside the project so that a module of it named `mutmut` is not imported) and where they are
-  (`mutmut-meta-dir.txt`, `<workdir>/mutants/`), and a `.meta` of any other file under `mutants/` (one a project's
+  (`mutmut-meta-dir.txt`, `<workdir>/mutants/`; without it, the declared export's), and a `.meta` of any other file under `mutants/` (one a project's
   tests keep, which mutmut copies there with `tests/`) is not read; nor does such a file skipped or changed while
   exported make M unknown (a directory not read that holds one of mutmut's does). Without that list (a `wrapper`,
   which may run mutmut elsewhere, or a walk that failed, its errors in `mutmut-sources-errors.txt`) every `.meta`

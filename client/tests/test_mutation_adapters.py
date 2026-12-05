@@ -3493,6 +3493,27 @@ class MutmutOwnMetaTest(MutmutMetaCase):
                 if plan is None:
                     self.assertIn("1 declared file(s) skipped", mutation["incomplete_reason"])
 
+    def test_without_the_recorded_meta_dir_it_is_the_declared_export_s(self):
+        for prefix in ("py-mutants", "mutants/py"):
+            for marker in (None, {"changed": ["results/mutmut/mutmut-meta-dir.txt"]}):
+                with self.subTest(workdir=prefix, marker=marker):
+                    report, export = self.run_dir(sources=self.SOURCES, prefix=prefix, marker=marker,
+                                                  meta_dir=marker is not None)
+                    if marker is not None:
+                        (report / "mutmut-meta-dir.txt").write_text("elsewhere/mutants/\n")
+                    mutation = self.collect(*self.with_copied_fixtures(report, export, prefix=prefix))
+                    self.assertEqual(self.counts(mutation), self.COUNTS)
+                    self.assertEqual(mutation["plan_size"], 36)
+                    self.assertEqual(self.not_known(mutation), [])
+
+    def test_with_no_meta_dir_known_every_meta_is_read_and_the_run_says_so(self):
+        report, export = self.run_dir(sources=self.SOURCES, prefix="py-mutants", meta_dir=False)
+        export.marker["declared"] = ["repo/**/*.meta"]
+        mutation = self.collect(*self.with_copied_fixtures(report, export, prefix="py-mutants"))
+        self.assertIsNone(mutation["plan_size"])
+        [note] = self.not_known(mutation)
+        self.assertIn("where its .meta are under repo/ is not known", note)
+
     def test_a_list_that_changed_while_read_is_not_known(self):
         report, export = self.run_dir(sources=self.SOURCES, marker={"changed": ["results/mutmut/mutmut-sources.json"]})
         mutation = self.collect(*self.with_copied_fixtures(report, export))
