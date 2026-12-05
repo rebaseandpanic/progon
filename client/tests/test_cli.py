@@ -710,6 +710,142 @@ class OwnerLinesTest(unittest.TestCase):
         self.assertEqual(self.naming(out + err, "MY_A"), [])
 
 
+class OwnerAfterTheRunTest(unittest.TestCase):
+    """The owner a run was prepared with, as `status --json` shows it once the run is over (docs/configuration.md
+    "Where to see a run's owner"): kept in the run's state, also after the cleanup of a green run, for each part of a
+    group and for a part cancelled before any VM; null for a run an earlier client prepared."""
+
+    OWNER = "team/claude=sess1"  # the owner of run.owner `team` with CLAUDE_CODE_SESSION_ID `sess1`
+    OTHER = "someone-else"  # PROGON_OWNER once the run is prepared: neither its run nor `status` may take it
+
+    def setUp(self):
+        if not shutil.which("git"):
+            self.skipTest("git is not installed in this environment")
+        from progon import cli
+        from progon.config import IDENTITY_VARIABLES
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root)
+        environment = mock.patch.dict(os.environ, {
+            "PROGON_CONFIG": str(self.root / "config.toml"), "PROGON_HOME": str(self.root / "home"),
+            "PROGON_VM_HOSTS": "u@h1,u@h2", "PROGON_VM_ROOT": "/srv/progon"})
+        environment.start()
+        self.addCleanup(environment.stop)
+        for name in ("PROGON_OWNER", "PROGON_ENV_SCRIPT", cli.AUTO_UPDATED, cli.OWNER_WARNED) + \
+                tuple(name for _, name in IDENTITY_VARIABLES):
+            os.environ.pop(name, None)
+        (self.root / "config.toml").write_text('[run]\nowner = "team"\n')
+        os.environ["CLAUDE_CODE_SESSION_ID"] = "sess1"
+        repo = self.root / "repo"
+        repo.mkdir()
+        (repo / "go.mod").write_text("module example.com/demo\n")
+        (repo / "a.go").write_text("package demo\n")
+        for argv in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "A"]):
+            subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                            "-c", "commit.gpgsign=false", *argv], check=True, capture_output=True)
+        self.profile_file = self.root / "demo.toml"
+        self.profile_file.write_text('schema = 1\nroot = "repo"\n[defaults]\nadapter = "go"\nimage = "golang:1.27"\n'
+                                     '[kind.unit]\n')
+
+    @staticmethod
+    def config():
+        from progon.config import load_config
+        return load_config()
+
+    def unit(self):
+        """The profile, the adapter and the selection of `demo unit`."""
+        from progon.adapters import get_adapter
+        from progon.profile import load_profile
+        profile = load_profile(self.profile_file, "unit")
+        adapter = get_adapter(profile.adapter)
+        return profile, adapter, adapter.parse_narrowing([], profile)
+
+    def finish_green(self, run_dir):
+        """The real supervisor of the prepared run, against a VM that runs it green; then the run is finished, exit
+        0, and the cleanup has removed its run.json."""
+        from progon import orchestrate
+        from tests.test_run_flow import Clock, FakeServer, default_replies
+        fake = FakeServer(Clock(), default_replies())
+        code = orchestrate.supervise(self.config(), run_dir, lambda line, final=False: None, transport=fake,
+                                     clock=fake.clock)
+        self.assertEqual(code, 0)
+        state = store.read_json(run_dir / "state.json")
+        self.assertEqual((state["status"], state["exit"]), ("finished", 0))
+        self.assertFalse((run_dir / "run.json").exists())
+
+    def status(self, ref):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(main(["status", ref, "--json"]), 0)
+        return json.loads(out.getvalue())
+
+    def test_a_green_run_without_keep_shows_the_owner_it_was_prepared_with_after_its_cleanup(self):
+        from progon import orchestrate
+        run_dir = orchestrate.prepare(self.config(), *self.unit(), {})
+        self.assertEqual(store.read_json(run_dir / "run.json")["owner"], self.OWNER)
+        os.environ["PROGON_OWNER"] = self.OTHER  # the run and `status` see another owner than the one prepared
+        self.finish_green(run_dir)
+        self.assertEqual(self.status(run_dir.name)["owner"], self.OWNER)
+
+    def test_each_part_of_a_group_shows_the_owner_of_its_own_state(self):
+        from progon import group
+        profile, adapter, selection = self.unit()
+        with mock.patch("progon.orchestrate.start_background") as start:
+            group_dir = group.create(self.config(), profile, adapter, [selection, selection], {})
+        parts = [Path(self.config().runs_dir) / ("%s-p%d" % (group_dir.name, number)) for number in (1, 2)]
+        self.assertEqual([call.args[1] for call in start.call_args_list], parts)
+        for run_dir in parts:
+            self.assertEqual(store.read_json(run_dir / "run.json")["owner"], self.OWNER)
+        os.environ["PROGON_OWNER"] = self.OTHER
+        for run_dir in parts:
+            self.finish_green(run_dir)
+        # the second part as an earlier client left it: no owner in its state
+        state = store.read_json(parts[1] / "state.json")
+        del state["owner"]
+        store.write_json(parts[1] / "state.json", state)
+        self.assertEqual(self.status(parts[0].name)["owner"], self.OWNER)
+        second = self.status(parts[1].name)
+        self.assertIn("owner", second)
+        self.assertIsNone(second["owner"])
+        for ref in (group_dir.name, "last"):  # `last` is the second part, which names its group
+            with self.subTest(ref=ref):
+                document = self.status(ref)
+                self.assertEqual(set(document), {"group_id", "status", "exit", "parts"})
+                self.assertEqual(document["group_id"], group_dir.name)
+                self.assertEqual([(row["run_id"], row["owner"]) for row in document["parts"]],
+                                 [(parts[0].name, self.OWNER), (parts[1].name, None)])
+
+    def test_a_part_cancelled_before_any_vm_shows_the_owner_it_was_prepared_with(self):
+        from progon import group
+        from progon.summary import verdict
+        from tests.test_run_flow import Clock, FakeServer, default_replies
+        fake = FakeServer(Clock(), default_replies())
+        profile, adapter, selection = self.unit()
+        with mock.patch("progon.server.SshTransport", return_value=fake) as ssh, \
+                mock.patch("progon.orchestrate.start_background", side_effect=AssertionError("started")):
+            group_dir = group.create(self.config(), profile, adapter, [selection], {}, stopped=lambda: True)
+        self.assertEqual(fake.calls, [])
+        ssh.assert_not_called()
+        run_dir = Path(self.config().runs_dir) / ("%s-p1" % group_dir.name)
+        self.assertEqual(store.read_json(run_dir / "state.json")["status"], "finished")
+        self.assertEqual(verdict(model.read_report(run_dir / "report.json"))[1], "CANCELLED")
+        os.environ["PROGON_OWNER"] = self.OTHER
+        self.assertEqual(self.status(run_dir.name)["owner"], self.OWNER)
+        [row] = self.status(group_dir.name)["parts"]
+        self.assertEqual((row["run_id"], row["owner"]), (run_dir.name, self.OWNER))
+
+    def test_a_run_an_earlier_client_prepared_shows_a_null_owner(self):
+        # a state without an owner, while the configuration would give one: nothing is worked out for it
+        run_dir = Path(self.config().runs_dir) / "demo-unit-1"
+        run_dir.mkdir(parents=True)
+        store.write_json(run_dir / "plan.json", {"run_id": "demo-unit-1", "project": "demo", "kind": "unit"})
+        store.write_json(run_dir / "state.json", {"status": "finished", "exit": 0})
+        (run_dir / "summary.txt").write_text("progon demo unit: summary of demo-unit-1\n")
+        os.environ["PROGON_OWNER"] = self.OTHER
+        document = self.status("demo-unit-1")
+        self.assertIn("owner", document)
+        self.assertIsNone(document["owner"])
+
+
 TRACEBACK_ENV = "PROGON_TRACEBACK"  # documented in docs/configuration.md
 
 
@@ -2298,14 +2434,17 @@ def has_key(document, key):
 class ShowFormsKeepTheirFieldsTest(SummaryTailCase):
     """Row 65, SC-005 (INV-8): the JSON forms of before keep their keys and rows, literally as client/docs/model.md
     and the contract tests name them: no `acceptance` in any of them, the report's `fingerprint` of a mutant passed as
-    it is, the live forms with only `warnings` new, and no text before any JSON."""
+    it is, the live forms with only `warnings` new, and no text before any JSON. The owner each run keeps in its state
+    is in `status --json` alone: no form of `show --json` has an `owner`, and a part's row keeps its keys."""
 
     VIEW_KEYS = {"completeness", "incomplete_reason", "done", "plan_size", "mutants"}
+    OWNER = "team/claude=sess1"
 
     def setUp(self):
         super().setUp()
         self.write(self.entry_of(1))
         run_dir = self.run_of("demo-a", [self.mutant(1), self.mutant(2, "Timeout"), self.mutant(3, "RuntimeError")])
+        store.update_state(run_dir, owner=self.OWNER)
         report = model.read_report(run_dir / "report.json")
         report["results"]["tests"] = [model.new_test("t_fail", model.FAILED, ["s"], message="boom"),
                                       model.new_test("t_skip", model.SKIPPED, ["s"], message="not here")]
@@ -2314,6 +2453,11 @@ class ShowFormsKeepTheirFieldsTest(SummaryTailCase):
 
     def fingerprints(self, rows):
         return {row["id"]: row["fingerprint"] for row in rows}
+
+    def owned(self, group_id, parts):
+        """The parts of the group `group_id` with the owner in their states."""
+        for number in range(1, parts + 1):
+            store.update_state(self.runs.config.runs_dir / ("%s-p%d" % (group_id, number)), owner=self.OWNER)
 
     def test_the_forms_of_a_run(self):
         whole = self.document("demo-a")
@@ -2339,9 +2483,11 @@ class ShowFormsKeepTheirFieldsTest(SummaryTailCase):
             self.assertEqual(main(["status", "demo-a", "--json"]), 0)
         status = json.loads(out.getvalue())
         self.assertEqual((status["run_id"], status["status"]), ("demo-a", "finished"))
-        documents = [whole, tests, status] + [self.document("demo-a", view) for view in
-                                               ("--failed", "--infra", "--skipped", "--timeouts", "--errors")]
-        self.assertFalse([d for d in documents if has_key(d, "acceptance")])
+        self.assertEqual(status["owner"], self.OWNER)
+        shown = [whole, tests] + [self.document("demo-a", view) for view in
+                                  ("--failed", "--infra", "--skipped", "--timeouts", "--errors")]
+        self.assertFalse([d for d in shown + [status] if has_key(d, "acceptance")])
+        self.assertFalse([d for d in shown if has_key(d, "owner")])
 
     def test_the_entries_of_accepted_json_field_by_field(self):
         self.add_run("demo-k", [self.mutant(1, "Killed")])  # finished after the entry's date: its mark
@@ -2378,6 +2524,7 @@ class ShowFormsKeepTheirFieldsTest(SummaryTailCase):
     def test_the_forms_of_a_finished_group(self):
         self.group("demo-f", [("finished", [self.mutant(1), self.mutant(2, "Timeout")]),
                               ("finished", [self.mutant(3, "RuntimeError"), self.mutant(4, "Killed")])])
+        self.owned("demo-f", 2)
         whole = self.document("demo-f")
         self.assertEqual(set(whole), {"group_id", "project", "kind", "adapter", "parts", "created", "exit", "label"})
         self.assertEqual((whole["group_id"], whole["project"], whole["kind"], whole["exit"], whole["label"]),
@@ -2408,9 +2555,11 @@ class ShowFormsKeepTheirFieldsTest(SummaryTailCase):
             self.assertEqual(document["mutants"][0]["fingerprint"], self.mutant(number)["fingerprint"], view)
             views.append(document)
         self.assertFalse([d for d in [whole, infra] + views if has_key(d, "acceptance")])
+        self.assertFalse([d for d in [whole, infra] + views if has_key(d, "owner")])
 
     def test_the_forms_of_a_group_and_the_live_forms(self):
         self.group("demo-g", [("finished", [self.mutant(1), self.mutant(2, "Timeout")]), ("running", [])])
+        self.owned("demo-g", 2)
         store.write_json(self.runs.config.runs_dir / "demo-g-p2" / "live-state.json",
                          {"updated": "10:00:00", "phase": "test", "mutants": {"done": 1, "total": 3},
                           "survivors": [{"file": "calc/core.py", "line": 3, "mutator": "Boundary",
@@ -2420,6 +2569,7 @@ class ShowFormsKeepTheirFieldsTest(SummaryTailCase):
             self.assertEqual(main(["status", "demo-g", "--json"]), 0)
         status = json.loads(out.getvalue())
         self.assertEqual(set(status), {"group_id", "status", "exit", "parts"})
+        self.assertEqual([row["owner"] for row in status["parts"]], [self.OWNER] * 2)
         failed = self.document("demo-g", "--failed")
         self.assertEqual(set(failed), {"group_id", "parts", "tests", "stages"})
         timeouts = self.document("demo-g", "--timeouts")
@@ -2434,6 +2584,33 @@ class ShowFormsKeepTheirFieldsTest(SummaryTailCase):
         self.assertEqual(set(group), self.VIEW_KEYS | {"group_id", "parts", "warnings"})
         self.assertEqual(group["warnings"], [hidden])
         self.assertFalse([d for d in (live, group) if has_key(d, "acceptance")])
+        self.assertFalse([d for d in (failed, timeouts, live, group) if has_key(d, "owner")])
+
+
+class OwnerOnlyInTheJsonOfStatusTest(SummaryTailCase):
+    """The owner a run keeps in its state is not in the text of `status` (a finished run, a running one, a group)
+    nor in `list`."""
+
+    MARK = "ownerq7xz"  # in no other text
+    OWNER = "team/claude=" + MARK
+
+    def test_the_text_of_status_and_list_has_no_owner(self):
+        self.run_of("demo-a", [self.mutant(1)])
+        self.add_run("demo-b", status="running")
+        self.group("demo-g", [("finished", [self.mutant(2)]), ("running", [])])
+        for run_id in ("demo-a", "demo-b", "demo-g-p1", "demo-g-p2"):
+            store.update_state(self.runs.config.runs_dir / run_id, owner=self.OWNER)
+        for argv in (["status", "demo-a"], ["status", "demo-b"], ["status", "demo-g"], ["list"]):
+            with self.subTest(argv=argv):
+                out, err = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    self.assertEqual(main(argv), 0)
+                self.assertTrue(out.getvalue().strip())
+                self.assertNotIn(self.MARK, out.getvalue() + err.getvalue())
+        out = io.StringIO()  # the control: the state the text was made from has it, and the JSON shows it
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(main(["status", "demo-b", "--json"]), 0)
+        self.assertEqual(json.loads(out.getvalue())["owner"], self.OWNER)
 
 
 class AcceptTest(AcceptCase):
