@@ -100,6 +100,13 @@ class ProfileKeyTest(unittest.TestCase):
     def test_a_glob_in_the_workdir_matters_only_with_files(self):
         self.assertEqual(self.load([], "app*").workdir, "app*")
 
+    def test_a_workdir_with_dot_or_empty_components_is_the_same_directory(self):
+        for workdir in ("./app", "app/", "./app/./", ".//app"):
+            with self.subTest(workdir=workdir):
+                self.assertEqual(files.export_pattern("logs/*.log", self.load(["logs/*.log"], workdir).workdir),
+                                 "repo/app/logs/*.log")
+        self.assertEqual(files.export_pattern("a.log", "./"), "repo/a.log")
+
     def test_the_limits_themselves_are_taken(self):
         self.assertEqual(len(self.load(["f%d.log" % i for i in range(32)], ".").files), 32)
         longest = "a" * (512 - len("repo/app/"))

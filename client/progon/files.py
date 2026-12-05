@@ -33,7 +33,7 @@ def check_patterns(patterns, workdir, fail):
     its components names with `*` and `?`, or `**` alone, as the server takes them."""
     if len(patterns) > PATTERNS_MAX:
         fail(None, "takes at most %d patterns" % PATTERNS_MAX)
-    if patterns and workdir != "." and not all(LITERAL_RE.fullmatch(part) for part in workdir.strip("/").split("/")):
+    if patterns and not all(LITERAL_RE.fullmatch(part) for part in _workdir_parts(workdir)):
         fail(None, "needs a workdir without glob characters (* ? [ ] { } \\)")
     for index, pattern in enumerate(patterns):
         parts = pattern.split("/")
@@ -47,8 +47,15 @@ def check_patterns(patterns, workdir, fail):
     return list(patterns)
 
 
+def _workdir_parts(workdir):
+    """The workdir's components as the server matches them: no empty or `.` one (`./app`, `app/` and `app//x` are
+    the same directory as `app` and `app/x`)."""
+    return [part for part in workdir.split("/") if part not in ("", ".")]
+
+
 def workdir_prefix(workdir):
-    return "" if workdir == "." else workdir.strip("/") + "/"
+    parts = _workdir_parts(workdir)
+    return "/".join(parts) + "/" if parts else ""
 
 
 def export_pattern(pattern, workdir):
