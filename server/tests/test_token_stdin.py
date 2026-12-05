@@ -56,6 +56,23 @@ class TokenStdinTest(unittest.TestCase):
         # nothing of the grant changed
         self.site.ok(self.site.call("diagnostics", *self.site.cred(self.grant)))
 
+    def test_a_refusal_after_the_token_is_kept_in_the_grant_s_log_either_way(self):
+        for label, call in (("stdin", lambda: self.call("start", stdin=b"{}")),
+                            ("argument", lambda: self.site.call("start", *self.site.cred(self.grant), stdin=b"{}"))):
+            with self.subTest(label):
+                before = len(self.site.stored(self.grant)["events"])
+                code, document, _ = call()
+                self.assertEqual((code, document["error"]["code"]), (2, "invalid_spec"))
+                events = self.site.stored(self.grant)["events"][before:]
+                self.assertEqual([(e["kind"], e["code"]) for e in events], [("refused:start", "invalid_spec")])
+
+    def test_the_line_limit_is_256_bytes_with_its_newline(self):
+        code, document, _ = self.call("diagnostics", token="t" * 255)  # 256 bytes: read, then not the token
+        self.assertEqual((code, document["error"]["code"]), (3, "invalid_credential"))
+        code, document, _ = self.call("diagnostics", token="t" * 256)  # 257 bytes: over the limit
+        self.assertEqual((code, document["error"]["code"], document["error"]["details"]["field"]),
+                         (2, "invalid_arguments", "token"))
+
     def test_release_force_takes_no_token_on_stdin_either(self):
         code, document, _ = self.site.call("release", "--grant", self.grant["grant_id"], "--force", "--reason", "x",
                                            "--token-stdin", stdin=self.grant["token"].encode() + b"\n")

@@ -187,6 +187,7 @@ def dispatch(ctx, args, stdin, stdout):
         return grants.acquire(ctx, args.owner, args.request_key, args.project, args.task,
                               args.cpu, args.memory_mib, args.disk_mib)
     gid, token = args.grant, _token(args, stdin)
+    args.parsed_token = token  # for _record_refusal: stdin is read once
     if command == "image":
         if args.setup:
             return runs.image(ctx, gid, token, args.image, setup=_setup_commands(stdin), network=args.network)
@@ -276,7 +277,7 @@ def _record_refusal(ctx, args, exc):
     if ctx is None or args is None or args.command not in CREDENTIALED or exc.exit_code == EXIT_CREDENTIAL:
         return
     try:
-        grants.authenticate(ctx, args.grant, args.token)
+        grants.authenticate(ctx, args.grant, getattr(args, "parsed_token", args.token))
         store.append_event(ctx.root, args.grant,
                            store.make_event(ctx.now(), "refused:" + args.command, exc.code, None, exc.message))
     except Exception:
