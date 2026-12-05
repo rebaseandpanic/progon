@@ -220,7 +220,7 @@ class RecordingEnvironment(dict):
 
 
 def fingerprinted(base, readable):
-    """Р-6: the base, `/id-` and the first 32 lower-case hex digits of the SHA-256 of the UTF-8 readable form."""
+    """The fingerprint form: the base, `/id-` and the first 32 lower-case hex digits of the SHA-256 of the UTF-8 readable form."""
     return base + "/id-" + hashlib.sha256(readable.encode("utf-8")).hexdigest()[:32]
 
 
@@ -266,7 +266,7 @@ class OwnerCase(ConfigCase):
 
 
 class OwnerSourceTest(OwnerCase):
-    """Р-1, ИНВ-3, US-4: which source gives the owner, and that a source not taken is not looked at."""
+    """Which source gives the owner, and that a source not taken is not looked at."""
 
     def test_an_explicit_owner_is_taken_as_it_is_and_nothing_else_is_read(self):
         explicit = " Mixed Case Owner "  # neither trimmed nor lower-cased
@@ -303,7 +303,7 @@ class OwnerSourceTest(OwnerCase):
 
 
 class OwnerUsableTest(OwnerCase):
-    """Р-9 (D12) for each of the three sources once it is taken."""
+    """The usability of the owner for each of the three sources once it is taken."""
 
     BAD_IDENTITY = {"CLAUDE_CODE_SESSION_ID": "p75val/bad"}
 
@@ -345,7 +345,7 @@ class OwnerUsableTest(OwnerCase):
 
 
 class OwnerIdentityTest(OwnerCase):
-    """Р-2, Р-3, Р-4, ИНВ-2, ИНВ-4, US-2, US-5: the session identity added to the base."""
+    """The session identity added to the base."""
 
     def test_each_recognised_cli_gives_its_labelled_pair(self):
         for name, owner in (("CLAUDE_CODE_SESSION_ID", "team/claude=v1"), ("CODEX_THREAD_ID", "team/codex=v1"),
@@ -390,7 +390,7 @@ class OwnerIdentityTest(OwnerCase):
 
 
 class OwnerEnvKeyTest(OwnerCase):
-    """US-2, ИНВ-6, SC-005: `run.owner_env` is checked when the config is loaded."""
+    """`run.owner_env` is checked when the config is loaded."""
 
     def test_a_key_of_the_wrong_kind_or_with_a_wrong_name_does_not_load(self):
         for value in ('"X"', "[1]", '[""]', '{ a = "b" }', '["1A"]', '["A-B"]',
@@ -411,7 +411,7 @@ class OwnerEnvKeyTest(OwnerCase):
 
 
 class OwnerDistinctTest(OwnerCase):
-    """ИНВ-1, ИНВ-2, SC-001, SC-003: different identities give different owners, the same give the same."""
+    """Different identities give different owners, the same give the same."""
 
     def test_different_identities_or_bases_give_different_owners(self):
         run = 'owner = "team"\nowner_env = ["A", "B"]\n'
@@ -438,7 +438,7 @@ class OwnerDistinctTest(OwnerCase):
 
 
 class OwnerFingerprintTest(OwnerCase):
-    """Р-6, SC-001, SC-004: past 128 characters the pairs give way to a fingerprint of the whole readable form."""
+    """Past 128 characters the pairs give way to a fingerprint of the whole readable form."""
 
     def assert_fingerprint(self, owner, base):
         self.assertTrue(owner.startswith(base + "/id-"), owner)
