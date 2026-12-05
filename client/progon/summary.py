@@ -834,16 +834,49 @@ def _by_file_lines(rows, text=None):
 MAX_CHANGE_LINES = 8  # of a mutant's diff under its line in a text view; `--json` has the whole diff
 
 
+HUNK_HEADER_RE = re.compile(r"^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@")
+
+
+def diff_changes(diff):
+    """The lines a unified diff removes and adds, in order: the body of each hunk, as many lines on each side as its
+    `@@` header counts (a removed line `-- x` is `--- x` in the diff, and is no file header). Split at newlines alone:
+    a line separator inside a source line stays in it."""
+    changed = []
+    old = new = 0
+    for line in (diff or "").split("\n"):
+        if old > 0 or new > 0:
+            if line.startswith("-"):
+                old -= 1
+            elif line.startswith("+"):
+                new -= 1
+            elif line.startswith("\\"):
+                continue  # `\ No newline at end of file`: of the line before
+            else:
+                old, new = old - 1, new - 1
+                continue
+            changed.append(line)
+            continue
+        header = HUNK_HEADER_RE.match(line)
+        if header:
+            old, new = (int(count) if count is not None else 1 for count in header.groups())
+    return changed
+
+
+def _shown(text):
+    """A diff line as a terminal can show it: control characters and line separators escaped, blanks kept."""
+    return "".join(c if c == "\t" or not (ord(c) < 32 or 127 <= ord(c) < 160 or c in "\u2028\u2029")
+                   else "\\x%02x" % ord(c) if ord(c) < 256 else "\\u%04x" % ord(c) for c in text)
+
+
 def change_lines(mutant):
     """The lines a mutant's diff (`diff`, mutmut) removes and adds, under its line, when `source -> replacement` does
     not say all of it (it changes more than one line on a side, or only removes or adds): at most MAX_CHANGE_LINES,
-    then how many more there are. [] for a mutant without a diff."""
-    changed = [line.rstrip() for line in (mutant.get("diff") or "").splitlines()
-               if line.startswith(("-", "+")) and not line.startswith(("--- ", "+++ "))]
+    then how many more there are; each as it is, its control characters escaped. [] for a mutant without a diff."""
+    changed = diff_changes(mutant.get("diff"))
     removed = sum(1 for line in changed if line.startswith("-"))
     if not changed or (removed == 1 and len(changed) == 2):
         return []
-    lines = ["      " + line for line in changed[:MAX_CHANGE_LINES]]
+    lines = ["      " + _shown(line) for line in changed[:MAX_CHANGE_LINES]]
     if len(changed) > MAX_CHANGE_LINES:
         lines.append("      ... %d more changed line(s); the whole diff: --json" % (len(changed) - MAX_CHANGE_LINES))
     return lines

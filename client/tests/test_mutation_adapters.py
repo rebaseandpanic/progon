@@ -3460,8 +3460,8 @@ class MutmutTest(unittest.TestCase):
         directory = self.workspace()
         survivor, timeout = "calc.core.x_clamp__mutmut_2", "calc.core.x_countdown__mutmut_5"
         long = "--- calc/core.py\n+++ calc/core.py\n@@ -1,500 +1,500 @@\n" + "".join(
-            "-    v%d = %d\n+    v%d = %d\n" % (i, i, i, i + 1) for i in range(500)) + "-    tail\n+    TAIL EDIT\n"
-        (directory / "long.diff").write_text("# heading: survived\n" + long)
+            "-    v%d = %d\n+    v%d = %d\n" % (i, i, i, i + 1) for i in range(500)) + "-    tail\u2028x\n+    TAIL EDIT\n"
+        (directory / "long.diff").write_text("# heading: survived\n" + long, encoding="utf-8")  # U+2028 in a line
         bin_dir = self.fake_cli(directory)
         (bin_dir / "mutmut").write_text(
             '#!/bin/sh\n[ "$1" = show ] || exit 2\n'

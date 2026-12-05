@@ -458,7 +458,9 @@ class SurvivorViewTest(unittest.TestCase):
                                   replacement=next((l[1:].strip() for l in diff.splitlines()
                                                     if l.startswith("+") and not l.startswith("+++")), None),
                                   source_line="source %d" % line)
-        mutant["diff"] = "--- calc/core.py\n+++ calc/core.py\n@@ -1,3 +1,3 @@\n" + diff
+        body = diff.split("\n")[:-1]
+        mutant["diff"] = "--- calc/core.py\n+++ calc/core.py\n@@ -1,%d +1,%d @@\n" % (
+            sum(1 for l in body if not l.startswith("+")), sum(1 for l in body if not l.startswith("-"))) + diff
         return mutant
 
     def test_a_change_the_line_does_not_say_whole_is_listed_under_it(self):
@@ -484,6 +486,13 @@ class SurvivorViewTest(unittest.TestCase):
             "      -    a0", "      +    b0", "      -    a1", "      +    b1",
             "      -    a2", "      +    b2", "      -    a3", "      +    b3"])
         self.assertEqual(len(lines), 11)  # and one line that says more are left out of the text
+
+    def test_the_body_of_a_hunk_is_its_lines_whatever_they_start_with(self):
+        # a removed `-- note` is `--- note` in the diff, an added `++ x` is `+++ x`: lines of the body, not headers;
+        # trailing blanks kept, a control character or a line separator escaped, not split at
+        mutant = self.mutmut("Survived", 4, " keep\n--- note\n+++ x  \n-    s = '\x1b[31m\u2028'\n keep\n")
+        self.assertEqual(survivor_lines(report(mutation={"mutants": [mutant]}))[2:], [
+            "      --- note", "      +++ x  ", "      -    s = '\\x1b[31m\\u2028'"])
 
     def test_a_timed_out_mutant_lists_its_change_too(self):
         mutant = self.mutmut("Timeout", 36, "-        n -= 1\n-        log(n)\n+        n = 1\n")
