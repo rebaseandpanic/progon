@@ -6,6 +6,10 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
+### Unreleased
+
+- Fixed: a run or a split run prepared in the same second as another of the same project and kind, which drew the same id, no longer fails with `FileExistsError`: making its directory claims the id, and a taken one is replaced by another drawn (progon-114)
+
 ### 0.17.0 - 2026-12-05
 
 - Added: on a grant network with IPv6 egress (a server with `run_network_ipv6`, which sets `PROGON_NETWORK_IPV6=1` in the run) the jvm adapter appends `-Djava.net.preferIPv6Addresses=true` after the profile's own value (or a prepare step's from `$PROGON_ENV`) to `MAVEN_OPTS` of a Maven build and to `JAVA_TOOL_OPTIONS` of progon's own Gradle command (its forked daemon downloads; `GRADLE_OPTS` does not reach it; the JVM's `Picked up JAVA_TOOL_OPTIONS` note is left out of the summary's log tail and of the last activity a stopped run names), so Maven and Gradle download over IPv6 instead of the host's IPv4 address; the adapter hook `ipv6_options` (client/docs/adapters.md) (progon-69)

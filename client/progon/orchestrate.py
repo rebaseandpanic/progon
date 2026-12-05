@@ -62,8 +62,10 @@ def prepare(config, profile, adapter, selection, run_options, run_id=None, group
     # the snapshot (sources, baseline patch, kept state) is checked on the descriptor it is copied from, the history
     # bundle by its objects, the `--since` patch where it is made.
     secret = secret_of(config.netrc_file, "run.netrc_file")
-    run_id = run_id or store.new_run_id(profile.project, profile.kind)
-    run_dir = store.create_run_dir(config.runs_dir, run_id)
+    if run_id is None:
+        run_id, run_dir = store.create_new_run_dir(config.runs_dir, profile.project, profile.kind)
+    else:
+        run_dir = store.create_run_dir(config.runs_dir, run_id)
     try:
         src = run_dir / "src"
         snapshot_files = {} if adapter.kind == "mutation" else None

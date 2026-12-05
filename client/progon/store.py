@@ -30,12 +30,48 @@ from pathlib import Path
 from .errors import UsageError
 
 
+# How many fresh ids a new run or group directory may draw while each one drawn is taken. Ids of one second differ
+# only by a 16-bit token, so a taken one is rare and a second draw is almost always free.
+NEW_ID_ATTEMPTS = 32
+
+
 def new_run_id(project, kind):
     stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime())
     return "%s-%s-%s-%s" % (project, kind, stamp, secrets.token_hex(2))
 
 
+def create_new_dir(parent, project, kind):
+    """Create a directory under `parent` named by a fresh run id: (id, path).
+
+    The directory's creation is what claims the id: while the id drawn names an existing entry (another run of the
+    same project and kind made in the same second drew the same token), another id is drawn, so two processes never
+    share a directory. FileExistsError only once NEW_ID_ATTEMPTS ids in a row were all taken.
+    """
+    parent = Path(parent)
+    parent.mkdir(parents=True, exist_ok=True)
+    taken = []
+    for _ in range(NEW_ID_ATTEMPTS):
+        run_id = new_run_id(project, kind)
+        path = parent / run_id
+        try:
+            path.mkdir()
+        except FileExistsError:
+            taken.append(run_id)
+            continue
+        return run_id, path
+    raise FileExistsError("no free run id under %s: %d drawn in a row were taken, the last %s"
+                          % (parent, len(taken), taken[-1]))
+
+
+def create_new_run_dir(runs_dir, project, kind):
+    """A new run's directory under a fresh id (create_new_dir), private to its owner: (id, path)."""
+    run_id, path = create_new_dir(runs_dir, project, kind)
+    os.chmod(path, 0o700)
+    return run_id, path
+
+
 def create_run_dir(runs_dir, run_id):
+    """The directory of a run whose id is given (a part of a split run); an existing one is an error."""
     path = Path(runs_dir) / run_id
     path.mkdir(parents=True, exist_ok=False)
     os.chmod(path, 0o700)

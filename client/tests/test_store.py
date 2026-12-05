@@ -1,10 +1,12 @@
 """Run state written by several processes at once: the client that starts a background run and its supervisor."""
 
+import contextlib
 import json
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -354,3 +356,62 @@ class ProcessIdentityTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NewRunIdTest(unittest.TestCase):
+    """Two runs of one project and kind made in the same second may draw the same id: the second takes another."""
+
+    def setUp(self):
+        self.home = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.home)
+        self.second = time.gmtime(1764900000)  # every id drawn in the test is of this second
+
+    @contextlib.contextmanager
+    def draws(self, *tokens):
+        """Ids drawn in this block are of one second and carry these tokens, in order."""
+        gmtime = time.gmtime
+        with mock.patch("progon.store.secrets.token_hex", side_effect=tokens), \
+                mock.patch("progon.store.time.gmtime", side_effect=lambda *a: gmtime(*a) if a else self.second):
+            yield
+
+    @unittest.skipUnless(shutil.which("git"), "git is not installed in this environment")
+    def test_a_run_prepared_under_an_id_already_taken_is_prepared_under_another(self):
+        from progon.adapters.go import GoAdapter
+        from progon.config import Config as ClientConfig
+        from progon.profile import load_profile
+        project = self.home / "proj"
+        project.mkdir()
+        (project / "a.go").write_text("package p\n")
+        for args in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "init"]):
+            subprocess.run(["git", "-C", str(project), "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                            *args], check=True, capture_output=True)
+        (self.home / "demo.toml").write_text('schema = 1\nroot = "proj"\n[defaults]\nadapter = "go"\n'
+                                             'image = "golang:1.24"\n[kind.unit]\n')
+        profile = load_profile(self.home / "demo.toml", "unit")
+        adapter = GoAdapter()
+        selection = adapter.parse_narrowing([], profile)
+        config = ClientConfig(["u@h1"], "/srv/progon", None, "agent", self.home, [], None, "environment")
+        with self.draws("d0d6", "d0d6", "beef"):
+            first = orchestrate.prepare(config, profile, adapter, selection, {})
+            second = orchestrate.prepare(config, profile, adapter, selection, {})
+        self.assertEqual((first.name, second.name),
+                         ("demo-unit-20251205-020000-d0d6", "demo-unit-20251205-020000-beef"))
+        self.assertEqual(store.read_json(first / "plan.json")["run_id"], "demo-unit-20251205-020000-d0d6")
+        self.assertEqual(store.read_json(second / "plan.json")["run_id"], "demo-unit-20251205-020000-beef")
+
+    def test_an_entry_under_the_id_drawn_is_left_as_it_is(self):
+        taken = self.home / "groups" / "demo-mutation-20251205-020000-d0d6"
+        taken.mkdir(parents=True)
+        (taken / "group.json").write_text("{}")
+        with self.draws("d0d6", "beef"):
+            group_id, path = store.create_new_dir(self.home / "groups", "demo", "mutation")
+        self.assertEqual((group_id, path), ("demo-mutation-20251205-020000-beef", self.home / "groups" / group_id))
+        self.assertTrue(path.is_dir())
+        self.assertEqual([p.name for p in taken.iterdir()], ["group.json"])
+
+    def test_when_every_id_drawn_is_taken_it_fails_without_creating_one(self):
+        (self.home / "runs" / "demo-unit-20251205-020000-d0d6").mkdir(parents=True)
+        with self.draws(*["d0d6"] * store.NEW_ID_ATTEMPTS):
+            with self.assertRaises(FileExistsError):
+                store.create_new_run_dir(self.home / "runs", "demo", "unit")
+        self.assertEqual([p.name for p in (self.home / "runs").iterdir()], ["demo-unit-20251205-020000-d0d6"])
