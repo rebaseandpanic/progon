@@ -14,6 +14,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from progon_server import export, runs, store
+from progon_server.errors import EXIT_INFRASTRUCTURE, ProgonError
 from tests.support import IMAGE_PATH, SERVER_TOML, Site, force_remove, make_tar
 
 MIB = 1024 * 1024
@@ -343,6 +344,24 @@ class StartTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(second["container_id"], first["container_id"])
         self.assertEqual(len(self.site.docker.created), 1)
+
+    def test_a_start_whose_create_got_no_answer_finds_its_container_again(self):
+        # the daemon made the container, but its answer was lost: the start fails; the same start again takes that
+        # container (by its name and labels), makes no second one and goes to no other way of creating it
+        made = self.site.docker.create_run_container
+        lost = []
+
+        def create_then_lose_the_answer(args):
+            lost.append(made(args))
+            self.site.docker.create_run_container = made
+            raise ProgonError("docker_unavailable", "the daemon's socket closed before the answer")
+        self.site.docker.create_run_container = create_then_lose_the_answer
+        code, document, _ = self.site.start(self.grant)
+        self.assertEqual((code, document["error"]["code"]), (EXIT_INFRASTRUCTURE, "docker_unavailable"))
+        result = self.site.ok(self.site.start(self.grant))
+        self.assertEqual(result["container_id"], lost[0])
+        self.assertEqual(len(self.site.docker.created), 1)
+        self.assertEqual(len(self.site.docker.created_through_api), 1)
 
     def test_another_spec_after_start_is_a_conflict(self):
         self.site.ok(self.site.start(self.grant))

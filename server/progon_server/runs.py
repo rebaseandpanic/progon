@@ -726,9 +726,12 @@ def _check_budget(ctx, grant, spec):
     """Σ caps of the grant's live containers plus the new one must fit the grant."""
     cpu = 0.0
     memory = 0
+    # the run container of an interrupted earlier start of this same spec (made, its answer lost, then found by its
+    # labels): phase 3 takes it again instead of a new one
+    made = (ctx.docker.inspect_container(store.name_prefix(grant["grant_id"]) + RUN_SUFFIX) or {}).get("Id")
     for cid in grant["containers"]:
-        if cid == grant.get("run_container"):
-            continue  # created by an interrupted earlier start of this same spec
+        if cid in (grant.get("run_container"), made):
+            continue
         info = ctx.docker.inspect_container(cid)
         if info is None or (info.get("State") or {}).get("Status") not in LIVE_STATES:
             continue
