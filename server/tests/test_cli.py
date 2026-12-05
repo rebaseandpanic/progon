@@ -7,6 +7,7 @@ import json
 import os
 import unittest
 import zipfile
+from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
@@ -115,7 +116,13 @@ class OwnerFormsTest(unittest.TestCase):
                 code, grant = site.acquire(key="demo-unit-1", owner=owner)
                 self.assertEqual(code, 0, grant)
                 self.assertFalse(grant["replayed"])
+                marker = json.loads((Path(grant["workdir"]) / ".owner").read_text(encoding="utf-8"))
+                self.assertEqual(marker, {"grant_id": grant["grant_id"], "owner": owner})
                 self.assertEqual(self.own(site, owner), [grant["grant_id"]])
+                # the same form cut short (at its first space, else by its last character) is another owner
+                other = owner.split(" ")[0] if " " in owner else owner[:-1]
+                self.assertNotEqual(other, owner)
+                self.assertNotIn(grant["grant_id"], self.own(site, other))
                 code, again = site.acquire(key="demo-unit-1", owner=owner)
                 self.assertEqual(code, 0, again)
                 self.assertEqual((again["grant_id"], again["replayed"]), (grant["grant_id"], True))
