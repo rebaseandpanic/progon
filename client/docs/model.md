@@ -269,7 +269,7 @@ diff from its `--- ` line, taken on the VM while mutmut's `mutants/` still exist
 undetected mutants lack one: it is taken on the VM after `mutmut results`, and `mutants/` does not outlive the run. `progon show <run> --survived`
 and `--timeouts` print, under a mutant whose one line
 (`source -> replacement`) does not say all of the change, the lines the diff removes and adds (each hunk's body by its
-header's counts; at most 8, then how many more; control characters escaped); `--json` has the whole `diff`.
+header's counts; at most 8, then how many more); in these text views the mutant's line, its replacement and the diff's lines have their control characters and line separators escaped (`\x1b`, `\u2028`), `--json` keeps them as they are and has the whole `diff`.
 
 `fingerprint` is progon's own, added by the adapter from the run's snapshot when the mutant's data allow it: what
 the mutant changes and where, `{format, scope, mutator, area, position, fragment, gaps, replacement, tree}`

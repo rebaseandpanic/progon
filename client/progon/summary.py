@@ -1044,14 +1044,15 @@ def accepted_view_object(view_tuple, view, file_filter=None, **more):
 
 
 def _mutant_text(mutant):
-    """`  line mutator: source -> replacement` of one mutant, as listed under its file."""
+    """`  line mutator: source -> replacement` of one mutant, as listed under its file; the source and the replacement
+    as a terminal can show them (_shown), as its diff's lines are."""
     text = "  %s %s" % (mutant["location"]["start"]["line"], mutant["mutatorName"])
     if mutant["status"] == "NoCoverage":
         text += " (no coverage)"
     if mutant.get("sourceLine"):
-        text += ": %s" % mutant["sourceLine"]
+        text += ": %s" % _shown(mutant["sourceLine"])
     if mutant.get("replacement") is not None:
-        text += " -> %s" % json.dumps(mutant["replacement"], ensure_ascii=False)
+        text += " -> %s" % _shown(json.dumps(mutant["replacement"], ensure_ascii=False))
     return text
 
 

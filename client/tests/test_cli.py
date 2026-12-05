@@ -544,6 +544,30 @@ class ShowFilteredAndComparedTest(ShowMutationCase):
         self.assertEqual([("src-n" in row, "src-x" in row) for row in rows], [(True, False), (False, True)])
 
 
+class ShowControlCharactersTest(ShowMutationCase):
+    """The text views show a mutant's source line, replacement and diff with their control characters escaped; the
+    JSON keeps them as they are."""
+
+    def test_no_raw_control_character_reaches_the_text(self):
+        source = "    s = '\x1b[31m\u2028'"
+        mutants = []
+        for ident, status in (("s", "Survived"), ("t", "Timeout")):
+            found = model.new_mutant(ident, "calc/core.py", "mutmut", status, 4, replacement="'\x1b[32m'",
+                                     source_line=source)
+            found["diff"] = ("--- calc/core.py\n+++ calc/core.py\n@@ -4,1 +4,2 @@\n-%s\n+    s = '\x1b[32m'\n"
+                             "+    t = 1\n" % source)
+            mutants.append(found)
+        mutation_run(self.config, "demo-mutation-1", model.new_mutation("mutmut", mutants, model.COMPLETE, "final"))
+        for view, ident in (("--survived", "s"), ("--timeouts", "t")):
+            with self.subTest(view=view):
+                text = self.show("demo-mutation-1", view)
+                self.assertFalse([c for c in text if c != "\n" and c != "\t" and
+                                  (ord(c) < 32 or 127 <= ord(c) < 160 or c in "\u2028\u2029")], text)
+                self.assertGreaterEqual(text.count("\\x1b"), 3)  # the source, the replacement, the diff
+                [kept] = json.loads(self.show("demo-mutation-1", view, "--json"))["mutants"]
+                self.assertEqual((kept["id"], kept["sourceLine"], kept["replacement"]), (ident, source, "'\x1b[32m'"))
+
+
 def group_dir(config, group_id, kind, parts, created):
     """A split group of project demo whose parts are finished runs ({run_id: mutation})."""
     directory = config.groups_dir / group_id
