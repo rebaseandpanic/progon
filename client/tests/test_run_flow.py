@@ -900,6 +900,7 @@ class OwnerOnTheWireCase(unittest.TestCase):
         with mock.patch("sys.stdout", io.StringIO()) as out, mock.patch("sys.stderr", io.StringIO()) as err:
             code = main(["demo", "unit", "--background", *options, "--profile", str(self.profile)])
         self.assertEqual((code, len(self.started)), (0, before + 1), out.getvalue() + err.getvalue())
+        self.said = (out.getvalue(), err.getvalue())  # the stdout and stderr of the command
         return self.started[-1]
 
     def supervise(self, run_dir, fake):
@@ -1005,6 +1006,10 @@ class OwnerKeptForTheRunTest(OwnerOnTheWireCase):
         mark = "idZqX9mark"
         owner = "team/claude=" + mark
         run_dir = self.prepared(mark, "--keep")  # kept: the calls log of the run is there to read after it
+        out, err = self.said
+        self.assertTrue(out)  # the command said what it started
+        self.assertNotIn(mark, out)
+        self.assertNotIn(mark, err)
         spec = store.read_json(run_dir / "run.json")
         self.assertEqual(spec["owner"], owner)
         self.assertNotIn(mark, json.dumps(spec["runner"]))
