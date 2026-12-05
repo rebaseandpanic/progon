@@ -905,15 +905,26 @@ class NativePlanTest(unittest.TestCase):
                 self.assertEqual(self.compare("mutmut", 36), [])
 
 
-    def mutmut_results(self, sources, meta_dir="mutants/"):
+    def mutmut_results(self, sources, meta_dir="mutants/", prefix="", marker=None):
+        """A mutmut run's results: its own .meta under `<prefix>mutants/`, the list, mutmut-meta-dir.txt holding
+        `meta_dir` (None: not written), and the server's export.json `marker` (None: none)."""
         self.results = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.results)
-        target = self.results / ".progon-export" / "repo" / "mutants" / "calc" / "core.py.meta"
+        target = self.results / ".progon-export" / "repo" / prefix / "mutants" / "calc" / "core.py.meta"
         target.parent.mkdir(parents=True)
         shutil.copyfile(self.FIXTURES / "mutmut-meta-partial" / "acts-3.9.0" / "meta" / "calc" / "core.py.meta", target)
         (self.results / "mutmut").mkdir()
-        (self.results / "mutmut" / "mutmut-meta-dir.txt").write_text(meta_dir + "\n")
+        if meta_dir is not None:
+            (self.results / "mutmut" / "mutmut-meta-dir.txt").write_text(meta_dir + "\n")
         (self.results / "mutmut" / "mutmut-sources.json").write_text(json.dumps(sources))
+        if marker is not None:
+            (self.results / ".progon-export" / "export.json").write_text(json.dumps(marker))
+
+    def not_read(self, why):
+        [problem] = self.compare("mutmut", 36)
+        self.assertTrue(problem.startswith("plan_size: the tool's own plan of the run cannot be read: ValueError:"),
+                        problem)
+        self.assertIn(why, problem)
 
     def test_a_file_mutmut_lists_twice_is_counted_once(self):
         # source_paths = ["src", "src/lib"]: the walk gives a file under both
@@ -925,14 +936,29 @@ class NativePlanTest(unittest.TestCase):
     def test_a_path_outside_the_exported_tree_is_refused(self):
         outside = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, outside)
-        for sources, meta_dir in ((["../../../%s/calc/core.py" % outside.name], "mutants/"), (["calc/core.py"], "/tmp/"),
-                                  (["/etc/calc/core.py"], "mutants/"), (["calc/core.py"], "../../")):
-            with self.subTest(sources=sources, meta_dir=meta_dir):
-                self.mutmut_results(sources, meta_dir)
-                [problem] = self.compare("mutmut", 36)
-                self.assertTrue(problem.startswith("plan_size: the tool's own plan of the run cannot be read: "
-                                                   "ValueError:"), problem)
-                self.assertIn("is outside the exported tree", problem)
+        for sources in (["../../../%s/calc/core.py" % outside.name], ["/etc/calc/core.py"]):
+            with self.subTest(sources=sources):
+                self.mutmut_results(sources)
+                self.not_read("is outside the exported tree")
+        # a recorded meta_dir that leaves the tree is no meta_dir: with no declared one, where the .meta are is not known
+        for meta_dir in ("/tmp/", "../../", "py/../../mutants/"):
+            with self.subTest(meta_dir=meta_dir):
+                self.mutmut_results(["calc/core.py"], meta_dir)
+                self.not_read("where mutmut's .meta are is not known")
+
+    def test_without_the_recorded_meta_dir_it_is_the_declared_export_s(self):
+        # as the adapter: mutmut-meta-dir.txt absent, or changed while exported, gives way to the declared export
+        declared = {"declared": ["repo/py-mutants/mutants/**/*.meta"], "skipped": [], "changed": []}
+        changed = dict(declared, changed=["results/mutmut/mutmut-meta-dir.txt"])
+        for meta_dir, marker in ((None, declared), ("mutants/", changed)):
+            with self.subTest(recorded=meta_dir):
+                self.mutmut_results(["calc/core.py"], meta_dir, prefix="py-mutants", marker=marker)
+                self.assertEqual(self.compare("mutmut", 36), [])
+        for meta_dir, marker in ((None, None), (None, {"declared": ["repo/**/*.meta"]}),
+                                 ("mutants/", dict(changed, declared=[]))):
+            with self.subTest(recorded=meta_dir, marker=marker):
+                self.mutmut_results(["calc/core.py"], meta_dir, prefix="py-mutants", marker=marker)
+                self.not_read("where mutmut's .meta are is not known")
 
 
 class KnownTest(unittest.TestCase):

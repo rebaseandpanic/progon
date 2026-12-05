@@ -903,6 +903,40 @@ def _read(path):
 FOUND_RE = re.compile(r"Discovering mutants\.\.\. (\d+) found")
 
 
+MUTMUT_DECLARED_RE = re.compile(r"repo/(.*mutants/)\*\*/\*\.meta")  # the adapter's export of its .meta
+
+
+def mutmut_meta_dir(results):
+    """Where mutmut's .meta are under repo/ (`<workdir>/mutants/`): as the runner recorded it in mutmut-meta-dir.txt;
+    without that file, or with it changed while exported or not such a path, as the declared export names it in the
+    server's export.json. ValueError when neither says."""
+    marker_path = results / ".progon-export" / "export.json"
+    try:
+        marker = json.loads(_read(marker_path)) if marker_path.is_file() else {}
+    except ValueError:
+        marker = {}
+    marker = marker if isinstance(marker, dict) else {}
+    changed = {e["path"] if isinstance(e, dict) else e for e in marker.get("changed") or []}
+    recorded = results / "mutmut" / "mutmut-meta-dir.txt"
+    if recorded.is_file() and "results/mutmut/mutmut-meta-dir.txt" not in changed:
+        value = _read(recorded)
+        value = value[:-1] if value.endswith("\n") else value
+        if _a_meta_dir(value):
+            return value
+    declared = [m.group(1) for m in (MUTMUT_DECLARED_RE.fullmatch(d) for d in marker.get("declared") or []
+                                     if isinstance(d, str)) if m]
+    if len(declared) == 1 and _a_meta_dir(declared[0]):
+        return declared[0]
+    raise ValueError("where mutmut's .meta are is not known: no whole %s, no declared export of them in %s"
+                     % (recorded, marker_path))
+
+
+def _a_meta_dir(value):
+    parts = value.split("/")
+    return ("\n" not in value and not value.startswith("/") and (value == "mutants/" or value.endswith("/mutants/"))
+            and ".." not in parts and "." not in parts)
+
+
 def native_plan(adapter, results):
     """M as the tool itself wrote its plan during the run, read here from its raw files, not by the adapter: Cosmic Ray's
     session (its work items but those its filters skipped), gomutants' console (`N found`), Stryker.NET's first HTML
@@ -956,7 +990,7 @@ def native_plan(adapter, results):
         listed = results / "mutmut" / "mutmut-sources.json"
         if listed.is_file():
             sources = json.loads(_read(listed))
-            meta_dir = _read(results / "mutmut" / "mutmut-meta-dir.txt").rstrip("\n")
+            meta_dir = mutmut_meta_dir(results)
             if not isinstance(sources, list) or not all(isinstance(s, str) for s in sources):
                 raise ValueError("%s is not a list of paths" % listed)
             # each a path inside the export's tree, once: `source_paths = ["src", "src/lib"]` lists a file twice
