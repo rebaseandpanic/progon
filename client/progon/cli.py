@@ -155,17 +155,17 @@ def _resolve(config, project, kind, options, narrowing):
     from .snapshot import refuse_secret, secret_of
     secret = secret_of(config.netrc_file, "run.netrc_file")
     refuse_secret(profile.sources, secret)  # early, for `check` too; the snapshot checks each file it copies
-    for token in narrowing:
+    # The runner gives prepare steps the narrowing as a UTF-8 file of one argument per line (PROGON_NARROWING). A
+    # refused argument is named by its place, never shown: it may be a value that should not reach a log.
+    for number, token in enumerate(narrowing, 1):
         if "\n" in token or "\r" in token:
-            # The runner gives prepare steps the narrowing as a file of one argument per line (PROGON_NARROWING).
-            raise UsageError("narrowing argument %r holds a line break; progon passes narrowing arguments to prepare "
-                             "steps one per line" % token)
+            raise UsageError("narrowing argument %d of %d holds a line break; progon passes narrowing arguments to "
+                             "prepare steps one per line" % (number, len(narrowing)))
         try:
             token.encode("utf-8")
-        except UnicodeEncodeError:
-            # bytes of argv the locale could not decode: the file is UTF-8
-            raise UsageError("a narrowing argument is not valid UTF-8; progon passes narrowing arguments to prepare "
-                             "steps as UTF-8") from None
+        except UnicodeEncodeError:  # bytes of argv the locale could not decode
+            raise UsageError("narrowing argument %d of %d is not valid UTF-8; progon passes narrowing arguments to "
+                             "prepare steps as UTF-8" % (number, len(narrowing))) from None
     selection = adapter.parse_narrowing(narrowing, profile)
     options["narrowing"] = list(narrowing)  # as the adapter took them: the runner writes them to $PROGON_NARROWING
     if adapter.kind == "mutation":

@@ -704,28 +704,6 @@ class MainExitCodeTest(unittest.TestCase):
                 self.assertEqual(code, EXIT_USAGE)
                 self.assertIn("reason=--cpu: must be a positive number", out.getvalue())
 
-    @unittest.skipUnless(shutil.which("git"), "git is not installed in this environment")
-    def test_a_narrowing_argument_with_a_line_break_is_refused_before_any_run(self):
-        # prepare steps get the narrowing one argument per line ($PROGON_NARROWING): a line break would split one
-        root = Path(os.environ["PROGON_HOME"]).parent
-        repo = root / "repo"
-        repo.mkdir()
-        subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
-        (repo / "go.mod").write_text("module example.com/demo\n")
-        profile = root / "demo.toml"
-        profile.write_text('schema = 1\nroot = "repo"\n[defaults]\nadapter = "go"\nimage = "golang:1.27"\n'
-                           '[kind.unit]\n')
-        os.environ.update({"PROGON_VM_HOSTS": "tester@vm.invalid", "PROGON_VM_ROOT": "/srv/progon",
-                           "PROGON_NO_AUTO_UPDATE": "1"})
-        for command in (["check"], []):
-            for token in ("./a\n./b", "./a\r"):
-                with self.subTest(command=command, token=token):
-                    with mock.patch("progon.server.SshTransport", side_effect=AssertionError("no VM may be contacted")), \
-                            contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-                        code = main(command + ["demo", "unit", "--profile", str(profile), "--", token])
-                    self.assertEqual(code, EXIT_USAGE)
-        self.assertEqual(list(Path(os.environ["PROGON_HOME"]).glob("**/plan.json")), [])
-
     def test_an_unexpected_exception_is_one_line_and_exit_two(self):
         with mock.patch("progon.cli.cmd_list", side_effect=RuntimeError("disk\nfull")):
             code, err = self.main(["list"])
@@ -3031,18 +3009,29 @@ class NarrowingThroughTheCommandLineTest(unittest.TestCase):
         self.assertEqual(seen_in_prepare(run_dir, self.root / "layout", env=self.env),
                          "./billing/...\n-run=TestПлатёж|café\n".encode("utf-8"))
 
-    def test_an_argument_that_is_not_utf8_is_refused_before_any_run(self):
-        # bytes of argv the locale could not decode reach Python as lone surrogates (`café` in Latin-1: caf\udce9)
-        with mock.patch.dict(os.environ, self.env), \
-                mock.patch("progon.server.local_transport", side_effect=AssertionError("no VM may be contacted")), \
-                mock.patch("progon.orchestrate.prepare", side_effect=AssertionError("no run may be prepared")):
+    def test_a_refused_argument_ends_run_and_check_before_the_run_and_is_never_shown(self):
+        # a line break would split an argument of the file; bytes of argv the locale could not decode reach Python as
+        # lone surrogates (`café` in Latin-1: caf\udce9). The argument may be anywhere, and may hold a secret.
+        secret = "s3cr3t-value"
+        prepared = []
+        with mock.patch.dict(os.environ, self.env), mock.patch("progon.cli.auto_update", return_value=None), \
+                mock.patch("progon.server.local_transport", return_value=object()), \
+                mock.patch("progon.server.SshTransport", side_effect=AssertionError("no VM may be contacted")), \
+                mock.patch("progon.orchestrate.prepare", side_effect=lambda *a, **k: prepared.append(a) or 1 / 0):
+            def main_(command, *tokens):
+                out, err = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    code = main(command + ["demo", "unit", "--profile", str(self.profile), "--", *tokens])
+                return code, out.getvalue() + err.getvalue()
             for command in (["check"], []):
-                with self.subTest(command=command), contextlib.redirect_stdout(io.StringIO()), \
-                        contextlib.redirect_stderr(io.StringIO()):
-                    code = main(command + ["demo", "unit", "--profile", str(self.profile), "--", "./billing/...",
-                                           "caf\udce9"])
-                    self.assertEqual(code, EXIT_USAGE)
-
+                for refused in ("-run=X\n" + secret, "./a\r" + secret, "caf\udce9" + secret):
+                    with self.subTest(command=command, refused=refused):
+                        code, output = main_(command, "./billing/...", refused)
+                        self.assertEqual((code, prepared), (EXIT_USAGE, []))
+                        self.assertNotIn(secret, output)
+            # the same profile and environment with valid arguments: check passes, a run reaches its preparation
+            self.assertEqual(main_(["check"], "./billing/...", "-run=TestBilling")[0], 0)
+            self.assertEqual((main_([], "./billing/...", "-run=TestBilling")[0], len(prepared)), (EXIT_INFRASTRUCTURE, 1))
 
 if __name__ == "__main__":
     unittest.main()
