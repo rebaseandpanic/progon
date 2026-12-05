@@ -6,6 +6,19 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
+### Unreleased
+
+- Changed: a run's grant owner is its base (`run.owner`, else `<user>@<hostname>`) followed by the session identity of the agent that runs it, `<base>/<label>=<value>[,...]` from `CLAUDE_CODE_SESSION_ID` (`claude`), `CODEX_THREAD_ID` (`codex`), `GROK_SESSION_ID` (`grok`), `KIMI_CODE_SESSION_ID` (`kimi`) and the variables `run.owner_env` names, and `<base>/id-<32 hex>` (a SHA-256 fingerprint of it) when that is longer than 128 characters, so agents that share one config and machine get owners of their own; a non-empty `PROGON_OWNER` is still the owner as it is, and with no identity variable set the owner is the base, as before; the owner is worked out once, when the run is prepared, and every request of the run carries that one: its background supervisor, a repeated `acquire`, another VM, a grant taken back, every part of a split run; releasing a debt sends no owner (client/docs/configuration.md) (progon-75)
+- Added: `[run] owner_env = ["NAME", ...]` names more variables with a session id (an agent CLI progon does not recognise, a site's own); a name is `[A-Za-z_][A-Za-z0-9_]*`, not a label of the recognised CLIs and not starting with `PROGON_`, else every command that loads the config stops with a configuration error naming the file and the key; an identity value is taken when it is 1 to 64 characters of `[A-Za-z0-9_.:-]`, an empty one is skipped, and any other is left out of the owner with one line per variable and command on stderr, `progon: <NAME> is left out of the run owner: <reason>`, never its value (client/docs/configuration.md) (progon-75)
+- Changed: an owner progon-server would not take (longer than 128 characters, a control character, not UTF-8, starting with `-`) is refused before any VM is asked, the auto-update's version check included, exit 64, naming its source (`PROGON_OWNER`, `run.owner in <file>`, `<user>@<hostname>`) and the rule but never the value; commands that send no owner load such a config and work as before (progon-75)
+- Added: `progon status <run> --json` (a part's id too) has `owner`, the owner the run was prepared with, kept in its state also after the cleanup of a green run and for a part cancelled before any VM, `null` for a run an earlier client prepared; `progon status <group> --json` has it in each part's row; the text of `status`, `show` (`--json` too) and `list` do not show it (client/README.md) (progon-75)
+
+#### Upgrade notes
+
+- Inside an agent session the grant owner changes: it is the base followed by the session identity, so `progon-server status --owner <base>` no longer lists that session's new grants; set a non-empty `PROGON_OWNER` to keep one fixed owner; grants and run directories made before keep the owner they were made with (progon-75)
+- An owner starting with `-` (also `-1` and `-`, which the server accepted), longer than 128 characters, with a control character or not valid UTF-8 is refused by the client before any VM call (progon-75)
+- Add `run.owner_env` to a config only after every client that reads it is updated: an earlier client refuses the key as unknown in every command that loads the config, its auto-update included; going back to an earlier client requires removing the key (progon-75)
+
 ### 0.18.0 - 2026-12-05
 
 - Added: every stage of the runner, `prepare` steps first, has `PROGON_NARROWING`, the absolute path of a file with the run's narrowing arguments as the adapter took them, one per line (empty without narrowing; a split part has all of the caller's targets, a diff run without targets none), so a prepare script can bring up only the stand the selected tests need; a narrowing argument with a line break, or not valid UTF-8, is now refused (exit 64) by a run and by `progon check`; the runner script is written as UTF-8 whatever the client's locale (client/docs/profiles.md, "Narrowing in prepare steps") (progon-116)
