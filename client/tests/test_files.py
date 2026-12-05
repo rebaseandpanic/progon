@@ -3,6 +3,8 @@ exports, placed in results/<adapter>/files/ however the runner ended, named in t
 
 import io
 import json
+import os
+import signal
 import shutil
 import subprocess
 import tempfile
@@ -11,10 +13,11 @@ from pathlib import Path
 from unittest import mock
 
 from progon import archive, cli, files, orchestrate, store
-from progon.errors import EXIT_GREEN, EXIT_TESTS_FAILED, EXIT_TIMEOUT, ProgonError
+from progon.errors import EXIT_GREEN, EXIT_INFRASTRUCTURE, EXIT_TESTS_FAILED, EXIT_TIMEOUT, ProgonError
 from progon.profile import load_profile
-from tests.test_run_flow import (FEATURES, PLAN, RUNNER, SPEC, FakeServer, RecordingMutation, RunFlowCase,
-                                 default_replies, ok)
+from progon.summary import verdict
+from tests.test_run_flow import (FEATURES, OVER_BUDGET, PLAN, RUNNER, SPEC, FakeServer, RecordingMutation,
+                                 RunFlowCase, default_replies, diagnostics_reply, ok)
 
 PATTERNS = ["artifacts/test-results/*.log", "**/usage-*.txt"]
 WORKDIR = "app"
@@ -140,13 +143,15 @@ class FilesFlowCase(RunFlowCase):
     def spec(self, adapter_patterns=()):
         return dict(SPEC, export_paths=list(adapter_patterns), files={"patterns": PATTERNS, "workdir": WORKDIR})
 
-    def run_files(self, archive_bytes, features=True, keep=True, replies=None, spec=None):
-        store.write_json(self.run_dir / "plan.json", dict(PLAN, keep=keep))
+    def run_files(self, archive_bytes, features=True, keep=True, replies=None, spec=None, plan=None, on_wait=None):
+        store.write_json(self.run_dir / "plan.json", dict(PLAN, keep=keep, **(plan or {})))
         replies = replies or default_replies()
         replies["results"] = (0, archive_bytes, b"")
         if features:
             replies["acquire"] = FEATURES
         fake = FakeServer(self.clock, replies)
+        if on_wait is not None:
+            fake.on_wait = on_wait
         code, report = self.run_with(fake, spec or self.spec())
         return fake, code, report
 
@@ -229,6 +234,31 @@ class FilesFlowTest(FilesFlowCase):
         self.assertEqual((self.files_dir() / "artifacts" / "test-results" / "usage-product.log").read_bytes(),
                          self.LOG)
         self.assertEqual(report["meta"]["files"]["total"], 3)
+
+    def stopped(self, label, **kwargs):
+        """A run the client stopped: the files come with its results, its verdict stays, `progon show` names them."""
+        replies = kwargs.pop("replies", None) or default_replies()
+        replies["wait"] = ok(state="running")
+        fake, code, report = self.run_files(self.archive(stages=[("test", "start", "", "1")], lines=[]),
+                                            replies=replies, **kwargs)
+        self.assertEqual((code, verdict(report)), (EXIT_INFRASTRUCTURE, (EXIT_INFRASTRUCTURE, label)))
+        self.assertLess(fake.commands().index("stop"), fake.commands().index("results"))
+        self.assertEqual((self.files_dir() / "artifacts" / "test-results" / "usage-product.log").read_bytes(),
+                         self.LOG)
+        self.assertEqual(report["meta"]["files"]["total"], 3)
+        self.assertTrue(any(line.startswith("files: 3 in %s: " % self.files_dir()) for line in self.shown()))
+        return report
+
+    def test_the_files_come_when_the_run_was_cancelled(self):
+        report = self.stopped("CANCELLED", on_wait=lambda: os.kill(os.getpid(), signal.SIGTERM))
+        self.assertTrue(any(s.get("cancelled") for s in report["stages"]))
+
+    def test_the_files_come_when_a_broker_refusal_ended_the_run(self):
+        replies = default_replies()
+        replies["diagnostics"] = diagnostics_reply(OVER_BUDGET)
+        report = self.stopped("INFRASTRUCTURE FAILURE", replies=replies, plan={"broker_refusal": "fail"})
+        self.assertTrue(any(s["reason"].startswith("broker refused budget_exceeded") for s in report["stages"]
+                            if s["status"] == "fail"))
 
     def test_a_green_run_keeps_the_files_and_drops_the_other_results(self):
         _, code, report = self.run_files(self.archive(), keep=False)
