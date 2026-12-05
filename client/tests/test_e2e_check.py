@@ -801,6 +801,21 @@ class DeathRowTest(unittest.TestCase):
                 self.assertEqual(check.compare_native("gomutants", report(mutants=[killed, pending]), self.results,
                                                       case), [])
 
+    def test_a_gomutants_equivalent_mutant_is_the_report_s_ignored(self):
+        # gomutants' EQUIVALENT: the adapter's Ignored (adapters/gomutants.py); the report saying Killed is a mismatch
+        ident = "calc/calc.go:Sign:RETURN_ZERO#1"
+        path = self.results / "gomutants" / "gomutants.json"
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps({"files": [{"file_name": "calc.go", "mutations": [
+            {"id": ident, "status": "EQUIVALENT", "line": 22, "column": 2}]}]}))
+        self.assertEqual(check.compare_native("gomutants", report(mutants=[
+            mutant("Ignored", 22, ident=ident, column=2)]), self.results, row()), [])
+        problems = check.compare_native("gomutants", report(mutants=[mutant("Killed", 22, ident=ident, column=2)]),
+                                        self.results, row())
+        self.assertEqual(problems, [
+            "mutants not in the report as the tool reported them: %s calc/calc.go:22:2 Ignored" % ident,
+            "mutants in the report the tool did not report so: %s calc/calc.go:22:2 Killed" % ident])
+
     def test_pending_counts_of_a_counter_or_no_data_are_not_known(self):
         for completeness in ("counter", "none"):
             with self.subTest(completeness=completeness):
