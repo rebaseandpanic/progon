@@ -91,6 +91,23 @@ def _matches(pattern, path):
     return bool(path) and fnmatch.fnmatchcase(path[0], pattern[0]) and _matches(pattern[1:], path[1:])
 
 
+def _below(pattern, path):
+    """Whether a match of `pattern` can lie below the directory `path` (both as tuples of components)."""
+    if not path:
+        return bool(pattern)
+    if not pattern:
+        return False
+    if pattern[0] == "**":
+        return True  # it takes the rest of `path` and goes on below it
+    return fnmatch.fnmatchcase(path[0], pattern[0]) and _below(pattern[1:], path[1:])
+
+
+def concerns(pattern, path):
+    """Whether a skipped entry `path` concerns `pattern`: it matches it, or it is a directory on the way to a match (a
+    link or an unreadable directory the server did not enter, so what lay below it is missing)."""
+    return matches(pattern, path) or _below(_split(pattern), _split(path))
+
+
 def restrict(marker, patterns):
     """The server's export.json as it concerns `patterns` only, all of them among its `declared`: their matches, what
     of theirs was skipped or changed; the limit reached and a failure concern every pattern. Skipped files beyond the
@@ -103,7 +120,7 @@ def restrict(marker, patterns):
         return any(matches(p, path) for p in patterns)
 
     listed = [e for e in marker.get("skipped") or [] if isinstance(e, dict)]
-    skipped = [e for e in listed if ours(str(e.get("path", "")))]
+    skipped = [e for e in listed if any(concerns(p, str(e.get("path", ""))) for p in patterns)]
     unnamed = max(int(marker.get("skipped_total") or 0) - len(listed), 0)
     changed = [p for p in marker.get("changed") or [] if not str(p).startswith("repo/") or ours(str(p))]
     per_pattern = {p: n for p, n in (marker.get("matched_per_pattern") or {}).items() if p in patterns}
@@ -133,9 +150,11 @@ def collect(meta, results, adapter_name, workdir, marker, incomplete, snapshot):
     meta["incomplete"] = incomplete
     meta["unmatched"] = [p[len("repo/" + prefix):] for p in (marker or {}).get("unmatched") or []
                          if p.startswith("repo/" + prefix)]
-    meta["skipped"] = [{"path": str(e.get("path", ""))[len("repo/" + prefix):], "reason": e.get("reason")}
+    # in the workdir: the path in it; the workdir or a directory above it (on the way to every match): its path in
+    # the tree, ending with `/`
+    meta["skipped"] = [{"path": _in_workdir(str(e.get("path", "")), prefix), "reason": e.get("reason")}
                        for e in (marker or {}).get("skipped") or []
-                       if str(e.get("path", "")).startswith("repo/" + prefix)][:LISTED]
+                       if str(e.get("path", "")).startswith("repo/")][:LISTED]
     source = results / ".progon-export" / "repo"
     found = sorted(_regular_files(source))
     chosen = [p for p in found if p.startswith(prefix) and any(matches(d, p[len(prefix):]) for d in meta["declared"])]
@@ -170,6 +189,12 @@ def collect(meta, results, adapter_name, workdir, marker, incomplete, snapshot):
     meta["total"] = len(entries)
     meta["files"] = entries[:LISTED]
     return meta
+
+
+def _in_workdir(path, prefix):
+    if path.startswith("repo/" + prefix) and path != "repo/" + prefix:
+        return path[len("repo/" + prefix):]
+    return path[len("repo/"):].rstrip("/") + "/"
 
 
 def _regular_files(root):

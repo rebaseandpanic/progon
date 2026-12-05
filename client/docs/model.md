@@ -203,7 +203,8 @@ whether the server does not take declared exports (none were sent), the local di
 file came), how many files, the first 1000 as `{path, bytes, snapshot}` (the path in the workdir; `snapshot` true when
 the file has the bytes of the snapshot's file at that path; `changed: true` when it changed while the server read
 it), the patterns that matched nothing, the files the server skipped as `{path, reason}` (`symlink`, `hard link`,
-`netrc`, ...; the ones its marker names), why the files did not all arrive whole (`null` when they did) and why they
+`netrc`, ...; the ones its marker names; also a directory on the way to them, which the server did not enter,
+written as its path in the tree with a final `/` when it is the workdir or above it), why the files did not all arrive whole (`null` when they did) and why they
 were not put in `results/<adapter>/files` (`null` when they were; with `dir` set they are in the other place).
 
 ## Tests
