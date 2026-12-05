@@ -256,8 +256,8 @@ The summary, and `progon show <run>`, name the directory and the first files (`(
 left the file as the snapshot had it, e.g. a log committed to the repository), what did not arrive whole (a
 skipped link, a file that changed while it was read, a limit reached), and the patterns that matched nothing;
 `report.json` has them in `meta.files` (client/docs/model.md). A green run keeps `results/<adapter>/files/` while its
-other results are removed. When the run itself wrote `results/<adapter>/files/`, its files stay there and the
-declared ones are left in `results/.progon-export/repo/` (the summary says so). A server without declared exports
+other results are removed. When the run itself wrote `results/<adapter>/files/`, its files stay there (removed with the
+results of a green run) and the declared ones go to `files/` of the run directory, kept as well (the summary says so). A server without declared exports
 (progon-server before 0.8.0) gets no patterns, and the summary says the files were not exported.
 
 ### Broker refusals

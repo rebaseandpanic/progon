@@ -317,7 +317,7 @@ def supervise(config, run_dir, emit, transport=None, clock=time):
     except OSError:
         pass  # a background run's progress.log on a full disk: the summary is in summary.txt
     try:
-        _cleanup(run_dir, plan, code)
+        _cleanup(run_dir, plan, code, report["meta"].get("files"))
     except OSError:
         pass  # temporary files left behind are not the result
     _notify(config, run_dir, plan, code)
@@ -1434,12 +1434,13 @@ def _refusal_stage(refusal, log):
     return model.new_stage(stage, "fail", reason[:REASON_MAX], log)
 
 
-def _cleanup(run_dir, plan, code):
+def _cleanup(run_dir, plan, code, files_meta=None):
     """Remove local temporary files; raw results stay only with --keep or when the run was not green, but for the
-    project's files the profile names (results/<adapter>/files), which stay with the run in any case."""
+    project's files the profile names (results/<adapter>/files when `files_meta` says they were put there; the run
+    directory's files/ is not under results), which stay with the run in any case."""
     store.remove_tree(run_dir / "src")
     if code == 0 and not plan.get("keep"):
-        kept = files.keep(run_dir / "results", plan["adapter"])
+        kept = files.keep(run_dir / "results", plan["adapter"], files_meta)
         aside = run_dir / KEPT_FILES
         store.remove_tree(aside)
         if kept is not None:

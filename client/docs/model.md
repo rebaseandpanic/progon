@@ -199,12 +199,12 @@ count for both).
 `meta.files` (present when the kind declares `files`; client/docs/profiles.md, "Project files"): `{declared,
 server_unsupported, dir, total, files, unmatched, skipped, incomplete, not_placed}`: the patterns (relative to the workdir),
 whether the server does not take declared exports (none were sent), the local directory the files are in
-(`results/<adapter>/files`, or `results/.progon-export/repo` when the run wrote that directory itself; `null` when no
+(`results/<adapter>/files`, or `files` of the run directory when the run wrote that directory itself; `null` when no
 file came), how many files, the first 1000 as `{path, bytes, snapshot}` (the path in the workdir; `snapshot` true when
 the file has the bytes of the snapshot's file at that path; `changed: true` when it changed while the server read
 it), the patterns that matched nothing, the files the server skipped as `{path, reason}` (`symlink`, `hard link`,
 `netrc`, ...; the ones its marker names), why the files did not all arrive whole (`null` when they did) and why they
-were not put in `results/<adapter>/files` (`null` when they were).
+were not put in `results/<adapter>/files` (`null` when they were; with `dir` set they are in the other place).
 
 ## Tests
 

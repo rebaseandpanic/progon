@@ -226,12 +226,31 @@ class FilesFlowTest(FilesFlowCase):
                 self.assertEqual(report["meta"]["files"]["incomplete"], reason)
                 self.assertIn("files incomplete: %s%s" % (reason, named), self.summary())
 
-    def test_the_runs_own_files_directory_is_left_and_the_files_stay_in_the_export(self):
-        _, _, report = self.run_files(self.archive(own={"go/files/mine.txt": b"mine"}))
-        self.assertEqual(sorted(p.name for p in self.files_dir().iterdir()), ["mine.txt"])
+    def own_files_directory(self, keep):
+        _, code, report = self.run_files(self.archive(own={"go/files/mine.txt": b"mine"}), keep=keep)
+        self.assertEqual(code, EXIT_GREEN)
         meta = report["meta"]["files"]
-        self.assertEqual(meta["dir"], str(self.run_dir / "results" / ".progon-export" / "repo"))
-        self.assertIn("go/files exists in the run's results", meta["not_placed"])
+        aside = self.run_dir / "files"
+        self.assertEqual((meta["dir"], meta["total"]), (str(aside), 3))
+        for entry in meta["files"]:  # dir + path is where each file is, also after a green run's cleanup
+            self.assertTrue((Path(meta["dir"]) / entry["path"]).is_file(), entry["path"])
+        self.assertEqual((aside / "artifacts" / "test-results" / "usage-product.log").read_bytes(), self.LOG)
+        self.assertEqual(meta["not_placed"], "go/files is the run's own")
+        self.assertIn("files elsewhere: go/files is the run's own", self.summary())
+
+    def test_the_runs_own_files_directory_is_left_and_the_files_go_beside_the_results(self):
+        self.own_files_directory(keep=True)
+        self.assertEqual(sorted(p.name for p in self.files_dir().iterdir()), ["mine.txt"])
+
+    def test_a_green_run_keeps_the_files_beside_the_results_and_drops_the_run_s_own(self):
+        self.own_files_directory(keep=False)
+        self.assertFalse((self.run_dir / "results").exists())
+
+    def test_a_green_run_whose_files_matched_nothing_keeps_no_files_directory_the_run_wrote(self):
+        _, code, report = self.run_files(results({}, marker(SENT, unmatched=SENT), own={"go/files/mine.txt": b"mine"}), keep=False)
+        self.assertEqual(code, EXIT_GREEN)
+        self.assertEqual(report["meta"]["files"]["total"], 0)
+        self.assertFalse((self.run_dir / "results").exists())
 
     @unittest.skipUnless(shutil.which("git"), "git is not installed in this environment")
     def test_prepare_keeps_the_patterns_and_refuses_more_than_the_server_takes(self):

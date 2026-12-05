@@ -17,6 +17,7 @@ import stat
 from pathlib import Path
 
 DIR = "files"  # under the adapter's report directory
+ASIDE = "files"  # in the run directory, beside results/: where they go when the run wrote results/<adapter>/files
 PATTERNS_MAX = 32  # patterns of one kind; the server takes 64 in all, the adapter's own included
 EXPORT_PATTERNS_MAX = 64  # the server's limit on the patterns of one run (protocol §3, `export_paths`)
 EXPORT_PATTERN_LENGTH = 512  # the server's limit on one pattern
@@ -136,15 +137,14 @@ def collect(meta, results, adapter_name, workdir, marker, incomplete, snapshot):
     report = results / adapter_name
     target = report / DIR
     if _exists(target):
-        # the run put something there itself: its files stay, the declared ones are left where the export put them
-        meta["not_placed"] = "%s/%s exists in the run's results; the files are in .progon-export/repo/" % (
-            adapter_name, DIR)
-        meta["dir"] = str(source)
-        meta["total"] = len(chosen)
-        meta["files"] = [{"path": p[len(prefix):], "bytes": _size(source / p),
-                          "snapshot": _same(source / p, Path(snapshot) / p)} for p in chosen[:LISTED]]
-        return meta
-    if not _real_directory(report, create=True) or not _real_directory(target, create=True):
+        # the run put something there itself: its files stay, the declared ones go beside the results, to a directory
+        # of the run that only progon makes (kept as the results/<adapter>/files of a green run would be)
+        target = results.parent / ASIDE
+        meta["not_placed"] = "%s/%s is the run's own" % (adapter_name, DIR)
+        if _exists(target) or not _real_directory(target, create=True):
+            meta["not_placed"] += "; cannot make %s in the run directory" % ASIDE
+            return meta
+    elif not _real_directory(report, create=True) or not _real_directory(target, create=True):
         meta["not_placed"] = "cannot make %s/%s in the results" % (adapter_name, DIR)
         return meta
     changed = {p[len("repo/"):] for p in (marker or {}).get("changed") or [] if p.startswith("repo/")}
@@ -224,10 +224,12 @@ def _same(exported, original):
         return False
 
 
-def keep(results, adapter_name):
-    """The directory the declared files were placed in (results/<adapter>/files), when it is one, else None: what a
-    green run's cleanup keeps."""
+def keep(results, adapter_name, meta):
+    """results/<adapter>/files when the declared files were placed there (meta.files of the report), and it is a
+    directory, else None: what a green run's cleanup keeps. A directory the run wrote there itself is not kept."""
     target = Path(results) / adapter_name / DIR
+    if not meta or not meta.get("total") or meta.get("dir") != str(target):
+        return None
     return target if _real_directory(target) else None
 
 
@@ -249,7 +251,7 @@ def summary_lines(meta):
         more = " +%d more" % (total - len(names)) if total > len(names) else ""
         lines.append("files: %d in %s: %s%s" % (total, meta.get("dir"), ", ".join(names), more))
     if meta.get("not_placed"):
-        lines.append("files not placed: %s" % meta["not_placed"])
+        lines.append("files %s: %s" % ("elsewhere" if meta.get("dir") else "not placed", meta["not_placed"]))
     if meta.get("incomplete"):
         skipped = meta.get("skipped") or []
         named = ", ".join("%s (%s)" % (e["path"], e["reason"]) for e in skipped[:SHOWN])
