@@ -323,15 +323,22 @@ class FilesFlowTest(FilesFlowCase):
                 self.assertEqual((report["meta"]["files"]["incomplete"], report["meta"]["files"]["skipped"]),
                                  (None, []))
 
-    def test_a_link_named_as_a_file_and_as_a_place_is_one_skip_of_each_subset(self):
-        both = ["repo/app/logs", "repo/app/logs/*.log"]
-        link = [{"path": "repo/app/logs", "reason": "symlink"}, {"path": "repo/app/logs/", "reason": "symlink"}]
-        export_marker = marker(both + ["repo/app/other/*.txt"], skipped=link)
-        for patterns, expected in ((both, link[:1]), (both[:1], link[:1]), (both[1:], link[1:]),
-                                   (["repo/app/other/*.txt"], [])):
+    def test_a_link_with_both_roles_is_one_skip_in_the_summary_at_the_end_of_the_listed_skips(self):
+        # the server's one entry for a link `logs` matches and `logs/*.log` could match below, the 1000th listed
+        # after 999 skips of another pattern: one skip of the profile's, for either pattern or both
+        others = [{"path": "repo/app/a%03d" % i, "reason": "symlink"} for i in range(999)]
+        export_marker = marker(["repo/app/a*", "repo/app/logs", "repo/app/logs/*.log"],
+                               skipped=others + [{"path": "repo/app/logs/", "reason": "symlink"}])
+        self.assertEqual((len(export_marker["skipped"]), export_marker["skipped_total"]), (1000, 1000))
+        for patterns in (["logs", "logs/*.log"], ["logs"], ["logs/*.log"]):
             with self.subTest(patterns=patterns):
-                view = files.restrict(export_marker, patterns)
-                self.assertEqual((view["skipped"], view["skipped_total"]), (expected, len(expected)))
+                self.setUp()
+                spec = dict(SPEC, export_paths=[], files={"patterns": patterns, "workdir": WORKDIR})
+                _, _, report = self.run_files(results({"app/sub/usage-a.txt": b"a\n"}, export_marker), spec=spec)
+                self.assertEqual(report["meta"]["files"]["skipped"], [{"path": "logs/", "reason": "symlink"}])
+                self.assertIn("files incomplete: 1 declared file(s) skipped: logs/ (symlink)", self.summary())
+        view = files.restrict(export_marker, ["repo/app/other/*.txt"])
+        self.assertEqual((view["skipped"], view["skipped_total"]), ([], 0))
 
     def own_files_directory(self, keep):
         _, code, report = self.run_files(self.archive(own={"go/files/mine.txt": b"mine"}), keep=keep)

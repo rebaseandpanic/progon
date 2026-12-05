@@ -705,8 +705,8 @@ class ExportResultsTest(unittest.TestCase):
                          [("repo/app/logs/", "symlink")])
         self.assertEqual(marker["format"], 2)  # places end with `/`
 
-    def test_a_link_both_matched_and_where_matches_could_be_is_named_in_both_roles(self):
-        # `logs` matches the link itself, `logs/*.log` could match below it: the marker explains the skip to both
+    def test_a_link_both_matched_and_where_matches_could_be_is_one_entry_for_both(self):
+        # `logs` matches the link itself, `logs/*.log` could match below it: one entry, as the place, explains both
         outside = Path(tempfile.mkdtemp(prefix="progon-outside-"))
         self.addCleanup(force_remove, outside)
         (outside / "a.log").write_bytes(b"secret")
@@ -717,10 +717,25 @@ class ExportResultsTest(unittest.TestCase):
         code, contents, _, marker, _ = self.run_export(["repo/app/logs", "repo/app/logs/*.log"], populate)
         self.assertEqual(code, 0)
         self.assertEqual(self.exported(contents), {})
-        self.assertEqual(sorted((s["path"], s["reason"]) for s in marker["skipped"]),
-                         [("repo/app/logs", "symlink"), ("repo/app/logs/", "symlink")])
+        self.assertEqual(sorted((s["path"], s["reason"]) for s in marker["skipped"]), [("repo/app/logs/", "symlink")])
         self.assertEqual((marker["skipped_total"], marker["matched_per_pattern"]),
-                         (2, {"repo/app/logs": 1, "repo/app/logs/*.log": 0}))
+                         (1, {"repo/app/logs": 1, "repo/app/logs/*.log": 0}))
+
+    def test_a_link_with_both_roles_at_the_end_of_the_listed_skips_is_counted_once(self):
+        # 999 skipped links before it: the link of both roles is the 1000th entry, the last one listed, and the total
+        # counts it once, so no skip is left unnamed
+        outside = Path(tempfile.mkdtemp(prefix="progon-outside-"))
+        self.addCleanup(force_remove, outside)
+
+        def populate(repo, results):
+            (repo / "app").mkdir()
+            for index in range(999):
+                os.symlink(outside, repo / "app" / ("a%03d" % index))
+            os.symlink(outside, repo / "app" / "logs")
+        code, _, _, marker, _ = self.run_export(["repo/app/a*", "repo/app/logs", "repo/app/logs/*.log"], populate)
+        self.assertEqual(code, 0)
+        self.assertEqual((len(marker["skipped"]), marker["skipped_total"]), (1000, 1000))
+        self.assertEqual(marker["skipped"][-1], {"path": "repo/app/logs/", "reason": "symlink"})
 
     def test_a_directory_or_file_swapped_for_a_symlink_during_the_walk_is_not_followed(self):
         outside = Path(tempfile.mkdtemp(prefix="progon-outside-"))

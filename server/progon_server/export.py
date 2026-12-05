@@ -28,7 +28,8 @@ CHUNK = 1024 * 1024
 SKIPPED_LISTED = 1000  # skipped entries named in the marker; `skipped_total` counts them all
 MATCH_CACHE = 4096  # entries kept by each of the matchers' caches
 # 2: a skipped place below which a pattern could match (a directory not opened, a link where one could be) is named
-# with a final `/`; a marker without `format` names an unreadable directory as a file and no such link at all
+# with a final `/`, once, also for the patterns that match the link itself; a marker without `format` names an
+# unreadable directory as a file and no such link at all
 MARKER_FORMAT = 2
 
 
@@ -207,17 +208,18 @@ class Export:
                     self._descend(dir_fd, here, staging_fd)
                 continue
             matching = self._matching(here)
-            if is_link and any(p not in matching and may_hold(s, here) for p, s in zip(self.patterns, self.split)):
-                # a link where a directory with matches of a pattern could be: not followed, and named as such a
-                # place; when another pattern matches the link itself (`logs` and `logs/*.log`) it is named once more,
-                # as a file, for that one (a pattern that matches it, `**`, has its skip in the file's entry)
-                self.skip(_path(here) + "/", "symlink")
-            if not matching:
-                continue
+            # a link where a directory with matches of a pattern it does not match itself could be: not followed, and
+            # named as such a place (a final `/`), once, also when another pattern matches the link itself (`logs`
+            # and `logs/*.log`): one entry, counted once, for both (a pattern that matches it, `**`, has its file entry)
+            place = is_link and any(p not in matching and may_hold(s, here) for p, s in zip(self.patterns, self.split))
             for pattern in matching:
                 self.matched[pattern] += 1
             path = _path(here)
-            if entry.name == NETRC:
+            if place:
+                self.skip(path + "/", "symlink")
+            elif not matching:
+                continue
+            elif entry.name == NETRC:
                 self.skip(path, "netrc")
             elif is_link:
                 self.skip(path, "symlink")

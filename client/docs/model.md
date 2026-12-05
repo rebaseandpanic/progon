@@ -205,7 +205,7 @@ the file has the bytes of the snapshot's file at that path; `changed: true` when
 it), the patterns that matched nothing, the files the server skipped as `{path, reason}` (`symlink`, `hard link`,
 `netrc`, ...; the ones its marker names; also a place on the way to them the server did not enter, a link
 where a directory could be or a directory it could not open, with a final `/`, as its path in the tree when it is the
-workdir or above it; a skipped file counts only for the patterns it matches, and a link named both as a file and as a place once; a server before export `format` 2 names a directory it could not open without the final `/`, and such an `unreadable` entry counts as that place too), why the files did not all arrive whole (`null` when they did) and why they
+workdir or above it; a skipped file counts only for the patterns it matches, and a place counts also for a pattern that matches it itself (a link `logs` for `logs` and `logs/*.log`: one skip); a server before export `format` 2 names a directory it could not open without the final `/`, and such an `unreadable` entry counts as that place too), why the files did not all arrive whole (`null` when they did) and why they
 were not put in `results/<adapter>/files` (`null` when they were; with `dir` set they are in the other place).
 
 ## Tests

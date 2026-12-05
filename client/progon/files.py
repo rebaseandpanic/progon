@@ -107,11 +107,12 @@ def _below(pattern, path):
 def concerns(pattern, path, maybe_place=False):
     """Whether a skipped entry `path` concerns `pattern`: it matches it, or the server names it a place it did not
     enter (a path ending with `/`: a link where a directory could be, or a directory it could not open) below which a
-    match could lie. A skipped file never concerns a pattern it does not match. `maybe_place`: an `unreadable` entry
+    match could lie or which the pattern matches itself (a link one pattern matches and another could match below is
+    one such entry, counted once). A skipped file never concerns a pattern it does not match. `maybe_place`: an `unreadable` entry
     of a marker from a server before `format` 2, which named a directory it could not open without the final `/`: it
     concerns a pattern a match of which could lie below it, too (such a marker does not tell it from a file)."""
     if path.endswith("/"):
-        return _below(_split(pattern), _split(path.rstrip("/")))
+        return _below(_split(pattern), _split(path.rstrip("/"))) or matches(pattern, path.rstrip("/"))
     return matches(pattern, path) or (maybe_place and _below(_split(pattern), _split(path)))
 
 
@@ -129,16 +130,11 @@ def restrict(marker, patterns):
     listed = [e for e in marker.get("skipped") or [] if isinstance(e, dict)]
     legacy = not (isinstance(marker.get("format"), int) and marker["format"] >= 2)
     skipped = []
-    named = set()
     for entry in listed:
         path = str(entry.get("path", ""))
         maybe_place = legacy and str(entry.get("reason", "")).startswith("unreadable")
-        if not any(concerns(p, path, maybe_place) for p in patterns):
-            continue
-        if path.rstrip("/") in named:
-            continue  # a link named as a file and as a place: one skipped object of these patterns
-        named.add(path.rstrip("/"))
-        skipped.append(entry)
+        if any(concerns(p, path, maybe_place) for p in patterns):
+            skipped.append(entry)
     unnamed = max(int(marker.get("skipped_total") or 0) - len(listed), 0)
     changed = [p for p in marker.get("changed") or [] if not str(p).startswith("repo/") or ours(str(p))]
     per_pattern = {p: n for p, n in (marker.get("matched_per_pattern") or {}).items() if p in patterns}

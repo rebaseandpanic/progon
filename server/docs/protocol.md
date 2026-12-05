@@ -234,7 +234,7 @@ without the final `/` and no link standing where a directory could be), `declare
 `unmatched` (patterns that matched nothing), `exported` (files in the archive), `skipped` ([{path, reason}]; a
 path ending with `/` is a place below which a pattern could match that the walk did not enter: a directory it could
 not open, or a link standing where such a directory could be, never followed; a link one pattern matches and another could
-match below (`logs` and `logs/*.log`) is named twice, as the file and as the place;
+match below (`logs` and `logs/*.log`) is named once, as the place, and that entry is the skip of both, counted once;
 at most 1000; `reason` is `netrc`, `symlink`, `hard link`, `not a regular file`, `moved` or `unreadable: <error>`),
 `skipped_total`, `changed` (paths, `repo/...` and `results/...`, of files that changed while they were copied:
 what was read is archived, never padded), `limit_hit` (`scan`, `files`, `bytes` or null), `failed` (null, or why
