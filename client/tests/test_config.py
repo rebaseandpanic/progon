@@ -394,7 +394,8 @@ class OwnerEnvKeyTest(OwnerCase):
 
     def test_a_key_of_the_wrong_kind_or_with_a_wrong_name_does_not_load(self):
         for value in ('"X"', "[1]", '[""]', '{ a = "b" }', '["1A"]', '["A-B"]',
-                      '["claude"]', '["codex"]', '["grok"]', '["kimi"]', '["OK", "kimi"]'):
+                      '["claude"]', '["codex"]', '["grok"]', '["kimi"]', '["OK", "kimi"]',
+                      '["PROGON_OWNER_WARNED"]', '["PROGON_X"]', '["OK", "PROGON_X"]'):
             with self.subTest(value=value):
                 self.write_run('owner = "team"\nowner_env = %s\n' % value)
                 with self.environment(), self.assertRaises(ProgonError) as caught:
@@ -403,9 +404,11 @@ class OwnerEnvKeyTest(OwnerCase):
                 self.assertIn("run.owner_env", caught.exception.reason)
                 self.assertIn("config.local.toml", caught.exception.reason)
 
-    def test_a_label_in_another_case_and_an_empty_list_are_taken(self):
+    def test_a_label_or_progon_s_prefix_in_another_case_and_an_empty_list_are_taken(self):
         self.assertEqual(self.owner('owner = "team"\nowner_env = ["Claude"]\n', {"Claude": "x"}),
                          ("team/Claude=x", []))
+        self.assertEqual(self.owner('owner = "team"\nowner_env = ["progon_x"]\n', {"progon_x": "y"}),
+                         ("team/progon_x=y", []))
         self.assertEqual(self.owner('owner = "team"\nowner_env = []\n', {"CODEX_THREAD_ID": "c"}),
                          self.owner('owner = "team"\n', {"CODEX_THREAD_ID": "c"}))
 
