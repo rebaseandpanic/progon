@@ -25,7 +25,8 @@ The grant owner is `run.owner` (else `<user>@<hostname>`) plus the session id of
 agents sharing one config get owners of their own; `PROGON_OWNER` replaces it whole. `[run] owner_env = ["NAME", ...]`
 adds more session id variables (names only, never a credential, none starting with `PROGON_`; update the client
 before adding it):
-[configuration.md](configuration.md#the-run-owner).
+[configuration.md](configuration.md#the-run-owner). Each identity variable left out of the owner is one
+warning line on stderr per run command (its name and reason, never the value).
 
 ## Steps
 

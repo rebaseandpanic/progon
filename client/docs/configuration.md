@@ -126,7 +126,7 @@ one line per such variable with its name and the reason, never its value:
 That line comes once per command, as soon as the owner is worked out and before any
 VM is asked: not again from the parts of a split run, from a background run's own
 progon, or from the client an auto-update executes again (below). Commands that
-send no owner, and a run with `PROGON_OWNER`, read no identity and print no such
+send no owner, and a run with a non-empty `PROGON_OWNER`, read no identity and print no such
 line.
 
 When `<base>/<pairs>` is longer than 128 characters, the pairs give way to a
