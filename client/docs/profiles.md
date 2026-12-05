@@ -488,8 +488,9 @@ is empty (`[ -s "$PROGON_NARROWING" ]` tells), and the profile's `selection.defa
 arguments are the caller's words, not the adapter's rendering of them: .NET's `--filter X` and `X` arrive as
 written and the profile's default filter does not appear; a shell glob is not expanded. The adapter has checked
 them (an argument it refuses ends the run before it starts), and a narrowing argument with a line break, or
-not valid UTF-8, is refused (exit 64) by `progon` and `progon check`. A step that prints the file puts the narrowing into
-`progon/preparation.log`: never pass a secret as narrowing. Mutation kinds have the same file (see "Mutation
+not valid UTF-8, is refused (exit 64) by `progon` and `progon check`. The file is `progon/narrowing.txt` of the run's
+results: it comes back with them and stays in `<home>/runs/<run>/results/` of a run that is not green or ran with
+`--keep`, as does `progon/preparation.log` when a step prints it. Never pass a secret as narrowing. Mutation kinds have the same file (see "Mutation
 adapters").
 
 ```sh
