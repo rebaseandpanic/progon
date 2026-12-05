@@ -203,6 +203,45 @@ class ReleaseDebtTest(DebtCase):
         self.assertIn("invalid_arguments", lines[0])
         self.assertEqual(self.debt_files(), ["g-1.json", "g-1.lock"])
 
+    def rolled_back(self, spend, interrupt_on=None):
+        """A sweep (budget 60 s) of a token_stdin debt on a server rolled back to one before it; each call spends
+        `spend[command]` seconds of the clock. Returns (lines, calls as (command, timeout, interrupt given))."""
+        self.owed_with_stdin()
+        ticks = Ticks()
+        vms = VmModel()
+        vms.add("u@h1", "g-1", "tok-SECRET-1")
+        vms.before_stdin.add("u@h1")
+        calls = []
+        cancelled = []
+
+        class Timed:
+            def run(self, host, argv, **kwargs):
+                calls.append((argv[2], kwargs.get("timeout"), kwargs.get("interrupt") is not None))
+                ticks.spent(min(spend.get(argv[2], 0), kwargs.get("timeout")))  # a call ends by its timeout
+                if argv[2] == interrupt_on:
+                    cancelled.append(True)
+                return vms.run(host, argv, **kwargs)
+        lines = self.sweep(Timed(), budget=60, clock=ticks, interrupted=lambda: bool(cancelled))
+        self.assertLessEqual(ticks.now, 60)  # never past the sweep's budget
+        return lines, calls
+
+    def test_each_call_of_a_rolled_back_release_gets_only_what_is_left_of_the_budget(self):
+        lines, calls = self.rolled_back({"release": 30, "hello": 5})
+        self.assertEqual(calls, [("release", 60, True), ("hello", 30, True), ("release", 25, True)])
+        self.assertEqual(self.debt_files(), [])
+        lines, calls = self.rolled_back({"release": 40, "hello": 10})
+        # 10 s left after hello: below the least a release is given, so it waits for the next command
+        self.assertEqual(calls, [("release", 60, True), ("hello", 20, True)])
+        self.assertEqual(self.debt_files(), ["g-1.json", "g-1.lock"])
+        self.assertIn("left for the next progon command", lines[-1])
+
+    def test_a_cancel_during_the_hello_of_a_rolled_back_release_makes_no_further_call(self):
+        lines, calls = self.rolled_back({}, interrupt_on="hello")
+        self.assertEqual([c[0] for c in calls], ["release", "hello"])
+        self.assertTrue(calls[1][2])  # hello is given the cancel
+        self.assertEqual(self.debt_files(), ["g-1.json", "g-1.lock"])
+        self.assertIn("(cancelled)", lines[-1])
+
     def test_a_debt_written_before_the_feature_is_released_with_its_token_as_before(self):
         self.owed_run()
         path = debts.directory(self.home) / "g-1.json"

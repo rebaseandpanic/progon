@@ -373,8 +373,8 @@ class Server:
             except OSError:
                 pass  # the call log is a record; a reply (an acquired grant) must not be lost to a failed write
 
-    def hello(self, timeout=None):
-        return self.call("hello", timeout=timeout)
+    def hello(self, timeout=None, interrupt=None):
+        return self.call("hello", timeout=timeout, interrupt=interrupt)
 
     def status(self, owner, timeout=None):
         return self.call("status", ["--owner", owner], timeout=timeout)

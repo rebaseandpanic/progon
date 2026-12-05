@@ -351,7 +351,10 @@ def sweep(home, make_server, now=time.time, budget=SWEEP_BUDGET_SECONDS, clock=t
                 continue
             srv = make_server(record["host"], record["root"], label)
             try:
-                state = _release(server, srv, gid, record, max(1, int(left)), interrupted).get("state") or "released"
+                state = _release(server, srv, gid, record, deadline, clock, interrupted).get("state") or "released"
+            except _OutOfTime:
+                lines.append("progon: grant %s on %s is left for the next progon command" % (gid, label))
+                continue
             except server.Interrupted:
                 lines.append("progon: grant %s on %s is left for the next progon command (cancelled)" % (gid, label))
                 break
@@ -373,21 +376,35 @@ def sweep(home, make_server, now=time.time, budget=SWEEP_BUDGET_SECONDS, clock=t
     return lines
 
 
-def _release(server, srv, gid, record, timeout, interrupt):
+class _OutOfTime(Exception):
+    """The sweep's budget ran out between the calls of one release: the debt waits for the next command."""
+
+
+def _release(server, srv, gid, record, deadline, clock, interrupt):
     """Release a debt's grant the way the server takes its token: on stdin when it named `token_stdin` at acquire. A
     server replaced since by one before that feature refuses the flag (`invalid_arguments`): then `hello` says what
-    the server takes now, and only when it names no `token_stdin` is the release made with `--token`."""
+    the server takes now, and only when it names no `token_stdin` is the release made with `--token`. Every call
+    gets what is left of the sweep's `deadline` (on `clock`) and its `interrupt`; with less than RELEASE_MIN_SECONDS
+    left, or once interrupted, no further call is made (_OutOfTime, server.Interrupted)."""
+    def left():
+        if interrupt is not None and interrupt():
+            raise server.Interrupted()
+        remaining = deadline - clock()
+        if remaining < RELEASE_MIN_SECONDS:
+            raise _OutOfTime()
+        return max(1, int(remaining))
+
     stdin = record.get("token_stdin") is True
     reply = {"features": [server.TOKEN_STDIN]} if stdin else None
     try:
-        return server.Grant(srv, gid, record["token"], reply).release(timeout=timeout, interrupt=interrupt)
+        return server.Grant(srv, gid, record["token"], reply).release(timeout=left(), interrupt=interrupt)
     except server.ServerError as exc:
         if not stdin or exc.code != "invalid_arguments":
             raise
-        features = srv.hello(timeout=timeout).get("features")
+        features = srv.hello(timeout=left(), interrupt=interrupt).get("features")
         if isinstance(features, list) and server.TOKEN_STDIN in features:
             raise  # the server takes it: the refusal is about something else
-        return server.Grant(srv, gid, record["token"]).release(timeout=timeout, interrupt=interrupt)
+        return server.Grant(srv, gid, record["token"]).release(timeout=left(), interrupt=interrupt)
 
 
 def _remove(base, gid):
