@@ -426,16 +426,20 @@ class CommandsTest(unittest.TestCase):
 
     @contextlib.contextmanager
     def reading(self):
-        """os.environ noting each name a command reads from it, but for the copy the SSH transport takes whole."""
+        """os.environ noting each name a command reads from it. The SSH transport's copy is taken whole without a
+        note, and is a recorder too, writing to the same list: a name read from it later is noted. The transport
+        itself (SshTransport, a double here) only keeps the copy."""
         environ = ReadNames(os.environ)
         load = server.load_environment
 
         def load_environment(env_script):
             environ.paused = True
             try:
-                return load(env_script)
+                copy = ReadNames(load(env_script))
             finally:
                 environ.paused = False
+            copy.read = environ.read
+            return copy
 
         with mock.patch.object(os, "environ", environ), \
                 mock.patch("progon.server.load_environment", side_effect=load_environment):
