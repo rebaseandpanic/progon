@@ -1,5 +1,6 @@
 """Grant lifecycle through the command line: acquire, idempotency, admission, deadlines, status, gc."""
 
+import contextlib
 import json
 import unittest
 
@@ -237,6 +238,38 @@ class DeadlineTest(unittest.TestCase):
             code, document = self.site.acquire()
             self.assertEqual(code, 0)
         spawn.assert_not_called()
+
+    def test_any_error_of_handing_the_lock_over_skips_the_pass_and_admission_answers(self):
+        # EMFILE when the lock's descriptor is copied for the pass (taken when it is open on the fd it goes to), or
+        # a flock the kernel refuses: no pass, the lock free again, acquire answered as usual
+        import errno
+        import os
+        from unittest import mock
+        from progon_server import release
+        store.ensure_layout(self.site.root)
+        self.site.spawn_gc = release.spawn_gc
+        real_open = store.open_gc_lock
+
+        def opened_on_the_handed_fd(root):
+            fd = real_open(root)
+            release.GC_LOCK_FD = fd  # the copy is made only when the lock is open on that very fd
+            return fd
+        emfile = OSError(errno.EMFILE, "Too many open files")
+        cases = {"dup": (mock.patch.object(release, "GC_LOCK_FD", 3),
+                         mock.patch.object(store, "open_gc_lock", side_effect=opened_on_the_handed_fd),
+                         mock.patch.object(os, "dup", side_effect=emfile)),
+                 "flock": (mock.patch.object(store, "try_flock", side_effect=OSError(errno.ENOLCK, "No locks")),)}
+        for key, (name, patches) in enumerate(cases.items()):
+            with self.subTest(failing=name):
+                with contextlib.ExitStack() as stack:
+                    for patch in patches:
+                        stack.enter_context(patch)
+                    spawn = stack.enter_context(mock.patch.object(os, "posix_spawn"))
+                    code, document = self.site.acquire(key="request-emfile-%d" % key)
+                self.assertEqual((code, document.get("error")), (0, None))
+                spawn.assert_not_called()
+                with store.gc_lock(self.site.root) as free:
+                    self.assertTrue(free)
 
     def test_gc_deletes_grant_files_after_the_retention_period(self):
         grant = self.site.grant()

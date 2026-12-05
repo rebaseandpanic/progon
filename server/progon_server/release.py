@@ -444,29 +444,35 @@ def spawn_gc(ctx):
     waiting for them. One at a time: the lock is taken here and handed to the pass (`--lock-fd`), which holds it to
     its end, so no second process is started meanwhile. Nothing is started while a pass holds it; a lock file that
     cannot be opened (a full disk, a link in its place) or a pass that cannot be started is a skipped pass, left to
-    the next `acquire` or an explicit `gc`: admission goes on."""
+    the next `acquire` or an explicit `gc`: admission goes on. So is any other error of the handing over (a flock the
+    kernel refuses, no descriptor left for the copy, EMFILE): the lock goes with the descriptors closed here."""
     try:
         fd = store.open_gc_lock(ctx.root)
     except OSError:
         return None
     try:
-        if not store.try_flock(fd):
-            return None
-        source = fd if fd != GC_LOCK_FD else os.dup(fd)  # dup2 onto itself would keep close-on-exec
-        try:
-            command = [sys.executable, str(Path(ctx.root) / "bin" / "progon-server.pyz"), "gc", "--protocol", "1",
-                       "--root", str(ctx.root), "--detached", "--lock-fd", str(GC_LOCK_FD)]
-            actions = [(os.POSIX_SPAWN_OPEN, n, os.devnull, os.O_RDWR, 0) for n in (0, 1, 2)]
-            actions.append((os.POSIX_SPAWN_DUP2, source, GC_LOCK_FD))
-            try:
-                return os.posix_spawn(command[0], command, os.environ, file_actions=actions, setsid=True)
-            except OSError:
-                return None
-        finally:
-            if source != fd:
-                os.close(source)
+        return _spawn_holding(ctx, fd)
+    except OSError:
+        return None
     finally:
-        os.close(fd)  # the pass keeps the lock through its own descriptor of the same open file
+        with contextlib.suppress(OSError):
+            os.close(fd)  # the pass keeps the lock through its own descriptor of the same open file
+
+
+def _spawn_holding(ctx, fd):
+    """spawn_gc with the lock file open on `fd`: take its flock and start the pass on it, or None."""
+    if not store.try_flock(fd):
+        return None
+    source = fd if fd != GC_LOCK_FD else os.dup(fd)  # dup2 onto itself would keep close-on-exec
+    try:
+        command = [sys.executable, str(Path(ctx.root) / "bin" / "progon-server.pyz"), "gc", "--protocol", "1",
+                   "--root", str(ctx.root), "--detached", "--lock-fd", str(GC_LOCK_FD)]
+        actions = [(os.POSIX_SPAWN_OPEN, n, os.devnull, os.O_RDWR, 0) for n in (0, 1, 2)]
+        actions.append((os.POSIX_SPAWN_DUP2, source, GC_LOCK_FD))
+        return os.posix_spawn(command[0], command, os.environ, file_actions=actions, setsid=True)
+    finally:
+        if source != fd:
+            os.close(source)
 
 
 def gc(ctx):
