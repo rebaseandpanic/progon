@@ -395,18 +395,33 @@ def cmd_run(config, project, kind, args):
 
 def _run_split(config, profile, adapter, selections, works, options, stop_cancels=False):
     """The parts of a group started in the background; without --background, waited for. `stop_cancels` (a run split
-    by its estimate, not by --split): SIGINT or SIGTERM of the wait cancels every part, as it cancels a run of one."""
+    by its estimate, not by --split, waited for): from before its first part starts to the end of the wait, SIGINT or
+    SIGTERM cancels every part started, the parts not started yet end cancelled without starting, as a stop cancels a
+    run of one."""
     from . import group
-    group_dir = group.create(config, profile, adapter, selections, options, works)
-    info = group.load(group_dir)
-    group_id = info["group_id"]
-    _emit("started group %s: %d parts in the background, each its own request" % (group_id, len(info["parts"])))
-    for part in info["parts"]:
-        _emit("  part %d %s: %s" % (part["part"], part["run_id"], part["selection_text"]))
-    if options.get("background"):
-        _emit("progress: progon status %s; result: progon wait %s" % (group_id, group_id))
-        return 0
-    return _wait_group(config, group_dir, stop_cancels=stop_cancels)
+    stop = None
+    previous = {}
+    if stop_cancels and not options.get("background"):
+        stop = {"requested": False, "done": False}
+
+        def on_signal(signum, frame):
+            stop["requested"] = True
+        previous = {sig: signal.signal(sig, on_signal) for sig in (signal.SIGINT, signal.SIGTERM)}
+    try:
+        group_dir = group.create(config, profile, adapter, selections, options, works,
+                                 stopped=(lambda: stop["requested"]) if stop else None)
+        info = group.load(group_dir)
+        group_id = info["group_id"]
+        _emit("started group %s: %d parts in the background, each its own request" % (group_id, len(info["parts"])))
+        for part in info["parts"]:
+            _emit("  part %d %s: %s" % (part["part"], part["run_id"], part["selection_text"]))
+        if options.get("background"):
+            _emit("progress: progon status %s; result: progon wait %s" % (group_id, group_id))
+            return 0
+        return _wait_group(config, group_dir, stop=stop)
+    finally:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
 
 
 def cmd_check(config, project, kind, args):
@@ -1032,18 +1047,14 @@ def _unknown_part_tail(config, info, parts):
     return acceptance.unfinished_lines(decision, acceptance.observed_parts(parts))
 
 
-def _wait_group(config, group_dir, stop_cancels=False):
+def _wait_group(config, group_dir, stop=None):
     """Block until every part has ended: a line per part as it ends, then the combined summary. A stop (Ctrl-C) leaves
-    the parts running; with `stop_cancels`, SIGINT or SIGTERM cancels every part and the wait goes on until they end."""
+    the parts running; with `stop` (_run_split's, set by its signal handlers), a stop requested cancels every part
+    once and the wait goes on until they end."""
     from . import group
     info = group.load(group_dir)
     reported = set()
-    stop = {"requested": False, "done": False}
-    previous = {}
-    if stop_cancels:
-        def on_signal(signum, frame):
-            stop["requested"] = True
-        previous = {sig: signal.signal(sig, on_signal) for sig in (signal.SIGINT, signal.SIGTERM)}
+    stop = stop if stop is not None else {"requested": False, "done": False}
     try:
         while True:
             if stop["requested"] and not stop["done"]:
@@ -1072,9 +1083,6 @@ def _wait_group(config, group_dir, stop_cancels=False):
     except KeyboardInterrupt:
         _emit("the parts keep running: progon wait %s, or progon cancel %s" % (info["group_id"], info["group_id"]))
         raise
-    finally:
-        for sig, handler in previous.items():
-            signal.signal(sig, handler)
 
 
 def _cancel_parts(config, info):

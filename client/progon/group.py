@@ -50,8 +50,9 @@ def worst(codes):
     return max(codes, key=lambda code: RANK.get(code, RANK[EXIT_INFRASTRUCTURE]))
 
 
-def create(config, profile, adapter, selections, run_options, works=None):
-    """Prepare one run per part selection, then start them all. Returns the group directory."""
+def create(config, profile, adapter, selections, run_options, works=None, stopped=None):
+    """Prepare one run per part selection, then start them all. Returns the group directory. `stopped`: true once a
+    stop of the group was asked for; a part not started by then ends cancelled here, without starting."""
     from . import orchestrate
     group_id = store.new_run_id(profile.project, profile.kind)
     group_dir = Path(config.groups_dir) / group_id
@@ -76,7 +77,10 @@ def create(config, profile, adapter, selections, run_options, works=None):
         store.remove_tree(group_dir)
         raise
     for run_dir in prepared:
-        orchestrate.start_background(config, run_dir)
+        if stopped is not None and stopped():
+            orchestrate.supervise(config, run_dir, lambda line, final=False: None, cancelled=True)
+        else:
+            orchestrate.start_background(config, run_dir)
     return group_dir
 
 

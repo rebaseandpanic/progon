@@ -465,6 +465,20 @@ class RunFlowTest(RunFlowCase):
         self.assertLess(fake.commands().index("stop"), len(fake.commands()) - fake.commands()[::-1].index("wait"))
         self.assertEqual(fake.commands()[-2:], ["release", "diagnostics"])  # the final diagnostics follow the release
 
+    def test_a_run_cancelled_before_it_started_ends_cancelled_without_a_vm(self):
+        # a part of a group stopped before it was started (cli._run_split): no VM, no debt sweep, a cancelled report
+        fake = FakeServer(self.clock, default_replies())
+        self.config.hosts = []  # not even configured: none is asked
+        with mock.patch("progon.debts.settle") as settled:
+            code = supervise(self.config, self.run_dir, lambda line, final=False: self.lines.append(line),
+                             transport=fake, clock=self.clock, cancelled=True)
+        report = model.read_report(self.run_dir / "report.json")
+        self.assertEqual((code, verdict(report)), (EXIT_INFRASTRUCTURE, (EXIT_INFRASTRUCTURE, "CANCELLED")))
+        self.assertEqual((fake.calls, settled.call_count), ([], 0))
+        self.assertEqual(store.read_state(self.run_dir)["status"], "finished")
+        for sig, handler in self.previous.items():
+            self.assertIs(signal.getsignal(sig), handler)
+
     def test_no_capacity_is_the_quota_stage_without_a_grant(self):
         replies = default_replies()
         replies["status"] = ok(room={"cpu": 1, "memory_mib": 512, "disk_mib": 100000}, active_grants=3, own=[])

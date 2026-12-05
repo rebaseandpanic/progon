@@ -242,10 +242,11 @@ def build_spec(config, profile, run_id):
     return spec
 
 
-def supervise(config, run_dir, emit, transport=None, clock=time):
+def supervise(config, run_dir, emit, transport=None, clock=time, cancelled=False):
     """Execute a prepared run to its end. Returns the exit code; never raises ProgonError.
 
-    `transport` and `clock` replace SSH and time (tests).
+    `cancelled`: the run was cancelled before it started; it ends cancelled, without a VM. `transport` and `clock`
+    replace SSH and time (tests).
     """
     # Loaded now: `progon update` may replace the pyz this process runs from while the run goes on.
     from . import baseline, group  # noqa: F401
@@ -267,7 +268,7 @@ def supervise(config, run_dir, emit, transport=None, clock=time):
     outcome = None
     activity = None
     live_broker = None
-    terminate = {"requested": False}
+    terminate = {"requested": cancelled}
     kept = plan.get("state") or {}
     if kept.get("restored"):
         emit("incremental state: reusing %s (--fresh ignores it)%s"
@@ -283,9 +284,10 @@ def supervise(config, run_dir, emit, transport=None, clock=time):
         try:
             # grants earlier runs here could not release, freed before this run asks for one (progon.debts); a cancel
             # meanwhile stops it, and the run ends as cancelled
-            debts.settle(config, transport, interrupted=lambda: terminate["requested"])
-            config.require_vm()
-            if transport is None:
+            if not cancelled:
+                debts.settle(config, transport, interrupted=lambda: terminate["requested"])
+                config.require_vm()
+            if transport is None and not cancelled:
                 transport = server.SshTransport(server.load_environment(config.env_script))
             outcome, activity, live_broker = _run_remote(config, transport, run_dir, plan, emit, terminate, started,
                                                          clock)

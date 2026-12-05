@@ -185,78 +185,120 @@ class LastOfASplitRunTest(unittest.TestCase):
                          ("run", self.config.runs_dir / "demo-unit-g1-p2"))
 
 
-class StopOfASplitWaitTest(unittest.TestCase):
-    """A run split by its estimate is the one run the user asked for: SIGINT or SIGTERM of its wait cancels every
-    part and the wait goes on until they end; the wait of an explicit --split leaves the parts running."""
+class Stopped(Exception):
+    """The signal of a test reached a handler of the test's own: the code under test had none."""
+
+
+class StopOfASplitRunTest(unittest.TestCase):
+    """A run split by its estimate is the one run the user asked for: SIGINT or SIGTERM, from before its first part
+    starts to the end of its wait, cancels every part started, and a part not started yet ends cancelled without
+    starting; the wait of an explicit --split leaves the parts running."""
+
+    PARTS = 3
 
     def setUp(self):
         root = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, root)
         self.config = Config(root)
-        self.group = self.config.groups_dir / "demo-mutation-g1"
-        self.group.mkdir()
-        rows = [{"part": n, "run_id": "demo-mutation-g1-p%d" % n, "selection_text": "part %d" % n} for n in (1, 2)]
-        (self.group / "group.json").write_text(json.dumps({"group_id": "demo-mutation-g1", "project": "demo",
-                                                           "kind": "mutation", "adapter": "t", "parts": rows,
-                                                           "created": 1}))
-        self.cancelled = []
+        self.config.require_vm = lambda: None  # the VMs and the owner: configured
+        self.config.owner = "owner"
+        self.started, self.supervised, self.cancelled = [], [], []
+        # the test's own handlers: a signal the code under test does not handle ends the test, not its process
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            self.addCleanup(signal.signal, sig, signal.signal(sig, self.stopped))
 
-    def wait(self, stop_cancels, sig):
+    @staticmethod
+    def stopped(signum, frame):
+        raise Stopped(signum)
+
+    def run_split(self, auto, sig, at):
+        """cmd_run of a plan of PARTS parts, split by its estimate (`auto`) or by --split; `sig` is sent as the first
+        part starts (`at` "start") or in the first pause of the wait ("wait")."""
         from types import SimpleNamespace
         from progon import cli
+        profile = mock.Mock(project="demo", kind="mutation", netrc=False)
+        adapter = mock.Mock(kind="mutation", describe_selection=lambda selection: selection["targets"][0])
+        adapter.name = "t"
+        selections = [{"targets": ["./p%d" % n]} for n in range(1, self.PARTS + 1)]
+        plan = cli._Plan(selections, [None] * self.PARTS, True, [], auto=auto)
+        signalled = []
 
-        def parts(config, info):
-            done = len(self.cancelled) == 2
-            return [SimpleNamespace(number=n, run_id="demo-mutation-g1-p%d" % n, status="finished" if done else
-                                    "running", done=done, label="cancelled") for n in (1, 2)]
+        def send(when):
+            if when == at and not signalled:
+                signalled.append(sig)
+                os.kill(os.getpid(), sig)
+
+        def prepare(config, profile, adapter, selection, options, run_id=None, group=None):
+            run_dir = config.runs_dir / run_id
+            run_dir.mkdir()
+            return run_dir
+
+        def start_background(config, run_dir):
+            self.started.append(run_dir.name)
+            send("start")
+
+        def supervise(config, run_dir, emit, cancelled=False):
+            self.supervised.append((run_dir.name, cancelled))
+            return 2
 
         def cancel(run_dir):
             self.cancelled.append(run_dir.name)
-            return "sent"
+            return "sent" if run_dir.name in self.started else "gone"
+
+        def parts(config, info):
+            done = bool(self.cancelled)
+            return [SimpleNamespace(number=row["part"], run_id=row["run_id"], status="finished" if done else "running",
+                                    done=done, label="cancelled") for row in info["parts"]]
 
         def sleep(seconds):
-            if not self.signalled:
-                self.signalled = True
-                os.kill(os.getpid(), sig)
+            if not signalled:
+                send("wait")
             elif not self.cancelled:
                 raise AssertionError("the parts were not cancelled after the signal")
 
-        self.signalled = False
         before = {s: signal.getsignal(s) for s in (signal.SIGINT, signal.SIGTERM)}
-        with mock.patch("progon.group.parts_of", side_effect=parts), \
+        with mock.patch.object(cli, "_resolve", return_value=(profile, adapter, {"targets": []}, None)), \
+                mock.patch.object(cli, "_plan", return_value=plan), \
+                mock.patch.object(cli, "auto_update"), \
+                mock.patch("progon.server.local_transport"), \
+                mock.patch("progon.orchestrate.prepare", side_effect=prepare), \
+                mock.patch("progon.orchestrate.start_background", side_effect=start_background), \
+                mock.patch("progon.orchestrate.supervise", side_effect=supervise), \
                 mock.patch("progon.orchestrate.cancel", side_effect=cancel), \
-                mock.patch("progon.group.summary_with_tail", return_value=(["summary"], 3)), \
+                mock.patch("progon.group.parts_of", side_effect=parts), \
+                mock.patch("progon.group.summary_with_tail", return_value=(["summary"], 2)), \
                 mock.patch.object(cli.time, "sleep", side_effect=sleep), \
                 contextlib.redirect_stdout(io.StringIO()):
             try:
-                return cli._wait_group(self.config, self.group, stop_cancels=stop_cancels)
+                return cli.cmd_run(self.config, "demo", "mutation", [])
             finally:
                 self.assertEqual({s: signal.getsignal(s) for s in before}, before)  # the handlers given back
 
-    def test_a_stop_of_a_run_split_by_its_estimate_cancels_every_part(self):
+    def test_a_stop_as_the_first_part_starts_cancels_it_and_starts_no_other(self):
         for sig in (signal.SIGINT, signal.SIGTERM):
             with self.subTest(signal=sig):
-                self.cancelled = []
-                self.assertEqual(self.wait(True, sig), 3)  # the group's exit once its parts ended
-                self.assertEqual(self.cancelled, ["demo-mutation-g1-p1", "demo-mutation-g1-p2"])
+                self.started, self.supervised, self.cancelled = [], [], []
+                self.assertEqual(self.run_split(True, sig, "start"), 2)
+                first = self.started[0]
+                self.assertEqual(len(self.started), 1)
+                self.assertEqual([cancelled for _, cancelled in self.supervised], [True] * (self.PARTS - 1))
+                self.assertNotIn(first, [name for name, _ in self.supervised])
+                self.assertIn(first, self.cancelled)
+
+    def test_a_stop_of_the_wait_cancels_every_part(self):
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            with self.subTest(signal=sig):
+                self.started, self.supervised, self.cancelled = [], [], []
+                self.assertEqual(self.run_split(True, sig, "wait"), 2)
+                self.assertEqual((len(self.started), self.supervised), (self.PARTS, []))
+                self.assertEqual(sorted(self.cancelled), sorted(self.started))
 
     def test_a_stop_of_an_explicit_split_leaves_the_parts_running(self):
-        # Python's own SIGINT handler, whatever this process inherited (a test runner may start it with SIGINT
-        # ignored): Ctrl-C of a wait is a KeyboardInterrupt
-        previous = signal.signal(signal.SIGINT, signal.default_int_handler)
-        self.addCleanup(signal.signal, signal.SIGINT, previous)
+        # Python's own SIGINT handler: Ctrl-C of the wait is a KeyboardInterrupt
+        signal.signal(signal.SIGINT, signal.default_int_handler)
         with self.assertRaises(KeyboardInterrupt):
-            self.wait(False, signal.SIGINT)
-        self.assertEqual(self.cancelled, [])
-
-    def test_only_a_run_split_by_its_estimate_is_stopped_as_one(self):
-        from progon import cli
-        with mock.patch.object(cli, "_wait_group", return_value=0) as waited, \
-                mock.patch("progon.group.create", return_value=self.group), \
-                contextlib.redirect_stdout(io.StringIO()):
-            for auto in (True, False):
-                cli._run_split(self.config, None, None, [], [], {}, stop_cancels=auto)
-        self.assertEqual([c.kwargs["stop_cancels"] for c in waited.call_args_list], [True, False])
+            self.run_split(False, signal.SIGINT, "wait")
+        self.assertEqual((len(self.started), self.supervised, self.cancelled), (self.PARTS, [], []))
 
 
 GOMUTANTS_SIGTERM = Path(__file__).parent / "fixtures" / "mutation" / "gomutants-sigterm"
