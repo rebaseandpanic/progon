@@ -257,12 +257,12 @@ follow the Stryker mutation-testing-elements report schema: `id`, `mutatorName`,
 `status` (`Killed`, `Survived`, `NoCoverage`, `CompileError`, `RuntimeError`,
 `Timeout`, `Ignored`, `Pending`), `location.start.line`, plus `file` (the path the
 schema keeps as a key of `files`); optional: `location.start.column`,
-`replacement`, `statusReason`, `sourceLine`, `fingerprint`, `diff`, `diffLinesCut`.
+`replacement`, `statusReason`, `sourceLine`, `fingerprint`, `diff`.
 
 `diff` (mutmut) is the whole change of a `Survived`, `NoCoverage` or `Timeout` mutant as mutmut gives it, a unified
 diff from its `--- ` line, taken on the VM while mutmut's `mutants/` still exists (it does not outlive the run):
-`replacement` holds only the first line it adds. At most 200 lines; `diffLinesCut` says how many more were left out,
-only when some were. `progon show <run> --survived` and `--timeouts` print, under a mutant whose one line
+`replacement` holds only the first line it adds. It is kept whole, whatever its length. `progon show <run> --survived`
+and `--timeouts` print, under a mutant whose one line
 (`source -> replacement`) does not say all of the change, the lines the diff removes and adds (at most 8, then how many
 more); `--json` has the whole `diff`.
 

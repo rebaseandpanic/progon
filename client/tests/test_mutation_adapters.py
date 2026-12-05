@@ -9,7 +9,9 @@ Each sample tests its `sign`/`Sign` function without the zero case and its
 clamp boundaries without equal values, so the boundary mutants there survive.
 """
 
+import contextlib
 import hashlib
+import io
 import json
 import os
 import shlex
@@ -2880,15 +2882,15 @@ class MutmutSignalTest(MutmutMetaCase):
         # results.txt: x_clamp__mutmut_2 survived, x_countdown__mutmut_5 timeout, x_scale__mutmut_1 no tests,
         # x_sign__mutmut_3 killed
         (report / "located.json").write_text(json.dumps({
-            "calc.core.x_clamp__mutmut_2": {"file": "calc/core.py", "line": 4, "diff": diff, "diff_cut": 0},
-            "calc.core.x_countdown__mutmut_5": {"file": "calc/core.py", "line": 36, "diff": diff, "diff_cut": 4},
-            "calc.core.x_scale__mutmut_1": {"file": "calc/core.py", "line": 30, "diff": diff, "diff_cut": 1},
+            "calc.core.x_clamp__mutmut_2": {"file": "calc/core.py", "line": 4, "diff": diff},
+            "calc.core.x_countdown__mutmut_5": {"file": "calc/core.py", "line": 36, "diff": diff},
+            "calc.core.x_scale__mutmut_1": {"file": "calc/core.py", "line": 30, "diff": diff},
             "calc.core.x_sign__mutmut_3": {"file": "calc/core.py", "line": 11, "diff": diff}}))
         mutants = {m["id"]: m for m in self.collect(report, export)["mutants"]}
-        self.assertEqual([(mutants[n]["status"], mutants[n].get("diff"), mutants[n].get("diffLinesCut")) for n in (
+        self.assertEqual([(mutants[n]["status"], mutants[n].get("diff")) for n in (
             "calc.core.x_clamp__mutmut_2", "calc.core.x_countdown__mutmut_5", "calc.core.x_scale__mutmut_1",
             "calc.core.x_sign__mutmut_3")],
-            [("Survived", diff, None), ("Timeout", diff, 4), ("NoCoverage", diff, 1), ("Killed", None, None)])
+            [("Survived", diff), ("Timeout", diff), ("NoCoverage", diff), ("Killed", None)])
 
     def test_a_segfault_without_its_meta_binds_nothing(self):
         from progon.adapters.base import Export
@@ -3430,18 +3432,41 @@ class MutmutTest(unittest.TestCase):
                              "calc.core.x_countdown__mutmut_5"):  # no tests, survived, timeout
                     shown = (FIXTURES / fixture / "show" / (name + ".diff")).read_text().splitlines(True)
                     self.assertEqual(located[name]["diff"], "".join(shown[1:]))  # without `# <name>: <status>`
-                    self.assertNotIn("diff_cut", located[name])
                 self.assertNotIn("diff", located["calc.core.x_sign__mutmut_3"])  # killed
 
-    def test_a_kept_diff_is_bounded(self):
-        from progon.adapters.mutmut_locate import MAX_DIFF_LINES, kept_diff
-        diff = "# x: survived\n--- a.py\n+++ a.py\n@@ -1,1 +1,1 @@\n" + "".join(
-            "-%d\n+%d\n" % (i, i) for i in range(MAX_DIFF_LINES))
-        kept, cut = kept_diff(diff)
-        self.assertEqual(kept.splitlines(), diff.splitlines()[1:MAX_DIFF_LINES + 1])
-        self.assertEqual(cut, MAX_DIFF_LINES * 2 + 3 - MAX_DIFF_LINES)
-        self.assertEqual(kept_diff("--- a.py\n+++ a.py\n@@ -1 +1 @@\n-x\n+y\n"),
-                         ("--- a.py\n+++ a.py\n@@ -1 +1 @@\n-x\n+y\n", 0))
+    def test_a_long_diff_is_kept_whole_up_to_show_json(self):
+        # a diff of 1000 lines whose one edit of its own is past them: the run on the VM, its collect, the saved
+        # run, `progon show <run> --survived --json` and --timeouts --json all have it
+        from tests.test_cli import Config, mutation_run
+        from progon.cli import cmd_show
+        directory = self.workspace()
+        survivor, timeout = "calc.core.x_clamp__mutmut_2", "calc.core.x_countdown__mutmut_5"
+        long = "--- calc/core.py\n+++ calc/core.py\n@@ -1,500 +1,500 @@\n" + "".join(
+            "-    v%d = %d\n+    v%d = %d\n" % (i, i, i, i + 1) for i in range(500)) + "-    tail\n+    TAIL EDIT\n"
+        (directory / "long.diff").write_text("# heading: survived\n" + long)
+        bin_dir = self.fake_cli(directory)
+        (bin_dir / "mutmut").write_text(
+            '#!/bin/sh\n[ "$1" = show ] || exit 2\n'
+            'case "$2" in %s|%s) cat "%s" ;; *) cat "%s/$2.diff" ;; esac\n'
+            % (survivor, timeout, directory / "long.diff", FIXTURES / "mutmut" / "show"))
+        located, _ = self.run_helper(directory, FIXTURES / "mutmut" / "results.txt", bin_dir=bin_dir)
+        self.assertEqual(located[survivor]["diff"], long)
+        report = directory / "results" / "mutmut"
+        report.mkdir(parents=True)
+        shutil.copyfile(FIXTURES / "mutmut" / "results.txt", report / "results.txt")
+        (report / "located.json").write_text(json.dumps(located))
+        _, _, mutation = MutmutAdapter().collect(report, {}, {})
+        (directory / "home").mkdir()
+        config = Config(directory / "home")
+        mutation_run(config, "demo-mutation-1", mutation)
+        for view, name in (("--survived", survivor), ("--timeouts", timeout)):
+            with self.subTest(view):
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    self.assertEqual(cmd_show(config, ["demo-mutation-1", view, "--json"]), 0)
+                [shown] = [m for m in json.loads(out.getvalue())["mutants"] if m["id"] == name]
+                self.assertEqual(shown["diff"], long)
+                self.assertNotIn("diffLinesCut", shown)
 
     def test_every_survivor_and_killed_of_38_and_39_has_a_fingerprint_with_its_function(self):
         # SC-006: the re-shot located.json of each version, over the sample the runs mutated

@@ -453,14 +453,12 @@ class SurvivorViewTest(unittest.TestCase):
         self.assertEqual(lines[0], "pkg/b.go: 1 survived")
         self.assertEqual(len(lines), 2)
 
-    def mutmut(self, status, line, diff, cut=None):
+    def mutmut(self, status, line, diff):
         mutant = model.new_mutant("calc.core.x_f__mutmut_%d" % line, "calc/core.py", "mutmut", status, line,
                                   replacement=next((l[1:].strip() for l in diff.splitlines()
                                                     if l.startswith("+") and not l.startswith("+++")), None),
                                   source_line="source %d" % line)
         mutant["diff"] = "--- calc/core.py\n+++ calc/core.py\n@@ -1,3 +1,3 @@\n" + diff
-        if cut:
-            mutant["diffLinesCut"] = cut
         return mutant
 
     def test_a_change_the_line_does_not_say_whole_is_listed_under_it(self):
@@ -479,14 +477,13 @@ class SurvivorViewTest(unittest.TestCase):
             "  9 mutmut (no coverage): source 9",
             "      -    return v"])
 
-    def test_a_long_change_is_bounded_and_a_cut_diff_says_so(self):
+    def test_a_long_change_is_bounded_in_the_text(self):
         long = "".join("-    a%d\n+    b%d\n" % (i, i) for i in range(6))  # 12 changed lines
-        lines = survivor_lines(report(mutation={"mutants": [self.mutmut("Survived", 3, long, cut=40)]}))
-        self.assertEqual(lines[2:], [
+        lines = survivor_lines(report(mutation={"mutants": [self.mutmut("Survived", 3, long)]}))
+        self.assertEqual(lines[2:10], [
             "      -    a0", "      +    b0", "      -    a1", "      +    b1",
-            "      -    a2", "      +    b2", "      -    a3", "      +    b3",
-            "      ... 4 more changed line(s); the whole diff: --json",
-            "      ... the run kept the diff's first lines, 40 more left out"])
+            "      -    a2", "      +    b2", "      -    a3", "      +    b3"])
+        self.assertEqual(len(lines), 11)  # and one line that says more are left out of the text
 
     def test_a_timed_out_mutant_lists_its_change_too(self):
         mutant = self.mutmut("Timeout", 36, "-        n -= 1\n-        log(n)\n+        n = 1\n")

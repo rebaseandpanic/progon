@@ -841,8 +841,6 @@ def change_lines(mutant):
     lines = ["      " + line for line in changed[:MAX_CHANGE_LINES]]
     if len(changed) > MAX_CHANGE_LINES:
         lines.append("      ... %d more changed line(s); the whole diff: --json" % (len(changed) - MAX_CHANGE_LINES))
-    if mutant.get("diffLinesCut"):
-        lines.append("      ... the run kept the diff's first lines, %d more left out" % mutant["diffLinesCut"])
     return lines
 
 

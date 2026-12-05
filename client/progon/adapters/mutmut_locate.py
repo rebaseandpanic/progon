@@ -5,9 +5,8 @@ Prints {"<mutant name>": {"file": ..., "line": ..., "replacement": ..., "source"
 JSON, one entry for every measured mutant (every status but not checked); a mutant whose line cannot be told has its
 file, no line, and its reason under "unlocated". Problems go to stderr, one line each.
 
-"diff", of a survived, untested or timed-out mutant: the whole diff mutmut gives for it, from its `--- ` line, at most
-MAX_DIFF_LINES lines; "diff_cut", only when it was cut, how many lines were left out. `mutants/` does not outlive the
-run, so this is the one moment it can be had.
+"diff", of a survived, untested or timed-out mutant: the whole diff mutmut gives for it, from its `--- ` line, as it
+is. `mutants/` does not outlive the run, so this is the one moment it can be had.
 
 "hunk", the material of the mutant's fingerprint, of every measured mutant whose diff is one hunk that changes one
 stretch of the function: {"first": the file line of the first original line it changes, "lines": the file's lines
@@ -44,7 +43,6 @@ if sys.path and sys.path[0] == os.path.dirname(os.path.abspath(__file__)):
 HUNK = re.compile(r"^@@ -(\d+)(?:,\d+)? \+\d+(?:,\d+)? @@")
 NOT_MEASURED = "not checked"
 WITH_REPLACEMENT = ("survived", "no tests", "timeout")  # the statuses the summary shows the replacement of
-MAX_DIFF_LINES = 200  # of one mutant's diff kept; mutmut's diff is one function's change with 3 lines around it
 
 
 def measured(results):
@@ -215,11 +213,11 @@ def hunk_of(name, hunks, lines, tree):
 
 
 def kept_diff(diff):
-    """(the diff from its `--- ` line, at most MAX_DIFF_LINES lines; how many lines were left out)."""
-    lines = diff.splitlines()
-    start = next((i for i, line in enumerate(lines) if line.startswith("--- ")), 0)
-    lines = lines[start:]
-    return "\n".join(lines[:MAX_DIFF_LINES]) + "\n", max(0, len(lines) - MAX_DIFF_LINES)
+    """The diff from its first `--- ` line (what mutmut writes above it is its own heading), every byte of it after."""
+    if diff.startswith("--- "):
+        return diff
+    start = diff.find("\n--- ")
+    return diff if start < 0 else diff[start + 1:]
 
 
 def replacement_of(hunks):
@@ -244,9 +242,7 @@ def main(results):
         if hunks and (span is None or statuses[name] in WITH_REPLACEMENT):
             entry["replacement"] = replacement_of(hunks)
         if hunks and statuses[name] in WITH_REPLACEMENT:
-            entry["diff"], cut = kept_diff(found[name])
-            if cut:
-                entry["diff_cut"] = cut
+            entry["diff"] = kept_diff(found[name])
         if file and file not in sources:
             try:
                 text = Path(file).read_text(errors="replace")
