@@ -905,6 +905,36 @@ class NativePlanTest(unittest.TestCase):
                 self.assertEqual(self.compare("mutmut", 36), [])
 
 
+    def mutmut_results(self, sources, meta_dir="mutants/"):
+        self.results = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.results)
+        target = self.results / ".progon-export" / "repo" / "mutants" / "calc" / "core.py.meta"
+        target.parent.mkdir(parents=True)
+        shutil.copyfile(self.FIXTURES / "mutmut-meta-partial" / "acts-3.9.0" / "meta" / "calc" / "core.py.meta", target)
+        (self.results / "mutmut").mkdir()
+        (self.results / "mutmut" / "mutmut-meta-dir.txt").write_text(meta_dir + "\n")
+        (self.results / "mutmut" / "mutmut-sources.json").write_text(json.dumps(sources))
+
+    def test_a_file_mutmut_lists_twice_is_counted_once(self):
+        # source_paths = ["src", "src/lib"]: the walk gives a file under both
+        for sources in (["calc/core.py", "calc/core.py"], ["calc/core.py", "calc/./core.py", "calc/x/../core.py"]):
+            with self.subTest(sources=sources):
+                self.mutmut_results(sources)
+                self.assertEqual(self.compare("mutmut", 36), [])
+
+    def test_a_path_outside_the_exported_tree_is_refused(self):
+        outside = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, outside)
+        for sources, meta_dir in ((["../../../%s/calc/core.py" % outside.name], "mutants/"), (["calc/core.py"], "/tmp/"),
+                                  (["/etc/calc/core.py"], "mutants/"), (["calc/core.py"], "../../")):
+            with self.subTest(sources=sources, meta_dir=meta_dir):
+                self.mutmut_results(sources, meta_dir)
+                [problem] = self.compare("mutmut", 36)
+                self.assertTrue(problem.startswith("plan_size: the tool's own plan of the run cannot be read: "
+                                                   "ValueError:"), problem)
+                self.assertIn("is outside the exported tree", problem)
+
+
 class KnownTest(unittest.TestCase):
     KNOWN = {"reason": "a filed defect", "mismatches": ["failure TestBad: line expected 99, got 12"]}
 

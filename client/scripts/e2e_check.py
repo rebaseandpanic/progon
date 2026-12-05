@@ -959,7 +959,14 @@ def native_plan(adapter, results):
             meta_dir = _read(results / "mutmut" / "mutmut-meta-dir.txt").rstrip("\n")
             if not isinstance(sources, list) or not all(isinstance(s, str) for s in sources):
                 raise ValueError("%s is not a list of paths" % listed)
-            paths = [p for p in (root / (meta_dir + s + ".meta") for s in sorted(sources)) if p.is_file()]
+            # each a path inside the export's tree, once: `source_paths = ["src", "src/lib"]` lists a file twice
+            relative = set()
+            for source in sources:
+                path = posixpath.normpath(meta_dir + source + ".meta")
+                if source.startswith("/") or path.startswith("/") or path == ".." or path.startswith("../"):
+                    raise ValueError("%s: %r is outside the exported tree" % (listed, meta_dir + source))
+                relative.add(path)
+            paths = [p for p in (root / r for r in sorted(relative)) if p.is_file()]
         else:
             paths = sorted(root.rglob("*.meta")) if root.is_dir() else []
         if not paths:
