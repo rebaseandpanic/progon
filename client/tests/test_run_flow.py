@@ -89,18 +89,21 @@ class FakeServer:
         self.stdin = {}
         self.bodies = {}  # every body sent, per command, in order
         self.argvs = []  # every command line, in order
+        self.records = []  # (host, command, argv, stdin) of every call, each written in one step
         self.on_wait = None
         self.argv_of_release = []
 
     def run(self, host, argv, stdin=None, stdout=None, timeout=60, interrupt=None):
         command = argv[2]
+        data = None if stdin is None else stdin if isinstance(stdin, bytes) else stdin.read()
+        self.records.append((host, command, list(argv), data))
         self.calls.append((host, command))
         self.argvs.append(list(argv))
         if command == "release":
             self.argv_of_release.append(list(argv))
-        if stdin is not None:
-            self.stdin[command] = stdin if isinstance(stdin, bytes) else stdin.read()
-            self.bodies.setdefault(command, []).append(self.stdin[command])
+        if data is not None:
+            self.stdin[command] = data
+            self.bodies.setdefault(command, []).append(data)
         if command == "status":
             room = {"h1": {"cpu": 8, "memory_mib": 16384, "disk_mib": 100000},
                     "h2": {"cpu": 8, "memory_mib": 8192, "disk_mib": 100000}}[host.split("@")[-1]]
@@ -772,11 +775,13 @@ class PerHostServer(FakeServer):
     def run(self, host, argv, stdin=None, stdout=None, timeout=60, interrupt=None):
         command = argv[2]
         if host == self.host and command in self.own:
+            data = None if stdin is None else stdin if isinstance(stdin, bytes) else stdin.read()
+            self.records.append((host, command, list(argv), data))  # as on the common path
             self.calls.append((host, command))
-            self.argvs.append(list(argv))  # in step with `calls`, as on the common path
-            if stdin is not None:
-                self.stdin[command] = stdin if isinstance(stdin, bytes) else stdin.read()
-                self.bodies.setdefault(command, []).append(self.stdin[command])
+            self.argvs.append(list(argv))
+            if data is not None:
+                self.stdin[command] = data
+                self.bodies.setdefault(command, []).append(data)
             queue = self.own[command]
             return queue.pop(0) if len(queue) > 1 else queue[0]
         return super().run(host, argv, stdin, stdout, timeout, interrupt)
@@ -906,7 +911,7 @@ class OwnerOnTheWireCase(unittest.TestCase):
     @staticmethod
     def owners(fake, command, host=None):
         """The value after --owner in each `command` the fake got (on `host`, when given), in order."""
-        return [argv[argv.index("--owner") + 1] for (on, name), argv in zip(fake.calls, fake.argvs)
+        return [argv[argv.index("--owner") + 1] for on, name, argv, _ in fake.records
                 if name == command and host in (None, on)]
 
     def assert_asked_with(self, fake, owner):
@@ -958,7 +963,8 @@ class OwnerKeptForTheRunTest(OwnerOnTheWireCase):
         self.change_sources()
         fake = FakeServer(Clock(), default_replies())
         self.assertEqual(self.supervise(run_dir, fake), EXIT_GREEN)
-        self.assertEqual(sorted(host for host, command in fake.calls if command == "status"), ["u@h1", "u@h2"])
+        self.assertEqual(sorted(host for host, command, _, _ in fake.records if command == "status"),
+                         ["u@h1", "u@h2"])
         self.assertEqual(fake.commands().count("acquire"), 1)
         self.assertEqual(self.owners(fake, "status") + self.owners(fake, "acquire"), [self.OWNER] * 3)
 
@@ -1007,7 +1013,7 @@ class OwnerKeptForTheRunTest(OwnerOnTheWireCase):
         fake = FakeServer(Clock(), default_replies())
         self.assertEqual(self.supervise(run_dir, fake), EXIT_GREEN)
         self.assertEqual(self.owners(fake, "status") + self.owners(fake, "acquire"), [owner] * 3)
-        for argv in fake.argvs:  # every other word of every call
+        for _, _, argv, _ in fake.records:  # every other word of every call
             words = list(argv)
             if "--owner" in words:
                 del words[words.index("--owner") + 1]
