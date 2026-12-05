@@ -596,7 +596,8 @@ class SplitOwnerTest(ModeCase):
 
     def setUp(self):
         super().setUp()
-        for name in (cli.AUTO_UPDATED, cli.OWNER_WARNED) + tuple(name for _, name in IDENTITY_VARIABLES):
+        for name in (cli.AUTO_UPDATED, cli.OWNER_WARNED, "PROGON_ENV_SCRIPT") + \
+                tuple(name for _, name in IDENTITY_VARIABLES):
             os.environ.pop(name, None)
         self.sample("gomutants")
         (self.repo / "shape").mkdir()
