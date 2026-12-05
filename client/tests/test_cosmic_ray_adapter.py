@@ -1056,6 +1056,306 @@ class FragmentTest(unittest.TestCase):
         self.assertIn(" fingerprint /work/repo ", text)
         self.assertNotIn("cr-filter-git", text)
 
+    def test_every_target_is_a_module_path_of_the_run(self):
+        self.assertIn("--module-path calc/a.py --module-path calc/b.py",
+                      self.fragment({"targets": ["calc/a.py", "calc/b.py"]}))
+
+    def test_the_progress_monitor_names_files_under_the_workdir(self):
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        path = directory / "sample.toml"
+        path.write_text(textwrap.dedent(PROFILE % 'workdir = "py"'))
+        profile = load_profile(path, "mutation")
+        ctx = TestContext("/work/repo/py", "/work/results/cosmic-ray", "/work/results/progon/test-exit",
+                          "/work/.progon", "/work/results", 2, repo_dir="/work/repo")
+        text = CosmicRayAdapter().test_fragment(profile, {"targets": []}, ctx)
+        self.assertIn(' progress "/work/results/cosmic-ray/cosmic-ray-session.sqlite" "$P" py/ &', text)
+        self.assertIn('export PATH="$HOME/.local/bin:$PATH"', text)
+
+    def test_a_baseline_session_that_cannot_be_dumped_ends_the_step(self):
+        self.assertIn('|| { echo "progon: the baseline session cannot be dumped"; return 1; }',
+                      self.fragment({"targets": []}))
+
+
+class ApplyAttemptsTest(unittest.TestCase):
+    """What the test runs of one work item prove of its mutant, record by record."""
+
+    @staticmethod
+    def mutant(status="Pending"):
+        return model.new_mutant("job", "calc/core.py", "core/Op", status, 1)
+
+    @staticmethod
+    def attempts(started=(), ends=None, cut=()):
+        from progon.adapters.cosmic_ray import Attempts
+        found = Attempts()
+        found.started.update(started)
+        found.ends.update(ends or {})
+        found.cut.update(cut)
+        return found
+
+    @staticmethod
+    def apply(mutant, attempts, **kwargs):
+        """((status, pending reason, whether it says why), unbound) after the attempts."""
+        from progon.adapters.cosmic_ray import apply_attempts
+        unbound = apply_attempts([mutant], attempts, **kwargs)
+        return (mutant["status"], mutant.get("pendingReason"), bool(mutant.get("statusReason"))), unbound
+
+    def test_a_pending_mutant_whose_record_is_cut_or_contradictory_lost_its_result(self):
+        for attempts in (self.attempts(cut=["job"]), self.attempts(ends={"job": [0, 1]})):
+            with self.subTest(cut=sorted(attempts.cut), ends=attempts.ends):
+                self.assertEqual(self.apply(self.mutant(), attempts), (("Pending", "result lost", True), False))
+
+    def test_a_pending_mutant_whose_run_a_signal_ended_is_pending_signal(self):
+        self.assertEqual(self.apply(self.mutant(), self.attempts(ends={"job": [-9]})),
+                         (("Pending", "signal", True), False))
+
+    def test_a_pending_mutant_without_a_run_is_not_reached_only_in_a_journal_of_every_run(self):
+        self.assertEqual(self.apply(self.mutant(), self.attempts())[0], ("Pending", "not reached", False))
+        self.assertEqual(self.apply(self.mutant(), self.attempts(), journal=False)[0],
+                         ("Pending", "result lost", False))
+        self.assertEqual(self.apply(self.mutant(), self.attempts(ends={"job": [0]}))[0],
+                         ("Pending", "result lost", False))
+
+    def test_a_measured_mutant_keeps_its_status_unless_its_record_is_cut_contradictory_or_a_signal(self):
+        cases = ((self.attempts(cut=["job"]), ("Pending", "result lost", True)),
+                 (self.attempts(ends={"job": [0, 1]}), ("Pending", "result lost", True)),
+                 (self.attempts(ends={"job": [-9]}), ("Pending", "signal", True)),
+                 (self.attempts(ends={"job": [1, 1]}), ("Killed", None, False)),
+                 (self.attempts(), ("Killed", None, False)))
+        for attempts, expected in cases:
+            with self.subTest(expected=expected, ends=attempts.ends, cut=sorted(attempts.cut)):
+                self.assertEqual(self.apply(self.mutant("Killed"), attempts), (expected, False))
+
+    def test_a_run_that_started_and_never_ended_is_an_unbound_kill_unless_the_tool_timed_it_out(self):
+        self.assertEqual(self.apply(self.mutant("Killed"), self.attempts(started=["job"])),
+                         (("Killed", None, False), True))
+        self.assertIs(self.apply(self.mutant("Timeout"), self.attempts(started=["job"]))[1], False)
+
+
+class ReadAttemptsTest(unittest.TestCase):
+    """The journal of the test runs the helper's `attempt` wrote, line by line."""
+
+    def read(self, data):
+        from progon.adapters.cosmic_ray import read_attempts
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        (directory / "attempts.jsonl").write_bytes(data)
+        return read_attempts(directory / "attempts.jsonl")
+
+    def test_records_after_a_blank_line_and_beside_bytes_that_are_no_utf8_are_read(self):
+        attempts = self.read(b'\n{"event": "start", "job": "a\xff"}\n{"event": "end", "job": "b", "returncode": 1}\n')
+        self.assertEqual((attempts.jobs, attempts.ends), (["a�", "b"], {"b": [1]}))
+
+    def test_each_line_that_cannot_be_read_is_counted(self):
+        self.assertEqual(self.read(b"garbage\nmore garbage\n").unreadable, 2)
+
+    def test_the_baseline_s_runs_and_records_without_a_job_are_no_attempts(self):
+        attempts = self.read(b'{"event": "start", "job": "baseline"}\n'
+                             b'{"event": "end", "job": "baseline", "returncode": 0}\n'
+                             b'{"event": "start"}\n{"event": "end", "job": "", "returncode": 0}\n')
+        self.assertEqual((attempts.jobs, attempts.unreadable), ([], 0))
+
+    def test_an_end_without_a_return_code_is_a_record_cut_off(self):
+        self.assertEqual(self.read(b'{"event": "end", "job": "a", "returncode": "x"}\n').cut, {"a"})
+
+
+def dump_line(job, worker="normal", test="survived", output="", mutation=None, args=None):
+    """One line of a Cosmic Ray dump: a work item of one mutation and its result (None: no result)."""
+    mutation = mutation if mutation is not None else {
+        "module_path": "calc/core.py", "operator_name": "core/Op", "start_pos": [2, 9], "operator_args": args or {}}
+    result = None if worker is None else {"worker_outcome": worker, "test_outcome": test, "output": output}
+    return json.dumps([{"job_id": job, "mutations": [mutation]}, result])
+
+
+class DumpLinesTest(unittest.TestCase):
+    """parse_dump, line by line: the outcomes, the operator, a mutation without its place."""
+
+    def parse(self, *lines):
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        (directory / "dump.jsonl").write_text("\n".join(lines) + "\n")
+        return parse_dump(directory / "dump.jsonl")
+
+    def test_lines_after_a_blank_one_are_read_and_each_item_cr_filter_git_left_out_is_counted(self):
+        mutants, filtered = self.parse(dump_line("a"), "",
+                                       dump_line("b", "skipped", None, "Filtered git: not changed"),
+                                       dump_line("c", "skipped", None, "Filtered git: not changed"),
+                                       dump_line("d", "normal", "killed"))
+        self.assertEqual(([m["id"] for m in mutants], filtered), (["a", "d"], 2))
+
+    def test_a_line_that_is_no_dump_line_is_a_value_error(self):
+        with self.assertRaises(ValueError):
+            self.parse(dump_line("a"), "not json")
+
+    def test_the_outcomes_of_a_work_item(self):
+        cases = {("exception", "killed", "Traceback"): "RuntimeError", ("normal", "incompetent", "x"): "RuntimeError",
+                 ("normal", "killed", "timeout"): "Timeout", ("normal", "killed", "F"): "Killed",
+                 ("no-test", None, ""): "Ignored"}
+        for (worker, test, output), status in cases.items():
+            with self.subTest(worker=worker, test=test, output=output):
+                (mutant,), _ = self.parse(dump_line("a", worker, test, output))
+                self.assertEqual(mutant["status"], status)
+
+    def test_operator_args_are_part_of_the_operator_with_their_keys_sorted(self):
+        (with_args,), _ = self.parse(dump_line("a", args={"b": 1, "a": 2}))
+        (without,), _ = self.parse(dump_line("a"))
+        self.assertEqual((with_args["mutatorName"], without["mutatorName"]), ('core/Op {"a": 2, "b": 1}', "core/Op"))
+
+    def test_a_mutation_without_its_module_or_its_place(self):
+        for mutation, start in (({"operator_name": "core/Op"}, {"line": 0, "column": 1}),
+                                ({"operator_name": "core/Op", "start_pos": [None, None]}, {"line": 0})):
+            with self.subTest(mutation=mutation):
+                (mutant,), _ = self.parse(dump_line("a", mutation=mutation))
+                self.assertEqual((mutant["file"], mutant["location"]["start"]), ("?", start))
+
+
+class SessionReadTest(unittest.TestCase):
+    """read_session over a copy of a real session (the carry fixture's), changed by SQL."""
+
+    def session(self, *sql):
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        path = directory / "cosmic-ray-session.sqlite"
+        shutil.copyfile(PARTIAL / "carry" / "cosmic-ray-session.sqlite", path)
+        with sqlite3.connect(path) as connection:
+            for statement in sql:
+                connection.execute(statement)
+        connection.close()
+        return path
+
+    @staticmethod
+    def read(path):
+        from progon.adapters.cosmic_ray import read_session
+        return read_session(path)
+
+    @staticmethod
+    def first_job(path):
+        connection = sqlite3.connect(path)
+        try:
+            return connection.execute("SELECT job_id FROM work_items ORDER BY rowid LIMIT 2").fetchall()
+        finally:
+            connection.close()
+
+    def test_a_table_without_a_column_progon_reads_is_not_of_its_schema(self):
+        from progon.adapters.cosmic_ray import SessionError
+        with self.assertRaises(SessionError):
+            self.read(self.session("ALTER TABLE work_results DROP COLUMN diff"))
+
+    def test_operator_args_kept_as_json_text_of_json_text_are_the_dump_s(self):
+        path = self.session()
+        (job,), _ = self.first_job(path)
+        path = self.session("UPDATE mutation_specs SET operator_args = '%s' WHERE job_id = '%s'"
+                            % (json.dumps(json.dumps({"b": 1})).replace("'", "''"), job))
+        mutant = next(m for m in self.read(path)[0] if m["id"] == job)
+        self.assertTrue(mutant["mutatorName"].endswith(' {"b": 1}'), mutant["mutatorName"])
+
+    def test_a_work_item_without_its_mutation_is_no_mutant(self):
+        (job,), _ = self.first_job(self.session())
+        mutants, _ = self.read(self.session("DELETE FROM mutation_specs WHERE job_id = '%s'" % job))
+        self.assertEqual((len(mutants), job in {m["id"] for m in mutants}), (62, False))
+
+    def test_items_cr_filter_git_left_out_are_counted_and_a_timed_out_run_read(self):
+        (first,), (second,) = self.first_job(self.session())
+        path = self.session("UPDATE work_results SET worker_outcome = 'SKIPPED', output = 'Filtered git: x' "
+                            "WHERE job_id IN ('%s', '%s')" % (first, second))
+        mutants, filtered = self.read(path)
+        self.assertEqual((len(mutants), filtered), (61, 2))
+        path = self.session("UPDATE work_results SET worker_outcome = 'NORMAL', test_outcome = 'KILLED', "
+                            "output = 'timeout' WHERE job_id = '%s'" % first)
+        self.assertEqual(next(m["status"] for m in self.read(path)[0] if m["id"] == first), "Timeout")
+
+    def test_a_transaction_the_tool_did_not_finish_is_rolled_back_from_its_journal(self):
+        clean = self.session()
+        live = self.session()
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        copy = directory / live.name
+        connection = sqlite3.connect(live, isolation_level=None)
+        try:
+            # a small page cache: the changes reach the database file before the commit, the old pages the journal
+            connection.execute("PRAGMA cache_size = 1")
+            connection.execute("BEGIN")
+            connection.execute("UPDATE work_results SET test_outcome = 'SURVIVED', output = ?", ("x" * 5000,))
+            shutil.copyfile(live, copy)
+            shutil.copyfile(live.with_name(live.name + "-journal"), copy.with_name(copy.name + "-journal"))
+            connection.execute("ROLLBACK")
+        finally:
+            connection.close()
+        self.assertNotEqual(copy.read_bytes(), clean.read_bytes())  # the unfinished change is in the file
+        statuses = {m["id"]: m["status"] for m in self.read(copy)[0]}
+        self.assertEqual(statuses, {m["id"]: m["status"] for m in self.read(clean)[0]})
+
+
+class CollectSourcesTest(PartialCase):
+    """Which input collect reads, under the project's workdir, and when an input changed while it was read."""
+
+    def export(self, changed=()):
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        return Export(sent=True, root=directory, marker={
+            "declared": [], "exported": 0, "skipped": [], "changed": list(changed), "limit_hit": None,
+            "failed": None})
+
+    def test_files_are_named_under_the_workdir_from_the_dump_and_from_the_session(self):
+        selection = {"targets": [], "workdir_prefix": "py/"}
+        for without in ((), ("dump.jsonl",)):
+            with self.subTest(without=without):
+                mutation = self.collect(self.report("carry", without=without), selection=selection)
+                self.assertEqual({m["file"] for m in mutation["mutants"]}, {"py/calc/core.py"})
+
+    def test_a_dump_that_cannot_be_read_gives_way_to_the_session(self):
+        report = self.report("carry")
+        (report / "dump.jsonl").write_text("not json\n")
+        mutation = self.collect(report)
+        self.assertEqual((mutation["source"], mutation["completeness"], len(mutation["mutants"])),
+                         ("per-mutant", "partial", 63))
+
+    def test_a_whole_session_is_complete_unless_an_input_it_was_read_from_changed_while_read(self):
+        report = self.report("carry", without=["dump.jsonl"])
+        mutation = self.collect(report, self.export(["results/cosmic-ray/dump.jsonl"]))
+        self.assertEqual((mutation["source"], mutation["completeness"]), ("per-mutant", "complete"))
+        self.assertIn("incomplete_reason", mutation)  # read from the session, not from the tool's final dump
+        for name in ("cosmic-ray-session.sqlite", "cosmic-ray-session.sqlite-journal"):
+            with self.subTest(name=name):
+                self.assertEqual(self.collect(report, self.export(["results/cosmic-ray/" + name]))["completeness"],
+                                 "partial")
+
+    def test_a_kept_session_that_changed_while_read_is_partial(self):
+        report = self.report("carry", without=["dump.jsonl"])
+        kept = report.parent / "progon" / "state"
+        kept.mkdir(parents=True)
+        shutil.move(report / "cosmic-ray-session.sqlite", kept / "cosmic-ray-session.sqlite")
+        self.assertEqual(self.collect(report, self.export())["completeness"], "complete")
+        changed = self.export(["results/progon/state/cosmic-ray-session.sqlite"])
+        self.assertEqual(self.collect(report, changed)["completeness"], "partial")
+
+    def test_a_session_whose_version_changed_while_read_is_not_read(self):
+        report = self.report("carry", without=["dump.jsonl"])
+        mutation = self.collect(report, self.export(["results/cosmic-ray/cosmic-ray-version.txt"]))
+        self.assertEqual({m["file"] for m in mutation["mutants"]}, {"?"})  # known only by their test runs
+
+    def test_a_session_with_a_pending_or_an_ignored_item(self):
+        (job,), _ = SessionReadTest.first_job(PARTIAL / "carry" / "cosmic-ray-session.sqlite")
+        pending = self.collect(self.report("carry", without=["dump.jsonl"],
+                                           sql="DELETE FROM work_results WHERE job_id = '%s'" % job))
+        self.assertEqual(pending["completeness"], "partial")
+        ignored = self.collect(self.report("carry", without=["dump.jsonl"],
+                                           sql="UPDATE work_results SET worker_outcome = 'SKIPPED', output = 'x' "
+                                               "WHERE job_id = '%s'" % job))
+        self.assertEqual((ignored["completeness"], ignored["plan_size"]), ("complete", 62))
+
+    def test_work_items_known_only_by_their_test_runs(self):
+        mutation = self.collect(self.report("carry", without=["dump.jsonl", "cosmic-ray-session.sqlite"]))
+        self.assertTrue(mutation["mutants"])
+        self.assertEqual({(m["file"], m["mutatorName"], m["location"]["start"]["line"]) for m in mutation["mutants"]},
+                         {("?", "?", 0)})
+
+    def test_no_identity_and_only_unreadable_records_count_them(self):
+        report = self.report("carry", without=["dump.jsonl", "cosmic-ray-session.sqlite"], channel="disabled: why")
+        (report / "attempts.jsonl").write_text("garbage\n")
+        mutation = self.collect(report)
+        self.assertEqual((mutation["completeness"], mutation["unreadable"]), ("none", 1))
+
 
 if __name__ == "__main__":
     unittest.main()
