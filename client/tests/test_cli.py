@@ -782,6 +782,7 @@ class OwnerAfterTheRunTest(unittest.TestCase):
         from progon import orchestrate
         run_dir = orchestrate.prepare(self.config(), *self.unit(), {})
         self.assertEqual(store.read_json(run_dir / "run.json")["owner"], self.OWNER)
+        self.assertEqual(store.read_json(run_dir / "state.json")["owner"], self.OWNER)  # written when prepared
         os.environ["PROGON_OWNER"] = self.OTHER  # the run and `status` see another owner than the one prepared
         self.finish_green(run_dir)
         self.assertEqual(self.status(run_dir.name)["owner"], self.OWNER)
@@ -795,6 +796,7 @@ class OwnerAfterTheRunTest(unittest.TestCase):
         self.assertEqual([call.args[1] for call in start.call_args_list], parts)
         for run_dir in parts:
             self.assertEqual(store.read_json(run_dir / "run.json")["owner"], self.OWNER)
+            self.assertEqual(store.read_json(run_dir / "state.json")["owner"], self.OWNER)  # written when prepared
         os.environ["PROGON_OWNER"] = self.OTHER
         for run_dir in parts:
             self.finish_green(run_dir)
