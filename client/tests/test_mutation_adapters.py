@@ -602,6 +602,9 @@ class GomutantsDropStateTest(unittest.TestCase):
                    gm_entry(8, 8, "<", "<=")]  # the same edit at another place: another mutant's
         state, document = self.drop({"entries": entries}, [self.pending(5, 7, "<="), self.pending(6, 1, "b")])
         self.assertEqual((state, document["entries"]), (STATE_OK, entries[2:]))
+        # a mutant of no known edit, with no entry at its place: nothing of it is kept, the others stay
+        state, document = self.drop({"entries": entries}, [self.pending(4, 4, None)])
+        self.assertEqual((state, document["entries"]), (STATE_OK, entries))
 
     def test_a_mutant_that_cannot_be_told_from_another_entry_or_has_no_place_keeps_nothing(self):
         from progon.adapters.base import STATE_FAILED
@@ -711,7 +714,8 @@ class GomutantsCollectSourcesTest(GomutantsPartialCase):
         mutation = GomutantsAdapter().collect(report, {}, selection)[2]
         self.assertEqual((mutation["completeness"], mutation["notes"]),
                          ("counter", ["gomutants: only mutants that start on the selected lines: calc.go (all lines)"]))
-        self.assertIn("not kept on the way (why)", mutation["incomplete_reason"])
+        self.assertEqual(mutation["incomplete_reason"],  # once: the counter's reason is already the problems'
+                         "the run ended before gomutants' reports and its results were not kept on the way (why)")
 
     def test_r_is_0_only_for_a_run_whose_results_were_kept_on_the_way_without_baseline(self):
         report = self.copy(FIXTURES / "gomutants")
