@@ -94,6 +94,11 @@ class VmSettingsTest(ConfigCase):
         with mock.patch.dict(os.environ, {"PROGON_NETRC_FILE": str(self.root / "other")}):
             self.assertEqual(load_config().netrc_file, str(self.root / "other"))
 
+    def test_notify_command_from_the_file_is_the_command_of_the_config(self):
+        (self.workspace / ".progon" / "config.local.toml").write_text(
+            '[run]\nnotify_command = ["notify-send", "progon"]\n')
+        self.assertEqual(load_config().notify_command, ["notify-send", "progon"])
+
     def test_an_unknown_user_without_an_owner_is_a_configuration_error_of_the_run_only(self):
         # A container whose uid has no passwd entry and no USER/LOGNAME: getpass has no user name.
         (self.user / "config.toml").write_text("")
