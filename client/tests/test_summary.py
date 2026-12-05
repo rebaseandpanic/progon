@@ -569,13 +569,29 @@ class SummaryTest(unittest.TestCase):
                  model.new_test("TestC", model.FAILED, ["pkg/c"], filePath="pkg/c/c_test.go", line=5,
                                 message="c_test.go:5:\n    got 1\n    want 2"),
                  # no line, no place
-                 model.new_test("(file)", model.FAILED, ["a.test.js"], filePath="a.test.js", message="SyntaxError")]
+                 model.new_test("(file)", model.FAILED, ["a.test.js"], filePath="a.test.js", message="SyntaxError"),
+                 # a file of the same name and line in another directory: another place, kept whole in the message
+                 model.new_test("TestD", model.FAILED, ["pkg"], filePath="pkg/a_test.go", line=12,
+                                message="vendor/other/a_test.go:12:8: boom"),
+                 # a path with a blank, the snapshot's absolute one: the same place
+                 model.new_test("spaced", model.FAILED, ["t"], filePath="test/with space.test.js", line=5,
+                                message="/work/repo/test/with space.test.js:5:3: boom")]
         lines, _ = summary_lines(report(tests))
         self.assertEqual([l for l in lines if l.startswith("FAIL ")], [
             "FAIL t.py T.test_a at pkg/t.py:9: AssertionError: 4 != 5",
             "FAIL pkg/b TestB at pkg/b/b_test.go:12: helper.go:3: boom",
             "FAIL pkg/c TestC at pkg/c/c_test.go:5: got 1",
-            "FAIL a.test.js (file): SyntaxError"])
+            "FAIL a.test.js (file): SyntaxError",
+            "FAIL pkg TestD at pkg/a_test.go:12: vendor/other/a_test.go:12:8: boom",
+            "FAIL t spaced at test/with space.test.js:5:3: boom"])
+
+    def test_a_place_is_the_same_file_only_by_its_path(self):
+        same = (("a_test.go", "pkg/a_test.go"), ("pkg/a_test.go", "pkg/a_test.go"), ("./pkg/a.go", "pkg/a.go"),
+                ("/work/repo/pkg/a.go", "pkg/a.go"), ("pkg\\a.go", "pkg/a.go"), ("x y.go", "d/x y.go"))
+        other = (("lib/check.go", "app/check.go"), ("vendor/other/a_test.go", "pkg/a_test.go"),
+                 ("b_a.go", "pkg/a.go"), ("lib/a.go", "a.go"))
+        self.assertEqual([summary.same_file(s, p) for s, p in same], [True] * len(same))
+        self.assertEqual([summary.same_file(s, p) for s, p in other], [False] * len(other))
 
     def test_the_failed_subtests_of_one_test_are_one_line(self):
         # as the adapters mark them: a Python subTest by its test (extra.subtestOf), a Go subtest by its parent
@@ -598,14 +614,17 @@ class SummaryTest(unittest.TestCase):
         self.assertIn("total: 0 passed, 7 failed in 3 suite(s)", lines)
 
     def test_the_limit_counts_lines_and_the_rest_counts_tests(self):
-        tests = [model.new_test("C.test_%02d (i=%d)" % (t, i), model.FAILED, ["m"], message="x",
-                                extra={"subtestOf": "C.test_%02d" % t})
-                 for t in range(summary.MAX_FAILURE_LINES + 2) for i in range(3)]
-        lines, _ = summary_lines(report(tests))
-        fails = [l for l in lines if l.startswith("FAIL ")]
-        self.assertEqual(len(fails), summary.MAX_FAILURE_LINES)
-        self.assertEqual(fails[0], "FAIL m C.test_00: 3 subtests failed, first: C.test_00 (i=0): x")
-        self.assertIn("... 6 more failure(s): progon show demo-unit-1 --failed", lines)
+        # 30 lines (client/docs/model.md), each a test of three failed subtests
+        def lines_of(count):
+            tests = [model.new_test("C.test_%02d (i=%d)" % (t, i), model.FAILED, ["m"], message="x",
+                                    extra={"subtestOf": "C.test_%02d" % t}) for t in range(count) for i in range(3)]
+            lines, _ = summary_lines(report(tests))
+            return [l for l in lines if l.startswith("FAIL ")], [l for l in lines if l.startswith("... ")]
+        fails, rest = lines_of(30)
+        self.assertEqual((len(fails), rest), (30, []))
+        fails, rest = lines_of(31)
+        self.assertEqual(len(fails), 30)
+        self.assertEqual([l.split(" more failure(s)")[0] for l in rest], ["... 3"])  # the 31st test's 3 subtests
 
     def test_skipped_warning(self):
         tests = passing(1) + [model.new_test("TestS", model.SKIPPED, ["pkg/a"])]

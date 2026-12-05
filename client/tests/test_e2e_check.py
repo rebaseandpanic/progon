@@ -232,6 +232,21 @@ class CompareTest(unittest.TestCase):
                                    summary="progon demo unit: GREEN (vm1, 3s)\ntotal: 1 passed, 0 failed in 1 suite(s)\n")
                 self.assertEqual(problems, ["failed stages: expected none, got %s" % stage])
 
+    def test_a_fail_line_keeps_a_place_of_another_file_of_the_same_name(self):
+        # the report's place pkg/a_test.go:12; the message's vendor/other/a_test.go:12:8 is another file's
+        data = report([test("TestD", model.FAILED, filePath="pkg/a_test.go", line=12,
+                            message="vendor/other/a_test.go:12:8: boom"),
+                       test("spaced", model.FAILED, filePath="t/with space.test.js", line=5,
+                            message="/work/repo/t/with space.test.js:5:3: boom")])
+        head = "progon demo unit: FAILED (./..., vm1, 3s)\ntotal: 0 passed, 2 failed in 1 suite(s)\n"
+        kept = ("FAIL s TestD at pkg/a_test.go:12: vendor/other/a_test.go:12:8: boom\n"
+                "FAIL s spaced at t/with space.test.js:5:3: boom\n")
+        self.assertEqual(compare(row(passed=0, failed=2), data, summary=head + kept), [])
+        moved = ("FAIL s TestD at pkg/a_test.go:12:8: boom\n"
+                 "FAIL s spaced at t/with space.test.js:5:3: boom\n")
+        self.assertEqual([p.split(":")[0] for p in compare(row(passed=0, failed=2), data, summary=head + moved)],
+                         ["summary FAIL lines differ from the report's failures"])
+
     def test_the_failed_subtests_of_one_test_are_one_fail_line(self):
         # client/docs/model.md, "Tests": the failed subtests of a test, one line at the place of the first; a test
         # without subtests alone

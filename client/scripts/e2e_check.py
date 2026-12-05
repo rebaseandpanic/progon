@@ -549,21 +549,28 @@ def compare_console(row, results):
     return ["console: no line %r in the test console" % line for line in row["console"] if line in wanted]
 
 
-PLACE_PREFIX = re.compile(r"^(\S+?):(\d+)((?::\d+)?): ?")
+PLACE_PREFIX = re.compile(r"^(.+?):(\d+)((?::\d+)?): ?")
+
+
+def _same_file(said, path):
+    """Whether a message's leading path names the report's file: the same path, its tail at a directory's edge (a
+    tool's short name), or an absolute path that ends in it; a file of the same name elsewhere is another file."""
+    said, path = (p.replace("\\", "/") for p in (said, path))
+    said, path = (p[2:] if p.startswith("./") else p for p in (said, path))
+    return said == path or path.endswith("/" + said) or (said.startswith("/") and said.endswith("/" + path))
 
 
 def _failed_test_text(test):
     """A failed test as the summary names it (client/docs/model.md, "Tests"): name, a special status, `at <file>:<line>`
-    when the report has both, the first line of its message without a place it starts with (the same file name and
-    line; its column goes to the place)."""
+    when the report has both, the first line of its message without a place it starts with (the same file and line;
+    its column goes to the place)."""
     reason = first_line(test.get("message"))
     tag = " [%s]" % test["rawStatus"] if test.get("rawStatus") in SPECIAL_RAW_STATUSES else ""
     place = ""
     if test.get("filePath") and test.get("line"):
         place = " at %s:%s" % (test["filePath"], test["line"])
         match = PLACE_PREFIX.match(reason)
-        if match and match.group(2) == str(test["line"]) and \
-                re.split(r"[\\/]", match.group(1))[-1] == re.split(r"[\\/]", test["filePath"])[-1]:
+        if match and match.group(2) == str(test["line"]) and _same_file(match.group(1), test["filePath"]):
             place += match.group(3)
             rest = reason[match.end():].strip()
             reason = rest or first_line(test["message"].split(reason, 1)[1])

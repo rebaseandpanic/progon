@@ -19,7 +19,7 @@ SUMMARY_TAIL_LINES = 5  # log lines of a failed stage in the summary
 SHOW_TAIL_LINES = 50
 REASON_LOCATION_RE = re.compile(r"^(\S+?:\d+): ")
 # A failure's first line that starts with its place: file, line, an optional column.
-REASON_PLACE_RE = re.compile(r"^(\S+?):(\d+)((?::\d+)?): ?")
+REASON_PLACE_RE = re.compile(r"^(.+?):(\d+)((?::\d+)?): ?")  # a path may hold blanks: the file decides
 # Raw statuses worth naming in a FAIL line; an ordinary failure needs no tag.
 SPECIAL_RAW_STATUSES = ("timeout", "build-failed", "package-failed", "incomplete", "file-failed", "crashed",
                         "initial-run")
@@ -144,22 +144,26 @@ def failure_groups(failures):
     return groups
 
 
-def _base_name(path):
-    return re.split(r"[\\/]", path)[-1]
+def same_file(said, path):
+    """Whether the path a message starts with (`said`) names the report's file (`path`): the same path; its tail at a
+    directory's edge (a tool's short name, as Go's `x_test.go`); or an absolute path that ends in it (the snapshot's
+    place on the VM). A file of the same name in another directory is another file."""
+    said, path = (p.replace("\\", "/") for p in (said, path))
+    said, path = (p[2:] if p.startswith("./") else p for p in (said, path))
+    return said == path or path.endswith("/" + said) or (said.startswith("/") and said.endswith("/" + path))
 
 
 def failure_text(test):
     """A failed test as its FAIL line names it: `<name>[ [<raw status>]][ at <file>:<line>][: <first message line>]`.
-    The place is the model's (`filePath`, `line`); a first line that starts with the same place (the file's name, the
-    line, a column) leaves it there, so it is not said twice and its column is kept."""
+    The place is the model's (`filePath`, `line`); a first line that starts with the same place (the same file, the
+    line, a column: same_file) leaves it there, so it is not said twice and its column is kept."""
     reason = _first_line(test.get("message"))
     tag = " [%s]" % test["rawStatus"] if test.get("rawStatus") in SPECIAL_RAW_STATUSES else ""
     place = ""
     if test.get("filePath") and test.get("line"):
         place = "%s:%s" % (test["filePath"], test["line"])
         match = REASON_PLACE_RE.match(reason)
-        if match and _base_name(match.group(1)) == _base_name(test["filePath"]) and \
-                match.group(2) == str(test["line"]):
+        if match and match.group(2) == str(test["line"]) and same_file(match.group(1), test["filePath"]):
             place += match.group(3)
             # a place alone on the first line (Go's `x_test.go:12:` before a multi-line message): the next line says it
             reason = reason[match.end():].strip() or _first_line(test["message"].split(reason, 1)[1])
