@@ -229,8 +229,8 @@ default without targets, or `--since`) with no changed source file stops at once
 says why (0 mutants generated, or how many were not covered, ignored, did not compile). Before
 a run starts, progon compares its estimate (the same speed as `--split auto`) with
 `timeout_seconds`; a run that will not fit and has two units or more is split as with `--split auto`, said in one
-line (`split into N parts: the estimate exceeds the timeout (...)`); `--no-split` keeps it one run, with a
-warning instead.
+line (`split into N parts: the estimate exceeds the timeout (...)`); in the foreground, Ctrl-C or SIGTERM cancels
+every part as it cancels one run; `--no-split` keeps it one run, with a warning instead.
 
 **Split mutation runs.** `progon <project> <kind> --split N [targets...]` divides
 the mutation targets into N parts and starts one background run per part, each

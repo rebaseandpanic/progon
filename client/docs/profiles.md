@@ -1665,7 +1665,9 @@ Without `--split`, a run that has such an estimate beyond `timeout_seconds` and 
 as `--split auto` would divide it, and says so in one line before it starts: `split into N parts: the estimate
 exceeds the timeout (estimated ... in total, about ... per part); --no-split runs it as one`, with the parts'
 warnings when even the most parts do not fit.
-Its parts are a group like any other, and wait for capacity as the parts of `--split` do. `--split N` decides the
+Its parts are a group like any other, and wait for capacity as the parts of `--split` do. Run in the foreground, it
+stops as the one run it was asked as: Ctrl-C or SIGTERM cancels every part, releases their grants and waits for them
+to end (a wait of `--split` leaves its parts running). `--split N` decides the
 parts itself, and `--no-split` keeps the run whole (it is then only warned about); `--no-split` with `--split` is a
 usage error. A run without an estimate, of one unit, or with `--baseline-without` (which `--split` refuses) stays
 one run.

@@ -27,6 +27,7 @@ import json
 import os
 import re
 import shlex
+import signal
 import stat
 import subprocess
 import sys
@@ -280,11 +281,12 @@ def _check_targets(profile, adapter, selection):
 class _Plan:
     """What `progon <project> <kind>` is going to start: one run, or the parts of a group."""
 
-    def __init__(self, selections, works, grouped, lines):
+    def __init__(self, selections, works, grouped, lines, auto=False):
         self.selections = selections
         self.works = works
         self.grouped = grouped
         self.lines = lines  # what to tell before starting: the split decision, the time warnings
+        self.auto = auto  # split by its estimate, not by --split: stopped, it stops as the one run it was asked as
 
 
 def _units(profile, adapter, selection, options, narrowing, since):
@@ -319,7 +321,9 @@ def _plan(config, profile, adapter, selection, options, narrowing, since):
             count, text = estimate.parts_for(units, rate, profile.timeout_seconds)
             _parts_wait(profile, options)
             line = "split into %d parts: the estimate exceeds the timeout (%s); --no-split runs it as one" % (count, text)
-            return _parts_plan(adapter, profile, selection, units, count, basis, rate, runs, [line])
+            plan = _parts_plan(adapter, profile, selection, units, count, basis, rate, runs, [line])
+            plan.auto = True
+            return plan
         return _Plan([selection], works, False, estimate.warnings(works, rate, runs, profile, ["the run"]))
     if wanted != "auto" and wanted < 2:
         raise UsageError("--split needs at least 2 parts")
@@ -376,7 +380,7 @@ def cmd_run(config, project, kind, args):
     for line in ([mode] if mode else []) + plan.lines:
         _emit(line)
     if plan.grouped:
-        return _run_split(config, profile, adapter, plan.selections, plan.works, options)
+        return _run_split(config, profile, adapter, plan.selections, plan.works, options, stop_cancels=plan.auto)
     selection = plan.selections[0]
     run_dir = orchestrate.prepare(config, profile, adapter, selection, dict(options, work=plan.works[0]))
     run_id = run_dir.name
@@ -389,7 +393,9 @@ def cmd_run(config, project, kind, args):
     return orchestrate.supervise(config, run_dir, _emit, transport=transport)
 
 
-def _run_split(config, profile, adapter, selections, works, options):
+def _run_split(config, profile, adapter, selections, works, options, stop_cancels=False):
+    """The parts of a group started in the background; without --background, waited for. `stop_cancels` (a run split
+    by its estimate, not by --split): SIGINT or SIGTERM of the wait cancels every part, as it cancels a run of one."""
     from . import group
     group_dir = group.create(config, profile, adapter, selections, options, works)
     info = group.load(group_dir)
@@ -400,7 +406,7 @@ def _run_split(config, profile, adapter, selections, works, options):
     if options.get("background"):
         _emit("progress: progon status %s; result: progon wait %s" % (group_id, group_id))
         return 0
-    return _wait_group(config, group_dir)
+    return _wait_group(config, group_dir, stop_cancels=stop_cancels)
 
 
 def cmd_check(config, project, kind, args):
@@ -1026,13 +1032,24 @@ def _unknown_part_tail(config, info, parts):
     return acceptance.unfinished_lines(decision, acceptance.observed_parts(parts))
 
 
-def _wait_group(config, group_dir):
-    """Block until every part has ended: a line per part as it ends, then the combined summary."""
+def _wait_group(config, group_dir, stop_cancels=False):
+    """Block until every part has ended: a line per part as it ends, then the combined summary. A stop (Ctrl-C) leaves
+    the parts running; with `stop_cancels`, SIGINT or SIGTERM cancels every part and the wait goes on until they end."""
     from . import group
     info = group.load(group_dir)
     reported = set()
+    stop = {"requested": False, "done": False}
+    previous = {}
+    if stop_cancels:
+        def on_signal(signum, frame):
+            stop["requested"] = True
+        previous = {sig: signal.signal(sig, on_signal) for sig in (signal.SIGINT, signal.SIGTERM)}
     try:
         while True:
+            if stop["requested"] and not stop["done"]:
+                stop["done"] = True
+                _emit("stopping: every part is cancelled")
+                _cancel_parts(config, info)
             parts = group.parts_of(config, info)
             unknown = [p for p in parts if p.status == "unknown"]
             if unknown:
@@ -1055,6 +1072,27 @@ def _wait_group(config, group_dir):
     except KeyboardInterrupt:
         _emit("the parts keep running: progon wait %s, or progon cancel %s" % (info["group_id"], info["group_id"]))
         raise
+    finally:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
+
+
+def _cancel_parts(config, info):
+    """`cancel` of every part of a group, a line for each; EXIT_INFRASTRUCTURE when a part's supervisor cannot be told
+    apart from another process, else 0."""
+    from . import orchestrate
+    code = 0
+    for part in info["parts"]:
+        part_dir = config.runs_dir / part["run_id"]
+        result = orchestrate.cancel(part_dir)
+        if result == "sent":
+            _emit("cancelling part %d %s; progon stops the runner and releases the grant" % (part["part"], part["run_id"]))
+        elif result == "unknown":
+            _emit("part %d %s: %s" % (part["part"], part["run_id"], _unidentified(part_dir)))
+            code = EXIT_INFRASTRUCTURE
+        else:
+            _emit("part %d %s is not running" % (part["part"], part["run_id"]))
+    return code
 
 
 def _settle_debts(config):
@@ -1229,19 +1267,7 @@ def cmd_cancel(config, args):
     kind, run_dir = _resolve_ref(config, args[0])
     if kind == "group":
         from . import group
-        code = 0
-        for part in group.load(run_dir)["parts"]:
-            part_dir = config.runs_dir / part["run_id"]
-            result = orchestrate.cancel(part_dir)
-            if result == "sent":
-                _emit("cancelling part %d %s; progon stops the runner and releases the grant"
-                      % (part["part"], part["run_id"]))
-            elif result == "unknown":
-                _emit("part %d %s: %s" % (part["part"], part["run_id"], _unidentified(part_dir)))
-                code = EXIT_INFRASTRUCTURE
-            else:
-                _emit("part %d %s is not running" % (part["part"], part["run_id"]))
-        return code
+        return _cancel_parts(config, group.load(run_dir))
     result = orchestrate.cancel(run_dir)
     if result == "unknown":
         _emit("run %s: %s" % (run_dir.name, _unidentified(run_dir)))

@@ -162,6 +162,7 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(sorted(w["weight"] for w in plan.works), [100, 100, 200])
         self.assertEqual(plan.lines, ["split into 3 parts: the estimate exceeds the timeout (estimated 3h 20m in total, "
                                       "about 1h 07m per part); --no-split runs it as one"])
+        self.assertTrue(plan.auto)  # stopped, it stops as one run
         # the parts start together: they wait for capacity as the parts of --split do
         self.assertEqual(self.profile.quota_wait_seconds, cli.SPLIT_QUOTA_WAIT)
 
@@ -190,6 +191,7 @@ class PlanTest(unittest.TestCase):
         record(self.runs, "old", 100, 3000, basis="default")
         plan = self.plan("--split", "2")
         self.assertEqual(len(plan.selections), 2)
+        self.assertFalse(plan.auto)
         self.assertFalse([line for line in plan.lines if line.startswith("split into")])
 
     def test_a_single_unit_or_a_baseline_without_patch_is_not_split(self):

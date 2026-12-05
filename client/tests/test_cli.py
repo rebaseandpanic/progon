@@ -14,6 +14,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -182,6 +183,76 @@ class LastOfASplitRunTest(unittest.TestCase):
         shutil.rmtree(self.group)
         self.assertEqual(store.resolve(self.config.runs_dir, self.config.groups_dir, "last"),
                          ("run", self.config.runs_dir / "demo-unit-g1-p2"))
+
+
+class StopOfASplitWaitTest(unittest.TestCase):
+    """A run split by its estimate is the one run the user asked for: SIGINT or SIGTERM of its wait cancels every
+    part and the wait goes on until they end; the wait of an explicit --split leaves the parts running."""
+
+    def setUp(self):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root)
+        self.config = Config(root)
+        self.group = self.config.groups_dir / "demo-mutation-g1"
+        self.group.mkdir()
+        rows = [{"part": n, "run_id": "demo-mutation-g1-p%d" % n, "selection_text": "part %d" % n} for n in (1, 2)]
+        (self.group / "group.json").write_text(json.dumps({"group_id": "demo-mutation-g1", "project": "demo",
+                                                           "kind": "mutation", "adapter": "t", "parts": rows,
+                                                           "created": 1}))
+        self.cancelled = []
+
+    def wait(self, stop_cancels, sig):
+        from types import SimpleNamespace
+        from progon import cli
+
+        def parts(config, info):
+            done = len(self.cancelled) == 2
+            return [SimpleNamespace(number=n, run_id="demo-mutation-g1-p%d" % n, status="finished" if done else
+                                    "running", done=done, label="cancelled") for n in (1, 2)]
+
+        def cancel(run_dir):
+            self.cancelled.append(run_dir.name)
+            return "sent"
+
+        def sleep(seconds):
+            if not self.signalled:
+                self.signalled = True
+                os.kill(os.getpid(), sig)
+            elif not self.cancelled:
+                raise AssertionError("the parts were not cancelled after the signal")
+
+        self.signalled = False
+        before = {s: signal.getsignal(s) for s in (signal.SIGINT, signal.SIGTERM)}
+        with mock.patch("progon.group.parts_of", side_effect=parts), \
+                mock.patch("progon.orchestrate.cancel", side_effect=cancel), \
+                mock.patch("progon.group.summary_with_tail", return_value=(["summary"], 3)), \
+                mock.patch.object(cli.time, "sleep", side_effect=sleep), \
+                contextlib.redirect_stdout(io.StringIO()):
+            try:
+                return cli._wait_group(self.config, self.group, stop_cancels=stop_cancels)
+            finally:
+                self.assertEqual({s: signal.getsignal(s) for s in before}, before)  # the handlers given back
+
+    def test_a_stop_of_a_run_split_by_its_estimate_cancels_every_part(self):
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            with self.subTest(signal=sig):
+                self.cancelled = []
+                self.assertEqual(self.wait(True, sig), 3)  # the group's exit once its parts ended
+                self.assertEqual(self.cancelled, ["demo-mutation-g1-p1", "demo-mutation-g1-p2"])
+
+    def test_a_stop_of_an_explicit_split_leaves_the_parts_running(self):
+        with self.assertRaises(KeyboardInterrupt):
+            self.wait(False, signal.SIGINT)
+        self.assertEqual(self.cancelled, [])
+
+    def test_only_a_run_split_by_its_estimate_is_stopped_as_one(self):
+        from progon import cli
+        with mock.patch.object(cli, "_wait_group", return_value=0) as waited, \
+                mock.patch("progon.group.create", return_value=self.group), \
+                contextlib.redirect_stdout(io.StringIO()):
+            for auto in (True, False):
+                cli._run_split(self.config, None, None, [], [], {}, stop_cancels=auto)
+        self.assertEqual([c.kwargs["stop_cancels"] for c in waited.call_args_list], [True, False])
 
 
 GOMUTANTS_SIGTERM = Path(__file__).parent / "fixtures" / "mutation" / "gomutants-sigterm"
