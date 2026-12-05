@@ -421,41 +421,63 @@ class NewRunIdTest(unittest.TestCase):
         self.assertEqual(store.resolve(config.runs_dir, config.groups_dir, group.name), ("group", group))
         self.assertEqual(store.resolve(config.runs_dir, config.groups_dir, run_dir.name), ("run", run_dir))
 
-    @unittest.skipUnless(shutil.which("git"), "git is not installed in this environment")
-    def test_two_runs_that_draw_one_free_id_at_once_both_get_a_directory_of_their_own(self):
-        # both draw d0d6 before either makes its directory (a barrier between the draw and the mkdir): one makes it,
-        # the other's mkdir finds it and that one draws its second token
-        config, profile, adapter, selection = self.project()
-        barrier = threading.Barrier(2, timeout=60)
-        tokens = {"one": iter(["d0d6", "aaaa"]), "two": iter(["d0d6", "bbbb"])}
+    def race(self, work):
+        """Runs work[name]() in a thread per name, each drawing `d0d6` then its own token: the two `mkdir` of `d0d6`
+        start together (a barrier in mkdir, before the real one), so a check before a mkdir that does not claim the
+        id sees nothing in either. Returns ({name: result}, [errors])."""
+        barrier = threading.Barrier(len(work), timeout=30)
+        tokens = {name: iter(["d0d6", "%s" % (name[0] * 4)]) for name in work}
+        real = Path.mkdir
 
-        def token(_):
-            value = next(tokens[threading.current_thread().name])
-            if value == "d0d6":
-                barrier.wait()
-            return value
+        def mkdir(path, *args, **kwargs):
+            if path.name == self.ID % "d0d6":
+                try:
+                    barrier.wait()
+                except threading.BrokenBarrierError:
+                    pass  # only one got here: nothing to race
+            return real(path, *args, **kwargs)
 
         made, errors = {}, []
 
-        def prepare():
+        def run(name):
             try:
-                made[threading.current_thread().name] = orchestrate.prepare(config, profile, adapter, selection, {})
+                made[name] = work[name]()
             except BaseException as exc:  # noqa: BLE001 - reported by the test
                 errors.append(exc)
 
-        with self.draws(token):
-            threads = [threading.Thread(target=prepare, name=name) for name in tokens]
+        with self.draws(lambda _: next(tokens[threading.current_thread().name])), \
+                mock.patch("pathlib.Path.mkdir", mkdir):
+            threads = [threading.Thread(target=run, args=(name,), name=name) for name in work]
             for thread in threads:
                 thread.start()
             for thread in threads:
                 thread.join(120)
+        return made, errors
+
+    @unittest.skipUnless(shutil.which("git"), "git is not installed in this environment")
+    def test_two_runs_that_draw_one_free_id_at_once_both_get_a_directory_of_their_own(self):
+        config, profile, adapter, selection = self.project()
+        made, errors = self.race({name: lambda: orchestrate.prepare(config, profile, adapter, selection, {})
+                                  for name in ("aaaa", "bbbb")})
         self.assertEqual(errors, [])
         ids = {path.name for path in made.values()}
         self.assertEqual(len(ids), 2)
-        self.assertIn(self.ID % "d0d6", ids)
-        self.assertIn((ids - {self.ID % "d0d6"}).pop(), (self.ID % "aaaa", self.ID % "bbbb"))
+        self.assertLessEqual(ids, {self.ID % t for t in ("d0d6", "aaaa", "bbbb")})
         for path in made.values():
             self.assertEqual(store.read_json(path / "plan.json")["run_id"], path.name)
+
+    def test_a_run_and_a_group_that_draw_one_free_id_at_once_get_two(self):
+        runs, groups = self.home / "runs", self.home / "groups"
+        made, errors = self.race({
+            "run": lambda: store.create_new_run_dir(runs, groups, "demo", "unit"),
+            "group": lambda: store.create_new_dir(groups, runs, "demo", "unit")})
+        self.assertEqual(errors, [])
+        (run_id, run_dir), (group_id, group_dir) = made["run"], made["group"]
+        self.assertNotEqual(run_id, group_id)
+        self.assertEqual((run_dir, group_dir), (runs / run_id, groups / group_id))
+        self.assertEqual({p.name for p in runs.iterdir()} & {p.name for p in groups.iterdir()}, set())
+        self.assertEqual(sorted(p.name for p in runs.iterdir()), [run_id])
+        self.assertEqual(sorted(p.name for p in groups.iterdir()), [group_id])
 
     @unittest.skipUnless(shutil.which("git"), "git is not installed in this environment")
     def test_a_part_whose_given_id_is_taken_fails_and_leaves_the_part_there(self):
