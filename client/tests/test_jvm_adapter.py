@@ -896,7 +896,10 @@ class FragmentTest(unittest.TestCase):
 log="$PROGON_TOOL_LOG"
 { printf 'call %%s\\n' "$0"; for a in "$@"; do printf 'arg %%s\\n' "$a"; done
   printf 'gradle-home %%s\\nmaven-home %%s\\ntasks %%s\\nmaven-args %%s\\n' "${GRADLE_USER_HOME:-}" "${MAVEN_USER_HOME:-}" \\
-    "${PROGON_TASKS_FILE:-}" "${MAVEN_ARGS:-}"; } >> "$log"
+    "${PROGON_TASKS_FILE:-}" "${MAVEN_ARGS:-}"
+  printf 'java-tool-options %%s\nmaven-opts %%s\n' "${JAVA_TOOL_OPTIONS-unset}" "${MAVEN_OPTS-unset}"; } >> "$log"
+# a JVM that JAVA_TOOL_OPTIONS reaches notes it on stderr first
+[ -z "${JAVA_TOOL_OPTIONS:-}" ] || printf 'Picked up JAVA_TOOL_OPTIONS: %%s\n' "$JAVA_TOOL_OPTIONS" >&2
 cache=
 for a in "$@"; do case "$a" in -Dmaven.repo.local=*) cache="${a#-Dmaven.repo.local=}";; esac; done
 [ -n "$cache" ] || cache="${GRADLE_USER_HOME:-$HOME/.gradle}"
@@ -922,7 +925,7 @@ exit "${PROGON_TOOL_EXIT:-0}"
         self.addCleanup(shutil.rmtree, self.home)
 
     def run_fragment(self, build, options=None, wrapper=None, selection=None, tool_exit=0, unreadable=False,
-                     before=None):
+                     before=None, env_extra=None):
         work = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, work)
         (work / "bin").mkdir()
@@ -959,6 +962,9 @@ exit "${PROGON_TOOL_EXIT:-0}"
                    HOME=str(self.home), PROGON_TOOL_EXIT=str(tool_exit), **adapter.environment(profile, ctx))
         if unreadable:
             env["PROGON_TOOL_UNREADABLE"] = "1"
+        for name in ("JAVA_TOOL_OPTIONS", "MAVEN_OPTS", "PROGON_NETWORK_IPV6"):
+            env.pop(name, None)
+        env.update(env_extra or {})
         if before:
             before(repo)
         subprocess.run(["sh", "-c", script], cwd=str(repo), env=env, check=True)
@@ -994,6 +1000,21 @@ exit "${PROGON_TOOL_EXIT:-0}"
         self.assertIn("progon: build tool ./gradlew", run.stream.splitlines())
         # every report the run wrote, wherever; none of an earlier run, no file that is not a report
         self.assertEqual(sorted(run.copied), self.FRESH["gradle"])
+
+    def test_gradle_s_own_jvm_prefers_ipv6_on_such_a_network_only(self):
+        # the adapter's real fragment: the build gets the word once after the profile's value; without the server's
+        # variable (a network without IPv6, a server before it) the value is the profile's
+        option = "-Djava.net.preferIPv6Addresses=true"
+        for network, expected in (("1", "-Xss2m " + option), (None, "-Xss2m")):
+            with self.subTest(network=network):
+                env = {"JAVA_TOOL_OPTIONS": "-Xss2m"}
+                if network:
+                    env["PROGON_NETWORK_IPV6"] = network
+                run = self.run_fragment("gradle", wrapper="exec", env_extra=env)
+                self.assertEqual((run.fields["java-tool-options"], run.fields["maven-opts"]), (expected, "unset"))
+                # the JVM's note in the stream changes neither the reports read nor the failed lines
+                self.assertIn("Picked up JAVA_TOOL_OPTIONS: " + expected, run.stream)
+                self.assertEqual((sorted(run.copied), run.failed), (self.FRESH["gradle"], ""))
 
     def test_gradle_tasks_of_the_profile_and_no_narrowing(self):
         run = self.run_fragment("gradle", {"tasks": ["test", "integrationTest"]})
