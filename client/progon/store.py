@@ -163,10 +163,21 @@ def previous_run(runs_dir, run_dir, predicate):
 def resolve(runs_dir, groups_dir, ref):
     """("run", directory) or ("group", directory) for `last` (the last run), an id, or a unique prefix.
 
-    A prefix that matches a group also matches its parts; it names the group.
+    A prefix that matches a group also matches its parts; it names the group. `last` that is a part of a group still
+    there names its group: the run that was started is the group, whichever part was made last.
     """
     if ref == "last":
-        return "run", resolve_run(runs_dir, ref)
+        run_dir = resolve_run(runs_dir, ref)
+        try:
+            plan = read_json(run_dir / "plan.json")
+        except (OSError, ValueError):
+            plan = None
+        info = plan.get("group") if isinstance(plan, dict) else None
+        if isinstance(info, dict) and isinstance(info.get("id"), str) and info["id"] and "/" not in info["id"]:
+            directory = Path(groups_dir) / info["id"]
+            if (directory / "group.json").is_file():
+                return "group", directory
+        return "run", run_dir
     runs_dir, groups_dir = Path(runs_dir), Path(groups_dir)
     runs = [p for p in runs_dir.iterdir() if (p / "plan.json").is_file()] if runs_dir.is_dir() else []
     groups = [p for p in groups_dir.iterdir() if (p / "group.json").is_file()] if groups_dir.is_dir() else []

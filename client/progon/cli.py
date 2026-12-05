@@ -18,7 +18,8 @@
     progon help [start | setup | profiles | configuration | adapters]   # the documentation; `progon help start` first
     progon <command> --help | -h, progon help <command>                 # one command's arguments
 
-<run> is a run id, a unique prefix of one, or `last`; <group> is the id of a split run, or a unique prefix.
+<run> is a run id, a unique prefix of one, or `last` (a split run's group when the last run is one of its parts);
+<group> is the id of a split run, or a unique prefix.
 Several runs: start each with --background, then `progon wait <run> <run>...` once; no polling loops.
 """
 

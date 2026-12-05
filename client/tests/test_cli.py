@@ -143,6 +143,47 @@ class ListAndWaitTest(unittest.TestCase):
         self.assertEqual(self.output(cmd_wait, ["--all"]), (0, ["no run is going"]))
 
 
+class LastOfASplitRunTest(unittest.TestCase):
+    """`last` after a run split into parts (by `--split` or by its estimate): the group, not its last part."""
+
+    def setUp(self):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root)
+        self.config = Config(root)
+        green = [model.new_test("TestA", model.PASSED, ["p"])]
+        red = [model.new_test("TestB", model.FAILED, ["p"])]
+        older = finished_run(self.config, "demo-unit-0", "unit", 0, green, 5, "vm1")
+        os.utime(older / "plan.json", (time.time() - 300, time.time() - 300))
+        rows = []
+        # part 1 failed, part 2 (made last) green
+        for number, (code, tests) in enumerate(((1, red), (0, green)), 1):
+            run_id = "demo-unit-g1-p%d" % number
+            run_dir = finished_run(self.config, run_id, "unit", code, tests, 10, "vm1")
+            plan = json.loads((run_dir / "plan.json").read_text())
+            plan.update(project="demo", group={"id": "demo-unit-g1", "part": number, "parts": 2})
+            (run_dir / "plan.json").write_text(json.dumps(plan))
+            os.utime(run_dir / "plan.json", (time.time() - 100 + number, time.time() - 100 + number))
+            rows.append({"part": number, "run_id": run_id, "selection_text": "part %d" % number})
+        self.group = self.config.groups_dir / "demo-unit-g1"
+        self.group.mkdir()
+        (self.group / "group.json").write_text(json.dumps({"group_id": "demo-unit-g1", "project": "demo",
+                                                           "kind": "unit", "adapter": "go", "parts": rows,
+                                                           "created": time.time() - 100}))
+
+    def test_last_names_the_group_and_its_wait_is_the_worst_part(self):
+        self.assertEqual(store.resolve(self.config.runs_dir, self.config.groups_dir, "last"), ("group", self.group))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(cmd_wait(self.config, ["last"]), 1)  # the failed part 1, though part 2 is green
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(cmd_wait(self.config, ["demo-unit-g1-p2"]), 0)  # a part named is the part alone
+
+    def test_last_without_its_group_is_the_run(self):
+        shutil.rmtree(self.group)
+        self.assertEqual(store.resolve(self.config.runs_dir, self.config.groups_dir, "last"),
+                         ("run", self.config.runs_dir / "demo-unit-g1-p2"))
+
+
 GOMUTANTS_SIGTERM = Path(__file__).parent / "fixtures" / "mutation" / "gomutants-sigterm"
 
 
