@@ -269,19 +269,20 @@ class OwnerSourceTest(OwnerCase):
     """Р-1, ИНВ-3, US-4: which source gives the owner, and that a source not taken is not looked at."""
 
     def test_an_explicit_owner_is_taken_as_it_is_and_nothing_else_is_read(self):
-        env = {"PROGON_OWNER": "explicit", "CLAUDE_CODE_SESSION_ID": "p75valgood", "P75_BAD": "p75val/bad"}
+        explicit = " Mixed Case Owner "  # neither trimmed nor lower-cased
+        env = {"PROGON_OWNER": explicit, "CLAUDE_CODE_SESSION_ID": "p75valgood", "P75_BAD": "p75val/bad"}
         # Straight into the function: run.owner is unusable and the base would fail, yet neither is looked at.
         recorder = RecordingEnvironment(env)
         base = mock.Mock(side_effect=KeyError("no user"))
-        self.assertEqual(compose_owner("explicit", "-bad", "f.toml", ["P75_BAD"], base=base, environ=recorder),
-                         ("explicit", []))
+        self.assertEqual(compose_owner(explicit, "-bad", "f.toml", ["P75_BAD"], base=base, environ=recorder),
+                         (" Mixed Case Owner ", []))
         base.assert_not_called()
         self.assert_identity_unread(recorder, ["P75_BAD"])
         # The same through load_config and os.environ.
         self.write_run('owner = "-bad"\nowner_env = ["P75_BAD"]\n')
         with self.environment(env, user=KeyError("no user")) as recorder:
             config = load_config()
-            self.assertEqual((config.owner, config.owner_warnings), ("explicit", []))
+            self.assertEqual((config.owner, config.owner_warnings), (" Mixed Case Owner ", []))
         self.assert_identity_unread(recorder, ["P75_BAD"])
 
     def test_an_empty_explicit_owner_is_as_if_unset(self):
