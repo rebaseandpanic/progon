@@ -240,6 +240,14 @@ def keep(results, adapter_name, meta):
     return target if _real_directory(target) else None
 
 
+def shown(text):
+    """A name the run chose, for a line of the summary: a character that is not printable (a newline, an escape that
+    would drive the terminal, a byte that was not UTF-8) is written as its escape, and so is a backslash, so the line
+    stays one line and says which name it was. report.json keeps the name as it is."""
+    return "".join(c if c.isprintable() and c != "\\" else
+                   c.encode("unicode_escape", "backslashreplace").decode("ascii") for c in str(text))
+
+
 def summary_lines(meta):
     """The summary's lines on the declared files: where they are and the first few, what is missing and why."""
     if not meta:
@@ -254,17 +262,17 @@ def summary_lines(meta):
         for entry in (meta.get("files") or [])[:SHOWN]:
             note = [n for n, on in (("as in the snapshot", entry.get("snapshot")),
                                     ("changed while read", entry.get("changed"))) if on]
-            names.append(entry["path"] + (" (%s)" % ", ".join(note) if note else ""))
+            names.append(shown(entry["path"]) + (" (%s)" % ", ".join(note) if note else ""))
         more = " +%d more" % (total - len(names)) if total > len(names) else ""
-        lines.append("files: %d in %s: %s%s" % (total, meta.get("dir"), ", ".join(names), more))
+        lines.append("files: %d in %s: %s%s" % (total, shown(meta.get("dir")), ", ".join(names), more))
     if meta.get("not_placed"):
         lines.append("files %s: %s" % ("elsewhere" if meta.get("dir") else "not placed", meta["not_placed"]))
     if meta.get("incomplete"):
         skipped = meta.get("skipped") or []
-        named = ", ".join("%s (%s)" % (e["path"], e["reason"]) for e in skipped[:SHOWN])
+        named = ", ".join("%s (%s)" % (shown(e["path"]), shown(e["reason"])) for e in skipped[:SHOWN])
         if len(skipped) > SHOWN:
             named += " +%d more" % (len(skipped) - SHOWN)
-        lines.append("files incomplete: %s%s" % (meta["incomplete"], ": " + named if named else ""))
+        lines.append("files incomplete: %s%s" % (shown(meta["incomplete"]), ": " + named if named else ""))
     if meta.get("unmatched"):
         lines.append("files: %d pattern(s) matched nothing: %s" % (len(meta["unmatched"]), ", ".join(meta["unmatched"])))
     return lines

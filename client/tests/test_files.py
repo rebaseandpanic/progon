@@ -121,6 +121,16 @@ class ProfileKeyTest(unittest.TestCase):
                     self.load(files)
 
 
+class SummaryNamesTest(unittest.TestCase):
+    def test_a_name_with_a_control_character_stays_on_its_line_and_says_which_it_was(self):
+        meta = files.new_meta(["logs/*"])
+        meta.update(total=1, dir="/runs/r/results/go/files", files=[{"path": "logs/a\nfiles: 9 in /etc\x1b[2J.log"}],
+                    incomplete="1 file skipped", skipped=[{"path": "logs/b\\x\r.log", "reason": "symlink"}])
+        lines = files.summary_lines(meta)
+        self.assertEqual(lines, ["files: 1 in /runs/r/results/go/files: logs/a\\nfiles: 9 in /etc\\x1b[2J.log",
+                                 "files incomplete: 1 file skipped: logs/b\\\\x\\r.log (symlink)"])
+
+
 class FilesFlowCase(RunFlowCase):
     def setUp(self):
         super().setUp()
