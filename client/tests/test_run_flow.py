@@ -976,9 +976,15 @@ class OwnerKeptForTheRunTest(OwnerOnTheWireCase):
             "acquire": [SILENT, SILENT, ok(grant_id="g-orphan", token="tok-O", replayed=True)],
             "release": ok(state="released")})
         self.assertEqual(self.supervise(run_dir, fake), EXIT_GREEN)
-        self.assertEqual([command for host, command in fake.calls if host == "u@h1"],
-                         ["status", "acquire", "acquire", "acquire", "release"])
-        self.assertEqual([command for host, command in fake.calls if host == "u@h2"].count("acquire"), 1)
+        # two silent acquires on vm1, the grant on vm2, then the repeat on vm1 that names the grant vm1 made; status
+        # and the other calls may come in between
+        acquires = [(index, host) for index, (host, command, _, _) in enumerate(fake.records) if command == "acquire"]
+        self.assertEqual([host for _, host in acquires], ["u@h1", "u@h1", "u@h2", "u@h1"])
+        repeat = acquires[-1][0]
+        release = next((argv for host, command, argv, _ in fake.records[repeat + 1:]
+                        if host == "u@h1" and command == "release"), None)
+        self.assertIsNotNone(release, "no release on vm1 after the repeat")
+        self.assertEqual(release[release.index("--grant") + 1], "g-orphan")
         self.assertEqual(self.owners(fake, "acquire", "u@h1"), [self.OWNER] * 3)
         self.assertEqual(self.owners(fake, "acquire", "u@h2"), [self.OWNER])
         self.assertEqual(self.owners(fake, "status"), [self.OWNER] * 2)
