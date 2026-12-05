@@ -2494,7 +2494,10 @@ class ShowFormsKeepTheirFieldsTest(SummaryTailCase):
         shown = [whole, tests] + [self.document("demo-a", view) for view in
                                   ("--failed", "--infra", "--skipped", "--timeouts", "--errors")]
         self.assertFalse([d for d in shown + [status] if has_key(d, "acceptance")])
-        self.assertFalse([d for d in shown if has_key(d, "owner")])
+        # the survivors of the run, and of a later run compared with it: both runs keep an owner
+        store.update_state(self.run_of("demo-b", [self.mutant(1), self.mutant(5)]), owner=self.OWNER)
+        survivors = [self.document("demo-a", "--survived"), self.document("demo-b", "--survived", "--new")]
+        self.assertFalse([d for d in shown + survivors if has_key(d, "owner")])
 
     def test_the_entries_of_accepted_json_field_by_field(self):
         self.add_run("demo-k", [self.mutant(1, "Killed")])  # finished after the entry's date: its mark
@@ -2562,7 +2565,8 @@ class ShowFormsKeepTheirFieldsTest(SummaryTailCase):
             self.assertEqual(document["mutants"][0]["fingerprint"], self.mutant(number)["fingerprint"], view)
             views.append(document)
         self.assertFalse([d for d in [whole, infra] + views if has_key(d, "acceptance")])
-        self.assertFalse([d for d in [whole, infra] + views if has_key(d, "owner")])
+        survived = self.document("demo-f", "--survived")
+        self.assertFalse([d for d in [whole, infra, survived] + views if has_key(d, "owner")])
 
     def test_the_forms_of_a_group_and_the_live_forms(self):
         self.group("demo-g", [("finished", [self.mutant(1), self.mutant(2, "Timeout")]), ("running", [])])
@@ -2591,7 +2595,8 @@ class ShowFormsKeepTheirFieldsTest(SummaryTailCase):
         self.assertEqual(set(group), self.VIEW_KEYS | {"group_id", "parts", "warnings"})
         self.assertEqual(group["warnings"], [hidden])
         self.assertFalse([d for d in (live, group) if has_key(d, "acceptance")])
-        self.assertFalse([d for d in (failed, timeouts, live, group) if has_key(d, "owner")])
+        running = [self.document("demo-g-p2", view) for view in ("--failed", "--infra")]  # the running part
+        self.assertFalse([d for d in [failed, timeouts, live, group] + running if has_key(d, "owner")])
 
 
 class OwnerOnlyInTheJsonOfStatusTest(SummaryTailCase):
