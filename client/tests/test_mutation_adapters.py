@@ -3649,7 +3649,7 @@ class MutmutTest(unittest.TestCase):
         from progon.cli import cmd_show
         directory = self.workspace()
         survivor, timeout = "calc.core.x_clamp__mutmut_2", "calc.core.x_countdown__mutmut_5"
-        long = "--- calc/core.py\n+++ calc/core.py\n@@ -1,500 +1,500 @@\n" + "".join(
+        long = "--- calc/core.py\n+++ calc/core.py\n@@ -1,501 +1,501 @@\n" + "".join(
             "-    v%d = %d\n+    v%d = %d\n" % (i, i, i, i + 1) for i in range(500)) + "-    tail\u2028x\n+    TAIL EDIT\n"
         (directory / "long.diff").write_text("# heading: survived\n" + long, encoding="utf-8")  # U+2028 in a line
         bin_dir = self.fake_cli(directory)
@@ -3657,6 +3657,8 @@ class MutmutTest(unittest.TestCase):
             '#!/bin/sh\n[ "$1" = show ] || exit 2\n'
             'case "$2" in %s|%s) cat "%s" ;; *) cat "%s/$2.diff" ;; esac\n'
             % (survivor, timeout, directory / "long.diff", FIXTURES / "mutmut" / "show"))
+        from progon.summary import diff_changes
+        self.assertEqual(diff_changes(long)[-2:], ["-    tail\u2028x", "+    TAIL EDIT"])  # a hunk's own lines
         located, _ = self.run_helper(directory, FIXTURES / "mutmut" / "results.txt", bin_dir=bin_dir)
         self.assertEqual(located[survivor]["diff"], long)
         report = directory / "results" / "mutmut"
