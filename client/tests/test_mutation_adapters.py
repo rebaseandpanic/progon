@@ -598,9 +598,10 @@ class GomutantsDropStateTest(unittest.TestCase):
 
     def test_each_pending_mutant_s_entry_is_dropped_and_the_others_kept(self):
         from progon.adapters.base import STATE_OK
-        entries = [gm_entry(5, 7, "<", "<="), gm_entry(6, 1, "a", "b"), gm_entry(9, 9, "c", "d")]
+        entries = [gm_entry(5, 7, "<", "<="), gm_entry(6, 1, "a", "b"), gm_entry(9, 9, "c", "d"),
+                   gm_entry(8, 8, "<", "<=")]  # the same edit at another place: another mutant's
         state, document = self.drop({"entries": entries}, [self.pending(5, 7, "<="), self.pending(6, 1, "b")])
-        self.assertEqual((state, document["entries"]), (STATE_OK, [entries[2]]))
+        self.assertEqual((state, document["entries"]), (STATE_OK, entries[2:]))
 
     def test_a_mutant_that_cannot_be_told_from_another_entry_or_has_no_place_keeps_nothing(self):
         from progon.adapters.base import STATE_FAILED
@@ -691,6 +692,26 @@ class GomutantsCollectSourcesTest(GomutantsPartialCase):
         self.assertEqual(self.collect(report, export([]))["completeness"], "complete")
         self.assertEqual(self.collect(report, export(["results/gomutants/gomutants.json"]))["completeness"],
                          "partial")
+        # a report with a reason of its own keeps it, the change follows it
+        mutations[0]["status"] = "WEIRD"
+        (report / "gomutants.json").write_text(json.dumps({"files": [{"mutations": mutations}]}))
+        self.assertEqual(self.collect(report, export(["results/gomutants/gomutants.json"]))["incomplete_reason"],
+                         "1 record(s) of gomutants' report cannot be read; "
+                         "changed while it was read: gomutants/gomutants.json")
+
+    def test_only_the_counter_left_keeps_the_selection_s_note_and_says_why_nothing_was_kept(self):
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        report = directory / "results" / "gomutants"
+        report.mkdir(parents=True)
+        (report / "progon-channel.txt").write_text("disabled: why\n")
+        (directory / "results" / "progon").mkdir()
+        (directory / "results" / "progon" / "mutants.tsv").write_text("3\t9\n")
+        selection = {"targets": [], "lines": {"calc.go": [[1, 2]]}, "line_targets": [["calc.go", "calc.go"]]}
+        mutation = GomutantsAdapter().collect(report, {}, selection)[2]
+        self.assertEqual((mutation["completeness"], mutation["notes"]),
+                         ("counter", ["gomutants: only mutants that start on the selected lines: calc.go (all lines)"]))
+        self.assertIn("not kept on the way (why)", mutation["incomplete_reason"])
 
     def test_r_is_0_only_for_a_run_whose_results_were_kept_on_the_way_without_baseline(self):
         report = self.copy(FIXTURES / "gomutants")
@@ -1709,7 +1730,7 @@ class StrykerJsEventRecordsTest(unittest.TestCase):
         plan = [sjs_planned("1"), sjs_planned("2"), sjs_planned("3", plan="EarlyResult", status="Ignored"),
                 sjs_planned("4"), sjs_planned("5", line=4, column=2),
                 {"plan": "Run", "mutant": {"fileName": "src/a.js", "id": "6", "location": {}}},
-                sjs_planned("7"), sjs_planned("8"),
+                sjs_planned("7"), sjs_planned("8", status="Survived"),  # its status known before its test
                 {"plan": "Run", "mutant": {}}, 5, {"plan": "Run", "mutant": "x"}, sjs_planned("", status="Ignored"),
                 sjs_planned(True), sjs_planned(1.5),
                 {"plan": "Run", "mutant": dict(sjs_planned("10")["mutant"], location={"start": {}, "end": 5})}]
@@ -1718,11 +1739,12 @@ class StrykerJsEventRecordsTest(unittest.TestCase):
             ("onMutantTested", sjs_tested("1", "Killed")), ("onMutantTested", sjs_tested("1", "Killed")),
             ("onMutantTested", sjs_tested("2", "Survived")),
             ("onMutantTested", sjs_tested("2", "Killed", fileName="/work/repo/src/b.js")),  # another file's
+            ("onMutantTested", "{cut"),
             ("onMutantTested", {"status": "Killed"}),  # of no mutant
             ("onMutantTested", sjs_tested("7", "Killed", replacement=5)),  # not of StrykerJS's shape
             ("onMutantTested", sjs_tested("4", "Killed")), ("onMutantTested", sjs_tested("4", "Survived")),
             ("onMutantTested", sjs_tested("x", "Killed")),  # not in the plan
-            ("onMutantTested", '{"id": "5", "status": '), ("onMutantTested", "{cut"),
+            ("onMutantTested", '{"id": "5", "status": '),
             ("onMutantTested", sjs_tested("8", "Pending")),
             (None, ("00015-onAllMutantsTested.json", {}))])  # 00014 is missing
         mutation = self.collect(out, export)
@@ -1770,6 +1792,10 @@ class StrykerJsEventRecordsTest(unittest.TestCase):
                                                        ("onMutantTested", sjs_tested("1", "Killed"))]))
                 self.assertEqual((mutation["unreadable"], mutation["plan_size"], self.found(mutation)),
                                  (1, None, {"1": ("Killed", None)}))
+        # after a dry run's event that cannot be read: each counts
+        mutation = self.collect(*self.run_dir([("onDryRunCompleted", "{cut"),
+                                               ("onMutationTestingPlanReady", {"mutantPlans": 5})]))
+        self.assertEqual(mutation["unreadable"], 2)
 
     def test_without_the_plan_events_settle_the_incremental_records_one_mutant_at_a_time(self):
         out, export = self.run_dir([
@@ -1919,6 +1945,15 @@ class StrykerJsCollectTest(StrykerJsEventsCase):
         self.assertEqual((mutation["completeness"], mutation["unreadable"], mutation["incomplete_reason"]),
                          ("partial", 1, "1 record(s) of the report cannot be read; "
                                         "changed while it was read: stryker-js/mutation.json"))
+
+    def test_a_record_of_the_report_that_cannot_be_read_makes_it_partial(self):
+        out, export = self.run_dir(report=True)
+        document = json.loads((out / "mutation.json").read_text())
+        del document["files"]["src/numbers.js"]["mutants"][0]["status"]
+        (out / "mutation.json").write_text(json.dumps(document))
+        mutation = self.collect(out, export)
+        self.assertEqual((mutation["completeness"], mutation["unreadable"], mutation["incomplete_reason"]),
+                         ("partial", 1, "1 record(s) of the report cannot be read"))
 
     def test_a_report_s_columns_count_utf_16_units(self):
         out, export = self.run_dir(report=True)
@@ -2919,8 +2954,24 @@ class MutmutMetaReadTest(MutmutMetaCase):
                 self.other_meta(export, {self.CLAMP: first})
                 mutation = self.collect(report, export)
                 clamp = next(m for m in mutation["mutants"] if m["id"] == self.CLAMP)
-                self.assertEqual((clamp["status"], clamp["pendingReason"]), ("Pending", "result lost"))
+                # the file of its first record (a.py.meta sorts first)
+                self.assertEqual((clamp["status"], clamp["pendingReason"], clamp["file"], clamp["mutatorName"]),
+                                 ("Pending", "result lost", "calc/a.py", "mutmut"))
                 self.assertEqual((mutation["unbound_signal"], mutation["plan_size"]), (unbound, None))
+
+    def test_a_mutant_mutmut_did_not_check_is_pending_in_its_file(self):
+        def edit(document):
+            self.without_signals(document)
+            document["exit_code_by_key"][self.CLAMP] = None
+        mutation = self.collect(*self.run_dir(edit=edit))
+        clamp = next(m for m in mutation["mutants"] if m["id"] == self.CLAMP)
+        self.assertEqual((clamp["status"], clamp["pendingReason"], clamp["file"], clamp["mutatorName"]),
+                         ("Pending", "result lost", "calc/core.py", "mutmut"))
+
+    def test_a_declared_file_that_did_not_arrive_whole_leaves_the_plan_unknown(self):
+        mutation = self.collect(*self.run_dir(edit=self.without_signals, marker={"skipped": ["repo/elsewhere.txt"]}))
+        self.assertEqual((mutation["completeness"], mutation["plan_size"]), ("partial", None))
+        self.assertIn("1 declared file(s) skipped", mutation["incomplete_reason"])
 
     def test_the_same_code_in_two_files_is_one_record(self):
         report, export = self.run_dir(edit=self.without_signals)
@@ -3238,7 +3289,7 @@ class MutmutResultsCommandTest(unittest.TestCase):
 
     def test_each_redraw_of_the_counter_is_a_line_of_the_stream(self):
         stream = self.run_fragment(0).parent / "stream.log"
-        self.assertEqual(stream.read_text().splitlines(), ["1/2", "2/2"])
+        self.assertEqual(stream.read_bytes().split(b"\n"), [b"1/2", b"2/2", b""])  # splitlines() would split at \r
 
 
 class MutmutTest(unittest.TestCase):
