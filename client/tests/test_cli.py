@@ -800,6 +800,11 @@ class OwnerAfterTheRunTest(unittest.TestCase):
         os.environ["PROGON_OWNER"] = self.OTHER
         for run_dir in parts:
             self.finish_green(run_dir)
+        # both parts over and cleaned up: each shows its owner, by its id and in its row of the group's status
+        for run_dir in parts:
+            self.assertEqual(self.status(run_dir.name)["owner"], self.OWNER)
+        self.assertEqual([(row["run_id"], row["owner"]) for row in self.status(group_dir.name)["parts"]],
+                         [(parts[0].name, self.OWNER), (parts[1].name, self.OWNER)])
         # the second part as an earlier client left it: no owner in its state
         state = store.read_json(parts[1] / "state.json")
         del state["owner"]
