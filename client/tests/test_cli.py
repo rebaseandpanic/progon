@@ -623,6 +623,95 @@ class ShowGroupTest(ShowMutationCase):
         self.assertEqual(([m["id"] for m in document["nothing_to_compare"]], document["compared_with"]), (["x"], None))
 
 
+@unittest.skipUnless(shutil.which("git"), "git is not installed in this environment")
+class OwnerLinesTest(unittest.TestCase):
+    """The identity variables a run's owner leaves out (docs/configuration.md "The run owner"): one line each on
+    stderr, with the name and the reason and never the value, once per command, also with a background run."""
+
+    def setUp(self):
+        from progon import cli, install
+        from progon.config import IDENTITY_VARIABLES
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root)
+        environment = mock.patch.dict(os.environ, {
+            "PROGON_CONFIG": str(self.root / "config.toml"), "PROGON_HOME": str(self.root / "home"),
+            "PROGON_VM_HOSTS": "u@h1,u@h2", "PROGON_VM_ROOT": "/srv/progon"})
+        environment.start()
+        self.addCleanup(environment.stop)
+        for name in ("PROGON_OWNER", "PROGON_ENV_SCRIPT", cli.AUTO_UPDATED, cli.OWNER_WARNED) + \
+                tuple(name for _, name in IDENTITY_VARIABLES):
+            os.environ.pop(name, None)
+        repo = self.root / "repo"
+        repo.mkdir()
+        (repo / "go.mod").write_text("module example.com/demo\n")
+        (repo / "a.go").write_text("package demo\n")
+        for argv in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "A"]):
+            subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                            "-c", "commit.gpgsign=false", *argv], check=True, capture_output=True)
+        self.profile = self.root / "demo.toml"
+        self.profile.write_text('schema = 1\nroot = "repo"\n[defaults]\nadapter = "go"\nimage = "golang:1.27"\n'
+                                '[kind.unit]\n')
+        self.started = []
+        checkout = install.Installation(install.CHECKOUT, "/src/progon")  # no auto-update
+        for patcher in (mock.patch("progon.cli.installation", return_value=checkout),
+                        mock.patch("progon.server.local_transport", return_value=object()),
+                        mock.patch("progon.orchestrate.start_background",
+                                   side_effect=lambda config, run_dir: self.started.append(run_dir))):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def main(self, argv):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = main(argv)
+        return code, out.getvalue(), err.getvalue()
+
+    def background(self, owner_env, environment):
+        """`progon demo unit --background` with the owner's base `team`, `owner_env` and `environment`."""
+        (self.root / "config.toml").write_text('[run]\nowner = "team"\nowner_env = %s\n' % json.dumps(owner_env))
+        os.environ.update(environment)
+        code, out, err = self.main(["demo", "unit", "--background", "--profile", str(self.profile)])
+        self.assertEqual((code, len(self.started)), (0, 1), out + err)
+        return out, err
+
+    @staticmethod
+    def naming(text, name):
+        return [line for line in text.splitlines() if name in line]
+
+    def test_each_variable_left_out_is_one_line_with_its_reason_and_never_its_value(self):
+        # row 22: US-5, SC-006, D11
+        values = {"P75_LONG": "p75long" + "L" * 58, "P75_SLASH": "p75slash/value", "P75_GOOD": "p75good",
+                  "P75_EMPTY": ""}
+        self.assertEqual(len(values["P75_LONG"]), 65)
+        out, err = self.background(["P75_LONG", "P75_SLASH", "P75_GOOD", "P75_EMPTY", "P75_SLASH"], values)
+        for name in ("P75_LONG", "P75_SLASH"):
+            lines = self.naming(err, name)
+            self.assertEqual(len(lines), 1, err)  # P75_SLASH twice in the list: one line
+            self.assertTrue(lines[0].split(name, 1)[1].strip(" :"), lines)  # a reason after the name
+            self.assertEqual(self.naming(out, name), [])
+        self.assertEqual(self.naming(err, "P75_GOOD") + self.naming(err, "P75_EMPTY"), [])
+        for value in (values["P75_LONG"], values["P75_SLASH"], values["P75_GOOD"]):
+            self.assertNotIn(value, out + err)
+        owner = json.loads((self.started[0] / "run.json").read_text())["owner"]
+        self.assertIn("P75_GOOD=p75good", owner)
+        for name in ("P75_LONG", "P75_SLASH", "P75_EMPTY"):
+            self.assertNotIn(name, owner)
+
+    def test_a_background_run_says_its_lines_and_its_supervisor_none(self):
+        # row 26: SC-006, R-7
+        from tests.test_run_flow import Clock, FakeServer, default_replies, fail, ok
+        _, err = self.background(["P75_A"], {"P75_A": "p75a/bad"})
+        self.assertEqual(len(self.naming(err, "P75_A")), 1, err)
+        replies = dict(default_replies(), hello=ok(server_version="0.4.6", protocol=1),
+                       acquire=fail("invalid_arguments", 2))
+        fake = FakeServer(Clock(), replies)
+        with mock.patch("progon.server.SshTransport", return_value=fake):
+            _, out, err = self.main(["_supervise", str(self.started[0])])
+        self.assertIn("status", fake.commands())  # the supervisor went as far as its requests
+        self.assertIn("acquire", fake.commands())
+        self.assertEqual(self.naming(out + err, "P75_A"), [])
+
+
 TRACEBACK_ENV = "PROGON_TRACEBACK"  # documented in docs/configuration.md
 
 

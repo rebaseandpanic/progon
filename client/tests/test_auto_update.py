@@ -6,14 +6,15 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from progon import cli, install
-from progon.config import Config
+from progon import cli, debts, install, model, orchestrate
+from progon.config import IDENTITY_VARIABLES, Config
 from progon.errors import EXIT_USAGE, ProgonError, UsageError
 from tests.test_update import FakeCopy, make_pyz
 
@@ -51,6 +52,51 @@ class FakeVms(FakeCopy):
         return self.replies[host]
 
 
+class ReleasingVms(FakeVms):
+    """FakeVms whose VMs also release any grant asked: `released` lists the grant ids."""
+
+    def __init__(self, replies, sources=None):
+        super().__init__(replies, sources)
+        self.released = []
+
+    def run(self, host, argv, stdin=None, stdout=None, timeout=60, interrupt=None):
+        if argv[2] != "release":
+            return super().run(host, argv, stdin, stdout, timeout, interrupt)
+        self.commands.append((host, "release"))
+        self.released.append(argv[argv.index("--grant") + 1])
+        return 0, json.dumps({"ok": True, "state": "released"}).encode(), b""
+
+
+IDENTITY = tuple(name for _, name in IDENTITY_VARIABLES)
+BAD_SESSION = "p75session/bad"  # a value of an agent's session variable the owner leaves out: it has a `/`
+
+
+class ReadNames(dict):
+    """An environment that notes each name looked up in it (`get`, `[]`, `in`). A copy of the whole (`dict(env)`,
+    the environment of ssh) looks up no name."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.read = []
+
+    def __getitem__(self, name):
+        self.read.append(name)
+        return super().__getitem__(name)
+
+    def get(self, name, default=None):
+        self.read.append(name)
+        return super().get(name, default)
+
+    def __contains__(self, name):
+        self.read.append(name)
+        return super().__contains__(name)
+
+
+def stop_at_prepare(*args, **kwargs):
+    """In place of orchestrate.prepare: the run stops there with a line on stdout, none on stderr."""
+    raise ProgonError("snapshot", "stopped where the run prepares")
+
+
 class AutoUpdateTest(unittest.TestCase):
     def setUp(self):
         self.directory = Path(tempfile.mkdtemp())
@@ -65,7 +111,7 @@ class AutoUpdateTest(unittest.TestCase):
                         mock.patch.dict(os.environ, clear=False)):
             patcher.start()
             self.addCleanup(patcher.stop)
-        for name in (cli.NO_AUTO_UPDATE, cli.AUTO_UPDATED):
+        for name in (cli.NO_AUTO_UPDATE, cli.AUTO_UPDATED, cli.OWNER_WARNED):
             os.environ.pop(name, None)
 
     def pyz(self, version):
@@ -165,7 +211,7 @@ class PackageAutoUpdateTest(unittest.TestCase):
                         mock.patch("progon.cli.VERSION", OWN), mock.patch.dict(os.environ, clear=False)):
             patcher.start()
             self.addCleanup(patcher.stop)
-        for name in (cli.NO_AUTO_UPDATE, cli.AUTO_UPDATED):
+        for name in (cli.NO_AUTO_UPDATE, cli.AUTO_UPDATED, cli.OWNER_WARNED):
             os.environ.pop(name, None)
 
     def update(self, fake):
@@ -217,12 +263,16 @@ class CommandsTest(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
         (self.directory / "progon").write_bytes(b"old pyz")
-        for name in (cli.NO_AUTO_UPDATE, cli.AUTO_UPDATED, "PROGON_ENV_SCRIPT"):
+        # nothing of the environment the tests run in: an agent's session, a marker of an earlier client
+        for name in (cli.NO_AUTO_UPDATE, cli.AUTO_UPDATED, cli.OWNER_WARNED, "PROGON_ENV_SCRIPT") + IDENTITY:
             os.environ.pop(name, None)
+        self.err = ""
 
     def main(self, argv):
-        with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
+        """`(code, stdout lines)` of the command; what it wrote on stderr is in self.err."""
+        with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:
             code = cli.main(argv)
+        self.err = err.getvalue()
         return code, out.getvalue().splitlines()
 
     def test_a_run_its_local_checks_refuse_asks_no_vm(self):
@@ -322,6 +372,310 @@ class CommandsTest(unittest.TestCase):
             with self.subTest(argv=argv):
                 self.main(argv)
                 self.assertEqual(self.fake.commands, [])
+
+    # The owner of a run (docs/configuration.md "The run owner"): worked out once per command that starts a run,
+    # before any VM; each identity variable it leaves out is one line on stderr for the whole command.
+
+    @contextlib.contextmanager
+    def source(self, env=(), run=None, user="me"):
+        """The owner's sources: `env` added to the environment (PROGON_OWNER unset unless it is there), `run` the
+        body of the [run] table of the config file (None: no file), `user` what getpass answers. Yields the file."""
+        config = Path(os.environ["PROGON_CONFIG"])
+        config.unlink(missing_ok=True)
+        if run is not None:
+            config.write_text("[run]\n" + run)
+        with mock.patch.dict(os.environ, env), mock.patch("getpass.getuser", return_value=user):
+            if "PROGON_OWNER" not in env:
+                os.environ.pop("PROGON_OWNER", None)
+            yield config
+
+    @contextlib.contextmanager
+    def reading(self):
+        """os.environ noting each name a command looks up in it."""
+        environ = ReadNames(os.environ)
+        with mock.patch.object(os, "environ", environ):
+            yield environ
+
+    def unusable_sources(self):
+        """(what the configuration error names, environment, [run] table, getpass's user) of each source the owner can
+        come from, each unusable: it starts with `-`."""
+        return [(("PROGON_OWNER",), {"PROGON_OWNER": "-1"}, None, "me"),
+                (("run.owner in", Path(os.environ["PROGON_CONFIG"]).name), {}, 'owner = "-"\n', "me"),
+                (("<user>@<hostname>",), {}, None, "-x")]
+
+    def said(self, name):
+        """The lines of the last command's stderr that name `name`."""
+        return [line for line in self.err.splitlines() if name in line]
+
+    def assert_said_once(self, name, value):
+        lines = self.said(name)
+        self.assertEqual(len(lines), 1, self.err)
+        self.assertTrue(lines[0].split(name, 1)[1].strip(" :"), lines)  # a reason after the name
+        self.assertNotIn(value, self.err)
+
+    def git_repo(self):
+        """repo/, the profile's root, as a git repository with one commit of a Go module."""
+        repo = self.directory / "repo"
+        repo.mkdir()
+        (repo / "go.mod").write_text("module example.com/demo\n")
+        (repo / "a.go").write_text("package demo\n")
+        for argv in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "A"]):
+            subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                            "-c", "commit.gpgsign=false", *argv], check=True, capture_output=True)
+
+    def finished_run(self, run_id, finished=True):
+        """A run of demo unit in PROGON_HOME: finished green, or one whose supervisor is gone without a result."""
+        run_dir = self.directory / "runs" / run_id
+        run_dir.mkdir(parents=True)
+        (run_dir / "plan.json").write_text(json.dumps({"run_id": run_id, "kind": "unit"}))
+        (run_dir / "state.json").write_text(json.dumps({"status": "finished", "exit": 0, "vm": "vm1"} if finished
+                                                       else {"status": "running"}))
+        if finished:
+            report = model.new_report({"run_id": run_id, "project": "demo", "kind": "unit", "seconds": 3})
+            report["results"]["tests"] = [model.new_test("TestA", model.PASSED, ["p"])]
+            model.write_report(run_dir / "report.json", report)
+            (run_dir / "summary.txt").write_text("progon demo unit: summary of %s\n" % run_id)
+
+    def owe(self, gid):
+        """A release debt in PROGON_HOME: the grant `gid` on vm1, left by an earlier run."""
+        from types import SimpleNamespace
+        srv = SimpleNamespace(label="vm1", host="u@h1", root=ROOT)
+        grant = SimpleNamespace(grant_id=gid, token="tok-1", reply={})
+        debts.Hold.open(self.directory, srv, grant, run_id="demo-unit-1", owner="agent").owe()
+
+    def debts(self):
+        base = debts.directory(self.directory)
+        return sorted(p.name for p in base.glob("*.json")) if base.is_dir() else []
+
+    def test_an_unusable_owner_source_stops_a_run_before_any_vm_without_a_line_of_the_identity(self):
+        # row 17, a run of one: SC-004, US-4, US-5, INV-4
+        (self.directory / "repo").mkdir()
+        self.profile('[kind.unit]\n')
+        os.environ["CLAUDE_CODE_SESSION_ID"] = BAD_SESSION
+        for named, env, run, user in self.unusable_sources():
+            with self.subTest(source=named[0]):
+                self.fake.commands.clear()
+                with self.source(env, run, user), \
+                        mock.patch("progon.orchestrate.prepare", side_effect=AssertionError("prepared")):
+                    code, lines = self.main(["demo", "unit"])
+                self.assertEqual(code, EXIT_USAGE)
+                self.assertEqual(self.fake.commands, [])  # not even the hello of the auto-update
+                self.assertTrue(lines[-1].startswith("configuration error: stage=config "), lines)
+                for part in named:
+                    self.assertIn(part, lines[-1])
+                self.assertEqual(self.said("CLAUDE_CODE_SESSION_ID"), [])
+        # the control on the same doubles: a usable source asks the VMs, and the run goes on to its preparation
+        with self.source(run='owner = "team"\n'), \
+                mock.patch("progon.orchestrate.prepare", side_effect=stop_at_prepare) as prepare:
+            self.main(["demo", "unit"])
+        self.assertEqual([c for _, c in self.fake.commands], ["hello", "hello"])
+        prepare.assert_called_once()
+
+    def test_an_owner_env_of_the_wrong_form_is_refused_by_any_command_before_any_vm(self):
+        # row 18: SC-005
+        (self.directory / "repo").mkdir()
+        self.profile('[kind.unit]\n')
+        with self.source(run='owner_env = ["claude"]\n') as config:
+            with mock.patch("progon.orchestrate.prepare", side_effect=AssertionError("prepared")):
+                code, lines = self.main(["demo", "unit"])
+            self.assertEqual((code, self.fake.commands), (EXIT_USAGE, []))
+            for part in (config.name, "run.owner_env"):
+                self.assertIn(part, "\n".join(lines) + self.err)
+            code, lines = self.main(["status", "last"])
+            self.assertEqual(code, EXIT_USAGE)
+            self.assertIn("run.owner_env", "\n".join(lines) + self.err)
+        with self.source(run='owner_env = ["P75_OK"]\n'), \
+                mock.patch("progon.orchestrate.prepare", side_effect=stop_at_prepare) as prepare:
+            self.main(["demo", "unit"])
+        self.assertEqual([c for _, c in self.fake.commands], ["hello", "hello"])
+        prepare.assert_called_once()
+
+    def test_commands_that_send_no_owner_work_with_an_unusable_source_and_read_no_identity(self):
+        # row 19: US-4, R-7, SC-004, SC-006
+        (self.directory / "repo").mkdir()
+        self.profile('[kind.unit]\n')
+        self.finished_run("demo-unit-1")
+        self.finished_run("demo-unit-2", finished=False)
+        newest = self.directory / "new.pyz"
+        make_pyz(newest, "99.0.0+aaa1111")
+        vms = ReleasingVms(self.fake.replies, {"u@h1": newest})
+        os.environ["CLAUDE_CODE_SESSION_ID"] = BAD_SESSION
+        commands = {  # command: (argv, exit code, a text of its own result)
+            "status": (["status", "--json", "demo-unit-1"], 0, '"demo-unit-1"'),
+            "list": (["list"], 0, "demo-unit-1"),
+            "wait": (["wait", "demo-unit-1"], 0, "progon demo unit: summary of demo-unit-1"),
+            "show": (["show", "demo-unit-1"], None, "progon demo unit"),
+            "cancel": (["cancel", "demo-unit-1"], 0, "run demo-unit-1 is not running"),
+            "check": (["check", "demo", "unit"], 0, None),
+            "update": (["update"], 0, "updated "),
+            "accept": (["accept", "demo-unit-2", "x1", "--reason", "r"], EXIT_USAGE, None),
+        }
+        with mock.patch("progon.server.SshTransport", return_value=vms):
+            for named, env, run, user in self.unusable_sources():
+                for name, (argv, code, text) in commands.items():
+                    with self.subTest(source=named[0], command=name):
+                        self.owe("g-1")
+                        (self.directory / "progon").write_bytes(b"old pyz")
+                        vms.released.clear()
+                        with self.source(env, run, user), self.reading() as environ:
+                            got, lines = self.main(argv)
+                        output = "\n".join(lines)
+                        if code is None:
+                            self.assertNotEqual(got, EXIT_USAGE, (output, self.err))
+                        else:
+                            self.assertEqual(got, code, (output, self.err))
+                        self.assertTrue(lines or name == "accept", self.err)
+                        if text:
+                            self.assertIn(text, output)
+                        if name == "status":
+                            json.loads(output)
+                        if name == "update":
+                            self.assertEqual((self.directory / "progon").read_bytes(), newest.read_bytes())
+                        if name == "accept":  # its own refusal, not the owner's
+                            self.assertIn(cli.NOT_FINISHED, self.err)
+                            self.assertNotIn("run owner", output + self.err)
+                        if name in ("status", "list", "wait"):
+                            self.assertIn("released grant g-1", self.err)
+                            self.assertEqual((vms.released, self.debts()), (["g-1"], []))
+                        self.assertEqual(self.said("CLAUDE_CODE_SESSION_ID"), [])
+                        self.assertEqual([n for n in environ.read if n in IDENTITY], [])
+
+    def test_with_progon_owner_a_run_reads_no_identity_and_says_nothing(self):
+        # row 20: SC-002, SC-006, US-5
+        (self.directory / "repo").mkdir()
+        self.profile('[kind.unit]\n')
+        os.environ.update({"CLAUDE_CODE_SESSION_ID": BAD_SESSION, "P75_A": "p75a/bad"})
+        with self.source({"PROGON_OWNER": "agent"}, 'owner_env = ["P75_A"]\n'), self.reading() as environ, \
+                mock.patch("progon.orchestrate.prepare", side_effect=stop_at_prepare) as prepare:
+            self.main(["demo", "unit"])
+        prepare.assert_called_once()
+        self.assertEqual(self.err, "")
+        self.assertEqual([n for n in environ.read if n in IDENTITY + ("P75_A",)], [])
+
+    def test_the_env_script_is_no_source_of_the_identity(self):
+        # row 21: vm.env_script is out of scope
+        (self.directory / "repo").mkdir()
+        self.profile('[kind.unit]\n')
+        script = self.directory / "ssh-env.sh"
+        script.write_text("export CODEX_THREAD_ID=p75envscript\n")
+        owners = []
+
+        def prepare(config, *args, **kwargs):
+            owners.append(config.owner)
+            return stop_at_prepare()
+
+        with self.source(run='owner = "team"\n'), mock.patch.dict(os.environ, {"PROGON_ENV_SCRIPT": str(script)}), \
+                mock.patch("progon.orchestrate.prepare", side_effect=prepare):
+            self.main(["demo", "unit"])
+        self.assertEqual([c for _, c in self.fake.commands], ["hello", "hello"])  # through the env script's ssh
+        self.assertEqual(owners, ["team"])
+
+    def test_a_client_an_older_one_executed_again_says_each_variable_once(self):
+        # row 23: SC-006, D3; an older client sets PROGON_AUTO_UPDATED and no marker of names
+        (self.directory / "repo").mkdir()
+        self.profile('[kind.unit]\n')
+        os.environ.update({cli.AUTO_UPDATED: "99.0.0+aaa1111", "P75_A": "p75a/bad", "P75_B": "p75b/bad"})
+        with self.source(run='owner = "team"\nowner_env = ["P75_A", "P75_B"]\n'), \
+                mock.patch("progon.orchestrate.prepare", side_effect=stop_at_prepare):
+            self.main(["demo", "unit"])
+        self.assert_said_once("P75_A", "p75a/bad")
+        self.assert_said_once("P75_B", "p75b/bad")
+
+    @unittest.skipUnless(shutil.which("git"), "git is not installed in this environment")
+    def test_the_client_an_update_executes_again_says_only_the_names_not_said(self):
+        # row 24: SC-006, R-7, D3 (the marker of names), up to the background run
+        self.git_repo()
+        self.profile('[kind.unit]\n')
+        newest = self.directory / "new.pyz"
+        make_pyz(newest, "99.0.0+aaa1111")
+        self.fake.sources["u@h1"] = newest
+        values = {"P75_Z": "p75z/bad", "P75_A": "p75a/bad", "P75_B": "p75b/bad"}
+        os.environ.update({"P75_Z": values["P75_Z"], "P75_A": values["P75_A"]})
+        executed = []
+        update = cli.auto_update
+
+        def auto_update(config, argv, transport=None, warned=()):
+            return update(config, argv, transport=transport, warned=warned,
+                          execv=lambda *args: executed.append(dict(os.environ)))
+
+        # the first client: the pyz is replaced and executed again
+        with self.source(run='owner = "team"\nowner_env = ["P75_Z", "P75_A"]\n'), \
+                mock.patch.object(cli, "auto_update", side_effect=auto_update), \
+                mock.patch("progon.orchestrate.prepare", side_effect=stop_at_prepare):
+            self.main(["demo", "unit", "--background"])
+        first = self.err
+        self.assertEqual((self.directory / "progon").read_bytes(), newest.read_bytes())
+        self.assertEqual(len(executed), 1)
+        environment = executed[0]
+        self.assertEqual(set(environment[cli.OWNER_WARNED].split(",")), {"P75_Z", "P75_A"})  # names, no value
+        self.assertIn(cli.AUTO_UPDATED, environment)
+        # the client executed again: its environment, the names in the other order, and a new variable left out
+        os.environ.clear()
+        os.environ.update(environment)
+        os.environ["P75_B"] = values["P75_B"]
+        popen = []
+
+        def record_popen(argv, **kwargs):
+            popen.append(kwargs["env"])
+            from types import SimpleNamespace
+            return SimpleNamespace(pid=os.getpid())
+
+        background = ModuleWith(subprocess, Popen=record_popen)
+        with self.source(run='owner = "team"\nowner_env = ["P75_A", "P75_Z", "P75_B"]\n'), \
+                mock.patch.object(orchestrate, "subprocess", background):
+            code, lines = self.main(["demo", "unit", "--background"])
+            self.assertNotIn(cli.OWNER_WARNED, os.environ)
+        self.assertEqual(code, 0, (lines, self.err))
+        self.assertEqual(len(popen), 1)  # the real start_background
+        self.assertNotIn(cli.OWNER_WARNED, popen[0])
+        second = self.err
+        self.assertEqual(self.said("P75_Z") + self.said("P75_A"), [])
+        self.assert_said_once("P75_B", values["P75_B"])
+        for name, value in values.items():  # over the whole command, each name once
+            self.assertEqual(sum(name in line for line in (first + second).splitlines()), 1, first + second)
+            self.assertNotIn(value, first + second)
+
+    def test_a_run_that_fails_after_its_owner_says_each_variable_once(self):
+        # row 25: US-5, SC-006; the run stops after its owner is worked out, before any request carries it
+        (self.directory / "repo").mkdir()
+        self.profile('[kind.unit]\n')
+        os.environ["P75_A"] = "p75a/bad"
+        which = shutil.which
+
+        def without_ssh(tool, mode=os.F_OK | os.X_OK, path=None):
+            return None if tool in ("ssh", "scp") else which(tool, mode, path)
+
+        with self.source(run='owner = "team"\nowner_env = ["P75_A"]\n'):
+            # (a) no ssh on the PATH (the other tools are found): the local transport refuses
+            with mock.patch("shutil.which", side_effect=without_ssh), \
+                    mock.patch("progon.orchestrate.prepare", side_effect=AssertionError("prepared")):
+                code, lines = self.main(["demo", "unit"])
+            self.assertEqual((code, self.fake.commands), (EXIT_USAGE, []), self.err)
+            self.assertTrue(lines[-1].startswith("configuration error: stage=config "), lines)
+            self.assertIn("ssh", lines[-1])
+            self.assert_said_once("P75_A", "p75a/bad")
+            # (b) a package a VM refuses on hello
+            self.fake.replies["u@h1"] = outdated(None)
+            package = install.Installation(install.PACKAGE, self.directory / "progon", "uv tool",
+                                           ["uv", "tool", "upgrade", "progon"])
+            with mock.patch("progon.cli.installation", return_value=package), \
+                    mock.patch("progon.orchestrate.prepare", side_effect=AssertionError("prepared")):
+                code, lines = self.main(["demo", "unit"])
+            self.assertEqual(code, EXIT_USAGE)
+            self.assertIn("hello", [c for _, c in self.fake.commands])
+            self.assertTrue(lines[-1].startswith("configuration error: stage=config reason=vm1 refuses progon"), lines)
+            self.assert_said_once("P75_A", "p75a/bad")
+
+
+class ModuleWith:
+    """A module seen through another name: `module`'s attributes, but those given."""
+
+    def __init__(self, module, **attributes):
+        self._module = module
+        self.__dict__.update(attributes)
+
+    def __getattr__(self, name):
+        return getattr(self._module, name)
 
 
 if __name__ == "__main__":
