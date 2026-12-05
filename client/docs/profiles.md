@@ -1450,10 +1450,13 @@ Notes per tool:
   distlib's `/bin/sh` trampoline for a path with spaces or too long a line): another launcher, another
   version, or a server without declared exports, leaves the
   live counter, with one line. Only the `.meta` of the files mutmut mutates are its data: before the run the runner
-  records them (`mutmut-sources.json`, mutmut's own `walk_mutatable_files()` by the same interpreter), and a `.meta`
-  of any other file under `mutants/` (one a project's tests keep, which mutmut copies there with `tests/`) is not
-  read; without that list (a `wrapper`, which may run mutmut elsewhere, or a walk that failed, its reason in
-  `mutmut-sources-errors.txt`) every `.meta` under `mutants/` is read, with one line.
+  records them (`mutmut-sources.json`, mutmut's own `walk_mutatable_files()` by the same interpreter, run as a file
+  outside the project so that a module of it named `mutmut` is not imported) and where they are
+  (`mutmut-meta-dir.txt`, `<workdir>/mutants/`), and a `.meta` of any other file under `mutants/` (one a project's
+  tests keep, which mutmut copies there with `tests/`) is not read; nor does such a file skipped or changed while
+  exported make M unknown. Without that list (a `wrapper`, which may run mutmut elsewhere, or a walk that failed: the
+  summary gives its last error line, `mutmut-sources-errors.txt` all of it) every `.meta` under `mutants/` is read,
+  with one line.
 - mutmut, a test process ended by a signal (`segfault`): by its exit code in `.meta`, SIGSEGV (`-11`), which mutmut
   never sends, makes the mutant `Pending`, `signal`; SIGKILL (`-9`) mutmut sends itself past its CPU limit, which
   the project's `timeout_multiplier` and `timeout_constant` set, so that mutant stays `RuntimeError` and the run warns

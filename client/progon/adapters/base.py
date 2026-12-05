@@ -137,6 +137,10 @@ class Export:
         local = Path(self.root) / path
         return local if local.is_file() else None
 
+    def not_whole(self):
+        """The paths (`repo/...`, `results/...`) the marker names as skipped or changed while read."""
+        return self._paths("skipped") | self._paths("changed")
+
     def result_changed(self, path):
         """Whether results/`path` changed while the server read it (known only with the marker)."""
         return "results/" + path in self._paths("changed")

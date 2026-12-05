@@ -8,7 +8,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
-- Fixed: a mutmut run that dies before `mutmut results` reads only the `.meta` of the files mutmut mutates, which the runner records before the run with mutmut's own walk (`mutmut-sources.json`), no longer a `.meta` the project's tests keep and mutmut copied into `mutants/` with them, which made the read not whole or counted disputes; without the list (a `wrapper`, a walk that failed) every `.meta` under `mutants/` is read, as before, with one line (client/docs/profiles.md) (progon-113)
+- Fixed: a mutmut run that dies before `mutmut results` reads only the `.meta` of the files mutmut mutates, which the runner records before the run with mutmut's own walk (`mutmut-sources.json`), no longer a `.meta` the project's tests keep and mutmut copied into `mutants/` with them, which made the read not whole or counted disputes; the walk runs as a file outside the project, the `.meta` are taken under the exact `<workdir>/mutants/` the runner records (`mutmut-meta-dir.txt`), and a copied `.meta` skipped or changed while exported leaves M known; without the list (a `wrapper`, a walk that failed, whose last error line the summary gives) every `.meta` under `mutants/` is read, as before, with one line (client/docs/profiles.md) (progon-113)
 - Fixed: a run or a split run prepared in the same second as another of the same project and kind, which drew the same id, no longer fails with `FileExistsError`, and a run and a split group no longer share one id (an id names either for `show`, `wait`, `cancel`): making its directory claims the id, the other kind's directory is looked at after it, and a taken one is replaced by another drawn (progon-114)
 
 ### 0.17.0 - 2026-12-05
