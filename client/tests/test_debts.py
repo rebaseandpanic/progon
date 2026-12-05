@@ -764,14 +764,14 @@ class DebtOfAnotherOwnerTest(DebtCase):
         fake = FakeServer(self.clock, replies_with())
         code, _ = self.run_with(fake)
         self.assertEqual(code, EXIT_GREEN)
-        commands = fake.commands()
+        commands = [command for _, command, _, _ in fake.records]
         first_ask = min(commands.index("status"), commands.index("acquire"))
-        self.assertEqual(commands[:2], ["release", "release"])
-        self.assertLess(1, first_ask)
-        old = [argv for argv in fake.argvs if argv[2] == "release"][:2]
-        # the one body on stdin of a release is g-a's: g-b and the new run's own grant go with --token
-        self.assertEqual(len(fake.bodies.get("release", [])), 1)
-        self.assert_released(old, [fake.bodies["release"][0] if "--token-stdin" in argv else None for argv in old])
+        # every call before the run asks for a grant: the two releases of the debts, each one record
+        before = fake.records[:first_ask]
+        self.assertEqual(sorted((host, argv[argv.index("--grant") + 1]) for host, command, argv, _ in before
+                                if command == "release"), [("u@h1", "g-a"), ("u@h1", "g-b")])
+        self.assertEqual([command for _, command, _, _ in before], ["release", "release"])
+        self.assert_released([argv for _, _, argv, _ in before], [stdin for _, _, _, stdin in before])
 
 
 class LosingServer(FakeServer):
