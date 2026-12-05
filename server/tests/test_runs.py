@@ -340,6 +340,7 @@ class StartTest(unittest.TestCase):
 
     def test_same_spec_again_returns_the_same_container(self):
         first = self.site.ok(self.site.start(self.grant))
+        self.assertIs(first["replayed"], False)  # the first start made it
         code, second, _ = self.site.start(self.grant)
         self.assertEqual(code, 0)
         self.assertEqual(second["container_id"], first["container_id"])
@@ -359,7 +360,9 @@ class StartTest(unittest.TestCase):
         code, document, _ = self.site.start(self.grant)
         self.assertEqual((code, document["error"]["code"]), (EXIT_INFRASTRUCTURE, "docker_unavailable"))
         result = self.site.ok(self.site.start(self.grant))
-        self.assertEqual(result["container_id"], lost[0])
+        self.assertEqual((result["container_id"], result["replayed"]), (lost[0], True))  # protocol §3 `start`
+        again = self.site.ok(self.site.start(self.grant))  # the run already started: replayed as well
+        self.assertEqual((again["container_id"], again["replayed"]), (lost[0], True))
         self.assertEqual(len(self.site.docker.created), 1)
         self.assertEqual(len(self.site.docker.created_through_api), 1)
 

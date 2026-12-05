@@ -693,6 +693,7 @@ def start(ctx, gid, token, text):
         if grant["state"] in grants.STARTED_STATES:
             return _start_result(grant, replayed=True)
         cid = _existing_run_container(ctx, grant)
+        replayed = cid is not None  # made by an earlier start of this spec whose create got no answer
         if cid is None:
             image_info = ctx.docker.image_inspect(spec["image"])
             if image_info is None:
@@ -714,7 +715,7 @@ def start(ctx, gid, token, text):
         grant["started_at"] = store.iso(started if started > 0 else now)
         grant["lease_deadline"] = store.iso(now + spec["timeout_seconds"] + ctx.config.lease_grace_seconds)
         grants.record(ctx, grant, "started", cid[:12])
-        return _start_result(grant, replayed=False)
+        return _start_result(grant, replayed=replayed)
 
 
 def _start_result(grant, replayed):
