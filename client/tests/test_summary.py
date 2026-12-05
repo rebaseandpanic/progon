@@ -512,6 +512,8 @@ class SurvivorViewTest(unittest.TestCase):
                          [])  # one for one: the line says it
         self.assertEqual(self.changes("--- a.py\n+++ a.py\n@@ -3 +3,2 @@\n-a\n+b\n+c\n-past\n"),
                          ["-a", "+b", "+c"])
+        # a context line counts one on each side: the added lines after it are still the hunk's
+        self.assertEqual(self.changes("--- a.py\n+++ a.py\n@@ -1,1 +1,3 @@\n c\n+a\n+b\n+past\n"), ["+a", "+b"])
 
     def test_a_no_newline_mark_is_no_line_of_the_hunk(self):
         diff = ("--- a.py\n+++ a.py\n@@ -1,2 +1,2 @@\n-a\n-b\n\\ No newline at end of file\n+c\n+d\n"
@@ -541,6 +543,7 @@ class SurvivorViewTest(unittest.TestCase):
         complete = model.new_mutation("t", [model.new_mutant("k", "a.go", "X", "Killed", 1)], model.COMPLETE,
                                       "final")
         self.assertEqual(len(survivor_lines(report(mutation=complete))), 1)  # a line that says there are none
+        self.assertEqual(len(survivor_lines(report(mutation=complete), file_filter="nowhere/")), 1)
 
     def test_a_timed_out_mutant_lists_its_change_too(self):
         mutant = self.mutmut("Timeout", 36, "-        n -= 1\n-        log(n)\n+        n = 1\n")
@@ -651,7 +654,7 @@ class SummaryTest(unittest.TestCase):
         self.assertEqual([summary.same_file(s, p) for s, p in other], [False] * len(other))
 
     def test_a_test_whose_name_has_a_slash_is_no_subtest_without_a_parent(self):
-        tests = [model.new_test("t[%s/x]" % case, model.FAILED, ["m"], message=case) for case in ("a", "b")]
+        tests = [model.new_test("t/%s" % case, model.FAILED, ["m"], message=case) for case in ("a", "b")]
         lines, _ = summary_lines(report(tests))
         self.assertEqual(len([l for l in lines if l.startswith("FAIL ")]), 2)
 
