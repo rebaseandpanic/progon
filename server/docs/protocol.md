@@ -85,7 +85,9 @@ spec `network = "grant"`) is created with `--ipv6`, a ULA subnet the daemon allo
 NAT66, while the host has an IPv6 default route (`/proc/net/ipv6_route`: `::/0` up, not a reject route, through a
 device other than `lo`); on a host without one the key changes nothing: grant networks stay IPv4 only, `acquire`
 names no `network_ipv6` feature, a grant that creates its network records `network_ipv6_unavailable`, and `status`
-answers `network_ipv6: "unavailable"`. The protocol check comes before the config is read, and
+answers `network_ipv6: "unavailable"`. A `start` that finds the grant network an earlier start of the
+grant made with IPv6 tells the run IPv6 only while the host still has the route and the key is on; otherwise it
+records `network_ipv6_unavailable`. The protocol check comes before the config is read, and
 `hello` does not read it.
 
 ## 3. Protocol

@@ -766,7 +766,12 @@ def _ensure_network(ctx, grant):
         if found.get(grants.LABEL_GRANT) != grant["grant_id"] or found.get(grants.LABEL_OWNER) != grant["owner"]:
             raise ProgonError("ownership_mismatch", "grant network exists with foreign labels", {"network": name})
         ident = info.get("Id") or name
-        grant["network_ipv6"] = bool(info.get("EnableIPv6"))
+        # made by an earlier start of this grant; the run is told IPv6 only while the host still has its route
+        grant["network_ipv6"] = bool(info.get("EnableIPv6")) and network_ipv6(ctx) == "on"
+        if info.get("EnableIPv6") and not grant["network_ipv6"]:
+            grants.record(ctx, grant, "network_ipv6_unavailable",
+                          "the grant network has IPv6, but the host has no IPv6 default route or run_network_ipv6 "
+                          "is off now: the run is not told IPv6")
     else:
         mode = network_ipv6(ctx)
         if mode == "unavailable":

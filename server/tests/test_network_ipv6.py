@@ -66,6 +66,22 @@ class NetworkTest(unittest.TestCase):
         self.assertIn("network_ipv6_unavailable", [e["kind"] for e in site.stored(grant)["events"]])
         self.assertEqual(site.ok(site.call("status", "--owner", "alice"))["network_ipv6"], "unavailable")
 
+    def test_a_network_an_earlier_start_made_tells_ipv6_only_while_the_route_is_there(self):
+        from progon_server import store
+        for route, told in ((True, True), (False, False)):
+            with self.subTest(route=route):
+                site = Site(self, IPV6_TOML)
+                grant = site.grant()
+                # the network of a start that failed after making it (phase 1), then the route went away
+                site.docker.create_network(store.network_name(grant["grant_id"]), {
+                    "progon.grant": grant["grant_id"], "progon.owner": "alice"}, ipv6=True)
+                site.ipv6_route = route
+                site.ok(site.start(grant, network="grant"))
+                self.assertEqual(len(self.networks(site)), 1)
+                self.assertEqual(ENV in env_of(site.docker.created[0]), told)
+                events = [e["kind"] for e in site.stored(grant)["events"]]
+                self.assertEqual("network_ipv6_unavailable" in events, not told)
+
     def test_a_run_without_the_network_is_not_told(self):
         site = Site(self, IPV6_TOML)
         grant = site.grant()
