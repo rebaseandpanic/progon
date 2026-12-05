@@ -1,6 +1,9 @@
 # e2e, external: github.com/pestphp/pest-plugin-type-coverage at a pinned commit
 # (e2e/expect/ext-php-pest-type-coverage.toml): its own code, the latest PHP, Composer and Pest (its composer.json asks
 # ^5.3.4; no lock file). Its tests run PHPStan in PHP: the image has no memory limit, as its CI (setup-php) has.
+# PHPStan is the plugin's own dependency, not a test tool, and stays at 2.3 (its composer.json allows ^2.3.5): the
+# pinned source calls PHPStan's RuleErrorTransformer::transform() with 2.3's four arguments, which PHPStan 2.4 raised to
+# five (e2e/README.md, "Latest versions").
 schema = 1
 root = "../.work/ext-php-pest-type-coverage"
 
@@ -10,8 +13,10 @@ image = "php:latest"
 image_setup = ["apt-get update && apt-get install -y --no-install-recommends unzip git libonig-dev && docker-php-ext-install mbstring", "echo memory_limit=-1 > \"$PHP_INI_DIR/conf.d/memory.ini\""]
 network = "grant"
 prepare = [
+    '''PATH="$COMPOSER_HOME/bin:$PATH" composer require --no-update 'phpstan/phpstan:~2.3.5' && PATH="$COMPOSER_HOME/bin:$PATH" composer update --no-interaction --no-progress''',
     '''v=$(php -r 'echo PHP_VERSION;') && echo "e2e-version: php $v"''',
     '''v=$(PATH="$COMPOSER_HOME/bin:$PATH" composer --version 2>/dev/null | awk '{print $3}') && echo "e2e-version: composer $v"''',
+    '''v=$(vendor/bin/phpstan --version | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1) && echo "e2e-version: phpstan $v"''',
     '''v=$(vendor/bin/pest --version | sed 's/\x1b\[[0-9;]*m//g' | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1) && echo "e2e-version: pest $v"''',
 ]
 

@@ -1,6 +1,7 @@
 # External: github.com/pestphp/pest-plugin-type-coverage (the pinned commit), `pest` with its own phpunit.xml (failOnRisky,
-# failOnWarning; 14 `test(`/`it(` in its tests). Its own code at the pinned commit, the latest PHP, Composer and Pest. The
-# lower bound is below the tests of the pinned source.
+# failOnWarning; 14 `test(`/`it(` in its tests). Its own code at the pinned commit, the latest PHP, Composer and Pest, and
+# PHPStan, its own dependency, at 2.3, the minor its pinned source works with (e2e/.progon/ext-php-pest-type-coverage.toml).
+# The lower bound is below the tests of the pinned source.
 project = "ext-php-pest-type-coverage"
 
 [source]
@@ -11,5 +12,5 @@ commit = "8a77bd0ab3f826f3a276f809da5e2a9df3d690d6"
 kind = "unit"
 verdict = "GREEN"
 exit = 0
-versions = ["php", "composer", "pest"]
+versions = ["php", "composer", "phpstan", "pest"]
 min_passed = 10
