@@ -3333,21 +3333,27 @@ class MutmutMetaCodesTest(MutmutMetaCase):
         return mutmut.meta_codes(report, export)
 
     def test_a_signal_in_any_record_of_a_disputed_segfault_is_an_unbound_kill(self):
-        # results.txt has x_clamp__mutmut_1 as a segfault; three .meta disagree on its code: a signal in any one of
-        # them is a kill bound to no attempt, and the mutant keeps the status results.txt gives; three that agree on
-        # SIGSEGV are one record, which binds it
+        # results.txt has x_clamp__mutmut_1 as its one segfault (the sample's other two are kills here, their .meta
+        # codes too: nothing else binds a signal); three .meta disagree on its code: a signal in any one of them is a
+        # kill bound to no attempt, and the mutant keeps the status results.txt gives; three that agree on SIGSEGV
+        # are one record, which binds it to the mutant: Pending, signal, and no kill left unbound
         clamp = MutmutMetaReadTest.CLAMP
-        for codes, status in (((0, 1, -11), "RuntimeError"), ((-11, 1, 0), "RuntimeError"),
-                              ((1, -9, 0), "RuntimeError"), ((-11, -11, -11), "Pending")):
+        for codes, expected in (((0, 1, -11), ("RuntimeError", None, True)), ((-11, 1, 0), ("RuntimeError", None, True)),
+                                ((1, -9, 0), ("RuntimeError", None, True)),
+                                ((-11, -11, -11), ("Pending", "signal", False))):
             with self.subTest(codes=codes):
                 def edit(document, last=codes[2]):
+                    MutmutMetaReadTest.without_signals(document)
                     document["exit_code_by_key"][clamp] = last
                 report, export = self.run_dir(results=True, edit=edit)
+                lines = (report / "results.txt").read_text().splitlines(keepends=True)
+                (report / "results.txt").write_text("".join(
+                    line.replace(": segfault", ": killed") if clamp not in line else line for line in lines))
                 for name, code in zip(("a.py.meta", "b.py.meta"), codes):
                     (export.root / "mutants" / "calc" / name).write_text(json.dumps({"exit_code_by_key": {clamp: code}}))
                 mutation = self.collect(report, export)
                 found = next(m for m in mutation["mutants"] if m["id"] == clamp)
-                self.assertEqual((found["status"], mutation["unbound_signal"]), (status, True))
+                self.assertEqual((found["status"], found.get("pendingReason"), mutation["unbound_signal"]), expected)
 
     def test_a_file_not_whole_or_not_a_record_of_codes_gives_nothing(self):
         report, export = self.run_dir(results=True, marker={"changed": ["repo/mutants/calc/core.py.meta"]})
