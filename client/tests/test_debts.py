@@ -18,6 +18,7 @@ from pathlib import Path
 from unittest import mock
 
 from progon import debts, server
+from progon.config import Config
 from progon.errors import EXIT_GREEN, EXIT_INFRASTRUCTURE
 
 from tests.test_run_flow import ROOT, FakeServer, RunFlowCase, default_replies, fail, ok
@@ -668,6 +669,109 @@ class ReleaseDebtTest(DebtCase):
         srv = Srv()
         result = server.reclaim(srv, {}, hold=lambda grant: debts.Hold.open(self.home, srv, grant, "r", "agent"))
         self.assertEqual((result["outcome"], self.debt_files()), (server.RECLAIM_RELEASED, []))
+
+
+
+class StdinVms(VmModel):
+    """VmModel that keeps the stdin of each release, in order."""
+
+    def __init__(self):
+        super().__init__()
+        self.stdins = []
+
+    def run(self, host, argv, stdin=None, stdout=None, timeout=60, interrupt=None):
+        if argv[2] == "release":
+            self.stdins.append(stdin if stdin is None or isinstance(stdin, bytes) else stdin.read())
+        return super().run(host, argv, stdin, stdout, timeout, interrupt)
+
+
+class DebtOfAnotherOwnerTest(DebtCase):
+    """A debt is released by its grant's credential alone: whatever owner it was written with, with the run that owed
+    it gone, from every command that settles debts; never with --owner, and on the channel its record names."""
+
+    OLD = "old-owner"
+
+    def setUp(self):
+        super().setUp()
+        # the owner of this client is worked out from the session; the debts were written with another one
+        environment = mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "sessc"})
+        environment.start()
+        self.addCleanup(environment.stop)
+        for name in ("PROGON_OWNER", "CODEX_THREAD_ID", "GROK_SESSION_ID", "KIMI_CODE_SESSION_ID"):
+            os.environ.pop(name, None)
+        self.config = Config(["u@h1", "u@h2"], ROOT, None, None, self.home, [], None, "environment",
+                             run_owner="team")
+        self.assertEqual(self.config.owner, "team/claude=sessc")
+        # another run, finished, for `status` and `wait` to name
+        other = self.home / "runs" / "demo-unit-9"
+        other.mkdir(parents=True)
+        (other / "plan.json").write_text(json.dumps({"run_id": "demo-unit-9", "project": "demo", "kind": "unit"}))
+        (other / "state.json").write_text(json.dumps({"status": "finished", "exit": 0}))
+        (other / "summary.txt").write_text("progon demo unit: summary of demo-unit-9\n")
+
+    def owe(self):
+        """Two debts of a run whose directory is gone, both with the owner OLD: g-a written by this client (its token
+        on stdin), g-b by a client before the token on stdin (no `token_stdin`)."""
+        base = debts.directory(self.home)
+        base.mkdir(parents=True, exist_ok=True)
+        os.chmod(base, 0o700)
+        for gid, token, stdin in (("g-a", "tok-A", True), ("g-b", "tok-B", None)):
+            record = {"grant_id": gid, "token": token, "label": "vm1", "host": "u@h1", "root": ROOT,
+                      "owner": self.OLD, "run_id": "demo-unit-0", "acquired": 1000, "activation_span": None,
+                      "expires": None, "lease": None, "floor": None, "tried": None}
+            if stdin is not None:
+                record["token_stdin"] = stdin
+            path = base / ("%s.json" % gid)
+            path.write_text(json.dumps(record))
+            os.chmod(path, 0o600)
+        self.assertFalse((self.home / "runs" / "demo-unit-0").exists())
+        self.assertEqual(self.debt_files(), ["g-a.json", "g-b.json"])
+
+    def assert_released(self, argvs, stdins):
+        """g-a released with its token on stdin, g-b with --token, neither with --owner; no debt left."""
+        by_grant = {argv[argv.index("--grant") + 1]: (argv, stdin) for argv, stdin in zip(argvs, stdins)}
+        self.assertEqual(sorted(by_grant), ["g-a", "g-b"])
+        argv, stdin = by_grant["g-a"]
+        self.assertIn("--token-stdin", argv)
+        self.assertNotIn("tok-A", " ".join(argv))
+        self.assertEqual((stdin or b"").split(b"\n", 1)[0], b"tok-A")
+        argv, stdin = by_grant["g-b"]
+        self.assertEqual(argv[argv.index("--token") + 1], "tok-B")
+        self.assertNotIn("--token-stdin", argv)
+        for argv in argvs:
+            self.assertNotIn("--owner", argv)
+        self.assertEqual(self.debt_files(), [])
+
+    def test_status_wait_and_list_release_the_debts_of_another_owner(self):
+        from progon import cli
+        for argv in (["status", "demo-unit-9"], ["wait", "demo-unit-9"], ["list"]):
+            with self.subTest(argv=argv):
+                self.owe()
+                vms = StdinVms()
+                vms.add("u@h1", "g-a", "tok-A")
+                vms.add("u@h1", "g-b", "tok-B")
+                with mock.patch.object(cli, "load_config", return_value=self.config), \
+                        mock.patch.object(server, "local_transport", return_value=vms), \
+                        mock.patch("sys.stdout", io.StringIO()), mock.patch("sys.stderr", io.StringIO()):
+                    self.assertEqual(cli.main(argv), 0)
+                self.assertEqual(sorted(vms.releases), [("u@h1", "g-a"), ("u@h1", "g-b")])
+                releases = [argv for argv in vms.argvs if argv[2] == "release"]
+                self.assertEqual(len(releases), 2)
+                self.assert_released(releases, vms.stdins)
+
+    def test_a_new_run_releases_the_debts_of_another_owner_before_it_asks_for_a_grant(self):
+        self.owe()
+        fake = FakeServer(self.clock, replies_with())
+        code, _ = self.run_with(fake)
+        self.assertEqual(code, EXIT_GREEN)
+        commands = fake.commands()
+        first_ask = min(commands.index("status"), commands.index("acquire"))
+        self.assertEqual(commands[:2], ["release", "release"])
+        self.assertLess(1, first_ask)
+        old = [argv for argv in fake.argvs if argv[2] == "release"][:2]
+        # the one body on stdin of a release is g-a's: g-b and the new run's own grant go with --token
+        self.assertEqual(len(fake.bodies.get("release", [])), 1)
+        self.assert_released(old, [fake.bodies["release"][0] if "--token-stdin" in argv else None for argv in old])
 
 
 class LosingServer(FakeServer):

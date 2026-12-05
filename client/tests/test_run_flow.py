@@ -773,6 +773,10 @@ class PerHostServer(FakeServer):
         command = argv[2]
         if host == self.host and command in self.own:
             self.calls.append((host, command))
+            self.argvs.append(list(argv))  # in step with `calls`, as on the common path
+            if stdin is not None:
+                self.stdin[command] = stdin if isinstance(stdin, bytes) else stdin.read()
+                self.bodies.setdefault(command, []).append(self.stdin[command])
             queue = self.own[command]
             return queue.pop(0) if len(queue) > 1 else queue[0]
         return super().run(host, argv, stdin, stdout, timeout, interrupt)
@@ -840,6 +844,192 @@ class VmChoiceNotesTest(RunFlowCase):
         self.assertEqual((code, report["meta"]["vm"]), (EXIT_GREEN, "vm2"))
         self.assertNotIn("u@h1", [h for h, _ in fake.calls])
         self.assertRegex(self.summary()[1], r"^vm1 skipped: unreachable since \d\d:\d\d, next probe \d\d:\d\d UTC$")
+
+
+
+class OwnerOnTheWireCase(unittest.TestCase):
+    """`progon demo unit --background` from a git repository, with one configuration file for every session: the run
+    is prepared by the command and asks the VMs from the supervisor, as a background run does. Only what every client
+    has is used here (the command line, load_config, prepare, supervise), so the same test runs on any of them."""
+
+    def setUp(self):
+        import subprocess
+        if not shutil.which("git"):
+            self.skipTest("git is not installed in this environment")
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root)
+        self.config_file = self.root / "config.toml"
+        environment = mock.patch.dict(os.environ, {
+            "PROGON_CONFIG": str(self.config_file), "PROGON_HOME": str(self.root / "home"),
+            "PROGON_VM_HOSTS": "u@h1,u@h2", "PROGON_VM_ROOT": ROOT, "PROGON_NO_AUTO_UPDATE": "1"})
+        environment.start()
+        self.addCleanup(environment.stop)
+        for name in ("PROGON_OWNER", "PROGON_ENV_SCRIPT", "PROGON_AUTO_UPDATED", "PROGON_OWNER_WARNED",
+                     "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "GROK_SESSION_ID", "KIMI_CODE_SESSION_ID"):
+            os.environ.pop(name, None)
+        repo = self.root / "repo"
+        repo.mkdir()
+        (repo / "go.mod").write_text("module example.com/demo\n")
+        (repo / "a.go").write_text("package demo\n")
+        for argv in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "A"]):
+            subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                            "-c", "commit.gpgsign=false", *argv], check=True, capture_output=True)
+        self.profile = self.root / "demo.toml"
+        self.profile.write_text('schema = 1\nroot = "repo"\n[defaults]\nadapter = "go"\nimage = "golang:1.27"\n'
+                                '[kind.unit]\n')
+        self.started = []
+        checkout = install.Installation(install.CHECKOUT, "/src/progon")  # no auto-update
+        for patcher in (mock.patch("progon.cli.installation", return_value=checkout),
+                        mock.patch("progon.server.local_transport", return_value=object()),
+                        mock.patch("progon.orchestrate.start_background",
+                                   side_effect=lambda config, run_dir: self.started.append(run_dir))):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.lines = []
+
+    def start(self, session, *options):
+        """The run the command prepares with CLAUDE_CODE_SESSION_ID `session` and `options`."""
+        from progon.cli import main
+        os.environ["CLAUDE_CODE_SESSION_ID"] = session
+        before = len(self.started)
+        with mock.patch("sys.stdout", io.StringIO()) as out, mock.patch("sys.stderr", io.StringIO()) as err:
+            code = main(["demo", "unit", "--background", *options, "--profile", str(self.profile)])
+        self.assertEqual((code, len(self.started)), (0, before + 1), out.getvalue() + err.getvalue())
+        return self.started[-1]
+
+    def supervise(self, run_dir, fake):
+        """The run's supervisor with the configuration as it is now, against `fake`."""
+        from progon.config import load_config
+        return supervise(load_config(), run_dir, lambda line, final=False: self.lines.append(line), transport=fake,
+                         clock=fake.clock)
+
+    @staticmethod
+    def owners(fake, command, host=None):
+        """The value after --owner in each `command` the fake got (on `host`, when given), in order."""
+        return [argv[argv.index("--owner") + 1] for (on, name), argv in zip(fake.calls, fake.argvs)
+                if name == command and host in (None, on)]
+
+    def assert_asked_with(self, fake, owner):
+        """`status` and `acquire` reached the fake, then each carries `owner`."""
+        for command in ("status", "acquire"):
+            found = self.owners(fake, command)
+            self.assertTrue(found, "no %s reached the VMs" % command)
+            self.assertEqual(found, [owner] * len(found), command)
+
+
+class TwoSessionsTest(OwnerOnTheWireCase):
+    """Two sessions of one agent environment, on one configuration file, are two owners on the VMs."""
+
+    def test_two_sessions_on_one_configuration_ask_with_owners_of_their_own(self):
+        cases = (('[run]\nowner = "team"\n', "team/claude=sessone", "team/claude=sesstwo"),
+                 ("", "me@box/claude=sessone", "me@box/claude=sesstwo"))
+        with mock.patch("getpass.getuser", return_value="me"), mock.patch("socket.gethostname", return_value="box"):
+            for text, first, second in cases:
+                with self.subTest(configuration=text):
+                    self.config_file.write_text(text)
+                    for session, owner in (("sessone", first), ("sesstwo", second)):
+                        run_dir = self.start(session)
+                        fake = FakeServer(Clock(), default_replies())
+                        self.assertEqual(self.supervise(run_dir, fake), EXIT_GREEN)
+                        self.assert_asked_with(fake, owner)
+
+
+class OwnerKeptForTheRunTest(OwnerOnTheWireCase):
+    """Every request of a run that carries the owner carries the one it was prepared with, whatever its sources say
+    by the time the request is made (docs/configuration.md "The run owner")."""
+
+    OWNER = "team/claude=sessa"
+
+    def prepared(self, session="sessa", *options):
+        """A run prepared with run.owner `team` and the session `session`, its owner read back from its state."""
+        self.config_file.write_text('[run]\nowner = "team"\n')
+        run_dir = self.start(session, *options)
+        self.assertEqual(store.read_json(run_dir / "state.json")["owner"], "team/claude=" + session)
+        return run_dir
+
+    def change_sources(self):
+        """Every source of the owner says another usable owner now."""
+        os.environ["CLAUDE_CODE_SESSION_ID"] = "sessb"
+        os.environ["PROGON_OWNER"] = "x"
+        self.config_file.write_text('[run]\nowner = "other"\n')
+
+    def test_a_background_run_asks_every_vm_with_its_prepared_owner(self):
+        run_dir = self.prepared()
+        self.change_sources()
+        fake = FakeServer(Clock(), default_replies())
+        self.assertEqual(self.supervise(run_dir, fake), EXIT_GREEN)
+        self.assertEqual(sorted(host for host, command in fake.calls if command == "status"), ["u@h1", "u@h2"])
+        self.assertEqual(fake.commands().count("acquire"), 1)
+        self.assertEqual(self.owners(fake, "status") + self.owners(fake, "acquire"), [self.OWNER] * 3)
+
+    def test_the_repeats_the_other_vm_and_the_grant_taken_back_carry_the_prepared_owner(self):
+        run_dir = self.prepared()
+        self.change_sources()
+        fake = PerHostServer(Clock(), default_replies(), "u@h1", {
+            "acquire": [SILENT, SILENT, ok(grant_id="g-orphan", token="tok-O", replayed=True)],
+            "release": ok(state="released")})
+        self.assertEqual(self.supervise(run_dir, fake), EXIT_GREEN)
+        self.assertEqual([command for host, command in fake.calls if host == "u@h1"],
+                         ["status", "acquire", "acquire", "acquire", "release"])
+        self.assertEqual([command for host, command in fake.calls if host == "u@h2"].count("acquire"), 1)
+        self.assertEqual(self.owners(fake, "acquire", "u@h1"), [self.OWNER] * 3)
+        self.assertEqual(self.owners(fake, "acquire", "u@h2"), [self.OWNER])
+        self.assertEqual(self.owners(fake, "status"), [self.OWNER] * 2)
+
+    def test_the_parts_of_a_split_run_ask_with_the_owner_they_were_prepared_with(self):
+        from progon import group
+        from progon.adapters import get_adapter
+        from progon.config import load_config
+        from progon.profile import load_profile
+        self.config_file.write_text('[run]\nowner = "team"\n')
+        os.environ["CLAUDE_CODE_SESSION_ID"] = "sessa"
+        profile = load_profile(self.profile, "unit")
+        adapter = get_adapter(profile.adapter)
+        selection = adapter.parse_narrowing([], profile)
+        group.create(load_config(), profile, adapter, [selection, selection], {})
+        self.assertEqual(len(self.started), 2)
+        self.change_sources()
+        for run_dir in self.started:
+            with self.subTest(part=run_dir.name):
+                fake = FakeServer(Clock(), default_replies())
+                self.assertEqual(self.supervise(run_dir, fake), EXIT_GREEN)
+                self.assert_asked_with(fake, self.OWNER)
+
+    def test_the_identity_value_reaches_the_vm_only_in_the_owner(self):
+        mark = "idZqX9mark"
+        owner = "team/claude=" + mark
+        run_dir = self.prepared(mark, "--keep")  # kept: the calls log of the run is there to read after it
+        spec = store.read_json(run_dir / "run.json")
+        self.assertEqual(spec["owner"], owner)
+        self.assertNotIn(mark, json.dumps(spec["runner"]))
+        self.assertNotIn(mark, spec["task"])
+        self.change_sources()
+        fake = FakeServer(Clock(), default_replies())
+        self.assertEqual(self.supervise(run_dir, fake), EXIT_GREEN)
+        self.assertEqual(self.owners(fake, "status") + self.owners(fake, "acquire"), [owner] * 3)
+        for argv in fake.argvs:  # every other word of every call
+            words = list(argv)
+            if "--owner" in words:
+                del words[words.index("--owner") + 1]
+            self.assertFalse([word for word in words if mark in word], argv)
+        self.assertTrue(fake.bodies.get("start"))
+        for body in fake.bodies["start"]:
+            self.assertNotIn(mark, body.decode())
+        self.assertNotIn(mark, json.dumps([json.loads(body)["environment"] for body in fake.bodies["start"]]))
+        self.assertEqual(len(fake.bodies.get("upload", [])), 1)
+        unpacked = self.root / "uploaded"
+        unpacked.mkdir()
+        archive.unpack(io.BytesIO(fake.bodies["upload"][0]), unpacked)
+        files = [path for path in unpacked.rglob("*") if path.is_file()]
+        self.assertTrue(files)
+        for path in unpacked.rglob("*"):
+            self.assertNotIn(mark, str(path.relative_to(unpacked)))
+            if path.is_file():
+                self.assertNotIn(mark.encode(), path.read_bytes(), path)
+        self.assertTrue(self.lines)
+        self.assertFalse([line for line in self.lines if mark in line])
+        for name in ("summary.txt", "report.json", CALLS_LOG):
+            self.assertNotIn(mark, (run_dir / name).read_text(), name)
 
 
 DECLARED = ["repo/mutants/**/*.meta"]
