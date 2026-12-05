@@ -673,6 +673,22 @@ class ExportResultsTest(unittest.TestCase):
                           not n.startswith(".progon-export/repo/") and n != ".progon-export/export.json"], [])
         self.assertFalse(any(b"password" in data for data in contents.values()))
 
+    def test_a_link_where_a_directory_with_matches_could_be_is_named_as_that_place(self):
+        outside = Path(tempfile.mkdtemp(prefix="progon-outside-"))
+        self.addCleanup(force_remove, outside)
+        (outside / "a.log").write_bytes(b"secret")
+
+        def populate(repo, results):
+            (repo / "app").mkdir()
+            os.symlink(outside, repo / "app" / "logs")  # in place of the directory the pattern reads
+            os.symlink(outside, repo / "elsewhere")  # no match could lie below it: not named
+            (repo / "app" / "x.bin").write_bytes(b"x")
+        code, contents, _, marker, _ = self.run_export(["repo/app/logs/*.log", "repo/app/**/usage-*.txt"], populate)
+        self.assertEqual(code, 0)
+        self.assertEqual(self.exported(contents), {})
+        self.assertEqual(sorted((s["path"], s["reason"]) for s in marker["skipped"]),
+                         [("repo/app/logs/", "symlink")])
+
     def test_a_directory_or_file_swapped_for_a_symlink_during_the_walk_is_not_followed(self):
         outside = Path(tempfile.mkdtemp(prefix="progon-outside-"))
         self.addCleanup(force_remove, outside)
@@ -705,7 +721,7 @@ class ExportResultsTest(unittest.TestCase):
         self.assertFalse(any(data == b"secret" for data in contents.values()))
         reasons = {s["path"]: s["reason"] for s in marker["skipped"]}
         self.assertEqual(reasons["repo/a.txt"], "symlink")
-        self.assertTrue(reasons["repo/sub"].startswith("unreadable"))
+        self.assertTrue(reasons["repo/sub/"].startswith("unreadable"))
 
     def test_a_directory_moved_out_of_repo_while_a_file_of_it_is_copied_is_not_exported(self):
         def populate(repo, results):

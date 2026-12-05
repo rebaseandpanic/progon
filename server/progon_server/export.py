@@ -190,7 +190,7 @@ class Export:
         try:
             entries, full = self._list(dir_fd)
         except OSError as exc:
-            self.skip(_path(parts), "unreadable: %s" % (exc.strerror or exc.__class__.__name__))
+            self.skip(_path(parts) + "/", "unreadable: %s" % (exc.strerror or exc.__class__.__name__))
             return
         for entry in entries:
             here = parts + (entry.name,)
@@ -205,6 +205,9 @@ class Export:
                 continue
             matching = self._matching(here)
             if not matching:
+                if is_link and any(may_hold(s, here) for s in self.split):
+                    # a link where a directory with matches could be: not followed, and named as such a place
+                    self.skip(_path(here) + "/", "symlink")
                 continue
             for pattern in matching:
                 self.matched[pattern] += 1
@@ -223,7 +226,7 @@ class Export:
             fd = os.open(parts[-1], O_DIR, dir_fd=parent_fd)
         except OSError as exc:
             # a symlink put in place of the directory meanwhile (ELOOP, ENOTDIR) is not followed
-            self.skip(_path(parts), "unreadable: %s" % (exc.strerror or exc.__class__.__name__))
+            self.skip(_path(parts) + "/", "unreadable: %s" % (exc.strerror or exc.__class__.__name__))
             return
         self.chain.append((parent_fd, parts[-1], fd))
         try:
