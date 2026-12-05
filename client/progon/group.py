@@ -54,7 +54,7 @@ def create(config, profile, adapter, selections, run_options, works=None, stoppe
     """Prepare one run per part selection, then start them all. Returns the group directory. `stopped`: true once a
     stop of the group was asked for; a part not started by then ends cancelled here, without starting."""
     from . import orchestrate
-    group_id, group_dir = store.create_new_dir(config.groups_dir, profile.project, profile.kind)
+    group_id, group_dir = store.create_new_dir(config.groups_dir, config.runs_dir, profile.project, profile.kind)
     prepared = []
     try:
         parts = []

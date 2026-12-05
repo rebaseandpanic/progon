@@ -63,7 +63,8 @@ def prepare(config, profile, adapter, selection, run_options, run_id=None, group
     # bundle by its objects, the `--since` patch where it is made.
     secret = secret_of(config.netrc_file, "run.netrc_file")
     if run_id is None:
-        run_id, run_dir = store.create_new_run_dir(config.runs_dir, profile.project, profile.kind)
+        run_id, run_dir = store.create_new_run_dir(config.runs_dir, config.groups_dir, profile.project,
+                                                   profile.kind)
     else:
         run_dir = store.create_run_dir(config.runs_dir, run_id)
     try:

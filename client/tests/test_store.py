@@ -3,9 +3,11 @@
 import contextlib
 import json
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -359,7 +361,10 @@ if __name__ == "__main__":
 
 
 class NewRunIdTest(unittest.TestCase):
-    """Two runs of one project and kind made in the same second may draw the same id: the second takes another."""
+    """Runs and split groups of one project and kind made in the same second may draw the same id: runs/ and groups/
+    share one space of ids (store.resolve takes an id for either), and whichever comes second takes another."""
+
+    ID = "demo-unit-20251205-020000-%s"
 
     def setUp(self):
         self.home = Path(tempfile.mkdtemp())
@@ -367,15 +372,15 @@ class NewRunIdTest(unittest.TestCase):
         self.second = time.gmtime(1764900000)  # every id drawn in the test is of this second
 
     @contextlib.contextmanager
-    def draws(self, *tokens):
-        """Ids drawn in this block are of one second and carry these tokens, in order."""
+    def draws(self, tokens):
+        """Ids drawn in this block are of one second; their tokens are `tokens` in order, or what `tokens()` returns."""
         gmtime = time.gmtime
-        with mock.patch("progon.store.secrets.token_hex", side_effect=tokens), \
-                mock.patch("progon.store.time.gmtime", side_effect=lambda *a: gmtime(*a) if a else self.second):
+        token = mock.patch("progon.store.secrets.token_hex", side_effect=tokens)
+        with token, mock.patch("progon.store.time.gmtime", side_effect=lambda *a: gmtime(*a) if a else self.second):
             yield
 
-    @unittest.skipUnless(shutil.which("git"), "git is not installed in this environment")
-    def test_a_run_prepared_under_an_id_already_taken_is_prepared_under_another(self):
+    def project(self):
+        """(config, profile, adapter, selection) of a git project with a Go unit kind."""
         from progon.adapters.go import GoAdapter
         from progon.config import Config as ClientConfig
         from progon.profile import load_profile
@@ -389,29 +394,97 @@ class NewRunIdTest(unittest.TestCase):
                                              'image = "golang:1.24"\n[kind.unit]\n')
         profile = load_profile(self.home / "demo.toml", "unit")
         adapter = GoAdapter()
-        selection = adapter.parse_narrowing([], profile)
         config = ClientConfig(["u@h1"], "/srv/progon", None, "agent", self.home, [], None, "environment")
-        with self.draws("d0d6", "d0d6", "beef"):
+        return config, profile, adapter, adapter.parse_narrowing([], profile)
+
+    @unittest.skipUnless(shutil.which("git"), "git is not installed in this environment")
+    def test_a_run_prepared_under_an_id_already_taken_is_prepared_under_another(self):
+        config, profile, adapter, selection = self.project()
+        with self.draws(["d0d6", "d0d6", "beef"]):
             first = orchestrate.prepare(config, profile, adapter, selection, {})
             second = orchestrate.prepare(config, profile, adapter, selection, {})
-        self.assertEqual((first.name, second.name),
-                         ("demo-unit-20251205-020000-d0d6", "demo-unit-20251205-020000-beef"))
-        self.assertEqual(store.read_json(first / "plan.json")["run_id"], "demo-unit-20251205-020000-d0d6")
-        self.assertEqual(store.read_json(second / "plan.json")["run_id"], "demo-unit-20251205-020000-beef")
+        self.assertEqual((first.name, second.name), (self.ID % "d0d6", self.ID % "beef"))
+        self.assertEqual(store.read_json(first / "plan.json")["run_id"], self.ID % "d0d6")
+        self.assertEqual(store.read_json(second / "plan.json")["run_id"], self.ID % "beef")
+        self.assertEqual([stat.S_IMODE(p.stat().st_mode) for p in (first, second)], [0o700, 0o700])
+
+    @unittest.skipUnless(shutil.which("git"), "git is not installed in this environment")
+    def test_a_run_never_takes_the_id_of_a_group(self):
+        config, profile, adapter, selection = self.project()
+        group = config.groups_dir / (self.ID % "d0d6")
+        group.mkdir(parents=True)
+        (group / "group.json").write_text('{"group_id": "%s"}' % group.name)
+        with self.draws(["d0d6", "beef"]):
+            run_dir = orchestrate.prepare(config, profile, adapter, selection, {})
+        self.assertEqual(run_dir.name, self.ID % "beef")
+        self.assertFalse((config.runs_dir / group.name).exists())
+        self.assertEqual(store.resolve(config.runs_dir, config.groups_dir, group.name), ("group", group))
+        self.assertEqual(store.resolve(config.runs_dir, config.groups_dir, run_dir.name), ("run", run_dir))
+
+    @unittest.skipUnless(shutil.which("git"), "git is not installed in this environment")
+    def test_two_runs_that_draw_one_free_id_at_once_both_get_a_directory_of_their_own(self):
+        # both draw d0d6 before either makes its directory (a barrier between the draw and the mkdir): one makes it,
+        # the other's mkdir finds it and that one draws its second token
+        config, profile, adapter, selection = self.project()
+        barrier = threading.Barrier(2, timeout=60)
+        tokens = {"one": iter(["d0d6", "aaaa"]), "two": iter(["d0d6", "bbbb"])}
+
+        def token(_):
+            value = next(tokens[threading.current_thread().name])
+            if value == "d0d6":
+                barrier.wait()
+            return value
+
+        made, errors = {}, []
+
+        def prepare():
+            try:
+                made[threading.current_thread().name] = orchestrate.prepare(config, profile, adapter, selection, {})
+            except BaseException as exc:  # noqa: BLE001 - reported by the test
+                errors.append(exc)
+
+        with self.draws(token):
+            threads = [threading.Thread(target=prepare, name=name) for name in tokens]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(120)
+        self.assertEqual(errors, [])
+        ids = {path.name for path in made.values()}
+        self.assertEqual(len(ids), 2)
+        self.assertIn(self.ID % "d0d6", ids)
+        self.assertIn((ids - {self.ID % "d0d6"}).pop(), (self.ID % "aaaa", self.ID % "bbbb"))
+        for path in made.values():
+            self.assertEqual(store.read_json(path / "plan.json")["run_id"], path.name)
+
+    @unittest.skipUnless(shutil.which("git"), "git is not installed in this environment")
+    def test_a_part_whose_given_id_is_taken_fails_and_leaves_the_part_there(self):
+        config, profile, adapter, selection = self.project()
+        part = config.runs_dir / ((self.ID % "d0d6") + "-p1")
+        part.mkdir(parents=True)
+        store.write_json(part / "plan.json", {"run_id": part.name})
+        with self.assertRaises(FileExistsError):
+            orchestrate.prepare(config, profile, adapter, selection, {}, run_id=part.name,
+                                group={"id": self.ID % "d0d6", "part": 1, "parts": 2})
+        self.assertEqual(store.read_json(part / "plan.json"), {"run_id": part.name})
+        self.assertEqual([p.name for p in part.iterdir()], ["plan.json"])
 
     def test_an_entry_under_the_id_drawn_is_left_as_it_is(self):
         taken = self.home / "groups" / "demo-mutation-20251205-020000-d0d6"
         taken.mkdir(parents=True)
         (taken / "group.json").write_text("{}")
-        with self.draws("d0d6", "beef"):
-            group_id, path = store.create_new_dir(self.home / "groups", "demo", "mutation")
+        with self.draws(["d0d6", "beef"]):
+            group_id, path = store.create_new_dir(self.home / "groups", self.home / "runs", "demo", "mutation")
         self.assertEqual((group_id, path), ("demo-mutation-20251205-020000-beef", self.home / "groups" / group_id))
         self.assertTrue(path.is_dir())
         self.assertEqual([p.name for p in taken.iterdir()], ["group.json"])
 
     def test_when_every_id_drawn_is_taken_it_fails_without_creating_one(self):
-        (self.home / "runs" / "demo-unit-20251205-020000-d0d6").mkdir(parents=True)
-        with self.draws(*["d0d6"] * store.NEW_ID_ATTEMPTS):
+        (self.home / "runs" / (self.ID % "d0d6")).mkdir(parents=True)
+        (self.home / "groups" / (self.ID % "beef")).mkdir(parents=True)
+        tokens = ["d0d6", "beef"] * (store.NEW_ID_ATTEMPTS // 2)
+        with self.draws(tokens):
             with self.assertRaises(FileExistsError):
-                store.create_new_run_dir(self.home / "runs", "demo", "unit")
-        self.assertEqual([p.name for p in (self.home / "runs").iterdir()], ["demo-unit-20251205-020000-d0d6"])
+                store.create_new_run_dir(self.home / "runs", self.home / "groups", "demo", "unit")
+        self.assertEqual([p.name for p in (self.home / "runs").iterdir()], [self.ID % "d0d6"])
+        self.assertEqual([p.name for p in (self.home / "groups").iterdir()], [self.ID % "beef"])

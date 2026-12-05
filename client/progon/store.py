@@ -40,14 +40,17 @@ def new_run_id(project, kind):
     return "%s-%s-%s-%s" % (project, kind, stamp, secrets.token_hex(2))
 
 
-def create_new_dir(parent, project, kind):
-    """Create a directory under `parent` named by a fresh run id: (id, path).
+def create_new_dir(parent, other, project, kind):
+    """Create a directory under `parent` named by a fresh run id that names nothing under `other` either: (id, path).
 
-    The directory's creation is what claims the id: while the id drawn names an existing entry (another run of the
-    same project and kind made in the same second drew the same token), another id is drawn, so two processes never
-    share a directory. FileExistsError only once NEW_ID_ATTEMPTS ids in a row were all taken.
+    Runs (runs/) and split groups (groups/) share one space of ids (`store.resolve` takes an id for either), so each
+    claims its id in its own directory and gives it up when the other directory has it: `parent` is runs/ and `other`
+    groups/ for a run, the reverse for a group. The directory's creation claims the id; the other directory is looked
+    at after it, so of two that drew the same id at once at least one sees the other's and draws again (each looks
+    only once its own exists). An id taken either way is replaced by another drawn; FileExistsError only once
+    NEW_ID_ATTEMPTS ids in a row were all taken.
     """
-    parent = Path(parent)
+    parent, other = Path(parent), Path(other)
     parent.mkdir(parents=True, exist_ok=True)
     taken = []
     for _ in range(NEW_ID_ATTEMPTS):
@@ -58,14 +61,18 @@ def create_new_dir(parent, project, kind):
         except FileExistsError:
             taken.append(run_id)
             continue
+        if os.path.lexists(other / run_id):
+            path.rmdir()  # still empty: nothing but this call knows it
+            taken.append(run_id)
+            continue
         return run_id, path
-    raise FileExistsError("no free run id under %s: %d drawn in a row were taken, the last %s"
-                          % (parent, len(taken), taken[-1]))
+    raise FileExistsError("no free run id under %s and %s: %d drawn in a row were taken, the last %s"
+                          % (parent, other, len(taken), taken[-1]))
 
 
-def create_new_run_dir(runs_dir, project, kind):
+def create_new_run_dir(runs_dir, groups_dir, project, kind):
     """A new run's directory under a fresh id (create_new_dir), private to its owner: (id, path)."""
-    run_id, path = create_new_dir(runs_dir, project, kind)
+    run_id, path = create_new_dir(runs_dir, groups_dir, project, kind)
     os.chmod(path, 0o700)
     return run_id, path
 

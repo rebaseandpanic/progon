@@ -502,6 +502,59 @@ class GroupCountsTest(unittest.TestCase):
         self.assertFalse([l for l in memory if "400 MiB" in l or "3 process" in l])
 
 
+class GroupIdTest(unittest.TestCase):
+    """A split group's id is one no run or group has: runs/ and groups/ share one space of ids (store.resolve)."""
+
+    ID = "demo-unit-20251205-020000-%s"
+
+    @unittest.skipUnless(shutil.which("git"), "git is not installed in this environment")
+    def test_a_group_that_draws_a_taken_id_takes_another_for_itself_and_its_parts(self):
+        import subprocess
+        import time
+        from unittest import mock
+        from progon import orchestrate
+        from progon.adapters.go import GoAdapter
+        from progon.config import Config
+        from progon.profile import load_profile
+        for taken_in in ("groups", "runs"):
+            with self.subTest(taken_in=taken_in):
+                home = temp_dir(self)
+                project = home / "proj"
+                project.mkdir()
+                (project / "a.go").write_text("package p\n")
+                for args in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "init"]):
+                    subprocess.run(["git", "-C", str(project), "-c", "user.name=t",
+                                    "-c", "user.email=t@example.invalid", *args], check=True, capture_output=True)
+                (home / "demo.toml").write_text('schema = 1\nroot = "proj"\n[defaults]\nadapter = "go"\n'
+                                                'image = "golang:1.24"\n[kind.unit]\n')
+                profile = load_profile(home / "demo.toml", "unit")
+                adapter = GoAdapter()
+                config = Config(["u@h1"], "/srv/progon", None, "agent", home, [], None, "environment")
+                taken = home / taken_in / (self.ID % "d0d6")
+                taken.mkdir(parents=True)
+                document = "group.json" if taken_in == "groups" else "plan.json"
+                (taken / document).write_text('{"id": "the other"}')
+                selection = adapter.parse_narrowing([], profile)
+                started = []
+                gmtime = time.gmtime
+                second = time.gmtime(1764900000)
+                with mock.patch("progon.store.secrets.token_hex", side_effect=["d0d6", "beef"]), \
+                        mock.patch("progon.store.time.gmtime", side_effect=lambda *a: gmtime(*a) if a else second), \
+                        mock.patch.object(orchestrate, "start_background",
+                                          side_effect=lambda config, run_dir: started.append(run_dir.name)):
+                    group_dir = group.create(config, profile, adapter, [dict(selection), dict(selection)], {})
+                new = self.ID % "beef"
+                self.assertEqual(group_dir, config.groups_dir / new)
+                self.assertEqual(group.load(group_dir)["group_id"], new)
+                self.assertEqual(started, [new + "-p1", new + "-p2"])
+                for name in started:
+                    self.assertEqual(store.read_json(config.runs_dir / name / "plan.json")["group"]["id"], new)
+                self.assertEqual((taken / document).read_text(), '{"id": "the other"}')
+                self.assertEqual([p.name for p in taken.iterdir()], [document])
+                if taken_in == "runs":
+                    self.assertFalse((config.groups_dir / (self.ID % "d0d6")).exists())
+
+
 class ResolveTest(unittest.TestCase):
     def setUp(self):
         home = temp_dir(self)
