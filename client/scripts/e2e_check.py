@@ -906,7 +906,8 @@ FOUND_RE = re.compile(r"Discovering mutants\.\.\. (\d+) found")
 def native_plan(adapter, results):
     """M as the tool itself wrote its plan during the run, read here from its raw files, not by the adapter: Cosmic Ray's
     session (its work items but those its filters skipped), gomutants' console (`N found`), Stryker.NET's first HTML
-    report (its mutants but the Ignored), mutmut's .meta in the declared exports (their keys but the skipped),
+    report (its mutants but the Ignored), mutmut's .meta in the declared exports (their keys but the skipped; of the
+    files the runner recorded as mutmut's),
     StrykerJS's plan event there (its mutants but the Ignored). None when the run kept no such file; ValueError or OSError when it cannot be
     read."""
     results = Path(results)
@@ -949,9 +950,18 @@ def native_plan(adapter, results):
         entries = json.loads(plans[0].read_text(encoding="utf-8"))["mutantPlans"]
         return sum(1 for entry in entries if (entry.get("mutant") or {}).get("status") != "Ignored")
     if adapter == "mutmut":
-        # mutmut's per-file data in the declared exports: its keys but those it skipped (34)
+        # mutmut's per-file data in the declared exports: its keys but those it skipped (34), of the files the runner
+        # recorded as mutmut's (a .meta a project's tests keep is copied into mutants/ too); every .meta without a list
         root = results / ".progon-export" / "repo"
-        paths = sorted(root.rglob("*.meta")) if root.is_dir() else []
+        listed = results / "mutmut" / "mutmut-sources.json"
+        if listed.is_file():
+            sources = json.loads(_read(listed))
+            meta_dir = _read(results / "mutmut" / "mutmut-meta-dir.txt").rstrip("\n")
+            if not isinstance(sources, list) or not all(isinstance(s, str) for s in sources):
+                raise ValueError("%s is not a list of paths" % listed)
+            paths = [p for p in (root / (meta_dir + s + ".meta") for s in sorted(sources)) if p.is_file()]
+        else:
+            paths = sorted(root.rglob("*.meta")) if root.is_dir() else []
         if not paths:
             return None
         count = 0

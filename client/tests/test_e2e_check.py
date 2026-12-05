@@ -872,6 +872,24 @@ class NativePlanTest(unittest.TestCase):
                                  ["plan_size: expected %d, the tool's own plan, got %d" % (plan, plan - 1)])
 
 
+    def test_mutmut_s_plan_is_of_the_files_the_runner_recorded_as_mutmut_s(self):
+        # a .meta the project's tests keep, copied into mutants/ with them, is no part of mutmut's plan
+        for prefix in ("", "py-mutants/", "mutants/py/"):
+            with self.subTest(workdir=prefix or "."):
+                self.results = Path(tempfile.mkdtemp())
+                self.addCleanup(shutil.rmtree, self.results)
+                export = self.results / ".progon-export" / "repo" / prefix / "mutants"
+                for source, target in (("acts-3.9.0", "calc/core.py.meta"),
+                                       ("sigkill", "tests/fixtures/sigkill/meta/calc/core.py.meta")):
+                    (export / target).parent.mkdir(parents=True)
+                    shutil.copyfile(self.FIXTURES / "mutmut-meta-partial" / source / "meta/calc/core.py.meta",
+                                    export / target)
+                (self.results / "mutmut").mkdir()
+                (self.results / "mutmut" / "mutmut-meta-dir.txt").write_text(prefix + "mutants/\n")
+                (self.results / "mutmut" / "mutmut-sources.json").write_text('["calc/__init__.py", "calc/core.py"]')
+                self.assertEqual(self.compare("mutmut", 36), [])
+
+
 class KnownTest(unittest.TestCase):
     KNOWN = {"reason": "a filed defect", "mismatches": ["failure TestBad: line expected 99, got 12"]}
 
