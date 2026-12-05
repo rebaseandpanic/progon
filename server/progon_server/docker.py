@@ -11,6 +11,7 @@ request the docker CLI makes of them (`create_body`).
 """
 
 import collections
+import fractions
 import json
 import subprocess
 import time
@@ -279,6 +280,18 @@ def _mount(value):
     return {"Type": "bind", "Source": fields["src"], "Target": fields["dst"], "ReadOnly": readonly}
 
 
+def _nano_cpus(value):
+    """`--cpus` as the docker CLI reads it (opts.ParseCPUs): an exact rational number of CPUs whose nanoCPUs are a
+    whole number; a value more precise than that is refused, not rounded."""
+    try:
+        nano = fractions.Fraction(value) * 1_000_000_000
+    except (ValueError, ZeroDivisionError):
+        raise ProgonError("internal_error", "--cpus %r is not a number" % value) from None
+    if nano.denominator != 1:
+        raise ProgonError("internal_error", "--cpus %r is too precise" % value)
+    return int(nano)
+
+
 def _ulimit(value):
     """`name=soft:hard` → an API ulimit."""
     name, _, limits = value.partition("=")
@@ -317,7 +330,7 @@ def create_body(args):
         elif flag == "--workdir":
             config["WorkingDir"] = value
         elif flag == "--cpus":
-            host["NanoCpus"] = int(round(float(value) * 1e9))
+            host["NanoCpus"] = _nano_cpus(value)
         elif flag == "--memory":
             host["Memory"] = int(value)
         elif flag == "--memory-swap":

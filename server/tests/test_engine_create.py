@@ -45,6 +45,16 @@ class CreateBodyTest(unittest.TestCase):
                            {"Type": "bind", "Source": "/srv/tools", "Target": "/t", "ReadOnly": True}]},
             "NetworkingConfig": {"EndpointsConfig": {"pg-abc-net": {"Aliases": ["app"]}}}})
 
+    def test_cpus_as_the_docker_cli_reads_them(self):
+        for value, nano in (("1.5", 1_500_000_000), ("0.000000001", 1), ("2", 2_000_000_000), ("0.1", 100_000_000)):
+            with self.subTest(value=value):
+                self.assertEqual(docker.create_body(["--name", "x", "--cpus", value, "img"])[1]["HostConfig"]
+                                 ["NanoCpus"], nano)
+        for value in ("1.0000000001", "0.0000000005", "one"):  # more precise than a nanoCPU: refused, not rounded
+            with self.subTest(value=value):
+                with self.assertRaises(ProgonError):
+                    docker.create_body(["--name", "x", "--cpus", value, "img"])
+
     def test_an_option_it_does_not_know_is_refused_never_dropped(self):
         for args in (["--privileged", "true", "--name", "x", "img"], ["--name", "x", "--restart", "always", "img"],
                      ["--name", "x", "--mount", "type=volume,src=v,dst=/v", "img"], ["--name", "x"], ["img"]):
