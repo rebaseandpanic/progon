@@ -270,20 +270,20 @@ class OwnerSourceTest(OwnerCase):
 
     def test_an_explicit_owner_is_taken_as_it_is_and_nothing_else_is_read(self):
         explicit = " Mixed Case Owner "  # neither trimmed nor lower-cased
-        env = {"PROGON_OWNER": explicit, "CLAUDE_CODE_SESSION_ID": "p75valgood", "P75_BAD": "p75val/bad"}
+        env = {"PROGON_OWNER": explicit, "CLAUDE_CODE_SESSION_ID": "idvalqgood", "MY_BAD": "idvalq/bad"}
         # Straight into the function: run.owner is unusable and the base would fail, yet neither is looked at.
         recorder = RecordingEnvironment(env)
         base = mock.Mock(side_effect=KeyError("no user"))
-        self.assertEqual(compose_owner(explicit, "-bad", "f.toml", ["P75_BAD"], base=base, environ=recorder),
+        self.assertEqual(compose_owner(explicit, "-bad", "f.toml", ["MY_BAD"], base=base, environ=recorder),
                          (" Mixed Case Owner ", []))
         base.assert_not_called()
-        self.assert_identity_unread(recorder, ["P75_BAD"])
+        self.assert_identity_unread(recorder, ["MY_BAD"])
         # The same through load_config and os.environ.
-        self.write_run('owner = "-bad"\nowner_env = ["P75_BAD"]\n')
+        self.write_run('owner = "-bad"\nowner_env = ["MY_BAD"]\n')
         with self.environment(env, user=KeyError("no user")) as recorder:
             config = load_config()
             self.assertEqual((config.owner, config.owner_warnings), (" Mixed Case Owner ", []))
-        self.assert_identity_unread(recorder, ["P75_BAD"])
+        self.assert_identity_unread(recorder, ["MY_BAD"])
 
     def test_an_empty_explicit_owner_is_as_if_unset(self):
         self.assertEqual(self.owner('owner = "team"\n', {"PROGON_OWNER": ""}), ("team", []))
@@ -298,20 +298,20 @@ class OwnerSourceTest(OwnerCase):
     def test_no_user_and_no_run_owner_is_the_earlier_error_whatever_identity_there_is(self):
         for error in (KeyError("getpwuid(): uid not found: 1000"), OSError("No username set in the environment")):
             with self.subTest(error=type(error).__name__):
-                reason, _ = self.refusal("", {"CLAUDE_CODE_SESSION_ID": "p75valgood"}, user=error)
+                reason, _ = self.refusal("", {"CLAUDE_CODE_SESSION_ID": "idvalqgood"}, user=error)
                 self.assertEqual(reason, NO_OWNER)
 
 
 class OwnerUsableTest(OwnerCase):
     """The usability of the owner for each of the three sources once it is taken."""
 
-    BAD_IDENTITY = {"CLAUDE_CODE_SESSION_ID": "p75val/bad"}
+    BAD_IDENTITY = {"CLAUDE_CODE_SESSION_ID": "idvalq/bad"}
 
     def assert_refused(self, reason, source, value, recorder):
         self.assertIn(source, reason)
         if len(value) > 1:  # a lone "-" is in any sentence about a leading "-"
             self.assertNotIn(value, reason)
-        self.assertNotIn("p75val", reason)
+        self.assertNotIn("idvalq", reason)
         self.assert_identity_unread(recorder)
 
     def test_an_unusable_explicit_owner_is_refused_when_it_is_used(self):
@@ -374,19 +374,19 @@ class OwnerIdentityTest(OwnerCase):
                          ("base/codex=c,ZED_ID=z,ALPHA_ID=a", []))
 
     def test_a_value_is_taken_only_from_1_to_64_characters_of_its_alphabet(self):
-        accepted = {"P75_EMPTY": "", "P75_64": "p75val" + "6" * 58, "P75_MARKS": "p75val_.:-"}
-        rejected = {"P75_65": "p75val" + "6" * 59, "P75_SLASH": "p75val/", "P75_COMMA": "p75val,",
-                    "P75_EQUALS": "p75val=", "P75_SPACE": "p75val ", "P75_ACCENT": "p75valé",
-                    "P75_DIGIT": "p75val٣", "P75_NEWLINE": "p75val\n"}
-        names = list(accepted) + list(rejected) + ["P75_SLASH"]  # a repeated rejected name gives one record
+        accepted = {"MY_EMPTY": "", "MY_64": "idvalq" + "6" * 58, "MY_MARKS": "idvalq_.:-"}
+        rejected = {"MY_65": "idvalq" + "6" * 59, "MY_SLASH": "idvalq/", "MY_COMMA": "idvalq,",
+                    "MY_EQUALS": "idvalq=", "MY_SPACE": "idvalq ", "MY_ACCENT": "idvalqé",
+                    "MY_DIGIT": "idvalq٣", "MY_NEWLINE": "idvalq\n"}
+        names = list(accepted) + list(rejected) + ["MY_SLASH"]  # a repeated rejected name gives one record
         owner, warnings = self.owner('owner = "team"\nowner_env = [%s]\n' % ", ".join('"%s"' % n for n in names),
                                      dict(accepted, **rejected))
-        self.assertEqual(owner, "team/P75_64=%s,P75_MARKS=p75val_.:-" % accepted["P75_64"])
+        self.assertEqual(owner, "team/MY_64=%s,MY_MARKS=idvalq_.:-" % accepted["MY_64"])
         self.assertEqual(sorted(name for name, _ in warnings), sorted(rejected))
         for record in warnings:
             with self.subTest(record=record[0]):
                 self.assertTrue(record[1])
-                self.assertNotIn("p75val", str(record))
+                self.assertNotIn("idvalq", str(record))
 
 
 class OwnerEnvKeyTest(OwnerCase):
@@ -434,7 +434,7 @@ class OwnerDistinctTest(OwnerCase):
                          self.owner('owner = "team"\n', {"CODEX_THREAD_ID": "x"})[0])
 
     def test_without_a_taken_identity_the_owner_is_the_earlier_one(self):
-        for env in ({}, {name: "" for name in IDENTITY}, {name: "p75val/bad" for name in IDENTITY}):
+        for env in ({}, {name: "" for name in IDENTITY}, {name: "idvalq/bad" for name in IDENTITY}):
             with self.subTest(env=sorted(env.values())[:1]):
                 self.assertEqual(self.owner('owner = "team"\n', env)[0], "team")
                 self.assertEqual(self.owner("", env)[0], "me@box")
@@ -492,7 +492,7 @@ class OwnerFingerprintTest(OwnerCase):
 
     def test_every_owner_built_from_a_usable_base_is_usable(self):
         builtins = {name: "v" * 64 for name in IDENTITY}
-        own = {"P75_%02d" % i: "%02d" % i + "x" * 62 for i in range(20)}
+        own = {"MY_%02d" % i: "%02d" % i + "x" * 62 for i in range(20)}
         run_env = "owner_env = [%s]\n" % ", ".join('"%s"' % n for n in own)
         for base in ("b" * 128, "team lead é ж"):
             for count in (0, 1, 4):
