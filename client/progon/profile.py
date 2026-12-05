@@ -289,7 +289,9 @@ def _check_run_values(check, data, key):
         elif name == "pids_limit":
             values[name] = check.number(value, path, 32, 2048, integer=True)
         elif name == "workdir":
-            values[name] = check.relative(value, path) if value != "." else "."
+            # one spelling of the directory for every use (the runner's cd, the adapters' export patterns, target
+            # paths, files): `./app`, `app/` and `app//x` are `app` and `app/x`, `./` is `.`
+            values[name] = "/".join(p for p in check.relative(value, path).split("/") if p not in ("", ".")) or "."
         elif name == "env":
             values[name] = check.env(value, path)
         elif name == "runner_alias":

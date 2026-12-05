@@ -336,6 +336,41 @@ class FilesFlowTest(FilesFlowCase):
         self.assertFalse((self.run_dir / "results").exists())
 
     @unittest.skipUnless(shutil.which("git"), "git is not installed in this environment")
+    def test_a_workdir_written_dot_app_gives_the_server_patterns_it_takes_for_the_adapter_too(self):
+        # the whole start request of a real mutation adapter with its own export (mutmut's .meta) and the profile's
+        from progon.adapters.mutmut import MutmutAdapter
+        project = self.home / "proj"
+        (project / "app" / "calc").mkdir(parents=True)
+        (project / "app" / "calc" / "core.py").write_text("def one():\n    return 1\n")
+        (project / "app" / "tests").mkdir()
+        (project / "app" / "tests" / "test_core.py").write_text("def test_one():\n    assert True\n")
+        for args in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "init"]):
+            subprocess.run(["git", "-C", str(project), "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                            *args], check=True, capture_output=True)
+        (self.home / "demo.toml").write_text('schema = 1\nroot = "proj"\n[defaults]\nadapter = "mutmut"\n'
+                                             'image = "python:3.12"\nworkdir = "./app"\n'
+                                             '[kind.mutation]\nfiles = ["logs/*.log"]\n')
+        profile = load_profile(self.home / "demo.toml", "mutation")
+        adapter = MutmutAdapter()
+        selection = adapter.parse_narrowing([], profile)
+        run_dir = orchestrate.prepare(self.config, profile, adapter, selection, {}, run_id="demo-mutation-2")
+        fake, _, _ = self.run_files(self.archive(), spec=store.read_json(run_dir / "run.json"))
+        (body,) = {b for b in fake.bodies["start"]}
+        sent = json.loads(body)["export_paths"]
+        self.assertEqual(sent, ["repo/app/mutants/**/*.meta", "repo/app/logs/*.log"])
+        for pattern in sent:  # the server refuses an empty or `.` component
+            self.assertNotIn(".", pattern.split("/"))
+            self.assertNotIn("", pattern.split("/"))
+        self.assertEqual(profile.workdir, "app")  # one spelling for every use
+
+    def test_the_workdir_prefix_of_targets_and_adapters_has_no_dot_component(self):
+        from types import SimpleNamespace
+        from progon import targets
+        for workdir, prefix in (("./app", "app/"), ("app/", "app/"), ("./", ""), (".", ""), ("a/./b", "a/b/")):
+            with self.subTest(workdir=workdir):
+                self.assertEqual(targets.workdir_prefix(SimpleNamespace(workdir=workdir)), prefix)
+
+    @unittest.skipUnless(shutil.which("git"), "git is not installed in this environment")
     def test_prepare_keeps_the_patterns_and_refuses_more_than_the_server_takes(self):
         from progon.adapters.go import GoAdapter
         project = self.home / "proj"

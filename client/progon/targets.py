@@ -66,7 +66,10 @@ def _regex(pattern):
 
 
 def workdir_prefix(profile):
-    return "" if profile.workdir == "." else profile.workdir.strip("/") + "/"
+    """The workdir as a prefix of paths in the tree: "" or `app/` (no empty or `.` component, as the server's export
+    patterns and git's paths have none)."""
+    from .files import workdir_prefix as prefix
+    return prefix(profile.workdir)
 
 
 def under_workdir(files, profile):
