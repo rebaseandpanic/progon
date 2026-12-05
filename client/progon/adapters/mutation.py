@@ -458,9 +458,10 @@ def version_option(value, fail, key):
 
 
 def pip_install(package, version=None):
-    """The default install of a Python tool: its latest release, or `version` when the profile pins one."""
+    """The default install of a Python tool: its latest release (`--upgrade`: an older one the image or a prepare step
+    brought would satisfy the bare name), or `version` when the profile pins one."""
     return "python3 -m pip install --user --quiet --disable-pip-version-check %s" % (
-        "%s==%s" % (package, version) if version else package)
+        "%s==%s" % (package, version) if version else "--upgrade " + package)
 
 
 def recorded_version(path, prefix=""):

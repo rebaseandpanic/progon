@@ -30,12 +30,14 @@ class DefaultInstallTest(unittest.TestCase):
             with self.subTest(adapter=adapter.name):
                 latest, failures = checked(adapter, {})
                 self.assertEqual(failures, [])
+                # --upgrade: an older release already in the image satisfies the bare name otherwise
                 self.assertTrue(latest["install"].endswith("pip install --user --quiet --disable-pip-version-check "
-                                                           + package), latest["install"])
+                                                           "--upgrade " + package), latest["install"])
                 self.assertIsNone(latest["version"])
                 pinned, failures = checked(adapter, {"version": "3.10.0"})
                 self.assertEqual(failures, [])
                 self.assertTrue(pinned["install"].endswith(" %s==3.10.0" % package), pinned["install"])
+                self.assertNotIn("--upgrade", pinned["install"])
 
     def test_gomutants_installs_latest_unless_pinned(self):
         latest, failures = checked(GomutantsAdapter(), {})
