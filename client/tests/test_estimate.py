@@ -180,6 +180,59 @@ class PlanTest(unittest.TestCase):
         self.assertFalse(plan.grouped)
         self.assertEqual(plan.lines, [])
 
+    def weigh(self, lines):
+        """The four packages a..d with these many lines each; timeout_seconds 5000 under a limit of 7200."""
+        for name, count in zip("abcd", lines):
+            (self.root / (name + ".go")).write_text("package x\n" * count)
+        self.profile.timeout_seconds = 5000
+        self.profile.quota_wait_seconds = 0
+
+    def test_packages_of_other_weights_are_each_in_one_part(self):
+        self.weigh((100, 200, 300, 400))
+        record(self.runs, "old", 100, 600, basis="default")  # 6 s per line: 6000 s for 1000 lines, over 5000
+        plan = self.plan()
+        self.assertTrue(plan.grouped)
+        parts = [sorted(s["targets"]) for s in plan.selections]
+        self.assertEqual(sorted(t for part in parts for t in part), ["./a", "./b", "./c", "./d"])  # each once
+        self.assertEqual((len(parts), len(plan.works)), (2, 2))  # parts aimed at 60% of 5000 s: 3000 s each
+        self.assertEqual(sorted(w["weight"] for w in plan.works), [500, 500])
+        self.assertEqual([line.startswith("split into 2 parts") for line in plan.lines], [True])  # one line
+
+    def test_an_estimate_of_the_timeout_itself_stays_one_run(self):
+        self.weigh((100, 200, 300, 400))
+        record(self.runs, "old", 100, 500, basis="default")  # 5 s per line: 5000 s, the timeout itself
+        plan = self.plan()
+        self.assertEqual((plan.grouped, len(plan.selections), plan.lines), (False, 1, []))
+
+    def test_the_command_starts_the_parts_or_with_no_split_one_run(self):
+        self.weigh((100, 200, 300, 400))
+        record(self.runs, "old", 100, 600, basis="default")
+        adapter = GomutantsAdapter()
+        config = mock.Mock(runs_dir=str(self.runs))
+
+        def resolve(config, project, kind, options, narrowing):
+            return self.profile, adapter, adapter.parse_narrowing(narrowing, self.profile), None
+
+        for args, split in (([], True), (["--no-split"], False)):
+            with self.subTest(args=args):
+                with mock.patch.object(cli, "_resolve", side_effect=resolve), \
+                        mock.patch.object(cli, "auto_update"), \
+                        mock.patch("progon.server.local_transport"), \
+                        mock.patch.object(cli, "_run_split", return_value=0) as parts, \
+                        mock.patch("progon.orchestrate.prepare", return_value=self.root / "run-1") as prepared, \
+                        mock.patch("progon.orchestrate.supervise", return_value=0), \
+                        mock.patch.object(cli, "_emit"):
+                    self.profile.netrc = False
+                    self.assertEqual(cli.cmd_run(config, "p", "m", args), 0)
+                if split:
+                    self.assertEqual(prepared.call_count, 0)
+                    selections = parts.call_args.args[3]
+                    self.assertEqual(sorted(t for s in selections for t in s["targets"]),
+                                     ["./a", "./b", "./c", "./d"])
+                else:
+                    self.assertEqual((parts.call_count, prepared.call_count), (0, 1))
+                    self.assertEqual(prepared.call_args.args[3]["targets"], ["./..."])
+
     def test_no_split_keeps_one_run_and_warns(self):
         record(self.runs, "old", 100, 3000, basis="default")
         plan = self.plan("--no-split")
