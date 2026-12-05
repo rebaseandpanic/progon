@@ -129,8 +129,16 @@ one line per such variable with its name and the reason, never its value:
 That line comes once per command, as soon as the owner is worked out and before any
 VM is asked: not again from the parts of a split run, from a background run's own
 progon, or from the client an auto-update executes again (below). Commands that
-send no owner, and a run with a non-empty `PROGON_OWNER`, read no identity and print no such
-line.
+send no owner, a run with a non-empty `PROGON_OWNER`, and a run whose owner is
+refused read no identity and print no such line. A value left out does not by
+itself stop the command: the command goes on, and a later failure of its own is
+a separate one. With `ssh` missing, for example, the run prints the line about
+`MY_SESSION_ID` and then stops with `ssh not on PATH; progon needs ssh and scp`
+(exit 64).
+
+The identity variables are read from the environment of the progon process (the
+agent's shell), not from the environment `vm.env_script` makes for `ssh`: a
+variable set only in that script gives no identity.
 
 When `<base>/<pairs>` is longer than 128 characters, the pairs give way to a
 fingerprint: `<base>/id-<32 hex>`, the first 32 hex digits (lower case) of the
