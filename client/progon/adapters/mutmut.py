@@ -69,7 +69,6 @@ from pathlib import Path
 
 from .. import model
 from . import place
-from .. import files as files_module
 from .. import targets as targets_module
 from ..errors import NothingToMutate, ProgonError, UsageError
 from .base import (CHANNEL_FILE, DISABLED, ENABLED, FENCE_FINALIZE, MUTANTS_FILE, changed_inputs, channel_decision,
@@ -119,7 +118,6 @@ SOURCES_ERRORS = "mutmut-sources-errors.txt"  # the walk's stderr, whole: a trac
 # Where mutmut's per-file data is under repo/, `<workdir>/mutants/` as the export declares it (`meta_dir`), one line
 # written by the runner before the run: a .meta's file is its path under it.
 META_DIR_FILE = "mutmut-meta-dir.txt"
-REASON_WIDTH = 160  # of the walk's last error line in a note
 # `exit_code_by_key` of mutants/<file>.meta → mutation-testing-elements statuses, as mutmut 3.8.1 to 3.10.0 map the
 # codes (`status_by_exit_code`, mutmut/stats.py): 1, 3 killed; 0 survived; 5, 33 no tests; 34 skipped; 36, -24, 24,
 # 152, 255 timeout; 37 caught by type check; -11, -9 segfault; 35 and any other code suspicious. 2 is an interrupted
@@ -715,18 +713,15 @@ def mutated_sources(report_dir, export):
 
 
 def _walk_failure(errors):
-    """Why the runner recorded no list: a fixed reason, with the last line of the walk's stderr (a traceback ends with
-    its exception) cut to REASON_WIDTH and escaped, the file keeping all of it."""
+    """Why the runner recorded no list: a fixed reason naming the file with the walk's stderr, never its text (a
+    project's output, kept whole in that file)."""
     try:
-        lines = [line for line in errors.read_text(errors="replace").splitlines() if line.strip()]
+        failed = errors.stat().st_size > 0
     except OSError:
-        lines = []
-    if not lines:
+        failed = False
+    if not failed:
         return "the runner recorded no %s" % SOURCES_FILE
-    last = files_module.shown(lines[-1].strip())
-    if len(last) > REASON_WIDTH:
-        last = last[:REASON_WIDTH] + "..."
-    return "the walk of the files mutmut mutates failed: %s (all of it in %s)" % (last, SOURCES_ERRORS)
+    return "the walk of the files mutmut mutates failed (its errors in %s)" % SOURCES_ERRORS
 
 
 def _meta_source(relative, under):

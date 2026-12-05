@@ -3452,8 +3452,8 @@ class MutmutOwnMetaTest(MutmutMetaCase):
                      "ModuleNotFoundError: No module named 'mutmut.utils'\n\n")
         for sources, errors, why in (
                 (None, None, "(the runner recorded no mutmut-sources.json)"),
-                (None, traceback, "(the walk of the files mutmut mutates failed: ModuleNotFoundError: No module named "
-                                  "'mutmut.utils' (all of it in mutmut-sources-errors.txt))"),
+                (None, traceback, "(the walk of the files mutmut mutates failed (its errors in "
+                                  "mutmut-sources-errors.txt))"),
                 ({"calc/core.py": 1}, None, "(mutmut-sources.json is not a list of paths)"),
                 (["calc/core.py", 1], None, "(mutmut-sources.json is not a list of paths)"),
                 ('["calc/__init__.py", "calc/co', None, "(mutmut-sources.json is not whole JSON)")):
@@ -3469,13 +3469,16 @@ class MutmutOwnMetaTest(MutmutMetaCase):
                 self.assertIn(why, notes[0])
                 self.assertNotIn("Traceback", notes[0])
 
-    def test_the_walk_s_error_in_a_note_is_one_short_line(self):
+    def test_the_walk_s_errors_stay_in_their_file(self):
+        # the walk's stderr is the project's output: the note names the file, never its text
         report, export = self.run_dir()
-        (report / "mutmut-sources-errors.txt").write_text("Traceback ...\nValueError: \x1b[31m" + "x" * 400 + "\n")
-        [note] = self.not_known(self.collect(report, export))
-        self.assertIn("ValueError: \\x1b[31m" + "x" * 140 + "...", note)
-        self.assertNotIn("x" * 200, note)
-        self.assertNotIn("\x1b", note)
+        (report / "mutmut-sources-errors.txt").write_text("Traceback ...\nValueError: \x1b[31msecret-ish\n")
+        mutation = self.collect(report, export)
+        [note] = self.not_known(mutation)
+        self.assertIn("(the walk of the files mutmut mutates failed (its errors in mutmut-sources-errors.txt))", note)
+        for text in [note, mutation["incomplete_reason"]] + mutation.get("notes", []):
+            self.assertNotIn("ValueError", text)
+            self.assertNotIn("\x1b", text)
 
     def test_a_directory_not_read_that_holds_a_meta_of_mutmut_s_leaves_the_plan_unknown(self):
         # format 2 of the export's marker names a directory it did not read with a final `/`
