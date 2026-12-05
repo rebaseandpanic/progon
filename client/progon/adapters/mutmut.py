@@ -436,7 +436,7 @@ def read_meta(report_dir, export, selection):
         problems.append(why)
         whole = False
     root = Path(export.root)
-    paths = [p for p in sorted(root.rglob("*.meta")) if "/mutants/" in "/" + p.relative_to(root).as_posix()]
+    paths = [p for p in export.listed("", "*.meta") if "/mutants/" in "/" + p.relative_to(root).as_posix()]
     if not paths:
         # mutmut wrote no per-file data before the run ended: no plan is known, nothing of a mutant
         return read_counter(report_dir.parent / MUTANTS_FILE, "the run ended before mutmut's results and before it "
@@ -560,7 +560,7 @@ def meta_codes(report_dir, export):
     if not meta_readable(report_dir, export):
         return codes
     root = Path(export.root)
-    for path in sorted(root.rglob("*.meta")):
+    for path in export.listed("", "*.meta"):
         local = export.file(path.relative_to(root).as_posix())
         try:
             document = json.loads(Path(local).read_text(encoding="utf-8")) if local else None

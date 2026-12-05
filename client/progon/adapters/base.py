@@ -103,6 +103,26 @@ class Export:
         self.root = root
         self.marker = marker
 
+    def own(self, path):
+        """Whether repo/`path` is the adapter's: one of its declared patterns matches it. The same root also holds the
+        project's files a profile declares (`files`), which the adapter never reads."""
+        from ..files import matches
+        declared = (self.marker or {}).get("declared")
+        if not isinstance(declared, list):
+            return True  # a marker that names no patterns: nothing to tell them apart by (restrict() always names them)
+        return any(matches(p, "repo/" + path) for p in declared if isinstance(p, str))
+
+    def listed(self, directory, pattern):
+        """The adapter's own exported files below repo/`directory` whose names match `pattern` (Path.rglob), as paths
+        relative to repo/, sorted; [] without the marker."""
+        if not self.sent or self.marker is None or self.root is None:
+            return []
+        root = Path(self.root)
+        base = root / directory if directory else root
+        if not base.is_dir():
+            return []
+        return [p for p in sorted(base.rglob(pattern)) if p.is_file() and self.own(p.relative_to(root).as_posix())]
+
     def _paths(self, key):
         entries = (self.marker or {}).get(key) or []
         return {e["path"] if isinstance(e, dict) else e for e in entries}
@@ -110,7 +130,7 @@ class Export:
     def file(self, path):
         """The local copy of repo/`path` when it arrived whole; None when it was not exported, skipped, or changed
         while the server read it."""
-        if not self.sent or self.marker is None or self.root is None:
+        if not self.sent or self.marker is None or self.root is None or not self.own(path):
             return None
         if "repo/" + path in self._paths("changed") | self._paths("skipped"):
             return None

@@ -1224,9 +1224,10 @@ class StrykerJsEventPlacesTest(unittest.TestCase):
         events.mkdir(parents=True)
         for path in sorted((SJS / "acts-1runner" / "events").glob("*.json")):
             (events / path.name).write_text(path.read_text().replace("/work/repo/src/", "/work/repo/js/src/"))
-        export = Export(sent=True, root=directory / "results" / ".progon-export" / "repo", marker={
-            "declared": [], "exported": 1, "skipped": [], "changed": [], "limit_hit": None, "failed": None})
         selection = {"targets": [], "events": {"dir": "reports/mutation/events"}, "workdir_prefix": "js/"}
+        export = Export(sent=True, root=directory / "results" / ".progon-export" / "repo", marker={
+            "declared": StrykerJsAdapter().export_paths(None, selection, None), "exported": 1, "skipped": [],
+            "changed": [], "limit_hit": None, "failed": None})
         mutation = StrykerJsAdapter().collect(out, {}, selection, export)[2]
         final = {(m["id"], m["file"], m["location"]["start"]["line"])
                  for m in parse_mte(SJS / "acts-1runner" / "mutation.json")[0]}
@@ -1917,7 +1918,7 @@ class MutmutMetaCase(unittest.TestCase):
             path.write_text(json.dumps(document))
         files = sorted(p.relative_to(root).as_posix() for p in root.rglob("*.meta"))
         export = Export(sent=True, root=root, marker=dict(
-            {"declared": ["repo/%smutants/**/*.meta" % prefix], "exported": len(files), "skipped": [],
+            {"declared": ["repo/%smutants/**/*.meta" % (prefix + "/" if prefix else "")], "exported": len(files), "skipped": [],
              "changed": [], "limit_hit": None, "failed": None}, **(marker or {})))
         return report, export
 

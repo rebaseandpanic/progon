@@ -438,7 +438,9 @@ available. A project's own reporters and the ordinary run never break.
 What the tool writes outside the report directory, under `repo/`, the adapter declares with `export_paths`: the
 server adds those files to the results archive (`server/docs/protocol.md`, "Declared exports"). `collect` gets them as
 an `Export`: `export.file("<path under repo/>")` is the local copy of a file that arrived whole, `None` for one that
-was not exported, was skipped, or changed while the server read it; `export.result_changed(path)` says the same of a
+was not exported, was skipped, or changed while the server read it, or is not the adapter's (the same directory holds
+the files a profile declares with `files`, which no pattern of the adapter's matches); `export.listed(directory, "*.meta")`
+lists the adapter's own files below a directory, never `export.root` itself; `export.result_changed(path)` says the same of a
 file of `results/`; `export.incomplete_reason()` is the line for an export that did not arrive whole (a server that
 does not take declared exports, a cut export, a limit reached, skipped or changed files).
 

@@ -483,8 +483,7 @@ def read_events(report_dir, selection, export, incremental=None):
         return None
     prefix = (selection or {}).get("workdir_prefix", "")
     directory = "%s%s" % (prefix, events["dir"])
-    root = Path(export.root) / directory
-    files = sorted(root.glob("*.json")) if root.is_dir() else []
+    files = [p for p in export.listed(directory, "*.json") if p.parent == Path(export.root) / directory]
     if not files:
         return None
     problems, cut, unreadable, plan, tested, numbers, plan_seen = [], set(), 0, None, {}, [], False

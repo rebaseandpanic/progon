@@ -1080,9 +1080,14 @@ class SummaryAtTheEndTest(RunFlowCase):
 MUTMUT_META = Path(__file__).parent / "fixtures" / "mutation" / "mutmut-meta-partial" / "acts-3.9.0"
 
 
-def mutmut_died_results(marker=True):
+PROJECT_META = "docs/mutants/calc/core.py.meta"  # a file of the project the profile declares (`files`), not mutmut's
+PROJECT_META_PATTERN = "docs/**/*.meta"
+
+
+def mutmut_died_results(marker=True, project_meta=False):
     """The results of a mutmut run that died before `mutmut results`: its version and decision, the counter, and
-    mutmut's .meta in the declared exports (with the server's marker unless not `marker`)."""
+    mutmut's .meta in the declared exports (with the server's marker unless not `marker`); with `project_meta` also a
+    .meta of the project's that the profile's `files` declared, which says every mutant of calc/core.py was killed."""
     tree = Path(tempfile.mkdtemp())
     try:
         (tree / "progon").mkdir()
@@ -1093,9 +1098,16 @@ def mutmut_died_results(marker=True):
         (tree / "mutmut" / "mutmut-version.txt").write_text("3.9.0\n")
         (tree / "mutmut" / "progon-channel.txt").write_text("enabled\n")
         shutil.copytree(MUTMUT_META / "meta", tree / ".progon-export" / "repo" / "mutants")
+        declared = ["repo/mutants/**/*.meta"]
+        if project_meta:
+            own = json.loads((MUTMUT_META / "meta" / "calc" / "core.py.meta").read_text())
+            killed = {key: 1 for key in own["exit_code_by_key"]}
+            (tree / ".progon-export" / "repo" / PROJECT_META).parent.mkdir(parents=True)
+            (tree / ".progon-export" / "repo" / PROJECT_META).write_text(json.dumps(dict(own, exit_code_by_key=killed)))
+            declared.append("repo/" + PROJECT_META_PATTERN)
         if marker:
             (tree / ".progon-export" / "export.json").write_text(json.dumps(
-                {"declared": ["repo/mutants/**/*.meta"], "matched_per_pattern": {"repo/mutants/**/*.meta": 2},
+                {"declared": declared, "matched_per_pattern": {p: 2 for p in declared},
                  "unmatched": [], "exported": 2, "skipped": [], "skipped_total": 0, "changed": [],
                  "limit_hit": None, "failed": None}))
         buffer = io.BytesIO()
@@ -1108,15 +1120,27 @@ def mutmut_died_results(marker=True):
 class MutmutExportFlowTest(RunFlowCase):
     """D3 through the client: the declared .meta of a mutmut run that died reach the real adapter's collect."""
 
-    def run_mutmut(self, results):
+    def run_mutmut(self, results, spec_files=None):
         plan = dict(PLAN, kind="mutation", adapter="mutmut", options={}, selection={"targets": []})
         store.write_json(self.run_dir / "plan.json", plan)
         replies = default_replies()
         replies["results"] = (0, results, b"")
         replies["acquire"] = FEATURES
-        _, report = self.run_with(FakeServer(self.clock, replies),
-                                  dict(SPEC, export_paths=["repo/mutants/**/*.meta"]))
+        spec = dict(SPEC, export_paths=["repo/mutants/**/*.meta"])
+        if spec_files:
+            spec["files"] = spec_files
+        _, report = self.run_with(FakeServer(self.clock, replies), spec)
         return report
+
+    def test_a_meta_of_the_project_s_declared_files_is_not_read_as_mutmut_s(self):
+        alone = self.run_mutmut(mutmut_died_results())["mutation"]
+        self.setUp()  # a run directory of its own
+        report = self.run_mutmut(mutmut_died_results(project_meta=True),
+                                 {"patterns": [PROJECT_META_PATTERN], "workdir": "."})
+        mutation = report["mutation"]
+        for key in ("source", "plan_size", "completeness", "incomplete_reason", "mutants"):
+            self.assertEqual(mutation.get(key), alone.get(key), key)
+        self.assertEqual([f["path"] for f in report["meta"]["files"]["files"]], [PROJECT_META])
 
     def test_the_meta_in_the_archive_give_the_report_its_mutants(self):
         mutation = self.run_mutmut(mutmut_died_results())["mutation"]
