@@ -4,6 +4,7 @@ import base64
 import io
 import json
 import os
+import shlex
 import shutil
 import stat
 import tempfile
@@ -548,6 +549,15 @@ class DrainTest(unittest.TestCase):
         self.assertEqual(clock.now, 1000.0)
 
 
+# The owner in its forms (the same table, byte for byte, is in server/tests/test_cli.py): a base with a space, an
+# apostrophe and a letter beyond ASCII; a base with two identities; the fingerprint form; and a form of exactly 128.
+OWNER_FORMS = (
+    "José O'Neil",
+    "team/claude=a,codex=b",
+    "team/id-24a38dcfc2f775a6ee512ebf8872df46",
+    "équipe/claude=" + "a" * 64 + ",codex=" + "c" * 43,
+)
+
 class SshTransportTest(unittest.TestCase):
     """The real transport with `ssh` replaced by a script that prints its arguments."""
 
@@ -588,6 +598,63 @@ class SshTransportTest(unittest.TestCase):
         script = self.directory / "env.sh"
         script.write_text("echo noise\nexport PROGON_TEST_AGENT=sock-1\n")
         self.assertEqual(load_environment(str(script))["PROGON_TEST_AGENT"], "sock-1")
+
+
+    def test_each_form_of_the_owner_is_one_word_of_the_remote_command(self):
+        # `ssh` hands its remote command to a real sh, where `python3` is a recorder of its arguments that answers
+        # status and acquire; what sh gave it after --owner must be the owner, byte for byte, as one word
+        from unittest import mock
+        from progon.config import load_config
+        record = self.directory / "record"
+        record.mkdir()
+        recorder = record / "python3"
+        recorder.write_text(
+            "#!/bin/sh\n"
+            "printf '%%s\\000' \"$@\" > %s/argv.\"$2\"\n"
+            "case \"$2\" in\n"
+            "status) printf '%%s\\n' '{\"ok\": true, \"room\": {\"cpu\": 8, \"memory_mib\": 16384, "
+            "\"disk_mib\": 100000}, \"active_grants\": 0, \"own\": []}' ;;\n"
+            "acquire) printf '%%s\\n' '{\"ok\": true, \"grant_id\": \"g-1\", \"token\": \"tok-1\", "
+            "\"workdir\": \"/srv/progon/runs/g-1\", \"activation_deadline\": \"d\"}' ;;\n"
+            "esac\n" % shlex.quote(str(record)))
+        recorder.chmod(recorder.stat().st_mode | stat.S_IXUSR)
+        ssh = self.directory / "ssh"
+        ssh.write_text("#!/bin/sh\nfor last in \"$@\"; do :; done\nPATH=%s:\"$PATH\"\nexport PATH\n"
+                       "exec sh -c \"$last\"\n" % shlex.quote(str(record)))
+        ssh.chmod(ssh.stat().st_mode | stat.S_IXUSR)
+        # the sources of each form, then the form as load_config makes it from them
+        sources = {OWNER_FORMS[0]: ("José O'Neil", {}),
+                   OWNER_FORMS[1]: ("team", {"CLAUDE_CODE_SESSION_ID": "a", "CODEX_THREAD_ID": "b"}),
+                   OWNER_FORMS[2]: ("team", {"CLAUDE_CODE_SESSION_ID": "x" * 64, "CODEX_THREAD_ID": "y" * 64}),
+                   OWNER_FORMS[3]: ("équipe", {"CLAUDE_CODE_SESSION_ID": "a" * 64, "CODEX_THREAD_ID": "c" * 43})}
+        self.assertEqual(len(OWNER_FORMS[3]), 128)
+        config = self.directory / "config.toml"
+
+        def recorded(command):
+            return [word.decode() for word in (record / ("argv." + command)).read_bytes().split(b"\0")[:-1]]
+
+        pyz = "/srv/progon/bin/progon-server.pyz"
+        for owner in OWNER_FORMS:
+            with self.subTest(owner=owner):
+                base, environment = sources[owner]
+                config.write_text('[run]\nowner = "%s"\n' % base, encoding="utf-8")
+                cleared = {name: "" for name in ("PROGON_OWNER", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID",
+                                                 "GROK_SESSION_ID", "KIMI_CODE_SESSION_ID")}
+                with mock.patch.dict(os.environ, dict(cleared, PROGON_CONFIG=str(config), **environment)):
+                    self.assertEqual(load_config().owner, owner)
+                for name in ("argv.status", "argv.acquire"):
+                    (record / name).unlink(missing_ok=True)
+                vm = Server(SshTransport(self.env), "user@h1", "/srv/progon", "vm1")
+                self.assertEqual(vm.status(owner)["own"], [])
+                grant = vm.acquire({"owner": owner, "request_key": "demo-unit-1", "project": "demo",
+                                    "task": "progon unit demo-unit-1", "cpu": 2, "memory_mib": 2048,
+                                    "disk_mib": 4096})
+                self.assertEqual(grant.grant_id, "g-1")
+                self.assertEqual(recorded("status"), [pyz, "status", "--protocol", "1", "--owner", owner])
+                self.assertEqual(recorded("acquire"),
+                                 [pyz, "acquire", "--protocol", "1", "--owner", owner, "--request-key",
+                                  "demo-unit-1", "--project", "demo", "--task", "progon unit demo-unit-1", "--cpu",
+                                  "2", "--memory-mib", "2048", "--disk-mib", "4096"])
 
 
 class TokenStdinTest(unittest.TestCase):
