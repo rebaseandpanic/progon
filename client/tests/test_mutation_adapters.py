@@ -366,6 +366,341 @@ class GomutantsKillTest(GomutantsPartialCase):
         self.assertFalse(mutation["unbound_signal"])
 
 
+GM_ARROW =" → "
+
+
+def gm_entry(line, col, original, replacement, status="KILLED", type_="T", rel="calc.go"):
+    """One entry of gomutants' cache."""
+    return {"rel_file": rel, "line": line, "col": col, "original": original, "replacement": replacement,
+            "status": status, "type": type_}
+
+
+def gm_line(number, total, status, place, change=""):
+    """One `[N/M]` line of gomutants' console."""
+    return "  [%d/%d] %s %s%s (1ms)" % (number, total, status, place, " " + change if change else "")
+
+
+class GomutantsPiecesTest(unittest.TestCase):
+    """The helpers that tie gomutants' console, cache and reports together, one by one."""
+
+    def test_a_console_change_fits_an_edit_by_both_sides_or_by_the_first_line_of_an_original_of_several(self):
+        from progon.adapters.gomutants import _change_fits
+        cases = {("<" + GM_ARROW + "<=", "<", "<="): True, ("<" + GM_ARROW + "<=", "<", ">="): False,
+                 ("x", None, None): True, ("x", "x\ny", None): True, ("x", "x", None): False,
+                 ("a" + GM_ARROW + "b" + GM_ARROW + "c", "a", "b" + GM_ARROW + "c"): True}
+        for (change, original, replacement), fits in cases.items():
+            with self.subTest(change=change, original=original, replacement=replacement):
+                self.assertIs(_change_fits(change, original, replacement), fits)
+
+    def test_a_mutant_is_at_a_place_by_its_file_s_tail_line_and_column(self):
+        from progon.adapters.gomutants import _same_place
+        mutant = model.new_mutant("m", "pkg/calc.go", "T", "Killed", 5, 7)
+        self.assertTrue(_same_place(mutant, "calc.go", 5, 7))
+        self.assertFalse(_same_place(dict(mutant, file="pkg/other.go"), "calc.go", 5, 7))
+        self.assertFalse(_same_place({"file": "pkg/calc.go"}, "calc.go", 5, 7))  # no location: no place
+
+    def test_a_mutant_made_from_a_console_line_fits_only_that_line_s_change(self):
+        from progon.adapters.gomutants import _mutant_fits
+        change = "a" + GM_ARROW + "b"
+        mutant = dict(model.new_mutant("m", "calc.go", "?", "RuntimeError", 5, 7, "c"), consoleChange=change)
+        self.assertTrue(_mutant_fits(mutant, "calc.go", 5, 7, change))
+        self.assertFalse(_mutant_fits(mutant, "calc.go", 5, 8, change))
+        self.assertFalse(_mutant_fits(mutant, "calc.go", 6, 7, change))
+        self.assertFalse(_mutant_fits(mutant, "calc.go", 5, 7, "a" + GM_ARROW + "d"))
+
+    def test_the_console_takes_the_entry_of_its_place_and_edit_but_never_for_an_infra_error(self):
+        from progon.adapters.gomutants import _console_entries
+        entries = [gm_entry(5, 7, ">", "<="), gm_entry(5, 7, "<", "<=")]
+        self.assertEqual(_console_entries(entries, gm_line(1, 2, "KILLED", "calc.go:5:7", "<" + GM_ARROW + "<=")), {1})
+        self.assertEqual(_console_entries(entries, gm_line(1, 2, "INFRA ERROR", "calc.go:5:7",
+                                                           "<" + GM_ARROW + "<=")), set())
+
+    def test_a_cut_path_is_the_one_module_path_ending_with_it(self):
+        from progon.adapters.gomutants import _full_path, _module_paths
+        paths = _module_paths({"go_module": "m", "coverage_profile": "mode: set\nm/a/calc.go:1.1,2.2 1 1\n"
+                                                                   "m/b/other.go:3.1,4.2 1 0\nmx/z.go:1.1,1.2 1 1\n"})
+        self.assertEqual(paths, {"a/calc.go", "b/other.go"})
+        self.assertEqual(_full_path("calc.go", paths), "a/calc.go")
+        self.assertEqual(_full_path("missing.go", paths), "missing.go")
+        self.assertEqual(_full_path("calc.go", {"a/calc.go", "b/calc.go"}), "calc.go")
+
+    def test_m_of_the_console_is_its_found_count_else_the_last_n_of_m(self):
+        from progon.adapters.gomutants import plan_size
+        lines = [gm_line(1, 7, "KILLED", "a.go:1:1"), gm_line(2, 8, "KILLED", "a.go:1:1"),
+                 gm_line(3, 9, "KILLED", "a.go:1:1")]
+        self.assertEqual(plan_size("\n".join(lines)), 9)
+        self.assertEqual(plan_size("Discovering mutants... 5 found\n" + "\n".join(lines)), 5)
+        self.assertIsNone(plan_size("no counter\n"))
+
+    def test_whole_mutants_are_complete_and_a_pending_one_makes_them_partial(self):
+        from progon.adapters.gomutants import _whole
+        killed = model.new_mutant("a", "a.go", "T", "Killed", 1)
+        pending = model.new_mutant("b", "a.go", "T", "Pending", 1, pending_reason="result lost")
+        self.assertEqual((_whole([killed], "final", 1)["tool"], _whole([killed], "final", 1)["completeness"],
+                          _whole([killed, pending], "final", 2)["completeness"]), ("gomutants", "complete", "partial"))
+
+    def test_a_given_cache_that_is_no_cache_cannot_be_read(self):
+        from progon.adapters.gomutants import UNREADABLE, restored_entries
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        path = directory / "cache.json"
+        for text in ("[1]", '{"entries": {}}', "{cut"):
+            with self.subTest(text=text):
+                path.write_text(text)
+                self.assertEqual(restored_entries(path), UNREADABLE)
+        path.write_text('{"entries": [1]}')
+        self.assertEqual(restored_entries(path), [1])
+
+    def test_a_pending_mutant_without_a_reason_lost_its_result_and_one_with_a_reason_keeps_it(self):
+        from progon.adapters.gomutants import pending_lost
+        bare = model.new_mutant("a", "a.go", "T", "Pending", 1)
+        signal = model.new_mutant("b", "a.go", "T", "Pending", 1, pending_reason="signal")
+        pending_lost([bare, signal])
+        self.assertEqual((bare["pendingReason"], bool(bare.get("statusReason")), signal["pendingReason"]),
+                         ("result lost", True, "signal"))
+
+    def test_the_counter_of_two_or_three_fields_or_without_its_total_and_no_counter(self):
+        from progon.adapters.gomutants import read_counter
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        counter = directory / "mutants.tsv"
+        for text, total in (("3\t9\n", 9), ("3\t9\t1\n", 9), ("3\t\t1\n", None)):
+            with self.subTest(text=text):
+                counter.write_text(text)
+                mutation = read_counter(counter, [])
+                self.assertEqual((mutation["tool"], mutation["completeness"], mutation["done"], mutation["plan_size"],
+                                  bool(mutation.get("incomplete_reason"))), ("gomutants", "counter", 3, total, True))
+        mutation = read_counter(directory / "none.tsv", ["why"])
+        self.assertEqual((mutation["tool"], mutation["completeness"], mutation["incomplete_reason"]),
+                         ("gomutants", "none", "why"))
+        self.assertIsNone(read_counter(directory / "none.tsv", []))
+
+
+class GomutantsOwnReportRecordsTest(unittest.TestCase):
+    """gomutants' own report (`-o`), record by record."""
+
+    def read(self, document):
+        from progon.adapters.gomutants import read_own_report
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        (directory / "gomutants.json").write_text(json.dumps(document))
+        return read_own_report(directory / "gomutants.json")
+
+    def test_a_document_without_its_files_is_no_report(self):
+        for document in ([1], {"files": {}}):
+            with self.subTest(document=document):
+                with self.assertRaises(ValueError):
+                    self.read(document)
+
+    def test_each_record_its_mutant_a_record_that_cannot_be_read_pending_and_one_without_id_unlisted(self):
+        mutation = self.read({"files": [{"mutations": [
+            {"id": "calc.go:F:T#1", "status": "KILLED", "line": 5, "column": 7, "type": "T", "replacement": "r1"},
+            {"id": "calc.go:F:T#2", "status": "WEIRD", "line": 6, "column": 3, "type": "T", "replacement": "r2"},
+            {"id": "calc.go:F:T#3", "status": "KILLED", "line": "5", "column": "x"},
+            {"status": "KILLED"}, "x"]}]})
+        found = [(m["id"], m["file"], m["mutatorName"], m["status"], m.get("pendingReason"),
+                  m["location"]["start"].get("line"), m["location"]["start"].get("column"), m.get("replacement"),
+                  bool(m.get("statusReason"))) for m in mutation["mutants"]]
+        self.assertEqual(found, [
+            ("calc.go:F:T#1", "calc.go", "T", "Killed", None, 5, 7, "r1", False),
+            ("calc.go:F:T#2", "calc.go", "T", "Pending", "result lost", 6, 3, "r2", True),
+            ("calc.go:F:T#3", "calc.go", "?", "Pending", "result lost", 0, None, None, True)])
+        self.assertEqual((mutation["unreadable"], mutation["unlisted"], mutation["plan_size"],
+                          mutation["completeness"], bool(mutation.get("incomplete_reason"))), (4, 2, 5, "partial", True))
+
+    def test_mutants_of_the_tool_s_total_the_report_does_not_list_make_it_partial(self):
+        mutation = self.read({"mutants_total": 3, "files": [{"mutations": [
+            {"id": "calc.go:F:T#1", "status": "KILLED", "line": 5, "column": 7, "type": "T"}]}]})
+        self.assertEqual((mutation["plan_size"], mutation["unlisted"], mutation["completeness"]), (3, 2, "partial"))
+
+
+class GomutantsCacheRecordsTest(unittest.TestCase):
+    """A run's cache read with its console, entry by entry and line by line."""
+
+    def read(self, cache, stream, restored=None, reused=None):
+        from progon.adapters.gomutants import read_cache
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        (directory / "cache.json").write_text(json.dumps(cache))
+        return read_cache(directory / "cache.json", stream, restored, reused)
+
+    def test_a_document_without_entries_is_no_cache(self):
+        for cache in ([1], {"entries": {}}):
+            with self.subTest(cache=cache):
+                with self.assertRaises(ValueError):
+                    self.read(cache, "")
+
+    def test_a_given_cache_not_known_or_results_the_console_does_not_account_for_are_no_data(self):
+        from progon.adapters.gomutants import UNREADABLE
+        entry = gm_entry(5, 7, "<", "<=")
+        for restored, reused in ((UNREADABLE, None), ([entry], None), ([entry], 2)):
+            with self.subTest(restored=restored, reused=reused):
+                mutation = self.read({"entries": [entry]}, "", restored, reused)
+                self.assertEqual((mutation["tool"], mutation["completeness"], mutation["source"], mutation["mutants"]),
+                                 ("gomutants", "none", "per-mutant", []))
+        self.assertEqual(len(self.read({"entries": [entry]}, "", [entry], 1)["mutants"]), 1)
+
+    def test_entries_and_console_lines_become_mutants(self):
+        a, k = GM_ARROW, "calc.go"
+        entries = [{"status": "WEIRD", "rel_file": k, "line": 1, "col": 1}, gm_entry(1, 1, "o", "r", rel=""),
+                   gm_entry("1", 1, "o", "r"), gm_entry(1, "1", "o", "r"),
+                   gm_entry(5, 7, "<", "<="), gm_entry(9, 9, "a", "b"), gm_entry(5, 7, "<<", ">=", "LIVED"),
+                   gm_entry(7, 1, "x\ny", "c"), gm_entry(7, 1, "x\nz", "c", "LIVED", "U")]
+        stream = "\n".join([
+            gm_line(1, 9, "KILLED", k + ":7:1", "x"),  # either of the two edits at 7:1: no entry taken for it
+            gm_line(2, 9, "KILLED", k + ":5:7", "<" + a + "<="),  # the entry 5:7 < -> <=
+            gm_line(3, 9, "LIVED", k + ":5:7", "<" + a + ">="),  # no entry of that edit (the entry's is <<)
+            gm_line(4, 9, "LIVED", k + ":5:7", "<" + a + ">="),
+            gm_line(5, 9, "LIVED", k + ":9:2", "x" + a + "y"),
+            gm_line(6, 9, "INFRA ERROR", k + ":9:9", "a" + a + "b"),  # never cached: not the entry 9:9
+            gm_line(7, 9, "LIVED", k + ":3:3", "x" + a + "y" + a + "z"),
+            gm_line(8, 9, "LIVED", k + ":4:4", "q")])
+        mutation = self.read({"entries": entries}, stream)
+        found = {m["id"]: (m["status"], m.get("pendingReason"), m.get("replacement"), m["mutatorName"],
+                           m.get("consoleChange"), bool(m.get("statusReason"))) for m in mutation["mutants"]}
+        lost = ("Pending", "result lost")
+        self.assertEqual(found, {
+            "calc.go:5:7:T:<=": ("Killed", None, "<=", "T", None, False),
+            "calc.go:9:9:T:b": ("Killed", None, "b", "T", None, False),
+            "calc.go:5:7:T:>=": ("Survived", None, ">=", "T", None, False),
+            "calc.go:7:1:T:c": ("Killed", None, "c", "T", None, False),
+            "calc.go:7:1:U:c": ("Survived", None, "c", "U", None, False),
+            "calc.go:5:7:<" + a + ">=#1": lost + (">=", "?", None, True),
+            "calc.go:5:7:<" + a + ">=#2": lost + (">=", "?", None, True),
+            "calc.go:9:2:x" + a + "y#1": lost + ("y", "?", None, True),
+            "calc.go:9:9:a" + a + "b#1": ("RuntimeError", None, "b", "?", "a" + a + "b", False),
+            "calc.go:3:3:x" + a + "y" + a + "z#1": lost + ("y" + a + "z", "?", None, True),
+            "calc.go:4:4:q#1": lost + (None, "?", None, True)})
+        self.assertEqual((mutation["tool"], mutation["completeness"], mutation["plan_size"], mutation["unlisted"],
+                          mutation["unreadable"]), ("gomutants", "partial", 9, 0, 4))
+
+    def test_without_a_console_counter_m_is_not_known_and_nothing_is_unlisted(self):
+        mutation = self.read({"entries": [gm_entry(5, 7, "<", "<=")]}, "")
+        self.assertEqual((mutation["plan_size"], mutation["unlisted"]), (None, 0))
+
+
+class GomutantsDropStateTest(unittest.TestCase):
+    """The kept cache loses the entries of the mutants a run did not measure."""
+
+    def drop(self, document, mutants):
+        from progon.adapters.gomutants import CACHE, GomutantsAdapter
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        path = directory / CACHE
+        path.write_text(json.dumps(document))
+        state = GomutantsAdapter().drop_unmeasured_state(CACHE, path, mutants)
+        return state, json.loads(path.read_text())
+
+    @staticmethod
+    def pending(line, col, replacement, mutator="?"):
+        return model.new_mutant("m", "calc.go", mutator, "Pending", line, col, replacement,
+                                pending_reason="result lost")
+
+    def test_each_pending_mutant_s_entry_is_dropped_and_the_others_kept(self):
+        from progon.adapters.base import STATE_OK
+        entries = [gm_entry(5, 7, "<", "<="), gm_entry(6, 1, "a", "b"), gm_entry(9, 9, "c", "d")]
+        state, document = self.drop({"entries": entries}, [self.pending(5, 7, "<="), self.pending(6, 1, "b")])
+        self.assertEqual((state, document["entries"]), (STATE_OK, [entries[2]]))
+
+    def test_a_mutant_that_cannot_be_told_from_another_entry_or_has_no_place_keeps_nothing(self):
+        from progon.adapters.base import STATE_FAILED
+        two = [gm_entry(5, 7, "<", "<=", type_="T"), gm_entry(5, 7, "<", "<=", type_="U")]
+        for document, mutant in (({"entries": two}, self.pending(5, 7, "<=")),
+                                 ({"entries": two[:1]}, dict(self.pending(5, 7, "<="), location={})),
+                                 ([1], self.pending(5, 7, "<="))):
+            with self.subTest(document=document, mutant=mutant):
+                self.assertEqual(self.drop(document, [mutant])[0], STATE_FAILED)
+
+
+class GomutantsFragmentTest(unittest.TestCase):
+    def fragment(self, selection):
+        from progon.adapters.gomutants import GomutantsAdapter
+        from progon import script
+        options = GomutantsAdapter().validate_options({"args": []}, lambda key, msg: self.fail(msg))
+        profile = type("P", (), {"options": options, "workdir": ".", "cpu": 2, "memory_mib": 2048})()
+        paths = script.Paths(repo="/work/repo", results="/work/results", scratch="/work/.progon")
+        return GomutantsAdapter().test_fragment(profile, dict({"targets": ["./..."]}, **selection),
+                                                script.test_context(profile, "gomutants", paths))
+
+    def test_the_tool_writes_its_own_report_and_its_console_and_since_narrows_it(self):
+        text = self.fragment({})
+        self.assertIn(" -v ", text)
+        self.assertIn(" -o /work/results/gomutants/gomutants.json ", text)
+        self.assertIn("/work/results/gomutants/stream.log", text)
+        self.assertNotIn("--changed-since", text)
+        self.assertIn("--changed-since", self.fragment({"since": {"ref": "main"}}))
+
+
+class GomutantsCollectSourcesTest(GomutantsPartialCase):
+    """What collect makes of a Stryker report, gomutants' own report and its cache when one is not whole."""
+
+    def edit_report(self, report, edit):
+        document = json.loads((report / "mutation.json").read_text())
+        edit(document["files"]["calc.go"]["mutants"])
+        (report / "mutation.json").write_text(json.dumps(document))
+
+    def test_a_mutant_whose_id_names_another_file_takes_the_report_s_key(self):
+        report = self.copy(FIXTURES / "gomutants")
+        self.edit_report(report, lambda mutants: mutants[0].update(id="other/x.go:F:T#1"))
+        files = {m["id"]: m["file"] for m in self.collect(report)["mutants"]}
+        self.assertEqual((files["other/x.go:F:T#1"], set(files.values())), ("calc.go", {"calc.go", "calc/calc.go"}))
+
+    def test_the_console_s_found_count_above_what_the_report_lists_is_m(self):
+        report = self.copy(FIXTURES / "gomutants")
+        listed = sum(1 for m in self.collect(report)["mutants"] if m["status"] != "Ignored")
+        stream = report / "stream.log"
+        stream.write_text(stream.read_text().replace("36 found", "%d found" % (listed + 4)))
+        mutation = self.collect(report)
+        self.assertEqual((mutation["plan_size"], mutation["unlisted"], mutation["completeness"]),
+                         (listed + 4, 4, "partial"))
+        # without a found count, the M of the [N/M] lines (the mutants it tests) is not taken for the plan
+        stream.write_text("\n".join(line.replace("/33]", "/99]") for line in stream.read_text().splitlines()
+                                    if "found" not in line))
+        self.assertEqual(self.collect(report)["plan_size"], listed)
+
+    def test_a_record_of_the_report_that_cannot_be_read_makes_it_partial(self):
+        report = self.copy(FIXTURES / "gomutants")
+        self.edit_report(report, lambda mutants: mutants[0].pop("status"))
+        mutation = self.collect(report)
+        self.assertEqual((mutation["completeness"], mutation["unreadable"]), ("partial", 1))
+
+    def test_a_report_that_cannot_be_read_gives_way_to_the_next_source(self):
+        report = self.copy(GOMUTANTS_SIGTERM)
+        (report / "mutation.json").write_text("{cut")
+        self.assertEqual(self.collect(report)["source"], "final")  # gomutants' own report
+        (report / "gomutants.json").write_text("{cut")
+        self.assertEqual(self.collect(report)["source"], "per-mutant")  # the run's cache
+        (report / "gomutants-run-cache.json").write_text("{cut")
+        self.assertEqual(self.collect(report)["completeness"], "none")
+
+    def test_gomutants_own_report_that_changed_while_read_is_partial(self):
+        from progon.adapters.base import Export
+        report = self.copy(FIXTURES / "gomutants")
+        document = json.loads((report / "mutation.json").read_text())
+        mutations = [{"id": m["id"], "status": "KILLED", "line": m["location"]["start"]["line"],
+                      "column": m["location"]["start"]["column"], "type": m["mutatorName"]}
+                     for m in document["files"]["calc.go"]["mutants"]]
+        (report / "gomutants.json").write_text(json.dumps({"files": [{"mutations": mutations}]}))
+        (report / "mutation.json").unlink()
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+
+        def export(changed):
+            return Export(sent=True, root=directory, marker={"declared": [], "exported": 0, "skipped": [],
+                                                             "changed": changed, "limit_hit": None, "failed": None})
+        self.assertEqual(self.collect(report, export([]))["completeness"], "complete")
+        self.assertEqual(self.collect(report, export(["results/gomutants/gomutants.json"]))["completeness"],
+                         "partial")
+
+    def test_r_is_0_only_for_a_run_whose_results_were_kept_on_the_way_without_baseline(self):
+        report = self.copy(FIXTURES / "gomutants")
+        self.assertIsNone(self.collect(report)["reused"])  # no channel decision
+        (report / "progon-channel.txt").write_text("disabled: why\n")
+        self.assertIsNone(self.collect(report)["reused"])
+        (report / "progon-channel.txt").write_text("enabled\n")
+        self.assertEqual(self.collect(report)["reused"], 0)
+
+
 @unittest.skipUnless(shutil.which("sh"), "the fragment runs in sh")
 class GomutantsChannelTest(unittest.TestCase):
     """The run's own cache only for a gomutants version whose cache progon reads; a --cache of the args is left."""
