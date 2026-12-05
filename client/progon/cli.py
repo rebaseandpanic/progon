@@ -35,7 +35,7 @@ import time
 from pathlib import Path
 
 from . import VERSION, build_version, model, short_version, store
-from .config import load_config
+from .config import OWNER_ENV_NAME, load_config
 from .errors import EXIT_INFRASTRUCTURE, EXIT_TESTS_FAILED, EXIT_USAGE, NothingToMutate, ProgonError, UsageError
 
 SPLIT_QUOTA_WAIT = 900
@@ -381,13 +381,13 @@ def cmd_run(config, project, kind, args):
         return EXIT_TESTS_FAILED
     plan = _plan(config, profile, adapter, selection, options, narrowing, since)
     config.require_vm()
-    config.owner  # noqa: B018 - its configuration error, before any VM is asked
+    warned = _warn_owner(config)  # its configuration error before any VM is asked; its lines before any failure
     if getattr(profile, "netrc", False):
         config.require_netrc()
     from .server import local_transport
     transport = local_transport(config)  # the env script and ssh: for every way progon is installed
     # Only a run whose local checks passed asks the VMs; a pyz replaced here checks its arguments again.
-    auto_update(config, [project, kind, *args], transport=transport)
+    auto_update(config, [project, kind, *args], transport=transport, warned=warned)
     mode = _mode_line(since)
     for line in ([mode] if mode else []) + plan.lines:
         _emit(line)
@@ -403,6 +403,20 @@ def cmd_run(config, project, kind, args):
         return 0
     _emit("run %s: %s %s %s" % (run_id, project, kind, adapter.describe_selection(selection)))
     return orchestrate.supervise(config, run_dir, _emit, transport=transport)
+
+
+def _warn_owner(config):
+    """Work out the run's owner, once for the whole command, and say on stderr which identity variables it left out:
+    one line each, with the reason and never the value. A client an auto-update re-executed skips the names the one
+    before it already said (OWNER_WARNED). Returns every name said for this command, for that re-execution."""
+    incoming = os.environ.pop(OWNER_WARNED, "")  # never inherited by a background run or the notify command
+    said = [name for name in incoming.split(",") if OWNER_ENV_NAME.fullmatch(name)]
+    config.owner  # noqa: B018 - a configuration error ends the command here, with no line about the identity
+    for name, reason in config.owner_warnings:
+        if name not in said:
+            sys.stderr.write("progon: %s is left out of the run owner: %s\n" % (name, reason))
+            said.append(name)
+    return said
 
 
 def _run_split(config, profile, adapter, selections, works, options, stop_cancels=False):
@@ -1799,6 +1813,9 @@ def _upgrade_package(where, run):
 # `PROGON_AUTO_UPDATED` (the version it was updated to) and does not update again.
 NO_AUTO_UPDATE = "PROGON_NO_AUTO_UPDATE"
 AUTO_UPDATED = "PROGON_AUTO_UPDATED"
+# The names (comma-separated, never values) of the identity variables the run command already said it left out of
+# the owner, for the client it re-executes: that one says only the others.
+OWNER_WARNED = "PROGON_OWNER_WARNED"
 RELEASE_RE = re.compile(r"(\d+)\.(\d+)\.(\d+)(?:\+[\w.-]+)?")
 
 
@@ -1845,10 +1862,11 @@ def newer_clients(config, transport):
     return [(index, host, version, required) for _, index, host, version, required in offers], sorted(refusals)
 
 
-def auto_update(config, argv, transport=None, execv=os.execv):
+def auto_update(config, argv, transport=None, execv=os.execv, warned=()):
     """Before a new run, once its arguments and profile are checked: act on a newer progon the VMs serve.
 
-    A progon.pyz is replaced by the newest one and `argv` is executed again with it. When the update is off
+    A progon.pyz is replaced by the newest one and `argv` is executed again with it, told in OWNER_WARNED the names
+    `warned` of the identity variables this command already said it left out of the owner. When the update is off
     (PROGON_NO_AUTO_UPDATE=1), the pyz's directory is not writable or the update fails, one line names the newer
     version and `progon update`, and the run goes on with this client. An installed package is never replaced: one
     line names the newer version and the upgrade command, and the run goes on; when a VM refuses this client's
@@ -1891,6 +1909,8 @@ def auto_update(config, argv, transport=None, execv=os.execv):
         else:
             _emit("progon updated %s -> %s" % (VERSION, _release_text(release(newest))))
             os.environ[AUTO_UPDATED] = newest
+            if warned:
+                os.environ[OWNER_WARNED] = ",".join(warned)
             execv(sys.executable, [sys.executable, str(target), *argv])
             return  # only a test's execv returns
     _emit("progon %s is on the VMs (you have %s): %s%s" % (_release_text(release(newest)), VERSION,

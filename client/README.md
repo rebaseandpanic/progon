@@ -88,6 +88,9 @@ A run, `status`, `list` and `wait` first settle the grants earlier runs on this 
 (release debts, [docs/configuration.md](docs/configuration.md#where-state-is-kept)): one line on stderr per debt
 released (`progon: released grant <id> on <vm>, left by run <run id> (released)`), found ended on the VM, still owed
 or left for the next command, nothing when there is none; stdout (a `--json` document too) is the command's own.
+A run command also says on stderr, once per command, each agent session variable it left out of the run owner
+(`progon: <name> is left out of the run owner: <reason>`, never the value;
+[docs/configuration.md](docs/configuration.md#the-run-owner)).
 
 1. **Live progress** while a run executes, after at most one line about a newer
    progon on the VMs (`progon updated <old> -> <new>`, the `progon update` hint, or for a package

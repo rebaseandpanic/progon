@@ -120,7 +120,14 @@ tokens are not identities.
 
 A value is taken only when it is 1 to 64 characters of `[A-Za-z0-9_.:-]`. An
 empty variable is ignored; a variable with any other value is left out of the
-owner, and the run goes on with the others.
+owner, and the run goes on with the others. The run command says so on stderr,
+one line per such variable with its name and the reason, never its value:
+`progon: P75_ID is left out of the run owner: its value has a character outside [A-Za-z0-9_.:-]`.
+That line comes once per command, as soon as the owner is worked out and before any
+VM is asked: not again from the parts of a split run, from a background run's own
+progon, or from the client an auto-update executes again (below). Commands that
+send no owner, and a run with `PROGON_OWNER`, read no identity and print no such
+line.
 
 When `<base>/<pairs>` is longer than 128 characters, the pairs give way to a
 fingerprint: `<base>/id-<32 hex>`, the first 32 hex digits (lower case) of the
@@ -333,7 +340,10 @@ compared as numbers `X.Y.Z`, the `+<commit>` ignored):
 - a pyz replaces itself the same way from a VM serving the newest, checks that the
   download reports exactly that version, prints `progon updated 0.6.8 -> 0.6.9` and
   executes the new client with the same arguments. The new client does not update
-  again (`PROGON_AUTO_UPDATED` marks the re-execution and is not passed on). Instead
+  again (`PROGON_AUTO_UPDATED` marks the re-execution and is not passed on), and it
+  does not repeat a line about an identity variable left out of the owner: the
+  names the first client said come in `PROGON_OWNER_WARNED` (names only, never
+  values; not passed on to a background run or the notify command). Instead
   of updating it prints one line and the run goes on with the current client:
   - `PROGON_NO_AUTO_UPDATE=1`: `progon 0.6.9 is on the VMs (you have 0.6.8): progon update`;
   - the pyz's directory is not writable, or no download ran and reported the version:

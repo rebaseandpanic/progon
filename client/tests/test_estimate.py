@@ -208,7 +208,7 @@ class PlanTest(unittest.TestCase):
         self.weigh((100, 200, 300, 400))
         record(self.runs, "old", 100, 600, basis="default")
         adapter = GomutantsAdapter()
-        config = mock.Mock(runs_dir=str(self.runs))
+        config = mock.Mock(runs_dir=str(self.runs), owner="owner", owner_warnings=[])
 
         def resolve(config, project, kind, options, narrowing):
             return self.profile, adapter, adapter.parse_narrowing(narrowing, self.profile), None

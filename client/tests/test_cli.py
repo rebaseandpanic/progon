@@ -203,6 +203,7 @@ class StopOfASplitRunTest(unittest.TestCase):
         self.config = Config(root)
         self.config.require_vm = lambda: None  # the VMs and the owner: configured
         self.config.owner = "owner"
+        self.config.owner_warnings = []  # no identity variable left out of the owner
         self.started, self.supervised, self.cancelled = [], [], []
         # the test's own handlers: a signal the code under test does not handle ends the test, not its process
         for sig in (signal.SIGINT, signal.SIGTERM):
