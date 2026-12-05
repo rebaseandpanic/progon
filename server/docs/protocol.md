@@ -338,7 +338,8 @@ root only, and measures the filesystem of the root only. No server queue: the cl
   root (`preparation_pending`), then the disk floor: the root's filesystem must have
   5 GiB plus the grant's disk budget free, else `insufficient_disk` (exit 10,
   `details{available_bytes, required_bytes}`).
-- Recovery only by the holder of that flock, and only of `running` jobs. A build, commit
+- Recovery only by the holder of that flock, of `running` jobs as follows and of `unknown` ones as in the
+  next item. A build, commit
   or load runs inside the request holding the flock and records `holder: "inprocess"`
   plus a request token, not a pid; a `running` in-process job is abandoned (the flock
   holder is never that request) and becomes `failed`. A pull records its `docker pull`
