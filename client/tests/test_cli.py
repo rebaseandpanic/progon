@@ -467,6 +467,37 @@ class ShowNewSurvivorsTest(ShowMutationCase):
         self.assertEqual(result["nothing_to_compare"], ["x1", "x2"])
 
 
+class ShowFilteredAndComparedTest(ShowMutationCase):
+    """`--timeouts <file>` keeps the mutants of that file in the text and the JSON; `--survived --new` lists the
+    survivors with nothing to compare, not only their count."""
+
+    def test_timeouts_of_one_file(self):
+        mutation = model.new_mutation("t", [mutant("t1", "Timeout", file="pkg/a.go"),
+                                            mutant("t2", "Timeout", file="lib/b.go"),
+                                            mutant("k1", "Killed", file="pkg/a.go")], model.COMPLETE, "final")
+        mutation_run(self.config, "demo-mutation-1", mutation)
+        document = json.loads(self.show("demo-mutation-1", "--timeouts", "pkg/", "--json"))
+        self.assertEqual([m["id"] for m in document["mutants"]], ["t1"])
+        text = self.show("demo-mutation-1", "--timeouts", "pkg/")
+        self.assertEqual([name for name in ("t1", "t2", "k1", "lib/b.go") if name in text], ["t1"])
+        self.assertEqual(sorted(name for name in ("t1", "t2") if name in self.show("demo-mutation-1", "--timeouts")),
+                         ["t1", "t2"])
+
+    def test_survivors_with_nothing_to_compare_are_listed_in_the_text(self):
+        # the previous run's data is partial: x, absent from it, has nothing to compare; n was killed then: new
+        previous = model.new_mutation("t", [mutant("n", "Killed", source="src-n")], model.PARTIAL, "per-mutant")
+        mutation_run(self.config, "demo-mutation-1", previous, age=10)
+        current = model.new_mutation("t", [mutant("n", "Survived", source="src-n"),
+                                           mutant("x", "Survived", source="src-x")], model.COMPLETE, "final")
+        mutation_run(self.config, "demo-mutation-2", current)
+        document = json.loads(self.show("demo-mutation-2", "--survived", "--new", "--json"))
+        self.assertEqual(([m["id"] for m in document["mutants"]], [m["id"] for m in document["nothing_to_compare"]]),
+                         (["n"], ["x"]))
+        rows = [line for line in self.show("demo-mutation-2", "--survived", "--new").splitlines()
+                if "src-" in line]
+        self.assertEqual([("src-n" in row, "src-x" in row) for row in rows], [(True, False), (False, True)])
+
+
 def group_dir(config, group_id, kind, parts, created):
     """A split group of project demo whose parts are finished runs ({run_id: mutation})."""
     directory = config.groups_dir / group_id

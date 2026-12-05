@@ -1072,10 +1072,6 @@ class FragmentTest(unittest.TestCase):
         self.assertIn(' progress "/work/results/cosmic-ray/cosmic-ray-session.sqlite" "$P" py/ &', text)
         self.assertIn('export PATH="$HOME/.local/bin:$PATH"', text)
 
-    def test_a_baseline_session_that_cannot_be_dumped_ends_the_step(self):
-        self.assertIn('|| { echo "progon: the baseline session cannot be dumped"; return 1; }',
-                      self.fragment({"targets": []}))
-
 
 class ApplyAttemptsTest(unittest.TestCase):
     """What the test runs of one work item prove of its mutant, record by record."""

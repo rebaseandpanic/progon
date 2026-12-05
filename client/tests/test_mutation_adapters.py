@@ -261,7 +261,7 @@ class GomutantsSourcesTest(GomutantsPartialCase):
                 self.assertEqual(mutation["completeness"], "partial")
                 self.assertIn(name, mutation["incomplete_reason"])
 
-    def baseline_death(self, reused_line, retested=False, restored_text=None):
+    def baseline_death(self, reused_line, retested=False, restored_text=None, export=None):
         """A --baseline run that died: results/progon/state/gomutants-cache.json holds five entries of the cache it
         was given (in the snapshot) and thirteen it wrote. Unless `retested`, the console shows only the thirteen;
         `reused_line`, gomutants' own count of what it reused."""
@@ -286,7 +286,24 @@ class GomutantsSourcesTest(GomutantsPartialCase):
             lines.insert(5, reused_line + "\n")
         (report / "stream.log").write_text("".join(lines))
         (report / "progon-channel.txt").write_text("enabled\n")
-        return GomutantsAdapter().collect(report, {}, {"targets": [], "baseline": True})[2]
+        return GomutantsAdapter().collect(report, {}, {"targets": [], "baseline": True}, export)[2]
+
+    def test_a_kept_cache_that_changed_while_read_is_named(self):
+        # the kept cache is the input of a baseline run that died: its change while read is named as it is
+        from progon.adapters.base import Export
+        kept = "results/progon/state/gomutants-cache.json"
+
+        def export(changed):
+            return Export(sent=True, marker={"declared": [], "exported": 0, "skipped": [], "limit_hit": None,
+                                             "failed": None, "changed": changed})
+        line = "Cache: 5 mutant outcomes reused"
+        quiet = self.baseline_death(line, export=export([]))
+        changed = self.baseline_death(line, export=export([kept]))
+        self.assertEqual((quiet["completeness"], changed["completeness"]), ("partial", "partial"))
+        named = kept[len("results/"):]  # named relative to the results directory
+        self.assertNotIn(named, quiet.get("incomplete_reason") or "")
+        self.assertIn(named, changed["incomplete_reason"])
+        self.assertEqual(model.measured_counts(changed), model.measured_counts(quiet))  # the same results
 
     def test_a_baseline_run_that_died_counts_the_results_gomutants_says_it_reused(self):
         mutation = self.baseline_death("Cache: 5 mutant outcomes reused")
@@ -635,6 +652,42 @@ class GomutantsFragmentTest(unittest.TestCase):
         self.assertIn("/work/results/gomutants/stream.log", text)
         self.assertNotIn("--changed-since", text)
         self.assertIn("--changed-since", self.fragment({"since": {"ref": "main"}}))
+
+    @unittest.skipUnless(shutil.which("sh"), "needs sh")
+    def test_the_fragment_runs_the_tool_with_its_workers_and_its_report(self):
+        # the fragment run over a gomutants stand-in that records its arguments: the tool gets `-w <workers>` (the
+        # grant's 2 CPUs) and `-o <its own report>`, and what it prints is the console
+        from progon import script
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        for name in ("repo", "results/progon", "W", "bin"):
+            (directory / name).mkdir(parents=True, exist_ok=True)
+        (directory / "bin" / "gomutants").write_text(textwrap.dedent("""\
+            #!/bin/sh
+            [ "$1" = --version ] && exit 0
+            for a in "$@"; do printf '%s\\n' "$a"; done > "$STUB_ARGS"
+            echo stub-marker
+            """))
+        (directory / "bin" / "gomutants").chmod(0o755)
+        options = GomutantsAdapter().validate_options({"args": []}, lambda key, msg: self.fail(msg))
+        profile = type("P", (), {"options": options, "workdir": ".", "cpu": 2, "memory_mib": 8192})()
+        paths = script.Paths(repo=str(directory / "repo"), results=str(directory / "results"),
+                             scratch=str(directory / "W"))
+        ctx = script.test_context(profile, "gomutants", paths)
+        from progon.adapters.gomutants import BINARY  # where the run installs it: the stand-in's place here
+        fragment = GomutantsAdapter().test_fragment(profile, {"targets": ["./..."]}, ctx).replace(
+            BINARY, str(directory / "bin" / "gomutants"))
+        text = "\n".join(["set -u", "P=%s" % paths.progon, "W=%s" % paths.scratch, "progon_progress() { cat; }"]
+                         + script.PROGON_TOOL + ["cd %s" % paths.repo, fragment])
+        env = dict(os.environ, PATH="%s:%s" % (directory / "bin", os.environ.get("PATH", "")),
+                   STUB_ARGS=str(directory / "args"))
+        subprocess.run(["sh", "-c", text], env=env, capture_output=True, timeout=60)
+        args = (directory / "args").read_text().splitlines()
+        pairs = {args[i]: args[i + 1] for i in range(len(args) - 1) if args[i] in ("-w", "-o")}
+        self.assertEqual(pairs, {"-w": "2", "-o": str(directory / "results" / "gomutants" / "gomutants.json")})
+        self.assertEqual(args[-1], "./...")
+        self.assertIn("stub-marker", (directory / "results" / "gomutants" / "stream.log").read_text())
+        self.assertEqual(Path(ctx.exit_file).read_text().strip(), "0")
 
 
 class GomutantsCollectSourcesTest(GomutantsPartialCase):
@@ -1769,6 +1822,18 @@ class StrykerJsEventRecordsTest(unittest.TestCase):
                                                              {"line": 0}))
         self.assertEqual({m["file"] for m in mutation["mutants"]}, {"src/a.js"})
         self.assertEqual((by_id["1"]["mutatorName"], by_id["6"]["mutatorName"]), ("M", "?"))
+
+    def test_a_planned_mutant_of_a_column_that_is_no_number_keeps_its_line(self):
+        # its start's column a string: the mutant is placed on its line without a column; its neighbour stays
+        odd = sjs_planned("2", line=3)
+        odd["mutant"]["location"]["start"]["column"] = "2"
+        out, export = self.run_dir([("onDryRunCompleted", {}),
+                                    ("onMutationTestingPlanReady", {"mutantPlans": [sjs_planned("1"), odd]}),
+                                    ("onMutantTested", sjs_tested("1", "Killed"))])
+        mutation = self.collect(out, export)
+        self.assertEqual(self.found(mutation), {"1": ("Killed", None), "2": ("Pending", "result lost")})
+        by_id = {m["id"]: m for m in mutation["mutants"]}
+        self.assertEqual(by_id["2"]["location"]["start"], {"line": 4})
 
     def test_a_whole_plan_is_complete_unless_a_mutant_is_pending_or_a_declared_file_is_missing(self):
         def events(*ids):
