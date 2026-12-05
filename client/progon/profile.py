@@ -289,9 +289,13 @@ def _check_run_values(check, data, key):
         elif name == "pids_limit":
             values[name] = check.number(value, path, 32, 2048, integer=True)
         elif name == "workdir":
-            # one spelling of the directory for every use (the runner's cd, the adapters' export patterns, target
-            # paths, files): `./app`, `app/` and `app//x` are `app` and `app/x`, `./` is `.`
-            values[name] = "/".join(p for p in check.relative(value, path).split("/") if p not in ("", ".")) or "."
+            # one spelling of the directory for every path made from it (the runner's cd, the adapters' export
+            # patterns, target paths, files): `./app`, `app/` and `app//x` are `app` and `app/x`, `./` is `.`; the
+            # text as written stays the run's context (plan.json), which accepted mutants' digests are made of, so
+            # an entry accepted before this keeps matching
+            written = check.relative(value, path) if value != "." else "."
+            values[name] = "/".join(p for p in written.split("/") if p not in ("", ".")) or "."
+            values["workdir_as_written"] = written
         elif name == "env":
             values[name] = check.env(value, path)
         elif name == "runner_alias":
@@ -392,6 +396,7 @@ def load_profile(file, kind):
     values = {key: (list(v) if isinstance(v, list) else dict(v) if isinstance(v, dict) else v)
               for key, v in RUN_KEYS.items()}
     values.update(defaults)
+    values.setdefault("workdir_as_written", values["workdir"])
     for key, value in own.items():
         if key in ("env", "netrc_env"):
             values[key] = dict(values[key], **value)

@@ -327,6 +327,27 @@ class RunContextTest(unittest.TestCase):
         self.assertEqual(self.digests(run_dir), before)
         self.assertEqual(before, [digest()])
 
+    def test_an_entry_saved_with_the_workdir_as_written_still_matches_after_the_update(self):
+        # an entry accepted by a client that put the profile's text (`app/`, `./app`) into the run's context: the
+        # context keeps that text, while every path made from the workdir has one spelling
+        from progon import orchestrate
+        from progon.adapters import get_adapter
+        from progon.profile import load_profile
+        file = self.runs.root / "written" / ".progon" / "demo.toml"
+        file.parent.mkdir(parents=True)
+        for written in ("app/", "./app", "app"):
+            with self.subTest(workdir=written):
+                file.write_text('schema = 1\n[kind.mutation]\nadapter = "mutmut"\nimage = "python:3.12"\n'
+                                'workdir = "%s"\n' % written)
+                profile = load_profile(file, "mutation")
+                self.assertEqual(profile.workdir, "app")
+                run = orchestrate.run_context(profile, get_adapter("mutmut", file), {"mode": "full"})
+                self.assertEqual(run["workdir"], written)  # plan.json context.workdir, as model.md says
+                saved = acceptance.digest(mutant(1), context(workdir=written), ORIGINS)
+                found = acceptance.digest(mutant(1), dict(context(), workdir=run["workdir"]), ORIGINS)
+                matching = acceptance.match([("1", acceptance.SURVIVED, found)], [entry(saved)])
+                self.assertEqual(matching.mutants["1"].cls, acceptance.ACCEPTED)
+
     def test_entries_of_the_old_workdir_do_not_match_the_new_run(self):
         old = self.runs.run("demo-old", mutants=[mutant(1)])
         new = self.runs.run("demo-new", mutants=[mutant(1, tree="lib/calc/core.py")],

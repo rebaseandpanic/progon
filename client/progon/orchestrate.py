@@ -195,7 +195,7 @@ def run_context(profile, adapter, selection, group=None):
                 "exclude": list(source["exclude"])}
                for index, source in enumerate(profile.sources)]
     return {"format": CONTEXT_FORMAT, "project": profile.project, "kind": profile.kind, "profile": str(profile_file),
-            "workdir": profile.workdir, "mode": selection.get("mode"), "tool": adapter.name, "sources": sources,
+            "workdir": profile.workdir_as_written, "mode": selection.get("mode"), "tool": adapter.name, "sources": sources,
             "group": group["id"] if group else None}
 
 

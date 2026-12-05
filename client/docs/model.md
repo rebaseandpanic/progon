@@ -342,7 +342,7 @@ profile as it is later. `plan.json` of the run has `context`:
 | `format` | the form of the context (1) |
 | `project`, `kind` | the run's project and kind |
 | `profile` | the profile's absolute path |
-| `workdir` | the kind's working directory, as the profile gives it |
+| `workdir` | the kind's working directory, as the profile writes it (`app/` stays `app/`, so an accepted entry keeps matching) |
 | `mode` | how the run chose its mutants: `diff`, `full` or `targets` |
 | `tool` | the mutation adapter |
 | `sources` | the profile's sources: `[{index, dest, repo, exclude}]`, `repo` relative to the profile's directory (never an absolute path or a URL) |
