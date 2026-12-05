@@ -3493,6 +3493,25 @@ class MutmutOwnMetaTest(MutmutMetaCase):
                 if plan is None:
                     self.assertIn("1 declared file(s) skipped", mutation["incomplete_reason"])
 
+    def test_an_unreadable_entry_of_a_marker_before_format_2_may_be_a_directory(self):
+        # a server before format 2 named a directory it could not open as `unreadable`, without the final `/`; any
+        # other entry, and an unreadable one of format 2, is a file
+        sources = self.SOURCES + ["other/lib.py"]
+        for path, reason, form, plan in (("repo/mutants/other", "unreadable: Permission denied", None, None),
+                                         ("repo/mutants/other", "unreadable: Permission denied", 1, None),
+                                         ("repo/mutants", "unreadable: Permission denied", None, None),
+                                         ("repo/mutants/other", "symlink", None, 36),
+                                         ("repo/mutants/oth", "unreadable: Permission denied", None, 36),
+                                         ("repo/mutants/other", "unreadable: Permission denied", 2, 36)):
+            with self.subTest(path=path, reason=reason, format=form):
+                marker = {"skipped": [{"path": path, "reason": reason}], "skipped_total": 1}
+                if form is not None:
+                    marker["format"] = form
+                mutation = self.collect(*self.with_copied_fixtures(*self.run_dir(sources=sources, marker=marker)))
+                self.assertEqual(mutation["plan_size"], plan)
+                if plan is None:
+                    self.assertIn("1 declared file(s) skipped", mutation["incomplete_reason"])
+
     def test_without_the_recorded_meta_dir_it_is_the_declared_export_s(self):
         for prefix in ("py-mutants", "mutants/py"):
             for marker in (None, {"changed": ["results/mutmut/mutmut-meta-dir.txt"]}):
