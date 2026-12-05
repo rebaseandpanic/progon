@@ -235,17 +235,20 @@ class CompareTest(unittest.TestCase):
     def test_the_failed_subtests_of_one_test_are_one_fail_line(self):
         # client/docs/model.md, "Tests": the failed subtests of a test, one line at the place of the first; a test
         # without subtests alone
-        subtests = [test("T.test_x (i=%d)" % i, model.FAILED, filePath="t.py", line=7, message="AssertionError: %d" % i,
-                         extra={"subtestOf": "T.test_x"}) for i in range(3)]
-        data = report(subtests + [test("T.test_y", model.FAILED, message="boom")])
-        head = "progon demo unit: FAILED (./..., vm1, 3s)\ntotal: 0 passed, 4 failed in 1 suite(s)\n"
-        grouped = ("FAIL s T.test_x: 3 subtests failed, first: T.test_x (i=0) at t.py:7: AssertionError: 0\n"
-                   "FAIL s T.test_y: boom\n")
-        self.assertEqual(compare(row(passed=0, failed=4), data, summary=head + grouped), [])
-        one_each = "".join("FAIL s T.test_x (i=%d) at t.py:7: AssertionError: %d\n" % (i, i) for i in range(3))
-        self.assertEqual([p.split(":")[0] for p in compare(row(passed=0, failed=4), data,
-                                                           summary=head + one_each + "FAIL s T.test_y: boom\n")],
-                         ["summary FAIL lines differ from the report's failures"])
+        for field, parent, names in (("subtestOf", "T.test_x", "T.test_x (i=%d)"),
+                                     ("parentTest", "checkout", "checkout > step %d")):  # Python, Node
+            with self.subTest(field):
+                subtests = [test(names % i, model.FAILED, filePath="t.py", line=7, message="AssertionError: %d" % i,
+                                 extra={field: parent}) for i in range(3)]
+                data = report(subtests + [test("T.test_y", model.FAILED, message="boom")])
+                head = "progon demo unit: FAILED (./..., vm1, 3s)\ntotal: 0 passed, 4 failed in 1 suite(s)\n"
+                grouped = ("FAIL s %s: 3 subtests failed, first: %s at t.py:7: AssertionError: 0\n"
+                           "FAIL s T.test_y: boom\n" % (parent, names % 0))
+                self.assertEqual(compare(row(passed=0, failed=4), data, summary=head + grouped), [])
+                one_each = "".join("FAIL s %s at t.py:7: AssertionError: %d\n" % (names % i, i) for i in range(3))
+                self.assertEqual([p.split(":")[0] for p in compare(row(passed=0, failed=4), data,
+                                                                   summary=head + one_each + "FAIL s T.test_y: boom\n")],
+                                 ["summary FAIL lines differ from the report's failures"])
 
     def test_what_the_summary_shows_agrees_with_the_report(self):
         expected = row(passed=1, failed=1, skipped=1, failure=[{"name": "TestBad"}])

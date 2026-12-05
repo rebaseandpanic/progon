@@ -117,11 +117,12 @@ def _first_line(text):
 
 
 def subtest_of(test):
-    """The test a subtest belongs to, None for a test that is not one: a Python `subTest`'s test, a Go subtest's
-    top-level test."""
+    """The test a subtest belongs to, None for a test that is not one: a Python `subTest`'s test, a Node subtest's
+    outermost test, a Go subtest's top-level test."""
     extra = test.get("extra") or {}
-    if extra.get("subtestOf"):
-        return extra["subtestOf"]
+    for field in ("subtestOf", "parentTest"):
+        if extra.get(field):
+            return extra[field]
     return test["name"].split("/", 1)[0] if extra.get("parent") else None
 
 

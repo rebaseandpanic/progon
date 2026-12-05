@@ -146,13 +146,14 @@ W = "test/with space.test.js"
 NODE_FAILURES = {(C, "add fails"): (C, 11, "e2e-add"), (C, "throws"): (C, 15, "e2e-throw"),
                  (C, "outer > inner fails"): (C, 35, "e2e-inner"), (C, "hooked > first"): (C, 43, "e2e-hook"),
                  (C, "hooked > second"): (C, 43, "e2e-hook"), (C, "closing"): (C, 53, "e2e-after"),
-                 (C, "checkout > pays"): (C, 61, "e2e-pays"), (C, "helper fails"): ("lib/helper.js", 4, "e2e-helper"),
+                 (C, "checkout > pays"): (C, 61, "e2e-pays"), (C, "checkout > bills"): (C, 65, "e2e-bills"),
+                 (C, "helper fails"): ("lib/helper.js", 4, "e2e-helper"),
                  (S, "shout fails"): (S, 15, "e2e-ts"), (W, "spaced fails"): (W, 5, "e2e-space")}
 P, F, K = model.PASSED, model.FAILED, model.SKIPPED
 CALC = [(C, "adds", P), (C, "add fails", F), (C, "throws", F), (C, "skipped", K), (C, "todo passes", P),
         (C, "todo fails", P), (C, "outer > inner passes", P), (C, "outer > inner fails", F),
         (C, "outer > inner skipped", K), (C, "hooked > first", F), (C, "hooked > second", F), (C, "closing > runs", P),
-        (C, "closing", F), (C, "checkout > pays", F), (C, "checkout > ships", P), (C, "helper fails", F),
+        (C, "closing", F), (C, "checkout > pays", F), (C, "checkout > ships", P), (C, "checkout > bills", F), (C, "helper fails", F),
         (C, "slow", P)]
 
 
@@ -174,6 +175,20 @@ class NodeTest(unittest.TestCase):
             with self.subTest(test=key):
                 self.assertEqual((failed[key]["filePath"], failed[key]["line"]), (file, line))
                 self.assertTrue(has_marker(failed[key]["message"], marker), failed[key]["message"])
+
+    def test_the_failed_subtests_of_one_test_are_one_failure_of_the_summary(self):
+        # checkout's subtests pays and bills fail: one FAIL line for checkout; outer's and hooked's tests are tests of
+        # a describe, each its own line
+        from progon.summary import summary_lines
+        tests, _ = collect_all("node")
+        under = {t["name"]: (t.get("extra") or {}).get("parentTest") for t in tests if t["suite"] == [C]}
+        self.assertEqual({n: p for n, p in under.items() if p}, {"checkout > pays": "checkout",
+                                                                "checkout > ships": "checkout",
+                                                                "checkout > bills": "checkout"})
+        fails = [line for line in summary_lines(report(tests))[0] if line.startswith("FAIL %s " % C)]
+        [checkout] = [line for line in fails if "checkout" in line]
+        self.assertTrue(checkout.startswith("FAIL %s checkout" % C) and has_marker(checkout, "e2e-pays"), checkout)
+        self.assertEqual(len([line for line in fails if "hooked" in line]), 2)
 
     def test_a_describe_that_failed_by_its_own_hook_is_a_failure_of_its_own(self):
         tests, _ = collect_all("node")
@@ -666,9 +681,9 @@ class JsProgressTest(unittest.TestCase):
 
     def test_node_per_test_each_file_a_suite_the_describes_not_counted(self):
         counts, failures = self.run_prefix("node", until="PROGON-NODE fail test/calc.test.js\thelper fails")
-        self.assertEqual(counts[C], ["6", "8", "2"])  # slow is still running
+        self.assertEqual(counts[C], ["6", "9", "2"])  # slow is still running
         counts, failures = self.run_prefix("node")
-        self.assertEqual(counts, {C: ["7", "8", "2"], S: ["1", "1", "0"], W: ["0", "1", "0"]})
+        self.assertEqual(counts, {C: ["7", "9", "2"], S: ["1", "1", "0"], W: ["0", "1", "0"]})
         self.assertEqual(failures, sorted("%s\t%s" % key for key in NODE_FAILURES))
 
     def test_node_selections_that_run_no_test_count_none(self):
@@ -681,7 +696,7 @@ class JsProgressTest(unittest.TestCase):
     def test_node_files_that_did_not_load(self):
         counts, failures = self.run_prefix("node-broken")
         self.assertEqual((counts["broken/syntax.js"], counts["broken/missing.js"], counts[C]),
-                         (["0", "1", "0"], ["0", "1", "0"], ["7", "8", "2"]))
+                         (["0", "1", "0"], ["0", "1", "0"], ["7", "9", "2"]))
         self.assertIn("broken/syntax.js\t(file)", failures)
 
     def test_playwright_per_test_and_project_a_retry_replacing_the_failure(self):

@@ -1,23 +1,23 @@
-node:internal/modules/esm/resolve:241
-    throw new ERR_MODULE_NOT_FOUND(
-          ^
+node:internal/modules/esm/resolve:989
+    throw error;
+    ^
 
 Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/work/repo/broken/no-such-module-e2e-missing.js' imported from /work/repo/broken/missing.js
     at finalizeResolution (node:internal/modules/esm/resolve:241:11)
     at moduleResolve (node:internal/modules/esm/resolve:846:10)
     at defaultResolve (node:internal/modules/esm/resolve:973:11)
-    at #cachedDefaultResolve (node:internal/modules/esm/loader:708:20)
-    at #resolveAndMaybeBlockOnLoaderThread (node:internal/modules/esm/loader:728:38)
-    at ModuleLoader.resolveSync (node:internal/modules/esm/loader:766:56)
-    at #resolve (node:internal/modules/esm/loader:690:17)
-    at ModuleLoader.getOrCreateModuleJob (node:internal/modules/esm/loader:610:35)
-    at ModuleJob.syncLink (node:internal/modules/esm/module_job:277:33)
-    at ModuleJob.link (node:internal/modules/esm/module_job:389:17) {
+    at #cachedDefaultResolve (node:internal/modules/esm/loader:756:20)
+    at #resolveAndMaybeBlockOnLoaderThread (node:internal/modules/esm/loader:776:38)
+    at ModuleLoader.resolveSync (node:internal/modules/esm/loader:814:56)
+    at ModuleLoader.getOrCreateModuleJob (node:internal/modules/esm/loader:655:27)
+    at ModuleJobSync.syncLink (node:internal/modules/esm/module_job:328:33)
+    at ModuleJobSync.link (node:internal/modules/esm/module_job:626:17)
+    at new ModuleJobSync (node:internal/modules/esm/module_job:616:26) {
   code: 'ERR_MODULE_NOT_FOUND',
   url: 'file:///work/repo/broken/no-such-module-e2e-missing.js'
 }
 
-Node.js v26.13.1
+Node.js v26.14.0
 PROGON-NODE file-fail broken/missing.js
   > test failed
 file:///work/repo/broken/syntax.js:3
@@ -25,18 +25,18 @@ const x = ;
           ^
 
 SyntaxError: Unexpected token ';'
-    at compileSourceTextModule (node:internal/modules/esm/utils:355:16)
+    at compileSourceTextModule (node:internal/modules/esm/utils:356:16)
     at ModuleLoader.moduleStrategy (node:internal/modules/esm/translators:94:18)
-    at #translate (node:internal/modules/esm/loader:441:20)
-    at afterLoad (node:internal/modules/esm/loader:509:29)
-    at ModuleLoader.loadAndTranslate (node:internal/modules/esm/loader:514:12)
-    at #getOrCreateModuleJobAfterResolve (node:internal/modules/esm/loader:567:36)
-    at afterResolve (node:internal/modules/esm/loader:614:52)
-    at ModuleLoader.getOrCreateModuleJob (node:internal/modules/esm/loader:620:12)
-    at node:internal/modules/esm/loader:639:32
-    at TracingChannel.tracePromise (node:diagnostics_channel:582:22)
+    at #translate (node:internal/modules/esm/loader:480:20)
+    at afterLoad (node:internal/modules/esm/loader:548:29)
+    at ModuleLoader.loadAndTranslate (node:internal/modules/esm/loader:553:12)
+    at #getOrCreateModuleJobAfterResolve (node:internal/modules/esm/loader:606:36)
+    at afterResolve (node:internal/modules/esm/loader:662:52)
+    at ModuleLoader.getOrCreateModuleJob (node:internal/modules/esm/loader:668:12)
+    at node:internal/modules/esm/loader:374:24
+    at TracingChannel.traceSync (node:diagnostics_channel:557:14)
 
-Node.js v26.13.1
+Node.js v26.14.0
 PROGON-NODE file-fail broken/syntax.js
   > test failed
 PROGON-NODE pass test/calc.test.js	adds
@@ -64,14 +64,17 @@ PROGON-NODE fail test/calc.test.js	checkout > pays
   > AssertionError: e2e-pays
   > 1 !== 2
 PROGON-NODE pass test/calc.test.js	checkout > ships
+PROGON-NODE fail test/calc.test.js	checkout > bills
+  > AssertionError: e2e-bills
+  > 3 !== 4
 PROGON-NODE fail test/calc.test.js	helper fails
   > Error: e2e-helper
 PROGON-NODE pass test/calc.test.js	slow
-# tests 19
+# tests 20
 # suites 3
 # pass 5
-# fail 10
+# fail 11
 # cancelled 0
 # skipped 2
 # todo 2
-# duration_ms 15125.016153
+# duration_ms 15102.10662

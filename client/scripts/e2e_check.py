@@ -572,11 +572,13 @@ def _failed_test_text(test):
 
 def _fail_lines(failures):
     """The summary's FAIL lines of the failed tests: one per test, the failed subtests of one test (a Python subTest's
-    `extra.subtestOf`, a Go subtest's top-level test) in one line at the place of the first."""
+    `extra.subtestOf`, a Node subtest's `extra.parentTest`, a Go subtest's top-level test) in one line at the place of
+    the first."""
     lines, groups, order = [], {}, []
     for test in failures:
         extra = test.get("extra") or {}
-        parent = extra.get("subtestOf") or (test["name"].split("/", 1)[0] if extra.get("parent") else None)
+        parent = extra.get("subtestOf") or extra.get("parentTest") or \
+            (test["name"].split("/", 1)[0] if extra.get("parent") else None)
         key = (model.suite_key(test), parent) if parent else id(test)
         if key not in groups:
             groups[key] = []

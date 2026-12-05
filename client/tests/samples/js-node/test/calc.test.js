@@ -61,6 +61,9 @@ test("checkout", async (t) => {
     assert.equal(1, 2, "e2e-pays");
   });
   await t.test("ships", () => {});
+  await t.test("bills", () => {
+    assert.equal(3, 4, "e2e-bills");
+  });
 });
 
 // fails where the test's own file is in no frame of the stack: in lib/helper.js

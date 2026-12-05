@@ -463,6 +463,20 @@ def parse_node(path, console):
             parent = up.get("parent")
         return " > ".join(parts)
 
+    def parent_test(node):
+        """The full name of the outermost test (not a describe) a subtest (`t.test`) runs under, None for a test that
+        runs under none: the test its failures are one failure of."""
+        found = None
+        parent = node.get("parent")
+        seen = set()
+        while parent and (node["entry"], parent) in nodes and parent not in seen:
+            seen.add(parent)
+            up = nodes[(node["entry"], parent)]
+            if up.get("type") != "suite":
+                found = up
+            parent = up.get("parent")
+        return names(found) if found is not None else None
+
     tests = []
     ran = set()
     for node in nodes.values():
@@ -482,6 +496,9 @@ def parse_node(path, console):
                                         rawStatus=node.get("failureType") or "failed", extra={"ownFailure": True}))
             continue
         fields = {"rawStatus": node.get("outcome")}
+        under = parent_test(node)
+        if under is not None:
+            fields["extra"] = {"parentTest": under}
         if status == model.SKIPPED or node.get("outcome") == "todo":
             fields["message"] = node.get("reason") or None
         if status == model.FAILED:

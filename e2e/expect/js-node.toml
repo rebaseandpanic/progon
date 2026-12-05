@@ -2,8 +2,8 @@
 # test/calc.test.js: adds passes; add fails (e2e-add, line 11), throws (e2e-throw, 15) and outer > inner fails
 #   (e2e-inner, 35) fail; hooked's beforeEach throws (e2e-hook, 43), so hooked > first and second fail there (Node's own
 #   first line names the hook, the hook's error follows); closing > runs passes and closing's after throws (e2e-after,
-#   53): closing fails by itself; checkout's subtest pays fails (e2e-pays, 61), ships passes; helper fails in
-#   lib/helper.js (e2e-helper, 4), the test's own file in no frame; skipped ("not today") and outer > inner skipped
+#   53): closing fails by itself; checkout's subtests pays (e2e-pays, 61) and bills (e2e-bills, 65) fail, ships
+#   passes (one FAIL line for checkout); helper fails in lib/helper.js (e2e-helper, 4), the test's own file in no frame; skipped ("not today") and outer > inner skipped
 #   ("not now") skip; the todo tests count as passed whatever their bodies do; slow passes after 15 s; outer, hooked,
 #   closing and checkout are no tests of their own (closing's hook failure aside).
 # test/strings.test.ts (Node's type stripping): shouts passes, shout fails (e2e-ts, 15). test/with space.test.js:
@@ -17,7 +17,7 @@ kind = "unit"
 verdict = "FAILED"
 exit = 1
 passed = 8
-failed = 10
+failed = 11
 skipped = 2
 versions = ["node"]
 [[row.failure]]
@@ -52,6 +52,11 @@ name = "checkout > pays"
 file = "test/calc.test.js"
 line = 61
 message = "e2e-pays"
+[[row.failure]]
+name = "checkout > bills"
+file = "test/calc.test.js"
+line = 65
+message = "e2e-bills"
 [[row.failure]]
 name = "helper fails"
 file = "lib/helper.js"
@@ -163,7 +168,7 @@ kind = "withbroken"
 verdict = "FAILED"
 exit = 1
 passed = 7
-failed = 10
+failed = 11
 skipped = 2
 versions = ["node"]
 [[row.failure]]
@@ -198,6 +203,11 @@ name = "checkout > pays"
 file = "test/calc.test.js"
 line = 61
 message = "e2e-pays"
+[[row.failure]]
+name = "checkout > bills"
+file = "test/calc.test.js"
+line = 65
+message = "e2e-bills"
 [[row.failure]]
 name = "helper fails"
 file = "lib/helper.js"
