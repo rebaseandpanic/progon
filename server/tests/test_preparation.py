@@ -816,6 +816,41 @@ class UnknownExpiryTest(unittest.TestCase):
         self.assertEqual(preparation.pull(self.root, self.grant, "alpine:3.20", native=self.native)["image_id"],
                          image_id("1"))
 
+    def test_a_full_disk_while_a_cleanup_expires_an_unknown_job_lets_the_cleanup_go_on(self):
+        import errno
+        from unittest import mock
+        from progon_server import store
+        real_time = preparation.time.time
+        preparation.time.time = lambda: self.now
+        self.addCleanup(setattr, preparation.time, "time", real_time)
+        self.unknown("3" * 24, self.now - preparation.UNKNOWN_SETTLE_SECONDS)
+        full = OSError(errno.ENOSPC, "No space left on device")
+        with mock.patch.object(preparation, "_write_job", side_effect=full):
+            preparation.cleanup_fence(self.root, GID)  # the job is over: the cleanup is not held
+        self.assertEqual(job_state(self.root, "3" * 24), "unknown")  # nothing was written
+        preparation.cleanup_fence(self.root, GID)  # with room again a later pass ends it, once
+        self.assertEqual(job_record(self.root, "3" * 24)["reason"], "unknown_expired")
+        preparation.cleanup_fence(self.root, GID)
+        events = [e for e in store.read_grant(self.root, GID).get("events") or []
+                  if e["kind"] == "preparation_unknown_expired"]
+        self.assertEqual(len(events), 1)
+
+    def test_a_cleanup_is_held_by_an_unknown_job_whose_process_lives(self):
+        import errno
+        from unittest import mock
+        own = os.getpid()
+        self.unknown("2" * 24, self.now - preparation.UNKNOWN_SETTLE_SECONDS - 10 ** 6,
+                     pid=own, ticks=process_start_ticks(own))
+        for full in (False, True):
+            with self.subTest(full_disk=full):
+                patch = mock.patch.object(preparation, "_write_job",
+                                          side_effect=OSError(errno.ENOSPC, "No space left on device")) if full \
+                    else mock.patch.object(preparation, "_write_job", wraps=preparation._write_job)
+                with patch, self.assertRaises(BrokerError) as caught:
+                    preparation.cleanup_fence(self.root, GID)
+                self.assertEqual(caught.exception.code, "preparation_pending")
+                self.assertEqual(job_state(self.root, "2" * 24), "unknown")
+
     def test_a_pull_past_its_deadline_is_freed_by_a_later_preparation(self):
         # the whole path: the pull that times out records when it became unknown; a preparation after the settle time
         # ends it and goes on
