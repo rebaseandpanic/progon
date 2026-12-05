@@ -27,6 +27,8 @@ IDENTITY_LABELS = frozenset(label for label, _ in IDENTITY_VARIABLES)
 IDENTITY_VALUE_MAX = 64
 IDENTITY_VALUE = re.compile(r"[A-Za-z0-9_.:-]{1,%d}" % IDENTITY_VALUE_MAX)
 OWNER_ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+# The variables progon sets itself (PROGON_OWNER_WARNED, PROGON_AUTO_UPDATED) start so: run.owner_env names none.
+OWN_PREFIX = "PROGON_"
 # progon-server takes an owner of at most this many characters (code points).
 OWNER_MAX = 128
 FINGERPRINT_LENGTH = 32
@@ -274,7 +276,7 @@ def _string_list(value, key, source):
 
 def _owner_env(value, source):
     """`run.owner_env`: a list, possibly empty, of environment variable names, none of them the label of a recognised
-    agent CLI (labels are compared exactly)."""
+    agent CLI (labels are compared exactly) and none starting with `PROGON_` (compared exactly too)."""
     if not isinstance(value, list) or not all(isinstance(v, str) and OWNER_ENV_NAME.fullmatch(v) for v in value):
         raise ProgonError("config", "%s: run.owner_env must be a list of environment variable names "
                                     "([A-Za-z_][A-Za-z0-9_]*)" % source)
@@ -282,6 +284,10 @@ def _owner_env(value, source):
     if taken:
         raise ProgonError("config", "%s: run.owner_env names %s, the label of a recognised agent CLI in the owner"
                           % (source, ", ".join(taken)))
+    own = sorted({name for name in value if name.startswith(OWN_PREFIX)})
+    if own:
+        raise ProgonError("config", "%s: run.owner_env names %s; names starting with %s are progon's own"
+                          % (source, ", ".join(own), OWN_PREFIX))
     return value
 
 

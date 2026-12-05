@@ -141,7 +141,8 @@ with `CODEX_THREAD_ID=x`, are the same owner.
 **`run.owner_env`** lists more variables with a session id: an agent CLI progon
 does not recognise, or a site's own session id. It is a list of environment
 variable names (`[A-Za-z_][A-Za-z0-9_]*`), possibly empty, and no name may be a
-label of the table above (`claude`, `codex`, `grok`, `kimi`; compared exactly);
+label of the table above (`claude`, `codex`, `grok`, `kimi`; compared exactly) or
+start with `PROGON_` (progon's own variables; `progon_x` is a name like any other);
 anything else is a configuration error naming the file and `run.owner_env`, from
 every command that loads the config. The values go wherever the owner goes
 (below): **never name a variable that holds a credential**; progon does not judge
