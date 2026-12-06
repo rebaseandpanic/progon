@@ -1,3 +1,7 @@
+<p align="center">
+  <img alt="progon" src="https://raw.githubusercontent.com/rebaseandpanic/progon/main/assets/logo/progon-logo-light.png" width="440">
+</p>
+
 # progon client
 
 progon runs a project's tests on shared test VMs with one command and returns

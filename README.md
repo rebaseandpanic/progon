@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo/progon-logo-dark.svg">
+    <img alt="progon" src="assets/logo/progon-logo-light.svg" width="440">
+  </picture>
+</p>
+
 # progon
 
 [![PyPI](https://img.shields.io/pypi/v/progon)](https://pypi.org/project/progon/)

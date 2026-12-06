@@ -45,6 +45,11 @@ separately and released with tags `client-vX.Y.Z` and `server-vX.Y.Z`.
   host sampling are replaced by doubles (`tests/support.py`, `tests/broker_fakes.py`).
 - `.progon/client.toml`, `.progon/server.toml` — the profiles that run this
   repository's own tests through progon.
+- `assets/logo/` — the logo: SVG masters (`progon-mark.svg`, `progon-mark-small.svg`
+  for 64 px and below, `progon-logo-light.svg` and `progon-logo-dark.svg` with the
+  wordmark, its letters outlined from Cinzel, SIL Open Font License 1.1), the PNG
+  sizes, `favicon.ico` and `social-preview.png` (1280×640, the repository's
+  social preview). Files carry no metadata.
 
 ## Rules
 
