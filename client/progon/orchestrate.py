@@ -1245,15 +1245,25 @@ def _finalize_results(report, run_dir, plan, adapter, outcome, cancelled, activi
                 # failing is a test failure, exit 1): the run is cut short, not measured (an OOM, a crash). A
                 # mutant whose tests the adapter's evidence shows died (Pending, `signal` or `memory`) was run: a
                 # result whole but for those, of a tool that exited by itself, is the tool's own (StrykerJS exits 1
-                # for its break threshold); a tool a signal ended did not finish.
+                # for its break threshold). A tool a signal ended (its status says so, or a wrapper passed on a
+                # signal's code) did not finish, whatever its report holds.
                 pending = [m for m in mutation["mutants"] if m["status"] == "Pending"]
-                if pending and not (_tool_exited(death.read_tool_status(results / "progon"))
-                                    and _complete_but_killed_tests(mutation)):
+                tool_status = death.read_tool_status(results / "progon")
+                exited = _tool_exited(tool_status)
+                signalled = tool_status is not None and tool_status[0] != "unknown" and not exited
+                why = None
+                if signalled:
+                    why = ("ended by signal %s" % tool_status[1] if tool_status[0] == "signal"
+                           else "with a signal's code")
+                elif pending and not (exited and _complete_but_killed_tests(mutation)):
                     not_run = sum(1 for m in pending if m.get("pendingReason") not in KILLED_TESTS)
                     why = ("with %d mutant(s) not run" % not_run if not_run else
                            "with its data not whole (%s)" % mutation["incomplete_reason"]
                            if mutation.get("incomplete_reason") else
-                           "with %d mutant(s) whose tests died" % len(pending))
+                           "with its data not whole (a mutant unlisted, a record unreadable or the plan short)"
+                           if exited else
+                           "with %d mutant(s) whose tests died and no status of its own exit" % len(pending))
+                if why:
                     stages.append(model.new_stage(
                         "test", "fail", ("the tool exited %s %s: %s"
                                          % (test_exit, why, _error_line(log) or "no output"))[:REASON_MAX], log))
@@ -1384,7 +1394,8 @@ def _only_the_runner_oom_killed(killed, outcome):
 def _tool_oom_only(report, results, runner_stages, outcome):
     """Whether the runner container's OOM kills were all of processes the mutation tool started and outlived: the
     runner wrote its final memory reading (it was not killed: a killed runner writes none), every kill fell in the
-    test stage, which ended; the tool's own process exited (no signal ended it), the results came whole and the
+    test stage, which ended, while the stage's tool process ran (memory.kills_outside_tool); the tool's own process
+    exited (no signal ended it), the results came whole and the
     mutation result is complete but for the mutants whose tests the adapter's evidence shows died (Pending, `memory` or
     `signal`: their own result, not measured): no other mutant Pending, none unlisted, no record unreadable."""
     runner_memory = memory.read(results) or {}
@@ -1393,9 +1404,9 @@ def _tool_oom_only(report, results, runner_stages, outcome):
     mutation = report.get("mutation")
     if mutation is None:
         return False
-    # every kill while the tool ran: one after its end killed the collection (mutmut results, a helper)
+    # every kill while the tool ran: one before it killed a helper, one after it the collection (mutmut results)
     return (runner_memory.get("state") == "final" and kills > 0 and kills == (runner_memory.get("oom_kills_test") or 0)
-            and memory.kills_after_tool(results) == 0
+            and memory.kills_outside_tool(results) == 0
             and runner_stages.get("test", {}).get("status") == "done" and bool(outcome.get("results_whole"))
             and _tool_exited(tool_status) and _complete_but_killed_tests(mutation))
 

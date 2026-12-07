@@ -3,7 +3,8 @@ mutations that no evidence of the adapter explains (`unbound_oom`).
 
 The journal, `results/progon/memory.tsv`, is the runner's (script.py): its first line `cgroup<TAB>v2` or
 `cgroup<TAB>none`, then readings `<label...><TAB>epoch<TAB>peak<TAB>max<TAB>oom_kill<TAB>oom`, labels `periodic`,
-`phase<TAB><stage><TAB>begin|end` and `final`, the runner's last line, written once every other process of it was
+`phase<TAB><stage><TAB>begin|end`, `tool<TAB><phase><TAB>begin|end` (a mutation tool's process of that phase
+starting and ended) and `final`, the runner's last line, written once every other process of it was
 stopped. Only appended to, so a line is whole or absent; a line that is not one of these is not read.
 """
 
@@ -30,7 +31,7 @@ def _readings(lines):
             continue
         if label == ["periodic"] or label == ["final"] or (len(label) == 3 and label[0] == "phase"
                                                          and label[2] in ("begin", "end")) \
-                or (len(label) == 3 and label[0] == "tool" and label[2] == "end"):
+                or (len(label) == 3 and label[0] == "tool" and label[2] in ("begin", "end")):
             rows.append((label, peak, limit, kills))
     return rows
 
@@ -64,9 +65,12 @@ def read(results):
     return model.new_runner_memory("last_known", peak=last[1], limit=last[2], oom_kills_test=kills_test)
 
 
-def kills_after_tool(results, phase="main"):
-    """How many OOM kills the runner's cgroup counted after the mutation tool's process of `phase` ended (its last
-    `tool <phase> end` reading against the `final` one), or None without both readings."""
+def kills_outside_tool(results, phase="main"):
+    """How many OOM kills the runner's cgroup counted outside the test stage's mutation tool of `phase`: the `final`
+    count less those between the stage's first `tool <phase> begin` and its last `tool <phase> end` reading. A kill
+    before the tool started (a helper, another phase) or after it ended (collection), and one of the baseline's
+    invocation, which writes its own readings after the test stage's end, is outside. None without the test stage's
+    readings of the tool, or without the final one."""
     try:
         lines = (Path(results) / JOURNAL).read_text(errors="replace").splitlines()
     except OSError:
@@ -74,11 +78,20 @@ def kills_after_tool(results, phase="main"):
     if not lines or lines[0] != "cgroup\tv2":
         return None
     rows = _readings(lines[1:])
-    ended = [row for row in rows if row[0] == ["tool", phase, "end"]]
+    labels = [row[0] for row in rows]
     final = next((row for row in rows if row[0] == ["final"]), None)
-    if not ended or final is None:
+    if ["phase", TEST_STAGE, "begin"] not in labels or final is None:
         return None
-    return final[3] - ended[-1][3]
+    first = labels.index(["phase", TEST_STAGE, "begin"])
+    last = next((i for i in range(first + 1, len(rows)) if labels[i] == ["phase", TEST_STAGE, "end"]), None)
+    if last is None:
+        return None
+    stage = rows[first + 1:last]
+    begins = [row for row in stage if row[0] == ["tool", phase, "begin"]]
+    ends = [row for row in stage if row[0] == ["tool", phase, "end"]]
+    if not begins or not ends or stage.index(ends[-1]) < stage.index(begins[0]):
+        return None
+    return final[3] - (ends[-1][3] - begins[0][3])
 
 
 def unbound_oom(runner_memory, mutation):

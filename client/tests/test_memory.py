@@ -196,27 +196,46 @@ class MonitorStopTest(unittest.TestCase):
 
 
 
-class KillsAfterToolTest(unittest.TestCase):
-    """memory.kills_after_tool: the kills the cgroup counted after the tool's process ended."""
+def _reading(label, kills):
+    return "%s\t2\t4000\t4000\t%d\t%d\n" % (label, kills, kills)
 
-    def test_kills_after_the_tool_s_end(self):
+
+class KillsOutsideToolTest(unittest.TestCase):
+    """memory.kills_outside_tool: the kills the cgroup counted outside the test stage's tool process."""
+
+    def test_kills_outside_the_test_stage_s_tool(self):
         directory = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, directory)
         (directory / "progon").mkdir()
         path = directory / "progon" / "memory.tsv"
-        head = "cgroup\tv2\nphase\ttest\tbegin\t1\t100\t4000\t0\t0\n"
-        cases = (  # journal after the header -> kills after the tool ended
-            ("tool\tmain\tend\t2\t4000\t4000\t1\t1\nfinal\t3\t4000\t4000\t1\t1\n", 0),
-            ("tool\tmain\tend\t2\t4000\t4000\t0\t0\nfinal\t3\t4000\t4000\t2\t2\n", 2),
-            ("tool\tbaseline\tend\t2\t4000\t4000\t0\t0\nfinal\t3\t4000\t4000\t1\t1\n", None),
-            ("tool\tmain\tend\t2\t4000\t4000\t0\t0\n", None),  # no final reading
-            ("final\t3\t4000\t4000\t1\t1\n", None))
-        for rows, expected in cases:
-            with self.subTest(rows=rows):
-                path.write_text(head + rows)
-                self.assertEqual(memory.kills_after_tool(directory), expected)
+        r = _reading
+        stage_begin, tool_begin = r("phase\ttest\tbegin", 0), r("tool\tmain\tbegin", 0)
+        cases = (  # journal after the header -> kills outside the tool
+            ("a kill while the tool ran", stage_begin + tool_begin + r("tool\tmain\tend", 1)
+             + r("phase\ttest\tend", 1) + r("final", 1), 0),
+            ("a kill after the tool ended (collection)", stage_begin + tool_begin + r("tool\tmain\tend", 0)
+             + r("phase\ttest\tend", 1) + r("final", 2), 2),
+            # a helper before the tool started: its kill is no kill of the tool's
+            ("a kill before the tool started", stage_begin + r("tool\tmain\tbegin", 1) + r("tool\tmain\tend", 1)
+             + r("phase\ttest\tend", 1) + r("final", 1), 1),
+            # the baseline's invocation writes `tool main` readings of its own, after the test stage: the collection's
+            # kill between the two stays outside
+            ("the baseline's own readings after a collection kill", stage_begin + tool_begin + r("tool\tmain\tend", 0)
+             + r("phase\ttest\tend", 1) + r("phase\tbaseline\tbegin", 1) + r("tool\tmain\tbegin", 1)
+             + r("tool\tmain\tend", 1) + r("phase\tbaseline\tend", 1) + r("final", 1), 1),
+            ("only another phase's readings", stage_begin + r("tool\tbaseline\tbegin", 0)
+             + r("tool\tbaseline\tend", 1) + r("phase\ttest\tend", 1) + r("final", 1), None),
+            ("no reading of the tool's start", stage_begin + r("tool\tmain\tend", 1) + r("phase\ttest\tend", 1)
+             + r("final", 1), None),
+            ("no final reading", stage_begin + tool_begin + r("tool\tmain\tend", 1) + r("phase\ttest\tend", 1), None),
+            ("no end of the test stage", stage_begin + tool_begin + r("tool\tmain\tend", 1) + r("final", 1), None),
+            ("no test stage", tool_begin + r("tool\tmain\tend", 1) + r("final", 1), None))
+        for name, rows, expected in cases:
+            with self.subTest(name):
+                path.write_text("cgroup\tv2\n" + rows)
+                self.assertEqual(memory.kills_outside_tool(directory), expected)
         path.write_text("cgroup\tnone\n")
-        self.assertIsNone(memory.kills_after_tool(directory))
+        self.assertIsNone(memory.kills_outside_tool(directory))
 
 
 if __name__ == "__main__":

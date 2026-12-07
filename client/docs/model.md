@@ -525,9 +525,10 @@ the server's `oom_killed_total`, read in the last diagnostics, counts none but
 the runner; a run with the broker from a server without the count does not
 qualify); the runner's memory journal ends with the final reading
 (`runner_memory.state` `final`: it reached its end); every kill fell in the test
-stage (`oom_kills` equals `oom_kills_test`), which ended, and before the tool's
-own process ended (its `tool main end` reading counts them all: a kill after it, of
-`mutmut results` or a helper of the collection, is no kill of the tool's); the
+stage (`oom_kills` equals `oom_kills_test`), which ended, and while the test
+stage's tool process ran (between its `tool main begin` and `tool main end`
+readings: a kill before it started, of a helper, or after it ended, of
+`mutmut results` or the collection, or in the baseline, is no kill of the tool's); the
 tool's own process exited (no signal ended it, an exit code of 128 or less); the
 results came whole;
 and the mutation result is complete but for the mutants `Pending` with
@@ -581,8 +582,8 @@ one append beside it), so its lines are in the order of their readings; tab-sepa
 - `periodic <epoch> <peak> <max> <oom_kill> <oom>` every 2 s while a value changed since the monitor's last line;
 - `phase <stage> begin|end <epoch> <peak> <max> <oom_kill> <oom>` when a stage begins and ends (the test stage
   and the baseline end when the tests are done);
-- `tool <phase> end <epoch> <peak> <max> <oom_kill> <oom>` when a mutation tool's process of that phase
-  (`main`, Cosmic Ray's `baseline`) has ended;
+- `tool <phase> begin|end <epoch> <peak> <max> <oom_kill> <oom>` when a mutation tool's process of that phase
+  (`main`, Cosmic Ray's `baseline`) starts and when it has ended; the baseline's invocation writes its own;
 - `final <epoch> <peak> <max> <oom_kill> <oom>`, once, as the runner exits (at the end of the script, when a stage
   fails, when a stop — `docker stop`, a cancel, the timeout — ends it): after its processes were stopped and its
   fixtures removed; nothing follows it.

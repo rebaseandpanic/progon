@@ -100,6 +100,9 @@ PROGON_TOOL = [
     '    if [ "$progon_tool_comm" = sleep ]; then',
     '      { read -r progon_tool_pid < "$progon_tool_sf.pid"; } 2>/dev/null',
     '      if [ -n "$progon_tool_pid" ] && progon_state "$progon_tool_pid" && [ "$progon_s" != Z ]; then',
+    # the memory reading as the tool starts (it runs only once the gate opens): with the one at its end, the interval
+    # of its own process in the journal (memory.kills_outside_tool)
+    '        if [ "${progon_mem_on:-0}" = 1 ] && progon_mem_read; then progon_mem_write tool "$progon_tool_phase" begin; fi',
     '        printf \'%s\\n\' "$progon_tool_holder" > "$progon_tool_sf.go" && progon_tool_started=1',
     "      fi",
     "      break",
@@ -135,9 +138,9 @@ PROGON_TOOL = [
     "    sleep 0.5",
     "  done",
     # the memory reading when the tool's process has ended: a kill after it (collection, a helper) is no kill of the
-    # tool's (memory.kills_after_tool). Written beside the monitor, not through progon_mem_line: progon_tool may run in
+    # tool's (memory.kills_outside_tool). Written beside the monitor, not through progon_mem_line: progon_tool may run in
     # a subshell (a pipeline), where the monitor is no child to stop and wait for; each line is one append.
-    '  if [ "$progon_mem_on" = 1 ] && progon_mem_read; then progon_mem_write tool "$progon_tool_phase" end; fi',
+    '  if [ "${progon_mem_on:-0}" = 1 ] && progon_mem_read; then progon_mem_write tool "$progon_tool_phase" end; fi',
     '  kill "$progon_tool_holder" 2>/dev/null',
     '  wait "$progon_tool_holder" 2>/dev/null',
     '  rm -f "$progon_tool_sf.pid" "$progon_tool_sf.go"',
