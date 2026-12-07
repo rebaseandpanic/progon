@@ -455,7 +455,7 @@ class Site:
         return None
 
     def context(self, root, site_config):
-        return Context(root=root, config=site_config, docker=self.docker, clock=self.clock,
+        return Context(root=root, config=site_config, docker=self.docker, clock=self.clock, monotonic=self.clock,
                        sampler=lambda ctx, grants: self.sample, broker=self.broker, preparation=self.preparation,
                        spawn_gc=self.spawn_gc, ipv6_route=lambda: self.ipv6_route)
 

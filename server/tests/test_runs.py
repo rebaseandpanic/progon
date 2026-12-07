@@ -534,6 +534,27 @@ class RunnerUserTest(unittest.TestCase):
         self.assertIn(("runner_user_skipped", "no time left to write group,passwd"), events)
 
 
+class RunnerUserBudgetTest(unittest.TestCase):
+    def test_a_budget_spent_while_the_grant_names_the_container_writes_nothing_and_starts(self):
+        site = Site(self)
+        grant = site.grant()
+        write = store.write_grant
+
+        def slow_write(root, document):
+            if document.get(runs.ACCOUNT_UPDATE):
+                site.clock.advance(runs.ACCOUNT_SECONDS)  # the disk took the rest of the budget
+            return write(root, document)
+        with mock.patch.object(runs.store, "write_grant", slow_write):
+            code, _, _ = site.start(grant)
+        self.assertEqual(code, 0)
+        self.assertEqual([kind for kind, _, _ in site.docker.copy_timeouts], ["read", "read"])
+        saved = store.read_grant(site.root, grant["grant_id"])
+        self.assertNotIn(runs.ACCOUNT_UPDATE, saved)
+        self.assertIn(("runner_user_skipped", "no time left to write group,passwd"),
+                      [(e["kind"], e["message"]) for e in saved["events"]])
+        self.assertIn("started", [e["kind"] for e in saved["events"]])
+
+
 class WaitLiveStopTest(unittest.TestCase):
     def setUp(self):
         self.site = Site(self)

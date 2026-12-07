@@ -909,10 +909,10 @@ def _add_runner_user(ctx, grant, cid):
     the container is removed and the start fails (docker_error); a start that finds the container never started
     makes it again from the image when the grant still names it under ACCOUNT_UPDATE (start), so no run starts with
     a damaged account database."""
-    deadline = ctx.now() + ACCOUNT_SECONDS
+    deadline = ctx.monotonic() + ACCOUNT_SECONDS
     found = {}
     for name in ("passwd", "group"):
-        left = deadline - ctx.now()
+        left = deadline - ctx.monotonic()
         try:
             found[name] = ctx.docker.read_file(cid, "/etc/" + name, timeout=left) if left > 0 else None
         except ProgonError:
@@ -923,7 +923,7 @@ def _add_runner_user(ctx, grant, cid):
             "/etc/" + name for name in missing))
     changed = runner_entries(found["passwd"] and found["passwd"].data, found["group"] and found["group"].data,
                              ctx.config.runner_uid, ctx.config.runner_gid)
-    left = deadline - ctx.now()
+    left = deadline - ctx.monotonic()
     if not changed:
         return
     if left <= 0:
@@ -931,7 +931,7 @@ def _add_runner_user(ctx, grant, cid):
         return
     grant[ACCOUNT_UPDATE] = cid  # on the disk before the first byte is written: a start after a crash knows it
     store.write_grant(ctx.root, grant)
-    left = deadline - ctx.now()
+    left = deadline - ctx.monotonic()
     if left <= 0:
         grant.pop(ACCOUNT_UPDATE, None)
         grants.record(ctx, grant, "runner_user_skipped", "no time left to write " + ",".join(sorted(changed)))
