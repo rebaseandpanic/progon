@@ -279,9 +279,11 @@ def replacement_of(hunks):
     return next((line[1:].strip() for _, body in hunks[:1] for line in body if line.startswith("+")), None)
 
 
-def main(results):
+def main(results, sources=None):
+    """The places of the mutants `mutmut results` gives (the file `results`); `sources`: the file of the files mutmut
+    mutates (own_sources), as for --live: a .meta of any other file is not read."""
     statuses = measured(results)
-    data, _, problems = mutant_data(mutants_dir())
+    data, _, problems = mutant_data(mutants_dir(), None if sources is None else own_sources(sources))
     located = locate(statuses, data, problems)
     for problem in problems:
         print(problem, file=sys.stderr)
@@ -403,4 +405,4 @@ if __name__ == "__main__":
     if sys.argv[1:2] == ["--live"]:
         live(sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else None)
     else:
-        main(sys.argv[1])
+        main(sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else None)

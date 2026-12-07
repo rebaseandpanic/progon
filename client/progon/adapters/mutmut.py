@@ -276,8 +276,8 @@ class MutmutAdapter(MutationAdapter):
             % (report, RESULTS, report, RESULTS, report, RESULTS),
             # The place of every measured mutant, from mutmut's own diffs, in one process.
             "printf 'test: locating the mutants\\n' > \"$P/phase.txt\"",
-            "%s \"$W/mutmut_locate.py\" \"%s/%s\" > \"%s/%s\" 2>> \"%s/locate-errors.txt\""
-            % (python, report, RESULTS, report, LOCATED, report),
+            "%s \"$W/mutmut_locate.py\" \"%s/%s\" \"%s/%s\" > \"%s/%s\" 2>> \"%s/locate-errors.txt\""
+            % (python, report, RESULTS, report, SOURCES_FILE, report, LOCATED, report),
         ])
 
     @staticmethod
@@ -666,9 +666,9 @@ def read_meta(report_dir, export, selection):
         spans = document.get("source_span_by_key") if isinstance(document.get("source_span_by_key"), dict) else {}
         for key, code in sorted(codes.items()):
             if key in seen:
-                # the same mutant in two files: one record of it, none if they disagree
-                if seen[key][0] != code:
-                    clash.setdefault(key, [seen[key][0]]).append(code)
+                # the same name in two .meta (a copy of one the project's tests keep, read when the list of mutmut's
+                # own files is not known): which file's mutant it is cannot be told, whatever their codes
+                clash.setdefault(key, [seen[key][0]]).append(code)
                 continue
             span = spans.get(key)
             seen[key] = (code, source, span[0] if isinstance(span, list) and span and isinstance(span[0], int) else 0)
@@ -695,8 +695,9 @@ def read_meta(report_dir, export, selection):
             continue  # outside the run's names: not selected
         if key in clash:
             # records that disagree: none of them is its result; a signal among them is a kill bound to nothing
-            mutant = model.new_mutant(key, source, "mutmut", "Pending", line, pending_reason="result lost")
-            mutant["statusReason"] = "mutmut's .meta files disagree on it"
+            mutant = model.new_mutant(key, source, "mutmut", "Pending", 0, pending_reason="result lost")
+            mutant["statusReason"] = "two of the .meta read name it: its file and its result are not known"
+            mutant["_clash"] = True
             if any(c in SIGNAL_CODES for c in clash[key]):
                 unbound = True
         elif code is None or code == INTERRUPTED:
@@ -713,7 +714,7 @@ def read_meta(report_dir, export, selection):
                 unbound = bind_signal(mutant, code) or unbound
         mutants.append(mutant)
     if clash:
-        problems.append("%d mutant(s) whose .meta records disagree" % len(clash))
+        problems.append("%d mutant(s) two .meta name" % len(clash))
         whole = False
     plan = sum(1 for m in mutants if m["status"] != "Ignored") if whole else None
     complete = whole and not any(m["status"] == "Pending" for m in mutants)
@@ -727,7 +728,8 @@ def read_meta(report_dir, export, selection):
         notes.append("mutmut: which .meta under mutants/ are mutmut's own is not known (%s): every one was read, "
                      "a .meta the project's tests keep and mutmut copied there included" % unknown)
     for mutant in mutants:
-        apply_place(mutant, located.get(mutant["id"]))
+        if not mutant.pop("_clash", False):  # a name two files give has no place of either
+            apply_place(mutant, located.get(mutant["id"]))
     unlocated = sum(1 for m in mutants if not m["location"]["start"]["line"])
     if unlocated:
         notes.append("mutmut: %d mutant(s) without a source line (their .meta keeps no span: mutmut 3.8)" % unlocated)

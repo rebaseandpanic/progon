@@ -2946,6 +2946,22 @@ class MutmutSignalTest(MutmutMetaCase):
         dispute_only = dict(mutation, mutants=[sign])
         self.assertEqual(model.completeness(dispute_only), "partial")
 
+    def test_a_name_two_meta_give_with_the_same_code_is_no_result_and_no_place(self):
+        # a copy of one the project's tests keep, sorting first, gives the survivor clamp_2 the same code 0 and another
+        # span: which file's mutant it is cannot be told (no list of mutmut's own files: every .meta is read)
+        report, export = self.run_dir()
+        name = "calc.core.x_clamp__mutmut_2"
+        other = export.root / "mutants" / "calc" / "a.py.meta"
+        other.write_text(json.dumps({"exit_code_by_key": {name: 0}, "source_span_by_key": {name: [3, 0, 3, 5]}}))
+        mutation = self.collect(report, export)
+        clamp = [m for m in mutation["mutants"] if m["id"] == name]
+        self.assertEqual(len(clamp), 1)
+        self.assertEqual((clamp[0]["status"], clamp[0]["pendingReason"]), ("Pending", "result lost"))
+        self.assertEqual(clamp[0]["location"]["start"]["line"], 0)
+        self.assertNotIn("diff", clamp[0])
+        self.assertEqual(mutation["completeness"], model.PARTIAL)
+        self.assertIn("two .meta name", mutation["incomplete_reason"])
+
     def test_meta_mutants_say_why_they_are_lost_and_ignored_ones_are_not_the_plan(self):
         def edit(document):
             codes = document["exit_code_by_key"]
@@ -3114,13 +3130,14 @@ class MutmutMetaReadTest(MutmutMetaCase):
         self.assertEqual((mutation["completeness"], mutation["plan_size"]), ("partial", None))
         self.assertIn("1 declared file(s) skipped", mutation["incomplete_reason"])
 
-    def test_the_same_code_in_two_files_is_one_record(self):
+    def test_the_same_code_in_two_files_is_still_no_record_of_either(self):
+        # which file's mutant it is cannot be told: one Pending mutant, the run partial
         report, export = self.run_dir(edit=self.without_signals)
         self.other_meta(export, {"calc.core.x_clamp__mutmut_2": 0})
         mutation = self.collect(report, export)
         self.assertEqual([m["status"] for m in mutation["mutants"] if m["id"] == "calc.core.x_clamp__mutmut_2"],
-                         ["Survived"])
-        self.assertEqual((mutation["completeness"], mutation["plan_size"]), ("complete", 36))
+                         ["Pending"])
+        self.assertEqual((mutation["completeness"], mutation["plan_size"]), ("partial", None))
 
     def test_a_file_that_is_no_json_leaves_the_others_read(self):
         report, export = self.run_dir(edit=self.without_signals)
@@ -3497,6 +3514,24 @@ class MutmutStoppedRunTest(MutmutMetaCase):
         (directory / "src" / "mutants" / "tests" / "fixture.py.meta").write_text(
             json.dumps({"exit_code_by_key": {survivor: 0}, "source_span_by_key": {}}))
         self.assertNotIn(survivor, self.live(directory, directory / "same.json", lib))
+
+    def test_the_final_lookup_reads_only_the_meta_of_the_files_mutmut_mutates_as_the_live_one(self):
+        from progon.adapters import mutmut_locate
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        (directory / "sources.json").write_text(json.dumps(["calc/core.py"]))
+        (directory / "results.txt").write_text("")
+        seen = []
+
+        def data(path, own=None):
+            seen.append(own)
+            return {}, {}, []
+        with mock.patch.object(mutmut_locate, "mutant_data", data), \
+                mock.patch.object(mutmut_locate, "locate", lambda *a, **k: {}), \
+                mock.patch("sys.stdout", io.StringIO()):
+            mutmut_locate.main(str(directory / "results.txt"), str(directory / "sources.json"))
+            mutmut_locate.main(str(directory / "results.txt"), str(directory / "missing.json"))
+        self.assertEqual(seen, [{"calc/core.py"}, None])  # a list not recorded: every .meta, as before
 
     def test_a_place_or_a_diff_of_another_file_is_not_the_mutant_s(self):
         from progon.adapters import mutmut as adapter
