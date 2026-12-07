@@ -526,10 +526,14 @@ the runner; a run with the broker from a server without the count does not
 qualify); the runner's memory journal ends with the final reading
 (`runner_memory.state` `final`: it reached its end); every kill fell in the test
 stage (`oom_kills` equals `oom_kills_test`), which ended; the tool's own process
-exited (no signal ended it); the results came whole; and the mutation result is
-complete (no mutant Pending or unlisted, no record unreadable). The mutant keeps
-the tool's result, the kills stay in `runner_memory` and the summary's memory line
-with its advice. The adjustment is a preference of the kernel's choice, not a
+exited (no signal ended it, an exit code of 128 or less); the results came whole;
+and the mutation result is complete but for the mutants `Pending` with
+`pendingReason` `signal` or `memory` (no other mutant Pending, none unlisted, no
+record unreadable; an adapter's `partial` without `incomplete_reason` is read from
+these fields). A mutant whose tests died keeps the tool's result, or stays `Pending`
+where the adapter binds the kill to it: not measured, it makes the run
+`NOT GREEN (incomplete mutants)`, exit 1. The kills stay in `runner_memory` and the
+summary's memory line with its advice. The adjustment is a preference of the kernel's choice, not a
 limit per mutant: the tool's coordinator is among the tool's processes, and when
 it is killed the run fails as before. What each tool makes of a killed worker is
 in `docs/profiles.md`, "Mutation: a process killed for memory". A container that exited non-zero
