@@ -3531,6 +3531,36 @@ class MutmutStoppedRunTest(MutmutMetaCase):
             self.assertIn("taken while mutmut ran", survived[name]["statusReason"])
         self.assertEqual(mutation["completeness"], model.PARTIAL)
 
+    def test_an_export_that_took_none_of_the_meta_keeps_the_survivors_of_the_live_file(self):
+        # the first .meta past the export's byte limit: no repo/ tree at all, only the marker
+        from progon.adapters.base import Export
+        directory = MutmutTest.workspace(self, self.FIXTURE)
+        out = directory / "located-live.json"
+        taken = self.live(directory, out, MutmutTest.fake_module(self, directory, self.FIXTURE))
+        report, _ = self.run_dir("acts-3.8.1", version="3.8.1", sources=MUTMUT_META_SOURCES)
+        shutil.copyfile(out, report / "located-live.json")
+        export = Export(sent=True, root=None, marker={"declared": ["repo/mutants/**/*.meta"], "exported": 0,
+                                                      "skipped": [], "changed": [], "limit_hit": "bytes",
+                                                      "failed": None})
+        mutation = self.collect(report, export)
+        survived = {m["id"] for m in mutation["mutants"] if m["status"] == "Survived"}
+        self.assertEqual(survived, {name for name, entry in taken.items() if entry["code"] == 0})
+        self.assertEqual(mutation["completeness"], model.PARTIAL)
+        self.assertIsNone(mutation["plan_size"])
+
+    def test_a_lookup_without_a_diff_is_said_in_the_errors_as_it_happens(self):
+        directory = MutmutTest.workspace(self, self.FIXTURE)
+        _, document = self.meta(directory)
+        undetected = {name for name, code in document["exit_code_by_key"].items() if code in (0, 5, 33, -24)}
+        failing = MutmutTest.fake_module(self, Path(tempfile.mkdtemp(dir=directory)), self.FIXTURE, failing=undetected)
+        helper = Path(__file__).resolve().parent.parent / "progon" / "adapters" / "mutmut_locate.py"
+        env = dict(os.environ, PYTHONPATH=str(failing), PATH="/nonexistent:" + os.environ["PATH"])
+        result = subprocess.run(["python3", str(helper), "--live", str(directory / "out.json")],
+                                cwd=directory / "src", capture_output=True, text=True, check=False, env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        said = {line.split(":", 1)[0] for line in result.stderr.splitlines() if ": no diff: " in line}
+        self.assertEqual(said, undetected)
+
     def test_with_mutmut_3_9_s_spans_the_source_line_is_the_helper_s_as_in_a_finished_run(self):
         directory = MutmutTest.workspace(self, "mutmut")
         out = directory / "located-live.json"

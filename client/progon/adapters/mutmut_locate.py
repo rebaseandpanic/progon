@@ -122,6 +122,9 @@ def own_sources(path):
     return {posixpath.normpath(item) for item in listed}
 
 
+SHOW_TIMEOUT = 30  # seconds one `mutmut show` may take: a lookup that hangs must not hold the ones after it
+
+
 def diffs(names, files):
     """{name: diff text} of `names` (`files`: their source files, where known), and {name: why there is none}."""
     found, failed = {}, {}
@@ -138,7 +141,11 @@ def diffs(names, files):
             except Exception:  # noqa: BLE001 - one mutant's diff; `mutmut show` may still give it
                 pass
         try:
-            result = subprocess.run(["mutmut", "show", name], capture_output=True, text=True, check=False)
+            result = subprocess.run(["mutmut", "show", name], capture_output=True, text=True, check=False,
+                                    timeout=SHOW_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            failed[name] = "mutmut show: no answer in %d s" % SHOW_TIMEOUT
+            continue
         except OSError as exc:
             failed[name] = "mutmut show: %s" % exc
             continue
@@ -304,16 +311,23 @@ def live(out, sources=None):
     statuses = {name: UNDETECTED_CODES[code] for name, code in codes.items()
                 if isinstance(code, int) and not isinstance(code, bool) and code in UNDETECTED_CODES
                 and not whole_entry(known.get(name))}
-    for name in sorted(statuses):
+    for problem in problems:
+        print(problem, file=sys.stderr, flush=True)
+    # the ones no take tried yet first: a lookup that failed before (and may fail again) does not hold them
+    for name in sorted(statuses, key=lambda n: (n in known, n)):
+        problems = []
         for found, entry in locate({name: statuses[name]}, data, problems).items():
             entry["code"] = codes[found]
+            if "diff" not in entry:
+                problems.append("%s: no diff: %s" % (found, entry.get("unhunked") or entry.get("unlocated")
+                                                     or "not found"))
             if found not in known or better(entry, known[found]):
                 known[found] = entry
                 part = path.with_name(path.name + ".part")
                 part.write_text(json.dumps(known, indent=1, sort_keys=True), encoding="utf-8")
                 os.replace(part, path)
-    for problem in problems:
-        print(problem, file=sys.stderr)
+        for problem in problems:
+            print(problem, file=sys.stderr, flush=True)  # now: a stop that cuts the call keeps them
 
 
 def locate(statuses, data, problems):

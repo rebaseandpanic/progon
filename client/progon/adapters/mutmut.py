@@ -597,13 +597,14 @@ def read_meta(report_dir, export, selection):
     if export is None or not export.sent:
         return read_counter(report_dir.parent / MUTANTS_FILE, "the run ended before mutmut's results, and the server "
                             "does not take declared exports (mutmut's .meta)")
-    if export.marker is None or export.root is None:
+    if export.marker is None:
         return read_counter(report_dir.parent / MUTANTS_FILE, "the run ended before mutmut's results, and the "
                             "export of mutmut's .meta was cut")
     targets = (selection or {}).get("targets") or []
     problems, mutants, whole, unbound = [], [], True, False
     seen, clash, lost = {}, {}, set()
-    root = Path(export.root)
+    # no root: the export took none of the declared files (its marker says why, export.incomplete_reason)
+    root = None if export.root is None else Path(export.root)
     sources, under, unknown = own_data(report_dir, export)
     why = export.incomplete_reason()
     if why and not _only_others_hurt(export, sources, under):
