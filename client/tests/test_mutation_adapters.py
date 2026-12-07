@@ -16,9 +16,11 @@ import json
 import os
 import shlex
 import shutil
+import signal
 import subprocess
 import tempfile
 import textwrap
+import time
 import unittest
 from unittest import mock
 from pathlib import Path
@@ -3457,7 +3459,7 @@ class MutmutStoppedRunTest(MutmutMetaCase):
         out = directory / "located-live.json"
         calls = []
 
-        def locate(statuses, data, problems):
+        def locate(statuses, data, problems, fallback=True):
             calls.append(sorted(statuses))
             if len(calls) == 2:
                 raise KeyboardInterrupt  # the second mutant's lookup, cut
@@ -3560,6 +3562,55 @@ class MutmutStoppedRunTest(MutmutMetaCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         said = {line.split(":", 1)[0] for line in result.stderr.splitlines() if ": no diff: " in line}
         self.assertEqual(said, undetected)
+
+    def test_a_finished_run_s_lookup_that_failed_takes_the_diff_a_take_while_mutmut_ran_had(self):
+        report = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, report)
+        report = report / "mutmut"
+        shutil.copytree(FIXTURES / "mutmut", report)
+        name = "calc.core.x_clamp__mutmut_2"
+        diff = "--- calc/core.py\n+++ calc/core.py\n@@ -4 +4 @@\n-    if v > hi:\n+    if v >= hi:\n"
+        (report / "located-live.json").write_text(json.dumps({
+            name: {"file": "calc/core.py", "line": 4, "diff": diff, "code": 0},
+            "calc.core.x_clamp__mutmut_1": {"file": "calc/other.py", "line": 9, "diff": "--- other\n", "code": 0}}))
+        _, _, mutation = MutmutAdapter().collect(report, {}, {})
+        mutants = {m["id"]: m for m in mutation["mutants"]}
+        self.assertEqual(mutants[name]["diff"], diff)
+        self.assertEqual(mutants[name]["status"], "Survived")  # the final status
+        self.assertNotIn("diff", mutants["calc.core.x_clamp__mutmut_1"])  # another file: not the same mutant
+
+    @unittest.skipUnless(shutil.which("sh"), "the fake mutmut is a sh script")
+    def test_a_stop_s_take_places_the_quick_ones_before_a_mutmut_show_that_hangs(self):
+        directory = MutmutTest.workspace(self, self.FIXTURE)
+        _, document = self.meta(directory)
+        undetected = sorted(name for name, code in document["exit_code_by_key"].items() if code in (0, 5, 33, -24))
+        hanging, quick_failure = undetected[1], undetected[0]
+        lib = MutmutTest.fake_module(self, directory, self.FIXTURE, failing={hanging, quick_failure})
+        bin_dir = directory / "bin"
+        bin_dir.mkdir()
+        (bin_dir / "mutmut").write_text('#!/bin/sh\n[ "$2" = %s ] && exec sleep 60\nexit 2\n' % hanging)
+        (bin_dir / "mutmut").chmod(0o755)
+        helper = Path(__file__).resolve().parent.parent / "progon" / "adapters" / "mutmut_locate.py"
+        out, errors = directory / "out.json", directory / "errors.txt"
+        env = dict(os.environ, PYTHONPATH=str(lib), PATH="%s:/usr/bin:/bin" % bin_dir)
+        with errors.open("w") as stderr:
+            process = subprocess.Popen(["python3", str(helper), "--live", str(out)], cwd=directory / "src",
+                                       stdout=subprocess.DEVNULL, stderr=stderr, env=env, start_new_session=True)
+            self.addCleanup(lambda: process.poll() is None and os.killpg(process.pid, signal.SIGKILL))
+            deadline = time.monotonic() + 30
+            # the quick failure's `mutmut show` comes before the hanging one: its error is written then
+            while ": no diff: " not in errors.read_text() and time.monotonic() < deadline:
+                time.sleep(0.1)
+            self.assertIsNone(process.poll(), "the take ended: the hanging lookup did not hang")
+            os.killpg(process.pid, signal.SIGKILL)  # the stop's bound
+            process.wait()
+        taken = json.loads(out.read_text())
+        # every mutant mutmut's own lookup places is in the file, whole, though a `mutmut show` hung
+        for name in undetected:
+            if name not in (hanging, quick_failure):
+                self.assertIn("diff", taken[name], name)
+        self.assertNotIn("diff", taken.get(hanging, {}))
+        self.assertIn("%s: no diff: mutmut show: exit 2" % quick_failure, errors.read_text())
 
     def test_with_mutmut_3_9_s_spans_the_source_line_is_the_helper_s_as_in_a_finished_run(self):
         directory = MutmutTest.workspace(self, "mutmut")

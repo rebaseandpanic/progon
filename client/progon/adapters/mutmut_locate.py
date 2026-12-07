@@ -125,8 +125,9 @@ def own_sources(path):
 SHOW_TIMEOUT = 30  # seconds one `mutmut show` may take: a lookup that hangs must not hold the ones after it
 
 
-def diffs(names, files):
-    """{name: diff text} of `names` (`files`: their source files, where known), and {name: why there is none}."""
+def diffs(names, files, fallback=True):
+    """{name: diff text} of `names` (`files`: their source files, where known), and {name: why there is none}.
+    `fallback`: `mutmut show` for one mutmut's own lookup cannot give (without it, the reason is that)."""
     found, failed = {}, {}
     try:
         from mutmut.mutation.diff_apply import get_diff_for_mutant
@@ -140,6 +141,9 @@ def diffs(names, files):
                 continue
             except Exception:  # noqa: BLE001 - one mutant's diff; `mutmut show` may still give it
                 pass
+        if not fallback:
+            failed[name] = "mutmut's own lookup gave none"
+            continue
         try:
             result = subprocess.run(["mutmut", "show", name], capture_output=True, text=True, check=False,
                                     timeout=SHOW_TIMEOUT)
@@ -313,29 +317,37 @@ def live(out, sources=None):
                 and not whole_entry(known.get(name))}
     for problem in problems:
         print(problem, file=sys.stderr, flush=True)
-    # the ones no take tried yet first: a lookup that failed before (and may fail again) does not hold them
-    for name in sorted(statuses, key=lambda n: (n in known, n)):
-        problems = []
-        for found, entry in locate({name: statuses[name]}, data, problems).items():
-            entry["code"] = codes[found]
-            if "diff" not in entry:
-                problems.append("%s: no diff: %s" % (found, entry.get("unhunked") or entry.get("unlocated")
-                                                     or "not found"))
-            if found not in known or better(entry, known[found]):
-                known[found] = entry
-                part = path.with_name(path.name + ".part")
-                part.write_text(json.dumps(known, indent=1, sort_keys=True), encoding="utf-8")
-                os.replace(part, path)
-        for problem in problems:
-            print(problem, file=sys.stderr, flush=True)  # now: a stop that cuts the call keeps them
+    # The ones no take tried yet first: a lookup that failed before (and may fail again) does not hold them. First
+    # every mutant by mutmut's own lookup (in the process, quick), then `mutmut show` (a process each, bounded by
+    # SHOW_TIMEOUT) for the ones it gave no diff of: a stop's few seconds go to the quick ones first.
+    order = sorted(statuses, key=lambda n: (n in known, n))
+    for fallback in (False, True):
+        for name in order:
+            if whole_entry(known.get(name)):
+                continue
+            problems = []
+            for found, entry in locate({name: statuses[name]}, data, problems, fallback).items():
+                entry["code"] = codes[found]
+                if "diff" not in entry and fallback:
+                    problems.append("%s: no diff: %s" % (found, entry.get("unhunked") or entry.get("unlocated")
+                                                         or "not found"))
+                if found not in known or better(entry, known[found]):
+                    known[found] = entry
+                    part = path.with_name(path.name + ".part")
+                    part.write_text(json.dumps(known, indent=1, sort_keys=True), encoding="utf-8")
+                    os.replace(part, path)
+            if fallback or "diff" in known.get(name, {}):
+                for problem in problems:
+                    print(problem, file=sys.stderr, flush=True)  # now: a stop that cuts the call keeps them
 
 
-def locate(statuses, data, problems):
+def locate(statuses, data, problems, fallback=True):
     """{name: entry} (the module's text) of the mutants `statuses` names ({name: status as `mutmut results` words
-    it}), from mutmut's per-file data `data` (mutant_data); what goes wrong is appended to `problems`."""
+    it}), from mutmut's per-file data `data` (mutant_data); what goes wrong is appended to `problems`. `fallback`:
+    as diffs."""
     files = {name: data[name][0] for name in statuses if name in data}
     # A diff of every measured mutant: its hunk, and where mutmut's data has no line, its line.
-    found, failed = diffs(list(statuses), files)
+    found, failed = diffs(list(statuses), files, fallback)
     sources, located = {}, {}
     for name in sorted(statuses):
         file, span = data.get(name, (None, None))

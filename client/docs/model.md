@@ -266,11 +266,13 @@ schema keeps as a key of `files`); optional: `location.start.column`,
 diff from its `--- ` line, taken on the VM while mutmut's `mutants/` still exists (it does not outlive the run):
 `replacement` holds only the first line it adds. It is kept whole, whatever its length. The diffs come from the
 place helper's `located.json`, written after `mutmut results`, whichever of `results.txt` and mutmut's `.meta` gave
-the statuses. When it is missing (the run ended before it: its timeout, a cancel, a death), cut, or changed while it
+the statuses; a mutant whose lookup failed there takes the diff a take while mutmut ran had of it, in the same file.
+When it is missing (the run ended before it: its timeout, a cancel, a death), cut, or changed while it
 was read, they come from `located-live.json`, where the helper adds the place, the source line and the diff of every
 undetected mutant while mutmut runs (every 60 s) and once more when a stop ends the run (for a mutmut version whose
-`.meta` progon reads, and without `options.wrapper`; only the `.meta` of the files mutmut mutates, when the runner
-recorded them): such a mutant has its line,
+`.meta` progon reads, without `options.wrapper`, and with a server that takes declared exports, which bring mutmut's
+`.meta`; only the `.meta` of the files mutmut mutates, when the runner recorded them; mutmut's own lookup of every
+mutant first, then `mutmut show`, 30 s each, for the ones it gave none of): such a mutant has its line,
 `sourceLine`, `replacement`, `diff` and fingerprint as in a finished run (a lookup that failed is tried again at the
 next take). The file keeps each mutant's exit code too: one whose `.meta` did not reach the client whole (the stop
 cut it while mutmut rewrote it, or the export left it out) is still listed with its status from there

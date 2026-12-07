@@ -1425,8 +1425,9 @@ Notes per tool:
   of the undetected mutants measured until then: while mutmut runs the helper takes them every 60 s, and once more
   at the stop, into `located-live.json` (its errors in `locate-live-errors.txt`), from the `.meta` of the files
   mutmut mutates, with its exit code, which keeps a survivor whose `.meta` the stop cut or the export left out; a
-  lookup that failed is tried again at the next take; one measured after the last take, or whose lookup failed, has
-  none, said in a note. Only for a mutmut version whose `.meta` progon reads, and without `options.wrapper`. `show <run> --survived`
+  lookup that failed is tried again at the next take (mutmut's own lookup of each first, then `mutmut show`, 30 s
+  each); one measured after the last take, or whose lookup failed, has none, said in a note. It needs a server that
+  takes declared exports (mutmut's `.meta`). Only for a mutmut version whose `.meta` progon reads, and without `options.wrapper`. `show <run> --survived`
   and `--timeouts` print the lines it removes and adds under a mutant whose `source -> replacement` does not say all
   of it, `--json` the whole diff.
 - mutmut, accepted survivors: a measured mutant whose diff is one hunk changing one stretch of its function gets a

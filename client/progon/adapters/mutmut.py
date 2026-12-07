@@ -520,16 +520,35 @@ def read_places(report_dir, export):
     file was read whole. The --live file is written aside and renamed over, so it is whole unless it changed while
     the export read it."""
     located, state = read_located(report_dir, export)
+    places = _read_live(report_dir, export)
     if state == "whole":
+        # a lookup that failed after `mutmut results` (its diff or line lost then) is filled from a take while mutmut
+        # ran, of the same mutant in the same file: the statuses stay the final ones
+        for name, entry in located.items():
+            earlier = (places or {}).get(name)
+            if isinstance(entry, dict) and isinstance(earlier, dict) and earlier.get("file") == entry.get("file") \
+                    and "diff" not in entry and "diff" in earlier:
+                located[name] = dict(entry, **{key: value for key, value in earlier.items()
+                                               if key in PLACE_KEYS and key not in entry})
+                located[name].pop("unhunked", None)
+                located[name].pop("unlocated", None)
         return located, state, False
+    return (places, state, True) if places is not None else ({}, state, False)
+
+
+PLACE_KEYS = ("line", "source", "replacement", "hunk", "diff")  # what a take gives of a mutant's place
+
+
+def _read_live(report_dir, export):
+    """The helper's --live file as {name: entry}, or None when it is missing, not whole JSON, or changed while read."""
     path = Path(report_dir) / LIVE_LOCATED
     if changed_inputs(export, report_dir, [LIVE_LOCATED]) or not path.is_file():
-        return {}, state, False
+        return None
     try:
         places = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return {}, state, False
-    return (places, state, True) if isinstance(places, dict) else ({}, state, False)
+        return None
+    return places if isinstance(places, dict) else None
 
 
 def apply_place(mutant, info):
