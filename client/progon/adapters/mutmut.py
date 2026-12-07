@@ -482,9 +482,10 @@ class MutmutAdapter(MutationAdapter):
                 mutant["_place"] = {"hunk": info["hunk"], "scope": name.rsplit("__mutmut_", 1)[0]}
             if status == "segfault":
                 # a test process ended by a signal: which one, only mutmut's .meta says, as this stage's lookup read
-                # it with the mutant's file (`code`), else as exported
+                # it with the mutant's file (`code`; only from a mutmut whose .meta progon reads), else as exported
                 code = info.get("code")
-                if isinstance(code, int) and not isinstance(code, bool) and info.get("file"):
+                if isinstance(code, int) and not isinstance(code, bool) and info.get("file") \
+                        and meta_trusted(report_dir, export):
                     unbound = bind_signal(mutant, code) or unbound
                 else:
                     codes = meta_codes(report_dir, meta_export) if codes is None else codes
@@ -840,12 +841,18 @@ def baseline_ran(report_dir):
     return not report_dir.name.endswith("-baseline") and report_dir.with_name(report_dir.name + "-baseline").is_dir()
 
 
-def meta_readable(report_dir, export):
-    """Whether this run's .meta may be read: the runner recorded a version progon knows, its channel decision says
-    enabled, neither changed while read, and the declared exports came whole enough to have a marker."""
+def meta_trusted(report_dir, export):
+    """Whether this run's mutmut writes .meta progon reads: the runner recorded a version progon knows and its channel
+    decision says enabled, neither changed while read. A code the runner's lookup took from them counts only then."""
     decision, _ = channel_decision(report_dir)
     return (decision == ENABLED and _version(report_dir) in SUPPORTED_VERSIONS
-            and not changed_inputs(export, report_dir, [VERSION_FILE, CHANNEL_FILE])
+            and not changed_inputs(export, report_dir, [VERSION_FILE, CHANNEL_FILE]))
+
+
+def meta_readable(report_dir, export):
+    """Whether this run's .meta may be read: meta_trusted, and the declared exports came whole enough to have a
+    marker."""
+    return (meta_trusted(report_dir, export)
             and export is not None and export.sent and export.marker is not None and export.root is not None)
 
 

@@ -2927,6 +2927,13 @@ class MutmutSignalTest(MutmutMetaCase):
                 found = next(m for m in mutation["mutants"] if m["id"] == clamp)
                 self.assertEqual((found["status"], found.get("pendingReason")), expected)
 
+    def test_the_lookup_s_code_of_a_mutmut_whose_meta_progon_does_not_read_binds_nothing(self):
+        clamp = "calc.core.x_clamp__mutmut_1"
+        report, export = self.run_dir(results=True, version="3.7.0")
+        (report / "located.json").write_text(json.dumps({clamp: {"file": "calc/core.py", "line": 4, "code": -11}}))
+        found = next(m for m in self.collect(report, export)["mutants"] if m["id"] == clamp)
+        self.assertEqual((found["status"], found.get("pendingReason")), ("RuntimeError", None))
+
     def test_without_a_baseline_the_lookup_s_code_and_the_exported_meta_agree(self):
         report, export = self.run_dir(results=True)
         (report / "located.json").write_text(json.dumps({"calc.core.x_clamp__mutmut_1": {
