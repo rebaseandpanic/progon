@@ -1692,7 +1692,9 @@ The same selection always gives the same parts. Fewer units than N is a usage er
 
 `--split auto` takes N from an estimate: the slowest seconds-per-unit of the last 5 finished runs
 of the same project, kind and basis of weight (`since`, `lines`, `explicit` or `default`; they are not
-comparable) that had no failed stage and measured at least one mutant, times the weight of the units. Each
+comparable) that had no failed stage and measured at least one mutant, times the weight of the units. A run that
+did not reach its end (TIMEOUT, CANCELLED, INFRASTRUCTURE FAILURE: each has a failed stage) is never one of them:
+its seconds are the ceiling or the moment it died. Each
 part is aimed at 60% of `timeout_seconds`; at most 4 parts, never more than units. One part left means one
 plain run. Without such a run, at most 2 parts, said so.
 Each run keeps the weight of its units in its `plan.json` (`work`) for the next estimate. A run (or

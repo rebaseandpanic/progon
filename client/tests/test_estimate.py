@@ -17,14 +17,16 @@ class Profile:
     limits = {"max_timeout_seconds": 7200}
 
 
-def record(runs, name, weight, seconds, basis="since", status="Killed", stage_status="ok"):
+def record(runs, name, weight, seconds, basis="since", status="Killed", stage_status="ok", stage_marks=()):
     path = Path(runs) / name
     path.mkdir()
     store.write_json(path / "plan.json", {"project": "p", "kind": "m", "work": {"weight": weight, "basis": basis}})
     report = model.new_report({"project": "p", "kind": "m", "seconds": seconds, "run_id": name})
     report["mutation"] = {"tool": "t", "mutants": [model.new_mutant("1", "f", "m", status, 1)]}
     if stage_status == "fail":
-        report["stages"].append(model.new_stage("test", "fail", "boom", None))
+        stage = model.new_stage("test", "fail", "boom", None)
+        stage.update({mark: True for mark in stage_marks})
+        report["stages"].append(stage)
     model.write_report(path / "report.json", report)
 
 
@@ -47,6 +49,15 @@ class SpeedTest(unittest.TestCase):
         record(self.runs, "a", 100, 200, status="NoCoverage")
         record(self.runs, "b", 100, 900, stage_status="fail")
         self.assertEqual(estimate.speed(self.runs, "p", "m", "since"), (None, 0))
+
+    def test_a_run_that_did_not_reach_its_end_says_nothing_of_the_speed(self):
+        # its seconds are the ceiling or the moment it died, not the time its work takes (progon-124): a TIMEOUT, a
+        # CANCELLED and an INFRASTRUCTURE FAILURE each end with a failed stage, whatever they measured before
+        record(self.runs, "done", 100, 200)                                      # 2 s per unit
+        record(self.runs, "timeout", 1, 14400, stage_status="fail", stage_marks=("timeout",))
+        record(self.runs, "cancelled", 1, 9000, stage_status="fail", stage_marks=("cancelled",))
+        record(self.runs, "infra", 1, 8000, stage_status="fail")                 # an OOM, a dead VM
+        self.assertEqual(estimate.speed(self.runs, "p", "m", "since"), (2.0, 1))
 
 
 class AutoPartsTest(unittest.TestCase):

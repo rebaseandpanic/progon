@@ -9,6 +9,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 ### Unreleased
 
 - Fixed: a mutmut run stopped before `mutmut results` (its timeout, a cancel) keeps the line, the source line, the replacement, the diff and the fingerprint of every survived, untested or timed-out mutant measured until then: while mutmut runs the runner takes them every 60 s, and once more at the stop, into `located-live.json`; one measured after the last take is said in a note, as before (progon-123)
+- Changed: the documentation and the tests of `--split auto` say that a run that did not reach its end (TIMEOUT, CANCELLED, INFRASTRUCTURE FAILURE) is never part of the estimate: its seconds are the ceiling or the moment it died (progon-124)
 
 ### 0.19.0 - 2026-12-05
 

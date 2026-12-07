@@ -6,6 +6,10 @@ took, that is a speed. The estimate for a new selection is the slowest speed of 
 finished runs of the same project, kind and basis, times the weight of the selection. Without such
 a run there is no estimate, and progon says so instead of inventing one.
 
+A finished run is one that reached its end: no failed stage. A run stopped by its timeout, cancelled, or
+ended by the infrastructure (an OOM, a lost VM) took the ceiling or the moment it died, not the time its
+work takes, and says nothing of the speed, whatever it measured before.
+
 The weight is what the adapter's `split_units` gives: source lines of a package or the changed lines
 (Go, `--since`), the selected lines (Go, `file.go:first-last`), changed lines of a file, or 1 per named target.
 Weights of different bases are not comparable, so only runs of the same basis are used: `since`, `lines`,
