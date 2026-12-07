@@ -321,20 +321,9 @@ class StrykerNetAdapter(MutationAdapter):
         The whole change set (already narrowed to `since_paths`), not only the workdir: Stryker.NET runs in the
         test project, and the project it mutates is next to it. A file whose lines were only removed has no range.
         """
-        local = _local_files(profile)
-        projects = _project_counts(local)
-        links, unknown = _compile_links(local)
-        tests = test_project_dirs(profile, local)
-        found = {}
-        for path, ranges in since["changes"].items():
-            owner = _owner(path, projects)
-            if not (path.endswith(SOURCE_EXTENSIONS) and ranges) or set(path.split("/")) & BUILD_DIRS:
-                continue
-            if (owner is not None and projects[owner] == 1 and owner in tests and not unknown
-                    and not _linkers(path, owner, links)):
-                continue  # certainly a test project's file: no other project compiles it
-            found[path] = ranges
-        return found
+        candidates = _product_candidates([path for path, ranges in since["changes"].items() if ranges], profile,
+                                         _local_files(profile))
+        return {path: ranges for path, ranges in since["changes"].items() if path in candidates}
 
     def apply_since(self, selection, since, profile):
         """A diff run without named targets (the default, or `--since REF`): each candidate (`changed_sources`) with
@@ -434,10 +423,15 @@ class StrykerNetAdapter(MutationAdapter):
         if spans:
             # the spans of the changed files; exclusions are no unit, part_selection gives them to every part
             return [(target, spans[target]) for target in selection["targets"] if target in spans]
-        if explicit or since is None:
+        if explicit:
+            return _target_weights(selection["targets"], profile, files)
+        if since is None:
             return super().split_units(selection, profile, explicit, since, files)
         return [(path, sum(last - first + 1 for first, last in ranges))
                 for path, ranges in sorted(self.changed_sources(since, profile).items())]
+
+    # A named --mutate glob weighs the source lines of the files it takes; a span, the lines it overlaps.
+    explicit_basis = "file-lines"
 
     def describe_selection(self, selection):
         since = selection.get("since") or {}
@@ -1240,6 +1234,73 @@ def _compile_links(files):
                 else:
                     links.setdefault(directory, []).append(item)
     return links, unknown
+
+
+def _target_weights(targets, profile, files):
+    """The `--split` units of named targets (repository-relative, as check_targets gives them): a glob weighs the lines
+    of the product's source files it takes (`_product_candidates`) less those a `!` glob without spans excludes, each
+    file once in a run; a target with `{a..b}` spans, the lines of its file the spans overlap. None (not known) for a
+    target that takes no such file, or whose file is not text Stryker.NET reads the same way. `!` targets are no unit:
+    every part keeps them."""
+    names = sorted(files)
+    candidates = _product_candidates(names, profile, files)
+    exclusions = [t for t in targets if t.startswith("!") and not CHARACTER_SPAN_RE.search(t)]
+    units = []
+    for target in dict.fromkeys(t for t in targets if not t.startswith("!")):
+        if CHARACTER_SPAN_RE.search(target):
+            path = _target_path(target)
+            try:
+                weight = span_lines(Path(files[path]).read_bytes(), _pattern_spans(target)) if path in files else None
+            except (OSError, ValueError):
+                weight = None
+            units.append((target, weight or None))
+            continue
+        covers = {}
+        for name in names:
+            if name in candidates and glob_matches(target, name) and not any(glob_matches(x, name) for x in exclusions):
+                try:
+                    covers[name] = len(targets_module.text_lines(Path(files[name]).read_bytes()))
+                except OSError:
+                    covers = None
+                    break
+        units.append((target, sum(covers.values()), covers) if covers else (target, None))
+    return units
+
+
+def span_lines(data, spans):
+    """How many lines of a file's bytes `data` the Stryker.NET character spans [(start, end)] overlap, counted as
+    `character_spans` counts positions (UTF-16 code units, each line with its `\\n`). ValueError when the file is not
+    text Stryker.NET reads the same way."""
+    mark, encoding = next(((m, name) for m, name in BYTE_ORDER_MARKS if data.startswith(m)), (b"", "utf-8"))
+    text = data[len(mark):].decode(encoding)
+    lines = text.split("\n")
+    if lines[-1] == "":
+        lines.pop()
+    taken, begin = 0, 0
+    for line in lines:
+        stop = begin + _utf16_units(line) + 1
+        if any(start < stop and end > begin for start, end in spans):
+            taken += 1
+        begin = stop
+    return taken
+
+
+def _product_candidates(paths, profile, local):
+    """Those of the repository-relative `paths` that may be the product's source (`changed_sources`): `.cs`/`.fs`, not
+    under obj/ or bin/, and not certainly a test project's. `local`: the sources' files {name: local path}."""
+    projects = _project_counts(local)
+    links, unknown = _compile_links(local)
+    tests = test_project_dirs(profile, local)
+    found = set()
+    for path in paths:
+        owner = _owner(path, projects)
+        if not path.endswith(SOURCE_EXTENSIONS) or set(path.split("/")) & BUILD_DIRS:
+            continue
+        if (owner is not None and projects[owner] == 1 and owner in tests and not unknown
+                and not _linkers(path, owner, links)):
+            continue  # certainly a test project's file: no other project compiles it
+        found.add(path)
+    return found
 
 
 def _linkers(path, owner, links):

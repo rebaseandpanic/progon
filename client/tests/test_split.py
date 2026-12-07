@@ -26,6 +26,7 @@ AUTO_UPDATE, LOCAL_TRANSPORT, CREATE = cli.auto_update, server.local_transport, 
 class Profile:
     def __init__(self, workdir="."):
         self.workdir = workdir
+        self.options = {}
 
 
 def temp_dir(test):
@@ -111,9 +112,24 @@ class GomutantsUnitsTest(unittest.TestCase):
             with self.subTest(targets=targets), self.assertRaises(UsageError):
                 self.units(targets)
 
-    def test_explicit_targets_are_the_units(self):
-        selection = {"targets": ["./b", "./a", "./b"], "since": None}
-        self.assertEqual(GomutantsAdapter().split_units(selection, Profile(), True, None, {}), [("./b", 1), ("./a", 1)])
+    def test_named_patterns_are_the_units_weighed_by_the_lines_of_their_packages(self):
+        # one large pattern and a small one weigh their own source lines, not 1 each; a run counts a package two
+        # patterns take once; an import path only the go tool resolves is not known
+        files = write_files(temp_dir(self), GO_TREE)
+        selection = {"targets": ["./calc/...", "./util", "./calc/...", "./calc", "example.com/m/calc"], "since": None}
+        units, unknown, covers = estimate.known(GomutantsAdapter().split_units(selection, Profile(), True, None, files))
+        self.assertEqual(units, [("./calc/...", 11), ("./util", 2), ("./calc", 10), ("example.com/m/calc", 1)])
+        self.assertEqual(unknown, {"example.com/m/calc"})
+        self.assertEqual(estimate.work_of(units[:3], "package-lines", unknown, covers),
+                         {"weight": 13, "basis": "package-lines"})
+        self.assertEqual(estimate.work_of(units, "package-lines", unknown, covers)["comparable"], False)
+
+    def test_named_patterns_of_a_diff_run_weigh_the_changed_lines_of_their_packages(self):
+        since = {"ref": "main", "base": "abc", "changes": {"calc/calc.go": [[3, 5], [9, 9]], "util/util.go": [[2, 2]],
+                                                          "calc/calc_test.go": [[1, 40]]}}
+        selection = {"targets": ["./calc/...", "./util"], "since": {"ref": "main", "base": "abc", "needs_patch": True}}
+        units = GomutantsAdapter().split_units(selection, Profile(), True, since, {})
+        self.assertEqual([unit[:2] for unit in units], [("./calc/...", 4), ("./util", 1)])
 
     def test_since_units_are_packages_with_changed_source_lines(self):
         since = {"ref": "main", "base": "abc", "changes": {"calc/calc.go": [[3, 5], [9, 9]], "calc/calc_test.go": [[1, 40]],
@@ -140,7 +156,7 @@ class OtherAdaptersUnitsTest(unittest.TestCase):
     def test_exclusion_patterns_go_to_every_part(self):
         for adapter in (StrykerJsAdapter(), StrykerNetAdapter()):
             selection = {"targets": ["src/a/**", "!src/**/gen.ts", "src/b/**"], "since": None}
-            units = adapter.split_units(selection, Profile(), True, None, {})
+            units = estimate.known(adapter.split_units(selection, Profile(), True, None, {}))[0]
             self.assertEqual([t for t, _ in units], ["src/a/**", "src/b/**"])
             parts = [adapter.part_selection(selection, targets)["targets"] for targets in group.partition(units, 2)]
             self.assertEqual(parts, [["src/a/**", "!src/**/gen.ts"], ["src/b/**", "!src/**/gen.ts"]])
@@ -240,10 +256,39 @@ class OtherAdaptersUnitsTest(unittest.TestCase):
         self.assertEqual(estimate.work_of(units, "function-lines", unknown, covers),
                          {"weight": 7, "basis": "function-lines", "comparable": False})
 
-    def test_mutmut_names_have_a_basis_of_their_own(self):
-        # weights of lines are not comparable with the 1 per pattern earlier runs recorded as `explicit`
-        self.assertEqual(MutmutAdapter.explicit_basis, "function-lines")
-        self.assertEqual(StrykerNetAdapter.explicit_basis, "explicit")
+    def test_stryker_net_globs_weigh_the_lines_of_the_product_files_they_take(self):
+        # Stryker.NET runs in the test project (workdir): its files, obj/ and the `!` exclusions weigh nothing
+        files = write_files(temp_dir(self), {
+            "src/App/App.csproj": "<Project/>\n", "src/App/Calc.cs": "x;\n" * 10, "src/App/Gen/G.cs": "x;\n" * 3,
+            "src/App/obj/O.cs": "x;\n" * 50, "src/App/notes.txt": "x\n" * 7,
+            "src/App.Tests/App.Tests.csproj": "<Project/>\n", "src/App.Tests/T.cs": "x;\n" * 5})
+        selection = {"targets": ["src/**/*.cs", "!src/App/Gen/**", "src/App/Calc.cs", "src/App/Calc.cs{0..5}",
+                                 "src/App.Tests/*.cs"], "since": None}
+        units, unknown, covers = estimate.known(
+            StrykerNetAdapter().split_units(selection, Profile("src/App.Tests"), True, None, files))
+        # the span covers lines 1 and 2 of 3-character lines; only test files: not known
+        self.assertEqual(units, [("src/**/*.cs", 10), ("src/App/Calc.cs", 10), ("src/App/Calc.cs{0..5}", 2),
+                                 ("src/App.Tests/*.cs", 1)])
+        self.assertEqual(unknown, {"src/App.Tests/*.cs"})
+        self.assertEqual(estimate.work_of(units[:3], "file-lines", unknown, covers),
+                         {"weight": 12, "basis": "file-lines"})
+
+    def test_stryker_js_patterns_weigh_the_lines_of_the_source_files_they_take(self):
+        files = write_files(temp_dir(self), {
+            "web/src/a.ts": "a\n" * 4, "web/src/b.ts": "b\n" * 2, "web/src/gen.ts": "g\n" * 5,
+            "web/src/notes.md": "n\n" * 9, "web/package.json": "{}\n"})
+        selection = {"targets": ["src/**", "!src/gen.ts", "src/a.ts", "src/b.ts:1-1"], "since": None}
+        units, unknown, covers = estimate.known(
+            StrykerJsAdapter().split_units(selection, Profile("web"), True, None, files))
+        self.assertEqual((units, unknown), ([("src/**", 6), ("src/a.ts", 4), ("src/b.ts:1-1", 1)], set()))
+        self.assertEqual(estimate.work_of(units, "file-lines", unknown, covers), {"weight": 7, "basis": "file-lines"})
+
+    def test_named_targets_have_a_basis_of_their_own(self):
+        # weights of lines are not comparable with the 1 per target earlier runs recorded as `explicit`
+        for adapter in (MutmutAdapter, GomutantsAdapter, StrykerNetAdapter, StrykerJsAdapter):
+            with self.subTest(adapter=adapter.name):
+                self.assertNotEqual(adapter.explicit_basis, "explicit")
+                self.assertNotEqual(estimate.basis_of(True, None, False, adapter.explicit_basis), "explicit")
 
 
 def mutant(status, line):

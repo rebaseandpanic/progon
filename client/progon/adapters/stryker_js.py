@@ -87,6 +87,32 @@ def _range_lines(entry):
     return int(last) - int(first) + 1
 
 
+def _target_weights(targets, profile, files):
+    """The `--split` units of named targets (workdir-relative, as check_targets gives them): a pattern weighs the lines
+    of the source files under workdir it takes less those a `!` pattern without a range excludes, each file once in a
+    run; `file:first-last`, its lines. None (not known) for a pattern that takes no source file under workdir (one
+    read from a directory above it). `!` targets are no unit: every part keeps them."""
+    local = targets_module.under_workdir(files, profile)
+    names = sorted(n for n in local if n.endswith(SOURCE_EXTENSIONS))
+    exclusions = [t[1:] for t in targets if t.startswith("!") and not targets_module.split_span(t[1:])[1]]
+    units = []
+    for target in dict.fromkeys(t for t in targets if not t.startswith("!")):
+        core, span = targets_module.split_span(target)
+        if targets_module.LINE_RANGE_RE.fullmatch(span):
+            units.append((target, _range_lines(target)))
+            continue
+        covers = {}
+        for name in names:
+            if targets_module.glob_match(core, name) and not any(targets_module.glob_match(x, name) for x in exclusions):
+                try:
+                    covers[name] = len(targets_module.text_lines(Path(local[name]).read_bytes()))
+                except OSError:
+                    covers = None
+                    break
+        units.append((target, sum(covers.values()), covers) if covers else (target, None))
+    return units
+
+
 class StrykerJsAdapter(MutationAdapter):
     name = "stryker-js"
     default_install = "npm ci --no-audit --no-fund"
@@ -126,9 +152,14 @@ class StrykerJsAdapter(MutationAdapter):
         selection["since"] = {"ref": since["ref"], "base": since["base"]}
         return selection
 
+    # A named --mutate pattern weighs the source lines of the files it takes; `file:first-last`, its lines.
+    explicit_basis = "file-lines"
+
     def split_units(self, selection, profile, explicit, since, files):
         if selection.get("since"):
             return [(entry, _range_lines(entry)) for entry in selection["targets"]]
+        if explicit:
+            return _target_weights(selection["targets"], profile, files)
         return super().split_units(selection, profile, explicit, since, files)
 
     def shared_target(self, target):

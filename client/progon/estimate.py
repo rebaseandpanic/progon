@@ -12,9 +12,12 @@ work takes, and says nothing of the speed, whatever it measured before.
 
 The weight is what the adapter's `split_units` gives: source lines of a package or the changed lines
 (Go, `--since`), the selected lines (Go, `file.go:first-last`), changed lines of a file, the lines of the functions a
-mutmut name pattern takes, or 1 per named target. Weights of different bases are not comparable, so only runs of the
-same basis are used: `since`, `lines`, `function-lines` (mutmut's named targets), `explicit` or `default`.
-A weight the adapter cannot count (None: mutmut's pattern whose functions could not be read) counts as 1 for the
+mutmut name pattern takes, the lines of the packages or files a named target takes, or 1 per named target. Weights of
+different bases are not comparable, so only runs of the same basis are used: `since`, `lines`, the adapter's basis of
+named targets (`function-lines` for mutmut, `package-lines` for gomutants, `file-lines` for Stryker.NET and StrykerJS,
+else `explicit`) or `default`.
+A weight the adapter cannot count (None: mutmut's pattern whose functions could not be read, a target that takes no
+file it can count) counts as 1 for the
 split and the estimate, and the run that holds it is kept out of the history (`comparable: false`): its seconds
 per weight would be no speed of that basis. A unit may also say what its weight covers ({item: weight}: the functions
 a mutmut pattern takes, with their lines): a run's weight counts each item its units cover once, as the tool selects
@@ -37,7 +40,8 @@ AUTO_PARTS_WITHOUT_ESTIMATE = 2  # parts when there is nothing to estimate from
 
 def basis_of(explicit, since, lines=False, explicit_basis="explicit"):
     """`lines`: the selection names lines (gomutants `file.go:first-last`); its weight is the selected lines.
-    `explicit_basis`: the adapter's basis of named targets (`explicit`, 1 per target; mutmut's `function-lines`)."""
+    `explicit_basis`: the adapter's basis of named targets (`explicit`, 1 per target; mutmut's `function-lines`,
+    gomutants' `package-lines`, Stryker.NET's and StrykerJS's `file-lines`)."""
     return "since" if since is not None else "lines" if lines else explicit_basis if explicit else "default"
 
 

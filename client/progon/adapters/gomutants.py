@@ -122,14 +122,15 @@ class GomutantsAdapter(MutationAdapter):
             selection = _changed_lines_only(selection, since)
         return selection
 
+    # Named package patterns weigh the source lines of the packages they take (`since`: their changed lines).
+    explicit_basis = "package-lines"
+
     def split_units(self, selection, profile, explicit, since, files):
         if selection.get("lines"):
             # Units stay packages; the ranges of one package are in one unit, weighed by their selected lines.
             return [(target, max(1, sum(last - first + 1 for name in selection["line_units"].get(target, [])
                                         for first, last in selection["lines"].get(name, []))))
                     for target in selection["targets"]]
-        if explicit:
-            return super().split_units(selection, profile, explicit, since, files)
         prefix = "" if profile.workdir == "." else profile.workdir.rstrip("/") + "/"
         if since is None:
             local = {name[len(prefix):]: path for name, path in files.items() if name.startswith(prefix)}
@@ -138,6 +139,17 @@ class GomutantsAdapter(MutationAdapter):
             changed = {name[len(prefix):]: ranges for name, ranges in since["changes"].items()
                        if name.startswith(prefix)}
             packages = go_packages(changed, lambda ranges: sum(last - first + 1 for first, last in ranges))
+        if explicit:
+            # A pattern weighs the lines of the packages it takes, each package once in a run (two patterns may take
+            # one); an import path only the go tool resolves: not known (None, estimate.known).
+            units = []
+            for target in dict.fromkeys(selection["targets"]):
+                if _pattern_matches(target, "") is None:
+                    units.append((target, None))
+                    continue
+                covers = {_pattern(d): packages[d] for d in sorted(packages) if _pattern_matches(target, d)}
+                units.append((target, sum(covers.values()), covers))
+            return units
         units = []
         for target in selection["targets"]:
             if target == "./..." or (target.startswith("./") and target.endswith("/...")):

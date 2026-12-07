@@ -1722,24 +1722,26 @@ part, each its own grant with the kind's full budget (`cpu`, `memory_mib`,
    running the tool.
 
 Parts are balanced by a weight per unit (source lines, or changed lines with
-`--since`; 1 for each named target but mutmut's, which weigh the lines of the functions they take): the heaviest
+`--since`; a named target the lines of what it takes, as the table says): the heaviest
 unit goes to the lightest part.
 The same selection always gives the same parts. Fewer units than N is a usage error.
 
 | Adapter | Named targets | A diff run (default, `--since`) | `--full` |
 |---|---|---|---|
-| `gomutants` | the package patterns; ranged targets of one package are one unit, weighed by their selected lines, and each part keeps its own lines | packages with changed lines in non-test `.go` files; every part keeps `--changed-since` | packages under `workdir` that the selection's patterns (`./...`, `./dir/...`, `./dir`) match: directories with non-test `.go` files, without `testdata`, `vendor`, directories starting with `.` or `_`, and nested modules |
-| `stryker-js` | the `--mutate` patterns; `!` exclusions go to every part | the `file:first-last` ranges | refused: the config's `mutate` set is not known without StrykerJS |
-| `stryker-net` | the `--mutate` globs (a `file.cs:3-9` or `{a..b}` target is one unit); `!` exclusions go to every part | without named targets: each changed source file of the product with the spans of its changed lines that the profile's targets and the config's `mutate` take (not `obj`, `bin`, the test projects; narrowed by `since_paths`), weighted by changed lines; exclusions go to every part | refused: the mutated files follow from the project analysis |
+| `gomutants` | the package patterns, each weighed by the lines of the non-test `.go` files of the packages it matches (with `--since`, their changed lines); an import path, which only the go tool resolves, is not known (counted as 1, the run kept out of the estimate's history); ranged targets of one package are one unit, weighed by their selected lines, and each part keeps its own lines | packages with changed lines in non-test `.go` files; every part keeps `--changed-since` | packages under `workdir` that the selection's patterns (`./...`, `./dir/...`, `./dir`) match: directories with non-test `.go` files, without `testdata`, `vendor`, directories starting with `.` or `_`, and nested modules |
+| `stryker-js` | the `--mutate` patterns, each weighed by the lines of the source files under `workdir` it takes less those a `!` pattern excludes (`file:first-last`: its lines); one that takes no such file (read from a directory above `workdir`) is not known; `!` exclusions go to every part | the `file:first-last` ranges | refused: the config's `mutate` set is not known without StrykerJS |
+| `stryker-net` | the `--mutate` globs, each weighed by the lines of the `.cs`/`.fs` files it takes that may be the product's (not `obj`, `bin`, the test projects) less those a `!` glob without spans excludes; one that takes no such file is not known (a `file.cs:3-9` or `{a..b}` target is one unit, weighed by the lines its spans overlap); `!` exclusions go to every part | without named targets: each changed source file of the product with the spans of its changed lines that the profile's targets and the config's `mutate` take (not `obj`, `bin`, the test projects; narrowed by `since_paths`), weighted by changed lines; exclusions go to every part | refused: the mutated files follow from the project analysis |
 | `mutmut` | the mutant name patterns, each weighed by the source lines of the functions and methods whose mutants it takes, for any mutant number it matches (a pattern of one mutant, its function's; `x_f__mutmut_[2-9]`, those of `x_f`); not known (counted as 1, the run kept out of the estimate's history) for a pattern that takes no function read, may reach a file the client's Python cannot parse, neither has `__mutmut_` nor ends in `*`, ends in `*` with a `?`, a `[` or, after its first `*`, a digit (`x_*2*`: whether it takes a function may depend on the mutant's number), and a run (or a part) weighs each function its patterns take once, as mutmut selects each mutant once; each pattern keeps its whole weight for the split | the name patterns of the changed functions | refused: what is mutated follows from mutmut's configuration |
 | `cosmic-ray` | the modules of the named paths, each once (a directory is its modules), weighted by non-blank lines | the changed `.py` files of the modules, weighted by changed lines; every part keeps `cr-filter-git` | the `.py` files of the config's `module-path` (`**/*.py`, names starting with `.` left out) less `excluded-modules`, weighted by their non-blank lines; empty files are no unit |
 
 `--split auto` takes N from an estimate: the slowest seconds-per-unit of the last 5 finished runs
-of the same project, kind and basis of weight (`since`, `lines`, `function-lines` for mutmut's named targets,
-`explicit` or `default`; they are not comparable: an earlier mutmut run of named targets, recorded as `explicit`
-with 1 per pattern, is not used for mutmut) that had no failed stage, measured at least one mutant and has complete
+of the same project, kind and basis of weight (`since`, `lines`, the basis of named targets — `function-lines` for
+mutmut, `package-lines` for gomutants, `file-lines` for Stryker.NET and StrykerJS, `explicit` for Cosmic Ray — or
+`default`; they are not comparable: an earlier run of named targets recorded as `explicit` with 1 per target is not
+used for mutmut, gomutants, Stryker.NET or StrykerJS) that had no failed stage, measured at least one mutant and has complete
 mutation data and no kill no mutant explains (a mutant whose tests died, or an unbound kill, leaves its run short of the work it weighs), times the weight of the units.
-The weight of one run counts each function its mutmut patterns take once; `--split auto` counts the parts by each
+The weight of one run counts each function its mutmut patterns take once, and each package or file its gomutants,
+Stryker.NET or StrykerJS targets take once; `--split auto` counts the parts by each
 pattern's own weight, the work the parts run apart, and says the estimate of the parts it plans. A mutmut pattern of some of a function's mutant numbers
 (`x_f__mutmut_3`, `x_f__mutmut_[2-9]`) weighs the whole function but keeps its run out of the history. A run that
 did not reach its end (TIMEOUT, CANCELLED, INFRASTRUCTURE FAILURE: each has a failed stage) is never one of them:

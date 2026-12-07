@@ -298,7 +298,7 @@ class PlanTest(unittest.TestCase):
         self.assertFalse([line for line in plan.lines if line.startswith("split into")])
 
     def test_a_single_unit_or_a_baseline_without_patch_is_not_split(self):
-        record(self.runs, "old", 1, 9000, basis="explicit")  # 9000 s per unit of weight: one named package
+        record(self.runs, "old", 100, 9000, basis="package-lines")  # 90 s per line: 9000 s for package a's 100
         plan = self.plan("./a")
         self.assertFalse(plan.grouped)
         self.assertTrue(plan.lines[0].startswith("warning: the run is estimated at"), plan.lines)
