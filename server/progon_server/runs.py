@@ -931,6 +931,11 @@ def _add_runner_user(ctx, grant, cid):
         return
     grant[ACCOUNT_UPDATE] = cid  # on the disk before the first byte is written: a start after a crash knows it
     store.write_grant(ctx.root, grant)
+    left = deadline - ctx.now()
+    if left <= 0:
+        grant.pop(ACCOUNT_UPDATE, None)
+        grants.record(ctx, grant, "runner_user_skipped", "no time left to write " + ",".join(sorted(changed)))
+        return
     try:
         ctx.docker.write_files(cid, "/etc", {name: found[name]._replace(data=data) for name, data in changed.items()},
                                timeout=left)
