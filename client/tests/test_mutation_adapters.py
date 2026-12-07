@@ -2750,6 +2750,11 @@ class MutmutMetaCase(unittest.TestCase):
         return MutmutAdapter().collect(report, {}, {"targets": list(targets)}, export)[2]
 
     @staticmethod
+    def place(report, *names):
+        """located.json as the final lookup writes it for every measured mutant: these names in calc/core.py."""
+        (report / "located.json").write_text(json.dumps({name: {"file": "calc/core.py", "line": 4} for name in names}))
+
+    @staticmethod
     def counts(mutation):
         found = {}
         for m in mutation["mutants"]:
@@ -2891,7 +2896,9 @@ class MutmutSignalTest(MutmutMetaCase):
     def test_sigsegv_is_pending_signal_sigkill_stays_and_the_run_warns(self):
         for results in (False, True):
             with self.subTest(results_txt=results):
-                mutation = self.collect(*self.run_dir(results=results))
+                report, export = self.run_dir(results=results)
+                self.place(report, "calc.core.x_clamp__mutmut_1", "calc.core.x_sign__mutmut_1")
+                mutation = self.collect(report, export)
                 statuses = {m["id"]: (m["status"], m.get("pendingReason")) for m in mutation["mutants"]}
                 self.assertEqual(statuses["calc.core.x_clamp__mutmut_1"], ("Pending", "signal"))  # -11
                 self.assertEqual(statuses["calc.core.x_sign__mutmut_1"], ("RuntimeError", None))  # -9
@@ -3866,7 +3873,7 @@ class MutmutMetaCodesTest(MutmutMetaCase):
 
     def codes(self, report, export):
         from progon.adapters import mutmut
-        return mutmut.meta_codes(report, export)
+        return mutmut.meta_codes(report, export)[0]
 
     def test_a_signal_in_any_record_of_a_disputed_segfault_is_an_unbound_kill(self):
         # results.txt has x_clamp__mutmut_1 as its one segfault (the sample's other two are kills here, their .meta
@@ -3887,6 +3894,7 @@ class MutmutMetaCodesTest(MutmutMetaCase):
                     line.replace(": segfault", ": killed") if clamp not in line else line for line in lines))
                 for name, code in zip(("a.py.meta", "b.py.meta"), codes):
                     (export.root / "mutants" / "calc" / name).write_text(json.dumps({"exit_code_by_key": {clamp: code}}))
+                self.place(report, clamp)
                 mutation = self.collect(report, export)
                 found = next(m for m in mutation["mutants"] if m["id"] == clamp)
                 self.assertEqual((found["status"], found.get("pendingReason"), mutation["unbound_signal"]), expected)
@@ -3907,9 +3915,29 @@ class MutmutMetaCodesTest(MutmutMetaCase):
                 (report / "results.txt").write_text("".join(
                     line.replace(": segfault", ": killed") if clamp not in line else line for line in lines))
                 (export.root / "mutants" / "calc" / "a.py.meta").write_text(json.dumps({"exit_code_by_key": {clamp: -11}}))
+                self.place(report, clamp)
                 mutation = self.collect(report, export)
                 found = next(m for m in mutation["mutants"] if m["id"] == clamp)
                 self.assertEqual(found["file"], "calc/core.py")
+                self.assertEqual((found["status"], found.get("pendingReason"), mutation["unbound_signal"]), expected)
+
+    def test_without_the_lookup_s_file_only_records_of_the_listed_files_bind_a_signal(self):
+        # located.json cut: the name alone does not tell src/calc/core.py from calc/core.py (or a copy there). With
+        # the list of mutmut's files their records are its own: a SIGSEGV binds; without it, nothing binds
+        clamp = MutmutMetaReadTest.CLAMP
+        for sources, expected in ((MUTMUT_META_SOURCES, ("Pending", "signal", False)),
+                                  (None, ("RuntimeError", None, True))):
+            with self.subTest(listed=sources is not None):
+                def edit(document):
+                    MutmutMetaReadTest.without_signals(document)
+                    document["exit_code_by_key"][clamp] = -11
+                report, export = self.run_dir(results=True, edit=edit, sources=sources)
+                lines = (report / "results.txt").read_text().splitlines(keepends=True)
+                (report / "results.txt").write_text("".join(
+                    line.replace(": segfault", ": killed") if clamp not in line else line for line in lines))
+                (report / "located.json").write_text('{"calc.core.x_cl')
+                mutation = self.collect(report, export)
+                found = next(m for m in mutation["mutants"] if m["id"] == clamp)
                 self.assertEqual((found["status"], found.get("pendingReason"), mutation["unbound_signal"]), expected)
 
     def test_a_file_not_whole_or_not_a_record_of_codes_gives_nothing(self):

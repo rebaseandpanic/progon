@@ -453,7 +453,7 @@ class MutmutAdapter(MutationAdapter):
             if status == "segfault":
                 # a test process ended by a signal: which one, only mutmut's .meta says
                 codes = meta_codes(report_dir, export) if codes is None else codes
-                unbound = bind_signal(mutant, own_code(mutant, codes.get(name))) or unbound
+                unbound = bind_signal(mutant, own_code(info.get("file"), codes[1], codes[0].get(name))) or unbound
             mutants.append(mutant)
         attach_diffs(mutants, located)
         # R 0: mutmut keeps no state, so nothing is reused
@@ -808,11 +808,12 @@ def meta_readable(report_dir, export):
 
 
 def meta_codes(report_dir, export):
-    """{mutant key: {source file: exit code}} of the .meta files that arrived whole, only from a run whose .meta may be
-    read (empty otherwise): each record with the file its .meta is the data of."""
+    """({mutant key: {source file: exit code}}, listed) of the .meta files that arrived whole, only from a run whose
+    .meta may be read (empty otherwise): each record with the file its .meta is the data of; listed: whether they are
+    the .meta of the recorded list of files mutmut mutates (mutmut-sources.json), so none of them is a copy."""
     codes = {}
     if not meta_readable(report_dir, export):
-        return codes
+        return codes, False
     root = Path(export.root)
     sources, under, _ = own_data(report_dir, export)
     for path in _own_meta(export, root, sources, under):
@@ -828,18 +829,25 @@ def meta_codes(report_dir, export):
         found = document.get("exit_code_by_key") if isinstance(document, dict) else None
         for key, code in (found if isinstance(found, dict) else {}).items():
             codes.setdefault(key, {})[source] = code
-    return codes
+    return codes, sources is not None
 
 
-def own_code(mutant, records):
-    """The code that is evidence of a mutant's run among the records of its name ({source file: code}): the one of its
-    own file (where results.txt's mutant is placed: the take's file, else its name's); a Conflict when a record of
-    another file (a copy) disagrees with it; None (bound to nothing) without a record of its file."""
+def own_code(file, listed, records):
+    """The code that is evidence of a mutant's run among the records of its name ({source file: code}). `file` is its
+    file as the location helper found it (None when it did not: a name alone does not tell `src/calc/core.py` from
+    `calc/core.py`). With it, that file's record, a Conflict when a record of another file disagrees, None without one;
+    without it, the records of mutmut's own listed files (no copy among them): their code, a Conflict when they
+    disagree; else (none listed: any record may be a copy's) None, bound to nothing."""
     records = records or {}
-    if mutant["file"] not in records:
+    if file is None:
+        codes = list(records.values()) if listed else []
+        if not codes:
+            return None
+        return codes[0] if all(code == codes[0] for code in codes) else Conflict(codes)
+    if file not in records:
         return None  # only a copy's record, or none: no evidence of this mutant's run
-    own = records[mutant["file"]]
-    others = [code for source, code in records.items() if source != mutant["file"] and code != own]
+    own = records[file]
+    others = [code for source, code in records.items() if source != file and code != own]
     return Conflict([own] + others) if others else own
 
 
