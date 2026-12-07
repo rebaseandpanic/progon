@@ -96,9 +96,10 @@ class EngineCreateTest(unittest.TestCase):
                 length = int(self.headers.get("Content-Length") or 0)
                 test.requests.append((self.path, json.loads(self.rfile.read(length) or b"null")))
                 status, value = test.answer
-                data = json.dumps(value).encode()
+                data = b"" if value is None else json.dumps(value).encode()  # 204 and 304 carry no body
                 self.send_response(status)
-                self.send_header("Content-Type", "application/json")
+                if data:
+                    self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 self.wfile.write(data)
@@ -142,6 +143,30 @@ class EngineCreateTest(unittest.TestCase):
                 docker.Docker().create_run_container(ARGS, socket_path=missing)
         self.assertEqual(caught.exception.code, "docker_unavailable")
         self.assertIn(missing, caught.exception.message)
+
+    def test_stop_says_whether_it_stopped_the_container_or_found_it_stopped(self):
+        # 204: this request stopped it; 304: it had already stopped when the daemon took the request (`docker stop`
+        # reports both as a success); anything else is an error. No docker process runs.
+        cid = "c" * 64
+        with mock.patch.object(subprocess, "run", side_effect=AssertionError("no docker process")):
+            for status, stopped in ((204, True), (304, False)):
+                with self.subTest(status=status):
+                    self.answer = (status, None)
+                    self.assertIs(docker.Docker().stop(cid, 10, socket_path=self.socket), stopped)
+            for status in (404, 500):
+                with self.subTest(status=status):
+                    self.answer = (status, {"message": "no such container"})
+                    with self.assertRaises(ProgonError) as caught:
+                        docker.Docker().stop(cid, 10, socket_path=self.socket)
+                    self.assertEqual((caught.exception.code, caught.exception.details),
+                                     ("docker_error", {"command": "stop", "status": status}))
+        self.assertEqual({path for path, _ in self.requests}, {"/containers/%s/stop?t=10" % cid})
+
+    def test_stop_without_a_daemon_is_a_clear_error(self):
+        missing = str(self.directory / "none.sock")
+        with self.assertRaises(ProgonError) as caught:
+            docker.Docker().stop("c" * 64, 10, socket_path=missing)
+        self.assertEqual(caught.exception.code, "docker_unavailable")
 
 
 if __name__ == "__main__":

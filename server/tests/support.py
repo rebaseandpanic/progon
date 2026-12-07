@@ -263,7 +263,11 @@ class FakeDocker:
                                              OOMKilled=oom_killed, FinishedAt=store.iso(self.clock()))
 
     def stop(self, cid, seconds=10):
+        """True when it stopped a running container; False for one already stopped, as the daemon's 304 says."""
+        if not self.containers[cid]["State"]["Running"]:
+            return False
         self.finish(cid, 137)
+        return True
 
     def remove_container(self, cid):
         self.containers.pop(cid, None)

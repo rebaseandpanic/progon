@@ -1124,15 +1124,12 @@ def stop(ctx, gid, token):
     cid = grant.get("run_container")
     if not cid or grant["state"] != "running":
         return {"stopped": False, "state": grant["state"]}
-    # A container that ended between open_grant's reconciliation and the stop is not stopped by it: `docker stop` of
-    # an exited container succeeds all the same. Its FinishedAt, on the host's clock as `sent` is, tells it.
-    sent = ctx.now()
-    ctx.docker.stop(cid, STOP_TIMEOUT_SECONDS)
+    # A container that ended after open_grant's reconciliation, up to the moment the daemon handles the stop, is not
+    # stopped by it: the daemon answers that it was already stopped (docker.stop).
+    stopped = ctx.docker.stop(cid, STOP_TIMEOUT_SECONDS)
     info = ctx.docker.inspect_container(cid)
     state = (info or {}).get("State") or {}
     exited = info is not None and state.get("Status") in ("exited", "dead")
-    finished = store.epoch(state.get("FinishedAt")) if exited else None
-    stopped = not (finished is not None and 0 < finished < sent)
     with grants.locked_grant(ctx, gid) as fresh:
         if exited:
             grants.mark_exited(ctx, fresh, state)

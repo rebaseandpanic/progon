@@ -7,7 +7,9 @@ The run container is created through the Engine API on the daemon's socket inste
 (`create_run_container`): its environment, which may hold secrets, is then in no
 process's command line (`docker create --env K=V` is readable by every user of the
 host in /proc). The same `docker create` arguments describe it, translated to the
-request the docker CLI makes of them (`create_body`).
+request the docker CLI makes of them (`create_body`). The run container is stopped through
+the Engine API too (`stop`): its answer tells a container this stop ended from one that had
+already stopped, which `docker stop` reports alike.
 """
 
 import collections
@@ -216,8 +218,25 @@ class Docker:
     def start(self, cid):
         self.run(["start", cid], timeout=60)
 
-    def stop(self, cid, seconds=10):
-        self.run(["stop", "--time", str(seconds), cid], timeout=seconds + 30)
+    def stop(self, cid, seconds=10, socket_path=DOCKER_SOCKET):
+        """Stop the container `cid` through the Engine API (POST /containers/{id}/stop): True when this request stopped
+        it, False when the daemon found it already stopped (304: it ended before the daemon handled the stop, which
+        `docker stop` reports as a success all the same)."""
+        path = "/containers/%s/stop?%s" % (urllib.parse.quote(cid, safe=""), urllib.parse.urlencode({"t": seconds}))
+        try:
+            status, _ = DockerClient(socket_path, seconds + 30).call("POST", path)
+        except DaemonTransportError as exc:
+            raise ProgonError("docker_unavailable", "the Docker Engine API at %s cannot be reached: %s"
+                              % (socket_path, type(exc.error).__name__),
+                              {"command": "stop", "socket": str(socket_path)}) from None
+        except OSError as exc:  # a timeout
+            raise ProgonError("docker_unavailable", "the Docker Engine API did not answer stop: %s"
+                              % type(exc).__name__, {"command": "stop", "timeout_seconds": seconds + 30}) from None
+        if status == 304:
+            return False
+        if status != 204:
+            raise ProgonError("docker_error", "docker stop failed", {"command": "stop", "status": status})
+        return True
 
     def remove_container(self, cid):
         completed = self.run(["rm", "-f", "-v", cid], timeout=60, check=False)

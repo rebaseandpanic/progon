@@ -248,7 +248,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ### Unreleased
 
-- Fixed: `stop` answers `stopped: false` when the run container ended before the stop was sent (its `FinishedAt` earlier than the stop: `docker stop` of an exited container succeeds all the same), so the client reports such a run's own end, not a stall's `TIMEOUT` (server/docs/protocol.md §3) (progon-129)
+- Fixed: `stop` answers `stopped: false` when the run container ended before the Docker daemon handled the stop (the server now stops it through the Engine API, whose 304 says it was already stopped; `docker stop` reports that as a success), so the client reports such a run's own end, not a stall's `TIMEOUT` (server/docs/protocol.md §3) (progon-129)
 
 ### 0.11.1 - 2026-12-07
 
