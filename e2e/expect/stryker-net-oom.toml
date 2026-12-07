@@ -2,7 +2,9 @@
 # its pages are committed, tested with 2): its mutant `i--` never ends the loop and keeps allocating until the kernel
 # kills the test host for memory (`j -= 4096` writes before the block: a crash, not memory). VSTest reports such a
 # mutant as a Timeout (and the others of its group too) and a crashed test host in its trace; Docker marks the runner
-# container OOM-killed, which the run reports as an infrastructure failure of its test stage (that verdict goes first).
+# container OOM-killed. The kill fell while Stryker.NET ran and Stryker.NET exited by itself, so no stage fails for it
+# (client/docs/model.md, the mutation exception of an OOM-killed runner); the kills bound to no mutant keep the run
+# from green.
 # No crash is proven a kill for memory of one mutant's attempt (the Stryker.NET spike: no victim is bound): progon
 # changes no status (the tool's own, compared one for one), and the run says both kills are bound to no mutant.
 project = "stryker-net-oom"
@@ -11,13 +13,11 @@ project = "stryker-net-oom"
 [[row]]
 kind = "mutation"
 args = ["Calc/Alloc.cs"]
-verdict = "INFRASTRUCTURE FAILURE"
-exit = 2
+verdict = "NOT GREEN (incomplete mutants)"
+exit = 1
 versions = ["dotnet", "dotnet-stryker 5.2.0", "xunit", "xunit.runner.visualstudio", "Microsoft.NET.Test.Sdk"]
 selection = "Calc/Alloc.cs"
 scope = ["Calc/Alloc.cs"]
-failed_stages = ["test"]
-stage_reason = "OOM-killed"
 unbound = ["oom", "signal"]
 summary_lines = ["process(es) killed for memory", "Killed/Timeout results may be affected by memory kills",
                  "Killed/Timeout results may be affected by signal kills"]

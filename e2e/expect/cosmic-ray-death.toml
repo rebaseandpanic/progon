@@ -48,17 +48,17 @@ measured = { min = 1 }
 plan_native = true  # M: the work items of its session, as Cosmic Ray wrote them
 
 # A test process run out of memory (E2E_OOM, memory_mib 512): the kernel kills pytest; Docker marks the runner container
-# OOM-killed, which the run reports as an infrastructure failure of its test stage (that verdict goes first). The
-# mutants stay as measured: armed()'s and chunk()'s Pending (signal) — no kill is proven the kernel's for one mutant's
-# attempt, so none is Pending for memory — and the run says its kill for memory is bound to no mutant (unbound oom).
+# OOM-killed. The kill fell while Cosmic Ray ran and Cosmic Ray exited by itself, so no stage fails for it
+# (client/docs/model.md, the mutation exception of an OOM-killed runner): the run is not green for its Pending mutants.
+# The mutants stay as measured: armed()'s and chunk()'s Pending (signal) — no kill is proven the kernel's for one
+# mutant's attempt, so none is Pending for memory — and the run says its kill for memory is bound to no mutant
+# (unbound oom).
 [[row]]
 kind = "mutationoom"
 args = ["--full"]
-verdict = "INFRASTRUCTURE FAILURE"
-exit = 2
+verdict = "NOT GREEN (incomplete mutants)"
+exit = 1
 versions = ["Python", "cosmic-ray 8.9.0", "pytest"]
-failed_stages = ["test"]
-stage_reason = "OOM-killed"
 scope = ["calc/core.py"]
 completeness = "partial"
 unbound = ["oom"]
