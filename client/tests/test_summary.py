@@ -259,42 +259,37 @@ class RunnerMemoryLineTest(unittest.TestCase):
 class MemoryAdviceTest(unittest.TestCase):
     def test_mutmut_advises_forkserver_and_no_other_adapter_says_the_same(self):
         from progon.adapters import get_adapter
-        advice = get_adapter("mutmut").memory_advice(None)
+        advice = get_adapter("mutmut").memory_advice({}, None)
         self.assertIn("forkserver", advice)
         for name in ("gomutants", "cosmic-ray", "stryker-js", "stryker-net"):
-            self.assertNotEqual(get_adapter(name).memory_advice(None), advice, name)
+            self.assertNotEqual(get_adapter(name).memory_advice({}, None), advice, name)
 
-    def test_mutmut_does_not_advise_the_forkserver_its_config_already_sets(self):
+    def test_mutmut_advises_by_the_isolation_its_run_used(self):
+        # what the runner recorded from mutmut's own config after the preparation (mutmut-isolation.txt), not the
+        # snapshot's config: a `prepare` may write or change it
         import shutil
         import tempfile
         from pathlib import Path
         from progon.adapters import get_adapter
-
-        class Profile:
-            workdir = "app"
-
-        configs = (  # the project's config as the snapshot holds it, in the workdir; whether it is forkserver already
-            ("pyproject.toml", '[tool.mutmut]\nprocess_isolation = "forkserver"\n', True),
-            ("setup.cfg", "[mutmut]\nprocess_isolation = forkserver\n", True),
-            ("pyproject.toml", '[tool.mutmut]\nprocess_isolation = "fork"\n', False),
-            ("setup.cfg", "[mutmut]\npaths_to_mutate = src/\n", False),
-            ("pyproject.toml", "[tool.mutmut\nbroken", False),
-            ("pyproject.toml", b"[tool.mutmut]\nprocess_isolation = \"\xff\"\n", False),  # not UTF-8: no advice lost
-            ("setup.cfg", "[DEFAULT]\nisolation = forkserver\n[mutmut]\nprocess_isolation = %(isolation)s\n", True),
-            ("setup.cfg", "[mutmut]\nprocess_isolation = %(missing)s\n", False),
+        from progon.adapters.mutmut import ISOLATION_FILE
+        cases = (  # recorded → the advice to set forkserver, or that it is set already; None: no such file
+            ("forkserver\n", "already runs with process_isolation = \"forkserver\""),
+            ("spawn\n", "already runs with process_isolation = \"spawn\""),
+            ("fork\n", "mutmut forks every mutant from its grown process: set process_isolation = \"forkserver\""),
+            (None, "if mutmut ran with process_isolation = \"fork\" (its default; the run did not say)"),
+            ("\n", "if mutmut ran with"),  # nothing recorded: not known
+            ("threads\n", "if mutmut ran with"),  # none of mutmut's values: not known
         )
-        for name, text, already in configs:
-            with self.subTest(config=name, text=text):
-                src = Path(tempfile.mkdtemp())
-                self.addCleanup(shutil.rmtree, src)
-                (src / "app").mkdir()
-                if isinstance(text, bytes):
-                    (src / "app" / name).write_bytes(text)
-                else:
-                    (src / "app" / name).write_text(text)
-                advice = get_adapter("mutmut").memory_advice(Profile(), src)
-                self.assertEqual("set process_isolation" in advice, not already)
+        for recorded, expected in cases:
+            with self.subTest(recorded=recorded):
+                report = Path(tempfile.mkdtemp())
+                self.addCleanup(shutil.rmtree, report)
+                if recorded is not None:
+                    (report / ISOLATION_FILE).write_text(recorded)
+                advice = get_adapter("mutmut").memory_advice({}, report)
+                self.assertIn(expected, advice)
                 self.assertIn("memory_mib", advice)
+        self.assertIn("if mutmut ran with", get_adapter("mutmut").memory_advice({}, None))
 
     def test_the_advice_goes_with_the_memory_line(self):
         data = report(passing(1))

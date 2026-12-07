@@ -4211,10 +4211,11 @@ class MutmutOwnMetaTest(MutmutMetaCase):
         self.assertEqual(mutation["mutants"], [])
         self.assertEqual(self.not_known(mutation), [])
 
-    def fragment_run(self, case, version="3.9.0", wrapper=None):
+    def fragment_run(self, case, version="3.9.0", wrapper=None, isolation=None):
         """The fragment in sh over a `mutmut` launcher whose interpreter imports a fake mutmut `version` from lib/
-        (its walk notes in walked.txt that it was imported); the launcher's `run` writes what mutmut-sources.json holds
-        when it starts to observed.txt. Returns the report directory and the run's directory."""
+        (its walk notes in walked.txt that it was imported; with `isolation`, its config gives that process isolation,
+        an enum as mutmut's); the launcher's `run` writes what mutmut-sources.json holds when it starts to
+        observed.txt. Returns the report directory and the run's directory."""
         from progon import script
         directory = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, directory)
@@ -4231,6 +4232,20 @@ class MutmutOwnMetaTest(MutmutMetaCase):
                 "def walk_mutatable_files():\n"
                 "    yield Path('calc') / 'core.py'\n"
                 "    yield Path('calc') / '__init__.py'\n" % str(directory / "walked.txt"))
+        if isolation is not None:
+            (directory / "lib" / "mutmut" / "configuration.py").write_text(
+                "import enum, os\n"
+                "class ProcessIsolation(str, enum.Enum):\n"
+                "    FORK = 'fork'\n"
+                "    FORKSERVER = 'forkserver'\n"
+                "class Config:\n"
+                "    process_isolation = ProcessIsolation(%r)\n"
+                "def config():\n"
+                "    if os.path.exists('isolation.cfg'):\n"  # what `prepare` wrote in mutmut's working directory
+                "        Config.process_isolation = ProcessIsolation(open('isolation.cfg').read().strip())\n"
+                "    return Config\n" % isolation)
+        if case == "prepared forkserver":
+            (directory / "repo" / "isolation.cfg").write_text("forkserver\n")
         if case == "project module":
             # a module of the project named mutmut, in the working directory: the walk must not import it
             (directory / "repo" / "mutmut.py").write_text("raise SystemExit('the project module was imported')\n")
@@ -4287,6 +4302,28 @@ class MutmutOwnMetaTest(MutmutMetaCase):
                     self.assertIn("ModuleNotFoundError", (report / "mutmut-sources-errors.txt").read_text())
                 else:
                     self.assertFalse((report / "mutmut-sources-errors.txt").exists())
+
+    @unittest.skipUnless(shutil.which("sh") and shutil.which("python3"), "the fragment runs in sh, with python3")
+    def test_the_runner_records_the_process_isolation_mutmut_s_config_gives_after_the_preparation(self):
+        # mutmut's own config() in its working directory, after `prepare` (here: the file it wrote), through the
+        # launcher's interpreter; a module of the project named mutmut does not take its place
+        from progon.adapters.mutmut import ISOLATION_FILE, ISOLATION_ERRORS, run_isolation
+        for case, isolation, expected in (("walk", "fork", "fork"), ("prepared forkserver", "fork", "forkserver"),
+                                          ("spaced", "forkserver", "forkserver"),
+                                          ("project module", "forkserver", "forkserver")):
+            with self.subTest(case=case):
+                report, _ = self.fragment_run(case, isolation=isolation)
+                self.assertEqual((report / ISOLATION_FILE).read_text(), expected + "\n")
+                self.assertEqual(run_isolation(report), expected)
+        # mutmut without the config (another version) or under a wrapper: not known, and nothing half-written
+        for isolation, wrapper in ((None, None), ("forkserver", ["env"])):
+            with self.subTest(isolation=isolation, wrapper=wrapper):
+                report, _ = self.fragment_run("walk", isolation=isolation, wrapper=wrapper)
+                self.assertFalse((report / ISOLATION_FILE).exists())
+                self.assertFalse((report / (ISOLATION_FILE + ".part")).exists())
+                self.assertIsNone(run_isolation(report))
+                self.assertEqual("ModuleNotFoundError" in (report / ISOLATION_ERRORS).read_text() if wrapper is None
+                                 else (report / ISOLATION_ERRORS).exists(), wrapper is None)
 
 
 class MutmutChannelTest(MutmutMetaCase):

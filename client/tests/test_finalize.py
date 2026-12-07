@@ -329,6 +329,31 @@ class FinalizeTest(unittest.TestCase):
                 self.assertEqual(died["cause"], "tool killed by signal 9")
                 self.assertEqual("processes killed for memory" in died["observations"], observed)
 
+    def test_the_memory_advice_is_decided_from_what_the_runner_recorded(self):
+        # decided at the end, from the run's results (after `prepare`), not when the run was prepared: a plan carries
+        # none, and a plan of an older client that carries one is not taken
+        from progon.adapters.mutmut import ISOLATION_FILE, MutmutAdapter
+
+        class Mutmut(MutmutAdapter):
+            def collect(self, report_dir, options, selection, export=None):
+                return [], [], model.new_mutation("mutmut", [], model.PARTIAL, "per-mutant", plan_size=1)
+
+        self.stages(("test", "ok", "0", "1"))
+        report_dir = self.run_dir / "results" / "mutmut"
+        plan = dict(PLAN, memory_advice="from the snapshot")
+        for recorded, expected in ((None, "if mutmut ran with"), ("forkserver\n", "already runs with"),
+                                   ("fork\n", "mutmut forks every mutant")):
+            with self.subTest(recorded=recorded):
+                if recorded is not None:
+                    report_dir.mkdir(exist_ok=True)
+                    (report_dir / ISOLATION_FILE).write_text(recorded)
+                report = model.new_report({"run_id": "demo-mutation-1", "project": "demo", "kind": "mutation",
+                                           "seconds": 1})
+                _finalize(report, self.run_dir, plan, Mutmut(), self.outcome, False, None, None)
+                self.assertIn(expected, report["meta"]["memory_advice"])
+        report = self.finalize()  # an adapter without advice: none
+        self.assertNotIn("memory_advice", report["meta"])
+
     def test_a_run_that_died_with_nothing_per_mutant_counts_by_its_progress(self):
         # the adapter found nothing to read; progon's own count of done mutants is what is known: done K of M
         class Nothing(MutationAdapter):

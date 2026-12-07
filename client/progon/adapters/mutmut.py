@@ -134,6 +134,10 @@ SOURCES_ERRORS = "mutmut-sources-errors.txt"  # the walk's stderr, whole: a trac
 # Where mutmut's per-file data is under repo/, `<workdir>/mutants/` as the export declares it (`meta_dir`), one line
 # written by the runner before the run: a .meta's file is its path under it.
 META_DIR_FILE = "mutmut-meta-dir.txt"
+# The process isolation the run's mutmut uses, one line written by the runner after the preparation and before the run
+# (mutmut_isolation.py, without a wrapper): mutmut's own config, a `prepare` that writes it included.
+ISOLATION_FILE = "mutmut-isolation.txt"
+ISOLATION_ERRORS = "mutmut-isolation-errors.txt"  # its stderr: a traceback when mutmut could not read its config
 DECLARED_RE = re.compile(r"repo/(.*mutants/)\*\*/\*\.meta")  # export_paths' pattern: its meta_dir
 # `exit_code_by_key` of mutants/<file>.meta → mutation-testing-elements statuses, as mutmut 3.8.1 to 3.10.0 map the
 # codes (`status_by_exit_code`, mutmut/stats.py): 1, 3 killed; 0 survived; 5, 33 no tests; 34 skipped; 36, -24, 24,
@@ -291,7 +295,8 @@ class MutmutAdapter(MutationAdapter):
             "  *) printf 'disabled: mutmut %%s is not a version whose .meta progon reads (%s)\\n' "
             '"${progon_mm_version:-of an unknown version}" > "%s" ;; esac' % (", ".join(SUPPORTED_VERSIONS), channel),
             "printf '%%s\\n' %s > \"%s/%s\"" % (quote([meta_dir(profile)]), report, META_DIR_FILE),
-        ] + self._mutated_sources(profile, report) + self._selected_count(profile, arguments) + [
+        ] + self._mutated_sources(profile, report) + self._isolation(profile, report) + self._selected_count(
+            profile, arguments) + [
             "cat > \"$W/mutmut_locate.py\" <<'PROGON_PY_EOF'",
             helper.rstrip("\n"),
             "PROGON_PY_EOF",
@@ -373,6 +378,30 @@ class MutmutAdapter(MutationAdapter):
         ]
 
     @staticmethod
+    def _isolation(profile, report):
+        """The commands that record the process isolation the run's mutmut uses (ISOLATION_FILE): mutmut_isolation.py,
+        a file outside the project, on the interpreter of the `mutmut` launcher as VERSION_PROBE found it, after the
+        preparation. The file is there only when mutmut gave it (its stderr in ISOLATION_ERRORS). None with a wrapper:
+        it may start mutmut in another directory, whose config the probe here would not read."""
+        if profile.options["wrapper"]:
+            return []
+        part, target, errors = ("%s/%s%s" % (report, ISOLATION_FILE, ".part"), "%s/%s" % (report, ISOLATION_FILE),
+                                "%s/%s" % (report, ISOLATION_ERRORS))
+        return [
+            "cat > \"$W/mutmut_isolation.py\" <<'PROGON_PY_EOF'",
+            resource_text("mutmut_isolation.py").rstrip("\n"),
+            "PROGON_PY_EOF",
+            'if [ -n "$progon_mm_quoted" ]; then',
+            '  $progon_mm_env "$progon_mm_quoted" "$W/mutmut_isolation.py" > "%s" 2> "%s"' % (part, errors),
+            'elif [ -n "$progon_mm_python" ]; then',
+            '  $progon_mm_python "$W/mutmut_isolation.py" > "%s" 2> "%s"' % (part, errors),
+            'else',
+            "  printf 'the interpreter of the mutmut launcher is not known\\n' > \"%s\"; false" % errors,
+            'fi',
+            'if [ $? -eq 0 ]; then mv "%s" "%s"; else rm -f "%s"; fi' % (part, target, part),
+        ]
+
+    @staticmethod
     def _selected_count(profile, arguments):
         """The command the progress filter runs once, at mutmut's first counter, with mutmut's total as its argument,
         for what that counter counts outside the mutants `mutmut run <arguments>` measures (mutmut_selected.py),
@@ -435,13 +464,19 @@ class MutmutAdapter(MutationAdapter):
             if made is not None:
                 mutant["fingerprint"] = made
 
-    def memory_advice(self, profile, src=None):
-        if src is not None and process_isolation(Path(src) / targets_module.workdir_prefix(profile)) == "forkserver":
-            return ("mutmut already runs with process_isolation = \"forkserver\": a mutant that grows is killed alone "
-                    "and gets RuntimeError; give the runner more memory_mib, or --split")
-        return ("mutmut forks every mutant from its grown process: set process_isolation = \"forkserver\" and "
-                "forkserver_warmup = \"none\" in the project's mutmut config (docs/profiles.md, \"mutmut, memory\"), "
-                "or give the runner more memory_mib, or --split")
+    def memory_advice(self, options, report_dir=None):
+        isolation = run_isolation(report_dir)
+        if isolation in ("forkserver", "spawn"):
+            return ("mutmut already runs with process_isolation = \"%s\": a mutant that grows is killed alone and gets "
+                    "RuntimeError; give the runner more memory_mib, or --split" % isolation)
+        if isolation == "fork":
+            return ("mutmut forks every mutant from its grown process: set process_isolation = \"forkserver\" and "
+                    "forkserver_warmup = \"none\" in the project's mutmut config (docs/profiles.md, \"mutmut, "
+                    "memory\"), or give the runner more memory_mib, or --split")
+        return ("if mutmut ran with process_isolation = \"fork\" (its default; the run did not say), it forked every "
+                "mutant from its grown process: set process_isolation = \"forkserver\" and forkserver_warmup = "
+                "\"none\" in the project's mutmut config (docs/profiles.md, \"mutmut, memory\"); or give the runner "
+                "more memory_mib, or --split")
 
     @staticmethod
     def _meta_or_counter(report_dir, meta_export, export, selection):
@@ -1172,27 +1207,20 @@ def function_spans(source):
     return spans
 
 
-def process_isolation(workdir):
-    """`process_isolation` of the project's mutmut config in `workdir` (`[tool.mutmut]` of pyproject.toml when it has
-    that table, else `[mutmut]` of setup.cfg, read as mutmut reads it: with the INI file's `%(name)s` interpolation),
-    or None when it is not set or cannot be read (the advice then names forkserver: it is only advice)."""
-    import configparser
-    import tomllib
-    try:
-        with open(Path(workdir) / "pyproject.toml", "rb") as handle:
-            table = tomllib.load(handle).get("tool", {}).get("mutmut")
-        if isinstance(table, dict):
-            value = table.get("process_isolation")
-            return value if isinstance(value, str) else None
-    except (OSError, tomllib.TOMLDecodeError, UnicodeDecodeError, AttributeError):
-        pass
-    parser = configparser.ConfigParser()
-    try:
-        parser.read(Path(workdir) / "setup.cfg", encoding="utf-8")
-        value = parser.get("mutmut", "process_isolation", fallback=None)
-    except (configparser.Error, UnicodeDecodeError):
+ISOLATIONS = ("fork", "forkserver", "spawn")  # mutmut's ProcessIsolation values (3.8.1 has the first two)
+
+
+def run_isolation(report_dir):
+    """The process isolation the run's mutmut used, as the runner recorded it from mutmut's own config after the
+    preparation (ISOLATION_FILE), or None when it is not known (no such file: a wrapper, an interpreter not found,
+    a config mutmut could not read; or a value that is none of mutmut's)."""
+    if report_dir is None:
         return None
-    return value.strip().strip("\"'") if value else None
+    try:
+        value = (Path(report_dir) / ISOLATION_FILE).read_text(encoding="utf-8").strip()
+    except (OSError, ValueError):
+        return None
+    return value if value in ISOLATIONS else None
 
 
 class _NotKnown(Exception):
