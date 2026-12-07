@@ -6,11 +6,16 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
-### Unreleased
+### 0.20.0 - 2026-12-07
 
 - Fixed: a mutmut run stopped before `mutmut results` (its timeout, a cancel) keeps the line, the source line, the replacement, the diff and the fingerprint of every survived, untested or timed-out mutant measured until then: while mutmut runs the runner takes them every 60 s, and once more at the stop, into `located-live.json`, with their exit codes, which keep a survivor whose `.meta` the stop cut or the export left out; one measured after the last take, or whose lookup failed, is said in a note, as before; for a mutmut version whose `.meta` progon reads, without `options.wrapper` (progon-123)
 - Changed: the documentation and the tests of `--split auto` say that a run that did not reach its end (TIMEOUT, CANCELLED, INFRASTRUCTURE FAILURE) is never part of the estimate: its seconds are the ceiling or the moment it died (progon-124)
 - Added: a run that has made no progress for 5 minutes or more (nothing the runner writes live changed: stage, phase, activity line or the size of its log, counters, failures, mutants) says so in `progon status` (`no progress for 49m`), its heartbeat lines and the reason of a `TIMEOUT`; `stall_timeout_seconds` (default 0, off) stops such a run as a `TIMEOUT` whose stage has `stalled: true`, with what it measured until then (progon-122)
+- Fixed: a mutmut mutant name two files give (a `.meta` mutmut copied with the project's tests, or two sources such as `src/calc/core.py` and `calc/core.py`) is one `Pending` mutant with no place or change, in the file its name makes, and the run partial, instead of one record's result, file and diff; a SIGSEGV binds only the record of the mutant's own file; a name outside the run's targets counts for nothing (progon-123)
+
+#### Upgrade notes
+
+- Set `stall_timeout_seconds` in a profile only once every client that runs it is 0.20.0 or later: an earlier client refuses the key as unknown (progon-122)
 
 ### 0.19.0 - 2026-12-05
 
@@ -241,7 +246,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ## Server
 
-### Unreleased
+### 0.11.1 - 2026-12-07
 
 - Fixed: the run container's `/etc/passwd` and `/etc/group` get an entry of the runner's uid and gid where the image has none (added in the container's own layer before it starts, each file keeping its mode and owner; the image is not changed; a copy that fails and cannot be undone fails `start` with `docker_error`, and the next `start` makes the container again from the image, rather than start a run with a damaged `/etc/passwd`), so a tool that asks who the user is (Node's `os.userInfo()`, getpwuid) no longer fails with `ENOENT` on a VM whose runner uid is not one the image knows (server/docs/protocol.md §3) (progon-128)
 - Fixed: the run container is created with SIGTERM as its stop signal, so `stop` (a cancel, the run's timeout, a stall) reaches the runner's trap and its last collection also with an image whose `STOPSIGNAL` is another signal (progon-122)
