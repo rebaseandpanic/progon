@@ -1501,6 +1501,22 @@ class QuietRunTest(RunFlowCase):
                 self.assertEqual([s["name"] for s in stalled], ["baseline"])
                 self.assertIn("in stage baseline", stalled[0]["reason"])
 
+    def test_a_baseline_stall_s_log_is_its_test_console_once_written_else_its_patch_reversal(self):
+        from progon.orchestrate import _stage_log
+        from progon.adapters import get_adapter
+        adapter = get_adapter("mutmut")
+        results = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, results)
+        (results / "progon").mkdir()
+        (results / "progon" / "baseline.log").write_text("")
+        (results / "mutmut").mkdir()
+        (results / "mutmut" / adapter.console_file).write_text("main\n")
+        self.assertEqual(_stage_log(results, "baseline", adapter), results / "progon" / "baseline.log")
+        console = results / "mutmut-baseline" / adapter.console_file
+        console.parent.mkdir()
+        console.write_text("baseline: mutmut\n")
+        self.assertEqual(_stage_log(results, "baseline", adapter), console)
+
     def test_the_stall_s_activity_is_its_read_s_as_it_was_a_tool_s_note_included(self):
         # the JVM's note in the read; the log the results bring has a line written after it: not the stall's
         from progon.adapters import jvm

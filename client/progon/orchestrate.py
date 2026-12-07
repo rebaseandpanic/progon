@@ -952,7 +952,13 @@ def _quiet_activity(activity, results, adapter):
 
 
 def _stage_log(results, name, adapter):
-    """The log of a runner stage: progon/<stage>.log, the test stream for the test stage, else runner.log."""
+    """The log of a runner stage: progon/<stage>.log, the test stream for the test stage, else runner.log. The
+    baseline's progon/baseline.log is its patch reversal; once its test command wrote its console (in
+    `<adapter>-baseline/`), that console."""
+    if name == "baseline":
+        console = results / (adapter.name + "-baseline") / (getattr(adapter, "console_file", None) or "stream.log")
+        if console.is_file() and console.stat().st_size:
+            return console
     log = results / "progon" / ("%s.log" % name)
     if log.is_file():
         return log
