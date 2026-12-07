@@ -1492,9 +1492,11 @@ Notes per tool:
   which may run mutmut elsewhere, or a walk that failed, its errors in `mutmut-sources-errors.txt`) every `.meta`
   under `mutants/` is read, with one line; a mutant name two of them give (or one of them and a take while mutmut ran
   of a file whose `.meta` was not read whole) is `Pending` (`result lost`) in the file its name makes, with no place,
-  whatever their codes (which file's mutant it is cannot be told), and the run partial; the final lookup reads the same `.meta`
+  whatever their codes (which file's mutant it is cannot be told), and the run partial (a name outside the run's targets
+  counts for nothing); the final lookup reads the same `.meta`
   as the stop's take, and a place, replacement or diff is a mutant's only from an entry of its own file.
-- mutmut, a test process ended by a signal (`segfault`): by its exit code in `.meta`, SIGSEGV (`-11`), which mutmut
+- mutmut, a test process ended by a signal (`segfault`): by its exit code in the `.meta` of its own file (a copy's
+  code alone binds nothing; one that disagrees with it makes the code unknown), SIGSEGV (`-11`), which mutmut
   never sends, makes the mutant `Pending`, `signal`; SIGKILL (`-9`) mutmut sends itself past its CPU limit, which
   the project's `timeout_multiplier` and `timeout_constant` set, so that mutant stays `RuntimeError` and the run warns
   that results may be affected by signal kills (as without the `.meta`). mutmut's own timeouts (`-24`, `36`) stay

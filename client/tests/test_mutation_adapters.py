@@ -3130,6 +3130,21 @@ class MutmutMetaReadTest(MutmutMetaCase):
         self.assertEqual((mutation["completeness"], mutation["plan_size"]), ("partial", None))
         self.assertIn("1 declared file(s) skipped", mutation["incomplete_reason"])
 
+    def test_a_clash_of_a_name_outside_the_run_s_targets_leaves_its_selection_whole(self):
+        # x_sign__mutmut_* selected and all measured; a second .meta names only x_clamp__mutmut_1 (not selected),
+        # with its code and with another: the run is as complete as without it
+        sign = ["calc.core.x_sign__mutmut_*"]
+        control = self.collect(*self.run_dir(edit=self.without_signals), targets=sign)
+        self.assertEqual(control["completeness"], model.COMPLETE)
+        for code in (0, 1):
+            with self.subTest(code=code):
+                report, export = self.run_dir(edit=self.without_signals)
+                self.other_meta(export, {self.CLAMP: code})
+                mutation = self.collect(report, export, targets=sign)
+                self.assertEqual((mutation["completeness"], mutation["plan_size"]),
+                                 (control["completeness"], control["plan_size"]))
+                self.assertNotIn(self.CLAMP, [m["id"] for m in mutation["mutants"]])
+
     def test_a_copy_s_record_and_a_take_of_the_file_not_read_whole_are_no_result_of_either(self):
         # core.py.meta was cut; a copy of it under tests/ (a.py.meta) names clamp_2 with code 0, and the take while
         # mutmut ran has clamp_2 of calc/core.py: which it is cannot be told, and no file's place or change is given
@@ -3873,6 +3888,27 @@ class MutmutMetaCodesTest(MutmutMetaCase):
                     (export.root / "mutants" / "calc" / name).write_text(json.dumps({"exit_code_by_key": {clamp: code}}))
                 mutation = self.collect(report, export)
                 found = next(m for m in mutation["mutants"] if m["id"] == clamp)
+                self.assertEqual((found["status"], found.get("pendingReason"), mutation["unbound_signal"]), expected)
+
+    def test_a_copy_s_signal_is_not_the_mutant_s_whose_own_meta_was_not_read(self):
+        # results.txt whole, its segfault x_clamp__mutmut_1 of calc/core.py; core.py.meta changed while read, a copy
+        # (a.py.meta) gives the name SIGSEGV: no evidence of this mutant's run, the status results.txt gives, a kill
+        # bound to nothing; the copy and its own file agreeing bind it
+        clamp = MutmutMetaReadTest.CLAMP
+        for marker, expected in (({"changed": ["repo/mutants/calc/core.py.meta"]}, ("RuntimeError", None, True)),
+                                 (None, ("Pending", "signal", False))):
+            with self.subTest(cut=bool(marker)):
+                def edit(document):
+                    MutmutMetaReadTest.without_signals(document)
+                    document["exit_code_by_key"][clamp] = -11
+                report, export = self.run_dir(results=True, edit=edit, marker=marker)
+                lines = (report / "results.txt").read_text().splitlines(keepends=True)
+                (report / "results.txt").write_text("".join(
+                    line.replace(": segfault", ": killed") if clamp not in line else line for line in lines))
+                (export.root / "mutants" / "calc" / "a.py.meta").write_text(json.dumps({"exit_code_by_key": {clamp: -11}}))
+                mutation = self.collect(report, export)
+                found = next(m for m in mutation["mutants"] if m["id"] == clamp)
+                self.assertEqual(found["file"], "calc/core.py")
                 self.assertEqual((found["status"], found.get("pendingReason"), mutation["unbound_signal"]), expected)
 
     def test_a_file_not_whole_or_not_a_record_of_codes_gives_nothing(self):

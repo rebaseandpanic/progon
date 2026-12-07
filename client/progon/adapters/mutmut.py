@@ -453,7 +453,7 @@ class MutmutAdapter(MutationAdapter):
             if status == "segfault":
                 # a test process ended by a signal: which one, only mutmut's .meta says
                 codes = meta_codes(report_dir, export) if codes is None else codes
-                unbound = bind_signal(mutant, codes.get(name)) or unbound
+                unbound = bind_signal(mutant, own_code(mutant, codes.get(name))) or unbound
             mutants.append(mutant)
         attach_diffs(mutants, located)
         # R 0: mutmut keeps no state, so nothing is reused
@@ -673,6 +673,8 @@ def read_meta(report_dir, export, selection):
         read.add(source)
         spans = document.get("source_span_by_key") if isinstance(document.get("source_span_by_key"), dict) else {}
         for key, code in sorted(codes.items()):
+            if targets and not _selected(key, targets):
+                continue  # outside the run's names: not selected, nothing of the run's own (a clash included)
             if key in seen:
                 # the same name in two .meta (a copy of one the project's tests keep, read when the list of mutmut's
                 # own files is not known): which file's mutant it is cannot be told, whatever their codes
@@ -688,7 +690,7 @@ def read_meta(report_dir, export, selection):
         for key, info in sorted(located.items()):
             code = info.get("code") if isinstance(info, dict) else None
             if not isinstance(code, int) or isinstance(code, bool) or EXIT_STATUSES.get(code) not in UNDETECTED \
-                    or not isinstance(info.get("file"), str):
+                    or not isinstance(info.get("file"), str) or (targets and not _selected(key, targets)):
                 continue
             if info["file"] in lost or (sources is not None and info["file"] in sources and info["file"] not in read) \
                     or (sources is None and info["file"] not in read and (why or not paths)):
@@ -704,8 +706,6 @@ def read_meta(report_dir, export, selection):
         problems.append("%d undetected mutant(s) of .meta not read whole, taken while mutmut ran" % len(recovered))
         whole = False
     for key, (code, source, line) in seen.items():
-        if targets and not _selected(key, targets):
-            continue  # outside the run's names: not selected
         if key in clash:
             # records that disagree: none of them is its result; a signal among them is a kill bound to nothing
             # the file its name makes, not one of the records' (which file's mutant it is cannot be told)
@@ -808,29 +808,39 @@ def meta_readable(report_dir, export):
 
 
 def meta_codes(report_dir, export):
-    """{mutant key: exit code} of the .meta files that arrived whole, only from a run whose .meta may be read (empty
-    otherwise); a key two records give different codes maps to a Conflict of them."""
+    """{mutant key: {source file: exit code}} of the .meta files that arrived whole, only from a run whose .meta may be
+    read (empty otherwise): each record with the file its .meta is the data of."""
     codes = {}
     if not meta_readable(report_dir, export):
         return codes
     root = Path(export.root)
     sources, under, _ = own_data(report_dir, export)
     for path in _own_meta(export, root, sources, under):
-        local = export.file(path.relative_to(root).as_posix())
+        relative = path.relative_to(root).as_posix()
+        source = _meta_source(relative, under)
+        if source is None:
+            continue
+        local = export.file(relative)
         try:
             document = json.loads(Path(local).read_text(encoding="utf-8")) if local else None
         except (OSError, ValueError):
             document = None
         found = document.get("exit_code_by_key") if isinstance(document, dict) else None
         for key, code in (found if isinstance(found, dict) else {}).items():
-            known = codes.get(key, code)
-            if isinstance(known, Conflict):
-                known.codes.append(code)
-            elif known != code:
-                codes[key] = Conflict((known, code))
-            else:
-                codes[key] = code
+            codes.setdefault(key, {})[source] = code
     return codes
+
+
+def own_code(mutant, records):
+    """The code that is evidence of a mutant's run among the records of its name ({source file: code}): the one of its
+    own file (where results.txt's mutant is placed: the take's file, else its name's); a Conflict when a record of
+    another file (a copy) disagrees with it; None (bound to nothing) without a record of its file."""
+    records = records or {}
+    if mutant["file"] not in records:
+        return None  # only a copy's record, or none: no evidence of this mutant's run
+    own = records[mutant["file"]]
+    others = [code for source, code in records.items() if source != mutant["file"] and code != own]
+    return Conflict([own] + others) if others else own
 
 
 def meta_dir(profile):
