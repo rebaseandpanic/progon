@@ -231,13 +231,15 @@ class MutmutAdapter(MutationAdapter):
             # A pattern that takes no function read, may take one of a file that could not be parsed (syntax
             # newer than the client's Python), or whose functions cannot be told, has no weight known: None
             # (estimate.known).
+            # mutmut filters its mutants once against all the patterns: a function two patterns take is weighed by
+            # the first; a later one sharing a function has no weight of its own known (None).
             functions, unread = function_lines(targets_module.under_workdir(files, profile))
-            units = []
+            units, weighed = [], set()
             for pattern in dict.fromkeys(selection["targets"]):
-                lines = sum(n for name, n in functions.items() if pattern_takes(pattern, name)) \
-                    if countable(pattern) else 0
-                units.append((pattern, lines if lines and countable(pattern)
-                              and not any(pattern_may_reach(pattern, m) for m in unread) else None))
+                taken = {name for name in functions if pattern_takes(pattern, name)} if countable(pattern) else set()
+                known = taken and not taken & weighed and not any(pattern_may_reach(pattern, m) for m in unread)
+                units.append((pattern, sum(functions[name] for name in taken) if known else None))
+                weighed |= taken
             return units
         return super().split_units(selection, profile, explicit, since, files)
 
@@ -1213,8 +1215,14 @@ def _suffix_takes(suffix):
 
 def countable(pattern):
     """Whether pattern_takes can tell the functions a name pattern takes: one with `__mutmut_`, or one ending in `*`
-    (`pkg.mod.*`, `pkg.mod.x_*`). Another (`pkg.mod.f*[0-9]`) has no weight known."""
-    return "__mutmut_" in pattern or pattern.endswith("*")
+    (`pkg.mod.*`, `pkg.mod.x_*`, `pkg.*.x_f*`) whose match cannot depend on the mutant's number: no `?` or `[` and,
+    after its first `*`, no digit (`pkg.mod.x_*2*` takes `x_large__mutmut_2` but not `x_large__mutmut_1`). Another
+    (`pkg.mod.f*[0-9]`) has no weight known."""
+    if "__mutmut_" in pattern:
+        return True
+    if not pattern.endswith("*") or "?" in pattern or "[" in pattern:
+        return False
+    return not any(c.isdigit() for c in pattern.partition("*")[2])
 
 
 def pattern_takes(pattern, function):

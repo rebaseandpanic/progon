@@ -157,19 +157,37 @@ class OtherAdaptersUnitsTest(unittest.TestCase):
             "src/calc/meter.py": "class Meter:\n    @property\n    def over(self):\n        return True\n",
             "src/calc/broken.py": "def (:\n",
             "README.md": "def not_python(): pass\n"})
-        selection = {"targets": ["calc.core.*", "calc.meter.*", "calc.core.x_sign__mutmut_3", "calc.core.*",
-                                 "calc.core.x_*__mutmut_[2-9]", "calc.core.x_double__mutmut_1?", "calc.broken.*",
-                                 "calc.*", "calc.core.x_nothing*", "calc.core.x_*[0-9]"], "since": None}
-        self.assertEqual(MutmutAdapter().split_units(selection, Profile(), True, None, files),
-                         [("calc.core.*", 6),  # sign 4 lines, double 2
-                          ("calc.meter.*", 3),  # the method from its decorator
-                          ("calc.core.x_sign__mutmut_3", 4),  # one mutant named: its function
-                          ("calc.core.x_*__mutmut_[2-9]", 6),  # a numbered suffix glob: every function it reaches
-                          ("calc.core.x_double__mutmut_1?", 2),  # mutants 10-19 of double
-                          # not known (None): a file that could not be parsed, which `calc.*` may reach too; a
-                          # pattern that takes no function; one whose functions cannot be told
-                          ("calc.broken.*", None), ("calc.*", None), ("calc.core.x_nothing*", None),
-                          ("calc.core.x_*[0-9]", None)])
+        expected = (("calc.core.*", 6),  # sign 4 lines, double 2
+                    ("calc.meter.*", 3),  # the method from its decorator
+                    ("calc.core.x_sign__mutmut_3", 4),  # one mutant named: its function
+                    ("calc.core.x_*__mutmut_[2-9]", 6),  # a numbered suffix glob: every function it reaches
+                    ("calc.core.x_double__mutmut_1?", 2),  # mutants 10-19 of double
+                    ("calc.core.*x_s*", 4),  # a wildcard before the trailing `*` that cannot reach the number
+                    # not known (None): a file that could not be parsed, which `calc.*` may reach too; a pattern that
+                    # takes no function; ones whose match may depend on the mutant's number (`x_*2*` takes a later
+                    # mutant of a function whose first it does not take)
+                    ("calc.broken.*", None), ("calc.*", None), ("calc.core.x_nothing*", None),
+                    ("calc.core.x_*[0-9]", None), ("calc.core.x_*2*", None), ("calc.core.x_?ign*", None))
+        for pattern, weight in expected:
+            with self.subTest(pattern=pattern):
+                self.assertEqual(MutmutAdapter().split_units({"targets": [pattern], "since": None}, Profile(), True,
+                                                             None, files), [(pattern, weight)])
+
+    def test_mutmut_patterns_that_share_a_function_weigh_it_once(self):
+        # mutmut filters its mutants once against all the patterns: a glob and the list of its mutants weigh alike
+        files = write_files(temp_dir(self), {
+            "src/calc/core.py": "def sign(x):\n    if x > 0:\n        return 1\n    return -1\n\n\n"
+                                "def double(x):\n    return 2 * x\n"})
+        weigh = lambda targets: MutmutAdapter().split_units({"targets": targets, "since": None}, Profile(), True,
+                                                            None, files)
+        listed = ["calc.core.x_sign__mutmut_%d" % n for n in range(1, 21)]
+        units, unknown = estimate.known(weigh(listed))
+        self.assertEqual(units[0], ("calc.core.x_sign__mutmut_1", 4))
+        self.assertEqual(unknown, set(listed[1:]))  # each counts 1, the run out of the history
+        self.assertEqual(estimate.known(weigh(["calc.core.x_sign__mutmut_*"]))[0], [("calc.core.x_sign__mutmut_*", 4)])
+        self.assertEqual(weigh(["calc.core.*", "calc.core.x_double*"]), [("calc.core.*", 6), ("calc.core.x_double*", None)])
+        self.assertEqual(weigh(["calc.core.x_sign*", "calc.core.x_double*"]),
+                         [("calc.core.x_sign*", 4), ("calc.core.x_double*", 2)])
 
     def test_a_weight_not_known_counts_as_1_and_keeps_the_run_out_of_the_history(self):
         units, unknown = estimate.known([("a", 6), ("b", None)])
