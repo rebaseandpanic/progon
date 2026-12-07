@@ -1358,11 +1358,13 @@ class QuietRunTest(RunFlowCase):
     STOPPED_RESULTS = results_tar([("test", "start", "", "1"), ("test", "stopped", "", "9")], [],
                                   files={"progon/stop.txt": b"9\trunning\n"})
 
-    def run_quiet(self, lives, stall=0, timeout=3600, results=None):
+    def run_quiet(self, lives, stall=0, timeout=3600, results=None, stop=None, exit_code=0, on_live=None):
         replies = default_replies()
         replies["wait"] = ok(state="running")
         replies["live"] = lives
         replies["results"] = (0, results or self.STOPPED_RESULTS, b"")
+        if stop is not None:
+            replies["stop"] = stop
         fake = FakeServer(self.clock, replies)
         run = fake.run
 
@@ -1370,7 +1372,9 @@ class QuietRunTest(RunFlowCase):
             # the container has ended once a stop was asked: `wait --seconds 0` after it says so
             if argv[2] == "wait" and "stop" in fake.commands():
                 fake.calls.append((host, "wait"))
-                return ok(state="exited", exit_code=0, oom_killed=False, finished_at="f")
+                return ok(state="exited", exit_code=exit_code, oom_killed=False, finished_at="f")
+            if argv[2] == "live" and on_live is not None:
+                on_live()
             return run(host, argv, **kwargs)
 
         fake.run = ended_after_the_stop
@@ -1405,6 +1409,34 @@ class QuietRunTest(RunFlowCase):
         self.assertIn("stop", fake.commands())
         self.assertEqual((code, verdict(report)[1]), (EXIT_GREEN, "GREEN"))
         self.assertFalse([s for s in report["stages"] if s.get("stalled") or s.get("timeout")])
+
+    def test_a_runner_that_died_before_the_stall_s_stop_is_its_death_not_a_stall(self):
+        # killed in the test stage after the last live read: the server finds it ended (`stopped: false`), the stage
+        # stays open and no stop trap ran
+        code, report, _, _ = self.run_quiet([live_reply("test: Running clean tests")], stall=600,
+                                            results=results_tar([("test", "start", "", "1")], []),
+                                            stop=ok(stopped=False), exit_code=137)
+        self.assertEqual(verdict(report)[1], "INFRASTRUCTURE FAILURE")
+        self.assertFalse([s for s in report["stages"] if s.get("stalled") or s.get("timeout")])
+
+    def test_a_cancel_that_comes_during_the_live_read_is_a_cancel_not_a_stall(self):
+        start = self.clock.now
+
+        def cancel_at_the_stall():
+            if self.clock.now - start >= 600:
+                os.kill(os.getpid(), signal.SIGTERM)
+
+        code, report, _, _ = self.run_quiet([live_reply("test: Running clean tests")], stall=600,
+                                            on_live=cancel_at_the_stall)
+        self.assertEqual(verdict(report), (EXIT_INFRASTRUCTURE, "CANCELLED"))
+        self.assertFalse([s for s in report["stages"] if s.get("stalled")])
+
+    def test_a_stall_reached_with_the_run_s_timeout_is_the_timeout(self):
+        # the last wait ends at the run's timeout, the live read after it finds 600 s of quiet: the timeout says it
+        code, report, _, _ = self.run_quiet([live_reply("test: Running clean tests")], stall=600, timeout=600)
+        stage = self.failed(report)
+        self.assertNotIn("stalled", stage)
+        self.assertTrue(stage["reason"].startswith("run exceeded timeout_seconds=600"), stage["reason"])
 
     def test_progress_is_any_change_of_the_live_files_the_size_of_the_log_too(self):
         # the activity line stays the same (a line that grows past what activity.txt keeps), the log grows

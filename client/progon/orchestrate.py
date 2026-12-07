@@ -805,9 +805,14 @@ def _follow(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, sta
             store.write_json(run_dir / LIVE_STATE, live)
         _live_errors(run_dir, problems)
         if files is not None and stall_limit and quiet.seconds >= stall_limit:
+            if interrupted() or deadline - clock.monotonic() <= 0:
+                continue  # a cancel or the run's timeout that came during the reads goes first: the loop's top
             emit("stopping: %s (stall_timeout_seconds=%d)" % (quiet_text(quiet.seconds), stall_limit))
             outcome["run_state"] = "stalled"
             _stop(grant, outcome)
+            if outcome.get("stop_confirmed") is False:
+                # `stopped: false`: the container had ended before the stop came, as the runner made it end
+                outcome["run_state"] = "exited"
             break
         printer.heartbeat(int(clock.monotonic() - started))
     state_path = run_dir / LIVE_STATE
