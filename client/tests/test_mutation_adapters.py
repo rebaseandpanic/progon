@@ -3608,17 +3608,23 @@ class MutmutStoppedRunTest(MutmutMetaCase):
         self.addCleanup(shutil.rmtree, directory)
         out = directory / "live.json"
         out.write_text(json.dumps({"a_failed": {"file": "f.py", "unhunked": "no diff", "code": 0}}))
-        order = []
+        seen_at_the_retry = []
 
         def locate(statuses, data, problems, fallback=True):
-            order.append((fallback, sorted(statuses)[0]))
-            return {name: {"file": "f.py", "unhunked": "no diff"} for name in statuses}
+            # the mutant whose lookup failed before is tried again: what the take has written by then
+            if "a_failed" in statuses:
+                seen_at_the_retry.append(json.loads(out.read_text()).get("b_new"))
+            return {name: {"file": "f.py", "line": 3, "diff": "-x\n+y\n"} if name == "b_new"
+                    else {"file": "f.py", "unhunked": "no diff"} for name in statuses}
 
         data = {"a_failed": ("f.py", None), "b_new": ("f.py", None)}
         with mock.patch.object(mutmut_locate, "locate", locate), \
                 mock.patch.object(mutmut_locate, "mutant_data", lambda *a: (data, {"a_failed": 0, "b_new": 0}, [])):
             mutmut_locate.live(str(out))
-        self.assertEqual(order, [(False, "b_new"), (False, "a_failed"), (True, "b_new"), (True, "a_failed")])
+        # the new mutant's place is in the file before the failed one is looked up again
+        self.assertTrue(seen_at_the_retry)
+        self.assertEqual(seen_at_the_retry[0]["line"], 3)
+        self.assertEqual(json.loads(out.read_text())["b_new"]["line"], 3)
 
     def test_a_finished_run_s_lookup_that_failed_takes_the_diff_a_take_while_mutmut_ran_had(self):
         report = Path(tempfile.mkdtemp())

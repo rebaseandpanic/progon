@@ -721,6 +721,23 @@ class NativeReportTest(unittest.TestCase):
         self.assertEqual(check.compare_native("mutmut", report(mutants=[survivor] + lost), self.results),
                          ["mutmut places: m.x_a__mutmut_1 Survived at m.py:6, the tool places it at m.py:4", known])
 
+    def test_a_final_lookup_that_failed_is_compared_with_the_place_taken_while_the_tool_ran(self):
+        self.write("mutmut/results.txt", "    m.x_a__mutmut_1: survived\n")
+        # the final lookup lost its line and diff; the live take of the same mutant in the same file has them
+        self.write("mutmut/located.json", json.dumps({"m.x_a__mutmut_1": {"file": "m.py"}}))
+        self.write("mutmut/located-live.json", json.dumps({"m.x_a__mutmut_1": {"file": "m.py", "line": 4,
+                                                                             "diff": "-a\n+b\n"}}))
+        placed = mutant("Survived", 4, file="m.py", ident="m.x_a__mutmut_1")
+        self.assertEqual(check.compare_native("mutmut", report(mutants=[placed]), self.results), [])
+        moved = dict(placed, location={"start": {"line": 6}})
+        self.assertEqual(check.compare_native("mutmut", report(mutants=[moved]), self.results),
+                         ["mutmut places: m.x_a__mutmut_1 Survived at m.py:6, the tool places it at m.py:4"])
+        # a take of another file is no evidence of this place
+        self.write("mutmut/located-live.json", json.dumps({"m.x_a__mutmut_1": {"file": "n.py", "line": 4,
+                                                                             "diff": "-a\n+b\n"}}))
+        self.assertEqual(check.compare_native("mutmut", report(mutants=[placed]), self.results),
+                         ["mutmut places: m.x_a__mutmut_1 Survived at m.py:4, the tool places it at m.py:None"])
+
     def test_killed_names_are_the_tools_own(self):
         self.write("mutmut/results.txt", "    m.x_a__mutmut_1: survived\n")
         mutants = [mutant("Killed", 0, ident="m.x_a__mutmut_1")]  # progon says killed, the tool does not

@@ -1146,20 +1146,29 @@ def _name_file(name):
 
 
 def _mutmut_places(report, located_path):
-    """Each mutmut mutant's place against the place the tool gives it (`mutmut show`, kept as located.json): the
+    """Each mutmut mutant's place against the place the tool gives it (`mutmut show`, kept as located.json, or where
+    its final lookup failed, the same mutant's place in the same file taken while it ran, located-live.json): the
     same file and line, one by one. A mutant the tool gives no place is told by its function, status and where the
     report puts it: line 0 of the file its name makes (the adapter's way), or another place, so a known misplacement
     stays one text whatever the mutants' numbers, and any other place is another one."""
     if not Path(located_path).is_file():
         return ["mutmut places: the tool's own places (located.json) are not in the run's results"]
     located = json.loads(_read(located_path))
+    # the tool's places taken while it ran (`mutmut show` then, located-live.json): a final lookup that failed (no
+    # diff) is filled from the same mutant's place there when it is of the same file, as the adapter does
+    live_path = Path(located_path).with_name("located-live.json")
+    live = json.loads(_read(live_path)) if live_path.is_file() else {}
     lines, placeless = [], Counter()
     for mutant in _mutants(report):
         name = mutant.get("id") or ""
         file = mutant.get("file")
         line = (mutant.get("location") or {}).get("start", {}).get("line") or 0
         if name in located:
-            want = (located[name].get("file"), located[name].get("line"))
+            final, earlier = located[name], live.get(name) if isinstance(live, dict) else None
+            if isinstance(final, dict) and "diff" not in final and isinstance(earlier, dict) \
+                    and "diff" in earlier and earlier.get("file") == final.get("file") and not final.get("line"):
+                final = dict(final, line=earlier.get("line"))
+            want = (final.get("file"), final.get("line"))
             if (file, line) != want:
                 lines.append("mutmut places: %s %s at %s:%s, the tool places it at %s:%s"
                              % (name, mutant.get("status"), file, line, want[0], want[1]))
