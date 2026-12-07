@@ -474,8 +474,9 @@ timeout: its reason names `timeout_seconds` and the stage's last activity line
 line; when the run had made no progress for 5 minutes or more by then, the reason says so (`run exceeded
 timeout_seconds=14400; no progress for 49m before it; last activity: ...`). A run stopped by
 `stall_timeout_seconds` has `timeout: true` and `stalled: true`, the verdict `TIMEOUT` (exit 3), and the reason
-`stopped: no progress for 30m in stage test (stall_timeout_seconds=1800); last activity: ...`; its cause of death
-is `timeout`. A cancelled run names the stage that was running, how long the run had
+`stopped: no progress for 30m in stage test (stall_timeout_seconds=1800); last activity: ...`; a mutation run's
+`meta.death.cause` follows the stop's and the tool's evidence as for any stop (`timeout` when the stop came first,
+undetermined when the tool had not started). A cancelled run names the stage that was running, how long the run had
 gone, and its last activity line, says when the tests had already completed,
 and has `cancelled: true`, which makes the verdict `CANCELLED` (exit 2). A stage
 the broker's first refusal failed (`broker_refusal = "fail"`) has

@@ -1447,6 +1447,13 @@ class QuietRunTest(RunFlowCase):
         code, report, _, _ = self.run_quiet([live_reply("test: Running clean tests")], stall=585, timeout=615)
         self.assertTrue(self.failed(report).get("stalled"))
 
+    def test_a_stall_s_stop_without_an_answer_is_a_stall_though_every_stage_ended(self):
+        # the stop's answer lost, the results with every stage ended and no stop.txt (the runner in its EXIT trap):
+        # nothing says the container ended on its own
+        code, report, _, _ = self.run_quiet([live_reply("test: Running clean tests")], stall=600, stop=SILENT,
+                                            results=GREEN_RESULTS)
+        self.assertTrue([s for s in report["stages"] if s.get("stalled")])
+
     def test_a_stall_s_stop_without_an_answer_is_still_a_stall(self):
         # the stop reached the VM, its answer was lost: nothing says the runner ended on its own
         code, report, _, _ = self.run_quiet([live_reply("test: Running clean tests")], stall=600, stop=SILENT)
