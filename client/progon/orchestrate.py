@@ -28,8 +28,8 @@ from .config import read_netrc
 from .errors import EXIT_GREEN, ProgonError
 from .adapters.base import MUTANTS_FILE
 from .adapters.mutation import INITIAL_RUN
-from .live import (QUIET_SHOWN_SECONDS, ProgressPrinter, Quiet, broker_snapshot, live_state, parse_mutants, parse_stages, quiet_text,
-                   snapshot)
+from .live import (QUIET_SHOWN_SECONDS, STAGES_FILE, ProgressPrinter, Quiet, broker_snapshot, live_state, parse_mutants,
+                   parse_stages, quiet_text, snapshot)
 from .snapshot import HISTORY_BUNDLE, build_snapshot, copy_checked, history_bundle, secret_of
 from .summary import image_line, summary_lines, verdict
 
@@ -816,6 +816,7 @@ def _follow(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, sta
             outcome["run_state"] = "stalled"
             # the stage and the activity the stall was seen in, whatever the runner did between that read and the stop
             outcome["stall_phase"], outcome["stall_activity"] = live["phase"], live["activity"]
+            outcome["stall_stage"] = _open_stage(files)
             _stop(grant, outcome)
             if outcome.get("stop_found_ended"):
                 # `stopped: false`: the container had ended before the stop came, as the runner made it end
@@ -1150,11 +1151,16 @@ def _finalize_results(report, run_dir, plan, adapter, outcome, cancelled, activi
     elif run_state == "stalled":
         # the stage the read that saw the stall was in, whatever the results say (they may be missing): its phase
         # line names it, alone or with what it does (`test: locating the mutants`)
+        # (the stage the journal of that read has open; else the phase line's own, whose words an adapter may write
+        # in another stage, as `test: locating the mutants` in the baseline)
         label = (outcome.get("stall_phase") or "").partition(":")[0].strip()
-        seen = label if re.fullmatch(r"[a-z][a-z0-9_]*", label) else phase
-        if "stall_activity" in outcome:  # that read's activity, none included
+        seen = outcome.get("stall_stage") or (
+            label if re.fullmatch(r"[a-z][a-z0-9_]*", label) and label != script.PHASE_DONE else phase)
+        if "stall_activity" in outcome:
+            # that read's activity as it was, none included: the logs the results bring may have lines written after
+            # it, so a tool's note (`tail_noise`) is not replaced by one of them
             said = outcome["stall_activity"]
-            last = "; last activity: %s" % _quiet_activity(said, results, adapter) if said else ""
+            last = "; last activity: %s" % said if said else ""
         stage = model.new_stage(seen or "test", "fail",
                                 ("stopped: %s in stage %s (stall_timeout_seconds=%d)"
                                  % (quiet_text(quiet), seen or "test", plan["stall_timeout_seconds"]) + last)[:REASON_MAX],
@@ -1272,6 +1278,16 @@ def _failed(stages):
 def _container_text(outcome):
     """`container exit 137, OOM-killed`: how the runner container ended."""
     return "container exit %s%s" % (outcome["container_exit"], ", OOM-killed" if outcome["oom_killed"] else "")
+
+
+def _open_stage(read):
+    """The stage a live read's journal (stages.tsv) has begun and not ended, the last such one; None without one."""
+    status = {}
+    for stage, state, _ in parse_stages(read.get(STAGES_FILE)):
+        status.pop(stage, None)
+        status[stage] = state
+    opened = [stage for stage, state in status.items() if state == "start"]
+    return opened[-1] if opened else None
 
 
 def _ended_by_itself(runner_stages, outcome, results, adapter):

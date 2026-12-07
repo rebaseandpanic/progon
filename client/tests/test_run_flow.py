@@ -1341,14 +1341,14 @@ def mutmut_died_results(marker=True, project_meta=False, skipped=()):
         shutil.rmtree(tree)
 
 
-def live_reply(activity, size=10, phase="test"):
-    """A `live` reply whose runner is in the stage `phase` (its phase line), its activity line `activity` and its log
-    `size` bytes."""
+def live_reply(activity, size=10, phase="test", stages=None):
+    """A `live` reply whose runner has the phase line `phase`, its activity line `activity`, its log `size` bytes and
+    the journal `stages` (default: the phase's stage begun; "" none)."""
     def entry(text):
         return {"size": len(text), "tail_b64": base64.b64encode(text.encode()).decode()}
+    journal = "%s\tstart\t\t1\n" % phase.partition(":")[0] if stages is None else stages
     return ok(state={}, files={"progon/phase.txt": entry(phase + "\n"), "progon/activity.txt": entry(activity + "\n"),
-                               "progon/activity.size": entry("%d\n" % size),
-                               "progon/stages.tsv": entry("test\tstart\t\t1\n")})
+                               "progon/activity.size": entry("%d\n" % size), "progon/stages.tsv": entry(journal)})
 
 
 class QuietRunTest(RunFlowCase):
@@ -1473,8 +1473,8 @@ class QuietRunTest(RunFlowCase):
 
     def test_the_stall_names_the_stage_its_read_saw_without_the_results_and_from_a_phase_with_its_doing(self):
         # a stall in the preparation, and the results never came: the stage and the activity are that read's
-        code, report, _, _ = self.run_quiet([live_reply("preparation: installing", phase="preparation")], stall=600,
-                                            results=fail("results_unavailable", 2))
+        code, report, _, _ = self.run_quiet([live_reply("preparation: installing", phase="preparation", stages="")],
+                                            stall=600, results=fail("results_unavailable", 2))
         stage = next(s for s in report["stages"] if s.get("stalled"))
         self.assertEqual(stage["name"], "preparation")
         self.assertIn("in stage preparation", stage["reason"])
@@ -1484,10 +1484,34 @@ class QuietRunTest(RunFlowCase):
         self.setUp()
         moved = results_tar([("test", "start", "", "1"), ("test", "done", "0", "5"), ("baseline", "start", "", "6"),
                              ("baseline", "stopped", "", "9")], [], files={"progon/stop.txt": b"9\trunning\n"})
-        code, report, _, _ = self.run_quiet([live_reply("test: Running clean tests", phase="test: locating the mutants")],
-                                            stall=600, results=moved)
+        code, report, _, _ = self.run_quiet([live_reply("test: Running clean tests", phase="test: locating the mutants",
+                                                        stages="")], stall=600, results=moved)
         stage = next(s for s in report["stages"] if s.get("stalled"))
         self.assertEqual(stage["name"], "test")
+        # the same words in the baseline (`--baseline-without` runs the adapter's fragment again): the read's journal
+        # has the baseline open, whatever the phase line says and whether or not the results came
+        for results in (moved, fail("results_unavailable", 2)):
+            with self.subTest(results=type(results).__name__):
+                self.setUp()
+                code, report, _, _ = self.run_quiet(
+                    [live_reply("baseline: mutmut", phase="test: locating the mutants",
+                                stages="test\tstart\t\t1\ntest\tok\t0\t5\nbaseline\tstart\t\t6\n")],
+                    stall=600, results=results)
+                stalled = [s for s in report["stages"] if s.get("stalled")]
+                self.assertEqual([s["name"] for s in stalled], ["baseline"])
+                self.assertIn("in stage baseline", stalled[0]["reason"])
+
+    def test_the_stall_s_activity_is_its_read_s_as_it_was_a_tool_s_note_included(self):
+        # the JVM's note in the read; the log the results bring has a line written after it: not the stall's
+        from progon.adapters import jvm
+        note = "test: Picked up JAVA_TOOL_OPTIONS: -Djava.net.preferIPv6Addresses=true"
+        later = results_tar([("test", "start", "", "1"), ("test", "stopped", "", "9")], [],
+                            files={"progon/stop.txt": b"9\trunning\n", "jvm/stream.log": b"CalcTest > later PASSED\n"})
+        with mock.patch("progon.orchestrate.get_adapter", return_value=jvm.JvmAdapter()):
+            code, report, _, _ = self.run_quiet([live_reply(note)], stall=600, results=later)
+        stage = next(s for s in report["stages"] if s.get("stalled"))
+        self.assertNotIn("later PASSED", stage["reason"])
+        self.assertIn("last activity: " + note, stage["reason"])
 
     def test_the_stall_s_read_without_an_activity_takes_none_of_a_later_stage(self):
         moved = results_tar([("test", "start", "", "1"), ("test", "done", "0", "5"), ("baseline", "start", "", "6"),
