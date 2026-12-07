@@ -1424,6 +1424,22 @@ class QuietRunTest(RunFlowCase):
                 self.assertEqual((code, verdict(report)[1]), (EXIT_TIMEOUT, "TIMEOUT"))
                 self.assertTrue(self.failed(report)["stalled"])
 
+    def test_a_failed_stage_proves_the_runner_s_own_end_only_with_the_exit_the_script_gives_after_one(self):
+        # a stage failed after the last live read; the stop answered and the container's end seen, no stop.txt
+        failed = results_tar([("prepare", "start", "", "1"), ("prepare", "fail", "3", "2")], [], phase="prepare")
+        code, report, _, _ = self.run_quiet([live_reply("test: Running clean tests")], stall=600, exit_code=90,
+                                            stop=ok(stopped=True), results=failed)
+        self.assertNotEqual(verdict(report)[1], "TIMEOUT")  # the script's own end: the failed stage is the run's
+        self.assertFalse([s for s in report["stages"] if s.get("stalled")])
+        self.setUp()
+        code, report, _, _ = self.run_quiet([live_reply("test: Running clean tests")], stall=600, exit_code=137,
+                                            stop=ok(stopped=True), results=failed)
+        # killed by the stop on its way out: the stall, first of the failed stages, the runner's failure kept
+        self.assertEqual((code, verdict(report)[1]), (EXIT_TIMEOUT, "TIMEOUT"))
+        failures = [s for s in report["stages"] if s["status"] == "fail"]
+        self.assertTrue(failures[0]["stalled"])
+        self.assertEqual([s["name"] for s in failures[1:]], ["prepare"])
+
     def test_a_runner_the_stall_s_stop_found_before_its_first_stage_is_a_stall(self):
         # the stop answered, the container's end seen, no stop.txt, and no stage row: nothing says the runner ended
         # by itself

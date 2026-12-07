@@ -1078,11 +1078,10 @@ def _finalize_results(report, run_dir, plan, adapter, outcome, cancelled, activi
     runner_stages = _read_stages(results)
     if outcome["run_state"] == "stalled" and outcome.get("results_whole") and outcome.get("stop_confirmed") \
             and outcome.get("container_exit") is not None and death.read_stop(results / "progon") is None \
-            and runner_stages and _runner_exit_failure(runner_stages, outcome, results, adapter, "") is None:
+            and _ended_by_itself(runner_stages, outcome, results, adapter):
         # the runner ended on its own between the last live read and the stall's stop: the stop was answered and the
-        # container's end seen, its stop trap never ran (no stop.txt), and its end is one the script makes itself
-        # (a failed stage, or its end mark with the exit it gives); a container the stop killed (exit 137 after the
-        # last stage closed, no end mark) is the stall's
+        # container's end seen, its stop trap never ran (no stop.txt), and its end is one the script makes itself; a
+        # container the stop killed (exit 137 after the last stage closed or failed) is the stall's
         outcome["run_state"] = "exited"
     phase = None
     for name, info in runner_stages.items():
@@ -1145,7 +1144,9 @@ def _finalize_results(report, run_dir, plan, adapter, outcome, cancelled, activi
                                 _stage_log(results, phase or "test", adapter))
         stage["timeout"] = True
         stage["stalled"] = True
-        stages.append(stage)
+        # ahead of a stage the runner failed on its way out after the stop: the verdict is the first failed stage's
+        failed = next((i for i, kept in enumerate(stages) if kept["status"] == "fail"), len(stages))
+        stages.insert(failed, stage)
     elif run_state == "interrupted" or cancelled:
         reason = "cancelled" if cancelled else "interrupted"
         if runner_stages.get("test", {}).get("status") == "done":
@@ -1254,6 +1255,17 @@ def _failed(stages):
 def _container_text(outcome):
     """`container exit 137, OOM-killed`: how the runner container ended."""
     return "container exit %s%s" % (outcome["container_exit"], ", OOM-killed" if outcome["oom_killed"] else "")
+
+
+def _ended_by_itself(runner_stages, outcome, results, adapter):
+    """Whether the runner's own end is what the container's exit shows: a failed stage and the exit the script gives
+    after one (STAGE_FAILED_EXIT), or every stage closed, its end mark and the exit it gives (_runner_exit_failure).
+    No stage row, or any other exit (137: a kill), is not."""
+    if not runner_stages:
+        return False
+    if any(info["status"] == "fail" for info in runner_stages.values()):
+        return _exit_code(outcome["container_exit"]) == script.STAGE_FAILED_EXIT
+    return _runner_exit_failure(runner_stages, outcome, results, adapter, "") is None
 
 
 def _runner_exit_failure(runner_stages, outcome, results, adapter, last):
