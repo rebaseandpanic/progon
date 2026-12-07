@@ -648,6 +648,11 @@ without a report and without failures of the initial test run gets a failed
 exited non-zero with mutants it never ran (`Pending`, e.g. mutmut's
 `not checked`) and no failed test that explains the stop: `the tool exited <N>
 with <M> mutant(s) not run: <its last error line>`, with `stream.log` as the log.
+So does one whose tool a signal ended, whatever its report holds: its status
+shows the signal, an exit above 128 a wrapper passed on, or, without a status of
+the tool's process, the test stage's exit above 128 (`the tool exited <N> ended
+by signal <S>`, or `with a signal's code`); `meta.death` records what is known of
+the cause, the verdict does not depend on it.
 A failed initial test run (the tool stops before any mutant: tests with
 `rawStatus` `initial-run`) is a test failure, `FAILED` (1). A mutation run whose
 tool exit is unknown (its exit file missing or empty) and that has no failed test

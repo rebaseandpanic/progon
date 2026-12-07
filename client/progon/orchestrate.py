@@ -1246,14 +1246,19 @@ def _finalize_results(report, run_dir, plan, adapter, outcome, cancelled, activi
                 # mutant whose tests the adapter's evidence shows died (Pending, `signal` or `memory`) was run: a
                 # result whole but for those, of a tool that exited by itself, is the tool's own (StrykerJS exits 1
                 # for its break threshold). A tool a signal ended (its status says so, or a wrapper passed on a
-                # signal's code) did not finish, whatever its report holds.
+                # signal's code; without a status of its process, the stage's exit above 128, as the shell gives a
+                # child a signal ended) did not finish, whatever its report holds.
                 pending = [m for m in mutation["mutants"] if m["status"] == "Pending"]
                 tool_status = death.read_tool_status(results / "progon")
                 exited = _tool_exited(tool_status)
-                signalled = tool_status is not None and tool_status[0] != "unknown" and not exited
+                if tool_status is None or tool_status[0] == "unknown":
+                    code = _exit_code(test_exit)
+                    signalled = code is not None and code > 128
+                else:
+                    signalled = not exited
                 why = None
                 if signalled:
-                    why = ("ended by signal %s" % tool_status[1] if tool_status[0] == "signal"
+                    why = ("ended by signal %s" % tool_status[1] if tool_status and tool_status[0] == "signal"
                            else "with a signal's code")
                 elif pending and not (exited and _complete_but_killed_tests(mutation)):
                     not_run = sum(1 for m in pending if m.get("pendingReason") not in KILLED_TESTS)

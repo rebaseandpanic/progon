@@ -646,13 +646,24 @@ class FinalizeTest(unittest.TestCase):
         cases = (  # tool status, test exit, failed, reason
             ("main\texit\t1\t1700000009\n", "1", False, None),
             ("main\tsignal\t15\t1700000009\n", "143", True, "ended by signal 15"),
-            ("main\texit\t137\t1700000009\n", "137", True, "with a signal's code"))
+            ("main\texit\t137\t1700000009\n", "137", True, "with a signal's code"),
+            # the launcher's fallback (the tool started without the gate) knows no status of the tool's process: the
+            # stage's exit is the shell's, 128 + the signal
+            ("main\tunknown\t-\t1700000009\n", "137", True, "with a signal's code"),
+            # exit 1 without a status: no signal; a bound victim then fails it, as nothing shows the tool exited
+            ("main\tunknown\t-\t1700000009\n", "1", "victim", "no status of its own exit"),
+            (None, "143", True, "with a signal's code"))
         for victim in (True, False):
             for status, test_exit, failed, reason in cases:
-                with self.subTest(victim=victim, status=status.split("\t")[1], code=test_exit):
+                failed = victim if failed == "victim" else failed
+                with self.subTest(victim=victim, status=status and status.split("\t")[1], code=test_exit):
                     self.summary(container_exit=1, results_whole=True)
                     self.stages(("test", "start", "", "1"), ("test", "done", test_exit, "5"))
-                    (progon / "test-exit.status").write_text(status)
+                    status_file = progon / "test-exit.status"
+                    if status is None:
+                        status_file.unlink(missing_ok=True)
+                    else:
+                        status_file.write_text(status)
                     report = model.new_report({"run_id": "demo-mutation-1", "project": "demo", "kind": "mutation",
                                                "seconds": 5})
                     adapter = Report()
