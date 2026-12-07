@@ -1006,14 +1006,19 @@ def native_plan(adapter, results):
         if not paths:
             return None
         count = 0
+        cut = None
         for path in paths:
             try:
                 document = json.loads(path.read_text(encoding="utf-8"))
             except ValueError as exc:
-                # mutmut rewrites a .meta in place: a stop during the write leaves it empty or cut
-                raise NotWhole("%s: %s: %s" % (path.relative_to(root).as_posix(), type(exc).__name__, exc)) from None
+                # mutmut rewrites a .meta in place: a stop during the write leaves it empty or cut; the other files
+                # are still read, so one of them that is whole but wrong is not hidden behind it
+                cut = cut or "%s: %s: %s" % (path.relative_to(root).as_posix(), type(exc).__name__, exc)
+                continue
             codes = document["exit_code_by_key"]
             count += sum(1 for code in codes.values() if code != 34)
+        if cut is not None:
+            raise NotWhole(cut)
         return count
     raise ValueError("no plan of %s is read" % adapter)
 

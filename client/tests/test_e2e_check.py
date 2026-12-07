@@ -962,6 +962,16 @@ class NativePlanTest(unittest.TestCase):
         [problem] = self.compare("mutmut", None)
         self.assertTrue(problem.startswith("plan_size: the tool's own plan of the run cannot be read: KeyError"),
                         problem)
+        # a cut .meta does not hide a whole one without its exit codes, wherever it sorts
+        for cut, whole in (("a.py", "z.py"), ("z.py", "a.py")):
+            with self.subTest(cut=cut, whole=whole):
+                self.mutmut_results(["calc/%s" % cut, "calc/%s" % whole])
+                mutants = self.results / ".progon-export" / "repo" / "mutants" / "calc"
+                (mutants / (cut + ".meta")).write_text("")
+                (mutants / (whole + ".meta")).write_text("{}")
+                [problem] = self.compare("mutmut", None)
+                self.assertTrue(problem.startswith("plan_size: the tool's own plan of the run cannot be read: "
+                                                   "KeyError"), problem)
 
     def test_a_file_mutmut_lists_twice_is_counted_once(self):
         # source_paths = ["src", "src/lib"]: the walk gives a file under both
