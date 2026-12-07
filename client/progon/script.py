@@ -164,7 +164,8 @@ PROGON_TOOL = [
 # line is `cgroup<TAB>v2`, or `cgroup<TAB>none` and nothing more when the cgroup's memory.peak, memory.max or
 # memory.events cannot be read. Then lines `<label...><TAB>epoch<TAB>peak<TAB>max<TAB>oom_kill<TAB>oom`: `periodic`
 # from the monitor, only when a value changed since its last line; `phase<TAB><stage><TAB>begin|end` at the stage
-# boundaries; `tool<TAB><phase><TAB>end` when the mutation tool's process of that phase has ended (progon_tool);
+# boundaries; `tool<TAB><phase><TAB>begin|end` as the mutation tool's process of that phase starts and once it
+# has ended (progon_tool);
 # `final`, once every other process of the runner was stopped (the monitor killed and waited for first), after which
 # nothing is written.
 MEMORY_LINES = [

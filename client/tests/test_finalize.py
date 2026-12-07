@@ -677,6 +677,35 @@ class FinalizeTest(unittest.TestCase):
                     else:
                         self.assertNotEqual(verdict(report)[0], EXIT_INFRASTRUCTURE)
 
+    def test_a_tool_a_signal_ended_fails_its_stage_whatever_test_failed_before(self):
+        # A failed test of the tool's initial run explains a tool that exited by itself (a test failure, exit 1), not
+        # one a signal ended: the run did not finish, infrastructure.
+        from progon.adapters.mutation import initial_failure
+
+        class Initial(MutationAdapter):
+            name = "fake"
+            default_install = ""
+
+            def collect(self, report_dir, options, selection, export=None):
+                return ([initial_failure("t", "suite", "boom")], [],
+                        model.new_mutation("fake", [], model.COMPLETE, "final", plan_size=0))
+
+        progon = self.run_dir / "results" / "progon"
+        for status, test_exit, failed in (("main\texit\t1\t1700000009\n", "1", False),
+                                          ("main\tsignal\t15\t1700000009\n", "143", True)):
+            with self.subTest(status=status.split("\t")[1]):
+                self.summary(container_exit=1, results_whole=True)
+                self.stages(("test", "start", "", "1"), ("test", "done", test_exit, "5"))
+                (progon / "test-exit.status").write_text(status)
+                report = model.new_report({"run_id": "demo-mutation-1", "project": "demo", "kind": "mutation",
+                                           "seconds": 5})
+                _finalize(report, self.run_dir, PLAN, Initial(), self.outcome, False, None, None)
+                stage = [s for s in report["stages"] if s["name"] == "test" and s["status"] == "fail"]
+                self.assertEqual(bool(stage), failed)
+                self.assertEqual(verdict(report)[0], EXIT_INFRASTRUCTURE if failed else EXIT_TESTS_FAILED)
+                if failed:
+                    self.assertIn("ended by signal 15", stage[0]["reason"])
+
     def mutmut_run(self, exit_code, extra_results="", cancelled=False):
         from progon.adapters.mutmut import MutmutAdapter
         self.stages(("test", "start", "", "1"), ("test", "done", exit_code, "40"))

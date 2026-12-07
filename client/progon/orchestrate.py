@@ -1231,12 +1231,28 @@ def _finalize_results(report, run_dir, plan, adapter, outcome, cancelled, activi
             initial = [t for t in tests if t.get("rawStatus") == "initial-run"]
             finished = runner_stages["test"]["status"] == "done"
             counted = [t for t in tests if model.is_counted(t) and t["status"] == model.FAILED]
+            # A tool a signal ended (its status says so, or a wrapper passed on a signal's code; without a status of
+            # its process, the stage's exit above 128, as the shell gives a child a signal ended) did not finish,
+            # whatever its report holds: no mutant, no failed test of its initial run, explains it.
+            tool_status = death.read_tool_status(results / "progon")
+            exited = _tool_exited(tool_status)
+            if tool_status is None or tool_status[0] == "unknown":
+                code = _exit_code(test_exit)
+                signalled = code is not None and code > 128
+            else:
+                signalled = not exited
             if finished and test_exit in ("unknown", "") and not counted and not _failed(stages):
                 # No usable exit of the tool (its exit file missing or empty): whatever report it left is not known
                 # to be complete, so it is no verdict, whatever its mutants say.
                 stages.append(model.new_stage("test", "fail", ("the tool's exit is unknown (%s): %s" % (
                     "no exit file" if test_exit == "unknown" else "an empty exit file",
                     _error_line(log) or "no output"))[:REASON_MAX], log))
+            elif finished and test_exit not in ("unknown", "", "0") and signalled and not _failed(stages):
+                why = ("ended by signal %s" % tool_status[1] if tool_status and tool_status[0] == "signal"
+                       else "with a signal's code")
+                stages.append(model.new_stage(
+                    "test", "fail", ("the tool exited %s %s: %s"
+                                     % (test_exit, why, _error_line(log) or "no output"))[:REASON_MAX], log))
             elif mutation is None and not initial and finished:
                 stages.append(model.new_stage("test", "fail", "exit %s, no mutation report: %s"
                                               % (test_exit, _error_line(log) or "no output"), log))
@@ -1245,22 +1261,9 @@ def _finalize_results(report, run_dir, plan, adapter, outcome, cancelled, activi
                 # failing is a test failure, exit 1): the run is cut short, not measured (an OOM, a crash). A
                 # mutant whose tests the adapter's evidence shows died (Pending, `signal` or `memory`) was run: a
                 # result whole but for those, of a tool that exited by itself, is the tool's own (StrykerJS exits 1
-                # for its break threshold). A tool a signal ended (its status says so, or a wrapper passed on a
-                # signal's code; without a status of its process, the stage's exit above 128, as the shell gives a
-                # child a signal ended) did not finish, whatever its report holds.
+                # for its break threshold).
                 pending = [m for m in mutation["mutants"] if m["status"] == "Pending"]
-                tool_status = death.read_tool_status(results / "progon")
-                exited = _tool_exited(tool_status)
-                if tool_status is None or tool_status[0] == "unknown":
-                    code = _exit_code(test_exit)
-                    signalled = code is not None and code > 128
-                else:
-                    signalled = not exited
-                why = None
-                if signalled:
-                    why = ("ended by signal %s" % tool_status[1] if tool_status and tool_status[0] == "signal"
-                           else "with a signal's code")
-                elif pending and not (exited and _complete_but_killed_tests(mutation)):
+                if pending and not (exited and _complete_but_killed_tests(mutation)):
                     not_run = sum(1 for m in pending if m.get("pendingReason") not in KILLED_TESTS)
                     why = ("with %d mutant(s) not run" % not_run if not_run else
                            "with its data not whole (%s)" % mutation["incomplete_reason"]
@@ -1268,7 +1271,6 @@ def _finalize_results(report, run_dir, plan, adapter, outcome, cancelled, activi
                            "with its data not whole (a mutant unlisted, a record unreadable or the plan short)"
                            if exited else
                            "with %d mutant(s) whose tests died and no status of its own exit" % len(pending))
-                if why:
                     stages.append(model.new_stage(
                         "test", "fail", ("the tool exited %s %s: %s"
                                          % (test_exit, why, _error_line(log) or "no output"))[:REASON_MAX], log))
