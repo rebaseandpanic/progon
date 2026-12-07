@@ -31,7 +31,7 @@ from .adapters.mutation import INITIAL_RUN
 from .live import (QUIET_SHOWN_SECONDS, STAGES_FILE, ProgressPrinter, Quiet, broker_snapshot, live_state, parse_mutants,
                    parse_stages, quiet_text, snapshot)
 from .snapshot import HISTORY_BUNDLE, build_snapshot, copy_checked, history_bundle, secret_of
-from .summary import image_line, summary_lines, verdict
+from .summary import KILLED_TESTS, image_line, summary_lines, verdict
 
 SERVER_DIR = "server"
 CALLS_LOG = "server/calls.log"
@@ -1358,14 +1358,40 @@ def _exit_code(value):
         return None
 
 
-def _tool_oom_only(results, runner_stages, outcome):
-    """Whether the runner container's OOM kills were all of processes of a mutation tool: the runner wrote its final
-    memory reading (it was not killed: a killed runner writes none), every kill fell in the test stage, which ended,
-    and the results came whole."""
+def _only_the_runner_oom_killed(killed, outcome):
+    """Whether the runner is the only container of the grant known to be OOM-killed: no other one listed, and the
+    server's count over the grant, which also has the containers no listing shows (removed, dropped), has none
+    besides it. A run with the broker read from a server without the count, or whose last diagnostics failed, cannot
+    rule another one out; a run without the broker has no other container."""
+    if set(killed) != {RUNNER_CONTAINER}:
+        return False
+    total = outcome.get("oom_total")
+    if total is None:
+        return not outcome.get("broker")
+    if outcome.get("diagnostics_error"):
+        return False
+    return total == 0 or (total == 1 and outcome.get("last_oom") == RUNNER_CONTAINER)
+
+
+def _tool_oom_only(report, results, runner_stages, outcome):
+    """Whether the runner container's OOM kills were all of processes the mutation tool started and outlived: the
+    runner wrote its final memory reading (it was not killed: a killed runner writes none), every kill fell in the
+    test stage, which ended; the tool's own process exited (no signal ended it), the results came whole and the
+    mutation result is complete but for the mutants whose tests the adapter's evidence shows died (Pending, `memory` or
+    `signal`: their own result, not measured): no other mutant Pending, none unlisted, no record unreadable."""
     runner_memory = memory.read(results) or {}
     kills = runner_memory.get("oom_kills") or 0
+    tool_status = death.read_tool_status(results / "progon")
+    mutation = report.get("mutation")
+    if mutation is None:
+        return False
+    measured = dict(mutation, mutants=[
+        dict(m, status="RuntimeError") if m.get("status") == "Pending" and m.get("pendingReason") in KILLED_TESTS else m
+        for m in mutation.get("mutants") or ()])
     return (runner_memory.get("state") == "final" and kills > 0 and kills == (runner_memory.get("oom_kills_test") or 0)
-            and runner_stages.get("test", {}).get("status") == "done" and bool(outcome.get("results_whole")))
+            and runner_stages.get("test", {}).get("status") == "done" and bool(outcome.get("results_whole"))
+            and tool_status is not None and tool_status[0] == "exit"
+            and model.completeness(measured) == model.COMPLETE)
 
 
 def _container_oom_failure(report, run_dir, adapter, broker, outcome):
@@ -1406,8 +1432,8 @@ def _container_oom_failure(report, run_dir, adapter, broker, outcome):
             report["meta"].setdefault("warnings", []).append(DROPPED_WARNING)
         return
     runner_stages = _read_stages(results)
-    if set(killed) == {RUNNER_CONTAINER} and adapter.kind == "mutation" and _tool_oom_only(results, runner_stages,
-                                                                                           outcome):
+    if (adapter.kind == "mutation" and _only_the_runner_oom_killed(killed, outcome)
+            and _tool_oom_only(report, results, runner_stages, outcome)):
         # The kernel killed a process of the tool's (the runner gives them the highest oom_score_adj): a mutant that
         # grew, whose result the tool gives; the runner lived to its end and the results came whole. The kills are in
         # the runner memory warning, and Killed/Timeout results and the kept state are judged by them (memory.apply).

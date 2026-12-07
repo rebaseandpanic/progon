@@ -279,13 +279,19 @@ class MemoryAdviceTest(unittest.TestCase):
             ("pyproject.toml", '[tool.mutmut]\nprocess_isolation = "fork"\n', False),
             ("setup.cfg", "[mutmut]\npaths_to_mutate = src/\n", False),
             ("pyproject.toml", "[tool.mutmut\nbroken", False),
+            ("pyproject.toml", b"[tool.mutmut]\nprocess_isolation = \"\xff\"\n", False),  # not UTF-8: no advice lost
+            ("setup.cfg", "[DEFAULT]\nisolation = forkserver\n[mutmut]\nprocess_isolation = %(isolation)s\n", True),
+            ("setup.cfg", "[mutmut]\nprocess_isolation = %(missing)s\n", False),
         )
         for name, text, already in configs:
             with self.subTest(config=name, text=text):
                 src = Path(tempfile.mkdtemp())
                 self.addCleanup(shutil.rmtree, src)
                 (src / "app").mkdir()
-                (src / "app" / name).write_text(text)
+                if isinstance(text, bytes):
+                    (src / "app" / name).write_bytes(text)
+                else:
+                    (src / "app" / name).write_text(text)
                 advice = get_adapter("mutmut").memory_advice(Profile(), src)
                 self.assertEqual("set process_isolation" in advice, not already)
                 self.assertIn("memory_mib", advice)

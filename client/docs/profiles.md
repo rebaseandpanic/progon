@@ -1512,7 +1512,7 @@ Notes per tool:
   `runner memory: peak X of Y, N process(es) killed for memory` ends with this advice (forkserver, memory, split;
   without forkserver when the project's mutmut config in the snapshot already sets it). The runner gives mutmut's
   processes the highest `oom_score_adj`, so the kernel kills a mutant's process, not the runner: such a mutant is
-  `RuntimeError` and the run is not an infrastructure failure (`docs/model.md`). With mutmut 3.8.1's default `process_isolation = "fork"` the stats, clean-test and forced-fail
+  `RuntimeError` ("Mutation: a process killed for memory"). With mutmut 3.8.1's default `process_isolation = "fork"` the stats, clean-test and forced-fail
   pytest sessions run inside the `mutmut` process itself, and every mutant is an `os.fork()` of that grown process
   running a new pytest session. For a run killed for memory (OOM), set in the project's mutmut config
   (`[tool.mutmut]` in `pyproject.toml`, or `[mutmut]` in `setup.cfg`):
@@ -1569,6 +1569,27 @@ Notes per tool:
   for memory: an OOM kill of a test process shows as its signal, the kill as an observation. Another version, or a
   `test-command` of another type, runs as before, with one line. A `--full --baseline` run keeps no result of a
   `Pending` mutant in the session: the next run tests it again.
+
+### Mutation: a process killed for memory
+
+The runner gives the mutation tool's process, and every process it starts, the highest `oom_score_adj` (1000), so
+when the run's memory runs out the kernel kills a process of the tool's, usually the largest (a mutant's test process
+that grew), not the runner. This is a preference of the kernel's choice, not a memory limit per mutant: the tool's own
+coordinator is one of those processes too. When the tool's process ends by itself, the runner lives to its end and
+the results are whole and complete but for the mutants whose tests died, the run is not an infrastructure failure for
+the runner container's OOM mark (`docs/model.md`, "Stages"); otherwise it is, as before. What a killed test process
+gives, per tool:
+
+| Tool | A mutant's test process killed, the tool going on | The tool's coordinator killed |
+|---|---|---|
+| mutmut | the mutant gets mutmut's own status for the kill (`segfault` for SIGKILL: `RuntimeError`), the others are measured; the kill is unbound to a mutant in the memory line | infrastructure failure; the results mutmut wrote until then are kept (`.meta`, the live take) |
+| gomutants | `Pending`, `signal`, when the console's `INFRA ERROR` line binds the kill to one mutant; otherwise the tool's `RuntimeError` | infrastructure failure; results from the cache and the console where they were kept |
+| Cosmic Ray | `Pending`, `signal`, from the attempt journal (the test command's negative return code) | infrastructure failure; the session holds the jobs done, the rest `Pending` |
+| Stryker.NET | the tool's own status for a crashed test host (`RuntimeError` with Microsoft Testing Platform; with VSTest, the mutants of the group may be `Timeout`), with a warning; no kill is bound to a mutant | infrastructure failure; the first HTML report and the live channel's events recover what they hold |
+| StrykerJS | `Pending`, `signal`, when the mutant's own `RuntimeError` names the signal; otherwise the tool's status | infrastructure failure; the plan and the events recover what they hold |
+
+A `Pending` mutant whose tests died is not measured: the run is `NOT GREEN (incomplete mutants)` (exit 1) and the
+mutant is listed with `--errors`. Raise `memory_mib`, or narrow the run (`--split`, targets), to measure it.
 
 ### Incremental state
 

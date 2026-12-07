@@ -1153,7 +1153,8 @@ def function_spans(source):
 
 def process_isolation(workdir):
     """`process_isolation` of the project's mutmut config in `workdir` (`[tool.mutmut]` of pyproject.toml when it has
-    that table, else `[mutmut]` of setup.cfg), or None when it is not set or cannot be read."""
+    that table, else `[mutmut]` of setup.cfg, read as mutmut reads it: with the INI file's `%(name)s` interpolation),
+    or None when it is not set or cannot be read (the advice then names forkserver: it is only advice)."""
     import configparser
     import tomllib
     try:
@@ -1162,9 +1163,9 @@ def process_isolation(workdir):
         if isinstance(table, dict):
             value = table.get("process_isolation")
             return value if isinstance(value, str) else None
-    except (OSError, tomllib.TOMLDecodeError, AttributeError):
+    except (OSError, tomllib.TOMLDecodeError, UnicodeDecodeError, AttributeError):
         pass
-    parser = configparser.ConfigParser(interpolation=None)
+    parser = configparser.ConfigParser()
     try:
         parser.read(Path(workdir) / "setup.cfg", encoding="utf-8")
         value = parser.get("mutmut", "process_isolation", fallback=None)

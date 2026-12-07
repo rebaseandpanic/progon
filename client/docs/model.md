@@ -519,12 +519,20 @@ it goes last and the verdict stays `CANCELLED`. One exception, for a mutation ru
 the runner gives the tool's process (and every process it starts) the highest
 `oom_score_adj` (1000), so when the run's memory runs out the kernel kills a
 process of the tool's (a mutant that grew), not the runner; Docker still marks
-the runner container OOM-killed. When the runner is the only OOM-killed
-container, its memory journal ends with the final reading (`runner_memory.state`
-`final`: the runner reached its end), every kill fell in the test stage
-(`oom_kills` equals `oom_kills_test`), the test stage ended and the results came
-whole, no stage fails for it: the mutant gets the tool's result, the kills stay
-in `runner_memory` and the summary's memory line with its advice. A container that exited non-zero
+the runner container OOM-killed. No stage fails for it when all of these hold:
+the runner is the only OOM-killed container of the grant (none other listed;
+the server's `oom_killed_total`, read in the last diagnostics, counts none but
+the runner; a run with the broker from a server without the count does not
+qualify); the runner's memory journal ends with the final reading
+(`runner_memory.state` `final`: it reached its end); every kill fell in the test
+stage (`oom_kills` equals `oom_kills_test`), which ended; the tool's own process
+exited (no signal ended it); the results came whole; and the mutation result is
+complete (no mutant Pending or unlisted, no record unreadable). The mutant keeps
+the tool's result, the kills stay in `runner_memory` and the summary's memory line
+with its advice. The adjustment is a preference of the kernel's choice, not a
+limit per mutant: the tool's coordinator is among the tool's processes, and when
+it is killed the run fails as before. What each tool makes of a killed worker is
+in `docs/profiles.md`, "Mutation: a process killed for memory". A container that exited non-zero
 without an OOM kill fails nothing: tests may stop their own containers. A run with
 the broker that would otherwise be green, whose diagnostics could not be read after
 the release (asked twice when the first call gets no reply or a refusal for now),
