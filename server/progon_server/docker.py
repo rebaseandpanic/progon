@@ -429,6 +429,8 @@ def create_body(args):
             host["RestartPolicy"] = {"Name": "no", "MaximumRetryCount": 0}
         elif flag == "--mount":
             host.setdefault("Mounts", []).append(_mount(value))
+        elif flag == "--stop-signal":
+            config["StopSignal"] = value
         else:
             raise ProgonError("internal_error", "unsupported create option %s" % flag)
     if name is None or index >= len(args):

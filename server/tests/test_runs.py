@@ -263,6 +263,7 @@ class StartTest(unittest.TestCase):
         self.assertIn("progon.owner=alice", labels)
         self.assertEqual(option_values(arguments, "--cap-drop"), ["ALL"])
         self.assertEqual(option_values(arguments, "--security-opt"), ["no-new-privileges"])
+        self.assertEqual(option_values(arguments, "--stop-signal"), ["SIGTERM"])  # whatever STOPSIGNAL the image has
         self.assertEqual(option_values(arguments, "--user"), ["4321:4322"])
         self.assertEqual(option_values(arguments, "--network"), ["none"])
         self.assertEqual(option_values(arguments, "--memory"), [str(1024 * MIB)])

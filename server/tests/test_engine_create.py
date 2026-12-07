@@ -20,7 +20,7 @@ from tests.support import Site
 ARGS = ["--name", "pg-abc-run", "--label", "progon.grant=g1", "--label", "progon.role=run", "--cpus", "1.5",
         "--memory", "536870912", "--memory-swap", "536870912", "--pids-limit", "512", "--ulimit", "core=0:0",
         "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--user", "1001:1001", "--group-add", "988",
-        "--network", "pg-abc-net", "--network-alias", "app", "--restart", "no",
+        "--network", "pg-abc-net", "--network-alias", "app", "--restart", "no", "--stop-signal", "SIGTERM",
         "--mount", "type=bind,src=/srv/runs/g1,dst=/work", "--mount", "type=bind,src=/srv/tools,dst=/t,readonly",
         "--workdir", "/work/repo", "--env", "HOME=/work/home", "--env", "SECRET=s3cr=t\nline 2",
         "python@sha256:" + "a" * 64, "sh", "/work/repo/.progon-run.sh"]
@@ -33,7 +33,7 @@ class CreateBodyTest(unittest.TestCase):
         self.assertEqual(body, {
             "Labels": {"progon.grant": "g1", "progon.role": "run"}, "AttachStdout": True, "AttachStderr": True,
             "Env": ["HOME=/work/home", "SECRET=s3cr=t\nline 2"],
-            "User": "1001:1001", "WorkingDir": "/work/repo",
+            "User": "1001:1001", "WorkingDir": "/work/repo", "StopSignal": "SIGTERM",
             "Image": "python@sha256:" + "a" * 64, "Cmd": ["sh", "/work/repo/.progon-run.sh"],
             "HostConfig": {
                 # the empty lists `docker create` sends (an inspect of the CLI's container had them, the API's null)

@@ -980,6 +980,8 @@ def container_arguments(ctx, grant, spec, image_info, tools, buildkit_address=No
         "--network", network,
         *(["--network-alias", spec["network_alias"]] if spec.get("network_alias") else []),
         "--restart", "no",
+        # `stop` sends the signal the runner's trap handles (its last collection), not one the image may set
+        "--stop-signal", "SIGTERM",
         "--mount", "type=bind,src=%s,dst=/work" % workdir,
         "--workdir", "/work/repo",
         "--env", "HOME=" + HOME_IN_CONTAINER,
