@@ -1,5 +1,6 @@
 """Mapping what the server side of a run came to (the outcome of a grant) to stages and exit codes."""
 
+import itertools
 import json
 import shutil
 import tempfile
@@ -531,8 +532,11 @@ class FinalizeTest(unittest.TestCase):
             ("a mutant not measured", lived, exited, {}, "    calc.core.x_more__mutmut_1: not checked\n", True),
             ("another container of the grant counted, one no listing shows", lived, exited,
              {"oom_total": 2, "last_oom": "dep-7"}, "", True),
-            ("the server's count could not be read last", lived, exited,
-             {"oom_total": 1, "last_oom": "run", "diagnostics_error": "timed out"}, "", True),
+            ("the server's count could not be read last, with the broker", lived, exited,
+             {"oom_total": 1, "last_oom": "run", "diagnostics_error": "timed out", "broker": True}, "", True),
+            # without the broker the runner is the only container: a live count of 0 and a last read that failed
+            ("without the broker, the last read failed", lived, exited,
+             {"oom_total": 0, "diagnostics_error": "timed out"}, "", False),
             ("with the broker and no count from the server", lived, exited, {"broker": True}, "", True))
         status_file = self.run_dir / "results" / "progon" / "test-exit.status"
         for name, journal, status, fields, extra, infrastructure in cases:
@@ -576,17 +580,19 @@ class FinalizeTest(unittest.TestCase):
                                                   incomplete_reason=self.reason)
 
         progon = self.run_dir / "results" / "progon"
+        # The tool's exit: 0, or 1 (StrykerJS's break threshold after a whole report): the bound victim was run.
         cases = (  # unlisted, the adapter's own completeness, its reason, another mutant's result lost -> infrastructure
             (0, model.COMPLETE, None, False, False),
             (1, model.COMPLETE, None, False, True),
             (0, model.PARTIAL, None, False, False),  # as gomutants and Cosmic Ray mark a bound victim
             (0, model.PARTIAL, None, True, True),
             (0, model.PARTIAL, "its report changed while it was read", False, True))
-        for unlisted, marked, reason, lost, infrastructure in cases:
-            with self.subTest(unlisted=unlisted, marked=marked, reason=reason, lost=lost):
-                self.summary(container_exit=0, oom_killed=True, results_whole=True)
-                self.stages(("test", "start", "", "1"), ("test", "done", "0", "5"))
-                (progon / "test-exit.status").write_text("main\texit\t0\t1700000009\n")
+        for (unlisted, marked, reason, lost, infrastructure), tool_exit in itertools.product(cases, ("0", "1")):
+            with self.subTest(unlisted=unlisted, marked=marked, reason=reason, lost=lost, tool_exit=tool_exit):
+                # the runner exits 1 when the tool did (the script's own `case`)
+                self.summary(container_exit=int(tool_exit), oom_killed=True, results_whole=True)
+                self.stages(("test", "start", "", "1"), ("test", "done", tool_exit, "5"))
+                (progon / "test-exit.status").write_text("main\texit\t%s\t1700000009\n" % tool_exit)
                 (progon / "memory.tsv").write_text("cgroup\tv2\nphase\ttest\tbegin\t1\t100\t4000\t0\t0\n"
                                                    "phase\ttest\tend\t2\t4000\t4000\t1\t1\nfinal\t3\t4000\t4000\t1\t1\n")
                 adapter = Bound()
@@ -596,6 +602,10 @@ class FinalizeTest(unittest.TestCase):
                 _finalize(report, self.run_dir, PLAN, adapter, self.outcome, False, None, None)
                 self.assertEqual(any(s.get("oom_killed") for s in report["stages"]), infrastructure)
                 self.assertEqual(verdict(report)[0], EXIT_INFRASTRUCTURE if infrastructure else EXIT_TESTS_FAILED)
+                # a tool that exited 1 failed the test stage only when a mutant was not run
+                self.assertEqual(any(s["name"] == "test" and s["status"] == "fail" and not s.get("oom_killed")
+                                     for s in report["stages"]),
+                                 tool_exit == "1" and infrastructure)
 
     def mutmut_run(self, exit_code, extra_results="", cancelled=False):
         from progon.adapters.mutmut import MutmutAdapter

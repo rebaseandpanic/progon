@@ -1591,7 +1591,8 @@ progon too. What a killed test process gives, per tool:
 | Stryker.NET | the tool's own status for a crashed test host (`RuntimeError` with Microsoft Testing Platform; with VSTest, the mutants of the group may be `Timeout`), with a warning; no kill is bound to a mutant | infrastructure failure; the first HTML report and the live channel's events recover what they hold |
 | StrykerJS | `Pending`, `signal`, when the mutant's own `RuntimeError` names the signal; otherwise the tool's status | infrastructure failure; the plan and the events recover what they hold |
 
-A `Pending` mutant whose tests died is not measured: the run is `NOT GREEN (incomplete mutants)` (exit 1) and the
+A `Pending` mutant whose tests died is not measured: the run is `NOT GREEN (incomplete mutants)`, or
+`NOT GREEN (no mutant measured)` when no other mutant was measured (exit 1), and the
 mutant is listed with `--errors`. Raise `memory_mib`, or narrow the run (`--split`, targets), to measure it.
 
 ### Incremental state

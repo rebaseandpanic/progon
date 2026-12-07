@@ -1242,9 +1242,11 @@ def _finalize_results(report, run_dir, plan, adapter, outcome, cancelled, activi
                                               % (test_exit, _error_line(log) or "no output"), log))
             elif mutation is not None and finished and test_exit != "0" and not _failed(stages) and not counted:
                 # The tool stopped with mutants it never ran and no failed test says why (its initial test run
-                # failing is a test failure, exit 1): the run is cut short, not measured (an OOM, a crash).
+                # failing is a test failure, exit 1): the run is cut short, not measured (an OOM, a crash). A
+                # mutant whose tests the adapter's evidence shows died (Pending, `signal` or `memory`) was run: a
+                # result whole but for those is the tool's own (StrykerJS exits 1 for its break threshold).
                 pending = sum(1 for m in mutation["mutants"] if m["status"] == "Pending")
-                if pending:
+                if pending and not _complete_but_killed_tests(mutation):
                     stages.append(model.new_stage(
                         "test", "fail", ("the tool exited %s with %d mutant(s) not run: %s"
                                          % (test_exit, pending, _error_line(log) or "no output"))[:REASON_MAX], log))
@@ -1362,15 +1364,14 @@ def _only_the_runner_oom_killed(killed, outcome):
     """Whether the runner is the only container of the grant known to be OOM-killed: no other one listed, and the
     server's count over the grant, which also has the containers no listing shows (removed, dropped), has none
     besides it. A run with the broker read from a server without the count, or whose last diagnostics failed, cannot
-    rule another one out; a run without the broker has no other container."""
+    rule another one out; a run without the broker has no other container, unless a count read says so."""
     if set(killed) != {RUNNER_CONTAINER}:
         return False
     total = outcome.get("oom_total")
-    if total is None:
-        return not outcome.get("broker")
-    if outcome.get("diagnostics_error"):
-        return False
-    return total == 0 or (total == 1 and outcome.get("last_oom") == RUNNER_CONTAINER)
+    others = total is not None and not (total == 0 or (total == 1 and outcome.get("last_oom") == RUNNER_CONTAINER))
+    if not outcome.get("broker"):
+        return not others
+    return total is not None and not outcome.get("diagnostics_error") and not others
 
 
 def _tool_oom_only(report, results, runner_stages, outcome):

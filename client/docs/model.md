@@ -532,7 +532,11 @@ and the mutation result is complete but for the mutants `Pending` with
 record unreadable; an adapter's `partial` without `incomplete_reason` is read from
 these fields). A mutant whose tests died keeps the tool's result, or stays `Pending`
 where the adapter binds the kill to it: not measured, it makes the run
-`NOT GREEN (incomplete mutants)`, exit 1. The kills stay in `runner_memory` and the
+`NOT GREEN (incomplete mutants)`, or `NOT GREEN (no mutant measured)` when no other
+mutant was measured, exit 1. A tool that then exits non-zero (StrykerJS's break
+threshold) fails no stage for it: only a mutant the tool did not run does.
+Without the broker the runner is the only container: a last diagnostics read that
+failed does not count against it, only a count read that names another. The kills stay in `runner_memory` and the
 summary's memory line with its advice. The adjustment is a preference of the kernel's choice, not a
 limit per mutant: the tool's coordinator is among the tool's processes, and when
 it is killed the run fails as before. What each tool makes of a killed worker is
