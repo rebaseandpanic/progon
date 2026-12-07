@@ -2960,7 +2960,7 @@ class MutmutSignalTest(MutmutMetaCase):
         self.assertEqual(clamp[0]["location"]["start"]["line"], 0)
         self.assertNotIn("diff", clamp[0])
         self.assertEqual(mutation["completeness"], model.PARTIAL)
-        self.assertIn("two .meta name", mutation["incomplete_reason"])
+        self.assertIn("1 mutant(s) with records of two files", mutation["incomplete_reason"])
 
     def test_meta_mutants_say_why_they_are_lost_and_ignored_ones_are_not_the_plan(self):
         def edit(document):
@@ -3160,6 +3160,7 @@ class MutmutMetaReadTest(MutmutMetaCase):
                          ("Pending", "calc/core.py", 0))  # the file its name makes, no record's
         self.assertNotIn("diff", clamp)
         self.assertEqual(mutation["completeness"], model.PARTIAL)
+        self.assertIn("1 mutant(s) with records of two files", mutation["incomplete_reason"])
         # both .meta whole: the row's file is its name's too, not the copy's that sorts first
         report, export = self.run_dir(edit=self.without_signals)
         self.other_meta(export, {name: 0})

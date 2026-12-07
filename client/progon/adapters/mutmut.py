@@ -729,7 +729,7 @@ def read_meta(report_dir, export, selection):
                 unbound = bind_signal(mutant, code) or unbound
         mutants.append(mutant)
     if clash:
-        problems.append("%d mutant(s) two .meta name" % len(clash))
+        problems.append("%d mutant(s) with records of two files" % len(clash))
         whole = False
     plan = sum(1 for m in mutants if m["status"] != "Ignored") if whole else None
     complete = whole and not any(m["status"] == "Pending" for m in mutants)
