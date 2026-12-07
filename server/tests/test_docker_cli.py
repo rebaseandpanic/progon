@@ -100,7 +100,7 @@ class CopyTest(unittest.TestCase):
         with mock.patch("subprocess.run", return_value=completed(0)) as run:
             Docker().write_files("c1", "/etc", {"passwd": AccountFile(b"a\n", 0o640, 0, 42),
                                                 "group": AccountFile(b"b\n", 0o644, 0, 0)})
-        self.assertEqual(run.call_args.args[0], ["docker", "cp", "--archive", "-", "c1:/etc"])
+        self.assertEqual(run.call_args.args[0], ["docker", "cp", "-", "c1:/etc"])
         with tarfile.open(fileobj=io.BytesIO(run.call_args.kwargs["input"]), mode="r:") as archive:
             members = {m.name: (m.mode, m.uid, m.gid, archive.extractfile(m).read()) for m in archive.getmembers()}
         self.assertEqual(members, {"group": (0o644, 0, 0, b"b\n"), "passwd": (0o640, 0, 42, b"a\n")})

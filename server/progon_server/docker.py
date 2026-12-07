@@ -202,15 +202,16 @@ class Docker:
 
     def write_files(self, cid, directory, files):
         """Write `files` ({name: AccountFile}) into `directory` of the container `cid` (created or running), each a
-        regular file with its own mode and owner, through `docker cp --archive` (the owner as given): into the
-        container's own layer, its image unchanged."""
+        regular file with its own mode and owner, through `docker cp` into the container's own layer, its image
+        unchanged. Without --archive: docker keeps the tar's owner and mode then, while --archive (docker 29) makes
+        every file the container's user's, the runner's, who could then rewrite its own account entries."""
         buffer = io.BytesIO()
         with tarfile.open(fileobj=buffer, mode="w:") as archive:
             for name, found in sorted(files.items()):
                 info = tarfile.TarInfo(name)
                 info.size, info.mode, info.uid, info.gid = len(found.data), found.mode, found.uid, found.gid
                 archive.addfile(info, io.BytesIO(found.data))
-        self.run(["cp", "--archive", "-", "%s:%s" % (cid, directory)], timeout=60, input_bytes=buffer.getvalue())
+        self.run(["cp", "-", "%s:%s" % (cid, directory)], timeout=60, input_bytes=buffer.getvalue())
 
     def start(self, cid):
         self.run(["start", cid], timeout=60)
