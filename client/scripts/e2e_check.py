@@ -1007,24 +1007,38 @@ def native_plan(adapter, results):
             return None
         count = 0
         for path in paths:
-            codes = json.loads(path.read_text(encoding="utf-8"))["exit_code_by_key"]
+            try:
+                document = json.loads(path.read_text(encoding="utf-8"))
+            except ValueError as exc:
+                # mutmut rewrites a .meta in place: a stop during the write leaves it empty or cut
+                raise NotWhole("%s: %s: %s" % (path.relative_to(root).as_posix(), type(exc).__name__, exc)) from None
+            codes = document["exit_code_by_key"]
             count += sum(1 for code in codes.values() if code != 34)
         return count
     raise ValueError("no plan of %s is read" % adapter)
 
 
+class NotWhole(Exception):
+    """The tool's own plan was cut by the run's end (a file it was rewriting): M is not known to the tool either."""
+
+
 def compare_native_plan(adapter, report, results, row):
-    """`plan_native`: the report's M against the plan the tool wrote (native_plan)."""
+    """`plan_native`: the report's M against the plan the tool wrote (native_plan); unknown when that plan was cut."""
     if not row.get("plan_native"):
         return []
+    mutation = (report or {}).get("mutation")
+    got = partial_counts(mutation).get("plan_size") if mutation is not None else None
     try:
         native = native_plan(adapter, results)
+    except NotWhole as exc:
+        if mutation is not None and got is None:
+            return []
+        return ["plan_size: expected unknown, the tool's own plan was cut (%s), got %s"
+                % (exc, got if mutation is not None else "no mutation data")]
     except (ValueError, KeyError, TypeError, AttributeError, OSError) as exc:
         return ["plan_size: the tool's own plan of the run cannot be read: %s: %s" % (type(exc).__name__, exc)]
     if native is None:
         return ["plan_size: the tool's own plan of the run is not in its results"]
-    mutation = (report or {}).get("mutation")
-    got = partial_counts(mutation).get("plan_size") if mutation is not None else None
     return [] if got == native else ["plan_size: expected %d, the tool's own plan, got %s" % (native, got)]
 
 

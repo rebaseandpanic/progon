@@ -943,6 +943,26 @@ class NativePlanTest(unittest.TestCase):
                         problem)
         self.assertIn(why, problem)
 
+    def test_a_mutmut_meta_cut_by_the_stop_wants_the_plan_unknown(self):
+        # a stop while mutmut rewrites its .meta leaves it empty or cut: the tool's own M is gone, so the report's M
+        # must be unknown too, not a number
+        meta = self.FIXTURES / "mutmut-meta-partial" / "acts-3.9.0" / "meta" / "calc" / "core.py.meta"
+        for content in ("", meta.read_text(encoding="utf-8")[:100]):
+            with self.subTest(size=len(content)):
+                self.mutmut_results(["calc/core.py"])
+                (self.results / ".progon-export" / "repo" / "mutants" / "calc" / "core.py.meta").write_text(content)
+                self.assertEqual(self.compare("mutmut", None), [])
+                [problem] = self.compare("mutmut", 36)
+                self.assertTrue(problem.startswith("plan_size: expected unknown, the tool's own plan was cut "
+                                                   "(mutants/calc/core.py.meta: JSONDecodeError"), problem)
+                self.assertTrue(problem.endswith("got 36"), problem)
+        # a whole .meta without its exit codes is another format, not a cut: not read
+        self.mutmut_results(["calc/core.py"])
+        (self.results / ".progon-export" / "repo" / "mutants" / "calc" / "core.py.meta").write_text("{}")
+        [problem] = self.compare("mutmut", None)
+        self.assertTrue(problem.startswith("plan_size: the tool's own plan of the run cannot be read: KeyError"),
+                        problem)
+
     def test_a_file_mutmut_lists_twice_is_counted_once(self):
         # source_paths = ["src", "src/lib"]: the walk gives a file under both
         for sources in (["calc/core.py", "calc/core.py"], ["calc/core.py", "calc/./core.py", "calc/x/../core.py"]):
