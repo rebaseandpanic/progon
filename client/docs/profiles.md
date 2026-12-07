@@ -1497,7 +1497,10 @@ Notes per tool:
   name) is one such `Pending` mutant, its rows' statuses, place and change not given; the final lookup reads the same `.meta`
   as the stop's take, and a place, replacement or diff is a mutant's only from an entry of its own file.
 - mutmut, a test process ended by a signal (`segfault`): by its exit code in the `.meta` of its own file, as the
-  final lookup found the file (without it, the `.meta` of the recorded list of mutmut's files; without that list, none:
+  final lookup read it with the file at the end of the test stage (`located.json`, `code`); without that code, as
+  exported at the run's end, of the file the lookup found (without it, the `.meta` of the recorded list of mutmut's
+  files; without that list, none. After a `--baseline-without` stage, whose mutmut rewrites the same `.meta`, the
+  exported ones are never read for the test stage: only the lookup's code binds; without it, none;
   a name does not tell `src/calc/core.py` from `calc/core.py` or a copy; a copy's code alone binds nothing, one that
   disagrees makes the code unknown), SIGSEGV (`-11`), which mutmut
   never sends, makes the mutant `Pending`, `signal`; SIGKILL (`-9`) mutmut sends itself past its CPU limit, which

@@ -6,6 +6,10 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
+### Unreleased
+
+- Fixed: with `--baseline-without`, a mutmut test stage's `segfault` mutant binds the signal code its own final lookup read with the mutant's file before the baseline ran mutmut again in the same `mutants/` (`located.json`, `code`), never the code the baseline wrote in the exported `.meta` for the same name and file; without such a code it binds nothing, and a test stage without `mutmut results` takes the counter rather than the baseline's `.meta` (progon-131)
+
 ### 0.20.0 - 2026-12-07
 
 - Fixed: a mutmut run stopped before `mutmut results` (its timeout, a cancel) keeps the line, the source line, the replacement, the diff and the fingerprint of every survived, untested or timed-out mutant measured until then: while mutmut runs the runner takes them every 60 s, and once more at the stop, into `located-live.json`, with their exit codes, which keep a survivor whose `.meta` the stop cut or the export left out; one measured after the last take, or whose lookup failed, is said in a note, as before; for a mutmut version whose `.meta` progon reads, without `options.wrapper` (progon-123)

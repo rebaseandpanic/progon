@@ -1,7 +1,8 @@
 """Runs inside the runner, in mutmut's working directory: the place of every measured mutant.
 
 Usage: python3 mutmut_locate.py <`mutmut results --all true` output>
-Prints {"<mutant name>": {"file": ..., "line": ..., "replacement": ..., "source": ..., "hunk": ..., "diff": ...}} as
+Prints {"<mutant name>": {"file": ..., "line": ..., "replacement": ..., "source": ..., "hunk": ..., "diff": ...,
+"code": ...}} as
 JSON, one entry for every measured mutant (every status but not checked); a mutant whose line cannot be told has its
 file, no line, and its reason under "unlocated". Problems go to stderr, one line each.
 
@@ -293,12 +294,17 @@ def main(results, sources=None):
     """The places of the mutants `mutmut results` gives (the file `results`); `sources`: the file of the files mutmut
     mutates (own_sources), as for --live: a .meta of any other file is not read."""
     statuses, twice = measured(results), repeated(results)
-    data, _, problems, clash = mutant_data(mutants_dir(), None if sources is None else own_sources(sources))
+    data, codes, problems, clash = mutant_data(mutants_dir(), None if sources is None else own_sources(sources))
     # a name two files give (two rows of results.txt, or two .meta): mutmut's lookup by name takes the first file it
     # finds, so neither row's place nor change would be its own; such a name is not looked up
     for name in sorted(twice | clash):
         statuses.pop(name, None)
     located = locate(statuses, data, problems)
+    # the exit code of each mutant's run as its file's .meta holds it now, at the end of this stage: a later mutmut
+    # run in the same directory (the --baseline-without stage) rewrites those .meta
+    for name, entry in located.items():
+        if name in codes and isinstance(codes[name], int) and not isinstance(codes[name], bool):
+            entry["code"] = codes[name]
     for problem in problems:
         print(problem, file=sys.stderr)
     json.dump(located, sys.stdout, indent=1, sort_keys=True)

@@ -56,6 +56,10 @@ mutates are read (mutmut-sources.json, its own walk_mutatable_files() recorded b
 mutmut-meta-dir.txt the runner records): mutmut copies a project's tests into mutants/, with any .meta fixture they
 keep.
 
+A `segfault` mutant's signal is the exit code the final lookup read with its file at the end of the test stage
+(located.json, `code`). A --baseline-without stage runs mutmut again in the same mutants/ and rewrites the .meta, so
+after it the exported .meta are never read for the test stage.
+
 No incremental state is kept: mutmut 3.8.1 keeps a cached verdict when a test
 changes, so reused state would hide a strengthened test (docs/profiles.md,
 "Incremental state").
@@ -407,13 +411,24 @@ class MutmutAdapter(MutationAdapter):
                 "forkserver_warmup = \"none\" in the project's mutmut config (docs/profiles.md, \"mutmut, memory\"), "
                 "or give the runner more memory_mib, or --split")
 
+    @staticmethod
+    def _meta_or_counter(report_dir, meta_export, export, selection):
+        """read_meta of this stage's .meta; after a baseline stage, whose mutmut rewrote them, the counter."""
+        if meta_export is None and export is not None:
+            return read_counter(report_dir.parent / MUTANTS_FILE, "the stage ended before mutmut's results, and the "
+                                "--baseline-without stage after it rewrote mutmut's .meta")
+        return read_meta(report_dir, meta_export, selection)
+
     def collect(self, report_dir, options, selection, export=None):
         report_dir = Path(report_dir)
         results = report_dir / RESULTS
         tests = initial_failures(read_stream(report_dir / STREAM))
+        # The .meta exported at the run's end are the last mutmut run's in the workdir: after a --baseline-without
+        # stage (its report directory next to this one), the baseline's, not this stage's.
+        meta_export = None if baseline_ran(report_dir) else export
         if not results.is_file():
             # the run died before `mutmut results`: what mutmut's .meta files hold, else the counter
-            return tests, [], read_meta(report_dir, export, selection)
+            return tests, [], self._meta_or_counter(report_dir, meta_export, export, selection)
         text = results.read_text(errors="replace")
         rows = [line.strip().rpartition(": ") for line in text.splitlines() if line.strip()]
         whole = bool(rows) and text.endswith("\n") and all(sep and name and status in STATUSES
@@ -421,7 +436,7 @@ class MutmutAdapter(MutationAdapter):
         changed = changed_inputs(export, report_dir, [RESULTS])
         if not whole:
             # the redirection made the file before mutmut wrote it: empty, or cut, it is not the run's result
-            fallback = read_meta(report_dir, export, selection)
+            fallback = self._meta_or_counter(report_dir, meta_export, export, selection)
             if fallback is not None:
                 fallback["incomplete_reason"] = "; ".join(filter(None, [
                     "mutmut's results.txt is empty or cut", fallback.get("incomplete_reason")]))
@@ -466,9 +481,14 @@ class MutmutAdapter(MutationAdapter):
                 # mutmut's own name of the mutated function (`calc.core.xǁMeterǁover`): the tool's scope
                 mutant["_place"] = {"hunk": info["hunk"], "scope": name.rsplit("__mutmut_", 1)[0]}
             if status == "segfault":
-                # a test process ended by a signal: which one, only mutmut's .meta says
-                codes = meta_codes(report_dir, export) if codes is None else codes
-                unbound = bind_signal(mutant, own_code(info.get("file"), codes[1], codes[0].get(name))) or unbound
+                # a test process ended by a signal: which one, only mutmut's .meta says, as this stage's lookup read
+                # it with the mutant's file (`code`), else as exported
+                code = info.get("code")
+                if isinstance(code, int) and not isinstance(code, bool) and info.get("file"):
+                    unbound = bind_signal(mutant, code) or unbound
+                else:
+                    codes = meta_codes(report_dir, meta_export) if codes is None else codes
+                    unbound = bind_signal(mutant, own_code(info.get("file"), codes[1], codes[0].get(name))) or unbound
             mutants.append(mutant)
         attach_diffs(mutants, located)
         # R 0: mutmut keeps no state, so nothing is reused
@@ -812,6 +832,12 @@ class Conflict:
 
     def __init__(self, codes):
         self.codes = list(codes)  # a code may be any JSON value
+
+
+def baseline_ran(report_dir):
+    """Whether a --baseline-without stage ran after this one: its report directory (`<this one>-baseline`) is there."""
+    report_dir = Path(report_dir)
+    return not report_dir.name.endswith("-baseline") and report_dir.with_name(report_dir.name + "-baseline").is_dir()
 
 
 def meta_readable(report_dir, export):

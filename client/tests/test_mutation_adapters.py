@@ -2906,6 +2906,34 @@ class MutmutSignalTest(MutmutMetaCase):
                 self.assertEqual(mutation["bound_kernel_oom"], 0)
                 self.assertNotIn("memory", {m.get("pendingReason") for m in mutation["mutants"]})
 
+    def test_a_baseline_s_signal_code_for_the_same_mutant_is_not_the_main_stage_s(self):
+        # --baseline-without ran mutmut again in the same mutants/ after the main stage: the exported .meta give the
+        # baseline's codes for the same name and file. The main stage's own lookup (located.json `code`) binds.
+        clamp = "calc.core.x_clamp__mutmut_1"
+        cases = (  # main stage's code (None: not recorded), the baseline's in the exported .meta -> clamp's result
+            (-9, -11, ("RuntimeError", None)),  # SIGKILL in the main stage, SIGSEGV in the baseline: mutmut's own
+            (-11, -9, ("Pending", "signal")),  # the other way round
+            (None, -11, ("RuntimeError", None)))  # no code of the main stage: the baseline's .meta bind nothing
+        for main, baseline, expected in cases:
+            with self.subTest(main=main, baseline=baseline):
+                report, export = self.run_dir(results=True, edit=lambda d, code=baseline: d["exit_code_by_key"].update(
+                    {clamp: code}) if clamp in d["exit_code_by_key"] else None)
+                report.with_name(report.name + "-baseline").mkdir()
+                entry = {"file": "calc/core.py", "line": 4}
+                if main is not None:
+                    entry["code"] = main
+                (report / "located.json").write_text(json.dumps({clamp: entry}))
+                mutation = self.collect(report, export)
+                found = next(m for m in mutation["mutants"] if m["id"] == clamp)
+                self.assertEqual((found["status"], found.get("pendingReason")), expected)
+
+    def test_without_a_baseline_the_lookup_s_code_and_the_exported_meta_agree(self):
+        report, export = self.run_dir(results=True)
+        (report / "located.json").write_text(json.dumps({"calc.core.x_clamp__mutmut_1": {
+            "file": "calc/core.py", "line": 4, "code": -11}}))
+        found = next(m for m in self.collect(report, export)["mutants"] if m["id"] == "calc.core.x_clamp__mutmut_1")
+        self.assertEqual((found["status"], found.get("pendingReason")), ("Pending", "signal"))
+
     def test_mutmut_s_own_timeouts_stay_timeout(self):
         report, export = self.run_dir(edit=lambda d: d["exit_code_by_key"].update(
             {"calc.core.x_sign__mutmut_2": 36, "calc.core.x_sign__mutmut_3": -24}))
@@ -3610,6 +3638,25 @@ class MutmutStoppedRunTest(MutmutMetaCase):
                 mock.patch.object(mutmut_locate, "locate", locate), mock.patch("sys.stdout", io.StringIO()):
             mutmut_locate.main(str(directory / "results.txt"))
         self.assertEqual(looked, [["calc.core.x_g__mutmut_1"]])
+
+    def test_the_final_lookup_records_each_mutant_s_exit_code_with_its_place(self):
+        # the main stage's own evidence, taken before a --baseline-without stage rewrites the .meta
+        from progon.adapters import mutmut_locate
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        (directory / "results.txt").write_text("    calc.core.x_f__mutmut_1: segfault\n"
+                                               "    calc.core.x_g__mutmut_1: survived\n")
+        data = {"calc.core.x_f__mutmut_1": ("calc/core.py", None), "calc.core.x_g__mutmut_1": ("calc/core.py", None)}
+        codes = {"calc.core.x_f__mutmut_1": -11, "calc.core.x_g__mutmut_1": 0}
+        out = io.StringIO()
+        with mock.patch.object(mutmut_locate, "mutant_data", lambda *a: (data, codes, [], set())), \
+                mock.patch.object(mutmut_locate, "locate", lambda s, d, p, fallback=True: {n: {"file": d[n][0]}
+                                                                                         for n in s}), \
+                mock.patch("sys.stdout", out):
+            mutmut_locate.main(str(directory / "results.txt"))
+        self.assertEqual(json.loads(out.getvalue()), {
+            "calc.core.x_f__mutmut_1": {"file": "calc/core.py", "code": -11},
+            "calc.core.x_g__mutmut_1": {"file": "calc/core.py", "code": 0}})
 
     def test_the_runner_s_final_lookup_is_given_the_recorded_sources(self):
         # the generated command, as the live take's: results.txt and mutmut-sources.json of the report
