@@ -8,7 +8,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
-- Fixed: with `--baseline-without`, a mutmut test stage's `segfault` mutant binds the signal code its own final lookup read with the mutant's file before the baseline ran mutmut again in the same `mutants/` (`located.json`, `code`), never the code the baseline wrote in the exported `.meta` for the same name and file; without such a code it binds nothing, and a test stage without `mutmut results` takes the counter rather than the baseline's `.meta` (progon-131)
+- Fixed: with `--baseline-without`, a mutmut test stage's `segfault` mutant binds the signal code its own final lookup read with the mutant's file before the baseline ran mutmut again in the same `mutants/` (`located.json`, `code`, from a mutmut version whose `.meta` progon reads), never the code the baseline wrote in the exported `.meta` for the same name and file; without such a code it binds nothing, and a test stage without `mutmut results` takes the counter rather than the baseline's `.meta` (progon-131)
 
 ### 0.20.0 - 2026-12-07
 
