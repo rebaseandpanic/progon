@@ -1078,10 +1078,11 @@ def _finalize_results(report, run_dir, plan, adapter, outcome, cancelled, activi
     runner_stages = _read_stages(results)
     if outcome["run_state"] == "stalled" and outcome.get("results_whole") and outcome.get("stop_confirmed") \
             and outcome.get("container_exit") is not None and death.read_stop(results / "progon") is None \
-            and not any(info["status"] in ("start", script.STAGE_STOPPED) for info in runner_stages.values()):
+            and runner_stages and _runner_exit_failure(runner_stages, outcome, results, adapter, "") is None:
         # the runner ended on its own between the last live read and the stall's stop: the stop was answered and the
-        # container's end seen, its stop trap never ran
-        # (no stop.txt) and it ended every stage it began, so the run is what it did, not a stall
+        # container's end seen, its stop trap never ran (no stop.txt), and its end is one the script makes itself
+        # (a failed stage, or its end mark with the exit it gives); a container the stop killed (exit 137 after the
+        # last stage closed, no end mark) is the stall's
         outcome["run_state"] = "exited"
     phase = None
     for name, info in runner_stages.items():

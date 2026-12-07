@@ -45,7 +45,7 @@ def fail(code, exit_code, details=None):
     return exit_code, json.dumps({"ok": False, "error": {"code": code, "message": "m", "details": details or {}}}).encode(), b""
 
 
-def results_tar(stages, test_lines, files=None):
+def results_tar(stages, test_lines, files=None, phase="done"):
     """The tar.gz the server's `results` returns: the runner's results/ tree, with `files` (path -> bytes) added."""
     tree = Path(tempfile.mkdtemp())
     try:
@@ -54,7 +54,7 @@ def results_tar(stages, test_lines, files=None):
             (tree / path).parent.mkdir(parents=True, exist_ok=True)
             (tree / path).write_bytes(data)
         (tree / "progon" / "stages.tsv").write_text("".join("\t".join(r) + "\n" for r in stages))
-        (tree / "progon" / "phase.txt").write_text("done\n")
+        (tree / "progon" / "phase.txt").write_text(phase + "\n")
         (tree / "go").mkdir()
         (tree / "go" / "test.jsonl").write_text("".join(json.dumps(l) + "\n" for l in test_lines))
         (tree / "runner.log").write_text("runner output\n")
@@ -1409,6 +1409,20 @@ class QuietRunTest(RunFlowCase):
         self.assertIn("stop", fake.commands())
         self.assertEqual((code, verdict(report)[1]), (EXIT_GREEN, "GREEN"))
         self.assertFalse([s for s in report["stages"] if s.get("stalled") or s.get("timeout")])
+
+    def test_a_runner_the_stall_s_stop_killed_after_its_last_stage_closed_is_a_stall(self):
+        # every stage closed, no stop trap ran (its EXIT trap holds TERM), and the stop's kill ended it: exit 137,
+        # with or without the script's end mark, is not an end the script makes
+        for phase in ("test", "done"):
+            with self.subTest(phase=phase):
+                self.setUp()
+                code, report, _, _ = self.run_quiet(
+                    [live_reply("test: Running clean tests")], stall=600, exit_code=137,
+                    results=results_tar([("test", "start", "", "1"), ("test", "done", "0", "5")],
+                                        [{"Action": "pass", "Package": "p", "Test": "TestA", "Elapsed": 0}],
+                                        phase=phase))
+                self.assertEqual((code, verdict(report)[1]), (EXIT_TIMEOUT, "TIMEOUT"))
+                self.assertTrue(self.failed(report)["stalled"])
 
     def test_a_runner_that_died_before_the_stall_s_stop_is_its_death_not_a_stall(self):
         # killed in the test stage after the last live read: the server finds it ended (`stopped: false`), the stage
