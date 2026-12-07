@@ -1241,18 +1241,21 @@ def _finalize_results(report, run_dir, plan, adapter, outcome, cancelled, activi
                 signalled = code is not None and code > 128
             else:
                 signalled = not exited
-            if finished and test_exit in ("unknown", "") and not counted and not _failed(stages):
+            unusable = {"unknown": "no exit file", "": "an empty exit file"}
+            if finished and signalled and not _failed(stages):
+                # first: the status of the tool's process is evidence of its own, whatever the stage's exit file
+                why = ("ended by signal %s" % tool_status[1] if tool_status and tool_status[0] == "signal"
+                       else "with a signal's code")
+                exited_as = ("exited %s" % test_exit if test_exit not in unusable
+                             else "exit is unknown (%s)," % unusable[test_exit])
+                stages.append(model.new_stage(
+                    "test", "fail", ("the tool %s %s: %s"
+                                     % (exited_as, why, _error_line(log) or "no output"))[:REASON_MAX], log))
+            elif finished and test_exit in unusable and not counted and not _failed(stages):
                 # No usable exit of the tool (its exit file missing or empty): whatever report it left is not known
                 # to be complete, so it is no verdict, whatever its mutants say.
                 stages.append(model.new_stage("test", "fail", ("the tool's exit is unknown (%s): %s" % (
-                    "no exit file" if test_exit == "unknown" else "an empty exit file",
-                    _error_line(log) or "no output"))[:REASON_MAX], log))
-            elif finished and test_exit not in ("unknown", "", "0") and signalled and not _failed(stages):
-                why = ("ended by signal %s" % tool_status[1] if tool_status and tool_status[0] == "signal"
-                       else "with a signal's code")
-                stages.append(model.new_stage(
-                    "test", "fail", ("the tool exited %s %s: %s"
-                                     % (test_exit, why, _error_line(log) or "no output"))[:REASON_MAX], log))
+                    unusable[test_exit], _error_line(log) or "no output"))[:REASON_MAX], log))
             elif mutation is None and not initial and finished:
                 stages.append(model.new_stage("test", "fail", "exit %s, no mutation report: %s"
                                               % (test_exit, _error_line(log) or "no output"), log))

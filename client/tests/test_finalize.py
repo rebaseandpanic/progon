@@ -691,10 +691,13 @@ class FinalizeTest(unittest.TestCase):
                         model.new_mutation("fake", [], model.COMPLETE, "final", plan_size=0))
 
         progon = self.run_dir / "results" / "progon"
+        # the stage's exit file missing (`unknown`, the runner exits 90) or empty (exit 1) does not hide the signal
         for status, test_exit, failed in (("main\texit\t1\t1700000009\n", "1", False),
-                                          ("main\tsignal\t15\t1700000009\n", "143", True)):
-            with self.subTest(status=status.split("\t")[1]):
-                self.summary(container_exit=1, results_whole=True)
+                                          ("main\tsignal\t15\t1700000009\n", "143", True),
+                                          ("main\tsignal\t15\t1700000009\n", "unknown", True),
+                                          ("main\tsignal\t15\t1700000009\n", "", True)):
+            with self.subTest(status=status.split("\t")[1], test_exit=test_exit):
+                self.summary(container_exit=90 if test_exit == "unknown" else 1, results_whole=True)
                 self.stages(("test", "start", "", "1"), ("test", "done", test_exit, "5"))
                 (progon / "test-exit.status").write_text(status)
                 report = model.new_report({"run_id": "demo-mutation-1", "project": "demo", "kind": "mutation",
