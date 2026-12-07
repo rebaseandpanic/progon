@@ -628,6 +628,22 @@ class WaitLiveStopTest(unittest.TestCase):
         code, document, _ = self.site.call("stop", *self.cred)
         self.assertEqual((code, document["stopped"], document["state"]), (0, True, "exited"))
 
+    def test_a_container_that_ended_before_the_stop_is_not_stopped_by_it(self):
+        # It died after open_grant's reconciliation saw it running; `docker stop` of an exited container succeeds.
+        cid = self.site.ok(self.site.start(self.grant))["container_id"]
+        died = self.site.clock() - 5
+
+        def stop_after_death(stopped_cid, seconds=10):
+            self.site.docker.containers[stopped_cid]["State"].update(
+                Status="exited", Running=False, ExitCode=137, OOMKilled=False, FinishedAt=store.iso(died))
+        with mock.patch.object(self.site.docker, "stop", stop_after_death):
+            code, document, _ = self.site.call("stop", *self.cred)
+        self.assertEqual((code, document["stopped"], document["state"]), (0, False, "exited"))
+        record = store.read_grant(self.site.root, self.grant["grant_id"])
+        self.assertEqual((record["run_container"], record["exit_code"], record["finished_at"]),
+                         (cid, 137, store.iso(died)))
+        self.assertNotIn("stopped", [e["kind"] for e in record["events"]])
+
 
 class ResultsTest(unittest.TestCase):
     start_overrides = {}  # the runner spec's extra keys: ResultsWithExportTest runs the same cases with export_paths

@@ -246,6 +246,10 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ## Server
 
+### Unreleased
+
+- Fixed: `stop` answers `stopped: false` when the run container ended before the stop was sent (its `FinishedAt` earlier than the stop: `docker stop` of an exited container succeeds all the same), so the client reports such a run's own end, not a stall's `TIMEOUT` (server/docs/protocol.md §3) (progon-129)
+
 ### 0.11.1 - 2026-12-07
 
 - Fixed: the run container's `/etc/passwd` and `/etc/group` get an entry of the runner's uid and gid where the image has none (added in the container's own layer before it starts, each file keeping its mode and owner; the image is not changed; a copy that fails and cannot be undone fails `start` with `docker_error`, and the next `start` makes the container again from the image, rather than start a run with a damaged `/etc/passwd`), so a tool that asks who the user is (Node's `os.userInfo()`, getpwuid) no longer fails with `ENOENT` on a VM whose runner uid is not one the image knows (server/docs/protocol.md §3) (progon-128)
