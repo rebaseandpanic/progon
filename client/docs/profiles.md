@@ -1419,8 +1419,11 @@ Notes per tool:
   (details in `locate-errors.txt`). Mutants a narrowed run did not select (listed by mutmut as
   `not checked`) are left out. The helper takes the diff of every measured mutant, killed ones included (one diff
   per mutant, in the phase `test: locating the mutants`, which grows with the number of mutants). A survived,
-  untested or timed-out mutant keeps that whole diff in the report (`diff`, whatever its length; none, said in a note,
-  when the run ended before `mutmut results`), since `mutants/` does not outlive the run: `show <run> --survived`
+  untested or timed-out mutant keeps that whole diff in the report (`diff`, whatever its length), since `mutants/`
+  does not outlive the run. A run stopped before `mutmut results` (its timeout, a cancel) keeps the place and the diff
+  of the undetected mutants measured until then: while mutmut runs the helper takes them every 60 s, and once more
+  at the stop, into `located-live.json` (its errors in `locate-live-errors.txt`); one measured after the last take
+  has none, said in a note. Only for a mutmut version whose `.meta` progon reads, and without `options.wrapper`. `show <run> --survived`
   and `--timeouts` print the lines it removes and adds under a mutant whose `source -> replacement` does not say all
   of it, `--json` the whole diff.
 - mutmut, accepted survivors: a measured mutant whose diff is one hunk changing one stretch of its function gets a

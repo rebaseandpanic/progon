@@ -5,8 +5,14 @@ Prints {"<mutant name>": {"file": ..., "line": ..., "replacement": ..., "source"
 JSON, one entry for every measured mutant (every status but not checked); a mutant whose line cannot be told has its
 file, no line, and its reason under "unlocated". Problems go to stderr, one line each.
 
+Usage while mutmut runs: python3 mutmut_locate.py --live <file>
+Adds to <file> (the same JSON, kept whole: written aside, then renamed over it) the entry of every survived, untested
+or timed-out mutant mutmut's per-file data gives an exit code of so far and <file> has no entry of yet. The runner
+calls it every LIVE_SECONDS during `mutmut run` and once more when a stop ends the run: a run stopped before `mutmut
+results` (its timeout, a cancel) keeps the place and the diff of the undetected mutants measured until then.
+
 "diff", of a survived, untested or timed-out mutant: the whole diff mutmut gives for it, from its `--- ` line, as it
-is. `mutants/` does not outlive the run, so this is the one moment it can be had.
+is. `mutants/` does not outlive the run, so the run is the one time it can be had.
 
 "hunk", the material of the mutant's fingerprint, of every measured mutant whose diff is one hunk that changes one
 stretch of the function: {"first": the file line of the first original line it changes, "lines": the file's lines
@@ -43,6 +49,10 @@ if sys.path and sys.path[0] == os.path.dirname(os.path.abspath(__file__)):
 HUNK = re.compile(r"^@@ -(\d+)(?:,\d+)? \+\d+(?:,\d+)? @@")
 NOT_MEASURED = "not checked"
 WITH_REPLACEMENT = ("survived", "no tests", "timeout")  # the statuses the summary shows the replacement of
+# The exit codes of a .meta's `exit_code_by_key` that are those statuses, as mutmut 3.8.1 to 3.10.0 map them
+# (`status_by_exit_code`, mutmut/stats.py): 0 survived; 5, 33 no tests; 36, -24, 24, 152, 255 timeout.
+UNDETECTED_CODES = {0: "survived", 5: "no tests", 33: "no tests", 36: "timeout", -24: "timeout", 24: "timeout",
+                    152: "timeout", 255: "timeout"}
 
 
 def measured(results):
@@ -64,20 +74,24 @@ def mutants_dir():
 
 
 def mutant_data(directory):
-    """{name: (source file, span or None)} from mutmut's per-file data, and the problems reading it."""
-    data, problems = {}, []
+    """{name: (source file, span or None)} and {name: exit code} from mutmut's per-file data, and the problems
+    reading it. A file mutmut is rewriting while it is read (it does not write it atomically) is one problem, and
+    none of its mutants."""
+    data, codes, problems = {}, {}, []
     for meta in sorted(Path(directory).rglob("*.meta")):
         source = meta.relative_to(directory).as_posix()[:-len(".meta")]
         try:
             document = json.loads(meta.read_text(encoding="utf-8"))
             spans = document.get("source_span_by_key") or {}
-            for name in document.get("exit_code_by_key") or {}:
+            found = document.get("exit_code_by_key") or {}
+            for name in found:
                 span = spans.get(name)
                 data[name] = (source, span if isinstance(span, list) and span and isinstance(span[0], int)
                               else None)
+                codes[name] = found[name]
         except (OSError, ValueError, AttributeError) as exc:
             problems.append("%s: %s: %s" % (meta, type(exc).__name__, exc))
-    return data, problems
+    return data, codes, problems
 
 
 def diffs(names, files):
@@ -226,7 +240,39 @@ def replacement_of(hunks):
 
 def main(results):
     statuses = measured(results)
-    data, problems = mutant_data(mutants_dir())
+    data, _, problems = mutant_data(mutants_dir())
+    located = locate(statuses, data, problems)
+    for problem in problems:
+        print(problem, file=sys.stderr)
+    json.dump(located, sys.stdout, indent=1, sort_keys=True)
+
+
+def live(out):
+    """The `--live` call (the module's text): the entries of the undetected mutants measured since the last call
+    added to `out`. An `out` that is not whole JSON of entries (none yet) is begun again."""
+    path = Path(out)
+    try:
+        known = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        known = {}
+    if not isinstance(known, dict):
+        known = {}
+    data, codes, problems = mutant_data(mutants_dir())
+    statuses = {name: UNDETECTED_CODES[code] for name, code in codes.items()
+                if isinstance(code, int) and not isinstance(code, bool) and code in UNDETECTED_CODES
+                and name not in known}
+    if statuses:
+        known.update(locate(statuses, data, problems))
+        part = path.with_name(path.name + ".part")
+        part.write_text(json.dumps(known, indent=1, sort_keys=True), encoding="utf-8")
+        os.replace(part, path)
+    for problem in problems:
+        print(problem, file=sys.stderr)
+
+
+def locate(statuses, data, problems):
+    """{name: entry} (the module's text) of the mutants `statuses` names ({name: status as `mutmut results` words
+    it}), from mutmut's per-file data `data` (mutant_data); what goes wrong is appended to `problems`."""
     files = {name: data[name][0] for name in statuses if name in data}
     # A diff of every measured mutant: its hunk, and where mutmut's data has no line, its line.
     found, failed = diffs(list(statuses), files)
@@ -276,10 +322,11 @@ def main(results):
         elif file:
             entry["unhunked"] = failed.get(name) or ("no diff" if lines is not None else sources[file])
         located[name] = entry
-    for problem in problems:
-        print(problem, file=sys.stderr)
-    json.dump(located, sys.stdout, indent=1, sort_keys=True)
+    return located
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    if sys.argv[1:2] == ["--live"]:
+        live(sys.argv[2])
+    else:
+        main(sys.argv[1])

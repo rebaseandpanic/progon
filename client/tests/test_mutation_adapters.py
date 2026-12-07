@@ -3334,6 +3334,139 @@ class MutmutDiffAvailabilityTest(MutmutMetaCase):
         self.assertIn(str(len(undetected)), note)
 
 
+class MutmutStoppedRunTest(MutmutMetaCase):
+    """A run stopped before `mutmut results` (its timeout, a cancel) keeps the line and the diff of the undetected
+    mutants measured until then, as a finished run gives them (progon-123): the helper's --live calls while mutmut
+    runs and at the stop."""
+
+    FIXTURE = "mutmut-3.8.1"  # mutmut 3.8 keeps no spans: every line comes from the diff
+
+    def live(self, directory, out, lib):
+        helper = Path(__file__).resolve().parent.parent / "progon" / "adapters" / "mutmut_locate.py"
+        env = dict(os.environ, PYTHONPATH=str(lib), PATH="/nonexistent:" + os.environ["PATH"])
+        result = subprocess.run(["python3", str(helper), "--live", str(out)], cwd=directory / "src",
+                                capture_output=True, text=True, check=False, env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(out.read_text())
+
+    def meta(self, directory):
+        path = directory / "src" / "mutants" / "calc" / "core.py.meta"
+        return path, json.loads(path.read_text())
+
+    def test_live_takes_each_undetected_mutant_measured_so_far_once(self):
+        directory = MutmutTest.workspace(self, self.FIXTURE)
+        lib = MutmutTest.fake_module(self, directory, self.FIXTURE)
+        path, document = self.meta(directory)
+        later = "calc.core.x_cap_twice__mutmut_1"  # survived, not measured yet at the first call
+        document["exit_code_by_key"][later] = None
+        path.write_text(json.dumps(document))
+        out = directory / "located-live.json"
+        first = self.live(directory, out, lib)
+        # every survived, untested or timed-out mutant with a code, as the finished run's helper placed it
+        undetected = {name for name, code in document["exit_code_by_key"].items() if code in (0, 5, 33, -24)}
+        self.assertEqual(set(first), undetected)
+        finished = json.loads((FIXTURES / self.FIXTURE / "located.json").read_text())
+        for name in undetected:
+            entry = dict(first[name])
+            shown = (FIXTURES / self.FIXTURE / "show" / (name + ".diff")).read_text().splitlines(True)
+            self.assertEqual(entry.pop("diff"), "".join(shown[1:]))
+            self.assertEqual(entry, finished[name])
+        # the next call places only the one measured since: a mutant already taken is not taken again (here its diff
+        # would fail now)
+        document["exit_code_by_key"][later] = 0
+        path.write_text(json.dumps(document))
+        lib = MutmutTest.fake_module(self, Path(tempfile.mkdtemp(dir=directory)), self.FIXTURE, failing=undetected)
+        second = self.live(directory, out, lib)
+        self.assertEqual(set(second), undetected | {later})
+        self.assertEqual({name: second[name] for name in undetected}, first)
+        self.assertEqual(second[later]["line"], finished[later]["line"])
+
+    def test_a_stopped_run_s_survivors_have_the_line_and_the_mutation_of_a_finished_run(self):
+        from progon.adapters import place
+        directory = MutmutTest.workspace(self, self.FIXTURE)
+        out = directory / "located-live.json"
+        self.live(directory, out, MutmutTest.fake_module(self, directory, self.FIXTURE))
+        report, export = self.run_dir("acts-3.8.1", version="3.8.1", sources=MUTMUT_META_SOURCES,
+                                      edit=MutmutMetaReadTest.without_signals)
+        shutil.copyfile(out, report / "located-live.json")
+        adapter = MutmutAdapter()
+        stopped = self.collect(report, export)
+        _, _, finished = adapter.collect(FIXTURES / self.FIXTURE, {}, {})
+        snapshot = place.Snapshot(str(SAMPLES / "python-mutation"))
+        for mutation in (stopped, finished):
+            adapter.fingerprint(mutation, snapshot)
+
+        def survivors(mutation):
+            return {m["id"]: (m["file"], m["location"]["start"]["line"], m.get("sourceLine"), m.get("replacement"),
+                              m.get("fingerprint")) for m in mutation["mutants"] if m["status"] == "Survived"}
+
+        self.assertTrue(survivors(stopped))
+        self.assertEqual(survivors(stopped), {name: value for name, value in survivors(finished).items()
+                                              if name in survivors(stopped)})
+        self.assertEqual([m["id"] for m in stopped["mutants"] if m["status"] == "Survived"
+                          and not m["location"]["start"]["line"]], [])
+        self.assertEqual([m["id"] for m in stopped["mutants"] if m["status"] in ("Survived", "NoCoverage", "Timeout")
+                          and "diff" not in m], [])
+        self.assertFalse([n for n in stopped.get("notes") or [] if "without their diff" in n])
+
+    def test_an_undetected_mutant_measured_after_the_last_take_is_said(self):
+        report, export = self.run_dir("acts-3.8.1", version="3.8.1", sources=MUTMUT_META_SOURCES,
+                                      edit=MutmutMetaReadTest.without_signals)
+        (report / "located-live.json").write_text(json.dumps(
+            {"calc.core.x_clamp__mutmut_2": {"file": "calc/core.py", "line": 4, "diff": "--- calc/core.py\n"}}))
+        mutation = self.collect(report, export)
+        lacking = sum(1 for m in mutation["mutants"] if m["status"] in ("Survived", "NoCoverage", "Timeout")) - 1
+        [note] = [n for n in mutation["notes"] if "without their diff" in n]
+        self.assertIn("mutmut: %d survived" % lacking, note)
+        self.assertIn("last time progon took them", note)
+
+    @unittest.skipUnless(shutil.which("sh") and shutil.which("python3"), "the fragment runs in sh, with python3")
+    def test_the_runner_takes_them_while_mutmut_runs_and_at_a_stop(self):
+        from progon import script
+        from progon.adapters import mutmut as mutmut_module
+        directory = MutmutTest.workspace(self, self.FIXTURE)
+        lib = MutmutTest.fake_module(self, directory, self.FIXTURE)
+        (lib / "mutmut-3.8.1.dist-info").mkdir()
+        (lib / "mutmut-3.8.1.dist-info" / "METADATA").write_text("Metadata-Version: 2.1\nName: mutmut\nVersion: 3.8.1\n")
+        for name in ("results/progon", "W", "bin"):
+            (directory / name).mkdir(parents=True)
+        python = directory / "bin" / "py"
+        python.write_text('#!/bin/sh\nPYTHONPATH="%s" exec python3 "$@"\n' % lib)
+        # `mutmut run` lasts a few of the helper's periods; `mutmut results` fails: no located.json is written
+        (directory / "bin" / "mutmut").write_text("#!%s\nimport sys, time\nif sys.argv[1:2] == ['run']:\n"
+                                                  "    time.sleep(4)\nsys.exit(0 if sys.argv[1:2] == ['run'] else 1)\n"
+                                                  % python)
+        for path in (python, directory / "bin" / "mutmut"):
+            path.chmod(0o755)
+        options = MutmutAdapter().validate_options({"python": str(python)}, lambda key, msg: self.fail(msg))
+        profile = type("P", (), {"options": options, "workdir": ".", "cpu": 1, "memory_mib": 2048})()
+        paths = script.Paths(repo=str(directory / "src"), results=str(directory / "results"),
+                             scratch=str(directory / "W"))
+        ctx = script.test_context(profile, "mutmut", paths)
+        with mock.patch.object(mutmut_module, "LIVE_SECONDS", 1):
+            fragment = MutmutAdapter().test_fragment(profile, {"targets": []}, ctx)
+        base = ["set -u", "P=%s" % paths.progon, "W=%s" % paths.scratch]
+        env = dict(os.environ, PATH="%s:%s" % (directory / "bin", os.environ.get("PATH", "")), HOME=str(directory))
+        subprocess.run(["sh", "-c", "\n".join(base + ["progon_progress() { cat; }"] + script.PROGON_TOOL
+                                              + ["cd %s" % paths.repo, fragment])],
+                       env=env, capture_output=True, timeout=60)
+        report = directory / "results" / "mutmut"
+        self.assertFalse((report / "located.json").stat().st_size)
+        during = json.loads((report / "located-live.json").read_text())
+        self.assertIn("calc.core.x_clamp__mutmut_2", during)
+        # the stop's own call, from the runner's directory, after the run's file is gone
+        (report / "located-live.json").unlink()
+        stop = MutmutAdapter().stop_fragment(profile, {"targets": []}, ctx)
+        subprocess.run(["sh", "-c", "\n".join(base + ["cd %s" % directory] + stop)], env=env, capture_output=True,
+                       timeout=60)
+        self.assertEqual(json.loads((report / "located-live.json").read_text()), during)
+        # with a wrapper neither: mutmut may run in another directory
+        wrapped = MutmutAdapter().validate_options({"wrapper": ["env"]}, lambda key, msg: self.fail(msg))
+        profile.options = wrapped
+        self.assertEqual(MutmutAdapter().stop_fragment(profile, {"targets": []}, ctx), [])
+        self.assertNotIn("progon_mm_live=$!", MutmutAdapter().test_fragment(profile, {"targets": []}, ctx))
+
+
 class MutmutMetaCodesTest(MutmutMetaCase):
     """The exit codes of whole .meta that bind a segfault of results.txt to its signal."""
 

@@ -6,6 +6,10 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
+### Unreleased
+
+- Fixed: a mutmut run stopped before `mutmut results` (its timeout, a cancel) keeps the line, the source line, the replacement, the diff and the fingerprint of every survived, untested or timed-out mutant measured until then: while mutmut runs the runner takes them every 60 s, and once more at the stop, into `located-live.json`; one measured after the last take is said in a note, as before (progon-123)
+
 ### 0.19.0 - 2026-12-05
 
 - Changed: a run's grant owner is its base (`run.owner`, else `<user>@<hostname>`) followed by the session identity of the agent that runs it, `<base>/<label>=<value>[,...]` from `CLAUDE_CODE_SESSION_ID` (`claude`), `CODEX_THREAD_ID` (`codex`), `GROK_SESSION_ID` (`grok`), `KIMI_CODE_SESSION_ID` (`kimi`) and the variables `run.owner_env` names, and `<base>/id-<32 hex>` when that readable form is longer than 128 characters (the first 32 hex digits of the SHA-256 of the whole readable form, the base cut at its end so that the owner is 128 characters), so agents that share one config and machine get owners of their own when their accepted session identities differ; a non-empty `PROGON_OWNER` is still the owner as it is, and with no accepted identity variable the owner is the base, as before; the owner is worked out once, when the run is prepared, and the VM choice's `status` and `acquire` carry that one: from its background supervisor, a repeated `acquire`, another VM, a grant taken back, every part of a split run; releasing a debt sends no owner (client/docs/configuration.md) (progon-75)

@@ -42,6 +42,11 @@ fingerprint from the snapshot with the area of the Python function the hunk
 lies in, and its path.
 The column is not used (mutmut 3.8 has none).
 
+mutants/ does not outlive the run, so a run stopped before `mutmut results` (its timeout, a cancel) would keep no
+diff: while mutmut runs, the runner calls the helper with `--live` every LIVE_SECONDS, and once more when a stop ends
+the test stage, and it adds the place and the diff of every survived, untested or timed-out mutant the .meta give a
+result of to located-live.json. Without a located.json written whole, collect takes the places from there.
+
 A run that dies before `mutmut results` leaves mutmut's own per-file data, `mutants/<file>.meta`, in the run's
 repo/: progon declares them for the results archive (export_paths) and, without results.txt, reads each mutant's
 exit code there (`exit_code_by_key`, as mutmut 3.8.1, 3.9.0 and 3.10.0 map them), M being the selected keys. Only for
@@ -89,6 +94,11 @@ def _granularity_option(value, fail, key):
 STREAM = "stream.log"
 RESULTS = "results.txt"
 LOCATED = "located.json"
+# The helper's `--live` file: the places and diffs of the undetected mutants measured while mutmut ran (its calls'
+# errors in LIVE_ERRORS); read for a run without a located.json written whole.
+LIVE_LOCATED = "located-live.json"
+LIVE_ERRORS = "locate-live-errors.txt"
+LIVE_SECONDS = 60  # between two `--live` calls while mutmut runs
 UNDETECTED = ("Survived", "NoCoverage", "Timeout")  # the statuses whose mutant carries its diff
 SELECTED_COUNT_ENV = "PROGON_MUTMUT_SELECTED"  # mutmut_progress.awk runs the script it names for the counter's total
 # `mutmut results` statuses → mutation-testing-elements statuses.
@@ -235,6 +245,7 @@ class MutmutAdapter(MutationAdapter):
             argv = list(profile.options["wrapper"]) + ["--"] + argv  # the wrapper launches the unchanged tool
         helper = resource_text("mutmut_locate.py")
         channel = report + "/" + CHANNEL_FILE
+        python = quote([profile.options["python"]])
         return "\n".join([
             'mkdir -p "%s"' % report,
             'export PATH="$HOME/.local/bin:$PATH"',
@@ -247,8 +258,13 @@ class MutmutAdapter(MutationAdapter):
             '"${progon_mm_version:-of an unknown version}" > "%s" ;; esac' % (", ".join(SUPPORTED_VERSIONS), channel),
             "printf '%%s\\n' %s > \"%s/%s\"" % (quote([meta_dir(profile)]), report, META_DIR_FILE),
         ] + self._mutated_sources(profile, report) + self._selected_count(profile, arguments) + [
+            "cat > \"$W/mutmut_locate.py\" <<'PROGON_PY_EOF'",
+            helper.rstrip("\n"),
+            "PROGON_PY_EOF",
+        ] + self._live_locate(profile, report) + [
             # mutmut redraws its counter with carriage returns; one line per redraw for the filter.
             tool_pipeline(argv, ctx, report + "/" + STREAM, filters=["tr '\\r' '\\n'"]),
+            'if [ -n "${progon_mm_live:-}" ]; then kill "$progon_mm_live" 2>/dev/null; fi',
         ] + ([
             # --since patterns that match no mutant: mutmut's assertion, exit 1, is "no mutant measured", not a broken
             # command. Any other exit (a wrapper's 70/71, another failure) stays.
@@ -260,12 +276,40 @@ class MutmutAdapter(MutationAdapter):
             % (report, RESULTS, report, RESULTS, report, RESULTS),
             # The place of every measured mutant, from mutmut's own diffs, in one process.
             "printf 'test: locating the mutants\\n' > \"$P/phase.txt\"",
-            "cat > \"$W/mutmut_locate.py\" <<'PROGON_PY_EOF'",
-            helper.rstrip("\n"),
-            "PROGON_PY_EOF",
             "%s \"$W/mutmut_locate.py\" \"%s/%s\" > \"%s/%s\" 2>> \"%s/locate-errors.txt\""
-            % (quote([profile.options["python"]]), report, RESULTS, report, LOCATED, report),
+            % (python, report, RESULTS, report, LOCATED, report),
         ])
+
+    @staticmethod
+    def _live_locate(profile, report):
+        """The commands that start the helper's `--live` calls (mutmut_locate.py) every LIVE_SECONDS while mutmut
+        runs, in the background, its pid in progon_mm_live: only of a version whose .meta progon reads (the helper
+        takes the measured mutants from them), and none with a wrapper (it may start mutmut in another directory,
+        whose mutants/ the helper here would not find). Its output goes nowhere: its `sleep` outlives the loop it is
+        stopped with, as the runner's activity watcher's does."""
+        if profile.options["wrapper"]:
+            return []
+        return [
+            "progon_mm_live=",
+            'if [ "$(cat "%s/%s")" = enabled ]; then' % (report, CHANNEL_FILE),
+            "  while sleep %d; do %s; done > /dev/null 2>&1 &" % (LIVE_SECONDS, _live_call(profile, report)),
+            "  progon_mm_live=$!",
+            "fi",
+        ]
+
+    def stop_fragment(self, profile, selection, ctx):
+        """A stop that ends the test stage (the run's timeout, a cancel) before `mutmut results`: the helper's last
+        `--live` call, for the undetected mutants measured since the one before. Under the stop's own bound: cut by it,
+        the file the call before wrote stays."""
+        if profile.options["wrapper"]:
+            return []
+        report = ctx.report_dir
+        return [
+            'if [ -f "$W/mutmut_locate.py" ] && [ "$(cat "%s/%s" 2>/dev/null)" = enabled ]; then' % (report,
+                                                                                                  CHANNEL_FILE),
+            "  cd %s && %s" % (quote([ctx.workdir]), _live_call(profile, report)),
+            "fi",
+        ]
 
     @staticmethod
     def _mutated_sources(profile, report):
@@ -382,7 +426,7 @@ class MutmutAdapter(MutationAdapter):
                 if fallback["completeness"] == model.COMPLETE:
                     fallback["completeness"] = model.PARTIAL
                 return tests, [], fallback
-        located, located_state = read_located(report_dir, export)
+        located, located_state, live = read_places(report_dir, export)
         targets = (selection or {}).get("targets") or []
         mutants = []
         codes = None
@@ -441,10 +485,16 @@ class MutmutAdapter(MutationAdapter):
                 "mutmut: %d measured mutant(s) without a source line (%s%s): %s%s; details in locate-errors.txt"
                 % (len(unlocated), ", ".join(unlocated[:3]), ", ..." if len(unlocated) > 3 else "", reason,
                    "; the file of %d of them is only guessed from its name" % guessed if guessed else ""))
-        note = diff_note(mutants, located_state)
+        note = diff_note(mutants, located_state, live)
         if note:
             result.setdefault("notes", []).append(note)
         return tests, [], result
+
+
+def _live_call(profile, report):
+    """One `--live` call of the helper, in mutmut's working directory (the caller's)."""
+    return "%s \"$W/mutmut_locate.py\" --live \"%s/%s\" 2>> \"%s/%s\"" % (
+        quote([profile.options["python"]]), report, LIVE_LOCATED, report, LIVE_ERRORS)
 
 
 def read_located(report_dir, export):
@@ -463,6 +513,40 @@ def read_located(report_dir, export):
     return (located, "whole") if isinstance(located, dict) else ({}, "cut")
 
 
+def read_places(report_dir, export):
+    """(places, state, live): read_located's places and state; when located.json is not whole, the places of the
+    helper's `--live` file instead (the undetected mutants measured before the run ended), with `live` True when that
+    file was read whole. The --live file is written aside and renamed over, so it is whole unless it changed while
+    the export read it."""
+    located, state = read_located(report_dir, export)
+    if state == "whole":
+        return located, state, False
+    path = Path(report_dir) / LIVE_LOCATED
+    if changed_inputs(export, report_dir, [LIVE_LOCATED]) or not path.is_file():
+        return {}, state, False
+    try:
+        places = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}, state, False
+    return (places, state, True) if isinstance(places, dict) else ({}, state, False)
+
+
+def apply_place(mutant, info):
+    """A mutant of the .meta given what the helper found of it (`info`, an entry of read_places): its line where the
+    .meta keeps none (mutmut 3.8), the source line, the replacement and the material of its fingerprint."""
+    if not isinstance(info, dict):
+        return
+    line = info.get("line")
+    if not mutant["location"]["start"]["line"] and isinstance(line, int) and not isinstance(line, bool) and line > 0:
+        mutant["location"]["start"]["line"] = line
+        if isinstance(info.get("source"), str):
+            mutant["sourceLine"] = info["source"]
+    if isinstance(info.get("replacement"), str):
+        mutant["replacement"] = info["replacement"]
+    if isinstance(info.get("hunk"), dict) and info.get("file") == mutant["file"]:
+        mutant["_place"] = {"hunk": info["hunk"], "scope": mutant["id"].rsplit("__mutmut_", 1)[0]}
+
+
 def attach_diffs(mutants, located):
     """An undetected mutant's whole change from located.json, which `replacement` has only the first line of."""
     for mutant in mutants:
@@ -476,18 +560,21 @@ DIFF_LOST = {
     "cut": "the place helper's located.json is cut: it stopped before the end",
     "changed": "the place helper's located.json changed while it was read",
 }
+LIVE_LOST = ("measured after the last time progon took them while mutmut ran (every %d s, and once more at a stop "
+             "within its few seconds), and mutants/ did not outlive the run" % LIVE_SECONDS)
 
 
-def diff_note(mutants, located_state):
+def diff_note(mutants, located_state, live=False):
     """The note of the undetected mutants without their diff and why, None when every one has it or located.json
-    was read whole: the helper writes the diff of each mutant it places, and one it did not place is said apart."""
+    was read whole: the helper writes the diff of each mutant it places, and one it did not place is said apart.
+    `live`: the places came from the helper's --live file (read_places)."""
     if located_state == "whole":
         return None
     lacking = sum(1 for m in mutants if m["status"] in UNDETECTED and not isinstance(m.get("diff"), str))
     if not lacking:
         return None
-    return "mutmut: %d survived, untested or timed-out mutant(s) without their diff: %s" % (lacking,
-                                                                                         DIFF_LOST[located_state])
+    return "mutmut: %d survived, untested or timed-out mutant(s) without their diff: %s" % (
+        lacking, LIVE_LOST if live else DIFF_LOST[located_state])
 
 
 def read_meta(report_dir, export, selection):
@@ -584,14 +671,16 @@ def read_meta(report_dir, export, selection):
     if unknown:
         notes.append("mutmut: which .meta under mutants/ are mutmut's own is not known (%s): every one was read, "
                      "a .meta the project's tests keep and mutmut copied there included" % unknown)
+    # A diff is taken on the VM from mutants/, which does not outlive the run: after `mutmut results` (located.json,
+    # whole when a results.txt was cut after it), else while mutmut ran (the --live file, its undetected mutants).
+    located, located_state, live = read_places(report_dir, export)
+    for mutant in mutants:
+        apply_place(mutant, located.get(mutant["id"]))
     unlocated = sum(1 for m in mutants if not m["location"]["start"]["line"])
     if unlocated:
         notes.append("mutmut: %d mutant(s) without a source line (their .meta keeps no span: mutmut 3.8)" % unlocated)
-    # A diff is taken on the VM after `mutmut results`, from mutants/, which does not outlive the run: of a run that
-    # ended before, an undetected mutant has one only from a located.json written whole (a results.txt cut after it).
-    located, located_state = read_located(report_dir, export)
     attach_diffs(mutants, located)
-    note = diff_note(mutants, located_state)
+    note = diff_note(mutants, located_state, live)
     if note:
         notes.append(note)
     if notes:

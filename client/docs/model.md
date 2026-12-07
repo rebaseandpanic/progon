@@ -266,9 +266,11 @@ schema keeps as a key of `files`); optional: `location.start.column`,
 diff from its `--- ` line, taken on the VM while mutmut's `mutants/` still exists (it does not outlive the run):
 `replacement` holds only the first line it adds. It is kept whole, whatever its length. The diffs come from the
 place helper's `located.json`, written after `mutmut results`, whichever of `results.txt` and mutmut's `.meta` gave
-the statuses. When it is missing (the run ended before it), cut, or changed while it was read, the undetected
-mutants have no `diff`, and a note of the mutation part says how many lack one and why: `mutants/` does not outlive
-the run. `progon show <run> --survived`
+the statuses. When it is missing (the run ended before it: its timeout, a cancel, a death), cut, or changed while it
+was read, they come from `located-live.json`, where the helper adds the place, the source line and the diff of every
+undetected mutant while mutmut runs (every 60 s) and once more when a stop ends the run: such a mutant has its line,
+`sourceLine`, `replacement`, `diff` and fingerprint as in a finished run. An undetected mutant measured after the
+last of those has no `diff`, and a note of the mutation part says how many lack one and why. `progon show <run> --survived`
 and `--timeouts` print, under a mutant whose one line
 (`source -> replacement`) does not say all of the change, the lines the diff removes and adds (each hunk's body by its
 header's counts; at most 8, then how many more); in these text views the mutant's line, its replacement and the diff's lines have their control characters and line separators escaped (`\x1b`, `\u2028`), `--json` keeps them as they are and has the whole `diff`.
