@@ -8,6 +8,7 @@ The pyz are small zip files the script reads its expected versions from.
 
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -25,6 +26,7 @@ SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "rollout.sh"
 ROOT = "/srv/progon"
 GRANT = "0123456789abcdef0123456789abcdef"
 OTHER = "kernel-operator"  # the owner of a drain another operator set
+SSH_LATENCY_MS = 100       # the time each answer takes on the test's clock
 TOKEN = "rollout-test"     # a walk's token, as --resume takes it
 
 FAKE_SSH = r'''#!%(python)s
@@ -47,6 +49,19 @@ with open(os.environ["FAKE_TIMELINE"], "a") as timeline:  # one line per call, w
     timeline.write(state["log"][-1] + "\n")
 owner = words[words.index("--owner") + 1] if "--owner" in words else None
 exit_code = 0
+
+
+def advance(milliseconds):
+    """Moves the test's clock (the script's `now`): time passes only as the doubles say, whatever the machine's load."""
+    clock = os.environ["FAKE_CLOCK"]
+    with open(clock) as handle:
+        value = int(handle.read())
+    with open(clock + ".ssh", "w") as handle:
+        handle.write("%%d\n" %% (value + milliseconds))
+    os.replace(clock + ".ssh", clock)
+
+
+advance(%(latency)d)  # each answer takes this long
 
 
 def save():
@@ -105,7 +120,7 @@ if status:
     elif "polls" in vm:
         grants = vm["polls"].pop(0) if vm["polls"] else []
         if not grants and vm.get("empty_delay"):
-            time.sleep(vm["empty_delay"])  # the empty answer comes late
+            advance(int(vm["empty_delay"] * 1000))  # the empty answer comes late
     elif vm.get("finished_grant"):
         grants = [["%(grant)s", "exited", "2026-11-28T10:00:00Z"]]
     elif vm.get("live_polls", 0) != 0:
@@ -174,21 +189,41 @@ print(json.dumps(answer))
 sys.exit(exit_code)
 '''
 
+# The wait's sleep takes no time and moves the test's clock by its seconds; with FAKE_SLEEP_REAL it sleeps, for the
+# tests that signal a walk while it waits.
 FAKE_SLEEP = '''#!/bin/sh
 echo "$1" >> "$FAKE_SLEEPS"
 echo $$ > "$FAKE_SLEEP_PID.tmp" && mv "$FAKE_SLEEP_PID.tmp" "$FAKE_SLEEP_PID"
-exec %(sleep)s "$@"
+[ -n "${FAKE_SLEEP_REAL:-}" ] && exec %(sleep)s "$@"
+read -r now < "$FAKE_CLOCK"
+echo $(( now + $1 * 1000 )) > "$FAKE_CLOCK.sleep" && mv "$FAKE_CLOCK.sleep" "$FAKE_CLOCK"
+'''
+
+# The script's clock (`now`, its own python3 command) reads the test's clock; every other python3 is python.
+FAKE_PYTHON3 = '''#!/bin/sh
+if [ "$#" -eq 2 ] && [ "$1" = -c ] && [ "$2" = "$FAKE_NOW_CODE" ]; then
+    exec cat "$FAKE_CLOCK"
+fi
+exec %(python)s "$@"
 '''
 
 FAKE_INSTALL = '''#!/bin/sh
 if [ -n "${FAKE_INSTALL_DELAY:-}" ]; then
     : > "$FAKE_INSTALL_STARTED"
-    sleep "$FAKE_INSTALL_DELAY"
+    "$FAKE_REAL_SLEEP" "$FAKE_INSTALL_DELAY"
 fi
 echo "install $*" >> "$FAKE_INSTALLS"
 echo "$1 install" >> "$FAKE_TIMELINE"
 [ "$1" != "${FAKE_INSTALL_FAILS:-}" ]
 '''
+
+
+def now_code():
+    """The python3 code of the script's `now`, for the python3 double to tell it from the script's other python3."""
+    match = re.search(r"^now\(\) \{\n    python3 -c '([^']+)'", SCRIPT.read_text(), re.MULTILINE)
+    if match is None:
+        raise AssertionError("rollout.sh has no `now() { python3 -c '...' }`: the test's clock cannot replace it")
+    return match.group(1)
 
 
 def row(grant_id, state, deadline, task="unit"):
@@ -220,10 +255,14 @@ class RolloutTest(unittest.TestCase):
         (scripts / "install.sh").chmod(0o644)  # as downloaded from a release: not executable
         bin_dir = self.base / "bin"
         bin_dir.mkdir()
-        (bin_dir / "ssh").write_text(FAKE_SSH % {"python": sys.executable, "grant": GRANT, "other": OTHER})
+        (bin_dir / "ssh").write_text(FAKE_SSH % {"python": sys.executable, "grant": GRANT, "other": OTHER,
+                                                 "latency": SSH_LATENCY_MS})
         (bin_dir / "sleep").write_text(FAKE_SLEEP % {"sleep": shutil.which("sleep")})
-        for double in ("ssh", "sleep"):
+        (bin_dir / "python3").write_text(FAKE_PYTHON3 % {"python": sys.executable})
+        for double in ("ssh", "sleep", "python3"):
             (bin_dir / double).chmod(0o755)
+        self.clock = self.base / "clock"
+        self.clock.write_text("1000000\n")  # ms; only the doubles move it
         self.server_pyz, self.client_pyz = self.base / "progon-server.pyz", self.base / "progon.pyz"
         (self.base / "stage").mkdir()
         build_server_pyz(self.server_pyz, self.base / "stage")
@@ -243,7 +282,10 @@ class RolloutTest(unittest.TestCase):
                         FAKE_STATE=str(self.state_path), FAKE_INSTALLS=str(self.installs),
                         FAKE_SLEEPS=str(self.sleeps), FAKE_SLEEP_PID=str(self.sleep_pid),
                         FAKE_UNDRAIN_STARTED=str(self.undrain_started), FAKE_INSTALL_STARTED=str(self.install_started),
-                        FAKE_HELLO_STARTED=str(self.hello_started), FAKE_TIMELINE=str(self.timeline))
+                        FAKE_HELLO_STARTED=str(self.hello_started), FAKE_TIMELINE=str(self.timeline),
+                        FAKE_CLOCK=str(self.clock), FAKE_NOW_CODE=now_code(), FAKE_REAL_SLEEP=shutil.which("sleep"))
+        self.env.pop("FAKE_SLEEP_REAL", None)
+        self.waiting_env = dict(self.env, FAKE_SLEEP_REAL="1")  # a walk signalled while it waits sleeps for real
 
     def write_state(self, hosts):
         for path in (self.base / "installs.log", self.base / "sleeps.log", self.base / "sleep.pid",
@@ -487,7 +529,7 @@ class RolloutTest(unittest.TestCase):
     def start(self, vm1):
         """The walk over vm1 and vm2 waiting for vm1's grants (--poll 600), once its sleep double runs."""
         self.write_state({"vm1": dict({"drained": False, "live_polls": -1}, **vm1), "vm2": {"drained": False}})
-        process = subprocess.Popen(self.argv(wait="3600", poll="600"), env=self.env, stdout=subprocess.PIPE,
+        process = subprocess.Popen(self.argv(wait="3600", poll="600"), env=self.waiting_env, stdout=subprocess.PIPE,
                                    stderr=subprocess.PIPE, text=True)
         self.addCleanup(lambda: process.poll() is None and process.kill())
         deadline = time.monotonic() + 60
@@ -526,8 +568,9 @@ class RolloutTest(unittest.TestCase):
             for signal_number in (signal.SIGINT, signal.SIGTERM):
                 with self.subTest(phase=phase, signal=signal_number.name):
                     self.write_state({"vm1": dict({"drained": False}, **vm1), "vm2": {"drained": False}})
-                    process = subprocess.Popen(self.argv(wait=wait, poll=poll), env=self.env, stdout=subprocess.PIPE,
-                                               stderr=subprocess.PIPE, text=True, start_new_session=True)
+                    process = subprocess.Popen(self.argv(wait=wait, poll=poll), env=self.waiting_env,
+                                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                               start_new_session=True)
                     self.addCleanup(lambda p=process: p.poll() is None and p.kill())
                     if phase == "interrupted wait":
                         self.wait_for(self.sleep_pid)

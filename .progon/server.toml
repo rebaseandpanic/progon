@@ -9,7 +9,9 @@ cpu = 2
 memory_mib = 2048
 disk_gib = 2
 timeout_seconds = 900
-test_timeout_seconds = 300
+# unittest-discover runs the whole suite as one command: this bounds all of it (about 4-5 min on an idle VM), so it
+# stays near the run's own timeout; a narrowed run is one command too
+test_timeout_seconds = 840
 
 [kind.unit]
 [kind.unit.options]
