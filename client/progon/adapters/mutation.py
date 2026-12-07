@@ -389,6 +389,10 @@ class MutationAdapter(Adapter):
         `--since` change set ({"ref", "base", "changes"}) or None. `files`: the
         snapshot's files, {snapshot-relative path: local path}. The weight is an
         estimate of the work in a unit (e.g. source lines); parts are balanced by it.
+        A weight of None cannot be counted (it counts as 1, and the run stays out of
+        the estimate's history). A unit (target, weight, {item: weight}) says what its
+        weight covers: a run or part weighs each item its units cover once; a fourth
+        element False keeps its run out of the history (estimate.known).
         Raise UsageError when the units cannot be known without running the tool.
         """
         if explicit:

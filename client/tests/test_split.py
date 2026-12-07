@@ -186,19 +186,37 @@ class OtherAdaptersUnitsTest(unittest.TestCase):
                                                                            Profile(), True, None, files))
         listed = ["calc.core.x_sign__mutmut_%d" % n for n in range(1, 21)]
         units, unknown, covers = weigh(listed)
-        self.assertEqual((units[0], unknown), (("calc.core.x_sign__mutmut_1", 4), set()))
-        self.assertEqual(estimate.work_of(units, "function-lines", unknown, covers)["weight"], 4)
-        glob, _, glob_covers = weigh(["calc.core.x_sign__mutmut_*"])
-        self.assertEqual(estimate.work_of(glob, "function-lines", set(), glob_covers)["weight"], 4)
+        # numbered mutants weigh their whole function for the split, but are no speed of it: out of the history
+        self.assertEqual((units[0], unknown), (("calc.core.x_sign__mutmut_1", 4), set(listed)))
+        self.assertEqual(estimate.work_of(units, "function-lines", unknown, covers),
+                         {"weight": 4, "basis": "function-lines", "comparable": False})
+        glob, unknown, glob_covers = weigh(["calc.core.x_sign__mutmut_*"])
+        self.assertEqual(estimate.work_of(glob, "function-lines", unknown, glob_covers),
+                         {"weight": 4, "basis": "function-lines"})
+        self.assertEqual(weigh(["calc.core.x_sign__mutmut_[2-9]", "calc.core.x_sign__mutmut_1?"])[1],
+                         {"calc.core.x_sign__mutmut_[2-9]", "calc.core.x_sign__mutmut_1?"})
         # a narrow pattern, then a broad one that adds a large function: the run weighs all three functions
         units, unknown, covers = weigh(["calc.core.x_sign*", "calc.core.*"])
         self.assertEqual(units, [("calc.core.x_sign*", 4), ("calc.core.*", 28)])
         self.assertEqual(estimate.work_of(units, "function-lines", unknown, covers),
                          {"weight": 28, "basis": "function-lines"})
-        self.assertEqual(estimate.parts_for(units, 2.0, 60, covers)[0], 2)  # 56 s of 36 s per part
+        # the split counts the parts' own work: each part runs its patterns apart, what they share in each
+        self.assertEqual(estimate.parts_for(units, 2.0, 60)[0], 2)  # 64 s, 36 s per part
+        self.assertIn("about 1m per part", estimate.parts_for(units, 2.0, 60)[1])
         # parts of their own each weigh what they run
         self.assertEqual([estimate.work_of([unit], "function-lines", unknown, covers)["weight"] for unit in units],
                          [4, 28])
+
+    def test_auto_counts_the_parts_by_the_work_they_run(self):
+        # two units covering the same function and a small one: the union (120) is one run's weight, but the parts
+        # run their units apart, so the count follows their own weights (220): three parts of 100, 100 and 20
+        units, unknown, covers = estimate.known([("a", 100, {"f": 100}), ("b", 100, {"f": 100}), ("c", 20, {"g": 20})])
+        self.assertEqual(estimate.work_of(units, "function-lines", unknown, covers)["weight"], 120)
+        count, _ = estimate.parts_for(units, 1.0, 100)
+        self.assertEqual(count, 3)
+        from progon.group import partition
+        self.assertEqual(sorted(estimate.work_of([(u, dict(units)[u]) for u in part], "function-lines", unknown,
+                                                 covers)["weight"] for part in partition(units, count)), [20, 100, 100])
 
     def test_a_weight_not_known_counts_as_1_and_keeps_the_run_out_of_the_history(self):
         units, unknown, covers = estimate.known([("a", 6), ("b", None)])

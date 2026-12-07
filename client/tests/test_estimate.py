@@ -68,6 +68,16 @@ class SpeedTest(unittest.TestCase):
         record(self.runs, "b", 100, 900, stage_status="fail")
         self.assertEqual(estimate.speed(self.runs, "p", "m", "since"), (None, 0))
 
+    def test_a_run_whose_data_is_not_complete_says_nothing_of_the_speed(self):
+        # a mutant whose tests died (Pending, signal) left no failed stage, but its run did not do the work it weighs
+        record(self.runs, "done", 100, 200)  # 2 s per unit
+        record(self.runs, "partial", 100, 100)
+        path = Path(self.runs) / "partial" / "report.json"
+        report = model.read_report(path)
+        report["mutation"]["mutants"].append(model.new_mutant("2", "f", "m", "Pending", 2, pending_reason="signal"))
+        model.write_report(path, report)
+        self.assertEqual(estimate.speed(self.runs, "p", "m", "since"), (2.0, 1))
+
     def test_a_run_that_did_not_reach_its_end_says_nothing_of_the_speed(self):
         # its seconds are the ceiling or the moment it died, not the time its work takes (progon-124): a TIMEOUT, a
         # CANCELLED and an INFRASTRUCTURE FAILURE each end with a failed stage, whatever they measured before

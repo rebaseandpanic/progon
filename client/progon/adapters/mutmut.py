@@ -240,7 +240,9 @@ class MutmutAdapter(MutationAdapter):
                 taken = {name for name in functions if pattern_takes(pattern, name)} if countable(pattern) else set()
                 if taken and not any(pattern_may_reach(pattern, m) for m in unread):
                     covers = {name: functions[name] for name in taken}
-                    units.append((pattern, sum(covers.values()), covers))
+                    # some of a function's mutant numbers (`x_f__mutmut_3`, `[2-9]`) weigh the whole function: a
+                    # measure for the split, no speed of the basis
+                    units.append((pattern, sum(covers.values()), covers, not _numbered(pattern)))
                 else:
                     units.append((pattern, None))
             return units
@@ -1226,6 +1228,11 @@ def countable(pattern):
     if not pattern.endswith("*") or "?" in pattern or "[" in pattern:
         return False
     return not any(c.isdigit() for c in pattern.partition("*")[2])
+
+
+def _numbered(pattern):
+    """Whether the pattern takes only some of its functions' mutant numbers: its part after `__mutmut_` is not `*`."""
+    return "__mutmut_" in pattern and pattern.rsplit("__mutmut_", 1)[1].strip("*") != ""
 
 
 def pattern_takes(pattern, function):

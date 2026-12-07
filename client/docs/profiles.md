@@ -1737,7 +1737,11 @@ The same selection always gives the same parts. Fewer units than N is a usage er
 `--split auto` takes N from an estimate: the slowest seconds-per-unit of the last 5 finished runs
 of the same project, kind and basis of weight (`since`, `lines`, `function-lines` for mutmut's named targets,
 `explicit` or `default`; they are not comparable: an earlier mutmut run of named targets, recorded as `explicit`
-with 1 per pattern, is not used for mutmut) that had no failed stage and measured at least one mutant, times the weight of the units. A run that
+with 1 per pattern, is not used for mutmut) that had no failed stage, measured at least one mutant and has complete
+mutation data (a mutant whose tests died leaves its run short of the work it weighs), times the weight of the units.
+The weight of one run counts each function its mutmut patterns take once; `--split auto` counts the parts by each
+pattern's own weight, the work the parts run apart. A mutmut pattern of some of a function's mutant numbers
+(`x_f__mutmut_3`, `x_f__mutmut_[2-9]`) weighs the whole function but keeps its run out of the history. A run that
 did not reach its end (TIMEOUT, CANCELLED, INFRASTRUCTURE FAILURE: each has a failed stage) is never one of them:
 its seconds are the ceiling or the moment it died. Each
 part is aimed at 60% of `timeout_seconds`; at most 4 parts, never more than units. One part left means one

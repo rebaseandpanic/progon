@@ -333,7 +333,7 @@ def _plan(config, profile, adapter, selection, options, narrowing, since):
         if units and len(units) > 1 and rate is not None and rate * works[0]["weight"] > profile.timeout_seconds \
                 and not options.get("no_split") and not options.get("baseline_without"):
             # it will not fit: divided as `--split auto` would, said in one line
-            count, text = estimate.parts_for(units, rate, profile.timeout_seconds, covers)
+            count, text = estimate.parts_for(units, rate, profile.timeout_seconds)
             _parts_wait(profile, options)
             line = "split into %d parts: the estimate exceeds the timeout (%s); --no-split runs it as one" % (count, text)
             plan = _parts_plan(adapter, profile, selection, units, unknown, covers, count, basis, rate, runs,
@@ -348,7 +348,7 @@ def _plan(config, profile, adapter, selection, options, narrowing, since):
     lines = []
     count = wanted
     if wanted == "auto":
-        count, text = estimate.parts_for(units, rate, profile.timeout_seconds, covers)
+        count, text = estimate.parts_for(units, rate, profile.timeout_seconds)
         lines.append("split auto: %s" % (("%d part(s), " % count if count > 1 else "one run, ") + text
                                          if rate is not None else text))
         if count == 1:

@@ -18,7 +18,10 @@ A weight the adapter cannot count (None: mutmut's pattern whose functions could 
 split and the estimate, and the run that holds it is kept out of the history (`comparable: false`): its seconds
 per weight would be no speed of that basis. A unit may also say what its weight covers ({item: weight}: the functions
 a mutmut pattern takes, with their lines): a run's weight counts each item its units cover once, as the tool selects
-each mutant once whatever number of its patterns take it; each unit keeps its whole weight for the split.
+each mutant once whatever number of its patterns take it; each unit keeps its whole weight for the split, whose parts
+run their units apart. A unit whose weight covers more than it runs (a mutmut pattern of some of a function's mutant
+numbers, weighed by the whole function) says so (a fourth element, False): its weight counts, its run stays out of the
+history.
 """
 
 import math
@@ -39,10 +42,11 @@ def basis_of(explicit, since, lines=False, explicit_basis="explicit"):
 
 
 def known(units):
-    """(units, the units whose weight is not known, what each unit's weight covers): a weight the adapter gave as None
-    counts as 1 here; an adapter's (unit, weight, {item: weight}) says what its weight covers."""
+    """(units, the units that keep a run out of the history, what each unit's weight covers): a weight the adapter gave
+    as None counts as 1 here; an adapter's (unit, weight, {item: weight}) says what its weight covers, and
+    (unit, weight, covers, False) that the weight is no speed's measure (comparable only to itself)."""
     pairs = [(item[0], 1 if item[1] is None else item[1]) for item in units]
-    return (pairs, {item[0] for item in units if item[1] is None},
+    return (pairs, {item[0] for item in units if item[1] is None or (len(item) > 3 and item[3] is False)},
             {item[0]: item[2] for item in units if len(item) > 2 and item[2]})
 
 
@@ -88,9 +92,12 @@ def speed(runs_dir, project, kind, basis):
         except (OSError, ValueError, KeyError):
             continue
         seconds = report["meta"].get("seconds")
-        mutants = (report.get("mutation") or {}).get("mutants") or []
+        mutation = report.get("mutation") or {}
+        mutants = mutation.get("mutants") or []
+        # a run whose data is not complete (a mutant whose tests died, Pending) did not do the work it weighs
         if not seconds or any(s["status"] == "fail" for s in report["stages"]) \
-                or not any(m["status"] in ("Killed", "Survived", "Timeout") for m in mutants):
+                or not any(m["status"] in ("Killed", "Survived", "Timeout") for m in mutants) \
+                or model.completeness(mutation) != model.COMPLETE:
             continue  # a run that did not measure anything says nothing about the speed
         rows.append((plan_path.stat().st_mtime, seconds / work["weight"]))
     recent = sorted(rows, reverse=True)[:HISTORY]
@@ -102,9 +109,10 @@ def duration(seconds):
     return "%dh %02dm" % divmod(minutes, 60) if minutes >= 60 else "%dm" % minutes
 
 
-def parts_for(units, rate, timeout_seconds, covers=None):
-    """(number of parts, explanation) for `--split auto`."""
-    total = weight_of(units, covers)
+def parts_for(units, rate, timeout_seconds):
+    """(number of parts, explanation) for `--split auto`: from the units' own weights, the work the parts run (each
+    part runs its units apart from the others', so what two units share runs in each)."""
+    total = sum(weight for _, weight in units)
     most = min(len(units), AUTO_MAX_PARTS)
     if rate is None:
         count = min(len(units), AUTO_PARTS_WITHOUT_ESTIMATE)
