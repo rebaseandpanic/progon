@@ -188,7 +188,12 @@ Unknown keys → `invalid_spec`, as is every value outside the table. `cpu`/`mem
 must fit the grant (Σ caps of the grant's containers incl. broker-created ones), and the
 runner's caps plus the BuildKit daemon's must fit it too.
 
-The run container runs as `runner_uid:runner_gid` and gets from the server, besides `environment`:
+The run container runs as `runner_uid:runner_gid`. Before it starts, the server adds to its `/etc/passwd` and
+`/etc/group` (in the container's own layer, through `docker cp`; the image is not changed) an entry of the runner's
+uid (`progon`, home `/work/home`, shell `/bin/sh`) and of its gid where the image has none, so a tool that asks who
+the user is (getpwuid, Node's `os.userInfo()`) gets an answer whatever uid the runner has on the VM; an id the image
+already has an entry of is left as it is, and an image without the files (or a copy that fails: the grant's events
+say `runner_user_skipped`) starts as before. It gets from the server, besides `environment`:
 `HOME=/work/home`, `PROGON_GRANT_ID` (the grant id, the value of its `progon.grant` label),
 `PROGON_SHARED_GID` (the server's primary gid, the only group the broker accepts in a container's
 `GroupAdd`: `docker run --group-add "$PROGON_SHARED_GID"` gives a sibling container the runner's group),

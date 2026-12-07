@@ -593,8 +593,9 @@ def generate(profile, adapter, selection, run_id, report_dir, baseline_patch=Non
     lines += _ipv6_lines(adapter.ipv6_options(profile, ctx))
     lines += [
         # A runtime directory of the user's own, unless the image or the profile names one (an empty one too: it
-        # keeps the runner from setting it): the runner's uid has no passwd entry in most images, and a tool that finds
-        # its runtime directory through it fails (.NET 8's named mutexes, NuGet-Migrations at a first dotnet command).
+        # keeps the runner from setting it): a tool that finds its runtime directory through the user's passwd entry
+        # fails without one (.NET 8's named mutexes, NuGet-Migrations at a first dotnet command), and a server before
+        # 0.11.1 adds none for the runner's uid.
         # Not when the environment names a session bus: systemd's user scope then goes to $XDG_RUNTIME_DIR/systemd/
         # private when the variable is set, and only without it to DBUS_SESSION_BUS_ADDRESS. Without the directory the
         # run goes on as before.

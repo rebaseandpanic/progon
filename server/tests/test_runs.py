@@ -403,6 +403,58 @@ class StartTest(unittest.TestCase):
         self.assertEqual(network["Labels"], {"progon.grant": self.gid, "progon.owner": "alice"})
 
 
+class RunnerUserTest(unittest.TestCase):
+    """The runner's uid and gid have entries in the run container's passwd and group whatever the image has
+    (progon-128): a tool that asks who the user is (Node's os.userInfo(), getpwuid) gets an answer."""
+
+    def setUp(self):
+        self.site = Site(self)
+        self.grant = self.site.grant()
+
+    def files(self):
+        cid = store.read_grant(self.site.root, self.grant["grant_id"])["run_container"]
+        return self.site.docker.files[cid]
+
+    def test_an_image_without_an_entry_of_the_runner_s_ids_gets_one_before_the_start(self):
+        code, _, _ = self.site.start(self.grant)
+        self.assertEqual(code, 0)
+        files = self.files()
+        self.assertEqual(files["/etc/passwd"], b"root:x:0:0:root:/root:/bin/sh\nnode:x:1000:1000::/home/node:/bin/sh\n"
+                                               b"progon:x:4321:4322:progon runner:/work/home:/bin/sh\n")
+        self.assertEqual(files["/etc/group"], b"root:x:0:\nnode:x:1000:\nprogon:x:4322:\n")
+        events = [e["kind"] for e in store.read_grant(self.site.root, self.grant["grant_id"])["events"]]
+        self.assertLess(events.index("runner_user"), events.index("started"))
+
+    def test_an_id_the_image_has_an_entry_of_is_left_as_it_is(self):
+        self.site.docker.image_files = {"/etc/passwd": b"root:x:0:0::/root:/bin/sh\napp:x:4321:4322::/app:/bin/sh",
+                                        "/etc/group": b"app:x:4322:\n"}
+        self.site.start(self.grant)
+        files = self.files()
+        self.assertEqual(files["/etc/passwd"], b"root:x:0:0::/root:/bin/sh\napp:x:4321:4322::/app:/bin/sh")
+        self.assertEqual(files["/etc/group"], b"app:x:4322:\n")
+
+    def test_a_name_the_image_has_takes_the_id_with_it_and_a_last_line_without_its_newline_gets_one(self):
+        self.site.docker.image_files = {"/etc/passwd": b"progon:x:7:7::/:/bin/sh", "/etc/group": b"progon:x:7:"}
+        self.site.start(self.grant)
+        files = self.files()
+        self.assertEqual(files["/etc/passwd"],
+                         b"progon:x:7:7::/:/bin/sh\nprogon-4321:x:4321:4322:progon runner:/work/home:/bin/sh\n")
+        self.assertEqual(files["/etc/group"], b"progon:x:7:\nprogon-4322:x:4322:\n")
+
+    def test_an_image_without_the_files_or_a_copy_that_fails_still_starts(self):
+        for setup, event in ((lambda d: setattr(d, "image_files", {}), "runner_user_skipped"),
+                             (lambda d: setattr(d, "copy_error", "no space"), "runner_user_skipped")):
+            with self.subTest(event=event):
+                site = Site(self)
+                setup(site.docker)
+                grant = site.grant()
+                code, _, _ = site.start(grant)
+                self.assertEqual(code, 0)
+                events = [e["kind"] for e in store.read_grant(site.root, grant["grant_id"])["events"]]
+                self.assertIn(event, events)
+                self.assertIn("started", events)
+
+
 class WaitLiveStopTest(unittest.TestCase):
     def setUp(self):
         self.site = Site(self)

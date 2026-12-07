@@ -12,8 +12,10 @@ request the docker CLI makes of them (`create_body`).
 
 import collections
 import fractions
+import io
 import json
 import subprocess
+import tarfile
 import time
 import urllib.parse
 
@@ -23,6 +25,7 @@ from .errors import ProgonError
 DEFAULT_TIMEOUT = 30
 STDERR_LIMIT = 400
 QUIET_STDERR = {"create", "run"}
+FILE_LIMIT = 4 * 1024 * 1024  # bytes read_file takes of a file: /etc/passwd and /etc/group
 
 
 class Docker:
@@ -138,6 +141,33 @@ class Docker:
         if status != 201 or not isinstance(value, dict) or not isinstance(value.get("Id"), str) or not value["Id"]:
             raise ProgonError("docker_error", "docker create failed", {"command": "create", "status": status})
         return value["Id"]
+
+    def read_file(self, cid, path, limit=FILE_LIMIT):
+        """The bytes of the regular file `path` in the container `cid` (created or running), through `docker cp`;
+        None when there is no such file, it is not a regular one (a link, a directory), or it is over `limit` bytes."""
+        completed = self.run(["cp", "%s:%s" % (cid, path), "-"], timeout=60, check=False)
+        if completed.returncode != 0:
+            return None
+        try:
+            with tarfile.open(fileobj=io.BytesIO(completed.stdout), mode="r:") as archive:
+                member = archive.next()
+                if member is None or not member.isfile() or member.size > limit:
+                    return None
+                handle = archive.extractfile(member)
+                return None if handle is None else handle.read()
+        except (tarfile.TarError, OSError):
+            return None
+
+    def write_files(self, cid, directory, files):
+        """Write `files` ({name: bytes}) into `directory` of the container `cid` (created or running), each a regular
+        file of root's with mode 0644, through `docker cp`: into the container's own layer, its image unchanged."""
+        buffer = io.BytesIO()
+        with tarfile.open(fileobj=buffer, mode="w:") as archive:
+            for name, data in sorted(files.items()):
+                info = tarfile.TarInfo(name)
+                info.size, info.mode, info.uid, info.gid = len(data), 0o644, 0, 0
+                archive.addfile(info, io.BytesIO(data))
+        self.run(["cp", "-", "%s:%s" % (cid, directory)], timeout=60, input_bytes=buffer.getvalue())
 
     def start(self, cid):
         self.run(["start", cid], timeout=60)

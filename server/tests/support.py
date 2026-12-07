@@ -79,6 +79,11 @@ class FakeDocker:
         self.builds = []  # (tag, dockerfile, labels) of every `docker build`
         self.build_stderr = None  # stderr of a failing `docker build`; None: builds succeed
         self.removed_by_id = []  # ids of every `docker image rm <id>`
+        # the files of the image every container is created with (path -> bytes; absent: not a file there)
+        self.image_files = {"/etc/passwd": b"root:x:0:0:root:/root:/bin/sh\nnode:x:1000:1000::/home/node:/bin/sh\n",
+                            "/etc/group": b"root:x:0:\nnode:x:1000:\n"}
+        self.files = {}  # container id -> {path: bytes}, as `docker cp` reads and writes them
+        self.copy_error = None  # set: a `docker cp` into a container fails with it
 
     # images
     def image_inspect(self, ref):
@@ -173,6 +178,15 @@ class FakeDocker:
         }
         return cid
 
+    def read_file(self, cid, path):
+        return self.files.get(cid, {}).get(path)
+
+    def write_files(self, cid, directory, files):
+        if self.copy_error is not None:
+            raise ProgonError("docker_error", "docker cp failed", {"command": "cp", "stderr": self.copy_error})
+        for name, data in files.items():
+            self.files.setdefault(cid, {})["%s/%s" % (directory, name)] = data
+
     def create_container(self, args):
         self.created.append(list(args))
         options = {}
@@ -196,6 +210,7 @@ class FakeDocker:
         cid = self.add_container(options["--name"], labels, float(options.get("--cpus", "1")), memory_mib,
                                  status="created")
         self.containers[cid]["Config"]["Env"] = env
+        self.files[cid] = dict(self.image_files)
         if options.get("--network", "none") != "none":
             self.containers[cid]["NetworkSettings"] = {
                 "Networks": {options["--network"]: {"IPAddress": "10.211.0.%d" % (len(self.containers) + 1)}}}

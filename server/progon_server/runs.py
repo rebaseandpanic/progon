@@ -716,6 +716,7 @@ def start(ctx, gid, token, text):
             grant["containers"].append(cid)
         grant["run_container"] = cid
         grants.record(ctx, grant, "container_created", cid[:12])
+        _add_runner_user(ctx, grant, cid)
         store.write_grant(ctx.root, grant)
         ctx.docker.start(cid)
         info = ctx.docker.inspect_container(cid) or {}
@@ -850,6 +851,50 @@ def _run_container_info(ctx, grant):
     if found.get(grants.LABEL_GRANT) != grant["grant_id"] or found.get(grants.LABEL_OWNER) != grant["owner"]:
         raise ProgonError("ownership_mismatch", "run container name is taken by a foreign container", {"name": name})
     return info
+
+
+RUNNER_USER = "progon"  # the name of the runner's entry in the run container's passwd and group, when it is free
+
+
+def runner_entries(passwd, group, uid, gid):
+    """{name: new bytes} of the run container's /etc/passwd and /etc/group (their bytes, None: not a file there) with
+    an entry of the runner's uid and gid where the image has none: a tool that asks who the user is (getpwuid, Node's
+    os.userInfo()) gets an answer, whatever uid the runner has on this host. The image's entries are kept as they are;
+    an id the image already has an entry of is left as it is."""
+    changed = {}
+    for name, data, wanted, entry in (
+            ("passwd", passwd, uid, lambda user: b"%s:x:%d:%d:progon runner:%s:/bin/sh\n"
+                                                  % (user, uid, gid, HOME_IN_CONTAINER.encode())),
+            ("group", group, gid, lambda user: b"%s:x:%d:\n" % (user, gid))):
+        if data is None:
+            continue
+        rows = [line.split(b":") for line in data.splitlines()]
+        if any(len(row) > 2 and row[2] == str(wanted).encode() for row in rows):
+            continue
+        names = {row[0] for row in rows}
+        user = RUNNER_USER.encode()
+        if user in names:
+            user = b"%s-%d" % (user, wanted)
+        if user in names:
+            continue  # both names taken: the image's file is left as it is
+        changed[name] = data + (b"" if not data or data.endswith(b"\n") else b"\n") + entry(user)
+    return changed
+
+
+def _add_runner_user(ctx, grant, cid):
+    """The runner's passwd and group entries in the created run container (runner_entries), before it starts; an
+    image without the files, or a copy that fails, leaves the container as the image made it (an event says so)."""
+    try:
+        passwd = ctx.docker.read_file(cid, "/etc/passwd")
+        group = ctx.docker.read_file(cid, "/etc/group")
+        changed = runner_entries(passwd, group, ctx.config.runner_uid, ctx.config.runner_gid)
+        if changed:
+            ctx.docker.write_files(cid, "/etc", changed)
+            grants.record(ctx, grant, "runner_user", ",".join(sorted(changed)))
+        elif passwd is None:
+            grants.record(ctx, grant, "runner_user_skipped", "no /etc/passwd in the image")
+    except ProgonError as exc:
+        grants.record(ctx, grant, "runner_user_skipped", exc.code)
 
 
 def container_arguments(ctx, grant, spec, image_info, tools, buildkit_address=None):

@@ -36,6 +36,46 @@ class AbsentObjectTest(unittest.TestCase):
         self.assertEqual(caught.exception.code, "docker_error")
 
 
+class CopyTest(unittest.TestCase):
+    """A file of a container read and written through `docker cp`'s tar stream (progon-128)."""
+
+    @staticmethod
+    def tar(*members):
+        import io
+        import tarfile
+        buffer = io.BytesIO()
+        with tarfile.open(fileobj=buffer, mode="w:") as archive:
+            for info, data in members:
+                archive.addfile(info, None if data is None else io.BytesIO(data))
+        return buffer.getvalue()
+
+    def test_a_regular_file_is_its_bytes_anything_else_is_none(self):
+        import tarfile
+        regular = tarfile.TarInfo("passwd")
+        regular.size = 5
+        link = tarfile.TarInfo("passwd")
+        link.type, link.linkname = tarfile.SYMTYPE, "../usr/passwd"
+        for reply, expected in ((completed(0, stdout=self.tar((regular, b"root\n"))), b"root\n"),
+                                (completed(0, stdout=self.tar((link, None))), None),
+                                (completed(0, stdout=b"not a tar"), None),
+                                (completed(1, b"Error response from daemon: Could not find the file"), None)):
+            with self.subTest(expected=expected), mock.patch("subprocess.run", return_value=reply) as run:
+                self.assertEqual(Docker().read_file("c1", "/etc/passwd"), expected)
+                self.assertEqual(run.call_args.args[0], ["docker", "cp", "c1:/etc/passwd", "-"])
+        with mock.patch("subprocess.run", return_value=completed(0, stdout=self.tar((regular, b"root\n")))):
+            self.assertIsNone(Docker().read_file("c1", "/etc/passwd", limit=4))
+
+    def test_files_are_written_as_root_s_with_mode_0644_into_the_directory(self):
+        import io
+        import tarfile
+        with mock.patch("subprocess.run", return_value=completed(0)) as run:
+            Docker().write_files("c1", "/etc", {"passwd": b"a\n", "group": b"b\n"})
+        self.assertEqual(run.call_args.args[0], ["docker", "cp", "-", "c1:/etc"])
+        with tarfile.open(fileobj=io.BytesIO(run.call_args.kwargs["input"]), mode="r:") as archive:
+            members = {m.name: (m.mode, m.uid, m.gid, archive.extractfile(m).read()) for m in archive.getmembers()}
+        self.assertEqual(members, {"group": (0o644, 0, 0, b"b\n"), "passwd": (0o644, 0, 0, b"a\n")})
+
+
 class ImageRemovalTest(unittest.TestCase):
     def test_an_image_or_a_tag_is_removed_unforced_and_without_its_parents(self):
         # Forced, the daemon would take every reference of the image; without --no-prune also its untagged parents,

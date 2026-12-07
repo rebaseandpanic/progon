@@ -241,6 +241,10 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ## Server
 
+### Unreleased
+
+- Fixed: the run container's `/etc/passwd` and `/etc/group` get an entry of the runner's uid and gid where the image has none (added in the container's own layer before it starts; the image is not changed), so a tool that asks who the user is (Node's `os.userInfo()`, getpwuid) no longer fails with `ENOENT` on a VM whose runner uid is not one the image knows (server/docs/protocol.md §3) (progon-128)
+
 ### 0.11.0 - 2026-12-05
 
 - Added: `run_network_ipv6` in `server.toml` (default false): grant networks are created with `--ipv6` (a ULA subnet of the daemon's, NAT66 egress) on a host with an IPv6 default route, the run container gets `PROGON_NETWORK_IPV6=1`, and `acquire` names the feature `network_ipv6`; on a host without the route the key changes nothing and `status` answers `network_ipv6: "unavailable"` (server/docs/install.md §3) (progon-69)
