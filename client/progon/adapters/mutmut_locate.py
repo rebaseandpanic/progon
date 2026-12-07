@@ -6,8 +6,9 @@ JSON, one entry for every measured mutant (every status but not checked); a muta
 file, no line, and its reason under "unlocated". Problems go to stderr, one line each.
 
 Usage while mutmut runs: python3 mutmut_locate.py --live <file>
-Adds to <file> (the same JSON, kept whole: written aside, then renamed over it) the entry of every survived, untested
-or timed-out mutant mutmut's per-file data gives an exit code of so far and <file> has no entry of yet. The runner
+Adds to <file> (the same JSON, kept whole: written aside, then renamed over it, every few entries) the entry of every
+survived, untested or timed-out mutant mutmut's per-file data gives an exit code of so far and <file> has no whole
+entry of yet (a line and a diff: a lookup that failed is tried again), with its exit code as "code". The runner
 calls it every LIVE_SECONDS during `mutmut run` and once more when a stop ends the run: a run stopped before `mutmut
 results` (its timeout, a cancel) keeps the place and the diff of the undetected mutants measured until then.
 
@@ -82,15 +83,20 @@ def mutant_data(directory):
         source = meta.relative_to(directory).as_posix()[:-len(".meta")]
         try:
             document = json.loads(meta.read_text(encoding="utf-8"))
+            if not isinstance(document, dict):
+                raise ValueError("not mutmut's data (not a JSON object)")
             spans = document.get("source_span_by_key") or {}
             found = document.get("exit_code_by_key") or {}
-            for name in found:
-                span = spans.get(name)
-                data[name] = (source, span if isinstance(span, list) and span and isinstance(span[0], int)
-                              else None)
-                codes[name] = found[name]
-        except (OSError, ValueError, AttributeError) as exc:
+            if not isinstance(spans, dict) or not isinstance(found, dict):
+                # a .meta of the project's own that mutmut copied into its directory: none of its mutants
+                raise ValueError("not mutmut's data (its exit codes or spans are not a mapping)")
+        except (OSError, ValueError) as exc:
             problems.append("%s: %s: %s" % (meta, type(exc).__name__, exc))
+            continue
+        for name, code in found.items():
+            span = spans.get(name)
+            data[name] = (source, span if isinstance(span, list) and span and isinstance(span[0], int) else None)
+            codes[name] = code
     return data, codes, problems
 
 
@@ -247,9 +253,26 @@ def main(results):
     json.dump(located, sys.stdout, indent=1, sort_keys=True)
 
 
+LIVE_BATCH = 8  # entries a --live call places between two writes of its file: a stop cutting the call loses few
+
+
+def whole_entry(entry):
+    """An entry of the --live file that has all a finished run gives an undetected mutant: its line and its diff."""
+    return isinstance(entry, dict) and "line" in entry and "diff" in entry and "unlocated" not in entry
+
+
+def better(new, old):
+    """Whether the entry `new` places a mutant better than `old` (a lookup that failed before may succeed now)."""
+    def rank(entry):
+        return (whole_entry(entry), "diff" in entry, "line" in entry) if isinstance(entry, dict) else (False,) * 3
+    return rank(new) > rank(old)
+
+
 def live(out):
     """The `--live` call (the module's text): the entries of the undetected mutants measured since the last call
-    added to `out`. An `out` that is not whole JSON of entries (none yet) is begun again."""
+    added to `out`, and those whose line or diff a call before could not have tried again. An entry also keeps the
+    mutant's exit code (`code`), which tells its status where the .meta it came from is lost to the run's end. `out`
+    is written every LIVE_BATCH entries; one that is not whole JSON of entries (none yet) is begun again."""
     path = Path(out)
     try:
         known = json.loads(path.read_text(encoding="utf-8"))
@@ -260,12 +283,20 @@ def live(out):
     data, codes, problems = mutant_data(mutants_dir())
     statuses = {name: UNDETECTED_CODES[code] for name, code in codes.items()
                 if isinstance(code, int) and not isinstance(code, bool) and code in UNDETECTED_CODES
-                and name not in known}
-    if statuses:
-        known.update(locate(statuses, data, problems))
-        part = path.with_name(path.name + ".part")
-        part.write_text(json.dumps(known, indent=1, sort_keys=True), encoding="utf-8")
-        os.replace(part, path)
+                and not whole_entry(known.get(name))}
+    names = sorted(statuses)
+    for start in range(0, len(names), LIVE_BATCH):
+        batch = {name: statuses[name] for name in names[start:start + LIVE_BATCH]}
+        changed = False
+        for name, entry in locate(batch, data, problems).items():
+            entry["code"] = codes[name]
+            if name not in known or better(entry, known[name]):
+                known[name] = entry
+                changed = True
+        if changed:
+            part = path.with_name(path.name + ".part")
+            part.write_text(json.dumps(known, indent=1, sort_keys=True), encoding="utf-8")
+            os.replace(part, path)
     for problem in problems:
         print(problem, file=sys.stderr)
 

@@ -307,7 +307,8 @@ class MutmutAdapter(MutationAdapter):
         return [
             'if [ -f "$W/mutmut_locate.py" ] && [ "$(cat "%s/%s" 2>/dev/null)" = enabled ]; then' % (report,
                                                                                                   CHANNEL_FILE),
-            "  cd %s && %s" % (quote([ctx.workdir]), _live_call(profile, report)),
+            # the PATH of the test fragment, where the configured python or `mutmut show` may be found
+            '  (export PATH="$HOME/.local/bin:$PATH"; cd %s && %s)' % (quote([ctx.workdir]), _live_call(profile, report)),
             "fi",
         ]
 
@@ -537,9 +538,11 @@ def apply_place(mutant, info):
     if not isinstance(info, dict):
         return
     line = info.get("line")
-    if not mutant["location"]["start"]["line"] and isinstance(line, int) and not isinstance(line, bool) and line > 0:
-        mutant["location"]["start"]["line"] = line
-        if isinstance(info.get("source"), str):
+    if isinstance(line, int) and not isinstance(line, bool) and line > 0 and info.get("file") == mutant["file"]:
+        if not mutant["location"]["start"]["line"]:
+            mutant["location"]["start"]["line"] = line
+        # the source line of the line the mutant has, the .meta's (mutmut 3.9) or the helper's, as a finished run
+        if mutant["location"]["start"]["line"] == line and isinstance(info.get("source"), str):
             mutant["sourceLine"] = info["source"]
     if isinstance(info.get("replacement"), str):
         mutant["replacement"] = info["replacement"]
@@ -598,7 +601,7 @@ def read_meta(report_dir, export, selection):
                             "export of mutmut's .meta was cut")
     targets = (selection or {}).get("targets") or []
     problems, mutants, whole, unbound = [], [], True, False
-    seen, clash = {}, {}
+    seen, clash, lost = {}, {}, set()
     root = Path(export.root)
     sources, under, unknown = own_data(report_dir, export)
     why = export.incomplete_reason()
@@ -627,6 +630,7 @@ def read_meta(report_dir, export, selection):
             # a file mutmut was rewriting (it does not write it atomically): its mutants are not known
             problems.append("%s: %s" % (relative, exc))
             whole = False
+            lost.add(source)
             continue
         spans = document.get("source_span_by_key") if isinstance(document.get("source_span_by_key"), dict) else {}
         for key, code in sorted(codes.items()):
@@ -637,6 +641,20 @@ def read_meta(report_dir, export, selection):
                 continue
             span = spans.get(key)
             seen[key] = (code, source, span[0] if isinstance(span, list) and span and isinstance(span[0], int) else 0)
+    # A diff is taken on the VM from mutants/, which does not outlive the run: after `mutmut results` (located.json,
+    # whole when a results.txt was cut after it), else while mutmut ran (the --live file, its undetected mutants).
+    located, located_state, live = read_places(report_dir, export)
+    recovered = set()
+    if live:
+        # an undetected mutant the --live file took of a .meta that is lost to the run's end (cut while mutmut
+        # rewrote it): its result as mutmut gave it then
+        for key, info in sorted(located.items()):
+            code = info.get("code") if isinstance(info, dict) else None
+            if code is not None and key not in seen and info.get("file") in lost and isinstance(code, int) \
+                    and not isinstance(code, bool) \
+                    and EXIT_STATUSES.get(code) in UNDETECTED:
+                seen[key] = (code, info["file"], 0)
+                recovered.add(key)
     for key, (code, source, line) in seen.items():
         if targets and not _selected(key, targets):
             continue  # outside the run's names: not selected
@@ -653,7 +671,9 @@ def read_meta(report_dir, export, selection):
             mutant["statusReason"] = "mutmut wrote no result of it before the run ended"
         else:
             mapped = EXIT_STATUSES.get(code, "RuntimeError") if isinstance(code, int) else "RuntimeError"
-            mutant = model.new_mutant(key, source, "mutmut", mapped, line, status_reason="mutmut exit code %s" % code)
+            mutant = model.new_mutant(key, source, "mutmut", mapped, line, status_reason="mutmut exit code %s" % code
+                                      + (" (taken while mutmut ran: its .meta did not outlive the run whole)"
+                                         if key in recovered else ""))
             if code in SIGNAL_CODES:
                 unbound = bind_signal(mutant, code) or unbound
         mutants.append(mutant)
@@ -671,9 +691,6 @@ def read_meta(report_dir, export, selection):
     if unknown:
         notes.append("mutmut: which .meta under mutants/ are mutmut's own is not known (%s): every one was read, "
                      "a .meta the project's tests keep and mutmut copied there included" % unknown)
-    # A diff is taken on the VM from mutants/, which does not outlive the run: after `mutmut results` (located.json,
-    # whole when a results.txt was cut after it), else while mutmut ran (the --live file, its undetected mutants).
-    located, located_state, live = read_places(report_dir, export)
     for mutant in mutants:
         apply_place(mutant, located.get(mutant["id"]))
     unlocated = sum(1 for m in mutants if not m["location"]["start"]["line"])

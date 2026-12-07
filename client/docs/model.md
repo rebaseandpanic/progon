@@ -269,8 +269,11 @@ place helper's `located.json`, written after `mutmut results`, whichever of `res
 the statuses. When it is missing (the run ended before it: its timeout, a cancel, a death), cut, or changed while it
 was read, they come from `located-live.json`, where the helper adds the place, the source line and the diff of every
 undetected mutant while mutmut runs (every 60 s) and once more when a stop ends the run: such a mutant has its line,
-`sourceLine`, `replacement`, `diff` and fingerprint as in a finished run. An undetected mutant measured after the
-last of those has no `diff`, and a note of the mutation part says how many lack one and why. `progon show <run> --survived`
+`sourceLine`, `replacement`, `diff` and fingerprint as in a finished run (a lookup that failed is tried again at the
+next take). The file keeps each mutant's exit code too: one whose `.meta` the stop cut while mutmut rewrote it is
+still listed with its status from there (`statusReason` says it was taken while mutmut ran), and the data is
+`partial`. An undetected mutant measured after the last of those has no `diff`, and a note of the mutation part says
+how many lack one and why. `progon show <run> --survived`
 and `--timeouts` print, under a mutant whose one line
 (`source -> replacement`) does not say all of the change, the lines the diff removes and adds (each hunk's body by its
 header's counts; at most 8, then how many more); in these text views the mutant's line, its replacement and the diff's lines have their control characters and line separators escaped (`\x1b`, `\u2028`), `--json` keeps them as they are and has the whole `diff`.
