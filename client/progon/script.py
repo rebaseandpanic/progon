@@ -134,6 +134,10 @@ PROGON_TOOL = [
     '    if [ "$1" = Z ]; then shift 49; progon_tool_raw=$1; break; fi',
     "    sleep 0.5",
     "  done",
+    # the memory reading when the tool's process has ended: a kill after it (collection, a helper) is no kill of the
+    # tool's (memory.kills_after_tool). Written beside the monitor, not through progon_mem_line: progon_tool may run in
+    # a subshell (a pipeline), where the monitor is no child to stop and wait for; each line is one append.
+    '  if [ "$progon_mem_on" = 1 ] && progon_mem_read; then progon_mem_write tool "$progon_tool_phase" end; fi',
     '  kill "$progon_tool_holder" 2>/dev/null',
     '  wait "$progon_tool_holder" 2>/dev/null',
     '  rm -f "$progon_tool_sf.pid" "$progon_tool_sf.go"',
@@ -157,8 +161,9 @@ PROGON_TOOL = [
 # line is `cgroup<TAB>v2`, or `cgroup<TAB>none` and nothing more when the cgroup's memory.peak, memory.max or
 # memory.events cannot be read. Then lines `<label...><TAB>epoch<TAB>peak<TAB>max<TAB>oom_kill<TAB>oom`: `periodic`
 # from the monitor, only when a value changed since its last line; `phase<TAB><stage><TAB>begin|end` at the stage
-# boundaries; `final`, once every other process of the runner was stopped (the monitor killed and waited for first),
-# after which nothing is written.
+# boundaries; `tool<TAB><phase><TAB>end` when the mutation tool's process of that phase has ended (progon_tool);
+# `final`, once every other process of the runner was stopped (the monitor killed and waited for first), after which
+# nothing is written.
 MEMORY_LINES = [
     "progon_mem_on=0",
     "progon_mem_pid=",

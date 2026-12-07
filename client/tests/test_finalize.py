@@ -516,7 +516,9 @@ class FinalizeTest(unittest.TestCase):
         # highest oom_score_adj), and Docker marks the container OOM-killed: with the runner's final reading, every kill
         # in the test stage, the tool's own exit, the results whole and complete, and no other container of the grant
         # OOM-killed, the tool's results are the run's. Without any of them: infrastructure.
-        begin, end = "phase\ttest\tbegin\t1\t100\t4000\t0\t0\n", "phase\ttest\tend\t2\t4000\t4000\t1\t1\n"
+        # the tool's own end (`tool main end`) after the kill: every kill fell while it ran
+        begin = "phase\ttest\tbegin\t1\t100\t4000\t0\t0\n"
+        end = "tool\tmain\tend\t2\t4000\t4000\t1\t1\nphase\ttest\tend\t2\t4000\t4000\t1\t1\n"
         final = "final\t3\t4000\t4000\t1\t1\n"
         lived, exited = begin + end + final, "main\texit\t0\t1700000009\n"
         cases = (  # name, journal, tool status, outcome fields, extra results lines, infrastructure
@@ -524,7 +526,13 @@ class FinalizeTest(unittest.TestCase):
             ("the server counts the runner alone", lived, exited, {"oom_total": 1, "last_oom": "run"}, "", False),
             ("no final reading: the runner was killed", begin + end, exited, {}, "", True),
             ("a kill before the test stage too", "phase\ttest\tbegin\t1\t100\t4000\t1\t1\n"
-             "phase\ttest\tend\t2\t4000\t4000\t2\t2\nfinal\t3\t4000\t4000\t2\t2\n", exited, {}, "", True),
+             "tool\tmain\tend\t2\t4000\t4000\t2\t2\nphase\ttest\tend\t2\t4000\t4000\t2\t2\nfinal\t3\t4000\t4000\t2\t2\n",
+             exited, {}, "", True),
+            # the kill came after the tool's process ended: collection (mutmut results, a helper) was killed
+            ("a kill after the tool ended", begin + "tool\tmain\tend\t2\t4000\t4000\t0\t0\n"
+             "phase\ttest\tend\t2\t4000\t4000\t1\t1\n" + final, exited, {}, "", True),
+            ("no reading of the tool's end", begin + "phase\ttest\tend\t2\t4000\t4000\t1\t1\n" + final, exited, {},
+             "", True),
             ("the results did not come whole", lived, exited, {"results_whole": False}, "", True),
             ("the tool's own process killed by a signal", lived, "main\tsignal\t9\t1700000009\n", {}, "", True),
             ("a wrapper passed on the tool's SIGKILL as 137", lived, "main\texit\t137\t1700000009\n", {}, "", True),
@@ -594,6 +602,7 @@ class FinalizeTest(unittest.TestCase):
                 self.stages(("test", "start", "", "1"), ("test", "done", tool_exit, "5"))
                 (progon / "test-exit.status").write_text("main\texit\t%s\t1700000009\n" % tool_exit)
                 (progon / "memory.tsv").write_text("cgroup\tv2\nphase\ttest\tbegin\t1\t100\t4000\t0\t0\n"
+                                                   "tool\tmain\tend\t2\t4000\t4000\t1\t1\n"
                                                    "phase\ttest\tend\t2\t4000\t4000\t1\t1\nfinal\t3\t4000\t4000\t1\t1\n")
                 adapter = Bound()
                 adapter.unlisted, adapter.marked, adapter.reason, adapter.lost = unlisted, marked, reason, lost
@@ -606,6 +615,33 @@ class FinalizeTest(unittest.TestCase):
                 self.assertEqual(any(s["name"] == "test" and s["status"] == "fail" and not s.get("oom_killed")
                                      for s in report["stages"]),
                                  tool_exit == "1" and infrastructure)
+
+    def test_a_tool_a_signal_ended_fails_its_stage_whatever_mutants_died_before(self):
+        # A coordinator that wrote a whole report with one bound victim, then was killed (no OOM): the tool did not
+        # finish, the test stage fails as for any tool that stopped short.
+        class Bound(MutationAdapter):
+            name = "fake"
+            default_install = ""
+
+            def collect(self, report_dir, options, selection, export=None):
+                died = model.new_mutant("d", "a.py", "M", "Pending", 2, pending_reason="signal")
+                return [], [], model.new_mutation("fake", [model.new_mutant("k", "a.py", "M", "Killed", 1), died],
+                                                  model.COMPLETE, "final", plan_size=2)
+
+        progon = self.run_dir / "results" / "progon"
+        for status, failed in (("main\texit\t1\t1700000009\n", False), ("main\tsignal\t15\t1700000009\n", True)):
+            with self.subTest(status=status.split("\t")[1]):
+                self.summary(container_exit=1, results_whole=True)
+                self.stages(("test", "start", "", "1"), ("test", "done", "1" if not failed else "143", "5"))
+                (progon / "test-exit.status").write_text(status)
+                report = model.new_report({"run_id": "demo-mutation-1", "project": "demo", "kind": "mutation",
+                                           "seconds": 5})
+                _finalize(report, self.run_dir, PLAN, Bound(), self.outcome, False, None, None)
+                stage = [s for s in report["stages"] if s["name"] == "test" and s["status"] == "fail"]
+                self.assertEqual(bool(stage), failed)
+                if failed:
+                    self.assertIn("with 1 mutant(s) whose tests died", stage[0]["reason"])
+                    self.assertEqual(verdict(report)[0], EXIT_INFRASTRUCTURE)
 
     def mutmut_run(self, exit_code, extra_results="", cancelled=False):
         from progon.adapters.mutmut import MutmutAdapter

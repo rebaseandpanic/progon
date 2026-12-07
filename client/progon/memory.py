@@ -29,7 +29,8 @@ def _readings(lines):
         except ValueError:
             continue
         if label == ["periodic"] or label == ["final"] or (len(label) == 3 and label[0] == "phase"
-                                                         and label[2] in ("begin", "end")):
+                                                         and label[2] in ("begin", "end")) \
+                or (len(label) == 3 and label[0] == "tool" and label[2] == "end"):
             rows.append((label, peak, limit, kills))
     return rows
 
@@ -61,6 +62,23 @@ def read(results):
     # the runner died before its final reading: the last one it wrote, no count of the processes killed
     last = rows[-1]
     return model.new_runner_memory("last_known", peak=last[1], limit=last[2], oom_kills_test=kills_test)
+
+
+def kills_after_tool(results, phase="main"):
+    """How many OOM kills the runner's cgroup counted after the mutation tool's process of `phase` ended (its last
+    `tool <phase> end` reading against the `final` one), or None without both readings."""
+    try:
+        lines = (Path(results) / JOURNAL).read_text(errors="replace").splitlines()
+    except OSError:
+        return None
+    if not lines or lines[0] != "cgroup\tv2":
+        return None
+    rows = _readings(lines[1:])
+    ended = [row for row in rows if row[0] == ["tool", phase, "end"]]
+    final = next((row for row in rows if row[0] == ["final"]), None)
+    if not ended or final is None:
+        return None
+    return final[3] - ended[-1][3]
 
 
 def unbound_oom(runner_memory, mutation):

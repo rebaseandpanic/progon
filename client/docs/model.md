@@ -525,8 +525,11 @@ the server's `oom_killed_total`, read in the last diagnostics, counts none but
 the runner; a run with the broker from a server without the count does not
 qualify); the runner's memory journal ends with the final reading
 (`runner_memory.state` `final`: it reached its end); every kill fell in the test
-stage (`oom_kills` equals `oom_kills_test`), which ended; the tool's own process
-exited (no signal ended it, an exit code of 128 or less); the results came whole;
+stage (`oom_kills` equals `oom_kills_test`), which ended, and before the tool's
+own process ended (its `tool main end` reading counts them all: a kill after it, of
+`mutmut results` or a helper of the collection, is no kill of the tool's); the
+tool's own process exited (no signal ended it, an exit code of 128 or less); the
+results came whole;
 and the mutation result is complete but for the mutants `Pending` with
 `pendingReason` `signal` or `memory` (no other mutant Pending, none unlisted, no
 record unreadable; an adapter's `partial` without `incomplete_reason` is read from
@@ -534,7 +537,8 @@ these fields). A mutant whose tests died keeps the tool's result, or stays `Pend
 where the adapter binds the kill to it: not measured, it makes the run
 `NOT GREEN (incomplete mutants)`, or `NOT GREEN (no mutant measured)` when no other
 mutant was measured, exit 1. A tool that then exits non-zero (StrykerJS's break
-threshold) fails no stage for it: only a mutant the tool did not run does.
+threshold) fails no stage for it: only a mutant the tool did not run, or a tool a
+signal ended, does.
 Without the broker the runner is the only container: a last diagnostics read that
 failed does not count against it, only a count read that names another. The kills stay in `runner_memory` and the
 summary's memory line with its advice. The adjustment is a preference of the kernel's choice, not a
@@ -567,8 +571,8 @@ readiness wait `fixture <name>: waiting for ready, <elapsed>/<limit> s, last:
 
 From its start to its end, the runner keeps a journal of its memory in `/work/results/progon/memory.tsv`, read
 from its own cgroup v2 (`memory.peak`, `memory.max`, `memory.events`: the container's, every stage of it). The file
-is only appended to, a whole line at a time, by one writer at a time (the monitor pauses while a stage line is
-written), so its lines are in the order of their readings; tab-separated:
+is only appended to, a whole line at a time (the monitor pauses while a stage line is written; a `tool` line is
+one append beside it), so its lines are in the order of their readings; tab-separated:
 
 - the first line `cgroup v2`, or `cgroup none` and nothing more when those files cannot be read (cgroup v1, an
   older kernel without `memory.peak`) or the mount is not the runner's own cgroup (`/proc/self/cgroup` other than
@@ -577,6 +581,8 @@ written), so its lines are in the order of their readings; tab-separated:
 - `periodic <epoch> <peak> <max> <oom_kill> <oom>` every 2 s while a value changed since the monitor's last line;
 - `phase <stage> begin|end <epoch> <peak> <max> <oom_kill> <oom>` when a stage begins and ends (the test stage
   and the baseline end when the tests are done);
+- `tool <phase> end <epoch> <peak> <max> <oom_kill> <oom>` when a mutation tool's process of that phase
+  (`main`, Cosmic Ray's `baseline`) has ended;
 - `final <epoch> <peak> <max> <oom_kill> <oom>`, once, as the runner exits (at the end of the script, when a stage
   fails, when a stop — `docker stop`, a cancel, the timeout — ends it): after its processes were stopped and its
   fixtures removed; nothing follows it.

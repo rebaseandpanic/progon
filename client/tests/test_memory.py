@@ -195,5 +195,29 @@ class MonitorStopTest(unittest.TestCase):
         self.assertTrue(final[1].isdigit())
 
 
+
+class KillsAfterToolTest(unittest.TestCase):
+    """memory.kills_after_tool: the kills the cgroup counted after the tool's process ended."""
+
+    def test_kills_after_the_tool_s_end(self):
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        (directory / "progon").mkdir()
+        path = directory / "progon" / "memory.tsv"
+        head = "cgroup\tv2\nphase\ttest\tbegin\t1\t100\t4000\t0\t0\n"
+        cases = (  # journal after the header -> kills after the tool ended
+            ("tool\tmain\tend\t2\t4000\t4000\t1\t1\nfinal\t3\t4000\t4000\t1\t1\n", 0),
+            ("tool\tmain\tend\t2\t4000\t4000\t0\t0\nfinal\t3\t4000\t4000\t2\t2\n", 2),
+            ("tool\tbaseline\tend\t2\t4000\t4000\t0\t0\nfinal\t3\t4000\t4000\t1\t1\n", None),
+            ("tool\tmain\tend\t2\t4000\t4000\t0\t0\n", None),  # no final reading
+            ("final\t3\t4000\t4000\t1\t1\n", None))
+        for rows, expected in cases:
+            with self.subTest(rows=rows):
+                path.write_text(head + rows)
+                self.assertEqual(memory.kills_after_tool(directory), expected)
+        path.write_text("cgroup\tnone\n")
+        self.assertIsNone(memory.kills_after_tool(directory))
+
+
 if __name__ == "__main__":
     unittest.main()

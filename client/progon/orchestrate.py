@@ -1244,12 +1244,19 @@ def _finalize_results(report, run_dir, plan, adapter, outcome, cancelled, activi
                 # The tool stopped with mutants it never ran and no failed test says why (its initial test run
                 # failing is a test failure, exit 1): the run is cut short, not measured (an OOM, a crash). A
                 # mutant whose tests the adapter's evidence shows died (Pending, `signal` or `memory`) was run: a
-                # result whole but for those is the tool's own (StrykerJS exits 1 for its break threshold).
-                pending = sum(1 for m in mutation["mutants"] if m["status"] == "Pending")
-                if pending and not _complete_but_killed_tests(mutation):
+                # result whole but for those, of a tool that exited by itself, is the tool's own (StrykerJS exits 1
+                # for its break threshold); a tool a signal ended did not finish.
+                pending = [m for m in mutation["mutants"] if m["status"] == "Pending"]
+                if pending and not (_tool_exited(death.read_tool_status(results / "progon"))
+                                    and _complete_but_killed_tests(mutation)):
+                    not_run = sum(1 for m in pending if m.get("pendingReason") not in KILLED_TESTS)
+                    why = ("with %d mutant(s) not run" % not_run if not_run else
+                           "with its data not whole (%s)" % mutation["incomplete_reason"]
+                           if mutation.get("incomplete_reason") else
+                           "with %d mutant(s) whose tests died" % len(pending))
                     stages.append(model.new_stage(
-                        "test", "fail", ("the tool exited %s with %d mutant(s) not run: %s"
-                                         % (test_exit, pending, _error_line(log) or "no output"))[:REASON_MAX], log))
+                        "test", "fail", ("the tool exited %s %s: %s"
+                                         % (test_exit, why, _error_line(log) or "no output"))[:REASON_MAX], log))
         else:
             counted_failures = [t for t in tests if model.is_counted(t) and t["status"] == model.FAILED]
             explained = any(s["status"] == "fail" and s["name"] == "test" for s in extra_stages)
@@ -1386,7 +1393,9 @@ def _tool_oom_only(report, results, runner_stages, outcome):
     mutation = report.get("mutation")
     if mutation is None:
         return False
+    # every kill while the tool ran: one after its end killed the collection (mutmut results, a helper)
     return (runner_memory.get("state") == "final" and kills > 0 and kills == (runner_memory.get("oom_kills_test") or 0)
+            and memory.kills_after_tool(results) == 0
             and runner_stages.get("test", {}).get("status") == "done" and bool(outcome.get("results_whole"))
             and _tool_exited(tool_status) and _complete_but_killed_tests(mutation))
 
