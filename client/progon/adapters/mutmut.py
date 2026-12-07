@@ -76,7 +76,7 @@ import functools
 import json
 import posixpath
 import re
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from .. import model
 from . import place
@@ -234,7 +234,12 @@ class MutmutAdapter(MutationAdapter):
             # mutmut filters its mutants once against all the patterns of a run: each pattern also gives the
             # functions it takes with their lines, and a run (or a part) weighs each of them once
             # (estimate.work_of).
-            functions, unread = function_lines(targets_module.under_workdir(files, profile))
+            # Only the files mutmut's own config has it mutate count: a file it leaves out has no mutant.
+            local = targets_module.under_workdir(files, profile)
+            mutated = mutated_files(local, profile.workdir)
+            if mutated is None:
+                return [(pattern, None) for pattern in dict.fromkeys(selection["targets"])]
+            functions, unread = function_lines({name: path for name, path in local.items() if name in mutated})
             units = []
             for pattern in dict.fromkeys(selection["targets"]):
                 taken = {name for name in functions if pattern_takes(pattern, name)} if countable(pattern) else set()
@@ -1188,6 +1193,103 @@ def process_isolation(workdir):
     except (configparser.Error, UnicodeDecodeError):
         return None
     return value.strip().strip("\"'") if value else None
+
+
+class _NotKnown(Exception):
+    """What mutmut would read from its config cannot be told (it would fail on it, or reads it from outside workdir)."""
+
+
+def _config_setting(local):
+    """mutmut's config reader (`_config_reader` of mutmut 3.8.1 to 3.10.0) over the snapshot's workdir files `local`
+    ({workdir-relative path: local path}): `[tool.mutmut]` of pyproject.toml when it has that table, else `[mutmut]`
+    of setup.cfg, its lists split at line breaks. Returns setting(key) → the value, or None when not set. _NotKnown
+    when mutmut would fail on a file."""
+    import configparser
+    import tomllib
+    if "pyproject.toml" in local:
+        try:
+            data = tomllib.loads(Path(local["pyproject.toml"]).read_text(encoding="utf-8"))
+            table = data["tool"]["mutmut"]
+        except KeyError:
+            table = None
+        except (OSError, ValueError, TypeError) as exc:
+            raise _NotKnown("pyproject.toml: %s" % exc) from None
+        if table is not None:
+            if not isinstance(table, dict):
+                raise _NotKnown("pyproject.toml: [tool.mutmut] is not a table")
+            return table.get
+    parser = configparser.ConfigParser()
+    try:
+        if "setup.cfg" in local:
+            parser.read_string(Path(local["setup.cfg"]).read_text(encoding="utf-8"))
+
+        def setting(key):
+            if not parser.has_option("mutmut", key):
+                return None
+            value = parser.get("mutmut", key)
+            return [x for x in value.split("\n") if x] if "\n" in value else [value]
+        for key in ("source_paths", "paths_to_mutate", "only_mutate", "do_not_mutate"):
+            setting(key)  # an interpolation mutmut would fail on fails here
+    except (OSError, ValueError, configparser.Error) as exc:
+        raise _NotKnown("setup.cfg: %s" % exc) from None
+    return setting
+
+
+def _paths_setting(setting, key):
+    value = setting(key)
+    if value is None:
+        return []
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+        raise _NotKnown("%s is not a list of paths" % key)
+    return value
+
+
+def _guessed_source_paths(local, workdir):
+    """mutmut's `_guess_source_paths`, in the run directory `/work/repo/<workdir>` (script.REPO): `lib`, `src`, then the
+    directory's own name and its variants, then `<name>.py`."""
+    from ..script import REPO
+    name = posixpath.basename(posixpath.normpath(REPO + "/" + workdir))
+
+    def is_dir(path):
+        return any(other.startswith(path + "/") for other in local)
+
+    for candidate in ("lib", "src", name, name.replace("-", "_"), name.replace(" ", "_"), name.replace("-", ""),
+                      name.replace(" ", "")):
+        if is_dir(candidate):
+            return [candidate]
+    if name + ".py" in local:
+        return [name + ".py"]
+    raise _NotKnown("mutmut finds no source path to mutate")
+
+
+def mutated_files(local, workdir):
+    """The workdir-relative .py files of `local` ({workdir-relative path: local path}) that mutmut 3.8.1 to 3.10.0
+    mutates, as its `walk_mutatable_files` takes them (the runner's mutmut_sources.py asks mutmut itself, after the
+    run's preparation): each of its source paths walked, a file kept when no `only_mutate` glob is set or one takes its
+    path, and no `do_not_mutate` glob does (fnmatch, case-sensitive as on the VM). None when that cannot be told from
+    the snapshot."""
+    try:
+        setting = _config_setting(local)
+        paths = (_paths_setting(setting, "source_paths") or _paths_setting(setting, "paths_to_mutate")
+                 or _guessed_source_paths(local, workdir))
+        only = _paths_setting(setting, "only_mutate")
+        never = _paths_setting(setting, "do_not_mutate")
+    except _NotKnown:
+        return None
+    found = set()
+    for path in paths:
+        clean = str(PurePosixPath(path))
+        if clean.startswith("/") or ".." in clean.split("/"):
+            return None  # files outside workdir: not in what the client can read
+        if clean == ".":
+            found.update(local)
+        elif clean in local:
+            found.add(clean)
+        else:
+            found.update(name for name in local if name.startswith(clean + "/"))
+    return {name for name in found if name.endswith(".py")
+            and (not only or any(fnmatch.fnmatchcase(name, p) for p in only))
+            and not any(fnmatch.fnmatchcase(name, p) for p in never)}
 
 
 def function_lines(local):

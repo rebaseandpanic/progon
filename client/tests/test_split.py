@@ -190,6 +190,53 @@ class OtherAdaptersUnitsTest(unittest.TestCase):
                                                     files)
                 self.assertEqual([unit[:2] for unit in units], [(pattern, weight)])
 
+    def mutmut_weights(self, tree, patterns, workdir="."):
+        prefix = "" if workdir == "." else workdir + "/"
+        files = write_files(temp_dir(self), {prefix + name: text for name, text in tree.items()})
+        units = MutmutAdapter().split_units({"targets": patterns, "since": None}, Profile(workdir), True, None, files)
+        return [unit[:2] for unit in units]
+
+    CORE = "def sign(x):\n    if x > 0:\n        return 1\n    return -1\n"  # 4 lines
+    RETIRED = "def old(x):\n" + "    x += 1\n" * 30 + "    return x\n"  # 32 lines
+
+    def test_mutmut_names_weigh_only_the_files_mutmut_s_config_mutates(self):
+        # mutmut walks its source paths and keeps a .py file that only_mutate takes and do_not_mutate does not: the
+        # functions of the files it leaves out have no mutant, so `pkg.*` and `pkg.core.*` select, and weigh, the same
+        tree = {"src/pkg/__init__.py": "", "src/pkg/core.py": self.CORE, "src/pkg/retired.py": self.RETIRED,
+                "tools/gen.py": self.RETIRED}
+        cases = {
+            "only_mutate (pyproject.toml)": {"pyproject.toml": '[tool.mutmut]\nsource_paths = ["src"]\n'
+                                                               'only_mutate = ["src/pkg/core.py"]\n'},
+            "do_not_mutate (setup.cfg, a list over lines)": {"setup.cfg": "[mutmut]\nsource_paths = src/\n"
+                                                                          "do_not_mutate =\n    *retired*\n"
+                                                                          "    *nothing*\n"},
+            "pyproject.toml without the table: setup.cfg": {
+                "pyproject.toml": "[tool.other]\nx = 1\n",
+                "setup.cfg": "[mutmut]\npaths_to_mutate = ./src/pkg/core.py\n"},
+        }
+        for name, config in cases.items():
+            with self.subTest(config=name):
+                self.assertEqual(self.mutmut_weights(dict(tree, **config), ["pkg.*", "pkg.core.*"]),
+                                 [("pkg.*", 4), ("pkg.core.*", 4)])
+        # without a config: mutmut's guess, `src` here (not tools/)
+        self.assertEqual(self.mutmut_weights(tree, ["pkg.*", "*"]), [("pkg.*", 36), ("*", 36)])
+
+    def test_mutmut_s_guess_follows_the_run_directory_s_name(self):
+        # no lib/ or src/: mutmut takes the directory named like the one it runs in (/work/repo/<workdir>)
+        tree = {"svc/core.py": self.CORE, "scripts/tool.py": self.RETIRED}
+        self.assertEqual(self.mutmut_weights(tree, ["svc.*", "*"], workdir="svc"), [("svc.*", 4), ("*", 4)])
+
+    def test_mutmut_names_are_not_known_when_mutmut_s_files_cannot_be_told(self):
+        tree = {"src/pkg/core.py": self.CORE}
+        for name, config in {"TOML mutmut cannot read": {"pyproject.toml": "[tool.mutmut\n"},
+                             "a path that is no list": {"pyproject.toml": '[tool.mutmut]\nsource_paths = "src"\n'},
+                             "a path outside workdir": {"setup.cfg": "[mutmut]\nsource_paths = ../shared\n"},
+                             "no source path to guess": {"app/core.py": self.CORE},
+                             }.items():
+            with self.subTest(case=name):
+                files = tree if name != "no source path to guess" else {}
+                self.assertEqual(self.mutmut_weights(dict(files, **config), ["pkg.core.*"]), [("pkg.core.*", None)])
+
     def test_a_run_weighs_each_function_its_mutmut_patterns_take_once(self):
         # mutmut filters its mutants once against all the patterns of a run: a run (or a part) counts each function
         # once, a glob and the list of its mutants weigh alike, and each pattern keeps its own whole weight for
