@@ -3290,6 +3290,11 @@ class MutmutDiffAvailabilityTest(MutmutMetaCase):
         return [m["id"] for m in mutation["mutants"] if m["status"] in ("Survived", "NoCoverage", "Timeout")]
 
     @staticmethod
+    def file_of(name):
+        """The file of a mutant of the sample (MUTMUT_META_SOURCES), as the helper names it."""
+        return "calc/core.py" if name.startswith("calc.core.") else "calc/__init__.py"
+
+    @staticmethod
     def diff(name):
         return "--- calc/core.py\n+++ calc/core.py\n@@ -1,1 +1,1 @@\n-    a = 1  # %s\n+    a = 2\n" % name
 
@@ -3297,7 +3302,7 @@ class MutmutDiffAvailabilityTest(MutmutMetaCase):
         report, export = self.run_dir(results=True, edit=MutmutMetaReadTest.without_signals)
         names = [line.strip().rpartition(": ")[0] for line in (report / "results.txt").read_text().splitlines()
                  if line.strip()]
-        text = json.dumps({name: {"diff": self.diff(name)} for name in names})
+        text = json.dumps({name: {"file": self.file_of(name), "diff": self.diff(name)} for name in names})
         (report / "located.json").write_text(text)
         whole = self.collect(report, export)
         undetected = self.undetected(whole)
@@ -3309,7 +3314,8 @@ class MutmutDiffAvailabilityTest(MutmutMetaCase):
         cut = self.collect(report, export)
         self.assertEqual(self.undetected(cut), undetected)
         self.assertEqual([m for m in self.show_json(cut).values() if "diff" in m], [])
-        [note] = set(cut.get("notes") or []) - set(whole.get("notes") or [])
+        # (the cut file names no file either: a note says those are guessed from the names)
+        [note] = [n for n in set(cut.get("notes") or []) - set(whole.get("notes") or []) if "without their diff" in n]
         self.assertIn(str(len(undetected)), note)
 
     def test_a_cut_results_txt_takes_the_diffs_of_a_whole_located_json(self):
@@ -3319,7 +3325,7 @@ class MutmutDiffAvailabilityTest(MutmutMetaCase):
         without = self.collect(report, export)
         undetected = self.undetected(without)
         self.assertTrue(undetected)
-        (report / "located.json").write_text(json.dumps({name: {"diff": self.diff(name)} for name in undetected}))
+        (report / "located.json").write_text(json.dumps({name: {"file": self.file_of(name), "diff": self.diff(name)} for name in undetected}))
         mutation = self.collect(report, export)
         shown = self.show_json(mutation)
         self.assertEqual({name: shown[name].get("diff") for name in undetected if name in shown},
@@ -3487,6 +3493,26 @@ class MutmutStoppedRunTest(MutmutMetaCase):
         self.assertIn(survivor, self.live(directory, directory / "own.json", lib, sources))
         # without the list every .meta is read: the two disagree, so the name is none of the take's
         self.assertNotIn(survivor, self.live(directory, directory / "all.json", lib))
+        # the same status in a file of another source: which file's mutant it is cannot be told either
+        (directory / "src" / "mutants" / "tests" / "fixture.py.meta").write_text(
+            json.dumps({"exit_code_by_key": {survivor: 0}, "source_span_by_key": {}}))
+        self.assertNotIn(survivor, self.live(directory, directory / "same.json", lib))
+
+    def test_a_place_or_a_diff_of_another_file_is_not_the_mutant_s(self):
+        from progon.adapters import mutmut as adapter
+        mutant = {"id": "calc.core.x_clamp__mutmut_2", "file": "calc/core.py", "status": "Survived",
+                  "location": {"start": {"line": 4, "column": 0}}}
+        other = {"file": "tests/fixture.py", "line": 4, "source": "fixture", "replacement": "fixture's",
+                 "diff": "--- tests/fixture.py\n"}
+        adapter.apply_place(mutant, other)
+        adapter.attach_diffs([mutant], {mutant["id"]: other})
+        self.assertNotIn("replacement", mutant)
+        self.assertNotIn("sourceLine", mutant)
+        self.assertNotIn("diff", mutant)
+        own = dict(other, file="calc/core.py", diff="--- calc/core.py\n")
+        adapter.apply_place(mutant, own)
+        adapter.attach_diffs([mutant], {mutant["id"]: own})
+        self.assertEqual((mutant["replacement"], mutant["diff"]), ("fixture's", "--- calc/core.py\n"))
 
     def test_a_survivor_whose_meta_the_export_left_out_comes_from_the_live_file(self):
         directory = MutmutTest.workspace(self, self.FIXTURE)

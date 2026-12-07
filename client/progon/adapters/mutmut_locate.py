@@ -80,7 +80,8 @@ def mutant_data(directory, own=None):
     """{name: (source file, span or None)} and {name: exit code} from mutmut's per-file data, and the problems
     reading it. A file mutmut is rewriting while it is read (it does not write it atomically) is one problem, and
     none of its mutants. `own`: the files mutmut mutates, when known: a .meta of another file (one of the project's
-    that mutmut copied into its directory) is not read. A name two files give different exit codes of has none."""
+    that mutmut copied into its directory) is not read. A name two files give, of two sources or two exit codes, has
+    neither a place nor a code: which mutant it is cannot be told."""
     data, codes, problems, clash = {}, {}, [], set()
     for meta in sorted(Path(directory).rglob("*.meta")):
         source = meta.relative_to(directory).as_posix()[:-len(".meta")]
@@ -99,14 +100,15 @@ def mutant_data(directory, own=None):
             problems.append("%s: %s: %s" % (meta, type(exc).__name__, exc))
             continue
         for name, code in found.items():
-            if name in codes and codes[name] != code:
+            if name in codes and (codes[name] != code or data[name][0] != source):
                 clash.add(name)
             span = spans.get(name)
             data[name] = (source, span if isinstance(span, list) and span and isinstance(span[0], int) else None)
             codes[name] = code
     for name in sorted(clash):
         del codes[name]
-        problems.append("%s: .meta files disagree on its exit code" % name)
+        del data[name]  # which file's mutant it is cannot be told: none of its places is taken
+        problems.append("%s: .meta files of two sources or two exit codes name it" % name)
     return data, codes, problems
 
 

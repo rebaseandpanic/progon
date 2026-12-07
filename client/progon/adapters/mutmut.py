@@ -563,16 +563,18 @@ def apply_place(mutant, info):
         # the source line of the line the mutant has, the .meta's (mutmut 3.9) or the helper's, as a finished run
         if mutant["location"]["start"]["line"] == line and isinstance(info.get("source"), str):
             mutant["sourceLine"] = info["source"]
-    if isinstance(info.get("replacement"), str):
+    if isinstance(info.get("replacement"), str) and info.get("file") == mutant["file"]:
         mutant["replacement"] = info["replacement"]
     if isinstance(info.get("hunk"), dict) and info.get("file") == mutant["file"]:
         mutant["_place"] = {"hunk": info["hunk"], "scope": mutant["id"].rsplit("__mutmut_", 1)[0]}
 
 
 def attach_diffs(mutants, located):
-    """An undetected mutant's whole change from located.json, which `replacement` has only the first line of."""
+    """An undetected mutant's whole change from located.json, which `replacement` has only the first line of: from
+    the entry of the same mutant in the same file only."""
     for mutant in mutants:
-        diff = (located.get(mutant["id"]) or {}).get("diff")
+        entry = located.get(mutant["id"])
+        diff = entry.get("diff") if isinstance(entry, dict) and entry.get("file") == mutant["file"] else None
         if isinstance(diff, str) and mutant["status"] in UNDETECTED:
             mutant["diff"] = diff
 
