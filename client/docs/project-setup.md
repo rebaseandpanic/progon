@@ -314,9 +314,10 @@ mutmut with `--since` selects the mutants of the changed functions and methods (
 "file"`: of the changed files), never lines; give no targets with it. The live counter and estimate of a mutmut run with
 name patterns count only the mutants they select (without a `wrapper`; "mutmut, the live counter" in `progon help
 profiles`). `--split` weighs each name pattern by the source lines of the functions whose mutants it takes, in the files
-mutmut's config in the snapshot has it mutate (`source_paths`, `only_mutate`, `do_not_mutate`). A mutmut run killed for memory (OOM): set
+mutmut's config in the snapshot has it mutate (`source_paths`, `only_mutate`, `do_not_mutate`). A mutmut run killed for memory (OOM) that ran
+with mutmut's default `fork` (the summary's advice says which, as mutmut read its config after `prepare`): set
 `process_isolation = "forkserver"` and `forkserver_warmup = "none"` in the project's mutmut config (`[tool.mutmut]`
-in `pyproject.toml`), and narrow it with `only_mutate` and `pytest_add_cli_args_test_selection`. A mutant killed for
+in `pyproject.toml`); with `forkserver` already, more `memory_mib` or `--split`; and narrow it with `only_mutate` and `pytest_add_cli_args_test_selection`. A mutant killed for
 memory shows as `RuntimeError`, counted in `not measured` (`progon show <run> --errors`). Details: "mutmut,
 memory" in `progon help profiles`. A mutmut run that dies before `mutmut results` keeps the mutants measured so far
 with mutmut 3.8.1, 3.9.0 or 3.10.0 on a server that takes declared exports (progon reads its `.meta`, which the
