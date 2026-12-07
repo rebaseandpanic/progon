@@ -16,7 +16,9 @@ mutmut name pattern takes, or 1 per named target. Weights of different bases are
 same basis are used: `since`, `lines`, `function-lines` (mutmut's named targets), `explicit` or `default`.
 A weight the adapter cannot count (None: mutmut's pattern whose functions could not be read) counts as 1 for the
 split and the estimate, and the run that holds it is kept out of the history (`comparable: false`): its seconds
-per weight would be no speed of that basis.
+per weight would be no speed of that basis. A unit may also say what its weight covers ({item: weight}: the functions
+a mutmut pattern takes, with their lines): a run's weight counts each item its units cover once, as the tool selects
+each mutant once whatever number of its patterns take it; each unit keeps its whole weight for the split.
 """
 
 import math
@@ -37,13 +39,30 @@ def basis_of(explicit, since, lines=False, explicit_basis="explicit"):
 
 
 def known(units):
-    """(units, the units whose weight is not known): a weight the adapter gave as None counts as 1 here."""
-    return [(unit, 1 if weight is None else weight) for unit, weight in units], {u for u, w in units if w is None}
+    """(units, the units whose weight is not known, what each unit's weight covers): a weight the adapter gave as None
+    counts as 1 here; an adapter's (unit, weight, {item: weight}) says what its weight covers."""
+    pairs = [(item[0], 1 if item[1] is None else item[1]) for item in units]
+    return (pairs, {item[0] for item in units if item[1] is None},
+            {item[0]: item[2] for item in units if len(item) > 2 and item[2]})
 
 
-def work_of(units, basis, unknown=()):
-    """The work a run records: its weight and basis; `comparable: false` when a unit's weight was not known."""
-    work = {"weight": sum(weight for _, weight in units), "basis": basis}
+def weight_of(units, covers=None):
+    """The weight of a run of these units: each item the units cover counted once, the others' own weights."""
+    covers = covers or {}
+    items = {}
+    total = 0
+    for unit, weight in units:
+        if unit in covers:
+            items.update(covers[unit])
+        else:
+            total += weight
+    return total + sum(items.values())
+
+
+def work_of(units, basis, unknown=(), covers=None):
+    """The work a run records: its weight (weight_of) and basis; `comparable: false` when a unit's weight was not
+    known."""
+    work = {"weight": weight_of(units, covers), "basis": basis}
     if any(unit in unknown for unit, _ in units):
         work["comparable"] = False
     return work
@@ -83,9 +102,9 @@ def duration(seconds):
     return "%dh %02dm" % divmod(minutes, 60) if minutes >= 60 else "%dm" % minutes
 
 
-def parts_for(units, rate, timeout_seconds):
+def parts_for(units, rate, timeout_seconds, covers=None):
     """(number of parts, explanation) for `--split auto`."""
-    total = sum(weight for _, weight in units)
+    total = weight_of(units, covers)
     most = min(len(units), AUTO_MAX_PARTS)
     if rate is None:
         count = min(len(units), AUTO_PARTS_WITHOUT_ESTIMATE)

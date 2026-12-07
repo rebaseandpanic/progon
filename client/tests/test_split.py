@@ -170,32 +170,47 @@ class OtherAdaptersUnitsTest(unittest.TestCase):
                     ("calc.core.x_*[0-9]", None), ("calc.core.x_*2*", None), ("calc.core.x_?ign*", None))
         for pattern, weight in expected:
             with self.subTest(pattern=pattern):
-                self.assertEqual(MutmutAdapter().split_units({"targets": [pattern], "since": None}, Profile(), True,
-                                                             None, files), [(pattern, weight)])
+                units = MutmutAdapter().split_units({"targets": [pattern], "since": None}, Profile(), True, None,
+                                                    files)
+                self.assertEqual([unit[:2] for unit in units], [(pattern, weight)])
 
-    def test_mutmut_patterns_that_share_a_function_weigh_it_once(self):
-        # mutmut filters its mutants once against all the patterns: a glob and the list of its mutants weigh alike
+    def test_a_run_weighs_each_function_its_mutmut_patterns_take_once(self):
+        # mutmut filters its mutants once against all the patterns of a run: a run (or a part) counts each function
+        # once, a glob and the list of its mutants weigh alike, and each pattern keeps its own whole weight for
+        # the split (a part of one pattern runs all of it)
         files = write_files(temp_dir(self), {
             "src/calc/core.py": "def sign(x):\n    if x > 0:\n        return 1\n    return -1\n\n\n"
-                                "def double(x):\n    return 2 * x\n"})
-        weigh = lambda targets: MutmutAdapter().split_units({"targets": targets, "since": None}, Profile(), True,
-                                                            None, files)
+                                "def double(x):\n    return 2 * x\n\n\n"
+                                "def big(x):\n" + "    x += 1\n" * 20 + "    return x\n"})
+        weigh = lambda targets: estimate.known(MutmutAdapter().split_units({"targets": targets, "since": None},
+                                                                           Profile(), True, None, files))
         listed = ["calc.core.x_sign__mutmut_%d" % n for n in range(1, 21)]
-        units, unknown = estimate.known(weigh(listed))
-        self.assertEqual(units[0], ("calc.core.x_sign__mutmut_1", 4))
-        self.assertEqual(unknown, set(listed[1:]))  # each counts 1, the run out of the history
-        self.assertEqual(estimate.known(weigh(["calc.core.x_sign__mutmut_*"]))[0], [("calc.core.x_sign__mutmut_*", 4)])
-        self.assertEqual(weigh(["calc.core.*", "calc.core.x_double*"]), [("calc.core.*", 6), ("calc.core.x_double*", None)])
-        self.assertEqual(weigh(["calc.core.x_sign*", "calc.core.x_double*"]),
-                         [("calc.core.x_sign*", 4), ("calc.core.x_double*", 2)])
+        units, unknown, covers = weigh(listed)
+        self.assertEqual((units[0], unknown), (("calc.core.x_sign__mutmut_1", 4), set()))
+        self.assertEqual(estimate.work_of(units, "function-lines", unknown, covers)["weight"], 4)
+        glob, _, glob_covers = weigh(["calc.core.x_sign__mutmut_*"])
+        self.assertEqual(estimate.work_of(glob, "function-lines", set(), glob_covers)["weight"], 4)
+        # a narrow pattern, then a broad one that adds a large function: the run weighs all three functions
+        units, unknown, covers = weigh(["calc.core.x_sign*", "calc.core.*"])
+        self.assertEqual(units, [("calc.core.x_sign*", 4), ("calc.core.*", 28)])
+        self.assertEqual(estimate.work_of(units, "function-lines", unknown, covers),
+                         {"weight": 28, "basis": "function-lines"})
+        self.assertEqual(estimate.parts_for(units, 2.0, 60, covers)[0], 2)  # 56 s of 36 s per part
+        # parts of their own each weigh what they run
+        self.assertEqual([estimate.work_of([unit], "function-lines", unknown, covers)["weight"] for unit in units],
+                         [4, 28])
 
     def test_a_weight_not_known_counts_as_1_and_keeps_the_run_out_of_the_history(self):
-        units, unknown = estimate.known([("a", 6), ("b", None)])
-        self.assertEqual((units, unknown), ([("a", 6), ("b", 1)], {"b"}))
+        units, unknown, covers = estimate.known([("a", 6), ("b", None)])
+        self.assertEqual((units, unknown, covers), ([("a", 6), ("b", 1)], {"b"}, {}))
         self.assertEqual(estimate.work_of(units, "function-lines", unknown),
                          {"weight": 7, "basis": "function-lines", "comparable": False})
         self.assertEqual(estimate.work_of([("a", 6)], "function-lines", unknown),
                          {"weight": 6, "basis": "function-lines"})
+        # a unit that says what its weight covers: the items two units share count once, the rest as given
+        units, unknown, covers = estimate.known([("a", 6, {"f": 4, "g": 2}), ("b", 4, {"f": 4}), ("c", None)])
+        self.assertEqual(estimate.work_of(units, "function-lines", unknown, covers),
+                         {"weight": 7, "basis": "function-lines", "comparable": False})
 
     def test_mutmut_names_have_a_basis_of_their_own(self):
         # weights of lines are not comparable with the 1 per pattern earlier runs recorded as `explicit`

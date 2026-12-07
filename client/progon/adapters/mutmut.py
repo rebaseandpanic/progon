@@ -231,15 +231,18 @@ class MutmutAdapter(MutationAdapter):
             # A pattern that takes no function read, may take one of a file that could not be parsed (syntax
             # newer than the client's Python), or whose functions cannot be told, has no weight known: None
             # (estimate.known).
-            # mutmut filters its mutants once against all the patterns: a function two patterns take is weighed by
-            # the first; a later one sharing a function has no weight of its own known (None).
+            # mutmut filters its mutants once against all the patterns of a run: each pattern also gives the
+            # functions it takes with their lines, and a run (or a part) weighs each of them once
+            # (estimate.work_of).
             functions, unread = function_lines(targets_module.under_workdir(files, profile))
-            units, weighed = [], set()
+            units = []
             for pattern in dict.fromkeys(selection["targets"]):
                 taken = {name for name in functions if pattern_takes(pattern, name)} if countable(pattern) else set()
-                known = taken and not taken & weighed and not any(pattern_may_reach(pattern, m) for m in unread)
-                units.append((pattern, sum(functions[name] for name in taken) if known else None))
-                weighed |= taken
+                if taken and not any(pattern_may_reach(pattern, m) for m in unread):
+                    covers = {name: functions[name] for name in taken}
+                    units.append((pattern, sum(covers.values()), covers))
+                else:
+                    units.append((pattern, None))
             return units
         return super().split_units(selection, profile, explicit, since, files)
 

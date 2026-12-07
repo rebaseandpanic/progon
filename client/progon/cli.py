@@ -323,45 +323,47 @@ def _plan(config, profile, adapter, selection, options, narrowing, since):
     wanted = options.get("split")
     if wanted is None:
         try:
-            units, unknown = estimate.known(adapter.split_units(selection, profile, bool(narrowing), since,
-                                                                _snapshot_files_for(profile)))
+            units, unknown, covers = estimate.known(adapter.split_units(selection, profile, bool(narrowing), since,
+                                                                        _snapshot_files_for(profile)))
         except UsageError:
-            units, unknown = None, set()  # what the tool mutates by default is not known: no weight, no estimate
-        works = [estimate.work_of(units, basis, unknown) if units else None]
+            # what the tool mutates by default is not known: no weight, no estimate
+            units, unknown, covers = None, set(), {}
+        works = [estimate.work_of(units, basis, unknown, covers) if units else None]
         rate, runs = estimate.speed(config.runs_dir, profile.project, profile.kind, basis)
         if units and len(units) > 1 and rate is not None and rate * works[0]["weight"] > profile.timeout_seconds \
                 and not options.get("no_split") and not options.get("baseline_without"):
             # it will not fit: divided as `--split auto` would, said in one line
-            count, text = estimate.parts_for(units, rate, profile.timeout_seconds)
+            count, text = estimate.parts_for(units, rate, profile.timeout_seconds, covers)
             _parts_wait(profile, options)
             line = "split into %d parts: the estimate exceeds the timeout (%s); --no-split runs it as one" % (count, text)
-            plan = _parts_plan(adapter, profile, selection, units, unknown, count, basis, rate, runs, [line])
+            plan = _parts_plan(adapter, profile, selection, units, unknown, covers, count, basis, rate, runs,
+                               [line])
             plan.auto = True
             return plan
         return _Plan([selection], works, False, estimate.warnings(works, rate, runs, profile, ["the run"]))
     if wanted != "auto" and wanted < 2:
         raise UsageError("--split needs at least 2 parts")
-    units, unknown = _units(profile, adapter, selection, options, narrowing, since)
+    units, unknown, covers = _units(profile, adapter, selection, options, narrowing, since)
     rate, runs = estimate.speed(config.runs_dir, profile.project, profile.kind, basis)
     lines = []
     count = wanted
     if wanted == "auto":
-        count, text = estimate.parts_for(units, rate, profile.timeout_seconds)
+        count, text = estimate.parts_for(units, rate, profile.timeout_seconds, covers)
         lines.append("split auto: %s" % (("%d part(s), " % count if count > 1 else "one run, ") + text
                                          if rate is not None else text))
         if count == 1:
-            works = [estimate.work_of(units, basis, unknown)]
+            works = [estimate.work_of(units, basis, unknown, covers)]
             return _Plan([selection], works, False, lines + estimate.warnings(works, rate, runs, profile, ["the run"]))
-    return _parts_plan(adapter, profile, selection, units, unknown, count, basis, rate, runs, lines)
+    return _parts_plan(adapter, profile, selection, units, unknown, covers, count, basis, rate, runs, lines)
 
 
-def _parts_plan(adapter, profile, selection, units, unknown, count, basis, rate, runs, lines):
+def _parts_plan(adapter, profile, selection, units, unknown, covers, count, basis, rate, runs, lines):
     """The parts of a group: the units in `count` parts, each with its work, and what to say before they start."""
     from . import estimate
     from .group import partition
     weights = dict(units)
     parts = partition(units, count)
-    works = [estimate.work_of([(t, weights[t]) for t in part], basis, unknown) for part in parts]
+    works = [estimate.work_of([(t, weights[t]) for t in part], basis, unknown, covers) for part in parts]
     selections = [adapter.part_selection(selection, part) for part in parts]
     lines = lines + estimate.warnings(works, rate, runs, profile, ["part %d" % n for n in range(1, len(parts) + 1)])
     return _Plan(selections, works, True, lines)
