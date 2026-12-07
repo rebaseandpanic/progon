@@ -14,7 +14,7 @@ from . import model
 TIMEOUT = "timeout"
 CANCELLED = "cancelled"
 BROKER = "stopped by the broker"
-STOP_CAUSES = {"timeout": TIMEOUT, "interrupted": CANCELLED, "broker_refused": BROKER}
+STOP_CAUSES = {"timeout": TIMEOUT, "stalled": TIMEOUT, "interrupted": CANCELLED, "broker_refused": BROKER}
 MEMORY_OBSERVATION = "processes killed for memory"
 
 STOP_FILE = "stop.txt"  # under results/progon: `<epoch>\t<running|exited|unknown>`, the runner's stop trap's first
@@ -72,7 +72,7 @@ def decide(run_state, stop_confirmed, stop, tool_status, tool_exit, container_ex
            finished_at=None, open_stage=False):
     """meta.death, or None when the run did not end before its tool.
 
-    `run_state`: how the client's wait ended (`timeout`, `interrupted`, `broker_refused`, `exited`); `stop_confirmed`:
+    `run_state`: how the client's wait ended (`timeout`, `stalled`, `interrupted`, `broker_refused`, `exited`); `stop_confirmed`:
     the server answered the stop (False: the answer was lost or refused); `stop`: read_stop; `tool_status`:
     read_tool_status; `tool_exit`: read_tool_exit; `test_done`: the test stage ended (None: it never began); `oom_seen`:
     a kernel OOM kill was seen in the run (no victim proven); `open_stage`: the runner exited in a stage it had begun

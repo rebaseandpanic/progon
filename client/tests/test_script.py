@@ -744,6 +744,30 @@ class ScriptTest(ScriptCase):
         self.assertEqual((code, stages[-1]), (0, ["test", "done", "0"]))
         self.assertEqual(seen.read_text(), "test: Build started\n")
 
+    def test_the_watcher_writes_the_size_of_the_log_a_line_that_never_ends_grows(self):
+        # the client takes a change of activity.size as progress where the activity line stays the same (progon-122)
+        seen = self.root / "seen.txt"
+
+        class Growing(FakeAdapter):
+            console_file = "console.log"
+
+            def test_fragment(self, profile, selection, ctx):
+                return "\n".join([
+                    'mkdir -p "%s"' % ctx.report_dir,
+                    "printf 'tick' > \"%s/console.log\"" % ctx.report_dir,
+                    "sleep 2.5",
+                    "cp \"$P/activity.size\" %s.1" % seen,
+                    "printf ' tick' >> \"%s/console.log\"" % ctx.report_dir,
+                    "sleep 2.5",
+                    "cp \"$P/activity.size\" %s.2" % seen,
+                    "printf '0\\n' > \"%s\"" % ctx.exit_file,
+                ])
+
+        with mock.patch("progon.script.ACTIVITY_SECONDS", 1):
+            code, stages = self.run_script(Profile(), Growing())
+        self.assertEqual((code, stages[-1]), (0, ["test", "done", "0"]))
+        self.assertEqual([Path("%s.%d" % (seen, n)).read_text().strip() for n in (1, 2)], ["4", "9"])
+
     def test_no_activity_watcher_holds_the_runner_s_output_once_it_has_ended(self):
         # A watcher's `sleep` outlives the watcher it is stopped with: on the runner's output it held that open for
         # up to ACTIVITY_SECONDS after the runner ended, and whoever reads it to its end waited so long. Each watcher

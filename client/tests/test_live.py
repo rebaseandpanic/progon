@@ -5,8 +5,8 @@ import unittest
 from pathlib import Path
 
 from progon.diagnostics import digest_data
-from progon.live import (ProgressPrinter, RateEstimator, broker_snapshot, format_remaining, live_state, snapshot,
-                         status_text)
+from progon.live import (ProgressPrinter, Quiet, RateEstimator, broker_snapshot, format_remaining, live_files,
+                         live_state, quiet_text, snapshot, status_text)
 from progon.server import EXIT_CREDENTIAL, EXIT_STATE, EXIT_USAGE, ServerError
 
 DIAGNOSTICS = Path(__file__).parent / "fixtures" / "diagnostics" / "fixture-cleanup-refused.json"
@@ -161,6 +161,38 @@ class LiveStateTest(unittest.TestCase):
         self.assertEqual(state["tests"], {"done": 6, "failed": 1, "skipped": 2})
         self.assertEqual(state["mutants"], {"done": 7, "total": 20, "survived": 2})
         self.assertEqual(state["survivors"], [{"file": "a.go", "line": "5", "mutator": "", "replacement": "< \u2192 <="}])
+
+
+class QuietTest(unittest.TestCase):
+    """The time without progress: since the live files last changed (progon-122)."""
+
+    def test_any_change_of_a_live_file_is_progress_and_nothing_else_is(self):
+        quiet = Quiet(100)
+        self.assertEqual(quiet.see({PHASE: "test\n", ACTIVITY: "test: a\n"}, 100), 0)
+        self.assertEqual(quiet.see({PHASE: "test\n", ACTIVITY: "test: a\n"}, 160), 60)
+        # the same activity line, but the log it is taken from grew
+        self.assertEqual(quiet.see({PHASE: "test\n", ACTIVITY: "test: a\n", "progon/activity.size": "9\n"}, 170), 0)
+        self.assertEqual(quiet.see({PHASE: "test\n", ACTIVITY: "test: a\n", "progon/activity.size": "9\n"}, 500), 330)
+        self.assertEqual(quiet.see({PHASE: "test\n", ACTIVITY: "test: a\n", "progon/activity.size": "9\n",
+                                    COUNTS: "pkg\t1\t0\t0\t0\n"}, 510), 0)
+
+    def test_the_size_of_the_log_is_read_live(self):
+        self.assertIn("progon/activity.size", live_files())
+
+    def test_the_quiet_time_is_said_from_five_minutes(self):
+        self.assertEqual(quiet_text(299), "no progress for 4m")
+        self.assertEqual(quiet_text(3900), "no progress for 1h 05m")
+        state = {"updated": "12:00:00", "phase": "test", "activity": "test: Running clean tests"}
+        self.assertNotIn("no progress", status_text(dict(state, idle_seconds=299)))
+        self.assertEqual(status_text(dict(state, idle_seconds=2943)),
+                         "as of 12:00:00 UTC: stage test; no progress for 49m; test: Running clean tests")
+        printer = ProgressPrinter([].append, 15)
+        lines = []
+        printer.emit = lines.append
+        printer.update({PHASE: "test"}, now=100)
+        printer.quiet = 2943
+        printer.heartbeat(14404, now=200)
+        self.assertEqual(lines[-1], "running: test, 14404s, no progress for 49m")
 
 
 class FakeGrant:

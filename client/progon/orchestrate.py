@@ -28,7 +28,8 @@ from .config import read_netrc
 from .errors import EXIT_GREEN, ProgonError
 from .adapters.base import MUTANTS_FILE
 from .adapters.mutation import INITIAL_RUN
-from .live import ProgressPrinter, broker_snapshot, live_state, parse_mutants, parse_stages, snapshot
+from .live import (QUIET_SHOWN_SECONDS, ProgressPrinter, Quiet, broker_snapshot, live_state, parse_mutants, parse_stages, quiet_text,
+                   snapshot)
 from .snapshot import HISTORY_BUNDLE, build_snapshot, copy_checked, history_bundle, secret_of
 from .summary import image_line, summary_lines, verdict
 
@@ -155,6 +156,7 @@ def prepare(config, profile, adapter, selection, run_options, run_id=None, group
             "selection_text": adapter.describe_selection(selection),
             "interval": profile.progress_interval_seconds,
             "timeout_seconds": profile.timeout_seconds,
+            "stall_timeout_seconds": profile.stall_timeout_seconds,
             "broker_refusal": profile.broker_refusal,
             "keep": bool(run_options.get("keep")),
             "tests_policy": {"ignore": list(profile.ignore_tests), "skipped": profile.skipped,
@@ -726,11 +728,14 @@ def _run_grant(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, 
 def _follow(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, started, clock):
     """The `wait` loop: each short wait is followed by a live read; ends on exit, timeout or cancel.
 
-    With `broker_refusal = "fail"`, the first reported broker refusal a diagnostics read sees ends it too.
+    With `broker_refusal = "fail"`, the first reported broker refusal a diagnostics read sees ends it too; with
+    `stall_timeout_seconds`, a run whose live files have not changed for that long (live.Quiet) too.
     """
     interval = plan["interval"]
     stop_on_refusal = plan.get("broker_refusal") == "fail"
+    stall_limit = plan.get("stall_timeout_seconds") or 0
     deadline = clock.monotonic() + spec["runner"]["timeout_seconds"]
+    quiet = Quiet(clock.monotonic())
     next_diagnostics = clock.monotonic()
     ask_diagnostics = True
     failures = 0
@@ -773,8 +778,9 @@ def _follow(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, sta
         live = None
         if files is not None:
             printer.update(files)
+            printer.quiet = outcome["quiet_seconds"] = int(quiet.see(files, clock.monotonic()))
             live = live_state(files, time.strftime("%H:%M:%S", time.gmtime()))
-            live.update({"vm": outcome["vm"], "grant_id": outcome["grant_id"]})
+            live.update({"vm": outcome["vm"], "grant_id": outcome["grant_id"], "idle_seconds": printer.quiet})
             if printer.remaining and "mutants" in live:
                 live["mutants"]["remaining"] = printer.remaining
         else:
@@ -798,6 +804,11 @@ def _follow(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, sta
                 live["broker"] = printer.broker
             store.write_json(run_dir / LIVE_STATE, live)
         _live_errors(run_dir, problems)
+        if files is not None and stall_limit and quiet.seconds >= stall_limit:
+            emit("stopping: %s (stall_timeout_seconds=%d)" % (quiet_text(quiet.seconds), stall_limit))
+            outcome["run_state"] = "stalled"
+            _stop(grant, outcome)
+            break
         printer.heartbeat(int(clock.monotonic() - started))
     state_path = run_dir / LIVE_STATE
     if state_path.exists():
@@ -1102,11 +1113,22 @@ def _finalize_results(report, run_dir, plan, adapter, outcome, cancelled, activi
     exported = _tail(results / "progon" / "activity.txt", 1)
     activity = _quiet_activity(exported[0] if exported else activity, results, adapter)
     last = "; last activity: %s" % activity if activity else ""
+    quiet = outcome.get("quiet_seconds") or 0
     if run_state == "timeout":
+        # how long the run had made no progress when it was stopped: a run still going, or one stuck
+        still = "; %s before it" % quiet_text(quiet) if quiet >= QUIET_SHOWN_SECONDS else ""
         stage = model.new_stage(phase or "test", "fail",
-                                ("run exceeded timeout_seconds=%d" % plan["timeout_seconds"] + last)[:REASON_MAX],
+                                ("run exceeded timeout_seconds=%d" % plan["timeout_seconds"] + still + last)[:REASON_MAX],
                                 _stage_log(results, phase or "test", adapter))
         stage["timeout"] = True
+        stages.append(stage)
+    elif run_state == "stalled":
+        stage = model.new_stage(phase or "test", "fail",
+                                ("stopped: %s in stage %s (stall_timeout_seconds=%d)"
+                                 % (quiet_text(quiet), phase or "test", plan["stall_timeout_seconds"]) + last)[:REASON_MAX],
+                                _stage_log(results, phase or "test", adapter))
+        stage["timeout"] = True
+        stage["stalled"] = True
         stages.append(stage)
     elif run_state == "interrupted" or cancelled:
         reason = "cancelled" if cancelled else "interrupted"

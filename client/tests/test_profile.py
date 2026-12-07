@@ -133,6 +133,14 @@ class ProfileTest(unittest.TestCase):
         self.assertProfileError(BASE.replace("test_timeout_seconds = 300", "test_timeout_seconds = 900"),
                                 "test_timeout_seconds")
 
+    def test_stall_timeout_is_off_or_at_least_a_minute(self):
+        self.assertEqual(load_profile(self.write(BASE), "unit").stall_timeout_seconds, 0)
+        profile = load_profile(self.write(BASE.replace("[kind.unit]", "[kind.unit]\nstall_timeout_seconds = 1800")),
+                               "unit")
+        self.assertEqual(profile.stall_timeout_seconds, 1800)
+        self.assertProfileError(BASE.replace("[kind.unit]", "[kind.unit]\nstall_timeout_seconds = 30"),
+                                "kind.unit.stall_timeout_seconds")
+
     def test_fixtures_count_against_limits(self):
         self.assertProfileError(BASE.replace("[kind.integ]\ncpu = 1", "[kind.integ]\ncpu = 3.5"), "limits.max_cpu", kind="integ")
 

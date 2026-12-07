@@ -1,5 +1,6 @@
 """A whole run against a fake progon-server (protocol §3): acquire → image → upload → start → wait/live → results → release."""
 
+import base64
 import io
 import json
 import os
@@ -11,7 +12,7 @@ import unittest
 from unittest import mock
 from pathlib import Path
 
-from progon import archive, install, model, orchestrate, reach, store
+from progon import archive, install, live, model, orchestrate, reach, store
 from progon.adapters import place
 from progon.adapters.base import Export
 from progon.adapters.go import GoAdapter
@@ -1338,6 +1339,71 @@ def mutmut_died_results(marker=True, project_meta=False, skipped=()):
         return buffer.getvalue()
     finally:
         shutil.rmtree(tree)
+
+
+def live_reply(activity, size=10):
+    """A `live` reply whose runner is in the test stage, its activity line `activity` and its log `size` bytes."""
+    def entry(text):
+        return {"size": len(text), "tail_b64": base64.b64encode(text.encode()).decode()}
+    return ok(state={}, files={"progon/phase.txt": entry("test\n"), "progon/activity.txt": entry(activity + "\n"),
+                               "progon/activity.size": entry("%d\n" % size),
+                               "progon/stages.tsv": entry("test\tstart\t\t1\n")})
+
+
+class QuietRunTest(RunFlowCase):
+    """A run that makes no progress says so live and in its verdict; with stall_timeout_seconds it is stopped then,
+    not at its timeout (progon-122)."""
+
+    def run_quiet(self, lives, stall=0, timeout=3600):
+        replies = default_replies()
+        replies["wait"] = ok(state="running")
+        replies["live"] = lives
+        fake = FakeServer(self.clock, replies)
+        states = []
+        fake.on_wait = lambda: states.append(store.read_json(self.run_dir / orchestrate.LIVE_STATE)
+                                             if (self.run_dir / orchestrate.LIVE_STATE).exists() else None)
+        store.write_json(self.run_dir / "plan.json", dict(PLAN, timeout_seconds=timeout, stall_timeout_seconds=stall))
+        code, report = self.run_with(fake, dict(SPEC, runner=dict(RUNNER, timeout_seconds=timeout)))
+        return code, report, fake, [s for s in states if s]
+
+    def test_a_run_with_no_progress_is_stopped_at_its_stall_timeout_as_a_timeout(self):
+        code, report, fake, states = self.run_quiet([live_reply("test: Running clean tests")], stall=600)
+        self.assertEqual((code, verdict(report)[1]), (EXIT_TIMEOUT, "TIMEOUT"))
+        stage = self.failed(report)
+        self.assertTrue(stage["timeout"] and stage["stalled"])
+        self.assertIn("stopped: no progress for 10m in stage test (stall_timeout_seconds=600)", stage["reason"])
+        self.assertIn("last activity: test: Running clean tests", stage["reason"])
+        # stopped at about the stall timeout, far from the run's timeout of an hour
+        self.assertLess(len(fake.wait_seconds()), 3600 // 15 // 4)
+        self.assertLess(fake.commands().index("stop"), fake.commands().index("results"))
+        self.assertTrue(any("stopping: no progress for 10m (stall_timeout_seconds=600)" in line for line in self.lines))
+        # live: the quiet time grows, and `progon status` says it once it passes 5 minutes
+        self.assertEqual(states[0]["idle_seconds"], 0)
+        self.assertGreaterEqual(states[-1]["idle_seconds"], 300)
+        self.assertIn("no progress for", live.status_text(states[-1]))
+
+    def test_progress_is_any_change_of_the_live_files_the_size_of_the_log_too(self):
+        # the activity line stays the same (a line that grows past what activity.txt keeps), the log grows
+        lives = [live_reply("test: " + "x" * 300, size=n) for n in range(1, 400)]
+        code, report, _, states = self.run_quiet(lives, stall=600, timeout=1800)
+        stage = self.failed(report)
+        self.assertNotIn("stalled", stage)
+        self.assertTrue(stage["reason"].startswith("run exceeded timeout_seconds=1800; last activity: "))
+        self.assertEqual({s["idle_seconds"] for s in states}, {0})
+
+    def test_without_a_stall_timeout_the_timeout_says_how_long_the_run_had_made_no_progress(self):
+        code, report, _, _ = self.run_quiet([live_reply("test: Running clean tests")], timeout=1800)
+        stage = self.failed(report)
+        self.assertNotIn("stalled", stage)
+        self.assertRegex(stage["reason"], r"^run exceeded timeout_seconds=1800; no progress for (29|30)m before it; "
+                                          r"last activity: test: Running clean tests")
+
+    def test_a_live_read_that_fails_is_no_progress_and_does_not_stop_the_run(self):
+        # reads that fail tell nothing: the quiet time counts only between reads that came
+        lives = [live_reply("test: a")] + [fail("internal_error", 1)] * 100 + [live_reply("test: b")]
+        code, report, _, _ = self.run_quiet(lives, stall=600, timeout=1800)
+        stage = self.failed(report)
+        self.assertNotIn("stalled", stage)
 
 
 class MutmutExportFlowTest(RunFlowCase):

@@ -209,7 +209,12 @@ went on with its work): `progon status <run>` prints one line, e.g.
 `as of 13:24:54 UTC: stage test; tests: 120 done, 2 failed, 5 skipped` or
 `...: stage fixture; fixture pg: waiting for ready, 25/60 s, last: ...` or
 `...; mutants: 6746/12240, 680 survived, ~2m left`, with `; broker refused N
-request(s) so far: ...` once the broker has refused a request. The estimate is the average
+request(s) so far: ...` once the broker has refused a request. A run that has made no progress for 5 minutes or
+more (nothing it writes live changed: stage, phase, activity line or the size of its log, counters) says so after
+its stage, `...: stage test; no progress for 49m; test: Running clean tests`, as do its heartbeat lines
+(`running: test, 14404s, no progress for 49m; ...`) and a `TIMEOUT` reason; `stall_timeout_seconds` in the profile
+stops such a run as a `TIMEOUT` ([docs/profiles.md](docs/profiles.md)). `progon show <run> --infra --json` of a
+run still going has the seconds as `live.idle_seconds`. The estimate is the average
 rate since the counter first moved; tools test mutants at an uneven pace, and
 there is no counter (and no estimate) during a tool's initial test run. `progon show <run> --failed` lists the
 tests failed so far, and `progon show <run> --survived` the mutants known to have

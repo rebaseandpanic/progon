@@ -87,7 +87,8 @@ class ToolEndTest(unittest.TestCase):
 
 class CauseTest(unittest.TestCase):
     def test_a_confirmed_stop_that_found_the_tool_running_is_the_cause(self):
-        for run_state, cause in (("timeout", "timeout"), ("interrupted", "cancelled"),
+        # a run stopped for no progress (stall_timeout_seconds) is a timeout too (progon-122)
+        for run_state, cause in (("timeout", "timeout"), ("stalled", "timeout"), ("interrupted", "cancelled"),
                                  ("broker_refused", "stopped by the broker")):
             with self.subTest(run_state=run_state):
                 died = decide(run_state)

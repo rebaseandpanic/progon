@@ -30,6 +30,7 @@ RUN_KEYS = {
     "network": "none",
     "timeout_seconds": 1800,
     "test_timeout_seconds": 600,
+    "stall_timeout_seconds": 0,
     "quota_wait_seconds": 0,
     "progress_interval_seconds": 15,
     "workdir": ".",
@@ -282,6 +283,10 @@ def _check_run_values(check, data, key):
             values[name] = check.number(value, path, 60, 86400, integer=True)
         elif name == "test_timeout_seconds":
             values[name] = check.number(value, path, 1, 86400, integer=True)
+        elif name == "stall_timeout_seconds":
+            values[name] = check.number(value, path, 0, 86400, integer=True)
+            if 0 < values[name] < 60:
+                check.fail(path, "must be 0 (off) or at least 60")
         elif name == "quota_wait_seconds":
             values[name] = check.number(value, path, 0, 86400, integer=True)
         elif name == "progress_interval_seconds":

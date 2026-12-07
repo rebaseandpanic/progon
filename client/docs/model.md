@@ -463,7 +463,11 @@ failed stage has a one-line `reason` and, where one exists, the `log` path and
 its `tail` (the last 50 non-empty lines). `timeout: true` marks a whole-run
 timeout: its reason names `timeout_seconds` and the stage's last activity line
 (see below), and the elapsed time is `meta.seconds`, also in the summary's first
-line. A cancelled run names the stage that was running, how long the run had
+line; when the run had made no progress for 5 minutes or more by then, the reason says so (`run exceeded
+timeout_seconds=14400; no progress for 49m before it; last activity: ...`). A run stopped by
+`stall_timeout_seconds` has `timeout: true` and `stalled: true`, the verdict `TIMEOUT` (exit 3), and the reason
+`stopped: no progress for 30m in stage test (stall_timeout_seconds=1800); last activity: ...`; its cause of death
+is `timeout`. A cancelled run names the stage that was running, how long the run had
 gone, and its last activity line, says when the tests had already completed,
 and has `cancelled: true`, which makes the verdict `CANCELLED` (exit 2). A stage
 the broker's first refusal failed (`broker_refusal = "fail"`) has

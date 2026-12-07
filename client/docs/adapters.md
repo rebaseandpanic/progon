@@ -113,6 +113,11 @@ runs, its last line is the stage's activity in heartbeat lines and `progon statu
 (the build inside `dotnet test`, a mutation tool's initial run). A tool that writes progress only to a log file can
 run a monitor loop in its fragment instead (see `stryker_net.py`).
 
+These files are also the run's progress: the core counts the time since any of them last changed (with the size of
+the console file, which grows while a line that never ends changes no activity line), shows it once it reaches 5
+minutes and stops the run at `stall_timeout_seconds`. An adapter gives the signal by writing them as its tool goes:
+an adapter whose tool says nothing for long stretches has nothing to add for it.
+
 ## The shared JUnit layer (`progon/adapters/junit.py`)
 
 A tool that writes JUnit XML (Gradle, Maven Surefire, cargo-nextest, PHPUnit, CTest, the

@@ -15,6 +15,7 @@ from .server import EXIT_CREDENTIAL, EXIT_STATE, EXIT_USAGE, ServerError
 
 PHASE_FILE = "progon/phase.txt"
 ACTIVITY_FILE = "progon/activity.txt"
+ACTIVITY_SIZE_FILE = "progon/activity.size"  # the size of the log activity.txt is taken from: it grows as output comes
 STAGES_FILE = "progon/stages.tsv"
 # The tail of each file a live read returns; the runner keeps these files small.
 LIVE_MAX_BYTES = 4 * 1024 * 1024
@@ -22,7 +23,7 @@ SUFFIXES = ("", "-baseline")
 
 
 def live_files():
-    files = [PHASE_FILE, ACTIVITY_FILE, STAGES_FILE, MUTANTS_FILE, SURVIVORS_FILE]
+    files = [PHASE_FILE, ACTIVITY_FILE, ACTIVITY_SIZE_FILE, STAGES_FILE, MUTANTS_FILE, SURVIVORS_FILE]
     for suffix in SUFFIXES:
         files.append(COUNTS_FILE.replace(".tsv", suffix + ".tsv"))
         files.append(FAILURES_FILE.replace(".tsv", suffix + ".tsv"))
@@ -181,11 +182,43 @@ def format_remaining(seconds):
     return "~%.1fh left" % (seconds / 3600)
 
 
+QUIET_SHOWN_SECONDS = 300  # a run quiet this long says so in `progon status` and in its heartbeat lines
+
+
+class Quiet:
+    """How long the run has made no progress: the time since the files of a live read last changed (a stage, the
+    phase, the activity line or the size of its log, a counter, a failure, a mutant, a survivor), each adapter's
+    progress as its runner writes it. Measured on the client's clock between live reads that came: a read that
+    failed tells nothing, and is no progress either."""
+
+    def __init__(self, now):
+        self.signature = None
+        self.changed = now
+        self.seconds = 0
+
+    def see(self, files, now):
+        """The quiet seconds after the live read `files` ({path: text}) at `now`."""
+        signature = tuple(sorted(files.items()))
+        if signature != self.signature:
+            self.signature = signature
+            self.changed = now
+        self.seconds = max(0, now - self.changed)
+        return self.seconds
+
+
+def quiet_text(seconds):
+    """`no progress for 12m` (`1h 05m`), the minutes rounded down."""
+    minutes = int(seconds // 60)
+    return "no progress for %s" % ("%dh %02dm" % divmod(minutes, 60) if minutes >= 60 else "%dm" % minutes)
+
+
 def status_text(state):
     """`as of <time> UTC: stage <stage>; tests: ...; mutants: ...` from a live state, or "" without one."""
     if not state:
         return ""
     parts = ["stage %s" % (state.get("phase") or "starting")]
+    if (state.get("idle_seconds") or 0) >= QUIET_SHOWN_SECONDS:
+        parts.append(quiet_text(state["idle_seconds"]))
     if state.get("activity"):
         parts.append(state["activity"])
     if state.get("tests"):
@@ -244,6 +277,7 @@ class ProgressPrinter:
         self.remaining = None
         self.heartbeat_at = time.monotonic()
         self.activity = None
+        self.quiet = 0  # seconds without progress (Quiet), shown in the heartbeat from QUIET_SHOWN_SECONDS
         self.broker = None
         self.stage_rows = 0
         self.stage_started = {}
@@ -347,4 +381,6 @@ class ProgressPrinter:
         if now - self.heartbeat_at >= self.interval:
             self.heartbeat_at = now
             text = "running: %s, %ds" % (self.phase or "starting", elapsed)
+            if self.quiet >= QUIET_SHOWN_SECONDS:
+                text += ", " + quiet_text(self.quiet)
             self.emit(text + ("; " + self.activity if self.activity else ""))
