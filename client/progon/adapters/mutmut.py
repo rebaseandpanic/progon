@@ -602,6 +602,14 @@ def diff_note(mutants, located_state, live=False):
         lacking, LIVE_LOST if live else DIFF_LOST[located_state])
 
 
+def name_file(name):
+    """The file a mutant's name makes (its module path): the components before the last one that starts with `x_` or
+    `xǁ` (a function or a class method), as a path ending in .py."""
+    parts = name.split(".")
+    last = max((i for i, part in enumerate(parts) if part.startswith(("x_", "xǁ"))), default=len(parts))
+    return "/".join(parts[:last]) + ".py"
+
+
 def read_meta(report_dir, export, selection):
     """The mutants of mutmut's per-file data a run that died left (its .meta files, through the declared exports):
     each selected key with its exit code's status, a key not checked Pending; M the selected keys of the files read
@@ -680,11 +688,16 @@ def read_meta(report_dir, export, selection):
         for key, info in sorted(located.items()):
             code = info.get("code") if isinstance(info, dict) else None
             if not isinstance(code, int) or isinstance(code, bool) or EXIT_STATUSES.get(code) not in UNDETECTED \
-                    or key in seen or not isinstance(info.get("file"), str):
+                    or not isinstance(info.get("file"), str):
                 continue
             if info["file"] in lost or (sources is not None and info["file"] in sources and info["file"] not in read) \
                     or (sources is None and info["file"] not in read and (why or not paths)):
                 # without the list (every .meta read, as the helper did), any file the export may have left out
+                if key in seen:
+                    if seen[key][1] != info["file"]:
+                        # a .meta read (a copy) and the take of a file not read both name it: which it is, unknown
+                        clash.setdefault(key, [seen[key][0]]).append(code)
+                    continue
                 seen[key] = (code, info["file"], 0)
                 recovered.add(key)
     if recovered:
@@ -695,8 +708,10 @@ def read_meta(report_dir, export, selection):
             continue  # outside the run's names: not selected
         if key in clash:
             # records that disagree: none of them is its result; a signal among them is a kill bound to nothing
-            mutant = model.new_mutant(key, source, "mutmut", "Pending", 0, pending_reason="result lost")
-            mutant["statusReason"] = "two of the .meta read name it: its file and its result are not known"
+            # the file its name makes, not one of the records' (which file's mutant it is cannot be told)
+            mutant = model.new_mutant(key, name_file(key), "mutmut", "Pending", 0, pending_reason="result lost")
+            mutant["statusReason"] = "two .meta (or a .meta and a take while mutmut ran) name it: its file and its " \
+                                     "result are not known"
             mutant["_clash"] = True
             if any(c in SIGNAL_CODES for c in clash[key]):
                 unbound = True

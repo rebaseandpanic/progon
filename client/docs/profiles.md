@@ -1490,8 +1490,9 @@ Notes per tool:
   tests keep, which mutmut copies there with `tests/`) is not read; nor does such a file skipped or changed while
   exported make M unknown (a directory not read that holds one of mutmut's does). Without that list (a `wrapper`,
   which may run mutmut elsewhere, or a walk that failed, its errors in `mutmut-sources-errors.txt`) every `.meta`
-  under `mutants/` is read, with one line; a mutant name two of them give is `Pending` (`result lost`) with no place, whatever
-  their codes (which file's mutant it is cannot be told), and the run partial; the final lookup reads the same `.meta`
+  under `mutants/` is read, with one line; a mutant name two of them give (or one of them and a take while mutmut ran
+  of a file whose `.meta` was not read whole) is `Pending` (`result lost`) in the file its name makes, with no place,
+  whatever their codes (which file's mutant it is cannot be told), and the run partial; the final lookup reads the same `.meta`
   as the stop's take, and a place, replacement or diff is a mutant's only from an entry of its own file.
 - mutmut, a test process ended by a signal (`segfault`): by its exit code in `.meta`, SIGSEGV (`-11`), which mutmut
   never sends, makes the mutant `Pending`, `signal`; SIGKILL (`-9`) mutmut sends itself past its CPU limit, which

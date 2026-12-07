@@ -3093,9 +3093,9 @@ class MutmutMetaReadTest(MutmutMetaCase):
                 self.other_meta(export, {self.CLAMP: first})
                 mutation = self.collect(report, export)
                 clamp = next(m for m in mutation["mutants"] if m["id"] == self.CLAMP)
-                # the file of its first record (a.py.meta sorts first)
+                # the file its name makes, not its first record's (a.py.meta sorts first)
                 self.assertEqual((clamp["status"], clamp["pendingReason"], clamp["file"], clamp["mutatorName"]),
-                                 ("Pending", "result lost", "calc/a.py", "mutmut"))
+                                 ("Pending", "result lost", "calc/core.py", "mutmut"))
                 self.assertEqual((mutation["unbound_signal"], mutation["plan_size"]), (unbound, None))
 
     def test_a_run_ended_before_its_results_has_no_diff_and_says_how_many_lack_one(self):
@@ -3129,6 +3129,27 @@ class MutmutMetaReadTest(MutmutMetaCase):
         mutation = self.collect(*self.run_dir(edit=self.without_signals, marker={"skipped": ["repo/elsewhere.txt"]}))
         self.assertEqual((mutation["completeness"], mutation["plan_size"]), ("partial", None))
         self.assertIn("1 declared file(s) skipped", mutation["incomplete_reason"])
+
+    def test_a_copy_s_record_and_a_take_of_the_file_not_read_whole_are_no_result_of_either(self):
+        # core.py.meta was cut; a copy of it under tests/ (a.py.meta) names clamp_2 with code 0, and the take while
+        # mutmut ran has clamp_2 of calc/core.py: which it is cannot be told, and no file's place or change is given
+        name = "calc.core.x_clamp__mutmut_2"
+        report, export = self.run_dir(edit=self.without_signals)
+        (export.root / "mutants" / "calc" / "core.py.meta").write_text('{"exit_code_by_key": {"calc.core.x_cl')
+        self.other_meta(export, {name: 0})
+        (report / "located-live.json").write_text(json.dumps({name: {
+            "file": "calc/core.py", "line": 4, "diff": "--- calc/core.py\n", "code": 0}}))
+        mutation = self.collect(report, export)
+        [clamp] = [m for m in mutation["mutants"] if m["id"] == name]
+        self.assertEqual((clamp["status"], clamp["file"], clamp["location"]["start"]["line"]),
+                         ("Pending", "calc/core.py", 0))  # the file its name makes, no record's
+        self.assertNotIn("diff", clamp)
+        self.assertEqual(mutation["completeness"], model.PARTIAL)
+        # both .meta whole: the row's file is its name's too, not the copy's that sorts first
+        report, export = self.run_dir(edit=self.without_signals)
+        self.other_meta(export, {name: 0})
+        [clamp] = [m for m in self.collect(report, export)["mutants"] if m["id"] == name]
+        self.assertEqual((clamp["status"], clamp["file"]), ("Pending", "calc/core.py"))
 
     def test_the_same_code_in_two_files_is_still_no_record_of_either(self):
         # which file's mutant it is cannot be told: one Pending mutant, the run partial
@@ -3532,6 +3553,21 @@ class MutmutStoppedRunTest(MutmutMetaCase):
             mutmut_locate.main(str(directory / "results.txt"), str(directory / "sources.json"))
             mutmut_locate.main(str(directory / "results.txt"), str(directory / "missing.json"))
         self.assertEqual(seen, [{"calc/core.py"}, None])  # a list not recorded: every .meta, as before
+
+    def test_the_runner_s_final_lookup_is_given_the_recorded_sources(self):
+        # the generated command, as the live take's: results.txt and mutmut-sources.json of the report
+        from progon import script
+        from progon.adapters import mutmut as adapter
+        options = MutmutAdapter().validate_options({}, lambda key, msg: self.fail(msg))
+        profile = type("P", (), {"options": options, "workdir": ".", "cpu": 1, "memory_mib": 2048})()
+        paths = script.Paths(repo="/r", results="/res", scratch="/w")
+        fragment = MutmutAdapter().test_fragment(profile, {"targets": []}, script.test_context(profile, "mutmut", paths))
+        final = [line for line in fragment.splitlines() if "mutmut_locate.py" in line and "--live" not in line
+                 and adapter.LOCATED in line]
+        self.assertEqual(len(final), 1, fragment)
+        report = "/res/mutmut"
+        self.assertIn('"%s/%s" "%s/%s" > "%s/%s"' % (report, adapter.RESULTS, report, adapter.SOURCES_FILE, report,
+                                                     adapter.LOCATED), final[0])
 
     def test_a_place_or_a_diff_of_another_file_is_not_the_mutant_s(self):
         from progon.adapters import mutmut as adapter
