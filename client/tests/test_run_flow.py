@@ -1420,23 +1420,37 @@ class QuietRunTest(RunFlowCase):
         self.assertFalse([s for s in report["stages"] if s.get("stalled") or s.get("timeout")])
 
     def test_a_cancel_that_comes_during_the_live_read_is_a_cancel_not_a_stall(self):
-        start = self.clock.now
+        # the quiet time starts at the first live read, 15 s of wait apart: the 41st read is the one at 600 s of
+        # quiet, and the cancel comes during it
+        reads = []
 
         def cancel_at_the_stall():
-            if self.clock.now - start >= 600:
+            reads.append(1)
+            if len(reads) == 41:
                 os.kill(os.getpid(), signal.SIGTERM)
 
         code, report, _, _ = self.run_quiet([live_reply("test: Running clean tests")], stall=600,
                                             on_live=cancel_at_the_stall)
+        self.assertEqual(len(reads), 41)
         self.assertEqual(verdict(report), (EXIT_INFRASTRUCTURE, "CANCELLED"))
         self.assertFalse([s for s in report["stages"] if s.get("stalled")])
 
     def test_a_stall_reached_with_the_run_s_timeout_is_the_timeout(self):
-        # the last wait ends at the run's timeout, the live read after it finds 600 s of quiet: the timeout says it
-        code, report, _, _ = self.run_quiet([live_reply("test: Running clean tests")], stall=600, timeout=600)
+        # the last wait ends at the run's timeout of 600 s; the live read after it is the first at 585 s of quiet
+        code, report, _, _ = self.run_quiet([live_reply("test: Running clean tests")], stall=585, timeout=600)
         stage = self.failed(report)
         self.assertNotIn("stalled", stage)
         self.assertTrue(stage["reason"].startswith("run exceeded timeout_seconds=600"), stage["reason"])
+
+    def test_a_stall_one_read_before_the_timeout_is_the_stall(self):
+        # the boundary of the case above: the read at 585 s of quiet comes before the deadline
+        code, report, _, _ = self.run_quiet([live_reply("test: Running clean tests")], stall=585, timeout=615)
+        self.assertTrue(self.failed(report).get("stalled"))
+
+    def test_a_stall_s_stop_without_an_answer_is_still_a_stall(self):
+        # the stop reached the VM, its answer was lost: nothing says the runner ended on its own
+        code, report, _, _ = self.run_quiet([live_reply("test: Running clean tests")], stall=600, stop=SILENT)
+        self.assertTrue([s for s in report["stages"] if s.get("stalled")])
 
     def test_progress_is_any_change_of_the_live_files_the_size_of_the_log_too(self):
         # the activity line stays the same (a line that grows past what activity.txt keeps), the log grows

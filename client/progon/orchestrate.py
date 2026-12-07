@@ -810,7 +810,7 @@ def _follow(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, sta
             emit("stopping: %s (stall_timeout_seconds=%d)" % (quiet_text(quiet.seconds), stall_limit))
             outcome["run_state"] = "stalled"
             _stop(grant, outcome)
-            if outcome.get("stop_confirmed") is False:
+            if outcome.get("stop_found_ended"):
                 # `stopped: false`: the container had ended before the stop came, as the runner made it end
                 outcome["run_state"] = "exited"
             break
@@ -859,11 +859,14 @@ def _live_errors(run_dir, problems):
 
 
 def _stop(grant, outcome):
-    """Stop the runner; whether the server confirmed it, and the container's end as `wait --seconds 0` then says
-    (death.py: a lost answer leaves them unknown)."""
+    """Stop the runner; whether the server confirmed it or found the run already ended (`stop_found_ended`, only on
+    its explicit `stopped: false`), and the container's end as `wait --seconds 0` then says (death.py: a lost answer
+    leaves them unknown)."""
     try:
         # confirmed only when the server says it stopped the container: `stopped: false` is a run already ended
-        outcome["stop_confirmed"] = grant.stop().get("stopped") is True
+        stopped = grant.stop().get("stopped")
+        outcome["stop_confirmed"] = stopped is True
+        outcome["stop_found_ended"] = stopped is False
     except server.ServerError as exc:
         outcome["error"] = outcome["error"] or _server_error("collection", exc)
         return
