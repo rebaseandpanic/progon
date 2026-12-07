@@ -1516,6 +1516,10 @@ class QuietRunTest(RunFlowCase):
         console.parent.mkdir()
         console.write_text("baseline: mutmut\n")
         self.assertEqual(_stage_log(results, "baseline", adapter), console)
+        # neither baseline log came (results unpacked in part): runner.log, not the main run's stream
+        for gone in (console, results / "progon" / "baseline.log"):
+            gone.unlink()
+        self.assertEqual(_stage_log(results, "baseline", adapter), results / "runner.log")
 
     def test_the_stall_s_activity_is_its_read_s_as_it_was_a_tool_s_note_included(self):
         # the JVM's note in the read; the log the results bring has a line written after it: not the stall's

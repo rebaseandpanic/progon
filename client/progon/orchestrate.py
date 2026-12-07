@@ -963,7 +963,7 @@ def _stage_log(results, name, adapter):
     if log.is_file():
         return log
     stream = results / adapter.name / "stream.log"
-    if name in ("test", "baseline") and stream.is_file():
+    if name == "test" and stream.is_file():  # the main run's stream is never the baseline's
         return stream
     return results / "runner.log"
 
