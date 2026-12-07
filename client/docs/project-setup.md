@@ -469,7 +469,9 @@ included) would share them; a fingerprint another mutant shares, `Ignored` or no
   StrykerJS's incremental options are progon's: `--incremental` or `--incrementalFile` in `options.args` or
   `options.command` is refused; for Stryker.NET `--since` and `--with-baseline` there always, `--config-file`/`--test-project` in `options.command` (they belong in `options.args`), `--mutate` in a diff
   or target run, and a YAML `stryker-config` in any run;
-  `--split N|auto` (parallel runs as one group; `auto` picks N from the speed of the earlier runs; a run estimated
+  `--split N|auto` (parallel runs as one group; `auto` picks N from the speed of the earlier runs, named targets
+  weighed by the source lines they take: a gomutants pattern its packages', a StrykerJS or Stryker.NET glob its
+  files', a range or span its lines; a run estimated
   beyond `timeout_seconds` is split so by itself, `--no-split` keeps it whole),
   `progon show <run> --survived`. Targets are checked before any grant: one that matches no file fails at once,
   also in `progon check`; paths work as `src/Auth/X.cs` and as `Auth/X.cs` (relative to `workdir`; Stryker.NET gets them as full
