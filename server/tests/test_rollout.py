@@ -64,6 +64,15 @@ def advance(milliseconds):
 advance(%(latency)d)  # each answer takes this long
 
 
+def hold(started):
+    """Say the step started, and hold it until the test releases it (`release`): what the test does while the step
+    runs is done before it ends, however slow the machine. A minute at most, should the test never release it."""
+    open(started, "w").close()
+    deadline = time.monotonic() + 60
+    while not os.path.exists(started + ".release") and time.monotonic() < deadline:
+        time.sleep(0.02)
+
+
 def save():
     temporary = path + ".tmp"
     with open(temporary, "w") as handle:
@@ -158,9 +167,8 @@ elif name == "drain":
             print("ssh: connection reset by peer", file=sys.stderr)
             sys.exit(255)
 elif name == "undrain":
-    if vm.get("undrain_delay"):
-        open(os.environ["FAKE_UNDRAIN_STARTED"], "w").close()
-        time.sleep(vm["undrain_delay"])
+    if vm.get("undrain_hold"):
+        hold(os.environ["FAKE_UNDRAIN_STARTED"])
     if vm.get("steal_on_undrain"):
         other_owner()  # replaced after the last poll, just before this undrain
     if vm.get("force_lifted_on_undrain"):
@@ -177,9 +185,8 @@ elif name == "undrain":
         vm["drained"] = False
         answer = {"ok": True, "draining": False, "was_draining": True, "owner": owner}
 elif name == "hello":
-    if vm.get("hello_delay"):
-        open(os.environ["FAKE_HELLO_STARTED"], "w").close()
-        time.sleep(vm["hello_delay"])
+    if vm.get("hello_hold"):
+        hold(os.environ["FAKE_HELLO_STARTED"])
     answer = {"ok": True, "protocol": 1, "server_version": vm.get("server_version", state["server_version"]),
               "client_version": state["client_version"]}
 else:
@@ -207,10 +214,15 @@ fi
 exec %(python)s "$@"
 '''
 
+# With FAKE_INSTALL_HOLD the install says it started and holds until the test releases it (see `hold`).
 FAKE_INSTALL = '''#!/bin/sh
-if [ -n "${FAKE_INSTALL_DELAY:-}" ]; then
+if [ -n "${FAKE_INSTALL_HOLD:-}" ]; then
     : > "$FAKE_INSTALL_STARTED"
-    "$FAKE_REAL_SLEEP" "$FAKE_INSTALL_DELAY"
+    n=0
+    while [ ! -e "$FAKE_INSTALL_STARTED.release" ] && [ "$n" -lt 1200 ]; do
+        "$FAKE_REAL_SLEEP" 0.05
+        n=$((n + 1))
+    done
 fi
 echo "install $*" >> "$FAKE_INSTALLS"
 echo "$1 install" >> "$FAKE_TIMELINE"
@@ -224,6 +236,11 @@ def now_code():
     if match is None:
         raise AssertionError("rollout.sh has no `now() { python3 -c '...' }`: the test's clock cannot replace it")
     return match.group(1)
+
+
+def release(started):
+    """Let a double held at `started` (`hold`) go on: the test has sent what it sends while the step runs."""
+    started.with_name(started.name + ".release").touch()
 
 
 def row(grant_id, state, deadline, task="unit"):
@@ -290,7 +307,8 @@ class RolloutTest(unittest.TestCase):
     def write_state(self, hosts):
         for path in (self.base / "installs.log", self.base / "sleeps.log", self.base / "sleep.pid",
                      self.base / "undrain.started", self.base / "install.started", self.base / "hello.started",
-                     self.base / "timeline.log"):
+                     self.base / "undrain.started.release", self.base / "install.started.release",
+                     self.base / "hello.started.release", self.base / "timeline.log"):
             if path.exists():
                 path.unlink()
         temporary = self.state_path.with_suffix(".new")
@@ -563,8 +581,8 @@ class RolloutTest(unittest.TestCase):
 
     def test_a_signal_to_the_process_group_does_not_cut_the_undrain_short(self):
         # Ctrl+C reaches the whole group, the undrain's ssh with it.
-        for phase, vm1, wait, poll in (("past --wait", {"live_polls": -1, "undrain_delay": 2}, "0", "0"),
-                                       ("interrupted wait", {"live_polls": -1, "undrain_delay": 2}, "3600", "600")):
+        for phase, vm1, wait, poll in (("past --wait", {"live_polls": -1, "undrain_hold": True}, "0", "0"),
+                                       ("interrupted wait", {"live_polls": -1, "undrain_hold": True}, "3600", "600")):
             for signal_number in (signal.SIGINT, signal.SIGTERM):
                 with self.subTest(phase=phase, signal=signal_number.name):
                     self.write_state({"vm1": dict({"drained": False}, **vm1), "vm2": {"drained": False}})
@@ -577,6 +595,7 @@ class RolloutTest(unittest.TestCase):
                         os.killpg(process.pid, signal_number)
                     self.wait_for(self.undrain_started)
                     os.killpg(process.pid, signal_number)
+                    release(self.undrain_started)
                     _, stderr = process.communicate(timeout=60)
                     self.assertEqual(process.returncode, 1, stderr)
                     self.assertFalse(self.state()["hosts"]["vm1"]["drained"])
@@ -584,12 +603,13 @@ class RolloutTest(unittest.TestCase):
                     self.assertEqual(self.installed(), [])
 
     def test_a_signal_during_the_undrain_past_the_wait_ends_the_walk_after_it(self):
-        self.write_state({"vm1": {"drained": False, "live_polls": -1, "undrain_delay": 2}, "vm2": {"drained": False}})
+        self.write_state({"vm1": {"drained": False, "live_polls": -1, "undrain_hold": True}, "vm2": {"drained": False}})
         process = subprocess.Popen(self.argv(wait="0"), env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                    text=True)
         self.addCleanup(lambda: process.poll() is None and process.kill())
         self.wait_for(self.undrain_started)
         process.send_signal(signal.SIGTERM)
+        release(self.undrain_started)
         _, stderr = process.communicate(timeout=60)
         self.assertEqual(process.returncode, 1, stderr)
         self.assertFalse(self.state()["hosts"]["vm1"]["drained"])
@@ -597,11 +617,12 @@ class RolloutTest(unittest.TestCase):
 
     def test_a_signal_during_the_install_lets_it_end_and_leaves_the_vm_drained(self):
         self.write_state({"vm1": {"drained": False}, "vm2": {"drained": False}})
-        process = subprocess.Popen(self.argv(), env=dict(self.env, FAKE_INSTALL_DELAY="2"), stdout=subprocess.PIPE,
+        process = subprocess.Popen(self.argv(), env=dict(self.env, FAKE_INSTALL_HOLD="1"), stdout=subprocess.PIPE,
                                    stderr=subprocess.PIPE, text=True)
         self.addCleanup(lambda: process.poll() is None and process.kill())
         self.wait_for(self.install_started)
         process.send_signal(signal.SIGTERM)
+        release(self.install_started)
         _, stderr = process.communicate(timeout=60)
         self.assertEqual(process.returncode, 1, stderr)
         vm = self.state()["hosts"]["vm1"]
@@ -612,11 +633,12 @@ class RolloutTest(unittest.TestCase):
         self.assertEqual(self.calls("vm2"), ["drain --status"])
 
     def test_a_signal_during_the_checks_after_the_install_stops_before_the_next_one(self):
-        self.write_state({"vm1": {"drained": False, "hello_delay": 2}, "vm2": {"drained": False}})
+        self.write_state({"vm1": {"drained": False, "hello_hold": True}, "vm2": {"drained": False}})
         process = subprocess.Popen(self.argv(), env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         self.addCleanup(lambda: process.poll() is None and process.kill())
         self.wait_for(self.hello_started)
         process.send_signal(signal.SIGTERM)
+        release(self.hello_started)
         _, stderr = process.communicate(timeout=60)
         self.assertEqual(process.returncode, 1, stderr)
         vm = self.state()["hosts"]["vm1"]
@@ -627,13 +649,11 @@ class RolloutTest(unittest.TestCase):
         self.assertEqual(self.calls("vm2"), ["drain --status"])
 
     def test_a_second_signal_does_not_cut_the_undrain_short(self):
-        process, _ = self.start({"undrain_delay": 2})
+        process, _ = self.start({"undrain_hold": True})
         process.send_signal(signal.SIGTERM)
-        deadline = time.monotonic() + 60
-        while not self.undrain_started.exists() and time.monotonic() < deadline:
-            time.sleep(0.05)
-        self.assertTrue(self.undrain_started.exists())
+        self.wait_for(self.undrain_started)
         process.send_signal(signal.SIGTERM)
+        release(self.undrain_started)
         _, stderr = process.communicate(timeout=60)
         self.assertEqual(process.returncode, 1, stderr)
         self.assertFalse(self.state()["hosts"]["vm1"]["drained"])
