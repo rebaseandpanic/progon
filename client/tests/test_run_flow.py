@@ -1424,6 +1424,14 @@ class QuietRunTest(RunFlowCase):
                 self.assertEqual((code, verdict(report)[1]), (EXIT_TIMEOUT, "TIMEOUT"))
                 self.assertTrue(self.failed(report)["stalled"])
 
+    def test_a_runner_the_stall_s_stop_found_before_its_first_stage_is_a_stall(self):
+        # the stop answered, the container's end seen, no stop.txt, and no stage row: nothing says the runner ended
+        # by itself
+        code, report, _, _ = self.run_quiet([live_reply("test: Running clean tests")], stall=600, exit_code=137,
+                                            stop=ok(stopped=True), results=results_tar([], [], phase="prepare"))
+        self.assertEqual((code, verdict(report)[1]), (EXIT_TIMEOUT, "TIMEOUT"))
+        self.assertTrue(self.failed(report)["stalled"])
+
     def test_a_runner_that_died_before_the_stall_s_stop_is_its_death_not_a_stall(self):
         # killed in the test stage after the last live read: the server finds it ended (`stopped: false`), the stage
         # stays open and no stop trap ran
