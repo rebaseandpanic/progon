@@ -64,3 +64,10 @@ runner = "node"
 install = ""
 [kind.subdir.selection]
 default = ["checks/c.spec.js"]
+
+# the run's uid has a passwd entry on every VM, whatever uid the runner has there (os.userInfo())
+[kind.identity.options]
+runner = "node"
+install = ""
+[kind.identity.selection]
+default = ["identity/user.spec.js"]

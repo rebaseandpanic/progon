@@ -51,6 +51,7 @@ rows = [
     "js-node unit -- --test-name-pattern ^todo",
     "js-node unit -- --test-name-pattern nothing-matches",
     "js-node withbroken",
+    "js-node identity",
     "js-node tsx",
     "js-node shapes",
     "js-node shapes -- shapes/dash.spec.js --test-name-pattern=-x",

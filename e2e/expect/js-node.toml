@@ -361,3 +361,13 @@ passed = 0
 failed = 0
 skipped = 0
 versions = ["node"]
+
+# identity/user.spec.js: os.userInfo() answers for the run's uid, which has a passwd entry whatever the VM's runner uid
+[[row]]
+kind = "identity"
+verdict = "GREEN"
+exit = 0
+passed = 1
+failed = 0
+skipped = 0
+versions = ["node"]
