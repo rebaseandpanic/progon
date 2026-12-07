@@ -3341,10 +3341,11 @@ class MutmutStoppedRunTest(MutmutMetaCase):
 
     FIXTURE = "mutmut-3.8.1"  # mutmut 3.8 keeps no spans: every line comes from the diff
 
-    def live(self, directory, out, lib):
+    def live(self, directory, out, lib, sources=None):
         helper = Path(__file__).resolve().parent.parent / "progon" / "adapters" / "mutmut_locate.py"
         env = dict(os.environ, PYTHONPATH=str(lib), PATH="/nonexistent:" + os.environ["PATH"])
-        result = subprocess.run(["python3", str(helper), "--live", str(out)], cwd=directory / "src",
+        result = subprocess.run(["python3", str(helper), "--live", str(out)] + ([str(sources)] if sources else []),
+                                cwd=directory / "src",
                                 capture_output=True, text=True, check=False, env=env)
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(out.read_text())
@@ -3449,7 +3450,8 @@ class MutmutStoppedRunTest(MutmutMetaCase):
                                                                                                self.FIXTURE))
         self.assertIn("calc.core.x_clamp__mutmut_2", found)
 
-    def test_the_file_is_written_every_few_entries_so_a_cut_call_keeps_the_ones_before(self):
+    def test_the_file_is_written_after_each_mutant_so_a_cut_call_keeps_the_ones_before(self):
+        # the stop's bound ending the call while a lookup hangs: the mutants placed before it are in the file
         from progon.adapters import mutmut_locate
         directory = MutmutTest.workspace(self, self.FIXTURE)
         out = directory / "located-live.json"
@@ -3458,15 +3460,56 @@ class MutmutStoppedRunTest(MutmutMetaCase):
         def locate(statuses, data, problems):
             calls.append(sorted(statuses))
             if len(calls) == 2:
-                raise KeyboardInterrupt  # the stop's bound ending the call in its second batch
+                raise KeyboardInterrupt  # the second mutant's lookup, cut
             return {name: {"file": "calc/core.py", "line": 1, "diff": "--- x\n"} for name in statuses}
 
-        with mock.patch.object(mutmut_locate, "LIVE_BATCH", 2), mock.patch.object(mutmut_locate, "locate", locate), \
+        with mock.patch.object(mutmut_locate, "locate", locate), \
                 mock.patch.object(mutmut_locate, "mutants_dir", lambda: directory / "src" / "mutants"):
             with self.assertRaises(KeyboardInterrupt):
                 mutmut_locate.live(str(out))
+        self.assertEqual([len(c) for c in calls], [1, 1])
         self.assertEqual(sorted(json.loads(out.read_text())), calls[0])
-        self.assertEqual(len(calls[0]), 2)
+
+    def test_only_the_meta_of_the_files_mutmut_mutates_are_read_and_a_name_they_disagree_on_has_none(self):
+        # a project's own mutmut data under tests/ that mutmut copied into mutants/: a survivor killed there
+        directory = MutmutTest.workspace(self, self.FIXTURE)
+        _, document = self.meta(directory)
+        survivor = "calc.core.x_clamp__mutmut_2"
+        self.assertEqual(document["exit_code_by_key"][survivor], 0)
+        (directory / "src" / "mutants" / "tests").mkdir()
+        (directory / "src" / "mutants" / "tests" / "fixture.py.meta").write_text(
+            json.dumps({"exit_code_by_key": {survivor: 1}, "source_span_by_key": {}}))
+        lib = MutmutTest.fake_module(self, directory, self.FIXTURE)
+        sources = directory / "mutmut-sources.json"
+        sources.write_text(json.dumps(MUTMUT_META_SOURCES))
+        self.assertIn(survivor, self.live(directory, directory / "own.json", lib, sources))
+        # without the list every .meta is read: the two disagree, so the name is none of the take's
+        self.assertNotIn(survivor, self.live(directory, directory / "all.json", lib))
+
+    def test_a_survivor_whose_meta_the_export_left_out_comes_from_the_live_file(self):
+        directory = MutmutTest.workspace(self, self.FIXTURE)
+        out = directory / "located-live.json"
+        taken = self.live(directory, out, MutmutTest.fake_module(self, directory, self.FIXTURE))
+        expected = {name for name, entry in taken.items() if entry["code"] == 0}
+        for keep_init in (True, False):
+            with self.subTest(keep_init=keep_init):
+                report, export = self.run_dir("acts-3.8.1", version="3.8.1", sources=MUTMUT_META_SOURCES,
+                                              edit=MutmutMetaReadTest.without_signals,
+                                              marker={"limit_hit": "files"})
+                shutil.copyfile(out, report / "located-live.json")
+                root = Path(export.root)
+                # the export's file limit came before core.py.meta (and, the second time, before any .meta)
+                (root / "mutants" / "calc" / "core.py.meta").unlink()
+                if not keep_init:
+                    for meta in root.rglob("*.meta"):
+                        meta.unlink()
+                mutation = self.collect(report, export)
+                survived = {m["id"]: m for m in mutation["mutants"] if m["status"] == "Survived"}
+                self.assertEqual(set(survived), expected)
+                for name in expected:
+                    self.assertEqual(survived[name]["diff"], taken[name]["diff"])
+                self.assertEqual(mutation["completeness"], model.PARTIAL)
+                self.assertIsNone(mutation["plan_size"])
 
     def test_a_survivor_whose_meta_was_cut_at_the_stop_comes_from_the_live_file(self):
         directory = MutmutTest.workspace(self, self.FIXTURE)

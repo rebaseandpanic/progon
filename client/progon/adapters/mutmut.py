@@ -494,8 +494,8 @@ class MutmutAdapter(MutationAdapter):
 
 def _live_call(profile, report):
     """One `--live` call of the helper, in mutmut's working directory (the caller's)."""
-    return "%s \"$W/mutmut_locate.py\" --live \"%s/%s\" 2>> \"%s/%s\"" % (
-        quote([profile.options["python"]]), report, LIVE_LOCATED, report, LIVE_ERRORS)
+    return "%s \"$W/mutmut_locate.py\" --live \"%s/%s\" \"%s/%s\" 2>> \"%s/%s\"" % (
+        quote([profile.options["python"]]), report, LIVE_LOCATED, report, SOURCES_FILE, report, LIVE_ERRORS)
 
 
 def read_located(report_dir, export):
@@ -564,7 +564,8 @@ DIFF_LOST = {
     "changed": "the place helper's located.json changed while it was read",
 }
 LIVE_LOST = ("measured after the last time progon took them while mutmut ran (every %d s, and once more at a stop "
-             "within its few seconds), and mutants/ did not outlive the run" % LIVE_SECONDS)
+             "within its few seconds), or their lookup failed then (mutmut_locate's errors in %s), and mutants/ did "
+             "not outlive the run" % (LIVE_SECONDS, LIVE_ERRORS))
 
 
 def diff_note(mutants, located_state, live=False):
@@ -609,10 +610,17 @@ def read_meta(report_dir, export, selection):
         problems.append(why)
         whole = False
     paths = _own_meta(export, root, sources, under)
-    if not paths:
+    # A diff is taken on the VM from mutants/, which does not outlive the run: after `mutmut results` (located.json,
+    # whole when a results.txt was cut after it), else while mutmut ran (the --live file, its undetected mutants).
+    located, located_state, live = read_places(report_dir, export)
+    if not paths and not (live and located):
         # mutmut wrote no per-file data before the run ended: no plan is known, nothing of a mutant
         return read_counter(report_dir.parent / MUTANTS_FILE, "the run ended before mutmut's results and before it "
                             "wrote any .meta")
+    if not paths:
+        problems.append("no .meta of mutmut's reached the client")
+        whole = False
+    read = set()
     for path in paths:
         relative = path.relative_to(root).as_posix()
         source = _meta_source(relative, under)
@@ -632,6 +640,7 @@ def read_meta(report_dir, export, selection):
             whole = False
             lost.add(source)
             continue
+        read.add(source)
         spans = document.get("source_span_by_key") if isinstance(document.get("source_span_by_key"), dict) else {}
         for key, code in sorted(codes.items()):
             if key in seen:
@@ -641,20 +650,22 @@ def read_meta(report_dir, export, selection):
                 continue
             span = spans.get(key)
             seen[key] = (code, source, span[0] if isinstance(span, list) and span and isinstance(span[0], int) else 0)
-    # A diff is taken on the VM from mutants/, which does not outlive the run: after `mutmut results` (located.json,
-    # whole when a results.txt was cut after it), else while mutmut ran (the --live file, its undetected mutants).
-    located, located_state, live = read_places(report_dir, export)
     recovered = set()
     if live:
-        # an undetected mutant the --live file took of a .meta that is lost to the run's end (cut while mutmut
-        # rewrote it): its result as mutmut gave it then
+        # an undetected mutant the --live file took of a .meta that did not reach the client whole (cut while mutmut
+        # rewrote it, or left out of the export: one of the files mutmut mutates whose .meta was not read): its
+        # result as mutmut gave it then
         for key, info in sorted(located.items()):
             code = info.get("code") if isinstance(info, dict) else None
-            if code is not None and key not in seen and info.get("file") in lost and isinstance(code, int) \
-                    and not isinstance(code, bool) \
-                    and EXIT_STATUSES.get(code) in UNDETECTED:
+            if not isinstance(code, int) or isinstance(code, bool) or EXIT_STATUSES.get(code) not in UNDETECTED \
+                    or key in seen or not isinstance(info.get("file"), str):
+                continue
+            if info["file"] in lost or (sources is not None and info["file"] in sources and info["file"] not in read):
                 seen[key] = (code, info["file"], 0)
                 recovered.add(key)
+    if recovered:
+        problems.append("%d undetected mutant(s) of .meta not read whole, taken while mutmut ran" % len(recovered))
+        whole = False
     for key, (code, source, line) in seen.items():
         if targets and not _selected(key, targets):
             continue  # outside the run's names: not selected

@@ -5,10 +5,11 @@ Prints {"<mutant name>": {"file": ..., "line": ..., "replacement": ..., "source"
 JSON, one entry for every measured mutant (every status but not checked); a mutant whose line cannot be told has its
 file, no line, and its reason under "unlocated". Problems go to stderr, one line each.
 
-Usage while mutmut runs: python3 mutmut_locate.py --live <file>
-Adds to <file> (the same JSON, kept whole: written aside, then renamed over it, every few entries) the entry of every
+Usage while mutmut runs: python3 mutmut_locate.py --live <file> [<sources>]
+Adds to <file> (the same JSON, kept whole: written aside, then renamed over it, after each entry) the entry of every
 survived, untested or timed-out mutant mutmut's per-file data gives an exit code of so far and <file> has no whole
-entry of yet (a line and a diff: a lookup that failed is tried again), with its exit code as "code". The runner
+entry of yet (a line and a diff: a lookup that failed is tried again), with its exit code as "code". <sources>: the
+JSON list of the files mutmut mutates; only their .meta are read when it is whole. The runner
 calls it every LIVE_SECONDS during `mutmut run` and once more when a stop ends the run: a run stopped before `mutmut
 results` (its timeout, a cancel) keeps the place and the diff of the undetected mutants measured until then.
 
@@ -38,6 +39,7 @@ there or fails for a mutant, from `mutmut show` for that mutant.
 import ast
 import json
 import os
+import posixpath
 import re
 import subprocess
 import sys
@@ -74,13 +76,16 @@ def mutants_dir():
         return Path("mutants")
 
 
-def mutant_data(directory):
+def mutant_data(directory, own=None):
     """{name: (source file, span or None)} and {name: exit code} from mutmut's per-file data, and the problems
     reading it. A file mutmut is rewriting while it is read (it does not write it atomically) is one problem, and
-    none of its mutants."""
-    data, codes, problems = {}, {}, []
+    none of its mutants. `own`: the files mutmut mutates, when known: a .meta of another file (one of the project's
+    that mutmut copied into its directory) is not read. A name two files give different exit codes of has none."""
+    data, codes, problems, clash = {}, {}, [], set()
     for meta in sorted(Path(directory).rglob("*.meta")):
         source = meta.relative_to(directory).as_posix()[:-len(".meta")]
+        if own is not None and source not in own:
+            continue
         try:
             document = json.loads(meta.read_text(encoding="utf-8"))
             if not isinstance(document, dict):
@@ -94,10 +99,27 @@ def mutant_data(directory):
             problems.append("%s: %s: %s" % (meta, type(exc).__name__, exc))
             continue
         for name, code in found.items():
+            if name in codes and codes[name] != code:
+                clash.add(name)
             span = spans.get(name)
             data[name] = (source, span if isinstance(span, list) and span and isinstance(span[0], int) else None)
             codes[name] = code
+    for name in sorted(clash):
+        del codes[name]
+        problems.append("%s: .meta files disagree on its exit code" % name)
     return data, codes, problems
+
+
+def own_sources(path):
+    """The files mutmut mutates as the runner recorded them (a JSON list of paths, mutmut_sources.py), or None when
+    they are not known: then every .meta is read."""
+    try:
+        listed = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(listed, list) or not all(isinstance(item, str) for item in listed):
+        return None
+    return {posixpath.normpath(item) for item in listed}
 
 
 def diffs(names, files):
@@ -253,9 +275,6 @@ def main(results):
     json.dump(located, sys.stdout, indent=1, sort_keys=True)
 
 
-LIVE_BATCH = 8  # entries a --live call places between two writes of its file: a stop cutting the call loses few
-
-
 def whole_entry(entry):
     """An entry of the --live file that has all a finished run gives an undetected mutant: its line and its diff."""
     return isinstance(entry, dict) and "line" in entry and "diff" in entry and "unlocated" not in entry
@@ -268,11 +287,12 @@ def better(new, old):
     return rank(new) > rank(old)
 
 
-def live(out):
+def live(out, sources=None):
     """The `--live` call (the module's text): the entries of the undetected mutants measured since the last call
     added to `out`, and those whose line or diff a call before could not have tried again. An entry also keeps the
     mutant's exit code (`code`), which tells its status where the .meta it came from is lost to the run's end. `out`
-    is written every LIVE_BATCH entries; one that is not whole JSON of entries (none yet) is begun again."""
+    is written after each mutant placed, so a stop that cuts the call keeps every one placed before; one that is not
+    whole JSON of entries (none yet) is begun again. `sources`: the file of the files mutmut mutates (own_sources)."""
     path = Path(out)
     try:
         known = json.loads(path.read_text(encoding="utf-8"))
@@ -280,23 +300,18 @@ def live(out):
         known = {}
     if not isinstance(known, dict):
         known = {}
-    data, codes, problems = mutant_data(mutants_dir())
+    data, codes, problems = mutant_data(mutants_dir(), None if sources is None else own_sources(sources))
     statuses = {name: UNDETECTED_CODES[code] for name, code in codes.items()
                 if isinstance(code, int) and not isinstance(code, bool) and code in UNDETECTED_CODES
                 and not whole_entry(known.get(name))}
-    names = sorted(statuses)
-    for start in range(0, len(names), LIVE_BATCH):
-        batch = {name: statuses[name] for name in names[start:start + LIVE_BATCH]}
-        changed = False
-        for name, entry in locate(batch, data, problems).items():
-            entry["code"] = codes[name]
-            if name not in known or better(entry, known[name]):
-                known[name] = entry
-                changed = True
-        if changed:
-            part = path.with_name(path.name + ".part")
-            part.write_text(json.dumps(known, indent=1, sort_keys=True), encoding="utf-8")
-            os.replace(part, path)
+    for name in sorted(statuses):
+        for found, entry in locate({name: statuses[name]}, data, problems).items():
+            entry["code"] = codes[found]
+            if found not in known or better(entry, known[found]):
+                known[found] = entry
+                part = path.with_name(path.name + ".part")
+                part.write_text(json.dumps(known, indent=1, sort_keys=True), encoding="utf-8")
+                os.replace(part, path)
     for problem in problems:
         print(problem, file=sys.stderr)
 
@@ -358,6 +373,6 @@ def locate(statuses, data, problems):
 
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--live"]:
-        live(sys.argv[2])
+        live(sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else None)
     else:
         main(sys.argv[1])
