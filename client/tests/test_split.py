@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from progon import cli, group, model, server, store
+from progon import cli, estimate, group, model, server, store
 from progon.adapters.gomutants import GomutantsAdapter
 from progon.adapters.mutmut import MutmutAdapter
 from progon.adapters.stryker_js import StrykerJsAdapter
@@ -158,12 +158,26 @@ class OtherAdaptersUnitsTest(unittest.TestCase):
             "src/calc/broken.py": "def (:\n",
             "README.md": "def not_python(): pass\n"})
         selection = {"targets": ["calc.core.*", "calc.meter.*", "calc.core.x_sign__mutmut_3", "calc.core.*",
-                                 "calc.broken.*", "calc.core.x_nothing*"], "since": None}
+                                 "calc.core.x_*__mutmut_[2-9]", "calc.core.x_double__mutmut_1?", "calc.broken.*",
+                                 "calc.*", "calc.core.x_nothing*", "calc.core.x_*[0-9]"], "since": None}
         self.assertEqual(MutmutAdapter().split_units(selection, Profile(), True, None, files),
                          [("calc.core.*", 6),  # sign 4 lines, double 2
                           ("calc.meter.*", 3),  # the method from its decorator
                           ("calc.core.x_sign__mutmut_3", 4),  # one mutant named: its function
-                          ("calc.broken.*", 1), ("calc.core.x_nothing*", 1)])  # nothing read or taken: at least 1
+                          ("calc.core.x_*__mutmut_[2-9]", 6),  # a numbered suffix glob: every function it reaches
+                          ("calc.core.x_double__mutmut_1?", 2),  # mutants 10-19 of double
+                          # not known (None): a file that could not be parsed, which `calc.*` may reach too; a
+                          # pattern that takes no function; one whose functions cannot be told
+                          ("calc.broken.*", None), ("calc.*", None), ("calc.core.x_nothing*", None),
+                          ("calc.core.x_*[0-9]", None)])
+
+    def test_a_weight_not_known_counts_as_1_and_keeps_the_run_out_of_the_history(self):
+        units, unknown = estimate.known([("a", 6), ("b", None)])
+        self.assertEqual((units, unknown), ([("a", 6), ("b", 1)], {"b"}))
+        self.assertEqual(estimate.work_of(units, "function-lines", unknown),
+                         {"weight": 7, "basis": "function-lines", "comparable": False})
+        self.assertEqual(estimate.work_of([("a", 6)], "function-lines", unknown),
+                         {"weight": 6, "basis": "function-lines"})
 
     def test_mutmut_names_have_a_basis_of_their_own(self):
         # weights of lines are not comparable with the 1 per pattern earlier runs recorded as `explicit`

@@ -1727,7 +1727,7 @@ The same selection always gives the same parts. Fewer units than N is a usage er
 | `gomutants` | the package patterns; ranged targets of one package are one unit, weighed by their selected lines, and each part keeps its own lines | packages with changed lines in non-test `.go` files; every part keeps `--changed-since` | packages under `workdir` that the selection's patterns (`./...`, `./dir/...`, `./dir`) match: directories with non-test `.go` files, without `testdata`, `vendor`, directories starting with `.` or `_`, and nested modules |
 | `stryker-js` | the `--mutate` patterns; `!` exclusions go to every part | the `file:first-last` ranges | refused: the config's `mutate` set is not known without StrykerJS |
 | `stryker-net` | the `--mutate` globs (a `file.cs:3-9` or `{a..b}` target is one unit); `!` exclusions go to every part | without named targets: each changed source file of the product with the spans of its changed lines that the profile's targets and the config's `mutate` take (not `obj`, `bin`, the test projects; narrowed by `since_paths`), weighted by changed lines; exclusions go to every part | refused: the mutated files follow from the project analysis |
-| `mutmut` | the mutant name patterns, each weighed by the source lines of the functions and methods whose mutants it takes (a pattern of one mutant, its function's; at least 1) | the name patterns of the changed functions | refused: what is mutated follows from mutmut's configuration |
+| `mutmut` | the mutant name patterns, each weighed by the source lines of the functions and methods whose mutants it takes, for any mutant number it matches (a pattern of one mutant, its function's; `x_f__mutmut_[2-9]`, those of `x_f`); not known (counted as 1, the run kept out of the estimate's history) for a pattern that takes no function read, may reach a file the client's Python cannot parse, or neither has `__mutmut_` nor ends in `*` | the name patterns of the changed functions | refused: what is mutated follows from mutmut's configuration |
 | `cosmic-ray` | the modules of the named paths, each once (a directory is its modules), weighted by non-blank lines | the changed `.py` files of the modules, weighted by changed lines; every part keeps `cr-filter-git` | the `.py` files of the config's `module-path` (`**/*.py`, names starting with `.` left out) less `excluded-modules`, weighted by their non-blank lines; empty files are no unit |
 
 `--split auto` takes N from an estimate: the slowest seconds-per-unit of the last 5 finished runs
@@ -1738,7 +1738,7 @@ did not reach its end (TIMEOUT, CANCELLED, INFRASTRUCTURE FAILURE: each has a fa
 its seconds are the ceiling or the moment it died. Each
 part is aimed at 60% of `timeout_seconds`; at most 4 parts, never more than units. One part left means one
 plain run. Without such a run, at most 2 parts, said so.
-Each run keeps the weight of its units in its `plan.json` (`work`) for the next estimate. A run (or
+Each run keeps the weight of its units in its `plan.json` (`work`) for the next estimate; a run with a unit whose weight was not known (`comparable: false`) is not used for it. A run (or
 a part) estimated beyond `timeout_seconds` is warned about before it starts, with the limit
 `limits.max_timeout_seconds`; nothing is invented when there is no earlier run.
 

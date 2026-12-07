@@ -54,6 +54,15 @@ class SpeedTest(unittest.TestCase):
         record(self.runs, "b", 400, 800, basis="function-lines")
         self.assertEqual(estimate.speed(self.runs, "p", "m", "function-lines"), (2.0, 1))
 
+    def test_a_run_with_a_weight_not_known_gives_no_speed(self):
+        # a pattern whose functions could not be read weighed 1: its run's seconds per weight are no speed
+        record(self.runs, "a", 400, 800, basis="function-lines")
+        record(self.runs, "b", 1, 7258, basis="function-lines")
+        plan = store.read_json(Path(self.runs) / "b" / "plan.json")
+        plan["work"]["comparable"] = False
+        store.write_json(Path(self.runs) / "b" / "plan.json", plan)
+        self.assertEqual(estimate.speed(self.runs, "p", "m", "function-lines"), (2.0, 1))
+
     def test_a_run_that_measured_nothing_or_failed_a_stage_says_nothing(self):
         record(self.runs, "a", 100, 200, status="NoCoverage")
         record(self.runs, "b", 100, 900, stage_status="fail")

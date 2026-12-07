@@ -72,6 +72,7 @@ other's mutants as not measured.
 import ast
 import collections
 import fnmatch
+import functools
 import json
 import posixpath
 import re
@@ -227,9 +228,17 @@ class MutmutAdapter(MutationAdapter):
         if explicit:
             # A name pattern weighs the lines of the functions whose mutants it takes: one pattern can name a whole
             # package or one small function, so 1 per pattern would make the speed of one apply to the other.
-            functions = function_lines(targets_module.under_workdir(files, profile))
-            return [(pattern, max(1, sum(lines for name, lines in functions.items() if pattern_takes(pattern, name))))
-                    for pattern in dict.fromkeys(selection["targets"])]
+            # A pattern that takes no function read, may take one of a file that could not be parsed (syntax
+            # newer than the client's Python), or whose functions cannot be told, has no weight known: None
+            # (estimate.known).
+            functions, unread = function_lines(targets_module.under_workdir(files, profile))
+            units = []
+            for pattern in dict.fromkeys(selection["targets"]):
+                lines = sum(n for name, n in functions.items() if pattern_takes(pattern, name)) \
+                    if countable(pattern) else 0
+                units.append((pattern, lines if lines and countable(pattern)
+                              and not any(pattern_may_reach(pattern, m) for m in unread) else None))
+            return units
         return super().split_units(selection, profile, explicit, since, files)
 
     def describe_selection(self, selection):
@@ -1175,26 +1184,55 @@ def process_isolation(workdir):
 
 
 def function_lines(local):
-    """{`module.key`: source lines} of what mutmut mutates in the workdir's .py files ({workdir-relative path: local
-    path}), named as its mutants are; a file that cannot be read or parsed adds nothing."""
-    found = {}
+    """({`module.key`: source lines}, {module}) of what mutmut mutates in the workdir's .py files ({workdir-relative
+    path: local path}), named as its mutants are; a file that cannot be read or parsed adds no line, its module is in
+    the second set."""
+    found, unread = {}, set()
     for path, source in sorted(local.items()):
         if not path.endswith(".py"):
             continue
+        module = mutant_module(path)
         try:
             spans = function_spans(Path(source).read_text(encoding="utf-8"))
         except (OSError, SyntaxError, UnicodeDecodeError, ValueError):
+            unread.add(module)
             continue
-        module = mutant_module(path)
         for key, (first, last) in spans.items():
             found["%s.%s" % (module, key)] = last - first + 1
-    return found
+    return found, unread
+
+
+MUTANT_NUMBERS = 10000  # the mutant numbers a pattern's suffix is tried with: more than any one function has
+
+
+@functools.lru_cache(maxsize=256)
+def _suffix_takes(suffix):
+    """Whether the pattern's part after `__mutmut_` matches some mutant number."""
+    return any(fnmatch.fnmatch(str(number), suffix) for number in range(1, MUTANT_NUMBERS))
+
+
+def countable(pattern):
+    """Whether pattern_takes can tell the functions a name pattern takes: one with `__mutmut_`, or one ending in `*`
+    (`pkg.mod.*`, `pkg.mod.x_*`). Another (`pkg.mod.f*[0-9]`) has no weight known."""
+    return "__mutmut_" in pattern or pattern.endswith("*")
 
 
 def pattern_takes(pattern, function):
-    """Whether the name pattern takes mutants of `function` (`module.key`): as mutmut filters, by fnmatch or equality
-    of a mutant's name `<function>__mutmut_<n>`; one mutant named takes its function."""
-    return _selected(function + "__mutmut_1", [pattern]) or pattern.startswith(function + "__mutmut_")
+    """Whether the (countable) name pattern takes mutants of `function` (`module.key`): as mutmut filters, by fnmatch
+    or equality of a mutant's name `<function>__mutmut_<n>`, for some n. A function's name has no `__mutmut_`, so a
+    pattern that has it takes `function` when its part before the last one matches the function and its part after
+    matches a number; one ending in `*` takes it when it takes its first mutant."""
+    if "__mutmut_" in pattern:
+        head, suffix = pattern.rsplit("__mutmut_", 1)
+        return fnmatch.fnmatch(function, head) and _suffix_takes(suffix)
+    return _selected(function + "__mutmut_1", [pattern])
+
+
+def pattern_may_reach(pattern, module):
+    """Whether the pattern may take a mutant of `module`: its literal start (up to the first wildcard) and the module's
+    `module.` prefix agree, one starting with the other. Never False for a pattern that takes one."""
+    literal = re.split(r"[*?\[]", pattern, maxsplit=1)[0]
+    return literal.startswith(module + ".") or (module + ".").startswith(literal)
 
 
 def _hunk(found):

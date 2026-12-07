@@ -14,6 +14,9 @@ The weight is what the adapter's `split_units` gives: source lines of a package 
 (Go, `--since`), the selected lines (Go, `file.go:first-last`), changed lines of a file, the lines of the functions a
 mutmut name pattern takes, or 1 per named target. Weights of different bases are not comparable, so only runs of the
 same basis are used: `since`, `lines`, `function-lines` (mutmut's named targets), `explicit` or `default`.
+A weight the adapter cannot count (None: mutmut's pattern whose functions could not be read) counts as 1 for the
+split and the estimate, and the run that holds it is kept out of the history (`comparable: false`): its seconds
+per weight would be no speed of that basis.
 """
 
 import math
@@ -33,8 +36,17 @@ def basis_of(explicit, since, lines=False, explicit_basis="explicit"):
     return "since" if since is not None else "lines" if lines else explicit_basis if explicit else "default"
 
 
-def work_of(units, basis):
-    return {"weight": sum(weight for _, weight in units), "basis": basis}
+def known(units):
+    """(units, the units whose weight is not known): a weight the adapter gave as None counts as 1 here."""
+    return [(unit, 1 if weight is None else weight) for unit, weight in units], {u for u, w in units if w is None}
+
+
+def work_of(units, basis, unknown=()):
+    """The work a run records: its weight and basis; `comparable: false` when a unit's weight was not known."""
+    work = {"weight": sum(weight for _, weight in units), "basis": basis}
+    if any(unit in unknown for unit, _ in units):
+        work["comparable"] = False
+    return work
 
 
 def speed(runs_dir, project, kind, basis):
@@ -51,7 +63,7 @@ def speed(runs_dir, project, kind, basis):
             plan = store.read_json(plan_path)
             work = plan.get("work") or {}
             if plan.get("project") != project or plan.get("kind") != kind or work.get("basis") != basis \
-                    or not work.get("weight"):
+                    or not work.get("weight") or work.get("comparable") is False:
                 continue
             report = model.read_report(report_path)
         except (OSError, ValueError, KeyError):
