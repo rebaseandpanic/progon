@@ -1738,9 +1738,9 @@ The same selection always gives the same parts. Fewer units than N is a usage er
 of the same project, kind and basis of weight (`since`, `lines`, `function-lines` for mutmut's named targets,
 `explicit` or `default`; they are not comparable: an earlier mutmut run of named targets, recorded as `explicit`
 with 1 per pattern, is not used for mutmut) that had no failed stage, measured at least one mutant and has complete
-mutation data (a mutant whose tests died leaves its run short of the work it weighs), times the weight of the units.
+mutation data and no kill no mutant explains (a mutant whose tests died, or an unbound kill, leaves its run short of the work it weighs), times the weight of the units.
 The weight of one run counts each function its mutmut patterns take once; `--split auto` counts the parts by each
-pattern's own weight, the work the parts run apart. A mutmut pattern of some of a function's mutant numbers
+pattern's own weight, the work the parts run apart, and says the estimate of the parts it plans. A mutmut pattern of some of a function's mutant numbers
 (`x_f__mutmut_3`, `x_f__mutmut_[2-9]`) weighs the whole function but keeps its run out of the history. A run that
 did not reach its end (TIMEOUT, CANCELLED, INFRASTRUCTURE FAILURE: each has a failed stage) is never one of them:
 its seconds are the ceiling or the moment it died. Each
@@ -1752,7 +1752,7 @@ a part) estimated beyond `timeout_seconds` is warned about before it starts, wit
 
 Without `--split`, a run that has such an estimate beyond `timeout_seconds` and at least two units is divided
 as `--split auto` would divide it, and says so in one line before it starts: `split into N parts: the estimate
-exceeds the timeout (estimated ... in total, about ... per part); --no-split runs it as one`, with the parts'
+exceeds the timeout (estimated ... in total, the largest part about ...); --no-split runs it as one`, with the parts'
 warnings when even the most parts do not fit.
 Its parts are a group like any other, and wait for capacity as the parts of `--split` do. Run in the foreground, it
 stops as the one run it was asked as: Ctrl-C or SIGTERM, from before its first part starts to the end of its wait,

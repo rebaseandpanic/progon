@@ -201,8 +201,8 @@ class OtherAdaptersUnitsTest(unittest.TestCase):
         self.assertEqual(estimate.work_of(units, "function-lines", unknown, covers),
                          {"weight": 28, "basis": "function-lines"})
         # the split counts the parts' own work: each part runs its patterns apart, what they share in each
-        self.assertEqual(estimate.parts_for(units, 2.0, 60)[0], 2)  # 64 s, 36 s per part
-        self.assertIn("about 1m per part", estimate.parts_for(units, 2.0, 60)[1])
+        self.assertEqual(estimate.parts_for(units, 2.0, 60)[0], 2)  # 64 s: parts of 8 s and 56 s
+        self.assertIn("the largest part about 1m", estimate.parts_for(units, 2.0, 60, covers)[1])
         # parts of their own each weigh what they run
         self.assertEqual([estimate.work_of([unit], "function-lines", unknown, covers)["weight"] for unit in units],
                          [4, 28])
@@ -212,11 +212,21 @@ class OtherAdaptersUnitsTest(unittest.TestCase):
         # run their units apart, so the count follows their own weights (220): three parts of 100, 100 and 20
         units, unknown, covers = estimate.known([("a", 100, {"f": 100}), ("b", 100, {"f": 100}), ("c", 20, {"g": 20})])
         self.assertEqual(estimate.work_of(units, "function-lines", unknown, covers)["weight"], 120)
-        count, _ = estimate.parts_for(units, 1.0, 100)
+        count, text = estimate.parts_for(units, 1.0, 100, covers)
         self.assertEqual(count, 3)
+        self.assertNotIn("do not fit", text)
         from progon.group import partition
         self.assertEqual(sorted(estimate.work_of([(u, dict(units)[u]) for u in part], "function-lines", unknown,
                                                  covers)["weight"] for part in partition(units, count)), [20, 100, 100])
+
+    def test_auto_says_the_estimate_of_the_parts_it_plans(self):
+        # six patterns of the same functions (60 s): the count is capped at 4 parts, each runs the 60 s once; the line
+        # says their estimate, and nothing of not fitting (each part fits into 100 s)
+        units, unknown, covers = estimate.known([("p%d" % n, 60, {"f": 60}) for n in range(6)])
+        count, text = estimate.parts_for(units, 1.0, 100, covers)
+        self.assertEqual(count, 4)
+        self.assertIn("estimated 4m in total, the largest part about 1m", text)
+        self.assertNotIn("do not fit", text)
 
     def test_a_weight_not_known_counts_as_1_and_keeps_the_run_out_of_the_history(self):
         units, unknown, covers = estimate.known([("a", 6), ("b", None)])

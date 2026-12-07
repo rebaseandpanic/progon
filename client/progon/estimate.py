@@ -64,8 +64,8 @@ def weight_of(units, covers=None):
 
 
 def work_of(units, basis, unknown=(), covers=None):
-    """The work a run records: its weight (weight_of) and basis; `comparable: false` when a unit's weight was not
-    known."""
+    """The work a run records: its weight (weight_of) and basis; `comparable: false` when a unit keeps the run out of
+    the history (its weight not known, or the adapter's fourth element False: known)."""
     work = {"weight": weight_of(units, covers), "basis": basis}
     if any(unit in unknown for unit, _ in units):
         work["comparable"] = False
@@ -94,10 +94,12 @@ def speed(runs_dir, project, kind, basis):
         seconds = report["meta"].get("seconds")
         mutation = report.get("mutation") or {}
         mutants = mutation.get("mutants") or []
-        # a run whose data is not complete (a mutant whose tests died, Pending) did not do the work it weighs
+        # a run whose data is not complete (a mutant whose tests died, Pending), or with a kill no mutant explains
+        # (the mutant it hit is not known: its work may be missing), did not do the work it weighs
         if not seconds or any(s["status"] == "fail" for s in report["stages"]) \
                 or not any(m["status"] in ("Killed", "Survived", "Timeout") for m in mutants) \
-                or model.completeness(mutation) != model.COMPLETE:
+                or model.completeness(mutation) != model.COMPLETE \
+                or mutation.get("unbound_oom") or mutation.get("unbound_signal"):
             continue  # a run that did not measure anything says nothing about the speed
         rows.append((plan_path.stat().st_mtime, seconds / work["weight"]))
     recent = sorted(rows, reverse=True)[:HISTORY]
@@ -109,23 +111,28 @@ def duration(seconds):
     return "%dh %02dm" % divmod(minutes, 60) if minutes >= 60 else "%dm" % minutes
 
 
-def parts_for(units, rate, timeout_seconds):
-    """(number of parts, explanation) for `--split auto`: from the units' own weights, the work the parts run (each
-    part runs its units apart from the others', so what two units share runs in each)."""
+def parts_for(units, rate, timeout_seconds, covers=None):
+    """(number of parts, explanation) for `--split auto`. The count is from the units' own weights, the work the parts
+    run apart (what two units share runs in each part that has one of them); the figures said are those of the parts
+    it plans (group.partition), each weighing what it runs (weight_of), and the warning says when the largest of them
+    is estimated over the timeout."""
+    from .group import partition
     total = sum(weight for _, weight in units)
     most = min(len(units), AUTO_MAX_PARTS)
     if rate is None:
         count = min(len(units), AUTO_PARTS_WITHOUT_ESTIMATE)
         return count, ("no earlier finished run of this kind with the same selection to estimate from; %d part(s); "
                        "this run records its speed for the next estimate" % count)
-    seconds = rate * total
-    need = math.ceil(seconds / (timeout_seconds * AUTO_FILL))
+    need = math.ceil(rate * total / (timeout_seconds * AUTO_FILL))
     count = max(1, min(most, need))
-    text = "estimated %s in total" % duration(seconds)
+    weights = dict(units)
+    groups = partition(units, count) if count > 1 else [[unit for unit, _ in units]]
+    parts = [rate * weight_of([(unit, weights[unit]) for unit in part], covers) for part in groups]
+    text = "estimated %s in total" % duration(sum(parts))
     if count > 1:
-        text += ", about %s per part" % duration(seconds / count)
-    if need > most:
-        text += "; even %d parts do not fit into timeout_seconds=%d" % (most, timeout_seconds)
+        text += ", the largest part about %s" % duration(max(parts))
+    if max(parts) > timeout_seconds:
+        text += "; even %d part(s) do not fit into timeout_seconds=%d" % (count, timeout_seconds)
     return count, text
 
 

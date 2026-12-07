@@ -78,6 +78,17 @@ class SpeedTest(unittest.TestCase):
         model.write_report(path, report)
         self.assertEqual(estimate.speed(self.runs, "p", "m", "since"), (2.0, 1))
 
+    def test_a_run_with_a_kill_no_mutant_explains_says_nothing_of_the_speed(self):
+        # its data looks complete, but the mutant the kill hit is not known: its work may be missing
+        record(self.runs, "done", 100, 200)  # 2 s per unit
+        for name, flag in (("oom", "unbound_oom"), ("signal", "unbound_signal")):
+            record(self.runs, name, 100, 100)
+            path = Path(self.runs) / name / "report.json"
+            report = model.read_report(path)
+            report["mutation"][flag] = True
+            model.write_report(path, report)
+        self.assertEqual(estimate.speed(self.runs, "p", "m", "since"), (2.0, 1))
+
     def test_a_run_that_did_not_reach_its_end_says_nothing_of_the_speed(self):
         # its seconds are the ceiling or the moment it died, not the time its work takes (progon-124): a TIMEOUT, a
         # CANCELLED and an INFRASTRUCTURE FAILURE each end with a failed stage, whatever they measured before
@@ -200,7 +211,7 @@ class PlanTest(unittest.TestCase):
         self.assertTrue(plan.grouped)
         self.assertEqual(sorted(w["weight"] for w in plan.works), [100, 100, 200])
         self.assertEqual(plan.lines, ["split into 3 parts: the estimate exceeds the timeout (estimated 3h 20m in total, "
-                                      "about 1h 07m per part); --no-split runs it as one"])
+                                      "the largest part about 1h 40m); --no-split runs it as one"])
         self.assertTrue(plan.auto)  # stopped, it stops as one run
         # the parts start together: they wait for capacity as the parts of --split do
         self.assertEqual(self.profile.quota_wait_seconds, cli.SPLIT_QUOTA_WAIT)
