@@ -476,7 +476,7 @@ timeout_seconds=14400; no progress for 49m before it; last activity: ...`). A ru
 `stall_timeout_seconds` has `timeout: true` and `stalled: true`, the verdict `TIMEOUT` (exit 3), and the reason
 `stopped: no progress for 30m in stage test (stall_timeout_seconds=1800); last activity: ...`; a mutation run's
 `meta.death.cause` follows the stop's and the tool's evidence as for any stop (`timeout` when the stop came first,
-undetermined when the tool had not started). A runner that ended on its own just before the stall's stop reached it (no stop trap ran, and its end is one its script makes: a failed stage with the exit 90 the script gives after one, or its end mark with the exit it gives) is judged by what it did, not as a stall; one the stop killed stays a stall, its stalled stage first and a stage the runner failed on its way out after it. A cancelled run names the stage that was running, how long the run had
+undetermined when the tool had not started). A runner that ended on its own just before the stall's stop reached it (no stop trap ran, and its end is one its script makes: a failed stage with the exit 90 the script gives after one, or its end mark with the exit it gives) is judged by what it did, not as a stall; one the stop killed stays a stall, its stalled stage first and a stage the runner failed on its way out after it. The stall's stage and last activity are those of the live read that saw it. The same holds at the run's own `timeout_seconds`. A cancelled run names the stage that was running, how long the run had
 gone, and its last activity line, says when the tests had already completed,
 and has `cancelled: true`, which makes the verdict `CANCELLED` (exit 2). A stage
 the broker's first refusal failed (`broker_refusal = "fail"`) has

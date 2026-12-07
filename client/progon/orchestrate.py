@@ -749,6 +749,8 @@ def _follow(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, sta
         if remaining <= 0:
             outcome["run_state"] = "timeout"
             _stop(grant, outcome)
+            if outcome.get("stop_found_ended"):
+                outcome["run_state"] = "exited"  # `stopped: false`: it had ended before the stop came, as for a stall
             break
         problems = []
         try:
@@ -785,7 +787,10 @@ def _follow(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, sta
                 live["mutants"]["remaining"] = printer.remaining
         else:
             problems.append(problem)
-        if ask_diagnostics and clock.monotonic() >= next_diagnostics:
+        # the live read that qualifies a stall stops the run before anything else is asked: a diagnostics call may take
+        # a minute, in which the runner may move on
+        stalled_now = files is not None and stall_limit and quiet.seconds >= stall_limit
+        if ask_diagnostics and not stalled_now and clock.monotonic() >= next_diagnostics:
             info, problem, ask_diagnostics = broker_snapshot(grant)
             if info is not None:
                 printer.broker_update(info)
@@ -804,11 +809,13 @@ def _follow(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, sta
                 live["broker"] = printer.broker
             store.write_json(run_dir / LIVE_STATE, live)
         _live_errors(run_dir, problems)
-        if files is not None and stall_limit and quiet.seconds >= stall_limit:
+        if stalled_now:
             if interrupted() or deadline - clock.monotonic() <= 0:
                 continue  # a cancel or the run's timeout that came during the reads goes first: the loop's top
             emit("stopping: %s (stall_timeout_seconds=%d)" % (quiet_text(quiet.seconds), stall_limit))
             outcome["run_state"] = "stalled"
+            # the stage and the activity the stall was seen in, whatever the runner did between that read and the stop
+            outcome["stall_phase"], outcome["stall_activity"] = live["phase"], live["activity"]
             _stop(grant, outcome)
             if outcome.get("stop_found_ended"):
                 # `stopped: false`: the container had ended before the stop came, as the runner made it end
@@ -1076,7 +1083,8 @@ def _finalize_results(report, run_dir, plan, adapter, outcome, cancelled, activi
     if outcome.get("release_debt"):
         report["meta"]["release_debt"] = outcome["release_debt"]
     runner_stages = _read_stages(results)
-    if outcome["run_state"] == "stalled" and outcome.get("results_whole") and outcome.get("stop_confirmed") \
+    if outcome["run_state"] in ("stalled", "timeout") and outcome.get("results_whole") \
+            and outcome.get("stop_confirmed") \
             and outcome.get("container_exit") is not None and death.read_stop(results / "progon") is None \
             and _ended_by_itself(runner_stages, outcome, results, adapter):
         # the runner ended on its own between the last live read and the stall's stop: the stop was answered and the
@@ -1136,12 +1144,17 @@ def _finalize_results(report, run_dir, plan, adapter, outcome, cancelled, activi
                                 ("run exceeded timeout_seconds=%d" % plan["timeout_seconds"] + still + last)[:REASON_MAX],
                                 _stage_log(results, phase or "test", adapter))
         stage["timeout"] = True
-        stages.append(stage)
+        # ahead of a stage the runner failed on its way out after the stop, as a stall's
+        failed = next((i for i, kept in enumerate(stages) if kept["status"] == "fail"), len(stages))
+        stages.insert(failed, stage)
     elif run_state == "stalled":
-        stage = model.new_stage(phase or "test", "fail",
+        seen = outcome.get("stall_phase") if outcome.get("stall_phase") in runner_stages else phase
+        if outcome.get("stall_activity"):
+            last = "; last activity: %s" % _quiet_activity(outcome["stall_activity"], results, adapter)
+        stage = model.new_stage(seen or "test", "fail",
                                 ("stopped: %s in stage %s (stall_timeout_seconds=%d)"
-                                 % (quiet_text(quiet), phase or "test", plan["stall_timeout_seconds"]) + last)[:REASON_MAX],
-                                _stage_log(results, phase or "test", adapter))
+                                 % (quiet_text(quiet), seen or "test", plan["stall_timeout_seconds"]) + last)[:REASON_MAX],
+                                _stage_log(results, seen or "test", adapter))
         stage["timeout"] = True
         stage["stalled"] = True
         # ahead of a stage the runner failed on its way out after the stop: the verdict is the first failed stage's

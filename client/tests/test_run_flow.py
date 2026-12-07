@@ -1440,6 +1440,36 @@ class QuietRunTest(RunFlowCase):
         self.assertTrue(failures[0]["stalled"])
         self.assertEqual([s["name"] for s in failures[1:]], ["prepare"])
 
+    def test_a_failed_stage_and_the_run_s_timeout_as_a_stall_s(self):
+        # the same at the run's own timeout (no stall_timeout_seconds): exit 90 is the runner's own failed end, exit
+        # 137 a runner the timeout's stop killed on its way out, the timeout first
+        failed = results_tar([("prepare", "start", "", "1"), ("prepare", "fail", "3", "2")], [], phase="prepare")
+        code, report, _, _ = self.run_quiet([live_reply("test: Running clean tests")], timeout=600, exit_code=90,
+                                            stop=ok(stopped=True), results=failed)
+        self.assertNotEqual(verdict(report)[1], "TIMEOUT")
+        self.setUp()
+        code, report, _, _ = self.run_quiet([live_reply("test: Running clean tests")], timeout=600, exit_code=137,
+                                            stop=ok(stopped=True), results=failed)
+        self.assertEqual((code, verdict(report)[1]), (EXIT_TIMEOUT, "TIMEOUT"))
+        failures = [s for s in report["stages"] if s["status"] == "fail"]
+        self.assertTrue(failures[0]["timeout"])
+        self.assertEqual([s["name"] for s in failures[1:]], ["prepare"])
+
+    def test_the_stall_s_stop_follows_its_live_read_and_names_the_stage_that_read_saw(self):
+        # the runner moved on to the baseline after the read that saw the stall: the stop comes right after that read
+        # (no diagnostics call between them), and the reason names the stage and activity the read saw
+        moved = results_tar([("test", "start", "", "1"), ("test", "done", "0", "5"), ("baseline", "start", "", "6"),
+                             ("baseline", "stopped", "", "9")], [], files={"progon/stop.txt": b"9\trunning\n",
+                                                                         "progon/activity.txt": b"baseline: go\n"})
+        code, report, fake, _ = self.run_quiet([live_reply("test: Running clean tests")], stall=600, results=moved)
+        commands = fake.commands()
+        self.assertEqual(commands[commands.index("stop") - 1], "live")
+        stage = self.failed(report)
+        self.assertTrue(stage["stalled"])
+        self.assertEqual(stage["name"], "test")
+        self.assertIn("in stage test", stage["reason"])
+        self.assertIn("last activity: test: Running clean tests", stage["reason"])
+
     def test_a_runner_the_stall_s_stop_found_before_its_first_stage_is_a_stall(self):
         # the stop answered, the container's end seen, no stop.txt, and no stage row: nothing says the runner ended
         # by itself
