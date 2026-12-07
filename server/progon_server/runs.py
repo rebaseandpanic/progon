@@ -704,6 +704,13 @@ def start(ctx, gid, token, text):
             return _start_result(grant, replayed=True)
         cid = _existing_run_container(ctx, grant)
         replayed = cid is not None  # made by an earlier start of this spec whose create got no answer
+        unstarted = cid is None or _never_started(ctx, cid)
+        if cid is not None and unstarted and grant.get(ACCOUNT_UPDATE) == cid:
+            # An earlier start began writing its account files and did not end that (_add_runner_user): they may be
+            # half written, so it is made again from the unchanged image. A removal not confirmed fails this start.
+            ctx.docker.remove_container(cid)
+            grant["containers"] = [kept for kept in grant["containers"] if kept != cid]
+            cid = None
         if cid is None:
             image_info = ctx.docker.image_inspect(spec["image"])
             if image_info is None:
@@ -716,7 +723,8 @@ def start(ctx, gid, token, text):
             grant["containers"].append(cid)
         grant["run_container"] = cid
         grants.record(ctx, grant, "container_created", cid[:12])
-        _add_runner_user(ctx, grant, cid)
+        if unstarted:  # a container already started has had its entries written before it started
+            _add_runner_user(ctx, grant, cid)
         store.write_grant(ctx.root, grant)
         ctx.docker.start(cid)
         info = ctx.docker.inspect_container(cid) or {}
@@ -840,6 +848,12 @@ def _existing_run_container(ctx, grant):
     return None if info is None else info["Id"]
 
 
+def _never_started(ctx, cid):
+    """Whether the container is one docker created and never started (its state `created`)."""
+    info = ctx.docker.inspect_container(cid) or {}
+    return (info.get("State") or {}).get("Status") == "created"
+
+
 def _run_container_info(ctx, grant):
     """`docker inspect` of the grant's run container by its name, None when there is none; one of another grant or
     owner under that name is ownership_mismatch."""
@@ -882,28 +896,47 @@ def runner_entries(passwd, group, uid, gid):
     return changed
 
 
+ACCOUNT_UPDATE = "account_update"  # grant key: the run container whose account files are being written, until done
+ACCOUNT_SECONDS = 45  # what reading and writing the runner's account files may take of a start, the copies' own
+RESTORE_SECONDS = 30  # and putting the image's files back after a write that failed: the client waits 180 s for start
+
+
 def _add_runner_user(ctx, grant, cid):
     """The runner's passwd and group entries in the created run container (runner_entries), before it starts, each
-    file keeping its mode and owner. An image without the files, or one over docker.FILE_LIMIT, leaves the container
-    as the image made it (an event says so). A write that fails may have changed a file in part: the image's files
-    are written back, and when that fails too the container is removed and the start fails (docker_error): a retried
-    start creates it again from the unchanged image, no run starts with a damaged account database."""
-    try:
-        found = {"passwd": ctx.docker.read_file(cid, "/etc/passwd"), "group": ctx.docker.read_file(cid, "/etc/group")}
-    except ProgonError as exc:
-        grants.record(ctx, grant, "runner_user_skipped", exc.code)
-        return
+    file keeping its mode and owner; each file on its own: one the image does not have (or one over
+    docker.FILE_LIMIT, or not read within the time) is named in a runner_user_skipped event, whatever the other's.
+    A write that fails may have changed a file in part: the image's files are written back, and when that fails too
+    the container is removed and the start fails (docker_error); a start that finds the container never started
+    makes it again from the image when the grant still names it under ACCOUNT_UPDATE (start), so no run starts with
+    a damaged account database."""
+    deadline = ctx.now() + ACCOUNT_SECONDS
+    found = {}
+    for name in ("passwd", "group"):
+        left = deadline - ctx.now()
+        try:
+            found[name] = ctx.docker.read_file(cid, "/etc/" + name, timeout=left) if left > 0 else None
+        except ProgonError:
+            found[name] = None
+    missing = sorted(name for name, kept in found.items() if kept is None)
+    if missing:
+        grants.record(ctx, grant, "runner_user_skipped", "not read from the image: " + ", ".join(
+            "/etc/" + name for name in missing))
     changed = runner_entries(found["passwd"] and found["passwd"].data, found["group"] and found["group"].data,
                              ctx.config.runner_uid, ctx.config.runner_gid)
+    left = deadline - ctx.now()
     if not changed:
-        if found["passwd"] is None:
-            grants.record(ctx, grant, "runner_user_skipped", "no /etc/passwd in the image")
         return
+    if left <= 0:
+        grants.record(ctx, grant, "runner_user_skipped", "no time left to write " + ",".join(sorted(changed)))
+        return
+    grant[ACCOUNT_UPDATE] = cid  # on the disk before the first byte is written: a start after a crash knows it
+    store.write_grant(ctx.root, grant)
     try:
-        ctx.docker.write_files(cid, "/etc", {name: found[name]._replace(data=data) for name, data in changed.items()})
+        ctx.docker.write_files(cid, "/etc", {name: found[name]._replace(data=data) for name, data in changed.items()},
+                               timeout=left)
     except ProgonError as exc:
         try:
-            ctx.docker.write_files(cid, "/etc", {name: found[name] for name in changed})
+            ctx.docker.write_files(cid, "/etc", {name: found[name] for name in changed}, timeout=RESTORE_SECONDS)
         except ProgonError:
             grants.record(ctx, grant, "runner_user_failed", exc.code)
             ctx.docker.remove_container(cid)
@@ -912,8 +945,10 @@ def _add_runner_user(ctx, grant, cid):
             store.write_grant(ctx.root, grant)
             raise ProgonError("docker_error", "the run container's /etc/passwd could not be written nor restored",
                               {"command": "cp"}) from exc
-        grants.record(ctx, grant, "runner_user_skipped", exc.code)
+        grant.pop(ACCOUNT_UPDATE, None)
+        grants.record(ctx, grant, "runner_user_skipped", "%s: %s" % (",".join(sorted(changed)), exc.code))
         return
+    grant.pop(ACCOUNT_UPDATE, None)
     grants.record(ctx, grant, "runner_user", ",".join(sorted(changed)))
 
 

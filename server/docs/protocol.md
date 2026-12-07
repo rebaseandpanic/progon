@@ -193,11 +193,15 @@ The run container runs as `runner_uid:runner_gid`. Before it starts, the server 
 uid (`progon`, home `/work/home`, shell `/bin/sh`) and of its gid where the image has none, so a tool that asks who
 the user is (getpwuid, Node's `os.userInfo()`) gets an answer whatever uid the runner has on the VM. A name the image
 has is passed over for the next free one (`progon-<id>`, `progon-<id>-2`, ...); an id the image already has an entry
-of is left as it is; each file keeps its mode and owner. An image without the files, or with one over 4 MiB, starts
-as before (the grant's events say `runner_user_skipped`); so does a copy that fails once the image's own files are
-written back. When they cannot be, the container is removed and `start` fails with `docker_error` (event
-`runner_user_failed`): no run starts with a damaged `/etc/passwd`, and a retried `start` creates the container again
-from the unchanged image. It gets from the server, besides `environment`:
+of is left as it is; each file keeps its mode and owner. Each file is taken on its own: one the image does not have,
+one over 4 MiB or one not read in time is named in a `runner_user_skipped` event, and the other still gets its entry.
+Reading and writing them take at most 45 s of `start`; with no time left for the write, nothing is written (event
+`runner_user_skipped`). A copy that fails is undone by writing the image's own files back (event
+`runner_user_skipped`), and the container starts as before. When they cannot be written back, the container is
+removed and `start` fails with `docker_error` (event `runner_user_failed`); a container the server began to write and
+did not finish (a crash, a removal that failed) is made again from the unchanged image by the next `start` of the
+grant, while one whose create got no answer is taken as before. No run starts with a damaged `/etc/passwd`. It gets
+from the server, besides `environment`:
 `HOME=/work/home`, `PROGON_GRANT_ID` (the grant id, the value of its `progon.grant` label),
 `PROGON_SHARED_GID` (the server's primary gid, the only group the broker accepts in a container's
 `GroupAdd`: `docker run --group-add "$PROGON_SHARED_GID"` gives a sibling container the runner's group),

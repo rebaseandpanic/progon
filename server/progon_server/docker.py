@@ -200,7 +200,7 @@ class Docker:
                 process.wait()
             process.stdout.close()
 
-    def write_files(self, cid, directory, files):
+    def write_files(self, cid, directory, files, timeout=60):
         """Write `files` ({name: AccountFile}) into `directory` of the container `cid` (created or running), each a
         regular file with its own mode and owner, through `docker cp` into the container's own layer, its image
         unchanged. Without --archive: docker keeps the tar's owner and mode then, while --archive (docker 29) makes
@@ -211,7 +211,7 @@ class Docker:
                 info = tarfile.TarInfo(name)
                 info.size, info.mode, info.uid, info.gid = len(found.data), found.mode, found.uid, found.gid
                 archive.addfile(info, io.BytesIO(found.data))
-        self.run(["cp", "-", "%s:%s" % (cid, directory)], timeout=60, input_bytes=buffer.getvalue())
+        self.run(["cp", "-", "%s:%s" % (cid, directory)], timeout=timeout, input_bytes=buffer.getvalue())
 
     def start(self, cid):
         self.run(["start", cid], timeout=60)

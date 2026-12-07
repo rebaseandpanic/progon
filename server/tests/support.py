@@ -89,6 +89,8 @@ class FakeDocker:
         # a dict is written first, then the copy fails (a copy that changed some files before its error)
         self.copy_errors = []
         self.copies = []  # (cid, directory, {name: AccountFile}) of every `docker cp` into a container
+        self.copy_timeouts = []  # ("read" or "write", path, timeout) of every `docker cp`
+        self.copy_seconds = 0  # what each `docker cp` takes of the clock
 
     # images
     def image_inspect(self, ref):
@@ -183,14 +185,18 @@ class FakeDocker:
         }
         return cid
 
-    def read_file(self, cid, path):
+    def read_file(self, cid, path, timeout=60):
+        self.copy_timeouts.append(("read", path, timeout))
+        self.clock.advance(self.copy_seconds)
         data = self.files.get(cid, {}).get(path)
         if data is None:
             return None
         mode, uid, gid = self.file_modes.get(path, (0o644, 0, 0))
         return AccountFile(data, mode, uid, gid)
 
-    def write_files(self, cid, directory, files):
+    def write_files(self, cid, directory, files, timeout=60):
+        self.copy_timeouts.append(("write", directory, timeout))
+        self.clock.advance(self.copy_seconds)
         self.copies.append((cid, directory, dict(files)))
         failure = self.copy_errors.pop(0) if self.copy_errors else None
         if isinstance(failure, dict):

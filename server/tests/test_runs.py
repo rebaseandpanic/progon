@@ -377,6 +377,9 @@ class StartTest(unittest.TestCase):
         self.assertEqual((again["container_id"], again["replayed"]), (lost[0], True))
         self.assertEqual(len(self.site.docker.created), 1)
         self.assertEqual(len(self.site.docker.created_through_api), 1)
+        # the container the lost create made gets the runner's entries as any other (progon-128)
+        self.assertTrue(self.site.docker.files[lost[0]]["/etc/passwd"].endswith(
+            b"progon:x:4321:4322:progon runner:/work/home:/bin/sh\n"))
 
     def test_another_spec_after_start_is_a_conflict(self):
         self.site.ok(self.site.start(self.grant))
@@ -456,14 +459,23 @@ class RunnerUserTest(unittest.TestCase):
         self.assertEqual((written["passwd"].mode, written["passwd"].uid, written["passwd"].gid), (0o640, 0, 42))
         self.assertEqual((written["group"].mode, written["group"].uid, written["group"].gid), (0o644, 0, 0))
 
+    def events(self):
+        return [(e["kind"], e["message"]) for e in store.read_grant(self.site.root, self.grant["grant_id"])["events"]]
+
     def test_an_image_without_the_files_starts_as_it_is(self):
         self.site.docker.image_files = {}
         code, _, _ = self.site.start(self.grant)
         self.assertEqual(code, 0)
         self.assertEqual(self.site.docker.copies, [])
-        events = [e["kind"] for e in store.read_grant(self.site.root, self.grant["grant_id"])["events"]]
-        self.assertIn("runner_user_skipped", events)
-        self.assertIn("started", events)
+        self.assertIn(("runner_user_skipped", "not read from the image: /etc/group, /etc/passwd"), self.events())
+        self.assertIn("started", [kind for kind, _ in self.events()])
+
+    def test_each_file_on_its_own_a_missing_one_is_named_whatever_the_other_s(self):
+        self.site.docker.image_files = {"/etc/passwd": b"root:x:0:0::/root:/bin/sh\n"}
+        self.site.start(self.grant)
+        self.assertIn(("runner_user_skipped", "not read from the image: /etc/group"), self.events())
+        self.assertIn(("runner_user", "passwd"), self.events())
+        self.assertNotIn("/etc/group", self.files())
 
     def test_a_copy_that_fails_after_changing_a_file_puts_the_image_s_files_back_and_starts(self):
         image = dict(self.site.docker.image_files)
@@ -471,11 +483,10 @@ class RunnerUserTest(unittest.TestCase):
         code, _, _ = self.site.start(self.grant)
         self.assertEqual(code, 0)
         self.assertEqual(self.files(), image)
-        events = [e["kind"] for e in store.read_grant(self.site.root, self.grant["grant_id"])["events"]]
-        self.assertIn("runner_user_skipped", events)
-        self.assertIn("started", events)
+        self.assertIn(("runner_user_skipped", "group,passwd: docker_error"), self.events())
+        self.assertIn("started", [kind for kind, _ in self.events()])
 
-    def test_a_copy_whose_files_cannot_be_put_back_fails_the_start_without_starting_the_container(self):
+    def test_a_copy_whose_files_cannot_be_put_back_fails_the_start_and_a_retry_starts_from_the_image(self):
         self.site.docker.copy_errors = [{"passwd": b"root:x:0"}, {"passwd": b"root:x"}]
         code, document, _ = self.site.start(self.grant)
         self.assertNotEqual(code, 0)
@@ -485,6 +496,42 @@ class RunnerUserTest(unittest.TestCase):
         self.assertEqual([kept for kept in self.site.docker.containers.values()
                           if kept["Config"]["Labels"].get("progon.role") == "run"], [])
         self.assertIn("runner_user_failed", [e["kind"] for e in grant["events"]])
+        code, _, _ = self.site.start(self.grant)
+        self.assertEqual(code, 0)
+        self.assertTrue(self.files()["/etc/passwd"].startswith(b"root:x:0:0:root:/root:/bin/sh\n"))
+        self.assertTrue(self.files()["/etc/passwd"].endswith(b"progon:x:4321:4322:progon runner:/work/home:/bin/sh\n"))
+
+    def test_a_retry_after_a_container_left_unstarted_with_its_files_half_written_makes_it_again(self):
+        # the first start wrote part of passwd, then failed to put it back and to remove the container
+        self.site.docker.copy_errors = [{"passwd": b"root:x:0"}, {"passwd": b"root:x"}]
+        with mock.patch.object(self.site.docker, "remove_container",
+                               side_effect=ProgonError("docker_error", "docker rm failed", {"command": "rm"})):
+            code, _, _ = self.site.start(self.grant)
+        self.assertNotEqual(code, 0)
+        damaged = [cid for cid, info in self.site.docker.containers.items()
+                   if info["Config"]["Labels"].get("progon.role") == "run"]
+        self.assertEqual(len(damaged), 1)
+        self.assertEqual(self.site.docker.files[damaged[0]]["/etc/passwd"], b"root:x")
+        code, _, _ = self.site.start(self.grant)
+        self.assertEqual(code, 0)
+        self.assertNotIn(damaged[0], self.site.docker.containers)
+        self.assertTrue(self.files()["/etc/passwd"].startswith(b"root:x:0:0:root:/root:/bin/sh\n"))
+
+    def test_the_copies_share_one_budget_and_a_write_with_no_time_left_is_not_made(self):
+        self.site.docker.copy_seconds = 20
+        self.site.start(self.grant)
+        reads = [timeout for kind, _, timeout in self.site.docker.copy_timeouts if kind == "read"]
+        self.assertEqual(reads, [runs.ACCOUNT_SECONDS, runs.ACCOUNT_SECONDS - 20])
+        writes = [timeout for kind, _, timeout in self.site.docker.copy_timeouts if kind == "write"]
+        self.assertEqual(writes, [runs.ACCOUNT_SECONDS - 40])
+        site = Site(self)
+        site.docker.copy_seconds = 25
+        grant = site.grant()
+        code, _, _ = site.start(grant)
+        self.assertEqual(code, 0)
+        self.assertEqual([kind for kind, _, _ in site.docker.copy_timeouts], ["read", "read"])
+        events = [(e["kind"], e["message"]) for e in store.read_grant(site.root, grant["grant_id"])["events"]]
+        self.assertIn(("runner_user_skipped", "no time left to write group,passwd"), events)
 
 
 class WaitLiveStopTest(unittest.TestCase):
