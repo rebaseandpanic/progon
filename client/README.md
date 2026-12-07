@@ -264,7 +264,7 @@ contacting a VM. `--split auto` picks N: each part is aimed at 60% of `timeout_s
 at the speed of the slowest of the last 5 finished runs of the same project, kind and basis
 of selection (diff, selected lines, named targets or default) that had no failed stage and measured at
 least one mutant; at most 4 parts and never more than the targets; without such a run at most 2 parts,
-and the run records its speed for the next time. A short run stays one plain run. Splitting only pays when the quota grants the N requests at the
+and a finished run whose weight is known gives the next estimate its speed. A short run stays one plain run. Splitting only pays when the quota grants the N requests at the
 same time; when it does not, one run with more workers (`--cpu`,
 `--memory-mib`) is better. Which targets can be split is in
 [docs/profiles.md](docs/profiles.md#splitting-a-mutation-run) ("Splitting a mutation run").
