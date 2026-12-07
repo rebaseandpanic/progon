@@ -673,7 +673,13 @@ def generate(profile, adapter, selection, run_id, report_dir, baseline_patch=Non
             "PROGON_COUNTS_SUFFIX=-baseline",
             'rm -f %s' % q(base_ctx.exit_file),
         ]
+        # the baseline's console is its activity and its progress as the test stage's is (live.Quiet)
+        if adapter.console_file:
+            lines += ["activity_watch baseline %s > /dev/null 2>&1 &" % q(base_ctx.report_dir + "/" + adapter.console_file),
+                      "progon_test_watcher=$!"]
         lines += _waited(adapter.test_fragment(profile, selection, base_ctx))
+        if adapter.console_file:
+            lines += ['kill "$progon_test_watcher" 2>/dev/null', "progon_test_watcher="]
         lines += [
             'base_exit=$(cat %s 2>/dev/null || printf unknown)' % q(base_ctx.exit_file),
             "printf 'baseline\\tdone\\t%s\\t%s\\n' \"$base_exit\" \"$(date +%s)\" >> \"$P/stages.tsv\"",

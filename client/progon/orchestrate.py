@@ -1068,6 +1068,12 @@ def _finalize_results(report, run_dir, plan, adapter, outcome, cancelled, activi
     if outcome.get("release_debt"):
         report["meta"]["release_debt"] = outcome["release_debt"]
     runner_stages = _read_stages(results)
+    if outcome["run_state"] == "stalled" and outcome.get("results_whole") \
+            and death.read_stop(results / "progon") is None \
+            and not any(info["status"] in ("start", script.STAGE_STOPPED) for info in runner_stages.values()):
+        # the runner ended on its own between the last live read and the stall's stop: its stop trap never ran
+        # (no stop.txt) and it ended every stage it began, so the run is what it did, not a stall
+        outcome["run_state"] = "exited"
     phase = None
     for name, info in runner_stages.items():
         phase = name

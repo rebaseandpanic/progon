@@ -744,6 +744,38 @@ class ScriptTest(ScriptCase):
         self.assertEqual((code, stages[-1]), (0, ["test", "done", "0"]))
         self.assertEqual(seen.read_text(), "test: Build started\n")
 
+    @unittest.skipUnless(shutil.which("git") or shutil.which("patch"), "the baseline reverts its patch with git or patch")
+    def test_the_baseline_stage_reports_its_console_as_the_test_stage_does(self):
+        # without a watcher a baseline that only writes its console would look quiet (live.Quiet, progon-122)
+        (self.root / "repo" / "sub" / "dummy.txt").write_text("x\n")
+        (self.root / "repo" / "sub" / "kept.txt").write_text("x\n")  # sub/ outlives the patch's revert
+        patch = self.root / "baseline.patch"
+        patch.write_text("diff --git a/sub/dummy.txt b/sub/dummy.txt\nnew file mode 100644\n--- /dev/null\n"
+                         "+++ b/sub/dummy.txt\n@@ -0,0 +1 @@\n+x\n")
+
+        class Writing(FakeAdapter):
+            console_file = "console.log"
+
+            def test_fragment(self, profile, selection, ctx):
+                return "\n".join([
+                    'mkdir -p "%s"' % ctx.report_dir,
+                    "echo 'Running %s' > \"%s/console.log\"" % (os.path.basename(ctx.report_dir), ctx.report_dir),
+                    "sleep 2.5",
+                    "cp \"$P/activity.txt\" \"%s/seen.txt\"" % ctx.report_dir,
+                    "cp \"$P/activity.size\" \"%s/size.txt\"" % ctx.report_dir,
+                    "printf '0\\n' > \"%s\"" % ctx.exit_file,
+                ])
+
+        with mock.patch("progon.script.ACTIVITY_SECONDS", 1):
+            text = generate(Profile(), Writing(), {}, "demo-unit-20260101-000000-abcd", "fake",
+                            baseline_patch=str(patch), paths=self.paths)
+        (self.root / "run.sh").write_text(text, encoding="utf-8")
+        result = subprocess.run(["sh", str(self.root / "run.sh")], capture_output=True, timeout=HANG_GUARD_SECONDS)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        baseline = self.root / "results" / "fake-baseline"
+        self.assertEqual((baseline / "seen.txt").read_text(), "baseline: Running fake-baseline\n")
+        self.assertEqual((baseline / "size.txt").read_text().strip(), str(len("Running fake-baseline\n")))
+
     def test_the_watcher_writes_the_size_of_the_log_a_line_that_never_ends_grows(self):
         # the client takes a change of activity.size as progress where the activity line stays the same (progon-122)
         seen = self.root / "seen.txt"

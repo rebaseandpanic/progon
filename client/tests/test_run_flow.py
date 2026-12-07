@@ -1354,11 +1354,26 @@ class QuietRunTest(RunFlowCase):
     """A run that makes no progress says so live and in its verdict; with stall_timeout_seconds it is stopped then,
     not at its timeout (progon-122)."""
 
-    def run_quiet(self, lives, stall=0, timeout=3600):
+    # what a runner its stop found still in the test stage leaves: its stop trap's stop.txt and `stopped` row
+    STOPPED_RESULTS = results_tar([("test", "start", "", "1"), ("test", "stopped", "", "9")], [],
+                                  files={"progon/stop.txt": b"9\trunning\n"})
+
+    def run_quiet(self, lives, stall=0, timeout=3600, results=None):
         replies = default_replies()
         replies["wait"] = ok(state="running")
         replies["live"] = lives
+        replies["results"] = (0, results or self.STOPPED_RESULTS, b"")
         fake = FakeServer(self.clock, replies)
+        run = fake.run
+
+        def ended_after_the_stop(host, argv, **kwargs):
+            # the container has ended once a stop was asked: `wait --seconds 0` after it says so
+            if argv[2] == "wait" and "stop" in fake.commands():
+                fake.calls.append((host, "wait"))
+                return ok(state="exited", exit_code=0, oom_killed=False, finished_at="f")
+            return run(host, argv, **kwargs)
+
+        fake.run = ended_after_the_stop
         states = []
         fake.on_wait = lambda: states.append(store.read_json(self.run_dir / orchestrate.LIVE_STATE)
                                              if (self.run_dir / orchestrate.LIVE_STATE).exists() else None)
@@ -1381,6 +1396,15 @@ class QuietRunTest(RunFlowCase):
         self.assertEqual(states[0]["idle_seconds"], 0)
         self.assertGreaterEqual(states[-1]["idle_seconds"], 300)
         self.assertIn("no progress for", live.status_text(states[-1]))
+
+    def test_a_runner_that_ended_on_its_own_before_the_stall_s_stop_is_not_a_stall(self):
+        # the last live read is at the stall timeout, the runner ends before the stop reaches it: no stop trap ran, and
+        # it ended every stage it began
+        code, report, fake, _ = self.run_quiet([live_reply("test: Running clean tests")], stall=600,
+                                               results=GREEN_RESULTS)
+        self.assertIn("stop", fake.commands())
+        self.assertEqual((code, verdict(report)[1]), (EXIT_GREEN, "GREEN"))
+        self.assertFalse([s for s in report["stages"] if s.get("stalled") or s.get("timeout")])
 
     def test_progress_is_any_change_of_the_live_files_the_size_of_the_log_too(self):
         # the activity line stays the same (a line that grows past what activity.txt keeps), the log grows
