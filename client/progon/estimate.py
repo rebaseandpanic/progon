@@ -121,8 +121,8 @@ def parts_for(units, rate, timeout_seconds, covers=None):
     most = min(len(units), AUTO_MAX_PARTS)
     if rate is None:
         count = min(len(units), AUTO_PARTS_WITHOUT_ESTIMATE)
-        return count, ("no earlier finished run of this kind with the same selection to estimate from; %d part(s); "
-                       "a finished run whose weight is known gives the next estimate its speed" % count)
+        return count, ("no earlier finished run of this kind with the same selection to estimate from; %d part(s)"
+                       % count)
     need = math.ceil(rate * total / (timeout_seconds * AUTO_FILL))
     count = max(1, min(most, need))
     weights = dict(units)
