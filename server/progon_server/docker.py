@@ -14,6 +14,8 @@ import collections
 import fractions
 import io
 import json
+import os
+import selectors
 import subprocess
 import tarfile
 import time
@@ -26,6 +28,8 @@ DEFAULT_TIMEOUT = 30
 STDERR_LIMIT = 400
 QUIET_STDERR = {"create", "run"}
 FILE_LIMIT = 4 * 1024 * 1024  # bytes read_file takes of a file: /etc/passwd and /etc/group
+TAR_SLACK = 64 * 1024  # bytes of a copy's tar stream besides the file's own: its headers, a pax record
+AccountFile = collections.namedtuple("AccountFile", "data mode uid gid")  # a file read_file read
 
 
 class Docker:
@@ -142,32 +146,71 @@ class Docker:
             raise ProgonError("docker_error", "docker create failed", {"command": "create", "status": status})
         return value["Id"]
 
-    def read_file(self, cid, path, limit=FILE_LIMIT):
-        """The bytes of the regular file `path` in the container `cid` (created or running), through `docker cp`;
-        None when there is no such file, it is not a regular one (a link, a directory), or it is over `limit` bytes."""
-        completed = self.run(["cp", "%s:%s" % (cid, path), "-"], timeout=60, check=False)
-        if completed.returncode != 0:
+    def read_file(self, cid, path, limit=FILE_LIMIT, timeout=60):
+        """The regular file `path` of the container `cid` (created or running), through `docker cp`, as an AccountFile
+        (its bytes, mode, uid, gid); None when there is no such file, it is not a regular one (a link, a directory),
+        or the copy's stream passes `limit` bytes (read no further: the copy is killed) or `timeout` seconds."""
+        code, stream = self._bounded_output(["cp", "%s:%s" % (cid, path), "-"], limit + TAR_SLACK, timeout)
+        if code != 0 or stream is None:
             return None
         try:
-            with tarfile.open(fileobj=io.BytesIO(completed.stdout), mode="r:") as archive:
+            with tarfile.open(fileobj=io.BytesIO(stream), mode="r:") as archive:
                 member = archive.next()
                 if member is None or not member.isfile() or member.size > limit:
                     return None
                 handle = archive.extractfile(member)
-                return None if handle is None else handle.read()
+                if handle is None:
+                    return None
+                return AccountFile(handle.read(), member.mode, member.uid, member.gid)
         except (tarfile.TarError, OSError):
             return None
 
+    def _bounded_output(self, args, limit, timeout):
+        """(exit code, stdout) of `docker ARGS`, read as it comes; (None, None) once it passes `limit` bytes or
+        `timeout` seconds, the command then killed and reaped. Its stderr is not kept."""
+        try:
+            process = subprocess.Popen([self.binary, *args], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                       stdin=subprocess.DEVNULL)
+        except OSError as exc:
+            raise ProgonError("docker_unavailable", "docker cannot be executed: %s" % exc.strerror,
+                              {"command": args[0]})
+        deadline = time.monotonic() + timeout
+        chunks, size = [], 0
+        try:
+            with selectors.DefaultSelector() as selector:
+                selector.register(process.stdout, selectors.EVENT_READ)
+                while True:
+                    left = deadline - time.monotonic()
+                    if left <= 0 or not selector.select(left):
+                        return None, None
+                    chunk = os.read(process.stdout.fileno(), 65536)
+                    if not chunk:
+                        break
+                    size += len(chunk)
+                    if size > limit:
+                        return None, None
+                    chunks.append(chunk)
+            try:
+                return process.wait(timeout=max(0.1, deadline - time.monotonic())), b"".join(chunks)
+            except subprocess.TimeoutExpired:
+                return None, None
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+            process.stdout.close()
+
     def write_files(self, cid, directory, files):
-        """Write `files` ({name: bytes}) into `directory` of the container `cid` (created or running), each a regular
-        file of root's with mode 0644, through `docker cp`: into the container's own layer, its image unchanged."""
+        """Write `files` ({name: AccountFile}) into `directory` of the container `cid` (created or running), each a
+        regular file with its own mode and owner, through `docker cp --archive` (the owner as given): into the
+        container's own layer, its image unchanged."""
         buffer = io.BytesIO()
         with tarfile.open(fileobj=buffer, mode="w:") as archive:
-            for name, data in sorted(files.items()):
+            for name, found in sorted(files.items()):
                 info = tarfile.TarInfo(name)
-                info.size, info.mode, info.uid, info.gid = len(data), 0o644, 0, 0
-                archive.addfile(info, io.BytesIO(data))
-        self.run(["cp", "-", "%s:%s" % (cid, directory)], timeout=60, input_bytes=buffer.getvalue())
+                info.size, info.mode, info.uid, info.gid = len(found.data), found.mode, found.uid, found.gid
+                archive.addfile(info, io.BytesIO(found.data))
+        self.run(["cp", "--archive", "-", "%s:%s" % (cid, directory)], timeout=60, input_bytes=buffer.getvalue())
 
     def start(self, cid):
         self.run(["start", cid], timeout=60)

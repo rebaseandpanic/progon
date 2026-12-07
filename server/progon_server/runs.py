@@ -872,29 +872,49 @@ def runner_entries(passwd, group, uid, gid):
         if any(len(row) > 2 and row[2] == str(wanted).encode() for row in rows):
             continue
         names = {row[0] for row in rows}
-        user = RUNNER_USER.encode()
+        user, suffix = RUNNER_USER.encode(), 1
         if user in names:
             user = b"%s-%d" % (user, wanted)
-        if user in names:
-            continue  # both names taken: the image's file is left as it is
+        while user in names:  # the image has that name too: the next free one
+            suffix += 1
+            user = b"%s-%d-%d" % (RUNNER_USER.encode(), wanted, suffix)
         changed[name] = data + (b"" if not data or data.endswith(b"\n") else b"\n") + entry(user)
     return changed
 
 
 def _add_runner_user(ctx, grant, cid):
-    """The runner's passwd and group entries in the created run container (runner_entries), before it starts; an
-    image without the files, or a copy that fails, leaves the container as the image made it (an event says so)."""
+    """The runner's passwd and group entries in the created run container (runner_entries), before it starts, each
+    file keeping its mode and owner. An image without the files, or one over docker.FILE_LIMIT, leaves the container
+    as the image made it (an event says so). A write that fails may have changed a file in part: the image's files
+    are written back, and when that fails too the container is removed and the start fails (docker_error): a retried
+    start creates it again from the unchanged image, no run starts with a damaged account database."""
     try:
-        passwd = ctx.docker.read_file(cid, "/etc/passwd")
-        group = ctx.docker.read_file(cid, "/etc/group")
-        changed = runner_entries(passwd, group, ctx.config.runner_uid, ctx.config.runner_gid)
-        if changed:
-            ctx.docker.write_files(cid, "/etc", changed)
-            grants.record(ctx, grant, "runner_user", ",".join(sorted(changed)))
-        elif passwd is None:
-            grants.record(ctx, grant, "runner_user_skipped", "no /etc/passwd in the image")
+        found = {"passwd": ctx.docker.read_file(cid, "/etc/passwd"), "group": ctx.docker.read_file(cid, "/etc/group")}
     except ProgonError as exc:
         grants.record(ctx, grant, "runner_user_skipped", exc.code)
+        return
+    changed = runner_entries(found["passwd"] and found["passwd"].data, found["group"] and found["group"].data,
+                             ctx.config.runner_uid, ctx.config.runner_gid)
+    if not changed:
+        if found["passwd"] is None:
+            grants.record(ctx, grant, "runner_user_skipped", "no /etc/passwd in the image")
+        return
+    try:
+        ctx.docker.write_files(cid, "/etc", {name: found[name]._replace(data=data) for name, data in changed.items()})
+    except ProgonError as exc:
+        try:
+            ctx.docker.write_files(cid, "/etc", {name: found[name] for name in changed})
+        except ProgonError:
+            grants.record(ctx, grant, "runner_user_failed", exc.code)
+            ctx.docker.remove_container(cid)
+            grant["containers"] = [kept for kept in grant["containers"] if kept != cid]
+            grant["run_container"] = None
+            store.write_grant(ctx.root, grant)
+            raise ProgonError("docker_error", "the run container's /etc/passwd could not be written nor restored",
+                              {"command": "cp"}) from exc
+        grants.record(ctx, grant, "runner_user_skipped", exc.code)
+        return
+    grants.record(ctx, grant, "runner_user", ",".join(sorted(changed)))
 
 
 def container_arguments(ctx, grant, spec, image_info, tools, buildkit_address=None):

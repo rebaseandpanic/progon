@@ -362,12 +362,12 @@ failed = 0
 skipped = 0
 versions = ["node"]
 
-# identity/user.spec.js: os.userInfo() answers for the run's uid, which has a passwd entry whatever the VM's runner uid
+# identity/user.spec.js: os.userInfo() answers for the run's uid and `id -gn` names its group, whatever the VM's runner uid; /etc/passwd and /etc/group stay root's, not writable by the run
 [[row]]
 kind = "identity"
 verdict = "GREEN"
 exit = 0
-passed = 1
+passed = 3
 failed = 0
 skipped = 0
 versions = ["node"]

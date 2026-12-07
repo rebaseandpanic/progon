@@ -191,9 +191,13 @@ runner's caps plus the BuildKit daemon's must fit it too.
 The run container runs as `runner_uid:runner_gid`. Before it starts, the server adds to its `/etc/passwd` and
 `/etc/group` (in the container's own layer, through `docker cp`; the image is not changed) an entry of the runner's
 uid (`progon`, home `/work/home`, shell `/bin/sh`) and of its gid where the image has none, so a tool that asks who
-the user is (getpwuid, Node's `os.userInfo()`) gets an answer whatever uid the runner has on the VM; an id the image
-already has an entry of is left as it is, and an image without the files (or a copy that fails: the grant's events
-say `runner_user_skipped`) starts as before. It gets from the server, besides `environment`:
+the user is (getpwuid, Node's `os.userInfo()`) gets an answer whatever uid the runner has on the VM. A name the image
+has is passed over for the next free one (`progon-<id>`, `progon-<id>-2`, ...); an id the image already has an entry
+of is left as it is; each file keeps its mode and owner. An image without the files, or with one over 4 MiB, starts
+as before (the grant's events say `runner_user_skipped`); so does a copy that fails once the image's own files are
+written back. When they cannot be, the container is removed and `start` fails with `docker_error` (event
+`runner_user_failed`): no run starts with a damaged `/etc/passwd`, and a retried `start` creates the container again
+from the unchanged image. It gets from the server, besides `environment`:
 `HOME=/work/home`, `PROGON_GRANT_ID` (the grant id, the value of its `progon.grant` label),
 `PROGON_SHARED_GID` (the server's primary gid, the only group the broker accepts in a container's
 `GroupAdd`: `docker run --group-add "$PROGON_SHARED_GID"` gives a sibling container the runner's group),

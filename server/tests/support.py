@@ -19,6 +19,7 @@ from unittest import mock
 from progon_server import cli, store
 from progon_server.admission import HostSample
 from progon_server.context import Context
+from progon_server.docker import AccountFile
 from progon_server.errors import ProgonError
 
 START = 1_800_000_000.0
@@ -83,7 +84,11 @@ class FakeDocker:
         self.image_files = {"/etc/passwd": b"root:x:0:0:root:/root:/bin/sh\nnode:x:1000:1000::/home/node:/bin/sh\n",
                             "/etc/group": b"root:x:0:\nnode:x:1000:\n"}
         self.files = {}  # container id -> {path: bytes}, as `docker cp` reads and writes them
-        self.copy_error = None  # set: a `docker cp` into a container fails with it
+        self.file_modes = {}  # path -> (mode, uid, gid) of an image file read_file reads; default 0644 root's
+        # copy failures: each `docker cp` into a container takes the next item (None: it succeeds); an item that is
+        # a dict is written first, then the copy fails (a copy that changed some files before its error)
+        self.copy_errors = []
+        self.copies = []  # (cid, directory, {name: AccountFile}) of every `docker cp` into a container
 
     # images
     def image_inspect(self, ref):
@@ -179,13 +184,22 @@ class FakeDocker:
         return cid
 
     def read_file(self, cid, path):
-        return self.files.get(cid, {}).get(path)
+        data = self.files.get(cid, {}).get(path)
+        if data is None:
+            return None
+        mode, uid, gid = self.file_modes.get(path, (0o644, 0, 0))
+        return AccountFile(data, mode, uid, gid)
 
     def write_files(self, cid, directory, files):
-        if self.copy_error is not None:
-            raise ProgonError("docker_error", "docker cp failed", {"command": "cp", "stderr": self.copy_error})
-        for name, data in files.items():
-            self.files.setdefault(cid, {})["%s/%s" % (directory, name)] = data
+        self.copies.append((cid, directory, dict(files)))
+        failure = self.copy_errors.pop(0) if self.copy_errors else None
+        if isinstance(failure, dict):
+            for name, data in failure.items():
+                self.files.setdefault(cid, {})["%s/%s" % (directory, name)] = data
+        if failure is not None:
+            raise ProgonError("docker_error", "docker cp failed", {"command": "cp"})
+        for name, found in files.items():
+            self.files.setdefault(cid, {})["%s/%s" % (directory, name)] = found.data
 
     def create_container(self, args):
         self.created.append(list(args))

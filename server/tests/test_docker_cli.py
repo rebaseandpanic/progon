@@ -4,6 +4,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -49,31 +50,60 @@ class CopyTest(unittest.TestCase):
                 archive.addfile(info, None if data is None else io.BytesIO(data))
         return buffer.getvalue()
 
-    def test_a_regular_file_is_its_bytes_anything_else_is_none(self):
+    def fake_docker(self, directory, script):
+        """A `docker` that runs the sh `script` (its arguments in "$@"), and the Docker that calls it."""
+        binary = Path(directory) / "docker"
+        binary.write_text("#!/bin/sh\n" + script)
+        binary.chmod(0o755)
+        docker = Docker()
+        docker.binary = str(binary)
+        return docker
+
+    def test_a_regular_file_is_its_bytes_mode_and_owner_anything_else_is_none(self):
         import tarfile
         regular = tarfile.TarInfo("passwd")
-        regular.size = 5
+        regular.size, regular.mode, regular.uid, regular.gid = 5, 0o640, 0, 42
         link = tarfile.TarInfo("passwd")
         link.type, link.linkname = tarfile.SYMTYPE, "../usr/passwd"
-        for reply, expected in ((completed(0, stdout=self.tar((regular, b"root\n"))), b"root\n"),
-                                (completed(0, stdout=self.tar((link, None))), None),
-                                (completed(0, stdout=b"not a tar"), None),
-                                (completed(1, b"Error response from daemon: Could not find the file"), None)):
-            with self.subTest(expected=expected), mock.patch("subprocess.run", return_value=reply) as run:
-                self.assertEqual(Docker().read_file("c1", "/etc/passwd"), expected)
-                self.assertEqual(run.call_args.args[0], ["docker", "cp", "c1:/etc/passwd", "-"])
-        with mock.patch("subprocess.run", return_value=completed(0, stdout=self.tar((regular, b"root\n")))):
-            self.assertIsNone(Docker().read_file("c1", "/etc/passwd", limit=4))
+        with tempfile.TemporaryDirectory() as directory:
+            for stream, code, expected in ((self.tar((regular, b"root\n")), 0, (b"root\n", 0o640, 0, 42)),
+                                           (self.tar((link, None)), 0, None),
+                                           (b"not a tar", 0, None),
+                                           (b"", 1, None)):
+                with self.subTest(expected=expected):
+                    (Path(directory) / "stream").write_bytes(stream)
+                    docker = self.fake_docker(directory, 'echo "$@" > "%s/args"\ncat "%s/stream"\nexit %d\n'
+                                              % (directory, directory, code))
+                    found = docker.read_file("c1", "/etc/passwd")
+                    self.assertEqual(None if found is None else tuple(found), expected)
+                    self.assertEqual((Path(directory) / "args").read_text(), "cp c1:/etc/passwd -\n")
 
-    def test_files_are_written_as_root_s_with_mode_0644_into_the_directory(self):
+    def test_a_stream_over_the_limit_is_not_read_to_its_end_and_its_copy_is_killed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            # endless output that would never end by itself
+            docker = self.fake_docker(directory, "exec yes progon\n")
+            started = time.monotonic()
+            self.assertIsNone(docker.read_file("c1", "/etc/passwd", limit=1024))
+            self.assertLess(time.monotonic() - started, 30)
+
+    def test_a_copy_that_says_nothing_ends_at_its_timeout(self):
+        with tempfile.TemporaryDirectory() as directory:
+            docker = self.fake_docker(directory, "exec sleep 60\n")
+            started = time.monotonic()
+            self.assertIsNone(docker.read_file("c1", "/etc/passwd", timeout=1))
+            self.assertLess(time.monotonic() - started, 30)
+
+    def test_files_are_written_with_their_mode_and_owner_into_the_directory(self):
         import io
         import tarfile
+        from progon_server.docker import AccountFile
         with mock.patch("subprocess.run", return_value=completed(0)) as run:
-            Docker().write_files("c1", "/etc", {"passwd": b"a\n", "group": b"b\n"})
-        self.assertEqual(run.call_args.args[0], ["docker", "cp", "-", "c1:/etc"])
+            Docker().write_files("c1", "/etc", {"passwd": AccountFile(b"a\n", 0o640, 0, 42),
+                                                "group": AccountFile(b"b\n", 0o644, 0, 0)})
+        self.assertEqual(run.call_args.args[0], ["docker", "cp", "--archive", "-", "c1:/etc"])
         with tarfile.open(fileobj=io.BytesIO(run.call_args.kwargs["input"]), mode="r:") as archive:
             members = {m.name: (m.mode, m.uid, m.gid, archive.extractfile(m).read()) for m in archive.getmembers()}
-        self.assertEqual(members, {"group": (0o644, 0, 0, b"b\n"), "passwd": (0o644, 0, 0, b"a\n")})
+        self.assertEqual(members, {"group": (0o644, 0, 0, b"b\n"), "passwd": (0o640, 0, 42, b"a\n")})
 
 
 class ImageRemovalTest(unittest.TestCase):
