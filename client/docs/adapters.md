@@ -452,7 +452,10 @@ does not take declared exports, a cut export, a limit reached, skipped or change
 
 `collect` returns `model.new_mutation(...)`: `completeness`, `source`, `plan_size` (M), `reused` (R), each mutant's
 `pendingReason`, `bound_kernel_oom`, `unbound_signal`, `unreadable` and `incomplete_reason` (`model.md`, "Partial
-results"). Every adapter handles each class of input:
+results"). A `partial` for a cause none of the fields shows (a `Pending` mutant, `unlisted`, `unreadable`, a
+`plan_size` the mutants do not add up to) carries `incomplete_reason`: the core reads a `partial` without one as
+those fields' (a runner OOM-killed while the tool lived, profiles.md "Mutation: a process killed for memory").
+Every adapter handles each class of input:
 
 | Input | `collect` returns |
 |---|---|

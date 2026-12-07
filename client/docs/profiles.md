@@ -1531,8 +1531,9 @@ Notes per tool:
   unchanged. `pytest_add_cli_args_test_selection` limits the tests of the stats run, the forced-fail run (the whole
   selection with `-x`, until a test calls mutated code) and the test listing. Mutant names (targets, `--since`) do not
   narrow generation or the stats run; they select the mutants and the clean-test run. A mutant whose process is
-  killed by SIGKILL (the OOM killer among others) or SIGSEGV gets mutmut's status `segfault`, which progon reports as
-  `RuntimeError`: in the summary it is part of `N not measured (the tool's errors: progon show <run> --errors)`,
+  killed by SIGKILL (the OOM killer among others) or SIGSEGV gets mutmut's status `segfault`. SIGKILL, which mutmut
+  sends itself past its CPU limit, progon reports as `RuntimeError`; a SIGSEGV bound to the mutant by its exit code is
+  `Pending`, `signal`, with the reason (the signal rule above). A `RuntimeError` is in the summary part of `N not measured (the tool's errors: progon show <run> --errors)`,
   `--errors` lists it with `(the tool gave no reason)`, and a run where no mutant was measured names it as
   `N RuntimeError (they crashed the tool's run)`.
 - Cosmic Ray, in this order: `cosmic-ray baseline` (and its dump); only when it passed `cosmic-ray init`,
@@ -1577,12 +1578,14 @@ when the run's memory runs out the kernel kills a process of the tool's, usually
 that grew), not the runner. This is a preference of the kernel's choice, not a memory limit per mutant: the tool's own
 coordinator is one of those processes too. When the tool's process ends by itself, the runner lives to its end and
 the results are whole and complete but for the mutants whose tests died, the run is not an infrastructure failure for
-the runner container's OOM mark (`docs/model.md`, "Stages"); otherwise it is, as before. What a killed test process
-gives, per tool:
+the runner container's OOM mark (`docs/model.md`, "Stages"); otherwise it is, as before. The tool's process ending by
+itself is an exit code of 128 or less: a wrapper (`options.wrapper`) or a shell that passes on its child's SIGKILL
+exits 137, which counts as the tool killed. A wrapper that hides its child's end (always exits 0) hides it from
+progon too. What a killed test process gives, per tool:
 
 | Tool | A mutant's test process killed, the tool going on | The tool's coordinator killed |
 |---|---|---|
-| mutmut | the mutant gets mutmut's own status for the kill (`segfault` for SIGKILL: `RuntimeError`), the others are measured; the kill is unbound to a mutant in the memory line | infrastructure failure; the results mutmut wrote until then are kept (`.meta`, the live take) |
+| mutmut | the mutant gets mutmut's own status for the kill (`segfault`; for SIGKILL `RuntimeError`, a bound SIGSEGV `Pending`, `signal`), the others are measured; the kill is unbound to a mutant in the memory line | infrastructure failure; the results mutmut wrote until then are kept (`.meta`, the live take) |
 | gomutants | `Pending`, `signal`, when the console's `INFRA ERROR` line binds the kill to one mutant; otherwise the tool's `RuntimeError` | infrastructure failure; results from the cache and the console where they were kept |
 | Cosmic Ray | `Pending`, `signal`, from the attempt journal (the test command's negative return code) | infrastructure failure; the session holds the jobs done, the rest `Pending` |
 | Stryker.NET | the tool's own status for a crashed test host (`RuntimeError` with Microsoft Testing Platform; with VSTest, the mutants of the group may be `Timeout`), with a warning; no kill is bound to a mutant | infrastructure failure; the first HTML report and the live channel's events recover what they hold |

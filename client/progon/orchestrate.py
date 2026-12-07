@@ -1385,13 +1385,33 @@ def _tool_oom_only(report, results, runner_stages, outcome):
     mutation = report.get("mutation")
     if mutation is None:
         return False
+    return (runner_memory.get("state") == "final" and kills > 0 and kills == (runner_memory.get("oom_kills_test") or 0)
+            and runner_stages.get("test", {}).get("status") == "done" and bool(outcome.get("results_whole"))
+            and _tool_exited(tool_status) and _complete_but_killed_tests(mutation))
+
+
+def _tool_exited(tool_status):
+    """The tool's own process exited (no signal ended it). An exit code above 128 is a signal's, as a shell or a
+    wrapper that runs the tool passes it on (137: SIGKILL): the tool did not outlive the kill."""
+    if tool_status is None or tool_status[0] != "exit":
+        return False
+    code = _exit_code(tool_status[1])
+    return code is not None and 0 <= code <= 128
+
+
+def _complete_but_killed_tests(mutation):
+    """The mutation result is complete once the mutants whose tests the adapter's evidence shows died (Pending,
+    `memory` or `signal`) count as measured: no other mutant Pending, none unlisted, no record unreadable, the plan
+    whole. An adapter that marks its data partial for a cause none of those fields shows says why (`incomplete_reason`,
+    docs/adapters.md); one that gives no reason marked it for what the fields show, which this check reads itself."""
     measured = dict(mutation, mutants=[
         dict(m, status="RuntimeError") if m.get("status") == "Pending" and m.get("pendingReason") in KILLED_TESTS else m
         for m in mutation.get("mutants") or ()])
-    return (runner_memory.get("state") == "final" and kills > 0 and kills == (runner_memory.get("oom_kills_test") or 0)
-            and runner_stages.get("test", {}).get("status") == "done" and bool(outcome.get("results_whole"))
-            and tool_status is not None and tool_status[0] == "exit"
-            and model.completeness(measured) == model.COMPLETE)
+    if measured.get("incomplete_reason"):
+        return False
+    if measured.get("completeness") == model.PARTIAL:
+        measured["completeness"] = model.COMPLETE
+    return model.completeness(measured) == model.COMPLETE
 
 
 def _container_oom_failure(report, run_dir, adapter, broker, outcome):

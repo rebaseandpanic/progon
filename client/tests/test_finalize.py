@@ -526,6 +526,7 @@ class FinalizeTest(unittest.TestCase):
              "phase\ttest\tend\t2\t4000\t4000\t2\t2\nfinal\t3\t4000\t4000\t2\t2\n", exited, {}, "", True),
             ("the results did not come whole", lived, exited, {"results_whole": False}, "", True),
             ("the tool's own process killed by a signal", lived, "main\tsignal\t9\t1700000009\n", {}, "", True),
+            ("a wrapper passed on the tool's SIGKILL as 137", lived, "main\texit\t137\t1700000009\n", {}, "", True),
             ("no status of the tool's process", lived, None, {}, "", True),
             ("a mutant not measured", lived, exited, {}, "    calc.core.x_more__mutmut_1: not checked\n", True),
             ("another container of the grant counted, one no listing shows", lived, exited,
@@ -555,27 +556,41 @@ class FinalizeTest(unittest.TestCase):
         # An adapter that binds the kill to its mutant (Pending, `signal`) gives that mutant its own result: the run is
         # incomplete (exit 1), not an infrastructure failure. A mutant of the plan the tool never listed is a run that
         # did not finish its plan: infrastructure.
+        # gomutants and Cosmic Ray mark their data partial themselves once a mutant is Pending, with no reason: the
+        # bound victim alone; a reason says a cause the fields do not show (a report cut, read from a cache).
         class Bound(MutationAdapter):
             name = "fake"
             default_install = ""
             unlisted = 0
+            marked = model.COMPLETE
+            reason = None
+            lost = False
 
             def collect(self, report_dir, options, selection, export=None):
                 died = model.new_mutant("d", "a.py", "M", "Pending", 2, pending_reason="signal")
-                return [], [], model.new_mutation("fake", [model.new_mutant("k", "a.py", "M", "Killed", 1), died],
-                                                  model.COMPLETE, "per-mutant", plan_size=2 + self.unlisted,
-                                                  unlisted=self.unlisted)
+                mutants = [model.new_mutant("k", "a.py", "M", "Killed", 1), died]
+                if self.lost:
+                    mutants.append(model.new_mutant("l", "a.py", "M", "Pending", 3, pending_reason="result lost"))
+                return [], [], model.new_mutation("fake", mutants, self.marked, "final",
+                                                  plan_size=len(mutants) + self.unlisted, unlisted=self.unlisted,
+                                                  incomplete_reason=self.reason)
 
         progon = self.run_dir / "results" / "progon"
-        for unlisted, infrastructure in ((0, False), (1, True)):
-            with self.subTest(unlisted=unlisted):
+        cases = (  # unlisted, the adapter's own completeness, its reason, another mutant's result lost -> infrastructure
+            (0, model.COMPLETE, None, False, False),
+            (1, model.COMPLETE, None, False, True),
+            (0, model.PARTIAL, None, False, False),  # as gomutants and Cosmic Ray mark a bound victim
+            (0, model.PARTIAL, None, True, True),
+            (0, model.PARTIAL, "its report changed while it was read", False, True))
+        for unlisted, marked, reason, lost, infrastructure in cases:
+            with self.subTest(unlisted=unlisted, marked=marked, reason=reason, lost=lost):
                 self.summary(container_exit=0, oom_killed=True, results_whole=True)
                 self.stages(("test", "start", "", "1"), ("test", "done", "0", "5"))
                 (progon / "test-exit.status").write_text("main\texit\t0\t1700000009\n")
                 (progon / "memory.tsv").write_text("cgroup\tv2\nphase\ttest\tbegin\t1\t100\t4000\t0\t0\n"
                                                    "phase\ttest\tend\t2\t4000\t4000\t1\t1\nfinal\t3\t4000\t4000\t1\t1\n")
                 adapter = Bound()
-                adapter.unlisted = unlisted
+                adapter.unlisted, adapter.marked, adapter.reason, adapter.lost = unlisted, marked, reason, lost
                 report = model.new_report({"run_id": "demo-mutation-1", "project": "demo", "kind": "mutation",
                                            "seconds": 5})
                 _finalize(report, self.run_dir, PLAN, adapter, self.outcome, False, None, None)
