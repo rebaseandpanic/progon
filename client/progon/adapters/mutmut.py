@@ -680,7 +680,9 @@ def read_meta(report_dir, export, selection):
             if not isinstance(code, int) or isinstance(code, bool) or EXIT_STATUSES.get(code) not in UNDETECTED \
                     or key in seen or not isinstance(info.get("file"), str):
                 continue
-            if info["file"] in lost or (sources is not None and info["file"] in sources and info["file"] not in read):
+            if info["file"] in lost or (sources is not None and info["file"] in sources and info["file"] not in read) \
+                    or (sources is None and info["file"] not in read and (why or not paths)):
+                # without the list (every .meta read, as the helper did), any file the export may have left out
                 seen[key] = (code, info["file"], 0)
                 recovered.add(key)
     if recovered:

@@ -3563,6 +3563,63 @@ class MutmutStoppedRunTest(MutmutMetaCase):
         said = {line.split(":", 1)[0] for line in result.stderr.splitlines() if ": no diff: " in line}
         self.assertEqual(said, undetected)
 
+    def test_without_the_list_of_mutated_files_a_survivor_of_a_meta_left_out_comes_from_the_live_file(self):
+        from progon.adapters.base import Export
+        directory = MutmutTest.workspace(self, self.FIXTURE)
+        out = directory / "located-live.json"
+        taken = self.live(directory, out, MutmutTest.fake_module(self, directory, self.FIXTURE))
+        expected = {name for name, entry in taken.items() if entry["code"] == 0}
+        for keep_root in (True, False):
+            with self.subTest(keep_root=keep_root):
+                report, export = self.run_dir("acts-3.8.1", version="3.8.1", sources=None,
+                                              edit=MutmutMetaReadTest.without_signals,
+                                              marker={"limit_hit": "bytes"})
+                shutil.copyfile(out, report / "located-live.json")
+                if keep_root:
+                    (Path(export.root) / "mutants" / "calc" / "core.py.meta").unlink()
+                else:
+                    export = Export(sent=True, root=None, marker=dict(export.marker, exported=0))
+                mutation = self.collect(report, export)
+                survived = {m["id"]: m for m in mutation["mutants"] if m["status"] == "Survived"}
+                self.assertEqual(set(survived), expected)
+                for name in expected:
+                    self.assertEqual(survived[name]["diff"], taken[name]["diff"])
+                self.assertEqual(mutation["completeness"], model.PARTIAL)
+                self.assertIsNone(mutation["plan_size"])
+
+    def test_mutmut_show_is_bounded_and_says_so(self):
+        import sys
+        from progon.adapters import mutmut_locate
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        (directory / "mutmut").write_text("#!/bin/sh\nexec sleep 60\n")
+        (directory / "mutmut").chmod(0o755)
+        with mock.patch.object(mutmut_locate, "SHOW_TIMEOUT", 1), \
+                mock.patch.dict(sys.modules, {"mutmut.mutation.diff_apply": None}), \
+                mock.patch.dict(os.environ, {"PATH": "%s:%s" % (directory, os.environ["PATH"])}):
+            started = time.monotonic()
+            found, failed = mutmut_locate.diffs(["m"], {})
+        self.assertLess(time.monotonic() - started, 30)
+        self.assertEqual((found, failed), ({}, {"m": "mutmut show: no answer in 1 s"}))
+
+    def test_a_take_tries_a_mutant_no_take_tried_before_one_whose_lookup_failed(self):
+        from progon.adapters import mutmut_locate
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        out = directory / "live.json"
+        out.write_text(json.dumps({"a_failed": {"file": "f.py", "unhunked": "no diff", "code": 0}}))
+        order = []
+
+        def locate(statuses, data, problems, fallback=True):
+            order.append((fallback, sorted(statuses)[0]))
+            return {name: {"file": "f.py", "unhunked": "no diff"} for name in statuses}
+
+        data = {"a_failed": ("f.py", None), "b_new": ("f.py", None)}
+        with mock.patch.object(mutmut_locate, "locate", locate), \
+                mock.patch.object(mutmut_locate, "mutant_data", lambda *a: (data, {"a_failed": 0, "b_new": 0}, [])):
+            mutmut_locate.live(str(out))
+        self.assertEqual(order, [(False, "b_new"), (False, "a_failed"), (True, "b_new"), (True, "a_failed")])
+
     def test_a_finished_run_s_lookup_that_failed_takes_the_diff_a_take_while_mutmut_ran_had(self):
         report = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, report)
