@@ -76,12 +76,22 @@ def mutants_dir():
         return Path("mutants")
 
 
+def repeated(results):
+    """The names `mutmut results` lists more than once (one row per file: two files that make one name)."""
+    seen, twice = set(), set()
+    for line in Path(results).read_text(errors="replace").splitlines():
+        name, sep, _ = line.strip().rpartition(": ")
+        if sep and name:
+            (twice if name in seen else seen).add(name)
+    return twice
+
+
 def mutant_data(directory, own=None):
     """{name: (source file, span or None)} and {name: exit code} from mutmut's per-file data, and the problems
     reading it. A file mutmut is rewriting while it is read (it does not write it atomically) is one problem, and
     none of its mutants. `own`: the files mutmut mutates, when known: a .meta of another file (one of the project's
     that mutmut copied into its directory) is not read. A name two files give, of two sources or two exit codes, has
-    neither a place nor a code: which mutant it is cannot be told."""
+    neither a place nor a code: which mutant it is cannot be told; such names are the fourth value."""
     data, codes, problems, clash = {}, {}, [], set()
     for meta in sorted(Path(directory).rglob("*.meta")):
         source = meta.relative_to(directory).as_posix()[:-len(".meta")]
@@ -109,7 +119,7 @@ def mutant_data(directory, own=None):
         del codes[name]
         del data[name]  # which file's mutant it is cannot be told: none of its places is taken
         problems.append("%s: .meta files of two sources or two exit codes name it" % name)
-    return data, codes, problems
+    return data, codes, problems, clash
 
 
 def own_sources(path):
@@ -282,8 +292,12 @@ def replacement_of(hunks):
 def main(results, sources=None):
     """The places of the mutants `mutmut results` gives (the file `results`); `sources`: the file of the files mutmut
     mutates (own_sources), as for --live: a .meta of any other file is not read."""
-    statuses = measured(results)
-    data, _, problems = mutant_data(mutants_dir(), None if sources is None else own_sources(sources))
+    statuses, twice = measured(results), repeated(results)
+    data, _, problems, clash = mutant_data(mutants_dir(), None if sources is None else own_sources(sources))
+    # a name two files give (two rows of results.txt, or two .meta): mutmut's lookup by name takes the first file it
+    # finds, so neither row's place nor change would be its own; such a name is not looked up
+    for name in sorted(twice | clash):
+        statuses.pop(name, None)
     located = locate(statuses, data, problems)
     for problem in problems:
         print(problem, file=sys.stderr)
@@ -315,7 +329,7 @@ def live(out, sources=None):
         known = {}
     if not isinstance(known, dict):
         known = {}
-    data, codes, problems = mutant_data(mutants_dir(), None if sources is None else own_sources(sources))
+    data, codes, problems, _ = mutant_data(mutants_dir(), None if sources is None else own_sources(sources))
     statuses = {name: UNDETECTED_CODES[code] for name, code in codes.items()
                 if isinstance(code, int) and not isinstance(code, bool) and code in UNDETECTED_CODES
                 and not whole_entry(known.get(name))}

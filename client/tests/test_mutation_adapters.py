@@ -3289,6 +3289,22 @@ class MutmutResultsTest(MutmutMetaCase):
         self.assertTrue(notes[0].startswith("mutmut: no result of a mutant is kept on the way ("), notes)
         self.assertEqual(notes[2:4], ["mutmut: one", "mutmut: two"])
 
+    def test_a_name_mutmut_lists_for_two_files_is_one_mutant_without_result_or_place(self):
+        # src/calc/core.py and calc/core.py make one name: a row of each, `no tests` and `survived`; located.json has
+        # one file's place for it (mutmut's lookup by name): neither row's status, place or change is given
+        name = "calc.core.x_f__mutmut_1"
+        report, export = self.results("    %s: no tests\n    %s: survived\n    calc.core.x_g__mutmut_1: killed\n"
+                                      % (name, name))
+        (report / "located.json").write_text(json.dumps({name: {
+            "file": "calc/core.py", "line": 3, "diff": "--- calc/core.py\n"}}))
+        mutation = self.collect(report, export)
+        rows = [m for m in mutation["mutants"] if m["id"] == name]
+        self.assertEqual([(m["status"], m["file"], m["location"]["start"]["line"]) for m in rows],
+                         [("Pending", "calc/core.py", 0)])
+        self.assertNotIn("diff", rows[0])
+        self.assertEqual(mutation["completeness"], model.PARTIAL)
+        self.assertIn("1 mutant(s) mutmut lists for two files", mutation["incomplete_reason"])
+
     def test_a_mutant_not_measured_needs_no_source_line(self):
         report, export = self.results("    calc.core.x_a__mutmut_1: not checked\n")
         self.assertNotIn("notes", self.collect(report, export))
@@ -3569,13 +3585,31 @@ class MutmutStoppedRunTest(MutmutMetaCase):
 
         def data(path, own=None):
             seen.append(own)
-            return {}, {}, []
+            return {}, {}, [], set()
         with mock.patch.object(mutmut_locate, "mutant_data", data), \
                 mock.patch.object(mutmut_locate, "locate", lambda *a, **k: {}), \
                 mock.patch("sys.stdout", io.StringIO()):
             mutmut_locate.main(str(directory / "results.txt"), str(directory / "sources.json"))
             mutmut_locate.main(str(directory / "results.txt"), str(directory / "missing.json"))
         self.assertEqual(seen, [{"calc/core.py"}, None])  # a list not recorded: every .meta, as before
+
+    def test_the_final_lookup_does_not_look_up_a_name_two_files_give(self):
+        # src/calc/core.py and calc/core.py both make calc.core.x_f__mutmut_1: results.txt has a row of each, or the
+        # two .meta name it; mutmut's lookup by name takes the first file, so neither is looked up
+        from progon.adapters import mutmut_locate
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        (directory / "results.txt").write_text("    calc.core.x_f__mutmut_1: no tests\n    calc.core.x_f__mutmut_1: survived\n"
+                                               "    calc.core.x_g__mutmut_1: survived\n    calc.core.x_h__mutmut_1: survived\n")
+        looked = []
+
+        def locate(statuses, data, problems, fallback=True):
+            looked.append(sorted(statuses))
+            return {}
+        with mock.patch.object(mutmut_locate, "mutant_data", lambda *a: ({}, {}, [], {"calc.core.x_h__mutmut_1"})), \
+                mock.patch.object(mutmut_locate, "locate", locate), mock.patch("sys.stdout", io.StringIO()):
+            mutmut_locate.main(str(directory / "results.txt"))
+        self.assertEqual(looked, [["calc.core.x_g__mutmut_1"]])
 
     def test_the_runner_s_final_lookup_is_given_the_recorded_sources(self):
         # the generated command, as the live take's: results.txt and mutmut-sources.json of the report
@@ -3739,7 +3773,7 @@ class MutmutStoppedRunTest(MutmutMetaCase):
 
         data = {"a_failed": ("f.py", None), "b_new": ("f.py", None)}
         with mock.patch.object(mutmut_locate, "locate", locate), \
-                mock.patch.object(mutmut_locate, "mutant_data", lambda *a: (data, {"a_failed": 0, "b_new": 0}, [])):
+                mock.patch.object(mutmut_locate, "mutant_data", lambda *a: (data, {"a_failed": 0, "b_new": 0}, [], set())):
             mutmut_locate.live(str(out))
         # the new mutant's place is in the file before the failed one is looked up again
         self.assertTrue(seen_at_the_retry)

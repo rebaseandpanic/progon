@@ -1493,7 +1493,8 @@ Notes per tool:
   under `mutants/` is read, with one line; a mutant name two of them give (or one of them and a take while mutmut ran
   of a file whose `.meta` was not read whole) is `Pending` (`result lost`) in the file its name makes, with no place,
   whatever their codes (which file's mutant it is cannot be told), and the run partial (a name outside the run's targets
-  counts for nothing); the final lookup reads the same `.meta`
+  counts for nothing); a name `mutmut results` lists for two files (`src/calc/core.py` and `calc/core.py` make one
+  name) is one such `Pending` mutant, its rows' statuses, place and change not given; the final lookup reads the same `.meta`
   as the stop's take, and a place, replacement or diff is a mutant's only from an entry of its own file.
 - mutmut, a test process ended by a signal (`segfault`): by its exit code in the `.meta` of its own file, as the
   final lookup found the file (without it, the `.meta` of the recorded list of mutmut's files; without that list, none:

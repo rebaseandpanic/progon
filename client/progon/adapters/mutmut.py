@@ -66,6 +66,7 @@ other's mutants as not measured.
 """
 
 import ast
+import collections
 import fnmatch
 import json
 import posixpath
@@ -433,12 +434,26 @@ class MutmutAdapter(MutationAdapter):
         codes = None
         unbound = False
         malformed = 0
+        named = collections.Counter(name for name, sep, _ in rows if sep and name)
+        twice = set()
+        for name in [name for name, count in named.items() if count > 1]:
+            located.pop(name, None)  # a place by its name alone is one file's, never known to be its own
         for name, sep, status in rows:
             if not sep or not name:
                 malformed += 1
                 continue
             if status == "not checked" and targets and not _selected(name, targets):
                 continue  # outside the run's names: not selected, rather than not measured
+            if named[name] > 1:
+                # two files make the name (mutmut lists a row of each): which row is which file's, and which place
+                # or change is whose, cannot be told; one mutant, no result
+                if name not in twice:
+                    twice.add(name)
+                    mutant = model.new_mutant(name, name_file(name), "mutmut", "Pending", 0,
+                                              pending_reason="result lost")
+                    mutant["statusReason"] = "mutmut lists it for two files: its file and its result are not known"
+                    mutants.append(mutant)
+                continue
             mapped = STATUSES.get(status)
             info = located.get(name) or {}
             mutant = model.new_mutant(name, info.get("file") or module_file(name),
@@ -463,7 +478,8 @@ class MutmutAdapter(MutationAdapter):
             result["notes"] = ["mutmut: no result of a mutant is kept on the way (%s): a run that dies before its "
                                "results leaves only the counter" % (reason or "no reason given")]
         problems = (["changed while it was read: %s" % ", ".join(changed)] if changed else []) + (
-            ["mutmut's results.txt is empty or cut, and no .meta is left to read instead"] if not whole else [])
+            ["mutmut's results.txt is empty or cut, and no .meta is left to read instead"] if not whole else []) + (
+            ["%d mutant(s) mutmut lists for two files" % len(twice)] if twice else [])
         if problems:
             result.update(completeness=model.PARTIAL, incomplete_reason="; ".join(problems),
                           unreadable=malformed + (0 if whole else 1))
