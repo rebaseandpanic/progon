@@ -1148,9 +1148,13 @@ def _finalize_results(report, run_dir, plan, adapter, outcome, cancelled, activi
         failed = next((i for i, kept in enumerate(stages) if kept["status"] == "fail"), len(stages))
         stages.insert(failed, stage)
     elif run_state == "stalled":
-        seen = outcome.get("stall_phase") if outcome.get("stall_phase") in runner_stages else phase
-        if outcome.get("stall_activity"):
-            last = "; last activity: %s" % _quiet_activity(outcome["stall_activity"], results, adapter)
+        # the stage the read that saw the stall was in, whatever the results say (they may be missing): its phase
+        # line names it, alone or with what it does (`test: locating the mutants`)
+        label = (outcome.get("stall_phase") or "").partition(":")[0].strip()
+        seen = label if re.fullmatch(r"[a-z][a-z0-9_]*", label) else phase
+        if "stall_activity" in outcome:  # that read's activity, none included
+            said = outcome["stall_activity"]
+            last = "; last activity: %s" % _quiet_activity(said, results, adapter) if said else ""
         stage = model.new_stage(seen or "test", "fail",
                                 ("stopped: %s in stage %s (stall_timeout_seconds=%d)"
                                  % (quiet_text(quiet), seen or "test", plan["stall_timeout_seconds"]) + last)[:REASON_MAX],

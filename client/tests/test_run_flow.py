@@ -1341,11 +1341,12 @@ def mutmut_died_results(marker=True, project_meta=False, skipped=()):
         shutil.rmtree(tree)
 
 
-def live_reply(activity, size=10):
-    """A `live` reply whose runner is in the test stage, its activity line `activity` and its log `size` bytes."""
+def live_reply(activity, size=10, phase="test"):
+    """A `live` reply whose runner is in the stage `phase` (its phase line), its activity line `activity` and its log
+    `size` bytes."""
     def entry(text):
         return {"size": len(text), "tail_b64": base64.b64encode(text.encode()).decode()}
-    return ok(state={}, files={"progon/phase.txt": entry("test\n"), "progon/activity.txt": entry(activity + "\n"),
+    return ok(state={}, files={"progon/phase.txt": entry(phase + "\n"), "progon/activity.txt": entry(activity + "\n"),
                                "progon/activity.size": entry("%d\n" % size),
                                "progon/stages.tsv": entry("test\tstart\t\t1\n")})
 
@@ -1362,7 +1363,7 @@ class QuietRunTest(RunFlowCase):
         replies = default_replies()
         replies["wait"] = ok(state="running")
         replies["live"] = lives
-        replies["results"] = (0, results or self.STOPPED_RESULTS, b"")
+        replies["results"] = results if isinstance(results, tuple) else (0, results or self.STOPPED_RESULTS, b"")
         if stop is not None:
             replies["stop"] = stop
         fake = FakeServer(self.clock, replies)
@@ -1469,6 +1470,40 @@ class QuietRunTest(RunFlowCase):
         self.assertEqual(stage["name"], "test")
         self.assertIn("in stage test", stage["reason"])
         self.assertIn("last activity: test: Running clean tests", stage["reason"])
+
+    def test_the_stall_names_the_stage_its_read_saw_without_the_results_and_from_a_phase_with_its_doing(self):
+        # a stall in the preparation, and the results never came: the stage and the activity are that read's
+        code, report, _, _ = self.run_quiet([live_reply("preparation: installing", phase="preparation")], stall=600,
+                                            results=fail("results_unavailable", 2))
+        stage = next(s for s in report["stages"] if s.get("stalled"))
+        self.assertEqual(stage["name"], "preparation")
+        self.assertIn("in stage preparation", stage["reason"])
+        self.assertIn("last activity: preparation: installing", stage["reason"])
+        # a phase line that says what the stage does (an adapter's `test: locating the mutants`), the results' last
+        # stage another
+        self.setUp()
+        moved = results_tar([("test", "start", "", "1"), ("test", "done", "0", "5"), ("baseline", "start", "", "6"),
+                             ("baseline", "stopped", "", "9")], [], files={"progon/stop.txt": b"9\trunning\n"})
+        code, report, _, _ = self.run_quiet([live_reply("test: Running clean tests", phase="test: locating the mutants")],
+                                            stall=600, results=moved)
+        stage = next(s for s in report["stages"] if s.get("stalled"))
+        self.assertEqual(stage["name"], "test")
+
+    def test_the_stall_s_read_without_an_activity_takes_none_of_a_later_stage(self):
+        moved = results_tar([("test", "start", "", "1"), ("test", "done", "0", "5"), ("baseline", "start", "", "6"),
+                             ("baseline", "stopped", "", "9")], [], files={"progon/stop.txt": b"9\trunning\n",
+                                                                         "progon/activity.txt": b"baseline: go\n"})
+        code, report, _, _ = self.run_quiet([live_reply("")], stall=600, results=moved)
+        stage = next(s for s in report["stages"] if s.get("stalled"))
+        self.assertNotIn("baseline: go", stage["reason"])
+        self.assertNotIn("last activity", stage["reason"])
+
+    def test_a_runner_the_run_s_timeout_stop_found_ended_is_its_death_not_a_timeout(self):
+        code, report, _, _ = self.run_quiet([live_reply("test: Running clean tests")], timeout=600,
+                                            results=results_tar([("test", "start", "", "1")], []),
+                                            stop=ok(stopped=False), exit_code=137)
+        self.assertEqual(verdict(report)[1], "INFRASTRUCTURE FAILURE")
+        self.assertFalse([s for s in report["stages"] if s.get("timeout")])
 
     def test_a_runner_the_stall_s_stop_found_before_its_first_stage_is_a_stall(self):
         # the stop answered, the container's end seen, no stop.txt, and no stage row: nothing says the runner ended
