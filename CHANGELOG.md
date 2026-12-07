@@ -9,6 +9,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 ### Unreleased
 
 - Fixed: the `--split` estimate of a mutmut run of named targets weighs each name pattern by the source lines of the functions and methods whose mutants it takes, not 1 per pattern, so one large pattern's speed no longer multiplies every later run by its number of patterns; such runs have the basis `function-lines`, and earlier ones recorded as `explicit` are not used for them (progon-127)
+- Fixed: a mutation run where the kernel killed a mutant's process for memory is no longer an INFRASTRUCTURE FAILURE when the runner lived: the runner gives the tool's process and every process it starts the highest `oom_score_adj`, so the kernel kills one of them and not the runner, and the client fails no stage for the runner container's OOM mark when it is the only OOM-killed container, the runner's memory journal ends with its final reading, every kill fell in the test stage, the test stage ended and the results came whole; the mutant keeps the tool's result, the kills stay in the summary's memory line; the mutmut advice no longer suggests `process_isolation = "forkserver"` to a project whose mutmut config already sets it (progon-130)
 
 ### 0.20.1 - 2026-12-07
 

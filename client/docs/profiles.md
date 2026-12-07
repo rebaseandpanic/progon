@@ -1509,8 +1509,10 @@ Notes per tool:
   that results may be affected by signal kills (as without the `.meta`). mutmut's own timeouts (`-24`, `36`) stay
   `Timeout`. No mutant is `Pending` for memory: an OOM kill of a test process is a SIGKILL like any other.
 - mutmut, memory: when the kernel killed processes of the runner for memory, the summary's line
-  `runner memory: peak X of Y, N process(es) killed for memory` ends with this advice (forkserver, memory, split).
-  With mutmut 3.8.1's default `process_isolation = "fork"` the stats, clean-test and forced-fail
+  `runner memory: peak X of Y, N process(es) killed for memory` ends with this advice (forkserver, memory, split;
+  without forkserver when the project's mutmut config in the snapshot already sets it). The runner gives mutmut's
+  processes the highest `oom_score_adj`, so the kernel kills a mutant's process, not the runner: such a mutant is
+  `RuntimeError` and the run is not an infrastructure failure (`docs/model.md`). With mutmut 3.8.1's default `process_isolation = "fork"` the stats, clean-test and forced-fail
   pytest sessions run inside the `mutmut` process itself, and every mutant is an `os.fork()` of that grown process
   running a new pytest session. For a run killed for memory (OOM), set in the project's mutmut config
   (`[tool.mutmut]` in `pyproject.toml`, or `[mutmut]` in `setup.cfg`):

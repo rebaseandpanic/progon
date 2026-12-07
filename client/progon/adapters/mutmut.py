@@ -414,7 +414,10 @@ class MutmutAdapter(MutationAdapter):
             if made is not None:
                 mutant["fingerprint"] = made
 
-    def memory_advice(self, profile):
+    def memory_advice(self, profile, src=None):
+        if src is not None and process_isolation(Path(src) / targets_module.workdir_prefix(profile)) == "forkserver":
+            return ("mutmut already runs with process_isolation = \"forkserver\": a mutant that grows is killed alone "
+                    "and gets RuntimeError; give the runner more memory_mib, or --split")
         return ("mutmut forks every mutant from its grown process: set process_isolation = \"forkserver\" and "
                 "forkserver_warmup = \"none\" in the project's mutmut config (docs/profiles.md, \"mutmut, memory\"), "
                 "or give the runner more memory_mib, or --split")
@@ -1146,6 +1149,28 @@ def function_spans(source):
                 if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
                     spans["xǁ%sǁ%s" % (node.name, item.name)] = span(item)
     return spans
+
+
+def process_isolation(workdir):
+    """`process_isolation` of the project's mutmut config in `workdir` (`[tool.mutmut]` of pyproject.toml when it has
+    that table, else `[mutmut]` of setup.cfg), or None when it is not set or cannot be read."""
+    import configparser
+    import tomllib
+    try:
+        with open(Path(workdir) / "pyproject.toml", "rb") as handle:
+            table = tomllib.load(handle).get("tool", {}).get("mutmut")
+        if isinstance(table, dict):
+            value = table.get("process_isolation")
+            return value if isinstance(value, str) else None
+    except (OSError, tomllib.TOMLDecodeError, AttributeError):
+        pass
+    parser = configparser.ConfigParser(interpolation=None)
+    try:
+        parser.read(Path(workdir) / "setup.cfg", encoding="utf-8")
+        value = parser.get("mutmut", "process_isolation", fallback=None)
+    except (configparser.Error, UnicodeDecodeError):
+        return None
+    return value.strip().strip("\"'") if value else None
 
 
 def function_lines(local):

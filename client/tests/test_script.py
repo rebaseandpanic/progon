@@ -15,7 +15,7 @@ from unittest import mock
 from progon.adapters.base import Adapter
 from progon.adapters.mutation import tool_pipeline
 from progon.profile import Fixture
-from progon.script import PROGON_BOUNDED, STAGE_FAILED_EXIT, STAGE_STOPPED, Paths, generate
+from progon.script import PROGON_BOUNDED, STAGE_FAILED_EXIT, STAGE_STOPPED, TOOL_OOM_SCORE_ADJ, Paths, generate
 
 # A stand-in for the docker CLI the broker provides; DOCKER_STUB_MODE picks the fixture's behaviour.
 # With DOCKER_STUB_LOG each call writes `start <command>` and, when it ends of itself, `end <command>`: a call stopped
@@ -1400,6 +1400,22 @@ class ScriptTest(ScriptCase):
                 self.assertEqual([line.split("\t")[:3] for line in lines], [status])
                 self.assertRegex(lines[0].split("\t")[3], r"^[0-9]+$")
                 self.assertEqual((self.root / "results/progon/test-exit").read_text().strip(), exit_code)
+
+    @unittest.skipUnless(os.path.isdir("/proc/self"), "the start through the holder needs /proc")
+    def test_the_tool_and_what_it_starts_go_first_when_memory_runs_out(self):
+        # The tool's process and its children have the highest oom_score_adj; its parent (the holder, as the runner)
+        # keeps the runner's, so the kernel kills one of the tool's processes, never the runner.
+        own = Path("/proc/self/oom_score_adj").read_text().strip()
+        if own == str(TOOL_OOM_SCORE_ADJ):
+            self.skipTest("this process already has the tool's oom_score_adj: the runner's would not differ")
+        body = ('printf "tool %s\\n" "$(cat /proc/self/oom_score_adj)"; '
+                'sh -c \'printf "child %s\\n" "$(cat /proc/self/oom_score_adj)"\'; '
+                'printf "parent %s\\n" "$(cat /proc/$PPID/oom_score_adj)"; exit 0')
+        self.run_script(Profile(), StatusAdapter(body))
+        stream = (self.root / "results/fake/stream.log").read_text().splitlines()
+        self.assertIn("tool %d" % TOOL_OOM_SCORE_ADJ, stream)
+        self.assertIn("child %d" % TOOL_OOM_SCORE_ADJ, stream)
+        self.assertIn("parent %s" % own, stream)
 
     @unittest.skipUnless(os.path.isdir("/proc/self"), "the status is read from /proc")
     def test_a_start_whose_handover_fails_runs_the_tool_with_an_unknown_status(self):

@@ -515,7 +515,16 @@ the stage `test` when it began, else the last runner stage that began (the
 diagnostics do not say when a container was created). The stage goes before every
 other failed stage, which an OOM kill can cause (a tool's exit, a failed
 preparation, a timeout), so the verdict is `INFRASTRUCTURE FAILURE`; after a cancel
-it goes last and the verdict stays `CANCELLED`. A container that exited non-zero
+it goes last and the verdict stays `CANCELLED`. One exception, for a mutation run:
+the runner gives the tool's process (and every process it starts) the highest
+`oom_score_adj` (1000), so when the run's memory runs out the kernel kills a
+process of the tool's (a mutant that grew), not the runner; Docker still marks
+the runner container OOM-killed. When the runner is the only OOM-killed
+container, its memory journal ends with the final reading (`runner_memory.state`
+`final`: the runner reached its end), every kill fell in the test stage
+(`oom_kills` equals `oom_kills_test`), the test stage ended and the results came
+whole, no stage fails for it: the mutant gets the tool's result, the kills stay
+in `runner_memory` and the summary's memory line with its advice. A container that exited non-zero
 without an OOM kill fails nothing: tests may stop their own containers. A run with
 the broker that would otherwise be green, whose diagnostics could not be read after
 the release (asked twice when the first call gets no reply or a refusal for now),

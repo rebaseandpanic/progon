@@ -168,7 +168,7 @@ def prepare(config, profile, adapter, selection, run_options, run_id=None, group
             "snapshot": snapshot_meta,
             "created": time.time(),
             # the adapter's line of advice for a run whose processes were killed for memory (the summary has no profile)
-            "memory_advice": adapter.memory_advice(profile),
+            "memory_advice": adapter.memory_advice(profile, src),
         }
         if group:
             plan["group"] = group
@@ -1358,6 +1358,16 @@ def _exit_code(value):
         return None
 
 
+def _tool_oom_only(results, runner_stages, outcome):
+    """Whether the runner container's OOM kills were all of processes of a mutation tool: the runner wrote its final
+    memory reading (it was not killed: a killed runner writes none), every kill fell in the test stage, which ended,
+    and the results came whole."""
+    runner_memory = memory.read(results) or {}
+    kills = runner_memory.get("oom_kills") or 0
+    return (runner_memory.get("state") == "final" and kills > 0 and kills == (runner_memory.get("oom_kills_test") or 0)
+            and runner_stages.get("test", {}).get("status") == "done" and bool(outcome.get("results_whole")))
+
+
 def _container_oom_failure(report, run_dir, adapter, broker, outcome):
     """An OOM-killed container of the request fails the run as an infrastructure failure (exit 2).
 
@@ -1396,6 +1406,12 @@ def _container_oom_failure(report, run_dir, adapter, broker, outcome):
             report["meta"].setdefault("warnings", []).append(DROPPED_WARNING)
         return
     runner_stages = _read_stages(results)
+    if set(killed) == {RUNNER_CONTAINER} and adapter.kind == "mutation" and _tool_oom_only(results, runner_stages,
+                                                                                           outcome):
+        # The kernel killed a process of the tool's (the runner gives them the highest oom_score_adj): a mutant that
+        # grew, whose result the tool gives; the runner lived to its end and the results came whole. The kills are in
+        # the runner memory warning, and Killed/Timeout results and the kept state are judged by them (memory.apply).
+        return
     name = "test" if "test" in runner_stages else list(runner_stages)[-1] if runner_stages else "image"
     names = sorted(killed, key=lambda n: (n != RUNNER_CONTAINER, n))
     reason = "container %s was OOM-killed%s" % (names[0], "" if killed[names[0]] is None else

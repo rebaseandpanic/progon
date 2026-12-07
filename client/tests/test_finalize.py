@@ -510,6 +510,30 @@ class FinalizeTest(unittest.TestCase):
                     "container run was OOM-killed (exit %d)" % container_exit))
                 self.assertEqual(verdict(report)[0], EXIT_INFRASTRUCTURE)
 
+    def test_a_mutation_tool_s_process_killed_for_memory_in_a_runner_that_lived_is_no_infrastructure_failure(self):
+        # The kernel killed one of the tool's processes (a mutant that grew; the runner gives the tool's processes the
+        # highest oom_score_adj), and Docker marks the container OOM-killed: with the runner's final reading, every kill
+        # in the test stage and the results whole, the tool's results are the run's. Without any of them: infrastructure.
+        begin, end = "phase\ttest\tbegin\t1\t100\t4000\t0\t0\n", "phase\ttest\tend\t2\t4000\t4000\t1\t1\n"
+        final = "final\t3\t4000\t4000\t1\t1\n"
+        cases = (("the runner lived", begin + end + final, True, False),
+                 ("no final reading: the runner was killed", begin + end, True, True),
+                 ("a kill before the test stage too", "phase\ttest\tbegin\t1\t100\t4000\t1\t1\n"
+                  "phase\ttest\tend\t2\t4000\t4000\t2\t2\nfinal\t3\t4000\t4000\t2\t2\n", True, True),
+                 ("the results did not come whole", begin + end + final, False, True))
+        for name, journal, whole, infrastructure in cases:
+            with self.subTest(case=name):
+                self.summary(container_exit=0, oom_killed=True, results_whole=whole)
+                (self.run_dir / "results" / "progon" / "memory.tsv").write_text("cgroup\tv2\n" + journal)
+                report = self.mutmut_run("0")
+                oom = [s for s in report["stages"] if s.get("oom_killed")]
+                self.assertEqual(bool(oom), infrastructure)
+                if infrastructure:
+                    self.assertEqual(verdict(report)[0], EXIT_INFRASTRUCTURE)
+                else:
+                    self.assertNotEqual(verdict(report)[0], EXIT_INFRASTRUCTURE)
+                    self.assertEqual(report["meta"]["runner_memory"]["oom_kills_test"], 1)
+
     def mutmut_run(self, exit_code, extra_results="", cancelled=False):
         from progon.adapters.mutmut import MutmutAdapter
         self.stages(("test", "start", "", "1"), ("test", "done", exit_code, "40"))

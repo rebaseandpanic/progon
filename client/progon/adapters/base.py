@@ -288,8 +288,9 @@ class Adapter:
         STATE_FAILED, so an unmeasured result is never kept as measured; an adapter with state overrides it."""
         return STATE_FAILED if any(m.get("status") == "Pending" for m in mutants) else STATE_OK
 
-    def memory_advice(self, profile):
-        """One line of advice printed with the runner memory line when processes were killed for memory, or None."""
+    def memory_advice(self, profile, src=None):
+        """One line of advice printed with the runner memory line when processes were killed for memory, or None.
+        `src`: the run's snapshot directory, when there is one (the project's files as the run takes them)."""
         return None
 
     def snapshot_extras(self, profile, selection, src):

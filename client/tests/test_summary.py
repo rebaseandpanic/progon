@@ -264,6 +264,32 @@ class MemoryAdviceTest(unittest.TestCase):
         for name in ("gomutants", "cosmic-ray", "stryker-js", "stryker-net"):
             self.assertNotEqual(get_adapter(name).memory_advice(None), advice, name)
 
+    def test_mutmut_does_not_advise_the_forkserver_its_config_already_sets(self):
+        import shutil
+        import tempfile
+        from pathlib import Path
+        from progon.adapters import get_adapter
+
+        class Profile:
+            workdir = "app"
+
+        configs = (  # the project's config as the snapshot holds it, in the workdir; whether it is forkserver already
+            ("pyproject.toml", '[tool.mutmut]\nprocess_isolation = "forkserver"\n', True),
+            ("setup.cfg", "[mutmut]\nprocess_isolation = forkserver\n", True),
+            ("pyproject.toml", '[tool.mutmut]\nprocess_isolation = "fork"\n', False),
+            ("setup.cfg", "[mutmut]\npaths_to_mutate = src/\n", False),
+            ("pyproject.toml", "[tool.mutmut\nbroken", False),
+        )
+        for name, text, already in configs:
+            with self.subTest(config=name, text=text):
+                src = Path(tempfile.mkdtemp())
+                self.addCleanup(shutil.rmtree, src)
+                (src / "app").mkdir()
+                (src / "app" / name).write_text(text)
+                advice = get_adapter("mutmut").memory_advice(Profile(), src)
+                self.assertEqual("set process_isolation" in advice, not already)
+                self.assertIn("memory_mib", advice)
+
     def test_the_advice_goes_with_the_memory_line(self):
         data = report(passing(1))
         data["meta"]["runner_memory"] = model.new_runner_memory("final", 1500 * MIB, 2048 * MIB, 1, 1)

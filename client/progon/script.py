@@ -50,12 +50,19 @@ HOST_PSI = "/proc/pressure/cpu"
 # exits as soon as it is not (the holder died, or was killed because the start did not come through). So a child that
 # never got through the gate ends by itself, whoever ends the holder: no process of a failed start keeps the
 # descriptors of a pipeline it was started in.
+#
+# Through the gate the tool's process sets its oom_score_adj to TOOL_OOM_SCORE_ADJ, which every process it starts
+# inherits (raising it needs no privilege): when the run's memory is exhausted the kernel kills one of the tool's
+# processes, the largest (a mutant that grows), never the runner, its watchers or its collection, so the run goes on
+# and its results are taken. Where it cannot be written the tool starts all the same.
 PROGON_TOOL_START_POLLS = 600  # looks, 0.05 s apart, for the tool's process to be ready: about 30 s at most
+TOOL_OOM_SCORE_ADJ = 1000  # the most: the tool's processes go before any other process of the run
 PROGON_TOOL_GATE = (
     'f=$1; h=$2; shift 2; while :; do'
     ' { read -r s < /proc/$$/stat; } 2>/dev/null || exit 125; s=${s##*) }; s=${s#* };'
     ' [ "${s%% *}" = "$h" ] || exit 125;'
-    ' { read -r g < "$f.go"; } 2>/dev/null && [ "$g" = "$h" ] && exec "$@";'
+    ' if { read -r g < "$f.go"; } 2>/dev/null && [ "$g" = "$h" ]; then'
+    ' { echo ' + str(TOOL_OOM_SCORE_ADJ) + ' > /proc/self/oom_score_adj; } 2>/dev/null; exec "$@"; fi;'
     ' sleep 0.05; done'
 )
 PROGON_TOOL = [
