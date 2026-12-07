@@ -15,7 +15,7 @@ from unittest import mock
 
 from progon_server import export, runs, store
 from progon_server.errors import EXIT_INFRASTRUCTURE, ProgonError
-from tests.support import IMAGE_PATH, SERVER_TOML, Site, force_remove, make_tar
+from tests.support import IMAGE_PATH, SERVER_TOML, FakeClock, Site, force_remove, make_tar
 
 MIB = 1024 * 1024
 
@@ -537,12 +537,14 @@ class RunnerUserTest(unittest.TestCase):
 class RunnerUserBudgetTest(unittest.TestCase):
     def test_a_budget_spent_while_the_grant_names_the_container_writes_nothing_and_starts(self):
         site = Site(self)
+        site.elapsed = FakeClock(0)  # elapsed time apart from the wall clock
         grant = site.grant()
         write = store.write_grant
 
         def slow_write(root, document):
             if document.get(runs.ACCOUNT_UPDATE):
-                site.clock.advance(runs.ACCOUNT_SECONDS)  # the disk took the rest of the budget
+                site.elapsed.advance(runs.ACCOUNT_SECONDS)  # the disk took the rest of the budget
+                site.clock.advance(-3600)  # while the wall clock stepped back: no time is won by it
             return write(root, document)
         with mock.patch.object(runs.store, "write_grant", slow_write):
             code, _, _ = site.start(grant)

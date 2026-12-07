@@ -437,6 +437,7 @@ class Site:
         testcase.addCleanup(force_remove, self.root)
         (self.root / "server.toml").write_text(toml)
         self.clock = FakeClock()
+        self.elapsed = self.clock  # Context.monotonic; a test may give it a clock of its own
         self.docker = FakeDocker(self.clock)
         self.broker = FakeBroker(self.root)
         self.preparation = FakePreparation(self.docker)
@@ -455,7 +456,7 @@ class Site:
         return None
 
     def context(self, root, site_config):
-        return Context(root=root, config=site_config, docker=self.docker, clock=self.clock, monotonic=self.clock,
+        return Context(root=root, config=site_config, docker=self.docker, clock=self.clock, monotonic=lambda: self.elapsed(),
                        sampler=lambda ctx, grants: self.sample, broker=self.broker, preparation=self.preparation,
                        spawn_gc=self.spawn_gc, ipv6_route=lambda: self.ipv6_route)
 
