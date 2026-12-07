@@ -6,7 +6,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
-### Unreleased
+### 0.20.1 - 2026-12-07
 
 - Fixed: with `--baseline-without`, a mutmut test stage's `segfault` mutant binds the signal code its own final lookup read with the mutant's file before the baseline ran mutmut again in the same `mutants/` (`located.json`, `code`, from a mutmut version whose `.meta` progon reads), never the code the baseline wrote in the exported `.meta` for the same name and file; without such a code it binds nothing, and a test stage without `mutmut results` takes the counter rather than the baseline's `.meta` (progon-131)
 
@@ -250,7 +250,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ## Server
 
-### Unreleased
+### 0.11.2 - 2026-12-07
 
 - Fixed: `stop` answers `stopped: false` when the run container ended before the Docker daemon handled the stop (the server now stops it through the Engine API, whose 304 says it was already stopped; `docker stop` reports that as a success), so the client reports such a run's own end, not a stall's `TIMEOUT` (server/docs/protocol.md §3) (progon-129)
 
