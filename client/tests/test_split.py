@@ -150,10 +150,25 @@ class OtherAdaptersUnitsTest(unittest.TestCase):
         units = StrykerJsAdapter().split_units(selection, Profile(), False, {"changes": {}}, {})
         self.assertEqual(units, [("src/a.ts:3-7", 5), ("src/b.ts:20-20", 1)])
 
-    def test_mutmut_names_split_as_given(self):
-        selection = {"targets": ["calc.core.*", "calc.meter.*"], "since": None}
-        self.assertEqual(MutmutAdapter().split_units(selection, Profile(), True, None, {}),
-                         [("calc.core.*", 1), ("calc.meter.*", 1)])
+    def test_mutmut_names_weigh_the_lines_of_the_functions_they_take(self):
+        files = write_files(temp_dir(self), {
+            "src/calc/core.py": "def sign(x):\n    if x > 0:\n        return 1\n    return -1\n\n\n"
+                                "def double(x):\n    return 2 * x\n",
+            "src/calc/meter.py": "class Meter:\n    @property\n    def over(self):\n        return True\n",
+            "src/calc/broken.py": "def (:\n",
+            "README.md": "def not_python(): pass\n"})
+        selection = {"targets": ["calc.core.*", "calc.meter.*", "calc.core.x_sign__mutmut_3", "calc.core.*",
+                                 "calc.broken.*", "calc.core.x_nothing*"], "since": None}
+        self.assertEqual(MutmutAdapter().split_units(selection, Profile(), True, None, files),
+                         [("calc.core.*", 6),  # sign 4 lines, double 2
+                          ("calc.meter.*", 3),  # the method from its decorator
+                          ("calc.core.x_sign__mutmut_3", 4),  # one mutant named: its function
+                          ("calc.broken.*", 1), ("calc.core.x_nothing*", 1)])  # nothing read or taken: at least 1
+
+    def test_mutmut_names_have_a_basis_of_their_own(self):
+        # weights of lines are not comparable with the 1 per pattern earlier runs recorded as `explicit`
+        self.assertEqual(MutmutAdapter.explicit_basis, "function-lines")
+        self.assertEqual(StrykerNetAdapter.explicit_basis, "explicit")
 
 
 def mutant(status, line):

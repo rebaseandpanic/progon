@@ -45,6 +45,15 @@ class SpeedTest(unittest.TestCase):
         record(self.runs, "c", 10, 900, basis="explicit")
         self.assertEqual(estimate.speed(self.runs, "p", "m", "since"), (5.0, 2))
 
+    def test_named_targets_take_the_adapters_basis(self):
+        # mutmut's patterns weigh lines: a run that counted 1 per pattern (`explicit`) gives them no speed
+        self.assertEqual(estimate.basis_of(True, None, False, "function-lines"), "function-lines")
+        self.assertEqual(estimate.basis_of(True, None), "explicit")
+        self.assertEqual(estimate.basis_of(True, {"ref": "main"}, False, "function-lines"), "since")
+        record(self.runs, "a", 1, 7258, basis="explicit")  # one large pattern, 1 per pattern
+        record(self.runs, "b", 400, 800, basis="function-lines")
+        self.assertEqual(estimate.speed(self.runs, "p", "m", "function-lines"), (2.0, 1))
+
     def test_a_run_that_measured_nothing_or_failed_a_stage_says_nothing(self):
         record(self.runs, "a", 100, 200, status="NoCoverage")
         record(self.runs, "b", 100, 900, stage_status="fail")

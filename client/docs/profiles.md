@@ -1695,7 +1695,8 @@ part, each its own grant with the kind's full budget (`cpu`, `memory_mib`,
    running the tool.
 
 Parts are balanced by a weight per unit (source lines, or changed lines with
-`--since`; 1 for each named target): the heaviest unit goes to the lightest part.
+`--since`; 1 for each named target but mutmut's, which weigh the lines of the functions they take): the heaviest
+unit goes to the lightest part.
 The same selection always gives the same parts. Fewer units than N is a usage error.
 
 | Adapter | Named targets | A diff run (default, `--since`) | `--full` |
@@ -1703,12 +1704,13 @@ The same selection always gives the same parts. Fewer units than N is a usage er
 | `gomutants` | the package patterns; ranged targets of one package are one unit, weighed by their selected lines, and each part keeps its own lines | packages with changed lines in non-test `.go` files; every part keeps `--changed-since` | packages under `workdir` that the selection's patterns (`./...`, `./dir/...`, `./dir`) match: directories with non-test `.go` files, without `testdata`, `vendor`, directories starting with `.` or `_`, and nested modules |
 | `stryker-js` | the `--mutate` patterns; `!` exclusions go to every part | the `file:first-last` ranges | refused: the config's `mutate` set is not known without StrykerJS |
 | `stryker-net` | the `--mutate` globs (a `file.cs:3-9` or `{a..b}` target is one unit); `!` exclusions go to every part | without named targets: each changed source file of the product with the spans of its changed lines that the profile's targets and the config's `mutate` take (not `obj`, `bin`, the test projects; narrowed by `since_paths`), weighted by changed lines; exclusions go to every part | refused: the mutated files follow from the project analysis |
-| `mutmut` | the mutant name patterns | the name patterns of the changed functions | refused: what is mutated follows from mutmut's configuration |
+| `mutmut` | the mutant name patterns, each weighed by the source lines of the functions and methods whose mutants it takes (a pattern of one mutant, its function's; at least 1) | the name patterns of the changed functions | refused: what is mutated follows from mutmut's configuration |
 | `cosmic-ray` | the modules of the named paths, each once (a directory is its modules), weighted by non-blank lines | the changed `.py` files of the modules, weighted by changed lines; every part keeps `cr-filter-git` | the `.py` files of the config's `module-path` (`**/*.py`, names starting with `.` left out) less `excluded-modules`, weighted by their non-blank lines; empty files are no unit |
 
 `--split auto` takes N from an estimate: the slowest seconds-per-unit of the last 5 finished runs
-of the same project, kind and basis of weight (`since`, `lines`, `explicit` or `default`; they are not
-comparable) that had no failed stage and measured at least one mutant, times the weight of the units. A run that
+of the same project, kind and basis of weight (`since`, `lines`, `function-lines` for mutmut's named targets,
+`explicit` or `default`; they are not comparable: an earlier mutmut run of named targets, recorded as `explicit`
+with 1 per pattern, is not used for mutmut) that had no failed stage and measured at least one mutant, times the weight of the units. A run that
 did not reach its end (TIMEOUT, CANCELLED, INFRASTRUCTURE FAILURE: each has a failed stage) is never one of them:
 its seconds are the ceiling or the moment it died. Each
 part is aimed at 60% of `timeout_seconds`; at most 4 parts, never more than units. One part left means one

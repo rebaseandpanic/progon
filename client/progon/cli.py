@@ -317,7 +317,7 @@ def _plan(config, profile, adapter, selection, options, narrowing, since):
         if options.get("split") is not None:
             raise UsageError("--split applies to mutation adapters; %s is a test adapter" % adapter.name)
         return _Plan([selection], [None], False, [])
-    basis = estimate.basis_of(bool(narrowing), since, bool(selection.get("lines")))
+    basis = estimate.basis_of(bool(narrowing), since, bool(selection.get("lines")), adapter.explicit_basis)
     wanted = options.get("split")
     if wanted is None:
         try:

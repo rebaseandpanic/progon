@@ -11,9 +11,9 @@ ended by the infrastructure (an OOM, a lost VM) took the ceiling or the moment i
 work takes, and says nothing of the speed, whatever it measured before.
 
 The weight is what the adapter's `split_units` gives: source lines of a package or the changed lines
-(Go, `--since`), the selected lines (Go, `file.go:first-last`), changed lines of a file, or 1 per named target.
-Weights of different bases are not comparable, so only runs of the same basis are used: `since`, `lines`,
-`explicit` or `default`.
+(Go, `--since`), the selected lines (Go, `file.go:first-last`), changed lines of a file, the lines of the functions a
+mutmut name pattern takes, or 1 per named target. Weights of different bases are not comparable, so only runs of the
+same basis are used: `since`, `lines`, `function-lines` (mutmut's named targets), `explicit` or `default`.
 """
 
 import math
@@ -27,9 +27,10 @@ AUTO_MAX_PARTS = 4     # the most parts `--split auto` starts
 AUTO_PARTS_WITHOUT_ESTIMATE = 2  # parts when there is nothing to estimate from
 
 
-def basis_of(explicit, since, lines=False):
-    """`lines`: the selection names lines (gomutants `file.go:first-last`); its weight is the selected lines."""
-    return "since" if since is not None else "lines" if lines else "explicit" if explicit else "default"
+def basis_of(explicit, since, lines=False, explicit_basis="explicit"):
+    """`lines`: the selection names lines (gomutants `file.go:first-last`); its weight is the selected lines.
+    `explicit_basis`: the adapter's basis of named targets (`explicit`, 1 per target; mutmut's `function-lines`)."""
+    return "since" if since is not None else "lines" if lines else explicit_basis if explicit else "default"
 
 
 def work_of(units, basis):

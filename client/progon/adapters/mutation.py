@@ -379,6 +379,9 @@ class MutationAdapter(Adapter):
     def apply_since(self, selection, since, profile):
         raise UsageError("%s: --since is not supported (no diff mode); narrow with targets instead" % self.name)
 
+    # The estimate's basis of named targets (estimate.basis_of): its weights are comparable only with the same basis's.
+    explicit_basis = "explicit"
+
     def split_units(self, selection, profile, explicit, since, files):
         """The targets `--split` divides, as [(target, weight)] in a stable order.
 

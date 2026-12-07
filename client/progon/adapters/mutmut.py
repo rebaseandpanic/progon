@@ -219,9 +219,17 @@ class MutmutAdapter(MutationAdapter):
                               "granularity": profile.options["since_granularity"], "notes": notes}
         return selection
 
+    explicit_basis = "function-lines"
+
     def split_units(self, selection, profile, explicit, since, files):
         if selection.get("since"):
             return [(pattern, 1) for pattern in selection["targets"]]  # each changed function (or file) is a unit
+        if explicit:
+            # A name pattern weighs the lines of the functions whose mutants it takes: one pattern can name a whole
+            # package or one small function, so 1 per pattern would make the speed of one apply to the other.
+            functions = function_lines(targets_module.under_workdir(files, profile))
+            return [(pattern, max(1, sum(lines for name, lines in functions.items() if pattern_takes(pattern, name))))
+                    for pattern in dict.fromkeys(selection["targets"])]
         return super().split_units(selection, profile, explicit, since, files)
 
     def describe_selection(self, selection):
@@ -1138,6 +1146,29 @@ def function_spans(source):
                 if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
                     spans["xǁ%sǁ%s" % (node.name, item.name)] = span(item)
     return spans
+
+
+def function_lines(local):
+    """{`module.key`: source lines} of what mutmut mutates in the workdir's .py files ({workdir-relative path: local
+    path}), named as its mutants are; a file that cannot be read or parsed adds nothing."""
+    found = {}
+    for path, source in sorted(local.items()):
+        if not path.endswith(".py"):
+            continue
+        try:
+            spans = function_spans(Path(source).read_text(encoding="utf-8"))
+        except (OSError, SyntaxError, UnicodeDecodeError, ValueError):
+            continue
+        module = mutant_module(path)
+        for key, (first, last) in spans.items():
+            found["%s.%s" % (module, key)] = last - first + 1
+    return found
+
+
+def pattern_takes(pattern, function):
+    """Whether the name pattern takes mutants of `function` (`module.key`): as mutmut filters, by fnmatch or equality
+    of a mutant's name `<function>__mutmut_<n>`; one mutant named takes its function."""
+    return _selected(function + "__mutmut_1", [pattern]) or pattern.startswith(function + "__mutmut_")
 
 
 def _hunk(found):

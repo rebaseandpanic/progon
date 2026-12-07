@@ -6,6 +6,10 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
+### Unreleased
+
+- Fixed: the `--split` estimate of a mutmut run of named targets weighs each name pattern by the source lines of the functions and methods whose mutants it takes, not 1 per pattern, so one large pattern's speed no longer multiplies every later run by its number of patterns; such runs have the basis `function-lines`, and earlier ones recorded as `explicit` are not used for them (progon-127)
+
 ### 0.20.1 - 2026-12-07
 
 - Fixed: with `--baseline-without`, a mutmut test stage's `segfault` mutant binds the signal code its own final lookup read with the mutant's file before the baseline ran mutmut again in the same `mutants/` (`located.json`, `code`, from a mutmut version whose `.meta` progon reads), never the code the baseline wrote in the exported `.meta` for the same name and file; without such a code it binds nothing, and a test stage without `mutmut results` takes the counter rather than the baseline's `.meta` (progon-131)
